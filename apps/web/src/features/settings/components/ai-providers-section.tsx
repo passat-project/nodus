@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Plus, Route, Star, Trash2 } from 'lucide-react';
+import { Plus, Star, Trash2 } from 'lucide-react';
 import { ui, type AiSettingsBody, type AiSettingsResponse } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@nodus/ui/components/dialog';
@@ -22,8 +22,8 @@ const VIEW_KEY = 'ai-providers.list';
  * Раздел «Провайдеры» экрана «Настройки портала → ИИ-агент» (#894, ADR-0044;
  * вынос в раздел — #902): реестр моделей с колонками-полями, «Создать» слева
  * от поиска, окно создания с полями столбиком. Клик по строке — окно правки;
- * пресеты — выбором при создании. Дефолт портала и модель-диспетчер — в окне
- * провайдера; колонки реестра показывают, кто назначен.
+ * пресеты — выбором при создании. Дефолт портала — в окне провайдера;
+ * колонка реестра показывает, кто назначен по умолчанию.
  *
  * Сохранение — один `PUT` полной заменой на каждое действие окна/удаления
  * (оптимистично, откат при ошибке): ключ уходит, только если его ввели;
@@ -107,8 +107,6 @@ export function AiProvidersSection({
     defaults: {
       defaultProviderId: string | null;
       defaultModelId: string | null;
-      routerProviderId: string | null;
-      routerModelId: string | null;
     },
     instructions: string,
   ) {
@@ -120,8 +118,6 @@ export function AiProvidersSection({
       ),
       defaultProviderId: defaults.defaultProviderId,
       defaultModelId: defaults.defaultModelId,
-      routerProviderId: defaults.routerProviderId,
-      routerModelId: defaults.routerModelId,
       instructions,
     });
   }
@@ -130,15 +126,11 @@ export function AiProvidersSection({
     if (!draft) return;
     const removed = new Set(ids);
     const defaultRemoved = Boolean(draft.defaultProviderId && removed.has(draft.defaultProviderId));
-    const routerRemoved = Boolean(draft.routerProviderId && removed.has(draft.routerProviderId));
     void persist({
       ...draft,
       providers: providers.filter((provider) => !removed.has(provider.id)),
       defaultProviderId: defaultRemoved ? null : draft.defaultProviderId,
       defaultModelId: defaultRemoved ? null : draft.defaultModelId,
-      // Модель-диспетчер (#917) того же провайдера: пара очищается вместе.
-      routerProviderId: routerRemoved ? null : draft.routerProviderId,
-      routerModelId: routerRemoved ? null : draft.routerModelId,
     });
     for (const id of ids) selection.deselect(id);
   }
@@ -154,27 +146,9 @@ export function AiProvidersSection({
     [draft, providers, persist],
   );
 
-  /** Колонка «Диспетчер»: провайдер + его первая включённая модель (#917). */
-  const makeRouter = useCallback(
-    (id: string) => {
-      if (!draft) return;
-      const provider = providers.find((item) => item.id === id);
-      const model = provider?.models.find((item) => item.enabled)?.id ?? null;
-      if (!model) return;
-      void persist({ ...draft, routerProviderId: id, routerModelId: model });
-    },
-    [draft, providers, persist],
-  );
-
   const columns = useMemo(
-    () =>
-      providerColumns(
-        draft?.defaultProviderId ?? null,
-        draft?.routerProviderId ?? null,
-        makeDefault,
-        makeRouter,
-      ),
-    [draft?.defaultProviderId, draft?.routerProviderId, makeDefault, makeRouter],
+    () => providerColumns(draft?.defaultProviderId ?? null, makeDefault),
+    [draft?.defaultProviderId, makeDefault],
   );
 
   const selectedCount = selection.selected.size;
@@ -221,17 +195,6 @@ export function AiProvidersSection({
                     onSelect: () => makeDefault(provider.id),
                   },
                 ]),
-            ...(provider.id === draft?.routerProviderId ||
-            !provider.models.some((model) => model.enabled)
-              ? []
-              : [
-                  {
-                    id: 'router',
-                    icon: <Route className="size-3.5" strokeWidth={1.75} />,
-                    label: strings.routerSet,
-                    onSelect: () => makeRouter(provider.id),
-                  },
-                ]),
             {
               id: 'remove',
               icon: <Trash2 className="size-3.5" strokeWidth={1.75} />,
@@ -266,8 +229,6 @@ export function AiProvidersSection({
           mode={dialog}
           defaultProviderId={draft.defaultProviderId}
           defaultModelId={draft.defaultModelId}
-          routerProviderId={draft.routerProviderId ?? null}
-          routerModelId={draft.routerModelId ?? null}
           instructions={draft.instructions}
           onClose={() => setDialog(null)}
           onCreate={createProvider}
@@ -324,8 +285,6 @@ function toDraft(response: AiSettingsResponse): AiSettingsBody {
     })) as unknown as AiSettingsBody['providers'],
     defaultProviderId: response.defaultProviderId,
     defaultModelId: response.defaultModelId,
-    routerProviderId: response.routerProviderId,
-    routerModelId: response.routerModelId,
     instructions: response.instructions,
   };
 }

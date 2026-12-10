@@ -13,7 +13,6 @@ const ctx: ToolContext = {
   screen: { moduleId: null, cardKind: null, cardId: null },
   signal: new AbortController().signal,
   available: [],
-  activate: () => undefined,
   memory: {
     save: vi.fn(async (text: string) => ({ id: 'm-1', text, duplicate: false })),
     list: vi.fn(async () => [

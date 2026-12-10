@@ -29,35 +29,26 @@ function body(overrides: Record<string, unknown> = {}) {
   };
 }
 
-describe('aiSettingsBodySchema: модель-диспетчер (#917)', () => {
-  it('пара провайдер+модель из списка проходит; без пары — тоже', () => {
+describe('aiSettingsBodySchema: провайдер по умолчанию (#1386)', () => {
+  it('валидный список провайдеров и дефолт проходят проверку', () => {
     expect(
       aiSettingsBodySchema.safeParse(
-        body({ routerProviderId: PROVIDER_ID, routerModelId: 'deepseek-flash' }),
+        body({ defaultProviderId: PROVIDER_ID, defaultModelId: 'deepseek/deepseek-v4.1-flash' }),
       ).success,
     ).toBe(true);
     expect(aiSettingsBodySchema.safeParse(body()).success).toBe(true);
   });
 
-  it('половина пары отклоняется с подсказкой поля', () => {
-    const parsed = aiSettingsBodySchema.safeParse(body({ routerProviderId: PROVIDER_ID }));
-    expect(parsed.success).toBe(false);
-    if (!parsed.success) {
-      expect(parsed.error.issues[0]?.path).toEqual(['routerModelId']);
-      expect(parsed.error.issues[0]?.message).toMatch(/парой/);
-    }
-  });
-
-  it('провайдер-диспетчер вне списка отклоняется', () => {
+  it('дефолтный провайдер вне списка отклоняется', () => {
     const parsed = aiSettingsBodySchema.safeParse(
       body({
-        routerProviderId: '22222222-2222-4222-8222-222222222222',
-        routerModelId: 'deepseek-flash',
+        defaultProviderId: '22222222-2222-4222-8222-222222222222',
+        defaultModelId: 'deepseek/deepseek-v4.1-flash',
       }),
     );
     expect(parsed.success).toBe(false);
     if (!parsed.success) {
-      expect(parsed.error.issues[0]?.path).toEqual(['routerProviderId']);
+      expect(parsed.error.issues[0]?.path).toEqual(['defaultProviderId']);
     }
   });
 });

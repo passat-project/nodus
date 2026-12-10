@@ -62,7 +62,16 @@ interface ChatChunk {
     };
     finish_reason?: string | null;
   }[];
-  usage?: { prompt_tokens?: number; completion_tokens?: number } | null;
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    /** OpenAI / OpenRouter / DeepSeek (OpenAI-compatible) детализация кэша промпта. */
+    prompt_tokens_details?: { cached_tokens?: number } | null;
+    /** Официальный DeepSeek API (`prompt_cache_hit_tokens`). */
+    prompt_cache_hit_tokens?: number;
+    /** Anthropic-совместимые шлюзы (`cache_read_input_tokens`). */
+    cache_read_input_tokens?: number;
+  } | null;
   error?: { message?: string } | string;
 }
 
@@ -76,19 +85,23 @@ export class OpenAiCompatibleProvider implements LlmProvider {
   constructor(private readonly config: OpenAiProviderConfig) {}
 
   async *streamChat(request: LlmChatRequest): AsyncIterable<LlmStreamEvent> {
+    const isOpenRouter = isOpenRouterBaseUrl(this.config.baseUrl);
     const body: Record<string, unknown> = {
       model: request.model,
       messages: request.messages,
       stream: true,
       ...(request.tools?.length ? { tools: request.tools, tool_choice: 'auto' } : {}),
       ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
+      // OpenRouter sticky routing (#1386): `session_id` в теле (и `x-session-id` в заголовке)
+      // привязывает шаги диалога к одной реплике инференса для максимального KV-cache hit rate.
+      ...(request.sessionId && isOpenRouter ? { session_id: request.sessionId } : {}),
       // `extra` модели (reasoning, max_completion_tokens…) не может переопределить
       // сам запрос: иначе настройка модели подменила бы диалог или сняла
       // стриминг/инструменты (#891).
       ...safeExtra(request.extra),
     };
 
-    const response = await this.chatRequest(body, request.signal);
+    const response = await this.chatRequest(body, request.signal, request.sessionId);
     const parser = new SseParser();
     /** Накопление tool calls по index: стриминг режет аргументы на куски. */
     const calls = new Map<number, LlmToolCall>();
@@ -109,10 +122,16 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       }
       const events: LlmStreamEvent[] = [];
       if (chunk.usage) {
+        const cachedInputTokens =
+          chunk.usage.prompt_tokens_details?.cached_tokens ??
+          chunk.usage.prompt_cache_hit_tokens ??
+          chunk.usage.cache_read_input_tokens ??
+          null;
         events.push({
           type: 'usage',
           inputTokens: chunk.usage.prompt_tokens ?? null,
           outputTokens: chunk.usage.completion_tokens ?? null,
+          ...(cachedInputTokens !== null ? { cachedInputTokens } : {}),
         });
       }
       for (const choice of chunk.choices ?? []) {
@@ -178,12 +197,18 @@ export class OpenAiCompatibleProvider implements LlmProvider {
    * серверы (Ollama) отвечают 400 на незнакомое поле. Ретрай убирает его —
    * usage тогда придёт только если провайдер шлёт его сам.
    */
-  private async chatRequest(body: Record<string, unknown>, signal: AbortSignal): Promise<Response> {
+  private async chatRequest(
+    body: Record<string, unknown>,
+    signal: AbortSignal,
+    sessionId?: string,
+  ): Promise<Response> {
+    const extraHeaders = sessionId ? { 'x-session-id': sessionId } : undefined;
     const withUsage = { ...body, stream_options: { include_usage: true } };
     const response = await this.fetchWithTimeout(`${this.config.baseUrl}/chat/completions`, {
       method: 'POST',
       signal,
       body: withUsage,
+      extraHeaders,
     });
     if (response.ok) return response;
     const detail = await safeText(response);
@@ -192,6 +217,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
         method: 'POST',
         signal,
         body,
+        extraHeaders,
       });
       if (retry.ok) return retry;
       throw providerError(retry.status, await safeText(retry));
@@ -201,13 +227,19 @@ export class OpenAiCompatibleProvider implements LlmProvider {
 
   private async fetchWithTimeout(
     url: string,
-    init: { method: string; body?: Record<string, unknown>; signal?: AbortSignal },
+    init: {
+      method: string;
+      body?: Record<string, unknown>;
+      signal?: AbortSignal;
+      extraHeaders?: Record<string, string>;
+    },
   ): Promise<Response> {
     const timeout = AbortSignal.timeout(this.config.requestTimeoutMs ?? 60_000);
     const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
     const headers: Record<string, string> = {
       accept: 'application/json',
       ...(init.body ? { 'content-type': 'application/json' } : {}),
+      ...(init.extraHeaders ?? {}),
       ...Object.fromEntries(this.config.headers.map((header) => [header.name, header.value])),
     };
     if (this.config.apiKey) {
@@ -257,8 +289,25 @@ async function safeText(response: Response): Promise<string> {
   }
 }
 
+/** Определяет OpenRouter по hostname URL провайдера для безопасной передачи `session_id` в теле запроса. */
+function isOpenRouterBaseUrl(baseUrl: string): boolean {
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase();
+    return host === 'openrouter.ai' || host.endsWith('.openrouter.ai');
+  } catch {
+    return false;
+  }
+}
+
 /** Поля запроса, которыми модель НЕ управляет: их задаёт движок. */
-const RESERVED_REQUEST_KEYS = new Set(['model', 'messages', 'tools', 'tool_choice', 'stream']);
+const RESERVED_REQUEST_KEYS = new Set([
+  'model',
+  'messages',
+  'tools',
+  'tool_choice',
+  'stream',
+  'session_id',
+]);
 
 /** `extra` без зарезервированных полей: настройка модели — только параметры. */
 function safeExtra(extra: Record<string, unknown> | undefined): Record<string, unknown> {

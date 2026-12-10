@@ -251,3 +251,76 @@ describe('OpenAiCompatibleProvider: extra модели не подменяет �
     expect(body.max_completion_tokens).toBe(512);
   });
 });
+
+describe('OpenAiCompatibleProvider: KV-cache телеметрия и OpenRouter sticky routing (#1386)', () => {
+  it('парсит cached_tokens из prompt_tokens_details, prompt_cache_hit_tokens и cache_read_input_tokens', async () => {
+    const samples = [
+      'data: {"usage":{"prompt_tokens":4200,"completion_tokens":50,"prompt_tokens_details":{"cached_tokens":3800}},"choices":[]}\n\n',
+      'data: {"usage":{"prompt_tokens":4200,"completion_tokens":50,"prompt_cache_hit_tokens":3900},"choices":[]}\n\n',
+      'data: {"usage":{"prompt_tokens":4200,"completion_tokens":50,"cache_read_input_tokens":4000},"choices":[]}\n\n',
+    ];
+    const expected = [3800, 3900, 4000];
+
+    for (let i = 0; i < samples.length; i += 1) {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => sseResponse([samples[i]!, 'data: [DONE]\n\n'])),
+      );
+      const events = await collect(
+        provider().streamChat({ model: 'm', messages: [{ role: 'user', content: 'q' }], signal }),
+      );
+      expect(events.find((e) => e.type === 'usage')).toEqual({
+        type: 'usage',
+        inputTokens: 4200,
+        outputTokens: 50,
+        cachedInputTokens: expected[i],
+      });
+    }
+  });
+
+  it('передаёт x-session-id заголовок всегда и session_id в body для OpenRouter', async () => {
+    const captured: { headers: Record<string, string>; body: Record<string, unknown> }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        captured.push({
+          headers: init.headers as Record<string, string>,
+          body: JSON.parse(String(init.body)) as Record<string, unknown>,
+        });
+        return sseResponse(['data: [DONE]\n\n']);
+      }),
+    );
+
+    const openRouter = new OpenAiCompatibleProvider({
+      baseUrl: 'https://openrouter.ai/api/v1',
+      authType: 'bearer',
+      apiKey: 'sk-or',
+      headers: [],
+    });
+    await collect(
+      openRouter.streamChat({
+        model: 'deepseek/deepseek-v4.1-flash',
+        messages: [{ role: 'user', content: 'hi' }],
+        sessionId: 'sess-123',
+        extra: { session_id: 'hijack' },
+        signal,
+      }),
+    );
+
+    await collect(
+      provider().streamChat({
+        model: 'deepseek-v4.1-flash',
+        messages: [{ role: 'user', content: 'hi' }],
+        sessionId: 'sess-456',
+        signal,
+      }),
+    );
+
+    // OpenRouter получает оба идентификатора (`session_id` в body защищён от перезаписи из extra).
+    expect(captured[0]!.headers['x-session-id']).toBe('sess-123');
+    expect(captured[0]!.body.session_id).toBe('sess-123');
+    // Сторонний/локальный провайдер получает только безопасный заголовок без поля в body.
+    expect(captured[1]!.headers['x-session-id']).toBe('sess-456');
+    expect(captured[1]!.body).not.toHaveProperty('session_id');
+  });
+});

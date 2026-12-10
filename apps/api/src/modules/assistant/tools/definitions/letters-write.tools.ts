@@ -43,7 +43,7 @@ export const lettersTransitionTool = defineTool({
   module: 'letters',
   kind: 'write',
   featureFlag: 'correspondence',
-  hot: true,
+  hot: false,
   input: transitionInput,
   api: { method: 'POST', path: '/letters/:id/transitions/:transitionId' },
   build: (input) => ({

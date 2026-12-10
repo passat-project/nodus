@@ -82,10 +82,11 @@ export function clearOldToolResults(messages: LlmMessage[]): number {
     const message = messages[index];
     if (!message || message.role !== 'tool') continue;
     if (message.content.includes(CLEARED_MARKER)) continue;
-    message.content = asToolData(
-      callNames.get(message.tool_call_id) ?? 'tool',
-      `${CLEARED_MARKER} (старый шаг прогона).`,
-    );
+    const toolName = callNames.get(message.tool_call_id) ?? 'tool';
+    // Результаты `tools.search` хранят JSON-схемы найденных инструментов (#1386):
+    // их нельзя затирать в ходе прогона, иначе модель забудет параметры для `tools.call`.
+    if (toolName === 'tools.search') continue;
+    message.content = asToolData(toolName, `${CLEARED_MARKER} (старый шаг прогона).`);
     cleared += 1;
   }
   return cleared;

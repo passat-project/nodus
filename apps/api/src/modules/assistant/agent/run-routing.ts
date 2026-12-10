@@ -1,114 +1,58 @@
-import type { PinoLogger } from 'nestjs-pino';
-
-import type { AiSettingsService } from '../providers/ai-settings.service.js';
-import type { LlmMessage } from '../providers/llm-provider.port.js';
-import type { RunBusService } from '../run-bus.service.js';
 import { hotTools } from '../tools/catalog.js';
-import {
-  ROUTER_TIMEOUT_MS,
-  buildRouterMessages,
-  parseRouterOutput,
-  type RoutedTool,
-} from '../tools/dispatcher.js';
-import type { AssistantToolDefinition, ScreenContext } from '../tools/tool-definition.js';
-import { describeCause } from './agent-runner.utils.js';
+import type { AssistantToolDefinition } from '../tools/tool-definition.js';
 
 /**
- * Маршрутизация прогона (#917) и служебные тексты, которые не зависят от
- * состояния класса: диспетчер top-7, активный набор и вопрос-продолжение.
- * Вынесено из `agent-runner.service.ts` (I5: связная машина состояний цикла
- * остаётся там, а выбор инструментов — отдельная ответственность).
+ * Фиксированное ядро инструментов прогона (#1386) и служебный текст продолжения (#916).
+ *
+ * После отказа от отдельного LLM-диспетчера (`routeTools`) массив `tools[]` в запросах к
+ * модели строится ОДИН РАЗ и остаётся побайтово неизменным на протяжении всей сессии:
+ * - базовое read-only/search ядро (`hot: true`), включая стабильно отсортированные `hot` MCP;
+ * - `tools.search` (гибридный семантический поиск по всему каталогу 95+ инструментов);
+ * - `tools.call` (вызов найденных редких/write-инструментов без мутации `tools[]`).
  */
+
+/** Идентификатор инструмента семантического поиска по каталогу действий. */
+export const SEARCH_TOOL_ID = 'tools.search';
+
+/** Идентификатор универсального диспетчера вызова найденных инструментов (KV-cache friendly). */
+export const CALL_TOOL_ID = 'tools.call';
 
 /**
- * Диспетчер инструментов (#917): один дешёвый вызов без стриминга ответа
- * наружу. Решение пишется в журнал прогона (`tools.routed`) — по нему
- * меряется качество: попал ли нужный инструмент в top-7.
+ * Фиксированный детерминированный список определений инструментов для массива `tools[]`:
+ * сначала встроенные `hot` (порядок `ALL_TOOLS`), затем `tools.search` и `tools.call`,
+ * затем внешние `hot` MCP-инструменты, отсортированные по `id` для стабильности префикса KV-cache.
  */
-export async function routeTools(input: {
-  runId: string;
-  screen: ScreenContext;
-  /** Прогон-продолжение отвечает на решения — диспетчер не нужен. */
-  continuation: boolean;
-  catalog: readonly AssistantToolDefinition[];
-  priorMessages: readonly LlmMessage[];
-  signal: AbortSignal;
-  settings: AiSettingsService;
-  bus: RunBusService;
-  logger: PinoLogger;
-}): Promise<RoutedTool[]> {
-  if (input.continuation) return [];
-  const query = lastUserPrompt(input.priorMessages);
-  if (!query) return [];
-  const router = await input.settings.resolveRouter().catch((error: unknown) => {
-    input.logger.warn({ err: error }, 'Router settings unavailable');
-    return null;
-  });
-  if (!router) return [];
-  const startedAt = Date.now();
-  const timeout = new AbortController();
-  const timer = setTimeout(() => timeout.abort(), ROUTER_TIMEOUT_MS);
-  try {
-    let text = '';
-    for await (const event of router.provider.streamChat({
-      model: router.modelId,
-      messages: buildRouterMessages(query, input.screen, input.catalog),
-      signal: AbortSignal.any([input.signal, timeout.signal]),
-      temperature: 0,
-      extra: { max_tokens: 700 },
-    })) {
-      if (event.type === 'text.delta') text += event.text;
-      if (text.length > 8_000) break;
-    }
-    const tools = parseRouterOutput(text, input.catalog);
-    await input.bus.publish(input.runId, 'tools.routed', {
-      tools,
-      model: router.modelId,
-      durationMs: Date.now() - startedAt,
-      fallback: false,
-    });
-    return tools;
-  } catch (error) {
-    if (input.signal.aborted) return [];
-    input.logger.warn(
-      { err: error, runId: input.runId, cause: describeCause(error) },
-      'Tool router failed, fallback to hot shelf',
-    );
-    await input.bus
-      .publish(input.runId, 'tools.routed', {
-        tools: [],
-        model: router.modelId,
-        durationMs: Date.now() - startedAt,
-        fallback: true,
-      })
-      .catch(() => undefined);
-    return [];
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** Последний настоящий вопрос сотрудника в истории — вход диспетчера. */
-export function lastUserPrompt(messages: readonly LlmMessage[]): string {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index]!;
-    if (message.role === 'user' && typeof message.content === 'string') {
-      // Служебные уведомления продолжения — не запрос: диспетчер по ним
-      // не роутит (см. early-return в routeTools).
-      return message.content;
-    }
-  }
-  return '';
-}
-
-/** id → определения для промпта (порядок — как выбрал диспетчер). */
-export function routedToolsOf(
+export function fixedCoreTools(
   catalog: readonly AssistantToolDefinition[],
-  routed: readonly RoutedTool[],
 ): AssistantToolDefinition[] {
-  return routed
-    .map((item) => catalog.find((tool) => tool.id === item.id))
-    .filter((tool): tool is AssistantToolDefinition => Boolean(tool));
+  const hot = hotTools(catalog);
+  const builtinHot = hot.filter((tool) => tool.module !== 'ext');
+  const externalHot = hot
+    .filter((tool) => tool.module === 'ext')
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const result: AssistantToolDefinition[] = [...builtinHot];
+  const seen = new Set(result.map((tool) => tool.id));
+
+  for (const metaId of [SEARCH_TOOL_ID, CALL_TOOL_ID]) {
+    if (seen.has(metaId)) continue;
+    const meta = catalog.find((tool) => tool.id === metaId);
+    if (meta) {
+      result.push(meta);
+      seen.add(meta.id);
+    }
+  }
+  for (const ext of externalHot) {
+    if (!seen.has(ext.id)) {
+      result.push(ext);
+      seen.add(ext.id);
+    }
+  }
+  return result;
+}
+
+/** Множество id инструментов фиксированного базового набора (`hot` + `tools.search` + `tools.call`). */
+export function initialActiveToolIds(catalog: readonly AssistantToolDefinition[]): Set<string> {
+  return new Set(fixedCoreTools(catalog).map((tool) => tool.id));
 }
 
 /** Служебный вопрос прогона-продолжения (#916): модель отвечает итогом. */
@@ -118,8 +62,8 @@ export function continuationPrompt(continuation: {
 }): string {
   const lines = [
     'Служебное уведомление (это не сообщение сотрудника): сотрудник принял решения по карточкам действий — сводка решений выше, в блоке assistant_actions.',
-    'Подведи короткий итог: что выполнено, что отменено и что не удалось (с причиной по коду). Если логичен следующий шаг — предложи его и сразу подготовь карточку.',
-    'Не повторяй выполненные действия и не утверждай, что ждущие карточки уже сделаны.',
+    'Подведи короткий итог (2–4 строки): что выполнено, что отменено и что не удалось (с причиной по коду). Если логичен следующий шаг — предложи его и сразу подготовь карточку.',
+    'Не повторяй выполненные действия, не переспрашивай уже решённое и не утверждай, что ждущие карточки уже сделаны.',
   ];
   if (continuation.pendingCards > 0) {
     lines.push(
@@ -127,21 +71,4 @@ export function continuationPrompt(continuation: {
     );
   }
   return lines.join('\n');
-}
-
-/**
- * Стартовый активный набор: горячая полка + `tools.search`.
- *
- * `tools.search` не «горячий» по смыслу (он не про данные портала), но без
- * него недостижимы все не-hot инструменты: модель видит только активный
- * набор, а поиск — единственный вход к остальным (ADR-0043 п. 4, «три
- * полки»). Поэтому он в наборе ВСЕГДА, а не по признаку `hot` (блокер
- * ревью 17.11.2026).
- */
-export const SEARCH_TOOL_ID = 'tools.search';
-
-export function initialActiveToolIds(catalog: readonly AssistantToolDefinition[]): Set<string> {
-  const ids = new Set(hotTools(catalog).map((tool) => tool.id));
-  if (catalog.some((tool) => tool.id === SEARCH_TOOL_ID)) ids.add(SEARCH_TOOL_ID);
-  return ids;
 }

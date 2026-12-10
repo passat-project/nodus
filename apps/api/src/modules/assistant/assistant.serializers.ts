@@ -151,6 +151,7 @@ export function toRunDto(row: RunRow): AssistantRun {
     model: row.modelId,
     inputTokens: row.inputTokens,
     outputTokens: row.outputTokens,
+    cachedInputTokens: row.cachedInputTokens,
     contextTokens: row.contextTokens,
     errorCode: row.errorCode,
     errorMessage: row.errorMessage,

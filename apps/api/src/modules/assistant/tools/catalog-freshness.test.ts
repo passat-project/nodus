@@ -27,13 +27,11 @@ function promptText(): string {
   // продолжение и правила администратора.
   return buildSystemPrompt({
     today: '18 ноября 2026',
-    hotTools: ALL_TOOLS,
     hasHiddenTools: true,
     instructions: 'Правила портала.',
     external: true,
     externalCatalog: ['exa — web_search_exa, web_fetch_exa'],
     memories: ['Предпочитает краткие ответы'],
-    continuation: true,
   });
 }
 

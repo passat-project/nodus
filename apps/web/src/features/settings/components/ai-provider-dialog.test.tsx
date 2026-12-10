@@ -29,8 +29,6 @@ function renderCreate() {
       mode={{ kind: 'create' }}
       defaultProviderId={null}
       defaultModelId={null}
-      routerProviderId={null}
-      routerModelId={null}
       instructions=""
       onClose={onClose}
       onCreate={onCreate}
@@ -45,8 +43,6 @@ function renderEdit(
   options: {
     defaultProviderId?: string | null;
     defaultModelId?: string | null;
-    routerProviderId?: string | null;
-    routerModelId?: string | null;
   } = {},
 ) {
   const onCreate = vi.fn();
@@ -57,8 +53,6 @@ function renderEdit(
       mode={{ kind: 'edit', provider: draft }}
       defaultProviderId={options.defaultProviderId ?? null}
       defaultModelId={options.defaultModelId ?? null}
-      routerProviderId={options.routerProviderId ?? null}
-      routerModelId={options.routerModelId ?? null}
       instructions="Будь краток"
       onClose={onClose}
       onCreate={onCreate}
@@ -222,8 +216,6 @@ describe('AiProviderDialog: правка', () => {
       {
         defaultProviderId: draft.id,
         defaultModelId: 'm-on',
-        routerProviderId: null,
-        routerModelId: null,
       },
       'Отвечай по-русски',
     );
@@ -258,37 +250,9 @@ describe('AiProviderDialog: правка', () => {
       {
         defaultProviderId: null,
         defaultModelId: null,
-        routerProviderId: null,
-        routerModelId: null,
       },
       'Будь краток',
     );
-  });
-
-  it('диспетчер: тумблер выбирает первую включённую модель и сохраняет пару', () => {
-    const draft = provider({ models: [model({ id: 'm-1' })] });
-    const { onApply } = renderEdit(draft);
-
-    fireEvent.click(screen.getAllByRole('switch')[2]!);
-
-    expect(screen.getByRole('combobox', { name: strings.routerModel }).textContent).toBe('m-1');
-    submit(ui.common.save);
-    expect(onApply).toHaveBeenCalledWith(
-      draft.id,
-      expect.any(Object),
-      expect.objectContaining({ routerProviderId: draft.id, routerModelId: 'm-1' }),
-      'Будь краток',
-    );
-  });
-
-  it('тумблер диспетчера без включённых моделей требует модель и блокирует сохранение', () => {
-    renderEdit(provider({ models: [model({ enabled: false })] }));
-    fireEvent.click(screen.getAllByRole('switch')[2]!);
-
-    expect(screen.getByRole('alert').textContent).toBe(strings.routerModelRequired);
-    expect(
-      (screen.getByRole('button', { name: ui.common.save }) as HTMLButtonElement).disabled,
-    ).toBe(true);
   });
 
   it('сохранённый ключ: «Заменить» показывает поле и новый ключ уходит в патч', () => {

@@ -17,7 +17,6 @@ function context(overrides: Partial<ToolContext> = {}): ToolContext {
     screen: { moduleId: null, cardKind: null, cardId: null },
     signal: new AbortController().signal,
     available: ALL_TOOLS,
-    activate: () => undefined,
     ...overrides,
   };
 }
@@ -53,7 +52,11 @@ describe('ToolExecutorService: инструмент → API портала (#892
       expect.objectContaining({
         method: 'GET',
         url: '/api/v1/tasks?view=list&scope=mine&limit=5&search=%D1%81%D0%BC%D0%B5%D1%82%D0%B0%20%D0%B8%20%D1%86%D0%B5%D0%BD%D1%8B',
-        headers: { authorization: 'Bearer employee-token', accept: 'application/json' },
+        headers: {
+          authorization: 'Bearer employee-token',
+          accept: 'application/json',
+          'x-nodus-search-priority': 'assistant',
+        },
       }),
     );
   });

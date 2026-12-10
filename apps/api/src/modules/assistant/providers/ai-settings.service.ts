@@ -63,8 +63,6 @@ export class AiSettingsService {
       providers: providers.map((provider) => toProviderDto(provider)),
       defaultProviderId: settings.defaultProviderId,
       defaultModelId: settings.defaultModelId,
-      routerProviderId: settings.routerProviderId,
-      routerModelId: settings.routerModelId,
       instructions: settings.instructions,
       limits: { ...AI_SETTINGS_LIMITS },
     };
@@ -119,25 +117,9 @@ export class AiSettingsService {
         );
       }
     }
-    // Диспетчер (#917): провайдер и модель — из настроенного набора; модель
-    // должна принадлежать провайдеру (иначе прогон молча падал бы в fallback).
-    if (body.routerProviderId && body.routerModelId) {
-      const routerProvider = providers.find((provider) => provider.id === body.routerProviderId);
-      const models = routerProvider ? parseModels(routerProvider.models) : [];
-      if (!routerProvider || !models.some((model) => model.id === body.routerModelId)) {
-        throw new DomainException(
-          ErrorCode.VALIDATION_FAILED,
-          'Модель-диспетчер не принадлежит выбранному провайдеру',
-          { field: 'routerModelId' },
-        );
-      }
-    }
-
     await this.repo.replaceAll(providers, {
       defaultProviderId: body.defaultProviderId,
       defaultModelId: body.defaultModelId,
-      routerProviderId: body.routerProviderId ?? null,
-      routerModelId: body.routerModelId ?? null,
       instructions: body.instructions.trim(),
     });
     return this.get();
@@ -257,35 +239,6 @@ export class AiSettingsService {
       modelId: model.id,
       model,
       instructions: settings.instructions,
-      provider: providerForRow(row, this.providerDeps),
-    };
-  }
-
-  /**
-   * Модель-диспетчер (#917): дешёвая LLM для выбора top-7 инструментов.
-   * `null` — не настроена/выключена: прогон идёт по горячей полке.
-   * Недоступность настройки не валит прогон — это запасной путь.
-   */
-  async resolveRouter(): Promise<{
-    providerId: string;
-    modelId: string;
-    model: AssistantModel;
-    provider: LlmProvider;
-  } | null> {
-    const [rows, settings] = await Promise.all([
-      this.repo.findProviders(),
-      this.repo.findSettings(),
-    ]);
-    if (!settings.routerProviderId || !settings.routerModelId) return null;
-    const row = rows.find((item) => item.id === settings.routerProviderId && item.enabled);
-    if (!row) return null;
-    const models = parseModels(row.models).filter((model) => model.enabled);
-    const model = models.find((item) => item.id === settings.routerModelId);
-    if (!model) return null;
-    return {
-      providerId: row.id,
-      modelId: model.id,
-      model,
       provider: providerForRow(row, this.providerDeps),
     };
   }

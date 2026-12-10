@@ -153,8 +153,16 @@ export interface ToolContext {
   signal: AbortSignal;
   /** Разрешённые инструменты (для `tools.search`: искать только доступные). */
   available: readonly AssistantToolDefinition[];
-  /** `tools.search` добавляет инструменты в активный набор следующего шага. */
-  activate: (toolIds: readonly string[]) => void;
+  /** Фиксированный базовый набор `tools[]` — `tools.search` помечает его в выдаче (#1386). */
+  nativeToolIds?: ReadonlySet<string>;
+  /** Фиксирует найденные в текущем прогоне инструменты (без мутации `tools[]`, #1386). */
+  markDiscovered?: (toolIds: readonly string[]) => void;
+  /** Семантический гибридный поиск по каталогу (`Qwen3-Embedding-4B` + `bge-reranker-v2-m3`, #1386). */
+  searchTools?: (
+    query: string,
+    limit: number,
+    kind?: 'read' | 'write',
+  ) => Promise<AssistantToolDefinition[]>;
   /**
    * GET API портала от имени сотрудника — для подготовки карточки действия
    * (имена вместо id: «исполнитель Иванов», а не uuid). Ошибки — исключением;

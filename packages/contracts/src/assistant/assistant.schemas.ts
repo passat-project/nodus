@@ -257,6 +257,8 @@ export const assistantRunSchema = z.object({
   model: z.string().nullable(),
   inputTokens: z.number().int().nonnegative().nullable(),
   outputTokens: z.number().int().nonnegative().nullable(),
+  /** Входные токены из KV-cache провайдера (`cached_tokens`, #1386). */
+  cachedInputTokens: z.number().int().nonnegative().nullable().optional(),
   /** Заполнение контекста последним запросом прогона (индикатор, #943). */
   contextTokens: z.number().int().nonnegative().nullable(),
   errorCode: z.string().nullable(),
@@ -276,7 +278,6 @@ export const assistantRunEventTypeSchema = z.enum([
   'run.started',
   'message.delta',
   'reasoning.delta',
-  'tools.routed',
   'tool.started',
   'tool.finished',
   'action.proposed',
@@ -300,16 +301,6 @@ export const assistantRunEventDataSchema = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('message.delta'), text: z.string() }),
   z.object({ type: z.literal('reasoning.delta'), text: z.string() }),
-  /** Диспетчер инструментов (#917): выбор top-7 по описаниям. Журнал
-   *  качества — модель, оценки и фолбэк; интерфейс событие не рисует. */
-  z.object({
-    type: z.literal('tools.routed'),
-    tools: z.array(z.object({ id: z.string(), score: z.number() })).max(10),
-    model: z.string().nullable(),
-    durationMs: z.number().int().nonnegative(),
-    /** Диспетчер не смог (таймаут/ошибка) — работаем на горячей полке. */
-    fallback: z.boolean(),
-  }),
   z.object({
     type: z.literal('tool.started'),
     toolCallId: z.uuid(),
@@ -348,6 +339,8 @@ export const assistantRunEventDataSchema = z.discriminatedUnion('type', [
     type: z.literal('run.completed'),
     inputTokens: z.number().int().nonnegative().nullable(),
     outputTokens: z.number().int().nonnegative().nullable(),
+    /** Входные токены, прочитанные из KV-cache провайдера (#1386). */
+    cachedInputTokens: z.number().int().nonnegative().nullable().optional(),
     /** Заполнение контекста последним запросом (#943); старые журналы — без поля. */
     contextTokens: z.number().int().nonnegative().nullable().optional(),
   }),

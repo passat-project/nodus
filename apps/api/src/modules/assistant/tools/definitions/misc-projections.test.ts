@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import { contextGetTool, toolsSearchTool, uiOpenEntityTool } from './system.tools.js';
 import { workflowsProcessTypesTool } from './workflows.tools.js';
@@ -21,7 +22,7 @@ function toolStub(id: string, title: string, description: string): AssistantTool
     module: 'tasks',
     kind: 'read',
     hot: false,
-    input: null as never,
+    input: z.object({}),
   };
 }
 
@@ -31,7 +32,6 @@ function context(overrides: Partial<ToolContext> = {}): ToolContext {
     screen: { moduleId: null, cardKind: null, cardId: null },
     signal: new AbortController().signal,
     available: [],
-    activate: vi.fn(),
     ...overrides,
   };
 }
@@ -108,25 +108,27 @@ describe('tools.search: поиск по каталогу (#892)', () => {
     },
   ];
 
-  it('находит инструменты и активирует их на следующем шаге', async () => {
-    const activate = vi.fn();
+  it('находит инструменты, возвращает JSON-схему в tool_result и отмечает их через markDiscovered', async () => {
+    const markDiscovered = vi.fn();
     const result = await toolsSearchTool.handler!(
       { query: 'история задачи', limit: 5 },
-      context({ available, activate }),
+      context({ available, markDiscovered }),
     );
     expect(result.text).toContain('Найдено инструментов');
     expect(result.text).toContain('tasks.history — Задачи: история');
-    expect(activate).toHaveBeenCalledWith(['tasks.history']);
+    expect(result.text).toContain('Аргументы (JSON Schema):');
+    expect(result.text).toContain('вызов через tools.call');
+    expect(markDiscovered).toHaveBeenCalledWith(['tasks.history']);
   });
 
-  it('пустой результат — честный ответ без активации', async () => {
-    const activate = vi.fn();
+  it('пустой результат — честный ответ без пометки найденных', async () => {
+    const markDiscovered = vi.fn();
     const result = await toolsSearchTool.handler!(
       { query: 'марсоход', limit: 5 },
-      context({ available, activate }),
+      context({ available, markDiscovered }),
     );
     expect(result.text).toBe('По запросу «марсоход» инструментов не найдено.');
-    expect(activate).not.toHaveBeenCalled();
+    expect(markDiscovered).not.toHaveBeenCalled();
   });
 });
 

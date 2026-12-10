@@ -35,7 +35,6 @@ const ctx: ToolContext = {
   screen: { moduleId: null, cardKind: null, cardId: null },
   signal: new AbortController().signal,
   available: [],
-  activate: () => undefined,
   read: vi.fn(async (path: string) => {
     if (path === `/letters/${L}`)
       return {

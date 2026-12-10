@@ -4,6 +4,7 @@ import { PinoLogger } from 'nestjs-pino';
 import {
   AI_SEARCH_PRIORITY_GATE,
   AI_SEARCH_TIMEOUTS,
+  type AiSearchInteractivePriority,
   type AiSearchPriorityGatePort,
   type AiSearchTimeouts,
 } from '../../core/ports/ai-search-priority-gate.port.js';
@@ -28,7 +29,6 @@ import {
   SEMANTIC_LEX_TOP_K,
   SEMANTIC_RERANK_TOP_N,
   SEMANTIC_VEC_TOP_K,
-  type SearchDocKey,
   type VectorCandidateChunk,
 } from './search-rrf.js';
 import type { SearchSqlParams } from './search-query.sql.js';
@@ -36,7 +36,8 @@ import {
   applySemanticCursor,
   buildScoredSemanticEntries,
   buildSemanticFacetCounts,
-  semanticDocToResultRow,
+  collectHydrationRefs,
+  resolveHydratedSemanticCandidates,
 } from './search-semantic-helpers.js';
 import type { SemanticDocRawRow } from './search-semantic.sql.js';
 import {
@@ -102,6 +103,7 @@ export class SearchSemanticService {
   async search(
     params: SearchSqlParams,
     externalSignal?: AbortSignal,
+    priority: AiSearchInteractivePriority = 'user',
   ): Promise<SemanticSearchOutcome> {
     if (!this.isAvailable() || externalSignal?.aborted) return { degraded: true };
     if (!this.tryAcquireSlot(params.actorId)) {
@@ -117,12 +119,25 @@ export class SearchSemanticService {
     externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
 
     try {
-      // Удерживаем приоритет GPU на всём интерактивном пайплайне; при деградации/отмене cooldown не нужен (#1262, #1264).
+      // Удерживаем приоритет GPU на всём пайплайне: `user` (Ctrl+K) обгоняет `assistant` и держит cooldown;
+      // `assistant` уступает `user`, но обгоняет фоновую векторизацию и не вешает лишний cooldown (#1262, #1386).
       return this.priorityGate
-        ? await this.priorityGate.runInteractive(() => this.runPipeline(params, controller), {
-            shouldCooldown: (outcome) => !outcome.degraded && !controller.signal.aborted,
-          })
-        : await this.runPipeline(params, controller);
+        ? await this.priorityGate.runInteractive(
+            () => this.runPipeline(params, controller, priority),
+            {
+              priority,
+              signal: controller.signal,
+              shouldCooldown: (outcome) =>
+                priority === 'user' && !outcome.degraded && !controller.signal.aborted,
+            },
+          )
+        : await this.runPipeline(params, controller, priority);
+    } catch (error) {
+      if (controller.signal.aborted) {
+        this.logger.debug({ stage: 'priority-gate' }, 'Семантический поиск отменён в очереди GPU');
+        return { degraded: true };
+      }
+      throw error;
     } finally {
       controller.abort();
       externalSignal?.removeEventListener('abort', onExternalAbort);
@@ -159,6 +174,7 @@ export class SearchSemanticService {
   private async runPipeline(
     params: SearchSqlParams,
     controller: AbortController,
+    priority: AiSearchInteractivePriority,
   ): Promise<SemanticSearchOutcome> {
     const semanticSqlParams: SearchSqlParams = {
       ...params,
@@ -185,7 +201,7 @@ export class SearchSemanticService {
       });
       const [lexPage, vectorHits] = await Promise.all([
         lexPromise,
-        this.runVectorLeg(semanticSqlParams, controller.signal),
+        this.runVectorLeg(semanticSqlParams, controller.signal, priority),
       ]);
       lexRows = lexPage.rows.slice(0, SEMANTIC_LEX_TOP_K);
       lexCounts = lexPage.counts;
@@ -216,25 +232,9 @@ export class SearchSemanticService {
       SEMANTIC_RERANK_TOP_N,
       lexAttachmentKeys,
     );
-    if (fused.length === 0) {
-      return {
-        degraded: false,
-        rows: [],
-        total: 0,
-        facetCounts: buildSemanticFacetCounts(params.enabledTypes, params.types, [], lexCounts),
-      };
-    }
+    if (fused.length === 0) return this.emptyOutcome(params, lexCounts);
 
-    const missingKeys: SearchDocKey[] = fused
-      .filter((entry) => !lexByKey.has(entry.key))
-      .map((entry) => ({ sourceType: entry.sourceType, sourceId: entry.sourceId }));
-    const fileIds = [
-      ...new Set(
-        fused
-          .map((entry) => vecByKey.get(entry.key)?.fileId)
-          .filter((id): id is string => typeof id === 'string' && id.length > 0),
-      ),
-    ];
+    const { missingKeys, fileIds } = collectHydrationRefs(fused, lexByKey, vecByKey);
 
     let fetchedDocs: SemanticDocRawRow[];
     let fileRefs: { id: string; name: string }[];
@@ -251,37 +251,16 @@ export class SearchSemanticService {
       return { degraded: true };
     }
 
-    const docByKey = new Map<string, SearchResultRow>(lexByKey);
-    for (const raw of fetchedDocs) {
-      const key = docKeyOf(raw.source_type, raw.source_id);
-      if (!docByKey.has(key)) {
-        docByKey.set(key, semanticDocToResultRow(raw, vecByKey.get(key), params.q));
-      }
-    }
-
     const fileNames = new Map(fileRefs.map((ref) => [ref.id, ref.name]));
-    const resolved = fused
-      .map((entry) => ({
-        entry,
-        row: docByKey.get(entry.key),
-        vecChunk: vecByKey.get(entry.key),
-      }))
-      .filter(
-        (
-          item,
-        ): item is {
-          entry: (typeof fused)[number];
-          row: SearchResultRow;
-          vecChunk: VectorCandidateChunk | undefined;
-        } => item.row !== undefined,
-      );
+    const resolved = resolveHydratedSemanticCandidates(
+      fused,
+      lexByKey,
+      fetchedDocs,
+      vecByKey,
+      params.q,
+    );
     if (resolved.length === 0) {
-      return {
-        degraded: false,
-        rows: [],
-        total: 0,
-        facetCounts: buildSemanticFacetCounts(params.enabledTypes, params.types, [], lexCounts),
-      };
+      return this.emptyOutcome(params, lexCounts);
     }
 
     let rawScores: number[];
@@ -326,15 +305,29 @@ export class SearchSemanticService {
     };
   }
 
+  /** Формирует пустой недеградированный результат гибридного поиска с актуальными фасетами. */
+  private emptyOutcome(
+    params: SearchSqlParams,
+    lexCounts: readonly SearchCountRow[],
+  ): SemanticSearchOutcome {
+    return {
+      degraded: false,
+      rows: [],
+      total: 0,
+      facetCounts: buildSemanticFacetCounts(params.enabledTypes, params.types, [], lexCounts),
+    };
+  }
+
   /** Считает эмбеддинг запроса (с настраиваемым интерактивным таймаутом) и выполняет HNSW-поиск. */
   private async runVectorLeg(
     params: SearchSqlParams,
     signal: AbortSignal,
+    priority: AiSearchInteractivePriority,
   ): Promise<VectorCandidateChunk[]> {
     const embedQueryTimeoutMs =
       this.timeouts?.embedQueryTimeoutMs ?? DEFAULT_SEMANTIC_EMBED_QUERY_TIMEOUT_MS;
     const embedSignal = AbortSignal.any([signal, AbortSignal.timeout(embedQueryTimeoutMs)]);
-    const queryVector = await this.embeddings.embedQuery(params.q, embedSignal);
+    const queryVector = await this.embeddings.embedQuery(params.q, embedSignal, { priority });
     if (signal.aborted) throw new Error('Semantic search aborted');
     return this.repo.findVectorCandidates(params, {
       queryVector,

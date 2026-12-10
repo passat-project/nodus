@@ -38,6 +38,8 @@ export interface LlmChatRequest {
   messages: LlmMessage[];
   tools?: LlmToolDefinition[];
   temperature?: number;
+  /** Стабильный идентификатор сессии для sticky routing и KV-cache affinity (OpenRouter `session_id` / `x-session-id`, #1386). */
+  sessionId?: string;
   /** Управляемый люк модели (`extra`): reasoning, max_completion_tokens и т.п. */
   extra?: Record<string, unknown>;
   signal: AbortSignal;
@@ -49,7 +51,13 @@ export type LlmStreamEvent =
   /** Размышления модели (reasoning/thinking) — отдельный канал, не ответ. */
   | { type: 'reasoning.delta'; text: string }
   | { type: 'tool_call'; call: LlmToolCall }
-  | { type: 'usage'; inputTokens: number | null; outputTokens: number | null }
+  | {
+      type: 'usage';
+      inputTokens: number | null;
+      outputTokens: number | null;
+      /** Число входных токенов, прочитанных из KV-cache провайдера (`cached_tokens` / `cache_read_input_tokens`, #1386). */
+      cachedInputTokens?: number | null;
+    }
   | { type: 'done'; finishReason: string | null };
 
 /**

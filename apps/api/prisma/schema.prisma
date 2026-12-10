@@ -2948,6 +2948,8 @@ model AssistantRun {
   modelId String? @map("model_id")
   inputTokens Int? @map("input_tokens")
   outputTokens Int? @map("output_tokens")
+  /// Входные токены, прочитанные из KV-cache провайдера (`cached_tokens`, #1386).
+  cachedInputTokens Int? @map("cached_input_tokens")
   /// Заполнение контекста последним запросом прогона (#943): prompt tokens
   /// финального шага, а не сумма по шагам. Источник индикатора и порога сжатия.
   contextTokens Int? @map("context_tokens")
@@ -3122,10 +3124,6 @@ model AssistantSettings {
   id String @id @default("global")
   defaultProviderId String? @map("default_provider_id") @db.Uuid
   defaultModelId String? @map("default_model_id")
-  /// Модель-диспетчер (#917): дешёвая LLM выбирает top-7 инструментов по
-  /// описаниям до основного цикла. NULL — диспетчер выключен (горячая полка).
-  routerProviderId String? @map("router_provider_id") @db.Uuid
-  routerModelId String? @map("router_model_id")
   instructions String @default("")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()

@@ -18,7 +18,6 @@ const ctx: ToolContext = {
   screen: { moduleId: null, cardKind: null, cardId: null },
   signal: new AbortController().signal,
   available: [],
-  activate: () => undefined,
   read: vi.fn(async (path: string) => {
     if (path === '/dictionaries/document-kind/items?limit=100&includeArchived=true')
       return { items: [{ id: I, name: 'Договор подряда', isActive: true }], nextCursor: null };

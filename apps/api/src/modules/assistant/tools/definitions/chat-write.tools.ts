@@ -68,7 +68,7 @@ export const chatSendTool = defineTool({
   module: 'chat',
   kind: 'write',
   featureFlag: 'chat',
-  hot: true,
+  hot: false,
   input: sendInput,
   api: { method: 'POST', path: '/chat/conversations/:id/messages' },
   build: (input) => ({
@@ -137,7 +137,7 @@ export const chatDirectMessageTool = defineTool({
   module: 'chat',
   kind: 'write',
   featureFlag: 'chat',
-  hot: true,
+  hot: false,
   input: directInput,
   api: { method: 'POST', path: '/chat/conversations/direct/:userId' },
   build: (input) => ({

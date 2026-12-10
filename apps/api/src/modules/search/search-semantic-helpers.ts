@@ -3,6 +3,7 @@ import type { SearchSort, SearchSourceType } from '@nodus/contracts';
 import type { SearchCursor } from './search-query.sql.js';
 import {
   calibrateRelevanceScore,
+  docKeyOf,
   resolveMatchSourceAndMeta,
   SEMANTIC_CONFIDENCE_GATE,
   type RerankedCandidate,
@@ -190,4 +191,47 @@ export function buildScoredSemanticEntries(
       relevanceScore,
     };
   });
+}
+
+/** Склеивает лексические строки и догруженные векторные документы в отфильтрованный список кандидатов для реранка. */
+export function resolveHydratedSemanticCandidates(
+  fused: readonly RrfFusedCandidate[],
+  lexByKey: ReadonlyMap<string, SearchResultRow>,
+  fetchedDocs: readonly SemanticDocRawRow[],
+  vecByKey: ReadonlyMap<string, VectorCandidateChunk>,
+  query: string,
+): ResolvedSemanticCandidate[] {
+  const docByKey = new Map<string, SearchResultRow>(lexByKey);
+  for (const raw of fetchedDocs) {
+    const key = docKeyOf(raw.source_type, raw.source_id);
+    if (!docByKey.has(key)) {
+      docByKey.set(key, semanticDocToResultRow(raw, vecByKey.get(key), query));
+    }
+  }
+  return fused
+    .map((entry) => ({
+      entry,
+      row: docByKey.get(entry.key),
+      vecChunk: vecByKey.get(entry.key),
+    }))
+    .filter((item): item is ResolvedSemanticCandidate => item.row !== undefined);
+}
+
+/** Собирает ключи недостающих документов и уникальные `fileId` чанков для догрузки перед реранком. */
+export function collectHydrationRefs(
+  fused: readonly RrfFusedCandidate[],
+  lexByKey: ReadonlyMap<string, SearchResultRow>,
+  vecByKey: ReadonlyMap<string, VectorCandidateChunk>,
+): { missingKeys: { sourceType: SearchSourceType; sourceId: string }[]; fileIds: string[] } {
+  const missingKeys = fused
+    .filter((entry) => !lexByKey.has(entry.key))
+    .map((entry) => ({ sourceType: entry.sourceType, sourceId: entry.sourceId }));
+  const fileIds = [
+    ...new Set(
+      fused
+        .map((entry) => vecByKey.get(entry.key)?.fileId)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0),
+    ),
+  ];
+  return { missingKeys, fileIds };
 }

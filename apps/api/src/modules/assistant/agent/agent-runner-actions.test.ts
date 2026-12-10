@@ -15,7 +15,13 @@ const createCall = {
   call: {
     id: 'call_create',
     type: 'function' as const,
-    function: { name: 'tasks.create', arguments: '{"title":"Проверить смету"}' },
+    function: {
+      name: 'tools.call',
+      arguments: JSON.stringify({
+        toolId: 'tasks.create',
+        arguments: { title: 'Проверить смету' },
+      }),
+    },
   },
 };
 

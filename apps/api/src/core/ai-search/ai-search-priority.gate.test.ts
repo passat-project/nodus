@@ -235,4 +235,123 @@ describe('AiSearchPriorityGate (#1262)', () => {
     expect(gate.isInteractiveBusy()).toBe(false);
     expect(bgDone).toBe(true);
   });
+
+  it('соблюдает трёхступенчатый приоритет GPU: user > assistant > background (#1386)', async () => {
+    vi.useFakeTimers();
+    const gate = new AiSearchPriorityGate(2_000, () => Date.now());
+    const order: string[] = [];
+
+    let finishUser!: () => void;
+    const userWork = gate.runInteractive(
+      () =>
+        new Promise<void>((resolve) => {
+          order.push('user:start');
+          finishUser = () => {
+            order.push('user:end');
+            resolve();
+          };
+        }),
+      { priority: 'user' },
+    );
+
+    let finishAssistant!: () => void;
+    const assistantWork = gate.runInteractive(
+      () =>
+        new Promise<void>((resolve) => {
+          order.push('assistant:start');
+          finishAssistant = () => {
+            order.push('assistant:end');
+            resolve();
+          };
+        }),
+      { priority: 'assistant' },
+    );
+
+    const bgWork = gate.waitForBackgroundTurn().then(() => {
+      order.push('background:start');
+    });
+
+    await Promise.resolve();
+    expect(order).toEqual(['user:start']);
+
+    // Завершается живой Ctrl+K: ассистент стартует сразу (не ждёт 2с cooldown), а фон всё ещё ждёт.
+    finishUser();
+    await userWork;
+    await Promise.resolve();
+    expect(order).toEqual(['user:start', 'user:end', 'assistant:start']);
+    expect(gate.isInteractiveBusy()).toBe(true);
+
+    // Ассистент завершается: по умолчанию он не вешает 2с cooldown, поэтому фон сразу продолжает работу.
+    finishAssistant();
+    await assistantWork;
+    await bgWork;
+    expect(order).toEqual([
+      'user:start',
+      'user:end',
+      'assistant:start',
+      'assistant:end',
+      'background:start',
+    ]);
+    expect(gate.isInteractiveBusy()).toBe(false);
+  });
+
+  it('реентерабельность: вложенный runInteractive внутри assistant не эскалирует приоритет и не вешает user-cooldown (#1386)', async () => {
+    vi.useFakeTimers();
+    const gate = new AiSearchPriorityGate(5_000, () => Date.now());
+    let bgDone = false;
+
+    const result = await gate.runInteractive(
+      async () => {
+        void gate.waitForBackgroundTurn().then(() => {
+          bgDone = true;
+        });
+        // Имитация вложенного embedQuery() без явного priority внутри SearchSemanticService (assistant).
+        return gate.runInteractive(async () => 'nested-ok');
+      },
+      { priority: 'assistant' },
+    );
+
+    expect(result).toBe('nested-ok');
+    await Promise.resolve();
+    expect(gate.isInteractiveBusy()).toBe(false);
+    expect(bgDone).toBe(true);
+  });
+
+  it('прерывает ожидание assistant в очереди за user по AbortSignal и защищён anti-starvation (#1386)', async () => {
+    vi.useFakeTimers();
+    const gate = new AiSearchPriorityGate(2_000, () => Date.now(), 20_000, 3_000);
+
+    let finishUser!: () => void;
+    const userWork = gate.runInteractive(
+      () => new Promise<void>((resolve) => (finishUser = resolve)),
+      { priority: 'user' },
+    );
+
+    const abortCtrl = new AbortController();
+    const abortedAssistant = gate.runInteractive(async () => 'never', {
+      priority: 'assistant',
+      signal: abortCtrl.signal,
+    });
+    abortCtrl.abort(new Error('assistant-cancelled'));
+    await expect(abortedAssistant).rejects.toThrow('assistant-cancelled');
+
+    // Второй запрос ассистента проходит по anti-starvation через 3_000 мс, даже если user застрял.
+    let assistantStarted = false;
+    const waitingAssistant = gate.runInteractive(
+      async () => {
+        assistantStarted = true;
+        return 'ok';
+      },
+      { priority: 'assistant' },
+    );
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(assistantStarted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(waitingAssistant).resolves.toBe('ok');
+    expect(assistantStarted).toBe(true);
+
+    finishUser();
+    await userWork;
+    gate.onModuleDestroy();
+  });
 });

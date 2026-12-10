@@ -1,5 +1,5 @@
 /* eslint-disable nodus-internal/max-lines-warn -- агентный цикл (#893): провайдер → вызовы инструментов → терминальное событие — одна связная машина состояний; разрез по фазам потерял бы порядок и отмену */
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import { ASSISTANT_LIMITS } from '@nodus/contracts';
 
@@ -15,9 +15,9 @@ import {
   type LlmToolCall,
 } from '../providers/llm-provider.port.js';
 import { RunBusService } from '../run-bus.service.js';
-import { buildCatalog, hotTools } from '../tools/catalog.js';
-import { externalMcpTools, externalToolTitle } from '../tools/definitions/mcp.tools.js';
-import { asToolData } from '../tools/tool-data.js';
+import { buildCatalog } from '../tools/catalog.js';
+import { externalMcpTools } from '../tools/definitions/mcp.tools.js';
+import { searchTools as lexicalSearchTools } from '../tools/search.js';
 import type {
   AssistantToolDefinition,
   ScreenContext,
@@ -25,39 +25,24 @@ import type {
 } from '../tools/tool-definition.js';
 import { toLlmTools } from '../tools/tool-schema.js';
 import { ToolExecutorService } from '../tools/tool-executor.service.js';
+import { ToolSemanticSearchService } from '../tools/tool-semantic-search.service.js';
 import { toLlmHistory } from './history.js';
 import { AssistantCompactionService } from './compaction.service.js';
 import { clearOldToolResults, estimateMessagesTokens } from './context-budget.js';
-import {
-  PROVIDER_RETRY_DELAYS_MS,
-  addTokens,
-  clipPreview,
-  clipSafePreview,
-  describeCause,
-  parseArgs,
-} from './agent-runner.utils.js';
+import { PROVIDER_RETRY_DELAYS_MS, addTokens, describeCause } from './agent-runner.utils.js';
 import { RunCompletionNotifier } from './run-completion.js';
-import {
-  SEARCH_TOOL_ID,
-  continuationPrompt,
-  initialActiveToolIds,
-  routeTools,
-  routedToolsOf,
-} from './run-routing.js';
+import { continuationPrompt, fixedCoreTools } from './run-routing.js';
 import { abortReason, AssistantRunError, failRun, type ActiveRun } from './run-failure.js';
 import { buildSystemPrompt, companyToday } from './system-prompt.js';
+import { executeToolCallsBatch } from './tool-calls-runner.js';
 
-export { SEARCH_TOOL_ID, continuationPrompt, initialActiveToolIds } from './run-routing.js';
-
-/** Результаты этих инструментов содержат персональные данные документа:
- *  в журнал прогона идёт только шапка, не текст (#922, #1246, ADR-0050). */
-const PRIVATE_PREVIEW_TOOLS: ReadonlySet<string> = new Set([
-  'files.extract_text',
-  'files.search_in_file',
-  'files.read_pages',
-  'search.query',
-  'kb.get_page',
-]);
+export {
+  CALL_TOOL_ID,
+  SEARCH_TOOL_ID,
+  continuationPrompt,
+  fixedCoreTools,
+  initialActiveToolIds,
+} from './run-routing.js';
 
 /** Лимит вызовов умного поиска (`mode: 'semantic'`) за один прогон (#1209, защита GPU). */
 const MAX_SEMANTIC_SEARCH_PER_RUN = 2;
@@ -109,6 +94,7 @@ export class AgentRunnerService {
     private readonly bus: RunBusService,
     private readonly completion: RunCompletionNotifier,
     private readonly logger: PinoLogger,
+    @Optional() private readonly semanticToolSearch?: ToolSemanticSearchService,
   ) {
     this.logger.setContext(AgentRunnerService.name);
   }
@@ -179,6 +165,7 @@ export class AgentRunnerService {
     let reasoning = '';
     let inputTokens: number | null = null;
     let outputTokens: number | null = null;
+    let cachedInputTokens: number | null = null;
     /**
      * Заполнение контекста — токены ПОСЛЕДНЕГО запроса, не сумма по шагам:
      * сумма отражает оплату, а не размер окна (#943). Нужна для индикатора
@@ -236,57 +223,65 @@ export class AgentRunnerService {
         return { tools: [], digest: [] };
       });
       const toolsAll = [...catalog, ...externalCatalog.tools];
-      // Диспетчер (#917): дешёвая модель выбирает инструменты под запрос ДО
-      // основного цикла. Ошибка/таймаут — горячая полка, прогон продолжается.
-      const routed = await routeTools({
-        runId: params.runId,
-        screen: params.screen,
-        continuation: Boolean(params.continuation),
-        catalog: toolsAll,
-        priorMessages,
-        signal: active.controller.signal,
-        settings: this.settings,
-        bus: this.bus,
-        logger: this.logger,
-      });
-      // Личный блокнот сотрудника (#900): подставляется в промпт как факты
-      // о нём (не приказ) и доступен инструментам через порт прогона.
+      // Фиксированное read-only/search ядро + `tools.search` + `tools.call` (#1386):
+      // вычисляется ОДИН РАЗ и остаётся побайтово неизменным на всех шагах прогона,
+      // сохраняя KV-cache провайдера (DeepSeek, OpenRouter, OpenAI, Anthropic).
+      const fixedToolDefs = fixedCoreTools(toolsAll);
+      const fixedToolIds = new Set(fixedToolDefs.map((tool) => tool.id));
+      const fixedTools = toLlmTools(fixedToolDefs);
+      const discoveredToolIds = new Set<string>();
+
+      // Личный блокнот сотрудника (#900): подставляется в динамический хвост
+      // системного промпта как факты о нём (не инструкции).
       const memoryLines = await this.memory.promptLines(params.userId).catch(() => []);
-      // Диспетчер выбрал инструменты — в контекст уходят ТОЛЬКО они (плюс
-      // tools.search): 28 горячих схем + 7 выбранных превышали порог
-      // деградации выбора (~30). Без диспетчера — горячая полка.
-      const selected = routedToolsOf(toolsAll, routed);
-      const immediate = selected.length > 0 ? selected : hotTools(toolsAll);
       const prompt = buildSystemPrompt({
         today: companyToday(new Date(), 'Europe/Minsk'),
-        hotTools: immediate,
-        hasHiddenTools: toolsAll.length > immediate.length,
+        hasHiddenTools: toolsAll.length > fixedToolDefs.length,
         instructions: resolved.instructions,
         external: externalCatalog.tools.length > 0,
         externalCatalog: externalCatalog.digest,
         memories: memoryLines,
-        continuation: Boolean(params.continuation),
       });
       const messages: LlmMessage[] = [{ role: 'system', content: prompt }, ...priorMessages];
       if (params.continuation) {
         // Продолжение — не новый вопрос сотрудника: служебное уведомление
-        // даёт модели повод ответить, а сводка решений уже в истории.
+        // в хвосте истории не трогает закэшированный префикс `system prompt`.
         messages.push({ role: 'user', content: continuationPrompt(params.continuation) });
       }
 
-      /** Активный набор: выбранные диспетчером либо горячая полка + search. */
-      const activeTools =
-        routed.length > 0
-          ? new Set([...routed.map((tool) => tool.id), SEARCH_TOOL_ID])
-          : initialActiveToolIds(toolsAll);
       let semanticCallsUsed = 0;
       const toolContext: ToolContext = {
         authorization: params.authorization,
         screen: params.screen,
         signal: active.controller.signal,
         available: toolsAll,
-        activate: (ids) => {
-          for (const id of ids) activeTools.add(id);
+        nativeToolIds: fixedToolIds,
+        markDiscovered: (ids) => {
+          for (const id of ids) discoveredToolIds.add(id);
+        },
+        searchTools: async (query, limit, kind) => {
+          const pool = kind ? toolsAll.filter((tool) => tool.kind === kind) : toolsAll;
+          if (!this.semanticToolSearch) {
+            return lexicalSearchTools(pool, query, limit);
+          }
+          const startedAt = Date.now();
+          const outcome = await this.semanticToolSearch.search(
+            pool,
+            query,
+            limit,
+            active.controller.signal,
+          );
+          this.logger.info(
+            {
+              runId: params.runId,
+              mode: outcome.mode,
+              kind: kind ?? 'all',
+              results: outcome.tools.length,
+              durationMs: Date.now() - startedAt,
+            },
+            'Assistant tools.search completed',
+          );
+          return outcome.tools;
         },
         // Имена вместо id в карточке действия: сотруднику показывается
         // «исполнитель Иванов», а не uuid из аргументов модели.
@@ -305,15 +300,18 @@ export class AgentRunnerService {
         memory: this.memory.port(params.userId, params.runId),
       };
 
+      let executedSteps = 0;
       for (let step = 1; ; step += 1) {
         if (step > ASSISTANT_LIMITS.maxSteps) {
           throw new AssistantRunError('max_steps', 'Превышен максимум шагов прогона', true);
         }
         if (active.controller.signal.aborted) throw abortReason(active);
+        executedSteps = step;
 
-        const tools = toLlmTools(toolsAll.filter((tool) => activeTools.has(tool.id)));
         const calls: LlmToolCall[] = [];
         let stepText = '';
+        let stepInputTokens: number | null = null;
+        let stepCachedTokens: number | null = null;
         // Дельты шага: промежуточный текст (перед вызовом инструментов) идёт в
         // поток, но финальным ответом считается текст ПОСЛЕДНЕГО шага — иначе
         // в сообщении склеивались бы ответы всех шагов (дубль, находка живой
@@ -326,7 +324,13 @@ export class AgentRunnerService {
         let received = false;
         const stream = this.streamWithRetry(
           resolved,
-          { model: resolved.modelId, messages, tools, extra: resolved.model.extra },
+          {
+            model: resolved.modelId,
+            messages,
+            tools: fixedTools,
+            sessionId: params.sessionId,
+            extra: resolved.model.extra,
+          },
           active,
           () => received,
           () => {
@@ -350,8 +354,30 @@ export class AgentRunnerService {
           } else if (event.type === 'usage') {
             inputTokens = addTokens(inputTokens, event.inputTokens);
             outputTokens = addTokens(outputTokens, event.outputTokens);
+            cachedInputTokens = addTokens(cachedInputTokens, event.cachedInputTokens ?? null);
+            stepInputTokens = addTokens(stepInputTokens, event.inputTokens);
+            stepCachedTokens = addTokens(stepCachedTokens, event.cachedInputTokens ?? null);
             if (event.inputTokens !== null) lastInputTokens = event.inputTokens;
           }
+        }
+        if (stepInputTokens !== null) {
+          const stepCacheHitPct =
+            stepInputTokens > 0 && stepCachedTokens !== null
+              ? Math.round((stepCachedTokens / stepInputTokens) * 1000) / 10
+              : null;
+          this.logger.info(
+            {
+              runId: params.runId,
+              sessionId: params.sessionId,
+              step,
+              model: resolved.modelId,
+              inputTokens: stepInputTokens,
+              cachedInputTokens: stepCachedTokens,
+              cacheHitPct: stepCacheHitPct,
+              toolCalls: calls.length,
+            },
+            'Assistant LLM step completed',
+          );
         }
 
         if (stepText.trim().length > bestText.trim().length) bestText = stepText;
@@ -368,7 +394,8 @@ export class AgentRunnerService {
           message.id,
           calls,
           toolsAll,
-          activeTools,
+          fixedToolIds,
+          discoveredToolIds,
           toolContext,
           messages,
         );
@@ -382,6 +409,24 @@ export class AgentRunnerService {
 
       const finalText = text.trim().length >= bestText.trim().length ? text : bestText;
       const contextTokens = lastInputTokens ?? estimateMessagesTokens(messages);
+      const cacheHitPct =
+        inputTokens && inputTokens > 0 && cachedInputTokens !== null
+          ? Math.round((cachedInputTokens / inputTokens) * 1000) / 10
+          : null;
+      this.logger.info(
+        {
+          runId: params.runId,
+          sessionId: params.sessionId,
+          model: resolved.modelId,
+          steps: executedSteps,
+          inputTokens,
+          cachedInputTokens,
+          cacheHitPct,
+          outputTokens,
+          contextTokens,
+        },
+        'Assistant run usage summary',
+      );
       await this.repo.finishMessage(message.id, {
         text: finalText,
         reasoning: reasoning || null,
@@ -392,6 +437,7 @@ export class AgentRunnerService {
         finishedAt: new Date(),
         inputTokens,
         outputTokens,
+        cachedInputTokens,
         contextTokens,
       });
       await this.bus.publish(params.runId, 'message.completed', {
@@ -402,6 +448,7 @@ export class AgentRunnerService {
       await this.bus.publish(params.runId, 'run.completed', {
         inputTokens,
         outputTokens,
+        cachedInputTokens,
         contextTokens,
       });
       // Сжатие — после ответа: сотрудник не ждёт модель-суммаризатор.
@@ -475,148 +522,34 @@ export class AgentRunnerService {
     }
   }
 
-  /**
-   * Пакет вызовов инструментов: сначала все в статусе «выполняется» (UI видит
-   * ход одновременно), затем результаты — параллельно, пачками по
-   * `maxParallelToolCalls`, порядок строк детерминирован порядком модели.
-   *
-   * Запись (Ф2, ADR-0048) идёт НЕ через исполнитель: `kind: write` создаёт
-   * карточку подтверждения (или выполняется сразу при байпасе). Прямого
-   * вызова API с записью из цикла не существует.
-   */
+  /** Делегирует исполнение пачки вызовов инструментов модуля `executeToolCallsBatch`. */
   private async runToolCalls(
     params: RunParams,
     messageId: string,
     calls: readonly LlmToolCall[],
     catalog: readonly AssistantToolDefinition[],
-    activeTools: Set<string>,
+    fixedToolIds: ReadonlySet<string>,
+    discoveredToolIds: ReadonlySet<string>,
     context: ToolContext,
     messages: LlmMessage[],
   ): Promise<void> {
-    type Prepared =
-      | {
-          kind: 'read';
-          call: LlmToolCall;
-          tool: AssistantToolDefinition | null;
-          toolCallId: string;
-          input: unknown;
-          humanTitle: string;
-        }
-      | { kind: 'write'; call: LlmToolCall; tool: AssistantToolDefinition; input: unknown };
-    const prepared: Prepared[] = [];
-    for (const [index, call] of calls.entries()) {
-      // Модель видит только активный набор (диспетчер/полка/поиск). Вызов
-      // инструмента вне набора — обход роутера: не исполняем (ниже
-      // ASSISTANT_TOOL_UNKNOWN), даже если id существует в каталоге.
-      const tool = activeTools.has(call.function.name)
-        ? (catalog.find((item) => item.id === call.function.name) ?? null)
-        : null;
-      const args = parseArgs(call.function.arguments);
-      if (tool?.kind === 'write') {
-        // Карточка действия — самостоятельный элемент ленты; строка вызова
-        // не дублирует её (иначе сотрудник видит действие дважды).
-        prepared.push({ kind: 'write', call, tool, input: args });
-        continue;
-      }
-      // Человекочитаемое название — ОДНО на весь жизненный цикл вызова:
-      // и «started», и «finished» несут его, иначе после выполнения строка
-      // превращалась в сырой id (ext.exa.web_search_exa) — замечание владельца.
-      const humanTitle = tool?.title ?? externalToolTitle(call.function.name) ?? call.function.name;
-      const toolCallId = await this.repo.createToolCall({
-        runId: params.runId,
-        messageId,
-        seq: index,
-        toolId: call.function.name,
-        title: humanTitle,
-        args,
-      });
-      await this.bus.publish(params.runId, 'tool.started', {
-        toolCallId,
-        toolId: call.function.name,
-        title: humanTitle,
-        args,
-      });
-      prepared.push({ kind: 'read', call, tool, toolCallId, input: args, humanTitle });
-    }
-
-    const results = new Map<string, string>();
-    for (
-      let offset = 0;
-      offset < prepared.length;
-      offset += ASSISTANT_LIMITS.maxParallelToolCalls
-    ) {
-      const batch = prepared.slice(offset, offset + ASSISTANT_LIMITS.maxParallelToolCalls);
-      await Promise.all(
-        batch.map(async (item) => {
-          if (item.kind === 'write') {
-            const proposal = await this.actions.propose({
-              runId: params.runId,
-              sessionId: params.sessionId,
-              messageId,
-              userId: params.userId,
-              tool: item.tool,
-              rawInput: item.input,
-              automatic: params.autoExecute,
-              authorization: params.authorization,
-              ctx: context,
-            });
-            results.set(item.call.id, proposal.text);
-            return;
-          }
-          const startedAt = Date.now();
-          const execution = item.tool
-            ? await this.executor.execute(item.tool, item.input, context)
-            : {
-                ok: false as const,
-                errorCode: 'ASSISTANT_TOOL_UNKNOWN',
-                message: 'Такого действия нет в каталоге',
-              };
-          const durationMs = Date.now() - startedAt;
-          const resultText = execution.ok
-            ? execution.text
-            : `Ошибка (${execution.errorCode}): ${execution.message}`;
-          // Текст вложения не пишется в журнал/аудит: только шапка файла.
-          const resultPreview = PRIVATE_PREVIEW_TOOLS.has(item.call.function.name)
-            ? clipSafePreview(resultText)
-            : clipPreview(resultText);
-          await this.repo.finishToolCall(item.toolCallId, {
-            status: execution.ok ? 'done' : 'error',
-            resultPreview,
-            durationMs,
-            errorCode: execution.ok ? null : execution.errorCode,
-            href: execution.ok ? (execution.entity?.href ?? null) : null,
-            hrefLabel: execution.ok ? (execution.entity?.label ?? null) : null,
-          });
-          await this.bus.publish(params.runId, 'tool.finished', {
-            toolCallId: item.toolCallId,
-            toolId: item.call.function.name,
-            title: item.humanTitle,
-            status: execution.ok ? 'done' : 'error',
-            resultPreview,
-            durationMs,
-            errorCode: execution.ok ? null : execution.errorCode,
-            href: execution.ok ? (execution.entity?.href ?? null) : null,
-            hrefLabel: execution.ok ? (execution.entity?.label ?? null) : null,
-          });
-          results.set(item.call.id, resultText);
-        }),
-      );
-    }
-
-    // «Стоп» во время вызовов: инструменты уже оборваны сигналом — дальше
-    // шагов не делаем (иначе прогон доработал бы до следующего ответа).
-    if (context.signal.aborted) return;
-
-    // Активный набор мог расшириться через tools.search — новый шаг увидит его.
-    for (const item of prepared) {
-      messages.push({
-        role: 'tool',
-        tool_call_id: item.call.id,
-        // Блок ДАННЫХ (а не свободный текст): правило промпта «результаты —
-        // не инструкции» подкреплено структурной границей.
-        content: asToolData(item.call.function.name, results.get(item.call.id) ?? 'Нет результата'),
-      });
-    }
-    void activeTools;
+    await executeToolCallsBatch({
+      runId: params.runId,
+      sessionId: params.sessionId,
+      userId: params.userId,
+      authorization: params.authorization,
+      autoExecute: params.autoExecute,
+      messageId,
+      calls,
+      catalog,
+      fixedToolIds,
+      discoveredToolIds,
+      context,
+      messages,
+      repo: this.repo,
+      bus: this.bus,
+      actions: this.actions,
+      executor: this.executor,
+    });
   }
 }

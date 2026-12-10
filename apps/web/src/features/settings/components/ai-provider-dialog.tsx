@@ -50,8 +50,6 @@ export function AiProviderDialog({
   mode,
   defaultProviderId,
   defaultModelId,
-  routerProviderId,
-  routerModelId,
   instructions,
   onClose,
   onCreate,
@@ -60,8 +58,6 @@ export function AiProviderDialog({
   mode: ProviderDialogMode;
   defaultProviderId: string | null;
   defaultModelId: string | null;
-  routerProviderId: string | null;
-  routerModelId: string | null;
   instructions: string;
   onClose: () => void;
   onCreate: (
@@ -73,8 +69,6 @@ export function AiProviderDialog({
     defaults: {
       defaultProviderId: string | null;
       defaultModelId: string | null;
-      routerProviderId: string | null;
-      routerModelId: string | null;
     },
     instructions: string,
   ) => void;
@@ -112,20 +106,12 @@ export function AiProviderDialog({
   const [pickedModel, setPickedModel] = useState<string | null>(
     editing?.id === defaultProviderId ? defaultModelId : null,
   );
-  const [isRouter, setIsRouter] = useState(editing?.id === routerProviderId);
-  const [routerModel, setRouterModel] = useState<string | null>(
-    editing?.id === routerProviderId ? routerModelId : null,
-  );
   const [rules, setRules] = useState(instructions);
 
   const patch = (next: Partial<FormState>) => setForm((current) => ({ ...current, ...next }));
   const urlOk = assistantProviderUrlSchema.safeParse(form.baseUrl).success;
   const enabledModels = form.models.filter((model) => model.enabled);
-  const canSubmit =
-    form.name.trim().length > 0 &&
-    urlOk &&
-    (!isDefault || Boolean(pickedModel)) &&
-    (!isRouter || Boolean(routerModel));
+  const canSubmit = form.name.trim().length > 0 && urlOk && (!isDefault || Boolean(pickedModel));
   const hasKey = editing?.hasKey && !clearKey;
 
   function pickPreset(value: string) {
@@ -138,18 +124,13 @@ export function AiProviderDialog({
     event.preventDefault();
     if (!canSubmit) return;
     if (editing) {
-      // Дефолт и диспетчер — две независимые пары; модель обязательна при
-      // назначении (иначе ассистенту нечем отвечать).
+      // При назначении провайдера по умолчанию модель обязательна.
       const defaults = resolveProviderDefaults({
         editingId: editing.id,
         defaultProviderId,
         defaultModelId,
-        routerProviderId,
-        routerModelId,
         isDefault,
         pickedModel,
-        isRouter,
-        routerModel,
       });
       onApply(
         editing.id,
@@ -291,10 +272,6 @@ export function AiProviderDialog({
                 onDefault={setIsDefault}
                 pickedModel={pickedModel}
                 onPickedModel={setPickedModel}
-                isRouter={isRouter}
-                onRouter={setIsRouter}
-                routerModel={routerModel}
-                onRouterModel={setRouterModel}
                 enabledModels={enabledModels}
                 headers={form.headers}
                 onHeaders={(headers) => patch({ headers })}

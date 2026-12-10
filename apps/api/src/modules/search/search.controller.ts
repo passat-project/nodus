@@ -1,4 +1,4 @@
-import { Controller, Get, Query, Res } from '@nestjs/common';
+import { Controller, Get, Headers, Query, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import {
@@ -12,6 +12,10 @@ import {
 import { GetUser } from '../../core/decorators/get-user.decorator.js';
 import { ApiErrors } from '../../core/openapi/api-errors.decorator.js';
 import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe.js';
+import {
+  AI_SEARCH_PRIORITY_HEADER,
+  type AiSearchInteractivePriority,
+} from '../../core/ports/ai-search-priority-gate.port.js';
 import { SearchService } from './search.service.js';
 
 /**
@@ -41,16 +45,20 @@ export class SearchController {
     @Query({ schema: searchRequestSchema, pipes: [new ZodValidationPipe(searchRequestSchema)] })
     query: SearchRequest,
     @Res({ passthrough: true }) reply?: FastifyReply,
+    @Headers(AI_SEARCH_PRIORITY_HEADER) priorityHeader?: string,
   ): Promise<SearchResponse> {
+    // Заголовок может только понизить приоритет GPU до `'assistant'`, никогда не повышает его (#1386).
+    const priority: AiSearchInteractivePriority =
+      priorityHeader === 'assistant' ? 'assistant' : 'user';
     if (!reply?.raw) {
-      return this.search.search(user, query);
+      return this.search.search(user, query, undefined, priority);
     }
     const controller = new AbortController();
     const onClose = (): void => {
       if (!reply.raw.writableEnded) controller.abort();
     };
     reply.raw.on('close', onClose);
-    return this.search.search(user, query, controller.signal).finally(() => {
+    return this.search.search(user, query, controller.signal, priority).finally(() => {
       reply.raw.off('close', onClose);
     });
   }

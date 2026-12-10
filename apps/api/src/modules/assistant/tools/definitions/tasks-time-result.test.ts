@@ -27,7 +27,6 @@ const ctx: ToolContext = {
   screen: { moduleId: null, cardKind: null, cardId: null },
   signal: new AbortController().signal,
   available: [],
-  activate: () => undefined,
   read: vi.fn(async (path: string) => {
     if (path === `/tasks/${T}`) return { id: T, number: 1042, title: 'Проверить смету' };
     if (path === `/directory/users/${U}`) return { id: U, displayName: 'Петров Пётр' };

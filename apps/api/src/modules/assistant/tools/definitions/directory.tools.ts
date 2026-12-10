@@ -181,7 +181,7 @@ export const directoryDepartmentsTool = defineTool({
   module: 'directory',
   kind: 'read',
   permission: Permission.DIRECTORY_READ,
-  hot: false,
+  hot: true,
   input: departmentsInput,
   api: { method: 'GET', path: '/directory/departments/tree' },
   build: () => ({

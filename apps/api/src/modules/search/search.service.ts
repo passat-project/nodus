@@ -7,6 +7,7 @@ import {
   type SearchResponse,
 } from '@nodus/contracts';
 
+import type { AiSearchInteractivePriority } from '../../core/ports/ai-search-priority-gate.port.js';
 import {
   KB_VISIBILITY_READER,
   type KbVisibilityReader,
@@ -61,6 +62,7 @@ export class SearchService {
     actor: AuthUser,
     request: SearchRequest,
     signal?: AbortSignal,
+    priority: AiSearchInteractivePriority = 'user',
   ): Promise<SearchResponse> {
     const startedAt = Date.now();
     const semanticAvailable = this.semantic?.isAvailable() ?? false;
@@ -139,7 +141,7 @@ export class SearchService {
     let degradedToInstant = false;
     if (requestedMode === 'semantic') {
       if (this.semantic && semanticAvailable) {
-        const semanticOutcome = await this.semantic.search(baseSqlParams, signal);
+        const semanticOutcome = await this.semantic.search(baseSqlParams, signal, priority);
         // Клиент закрыл соединение: не тратим БД/порты на fallback и не пишем фантомную аналитику.
         if (signal?.aborted) {
           return {

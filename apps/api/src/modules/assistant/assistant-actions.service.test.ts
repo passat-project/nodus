@@ -56,7 +56,6 @@ const ctx: ToolContext = {
   screen: { moduleId: null, cardKind: null, cardId: null },
   signal: new AbortController().signal,
   available: [],
-  activate: () => undefined,
   read: async (path: string) =>
     path.startsWith('/directory/users/')
       ? { id: '44444444-4444-4444-8444-444444444444', displayName: 'Иванов Иван' }
@@ -145,6 +144,8 @@ describe('AssistantActionsService: предложение (ADR-0048)', () => {
       expect.arrayContaining(['Смета', 'Иванов Иван']),
     );
     expect(result.text).toContain('ждёт подтверждения');
+    expect(result.text).toContain('Поля карточки:');
+    expect(result.text).toContain('Иванов Иван');
     expect(bus.publish).toHaveBeenCalledWith(RUN_ID, 'action.proposed', expect.anything());
   });
 
