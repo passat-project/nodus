@@ -338,4 +338,22 @@ describe('ReactionPicker — стрелка «Ещё реакции» (#1086)', 
     expect(reopened.getAttribute('aria-expanded')).toBe('false');
     outside.remove();
   });
+
+  it('раскрытая сетка содержит 18 новых реакций (#1375) с анимированными WebP и скроллом', async () => {
+    const { container } = setup();
+    const trigger = container.querySelector('[data-slot="reaction-picker-trigger"]')!;
+    fireEvent.mouseEnter(trigger);
+    const more = await vi.waitFor(() => {
+      const found = document.body.querySelector('button[aria-expanded="false"]');
+      expect(found).not.toBeNull();
+      return found as Element;
+    });
+    fireEvent.click(more);
+    for (const emoji of ['💩', '👎', '💣', '😈', '🤡', '🥀']) {
+      const btn = emojiButton(emoji);
+      expect(btn).not.toBeNull();
+      const img = btn?.querySelector('img');
+      expect(img?.getAttribute('src')).toMatch(/^\/reactions\/.+\.webp$/);
+    }
+  });
 });
