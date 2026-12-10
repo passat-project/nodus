@@ -1,15 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  type Connection,
-  type Edge,
-  type IsValidConnection,
-  type Node,
-  type OnDelete,
-  type OnNodeDrag,
-  type XYPosition,
-} from '@xyflow/react';
+import { type Edge, type Node, type OnNodeDrag, type XYPosition } from '@xyflow/react';
 import type { WorkflowDetail } from '@nodus/contracts';
 
+import {
+  EdgeCurveContextMenu,
+  type EdgeCurveMenuState,
+} from '../../../../shared/flow/edge-curve-menu.js';
 import { FlowCanvas } from '../../../../shared/flow/flow-canvas.js';
 import {
   START_EDGE_ID,
@@ -17,14 +13,15 @@ import {
   buildRouteGraph,
   transitionOfAnyNode,
 } from '../../../../shared/flow/route-graph.js';
-import { handleIdOf } from '../../model/route-doc-ops.js';
 import { useRouteDocStore } from '../../model/route-doc-store.js';
 import { RouteCanvasControls } from './editor-parts.js';
 import {
   applyRouteDragNodes,
   mergeOverlayStagePorts,
+  mergeRouteCanvasEdges,
   type RouteCanvasOverlay,
 } from './route-editor-overlay.types.js';
+import { useRouteCanvasHotkeys, useRouteCanvasMutations } from './use-route-canvas-handlers.js';
 
 /**
  * Холст редактора маршрута (#378 ред. 2): граф из документа стора (общая
@@ -65,6 +62,7 @@ export function RouteCanvas({
   const canUndo = useRouteDocStore((s) => s.past.length > 0);
   const canRedo = useRouteDocStore((s) => s.future.length > 0);
   const [drag, setDrag] = useState<{ id: string; position: XYPosition } | null>(null);
+  const [edgeMenu, setEdgeMenu] = useState<EdgeCurveMenuState | null>(null);
   // «Упорядочить»: узлы те же, раскладка новая — вписывание ведёт отдельный
   // такт ключа (плавно); смена типа его сбрасывает.
   const [tidy, setTidy] = useState({ key: docWorkflowId, n: 0 });
@@ -74,6 +72,31 @@ export function RouteCanvas({
   useEffect(() => {
     overlayRef.current = overlay;
   }, [overlay]);
+
+  const openTransitionCurveMenu = useCallback((id: string, event: React.MouseEvent) => {
+    overlayRef.current?.onClearSelection?.();
+    useRouteDocStore.getState().select({ kind: 'transition', id });
+    const cur = useRouteDocStore.getState().document.layout?.transitions[id]?.curve;
+    setEdgeMenu({
+      edgeId: id,
+      curve: cur === 'bezier' ? 'bezier' : 'orthogonal',
+      x: event.clientX,
+      y: event.clientY,
+    });
+  }, []);
+
+  const openOverlayCurveMenu = useCallback((edge: Edge, event: React.MouseEvent) => {
+    const curOverlay = overlayRef.current;
+    if (!curOverlay) return;
+    curOverlay.onEdgeClick?.(edge);
+    useRouteDocStore.getState().select(null);
+    setEdgeMenu({
+      edgeId: edge.id,
+      curve: curOverlay.edgeCurveOf?.(edge.id) ?? 'orthogonal',
+      x: event.clientX,
+      y: event.clientY,
+    });
+  }, []);
 
   const graph = useMemo(
     () =>
@@ -90,8 +113,16 @@ export function RouteCanvas({
         onWaypoints: editable
           ? (id, waypoints) => useRouteDocStore.getState().setEdgeWaypoints(id, waypoints)
           : undefined,
+        onEdgeContextMenu: editable ? openTransitionCurveMenu : undefined,
       }),
-    [doc, selection, editable, problemStageIds, workflow.stageEntityCounts],
+    [
+      doc,
+      selection,
+      editable,
+      problemStageIds,
+      workflow.stageEntityCounts,
+      openTransitionCurveMenu,
+    ],
   );
 
   // Живой drag: узел маршрута (и старт за начальным статусом) едут локально;
@@ -103,11 +134,10 @@ export function RouteCanvas({
     return [...mergeOverlayStagePorts(rawBaseNodes, overlay), ...overlay.nodes];
   }, [graph.nodes, drag, overlay]);
 
-  const edges = useMemo(() => {
-    if (!overlay) return graph.edges;
-    const decorated = overlay.decorateEdge ? graph.edges.map(overlay.decorateEdge) : graph.edges;
-    return [...decorated, ...overlay.edges];
-  }, [graph.edges, overlay]);
+  const edges = useMemo(
+    () => mergeRouteCanvasEdges(graph.edges, overlay, editable ? openOverlayCurveMenu : undefined),
+    [graph.edges, overlay, editable, openOverlayCurveMenu],
+  );
 
   const onNodeDragStart: OnNodeDrag<Node> = useCallback(
     (_event, node) => {
@@ -145,132 +175,8 @@ export function RouteCanvas({
     [overlay],
   );
 
-  const onConnect = useCallback(
-    (connection: Connection) => {
-      if (overlay?.onConnect?.(connection)) {
-        useRouteDocStore.getState().select(null);
-        return;
-      }
-      // Защита от порчи черновика маршрута: узлы внешнего слоя (`area:*`/`card:*`) не попадают в `store.connect`.
-      if (
-        (connection.source && overlay?.ownsNode(connection.source)) ||
-        (connection.target && overlay?.ownsNode(connection.target))
-      ) {
-        return;
-      }
-      const store = useRouteDocStore.getState();
-      if (connection.source === START_NODE_ID) {
-        store.patchStage(connection.target, { isInitial: true });
-        return;
-      }
-      store.connect({
-        source: connection.source,
-        target: connection.target,
-        sourceHandle: handleIdOf(connection.sourceHandle),
-        targetHandle: handleIdOf(connection.targetHandle),
-      });
-    },
-    [overlay],
-  );
-
-  const onReconnect = useCallback(
-    (edge: Edge, connection: Connection) => {
-      if (overlay?.ownsEdge(edge.id)) {
-        if (overlay.onReconnect?.(edge, connection)) {
-          useRouteDocStore.getState().select(null);
-        }
-        return;
-      }
-      if (
-        (connection.source && overlay?.ownsNode(connection.source)) ||
-        (connection.target && overlay?.ownsNode(connection.target))
-      ) {
-        return;
-      }
-      const store = useRouteDocStore.getState();
-      if (edge.id === START_EDGE_ID) {
-        store.patchStage(connection.target, { isInitial: true });
-        return;
-      }
-      store.reconnect(edge.id, {
-        source: connection.source,
-        target: connection.target,
-        sourceHandle: handleIdOf(connection.sourceHandle),
-        targetHandle: handleIdOf(connection.targetHandle),
-      });
-    },
-    [overlay],
-  );
-
-  const isValidConnection: IsValidConnection = useCallback(
-    (c) => {
-      if (overlay?.isValidConnection) {
-        const res = overlay.isValidConnection(c);
-        if (res !== null) return res;
-      }
-      return (
-        c.source !== c.target &&
-        c.target !== START_NODE_ID &&
-        transitionOfAnyNode(c.target) === null &&
-        (c.source === START_NODE_ID ||
-          transitionOfAnyNode(c.source) !== null ||
-          useRouteDocStore.getState().document.stages.some((s) => s.id === c.source))
-      );
-    },
-    [overlay],
-  );
-
-  const onDelete: OnDelete = useCallback(
-    ({ nodes: removedNodes, edges: removedEdges }) => {
-      if (overlay) {
-        const extraNodes = removedNodes.filter((n) => overlay.ownsNode(n.id));
-        const extraEdges = removedEdges.filter((e) => overlay.ownsEdge(e.id));
-        if (extraNodes.length > 0 || extraEdges.length > 0) {
-          overlay.onDelete?.(extraNodes, extraEdges);
-        }
-      }
-      const stageIds = removedNodes.filter((n) => n.type === 'status').map((n) => n.id);
-      const transitionIds = [
-        ...removedNodes.map((n) => transitionOfAnyNode(n.id)).filter((id) => id !== null),
-        ...removedEdges
-          .filter((e) => e.id !== START_EDGE_ID && !overlay?.ownsEdge(e.id))
-          .map((e) => e.id),
-      ];
-      if (stageIds.length > 0 || transitionIds.length > 0) {
-        useRouteDocStore.getState().removeElements(stageIds, transitionIds);
-      }
-    },
-    [overlay],
-  );
-
-  // Клавиатурные сочетания редактора маршрута (вне полей ввода и диалогов):
-  // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y — отмена/повтор; Delete/Backspace — снятие выделенного действия (#633).
-  useEffect(() => {
-    if (!editable) return;
-    const handler = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
-      if (document.querySelector('[role="dialog"]')) return;
-      if (event.ctrlKey || event.metaKey) {
-        const key = event.key.toLowerCase();
-        if (key === 'z' && !event.shiftKey) {
-          event.preventDefault();
-          useRouteDocStore.getState().undo();
-        } else if ((key === 'z' && event.shiftKey) || key === 'y') {
-          event.preventDefault();
-          useRouteDocStore.getState().redo();
-        }
-        return;
-      }
-      if (event.key !== 'Delete' && event.key !== 'Backspace') return;
-      const sel = useRouteDocStore.getState().selection;
-      if (sel?.kind !== 'action') return;
-      event.preventDefault();
-      useRouteDocStore.getState().removeAction(sel.id);
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [editable]);
+  const { onConnect, onReconnect, isValidConnection, onDelete } = useRouteCanvasMutations(overlay);
+  useRouteCanvasHotkeys(editable);
 
   const controls = editable ? (
     <RouteCanvasControls
@@ -324,16 +230,37 @@ export function RouteCanvas({
           : undefined
       }
       onEdgeClick={(_event, edge) => {
+        setEdgeMenu(null);
         if (overlay?.onEdgeClick?.(edge)) return void useRouteDocStore.getState().select(null);
         overlay?.onClearSelection?.();
         if (edge.id !== START_EDGE_ID)
           useRouteDocStore.getState().select({ kind: 'transition', id: edge.id });
       }}
+      onEdgeContextMenu={
+        editable
+          ? (event, edge) => {
+              if (edge.id === START_EDGE_ID) return;
+              event.preventDefault();
+              if (overlay?.ownsEdge(edge.id)) openOverlayCurveMenu(edge, event);
+              else openTransitionCurveMenu(edge.id, event);
+            }
+          : undefined
+      }
       onPaneClick={() => {
+        setEdgeMenu(null);
         overlay?.onClearSelection?.();
         useRouteDocStore.getState().select(null);
       }}
       controls={controls}
-    />
+    >
+      <EdgeCurveContextMenu
+        menu={edgeMenu}
+        onSelectCurve={(edgeId, curve) => {
+          if (overlay?.ownsEdge(edgeId)) overlay.onEdgeCurve?.(edgeId, curve);
+          else useRouteDocStore.getState().setEdgeCurve(edgeId, curve);
+        }}
+        onClose={() => setEdgeMenu(null)}
+      />
+    </FlowCanvas>
   );
 }

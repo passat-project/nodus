@@ -6,10 +6,11 @@ import {
   type Edge,
   type EdgeProps,
 } from '@xyflow/react';
-import type { FlowPoint, TransitionDisplay } from '@nodus/contracts';
+import type { FlowEdgeCurve, FlowPoint, TransitionDisplay } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { bezierEdgeGeometry } from './edge-bezier.js';
 import { pointAt, projectT, roundedPath } from './edge-geometry.js';
 import { resolveEdgePoints } from './edge-waypoints.js';
 import { sideOfPosition } from './flow-handles.js';
@@ -28,9 +29,13 @@ export interface TransitionEdgeData extends Record<string, unknown> {
   shift: number;
   /** Ручные промежуточные вершины ортогональной ломаной (#1378). */
   waypoints?: readonly FlowPoint[];
+  /** Режим отображения линии: прямые углы (`orthogonal`) или плавная дуга Безье (`bezier`, #1389). */
+  curve?: FlowEdgeCurve;
   /** Приглушение («Схема маршрута»: кнопка недоступна пользователю). */
   dim?: boolean;
   onSelect?: () => void;
+  /** ПКМ по чипу подписи открывает то же меню режима отображения связи (#1389). */
+  onContextMenu?: (event: React.MouseEvent) => void;
   /** Перетаскивание подписи (только редактор): t на отпускании. */
   onLabelT?: (t: number) => void;
   /** Свободный участок отодвинули (устаревший колбэк — сохраняем совместимость). */
@@ -73,24 +78,35 @@ export const TransitionEdge = memo(function TransitionEdge({
   const offset = data?.offset ?? 24;
   const shift = data?.shift ?? 0;
   const waypoints = data?.waypoints;
+  const isBezier = data?.curve === 'bezier';
   const sSide = sideOfPosition(sourcePosition);
   const dSide = sideOfPosition(targetPosition);
 
   const basePoints = useMemo(
     () =>
-      resolveEdgePoints({ x: sourceX, y: sourceY }, sSide, { x: targetX, y: targetY }, dSide, {
-        offset,
-        shift,
-        waypoints,
-      }),
-    [sourceX, sourceY, targetX, targetY, sSide, dSide, offset, shift, waypoints],
+      isBezier
+        ? []
+        : resolveEdgePoints({ x: sourceX, y: sourceY }, sSide, { x: targetX, y: targetY }, dSide, {
+            offset,
+            shift,
+            waypoints,
+          }),
+    [isBezier, sourceX, sourceY, targetX, targetY, sSide, dSide, offset, shift, waypoints],
+  );
+
+  const bezier = useMemo(
+    () =>
+      isBezier
+        ? bezierEdgeGeometry({ x: sourceX, y: sourceY }, sSide, { x: targetX, y: targetY }, dSide)
+        : null,
+    [isBezier, sourceX, sourceY, targetX, targetY, sSide, dSide],
   );
 
   const { activePoints, segments, handlersForSegment } = useEdgeSegmentDrag({
     points: basePoints,
     sSide,
     dSide,
-    selected,
+    selected: isBezier ? false : selected,
     onWaypoints: data?.onWaypoints,
   });
 
@@ -100,16 +116,17 @@ export const TransitionEdge = memo(function TransitionEdge({
   const suppressClick = useRef(false);
 
   const classes = displayClasses(display);
-  const label = pointAt(activePoints, dragT ?? data?.labelT ?? 0.5);
+  const curvePoints = bezier ? bezier.points : activePoints;
+  const label = pointAt(curvePoints, dragT ?? data?.labelT ?? 0.5);
   const onLabelT = data?.onLabelT;
   const tAt = (event: React.PointerEvent) =>
-    projectT(activePoints, screenToFlowPosition({ x: event.clientX, y: event.clientY }));
+    projectT(curvePoints, screenToFlowPosition({ x: event.clientX, y: event.clientY }));
 
   return (
     <>
       <BaseEdge
         id={id}
-        path={roundedPath(activePoints)}
+        path={bezier ? bezier.path : roundedPath(activePoints)}
         markerEnd={markerEnd}
         interactionWidth={18}
         className={cn(classes.line, selected && 'flow-edge-selected', data?.dim && 'opacity-40')}
@@ -176,6 +193,12 @@ export const TransitionEdge = memo(function TransitionEdge({
                 return;
               }
               data?.onSelect?.();
+            }}
+            onContextMenu={(event) => {
+              if (!data?.onContextMenu) return;
+              event.preventDefault();
+              event.stopPropagation();
+              data.onContextMenu(event);
             }}
           >
             {name}

@@ -1,6 +1,10 @@
 import { z } from 'zod';
 
-import { flowHandleIdSchema, flowPointSchema } from '../workflows/workflow-document.schemas.js';
+import {
+  flowEdgeCurveSchema,
+  flowHandleIdSchema,
+  flowPointSchema,
+} from '../workflows/workflow-document.schemas.js';
 import {
   PROJECT_SCHEME_AREA_SIZE,
   PROJECT_SCHEME_LIMITS,
@@ -56,6 +60,7 @@ export const projectSchemeEdgeLayoutSchema = z
     offset: z.number().int().min(0).max(400).nullable().optional(),
     shift: z.number().int().min(-2000).max(2000).nullable().optional(),
     waypoints: z.array(flowPointSchema).max(20).nullable().optional(),
+    curve: flowEdgeCurveSchema.nullable().optional(),
   })
   .strict();
 export type ProjectSchemeEdgeLayout = z.infer<typeof projectSchemeEdgeLayoutSchema>;
@@ -187,6 +192,7 @@ export function extractProjectSchemeLayoutPatch(
     if (canonicalJson(edge.waypoints ?? null) !== canonicalJson(base.waypoints ?? null)) {
       patch.waypoints = edge.waypoints ?? null;
     }
+    if ((edge.curve ?? null) !== (base.curve ?? null)) patch.curve = edge.curve ?? null;
     if (Object.keys(patch).length > 0) edges[edge.id] = patch;
   }
 
@@ -257,6 +263,10 @@ export function mergeProjectSchemeLayout(
     if (p.waypoints !== undefined) {
       if (p.waypoints === null || p.waypoints.length === 0) delete next.waypoints;
       else next.waypoints = p.waypoints;
+    }
+    if (p.curve !== undefined) {
+      if (p.curve === null || p.curve === 'orthogonal') delete next.curve;
+      else next.curve = p.curve;
     }
     return next;
   });

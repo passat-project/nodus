@@ -1,4 +1,5 @@
 import type {
+  FlowEdgeCurve,
   FlowHandleId,
   FlowPoint,
   TransitionDisplay,
@@ -198,6 +199,15 @@ export function setEdgeWaypoints(
   return withTransitionLayout(doc, id, {
     waypoints: clean.length > 0 ? clean : undefined,
   });
+}
+
+/** Режим отображения линии стрелки (`orthogonal` по умолчанию / `bezier` — плавная дуга, #1389). */
+export function setEdgeCurve(
+  doc: WorkflowDraftDocument,
+  id: string,
+  curve: FlowEdgeCurve,
+): WorkflowDraftDocument {
+  return withTransitionLayout(doc, id, { curve: curve === 'bezier' ? 'bezier' : undefined });
 }
 
 /** «Можно перейти из любого статуса»: вкл — кнопка с именем статуса, выкл —

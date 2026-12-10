@@ -66,6 +66,7 @@ export interface FlowCanvasProps {
   onNodeDoubleClick?: NodeMouseHandler<Node>;
   onNodeContextMenu?: NodeMouseHandler<Node>;
   onEdgeClick?: (event: React.MouseEvent, edge: Edge) => void;
+  onEdgeContextMenu?: (event: React.MouseEvent, edge: Edge) => void;
   onPaneClick?: () => void;
   /** Дополнительные типы узлов поверх базовых (`status`/`start`/`any`), напр. для схемы проекта (#38). */
   extraNodeTypes?: NodeTypes;
@@ -241,6 +242,7 @@ export function FlowCanvas({
   onNodeDoubleClick,
   onNodeContextMenu,
   onEdgeClick,
+  onEdgeContextMenu,
   onPaneClick,
   extraNodeTypes,
   extraEdgeTypes,
@@ -295,6 +297,7 @@ export function FlowCanvas({
           onNodeDoubleClick={onNodeDoubleClick}
           onNodeContextMenu={onNodeContextMenu}
           onEdgeClick={onEdgeClick}
+          onEdgeContextMenu={onEdgeContextMenu}
           onPaneClick={onPaneClick}
           nodesDraggable={interactive}
           nodesConnectable={interactive}

@@ -281,5 +281,11 @@ describe('buildConnectedSchemeEdge', () => {
     expect(cleared.edges[0]?.waypoints).toBeUndefined();
     expect(cleared.edges[0]?.shift).toBeUndefined();
     expect(cleared.edges[0]?.offset).toBeUndefined();
+
+    // Переключение режима отображения связи (`bezier` ↔ `orthogonal`, #1389).
+    const curved = patchSchemeEdgeLayout(cleared, 'e1', { curve: 'bezier' });
+    expect(curved.edges[0]?.curve).toBe('bezier');
+    const backToOrtho = patchSchemeEdgeLayout(curved, 'e1', { curve: 'orthogonal' });
+    expect(backToOrtho.edges[0]?.curve).toBeUndefined();
   });
 });

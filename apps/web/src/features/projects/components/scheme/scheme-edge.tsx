@@ -6,10 +6,11 @@ import {
   type Edge,
   type EdgeProps,
 } from '@xyflow/react';
-import type { FlowPoint, StageColor } from '@nodus/contracts';
+import type { FlowEdgeCurve, FlowPoint, StageColor } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { bezierEdgeGeometry } from '../../../../shared/flow/edge-bezier.js';
 import { pointAt, projectT, roundedPath } from '../../../../shared/flow/edge-geometry.js';
 import { resolveEdgePoints } from '../../../../shared/flow/edge-waypoints.js';
 import { sideOfPosition } from '../../../../shared/flow/flow-handles.js';
@@ -35,8 +36,12 @@ export interface SchemeEdgeData extends Record<string, unknown> {
   shift?: number;
   /** Ручные промежуточные вершины ортогональной ломаной (#1378). */
   waypoints?: readonly FlowPoint[];
+  /** Режим отображения линии: прямые углы (`orthogonal`) или плавная дуга Безье (`bezier`, #1389). */
+  curve?: FlowEdgeCurve;
   /** Выбор связи по клику на чип подписи. */
   onSelect?: () => void;
+  /** ПКМ по чипу подписи открывает меню выбора режима отображения связи (#1389). */
+  onContextMenu?: (event: React.MouseEvent) => void;
   /** Перетаскивание чипа подписи вдоль кривой (только редактор). */
   onLabelT?: (t: number) => void;
   /** Перетаскивание свободного участка излома (устаревший колбэк — совместимость). */
@@ -73,24 +78,35 @@ export const SchemeEdge = memo(function SchemeEdge({
   const offset = data?.offset ?? 24;
   const shift = data?.shift ?? 0;
   const waypoints = data?.waypoints;
+  const isBezier = data?.curve === 'bezier';
   const sSide = sideOfPosition(sourcePosition);
   const dSide = sideOfPosition(targetPosition);
 
   const basePoints = useMemo(
     () =>
-      resolveEdgePoints({ x: sourceX, y: sourceY }, sSide, { x: targetX, y: targetY }, dSide, {
-        offset,
-        shift,
-        waypoints,
-      }),
-    [sourceX, sourceY, targetX, targetY, sSide, dSide, offset, shift, waypoints],
+      isBezier
+        ? []
+        : resolveEdgePoints({ x: sourceX, y: sourceY }, sSide, { x: targetX, y: targetY }, dSide, {
+            offset,
+            shift,
+            waypoints,
+          }),
+    [isBezier, sourceX, sourceY, targetX, targetY, sSide, dSide, offset, shift, waypoints],
+  );
+
+  const bezier = useMemo(
+    () =>
+      isBezier
+        ? bezierEdgeGeometry({ x: sourceX, y: sourceY }, sSide, { x: targetX, y: targetY }, dSide)
+        : null,
+    [isBezier, sourceX, sourceY, targetX, targetY, sSide, dSide],
   );
 
   const { activePoints, segments, handlersForSegment } = useEdgeSegmentDrag({
     points: basePoints,
     sSide,
     dSide,
-    selected,
+    selected: isBezier ? false : selected,
     onWaypoints: data?.onWaypoints,
   });
 
@@ -99,16 +115,17 @@ export const SchemeEdge = memo(function SchemeEdge({
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const suppressClick = useRef(false);
 
-  const labelPos = pointAt(activePoints, dragT ?? data?.labelT ?? 0.5);
+  const curvePoints = bezier ? bezier.points : activePoints;
+  const labelPos = pointAt(curvePoints, dragT ?? data?.labelT ?? 0.5);
   const onLabelT = data?.onLabelT;
   const tAt = (event: React.PointerEvent) =>
-    projectT(activePoints, screenToFlowPosition({ x: event.clientX, y: event.clientY }));
+    projectT(curvePoints, screenToFlowPosition({ x: event.clientX, y: event.clientY }));
 
   return (
     <>
       <BaseEdge
         id={id}
-        path={roundedPath(activePoints)}
+        path={bezier ? bezier.path : roundedPath(activePoints)}
         markerEnd={markerEnd}
         interactionWidth={18}
         className={cn(
@@ -181,6 +198,12 @@ export const SchemeEdge = memo(function SchemeEdge({
                 return;
               }
               data?.onSelect?.();
+            }}
+            onContextMenu={(event) => {
+              if (!data?.onContextMenu) return;
+              event.preventDefault();
+              event.stopPropagation();
+              data.onContextMenu(event);
             }}
           >
             {data?.stageColor ? (

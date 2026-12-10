@@ -85,15 +85,24 @@ describe('project-scheme-layout (#1376)', () => {
       ...base,
       areas: [{ ...base.areas[0]!, position: { x: 220, y: 140 } }],
       cards: [{ ...base.cards[0]!, position: { x: 44, y: 80 } }],
-      edges: [{ ...base.edges[0]!, waypoints: [{ x: 150, y: 60 }] }],
+      edges: [{ ...base.edges[0]!, waypoints: [{ x: 150, y: 60 }], curve: 'bezier' }],
     };
     const patch = extractProjectSchemeLayoutPatch(moved, base);
     expect(patch).toEqual({
       areas: { a1: { position: { x: 220, y: 140 } } },
       cards: { c1: { position: { x: 44, y: 80 } } },
-      edges: { e1: { waypoints: [{ x: 150, y: 60 }] } },
+      edges: { e1: { waypoints: [{ x: 150, y: 60 }], curve: 'bezier' } },
     });
     expect(projectSchemeLayoutPatchSchema.safeParse(patch).success).toBe(true);
+    const mergedBezier = mergeProjectSchemeLayout(base, patch!);
+    expect(mergedBezier.edges[0]?.curve).toBe('bezier');
+    expect(
+      mergeProjectSchemeLayout(mergedBezier, {
+        areas: {},
+        cards: {},
+        edges: { e1: { curve: 'orthogonal' } },
+      }).edges[0]?.curve,
+    ).toBeUndefined();
 
     // Если карточка сменила areaId — её новая позиция НЕ уезжает отдельным layout-патчем.
     const movedOut: ProjectSchemeDocument = {

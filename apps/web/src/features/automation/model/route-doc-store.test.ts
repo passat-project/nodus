@@ -513,4 +513,17 @@ describe('route-doc-store: рабочая копия маршрута (#378)', (
       setCurrentUserId(null);
     }
   });
+
+  it('setEdgeCurve переключает режим линии перехода в layout без dirty и поддерживает undo (#1389)', () => {
+    const store = freshStore();
+    const id = '00000000-0000-4000-8000-000000000011';
+    store.getState().setEdgeCurve(id, 'bezier');
+    expect(store.getState().document.layout?.transitions[id]?.curve).toBe('bezier');
+    expect(store.getState().dirty).toBe(false);
+
+    store.getState().setEdgeCurve(id, 'orthogonal');
+    expect(store.getState().document.layout?.transitions[id]?.curve).toBeUndefined();
+    store.getState().undo();
+    expect(store.getState().document.layout?.transitions[id]?.curve).toBe('bezier');
+  });
 });

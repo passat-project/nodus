@@ -1,5 +1,6 @@
 import type { Connection, Edge, EdgeTypes, Node, NodeTypes, XYPosition } from '@xyflow/react';
 import type {
+  FlowEdgeCurve,
   ProjectSchemeDocument,
   ProjectSchemeProblem,
   WorkflowDocument,
@@ -11,6 +12,7 @@ import { deleteSchemeAreas } from './scheme-area-geometry.js';
 import {
   applySchemeNodePosition,
   buildConnectedSchemeEdge,
+  patchSchemeEdgeLayout,
   reconnectSchemeEdge,
   resolveSchemeEdgeSelection,
   resolveSchemeNodeSelection,
@@ -170,6 +172,15 @@ export function buildSchemeCanvasOverlay(params: {
       if (!next) return false;
       setSelected(next);
       return true;
+    },
+    edgeCurveOf: (edgeId: string): FlowEdgeCurve => {
+      const id = edgeId.startsWith('edge:') ? edgeId.slice(5) : edgeId;
+      return draft.edges.find((e) => e.id === id)?.curve === 'bezier' ? 'bezier' : 'orthogonal';
+    },
+    onEdgeCurve: (edgeId: string, curve: FlowEdgeCurve) => {
+      if (readOnly) return;
+      const id = edgeId.startsWith('edge:') ? edgeId.slice(5) : edgeId;
+      setDraft((prev) => patchSchemeEdgeLayout(prev, id, { curve }));
     },
     isValidConnection: (c: Edge | Connection): boolean | null => {
       const srcCard = Boolean(c.source?.startsWith('card:'));

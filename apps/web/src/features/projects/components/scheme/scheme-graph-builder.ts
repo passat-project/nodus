@@ -54,6 +54,7 @@ export interface ProjectSchemeGraphParams {
   onEdgeLabelT?: (edgeId: string, t: number) => void;
   onEdgeBend?: (edgeId: string, param: 'shift' | 'offset', value: number | null) => void;
   onEdgeWaypoints?: (edgeId: string, waypoints: readonly FlowPoint[] | null) => void;
+  onEdgeContextMenu?: (edgeId: string, event: React.MouseEvent) => void;
 }
 
 /**
@@ -114,6 +115,7 @@ export function buildProjectSchemeOverlayGraph(params: ProjectSchemeGraphParams)
     onEdgeLabelT: params.onEdgeLabelT,
     onEdgeBend: params.onEdgeBend,
     onEdgeWaypoints: params.onEdgeWaypoints,
+    onEdgeContextMenu: params.onEdgeContextMenu,
   });
 
   for (const area of params.scheme.areas) {

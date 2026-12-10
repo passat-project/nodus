@@ -2,6 +2,7 @@
 import { create } from 'zustand';
 import type {
   CreationForm,
+  FlowEdgeCurve,
   FlowPoint,
   TaskSystemState,
   WorkflowDetail,
@@ -115,6 +116,8 @@ interface RouteDocState extends RouteDocActionOps, RouteDocRuleOps {
   setEdgeBend: (id: string, param: 'shift' | 'offset', value: number | null) => void;
   /** Ручные изломы ломаной стрелки (`null` — сброс в авто, #1378). */
   setEdgeWaypoints: (id: string, waypoints: readonly FlowPoint[] | null) => void;
+  /** Режим отображения линии стрелки (`orthogonal` / `bezier`, #1389). */
+  setEdgeCurve: (id: string, curve: FlowEdgeCurve) => void;
   /** «Можно перейти из любого статуса» в настройках статуса. */
   toggleAny: (stageId: string, on: boolean) => void;
   /** Удаление выделенного с холста (Delete) — одним шагом. */
@@ -432,6 +435,8 @@ export function createRouteDocStore(workflowId: string) {
 
       setEdgeWaypoints: (id, waypoints) =>
         commit(ops.setEdgeWaypoints(get().document, id, waypoints)),
+
+      setEdgeCurve: (id, curve) => commit(ops.setEdgeCurve(get().document, id, curve)),
 
       toggleAny: (stageId, on) => {
         const result = ops.toggleAny(get().document, stageId, on);

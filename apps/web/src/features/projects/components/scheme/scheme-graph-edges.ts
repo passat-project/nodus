@@ -55,6 +55,7 @@ export function buildSchemeOverlayEdges(params: {
   onEdgeLabelT?: (edgeId: string, t: number) => void;
   onEdgeBend?: (edgeId: string, param: 'shift' | 'offset', value: number | null) => void;
   onEdgeWaypoints?: (edgeId: string, waypoints: readonly FlowPoint[] | null) => void;
+  onEdgeContextMenu?: (edgeId: string, event: React.MouseEvent) => void;
 }): BuiltSchemeEdgesResult {
   const {
     scheme,
@@ -72,6 +73,7 @@ export function buildSchemeOverlayEdges(params: {
     onEdgeLabelT,
     onEdgeBend,
     onEdgeWaypoints,
+    onEdgeContextMenu,
   } = params;
 
   const edges: Edge[] = [];
@@ -197,7 +199,10 @@ export function buildSchemeOverlayEdges(params: {
       offset: edge.offset ?? 24,
       shift: edge.shift ?? 0,
       waypoints: edge.waypoints,
+      curve: edge.curve,
       onSelect: onSelectEdge ? () => onSelectEdge(edge.id) : undefined,
+      onContextMenu:
+        !readOnly && onEdgeContextMenu ? (event) => onEdgeContextMenu(edge.id, event) : undefined,
       onLabelT: !readOnly && onEdgeLabelT ? (t) => onEdgeLabelT(edge.id, t) : undefined,
       onBend: !readOnly && onEdgeBend ? (param, val) => onEdgeBend(edge.id, param, val) : undefined,
       onWaypoints:

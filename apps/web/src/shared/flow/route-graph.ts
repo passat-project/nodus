@@ -42,6 +42,8 @@ export interface RouteGraphOptions {
   onBend?: (transitionId: string, param: 'shift' | 'offset', value: number | null) => void;
   /** Ручные изломы ломаной обновлены (`null` — сброс в авто, #1378). */
   onWaypoints?: (transitionId: string, waypoints: FlowPoint[] | null) => void;
+  /** ПКМ по чипу подписи стрелки открывает меню выбора режима отображения (#1389). */
+  onEdgeContextMenu?: (transitionId: string, event: React.MouseEvent) => void;
 }
 
 export function buildRouteGraph(
@@ -182,8 +184,12 @@ export function buildRouteGraph(
         offset,
         shift,
         waypoints: doc.layout?.transitions[t.id]?.waypoints,
+        curve: doc.layout?.transitions[t.id]?.curve,
         dim: options.highlightedTransitionIds ? !options.highlightedTransitionIds.has(t.id) : false,
         onSelect: options.onSelectTransition ? () => options.onSelectTransition!(t.id) : undefined,
+        onContextMenu: options.onEdgeContextMenu
+          ? (event) => options.onEdgeContextMenu!(t.id, event)
+          : undefined,
         onLabelT: options.onLabelT ? (value) => options.onLabelT!(t.id, value) : undefined,
         onBend: options.onBend ? (param, value) => options.onBend!(t.id, param, value) : undefined,
         onWaypoints: options.onWaypoints ? (value) => options.onWaypoints!(t.id, value) : undefined,

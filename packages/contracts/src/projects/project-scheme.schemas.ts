@@ -2,7 +2,11 @@ import { z } from 'zod';
 
 import { customFieldKeySchema } from '../custom-fields/custom-field-key.js';
 import { formulaNodeSchema, formulaRelationKindSchema } from '../custom-fields/formula.js';
-import { flowHandleIdSchema, flowPointSchema } from '../workflows/workflow-document.schemas.js';
+import {
+  flowEdgeCurveSchema,
+  flowHandleIdSchema,
+  flowPointSchema,
+} from '../workflows/workflow-document.schemas.js';
 import {
   STEP_LIMITS,
   stepConditionSchema,
@@ -267,6 +271,8 @@ export const projectSchemeEdgeSchema = z
     shift: z.number().int().min(-2000).max(2000).optional(),
     /** Ручные промежуточные вершины ортогональной ломаной (без концов `src`/`dst`, #1378). */
     waypoints: z.array(flowPointSchema).max(20).optional(),
+    /** Режим отображения линии связи (`orthogonal` по умолчанию / `bezier` — плавная дуга, #1389). */
+    curve: flowEdgeCurveSchema.optional(),
   })
   .strict();
 export type ProjectSchemeEdge = z.infer<typeof projectSchemeEdgeSchema>;

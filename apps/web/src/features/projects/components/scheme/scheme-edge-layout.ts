@@ -1,6 +1,11 @@
-import type { FlowPoint, ProjectSchemeDocument, PublishWorkflowResult } from '@nodus/contracts';
+import type {
+  FlowEdgeCurve,
+  FlowPoint,
+  ProjectSchemeDocument,
+  PublishWorkflowResult,
+} from '@nodus/contracts';
 
-/** Обновляет геометрию оформления связи схемы (`labelT`, `shift`, `offset`, `waypoints`). */
+/** Обновляет геометрию оформления связи схемы (`labelT`, `shift`, `offset`, `waypoints`, `curve`). */
 export function patchSchemeEdgeLayout(
   scheme: ProjectSchemeDocument,
   edgeId: string,
@@ -9,6 +14,7 @@ export function patchSchemeEdgeLayout(
     shift?: number | null;
     offset?: number | null;
     waypoints?: readonly FlowPoint[] | null;
+    curve?: FlowEdgeCurve | null;
   },
 ): ProjectSchemeDocument {
   return {
@@ -37,6 +43,10 @@ export function patchSchemeEdgeLayout(
           .map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) }));
         if (clean.length > 0) next.waypoints = clean;
         else delete next.waypoints;
+      }
+      if (patch.curve !== undefined) {
+        if (patch.curve === null || patch.curve === 'orthogonal') delete next.curve;
+        else next.curve = patch.curve;
       }
       return next;
     }),
