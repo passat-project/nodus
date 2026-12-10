@@ -64,6 +64,8 @@ export interface WorkflowCheckOptions {
   /** Живые сотрудники — пресеты «ответственный/соисполнители/наблюдатели» и
    *  владельцы правил (#448). */
   activeUserIds?: ReadonlySet<string>;
+  /** Живые и допустимые по `creationScope` проекты — пресет поля «Проект» (#1390). */
+  activeProjectIds?: ReadonlySet<string>;
   /** Имена статусов других опубликованных маршрутов (#430), уже без
    *  текущего маршрута: для warning-ов `stage_name_shared` и
    *  `stage_name_similar`. Без факта проверки имён пропускаются. */
@@ -364,6 +366,7 @@ export function checkWorkflowDocument(
         definitions: opts.definitions,
         projectsAvailable: opts.projectsAvailable,
         activeUserIds: opts.activeUserIds,
+        activeProjectIds: opts.activeProjectIds,
       }),
     );
   }

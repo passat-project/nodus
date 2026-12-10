@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { customFieldKey, type CreationForm, type CustomFieldDefinition } from '@nodus/contracts';
+import {
+  customFieldKey,
+  normalizeTypeConfig,
+  type CreationForm,
+  type CustomFieldDefinition,
+  type ProcessType,
+} from '@nodus/contracts';
 
-import { authorDepartmentPrefill } from './task-create-window-model.js';
+import { emptyDraft } from './task-create-draft.js';
+import {
+  authorDepartmentPrefill,
+  computeTaskCreateState,
+  resolveEffectiveProjectContext,
+} from './task-create-window-model.js';
 
 /** Предзаполнение атрибутов подразделения автора в окне создания задачи (#437). */
 describe('authorDepartmentPrefill', () => {
@@ -41,5 +52,83 @@ describe('authorDepartmentPrefill', () => {
       chips: [],
     };
     expect(authorDepartmentPrefill(hiddenForm, [deptField], 'dep-42')).toEqual({});
+  });
+});
+
+describe('computeTaskCreateState и resolveEffectiveProjectContext со скрытым пресетом project (#1390)', () => {
+  const PROJECT_A = '11111111-1111-4111-8111-111111111111';
+  const PROJECT_B = '22222222-2222-4222-8222-222222222222';
+  const hiddenProjectType = {
+    id: 'type-overtime',
+    code: 'overtime',
+    name: 'Переработка',
+    category: 'task',
+    config: normalizeTypeConfig({
+      creation: { excludedProjectTypeIds: [], folderKindId: null, withoutProject: false },
+    }),
+    creationForm: {
+      fields: [{ key: 'project', label: null, required: false, preset: '' }],
+      chips: [],
+    },
+  } as unknown as ProcessType;
+
+  it('не блокирует «Создать» (missingProject=false), когда проект задан скрытым пресетом', () => {
+    const initial = emptyDraft({ title: 'Заявка' });
+    const state = computeTaskCreateState({
+      shownType: hiddenProjectType,
+      form: hiddenProjectType.creationForm!,
+      draft: initial,
+      initial,
+      autoTypeId: null,
+      fieldDefs: [],
+      invalidKeys: new Set(),
+      structureRequired: false,
+      structureLoading: false,
+      preview: false,
+      companyTimezone: 'Europe/Minsk',
+    });
+    expect(state.canSubmit).toBe(true);
+    expect(state.missingCount).toBe(0);
+    expect(state.missingText).toBe('');
+  });
+
+  it('resolveEffectiveProjectContext отделяет чужой prefill.projectId от скрытого пресета', () => {
+    const maskedForm: CreationForm = {
+      fields: [{ key: 'project', label: null, required: false, preset: '' }],
+      chips: [],
+    };
+    const busyStructure = {
+      nodes: [{ id: 'n1', kindId: null }],
+      loading: false,
+      required: true,
+      visible: true,
+    } as never;
+    expect(resolveEffectiveProjectContext(maskedForm, PROJECT_A, busyStructure)).toMatchObject({
+      formulaProjectId: null,
+      structureMatchesProject: false,
+      shownStructure: { required: false, visible: false },
+    });
+
+    const knownForm: CreationForm = {
+      fields: [{ key: 'project', label: null, required: false, preset: PROJECT_B }],
+      chips: [],
+    };
+    expect(resolveEffectiveProjectContext(knownForm, PROJECT_A, busyStructure)).toMatchObject({
+      formulaProjectId: PROJECT_B,
+      structureMatchesProject: false,
+      shownStructure: { required: false, visible: false },
+    });
+    expect(resolveEffectiveProjectContext(knownForm, PROJECT_B, busyStructure)).toMatchObject({
+      formulaProjectId: PROJECT_B,
+      structureMatchesProject: true,
+      shownStructure: busyStructure,
+    });
+
+    const normalForm: CreationForm = { fields: [], chips: [] };
+    expect(resolveEffectiveProjectContext(normalForm, PROJECT_A, busyStructure)).toMatchObject({
+      formulaProjectId: PROJECT_A,
+      structureMatchesProject: true,
+      shownStructure: busyStructure,
+    });
   });
 });

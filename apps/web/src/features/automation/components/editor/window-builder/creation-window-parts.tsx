@@ -73,6 +73,7 @@ export function CreationFieldSettings({
   hostKind,
   readOnly,
   requiredHint,
+  excludedProjectTypeIds,
   onFormula,
   onRequired,
   onMinDate,
@@ -85,6 +86,8 @@ export function CreationFieldSettings({
   hostKind: 'task' | 'letter';
   readOnly: boolean;
   requiredHint: string;
+  /** Типы проектов, исключённые в «Где создаётся» этого типа процесса (#1390). */
+  excludedProjectTypeIds?: readonly string[];
   onFormula: (formula: FormulaNode | null) => void;
   onRequired: (required: boolean) => void;
   onMinDate: (minDate: CreationExtra['minDate']) => void;
@@ -133,6 +136,7 @@ export function CreationFieldSettings({
             value={field.extra.preset === '' ? undefined : field.extra.preset}
             invalid={false}
             label={c.preset}
+            excludedProjectTypeIds={excludedProjectTypeIds}
             onChange={(value) => onPreset((value ?? initialPreset(key)) as CreationExtra['preset'])}
           />
         </PanelField>

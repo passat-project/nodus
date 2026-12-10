@@ -43,14 +43,38 @@ export function PreviewSwitchPill() {
  * как у всех остальных полей окна), для `file` — кнопка прикрепления файла.
  * `span`, а не `div`: превью живёт внутри кнопки «Настроить поле».
  */
-export function PreviewControl({ kind, height }: { kind: PreviewKind; height?: FormHeight }) {
+export function PreviewControl({
+  kind,
+  height,
+  hidden = false,
+  valueText,
+  emptyText,
+}: {
+  kind: PreviewKind;
+  height?: FormHeight;
+  /** Скрытое поле с предустановленным значением: пунктирная рамка и мягкий фон (#1390). */
+  hidden?: boolean;
+  /** Текст скрытого значения для показа прямо в превью на листе. */
+  valueText?: string | null;
+  /** Заглушка, когда скрытое значение ещё не выбрано. */
+  emptyText?: string | null;
+}) {
+  const hiddenClass = hidden ? 'border-dashed bg-muted/30' : undefined;
+  const shownText = valueText ?? emptyText ?? null;
+  const hasValue = Boolean(valueText);
+
   if (kind === 'toggle') {
     return (
       <span
         aria-hidden
-        className="flex h-8 w-full min-w-0 items-center justify-between rounded-lg border border-input px-2.5 text-sm text-muted-foreground dark:bg-transparent"
+        className={cn(
+          'flex h-8 w-full min-w-0 items-center justify-between rounded-lg border border-input px-2.5 text-sm text-muted-foreground dark:bg-transparent',
+          hiddenClass,
+        )}
       >
-        <span>{ui.customFields.value.no}</span>
+        <span className={cn('truncate', hasValue && 'text-foreground')}>
+          {shownText ?? ui.customFields.value.no}
+        </span>
         <PreviewSwitchPill />
       </span>
     );
@@ -59,7 +83,10 @@ export function PreviewControl({ kind, height }: { kind: PreviewKind; height?: F
     return (
       <span
         aria-hidden
-        className="inline-flex h-8 w-fit items-center gap-2 rounded-lg border border-input px-3 text-xs font-medium text-muted-foreground"
+        className={cn(
+          'inline-flex h-8 w-fit items-center gap-2 rounded-lg border border-input px-3 text-xs font-medium text-muted-foreground',
+          hiddenClass,
+        )}
       >
         <Upload className="size-3.5 shrink-0" strokeWidth={1.75} />
         <span>{ui.chat.attachFile}</span>
@@ -71,13 +98,28 @@ export function PreviewControl({ kind, height }: { kind: PreviewKind; height?: F
     <span
       aria-hidden
       className={cn(
-        'flex w-full min-w-0 justify-end rounded-lg border border-input px-2.5 dark:bg-transparent',
+        'flex w-full min-w-0 gap-2 rounded-lg border border-input px-2.5 dark:bg-transparent',
+        shownText ? 'justify-between' : 'justify-end',
         kind === 'text'
           ? cn(HEIGHT_CLASS[height ?? 'lines'], 'items-start pt-2')
           : 'h-8 items-center',
+        hiddenClass,
       )}
     >
-      {Icon ? <Icon className="size-3.5 text-muted-foreground" strokeWidth={1.75} /> : null}
+      {shownText ? (
+        <span
+          className={cn(
+            'min-w-0 flex-1 truncate text-sm',
+            hasValue ? 'text-foreground' : 'text-muted-foreground',
+          )}
+          title={shownText}
+        >
+          {shownText}
+        </span>
+      ) : null}
+      {Icon ? (
+        <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+      ) : null}
     </span>
   );
 }

@@ -1,5 +1,10 @@
 import type { CreationScope, ProcessType } from '@nodus/contracts';
-import { typeAllowedInProjectType, typeConfigOf } from '@nodus/contracts';
+import {
+  hasCreationPreset,
+  typeAllowedInProjectType,
+  typeConfigOf,
+  typeCreationFormOf,
+} from '@nodus/contracts';
 
 import { withNode, withType, withValue, type TaskCreateDraft } from './task-create-draft.js';
 
@@ -32,12 +37,18 @@ export function singleProjectOf(
   return allowed.length === 1 ? allowed[0]! : null;
 }
 
-/** Проект, который подставляется сам: тип без проекта и ровно один проект. */
+/** Задан ли у типа задачи скрытый пресет поля «Проект» (включая замаскированный `''`, #1390). */
+function hasProjectPreset(type: ProcessType): boolean {
+  return hasCreationPreset(typeCreationFormOf(type), 'project');
+}
+
+/** Проект, который подставляется сам: тип без проекта, без скрытого пресета и ровно один проект. */
 export function projectForType(
   type: ProcessType,
   projectId: string | undefined,
   projects: readonly ProjectPlaceRef[],
 ): string | null {
+  if (hasProjectPreset(type)) return null;
   const scope = typeConfigOf(type).creation;
   if (scope.withoutProject) return null;
   const only = singleProjectOf(scope, projects);
@@ -46,7 +57,7 @@ export function projectForType(
 
 /**
  * Тип можно предложить в этом месте: проект подходит по типу, «без проекта»
- * разрешено (или проект однозначен), папка — нужного вида, если привязан.
+ * разрешено (или проект однозначен, либо задан скрытым пресетом), папка — нужного вида, если привязан.
  */
 export function typeAllowedAtPlace(
   type: ProcessType,
@@ -59,7 +70,7 @@ export function typeAllowedAtPlace(
     return place.projectTypeId === null || typeAllowedInProjectType(scope, place.projectTypeId);
   }
   if (place.projectTypeId !== null) return typeAllowedInProjectType(scope, place.projectTypeId);
-  if (scope.withoutProject) return true;
+  if (scope.withoutProject || hasProjectPreset(type)) return true;
   return singleProjectOf(scope, projects) !== null;
 }
 

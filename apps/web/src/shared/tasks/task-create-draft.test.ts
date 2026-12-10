@@ -132,4 +132,35 @@ describe('buildCreateBody — ссылка-связка из сообщения 
       'Задача создана на основе сообщения:\n\nСообщение в чате: http://localhost:5173/chat/a?message=b',
     );
   });
+
+  it('при скрытом пресете project не пробрасывает чужой projectId и nodeId (#1390)', async () => {
+    const { buildCreateBody } = await import('./task-create-draft.js');
+    const PROJECT_A = '11111111-1111-4111-8111-111111111111';
+    const PROJECT_B = '22222222-2222-4222-8222-222222222222';
+    const NODE_A = '33333333-3333-4333-8333-333333333333';
+    const maskedForm: CreationForm = {
+      fields: [{ key: 'project', label: null, required: false, preset: '' }],
+      chips: [],
+    };
+    const body = buildCreateBody(
+      { ...emptyDraft({ projectId: PROJECT_A, nodeId: NODE_A }), title: 'Переработка' },
+      { projectId: PROJECT_A, nodeId: NODE_A },
+      maskedForm,
+    );
+    expect(body.projectId).toBeUndefined();
+    expect(body.nodeId).toBeUndefined();
+
+    // Если известный админу пресет совпадает с проектом входа — nodeId сохраняется.
+    const sameProjectForm: CreationForm = {
+      fields: [{ key: 'project', label: null, required: false, preset: PROJECT_B }],
+      chips: [],
+    };
+    const sameBody = buildCreateBody(
+      { ...emptyDraft({ projectId: PROJECT_B, nodeId: NODE_A }), title: 'Переработка' },
+      { projectId: PROJECT_B, nodeId: NODE_A },
+      sameProjectForm,
+    );
+    expect(sameBody.projectId).toBeUndefined();
+    expect(sameBody.nodeId).toBe(NODE_A);
+  });
 });

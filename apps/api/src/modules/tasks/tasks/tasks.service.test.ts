@@ -146,4 +146,39 @@ describe('TasksService', () => {
       repo.liveAncestorId.mock.invocationCallOrder[0]!,
     );
   });
+
+  it('подзадача со скрытым пресетом другого проекта не наследует nodeId родителя (#1390)', async () => {
+    const { service, repo, catalog, query } = setup();
+    const PROJECT_A = '11111111-1111-4111-8111-111111111111';
+    const PROJECT_B = '22222222-2222-4222-8222-222222222222';
+    const NODE_A = '33333333-3333-4333-8333-333333333333';
+    catalog.resolveType.mockResolvedValue({
+      id: 'type',
+      workflowId: 'wf',
+      category: 'task',
+      name: 'Переработка',
+      creationForm: {
+        fields: [{ key: 'project', label: null, required: false, preset: PROJECT_B }],
+        chips: [],
+      },
+    });
+    query.visibleRow.mockResolvedValue({
+      id: 'parent-1',
+      creatorId: 'alice',
+      assigneeId: 'alice',
+      participants: [],
+      systemState: 'in_progress',
+      projectId: PROJECT_A,
+      nodeId: NODE_A,
+    } as never);
+    await service.create(USER, {
+      title: 'Подзадача',
+      typeId: 'type',
+      parentId: 'parent-1',
+    } as never);
+    expect(repo.create.mock.calls[0]![0]).toMatchObject({
+      projectId: PROJECT_B,
+      nodeId: null,
+    });
+  });
 });

@@ -22,6 +22,8 @@ import {
 } from '@nodus/contracts';
 
 import { projectsAvailable } from '../../../../shared/api/projects-available.js';
+import { useProjectsList } from '../../../../shared/api/projects-list.js';
+import { useActiveUsersList } from '../../../../shared/api/users-list.js';
 import type {
   BuilderBlockOption,
   BuilderFieldInfo,
@@ -37,6 +39,7 @@ import {
   SYSTEM_PREVIEW,
 } from './window-builder/creation-window-parts.js';
 import { creationBlock, creationField, type CreationExtra } from '../../model/creation-builder.js';
+import { presetText } from '../../model/creation-slot-summary.js';
 
 const b = ui.forms.builder;
 const c = ui.automation.creation;
@@ -59,8 +62,19 @@ export function useCreationHost(
   hideTitle = false,
   setHideTitle?: (hidden: boolean) => void,
 ): FormBuilderHost<CreationExtra> {
+  const { data: projectsData } = useProjectsList({ enabled: projectsAvailable() });
+  const { data: usersData } = useActiveUsersList();
   return useMemo(() => {
-    const roleLabels = typeConfigOf(type).card.roleLabels;
+    const config = typeConfigOf(type);
+    const roleLabels = config.card.roleLabels;
+    const excludedProjectTypeIds = config.creation.excludedProjectTypeIds;
+    const projectNames = new Map(
+      (projectsData?.items ?? []).map((item) => [
+        item.id,
+        item.code ? `${item.code} — ${item.name}` : item.name,
+      ]),
+    );
+    const userNames = new Map((usersData?.items ?? []).map((item) => [item.id, item.displayName]));
     const inType = scoped.filter((entry) => bindingsOf(entry).processTypeIds.includes(type.id));
     const byId = new Map(scoped.map((entry) => [entry.id, entry]));
     const labelOf = (key: string) =>
@@ -135,6 +149,28 @@ export function useCreationHost(
         ...(field.extra.minDate === 'today' ? [c.summaryMinDateToday] : []),
         ...(field.extra.formula ? [b.badgeFormula] : []),
       ],
+      previewState: (field) => {
+        if (field.extra.preset === null) return undefined;
+        const fieldId = customFieldIdOfKey(field.key);
+        const text = presetText(
+          {
+            key: field.key as CreationFieldKey,
+            label: field.label,
+            required: field.extra.required,
+            preset: field.extra.preset,
+          },
+          {
+            definition: fieldId ? byId.get(fieldId) : undefined,
+            userName: (id) => userNames.get(id),
+            projectName: (id) => projectNames.get(id),
+          },
+        );
+        return {
+          hidden: true,
+          valueText: text,
+          emptyText: c.summaryPresetEmpty,
+        };
+      },
       settings: (field, patch) => (
         <CreationFieldSettings
           field={field}
@@ -144,6 +180,7 @@ export function useCreationHost(
           hostKind={type.category === 'letter' ? 'letter' : 'task'}
           readOnly={readOnly}
           requiredHint={requiredHintOf(field)}
+          excludedProjectTypeIds={excludedProjectTypeIds}
           onFormula={(formula) => patch({ extra: { formula: formula ?? undefined } })}
           onRequired={(required) => patch({ extra: { required } })}
           onMinDate={(minDate) => patch({ extra: { minDate } })}
@@ -175,5 +212,15 @@ export function useCreationHost(
       ),
       limits: { fields: CREATION_FORM_LIMITS.fields, decor: CREATION_FORM_LIMITS.decor },
     };
-  }, [type, scoped, readOnly, titleFormula, setTitleFormula, hideTitle, setHideTitle]);
+  }, [
+    type,
+    scoped,
+    readOnly,
+    titleFormula,
+    setTitleFormula,
+    hideTitle,
+    setHideTitle,
+    projectsData,
+    usersData,
+  ]);
 }

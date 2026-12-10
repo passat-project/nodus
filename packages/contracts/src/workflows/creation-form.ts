@@ -175,6 +175,25 @@ export function creationSlots(form: Pick<CreationForm, 'fields'>): CreationField
   return form.fields.filter(isCreationSlot);
 }
 
+/** Скрытый пресет слота `key` (или `null`, если поле видимо или отсутствует).
+ *  Для читателей без `workflow.manage` сервер маскирует значение пустой строкой `''`,
+ *  поэтому сам факт наличия пресета проверяй через `hasCreationPreset`. */
+export function creationPresetValue(
+  form: Pick<CreationForm, 'fields'>,
+  key: CreationFieldKey,
+): CreationPreset | null {
+  const slot = creationSlots(form).find((entry) => entry.key === key);
+  return slot ? slot.preset : null;
+}
+
+/** Задан ли скрытый пресет для слота `key` (включая замаскированный `''`). */
+export function hasCreationPreset(
+  form: Pick<CreationForm, 'fields'>,
+  key: CreationFieldKey,
+): boolean {
+  return creationPresetValue(form, key) !== null;
+}
+
 /** Эффективная форма: опубликованная или форма по умолчанию. Битая
  *  читается толерантно — как умолчание (не ошибка экрана, Р2). */
 export function effectiveCreationForm(raw: unknown, category: ProcessCategory): CreationForm {
@@ -261,6 +280,8 @@ export interface CreationFormFacts {
   projectsAvailable?: boolean;
   /** Живые сотрудники — пресеты ответственного, соисполнителей, наблюдателей. */
   activeUserIds?: ReadonlySet<string>;
+  /** Живые и допустимые по `creationScope` проекты — пресет поля «Проект» (#1390). */
+  activeProjectIds?: ReadonlySet<string>;
 }
 
 function creationProblem(code: WorkflowProblem['code'], creationField: string): WorkflowProblem {
@@ -277,7 +298,11 @@ function presetFits(
   if (key === 'priority') {
     return typeof preset === 'string' && ['low', 'normal', 'high', 'urgent'].includes(preset);
   }
-  if (key === 'project' || key === 'counterparty') {
+  if (key === 'project') {
+    if (typeof preset !== 'string' || !z.uuid().safeParse(preset).success) return false;
+    return facts.activeProjectIds ? facts.activeProjectIds.has(preset) : true;
+  }
+  if (key === 'counterparty') {
     return typeof preset === 'string' && z.uuid().safeParse(preset).success;
   }
   if (key === 'confidential') return typeof preset === 'boolean';

@@ -151,3 +151,34 @@ describe('pastDateCreateFields (#437)', () => {
     ).toEqual([]);
   });
 });
+
+describe('applyCreationPresets — сброс чужого nodeId при пресете проекта (#1390)', () => {
+  const PROJECT_A = '11111111-1111-4111-8111-111111111111';
+  const PROJECT_B = '22222222-2222-4222-8222-222222222222';
+  const NODE_A = '33333333-3333-4333-8333-333333333333';
+
+  const form: CreationForm = {
+    fields: [{ key: 'project', label: null, required: false, preset: PROJECT_B }],
+    chips: [],
+  };
+
+  it('сбрасывает nodeId, если скрытый пресет перевёл задачу в другой проект', () => {
+    const result = applyCreationPresets(form, {
+      title: 'Переработка',
+      projectId: PROJECT_A,
+      nodeId: NODE_A,
+    });
+    expect(result.projectId).toBe(PROJECT_B);
+    expect(result.nodeId).toBeUndefined();
+  });
+
+  it('сохраняет nodeId, если скрытый пресет совпадает с исходным проектом', () => {
+    const result = applyCreationPresets(form, {
+      title: 'Переработка',
+      projectId: PROJECT_B,
+      nodeId: NODE_A,
+    });
+    expect(result.projectId).toBe(PROJECT_B);
+    expect(result.nodeId).toBe(NODE_A);
+  });
+});

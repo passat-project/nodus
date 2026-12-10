@@ -141,7 +141,11 @@ export class TasksService {
         );
       }
       if (!body.projectId && parent.projectId) body = { ...body, projectId: parent.projectId };
-      if (!body.nodeId && parent.nodeId) body = { ...body, nodeId: parent.nodeId };
+      // Узел структуры наследуется только внутри того же проекта: если пресет
+      // формы перевёл подзадачу в другой проект, чужой nodeId не переносится (#1390).
+      if (!body.nodeId && parent.nodeId && body.projectId === parent.projectId) {
+        body = { ...body, nodeId: parent.nodeId };
+      }
     }
     const assigneeId = body.assigneeId ?? user.id;
     const participants = participantRows(body, user.id, assigneeId);

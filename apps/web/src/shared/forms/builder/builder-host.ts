@@ -93,6 +93,16 @@ export interface BuilderBlockOption {
   repeatable?: boolean;
 }
 
+/** Состояние превью скрытого/заполненного поля на листе конструктора (#1390). */
+export interface BuilderFieldPreviewState {
+  /** Поле скрыто от сотрудника и заполняется системой (пунктирная рамка). */
+  hidden?: boolean;
+  /** Человекочитаемое значение пресета (название проекта, имя сотрудника, …). */
+  valueText?: string | null;
+  /** Подпись, когда скрытое значение ещё не выбрано. */
+  emptyText?: string | null;
+}
+
 export interface FormBuilderHost<X> {
   /** Шапка редактора: «Окно создания · Комплект». */
   title: string;
@@ -115,6 +125,8 @@ export interface FormBuilderHost<X> {
   onCreateField?: () => void;
   /** Метки у подписи в превью: «скрыто», «по формуле». */
   badges?: (field: BuilderField<X>) => string[];
+  /** Визуальное состояние превью-контрола (скрыто / значение пресета, #1390). */
+  previewState?: (field: BuilderField<X>) => BuilderFieldPreviewState | undefined;
   /** Обязательное поле — звёздочка в превью. */
   required?: (field: BuilderField<X>) => boolean;
   /** Своё в настройках поля (обязательность, скрытое значение, формула). */

@@ -37,6 +37,7 @@ export function SlotControl({
   invalid,
   label,
   minDate,
+  excludedProjectTypeIds,
   onChange,
 }: {
   slot: CreationFieldSlot;
@@ -46,6 +47,8 @@ export function SlotControl({
   label: string;
   /** Нижняя граница выбора дня (`YYYY-MM-DD`) для слотов с `minDate: 'today'` (#437). */
   minDate?: string;
+  /** Типы проектов, исключённые в «Где создаётся» типа задачи (#1390). */
+  excludedProjectTypeIds?: readonly string[];
   onChange: (value: unknown) => void;
 }) {
   if (definition) {
@@ -122,6 +125,7 @@ export function SlotControl({
           value={typeof value === 'string' ? value : undefined}
           onChange={(id) => onChange(id ?? null)}
           ariaLabel={label}
+          excludedProjectTypeIds={excludedProjectTypeIds}
         />
       ) : (
         <p className="text-xs text-muted-foreground">{ui.taskCreate.projectUnavailable}</p>

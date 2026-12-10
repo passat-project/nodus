@@ -1,9 +1,12 @@
 import { toast } from 'sonner';
 import {
+  DEFAULT_TASK_TYPE_CODE,
   ErrorCode,
   defaultCreationForm,
+  hasCreationPreset,
   isTitleHidden,
   requiredCreateKeys,
+  typeConfigOf,
   typeCreationFormOf,
   ui,
 } from '@nodus/contracts';
@@ -12,22 +15,25 @@ import { ApiError } from '../api-client.js';
 import { useCreateTask } from '../api/task-create.js';
 import { isNumberConfirmCancelled, numberingErrorText } from '../custom-fields/number-confirm.js';
 import { useCreatableProcessTypes } from '../api/process-types-api.js';
-import { DEFAULT_TASK_TYPE_CODE } from '@nodus/contracts';
 import { buildCreateBody, emptyDraft, type TaskCreatePrefill } from './task-create-draft.js';
 import { openTaskCreate } from './task-create-store.js';
 import { createFailureOf } from './task-create-errors.js';
+import { projectForType } from './task-create-scope.js';
+import { useProjectPlaces } from './use-project-places.js';
 
 /**
- * Быстрые входы (#432, Р10): плюсик колонки, плюсик доски проекта, строка
+ * Быстрые входы (#432, Р10; #1390): плюсик колонки, плюсик доски проекта, строка
  * подзадачи. Решение «создать сразу или открыть окно» — по эффективной
- * форме типа быстрых входов (код `task`): если в ней
- * есть обязательный слот, окно нужно; скрытые значения окна не требуют —
- * их ставит сервер. Типы ещё не загружены — создаём: на отказ 422
- * PROCESS_TYPE_FIELDS_REQUIRED окно открывается с заполнением.
+ * форме типа и его `creationScope`: если есть обязательный слот, скрытое
+ * название, требование папки или неоднозначный обязательный проект (без
+ * скрытого пресета `project`), окно нужно; единственный проект типа
+ * подставляется сам. Типы ещё не загружены — создаём: на отказ 422
+ * обязательных полей/проекта/папки окно открывается с заполнением.
  */
 export function useQuickCreate() {
   const create = useCreateTask();
   const { data: types } = useCreatableProcessTypes();
+  const projectPlaces = useProjectPlaces();
 
   /** Целевой тип быстрого входа: явный `typeId` (например, выбранная вкладка типа)
    *  или системный «Задача» по умолчанию (#432, #438). */
@@ -36,31 +42,52 @@ export function useQuickCreate() {
     types?.find((entry) => entry.code === DEFAULT_TASK_TYPE_CODE) ??
     types?.[0];
 
-  /** Маршрут входа без сети: 'create' — можно создавать сразу. */
-  const route = (typeId?: string): 'create' | 'window' => {
-    const type = resolveType(typeId);
-    if (!type) return 'create';
+  /** Определяет подставляемый проект и нужно ли открывать окно вместо быстрого POST. */
+  const planFor = (prefill: TaskCreatePrefill) => {
+    const type = resolveType(prefill.typeId);
+    if (!type) return { mode: 'create' as const, type: undefined, prefill };
     const form = typeCreationFormOf(type);
-    return requiredCreateKeys(form).length > 0 || isTitleHidden(form) ? 'window' : 'create';
+    if (requiredCreateKeys(form).length > 0 || isTitleHidden(form)) {
+      return { mode: 'window' as const, type, prefill };
+    }
+    const scope = typeConfigOf(type).creation;
+    if (scope.folderKindId !== null && !prefill.nodeId && !prefill.parentId) {
+      return { mode: 'window' as const, type, prefill };
+    }
+    const autoProjectId = prefill.projectId ? null : projectForType(type, undefined, projectPlaces);
+    const effectivePrefill = autoProjectId ? { ...prefill, projectId: autoProjectId } : prefill;
+    const needsProjectChoice =
+      !scope.withoutProject &&
+      !hasCreationPreset(form, 'project') &&
+      !effectivePrefill.projectId &&
+      !effectivePrefill.parentId;
+    return {
+      mode: needsProjectChoice ? ('window' as const) : ('create' as const),
+      type,
+      prefill: effectivePrefill,
+    };
   };
 
+  /** Маршрут входа без сети: 'create' — можно создавать сразу. */
+  const route = (typeId?: string): 'create' | 'window' => planFor({ typeId }).mode;
+
   const run = (prefill: TaskCreatePrefill = {}): void => {
-    if (route(prefill.typeId) === 'window') {
-      openTaskCreate(prefill);
+    const plan = planFor(prefill);
+    if (plan.mode === 'window') {
+      openTaskCreate(plan.prefill);
       return;
     }
-    const type = resolveType(prefill.typeId);
-    const form = type ? typeCreationFormOf(type) : defaultCreationForm('task');
-    create.mutate(buildCreateBody(emptyDraft(prefill), prefill, form), {
+    const form = plan.type ? typeCreationFormOf(plan.type) : defaultCreationForm('task');
+    create.mutate(buildCreateBody(emptyDraft(plan.prefill), plan.prefill, form), {
       onSuccess: (task) => {
-        prefill.onCreated?.(task);
+        plan.prefill.onCreated?.(task);
         toast.success(ui.tasks.created);
       },
       onError: (error) => {
         // Номер (#630): «Вернуться и заполнить» — окно создания с введённым;
         // отказ выдачи (вне комплекта) — понятная причина тостом.
         if (isNumberConfirmCancelled(error)) {
-          openTaskCreate(prefill);
+          openTaskCreate(plan.prefill);
           return;
         }
         const numbering = numberingErrorText(error);
@@ -68,9 +95,14 @@ export function useQuickCreate() {
           toast.error(numbering);
           return;
         }
-        // Тип требует обязательных полей — окно с уже введённым.
-        if (error instanceof ApiError && error.code === ErrorCode.PROCESS_TYPE_FIELDS_REQUIRED) {
-          openTaskCreate(prefill);
+        // Тип требует обязательных полей, проекта или папки — открываем окно с введённым.
+        if (
+          error instanceof ApiError &&
+          (error.code === ErrorCode.PROCESS_TYPE_FIELDS_REQUIRED ||
+            error.code === ErrorCode.PROCESS_TYPE_PROJECT_REQUIRED ||
+            error.code === ErrorCode.PROCESS_TYPE_FOLDER_KIND_REQUIRED)
+        ) {
+          openTaskCreate(plan.prefill);
           return;
         }
         if (
@@ -89,7 +121,7 @@ export function useQuickCreate() {
             error.code === ErrorCode.WORKFLOW_TRANSITION_BLOCKED &&
             reasons.some((r) => r.kind === 'fields_required')
           ) {
-            openTaskCreate(prefill);
+            openTaskCreate(plan.prefill);
           }
           return;
         }

@@ -7,6 +7,8 @@ import type {
   TaskListItem,
 } from '@nodus/contracts';
 import {
+  creationPresetValue,
+  hasCreationPreset,
   isTitleHidden,
   missingCreateFields,
   slotLabel,
@@ -221,9 +223,13 @@ export function buildCreateBody(
   prefill: TaskCreatePrefill,
   form: CreationForm,
 ): CreateTaskBody {
-  // Тело — только слоты АКТИВНОЙ формы: значение, оставшееся от прежнего типа,
-  // не должно уезжать в customFields невидимо для человека (Р9).
-  const allowed = new Set(creationSlots(form).map((slot) => slot.key));
+  // Тело — только видимые слоты АКТИВНОЙ формы: скрытые слоты ставит сервер,
+  // а значение, оставшееся от прежнего типа, не должно уезжать невидимо (Р9, #1390).
+  const allowed = new Set(
+    creationSlots(form)
+      .filter((slot) => slot.preset === null)
+      .map((slot) => slot.key),
+  );
   const visibleValues = Object.fromEntries(
     Object.entries(draft.values).filter(([key]) => allowed.has(key as CreationFieldKey)),
   );
@@ -246,6 +252,16 @@ export function buildCreateBody(
     .filter(Boolean)
     .join('\n\n')
     .slice(0, 5000);
+  const projectPreset = hasCreationPreset(form, 'project');
+  const rawProjectPreset = creationPresetValue(form, 'project');
+  const knownProjectPreset =
+    typeof rawProjectPreset === 'string' && rawProjectPreset.length > 0 ? rawProjectPreset : null;
+  // При скрытом пресете `project` чужие `projectId` и `nodeId` из контекста
+  // открытия не пробрасываются — проект ставит сервер (#1390).
+  const keepNode =
+    !projectPreset || (knownProjectPreset !== null && knownProjectPreset === prefill.projectId);
+  const effectiveNodeId = keepNode ? (draft.nodeId ?? prefill.nodeId) : null;
+  const fallbackProjectId = projectPreset ? undefined : (draft.values.project ?? prefill.projectId);
   const withPrefill: CreateTaskBody = {
     ...body,
     ...(description ? { description } : {}),
@@ -255,13 +271,11 @@ export function buildCreateBody(
     ...(prefill.sourceMessageId ? { sourceMessageId: prefill.sourceMessageId } : {}),
     // Узел структуры: выбор в окне создания (если у проекта есть узлы) или
     // пресет «+ задача» на узле; подзадача наследует узел родителя сервером.
-    ...((draft.nodeId ?? prefill.nodeId) ? { nodeId: draft.nodeId ?? prefill.nodeId } : {}),
+    ...(effectiveNodeId ? { nodeId: effectiveNodeId } : {}),
     // Проект и ответственный из входа — если форма их не показала. Проект,
     // подставленный системой (единственный у типа, #665), живёт в значениях
     // черновика — без этого он терялся в формах без слота «Проект».
-    ...(!body.projectId && (draft.values.project ?? prefill.projectId)
-      ? { projectId: (draft.values.project ?? prefill.projectId) as string }
-      : {}),
+    ...(!body.projectId && fallbackProjectId ? { projectId: fallbackProjectId as string } : {}),
     ...(!body.assigneeId && prefill.assigneeId ? { assigneeId: prefill.assigneeId } : {}),
     ...(form.chips.includes('checklist') && draft.checklist.length > 0
       ? { checklist: draft.checklist.map((item) => item.text) }

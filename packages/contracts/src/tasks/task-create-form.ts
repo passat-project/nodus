@@ -73,11 +73,21 @@ export function withCreateBodyValue(
 }
 
 /** Скрытые значения формы ставятся поверх введённого: значение формы важнее
- *  (Р4) — на всех путях создания, включая API и будущего ИИ-агента. */
+ *  (Р4) — на всех путях создания, включая API и будущего ИИ-агента.
+ *  Если скрытый пресет `project` переводит задачу в другой проект, узел
+ *  структуры старого проекта (`nodeId`) сбрасывается (#1390). */
 export function applyCreationPresets(form: CreationForm, body: CreateTaskBody): CreateTaskBody {
   return creationSlots(form)
     .filter((slot) => slot.preset !== null)
-    .reduce((acc, slot) => withCreateBodyValue(acc, slot.key, slot.preset), body);
+    .reduce((acc, slot) => {
+      const next = withCreateBodyValue(acc, slot.key, slot.preset);
+      if (slot.key === 'project' && next.projectId !== acc.projectId && next.nodeId !== undefined) {
+        const { nodeId: _dropped, ...withoutNode } = next;
+        void _dropped;
+        return withoutNode;
+      }
+      return next;
+    }, body);
 }
 
 /** «Заполнено» ли значение слота (общая грамматика с окном). */
