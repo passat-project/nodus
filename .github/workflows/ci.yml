@@ -663,9 +663,11 @@ jobs:
       - name: Форматирование релизных JSON (prettier)
         run: pnpm exec prettier --check apps/web/src/features/whats-new/releases
 
-      # ^build подтянет контракты, test — тест-страж данных, build — валидный бандл с новым JSON.
+      # Сборка веба (с ^build контрактов) + тест-страж данных (вместо 17-минутного прогона всех 1110 web-тестов на 1 раннере).
       - name: Тест-страж данных + сборка web
-        run: pnpm turbo test build --filter=@nodus/web
+        run: |
+          pnpm turbo build --filter=@nodus/web
+          pnpm --filter @nodus/web exec vitest run src/features/whats-new
 
   # Точечная проверка docker-compose.yml / compose.prod.yaml и digest сторонних образов (#1245):
   # на ~95% обычных PR пропускается (0 с к времени CI), срабатывает только при правке
