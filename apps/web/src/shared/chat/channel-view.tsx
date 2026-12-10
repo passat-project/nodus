@@ -192,13 +192,16 @@ export function ChannelView({
             )}
           >
             {open ? (
+              // Хит-зона — первые 12px ОКНА ТРЕДА (справа от линии), не
+              // поверх ленты: правый край ленты занят её скроллбаром, и
+              // нависание перегородки отбирало у него мышь (#1366).
               <div
                 onPointerDown={onDividerDown}
                 role="separator"
                 aria-orientation="vertical"
                 aria-label={ui.common.resizePanel}
                 title={ui.common.resizePanel}
-                className="absolute top-0 -left-1.5 z-10 h-full w-3 cursor-col-resize"
+                className="absolute inset-y-0 left-0 z-10 w-3 cursor-col-resize"
               />
             ) : null}
           </div>
