@@ -306,6 +306,7 @@ export class AssistantRepository extends AssistantActionsRepository {
       finishedAt?: Date;
       inputTokens?: number | null;
       outputTokens?: number | null;
+      cachedInputTokens?: number | null;
       contextTokens?: number | null;
       errorCode?: string | null;
       errorMessage?: string | null;
@@ -514,6 +515,7 @@ function mapRun(row: {
   modelId: string | null;
   inputTokens: number | null;
   outputTokens: number | null;
+  cachedInputTokens: number | null;
   contextTokens: number | null;
   errorCode: string | null;
   errorMessage: string | null;
@@ -531,6 +533,7 @@ function mapRun(row: {
     modelId: row.modelId,
     inputTokens: row.inputTokens,
     outputTokens: row.outputTokens,
+    cachedInputTokens: row.cachedInputTokens,
     contextTokens: row.contextTokens,
     errorCode: row.errorCode,
     errorMessage: row.errorMessage,

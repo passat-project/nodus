@@ -103,6 +103,8 @@ export interface RunRow {
   modelId: string | null;
   inputTokens: number | null;
   outputTokens: number | null;
+  /** Входные токены, прочитанные из KV-cache провайдера (#1386). */
+  cachedInputTokens: number | null;
   /** Заполнение контекста последним запросом прогона (#943). */
   contextTokens: number | null;
   errorCode: string | null;

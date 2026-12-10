@@ -20,7 +20,6 @@ const ctx: ToolContext = {
   screen: { moduleId: null, cardKind: null, cardId: null },
   signal: new AbortController().signal,
   available: [],
-  activate: () => undefined,
   read: vi.fn(async (path: string) => {
     if (path === `/chat/conversations/${C}`) return { id: C, title: 'Сметчики' };
     if (path === `/directory/users/${U}`) return { id: U, displayName: 'Петров Пётр' };

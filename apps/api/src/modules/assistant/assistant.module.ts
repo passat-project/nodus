@@ -29,6 +29,7 @@ import { McpSettingsRepository } from './mcp/mcp-settings.repository.js';
 import { McpSettingsService } from './mcp/mcp-settings.service.js';
 import { RunBusService } from './run-bus.service.js';
 import { ToolExecutorService } from './tools/tool-executor.service.js';
+import { ToolSemanticSearchService } from './tools/tool-semantic-search.service.js';
 
 /**
  * ИИ-агент портала (#889, ADR-0043/0044): Ф1 — только чтение.
@@ -69,6 +70,7 @@ import { ToolExecutorService } from './tools/tool-executor.service.js';
     AgentRunnerService,
     AssistantCompactionService,
     ToolExecutorService,
+    ToolSemanticSearchService,
     AiSettingsRepository,
     AiSettingsService,
     McpSettingsRepository,

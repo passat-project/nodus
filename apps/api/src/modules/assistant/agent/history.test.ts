@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import type { ActionRow, MessageRow } from '../assistant.repository.js';
 import { toLlmHistory } from './history.js';
 import { buildSystemPrompt, companyToday } from './system-prompt.js';
-import { ALL_TOOLS, hotTools } from '../tools/catalog.js';
 
 /**
  * История и системный промпт (#893): модель получает только осмысленные
@@ -63,7 +62,6 @@ describe('toLlmHistory', () => {
 describe('buildSystemPrompt', () => {
   const prompt = buildSystemPrompt({
     today: '17 ноября 2026',
-    hotTools: hotTools(ALL_TOOLS),
     hasHiddenTools: true,
     instructions: 'Отвечай как помощник руководителя.',
   });
@@ -72,6 +70,7 @@ describe('buildSystemPrompt', () => {
     expect(prompt).toContain('карточку подтверждения');
     expect(prompt).toContain('17 ноября 2026');
     expect(prompt).toContain('tools.search');
+    expect(prompt).toContain('tools.call');
   });
 
   it('защищает от инструкций внутри данных портала', () => {
@@ -88,7 +87,6 @@ describe('buildSystemPrompt', () => {
     expect(prompt).not.toContain('Внешние MCP-инструменты');
     const withInternet = buildSystemPrompt({
       today: '17 ноября 2026',
-      hotTools: hotTools(ALL_TOOLS),
       hasHiddenTools: false,
       instructions: '',
       external: true,
@@ -98,8 +96,8 @@ describe('buildSystemPrompt', () => {
     expect(withInternet).toContain('Приватность');
   });
 
-  it('не дублирует описания инструментов — только имена горячей полки', () => {
-    expect(prompt).toContain('tasks.list — Задачи: список');
+  it('даёт статическую карту возможностей портала вместо динамического списка hotTools (#1386)', () => {
+    expect(prompt).toContain('Карта возможностей портала');
     expect(prompt).not.toContain('проекции');
   });
 
@@ -116,18 +114,6 @@ describe('buildSystemPrompt', () => {
     expect(prompt).toContain('me.get');
     expect(prompt).toContain('chat.direct_message');
     expect(prompt).toContain('files.extract_text');
-  });
-
-  it('прогон-продолжение добавляет блок «Продолжение» (#916)', () => {
-    const continuation = buildSystemPrompt({
-      today: '18 ноября 2026',
-      hotTools: hotTools(ALL_TOOLS),
-      hasHiddenTools: false,
-      instructions: '',
-      continuation: true,
-    });
-    expect(continuation).toContain('Продолжение: этот ответ запущен решениями');
-    expect(prompt).not.toContain('Продолжение: этот ответ запущен решениями');
   });
 });
 

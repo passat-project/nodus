@@ -8,12 +8,11 @@ import { buildSystemPrompt } from './system-prompt.js';
  * вложения (недоверенный источник), и не должна получать авторитет системной
  * инструкции (security-ревью 18.11.2026).
  */
-describe('buildSystemPrompt: память сотрудника', () => {
+describe('buildSystemPrompt: память сотрудника и стабильность KV-cache префикса (#1386)', () => {
   const base = {
     today: '17 ноября 2026',
-    hotTools: [],
-    hasHiddenTools: false,
-    instructions: '',
+    hasHiddenTools: true,
+    instructions: 'Отвечай кратко.',
   };
 
   it('оборачивает записи в data-блок и нейтрализует </data>', () => {
@@ -30,5 +29,28 @@ describe('buildSystemPrompt: память сотрудника', () => {
 
   it('без памяти блок не появляется', () => {
     expect(buildSystemPrompt(base)).not.toContain('assistant_memory');
+  });
+
+  it('держит статический префикс (правила, карта модулей, instructions) ДО динамической даты и памяти', () => {
+    const promptDay1 = buildSystemPrompt({
+      ...base,
+      today: '10 декабря 2026',
+      memories: ['Запись А'],
+    });
+    const promptDay2 = buildSystemPrompt({
+      ...base,
+      today: '11 декабря 2026',
+      memories: ['Запись Б'],
+    });
+    const marker = 'Текущая дата в часовом поясе компании:';
+    const prefix1 = promptDay1.slice(0, promptDay1.indexOf(marker));
+    const prefix2 = promptDay2.slice(0, promptDay2.indexOf(marker));
+
+    expect(prefix1.length).toBeGreaterThan(2_000);
+    expect(prefix1).toBe(prefix2);
+    expect(prefix1).toContain('Карта возможностей портала');
+    expect(prefix1).toContain('Правила портала (заданы администратором):');
+    expect(prefix1).not.toContain('10 декабря 2026');
+    expect(prefix1).not.toContain('Запись А');
   });
 });

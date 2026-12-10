@@ -45,14 +45,14 @@
    `UPDATE_ASSISTANT_STANDARD=1 … manifest.test.ts` — документация в том же
    коммите; README модуля обновляется вручную.
 
-## Каталог (95 инструментов)
+## Каталог (96 инструментов)
 
 | Инструмент | Название | Модуль | Вид | Эффект | Класс | Объект | API | Право | Флаг | Полка |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `chat.add_members` | Мессенджер: добавить участников | chat | запись | irreversible | create | участник | POST /chat/conversations/:id/members | — | chat | нет |
 | `chat.conversations` | Мессенджер: беседы | chat | чтение | read | list | чат | GET /chat/conversations | — | chat | да |
 | `chat.create_conversation` | Мессенджер: создать беседу | chat | запись | irreversible | create | беседа | POST /chat/conversations | — | chat | нет |
-| `chat.direct_message` | Написать сотруднику в личку | chat | запись | write | send | личное сообщение | POST /chat/conversations/direct/:userId | — | chat | да |
+| `chat.direct_message` | Написать сотруднику в личку | chat | запись | write | send | личное сообщение | POST /chat/conversations/direct/:userId | — | chat | нет |
 | `chat.edit_message` | Мессенджер: изменить сообщение | chat | запись | irreversible | update | сообщение | PATCH /chat/conversations/:id/messages/:messageId | — | chat | нет |
 | `chat.forward_message` | Мессенджер: переслать сообщения | chat | запись | irreversible | send | сообщение | POST /chat/conversations/:id/forward | — | chat | нет |
 | `chat.members` | Мессенджер: участники беседы | chat | чтение | read | members | участник | GET /chat/conversations/:id/members | — | chat | нет |
@@ -60,7 +60,7 @@
 | `chat.pin_message` | Мессенджер: закрепить сообщение | chat | запись | irreversible | update | сообщение | POST /chat/conversations/:id/messages/:messageId/pin | — | chat | нет |
 | `chat.react` | Мессенджер: поставить реакцию | chat | запись | irreversible | create | сообщение | POST /chat/conversations/:id/messages/:messageId/reactions | — | chat | нет |
 | `chat.save_draft` | Мессенджер: сохранить черновик | chat | запись | irreversible | create | сообщение | PUT /chat/conversations/:id/draft | — | chat | нет |
-| `chat.send` | Отправить сообщение | chat | запись | write | send | сообщение | POST /chat/conversations/:id/messages | — | chat | да |
+| `chat.send` | Отправить сообщение | chat | запись | write | send | сообщение | POST /chat/conversations/:id/messages | — | chat | нет |
 | `chat.set_member_role` | Мессенджер: сменить роль участника | chat | запись | irreversible | update | участник | PATCH /chat/conversations/:id/members/:userId | — | chat | нет |
 | `chat.task_conversation` | Мессенджер: чат задачи | chat | чтение | read | get | чат | GET /chat/conversations/by-task/:taskId | — | chat | нет |
 | `chat.unpin_message` | Мессенджер: открепить сообщение | chat | запись | irreversible | update | сообщение | DELETE /chat/conversations/:id/messages/:messageId/pin | — | chat | нет |
@@ -71,14 +71,14 @@
 | `counterparties.update` | Контрагенты: изменить реквизиты | crm | запись | irreversible | update | контрагент | PATCH /counterparties/:id | crm.manage | crm | нет |
 | `dictionaries.item_create` | Справочники: добавить вариант | dictionaries | запись | irreversible | create | элемент | POST /dictionaries/:code/items | dictionary.manage | — | нет |
 | `dictionaries.item_update` | Справочники: изменить вариант | dictionaries | запись | irreversible | update | элемент | PATCH /dictionaries/:code/items/:id | dictionary.manage | — | нет |
-| `dictionaries.items` | Справочники: элементы | dictionaries | чтение | read | get | элемент | GET /dictionaries/:code/items | — | — | да |
-| `dictionaries.list` | Справочники: список | dictionaries | чтение | read | list | справочник | GET /dictionaries | — | — | да |
-| `directory.departments` | Сотрудники: оргструктура | directory | чтение | read | structure | подразделение | GET /directory/departments/tree | directory.read | — | нет |
+| `dictionaries.items` | Справочники: элементы | dictionaries | чтение | read | get | элемент | GET /dictionaries/:code/items | — | — | нет |
+| `dictionaries.list` | Справочники: список | dictionaries | чтение | read | list | справочник | GET /dictionaries | — | — | нет |
+| `directory.departments` | Сотрудники: оргструктура | directory | чтение | read | structure | подразделение | GET /directory/departments/tree | directory.read | — | да |
 | `directory.find_users` | Сотрудники: поиск | directory | чтение | read | search | сотрудник | GET /directory/users | directory.read | — | да |
 | `directory.get_user` | Сотрудники: карточка | directory | чтение | read | get | сотрудник | GET /directory/users/:id | directory.read | — | нет |
 | `files.extract_text` | Вложения: прочитать текст | files | чтение | read | get | файл | GET /files/:id/text | — | assistant | да |
-| `files.read_pages` | Вложения: прочитать страницы | files | чтение | read | get | файл | GET /files/:id/text/pages | — | assistant | нет |
-| `files.search_in_file` | Вложения: поиск внутри файла | files | чтение | read | search | файл | GET /files/:id/text/search | — | assistant | нет |
+| `files.read_pages` | Вложения: прочитать страницы | files | чтение | read | get | файл | GET /files/:id/text/pages | — | assistant | да |
+| `files.search_in_file` | Вложения: поиск внутри файла | files | чтение | read | search | файл | GET /files/:id/text/search | — | assistant | да |
 | `kb.get_page` | База знаний: чтение статьи | kb | чтение | read | get | статья базы знаний | GET /kb/pages/:pageId | — | kb | да |
 | `kb.get_tree` | База знаний: оглавление | kb | чтение | read | structure | оглавление | GET /kb/spaces/:spaceId/tree | — | kb | да |
 | `kb.list_spaces` | Базы знаний: список | kb | чтение | read | list | база знаний | GET /kb/spaces | — | kb | да |
@@ -93,13 +93,13 @@
 | `letters.press_action` | Письма: нажать действие | letters | запись | irreversible | transition | письмо | POST /letters/:id/actions/:actionId/press | — | correspondence | нет |
 | `letters.relations` | Письма: связи | letters | чтение | read | relations | связь | GET /letters/:id/tree | — | correspondence | нет |
 | `letters.set_main_document` | Письма: основной документ | letters | запись | irreversible | update | вложение | POST /letters/:id/main-document | correspondence.register | correspondence | нет |
-| `letters.transition` | Письма: резолюция/переход | letters | запись | irreversible | transition | письмо | POST /letters/:id/transitions/:transitionId | — | correspondence | да |
+| `letters.transition` | Письма: резолюция/переход | letters | запись | irreversible | transition | письмо | POST /letters/:id/transitions/:transitionId | — | correspondence | нет |
 | `letters.transitions` | Письма: маршрут | letters | чтение | read | transitions | письмо | GET /letters/:id/transitions | — | correspondence | нет |
 | `letters.update` | Письма: изменить реквизиты | letters | запись | irreversible | update | письмо | PATCH /letters/:id | correspondence.register | correspondence | нет |
 | `me.get` | Кто я: профиль и оргструктура | directory | чтение | read | get | профиль | GET /directory/users/me/organization | directory.read | — | да |
 | `memory.forget` | Блокнот: забыть | system | чтение | write | forget | заметка | — (вычислимый) | — | — | нет |
 | `memory.list` | Блокнот: записи | system | чтение | read | list | заметка | — (вычислимый) | — | — | да |
-| `memory.save` | Блокнот: запомнить | system | чтение | write | remember | заметка | — (вычислимый) | — | — | да |
+| `memory.save` | Блокнот: запомнить | system | чтение | write | remember | заметка | — (вычислимый) | — | — | нет |
 | `notifications.settings` | Уведомления: настройки | notifications | чтение | read | get | уведомление | GET /notifications/settings | — | notifications | нет |
 | `notifications.update_settings` | Уведомления: настроить режим тишины | notifications | запись | irreversible | update | уведомление | PATCH /notifications/settings | — | notifications | нет |
 | `projects.add_member` | Проекты: добавить участника | projects | запись | irreversible | create | участник | POST /projects/:id/members | — | projects | нет |
@@ -114,7 +114,7 @@
 | `projects.members` | Проекты: участники | projects | чтение | read | members | участник | GET /projects/:id/members | — | projects | нет |
 | `projects.move_node` | Проекты: перенести папку | projects | запись | irreversible | update | папка | POST /projects/:id/nodes/:nodeId/move | — | projects | нет |
 | `projects.node_kinds` | Проекты: виды папок | projects | чтение | read | list | папка | GET /projects/node-kinds | — | projects | нет |
-| `projects.structure` | Проекты: структура | projects | чтение | read | structure | структура | GET /projects/:id/structure | — | projects | нет |
+| `projects.structure` | Проекты: структура | projects | чтение | read | structure | структура | GET /projects/:id/structure | — | projects | да |
 | `projects.transition` | Проекты: выполнить переход | projects | запись | irreversible | transition | проект | POST /projects/:id/transitions/:transitionId | — | projects | нет |
 | `projects.transitions` | Проекты: доступные переходы | projects | чтение | read | transitions | проект | GET /projects/:id/transitions | — | projects | нет |
 | `projects.types` | Проекты: типы | projects | чтение | read | list | справочник | GET /projects/types | — | projects | нет |
@@ -129,7 +129,7 @@
 | `tasks.add_subtask` | Задачи: создать подзадачу | tasks | запись | write | create | задача | POST /tasks/:id/subtasks | task.create | tasks | нет |
 | `tasks.checklist_add` | Задачи: добавить пункт чек-листа | tasks | запись | write | create | задача | POST /tasks/:id/checklist | — | tasks | нет |
 | `tasks.checklist_update` | Задачи: отметить пункт чек-листа | tasks | запись | irreversible | update | задача | PATCH /tasks/:id/checklist/:itemId | — | tasks | нет |
-| `tasks.create` | Задачи: создать | tasks | запись | write | create | задача | POST /tasks | task.create | tasks | да |
+| `tasks.create` | Задачи: создать | tasks | запись | write | create | задача | POST /tasks | task.create | tasks | нет |
 | `tasks.get` | Задачи: карточка | tasks | чтение | read | get | задача | GET /tasks/:id | — | tasks | да |
 | `tasks.history` | Задачи: история | tasks | чтение | read | history | история | GET /tasks/:id/history | — | tasks | нет |
 | `tasks.list` | Задачи: список | tasks | чтение | read | list | задача | GET /tasks | — | tasks | да |
@@ -138,9 +138,10 @@
 | `tasks.relations` | Задачи: связи | tasks | чтение | read | relations | связь | GET /tasks/:id/relations | — | tasks | нет |
 | `tasks.search` | Задачи: поиск | tasks | чтение | read | search | задача | GET /tasks | — | tasks | да |
 | `tasks.stages` | Задачи: стадии | tasks | чтение | read | stages | стадия | GET /tasks/stages | — | tasks | нет |
-| `tasks.transition` | Задачи: выполнить переход | tasks | запись | irreversible | transition | задача | POST /tasks/:id/transitions/:transitionId | — | tasks | да |
-| `tasks.transitions` | Задачи: доступные переходы | tasks | чтение | read | transitions | задача | GET /tasks/:id/transitions | — | tasks | да |
-| `tasks.update` | Задачи: изменить | tasks | запись | irreversible | update | задача | PATCH /tasks/:id | — | tasks | да |
+| `tasks.transition` | Задачи: выполнить переход | tasks | запись | irreversible | transition | задача | POST /tasks/:id/transitions/:transitionId | — | tasks | нет |
+| `tasks.transitions` | Задачи: доступные переходы | tasks | чтение | read | transitions | задача | GET /tasks/:id/transitions | — | tasks | нет |
+| `tasks.update` | Задачи: изменить | tasks | запись | irreversible | update | задача | PATCH /tasks/:id | — | tasks | нет |
+| `tools.call` | Выполнить действие каталога | system | чтение | read | other | вызов | — (вычислимый) | — | — | нет |
 | `tools.search` | Поиск действий | system | чтение | read | search | каталог | — (вычислимый) | — | — | нет |
 | `ui.open_entity` | Открыть сущность | system | чтение | read | open | ссылка | — (вычислимый) | — | — | да |
 | `workflows.process_types` | Процессы: типы | workflows | чтение | read | list | процесс | GET /workflows/types | — | — | нет |

@@ -51,7 +51,7 @@ export const tasksCreateTool = defineTool({
   kind: 'write',
   permission: Permission.TASK_CREATE,
   featureFlag: 'tasks',
-  hot: true,
+  hot: false,
   input: createInput,
   api: { method: 'POST', path: '/tasks' },
   build: (input) => ({
@@ -141,7 +141,7 @@ export const tasksUpdateTool = defineTool({
   module: 'tasks',
   kind: 'write',
   featureFlag: 'tasks',
-  hot: true,
+  hot: false,
   input: updateInput,
   api: { method: 'PATCH', path: '/tasks/:id' },
   build: (input) => ({

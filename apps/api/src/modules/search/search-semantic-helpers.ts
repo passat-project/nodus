@@ -3,6 +3,7 @@ import type { SearchSort, SearchSourceType } from '@nodus/contracts';
 import type { SearchCursor } from './search-query.sql.js';
 import {
   calibrateRelevanceScore,
+  docKeyOf,
   resolveMatchSourceAndMeta,
   SEMANTIC_CONFIDENCE_GATE,
   type RerankedCandidate,
@@ -190,4 +191,38 @@ export function buildScoredSemanticEntries(
       relevanceScore,
     };
   });
+}
+
+/** Склеивает лексические строки и догруженные векторные документы в отфильтрованный список кандидатов для реранка. */
+export function resolveHydratedSemanticCandidates<
+  TEntry extends { key: string; rankLex?: number; rrfScore: number },
+>(
+  fused: readonly TEntry[],
+  lexByKey: ReadonlyMap<string, SearchResultRow>,
+  fetchedDocs: readonly SemanticDocRawRow[],
+  vecByKey: ReadonlyMap<string, VectorCandidateChunk>,
+  query: string,
+): { entry: TEntry; row: SearchResultRow; vecChunk: VectorCandidateChunk | undefined }[] {
+  const docByKey = new Map<string, SearchResultRow>(lexByKey);
+  for (const raw of fetchedDocs) {
+    const key = docKeyOf(raw.source_type, raw.source_id);
+    if (!docByKey.has(key)) {
+      docByKey.set(key, semanticDocToResultRow(raw, vecByKey.get(key), query));
+    }
+  }
+  return fused
+    .map((entry) => ({
+      entry,
+      row: docByKey.get(entry.key),
+      vecChunk: vecByKey.get(entry.key),
+    }))
+    .filter(
+      (
+        item,
+      ): item is {
+        entry: TEntry;
+        row: SearchResultRow;
+        vecChunk: VectorCandidateChunk | undefined;
+      } => item.row !== undefined,
+    );
 }

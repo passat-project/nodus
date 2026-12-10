@@ -57,7 +57,7 @@ export const tasksTransitionsTool = defineTool({
   module: 'tasks',
   kind: 'read',
   featureFlag: 'tasks',
-  hot: true,
+  hot: false,
   input: z.object({ id: z.uuid() }),
   api: { method: 'GET', path: '/tasks/:id/transitions' },
   build: (input) => ({ path: `/tasks/${input.id}/transitions` }),
@@ -113,7 +113,7 @@ export const tasksTransitionTool = defineTool({
   module: 'tasks',
   kind: 'write',
   featureFlag: 'tasks',
-  hot: true,
+  hot: false,
   input: transitionInput,
   api: { method: 'POST', path: '/tasks/:id/transitions/:transitionId' },
   build: (input) => {

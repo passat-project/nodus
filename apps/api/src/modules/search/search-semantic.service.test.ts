@@ -195,8 +195,14 @@ describe('SearchSemanticService (#1252)', () => {
         expect(newestPage2.rows.map((r) => r.source_id)).toEqual([TASK_ID]);
       }
     }
-    // В embedQuery и rerank передаются интерактивные AbortSignal.
-    expect(embeddings.embedQuery).toHaveBeenCalledWith(expect.any(String), expect.any(AbortSignal));
+    // В embedQuery и rerank передаются интерактивные AbortSignal и приоритет GPU (#1262, #1386).
+    expect(embeddings.embedQuery).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(AbortSignal),
+      {
+        priority: 'user',
+      },
+    );
     expect(reranker.rerank).toHaveBeenCalledWith(
       expect.any(String),
       expect.any(Array),

@@ -138,7 +138,6 @@ describe('search.query — граничные случаи (#1277)', () => {
         screen: { moduleId: null, cardKind: null, cardId: null },
         signal: new AbortController().signal,
         available: [],
-        activate: () => {},
         callApi,
         semanticSearchBudget: {
           tryConsume: () => {
@@ -175,7 +174,6 @@ describe('search.query — граничные случаи (#1277)', () => {
         screen: { moduleId: null, cardKind: null, cardId: null },
         signal: new AbortController().signal,
         available: [],
-        activate: () => {},
         callApi: async (req) => {
           calls.push(req.query?.mode ?? '');
           return {
@@ -214,7 +212,6 @@ describe('search.query — граничные случаи (#1277)', () => {
         screen: { moduleId: null, cardKind: null, cardId: null },
         signal: new AbortController().signal,
         available: [],
-        activate: () => {},
         callApi: async (req) => {
           calls.push(req.query?.mode ?? '');
           return {

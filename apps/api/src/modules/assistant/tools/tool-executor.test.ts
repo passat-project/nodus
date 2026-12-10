@@ -61,7 +61,6 @@ describe('ToolExecutorService: предохранители', () => {
     screen: { moduleId: null, cardKind: null, cardId: null },
     signal: new AbortController().signal,
     available: ALL_TOOLS,
-    activate: () => undefined,
   };
 
   it('инструмент записи не исполняется даже при прямом вызове по имени', async () => {

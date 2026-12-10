@@ -82,18 +82,19 @@ function build(input: {
       return row;
     }),
   };
-  const model = { id: 'router', tools: false, vision: false, enabled: true };
+  const model = { id: 'default-model', tools: true, vision: false, enabled: true };
   const summaryText = Array.from({ length: 40 }, (_, index) => `${index + 1}. Сжатый ответ`).join(
     '\n',
   );
   const settings = {
-    resolveRouter: vi.fn(async () => ({
+    resolveForRun: vi.fn(async () => ({
       providerId: 'p',
-      modelId: 'router',
+      providerName: 'OpenRouter',
+      modelId: 'default-model',
       model,
+      instructions: '',
       provider: input.provider ?? provider(summaryText),
     })),
-    resolveForRun: vi.fn(),
   };
   const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn() };
   const service = new AssistantCompactionService(
@@ -126,7 +127,7 @@ describe('compactSession', () => {
       fromMessageId: 'm-0',
       toMessageId: 'm-31',
       seq: 1,
-      modelId: 'router',
+      modelId: 'default-model',
     });
     expect(created?.digest).toContain('ВОПРОС: Вопрос 0');
     expect(created?.digest).toContain('ОТВЕТ (сжато): Сжатый ответ');

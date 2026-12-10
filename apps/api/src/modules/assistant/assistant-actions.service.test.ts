@@ -56,7 +56,6 @@ const ctx: ToolContext = {
   screen: { moduleId: null, cardKind: null, cardId: null },
   signal: new AbortController().signal,
   available: [],
-  activate: () => undefined,
   read: async (path: string) =>
     path.startsWith('/directory/users/')
       ? { id: '44444444-4444-4444-8444-444444444444', displayName: 'Иванов Иван' }

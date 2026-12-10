@@ -31,7 +31,7 @@ export const dictionariesListTool = defineTool({
   ],
   module: 'dictionaries',
   kind: 'read',
-  hot: true,
+  hot: false,
   input: listInput,
   api: { method: 'GET', path: '/dictionaries' },
   build: (input) => ({ path: '/dictionaries', query: { limit: String(input.limit) } }),
@@ -76,7 +76,7 @@ export const dictionariesItemsTool = defineTool({
   keywords: ['элементы', 'варианты', 'значения', 'виды договоров', 'справочник', 'items'],
   module: 'dictionaries',
   kind: 'read',
-  hot: true,
+  hot: false,
   input: itemsInput,
   api: { method: 'GET', path: '/dictionaries/:code/items' },
   build: (input) => ({

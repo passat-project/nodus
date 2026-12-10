@@ -8,7 +8,7 @@
 прогон воспроизводим и является CI-гейтом (`eval-gate.test.ts`).
 
 Источник: каталог ветки #926 (партии #927–#932); золотой набор `eval/golden`.
-Кейсов: **160** (с инструментами 139, без инструмента 15, уточнение 6); инструментов в каталоге: **95**.
+Кейсов: **160** (с инструментами 139, без инструмента 15, уточнение 6); инструментов в каталоге: **96**.
 
 ## Итог
 
@@ -81,10 +81,10 @@
 
 ## Горячая полка
 
-Сейчас: **30** инструментов; ожидаемые инструменты полки покрывают **51.5%** запросов, полный набор кейса — **38.8%**.
+Сейчас: **24** инструментов; ожидаемые инструменты полки покрывают **46.5%** запросов, полный набор кейса — **34.5%**.
 Предложение 12–15 по частоте золотого набора: `projects.list`, `directory.find_users`, `letters.list`, `projects.structure`, `tasks.list`, `chat.conversations`, `dictionaries.list`, `search.query`, `chat.messages`, `directory.departments`, `letters.attachments`, `tasks.search`, `chat.send`, `chat.task_conversation`, `counterparties.list`.
-Не на полке, но частые: `projects.structure`, `directory.departments`, `chat.task_conversation`, `counterparties.list`.
-На полке, но не в предложении: `tasks.get`, `tasks.transitions`, `tasks.transition`, `tasks.create`, `tasks.update`, `projects.get`, `letters.get`, `letters.transition`, `chat.direct_message`, `me.get`, `dictionaries.items`, `files.extract_text`, `kb.list_spaces`, `kb.get_tree`, `kb.get_page`, `context.get`, `ui.open_entity`, `memory.save`, `memory.list`.
+Не на полке, но частые: `dictionaries.list`, `chat.send`, `chat.task_conversation`, `counterparties.list`.
+На полке, но не в предложении: `tasks.get`, `projects.get`, `letters.get`, `me.get`, `files.extract_text`, `files.search_in_file`, `files.read_pages`, `kb.list_spaces`, `kb.get_tree`, `kb.get_page`, `context.get`, `ui.open_entity`, `memory.list`.
 
 | Размер полки (по частоте) | Покрытие ожидаемых | Кейсов полностью |
 | --- | --- | --- |
@@ -98,19 +98,19 @@
 | `projects.list` | 14 | да |
 | `directory.find_users` | 12 | да |
 | `letters.list` | 9 | да |
-| `projects.structure` | 7 | нет |
+| `projects.structure` | 7 | да |
 | `tasks.list` | 7 | да |
 | `chat.conversations` | 6 | да |
-| `dictionaries.list` | 5 | да |
+| `dictionaries.list` | 5 | нет |
 | `search.query` | 5 | да |
 | `chat.messages` | 4 | да |
-| `directory.departments` | 4 | нет |
+| `directory.departments` | 4 | да |
 | `letters.attachments` | 4 | да |
 | `tasks.search` | 4 | да |
-| `chat.send` | 3 | да |
+| `chat.send` | 3 | нет |
 | `chat.task_conversation` | 3 | нет |
 | `counterparties.list` | 3 | нет |
-| `dictionaries.items` | 3 | да |
+| `dictionaries.items` | 3 | нет |
 | `files.extract_text` | 3 | да |
 | `letters.transitions` | 3 | нет |
 | `projects.groups` | 3 | нет |
@@ -118,5 +118,5 @@
 
 ## Покрытие каталога
 
-Золотой набор упоминает **94** из **95** инструментов каталога.
-Не упомянуты: `tools.search`.
+Золотой набор упоминает **94** из **96** инструментов каталога.
+Не упомянуты: `tools.search`, `tools.call`.

@@ -3,6 +3,7 @@ import { HttpAdapterHost } from '@nestjs/core';
 import type { FastifyInstance } from 'fastify';
 import { errorMessages } from '@nodus/contracts';
 
+import { AI_SEARCH_PRIORITY_HEADER } from '../../../core/ports/ai-search-priority-gate.port.js';
 import { asRecord, finalize, str } from './projections.js';
 import {
   ToolExecutionError,
@@ -218,6 +219,8 @@ export class ToolExecutorService {
       headers: {
         authorization,
         accept: 'application/json',
+        // Вызовы поиска из ИИ-ассистента идут со средним приоритетом GPU (уступают Ctrl+K, обгоняют фон, #1386).
+        [AI_SEARCH_PRIORITY_HEADER]: 'assistant',
         ...(options.idempotencyKey ? { 'idempotency-key': options.idempotencyKey } : {}),
       },
       ...(options.body !== undefined ? { payload: options.body as object } : {}),

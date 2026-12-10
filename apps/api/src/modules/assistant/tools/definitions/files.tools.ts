@@ -115,7 +115,7 @@ export const filesSearchInFileTool = defineTool({
   module: 'files',
   kind: 'read',
   featureFlag: 'assistant',
-  hot: false,
+  hot: true,
   input: z.object({
     fileId: z.uuid(),
     query: z.string().trim().min(1).max(200),
@@ -163,7 +163,7 @@ export const filesReadPagesTool = defineTool({
   module: 'files',
   kind: 'read',
   featureFlag: 'assistant',
-  hot: false,
+  hot: true,
   input: z
     .object({
       fileId: z.uuid(),

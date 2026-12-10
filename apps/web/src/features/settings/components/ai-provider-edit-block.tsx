@@ -24,10 +24,6 @@ export function ProviderEditBlock({
   onDefault,
   pickedModel,
   onPickedModel,
-  isRouter,
-  onRouter,
-  routerModel,
-  onRouterModel,
   enabledModels,
   headers,
   onHeaders,
@@ -43,10 +39,6 @@ export function ProviderEditBlock({
   onDefault: (isDefault: boolean) => void;
   pickedModel: string | null;
   onPickedModel: (model: string | null) => void;
-  isRouter: boolean;
-  onRouter: (isRouter: boolean) => void;
-  routerModel: string | null;
-  onRouterModel: (model: string | null) => void;
   enabledModels: ProviderDraft['models'];
   headers: AssistantHeader[];
   onHeaders: (headers: AssistantHeader[]) => void;
@@ -75,25 +67,6 @@ export function ProviderEditBlock({
           onChange={onPickedModel}
         />
       ) : null}
-      <SwitchRow
-        title={strings.routerSwitch}
-        hint={strings.routerHint}
-        checked={isRouter}
-        onChange={(checked) => {
-          onRouter(checked);
-          if (checked && !routerModel) onRouterModel(enabledModels[0]?.id ?? null);
-          if (!checked) onRouterModel(null);
-        }}
-      />
-      {isRouter ? (
-        <ModelChoice
-          label={strings.routerModel}
-          value={routerModel}
-          models={enabledModels}
-          requiredText={strings.routerModelRequired}
-          onChange={onRouterModel}
-        />
-      ) : null}
       <HeadersEditor headers={headers} onChange={onHeaders} />
       <AiProviderModels
         provider={{ ...provider, headers, models }}
@@ -114,7 +87,7 @@ export function ProviderEditBlock({
   );
 }
 
-/** Выбор одной модели провайдера: общий для основной и диспетчера. */
+/** Выбор модели по умолчанию у провайдера. */
 function ModelChoice({
   label,
   value,

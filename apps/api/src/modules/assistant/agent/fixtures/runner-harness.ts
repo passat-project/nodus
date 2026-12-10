@@ -18,6 +18,7 @@ import type { AssistantCompactionService } from '../compaction.service.js';
 
 export const logger = {
   setContext: () => undefined,
+  info: () => undefined,
   error: () => undefined,
   warn: () => undefined,
 };

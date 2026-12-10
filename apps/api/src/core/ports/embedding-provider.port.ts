@@ -1,3 +1,5 @@
+import type { AiSearchInteractivePriority } from './ai-search-priority-gate.port.js';
+
 /**
  * Сменный порт провайдера текстовых эмбеддингов (#1251, ADR-0062, I11/I13).
  *
@@ -8,6 +10,14 @@
  */
 
 export const EMBEDDING_PROVIDER = Symbol('EMBEDDING_PROVIDER');
+
+/** Опции вычисления вектора запроса в `embedQuery` (#1386). */
+export interface EmbedQueryOptions {
+  /** Переопределение `Instruct: ...\nQuery: ` для специализированного поиска (например, каталога инструментов). */
+  instruction?: string;
+  /** Приоритет доступа к GPU (`'user'` по умолчанию, `'assistant'` для вызовов ИИ-ассистента). */
+  priority?: AiSearchInteractivePriority;
+}
 
 /** Порт генерации L2-нормализованных векторов фиксированной размерности (по умолчанию 1024d). */
 export interface EmbeddingProvider {
@@ -28,7 +38,7 @@ export interface EmbeddingProvider {
 
   /**
    * Вычисляет эмбеддинг для поискового запроса (с применением `Instruct:` префикса
-   * `EMBEDDING_QUERY_INSTRUCTION`, требуемого для асимметричного поиска Qwen3-Embedding).
+   * `EMBEDDING_QUERY_INSTRUCTION` или переопределения `options.instruction` для Qwen3-Embedding).
    */
-  embedQuery(query: string, signal?: AbortSignal): Promise<number[]>;
+  embedQuery(query: string, signal?: AbortSignal, options?: EmbedQueryOptions): Promise<number[]>;
 }

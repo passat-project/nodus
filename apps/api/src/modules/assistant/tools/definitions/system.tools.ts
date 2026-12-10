@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { defineTool } from '../tool-definition.js';
 import { clip, entityLink, kbPageLink, str } from '../projections.js';
 import { searchTools } from '../search.js';
+import { formatFoundToolForModel } from '../tool-embedding-text.js';
 import { systemMeta } from './meta/system.meta.js';
 
 /**
@@ -62,28 +63,66 @@ export const toolsSearchTool = defineTool({
   id: 'tools.search',
   title: 'Поиск действий',
   description:
-    'Поиск инструмента по каталогу портала, когда нужного действия нет в списке доступных: опиши задачу словами («история задачи», «вложения письма», «оргструктура»). Найденные инструменты станут доступны на следующем шаге.',
-  keywords: ['поиск инструмента', 'каталог', 'что умеешь', 'действие', 'tools search'],
+    'Семантический поиск инструментов каталога портала (действия записи и редкие чтения), которых нет в базовом наборе: опиши задачу словами («создать задачу», «списать время», «вынести резолюцию», «написать в чат»). Возвращает подходящие инструменты вместе с их JSON-схемой аргументов для вызова через tools.call.',
+  keywords: [
+    'поиск инструмента',
+    'каталог',
+    'что умеешь',
+    'действие',
+    'найти инструмент',
+    'tools search',
+  ],
   module: 'system',
   kind: 'read',
   hot: false,
   input: searchInput,
-  handler: (input, ctx) => {
-    const matches = searchTools(ctx.available, input.query, input.limit);
+  handler: async (input, ctx) => {
+    const matches = ctx.searchTools
+      ? await ctx.searchTools(input.query, input.limit)
+      : searchTools(ctx.available, input.query, input.limit);
     if (matches.length === 0) {
       return { text: `По запросу «${clip(input.query, 60)}» инструментов не найдено.` };
     }
-    ctx.activate(matches.map((tool) => tool.id));
-    const lines = matches.map(
-      (tool) => `${tool.id} — ${tool.title}: ${clip(tool.description, 160)}`,
+    ctx.markDiscovered?.(matches.map((tool) => tool.id));
+    const blocks = matches.map((tool, index) =>
+      formatFoundToolForModel(tool, index, ctx.nativeToolIds?.has(tool.id) ?? false),
     );
     return {
       text: [
-        `Найдено инструментов: ${matches.length} (доступны на следующем шаге):`,
-        ...lines.map((line, index) => `${index + 1}. ${line}`),
+        `Найдено инструментов: ${matches.length}. Для вызова используй tools.call({"toolId": "<id>", "arguments": {...}}) (инструменты с пометкой [базовый] можно вызывать напрямую):`,
+        '',
+        ...blocks,
       ].join('\n'),
     };
   },
+});
+
+const callToolInput = z.object({
+  toolId: z.string().trim().min(1).max(120),
+  arguments: z.union([z.record(z.string(), z.unknown()), z.string()]).default({}),
+});
+
+/**
+ * Универсальный диспетчер вызова найденных инструментов (паттерн `CallLoadedTool`, #1386):
+ * позволяет вызывать любые разрешённые сотруднику инструменты из каталога без изменения
+ * top-level массива `tools[]`, полностью сохраняя KV-cache провайдера.
+ * Фактическая маршрутизация (права, валидация, карточки подтверждения `write`,
+ * `PRIVATE_PREVIEW_TOOLS`) выполняется в `AgentRunnerService.runToolCalls`.
+ */
+export const toolsCallTool = defineTool({
+  ...systemMeta['tools.call'],
+  id: 'tools.call',
+  title: 'Выполнить действие каталога',
+  description:
+    'Вызвать инструмент каталога, найденный через tools.search (или любой разрешённый инструмент портала), передав его точный toolId и объект arguments строго по JSON-схеме. Для изменяющих действий автоматически создаст карточку подтверждения.',
+  keywords: ['выполнить действие', 'вызвать инструмент', 'call tool', 'tools call'],
+  module: 'system',
+  kind: 'read',
+  hot: false,
+  input: callToolInput,
+  handler: () => ({
+    text: 'Вызов tools.call обрабатывается агентным циклом напрямую.',
+  }),
 });
 
 /** Разрешённый формат ASCII-якоря главы статьи БЗ (`splitMarkdownIntoSections`). */
@@ -129,4 +168,4 @@ export const uiOpenEntityTool = defineTool({
   },
 });
 
-export const systemTools = [contextGetTool, toolsSearchTool, uiOpenEntityTool];
+export const systemTools = [contextGetTool, toolsSearchTool, toolsCallTool, uiOpenEntityTool];

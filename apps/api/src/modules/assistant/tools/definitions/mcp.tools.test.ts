@@ -17,7 +17,6 @@ function context(overrides: Partial<ToolContext> = {}): ToolContext {
     screen: { moduleId: null, cardKind: null, cardId: null },
     signal: new AbortController().signal,
     available: [],
-    activate: () => undefined,
     ...overrides,
   };
 }

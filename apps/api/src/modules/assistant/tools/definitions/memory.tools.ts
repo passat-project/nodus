@@ -29,7 +29,7 @@ export const memorySaveTool = defineTool({
   keywords: ['запомни', 'память', 'блокнот', 'предпочтение', 'remember', 'memory'],
   module: 'system',
   kind: 'read',
-  hot: true,
+  hot: false,
   input: saveInput,
   handler: async (input, ctx) => {
     if (!ctx.memory) return { text: 'Блокнот недоступен в этом режиме' };

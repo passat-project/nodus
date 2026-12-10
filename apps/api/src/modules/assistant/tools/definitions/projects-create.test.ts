@@ -28,7 +28,6 @@ const ctx: ToolContext = {
   screen: { moduleId: null, cardKind: null, cardId: null },
   signal: new AbortController().signal,
   available: [],
-  activate: () => undefined,
   read: vi.fn(async (path: string) => {
     if (path === '/projects/types') return [{ id: TYPE, name: 'Договор', archivedAt: null }];
     if (path === '/projects/groups') return [{ id: GROUP, name: 'Жилые объекты' }];

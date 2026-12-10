@@ -214,15 +214,15 @@ export class AssistantCompactionService {
   }
 
   /**
-   * Сводки ответов через дешёвую модель-диспетчер (или модель по умолчанию).
-   * Любой сбой — fallback-усечение: сегмент всё равно создаётся, данные целы.
+   * Сводки ответов через настроенную модель по умолчанию (#1386: после отказа
+   * от LLM-диспетчера отдельной router-модели нет). Любой сбой — fallback-усечение:
+   * сегмент всё равно создаётся, данные целы.
    */
   private async summarize(
     turns: readonly DigestTurn[],
   ): Promise<{ summaries: string[]; modelId: string | null }> {
     const fallback = fallbackSummaries(turns);
-    const router = await this.settings.resolveRouter().catch(() => null);
-    const target = router ?? (await this.settings.resolveForRun().catch(() => null));
+    const target = await this.settings.resolveForRun().catch(() => null);
     if (!target) return { summaries: fallback, modelId: null };
 
     const { system, user } = buildAnswerSummaryPrompt(turns);

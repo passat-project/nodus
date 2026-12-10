@@ -27,7 +27,6 @@ function context(readOverride?: (path: string) => Promise<unknown>): ToolContext
     screen: { moduleId: null, cardKind: null, cardId: null },
     signal: new AbortController().signal,
     available: [],
-    activate: () => undefined,
     read:
       readOverride ??
       vi.fn(async (path: string) => {

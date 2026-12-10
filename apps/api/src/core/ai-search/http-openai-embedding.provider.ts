@@ -1,7 +1,7 @@
 import { Logger } from '@nestjs/common';
 
 import type { AiSearchPriorityGatePort } from '../ports/ai-search-priority-gate.port.js';
-import type { EmbeddingProvider } from '../ports/embedding-provider.port.js';
+import type { EmbedQueryOptions, EmbeddingProvider } from '../ports/embedding-provider.port.js';
 import { readErrorBodySnippet } from '../redis/bullmq-helpers.js';
 import {
   readBoundedResponseText,
@@ -99,6 +99,12 @@ export interface HttpOpenAiEmbeddingConfig {
   batchSize: number;
 }
 
+/** Нормализует `Instruct:` префикс Qwen3-Embedding (разворачивает `\\n` и гарантирует хвостовой пробел). */
+function normalizeInstruction(raw: string): string {
+  const unescaped = raw.replace(/\\n/g, '\n');
+  return unescaped.length > 0 && !/\s$/.test(unescaped) ? `${unescaped} ` : unescaped;
+}
+
 /**
  * HTTP-адаптер `EmbeddingProvider` для OpenAI-совместимого `/v1/embeddings` (`llama-server`, #1251, #1269):
  * - документы (`embedDocuments`) уходят без префикса с динамической упаковкой под `--ubatch-size 2048`
@@ -121,9 +127,7 @@ export class HttpOpenAiEmbeddingProvider implements EmbeddingProvider {
       ? `${trimmed}/embeddings`
       : `${trimmed}/v1/embeddings`;
     // В .env переносы строк экранируют как `\\n`, а редакторы часто срезают хвостовой пробел после `Query:` (#1269).
-    const unescaped = config.queryInstruction.replace(/\\n/g, '\n');
-    this.normalizedInstruction =
-      unescaped.length > 0 && !/\s$/.test(unescaped) ? `${unescaped} ` : unescaped;
+    this.normalizedInstruction = normalizeInstruction(config.queryInstruction);
   }
 
   isAvailable(): boolean {
@@ -150,14 +154,25 @@ export class HttpOpenAiEmbeddingProvider implements EmbeddingProvider {
     return result;
   }
 
-  async embedQuery(query: string, signal?: AbortSignal): Promise<number[]> {
-    const maxQueryChars = Math.max(64, MAX_EMBED_QUERY_CHARS - this.normalizedInstruction.length);
+  async embedQuery(
+    query: string,
+    signal?: AbortSignal,
+    options?: EmbedQueryOptions,
+  ): Promise<number[]> {
+    const instruction =
+      options?.instruction !== undefined
+        ? normalizeInstruction(options.instruction)
+        : this.normalizedInstruction;
+    const maxQueryChars = Math.max(64, MAX_EMBED_QUERY_CHARS - instruction.length);
     const safeQuery =
       query.length > maxQueryChars ? safeUtf16Slice(query, maxQueryChars).trim() : query;
-    const prefixed = `${this.normalizedInstruction}${safeQuery}`;
+    const prefixed = `${instruction}${safeQuery}`;
     const execute = (): Promise<number[][]> => this.requestBatch([prefixed], signal);
     const vectors = this.priorityGate
-      ? await this.priorityGate.runInteractive(execute)
+      ? await this.priorityGate.runInteractive(execute, {
+          priority: options?.priority ?? 'user',
+          signal,
+        })
       : await execute();
     const first = vectors[0];
     if (!first) {

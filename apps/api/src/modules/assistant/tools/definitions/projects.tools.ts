@@ -198,7 +198,7 @@ export const projectsStructureTool = defineTool({
   module: 'projects',
   kind: 'read',
   featureFlag: 'projects',
-  hot: false,
+  hot: true,
   input: structureInput,
   api: { method: 'GET', path: '/projects/:id/structure' },
   build: (input) => ({ path: `/projects/${input.id}/structure` }),
