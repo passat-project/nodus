@@ -241,6 +241,8 @@ describe('useProjectTypeSchemeLayer', () => {
       y: 120,
     });
     act(() => result.current.overlay.onNodeDragStop(`card:${cardId}`, { x: 100, y: 120 }));
+    // Чистое перемещение карточки внутри папки не делает схему dirty (автосохранение layout, #1376).
+    expect(result.current.dirty).toBe(false);
 
     // Секция вехи перехода: включение автоперехода и выбор входящей связи.
     const milestoneUi = render(result.current.renderTransitionExtra(TR_ID));

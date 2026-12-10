@@ -199,6 +199,19 @@ export class ProjectTypesRepository {
     return row ? this.toDto(row) : null;
   }
 
+  /** Обновляет только визуальную раскладку схемы типа проекта без публикации и смены `customizedAt` (#1376). */
+  async updateSchemeLayout(
+    tx: TransactionClient,
+    id: string,
+    scheme: ProjectTypeUpdateBody['scheme'],
+  ): Promise<boolean> {
+    const result = await tx.projectType.updateMany({
+      where: { id },
+      data: { schemeJson: scheme as unknown as Prisma.InputJsonValue },
+    });
+    return result.count > 0;
+  }
+
   /** Advisory-лок справочника типов на транзакцию (#631 Р10): форма типа
    *  и привязки атрибутов сериализуются между собой и с уборкой значений. */
   async lockForms(tx: TransactionClient): Promise<void> {

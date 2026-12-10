@@ -31,6 +31,8 @@ export const PROJECTS_WITHOUT_PERMISSION: Record<string, string> = {
   'GET /projects/:id/scheme': PROJECT_VISIBILITY,
   'PUT /projects/:id/scheme':
     'правка схемы идущего проекта (#38 п.15): проверяется в сервисе — project.setup.manage или руководитель проекта (помощники не допускаются)',
+  'PUT /projects/:id/scheme/layout':
+    'визуальная раскладка схемы идущего проекта (#1376): та же проверка прав в сервисе — project.setup.manage или руководитель проекта (помощники не допускаются)',
   'GET /projects/:id/members': PROJECT_MEMBERSHIP,
   'GET /projects/:id/transitions': PROJECT_VISIBILITY,
   'POST /projects/:id/transitions/:transitionId': PROJECT_VISIBILITY,

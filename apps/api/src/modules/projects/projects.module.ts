@@ -109,6 +109,7 @@ import {
   TaskStageChangedProjectSchemeHandler,
   TaskUpdatedProjectSchemeHandler,
 } from './scheme/project-scheme.handlers.js';
+import { ProjectSchemeLayoutService } from './scheme/project-scheme-layout.helpers.js';
 import { ProjectSchemeMilestoneService } from './scheme/project-scheme-milestone.service.js';
 import { ProjectSchemeService } from './scheme/project-scheme.service.js';
 import { ProjectSchemeTriggerService } from './scheme/project-scheme-trigger.service.js';
@@ -252,6 +253,7 @@ import {
     ProjectRoleResolverService,
     ProjectTypeRolesService,
     ProjectSchemeService,
+    ProjectSchemeLayoutService,
     ProjectSchemeUsageService,
     ProjectSchemeEngineService,
     ProjectSchemeMilestoneService,

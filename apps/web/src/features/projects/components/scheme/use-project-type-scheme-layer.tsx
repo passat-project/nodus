@@ -1,10 +1,9 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import {
   Permission,
   PROJECT_SCHEME_LIMITS,
   projectSchemeOf,
   type NodeKind,
-  type ProjectSchemeDocument,
   type ProjectType,
   type PublishWorkflowResult,
   type WorkflowDocument,
@@ -38,6 +37,7 @@ import {
   SchemeLayerInspector,
 } from './scheme-layer-tools.js';
 import { useSchemeCanvasUiState } from './use-scheme-canvas-state.js';
+import { useProjectTypeSchemeDraft } from './use-scheme-layout-autosave.js';
 
 /** Контроллер слоя схемы проекта поверх единого холста `RouteEditor` (ADR-0065 п. 4). */
 export function useProjectTypeSchemeLayer({
@@ -62,22 +62,17 @@ export function useProjectTypeSchemeLayer({
   const fieldDefsQuery = useCustomFieldDefinitions();
   const updateType = useUpdateProjectType();
   const submittingRef = useRef(false);
+  const resetUiRef = useRef<() => void>(() => undefined);
 
-  const serverScheme = useMemo(() => projectSchemeOf(type.scheme), [type.scheme]);
-  const serverKey = useMemo(() => JSON.stringify(serverScheme), [serverScheme]);
-  const [draft, setDraft] = useState<ProjectSchemeDocument>(serverScheme);
-  const [synced, setSynced] = useState({ typeId: type.id, serverKey });
+  const { draft, setDraft, savedBaseline, dirty, cancelPendingLayout, commitServerScheme } =
+    useProjectTypeSchemeDraft({
+      typeId: type.id,
+      rawScheme: type.scheme,
+      readOnly,
+      onResetUi: () => resetUiRef.current(),
+    });
   const uiState = useSchemeCanvasUiState({ readOnly, scheme: draft, onUpdateScheme: setDraft });
-
-  if (type.id !== synced.typeId) {
-    setSynced({ typeId: type.id, serverKey });
-    setDraft(serverScheme);
-    uiState.resetUiState();
-  } else if (serverKey !== synced.serverKey) {
-    const untouched = JSON.stringify(draft) === synced.serverKey;
-    setSynced({ typeId: type.id, serverKey });
-    if (untouched) setDraft(serverScheme);
-  }
+  resetUiRef.current = uiState.resetUiState;
 
   const processTypes = useMemo(() => processTypesQuery.data ?? [], [processTypesQuery.data]);
   const roles = useMemo(() => rolesQuery.data ?? type.roles ?? [], [rolesQuery.data, type.roles]);
@@ -99,7 +94,6 @@ export function useProjectTypeSchemeLayer({
     () => applyLocalCollapsedAreas(draft, readOnly, uiState.localCollapsed),
     [draft, readOnly, uiState.localCollapsed],
   );
-  const dirty = useMemo(() => JSON.stringify(draft) !== serverKey, [draft, serverKey]);
 
   const problems = useMemo(
     () =>
@@ -173,22 +167,19 @@ export function useProjectTypeSchemeLayer({
   const saveScheme = useCallback(
     (publishResult?: PublishWorkflowResult) => {
       if (readOnly || submittingRef.current || updateType.isPending) return;
+      cancelPendingLayout();
       submittingRef.current = true;
       const payload = remapSchemeTempWorkflowIds(draft, publishResult?.createdIds);
       if (publishResult?.createdIds) setDraft(payload);
       updateType.mutate(
         { id: type.id, scheme: payload },
         {
-          onSuccess: (updated) => {
-            const next = projectSchemeOf(updated.scheme);
-            setDraft(next);
-            setSynced({ typeId: type.id, serverKey: JSON.stringify(next) });
-          },
+          onSuccess: (updated) => commitServerScheme(projectSchemeOf(updated.scheme)),
           onSettled: () => void (submittingRef.current = false),
         },
       );
     },
-    [readOnly, draft, type.id, updateType],
+    [readOnly, cancelPendingLayout, draft, type.id, updateType, setDraft, commitServerScheme],
   );
 
   const openTaskType = useCallback(
@@ -235,7 +226,15 @@ export function useProjectTypeSchemeLayer({
         clearRouteSelection,
         setSelected: uiState.setSelected,
       }),
-    [draft, workflow, readOnly, canManageWorkflow, clearRouteSelection, uiState.setSelected],
+    [
+      draft,
+      workflow,
+      readOnly,
+      canManageWorkflow,
+      setDraft,
+      clearRouteSelection,
+      uiState.setSelected,
+    ],
   );
 
   return {
@@ -299,6 +298,6 @@ export function useProjectTypeSchemeLayer({
     renderTransitionExtra,
     onSaveSchemeOnly: () => saveScheme(),
     onSaveAfterPublish: (result?: PublishWorkflowResult) => saveScheme(result),
-    onDiscardScheme: () => setDraft(serverScheme),
+    onDiscardScheme: () => setDraft(savedBaseline),
   };
 }

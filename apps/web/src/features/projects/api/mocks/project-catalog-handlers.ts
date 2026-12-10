@@ -3,7 +3,10 @@ import {
   DEFAULT_PROJECT_TYPE_FORM,
   ErrorCode,
   isEmployeeOnlyCard,
+  mergeProjectSchemeLayout,
   Permission,
+  projectSchemeLayoutPatchSchema,
+  projectSchemeOf,
   projectGroupCreateBodySchema,
   projectGroupUpdateBodySchema,
   projectTypeCreateBodySchema,
@@ -192,7 +195,19 @@ export const projectCatalogHandlers = [
       type.form = parsed.data.form;
     }
     if (parsed.data.kindIds !== undefined) type.kindIds = parsed.data.kindIds;
+    if (parsed.data.scheme !== undefined) type.scheme = parsed.data.scheme;
     return HttpResponse.json(type);
+  }),
+
+  http.put('/api/v1/projects/types/:id/scheme/layout', async ({ params, request }) => {
+    if (!getMockActor().permissions.includes(Permission.PROJECT_SETUP_MANAGE)) return forbidden();
+    const parsed = projectSchemeLayoutPatchSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) return invalid();
+    const type = demoProjectTypes.find((entry) => entry.id === String(params.id));
+    if (!type) return notFound();
+    const next = mergeProjectSchemeLayout(projectSchemeOf(type.scheme), parsed.data);
+    type.scheme = next;
+    return HttpResponse.json({ scheme: next });
   }),
 
   http.delete('/api/v1/projects/types/:id', ({ params }) => {
