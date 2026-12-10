@@ -5,9 +5,11 @@
 Появятся вместе с инфраструктурным скелетом (issue «Скелет монорепо») и дополняются к пилоту:
 
 - **уже есть: `repo-bootstrap.md`** — создание GitHub-репозитория и базовый коммит (одноразовая процедура, выполняется по команде владельца);
-- **уже есть: `host-reboot.md`** — возврат nodus.by в строй после перезагрузки хоста (Docker Desktop AutoStart + туннель профилем `tunnel`);
-- **уже есть: `prod-update.md`** — выкатка выпуска `vX.Y.Z` на прод, смок, откат (полный цикл выпуска — навык `nodus-release`);
-- **уже есть: `mail-reception.md`** — включение/выключение приёма почты общего ящика на проде: ключи `.env`, рубильник `mail-reception`, проверка и диагностика;
+- **уже есть: `host-reboot.md`** — возврат резервного dev/демо-контура (Windows + Docker Desktop + `tunnel`) после перезагрузки; боевой Linux-сервер поднимается автоматически (`company-server-setup.md`);
+- **уже есть: `prod-update.md`** — выкатка выпуска `vX.Y.Z` на боевой Linux-сервер `nodus-server` (`/srv/nodus`), смок, откат (полный цикл выпуска — навык `nodus-release`);
+- **уже есть: `desktop-deploy.md`** — выпуск, подпись и публикация десктоп-оболочки Tauri (`/srv/nodus/desktop`, `publish-desktop.yml`);
+- **уже есть: `desktop-testing-guide.md`** — памятка по установке и проверке десктоп-оболочки для сотрудников;
+- **уже есть: `mail-reception.md`** — включение/выключение приёма почты общего ящика на проде: ключи `/srv/nodus/.env`, рубильник `mail-reception`, проверка и диагностика;
 - **уже есть: `company-server-setup.md`** — первичная установка Nodus на чистом Linux-хосте компании (Ubuntu Server, Docker Engine, Caddy HTTPS без Cloudflare, лимиты ОЗУ, GFS-бэкапы, `#1221`, а также включение Web Push / VAPID `#1283`);
 - **уже есть: `host-monitoring.md`** — независимый self-hosted мониторинг Linux-хоста (Beszel): CPU/ОЗУ/диск/S.M.A.R.T./GPU/контейнеры, UFW только для LAN/VPN и SMTP-алерты (`#1349`);
 - **уже есть: `mobile-pwa-install-guide.md`** — памятка сотрудникам по установке Nodus на телефон (iPhone Safari PWA / Android Chrome) и включению push-уведомлений (`#1283`);

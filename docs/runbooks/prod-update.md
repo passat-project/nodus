@@ -46,7 +46,7 @@
    ```bash
    cd /opt/nodus-repo && node scripts/prod-deploy.mjs --version X.Y.Z --prod-dir /srv/nodus
    ```
-   Что происходит: kit `D:\NodusProd\kit\vX.Y.Z` собирается из тега
+   Что происходит: kit `/srv/nodus/kit/vX.Y.Z` собирается из тега
    (`git show`, рабочее дерево не трогается) → `NODUS_VERSION` и
    content-hash-теги инфраструктуры `NODUS_POSTGRES_TAG`/`NODUS_OCR_TAG`
    пишутся в `.env` → `config --quiet` → `pull web api gateway postgres
@@ -83,22 +83,6 @@
 6. Включение Web Push на телефоны (#1283, однократно на сервер — по умолчанию выключено, `WEB_PUSH_ENABLED=false`):
    сгенерировать пару VAPID-ключей (`docker exec nodus_api npx web-push generate-vapid-keys`), добавить в `/srv/nodus/.env` переменные `WEB_PUSH_ENABLED=true`, `WEB_PUSH_VAPID_PUBLIC_KEY`, `WEB_PUSH_VAPID_PRIVATE_KEY`, `WEB_PUSH_VAPID_SUBJECT`, `WEB_PUSH_PUBLIC_ORIGIN=https://<домен>` и перезапустить `api`. Подробная инструкция и проверка портов — в `docs/runbooks/company-server-setup.md` (раздел «Web Push уведомления на телефоны»), памятка для сотрудников — `docs/runbooks/mobile-pwa-install-guide.md`.
 
-**Первый переход с локальной сборки** (один раз на хост): `up -d` пересоздаёт
-только сервисы с изменившимся конфигом, поэтому инфраструктурные контейнеры
-(postgres, redis, minio, documentserver, cloudflared) могут остаться с меткой
-старого каталога. После успешного `prod-deploy` пересоздать их из прод-каталога
-тем же kit'ом, чтобы весь прод жил из одного места:
-
-```bash
-docker compose -p nodus --project-directory D:/NodusProd --env-file D:/NodusProd/.env \
-  -f D:/NodusProd/kit/vX.Y.Z/docker-compose.yml -f D:/NodusProd/kit/vX.Y.Z/compose.prod.yaml \
-  --profile office --profile tunnel up -d --force-recreate postgres redis minio minio-init documentserver cloudflared
-```
-
-Проверка: у всех `nodus_*`, кроме `nodus_gotenberg_sandbox` (артефакт dev-дерева),
-`com.docker.compose.project.working_dir` = `D:\NodusProd`. Данные в томах не
-теряются; простой — секунды-минута.
-
 Миграции БД применяет api при старте (`prisma migrate deploy` в CMD образа) —
 отдельной команды нет.
 
@@ -127,17 +111,12 @@ docker logs --since 5m nodus_api 2>&1 | grep -iE "error|migrat" | tail -20
 
 Выпуск сломал прод (контейнер не healthy, смок красный):
 
-1. `node scripts/prod-deploy.mjs --version <предыдущая>` — переключение на
-   прошлые образы без пересборки (предыдущая версия — в `deployments.log`).
+1. `node /opt/nodus-repo/scripts/prod-deploy.mjs --version <предыдущая> --prod-dir /srv/nodus` (или кнопка `deploy-portal.yml` в `passat-project/nodus-ops`) — переключение на прошлые образы без пересборки (предыдущая версия — в `/srv/nodus/deployments.log`).
 2. **Миграции назад не откатываются** (только вперёд, навык
    `prisma-migrations`): expand-миграции (новые таблицы/колонки) старому коду
    не мешают; если выпуск содержал contract-изменение (drop/rename) — откат
    кода невозможен без восстановления БД, STOP & ASK владельца.
-3. Особый случай — первый переход с локальной сборки: прежних образов в GHCR
-   нет. Тогда старый путь: `cd ../nodus-rel`, `git switch --detach <прежний
-   тег>`, `docker compose --profile tunnel --profile office up -d --no-build`
-   (локальные образы прежней версии ещё на месте). Доложить владельцу.
-4. Доклад владельцу + issue `type:bug` с механизмом; тег сломанного выпуска не
+3. Доклад владельцу + issue `type:bug` с механизмом; тег сломанного выпуска не
    удаляется (история), исправление выходит следующим патчем.
 
 ## Прерванная миграция (api не стартует, P3009)
@@ -179,9 +158,9 @@ migrations will not be applied». Контейнер убит (kill/OOM/пере
    docker stop nodus_api
    docker exec nodus_postgres psql -U <pguser> -d postgres \
      -c 'DROP DATABASE <db> WITH (FORCE);' -c 'CREATE DATABASE <db> OWNER <pguser>;'
-   gunzip -c D:/NodusProd/backup/pre-<дата>.sql.gz | \
+   gunzip -c /srv/nodus/backup/pre-<дата>.sql.gz | \
      docker exec -i nodus_postgres psql -U <pguser> -d <db>
-   node scripts/prod-deploy.mjs --version X.Y.Z
+   node /opt/nodus-repo/scripts/prod-deploy.mjs --version X.Y.Z --prod-dir /srv/nodus
    ```
    Дамп — из шага 1 (снимается до миграции). Дамп отсутствует — STOP: ручная
    доводка схемы только вместе с владельцем.
@@ -190,6 +169,4 @@ migrations will not be applied». Контейнер убит (kill/OOM/пере
 
 ## Перезагрузка хоста
 
-Контейнеры поднимает `restart: unless-stopped`, туннель — профиль `tunnel`,
-который сам не стартует. После перезагрузки: `node scripts/prod-deploy.mjs
---current` (подробнее — `host-reboot.md`).
+На боевом Linux-сервере `nodus-server` контейнеры (включая Caddy) имеют `restart: unless-stopped` и поднимаются автоматически после перезагрузки ОС за ~1–2 минуты (`company-server-setup.md`). Проверка: `gh workflow run server-maintenance.yml -R passat-project/nodus-ops -f action=smoke` или `node /opt/nodus-repo/scripts/prod-smoke.mjs` на сервере. Для резервного dev/демо-контура с профилем `tunnel` на Windows — `host-reboot.md`.

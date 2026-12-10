@@ -15,7 +15,7 @@
 
 ## Шаги
 
-1. Заполнить боевой `.env` прод-каталога (`D:\NodusProd\.env`) — значения без
+1. Заполнить боевой `.env` прод-каталога на `nodus-server` (`/srv/nodus/.env`) — значения без
    кавычек, код снимает кавычки dotenv-семантикой. Если в пароле есть `$`,
    `#` или пробелы — обернуть значение в **одинарные** кавычки
    (`MAIL_IMAP_PASSWORD='p$ss#word'`): compose не подставляет переменные в
@@ -42,7 +42,7 @@
    (runbook `prod-update.md`):
 
    ```bash
-   node scripts/prod-deploy.mjs --version <текущая X.Y.Z>
+   node /opt/nodus-repo/scripts/prod-deploy.mjs --version <текущая X.Y.Z> --prod-dir /srv/nodus
    ```
 
    Ключи `.env` подставляются в контейнер только при создании контейнера:
