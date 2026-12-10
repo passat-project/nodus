@@ -4,10 +4,10 @@ import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 /**
- * Чип «Важное» на пузыре (#177, ревизия модели 05.10): иконка-молния +
- * слово «Важное» (реф Яндекса), warning-токены, виден всем участникам и во
- * всех хостах рендера (пузырь чата, медиа, пост канала, витрина
- * «Избранного»). Сидит на нижней кромке пузыря «сквозь бордер» (приём
+ * Чип «Важное» на пузыре (#177 → #456 единый фирменный цвет `primary`): иконка-молния +
+ * слово «Важное», фирменная заливка `--primary` с белым текстом (WCAG AA в обеих темах),
+ * виден всем участникам и во всех хостах рендера (пузырь чата, медиа, пост канала,
+ * витрина «Избранного»). Сидит на нижней кромке пузыря «сквозь бордер» (приём
  * «призрак+булавка» #187); хосты-пузыри дают важному mb-2 (чип не наезжает
  * на следующий пузырь) и min-width контента (одно-символьное сообщение не
  * даёт чипу вылезти влево за пузырь). ack-механики нет — прочтения видит
@@ -22,7 +22,7 @@ export function UrgentChip() {
       data-slot="urgent-chip"
       title={ui.notifications.urgentToggle}
       aria-label={ui.notifications.urgentToggle}
-      className="flex h-5 items-center gap-1 rounded-full border border-warning bg-warning-soft px-1.5 text-badge font-medium text-warning"
+      className="flex h-5 items-center gap-1 rounded-full border border-primary bg-primary px-1.5 text-badge font-medium text-primary-foreground"
     >
       {/* Оптическая центровка: глиф Zap выше геометрического центра
           (широкая верхушка) — полпикселя вниз, как у молнии композера. */}

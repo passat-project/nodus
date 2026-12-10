@@ -8,10 +8,10 @@ import { useChatDrafts } from './chat-drafts.js';
 import { useComposerErrors } from './composer-errors.js';
 
 /**
- * Молния «Важное» (#177, ревизия модели 05.10 — канон Яндекс-мессенджера):
+ * Молния «Важное» (#177, ревизия модели 05.10 → #456 фирменный цвет `primary`):
  * КЛИК = мгновенное включение/выключение «Важного». Никакого меню,
  * счётчика и подтверждения (решение владельца 05.10): состояние видно по
- * ЦВЕТУ глифа — горит жёлтым/залитая, погашена серой; ховер-заливки нет.
+ * ЦВЕТУ глифа — горит фирменным индиго/залитая, погашена серой; ховер-заливки нет.
  * Сколько осталось — тултип при наведении. Источник — GET политики при
  * монтаже композера (приглушение переживает перезагрузку) плюс код 409
  * последней отправки из composer-errors. Исчерпание: молния приглушена,
@@ -43,10 +43,10 @@ export function ComposerUrgentButton({
       size="icon"
       className={cn(
         // Без ховер-заливки квадратом (ревизия владельца 05.10): состояние —
-        // ТОЛЬКО цвет глифа; ghost-ховер кнопки подавлен.
-        'relative shrink-0 bg-transparent shadow-none hover:bg-transparent hover:text-inherit',
+        // ТОЛЬКО цвет глифа; при активной молнии ховер не перебивает фирменный цвет.
+        'relative shrink-0 bg-transparent shadow-none hover:bg-transparent',
         align,
-        urgent ? 'text-warning' : 'text-muted-foreground',
+        urgent ? 'text-primary hover:text-primary' : 'text-muted-foreground hover:text-foreground',
         blocked && 'opacity-60',
       )}
       aria-label={ui.notifications.urgentToggle}
