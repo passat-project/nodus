@@ -1,4 +1,4 @@
-import { ArrowDownIcon, ArrowUpIcon, Megaphone, MessageSquare } from 'lucide-react';
+import { ArrowDownIcon, ArrowUpIcon, Megaphone, MessageSquare, Zap } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ui, type ProjectFeedCard } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -7,7 +7,7 @@ import { Empty, EmptyDescription, EmptyTitle } from '@nodus/ui/components/empty'
 
 import { useFlashStore } from '../../../../shared/chat/jump-store.js';
 import { useProjectFeed } from '../../../../shared/chat/project-space-queries.js';
-import { PriorityCountBadge, hasAnyUnread } from '../../../../shared/chat/priority-count-badge.js';
+import { hasAnyUnread } from '../../../../shared/chat/priority-count-badge.js';
 import { useFeedViewportRead } from '../../../../shared/chat/use-viewport-read.js';
 import { ProjectFeedCardView } from './project-feed-card.js';
 
@@ -234,38 +234,56 @@ export function ProjectFeed({
         </div>
       </div>
 
-      {/* Единая с Чатом и Каналом (#1297) квадратная кнопка навигации в правом нижнем углу. */}
+      {/* Единая с Чатом и Каналом (#1297) квадратная кнопка навигации в правом нижнем углу:
+          при срочном сообщении — крупная фирменная молния вместо стрелки и счётчика;
+          иначе — динамическая стрелка ↑/↓ и счётчик (красный/серый) сверху. */}
       {unreadCards.length > 0 ? (
         <Button
           type="button"
           variant="secondary"
           size="icon-sm"
           data-slot="message-scroller-button"
-          data-mode="unread-feed"
+          data-mode={urgentUnreadCount > 0 ? 'urgent-feed' : 'unread-feed'}
           data-direction={direction}
-          aria-label={ui.chat.projectSpace.feedScrollToUnread}
-          title={ui.chat.projectSpace.feedScrollToUnread}
+          aria-label={
+            urgentUnreadCount > 0
+              ? ui.chat.projectSpace.urgentUnreadHint
+              : ui.chat.projectSpace.feedScrollToUnread
+          }
+          title={
+            urgentUnreadCount > 0
+              ? ui.chat.projectSpace.urgentUnreadHint
+              : ui.chat.projectSpace.feedScrollToUnread
+          }
           onClick={jumpToUnread}
           className="absolute bottom-4 inset-e-4 border-border bg-background text-foreground shadow-sm transition-[translate,scale,opacity] duration-200 hover:bg-muted hover:text-foreground"
         >
-          {direction === 'up' ? <ArrowUpIcon /> : <ArrowDownIcon />}
-          <span className="sr-only">{ui.chat.projectSpace.feedScrollToUnread}</span>
-          <span
-            data-slot="feed-unread-badge"
-            className="absolute top-0 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2"
-          >
-            {urgentUnreadCount > 0 ? (
-              <PriorityCountBadge
-                unread={{ urgent: urgentUnreadCount, important: 0, normal: 0, quiet: 0 }}
-                size="xs"
-              />
-            ) : (
-              <CountBadge
-                count={badgeCount}
-                size="xs"
-                tone={importantUnreadCount > 0 ? 'danger' : 'muted'}
-              />
-            )}
+          {urgentUnreadCount > 0 ? (
+            <Zap
+              className="size-[16px] text-primary"
+              fill="currentColor"
+              strokeWidth={0}
+              aria-hidden
+            />
+          ) : (
+            <>
+              {direction === 'up' ? <ArrowUpIcon /> : <ArrowDownIcon />}
+              <span
+                data-slot="feed-unread-badge"
+                className="absolute top-0 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2"
+              >
+                <CountBadge
+                  count={badgeCount}
+                  size="xs"
+                  tone={importantUnreadCount > 0 ? 'danger' : 'muted'}
+                />
+              </span>
+            </>
+          )}
+          <span className="sr-only">
+            {urgentUnreadCount > 0
+              ? ui.chat.projectSpace.urgentUnreadHint
+              : ui.chat.projectSpace.feedScrollToUnread}
           </span>
         </Button>
       ) : null}
