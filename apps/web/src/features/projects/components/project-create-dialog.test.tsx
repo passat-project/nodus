@@ -168,30 +168,31 @@ describe('ProjectCreateDialog: атрибуты слотами формы тип
     typesData = TYPES;
   });
 
-  it('обязательный слот без значения: ошибка у поля, после заполнения — отправка', async () => {
+  it('обязательный слот без значения: кнопка «Создать» заблокирована с подсказкой, после ввода — разблокируется и отправляет', async () => {
     renderDialog(
       <ProjectCreateDialog prefill={{ typeId: CONTRACT_TYPE_ID }} onClose={() => undefined} />,
     );
 
     const submit = screen.getByRole('button', { name: ui.projects.createSubmit });
-    // Название пустое — кнопка недоступна (обязательное имя окна).
+    // Название и обязательный «Шифр» пусты — кнопка недоступна, видна строка «Не хватает:».
     expect(submit).toHaveProperty('disabled', true);
+    expect(
+      screen.getByText(`${ui.taskCreate.missing} ${ui.projects.fieldName}, Шифр`),
+    ).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText(ui.projects.fieldName), {
       target: { value: 'Главный корпус' },
     });
-    expect(submit).toHaveProperty('disabled', false);
-
-    // Обязательный слот «Шифр» пуст: клик показывает ошибку У ПОЛЯ (§4c),
-    // мутации нет — молчаливой блокировки кнопки больше нет (#646).
-    fireEvent.click(submit);
-    await waitFor(() => expect(screen.getByText(ui.structure.requiredEmpty)).toBeTruthy());
+    // Обязательный слот «Шифр» ещё пуст — кнопка «Создать» по-прежнему заблокирована.
+    expect(submit).toHaveProperty('disabled', true);
+    expect(screen.getByText(`${ui.taskCreate.missing} Шифр`)).toBeTruthy();
     expect(createMutate).not.toHaveBeenCalled();
 
-    // Заполнили шифр — ошибка исчезает, отправка проходит.
+    // Заполнили шифр — благодаря commitOnChange кнопка разблокируется сразу, без blur/Enter.
     fireEvent.change(screen.getByLabelText('Шифр'), { target: { value: '22-01' } });
-    fireEvent.keyDown(screen.getByLabelText('Шифр'), { key: 'Enter' });
-    await waitFor(() => expect(screen.queryByText(ui.structure.requiredEmpty)).toBeNull());
+    await waitFor(() => expect(submit).toHaveProperty('disabled', false));
+    expect(screen.queryByText(`${ui.taskCreate.missing} Шифр`)).toBeNull();
+
     fireEvent.click(submit);
     await waitFor(() => expect(createMutate).toHaveBeenCalled());
   });

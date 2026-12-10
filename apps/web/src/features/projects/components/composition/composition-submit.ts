@@ -59,6 +59,49 @@ export function previewToCompositionInput(
   return { folders };
 }
 
+/** Незаполненное обязательное поле у одной из создаваемых папок состава (#468). */
+export interface MissingCompositionField {
+  folderName: string;
+  fieldName: string;
+}
+
+/**
+ * Проверяет ВСЕ создаваемые папки предпросмотра (`!alreadyExists`, включая `rows`, `list_values`,
+ * `checkbox` и `always`) на незаполненные обязательные поля их видов папок.
+ * Гарантирует, что кнопка «Создать» не пропустит форму со скрытым обязательным полем папки.
+ */
+export function findMissingCompositionFields(params: {
+  preview: readonly PreviewFolderItem[];
+  kindsById: ReadonlyMap<string, NodeKind>;
+  nodeFieldDefs: readonly CustomFieldDefinition[];
+}): MissingCompositionField[] {
+  const { preview, kindsById, nodeFieldDefs } = params;
+  if (preview.length === 0 || kindsById.size === 0) return [];
+  const defsById = new Map(nodeFieldDefs.map((d) => [d.id, d] as const));
+  const missing: MissingCompositionField[] = [];
+  const seen = new Set<string>();
+
+  for (const item of preview) {
+    if (item.alreadyExists) continue;
+    const kind = kindsById.get(item.kindId);
+    if (!kind) continue;
+    const requiredSlots = formSlots(effectiveNodeForm(kind, nodeFieldDefs)).filter(
+      (slot) => slot.state === 'required',
+    );
+    for (const slot of requiredSlots) {
+      const def = defsById.get(slot.fieldId);
+      if (!def || def.type === 'counter') continue;
+      if (def.defaultValue != null && isCustomFieldValueFilled(def.defaultValue)) continue;
+      if (isCustomFieldValueFilled(item.customFields[def.id])) continue;
+      const key = `${item.name}|${def.name}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      missing.push({ folderName: item.name, fieldName: def.name });
+    }
+  }
+  return missing;
+}
+
 /**
  * Проверяет, есть ли в активных строках режима `rows` незаполненные обязательные поля вида папки.
  * Используется для блокировки кнопок «Далее» / «Создать» до заполнения обязательных полей (#468).
@@ -84,7 +127,12 @@ export function hasMissingCompositionRowFields(params: {
           !Object.prototype.hasOwnProperty.call(node.presetFields ?? {}, slot.fieldId),
       )
       .map((slot) => nodeFieldDefs.find((d) => d.id === slot.fieldId))
-      .filter((d): d is CustomFieldDefinition => d !== undefined && d.type !== 'counter')
+      .filter(
+        (d): d is CustomFieldDefinition =>
+          d !== undefined &&
+          d.type !== 'counter' &&
+          !(d.defaultValue != null && isCustomFieldValueFilled(d.defaultValue)),
+      )
       .map((d) => d.id);
     for (const row of rows) {
       if (requiredIds.some((id) => !isCustomFieldValueFilled(row.customFields[id]))) {

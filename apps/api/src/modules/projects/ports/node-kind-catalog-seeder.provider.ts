@@ -11,7 +11,7 @@ import type {
 /**
  * Провайдер «засева один раз» конфигурации вида папки (ADR-0021, #557):
  * обновляет вид по `code` только при `customizedAt === null && catalogRevision < revision`,
- * сохраняя существующую форму (`form`).
+ * сохраняя существующую форму (`form`), если в сиде она явно не задана.
  */
 @Injectable()
 export class NodeKindCatalogSeederProvider implements NodeKindCatalogSeeder {
@@ -25,6 +25,7 @@ export class NodeKindCatalogSeederProvider implements NodeKindCatalogSeeder {
     const base = normalizeNodeKindConfig(existing.config);
     const nextConfig = normalizeNodeKindConfig({
       ...base,
+      ...(seed.form !== undefined ? { form: seed.form } : {}),
       ...(seed.titleFormula !== undefined ? { titleFormula: seed.titleFormula } : {}),
       ...(seed.indicators !== undefined ? { indicators: [...seed.indicators] } : {}),
       ...(seed.actions !== undefined ? { actions: [...seed.actions] } : {}),

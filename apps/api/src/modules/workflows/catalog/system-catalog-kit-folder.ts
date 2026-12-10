@@ -1,9 +1,10 @@
-import { customFieldKey, indicatorFieldKey } from '@nodus/contracts';
+import { customFieldKey, indicatorFieldKey, SYSTEM_FIELD_IDS } from '@nodus/contracts';
 
 import { catalogUuid } from './catalog-ids.js';
 import type { CatalogNodeKindDef } from './catalog-content.js';
 import {
   KIT_SEED_ACTION_IDS,
+  KIT_SEED_EXISTING_IDS,
   KIT_SEED_FIELD_IDS,
   KIT_SEED_INDICATOR_IDS,
   KIT_SEED_REGISTRY_IDS,
@@ -19,7 +20,15 @@ import {
  */
 export const KIT_NODE_KIND_CATALOG: CatalogNodeKindDef = {
   code: 'kit',
-  revision: 3,
+  revision: 4,
+  // «Марка» обязательна (заполняется выбором в дереве состава), «Код» — опционален,
+  // чтобы массовое создание комплектов галочками не падало на ручном вводе кода (#468).
+  form: {
+    fields: [
+      { fieldId: KIT_SEED_EXISTING_IDS.markaField, state: 'required' },
+      { fieldId: SYSTEM_FIELD_IDS.nodeCode, state: 'optional' },
+    ],
+  },
   titleFormula: `{name}[ · Изм. {ind.${KIT_SEED_INDICATOR_IDS.issuedRevision}}]`,
   indicators: [
     {

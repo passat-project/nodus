@@ -41,6 +41,7 @@ describe('NodeKindCatalogSeederProvider (ADR-0021 «засев один раз»
       await seeder.seedCatalogKind(tx, {
         code: 'kit',
         revision: 2,
+        form: { fields: [{ fieldId: FIELD_ID, state: 'optional' }] },
         titleFormula: '{name}',
         indicators: [],
         actions: [],
@@ -53,6 +54,7 @@ describe('NodeKindCatalogSeederProvider (ADR-0021 «засев один раз»
       expect.objectContaining({
         catalogRevision: 2,
         config: expect.objectContaining({
+          form: { fields: [{ fieldId: FIELD_ID, state: 'optional' }] },
           titleFormula: '{name}',
         }),
       }),

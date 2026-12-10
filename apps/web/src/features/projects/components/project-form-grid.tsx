@@ -195,6 +195,7 @@ export function ProjectFormGrid({
             value={values[definition.id]}
             refs={refs}
             variant="form"
+            commitOnChange
             onCommit={(value, picked) => onChange(definition.id, value, picked)}
           />
           {missing && errors?.has(definition.id) ? (

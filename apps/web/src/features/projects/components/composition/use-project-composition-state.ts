@@ -21,6 +21,7 @@ import {
   type CompositionSelection,
   type PreviewFolderItem,
 } from './composition-model.js';
+import { findMissingCompositionFields } from './composition-submit.js';
 import { useCompositionWorksPreview } from './composition-works-step.js';
 
 /** Сводка валидности выбора структуры проекта для родительского окна (#468). */
@@ -132,6 +133,12 @@ export function useProjectCompositionState({
     overrides: workOverrides,
   });
 
+  const missingFolderFields = useMemo(
+    () => findMissingCompositionFields({ preview, kindsById, nodeFieldDefs }),
+    [preview, kindsById, nodeFieldDefs],
+  );
+  // `hasMissingOwnRowFields` относится к строкам `rows` (для подсказки «Заполните обязательные поля добавленных строк»),
+  // а `missingFolderFields` дополнительно блокирует отправку, если у любой создаваемой папки не заполнено обязательное поле.
   const hasMissingOwnRowFields = useMemo(
     () => hasMissingCompositionRowFields({ folderTree, selection, kindsById, nodeFieldDefs }),
     [folderTree, selection, kindsById, nodeFieldDefs],
@@ -153,10 +160,10 @@ export function useProjectCompositionState({
   const meta: CompositionFieldMeta = useMemo(
     () => ({
       newCount,
-      hasMissingRowFields: hasMissingOwnRowFields,
+      hasMissingRowFields: hasMissingOwnRowFields || missingFolderFields.length > 0,
       hasIncompleteStarterWorks,
     }),
-    [newCount, hasMissingOwnRowFields, hasIncompleteStarterWorks],
+    [newCount, hasMissingOwnRowFields, missingFolderFields.length, hasIncompleteStarterWorks],
   );
 
   const removePreviewFolder = useCallback(
@@ -203,6 +210,7 @@ export function useProjectCompositionState({
     input,
     meta,
     newCount,
+    missingFolderFields,
     hasMissingOwnRowFields,
     hasIncompleteStarterWorks,
     hasOverrides,

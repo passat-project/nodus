@@ -1,9 +1,19 @@
 // @vitest-environment jsdom
 import { cleanup, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ProjectFolderTree, ProjectType, ProjectTypeForm } from '@nodus/contracts';
+import type {
+  CustomFieldDefinition,
+  NodeKind,
+  ProjectFolderTree,
+  ProjectType,
+  ProjectTypeForm,
+} from '@nodus/contracts';
 
-import { useProjectCreatePages } from './project-create-pages.js';
+import { findMissingCompositionFields } from './composition/composition-submit.js';
+import {
+  collectProjectCreateMissingLabels,
+  useProjectCreatePages,
+} from './project-create-pages.js';
 import { initialProjectCreateSelection } from './project-create-structure-renderers.js';
 import { ProjectFormGrid } from './project-form-grid.js';
 
@@ -142,5 +152,62 @@ describe('useProjectCreatePages, initialProjectCreateSelection и ProjectFormGri
       />,
     );
     expect(screen.queryByText('Пояснение к составу')).toBeNull();
+  });
+
+  it('findMissingCompositionFields и collectProjectCreateMissingLabels ловят скрытые обязательные поля папок до отправки', () => {
+    const KIND_ID = '00000000-0000-4000-8000-000000000021';
+    const FIELD_ID = '00000000-0000-4000-8000-000000000022';
+    const kindsById = new Map<string, NodeKind>([
+      [
+        KIND_ID,
+        {
+          id: KIND_ID,
+          name: 'Узел',
+          icon: 'folder',
+          color: 'blue',
+          form: { fields: [{ fieldId: FIELD_ID, state: 'required' }] },
+          archivedAt: null,
+        } as unknown as NodeKind,
+      ],
+    ]);
+    const defs = [
+      { id: FIELD_ID, name: 'Ответственный', type: 'text', defaultValue: null },
+    ] as unknown as CustomFieldDefinition[];
+
+    const missing = findMissingCompositionFields({
+      preview: [
+        {
+          tempId: 'f1',
+          parentTempId: null,
+          parentNodeId: null,
+          treeNodeId: 'n1',
+          kindId: KIND_ID,
+          name: 'Раздел 1',
+          optionId: null,
+          customFields: {},
+          depth: 0,
+          alreadyExists: false,
+          existingNodeId: null,
+          isAlways: false,
+        },
+      ],
+      kindsById,
+      nodeFieldDefs: defs,
+    });
+    expect(missing).toEqual([{ folderName: 'Раздел 1', fieldName: 'Ответственный' }]);
+
+    const labels = collectProjectCreateMissingLabels({
+      includeIdentity: true,
+      name: '',
+      typeId: 'pt-1',
+      missingFieldIds: [],
+      definitions: [],
+      includeStructure: true,
+      missingFolderFields: missing,
+      hasMissingOwnRowFields: true,
+      includeStarterWorks: false,
+      hasIncompleteStarterWorks: false,
+    });
+    expect(labels).toEqual(['Название', 'Раздел 1 (Ответственный)']);
   });
 });

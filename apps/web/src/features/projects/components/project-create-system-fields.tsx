@@ -1,18 +1,10 @@
 import { useState, type ReactNode } from 'react';
-import type {
-  CreateProjectBody,
-  CustomFieldValues,
-  ProjectCompositionInput,
-  ProjectSystemKey,
-  ProjectType,
-  ProjectTypeForm,
-  ProjectVisibility,
-} from '@nodus/contracts';
-import { createProjectBodySchema, ErrorCode, errorMessages, formSlots, ui } from '@nodus/contracts';
+import { Loader2 } from 'lucide-react';
+import type { ProjectSystemKey, ProjectType, ProjectVisibility } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { DialogFooter } from '@nodus/ui/components/dialog';
 import { Input } from '@nodus/ui/components/input';
-import { NodeLabel } from '@nodus/ui/components/node-label';
 import {
   Select,
   SelectContent,
@@ -22,12 +14,7 @@ import {
 } from '@nodus/ui/components/select';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 
-import { ApiError } from '../../../shared/api-client.js';
-import { compositionErrorText } from '../../../shared/api/error-toast.js';
-import {
-  isNumberConfirmCancelled,
-  numberingErrorText,
-} from '../../../shared/custom-fields/number-confirm.js';
+import { FormFieldShell } from '../../../shared/forms/form-grid.js';
 import { RichTextEditor } from '../../../shared/rich-text/rich-text-editor.js';
 import {
   ManagerField,
@@ -36,58 +23,6 @@ import {
   ProjectDeadlineField,
   VisibilityField,
 } from './project-form-fields.js';
-
-/** Форматирует ошибку создания проекта (номера, лимиты/папки состава, стандартный код). */
-export function formatProjectCreateError(failure: unknown): string | null {
-  if (isNumberConfirmCancelled(failure)) return null;
-  return (
-    numberingErrorText(failure) ??
-    compositionErrorText(failure) ??
-    (failure instanceof ApiError
-      ? (errorMessages[failure.code as ErrorCode] ?? ui.common.saveError)
-      : ui.common.saveError)
-  );
-}
-
-/** Собирает и валидирует тело запроса создания проекта из состояния формы (#468). */
-export function parseProjectCreateBody(input: {
-  form: ProjectTypeForm;
-  name: string;
-  description: string;
-  typeId: string;
-  portfolioId: string | null;
-  managerId: string;
-  assistantIds: string[];
-  observerIds: string[];
-  visibility: ProjectVisibility;
-  endDate: string | null;
-  values: CustomFieldValues;
-  hasComposition: boolean;
-  composition: ProjectCompositionInput | null;
-}): CreateProjectBody | null {
-  const formIds = new Set(formSlots(input.form).map((slot) => slot.fieldId));
-  const customFields = Object.fromEntries(
-    Object.entries(input.values).filter(([fieldId]) => formIds.has(fieldId)),
-  );
-  const parsed = createProjectBodySchema.safeParse({
-    name: input.name.trim(),
-    description: input.description.trim() || undefined,
-    typeId: input.typeId,
-    portfolioId: input.portfolioId,
-    managerId: input.managerId || undefined,
-    assistantIds: input.assistantIds,
-    observers: input.observerIds,
-    visibility: input.visibility,
-    endDate: input.endDate,
-    ...(Object.keys(customFields).length > 0 ? { customFields } : {}),
-    ...(input.hasComposition &&
-    input.composition &&
-    (input.composition.folders.length > 0 || (input.composition.workOverrides?.length ?? 0) > 0)
-      ? { composition: input.composition }
-      : {}),
-  });
-  return parsed.success ? parsed.data : null;
-}
 
 /** Состояние системных полей окна создания проекта (#468). */
 export interface ProjectCreateSystemState {
@@ -227,19 +162,19 @@ export function ProjectCreateFirstPageFields({
   liveTypes: readonly ProjectType[];
 }) {
   return (
-    <>
-      {/* Высота h-8 и shrink-0 выравнивают системное «Название» с остальными полями формы
-          и не дают flex-контейнеру сжимать поле при появлении вертикального скролла. */}
-      <Input
-        autoFocus={!isMobile}
-        value={name}
-        onChange={(event) => onNameChange(event.target.value)}
-        placeholder={ui.projects.fieldName}
-        aria-label={ui.projects.fieldName}
-        className="h-8 shrink-0"
-      />
-      <div className="flex shrink-0 flex-col gap-1">
-        <NodeLabel label={ui.projects.fieldType} />
+    <div className="flex shrink-0 flex-col gap-3">
+      {/* Явные звёздочки `*` и общая высота `h-8` выравнивают «Название» и «Тип» с остальными полями формы. */}
+      <FormFieldShell label={ui.projects.fieldName} required>
+        <Input
+          autoFocus={!isMobile}
+          value={name}
+          onChange={(event) => onNameChange(event.target.value)}
+          placeholder={ui.projects.fieldName}
+          aria-label={ui.projects.fieldName}
+          className="h-8 shrink-0"
+        />
+      </FormFieldShell>
+      <FormFieldShell label={ui.projects.fieldType} required>
         {typesLoading ? (
           <Skeleton className="h-8 w-full" />
         ) : liveTypes.length === 0 ? (
@@ -258,22 +193,24 @@ export function ProjectCreateFirstPageFields({
             </SelectContent>
           </Select>
         )}
-      </div>
-    </>
+      </FormFieldShell>
+    </div>
   );
 }
 
 /**
  * Нижняя панель кнопок окна создания проекта (#468, вердикт 10.12.2026):
- * максимум 2 кнопки стандартного размера — «Назад» (ghost без рамки в покое)
- * и главное действие («Далее» / «Создать»); закрытие — крестиком в шапке и Esc.
+ * слева — живая подсказка «Не хватает: …» при заблокированной кнопке;
+ * справа — максимум 2 кнопки стандартного размера: «Назад» (ghost) и главное действие.
  */
 export function ProjectCreateFooter({
   isMultiPage,
   safePageIndex,
   isLastPage,
   canSubmit,
+  submitting,
   disableNext,
+  missingHint,
   onPrev,
   onNext,
 }: {
@@ -281,23 +218,47 @@ export function ProjectCreateFooter({
   safePageIndex: number;
   isLastPage: boolean;
   canSubmit: boolean;
+  submitting: boolean;
   disableNext: boolean;
+  missingHint: string | null;
   onPrev: () => void;
   onNext: () => void;
 }) {
   return (
     <DialogFooter className="shrink-0 flex-row items-center justify-end gap-2 px-5 pt-2 pb-4">
+      {missingHint ? (
+        <span
+          id="project-create-missing"
+          className="mr-auto min-w-0 truncate text-xs text-muted-foreground"
+          title={missingHint}
+        >
+          {missingHint}
+        </span>
+      ) : null}
       {isMultiPage && safePageIndex > 0 ? (
-        <Button type="button" variant="ghost" onClick={onPrev}>
+        <Button type="button" variant="ghost" disabled={submitting} onClick={onPrev}>
           {ui.projectScheme.forms.stepPrev}
         </Button>
       ) : null}
       {isLastPage ? (
-        <Button key="submit-project" type="submit" disabled={!canSubmit}>
+        <Button
+          key="submit-project"
+          type="submit"
+          disabled={!canSubmit}
+          aria-busy={submitting || undefined}
+          aria-describedby={missingHint ? 'project-create-missing' : undefined}
+        >
+          {submitting ? <Loader2 className="size-4 animate-spin" strokeWidth={1.75} /> : null}
           {ui.projects.createSubmit}
         </Button>
       ) : (
-        <Button key="next-step" type="button" disabled={disableNext} onClick={onNext}>
+        <Button
+          key="next-step"
+          type="button"
+          disabled={disableNext}
+          aria-describedby={missingHint ? 'project-create-missing' : undefined}
+          onClick={onNext}
+        >
           {ui.projectScheme.forms.stepNext}
         </Button>
       )}

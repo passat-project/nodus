@@ -7,6 +7,7 @@ import {
   type ListSort,
   type ListTotal,
   type ListViewColumn,
+  type NodeKindForm,
   type PinnedCardTab,
   type pressConfigSchema,
   type ProjectTypeForm,
@@ -78,6 +79,7 @@ export interface CatalogFieldBinding {
 export interface CatalogNodeKindDef {
   code: string;
   revision: number;
+  form?: NodeKindForm;
   titleFormula?: string | null;
   indicators?: readonly unknown[];
   actions?: readonly unknown[];

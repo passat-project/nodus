@@ -5,8 +5,6 @@ import type {
   ProjectDetail,
   ProjectGroup,
   ProjectListItem,
-  ProjectStage,
-  ProjectType,
   UpdateProjectBody,
   UserRef,
 } from '@nodus/contracts';
@@ -16,7 +14,6 @@ import { toast } from 'sonner';
 import { api } from '../../../shared/api-client.js';
 import { toastApiError } from '../../../shared/api/error-toast.js';
 import { projectsKeys } from '../../../shared/api/projects-list.js';
-import { useAuthStore } from '../../../shared/auth-store.js';
 import { withEmptyNumberConfirm } from '../../../shared/custom-fields/number-confirm.js';
 import { matchesProjectFilters, type ProjectJournalFilters } from '../lib/project-journal.js';
 import {
@@ -49,10 +46,12 @@ function valuesPatched(
   return next;
 }
 
-/** Создание проекта: оптимистичная вставка в журналы, чьим фильтрам запись
- *  удовлетворяет (I4), серверный DTO заменяет временную строку на месте.
- *  `client` — витринная ссылка заказчика для строки журнала (значение едет
- *  в `customFields` по ключу системного поля, #631). */
+/**
+ * Создание проекта (пессимистичное, как `useCreateTask`):
+ * в журнал вставляется только реально созданный сервером проект, чтобы при ошибке
+ * валидации на заднем фоне не моргала и не пропадала временная строка;
+ * текст ошибки отображается внутри самого окна создания без дублирующего тоста.
+ */
 export function useCreateProject() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -64,89 +63,21 @@ export function useCreateProject() {
           body: confirmed ? { ...vars.body, confirmEmptyNumberParts: true } : vars.body,
         }),
       ),
-    onMutate: async ({ body, client }) => {
-      await queryClient.cancelQueries({ queryKey: JOURNAL_PREFIX });
+    onSuccess: (project) => {
+      const item: ProjectListItem = project;
       const snapshot = queryClient.getQueriesData<JournalPages>({ queryKey: JOURNAL_PREFIX });
-      const me = useAuthStore.getState().user;
-      const users = cachedUsers(queryClient);
-      const types = queryClient.getQueryData<ProjectType[]>(projectsKeys.types()) ?? [];
-      const stages = queryClient.getQueryData<ProjectStage[]>(projectsKeys.stages()) ?? [];
-      const groups = queryClient.getQueryData<ProjectGroup[]>(projectsKeys.groups()) ?? [];
-      const managerId = body.managerId ?? me?.id ?? '';
-      const assistantIds = [...new Set(body.assistantIds ?? [])].filter((id) => id !== managerId);
-      const creatorObserver = managerId !== (me?.id ?? '');
-      const people = [
-        ...new Set([managerId, ...assistantIds, ...(creatorObserver && me ? [me.id] : [])]),
-      ];
-      const type = types.find((entry) => entry.id === body.typeId);
-      const initialStage =
-        stages.find((entry) => entry.typeId === body.typeId && entry.order === 0) ??
-        stages.find((entry) => entry.typeId === body.typeId);
-      const portfolio = groups.find((entry) => entry.id === body.portfolioId);
-      const temp: ProjectListItem = {
-        id: `temp-${crypto.randomUUID()}`,
-        code: codeOf(body.customFields),
-        name: body.name,
-        color: body.color ?? 'blue',
-        manager: managerId ? userRefOf(managerId, users) : null,
-        assistants: assistantIds.map((id) => userRefOf(id, users)),
-        myMembership: {
-          manager: managerId === me?.id,
-          assistant: assistantIds.includes(me?.id ?? ''),
-          participant: false,
-          observer: creatorObserver,
-        },
-        // Настройки «видимость новых проектов» нет (#738): всегда открытый,
-        // если пользователь не выбрал секретный в форме.
-        visibility: body.visibility ?? 'open',
-        status: 'active',
-        workflowId: type?.workflowId ?? '',
-        stage: initialStage ?? {
-          id: '',
-          name: ui.projects.status.active,
-          order: 0,
-          systemState: 'active',
-          color: 'info',
-          outcome: null,
-        },
-        archivedAt: null,
-        type: type ? { id: type.id, name: type.name } : null,
-        portfolio: portfolio ? { id: portfolio.id, name: portfolio.name } : null,
-        client: client ?? null,
-        membersCount: people.length,
-        membersPreview: people.map((id) => userRefOf(id, users)),
-        endDate: body.endDate ?? null,
-        activityAt: new Date().toISOString(),
-      };
       for (const [key, data] of snapshot) {
         const filters = key[2] as ProjectJournalFilters;
-        if (!data || !matchesProjectFilters(temp, filters)) continue;
+        if (!data || !matchesProjectFilters(item, filters)) continue;
         queryClient.setQueryData<JournalPages>(key, {
           ...data,
           pages: data.pages.map((page, index) =>
-            index === 0 ? { ...page, items: [temp, ...page.items] } : page,
+            index === 0
+              ? { ...page, items: [item, ...page.items.filter((row) => row.id !== item.id)] }
+              : page,
           ),
         });
       }
-      return { snapshot, tempId: temp.id };
-    },
-    onError: (error, _vars, context) => {
-      for (const [key, data] of context?.snapshot ?? []) queryClient.setQueryData(key, data);
-      toastApiError(error);
-    },
-    onSuccess: (project, _vars, context) => {
-      const item: ProjectListItem = project;
-      queryClient.setQueriesData<JournalPages>({ queryKey: JOURNAL_PREFIX }, (data) =>
-        data
-          ? {
-              ...data,
-              pages: data.pages.map((page) => ({
-                ...page,
-                items: page.items.map((row) => (row.id === context.tempId ? item : row)),
-              })),
-            }
-          : data,
-      );
       queryClient.setQueryData(projectsKeys.detail(project.id), project);
       toast.success(ui.projects.createdDone);
     },

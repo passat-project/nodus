@@ -33,11 +33,14 @@ import {
 } from '../../../shared/forms/form-stepper.js';
 import { useCreateProject } from '../api/project-mutations.js';
 import type { CompositionSelection } from './composition/composition-model.js';
-import { useProjectCreatePages } from './project-create-pages.js';
-import { useProjectCreateComposition } from './project-create-structure-renderers.js';
 import {
+  computeProjectCreateBlockers,
   formatProjectCreateError,
   parseProjectCreateBody,
+  useProjectCreatePages,
+} from './project-create-pages.js';
+import { useProjectCreateComposition } from './project-create-structure-renderers.js';
+import {
   ProjectCreateFirstPageFields,
   ProjectCreateFooter,
   renderProjectCreateSystemField,
@@ -132,28 +135,29 @@ export function ProjectCreateDialog({
     Object.keys(values).length ||
     compositionSelection !== null,
   );
-  const canSubmit = Boolean(
-    name.trim() &&
-    typeId &&
-    !create.isPending &&
-    liveTypes.length &&
-    (!hasStructure || !compState.hasMissingOwnRowFields) &&
-    (!hasStarterWorksBlock || !compState.hasIncompleteStarterWorks),
-  );
-  const pageStructureBlocked =
-    (pageHasFolderNodes && compState.hasMissingOwnRowFields) ||
-    (pageHasStarterWorks && compState.hasIncompleteStarterWorks);
+  const { disableNext, canSubmit, missingHint } = computeProjectCreateBlockers({
+    safePageIndex,
+    isLastPage,
+    isPending: create.isPending,
+    hasTypes: liveTypes.length > 0,
+    name,
+    typeId,
+    missing,
+    currentPageMissing,
+    definitions: boundDefinitions,
+    hasStructure,
+    pageHasFolderNodes,
+    missingFolderFields: compState.missingFolderFields,
+    hasMissingOwnRowFields: compState.hasMissingOwnRowFields,
+    hasStarterWorksBlock,
+    pageHasStarterWorks,
+    hasIncompleteStarterWorks: compState.hasIncompleteStarterWorks,
+  });
 
   const requestClose = () => (isDirty && !create.isPending ? setCloseConfirm(true) : onClose());
   const goNextPage = () => {
     setAttempted(true);
-    if (
-      (safePageIndex === 0 && (!name.trim() || !typeId)) ||
-      currentPageMissing.length > 0 ||
-      pageStructureBlocked
-    ) {
-      return;
-    }
+    if (disableNext) return;
     setAttempted(false);
     setPageIndex(Math.min(pages.length - 1, safePageIndex + 1));
   };
@@ -273,22 +277,20 @@ export function ProjectCreateDialog({
                 renderSystem={(key) => renderProjectCreateSystemField(key, systemState)}
                 {...structureRenderers}
               />
-
-              {error ? (
-                <p role="alert" className="text-sm text-danger">
-                  {error}
-                </p>
-              ) : null}
             </div>
+            {error ? (
+              <p role="alert" className="shrink-0 px-5 pt-2 text-sm text-danger">
+                {error}
+              </p>
+            ) : null}
             <ProjectCreateFooter
               isMultiPage={isMultiPage}
               safePageIndex={safePageIndex}
               isLastPage={isLastPage}
               canSubmit={canSubmit}
-              disableNext={
-                (safePageIndex === 0 && (name.trim().length === 0 || typeId.length === 0)) ||
-                pageStructureBlocked
-              }
+              submitting={create.isPending}
+              disableNext={disableNext}
+              missingHint={missingHint}
               onPrev={() => setPageIndex(Math.max(0, safePageIndex - 1))}
               onNext={goNextPage}
             />

@@ -229,6 +229,7 @@ export async function seedCatalogNodeKinds(
     await seeder.seedCatalogKind(tx, {
       code: def.code,
       revision: def.revision,
+      ...(def.form !== undefined ? { form: def.form } : {}),
       ...(def.titleFormula !== undefined ? { titleFormula: def.titleFormula } : {}),
       ...(resolvedIndicators !== undefined ? { indicators: resolvedIndicators } : {}),
       ...(resolvedActions !== undefined ? { actions: resolvedActions } : {}),
