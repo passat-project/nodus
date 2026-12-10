@@ -1,22 +1,28 @@
 // ===== Модуль chat (issue #58, эпик M6) =====
 
 /// Беседа. type/visibility/роли — системные константы (TEXT, не pg enum, I15).
-/// Привязки к сущностям других модулей (project/task/letter, author_id, user_*)
+/// Привязки к сущностям других модулей (project/node/task/letter, author_id, user_*)
 /// — plain UUID без FK: связь живёт на уровне приложения и событий (I3).
-/// Пару direct-беседы охраняет частичный уникальный индекс
-/// (user_min, user_max) WHERE type='direct' + CHECK user_min <= user_max
-/// («диалог с собой» разрешён) — ДDL в миграции (Prisma не декларирует).
+/// Частичные уникальные индексы (DDL в миграциях, Prisma не декларирует):
+/// - (user_min, user_max) WHERE type='direct' + CHECK user_min <= user_max;
+/// - (project_id) WHERE type='project_channel' AND project_id IS NOT NULL;
+/// - (project_id) WHERE type='project_chat' AND project_id IS NOT NULL (#456);
+/// - (node_id) WHERE type='project_node' AND node_id IS NOT NULL (#456).
 model Conversation {
   id            String    @id @default(uuid()) @db.Uuid
-  /// direct | group | project_channel | task | letter.
+  /// direct | group | project_channel | project_chat | project_node | task | letter.
   type          String
   title         String?
   description   String?
   /// closed | open (null у direct/task/letter).
   visibility    String?
   projectId     String?   @map("project_id") @db.Uuid
+  /// Узел структуры проекта для `project_node` (plain UUID без FK, I3, #456).
+  nodeId        String?   @map("node_id") @db.Uuid
   taskId        String?   @map("task_id") @db.Uuid
   letterId      String?   @map("letter_id") @db.Uuid
+  /// Завершена/закрыта/архивирована ли связанная сущность (автоскрытие при 0 непрочитанных, #456).
+  entityClosed  Boolean   @default(false) @map("entity_closed")
   /// Матрица прав беседы: {changeInfo,addMembers,removeMembers,post,manageSettings}
   /// → минимальная роль (owner>admin>member); дефолты — contracts.
   permissions   Json
@@ -53,6 +59,8 @@ model Conversation {
   @@index([taskId])
   /// Поиск бесед писем по названию сущности (#956): фильтр по letter_id.
   @@index([letterId])
+  /// Выборки пространства проекта, «Ленты» и дедуп-счётчиков (#456).
+  @@index([projectId, type])
   @@map("conversations")
 }
 
@@ -81,6 +89,8 @@ model ConversationMember {
   /// Архив беседы (история сохраняется). Раскрывается активностью (отправка/
   /// пересылка — revealHidden, #103) и открытием из поиска людей (PATCH).
   hidden          Boolean   @default(false)
+  /// Подписка на счётчики непрочитанного (актуально для `project_node`, #456).
+  following       Boolean   @default(true)
   joinedAt        DateTime  @default(now()) @map("joined_at") @db.Timestamptz()
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 

@@ -14,6 +14,8 @@ function setup(roster: unknown) {
   const repo = {
     find: vi.fn<() => Promise<string | null>>(async () => CONVERSATION),
     findOrCreate: vi.fn(async () => ({ id: CONVERSATION, created: true })),
+    syncEntityState: vi.fn(async () => false),
+    unmuteMember: vi.fn(async () => void 0),
     lock: vi.fn(async () => void 0),
     members: vi.fn<() => Promise<string[]>>(async () => []),
     addMembers: vi.fn(async (_tx: unknown, _id: string, members: { userId: string }[]) =>

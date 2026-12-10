@@ -1,7 +1,6 @@
 /* eslint-disable nodus-internal/max-lines-warn -- дерево проекта (#630): создание пачки и смена вида с номерами — одна транзакция */
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
-  ErrorCode,
   NODE_LIMITS,
   PROJECT_EVENTS,
   nodeFormKey,
@@ -16,8 +15,8 @@ import {
 
 import { Prisma } from '../../generated/prisma/client.js';
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
-import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
+import { CHAT_NODE_READER, type ChatNodeReader } from '../chat/ports/chat-node-reader.port.js';
 import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
@@ -36,6 +35,7 @@ import {
 } from './project-composition-plan.helpers.js';
 import {
   assertKindAlive,
+  assertNodeRemovable,
   assertParent,
   assertTreePlacement,
   kindOf,
@@ -101,6 +101,7 @@ export class ProjectStructureService {
     @Optional() private readonly indicatorRecalc?: FolderIndicatorRecalcService,
     @Optional() private readonly composition?: ProjectCompositionService,
     @Optional() private readonly schemeEngine?: ProjectSchemeEngineService,
+    @Optional() @Inject(CHAT_NODE_READER) private readonly chatNodes?: ChatNodeReader,
   ) {}
 
   /** GET /projects/:id/structure: папки (плоско, по order) + rollups + виды +
@@ -531,23 +532,23 @@ export class ProjectStructureService {
       await this.projects.assertManageLocked(user, projectId, locked, tx, { archived: 'forbid' });
       const node = await this.nodes.findInProject(projectId, nodeId, tx);
       if (!node) throw nodeInvalid(nodeId);
-      const tree = await this.nodes.listByProject(projectId, tx);
-      if ((childrenByParent(tree).get(node.id) ?? []).length > 0) {
-        throw new DomainException(ErrorCode.PROJECT_NODE_NOT_EMPTY, 'Node has child nodes', {
-          nodeId,
-        });
-      }
-      const rollups = await this.taskReader.nodeRollups(projectId);
-      if ((rollups.find((entry) => entry.nodeId === node.id)?.taskCount ?? 0) > 0) {
-        throw new DomainException(ErrorCode.PROJECT_NODE_NOT_EMPTY, 'Node has tasks', { nodeId });
-      }
+      const [tree, rollups] = await Promise.all([
+        this.nodes.listByProject(projectId, tx),
+        this.taskReader.nodeRollups(projectId),
+      ]);
+      const hasChildren = (childrenByParent(tree).get(node.id) ?? []).length > 0;
+      const hasTasks = (rollups.find((e) => e.nodeId === node.id)?.taskCount ?? 0) > 0;
+      const hasChatMessages = () =>
+        this.chatNodes?.hasLiveMessages(node.id, tx) ?? Promise.resolve(false);
+      await assertNodeRemovable({ hasChildren, hasTasks, hasChatMessages }, nodeId);
       await this.nodes.remove(tx, node.id);
-      await this.eventBus.emit(
-        tx,
-        PROJECT_EVENTS.NODE_DELETED,
-        { projectId, nodeId: node.id, parentId: node.parentId },
-        { actorId: user.id, aggregateType: 'project_node', aggregateId: node.id },
-      );
+      const payload = { projectId, nodeId: node.id, parentId: node.parentId };
+      const meta = {
+        actorId: user.id,
+        aggregateType: 'project_node' as const,
+        aggregateId: node.id,
+      };
+      await this.eventBus.emit(tx, PROJECT_EVENTS.NODE_DELETED, payload, meta);
     });
   }
 }

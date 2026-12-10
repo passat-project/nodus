@@ -191,11 +191,13 @@ export function mapRawEpisodeMessage(
   };
 }
 
-/** Белый список известных типов бесед для fail-closed проверки ADR-0050 (#1269). */
+/** Белый список известных типов бесед для fail-closed проверки ADR-0050 (#1269, #456). */
 const ALLOWED_CHAT_CONVERSATION_TYPES = new Set<ChatConversationMeta['type']>([
   'direct',
   'group',
   'project_channel',
+  'project_chat',
+  'project_node',
   'task',
   'letter',
 ]);
@@ -215,6 +217,10 @@ export async function resolveChatConversationMeta(
     return { type: 'group', label: '', confidential: true, deleted: false };
   }
   const type = conv.type as ChatConversationMeta['type'];
+  // #456 (N2): до подключения векторной индексации (#1269) fail-closed защищает секретные проекты.
+  if (type === 'project_chat' || type === 'project_node') {
+    return { type, label: conv.title?.trim() || '', confidential: true, deleted: false };
+  }
 
   if (type === 'letter') {
     if (!conv.letterId || !deps.letterChat) {

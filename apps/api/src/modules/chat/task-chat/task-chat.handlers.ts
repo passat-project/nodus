@@ -23,6 +23,12 @@ class TaskChatSyncRunner {
     const taskId = event.payload.taskId;
     if (typeof taskId === 'string') await this.chat.sync(taskId, event.actorId);
   }
+
+  async runState(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    if (!(await this.featureFlags.isEnabled('chat'))) return;
+    const taskId = event.payload.taskId;
+    if (typeof taskId === 'string') await this.chat.syncEntityState(taskId, event.actorId);
+  }
 }
 
 export { TaskChatSyncRunner };
@@ -49,8 +55,27 @@ export class TaskParticipantsChatHandler extends handlerFor(TASK_EVENTS.PARTICIP
 @Injectable()
 export class TaskDeletedChatHandler extends handlerFor(TASK_EVENTS.DELETED) {}
 
-/** Переименование задачи — обновляет превью беседы в списке чатов (#252).
- *  Очистка кэша OCR при конфиденциальности вынесена в `ChatConfidentialFilesHandler`. */
+/** Смена стадии/статуса/завершение задачи (#456): перечитывает `project_id` и `entity_closed`. */
+const stateHandlerFor = (eventType: string) => {
+  @Injectable()
+  class StateHandler {
+    static readonly eventType = eventType;
+    constructor(readonly runner: TaskChatSyncRunner) {}
+    handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+      return this.runner.runState(event);
+    }
+  }
+  return StateHandler;
+};
+
+@Injectable()
+export class TaskStageChangedChatHandler extends stateHandlerFor(TASK_EVENTS.STAGE_CHANGED) {}
+@Injectable()
+export class TaskStatusChangedChatHandler extends stateHandlerFor(TASK_EVENTS.STATUS_CHANGED) {}
+@Injectable()
+export class TaskCompletedChatHandler extends stateHandlerFor(TASK_EVENTS.COMPLETED) {}
+
+/** Переименование или перенос задачи между проектами (#252, #456). */
 @Injectable()
 export class TaskUpdatedChatHandler {
   static readonly eventType = TASK_EVENTS.UPDATED;
@@ -62,7 +87,11 @@ export class TaskUpdatedChatHandler {
   async handle(event: DomainEvent<{ taskId?: string; fields?: string[] }>): Promise<void> {
     if (!(await this.featureFlags.isEnabled('chat'))) return;
     const { taskId, fields } = event.payload;
-    if (typeof taskId === 'string' && fields?.includes('title')) {
+    if (typeof taskId !== 'string') return;
+    if (fields?.includes('projectId')) {
+      await this.chat.syncEntityState(taskId, event.actorId);
+    }
+    if (fields?.includes('title')) {
       await this.chat.touch(taskId, event.actorId);
     }
   }

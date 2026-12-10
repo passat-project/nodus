@@ -5,11 +5,13 @@ import type { SearchSourceDocument } from '../../../core/ports/search-source.por
 /** Виды вложений, которые не проходят OCR-индексацию (стикеры, голосовые и видео). */
 const NON_OCR_ATTACHMENT_KINDS = new Set(['sticker', 'voice', 'video']);
 
-/** Белый список типов бесед (совпадает с `resolveChatConversationMeta`, ADR-0050 fail-closed, #1269). */
+/** Белый список типов бесед (совпадает с `resolveChatConversationMeta`, ADR-0050 fail-closed, #1269, #456). */
 const ALLOWED_CHAT_CONVERSATION_TYPES = new Set([
   'direct',
   'group',
   'project_channel',
+  'project_chat',
+  'project_node',
   'task',
   'letter',
 ]);

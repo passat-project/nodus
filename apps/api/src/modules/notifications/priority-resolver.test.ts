@@ -47,12 +47,13 @@ describe('KIND_PRIORITY', () => {
     }
   });
 
-  it('стартовые значения #189 сохраняют поведение прежних ярусов 1:1', () => {
+  it('стартовые значения #189/#456 отражают 4-уровневую таблицу приоритетов', () => {
     expect(KIND_PRIORITY['urgent.message']).toBe('urgent');
     expect(KIND_PRIORITY['chat.direct_message']).toBe('high');
     expect(KIND_PRIORITY['chat.mention']).toBe('high');
     expect(KIND_PRIORITY['chat.thread_reply']).toBe('high');
-    expect(KIND_PRIORITY['chat.channel_post']).toBe('low');
+    expect(KIND_PRIORITY['chat.group_message']).toBe('medium');
+    expect(KIND_PRIORITY['chat.channel_post']).toBe('medium');
     expect(KIND_PRIORITY['chat.message_edited']).toBe('low');
     expect(KIND_PRIORITY['action.assignment']).toBe('medium');
   });
@@ -104,10 +105,10 @@ describe('resolveMessageNotifications', () => {
     expect(one(list, ALICE).priority).toBe('low');
   });
 
-  it('ряд 4: @упоминание — high упомянутому, прочим low (A1/A2)', () => {
+  it('ряд 4: @упоминание — high упомянутому, прочим medium в группе (A1/A2, #456)', () => {
     const list = resolveMessageNotifications(input({ mentionedUserIds: [ALICE] }));
     expect(one(list, ALICE)).toEqual({ userId: ALICE, priority: 'high', kind: 'chat.mention' });
-    expect(one(list, BOB)).toEqual({ userId: BOB, priority: 'low', kind: 'chat.channel_post' });
+    expect(one(list, BOB)).toEqual({ userId: BOB, priority: 'medium', kind: 'chat.group_message' });
   });
 
   it('ряд 5: ответ в треде — high ТОЛЬКО наблюдателям трэда (B8, #300)', () => {
@@ -141,10 +142,10 @@ describe('resolveMessageNotifications', () => {
     expect(list.some((n) => n.userId === ALICE)).toBe(false);
   });
 
-  it('ряд 6: корневое в группе без упоминаний — low (B2)', () => {
+  it('ряд 6: корневое в группе без упоминаний — medium (B2, #456)', () => {
     const list = resolveMessageNotifications(input());
-    expect(one(list, ALICE).priority).toBe('low');
-    expect(one(list, ALICE).kind).toBe('chat.channel_post');
+    expect(one(list, ALICE).priority).toBe('medium');
+    expect(one(list, ALICE).kind).toBe('chat.group_message');
   });
 
   it('A3: два разных @ — каждому своё; дублей по userId нет', () => {
@@ -157,7 +158,7 @@ describe('resolveMessageNotifications', () => {
     expect(one(list, ALICE).kind).toBe('chat.mention');
     expect(one(list, BOB).kind).toBe('chat.mention');
     expect(list.filter((n) => n.userId === ALICE)).toHaveLength(1);
-    expect(one(list, CAROL).priority).toBe('low');
+    expect(one(list, CAROL).priority).toBe('medium');
   });
 
   it('A5: @самого себя в списке упомянутых — не персональное (автор уже skip)', () => {
@@ -199,17 +200,17 @@ describe('resolveMessageNotifications', () => {
   });
 
   it('КРИТЕРИЙ #189: приоритет адресата следует таблице — правка строки меняет результат', () => {
-    // «Поднять пост в канал с low на high одной строкой» — то же преобразование,
+    // «Поднять пост в канал на high одной строкой» — то же преобразование,
     // что делает правка строки KIND_PRIORITY['chat.channel_post'] = 'high'.
     const original = KIND_PRIORITY['chat.channel_post'];
     try {
       KIND_PRIORITY['chat.channel_post'] = 'high';
-      const list = resolveMessageNotifications(input());
+      const list = resolveMessageNotifications(input({ conversationType: 'project_channel' }));
       expect(one(list, ALICE).priority).toBe('high');
     } finally {
       KIND_PRIORITY['chat.channel_post'] = original;
     }
-    const list = resolveMessageNotifications(input());
-    expect(one(list, ALICE).priority).toBe('low');
+    const list = resolveMessageNotifications(input({ conversationType: 'project_channel' }));
+    expect(one(list, ALICE).priority).toBe('medium');
   });
 });

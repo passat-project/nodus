@@ -108,12 +108,12 @@ describe.skipIf(!process.env.DATABASE_URL)('task chat (integration)', () => {
     expect(res.status).toBe(201);
   });
 
-  it('вкладки: entities — чат задачи есть, chats — нет', async () => {
+  it('вкладки: tasks — чат задачи есть, chats — нет', async () => {
     const page = (scope: string) =>
       fx
         .api(bob, 'GET', `/chat/conversations?scope=${scope}&limit=100`)
         .then(async (r) => paginatedSchema(conversationListItemSchema).parse(await r.json()));
-    expect((await page('entities')).items.some((c) => c.id === conversationId)).toBe(true);
+    expect((await page('tasks')).items.some((c) => c.id === conversationId)).toBe(true);
     expect((await page('chats')).items.some((c) => c.id === conversationId)).toBe(false);
   });
 
@@ -156,7 +156,7 @@ describe.skipIf(!process.env.DATABASE_URL)('task chat (integration)', () => {
     let listed = true;
     for (let i = 0; i < 50 && listed; i++) {
       const page = paginatedSchema(conversationListItemSchema).parse(
-        await (await fx.api(bob, 'GET', '/chat/conversations?scope=entities&limit=100')).json(),
+        await (await fx.api(bob, 'GET', '/chat/conversations?scope=tasks&limit=100')).json(),
       );
       listed = page.items.some((c) => c.id === conversationId);
       if (listed) await new Promise((r) => setTimeout(r, 200));

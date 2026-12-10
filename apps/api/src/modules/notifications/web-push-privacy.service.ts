@@ -99,8 +99,14 @@ export class WebPushPrivacyService {
     if (!ref) return true;
     if (ref.letterId) return this.isConfidentialLetter(ref.letterId);
     if (ref.taskId) return this.isRestrictedTask(ref.taskId);
-    // Для канала проекта без projectId в ref применяем fail-closed маскирование.
-    if (ref.type === 'project_channel') return true;
+    // Для бесед проекта без projectId в ref применяем fail-closed маскирование (I8, #456).
+    if (
+      ref.type === 'project_channel' ||
+      ref.type === 'project_chat' ||
+      ref.type === 'project_node'
+    ) {
+      return true;
+    }
     return false;
   }
 }

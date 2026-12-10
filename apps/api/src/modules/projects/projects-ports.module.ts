@@ -27,6 +27,7 @@ import { FIELD_BINDING_FORM_CLEANER } from './ports/field-binding-form-cleaner.p
 import { ProjectFieldUsageProvider } from './ports/project-field-usage.provider.js';
 import { PROJECT_FIELD_USAGE_READER } from './ports/project-field-usage.port.js';
 import { ProjectReaderProvider } from './ports/project-reader.provider.js';
+import { ProjectChatReaderProvider } from './ports/project-chat-reader.provider.js';
 import { ProjectSearchSourceProvider } from './ports/project-search-source.provider.js';
 import { ProjectNumberHostProvider } from './ports/number-host.provider.js';
 import { PROJECT_CHAT_READER, PROJECT_READER } from './ports/project-reader.port.js';
@@ -91,7 +92,8 @@ import {
     ProjectSearchSourceProvider,
     // Носители номеров «проект» и «папка» (#630): DiscoveryService.
     ProjectNumberHostProvider,
-    { provide: PROJECT_CHAT_READER, useExisting: ProjectReaderProvider },
+    ProjectChatReaderProvider,
+    { provide: PROJECT_CHAT_READER, useExisting: ProjectChatReaderProvider },
     // Использование атрибутов в проектах и папках (#556, Р11): окно
     // удаления атрибута и виды папок в форме.
     ProjectFieldUsageProvider,

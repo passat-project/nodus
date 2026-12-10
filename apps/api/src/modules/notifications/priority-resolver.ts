@@ -27,25 +27,22 @@ export interface MessageEventInput {
   mentionedUserIds: string[];
   /** Наблюдатели треда (author/replier/watcher/mentioned корня). */
   threadWatcherIds: string[];
-  /** Состав беседы с mute-флагами (read-порт чата). */
-  members: { userId: string; muted: boolean }[];
+  /** Состав беседы с флагами mute и following (read-порт чата). */
+  members: { userId: string; muted: boolean; following?: boolean }[];
 }
 
 /**
- * Декларативная таблица kind → priority (вердикт владельца 02.10, ADR-0017):
- * смена важности любого события = правка ОДНОЙ строки, без перепроектирования.
- * Тип Record<NotificationKind, …> гарантирует полноту компилятором — новый
- * kind без строки не соберётся. Значения на старт #189 сохраняют поведение
- * прежних ярусов 1:1 (personal→high, action→medium, background→low).
+ * Декларативная таблица kind → priority (вердикт владельца 02.10, ADR-0017;
+ * дополнение #456: обычные сообщения групп/проектов/задач/писем/папок и посты
+ * Канала → `medium`, чтобы отделять рабочие от фона `low`).
  */
 export const KIND_PRIORITY: Record<NotificationKind, NotificationPriority> = {
   'urgent.message': 'urgent',
   'chat.direct_message': 'high',
-  // #456 UI-пакет: заглушка — в Пакете 2 подключается в resolveMessageNotifications.
   'chat.group_message': 'medium',
   'chat.mention': 'high',
   'chat.thread_reply': 'high',
-  'chat.channel_post': 'low',
+  'chat.channel_post': 'medium',
   'chat.message_edited': 'low',
   'action.assignment': 'medium',
   'action.approval': 'medium',
@@ -87,7 +84,7 @@ export const KIND_PRIORITY: Record<NotificationKind, NotificationPriority> = {
   rule_disabled: 'high',
 };
 
-/** Приоритет kind при пересечении правил (urgent > mention > thread > direct > channel). */
+/** Приоритет kind при пересечении правил (urgent > mention > thread > direct > channel/group). */
 function kindFor(
   input: MessageEventInput,
   userId: string,
@@ -98,7 +95,8 @@ function kindFor(
   if (mentioned.has(userId)) return 'chat.mention';
   if (threadWatchers.has(userId)) return 'chat.thread_reply';
   if (input.conversationType === 'direct') return 'chat.direct_message';
-  return 'chat.channel_post';
+  if (input.conversationType === 'project_channel') return 'chat.channel_post';
+  return 'chat.group_message';
 }
 
 /**
@@ -107,8 +105,10 @@ function kindFor(
  * 2. Ответ в трэде (канон раунда 3, #300) → получатели ТОЛЬКО наблюдатели
  *    трэда и @упомянутые; остальной состав беседы — мимо (счётчик трэда у
  *    не-наблюдателя и так 0). «Важное» меняет приоритет, не круг лиц.
- * 3. urgent → получателям urgent (пробивает mute, B5).
- * 4. Mute понижает приоритет до low (точка без числа); urgent не понижает.
+ * 3. Папка проекта (`project_node`, #456 В3): участники с `following=false`
+ *    не получают уведомлений, кроме `urgent` и личного `@упоминания`.
+ * 4. urgent → получателям urgent (пробивает mute, B5).
+ * 5. Mute понижает приоритет до low (точка без числа); urgent не понижает.
  */
 export function resolveMessageNotifications(input: MessageEventInput): ResolvedNotification[] {
   const mentioned = new Set(input.mentionedUserIds.filter((id) => id !== input.authorId));
@@ -120,6 +120,14 @@ export function resolveMessageNotifications(input: MessageEventInput): ResolvedN
     if (
       input.threadRootId !== null &&
       !threadWatchers.has(member.userId) &&
+      !mentioned.has(member.userId)
+    ) {
+      continue;
+    }
+    if (
+      input.conversationType === 'project_node' &&
+      member.following === false &&
+      !input.urgent &&
       !mentioned.has(member.userId)
     ) {
       continue;

@@ -29,13 +29,17 @@ export async function requireConversationAction(
       `Action ${action} is not supported for conversation type ${conv.type}`,
     );
   }
-  // Канал проекта: состав/роли/название ведёт СУЩНОСТЬ проекта (Р8), ручные
-  // мутации запрещены — иначе участник канала добавляет постороннего в
-  // секретный проект. Ручные каналы без projectId («Новости компании») — можно.
-  if (conv.type === 'project_channel' && conv.projectId !== null) {
+  // Канал, общий чат и чаты папок проекта: состав/роли/название ведёт СУЩНОСТЬ
+  // проекта (Р8, #456), ручные мутации запрещены — иначе участник добавит
+  // постороннего в секретный проект. Ручные каналы без projectId («Новости компании») — можно.
+  if (
+    conv.type === 'project_chat' ||
+    conv.type === 'project_node' ||
+    (conv.type === 'project_channel' && conv.projectId !== null)
+  ) {
     throw new DomainException(
       ErrorCode.VALIDATION_FAILED,
-      'Project channel is managed by the project',
+      'Project conversation is managed by the project',
     );
   }
   const allowed = can(

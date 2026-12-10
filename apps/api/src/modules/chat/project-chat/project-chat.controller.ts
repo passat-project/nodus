@@ -14,7 +14,7 @@ import { ZodValidationPipe } from '../../../core/pipes/zod-validation.pipe.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
 import { ProjectChatService } from './project-chat.service.js';
 
-/** Канал проекта (#52, Р8): find-or-create беседы канала для карточки. */
+/** Канал и общий чат проекта (#52 Р8, #456): find-or-create бесед проекта для карточки и мессенджера. */
 @ApiTags('chat')
 @ApiBearerAuth()
 @RequireFeature('chat')
@@ -36,6 +36,20 @@ export class ProjectChatController {
     @Param('projectId', new ZodValidationPipe(z.uuid())) projectId: string,
   ): Promise<ConversationListItem> {
     const conversationId = await this.projectChat.openForUser(projectId, user);
+    return this.conversations.item(conversationId, user.id);
+  }
+
+  @Get('by-project/:projectId/chat')
+  @ApiOperation({
+    summary: 'Общий чат проекта (создаётся при первом открытии); не участник проекта — 404',
+  })
+  @ApiOkResponse({ standardSchema: conversationListItemSchema })
+  @ApiErrors(400, 401, 404)
+  async byProjectChat(
+    @GetUser() user: AuthUser,
+    @Param('projectId', new ZodValidationPipe(z.uuid())) projectId: string,
+  ): Promise<ConversationListItem> {
+    const conversationId = await this.projectChat.openChatForUser(projectId, user);
     return this.conversations.item(conversationId, user.id);
   }
 }

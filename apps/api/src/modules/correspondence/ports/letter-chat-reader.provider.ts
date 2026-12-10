@@ -1,7 +1,10 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { Permission, type LetterRef } from '@nodus/contracts';
+import { CORRESPONDENCE_EVENTS, Permission, type LetterRef } from '@nodus/contracts';
 
+import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { EventBus } from '../../../core/events/event-bus.js';
+import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import {
   ROLE_MEMBERSHIP_READER,
   type RoleMembershipReader,
@@ -11,6 +14,7 @@ import { LettersRepository } from '../letters/letters.repository.js';
 import type {
   LetterChatReader,
   LetterChatRoster,
+  LetterFeedMeta,
   LetterViewer,
 } from './letter-chat-reader.port.js';
 
@@ -28,6 +32,9 @@ export class LetterChatReaderProvider implements LetterChatReader {
   constructor(
     private readonly letters: LettersRepository,
     @Optional() @Inject(ROLE_MEMBERSHIP_READER) private readonly roles?: RoleMembershipReader,
+    @Optional() private readonly prisma?: PrismaService,
+    @Optional() private readonly eventBus?: EventBus,
+    @Optional() private readonly flags?: FeatureFlagService,
   ) {}
 
   async roster(letterId: string): Promise<LetterChatRoster | null> {
@@ -180,5 +187,121 @@ export class LetterChatReaderProvider implements LetterChatReader {
       }
     }
     return deleted;
+  }
+
+  async projectIdAndClosed(
+    letterId: string,
+  ): Promise<{ projectId: string | null; closed: boolean } | null> {
+    if (!this.prisma) return null;
+    const row = await this.prisma.letter.findUnique({
+      where: { id: letterId },
+      select: { projectId: true, systemState: true, deletedAt: true },
+    });
+    if (!row) return null;
+    return {
+      projectId: row.projectId,
+      closed: row.deletedAt !== null || row.systemState === 'closed',
+    };
+  }
+
+  async visibleLetterIdsInProject(viewer: LetterViewer, projectId: string): Promise<string[]> {
+    if (!this.prisma) return [];
+    if (this.flags && !(await this.flags.isEnabled('correspondence'))) return [];
+    const rows = await this.prisma.letter.findMany({
+      where: { projectId, deletedAt: null },
+      select: {
+        id: true,
+        direction: true,
+        registeredAt: true,
+        confidential: true,
+        createdBy: true,
+        registrarId: true,
+        addresseeId: true,
+        executorId: true,
+        resolverId: true,
+        participants: { select: { userId: true } },
+      },
+    });
+    return rows
+      .filter((row) => {
+        const parts = new Set(row.participants.map((p) => p.userId));
+        return canViewLetter(viewer, row, parts);
+      })
+      .map((row) => row.id);
+  }
+
+  async letterFeedMeta(letterIds: readonly string[]): Promise<LetterFeedMeta[]> {
+    const unique = [...new Set(letterIds)];
+    if (!this.prisma || unique.length === 0) return [];
+    const rows = await this.prisma.letter.findMany({
+      where: { id: { in: unique }, deletedAt: null },
+      select: {
+        id: true,
+        regNumber: true,
+        subject: true,
+        stageId: true,
+        systemState: true,
+        confidential: true,
+        registeredAt: true,
+      },
+    });
+    const stageIds = [...new Set(rows.map((r) => r.stageId))];
+    const stages =
+      stageIds.length > 0
+        ? await this.prisma.workflowStage.findMany({
+            where: { id: { in: stageIds } },
+            select: { id: true, name: true },
+          })
+        : [];
+    const stageMap = new Map(stages.map((s) => [s.id, s.name]));
+    return rows.map((r) => ({
+      id: r.id,
+      regNumber: r.regNumber,
+      subject: r.subject,
+      statusName: stageMap.get(r.stageId) ?? null,
+      closed: r.systemState === 'closed',
+      confidential: r.confidential,
+      registered: r.registeredAt !== null,
+    }));
+  }
+
+  async joinAsObserver(
+    letterId: string,
+    viewer: LetterViewer,
+  ): Promise<'joined' | 'already_member' | 'forbidden'> {
+    if (!this.prisma) return 'forbidden';
+    if (this.flags && !(await this.flags.isEnabled('correspondence'))) return 'forbidden';
+    const row = await this.letters.findDetailById(letterId);
+    if (!row || row.deletedAt !== null || row.confidential || row.registeredAt === null) {
+      return 'forbidden';
+    }
+    const existing = await this.letters.participants(letterId);
+    const participantIds = new Set(existing.map((p) => p.userId));
+    if (
+      row.addresseeId === viewer.id ||
+      row.executorId === viewer.id ||
+      row.resolverId === viewer.id ||
+      row.createdBy === viewer.id ||
+      participantIds.has(viewer.id)
+    ) {
+      return 'already_member';
+    }
+    if (!canViewLetter(viewer, row, participantIds)) return 'forbidden';
+    await this.prisma.$transaction(async (tx) => {
+      await tx.letterParticipant.upsert({
+        where: { letterId_userId_role: { letterId, userId: viewer.id, role: 'participant' } },
+        create: { letterId, userId: viewer.id, role: 'participant' },
+        update: {},
+      });
+      if (this.eventBus) {
+        await this.eventBus.emit(
+          tx,
+          CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
+          { letterId, addedUserIds: [viewer.id], removedUserIds: [] },
+          { actorId: viewer.id, aggregateType: 'letter', aggregateId: letterId },
+        );
+      }
+    });
+    return 'joined';
   }
 }

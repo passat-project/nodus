@@ -14,7 +14,10 @@ import {
 } from '@nodus/contracts';
 
 import { EventBus } from '../../../core/events/event-bus.js';
-import { TransactionRunner } from '../../../core/database/transaction-runner.js';
+import {
+  TransactionRunner,
+  type TransactionClient,
+} from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import {
   USER_PROFILE_READER,
@@ -31,6 +34,7 @@ import {
 } from '../conversations/conversations.repository.js';
 import { ConversationMembersRepository } from '../conversations/conversation-members.repository.js';
 import { ConversationDraftsRepository } from '../conversations/conversation-drafts.repository.js';
+import { checkProjectFeedAccess } from '../conversations/project-feed-access.helper.js';
 import {
   LETTER_CHAT_READER,
   type LetterChatReader,
@@ -43,31 +47,22 @@ import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-ch
 import { MessageDtoMapper, readEverMentionedUserIds } from './message-dto.mapper.js';
 import { readMentionedUserIds } from './message-mentioned.js';
 import {
-  addMentionWatchers,
   everMentionedFromMatches,
   resolveEntityMentionInvite,
   resolveMentionTargets,
 } from './mentions.js';
-import { assertUrgentSendAllowedBy } from './send-urgent.policy.js';
 import type { MessageRow } from './message-row.js';
 import { MessagesRepository } from './messages.repository.js';
 import { MessagesWriteRepository } from './messages-write.repository.js';
 import { MessagesLifecycleRepository } from './messages-lifecycle.repository.js';
 import { MessagesReadStateRepository } from './messages-read-state.repository.js';
+import { applyMessageEditMutation } from './messages-send-guards.js';
+import { isConfidentialConversation } from './messages-send-prepare.js';
 import {
-  applyMessageEditMutation,
-  assertCanPostRoot,
-  assertReplaySameConversation,
-  loadValidatedThreadRoot,
-} from './messages-send-guards.js';
-import {
-  applyRootPostAuthorWatch,
-  applyThreadReplyEffects,
-  isConfidentialConversation,
-  loadReplyQuote,
-  resolveConversationEntityRef,
-  resolveSendSticker,
-} from './messages-send-prepare.js';
+  executeSendInTx,
+  type SendInTxParams,
+  type SendInTxResult,
+} from './messages-send-tx.helper.js';
 import { AttachmentsRepository } from './attachments.repository.js';
 import { ThumbnailQueue } from './thumbnail.queue.js';
 import { warmMissingPreviews } from './preview-warmup.js';
@@ -76,13 +71,10 @@ import { ThreadReadsRepository } from './thread-reads.repository.js';
 import { VaultWriteRepository } from '../vault/vault-write.repository.js';
 import {
   assertMessageEditable,
-  attachSendFiles,
-  emitMessageSentEvent,
   purgeOrphanAttachmentsAfterEdit,
   syncEditAttachments,
 } from './messages-edit-attachments.js';
 import { StickersRepository } from '../stickers/stickers.repository.js';
-import { buildPollBlock, buildPollDraft } from '../polls/poll-draft.js';
 import { PollsRepository } from '../polls/polls.repository.js';
 import { VoiceTranscribeService } from '../voice/voice-transcribe.service.js';
 
@@ -146,16 +138,34 @@ export class MessagesService {
    *  прочтения НЕ двигает (#102 раунд 2): просмотр = видимость в вьюпорте,
    *  квитанции — POST /read от клиента. */
   async list(
-    userId: string,
+    actorOrUserId: string | { id: string; permissions: readonly string[] },
     conversationId: string,
     query: ListMessagesQuery,
   ): Promise<Paginated<ChatMessage>> {
+    const actor =
+      typeof actorOrUserId === 'string'
+        ? { id: actorOrUserId, permissions: [] as readonly string[] }
+        : actorOrUserId;
+    const userId = actor.id;
     const membership = await this.conversations.findMembership(conversationId, userId);
     if (!membership) {
-      // Читатель-решающий (#433) видит ленту, но не становится участником.
+      // Читатель-решающий (#433) или участник проекта из общей «Ленты» (#456).
       const taskId = await this.conversations.findTaskId(conversationId);
-      if (!taskId || !this.taskChat || !(await this.taskChat.isDecider(taskId, userId))) {
-        throw DomainException.notFound('Conversation not found');
+      const decider =
+        taskId !== null &&
+        Boolean(this.taskChat && (await this.taskChat.isDecider(taskId, userId)));
+      if (!decider) {
+        const feedAccess = await checkProjectFeedAccess(
+          {
+            conversations: this.conversations,
+            projects: this.projectChat,
+            taskChat: this.taskChat,
+            letterChat: this.letterChat,
+          },
+          conversationId,
+          actor,
+        );
+        if (!feedAccess.allowed) throw DomainException.notFound('Conversation not found');
       }
     }
     const beforeSeq = query.cursor
@@ -236,7 +246,8 @@ export class MessagesService {
       // транзакции: клиент применяет число сервера, а не угадывает (#1127).
       // #771: число входит в событие — другое устройство того же сотрудника
       // гасит бейдж точно, без ожидания опроса.
-      const unreadCount = await this.conversations.unreadCountFor(conversationId, userId, tx);
+      const unread = await this.conversations.unreadBucketsFor(conversationId, userId, tx);
+      const unreadCount = unread.urgent + unread.important + unread.normal + unread.quiet;
       if (advanced || threadAdvanced) {
         await this.eventBus.emit(
           tx,
@@ -252,15 +263,14 @@ export class MessagesService {
               !advanced && threadAdvanced
                 ? new Date().toISOString()
                 : (lastReadAt ?? new Date()).toISOString(),
-            // #771: точный остаток и последний seq беседы для синхронизации других устройств.
+            // #771, #456: точный остаток и бакеты для синхронизации других устройств.
             unreadCount,
+            unread,
             lastSeq: Number(lastSeq),
           },
           { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
         );
       }
-      // #456 UI-пакет: заглушка — в Пакете 2 бакеты из UNREAD_BUCKETS_LATERAL.
-      const unread = { urgent: 0, important: 0, normal: unreadCount, quiet: 0 };
       return { upToSeq: Number(target), lastSeq: Number(lastSeq), unreadCount, unread };
     });
   }
@@ -302,9 +312,6 @@ export class MessagesService {
   ): Promise<SendResult> {
     const userId = actor.id;
     const clientMessageId = idempotencyKey ?? randomUUID();
-    // @упоминания (#176): токены → активные участники беседы, ДО tx (repro
-    // chat-reliability: второе соединение пула внутри tx голодает его).
-    // Опрос (#1121) — не текст с упоминаниями: разбор не нужен.
     const mentionMatches = body.poll
       ? []
       : await resolveMentionTargets(
@@ -317,202 +324,61 @@ export class MessagesService {
     const everMentioned = body.poll
       ? []
       : everMentionedFromMatches(body.text, userId, mentionMatches);
-    // ADR-0050 (#1250, #1264): в чате конфиденциального письма или задачи OCR вложений запрещён (ДО tx).
-    const skipOcr =
-      body.poll || (body.attachmentIds?.length ?? 0) === 0
-        ? false
-        : await isConfidentialConversation(
-            this.conversations,
-            this.letterChat,
-            this.taskChat,
-            conversationId,
-          );
-    let entityRef: { type: 'task' | 'letter'; id: string } | null = null;
-    const txResult = await this.txRunner.run(async (tx) => {
-      const membership = await this.conversations.findMembership(conversationId, userId, tx);
-      if (!membership) throw DomainException.notFound('Conversation not found');
-
-      // Быстрый replay: тот же ключ уже зафиксирован — побочные эффекты сделаны.
-      const existing = await this.writes.findExisting(userId, clientMessageId, tx);
-      if (existing) {
-        assertReplaySameConversation(existing.conversationId, conversationId);
-        return {
-          message: existing,
-          members: await this.conversations.listMembers([conversationId], tx),
-          replayed: true,
-        };
-      }
-
-      const conversation = await this.conversations.findTypeAndPermissions(conversationId, tx);
-      if (!conversation) throw DomainException.notFound('Conversation not found');
-      entityRef = resolveConversationEntityRef(conversation);
-      // Опрос (#1121): черновик собирается после типа беседы (в личной
-      // анонимность принудительно выключается). Опрос — корневой пост.
-      const pollDraft = body.poll ? buildPollDraft(body.poll, conversation.type) : null;
-      const threadRootId = pollDraft === null ? (body.threadRootId ?? null) : null;
-
-      // «Важное сообщение» (#100): лимит отправителя и потолок участников —
-      // на бэкенде (I8); политика — чистая функция send-urgent.policy.ts.
-      const urgent = pollDraft === null ? (body.urgent ?? false) : false;
-      if (urgent) {
-        await this.writes.lockUrgentLimit(userId, tx);
-        await assertUrgentSendAllowedBy({
-          conversationType: conversation.type,
-          countMembers: () => this.conversations.countMembers(conversationId, tx),
-          countUrgentSent: () =>
-            this.writes.countUrgentSentSince(userId, new Date(Date.now() - 24 * 3600 * 1000), tx),
-        });
-      }
-
-      if (threadRootId === null) {
-        await assertCanPostRoot(this.projectChat, actor, membership, conversation);
-      }
-
-      const threadRoot = await loadValidatedThreadRoot(this.repo, conversationId, threadRootId, tx);
-
-      // Стикер (#143) и снапшот цитаты — messages-send-prepare.ts (I5).
-      // Опрос — самостоятельный корневой пост: ни стикера, ни цитаты.
-      const stickerHit =
-        pollDraft === null ? await resolveSendSticker(this.stickersRepo, body, userId, tx) : null;
-      const { replySnapshot, replyOriginalRow } =
-        pollDraft === null
-          ? await loadReplyQuote(this.repo, conversationId, body, tx)
-          : { replySnapshot: null, replyOriginalRow: null };
-
-      const seq = await this.writes.allocateSeqs(conversationId, 1, tx);
-      const inserted = await this.writes.insertMessage(
-        {
-          id: randomUUID(),
-          conversationId,
-          seq,
-          authorId: userId,
-          clientMessageId,
-          text: pollDraft?.question ?? body.text,
-          textFormat: pollDraft === null ? (body.textFormat ?? 'plain') : 'plain',
-          replyToId: pollDraft === null ? (body.replyToId ?? null) : null,
-          replySnapshot,
-          threadRootId,
-          fwd: null,
-          urgent,
-          mentionedUserIds: mentionMatches,
-          everMentionedUserIds: pollDraft === null ? everMentioned : [],
-          createdAt: new Date(),
-          kind: pollDraft === null ? 'text' : 'poll',
-          payload: pollDraft === null ? null : buildPollBlock(pollDraft),
-        },
-        tx,
-      );
-      if (!inserted) {
-        // Редкая гонка: фиксация конкурента между SELECT и INSERT — реплей.
-        const raced = await this.writes.findExisting(userId, clientMessageId, tx);
-        if (!raced) throw new Error('send: ON CONFLICT returned nothing and no existing row');
-        return {
-          message: raced,
-          members: await this.conversations.listMembers([conversationId], tx),
-          replayed: true,
-        };
-      }
-
-      // Опрос (#1121): статический опрос + варианты в той же транзакции, до
-      // DTO/события — свежий DTO уже несёт динамику.
-      if (pollDraft !== null) {
-        if (!this.polls) throw new Error('MessagesService: PollsRepository is not available');
-        await this.polls.createForMessage(tx, inserted.id, pollDraft, userId);
-      }
-      // Вложения: стикер — прямая вставка со снапшотом пака (#143), обычные —
-      // одноразовый claim трея + авто-транскрибация и фоновый OCR в той же tx (I5, #1250).
-      const attachmentsForMessage = await attachSendFiles(
-        {
-          stickersRepo: this.stickersRepo,
-          writes: this.writes,
-          voiceTranscribe: this.voiceTranscribe,
-          eventBus: this.eventBus,
-        },
-        {
-          messageId: inserted.id,
-          userId,
-          body,
-          isPoll: pollDraft !== null,
-          stickerHit,
-          skipOcr,
-        },
-        tx,
-      );
-      // Витрина #211: проекция ссылок + Δ денормализованных счётчиков (та же
-      // tx; стикеры видом 'sticker' в счётчиках не участвуют). Вопрос опроса
-      // не даёт превью ссылок — текст для витрины пуст.
-      await this.vault.applyMessageSent(
-        tx,
-        inserted,
-        attachmentsForMessage,
-        pollDraft === null ? body.text : '',
-      );
-      // Стикер не гасит черновик композера (keepDraft, #143): набранный текст
-      // остаётся жить в PUT /draft после отправки стикера. Опрос создаётся
-      // отдельным окном — набранный текст композера тоже сохраняется.
-      if (pollDraft === null && stickerHit === null) {
-        await this.drafts.clearDraft(conversationId, userId, tx);
-      }
-      await this.memberships.unsnooze(conversationId, userId, tx);
-      // Активность раскрывает беседу скрывшим её участникам (#103).
-      await this.memberships.revealHidden(conversationId, tx);
-      if (threadRootId === null) {
-        await this.writes.touchLastMessageAt(conversationId, tx);
-        // Корневой пост канала — автор наблюдатель своего треда с публикации
-        // (#1072): без строки участия уведомления об ответах приходили
-        // только после первого собственного ответа автора в треде.
-        if (conversation.type === 'project_channel') {
-          await applyRootPostAuthorWatch(
-            this.threadParticipants,
-            { rootId: inserted.id, userId },
-            tx,
-          );
-        }
-      } else {
-        await applyThreadReplyEffects(
-          { repo: this.repo, threadParticipants: this.threadParticipants, eventBus: this.eventBus },
-          { userId, conversationId, threadRootId, threadRoot, inserted },
-          tx,
-        );
-      }
-      // @упоминания (раунд 3): упомянутые — наблюдатели трэда этого сообщения
-      // (для корневого — его будущего треда); соответствие решено до tx.
-      await addMentionWatchers(
-        this.threadParticipants,
-        tx,
-        threadRootId ?? inserted.id,
-        mentionMatches,
-        userId,
-      );
-
-      const members = await this.conversations.listMembers([conversationId], tx);
-      // Полный DTO в payload (раунд 3): клиенты применяют событие локально по
-      // seq без рефеча («буря рефечей»); собираем из данных транзакции.
-      // Опрос (#1121): DTO viewer-specific (права/итоги автора), в общий
-      // broadcast его класть нельзя — каждый клиент рефечит под себя.
-      const payloadMessage =
-        pollDraft === null
-          ? await this.mapper.toFreshDto(inserted, {
-              viewerId: userId,
-              members,
-              replyOriginal: replyOriginalRow,
-              attachments: attachmentsForMessage,
-              tx,
-            })
-          : null;
-      await emitMessageSentEvent(this.eventBus, tx, {
+    // Безусловная проверка конфиденциальности (ADR-0050 OCR + #456 PROJECT_ACTIVITY).
+    const confidential = await isConfidentialConversation(
+      this.conversations,
+      this.letterChat,
+      this.taskChat,
+      conversationId,
+    );
+    const skipOcr = body.poll || (body.attachmentIds?.length ?? 0) === 0 ? false : confidential;
+    const txResult = await this.txRunner.run((tx) =>
+      this.sendInTx(tx, {
+        actor,
         conversationId,
-        inserted,
-        userId,
-        threadRootId,
-        urgent,
+        body,
+        clientMessageId,
         mentionMatches,
-        payloadMessage,
-      });
-      return { message: inserted, members, replayed: false };
-    });
+        everMentioned,
+        confidential,
+        skipOcr,
+      }),
+    );
+    return this.runPostSendEffects(actor, conversationId, body, txResult);
+  }
 
-    if (!txResult.replayed && entityRef && !body.poll) {
+  /** Транзакционное ядро отправки (используется и `send`, и ленивым 1-м сообщением `project_node`, #456). */
+  sendInTx(tx: TransactionClient, params: SendInTxParams): Promise<SendInTxResult> {
+    return executeSendInTx(
+      {
+        repo: this.repo,
+        writes: this.writes,
+        conversations: this.conversations,
+        memberships: this.memberships,
+        drafts: this.drafts,
+        mapper: this.mapper,
+        eventBus: this.eventBus,
+        threadParticipants: this.threadParticipants,
+        stickersRepo: this.stickersRepo,
+        vault: this.vault,
+        projectChat: this.projectChat,
+        polls: this.polls,
+        voiceTranscribe: this.voiceTranscribe,
+      },
+      tx,
+      params,
+    );
+  }
+
+  /** Пост-коммит эффекты отправки (подсказка @упоминания не-участников задачи/письма, #440). */
+  async runPostSendEffects(
+    actor: { id: string; permissions: readonly string[] },
+    conversationId: string,
+    body: SendMessageBody,
+    txResult: SendResult & { entityRef: { type: 'task' | 'letter'; id: string } | null },
+  ): Promise<SendResult> {
+    const { entityRef, ...base } = txResult;
+    if (!base.replayed && entityRef && !body.poll) {
       const mentionInvite = await resolveEntityMentionInvite(
         {
           userProfiles: this.userProfiles,
@@ -525,9 +391,9 @@ export class MessagesService {
         entityRef,
         body.text,
       );
-      if (mentionInvite) return { ...txResult, mentionInvite };
+      if (mentionInvite) return { ...base, mentionInvite };
     }
-    return txResult;
+    return base;
   }
 
   // ===== Правка =====

@@ -1,0 +1,192 @@
+import { ErrorCode, type FollowConversationResult } from '@nodus/contracts';
+
+import { DomainException } from '../../../core/errors/domain-exception.js';
+import type { LetterChatReader } from '../../correspondence/ports/letter-chat-reader.port.js';
+import type { ProjectChatReader } from '../../projects/ports/project-reader.port.js';
+import type { TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
+import type { LetterChatService } from '../letter-chat/letter-chat.service.js';
+import type { TaskChatService } from '../task-chat/task-chat.service.js';
+import type { ConversationMembersRepository } from './conversation-members.repository.js';
+import type { ConversationListRow } from './conversations-list.select.js';
+import type { ConversationsRepository } from './conversations.repository.js';
+
+/** Актор-пользователь для проверки read-only доступа к ветке из «Ленты» проекта. */
+export interface ProjectFeedViewerActor {
+  id: string;
+  permissions: readonly string[];
+}
+
+/** Результат проверки read-only доступа из общей «Ленты» проекта (#456). */
+export interface ProjectFeedAccessResult {
+  allowed: boolean;
+  canJoin: boolean;
+  entityType?: 'task' | 'letter';
+  entityId?: string;
+}
+
+/** Зависимости проверки доступа к ветке из «Ленты» проекта. */
+export interface ProjectFeedAccessDeps {
+  conversations: Pick<ConversationsRepository, 'findTypeAndPermissions'>;
+  projects?: Pick<ProjectChatReader, 'canView' | 'roster'>;
+  taskChat?: Pick<TaskChatReader, 'confidentialTaskIds' | 'canView' | 'projectIdAndClosed'>;
+  letterChat?: Pick<LetterChatReader, 'textDeniedLetterIds' | 'canView' | 'letterFeedMeta'>;
+}
+
+/**
+ * Проверяет право участника проекта читать чужую неконфиденциальную беседу
+ * задачи или письма из общей «Ленты» проекта (`readOnly`, #456, Р6):
+ * 1. Беседа типа `task` или `letter` привязана к проекту `projectId`.
+ * 2. Актор состоит в `roster` этого проекта и видит проект (`canView`).
+ * 3. Сущность НЕ конфиденциальна (строгий запрет даже при `view_confidential` / `task.view_all`).
+ * 4. Сущность видима актору (`canView`).
+ */
+export async function checkProjectFeedAccess(
+  deps: ProjectFeedAccessDeps,
+  conversationId: string,
+  actor: ProjectFeedViewerActor,
+): Promise<ProjectFeedAccessResult> {
+  if (!deps.projects) return { allowed: false, canJoin: false };
+  const conv = await deps.conversations.findTypeAndPermissions(conversationId);
+  if (!conv || !conv.projectId || (conv.type !== 'task' && conv.type !== 'letter')) {
+    return { allowed: false, canJoin: false };
+  }
+  if (!(await deps.projects.canView(conv.projectId, actor))) {
+    return { allowed: false, canJoin: false };
+  }
+  const roster = await deps.projects.roster(conv.projectId);
+  if (!roster || (roster.managerId !== actor.id && !roster.memberIds.includes(actor.id))) {
+    return { allowed: false, canJoin: false };
+  }
+
+  if (conv.type === 'task' && conv.taskId) {
+    if (!deps.taskChat?.confidentialTaskIds) return { allowed: false, canJoin: false };
+    const denied = await deps.taskChat.confidentialTaskIds([conv.taskId]);
+    if (denied.has(conv.taskId)) return { allowed: false, canJoin: false };
+    if (!(await deps.taskChat.canView(conv.taskId, actor))) {
+      return { allowed: false, canJoin: false };
+    }
+    const entity = await deps.taskChat.projectIdAndClosed?.(conv.taskId);
+    return {
+      allowed: true,
+      canJoin: !(entity?.closed ?? false),
+      entityType: 'task',
+      entityId: conv.taskId,
+    };
+  }
+
+  if (conv.type === 'letter' && conv.letterId) {
+    if (!deps.letterChat) return { allowed: false, canJoin: false };
+    const denied = await deps.letterChat.textDeniedLetterIds([conv.letterId]);
+    if (denied.has(conv.letterId)) return { allowed: false, canJoin: false };
+    if (!(await deps.letterChat.canView(conv.letterId, actor))) {
+      return { allowed: false, canJoin: false };
+    }
+    const [meta] = (await deps.letterChat.letterFeedMeta?.([conv.letterId])) ?? [];
+    return {
+      allowed: true,
+      canJoin: Boolean(meta && !meta.closed && meta.registered),
+      entityType: 'letter',
+      entityId: conv.letterId,
+    };
+  }
+
+  return { allowed: false, canJoin: false };
+}
+
+/** Переключение подписки «Следить» на чат папки `project_node` (вынесено из `ConversationsService`, I5). */
+export async function executeFollowToggle(
+  deps: {
+    conversations: Pick<ConversationsRepository, 'findMembership' | 'findTypeAndPermissions'>;
+    memberships: Pick<ConversationMembersRepository, 'setFollowing'>;
+  },
+  userId: string,
+  conversationId: string,
+  following: boolean,
+): Promise<FollowConversationResult> {
+  if (!(await deps.conversations.findMembership(conversationId, userId))) {
+    throw DomainException.notFound('Conversation not found');
+  }
+  const conv = await deps.conversations.findTypeAndPermissions(conversationId);
+  if (!conv) throw DomainException.notFound('Conversation not found');
+  if (conv.type !== 'project_node') {
+    throw new DomainException(
+      ErrorCode.VALIDATION_FAILED,
+      'Following toggle is supported only for project folder chats',
+    );
+  }
+  await deps.memberships.setFollowing(conversationId, userId, following);
+  return { following };
+}
+
+/** Присоединение участника проекта к открытой задаче/письму из «Ленты» (`POST /join`, #456, I5). */
+export async function executeJoinFromFeed(
+  deps: ProjectFeedAccessDeps & {
+    taskChat?: TaskChatReader;
+    letterChat?: LetterChatReader;
+    taskChatService?: TaskChatService;
+    letterChatService?: LetterChatService;
+  },
+  actor: ProjectFeedViewerActor,
+  conversationId: string,
+): Promise<void> {
+  const access = await checkProjectFeedAccess(deps, conversationId, actor);
+  if (!access.allowed) throw DomainException.notFound('Conversation not found');
+  if (!access.canJoin) throw DomainException.forbidden('Cannot join this conversation');
+  if (access.entityType === 'task' && access.entityId) {
+    const outcome = await deps.taskChat?.joinAsObserver?.(access.entityId, actor);
+    if (!outcome || outcome === 'forbidden') {
+      throw DomainException.forbidden('Cannot join this task conversation');
+    }
+    await deps.taskChatService?.sync(access.entityId, actor.id, { unmuteUserId: actor.id });
+    return;
+  }
+  if (access.entityType === 'letter' && access.entityId) {
+    const outcome = await deps.letterChat?.joinAsObserver?.(access.entityId, actor);
+    if (!outcome || outcome === 'forbidden') {
+      throw DomainException.forbidden('Cannot join this letter conversation');
+    }
+    await deps.letterChatService?.sync(access.entityId, actor.id, { unmuteUserId: actor.id });
+    return;
+  }
+  throw DomainException.notFound('Conversation not found');
+}
+
+/**
+ * Читает строку беседы для участника, решающего задачи (#433) или участника
+ * проекта из общей «Ленты» (#456); остальным — 404 без оракула.
+ */
+export async function loadReadableConversationRow(
+  deps: ProjectFeedAccessDeps & {
+    conversations: Pick<
+      ConversationsRepository,
+      'findListItem' | 'findListItemAsReader' | 'findTaskId' | 'findTypeAndPermissions'
+    >;
+    taskChat: Pick<
+      TaskChatReader,
+      'isDecider' | 'confidentialTaskIds' | 'canView' | 'projectIdAndClosed'
+    >;
+  },
+  conversationId: string,
+  actorOrUserId: string | ProjectFeedViewerActor,
+): Promise<{ row: ConversationListRow; viewerId: string }> {
+  const actor =
+    typeof actorOrUserId === 'string'
+      ? { id: actorOrUserId, permissions: [] as readonly string[] }
+      : actorOrUserId;
+  const viewerId = actor.id;
+  let row = await deps.conversations.findListItem(conversationId, viewerId);
+  if (!row) {
+    const taskId = await deps.conversations.findTaskId(conversationId);
+    if (taskId !== null && (await deps.taskChat.isDecider(taskId, viewerId))) {
+      row = await deps.conversations.findListItemAsReader(conversationId, viewerId);
+    } else {
+      const feedAccess = await checkProjectFeedAccess(deps, conversationId, actor);
+      if (feedAccess.allowed) {
+        const readerRow = await deps.conversations.findListItemAsReader(conversationId, viewerId);
+        row = readerRow ? { ...readerRow, canJoin: feedAccess.canJoin } : null;
+      }
+    }
+  }
+  if (!row) throw DomainException.notFound('Conversation not found');
+  return { row, viewerId };
+}

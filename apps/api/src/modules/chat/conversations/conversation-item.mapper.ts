@@ -3,6 +3,7 @@ import type {
   ConversationListItem,
   ConversationPermissions,
   LetterRef,
+  ProjectNodeChatRef,
   ProjectRef,
   TaskRef,
   UserRef,
@@ -100,6 +101,14 @@ export class ConversationItemMapper {
         (ref) => [ref.id, ref],
       ),
     );
+    // Ссылки на папки структуры для `project_node` (#456) — батч без N+1.
+    const nodeIds = rows.flatMap((row) => (row.node_id ? [row.node_id] : []));
+    const nodeRefs = new Map<string, ProjectNodeChatRef>(
+      (nodeIds.length > 0 && this.projects.nodeRefs
+        ? await this.projects.nodeRefs(nodeIds)
+        : []
+      ).map((ref) => [ref.id, ref]),
+    );
     const items: ConversationListItem[] = [];
     for (const row of rows) {
       const members = membersByConversation.get(row.id) ?? [];
@@ -113,6 +122,7 @@ export class ConversationItemMapper {
         avatarUrl: row.avatar_file_id ? this.signedUrls.fileContentUrl(row.avatar_file_id) : null,
         myRole: row.role as ConversationListItem['myRole'],
         ...(row.readerAccess ? { readOnly: true } : {}),
+        ...(row.canJoin ? { canJoin: true } : {}),
         permissions: parsePermissions(row.permissions) as ConversationPermissions,
         draft:
           row.draft_text !== null
@@ -125,6 +135,7 @@ export class ConversationItemMapper {
         visibility: (row.visibility as ConversationListItem['visibility']) ?? null,
         description: row.description,
         project: row.project_id ? (projectRefs.get(row.project_id) ?? null) : null,
+        ...(row.node_id ? { node: nodeRefs.get(row.node_id) ?? null } : {}),
         task: row.task_id ? (taskRefs.get(row.task_id) ?? null) : null,
         letter: row.letter_id ? (letterRefs.get(row.letter_id) ?? null) : null,
         membersPreview: preview,
@@ -135,8 +146,14 @@ export class ConversationItemMapper {
         // сообщение; null — активности не было.
         lastActivityAt: row.last_activity_at?.toISOString() ?? null,
         unreadCount: row.unread_count,
-        // #456 UI-пакет: заглушка — в Пакете 2 заполняется из UNREAD_BUCKETS_LATERAL.
-        unread: { urgent: 0, important: 0, normal: row.unread_count, quiet: 0 },
+        unread: {
+          urgent: row.unread_urgent ?? 0,
+          important: row.unread_important ?? 0,
+          normal: row.unread_normal ?? 0,
+          quiet: row.unread_quiet ?? 0,
+        },
+        following: row.following ?? true,
+        entityClosed: row.entity_closed ?? false,
         // Watermark текущего пользователя: якорь «первое непрочитанное» при
         // открытии беседы (раунд 3) — seq > myLastReadSeq.
         myLastReadSeq: Number(row.my_last_read_seq),

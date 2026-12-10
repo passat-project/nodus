@@ -20,6 +20,8 @@ function setup(opts: {
   const repo = {
     find: vi.fn().mockResolvedValue(opts.existing === false ? null : CONV),
     findOrCreate: vi.fn().mockResolvedValue({ id: CONV, created: true }),
+    syncEntityState: vi.fn().mockResolvedValue(false),
+    unmuteMember: vi.fn(),
     lock: vi.fn(),
     members: vi.fn().mockResolvedValue(opts.current ?? []),
     addMembers: vi.fn(async (_tx, _id, rows: { userId: string }[]) => rows.map((r) => r.userId)),
@@ -74,7 +76,7 @@ describe('TaskChatService.sync (#252)', () => {
   it('новая беседа: постановщик — owner, наблюдатель без звука, conversation_created', async () => {
     const { service, repo, eventBus } = setup({ roster, existing: false });
     await expect(service.sync(TASK, 'alice')).resolves.toBe(CONV);
-    expect(repo.findOrCreate).toHaveBeenCalledWith(TX, TASK, 'alice');
+    expect(repo.findOrCreate).toHaveBeenCalledWith(TX, TASK, 'alice', null, false);
     expect(repo.addMembers).toHaveBeenCalledWith(TX, CONV, [
       { userId: 'alice', role: 'owner', muted: false },
       { userId: 'bob', role: 'member', muted: false },

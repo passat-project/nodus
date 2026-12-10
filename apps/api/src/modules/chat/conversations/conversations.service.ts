@@ -1,5 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
-import { z } from 'zod';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { Readable } from 'node:stream';
 import {
   CHAT_EVENTS,
@@ -7,15 +6,13 @@ import {
   type ConversationDraft,
   type ConversationListItem,
   type CreateConversationBody,
+  type FollowConversationResult,
   type ListConversationsQuery,
   type Paginated,
-  type UserRef,
 } from '@nodus/contracts';
 
 import { EventBus } from '../../../core/events/event-bus.js';
-import { escapeLikePattern } from '../../../core/database/like-pattern.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
-import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
 import {
   AVATAR_PROCESSOR,
   type AvatarProcessor,
@@ -25,10 +22,12 @@ import {
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
-import { mergePermissions } from '../permissions.js';
 import { ConversationItemMapper } from './conversation-item.mapper.js';
 import { requireConversationAction } from './conversation-guards.js';
-import type { ConversationListCursor } from './conversations-list.select.js';
+import {
+  executeCreateGroupConversation,
+  executeListConversations,
+} from './conversations-list.helper.js';
 import { ConversationsRepository } from './conversations.repository.js';
 import { ConversationsWriteRepository } from './conversations-write.repository.js';
 import { ConversationMembersRepository } from './conversation-members.repository.js';
@@ -38,18 +37,17 @@ import {
   LETTER_CHAT_READER,
   type LetterChatReader,
 } from '../../correspondence/ports/letter-chat-reader.port.js';
-
-/** Потолок сущностных совпадений в поиске бесед (#956): выше штата портала;
- *  фильтр идёт по СВОИМ task_id/letter_id уже отфильтрованных по членству
- *  строк, поэтому набор — только сужение, не расширение прав. */
-const SEARCH_ENTITY_LIMIT = 200;
-
-const conversationCursorSchema = z.object({
-  at: z.string().nullable(),
-  id: z.string().uuid(),
-  /** Ранг совпадения в поиске (#1196): 0 — прямое, 1 — по участнику. */
-  rank: z.number().int().min(0).max(1).optional(),
-});
+import {
+  PROJECT_CHAT_READER,
+  type ProjectChatReader,
+} from '../../projects/ports/project-reader.port.js';
+import { LetterChatService } from '../letter-chat/letter-chat.service.js';
+import { TaskChatService } from '../task-chat/task-chat.service.js';
+import {
+  executeFollowToggle,
+  executeJoinFromFeed,
+  loadReadableConversationRow,
+} from './project-feed-access.helper.js';
 
 /**
  * Беседы: список (LATERAL + unread одним запросом), создание групп/каналов,
@@ -72,63 +70,27 @@ export class ConversationsService {
     @Inject(USER_PROFILE_READER) private readonly userProfiles: UserProfileReader,
     @Inject(TASK_CHAT_READER) private readonly taskChat: TaskChatReader,
     @Inject(LETTER_CHAT_READER) private readonly letterChat: LetterChatReader,
+    @Optional() @Inject(PROJECT_CHAT_READER) private readonly projects?: ProjectChatReader,
+    @Optional() private readonly taskChatService?: TaskChatService,
+    @Optional() private readonly letterChatService?: LetterChatService,
   ) {}
 
-  async list(
+  list(
     userId: string,
     query: Omit<ListConversationsQuery, 'scope' | 'includeClosed'> &
       Partial<Pick<ListConversationsQuery, 'scope' | 'includeClosed'>>,
   ): Promise<Paginated<ConversationListItem>> {
-    let searchTitle: string | undefined;
-    let searchUserIds: string[] | undefined;
-    let searchTaskIds: string[] | undefined;
-    let searchLetterIds: string[] | undefined;
-    if (query.search) {
-      // ILIKE-метасимволы экранируются (поиск «100%» не должен совпадать со всем).
-      searchTitle = escapeLikePattern(query.search);
-      const [users, taskIds, letterIds] = await Promise.all([
-        this.userProfiles.searchByDisplayName(query.search, 100),
-        this.taskChat.searchIds(query.search, SEARCH_ENTITY_LIMIT),
-        this.letterChat.searchIds(query.search, SEARCH_ENTITY_LIMIT),
-      ]);
-      searchUserIds = users.map((ref) => ref.id);
-      // Названия чатов задач/писем в БД null (собираются из задачи/письма):
-      // серверный поиск ищет сущность у владельца и сужает СВОИ task_id/letter_id.
-      searchTaskIds = taskIds;
-      searchLetterIds = letterIds;
-    }
-    const cursor = query.cursor ? decodeCursor(query.cursor, conversationCursorSchema) : undefined;
-    const rows = await this.repo.listForUser(userId, {
-      limit: query.limit,
-      cursor: cursor as ConversationListCursor | undefined,
-      searchTitle,
-      searchUserIds,
-      searchTaskIds,
-      searchLetterIds,
-      scope: query.scope,
-    });
-    const hasMore = rows.length > query.limit;
-    const page = hasMore ? rows.slice(0, query.limit) : rows;
-    const members = await this.repo.listMembers(page.map((row) => row.id));
-    const refs = await this.loadMemberRefs(members);
-    // lastMessage страницы — одним батчем toDtos внутри toItems (#124,
-    // аудит #123: поштучный toDto давал ~300 запросов на страницу).
-    const items = await this.items.toItems(page, { viewerId: userId, members, refs });
-    const last = page.at(-1);
-    return {
-      items,
-      // Курсор — по оси сортировки репозитория ([rank,] last_activity_at, #215, #1196).
-      nextCursor:
-        hasMore && last
-          ? encodeCursor({
-              at: last.last_activity_at?.toISOString() ?? null,
-              id: last.id,
-              ...(query.search && last.search_match
-                ? { rank: last.search_match === 'member' ? 1 : 0 }
-                : {}),
-            })
-          : null,
-    };
+    return executeListConversations(
+      {
+        repo: this.repo,
+        items: this.items,
+        userProfiles: this.userProfiles,
+        taskChat: this.taskChat,
+        letterChat: this.letterChat,
+      },
+      userId,
+      query,
+    );
   }
 
   /** Сводка непрочитанных по вкладкам мессенджера: точная сумма по всем
@@ -139,48 +101,16 @@ export class ConversationsService {
 
   /** Создание группы/канала: создатель owner, участники member (мок: без них). */
   async create(userId: string, body: CreateConversationBody): Promise<ConversationListItem> {
-    // Участники — только действующие сотрудники (#343): несуществующие и
-    // уволенные молча отбрасываются.
-    const active = new Set(await this.userProfiles.filterActiveUserIds(body.memberIds ?? []));
-    const memberIds = [...new Set(body.memberIds ?? [])].filter(
-      (id) => id !== userId && active.has(id),
+    const conversationId = await executeCreateGroupConversation(
+      {
+        writes: this.writes,
+        txRunner: this.txRunner,
+        eventBus: this.eventBus,
+        userProfiles: this.userProfiles,
+      },
+      userId,
+      body,
     );
-    const permissions = mergePermissions(body.permissions);
-    const conversationId = await this.txRunner.run(async (tx) => {
-      const id = await this.writes.createGroup(
-        {
-          type: body.type,
-          title: body.title,
-          description: body.description ?? null,
-          visibility: body.visibility ?? 'closed',
-          permissions,
-          createdBy: userId,
-          memberIds,
-        },
-        tx,
-      );
-      await this.eventBus.emit(
-        tx,
-        CHAT_EVENTS.CONVERSATION_CREATED,
-        {
-          conversationId: id,
-          type: body.type,
-          title: body.title,
-          createdBy: userId,
-          memberIds: [userId, ...memberIds],
-        },
-        { actorId: userId, aggregateType: 'conversation', aggregateId: id },
-      );
-      if (memberIds.length > 0) {
-        await this.eventBus.emit(
-          tx,
-          CHAT_EVENTS.MEMBER_ADDED,
-          { conversationId: id, userIds: memberIds, role: 'member' },
-          { actorId: userId, aggregateType: 'conversation', aggregateId: id },
-        );
-      }
-      return id;
-    });
     return this.getItemOrThrow(conversationId, userId);
   }
 
@@ -245,36 +175,21 @@ export class ConversationsService {
       : null;
   }
 
-  /**
-   * Переименование (#186): право changeInfo матрицы (дефолт — владелец и
-   * модераторы); только группы и каналы — у direct/task/letter название
-   * производное от сущности. Событие conversation_updated обновляет
-   * название у всех участников.
-   */
-  async updateInfo(
+  /** Переименование (#186): право changeInfo матрицы (группы и каналы). */
+  updateInfo(
     userId: string,
     conversationId: string,
     body: { title: string },
   ): Promise<ConversationListItem> {
-    await requireConversationAction(this.repo, conversationId, userId, 'changeInfo', [
-      'group',
-      'project_channel',
-    ]);
-    await this.txRunner.run(async (tx) => {
-      if (!(await this.writes.updateTitle(conversationId, body.title, tx))) {
-        throw DomainException.notFound('Conversation not found');
-      }
-      await this.emitUpdated(tx, conversationId, userId, { title: body.title });
-    });
-    return this.getItemOrThrow(conversationId, userId);
+    return this.mutateInfo(
+      userId,
+      conversationId,
+      (tx) => this.writes.updateTitle(conversationId, body.title, tx),
+      { title: body.title },
+    );
   }
 
-  /**
-   * Установка/смена аватара беседы (#186): право changeInfo; квадратизация —
-   * конвейер модуля files (sharp WebP ≤640), на беседу вешается fileId
-   * деривата. Обработка ДО транзакции (не-БД работа), фиксация + событие —
-   * атомарно (outbox, I9).
-   */
+  /** Установка/смена аватара беседы (#186): обработка sharp ДО tx, фиксация + outbox в tx. */
   async setAvatar(
     userId: string,
     conversationId: string,
@@ -289,33 +204,87 @@ export class ConversationsService {
       { ownerId: userId, name: input.name, size: input.size },
       content,
     );
-    await this.txRunner.run(async (tx) => {
-      if (!(await this.writes.updateAvatar(conversationId, fileId, tx))) {
-        throw DomainException.notFound('Conversation not found');
-      }
-      await this.emitUpdated(tx, conversationId, userId, { avatarChanged: true });
-    });
-    return this.getItemOrThrow(conversationId, userId);
+    return this.mutateInfo(
+      userId,
+      conversationId,
+      (tx) => this.writes.updateAvatar(conversationId, fileId, tx),
+      { avatarChanged: true },
+      true,
+    );
   }
 
   /** Убрать аватар беседы (заглушка из инициалов, #186). */
-  async removeAvatar(userId: string, conversationId: string): Promise<ConversationListItem> {
-    await requireConversationAction(this.repo, conversationId, userId, 'changeInfo', [
-      'group',
-      'project_channel',
-    ]);
+  removeAvatar(userId: string, conversationId: string): Promise<ConversationListItem> {
+    return this.mutateInfo(
+      userId,
+      conversationId,
+      (tx) => this.writes.updateAvatar(conversationId, null, tx),
+      { avatarChanged: true },
+    );
+  }
+
+  private async mutateInfo(
+    userId: string,
+    conversationId: string,
+    apply: (tx: Parameters<Parameters<TransactionRunner['run']>[0]>[0]) => Promise<boolean>,
+    changes: { title?: string; avatarChanged?: boolean },
+    checked = false,
+  ): Promise<ConversationListItem> {
+    if (!checked) {
+      await requireConversationAction(this.repo, conversationId, userId, 'changeInfo', [
+        'group',
+        'project_channel',
+      ]);
+    }
     await this.txRunner.run(async (tx) => {
-      if (!(await this.writes.updateAvatar(conversationId, null, tx))) {
-        throw DomainException.notFound('Conversation not found');
-      }
-      await this.emitUpdated(tx, conversationId, userId, { avatarChanged: true });
+      if (!(await apply(tx))) throw DomainException.notFound('Conversation not found');
+      await this.emitUpdated(tx, conversationId, userId, changes);
     });
     return this.getItemOrThrow(conversationId, userId);
   }
 
-  /** Строка списка беседы для зрителя-участника (by-task, #252). */
-  item(conversationId: string, userId: string): Promise<ConversationListItem> {
-    return this.getItemOrThrow(conversationId, userId);
+  /** Строка списка беседы для участника или читателя («Лента»/решающий, #252, #456). */
+  item(
+    conversationId: string,
+    actorOrUserId: string | { id: string; permissions: readonly string[] },
+  ): Promise<ConversationListItem> {
+    return this.getItemOrThrow(conversationId, actorOrUserId);
+  }
+
+  /** Переключение подписки «Следить» на чат папки `project_node` (`POST /follow`, #456). */
+  setFollowing(
+    userId: string,
+    conversationId: string,
+    following: boolean,
+  ): Promise<FollowConversationResult> {
+    return executeFollowToggle(
+      { conversations: this.repo, memberships: this.memberships },
+      userId,
+      conversationId,
+      following,
+    );
+  }
+
+  /** Присоединение участника проекта к открытой задаче/письму из «Ленты» (`POST /join`, #456). */
+  async join(
+    actor: { id: string; permissions: readonly string[] },
+    conversationId: string,
+  ): Promise<ConversationListItem> {
+    if (!(await this.repo.findMembership(conversationId, actor.id))) {
+      await executeJoinFromFeed(
+        {
+          conversations: this.repo,
+          projects: this.projects,
+          taskChat: this.taskChat,
+          letterChat: this.letterChat,
+          taskChatService: this.taskChatService,
+          letterChatService: this.letterChatService,
+        },
+        actor,
+        conversationId,
+      );
+    }
+    return this.getItemOrThrow(conversationId, actor);
   }
 
   /** Может ли пользователь читать беседу как решающий (#433): только беседа
@@ -327,17 +296,20 @@ export class ConversationsService {
 
   private async getItemOrThrow(
     conversationId: string,
-    userId: string,
+    actorOrUserId: string | { id: string; permissions: readonly string[] },
   ): Promise<ConversationListItem> {
-    let row = await this.repo.findListItem(conversationId, userId);
-    if (!row && (await this.canReadAsDecider(conversationId, userId))) {
-      // Решающий вне задачи (#433): беседа задачи открывается read-only,
-      // без членства и без права писать. Остальным — 404 (не палим наличие).
-      row = await this.repo.findListItemAsReader(conversationId, userId);
-    }
-    if (!row) throw DomainException.notFound('Conversation not found');
+    const { row, viewerId } = await loadReadableConversationRow(
+      {
+        conversations: this.repo,
+        projects: this.projects,
+        taskChat: this.taskChat,
+        letterChat: this.letterChat,
+      },
+      conversationId,
+      actorOrUserId,
+    );
     const members = await this.repo.listMembers([conversationId]);
-    return this.items.toItem(row, { viewerId: userId, members });
+    return this.items.toItem(row, { viewerId, members });
   }
 
   private async emitUpdated(
@@ -352,12 +324,5 @@ export class ConversationsService {
       { conversationId, ...changes },
       { actorId, aggregateType: 'conversation', aggregateId: conversationId },
     );
-  }
-
-  private async loadMemberRefs(members: { userId: string }[]): Promise<Map<string, UserRef>> {
-    const ids = [...new Set(members.map((m) => m.userId))];
-    const refs = new Map<string, UserRef>();
-    for (const ref of await this.userProfiles.findRefs(ids)) refs.set(ref.id, ref);
-    return refs;
   }
 }

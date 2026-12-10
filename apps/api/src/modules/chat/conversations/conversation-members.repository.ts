@@ -118,4 +118,35 @@ export class ConversationMembersRepository {
     `);
     return true;
   }
+
+  /** Переключает подписку `following` для одного участника (`POST /follow`, #456). */
+  async setFollowing(
+    conversationId: string,
+    userId: string,
+    following: boolean,
+    tx?: TransactionClient,
+  ): Promise<boolean> {
+    const count = await this.client(tx).$executeRaw(Prisma.sql`
+      UPDATE conversation_members SET following = ${following}, updated_at = now()
+      WHERE conversation_id = ${conversationId}::uuid AND user_id = ${userId}::uuid
+    `);
+    return count > 0;
+  }
+
+  /** Включает/выключает `following` группе участников (автор и @упомянутые в `project_node`, #456). */
+  async setFollowingMany(
+    conversationId: string,
+    userIds: readonly string[],
+    following: boolean,
+    tx?: TransactionClient,
+  ): Promise<void> {
+    const unique = [...new Set(userIds)];
+    if (unique.length === 0) return;
+    await this.client(tx).$executeRaw(Prisma.sql`
+      UPDATE conversation_members SET following = ${following}, updated_at = now()
+      WHERE conversation_id = ${conversationId}::uuid
+        AND user_id = ANY(${unique}::uuid[])
+        AND following IS DISTINCT FROM ${following}
+    `);
+  }
 }

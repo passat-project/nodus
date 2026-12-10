@@ -240,10 +240,7 @@ export function buildMockProjectFeed(projectId: string, meId: string): ProjectFe
     }
 
     const kind: ProjectFeedCard['kind'] =
-      conv.type === 'project_chat' ||
-      conv.type === 'project_node' ||
-      conv.type === 'task' ||
-      conv.type === 'letter'
+      conv.type === 'project_node' || conv.type === 'task' || conv.type === 'letter'
         ? conv.type
         : 'project_chat';
 
@@ -318,26 +315,25 @@ export function buildMockProjectMessengerItem(
 
 /** Собирает сводку живых папок проекта (`GET /chat/projects/:projectId/nodes-summary`). */
 export function buildMockProjectNodesSummary(projectId: string): ProjectNodeSummaryItem[] {
-  const result: ProjectNodeSummaryItem[] = [];
-  for (const conv of demoConversations) {
-    if (conv.type !== 'project_node' || conv.project?.id !== projectId || !conv.node) continue;
+  return demoConversations.flatMap((conv) => {
+    if (conv.type !== 'project_node' || conv.project?.id !== projectId || !conv.node) return [];
     const live = demoMessages
       .filter((m) => m.conversationId === conv.id && !m.deletedAt)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-    if (live.length === 0) continue;
-    result.push({
-      nodeId: conv.node.id,
-      conversationId: conv.id,
-      unread: conv.following ? conv.unread : { ...EMPTY_UNREAD_BUCKETS },
-      lastActivityAt: live.at(-1)?.createdAt ?? null,
-      messageCount: live.length,
-      following: conv.following ?? false,
-    });
-  }
-  return result;
+    if (live.length === 0) return [];
+    return [
+      {
+        nodeId: conv.node.id,
+        conversationId: conv.id,
+        unread: conv.following ? conv.unread : { ...EMPTY_UNREAD_BUCKETS },
+        lastActivityAt: live.at(-1)?.createdAt ?? null,
+        messageCount: live.length,
+        following: conv.following ?? false,
+      },
+    ];
+  });
 }
 
 /** Суммарное количество непрочитанных по проекту для автоскрытия завершённых. */
-export function hasProjectUnread(item: ProjectMessengerItem): boolean {
-  return totalUnreadBuckets(item.unread) > 0;
-}
+export const hasProjectUnread = (item: ProjectMessengerItem): boolean =>
+  totalUnreadBuckets(item.unread) > 0;

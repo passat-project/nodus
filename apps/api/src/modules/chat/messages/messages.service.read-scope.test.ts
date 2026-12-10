@@ -19,6 +19,7 @@ describe('MessagesService.readConversation: область квитанции (#
     findMembership: vi.fn(),
     findLastSeq: vi.fn(),
     unreadCountFor: vi.fn(async () => 0),
+    unreadBucketsFor: vi.fn(async () => ({ urgent: 0, important: 0, normal: 0, quiet: 0 })),
   };
   const threadParticipants = { advanceReadCursor: vi.fn() };
   const threadReads = { advance: vi.fn() };
@@ -71,6 +72,7 @@ describe('MessagesService.readConversation: область квитанции (#
         threadRootId: null,
         readAt: readAt.toISOString(),
         unreadCount: 0,
+        unread: { urgent: 0, important: 0, normal: 0, quiet: 0 },
         lastSeq: 10,
       },
       { actorId: ME, aggregateType: 'conversation', aggregateId: CONV },
@@ -95,6 +97,7 @@ describe('MessagesService.readConversation: область квитанции (#
         threadRootId: ROOT,
         readAt: readAt.toISOString(),
         unreadCount: 0,
+        unread: { urgent: 0, important: 0, normal: 0, quiet: 0 },
         lastSeq: 10,
       },
       { actorId: ME, aggregateType: 'conversation', aggregateId: CONV },
@@ -121,6 +124,7 @@ describe('MessagesService.readConversation: область квитанции (#
         threadRootId: ROOT,
         readAt: '2026-09-25T12:00:00.000Z',
         unreadCount: 0,
+        unread: { urgent: 0, important: 0, normal: 0, quiet: 0 },
         lastSeq: 10,
       },
       { actorId: ME, aggregateType: 'conversation', aggregateId: CONV },

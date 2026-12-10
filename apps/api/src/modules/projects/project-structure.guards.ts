@@ -81,6 +81,31 @@ export function assertParent(
 }
 
 /**
+ * Проверяет, можно ли удалить папку структуры (#467, #456): запрещено удаление
+ * папки с дочерними узлами, привязанными задачами или живыми сообщениями чата.
+ */
+export async function assertNodeRemovable(
+  deps: {
+    hasChildren: boolean;
+    hasTasks: boolean;
+    hasChatMessages: () => Promise<boolean>;
+  },
+  nodeId: string,
+): Promise<void> {
+  if (deps.hasChildren) {
+    throw new DomainException(ErrorCode.PROJECT_NODE_NOT_EMPTY, 'Node has child nodes', { nodeId });
+  }
+  if (deps.hasTasks) {
+    throw new DomainException(ErrorCode.PROJECT_NODE_NOT_EMPTY, 'Node has tasks', { nodeId });
+  }
+  if (await deps.hasChatMessages()) {
+    throw new DomainException(ErrorCode.PROJECT_NODE_NOT_EMPTY, 'Node has chat messages', {
+      nodeId,
+    });
+  }
+}
+
+/**
  * Закон создания папок по дереву типа/проекта (#468 п.3):
  * - Если дерево не собрано (`null` или пусто) — прежний свободный порядок, возвращает `null`.
  * - Если родительская папка создана до появления дерева (`parent.treeNodeId === null`) —

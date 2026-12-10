@@ -191,6 +191,10 @@ function conversationLabel(snapshot: PollSnapshot): string {
       return S.exportDirect;
     case 'project_channel':
       return S.exportProjectChannel;
+    case 'project_chat':
+      return ui.chat.projectSpace.projectChat;
+    case 'project_node':
+      return ui.chat.projectSpace.projectNodeChat;
     case 'task':
       return S.exportTask;
     case 'letter':

@@ -8,6 +8,7 @@ import { RoleMembershipProvider } from '../../core/ports/role-membership.provide
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
 import { AbsencesPortsModule } from '../absences/absences-ports.module.js';
+import { ChatNodePortsModule } from '../chat/ports/chat-node-ports.module.js';
 import { CrmPortsModule } from '../crm/crm-ports.module.js';
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
 import { DictionariesPortsModule } from '../dictionaries/dictionaries-ports.module.js';
@@ -134,6 +135,7 @@ import {
 @Module({
   imports: [
     AbsencesPortsModule,
+    ChatNodePortsModule,
     CrmPortsModule,
     CustomFieldsPortsModule,
     DictionariesPortsModule,

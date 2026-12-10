@@ -1,13 +1,16 @@
-import { Injectable } from '@nestjs/common';
-import type { TaskRef } from '@nodus/contracts';
+import { Injectable, Optional } from '@nestjs/common';
+import { TASK_EVENTS, type TaskRef } from '@nodus/contracts';
 
+import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { EventBus } from '../../../core/events/event-bus.js';
+import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import { actorRoles, taskAccess } from '../access/task-access.js';
 import { TaskDecidersRepository } from '../access/task-deciders.repository.js';
 import { TaskDeciders } from '../access/task-deciders.service.js';
 import { ViewerResolver, visibleTasksWhere } from '../access/task-visibility.js';
 import { TasksQueryRepository } from '../tasks/tasks-query.repository.js';
-import type { TaskChatReader, TaskChatRoster } from './task-chat-reader.port.js';
+import type { TaskChatReader, TaskChatRoster, TaskFeedMeta } from './task-chat-reader.port.js';
 
 /** Реализация read-порта задач для чата (таблицы задач — через репозиторий
  *  чтений модуля, наружу — только интерфейс порта). */
@@ -18,6 +21,9 @@ export class TaskChatReaderProvider implements TaskChatReader {
     private readonly deciderTasks: TaskDecidersRepository,
     private readonly viewers: ViewerResolver,
     private readonly deciders: TaskDeciders,
+    @Optional() private readonly prisma?: PrismaService,
+    @Optional() private readonly eventBus?: EventBus,
+    @Optional() private readonly flags?: FeatureFlagService,
   ) {}
 
   async roster(taskId: string): Promise<TaskChatRoster | null> {
@@ -100,5 +106,118 @@ export class TaskChatReaderProvider implements TaskChatReader {
   /** Возвращает id мягко удалённых или отсутствующих задач из пачки (#1264). */
   deletedTaskIds(taskIds: readonly string[]): Promise<Set<string>> {
     return this.reads.findDeletedIds(taskIds);
+  }
+
+  async projectIdAndClosed(
+    taskId: string,
+  ): Promise<{ projectId: string | null; closed: boolean } | null> {
+    if (!this.prisma) return null;
+    const row = await this.prisma.task.findUnique({
+      where: { id: taskId },
+      select: { projectId: true, systemState: true, deletedAt: true },
+    });
+    if (!row) return null;
+    return {
+      projectId: row.projectId,
+      closed: row.deletedAt !== null || row.systemState === 'closed',
+    };
+  }
+
+  async visibleTaskIdsInProject(
+    actor: { id: string; permissions: readonly string[] },
+    projectId: string,
+  ): Promise<string[]> {
+    if (!this.prisma) return [];
+    if (this.flags && !(await this.flags.isEnabled('tasks'))) return [];
+    const viewer = await this.viewers.resolve(actor);
+    const rows = await this.prisma.task.findMany({
+      where: {
+        AND: [visibleTasksWhere(viewer, 'all'), { projectId, deletedAt: null }],
+      },
+      select: { id: true },
+    });
+    return rows.map((r) => r.id);
+  }
+
+  async taskFeedMeta(taskIds: readonly string[]): Promise<TaskFeedMeta[]> {
+    const unique = [...new Set(taskIds)];
+    if (!this.prisma || unique.length === 0) return [];
+    const tasks = await this.prisma.task.findMany({
+      where: { id: { in: unique }, deletedAt: null },
+      select: {
+        id: true,
+        number: true,
+        title: true,
+        stageId: true,
+        systemState: true,
+        confidential: true,
+      },
+    });
+    const stageIds = [...new Set(tasks.map((t) => t.stageId))];
+    const stages =
+      stageIds.length > 0
+        ? await this.prisma.workflowStage.findMany({
+            where: { id: { in: stageIds } },
+            select: { id: true, name: true },
+          })
+        : [];
+    const stageMap = new Map(stages.map((s) => [s.id, s.name]));
+    return tasks.map((t) => ({
+      id: t.id,
+      number: t.number,
+      title: t.title,
+      statusName: stageMap.get(t.stageId) ?? null,
+      closed: t.systemState === 'closed',
+      confidential: t.confidential,
+    }));
+  }
+
+  async joinAsObserver(
+    taskId: string,
+    actor: { id: string; permissions: readonly string[] },
+  ): Promise<'joined' | 'already_member' | 'forbidden'> {
+    if (!this.prisma) return 'forbidden';
+    if (this.flags && !(await this.flags.isEnabled('tasks'))) return 'forbidden';
+    const task = await this.prisma.task.findUnique({
+      where: { id: taskId },
+      select: {
+        id: true,
+        projectId: true,
+        creatorId: true,
+        assigneeId: true,
+        confidential: true,
+        systemState: true,
+        deletedAt: true,
+        participants: { select: { userId: true } },
+      },
+    });
+    if (!task || task.deletedAt !== null || task.confidential) return 'forbidden';
+    if (
+      task.creatorId === actor.id ||
+      task.assigneeId === actor.id ||
+      task.participants.some((p) => p.userId === actor.id)
+    ) {
+      return 'already_member';
+    }
+    if (task.systemState === 'closed') return 'forbidden';
+    const viewer = await this.viewers.resolve(actor);
+    const visible = await this.reads.isVisible(taskId, visibleTasksWhere(viewer, 'all'));
+    if (!visible) return 'forbidden';
+    await this.prisma.$transaction(async (tx) => {
+      await tx.taskParticipant.upsert({
+        where: { taskId_userId: { taskId, userId: actor.id } },
+        create: { taskId, userId: actor.id, role: 'observer', muted: false },
+        update: {},
+      });
+      if (this.eventBus) {
+        await this.eventBus.emit(
+          tx,
+          TASK_EVENTS.PARTICIPANTS_CHANGED,
+          { taskId, addedUserIds: [actor.id], removedUserIds: [] },
+          { actorId: actor.id, aggregateType: 'task', aggregateId: taskId },
+        );
+      }
+    });
+    return 'joined';
   }
 }

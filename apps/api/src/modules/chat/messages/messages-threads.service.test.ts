@@ -88,6 +88,7 @@ describe('MessagesService: трэды раунда 3', () => {
     findTypeAndPermissions: vi.fn(),
     findLastSeq: vi.fn(),
     unreadCountFor: vi.fn(async () => 0),
+    unreadBucketsFor: vi.fn(async () => ({ urgent: 0, important: 0, normal: 0, quiet: 0 })),
     listMembers: vi.fn(),
     clearDraft: vi.fn(),
     unsnooze: vi.fn(),
