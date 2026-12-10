@@ -74,6 +74,8 @@ export function DateTimePicker({
   withTime = true,
   format = 'short',
   minDate,
+  maxDate,
+  showQuickOptions = true,
 }: {
   value: Date | null;
   onChange: (value: Date | null) => void;
@@ -91,6 +93,10 @@ export function DateTimePicker({
   format?: 'short' | 'full';
   /** Нижняя граница выбора дня (`YYYY-MM-DD`, #437): дни раньше неё недоступны. */
   minDate?: string;
+  /** Верхняя граница выбора дня (`YYYY-MM-DD`, #1374): дни позже неё недоступны. */
+  maxDate?: string;
+  /** Показывать ли колонку быстрых сроков на будущее («Завтра / Через неделю», #1374). */
+  showQuickOptions?: boolean;
 }) {
   const isMobile = useIsMobile();
   const [open, setOpen] = useState(false);
@@ -242,6 +248,8 @@ export function DateTimePicker({
           timeStr={timeStr}
           minuteOptions={minuteOptions}
           minDate={minDate}
+          maxDate={maxDate}
+          showQuickOptions={showQuickOptions}
           clearLabel={clearLabel}
           onShiftMonth={shiftMonth}
           onShiftYearBlock={shiftYearBlock}
@@ -330,28 +338,29 @@ export function DateTimePicker({
                   const selected = value !== null && sameDay(cell.date, value);
                   const today = sameDay(cell.date, now);
                   const weekend = cell.date.getDay() === 0 || cell.date.getDay() === 6;
-                  const beforeMin = minDate !== undefined && localDayIso(cell.date) < minDate;
+                  const iso = localDayIso(cell.date);
+                  const disabledDay =
+                    (minDate !== undefined && iso < minDate) ||
+                    (maxDate !== undefined && iso > maxDate);
                   return (
                     <button
                       key={cell.date.toISOString()}
                       type="button"
-                      disabled={beforeMin}
+                      disabled={disabledDay}
                       aria-current={selected ? 'date' : undefined}
                       onClick={() => {
-                        if (!beforeMin) commit(cell.date);
+                        if (!disabledDay) commit(cell.date);
                       }}
                       className={cn(
                         'flex h-7 items-center justify-center rounded-md text-sm tabular-nums transition-colors',
-                        beforeMin
-                          ? 'cursor-not-allowed text-muted-foreground/30'
-                          : 'hover:bg-accent',
-                        !beforeMin && !cell.inMonth && 'text-muted-foreground/50',
-                        !beforeMin &&
+                        disabledDay ? 'cursor-default text-muted-foreground/30' : 'hover:bg-accent',
+                        !disabledDay && !cell.inMonth && 'text-muted-foreground/50',
+                        !disabledDay &&
                           cell.inMonth &&
                           weekend &&
                           !selected &&
                           'text-muted-foreground',
-                        !beforeMin && today && !selected && 'font-semibold text-primary',
+                        !disabledDay && today && !selected && 'font-semibold text-primary',
                         selected && 'bg-primary text-primary-foreground hover:bg-primary',
                       )}
                     >
@@ -391,44 +400,49 @@ export function DateTimePicker({
               </div>
             ) : null}
           </div>
-          <div className="flex w-44 shrink-0 flex-col gap-1 border-l border-border pl-3">
-            {QUICK.map((q) => {
-              const date = quickOptionDate(q.id, now);
-              const beforeMin = minDate !== undefined && localDayIso(date) < minDate;
-              return (
+          {showQuickOptions ? (
+            <div className="flex w-44 shrink-0 flex-col gap-1 border-l border-border pl-3">
+              {QUICK.map((q) => {
+                const date = quickOptionDate(q.id, now);
+                const iso = localDayIso(date);
+                const disabledDay =
+                  (minDate !== undefined && iso < minDate) ||
+                  (maxDate !== undefined && iso > maxDate);
+                return (
+                  <button
+                    key={q.id}
+                    type="button"
+                    disabled={disabledDay}
+                    onClick={() => {
+                      if (!disabledDay) commit(date);
+                    }}
+                    className={cn(
+                      'rounded-lg px-2 py-1.5 text-left transition-colors',
+                      disabledDay ? 'cursor-default opacity-40' : 'hover:bg-accent',
+                    )}
+                  >
+                    <span className="block text-sm">{q.label}</span>
+                    <span className="block text-label text-muted-foreground first-letter:uppercase">
+                      {weekdayDayFmt.format(date)}
+                    </span>
+                  </button>
+                );
+              })}
+              {clearLabel && value ? (
                 <button
-                  key={q.id}
                   type="button"
-                  disabled={beforeMin}
                   onClick={() => {
-                    if (!beforeMin) commit(date);
+                    onChange(null);
+                    setOpen(false);
                   }}
-                  className={cn(
-                    'rounded-lg px-2 py-1.5 text-left transition-colors',
-                    beforeMin ? 'cursor-not-allowed opacity-40' : 'hover:bg-accent',
-                  )}
+                  className="mt-auto flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                 >
-                  <span className="block text-sm">{q.label}</span>
-                  <span className="block text-label text-muted-foreground first-letter:uppercase">
-                    {weekdayDayFmt.format(date)}
-                  </span>
+                  <X className="size-3.5" strokeWidth={1.75} />
+                  {clearLabel}
                 </button>
-              );
-            })}
-            {clearLabel && value ? (
-              <button
-                type="button"
-                onClick={() => {
-                  onChange(null);
-                  setOpen(false);
-                }}
-                className="mt-auto flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-              >
-                <X className="size-3.5" strokeWidth={1.75} />
-                {clearLabel}
-              </button>
-            ) : null}
-          </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </PopoverContent>
     </Popover>

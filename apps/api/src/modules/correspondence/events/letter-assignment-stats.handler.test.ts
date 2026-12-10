@@ -52,6 +52,40 @@ describe('LetterAssignmentStatsHandler (#465)', () => {
     });
   });
 
+  it('подписан на task.time_updated и пересчитывает assignmentsSpentMinutes при правке записи (#1374)', async () => {
+    expect(LetterAssignmentStatsHandler.eventTypes).toContain(TASK_EVENTS.TIME_UPDATED);
+    const tx = {};
+    const txRunner = { run: vi.fn((fn: (t: unknown) => Promise<void>) => fn(tx)) };
+    const letters = {
+      lock: vi.fn().mockResolvedValue(undefined),
+      findDetailById: vi.fn().mockResolvedValue({
+        id: LETTER_ID,
+        deletedAt: null,
+        assignmentsTotal: 1,
+        assignmentsClosed: 0,
+        assignmentsSpentMinutes: 90,
+      }),
+      update: vi.fn().mockResolvedValue(undefined),
+    };
+    const origins = {
+      rootLetterOriginOf: vi.fn().mockResolvedValue(LETTER_ID),
+      statsForSource: vi.fn().mockResolvedValue({ total: 1, closed: 0, spentMinutes: 120 }),
+    };
+    const handler = new LetterAssignmentStatsHandler(
+      txRunner as never,
+      letters as never,
+      origins as never,
+    );
+
+    await handler.handle(eventOf(TASK_EVENTS.TIME_UPDATED, { taskId: TASK_ID }));
+
+    expect(letters.update).toHaveBeenCalledWith(tx, LETTER_ID, {
+      assignmentsTotal: 1,
+      assignmentsClosed: 0,
+      assignmentsSpentMinutes: 120,
+    });
+  });
+
   it('не пишет в БД, если задача не относится к письму или агрегаты не изменились', async () => {
     const txRunner = { run: vi.fn((fn: (t: unknown) => Promise<void>) => fn({})) };
     const letters = {

@@ -12,6 +12,8 @@ import { TaskDescription } from './task-description.js';
 import { TaskFields } from './task-fields.js';
 import { TaskResultSection } from './task-result.js';
 import { TaskSubtasks } from './task-subtasks.js';
+import { TaskTimeFloatingCard } from './time-panel/task-time-floating-card.js';
+import { TaskTimePanelProvider } from './time-panel/task-time-panel-context.js';
 import type { TaskCardLayoutView } from '../lib/task-card-type-layout.js';
 
 /**
@@ -43,38 +45,43 @@ export function TaskCardDataPanel({
 }) {
   const isMobile = useIsMobile();
   return (
-    <>
-      <CardDataColumn
-        gutter={
-          !isMobile && showBranch ? (
-            <button
-              type="button"
-              onClick={onToggleBranch}
-              aria-label={ui.tasks.branch}
-              title={ui.tasks.branch}
-              className={cn(
-                'rounded-lg p-1.5 transition-colors hover:bg-accent',
-                branchOpen ? 'text-foreground' : 'text-muted-foreground',
-              )}
-            >
-              <Waypoints className="size-4" strokeWidth={1.75} />
-            </button>
-          ) : null
-        }
-      >
-        {layout.blockVisible('description') ? <TaskDescription task={task} /> : null}
-        <TaskFields task={task} layout={layout} onOpenSubtask={onOpenSubtask} />
-        {/* Поля процесса (#431) — сразу после системных полей: тот же
-            реестр-грамматика, своя секция с настройкой. */}
-        <TaskCustomFields task={task} />
-        {/* Чек-лист — сразу после полей, ДО подзадач (вердикт владельца
-            15.09.2026: «чек-листам — важное место»). */}
-        {layout.blockVisible('checklist') ? <TaskChecklist task={task} /> : null}
-        {layout.blockVisible('subtasks') ? (
-          <TaskSubtasks task={task} onOpen={onOpenSubtask} />
-        ) : null}
-        {layout.blockVisible('result') ? <TaskResultSection task={task} /> : null}
-      </CardDataColumn>
+    // key={task.id}: сбрасывает состояние парящей карточки и черновика при переходе на другую задачу ветки.
+    <TaskTimePanelProvider key={task.id}>
+      {/* Область тела между шапкой названия и нижним баром: здесь парит карточка «Учёт времени» с равными отступами (#1374). */}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <CardDataColumn
+          gutter={
+            !isMobile && showBranch ? (
+              <button
+                type="button"
+                onClick={onToggleBranch}
+                aria-label={ui.tasks.branch}
+                title={ui.tasks.branch}
+                className={cn(
+                  'rounded-lg p-1.5 transition-colors hover:bg-accent',
+                  branchOpen ? 'text-foreground' : 'text-muted-foreground',
+                )}
+              >
+                <Waypoints className="size-4" strokeWidth={1.75} />
+              </button>
+            ) : null
+          }
+        >
+          {layout.blockVisible('description') ? <TaskDescription task={task} /> : null}
+          <TaskFields task={task} layout={layout} onOpenSubtask={onOpenSubtask} />
+          {/* Поля процесса (#431) — сразу после системных полей: тот же
+              реестр-грамматика, своя секция с настройкой. */}
+          <TaskCustomFields task={task} />
+          {/* Чек-лист — сразу после полей, ДО подзадач (вердикт владельца
+              15.09.2026: «чек-листам — важное место»). */}
+          {layout.blockVisible('checklist') ? <TaskChecklist task={task} /> : null}
+          {layout.blockVisible('subtasks') ? (
+            <TaskSubtasks task={task} onOpen={onOpenSubtask} />
+          ) : null}
+          {layout.blockVisible('result') ? <TaskResultSection task={task} /> : null}
+        </CardDataColumn>
+        {!isMobile ? <TaskTimeFloatingCard task={task} /> : null}
+      </div>
 
       {/* Замоноличенный нижний бар: на мобильном — одна строка кнопок процесса
           без дублирования safe-area (его даёт нижняя панель); если действий нет,
@@ -94,6 +101,6 @@ export function TaskCardDataPanel({
           onOpenSubtask={onOpenSubtask}
         />
       </div>
-    </>
+    </TaskTimePanelProvider>
   );
 }

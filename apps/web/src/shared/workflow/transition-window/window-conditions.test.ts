@@ -140,11 +140,16 @@ describe('раздел «Трудозатраты» держит отправк�
     origin: 'form',
   });
 
-  const submit = (amount: string, spentMinutes = 0, mode: 'always' | 'if_empty' = 'always') =>
+  const submit = (
+    hours: string,
+    minutes = '',
+    spentMinutes = 0,
+    mode: 'always' | 'if_empty' = 'always',
+  ) =>
     windowCanSubmit({
       sections: [time(mode)],
       lines: [],
-      draft: { ...emptyDraft(context), time: { amount, comment: '', daysAgo: 0 } },
+      draft: { ...emptyDraft(context), time: { hours, minutes, comment: '', date: '' } },
       spentMinutes,
     });
 
@@ -153,8 +158,11 @@ describe('раздел «Трудозатраты» держит отправк�
   });
 
   it('валидный ввод — отправить можно, минуты не теряются', () => {
-    expect(submit('2ч 30м')).toBe(true);
-    const draft = { ...emptyDraft(context), time: { amount: '2ч 30м', comment: '', daysAgo: 0 } };
+    expect(submit('2', '30')).toBe(true);
+    const draft = {
+      ...emptyDraft(context),
+      time: { hours: '2', minutes: '30', comment: '', date: '' },
+    };
     const body = buildExecuteBody({ sections: [time()], context, draft });
     expect(body.form?.time?.minutes).toBe(150);
   });
@@ -164,26 +172,26 @@ describe('раздел «Трудозатраты» держит отправк�
     expect(
       timeSectionIssue(
         time() as Extract<EffectiveSection, { kind: 'time' }>,
-        { ...emptyDraft(context), time: { amount: 'abc', comment: '', daysAgo: 0 } },
+        { ...emptyDraft(context), time: { hours: 'abc', minutes: '', comment: '', date: '' } },
         0,
       ),
     ).toBe('format');
   });
 
   it('больше 24 часов за запись блокирует отправку; причина — предел', () => {
-    expect(submit('30ч')).toBe(false);
+    expect(submit('30')).toBe(false);
     expect(
       timeSectionIssue(
         time() as Extract<EffectiveSection, { kind: 'time' }>,
-        { ...emptyDraft(context), time: { amount: '30ч', comment: '', daysAgo: 0 } },
+        { ...emptyDraft(context), time: { hours: '30', minutes: '', comment: '', date: '' } },
         0,
       ),
     ).toBe('limit');
   });
 
   it('режим if_empty при уже учтённом времени не блокирует даже невалидный ввод', () => {
-    expect(submit('abc', 30, 'if_empty')).toBe(true);
-    expect(submit('30ч', 30, 'if_empty')).toBe(true);
+    expect(submit('abc', '', 30, 'if_empty')).toBe(true);
+    expect(submit('30', '', 30, 'if_empty')).toBe(true);
   });
 });
 

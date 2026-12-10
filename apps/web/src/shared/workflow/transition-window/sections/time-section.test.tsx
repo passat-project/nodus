@@ -34,12 +34,12 @@ const section: Extract<EffectiveSection, { kind: 'time' }> = {
   origin: 'form',
 };
 
-function renderTime(amount: string, spentMinutes = 0) {
+function renderTime(hours: string, minutes = '', spentMinutes = 0) {
   const base = emptyDraft({ ...context, spentMinutes });
   return render(
     <TimeSection
       section={section}
-      draft={{ ...base, time: { amount, comment: '', daysAgo: 0 } }}
+      draft={{ ...base, time: { hours, minutes, comment: '', date: '' } }}
       setTime={() => undefined}
       disabled={false}
       spentMinutes={spentMinutes}
@@ -47,25 +47,25 @@ function renderTime(amount: string, spentMinutes = 0) {
   );
 }
 
-describe('раздел «Трудозатраты»: причина у поля (#866, AUD-009)', () => {
+describe('раздел «Трудозатраты»: причина у поля (#866, AUD-009, #1374)', () => {
   afterEach(cleanup);
 
   it('нераспознанный ввод показывает причину формата', () => {
     renderTime('abc');
-    expect(screen.getByText(ui.tasks.minutesInvalid)).toBeTruthy();
+    expect(screen.getByText(ui.tasks.timeInvalidHoursMinutes)).toBeTruthy();
   });
 
   it('больше 24 часов показывает причину предела', () => {
-    renderTime('30ч');
+    renderTime('30');
     expect(screen.getByText(ui.tasks.minutesOverLimit)).toBeTruthy();
   });
 
   it('пустое и валидное значение ошибки не показывают', () => {
     renderTime('');
-    expect(screen.queryByText(ui.tasks.minutesInvalid)).toBeNull();
+    expect(screen.queryByText(ui.tasks.timeInvalidHoursMinutes)).toBeNull();
     expect(screen.queryByText(ui.tasks.minutesOverLimit)).toBeNull();
-    renderTime('2ч 30м');
-    expect(screen.queryByText(ui.tasks.minutesInvalid)).toBeNull();
+    renderTime('2', '30');
+    expect(screen.queryByText(ui.tasks.timeInvalidHoursMinutes)).toBeNull();
     expect(screen.queryByText(ui.tasks.minutesOverLimit)).toBeNull();
   });
 
@@ -74,7 +74,7 @@ describe('раздел «Трудозатраты»: причина у поля 
     render(
       <TimeSection
         section={{ ...section, mode: 'if_empty' }}
-        draft={{ ...base, time: { amount: '30ч', comment: '', daysAgo: 0 } }}
+        draft={{ ...base, time: { hours: '30', minutes: '', comment: '', date: '' } }}
         setTime={() => undefined}
         disabled={false}
         spentMinutes={30}
