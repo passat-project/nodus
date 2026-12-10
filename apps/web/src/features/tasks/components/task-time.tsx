@@ -147,11 +147,19 @@ export function TaskTimerButton({ task }: { task: TaskDetail }) {
   );
 }
 
+/** Полная маска часов и минут без секунд (`0 ч 00 м`, `7 ч 15 м`, #1374): честная точность и удобная ширина кнопки. */
+function formatHoursMinutesMask(totalMinutes: number): string {
+  const safe = Math.max(0, Math.floor(totalMinutes));
+  const h = Math.floor(safe / 60);
+  const m = String(safe % 60).padStart(2, '0');
+  return `${h} ${ui.tasks.hoursShort} ${m} ${ui.tasks.minutesShort}`;
+}
+
 /**
- * Поле «Затрачено»: всегда показывает полную маску `ЧЧ:ММ:СС` (`00:00:00` при нуле —
- * удобная широкая зона клика в стиле Битрикс24). Клик открывает парящую карточку
- * «Учёт времени» с FLIP-анимацией раскрытия из этого поля (#1374). Вне `TaskCardDataPanel`
- * (изолированный рендер в тестах) откатывается на компактный Popover с тем же телом.
+ * Поле «Затрачено»: всегда показывает полную маску `Ч ч ММ м` (`0 ч 00 м` при нуле —
+ * честная точность в минутах и удобная широкая зона клика). Клик открывает парящую
+ * карточку «Учёт времени» с FLIP-анимацией раскрытия из этого поля (#1374). Вне
+ * `TaskCardDataPanel` (изолированный рендер в тестах) откатывается на компактный Popover.
  */
 export function TaskSpentField({ task }: { task: TaskDetail }) {
   const panel = useTaskTimePanel();
@@ -159,7 +167,7 @@ export function TaskSpentField({ task }: { task: TaskDetail }) {
 
   const sum = (
     <span className="font-mono text-sm whitespace-nowrap tabular-nums">
-      {formatHms(task.spentMinutes * 60)}
+      {formatHoursMinutesMask(task.spentMinutes)}
     </span>
   );
   const triggerCls =

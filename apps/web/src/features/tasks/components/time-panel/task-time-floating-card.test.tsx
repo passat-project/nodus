@@ -147,10 +147,10 @@ describe('TaskTimeFloatingCard: парящая карточка, редакти�
 
   afterEach(cleanup);
 
-  it('открывается кликом по «Затрачено времени» (маска ЧЧ:ММ:СС), показывает столбцы Дата → Время → Сотрудник и комментарий', async () => {
+  it('открывается кликом по «Затрачено времени» (маска Ч ч ММ м), показывает столбцы Дата → Время → Сотрудник и комментарий', async () => {
     renderHost();
     expect(screen.queryByTestId('time-floating-card')).toBeNull();
-    expect(screen.getByLabelText(ui.tasks.timeTitle).textContent).toBe('04:00:00');
+    expect(screen.getByLabelText(ui.tasks.timeTitle).textContent).toBe('4 ч 00 м');
 
     fireEvent.click(screen.getByLabelText(ui.tasks.timeTitle));
     expect(screen.getByTestId('time-floating-card')).toBeTruthy();
