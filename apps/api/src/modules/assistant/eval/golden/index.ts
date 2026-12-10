@@ -7,6 +7,7 @@ import { BATCH_929_CASES } from './batch-929.js';
 import { BATCH_930_CASES } from './batch-930.js';
 import { BATCH_931_CASES } from './batch-931.js';
 import { BATCH_932_CASES } from './batch-932.js';
+import { BATCH_1209_CASES } from './batch-1209.js';
 import { BATCH_1246_CASES } from './batch-1246.js';
 import { BATCH_1277_CASES } from './batch-1277.js';
 import { EMPLOYEE_CASES_1 } from './employee-cases-1.js';
@@ -42,4 +43,5 @@ export const GOLDEN_SET: readonly GoldenCase[] = [
   ...BATCH_932_CASES,
   ...BATCH_1246_CASES,
   ...BATCH_1277_CASES,
+  ...BATCH_1209_CASES,
 ];

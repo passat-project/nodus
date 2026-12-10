@@ -4,7 +4,7 @@ import { ALL_TOOLS, findTool } from './catalog.js';
 import { searchTools } from './search.js';
 import { toLlmTool } from './tool-schema.js';
 import { ToolExecutorService } from './tool-executor.service.js';
-import type { ToolContext } from './tool-definition.js';
+import { ToolExecutionError, type ToolContext } from './tool-definition.js';
 
 /**
  * Поиск по каталогу, схема для модели и read-only предохранитель исполнителя
@@ -84,5 +84,31 @@ describe('ToolExecutorService: предохранители', () => {
     );
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.errorCode).toBe('VALIDATION_FAILED');
+  });
+
+  it('сохраняет errorCode при ToolExecutionError и в callGet (#1209)', async () => {
+    const inject = async () => ({
+      statusCode: 403,
+      body: JSON.stringify({ code: 'FORBIDDEN', message: 'Forbidden' }),
+    });
+    const executor = new ToolExecutorService({
+      httpAdapter: { getInstance: () => ({ inject }) },
+    } as never);
+
+    const err = await executor.callGet(
+      'Bearer t',
+      { path: '/search', query: { q: 'test' } },
+      ctx.signal,
+    );
+    expect(err).toMatchObject({ ok: false, errorCode: 'FORBIDDEN' });
+
+    const handlerTool = {
+      ...findTool(ALL_TOOLS, 'context.get')!,
+      handler: () => {
+        throw new ToolExecutionError('CUSTOM_CODE', 'Точная ошибка');
+      },
+    };
+    const res = await executor.execute(handlerTool, {}, ctx);
+    expect(res).toEqual({ ok: false, errorCode: 'CUSTOM_CODE', message: 'Точная ошибка' });
   });
 });

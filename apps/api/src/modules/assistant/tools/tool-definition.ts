@@ -29,6 +29,8 @@ export const ASSISTANT_TOOL_MODULES = [
   'files',
   /** Единый поиск по порталу (#1277). */
   'search',
+  /** База знаний: пространства, оглавление и чтение статей (#1209). */
+  'kb',
   /** Внешние серверы MCP (`ext.exa.web_search_exa`, Ф3/#901). */
   'ext',
 ] as const;
@@ -131,6 +133,17 @@ export interface ToolResult {
   entity?: ToolEntity;
 }
 
+/** Контролируемая ошибка составного обработчика с сохранением кода API (#1209). */
+export class ToolExecutionError extends Error {
+  constructor(
+    readonly errorCode: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ToolExecutionError';
+  }
+}
+
 /** Окружение вызова: токен сотрудника живёт только в памяти прогона. */
 export interface ToolContext {
   /** `Bearer …` текущего сотрудника — тот же конвейер, что у интерфейса. */
@@ -148,6 +161,21 @@ export interface ToolContext {
    * карточка обязана собраться и без ответа (id показывается как есть).
    */
   read?: (path: string) => Promise<unknown>;
+  /**
+   * Внутренний GET API портала с сохранением статуса и кода ошибки (#1209).
+   * Используется составными read-инструментами (например авто-fallback `instant → semantic`).
+   */
+  callApi?: (
+    request: ToolRequest,
+  ) => Promise<{ ok: true; data: unknown } | { ok: false; errorCode: string; message: string }>;
+  /**
+   * Бюджет вызовов умного поиска (`mode: 'semantic'`) за один прогон (#1209):
+   * ограничивает нагрузку на GPU живых пользователей (не более 2 за ход).
+   */
+  semanticSearchBudget?: {
+    tryConsume: () => boolean;
+    remaining: () => number;
+  };
   /** Личный блокнот агента (#900): порт прогона (владелец + прогон известны). */
   memory?: {
     save: (text: string) => Promise<{ id: string; text: string; duplicate: boolean }>;

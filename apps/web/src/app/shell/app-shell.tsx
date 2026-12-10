@@ -11,7 +11,11 @@ import { AssistantPanel } from '../../features/assistant/components/assistant-pa
 import { useNotificationSummary } from '../../features/notifications/api/notifications-api.js';
 import { useTabsController } from '../../features/portal-tabs/model/use-tabs-controller.js';
 import { SearchCommand } from '../../features/search/components/search-command.js';
-import { registerCardBridge, registerReplaceTopMessenger } from '../../shared/lib/card-bridge.js';
+import {
+  registerCardBridge,
+  registerKbPageBridge,
+  registerReplaceTopMessenger,
+} from '../../shared/lib/card-bridge.js';
 import { SurfaceVisibilityProvider } from '../../shared/lib/surface-visibility.js';
 import { useAppBadge } from '../../shared/lib/use-app-badge.js';
 import { useIsMobile } from '../../shared/lib/use-mobile.js';
@@ -211,6 +215,19 @@ export function AppShell() {
         openCard(ref as Parameters<typeof openCard>[0], sourceRect),
       ),
     [openCard],
+  );
+
+  // Мост shared→навигация на статью БЗ с якорем `#headingSlug` (#1209).
+  useEffect(
+    () =>
+      registerKbPageBridge((pageId, headingSlug) => {
+        void navigate({
+          to: '/company/kb/pages/$pageId',
+          params: { pageId },
+          ...(headingSlug ? { hash: headingSlug } : {}),
+        });
+      }),
+    [navigate],
   );
 
   // Подмена верхней мессенджер-карточки (вердикт 25.09, п.4; #1264): переход к

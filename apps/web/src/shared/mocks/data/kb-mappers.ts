@@ -1,4 +1,10 @@
-import type { KbPageDetail, KbSpaceDetail, KbSpaceSummary, KbTreeItem } from '@nodus/contracts';
+import {
+  KB_SYSTEM_GUIDE_SPACE_ID,
+  type KbPageDetail,
+  type KbSpaceDetail,
+  type KbSpaceSummary,
+  type KbTreeItem,
+} from '@nodus/contracts';
 
 import { demoProjectRows } from './projects.js';
 import type { MockKbPageRecord, MockKbSpaceRecord, MockKbStore } from './kb.js';
@@ -38,6 +44,7 @@ export function mapMockSpaceSummary(
     pageCount: store.pages.filter(
       (p) => p.spaceId === space.id && p.kind === 'page' && p.status === 'published',
     ).length,
+    isSystem: space.id === KB_SYSTEM_GUIDE_SPACE_ID,
     archivedAt: space.archivedAt,
     updatedAt: space.updatedAt,
     access,

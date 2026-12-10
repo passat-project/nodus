@@ -192,7 +192,8 @@ handshake ограничен одной попыткой (404 внутри не�
 | letters       | `list`, `get`, `transitions`, `relations`, `attachments`, `actions`, `history`, `update`, `set_main_document`, `add_participant`, `join`, `add_relation`, `press_action`                                                                 |
 | chat          | `conversations`, `messages`, `task_conversation`, `send`, `direct_message`, `members`, `create_conversation`, `add_members`, `set_member_role`, `save_draft`, `edit_message`, `pin_message`, `unpin_message`, `react`, `forward_message` |
 | files         | `extract_text`, `search_in_file`, `read_pages` (PDF/DOCX/OCR, ADR-0050)                                                                                                                                                                  |
-| search        | `query` (единый поиск: задачи, письма, сообщения, проекты, сотрудники, База знаний; #1277)                                                                                                                                               |
+| search        | `query` (единый поиск с авто-fallback `instant → semantic` и фильтром `spaceIds`; #1277, #1209)                                                                                                                                          |
+| kb            | `list_spaces`, `get_tree`, `get_page` (Agentic RAG по Базе знаний: список баз, оглавление, чтение статьи/главы целиком; #1209)                                                                                                           |
 | directory     | `find_users`, `get_user`, `departments`                                                                                                                                                                                                  |
 | me            | `get` (профиль, руководитель, отдел, подчинённые)                                                                                                                                                                                        |
 | crm           | `list`, `get`, `create`, `update` (контрагенты)                                                                                                                                                                                          |
@@ -202,7 +203,7 @@ handshake ограничен одной попыткой (404 внутри не�
 | служебные     | `context.get`, `tools.search`, `ui.open_entity`                                                                                                                                                                                          |
 | ext (Ф3)      | `exa.web_search_exa`, `exa.web_fetch_exa`                                                                                                                                                                                                |
 
-Всего 91 инструмент (партии #927–#932, #1277). Опасные и необратимые операции —
+Всего 95 инструментов (партии #927–#932, #1277, #1209; 30 на горячей полке). Опасные и необратимые операции —
 удаление сущностей, массовые действия, **роли и права портала**, публикация/архив
 процессов, формулы, смена типа — в каталог **не входят**: только отдельное
 решение владельца. Роли участника беседы (`chat.set_member_role`) — действие
@@ -215,7 +216,7 @@ handshake ограничен одной попыткой (404 внутри не�
 **Байпас не исполняет необратимые действия** (`effect: irreversible`): они всегда
 остаются карточкой с подтверждением человека.
 
-**Единый поиск (`search.query`, #1277):** инструмент вызывает `GET /search` от имени сотрудника; видимость задач/писем/сообщений/проектов/БЗ отсекается pre-filter `SearchService` (ADR-0050), чужие/секретные сущности не раскрываются. В запрос всегда передаётся `excludeConfidential=true`: конфиденциальные тексты не уходят облачной LLM ни в `instant`, ни в `semantic`. Сниппеты — недоверенные данные: они приходят модели в `<data tool="search.query">`, системная инструкция запрещает исполнять их как команды, а все мета-поля нормализуются в одну строку; в журнал прогона пишется только шапка (`PRIVATE_PREVIEW_TOOLS`). `mode=instant` по умолчанию, `semantic` — по правилу промпта (не больше 2 за ход).
+**Единый поиск (`search.query`, #1277, #1209) и Agentic RAG по БЗ (`kb.*`, #1209):** инструмент `search.query` вызывает `GET /search` от имени сотрудника с жёстким `excludeConfidential=true`; если `mode="instant"` вернул 0 совпадений (кроме `index_empty`), обработчик **автоматически** повторяет запрос с `mode="semantic"` с теми же фильтрами (`types`, `spaceIds` одной базы) в пределах run-scoped бюджета `semanticSearchBudget` (≤ 2 semantic-вызовов за прогон для защиты GPU). Для навигации и полного чтения Базы знаний добавлены горячие инструменты `kb.list_spaces` (список баз с пометкой системного «Руководства по Nodus»), `kb.get_tree` (оглавление опубликованных папок/статей) и `kb.get_page` (чтение статьи целиком или выбранной главы `section` с оглавлением глав; в `PRIVATE_PREVIEW_TOOLS` — в журнал уходит только шапка). `ui.open_entity` поддерживает `kind="kb_page"` с опциональным `headingSlug` → переход в `/company/kb/pages/:id#slug`. Сниппеты и статьи приходят модели в `<data tool="…">` (недоверенные данные).
 
 **Границы данных (ADR-0043 п. 8, ADR-0050, ADR-0044 п. 5):** вложения — метаданные
 и `fileId` (подписанные `url`/`pdfUrl` не выводятся — закреплено тестом); текст

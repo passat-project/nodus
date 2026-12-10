@@ -56,7 +56,11 @@ const PRIVATE_PREVIEW_TOOLS: ReadonlySet<string> = new Set([
   'files.search_in_file',
   'files.read_pages',
   'search.query',
+  'kb.get_page',
 ]);
+
+/** Лимит вызовов умного поиска (`mode: 'semantic'`) за один прогон (#1209, защита GPU). */
+const MAX_SEMANTIC_SEARCH_PER_RUN = 2;
 
 /** Параметры прогона: всё, что нужно циклу, передаётся явно. */
 export interface RunParams {
@@ -275,6 +279,7 @@ export class AgentRunnerService {
         routed.length > 0
           ? new Set([...routed.map((tool) => tool.id), SEARCH_TOOL_ID])
           : initialActiveToolIds(toolsAll);
+      let semanticCallsUsed = 0;
       const toolContext: ToolContext = {
         authorization: params.authorization,
         screen: params.screen,
@@ -287,6 +292,16 @@ export class AgentRunnerService {
         // «исполнитель Иванов», а не uuid из аргументов модели.
         read: (path) =>
           this.executor.readJson(params.authorization, path, active.controller.signal),
+        callApi: (request) =>
+          this.executor.callGet(params.authorization, request, active.controller.signal),
+        semanticSearchBudget: {
+          tryConsume: () => {
+            if (semanticCallsUsed >= MAX_SEMANTIC_SEARCH_PER_RUN) return false;
+            semanticCallsUsed += 1;
+            return true;
+          },
+          remaining: () => Math.max(0, MAX_SEMANTIC_SEARCH_PER_RUN - semanticCallsUsed),
+        },
         memory: this.memory.port(params.userId, params.runId),
       };
 

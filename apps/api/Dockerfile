@@ -27,6 +27,8 @@ WORKDIR /app
 # для хостовой разработки (Docker-образ находит бинари по PATH).
 RUN apk add --no-cache ffmpeg
 COPY --from=builder /app ./
+# Системное «Руководство по Nodus» (#1209): синхронизируется в БЗ при старте API.
+COPY --from=pruner /app/docs/guide ./docs/guide
 # Не root (#317): api пишет только в SILO/PostgreSQL, локальная ФС — read-only.
 USER node
 EXPOSE 3001

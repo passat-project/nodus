@@ -192,7 +192,8 @@ describe('search.query (#1277)', () => {
     expect(text).toContain('стр. 4');
     expect(text).toContain('ui.open_entity kind="task"');
     expect(text).toContain('ui.open_entity kind="conversation"');
-    expect(text).toContain(`статья базы знаний (id ${ID})`);
+    expect(text).toContain(`kb.get_page pageId="${ID}"`);
+    expect(text).toContain(`ui.open_entity kind="kb_page" id="${ID}"`);
     expect(text).not.toContain(SEARCH_SNIPPET_START);
     expect(text).not.toContain(SEARCH_SNIPPET_END);
   });

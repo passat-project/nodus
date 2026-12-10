@@ -3483,6 +3483,8 @@ model KbSpace {
   projectEditMode String    @default("participants") @map("project_edit_mode")
   /// Куратор базы знаний (управление и будущая курация предложений ИИ #1210).
   curatorId       String?   @map("curator_id") @db.Uuid
+  /// Системная база (например «Руководство по Nodus»): автообновление из docs/guide/, только чтение (#1209).
+  isSystem        Boolean   @default(false) @map("is_system")
   createdById     String    @map("created_by_id") @db.Uuid
   archivedAt      DateTime? @map("archived_at") @db.Timestamptz()
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz()

@@ -37,6 +37,22 @@ export function openCardViaBridge(ref: CardBridgeRef, sourceRect?: CardBridgeSou
   opener?.(ref, sourceRect);
 }
 
+/** Мост shared→навигация на статью БЗ с опциональным якорем `#headingSlug` (#1209). */
+let kbPageOpener: ((pageId: string, headingSlug?: string) => void) | null = null;
+
+export function registerKbPageBridge(
+  fn: (pageId: string, headingSlug?: string) => void,
+): () => void {
+  kbPageOpener = fn;
+  return () => {
+    if (kbPageOpener === fn) kbPageOpener = null;
+  };
+}
+
+export function openKbPageViaBridge(pageId: string, headingSlug?: string): void {
+  kbPageOpener?.(pageId, headingSlug);
+}
+
 /** Цель подмены верхней мессенджер-карточки (вердикт 25.09, п.4): беседа
  *  приёмник пересылки/перехода + его тред. */
 export interface MessengerCardTarget {

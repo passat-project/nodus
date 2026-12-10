@@ -205,7 +205,7 @@ export const errorMessages: Record<ErrorCode, string> = {
     'Главную страницу успел обновить другой редактор — загрузите свежую версию',
   [ErrorCode.KB_PROJECT_SPACE_EXISTS]: 'У этого проекта уже есть своя база знаний',
   [ErrorCode.KB_SPACE_ARCHIVED]: 'База знаний в архиве — сначала восстановите её',
-  [ErrorCode.KB_SPACE_READ_ONLY]: 'Проект в архиве — его база знаний открыта только для чтения',
+  [ErrorCode.KB_SPACE_READ_ONLY]: 'База знаний открыта только для чтения',
   [ErrorCode.KB_PAGE_CYCLE]: 'Раздел нельзя перенести внутрь самого себя или своего подраздела',
   [ErrorCode.KB_DEPTH_LIMIT]: 'Достигнута максимальная глубина вложенности (12 уровней)',
   [ErrorCode.KB_SPACE_LIMIT]: 'Достигнут предел числа страниц в этой базе знаний',

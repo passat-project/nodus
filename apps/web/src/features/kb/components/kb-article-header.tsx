@@ -150,6 +150,12 @@ export function KbArticleHeader({
             <NodeChip tone="muted">{t.readOnlyBadge}</NodeChip>
           ) : null}
 
+          {page.access.readOnlyReason === 'system_managed' ? (
+            <span title={t.systemSpaceBanner}>
+              <NodeChip tone="muted">{t.systemSpaceBadge}</NodeChip>
+            </span>
+          ) : null}
+
           {!editing && canEdit && page.kind === 'page' && page.status === 'draft' ? (
             <Button
               type="button"

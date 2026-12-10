@@ -14,8 +14,10 @@ export const kbStrings = {
   archiveSpace: 'Перенести базу в архив',
   restoreSpace: 'Восстановить базу',
   spaceArchivedBadge: 'В архиве',
+  systemSpaceBadge: 'Системная',
   projectArchivedBanner: 'Проект в архиве — база знаний открыта только для чтения',
   spaceArchivedBanner: 'База знаний в архиве — редактирование отключено',
+  systemSpaceBanner: 'Системное руководство Nodus — обновляется автоматически с версией портала',
   readOnlyBadge: 'Только чтение',
   emptySpacesTitle: 'Баз знаний пока нет',
   emptySpacesHint:

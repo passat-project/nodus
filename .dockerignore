@@ -14,7 +14,8 @@ infra/desktop-dist
 .env
 .env.*
 !.env.example
-docs
+docs/*
+!docs/guide
 .agents
 tests
 .github

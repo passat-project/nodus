@@ -19,6 +19,7 @@ const baseCorporate = (overrides: Partial<KbSpaceAccessRecord> = {}): KbSpaceAcc
   editMode: 'restricted',
   projectEditMode: 'participants',
   curatorId: '00000000-0000-4000-8000-000000000099',
+  isSystem: false,
   createdById: '00000000-0000-4000-8000-000000000098',
   archivedAt: null,
   accessRules: [],
@@ -34,6 +35,7 @@ const baseProjectSpace = (overrides: Partial<KbSpaceAccessRecord> = {}): KbSpace
   editMode: 'restricted',
   projectEditMode: 'participants',
   curatorId: null,
+  isSystem: false,
   createdById: '00000000-0000-4000-8000-000000000098',
   archivedAt: null,
   accessRules: [],
@@ -203,5 +205,30 @@ describe('KbAccessService', () => {
       canManage: false,
       readOnlyReason: 'no_edit_access',
     });
+  });
+
+  it('системная БЗ (isSystem=true) всегда read-only даже для kb.manage_all и куратора (#1209)', async () => {
+    const { service } = createHarness();
+    const admin = { id: actor.id, permissions: [Permission.KB_MANAGE_ALL] };
+    const space = baseCorporate({
+      isSystem: true,
+      curatorId: actor.id,
+      readMode: 'all',
+      editMode: 'all',
+    });
+
+    const access = await service.resolveSpaceAccess(space, admin);
+    expect(access).toEqual({
+      canRead: true,
+      canEdit: false,
+      canManage: false,
+      readOnlyReason: 'system_managed',
+    });
+    expect(() => service.assertSpaceWritable(access)).toThrow(
+      expect.objectContaining({ code: ErrorCode.KB_SPACE_READ_ONLY }),
+    );
+    expect(() => service.assertSpaceManageable(access)).toThrow(
+      expect.objectContaining({ code: ErrorCode.KB_SPACE_READ_ONLY }),
+    );
   });
 });

@@ -62,6 +62,8 @@ export const kbSpaceSummarySchema = z.object({
   projectEditMode: kbProjectEditModeSchema,
   curator: userRefSchema.nullable(),
   pageCount: z.number().int().nonnegative(),
+  /** Системная база (например «Руководство по Nodus»): обновляется при старте API, только чтение в UI (#1209). */
+  isSystem: z.boolean().default(false),
   archivedAt: z.iso.datetime().nullable(),
   updatedAt: z.iso.datetime(),
   access: kbSpaceAccessStateSchema,

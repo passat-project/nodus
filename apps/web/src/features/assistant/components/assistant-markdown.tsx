@@ -6,7 +6,7 @@ import remarkGfm from 'remark-gfm';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { cardRefFromHref } from './assistant-card-link.js';
+import { isInternalAssistantHref } from './assistant-card-link.js';
 import { openCardFromHref } from './assistant-tool-rows.js';
 
 const strings = ui.assistant;
@@ -65,7 +65,7 @@ function safeUrl(url: string): string {
  */
 function MarkdownLink({ href, children }: { href?: string; children?: ReactNode }) {
   if (!href) return <span>{children}</span>;
-  const internal = cardRefFromHref(href) !== null;
+  const internal = isInternalAssistantHref(href);
   return (
     <a
       href={href}
