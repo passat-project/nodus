@@ -160,16 +160,19 @@ describe('TaskTimeFloatingCard: парящая карточка, редакти�
     expect(screen.getByText('Построение 3D-модели по облаку точек на всю ширину')).toBeTruthy();
   });
 
-  it('раскрывает историю записи по метке «изм.» и переключается в общий журнал «История изменений»', async () => {
+  it('по клику на «изм.» открывает вкладку «История изменений» с фильтром по записи и позволяет перейти ко всей истории', async () => {
     renderHost();
     fireEvent.click(screen.getByLabelText(ui.tasks.timeTitle));
 
     const badge = await screen.findByText(ui.tasks.timeEditedBadge);
     fireEvent.click(badge);
     expect(await screen.findByText(/3 ч → 2 ч 30 м/)).toBeTruthy();
+    expect(screen.getByText(ui.tasks.timeHistoryFooterHint)).toBeTruthy();
+    expect(apiMock).toHaveBeenCalledWith('/tasks/t-1/time-entries/history?entryId=e-1');
 
-    fireEvent.click(screen.getByText(ui.tasks.timeHistoryButton));
-    expect(await screen.findByText(ui.tasks.timeHistoryFooterHint)).toBeTruthy();
+    // Кнопка «Вся история» снимает фильтр по одной записи.
+    fireEvent.click(screen.getByText(ui.tasks.timeHistoryAll));
+    await waitFor(() => expect(apiMock).toHaveBeenCalledWith('/tasks/t-1/time-entries/history'));
 
     // Esc на экране «История» возвращает к записям, второй Esc закрывает карточку.
     fireEvent.keyDown(window, { key: 'Escape' });

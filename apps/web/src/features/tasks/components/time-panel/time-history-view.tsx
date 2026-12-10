@@ -66,49 +66,6 @@ export function describeTimeHistoryItem(item: TimeEntryHistoryItem): string {
     : `${ui.tasks.timeHistoryEdited}${authorHint}`;
 }
 
-/** Компактная история правок одной записи (раскрывается под строкой по клику на «изм.», #1374). */
-export function TimeEntryInlineHistory({
-  items,
-  isLoading,
-}: {
-  items: readonly TimeEntryHistoryItem[] | undefined;
-  isLoading: boolean;
-}) {
-  if (isLoading) {
-    return (
-      <div className="mt-2 border-l-2 border-border pl-3 text-xs text-muted-foreground">
-        {ui.common.loading}
-      </div>
-    );
-  }
-  if (!items || items.length === 0) {
-    return (
-      <div className="mt-2 border-l-2 border-border pl-3 text-xs text-muted-foreground">
-        {ui.tasks.timeHistoryEmpty}
-      </div>
-    );
-  }
-  return (
-    <div className="mt-2 space-y-1 border-l-2 border-border pl-3">
-      {items.map((item) => (
-        <div key={item.id} className="text-xs leading-snug">
-          <span className="font-mono text-label-sm text-muted-foreground tabular-nums">
-            {formatEventDateTime(item.createdAt)}
-          </span>
-          {item.actor ? (
-            <span className="font-medium text-foreground"> · {item.actor.displayName}: </span>
-          ) : (
-            <span className="text-muted-foreground"> · </span>
-          )}
-          <span className={item.kind === 'deleted' ? 'text-danger' : 'text-muted-foreground'}>
-            {describeTimeHistoryItem(item)}
-          </span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 /** Полный экран журнала изменений времени по задаче (включая удалённые записи, #1374). */
 export function TimeHistoryPanel({
   items,

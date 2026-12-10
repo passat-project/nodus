@@ -36,9 +36,12 @@ import { TimeEntryRow } from './time-entry-row.js';
 export function TaskTimeContent({
   task,
   autoFocus = true,
+  onOpenEntryHistory,
 }: {
   task: TaskDetail;
   autoFocus?: boolean;
+  /** Переключает карточку во вкладку «История изменений» с фильтром по конкретной записи. */
+  onOpenEntryHistory?: (entryId: string) => void;
 }) {
   const user = useAuthStore((s) => s.user);
   const meId = user?.id;
@@ -149,7 +152,6 @@ export function TaskTimeContent({
           entries.map((entry) => (
             <TimeEntryRow
               key={entry.id}
-              taskId={task.id}
               entry={entry}
               timer={timer}
               canModify={canManageAny || entry.user.id === meId}
@@ -157,6 +159,7 @@ export function TaskTimeContent({
               isDeleting={remove.isPending}
               onUpdate={handleUpdate}
               onDelete={(entryId) => remove.mutate(entryId)}
+              onOpenHistory={onOpenEntryHistory}
             />
           ))
         )}

@@ -235,6 +235,7 @@ export const tasksStrings = {
   timeEditedBadge: 'изм.',
   timeEditedHint: 'Показать историю изменений этой записи',
   timeHistoryButton: 'История изменений',
+  timeHistoryAll: 'Вся история',
   timeHistoryEmpty: 'Изменений трудозатрат пока нет',
   timeHistoryFooterHint: 'Фиксируются добавления, правки и удаления (без отправки в чат)',
   timeHistoryAdded: 'Добавлено',

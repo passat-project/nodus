@@ -3,7 +3,6 @@ import { useState, type FormEvent } from 'react';
 import type { RunningTimer, TimeEntry, TimeEntryUpdateBody } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
 
 import { formatDuration } from '../../../../shared/lib/minutes.js';
@@ -17,8 +16,7 @@ import {
 } from '../../../../shared/tasks/time-entry-fields.js';
 import { PauseGlyph } from '../../../../shared/ui/pause-glyph.js';
 import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
-import { useTimeEntryHistory } from '../../api/time-api.js';
-import { formatWorkDateFull, TimeEntryInlineHistory } from './time-history-view.js';
+import { formatWorkDateFull } from './time-history-view.js';
 
 /** Открытая запись таймера стоит на паузе? (#1049) */
 function isEntryPaused(entry: TimeEntry, timer: RunningTimer | null | undefined): boolean {
@@ -29,12 +27,11 @@ function isEntryPaused(entry: TimeEntry, timer: RunningTimer | null | undefined)
 /**
  * Строка таблицы трудозатрат (#1374):
  * - Основная линия (`items-center`): Дата (`ДД.ММ.ГГГГ`) → Время (в 1 строку) →
- *   Сотрудник (аватар, ФИО, значок таймера, кликабельная метка `изм.`) → действия.
+ *   Сотрудник (аватар, ФИО, значок таймера, метка `изм.` с переходом во вкладку истории) → действия.
  * - Комментарий (если есть) идёт ниже на ВСЮ ширину таблицы от левого края столбца «Дата».
  * - Инлайн-редактирование записи прямо в строке с календарём поверх (`DateTimePicker`).
  */
 export function TimeEntryRow({
-  taskId,
   entry,
   timer,
   canModify,
@@ -42,8 +39,8 @@ export function TimeEntryRow({
   isDeleting,
   onUpdate,
   onDelete,
+  onOpenHistory,
 }: {
-  taskId: string;
   entry: TimeEntry;
   timer: RunningTimer | null | undefined;
   /** Сотрудник — автор записи или админ (`task.manage_any`). */
@@ -52,14 +49,14 @@ export function TimeEntryRow({
   isDeleting: boolean;
   onUpdate: (entryId: string, body: TimeEntryUpdateBody, onSuccess: () => void) => void;
   onDelete: (entryId: string) => void;
+  /** Открывает вкладку «История изменений», отфильтрованную по этой записи. */
+  onOpenHistory?: (entryId: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<TimeEntryDraft>(() =>
     createTimeEntryDraft({ minutes: entry.minutes, date: entry.date, comment: entry.comment }),
   );
   const [submitAttempted, setSubmitAttempted] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const entryHistory = useTimeEntryHistory(taskId, entry.id, historyOpen);
 
   const isLiveTimer = entry.method === 'timer' && entry.endedAt === null;
 
@@ -132,12 +129,7 @@ export function TimeEntryRow({
   }
 
   return (
-    <div
-      className={cn(
-        'group/entry px-3 py-2.5 transition-colors hover:bg-accent/35 @min-[480px]:px-5',
-        historyOpen && 'bg-muted/30',
-      )}
-    >
+    <div className="group/entry px-3 py-2.5 transition-colors hover:bg-accent/35 @min-[480px]:px-5">
       {/* Адаптивная сетка строки:
           - узкая панель (< 500px): строка 1 = Дата + Время + Действия, строка 2 = Сотрудник + таймер + изм. (ноль перекрытий);
           - широкая панель (≥ 500px): все 4 столбца строго на одной оси `items-center` (Δx = 0px с шапкой). */}
@@ -170,15 +162,20 @@ export function TimeEntryRow({
             </span>
           ) : null}
           {entry.edited ? (
-            <button
-              type="button"
-              onClick={() => setHistoryOpen((prev) => !prev)}
-              aria-expanded={historyOpen}
-              title={ui.tasks.timeEditedHint}
-              className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] leading-none font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            >
-              {ui.tasks.timeEditedBadge}
-            </button>
+            onOpenHistory ? (
+              <button
+                type="button"
+                onClick={() => onOpenHistory(entry.id)}
+                title={ui.tasks.timeEditedHint}
+                className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] leading-none font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              >
+                {ui.tasks.timeEditedBadge}
+              </button>
+            ) : (
+              <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] leading-none font-medium text-muted-foreground">
+                {ui.tasks.timeEditedBadge}
+              </span>
+            )
           ) : null}
         </div>
 
@@ -235,11 +232,6 @@ export function TimeEntryRow({
         <p className="mt-1 text-xs leading-relaxed break-words text-muted-foreground">
           {entry.comment}
         </p>
-      ) : null}
-
-      {/* Раскрываемая история правок этой конкретной записи. */}
-      {historyOpen ? (
-        <TimeEntryInlineHistory items={entryHistory.data} isLoading={entryHistory.isLoading} />
       ) : null}
     </div>
   );

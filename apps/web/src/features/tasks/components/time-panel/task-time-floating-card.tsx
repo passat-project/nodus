@@ -13,16 +13,19 @@ import { TimeHistoryPanel } from './time-history-view.js';
 const OPEN_MS = 320;
 const CLOSE_MS = 200;
 
-/** Обёртка экрана истории, монтирующая `useTimeEntryHistory` только при открытой вкладке. */
-function TaskTimeHistoryView({ taskId }: { taskId: string }) {
-  const historyQuery = useTimeEntryHistory(taskId, undefined, true);
+/** Экран истории, монтирующий `useTimeEntryHistory` только при открытой вкладке. */
+function TaskTimeHistoryView({ taskId, entryId }: { taskId: string; entryId?: string }) {
+  const historyQuery = useTimeEntryHistory(taskId, entryId, true);
   return <TimeHistoryPanel items={historyQuery.data} isLoading={historyQuery.isLoading} />;
 }
 
+/** Режим экрана внутри парящей карточки «Учёт времени». */
+type TimePanelView = { kind: 'entries' } | { kind: 'history'; entryId?: string };
+
 /**
  * Парящая карточка «Учёт времени» внутри тела левой панели карточки задачи (#1374):
- * - Позиционируется с равными отступами (`inset-4`) от всех 4 бордеров области
- *   между шапкой названия сверху, нижним баром кнопок/таймера снизу и чатом справа;
+ * - Позиционируется с равными компактными отступами (`inset-2`, 10 px) от всех 4 бордеров
+ *   области между шапкой названия сверху, нижним баром кнопок/таймера снизу и чатом справа;
  * - Открывается FLIP-анимацией («выстреливает» увеличением из поля «Затрачено времени»)
  *   и при закрытии схлопывается обратно в точку триггера (хореография `SliderPanel`);
  * - Прозрачный click-catcher по периметру без тёмного задника;
@@ -30,7 +33,7 @@ function TaskTimeHistoryView({ taskId }: { taskId: string }) {
  */
 export function TaskTimeFloatingCard({ task }: { task: TaskDetail }) {
   const panel = useTaskTimePanel();
-  const [view, setView] = useState<'entries' | 'history'>('entries');
+  const [view, setView] = useState<TimePanelView>({ kind: 'entries' });
   const cardRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const closingRef = useRef(false);
@@ -44,7 +47,7 @@ export function TaskTimeFloatingCard({ task }: { task: TaskDetail }) {
   if (prevOpen !== open) {
     setPrevOpen(open);
     if (open) {
-      setView('entries');
+      setView({ kind: 'entries' });
     }
   }
 
@@ -142,8 +145,8 @@ export function TaskTimeFloatingCard({ task }: { task: TaskDetail }) {
       if (event.defaultPrevented || hasOpenPopperLayer()) return;
       event.preventDefault();
       event.stopPropagation();
-      if (view === 'history') {
-        setView('entries');
+      if (view.kind === 'history') {
+        setView({ kind: 'entries' });
         return;
       }
       requestClose();
@@ -168,12 +171,12 @@ export function TaskTimeFloatingCard({ task }: { task: TaskDetail }) {
         role="dialog"
         aria-label={ui.tasks.timeTitle}
         data-testid="time-floating-card"
-        className="@container slider-shadow absolute inset-4 z-20 flex flex-col overflow-hidden rounded-2xl border border-border bg-card dark:shadow-none"
+        className="@container slider-shadow absolute inset-2 z-20 flex flex-col overflow-hidden rounded-2xl border border-border bg-card dark:shadow-none"
       >
         <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col overflow-x-hidden">
           {/* Единая стабильная шапка drill-down h-12 (Δh = 0, Δx = 0). */}
           <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-3 @min-[480px]:px-5">
-            {view === 'entries' ? (
+            {view.kind === 'entries' ? (
               <>
                 <div className="flex min-w-0 items-center gap-2">
                   <Timer className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
@@ -186,7 +189,7 @@ export function TaskTimeFloatingCard({ task }: { task: TaskDetail }) {
                     type="button"
                     variant="ghost"
                     size="sm"
-                    onClick={() => setView('history')}
+                    onClick={() => setView({ kind: 'history' })}
                     title={ui.tasks.timeHistoryButton}
                     className="gap-1.5 text-muted-foreground hover:text-foreground"
                   >
@@ -211,30 +214,46 @@ export function TaskTimeFloatingCard({ task }: { task: TaskDetail }) {
                   type="button"
                   variant="ghost"
                   size="sm"
-                  onClick={() => setView('entries')}
+                  onClick={() => setView({ kind: 'entries' })}
                   className="-ml-2 min-w-0 gap-1.5 font-semibold text-foreground"
                 >
                   <ArrowLeft className="size-4 shrink-0" strokeWidth={1.75} />
                   <span className="truncate">{ui.tasks.timeHistoryButton}</span>
                 </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  onClick={requestClose}
-                  aria-label={ui.common.close}
-                  title={ui.common.close}
-                >
-                  <X className="size-4" strokeWidth={1.75} />
-                </Button>
+                <div className="flex shrink-0 items-center gap-1">
+                  {view.entryId ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setView({ kind: 'history' })}
+                      className="text-muted-foreground hover:text-foreground"
+                    >
+                      {ui.tasks.timeHistoryAll}
+                    </Button>
+                  ) : null}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={requestClose}
+                    aria-label={ui.common.close}
+                    title={ui.common.close}
+                  >
+                    <X className="size-4" strokeWidth={1.75} />
+                  </Button>
+                </div>
               </>
             )}
           </div>
 
-          {view === 'entries' ? (
-            <TaskTimeContent task={task} />
+          {view.kind === 'entries' ? (
+            <TaskTimeContent
+              task={task}
+              onOpenEntryHistory={(entryId) => setView({ kind: 'history', entryId })}
+            />
           ) : (
-            <TaskTimeHistoryView taskId={task.id} />
+            <TaskTimeHistoryView taskId={task.id} entryId={view.entryId} />
           )}
         </div>
       </div>
