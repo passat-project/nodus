@@ -20,7 +20,11 @@ import {
   useProjectChatConversation,
   useProjectNodesSummary,
 } from '../../../../shared/chat/project-space-queries.js';
-import { CardTabStrip, type CardTabDef } from '../../../../shared/ui/entity-card/card-tab-strip.js';
+import {
+  CardTabStrip,
+  CardTabStripAppearContext,
+  type CardTabDef,
+} from '../../../../shared/ui/entity-card/card-tab-strip.js';
 import { ProjectIdentityIcon } from '../../../../shared/ui/project-identity-icon.js';
 import { OpenCardButton } from '../open-card-button.js';
 import { ProjectDiscussionSplit } from './project-discussion-drawer.js';
@@ -110,19 +114,21 @@ export function ProjectSpace({
     setActiveFeedCard((prev) => (prev?.id === card.id ? null : card));
   }
 
-  /** Полоса вкладок `h-10` (border-box ровно 40px) — в «Ленте» и «Канале» живёт в левой колонке, чтобы шапка правой панели стояла с ней на одной линии. */
+  /** Полоса вкладок `h-10` (border-box ровно 40px) — в «Ленте» и «Канале» живёт в левой колонке, чтобы шапка правой панели стояла с ней на одной линии. `CardTabStripAppearContext = false` отключает fade при смене веток, чтобы вкладки не мигали. */
   const tabsBar = (
     <div className="h-10 shrink-0 border-b border-border bg-card">
-      <CardTabStrip
-        label={ui.chat.projectSpace.spaceTabsAria}
-        tabs={tabs}
-        active={effectiveTab}
-        tall
-        onActivate={(id) => {
-          setActiveTab(id as ProjectSpaceTabId);
-          if (id !== 'feed') setActiveFeedCard(null);
-        }}
-      />
+      <CardTabStripAppearContext value={false}>
+        <CardTabStrip
+          label={ui.chat.projectSpace.spaceTabsAria}
+          tabs={tabs}
+          active={effectiveTab}
+          tall
+          onActivate={(id) => {
+            setActiveTab(id as ProjectSpaceTabId);
+            if (id !== 'feed') setActiveFeedCard(null);
+          }}
+        />
+      </CardTabStripAppearContext>
     </div>
   );
 
