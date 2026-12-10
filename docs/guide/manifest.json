@@ -3,7 +3,7 @@
     "id": "00000000-0000-4000-8000-00000000b001",
     "slug": "rukovodstvo-po-nodus",
     "name": "Руководство по Nodus",
-    "description": "Системная база знаний портала: как устроены модули Nodus, задачи, письма, проекты, учёт времени, чаты и ИИ-ассистент.",
+    "description": "Системная база знаний портала: подробные инструкции по всем модулям Nodus, правам доступа, фильтрам, маршрутам и решению частых проблем.",
     "icon": "book-open",
     "tone": 1
   },
@@ -29,62 +29,344 @@
       "id": "00000000-0000-4000-8000-00000000b103",
       "parentId": "00000000-0000-4000-8000-00000000b101",
       "kind": "page",
-      "title": "Навигация, горячие клавиши и поиск",
+      "title": "Вход в портал, приглашения, пароль и профиль",
       "sortOrder": 1,
       "isPinned": false,
-      "file": "getting-started/navigation-search.md"
+      "file": "getting-started/auth-and-profile.md"
     },
     {
-      "id": "00000000-0000-4000-8000-00000000b201",
+      "id": "00000000-0000-4000-8000-00000000b104",
+      "parentId": "00000000-0000-4000-8000-00000000b101",
+      "kind": "page",
+      "title": "Навигация, настройка меню, карточки-слайдеры и Главная",
+      "sortOrder": 2,
+      "isPinned": false,
+      "file": "getting-started/navigation-and-windows.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b105",
+      "parentId": "00000000-0000-4000-8000-00000000b101",
+      "kind": "page",
+      "title": "Десктоп-приложение для Windows, загрузки и мобильная версия",
+      "sortOrder": 3,
+      "isPinned": false,
+      "file": "getting-started/desktop-and-mobile.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b200",
       "parentId": null,
       "kind": "folder",
-      "title": "Модули портала",
+      "title": "Поиск, фильтры и представления",
       "sortOrder": 1,
       "isPinned": false
     },
     {
-      "id": "00000000-0000-4000-8000-00000000b202",
-      "parentId": "00000000-0000-4000-8000-00000000b201",
+      "id": "00000000-0000-4000-8000-00000000b205",
+      "parentId": "00000000-0000-4000-8000-00000000b200",
       "kind": "page",
-      "title": "Задачи, поручения и учёт времени",
+      "title": "Единый поиск портала (Ctrl + K): мгновенный и умный",
       "sortOrder": 0,
       "isPinned": true,
-      "file": "modules/tasks-time.md"
+      "file": "search-and-views/unified-search.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b206",
+      "parentId": "00000000-0000-4000-8000-00000000b200",
+      "kind": "page",
+      "title": "Фильтры, таблицы, канбан и сохранённые списки",
+      "sortOrder": 1,
+      "isPinned": false,
+      "file": "search-and-views/filters-and-views.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b300",
+      "parentId": null,
+      "kind": "folder",
+      "title": "Проекты, атрибуты и справочники",
+      "sortOrder": 2,
+      "isPinned": false
     },
     {
       "id": "00000000-0000-4000-8000-00000000b203",
-      "parentId": "00000000-0000-4000-8000-00000000b201",
+      "parentId": "00000000-0000-4000-8000-00000000b300",
       "kind": "page",
-      "title": "Проекты и проектные базы знаний",
+      "title": "Создание проекта и влияние типа проекта",
+      "sortOrder": 0,
+      "isPinned": false,
+      "file": "projects/projects-create-and-types.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b311",
+      "parentId": "00000000-0000-4000-8000-00000000b300",
+      "kind": "page",
+      "title": "Открытые и секретные проекты, участники и роли",
       "sortOrder": 1,
       "isPinned": false,
-      "file": "modules/projects-kb.md"
+      "file": "projects/projects-access-and-members.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b312",
+      "parentId": "00000000-0000-4000-8000-00000000b300",
+      "kind": "page",
+      "title": "Карточка проекта, структура папок, канал и архивация",
+      "sortOrder": 2,
+      "isPinned": false,
+      "file": "projects/projects-structure-and-tabs.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b313",
+      "parentId": "00000000-0000-4000-8000-00000000b300",
+      "kind": "page",
+      "title": "Атрибуты (кастомные поля), справочники и реестры",
+      "sortOrder": 3,
+      "isPinned": false,
+      "file": "projects/custom-fields-and-registries.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b400",
+      "parentId": null,
+      "kind": "folder",
+      "title": "Задачи и учёт времени",
+      "sortOrder": 3,
+      "isPinned": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b202",
+      "parentId": "00000000-0000-4000-8000-00000000b400",
+      "kind": "page",
+      "title": "Создание задачи и роли участников",
+      "sortOrder": 0,
+      "isPinned": true,
+      "file": "tasks/tasks-create-and-roles.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b411",
+      "parentId": "00000000-0000-4000-8000-00000000b400",
+      "kind": "page",
+      "title": "Подзадачи, чек-листы, связи, чат задачи и списки",
+      "sortOrder": 1,
+      "isPinned": false,
+      "file": "tasks/tasks-card-and-lists.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b412",
+      "parentId": "00000000-0000-4000-8000-00000000b400",
+      "kind": "page",
+      "title": "Статусы, маршруты задач и почему меняются кнопки",
+      "sortOrder": 2,
+      "isPinned": false,
+      "file": "tasks/tasks-workflows-and-buttons.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b413",
+      "parentId": "00000000-0000-4000-8000-00000000b400",
+      "kind": "page",
+      "title": "Согласования в задачах (коллективное нажатие)",
+      "sortOrder": 3,
+      "isPinned": false,
+      "file": "tasks/tasks-approvals.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b414",
+      "parentId": "00000000-0000-4000-8000-00000000b400",
+      "kind": "page",
+      "title": "Учёт рабочего времени: таймер, ручной ввод и правка записей",
+      "sortOrder": 4,
+      "isPinned": false,
+      "file": "tasks/time-tracking.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b500",
+      "parentId": null,
+      "kind": "folder",
+      "title": "Корреспонденция и контрагенты",
+      "sortOrder": 4,
+      "isPinned": false
     },
     {
       "id": "00000000-0000-4000-8000-00000000b204",
-      "parentId": "00000000-0000-4000-8000-00000000b201",
+      "parentId": "00000000-0000-4000-8000-00000000b500",
       "kind": "page",
-      "title": "Корреспонденция, чаты и ИИ-ассистент",
+      "title": "Входящие письма: поступление, регистрация и реквизиты",
+      "sortOrder": 0,
+      "isPinned": false,
+      "file": "correspondence/letters-incoming-and-register.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b511",
+      "parentId": "00000000-0000-4000-8000-00000000b500",
+      "kind": "page",
+      "title": "Резолюция по письму и поручения-задачи",
+      "sortOrder": 1,
+      "isPinned": false,
+      "file": "correspondence/letters-resolution-and-assignments.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b512",
+      "parentId": "00000000-0000-4000-8000-00000000b500",
+      "kind": "page",
+      "title": "Исходящие письма: черновик, согласование, подписание и отправка",
       "sortOrder": 2,
       "isPinned": false,
-      "file": "modules/correspondence-chat-assistant.md"
+      "file": "correspondence/letters-outgoing-and-sending.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b513",
+      "parentId": "00000000-0000-4000-8000-00000000b500",
+      "kind": "page",
+      "title": "Доступ к письмам, контроль сроков и фильтры реестра",
+      "sortOrder": 3,
+      "isPinned": false,
+      "file": "correspondence/letters-access-and-filters.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b514",
+      "parentId": "00000000-0000-4000-8000-00000000b500",
+      "kind": "page",
+      "title": "Контрагенты (CRM): карточка, контакты и проверка дублей",
+      "sortOrder": 4,
+      "isPinned": false,
+      "file": "correspondence/crm-counterparties.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b600",
+      "parentId": null,
+      "kind": "folder",
+      "title": "Чаты и каналы",
+      "sortOrder": 5,
+      "isPinned": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b611",
+      "parentId": "00000000-0000-4000-8000-00000000b600",
+      "kind": "page",
+      "title": "Личные чаты, группы, каналы и «Избранное»",
+      "sortOrder": 0,
+      "isPinned": false,
+      "file": "chat/chat-types-and-members.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b612",
+      "parentId": "00000000-0000-4000-8000-00000000b600",
+      "kind": "page",
+      "title": "Сообщения, форматирование, упоминания, треды и пересылка",
+      "sortOrder": 1,
+      "isPinned": false,
+      "file": "chat/chat-messages-and-threads.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b613",
+      "parentId": "00000000-0000-4000-8000-00000000b600",
+      "kind": "page",
+      "title": "Опросы, голосовые сообщения с расшифровкой, файлы и реакции",
+      "sortOrder": 2,
+      "isPinned": false,
+      "file": "chat/chat-polls-voice-and-files.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b700",
+      "parentId": null,
+      "kind": "folder",
+      "title": "Компания, уведомления и права доступа",
+      "sortOrder": 6,
+      "isPinned": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b711",
+      "parentId": "00000000-0000-4000-8000-00000000b700",
+      "kind": "page",
+      "title": "Сотрудники и оргструктура компании",
+      "sortOrder": 0,
+      "isPinned": false,
+      "file": "company-and-access/directory-and-structure.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b712",
+      "parentId": "00000000-0000-4000-8000-00000000b700",
+      "kind": "page",
+      "title": "График отсутствий: отпуска, больничные и права",
+      "sortOrder": 1,
+      "isPinned": false,
+      "file": "company-and-access/absences.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b713",
+      "parentId": "00000000-0000-4000-8000-00000000b700",
+      "kind": "page",
+      "title": "Уведомления: центр уведомлений, «Не беспокоить» и Web Push",
+      "sortOrder": 2,
+      "isPinned": false,
+      "file": "company-and-access/notifications.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b714",
+      "parentId": "00000000-0000-4000-8000-00000000b700",
+      "kind": "page",
+      "title": "Права доступа (RBAC) и диагностика: почему я не вижу кнопку или запись",
+      "sortOrder": 3,
+      "isPinned": true,
+      "file": "company-and-access/access-and-troubleshooting.md"
     },
     {
       "id": "00000000-0000-4000-8000-00000000b301",
       "parentId": null,
       "kind": "folder",
-      "title": "Как вести базу знаний",
-      "sortOrder": 2,
+      "title": "База знаний и работа с файлами",
+      "sortOrder": 7,
       "isPinned": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b811",
+      "parentId": "00000000-0000-4000-8000-00000000b301",
+      "kind": "page",
+      "title": "Пространства Базы знаний, навигация и чтение",
+      "sortOrder": 0,
+      "isPinned": false,
+      "file": "kb-guide/kb-spaces-and-reading.md"
     },
     {
       "id": "00000000-0000-4000-8000-00000000b302",
       "parentId": "00000000-0000-4000-8000-00000000b301",
       "kind": "page",
       "title": "Редактор статей, права доступа и история версий",
+      "sortOrder": 1,
+      "isPinned": false,
+      "file": "kb-guide/kb-editor-access-versions.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b812",
+      "parentId": "00000000-0000-4000-8000-00000000b301",
+      "kind": "page",
+      "title": "Файлы и просмотрщики: ONLYOFFICE, PDF, изображения и ошибки",
+      "sortOrder": 2,
+      "isPinned": false,
+      "file": "kb-guide/files-and-viewers.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b900",
+      "parentId": null,
+      "kind": "folder",
+      "title": "ИИ-ассистент",
+      "sortOrder": 8,
+      "isPinned": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b911",
+      "parentId": "00000000-0000-4000-8000-00000000b900",
+      "kind": "page",
+      "title": "ИИ-ассистент Nodus: как пользоваться, возможности и диалоги",
       "sortOrder": 0,
       "isPinned": false,
-      "file": "kb-guide/editor-access-versions.md"
+      "file": "assistant/assistant-usage-and-tools.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b912",
+      "parentId": "00000000-0000-4000-8000-00000000b900",
+      "kind": "page",
+      "title": "Подтверждение действий, права доступа и ошибки ИИ-ассистента",
+      "sortOrder": 1,
+      "isPinned": false,
+      "file": "assistant/assistant-confirmations-and-access.md"
     }
   ]
 }
