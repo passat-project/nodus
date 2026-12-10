@@ -13,20 +13,10 @@ export const SCHEME_AREA_MIN_WIDTH = 288;
 export const SCHEME_AREA_MIN_HEIGHT = 152;
 export const SCHEME_AREA_COLLAPSED_WIDTH = 240;
 export const SCHEME_AREA_COLLAPSED_HEIGHT = 56;
-/** Зазор выхода карточки целиком за границу области для открепления наружу, px (#1377). */
-export const SCHEME_AREA_DETACH_MARGIN = 48;
-
-/** Явное решение о смене папки при завершении перетаскивания (по паузе-задержке, #1377). */
-export type CardReparentIntent =
-  { kind: 'stay' } | { kind: 'detach' } | { kind: 'enter'; areaId: string };
 
 export interface AreaFitOptions {
   expandedCardIds?: ReadonlySet<string>;
   stageCountByTypeId?: ReadonlyMap<string, number>;
-  /** Запретить смену `areaId` (например, для сработавшей карточки в идущем проекте). */
-  lockedReparent?: boolean;
-  /** Явное намерение репарентинга от контроллера пауз DnD (`undefined` — авто-геометрия). */
-  reparentIntent?: CardReparentIntent;
 }
 
 /** Расчётная высота карточки работы с учётом раскрытого списка статусов маршрута. */
@@ -234,10 +224,6 @@ export function deleteSchemeAreas(
 
 export {
   applyCardPositionWithAreaFit,
-  findDropTargetArea,
   findFreeRootCardPosition,
-  inspectCardDragState,
   moveCardToArea,
-  resolveCardDragDropAreaId,
-  type CardDragInspection,
 } from './scheme-card-reparent.js';

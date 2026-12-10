@@ -16,6 +16,7 @@ import { toast } from 'sonner';
 
 import { projectsKeys } from '../../../../shared/api/projects-list.js';
 import { projectSchemeKeys, saveProjectTypeSchemeLayout } from '../../api/project-scheme.js';
+import { clearSchemeDraft, persistSchemeDraft, readSchemeDraft } from './scheme-draft-storage.js';
 
 /** Тишина после последнего перемещения на холсте до автосохранения раскладки. */
 export const SCHEME_LAYOUT_DEBOUNCE_MS = 600;
@@ -142,13 +143,20 @@ export function useProjectTypeSchemeDraft({
   const queryClient = useQueryClient();
   const serverScheme = useMemo(() => projectSchemeOf(rawScheme), [rawScheme]);
   const serverKey = useMemo(() => JSON.stringify(serverScheme), [serverScheme]);
-  const [draft, setDraft] = useState<ProjectSchemeDocument>(serverScheme);
+  const initialDraft = useCallback(
+    (id: string, base: ProjectSchemeDocument) =>
+      (!readOnly ? readSchemeDraft(id, projectSchemeStructureKey(base)) : null) ?? base,
+    [readOnly],
+  );
+  const [draft, setDraft] = useState<ProjectSchemeDocument>(() =>
+    initialDraft(typeId, serverScheme),
+  );
   const [savedBaseline, setSavedBaseline] = useState<ProjectSchemeDocument>(serverScheme);
   const [synced, setSynced] = useState({ typeId, serverKey });
 
   if (typeId !== synced.typeId) {
     setSynced({ typeId, serverKey });
-    setDraft(serverScheme);
+    setDraft(initialDraft(typeId, serverScheme));
     setSavedBaseline(serverScheme);
     onResetUi();
   } else if (serverKey !== synced.serverKey) {
@@ -184,19 +192,34 @@ export function useProjectTypeSchemeDraft({
     onSaved: handleLayoutSaved,
   });
 
+  const baseStructureKey = useMemo(() => projectSchemeStructureKey(savedBaseline), [savedBaseline]);
   const dirty = useMemo(
-    () => projectSchemeStructureKey(draft) !== projectSchemeStructureKey(savedBaseline),
-    [draft, savedBaseline],
+    () => projectSchemeStructureKey(draft) !== baseStructureKey,
+    [draft, baseStructureKey],
   );
+
+  // Сохраняем неопубликованный структурный черновик схемы в `localStorage`, чтобы открытие
+  // слайдера типа задачи (`suspended = true`) или перезагрузка страницы не теряли правки.
+  useEffect(() => {
+    if (readOnly) return;
+    if (dirty) persistSchemeDraft(typeId, draft, baseStructureKey);
+    else clearSchemeDraft(typeId);
+  }, [typeId, readOnly, dirty, draft, baseStructureKey]);
 
   const commitServerScheme = useCallback(
     (next: ProjectSchemeDocument) => {
+      clearSchemeDraft(typeId);
       setDraft(next);
       setSavedBaseline(next);
       setSynced({ typeId, serverKey: JSON.stringify(next) });
     },
     [typeId],
   );
+
+  const discardDraft = useCallback(() => {
+    clearSchemeDraft(typeId);
+    setDraft(savedBaseline);
+  }, [typeId, savedBaseline]);
 
   return {
     draft,
@@ -205,5 +228,6 @@ export function useProjectTypeSchemeDraft({
     dirty,
     cancelPendingLayout,
     commitServerScheme,
+    discardDraft,
   };
 }

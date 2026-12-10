@@ -9,7 +9,6 @@ import {
   runSchemeEditorReconnect,
   shouldExitAreaEditing,
 } from './scheme-editor-handlers.js';
-import type { CardReparentIntent } from './scheme-area-geometry.js';
 import type { SchemeContextMenuState } from './scheme-context-menu.js';
 import {
   applySchemeNodePosition,
@@ -116,10 +115,6 @@ export function buildProjectSchemeFlowHandlers(params: {
   firedEdgeIds: readonly string[];
   stageCountByTypeId: ReadonlyMap<string, number>;
   uiState: ReturnType<typeof useSchemeCanvasUiState>;
-  consumeDropOutcome?: (
-    id: string,
-    pos: XYPosition,
-  ) => { position: XYPosition; reparentIntent?: CardReparentIntent };
   onChange: (next: ProjectSchemeDocument) => void;
   openTaskType: (typeId: string) => void;
 }) {
@@ -133,7 +128,6 @@ export function buildProjectSchemeFlowHandlers(params: {
     firedEdgeIds,
     stageCountByTypeId,
     uiState,
-    consumeDropOutcome,
     onChange,
     openTaskType,
   } = params;
@@ -155,28 +149,14 @@ export function buildProjectSchemeFlowHandlers(params: {
   const onNodeDragStop: OnNodeDrag<Node> = (_e, n) => {
     uiState.setDrag(null);
     if (readOnly) return;
-    const cardId = n.id.startsWith('card:') ? n.id.slice(5) : null;
-    const drop = consumeDropOutcome
-      ? consumeDropOutcome(n.id, n.position)
-      : { position: n.position };
     const next = applySchemeNodePosition(
       scheme,
       n.id,
-      { x: Math.round(drop.position.x), y: Math.round(drop.position.y) },
-      {
-        expandedCardIds: uiState.expandedCardIds,
-        stageCountByTypeId,
-        lockedReparent: cardId !== null && firedCardIds.includes(cardId),
-        reparentIntent: drop.reparentIntent,
-      },
+      { x: Math.round(n.position.x), y: Math.round(n.position.y) },
+      { expandedCardIds: uiState.expandedCardIds, stageCountByTypeId },
     );
     if (!next) return;
     onChange(next);
-    if (cardId) {
-      const beforeArea = scheme.cards.find((c) => c.id === cardId)?.areaId ?? null;
-      const afterArea = next.cards.find((c) => c.id === cardId)?.areaId ?? null;
-      if (beforeArea !== afterArea) uiState.setEditingAreaId(afterArea);
-    }
   };
   return {
     clearSelection,

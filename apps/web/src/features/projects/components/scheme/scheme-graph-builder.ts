@@ -46,9 +46,6 @@ export interface ProjectSchemeGraphParams {
   firedCardIds?: readonly string[];
   firedEdgeIds?: readonly string[];
   editingAreaId?: string | null;
-  dropTargetAreaId?: string | null;
-  detachHoldingAreaId?: string | null;
-  detachReadyAreaId?: string | null;
   expandedCardIds?: ReadonlySet<string>;
   stagesByTypeId?: ReadonlyMap<string, readonly SchemeTaskStageSummary[]>;
   onToggleCollapseArea?: (areaId: string) => void;
@@ -139,13 +136,6 @@ export function buildProjectSchemeOverlayGraph(params: ProjectSchemeGraphParams)
       color: kind?.color ?? 'blue',
       collapsed: area.collapsed,
       editing: isEditing,
-      dropTarget: params.dropTargetAreaId === area.id,
-      detachState:
-        params.detachHoldingAreaId === area.id
-          ? 'holding'
-          : params.detachReadyAreaId === area.id
-            ? 'ready'
-            : undefined,
       cardCount: areaCards.length,
       hasCondition: area.condition !== null,
       hasProblem: problemElements.has(area.id),

@@ -23,10 +23,6 @@ export interface SchemeFolderAreaData extends Record<string, unknown> {
   collapsed: boolean;
   /** Включён ли режим редактирования карточек внутри этой области (двойной клик). */
   editing?: boolean;
-  /** Подсветка области как цели сброса при перетаскивании карточки (#1377). */
-  dropTarget?: boolean;
-  /** Состояние ощутимой границы при выносе карточки из папки: удержание (`holding`) или готовность (`ready`). */
-  detachState?: 'holding' | 'ready';
   cardCount: number;
   hasCondition: boolean;
   hasProblem: boolean;
@@ -144,23 +140,12 @@ export const SchemeFolderAreaNode = memo(function SchemeFolderAreaNode({
       className={cn(
         'relative flex flex-col overflow-hidden rounded-xl border bg-muted/20 transition-colors',
         !data.readOnly && !data.editing && 'cursor-grab active:cursor-grabbing',
-        data.dropTarget
-          ? 'border-primary bg-primary/[0.08] ring-2 ring-primary/40'
-          : data.detachState === 'holding'
-            ? 'border-warning bg-warning/[0.06] ring-2 ring-warning/40'
-            : data.detachState === 'ready'
-              ? 'border-dashed border-primary/60 bg-muted/30'
-              : data.editing
-                ? 'border-primary bg-primary/[0.03] ring-1 ring-primary/30'
-                : selected
-                  ? 'border-ring ring-1 ring-ring/30'
-                  : 'border-dashed border-border',
-        data.hasProblem &&
-          !data.editing &&
-          !data.dropTarget &&
-          !data.detachState &&
-          !selected &&
-          'border-danger/70',
+        data.editing
+          ? 'border-primary bg-primary/[0.03] ring-1 ring-primary/30'
+          : selected
+            ? 'border-ring ring-1 ring-ring/30'
+            : 'border-dashed border-border',
+        data.hasProblem && !data.editing && !selected && 'border-danger/70',
       )}
     >
       <Handle
@@ -197,15 +182,7 @@ export const SchemeFolderAreaNode = memo(function SchemeFolderAreaNode({
             {data.name}
           </span>
           <span className="truncate text-[11px] leading-tight text-muted-foreground">
-            {data.dropTarget
-              ? s.dropEnterReadyBadge
-              : data.detachState === 'holding'
-                ? s.detachHoldingBadge
-                : data.detachState === 'ready'
-                  ? s.detachReadyBadge
-                  : data.editing
-                    ? s.editingAreaBadge
-                    : data.kindName}
+            {data.editing ? s.editingAreaBadge : data.kindName}
           </span>
         </div>
         {data.hasCondition ? (

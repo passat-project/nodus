@@ -9,7 +9,6 @@ import {
   estimateCardHeight,
   findFreeRootCardPosition,
   moveCardToArea,
-  resolveCardDragDropAreaId,
 } from './scheme-area-geometry.js';
 import { buildConnectedSchemeEdge } from './scheme-connect-helpers.js';
 import {
@@ -178,51 +177,29 @@ describe('scheme-area-geometry и UX-хелперы холста и дерева
     expect(before.find((n) => n.id === 'n1')?.sortOrder).toBe(1);
   });
 
-  it('DnD и moveCardToArea переносят карточку в папку и из папки, уважая lockedReparent (#1377)', () => {
+  it('модель Dynamo/Revit: перетаскивание не меняет папку, а moveCardToArea явно переносит в папку и из папки (#1377)', () => {
     const scheme: ProjectSchemeDocument = {
       ...baseScheme(),
-      cards: [card('c1', 'a1', 24, 60), card('c_free', null, 500, 100)],
+      cards: [card('c1', 'a1', 24, 60), card('c2', 'a1', 24, 200), card('c_free', null, 500, 100)],
     };
 
-    // 1. Затаскиваем свободную карточку внутрь раскрытой области a1 (100..388, 100..280).
-    expect(
-      resolveCardDragDropAreaId({
-        scheme,
-        drag: { id: 'card:c_free', position: { x: 140, y: 140 } },
-      }),
-    ).toBe('a1');
-    const movedIn = applyCardPositionWithAreaFit(scheme, 'c_free', { x: 140, y: 140 });
-    expect(movedIn.cards.find((c) => c.id === 'c_free')?.areaId).toBe('a1');
+    // 1. Свободная карточка при перетаскивании (даже поверх папки) остаётся свободной — не прилипает.
+    const movedFree = applyCardPositionWithAreaFit(scheme, 'c_free', { x: 140, y: 140 });
+    expect(movedFree.cards.find((c) => c.id === 'c_free')?.areaId).toBeNull();
+    expect(movedFree.cards.find((c) => c.id === 'c_free')?.position).toEqual({ x: 140, y: 140 });
 
-    // 2. Вытаскиваем карточку c1 из папки a1 далеко вправо (центр за пределами рамки + 24px).
-    const detached = applyCardPositionWithAreaFit(movedIn, 'c1', { x: 500, y: 60 });
-    const c1Out = detached.cards.find((c) => c.id === 'c1')!;
-    expect(c1Out.areaId).toBeNull();
-    expect(c1Out.position.x).toBeGreaterThanOrEqual(500);
+    // 2. Карточка внутри папки при перетаскивании далеко вправо остаётся в папке и спокойно растягивает её.
+    const stretched = applyCardPositionWithAreaFit(scheme, 'c2', { x: 500, y: 200 });
+    expect(stretched.cards.find((c) => c.id === 'c2')?.areaId).toBe('a1');
+    expect(stretched.areas[0]!.width).toBeGreaterThan(288);
 
-    // 3. При lockedReparent (сработавшая карточка) репарентинг заблокирован.
-    const locked = applyCardPositionWithAreaFit(
-      scheme,
-      'c1',
-      { x: 500, y: 60 },
-      { lockedReparent: true },
-    );
-    expect(locked.cards.find((c) => c.id === 'c1')?.areaId).toBe('a1');
-    expect(
-      resolveCardDragDropAreaId({
-        scheme,
-        drag: { id: 'card:c_free', position: { x: 140, y: 140 } },
-        firedCardIds: new Set(['c_free']),
-      }),
-    ).toBeNull();
-
-    // 4. Явный перенос moveCardToArea (ПКМ / инспектор): наружу и обратно в папку.
+    // 3. Явный перенос moveCardToArea (ПКМ-подменю / инспектор): наружу и обратно в папку.
     const outExplicit = moveCardToArea(scheme, 'c1', null);
     expect(outExplicit.cards.find((c) => c.id === 'c1')?.areaId).toBeNull();
     const backIn = moveCardToArea(outExplicit, 'c1', 'a1');
     expect(backIn.cards.find((c) => c.id === 'c1')?.areaId).toBe('a1');
 
-    // 5. Позиция новой свободной карточки не накладывается поверх существующей папки a1.
+    // 4. Позиция новой свободной карточки не накладывается поверх существующей папки a1.
     const freePos = findFreeRootCardPosition(scheme);
     expect(freePos.y > 100 + 180 || freePos.x > 100 + 288).toBe(true);
   });
