@@ -52,6 +52,8 @@ export function substitutePath(template, module, ids) {
     ':userId': ids.user ?? null,
     ':conversationId': ids.conversation ?? null,
     ':code': ids.dictionary ?? null,
+    ':spaceId': ids.kbSpace ?? null,
+    ':pageId': ids.kbPage ?? null,
   };
   let unresolved = false;
   const path = template.replace(/:[a-zA-Z]+/g, (param) => {
@@ -125,6 +127,8 @@ async function discoverIds(base, token) {
     user: null,
     dictionary: null,
     file: null,
+    kbSpace: null,
+    kbPage: null,
   };
   const grab = async (text, pick) => {
     try {
@@ -180,6 +184,15 @@ async function discoverIds(base, token) {
       }
     }
   }
+  ids.kbSpace = await grab('/kb/spaces', (body) => firstItem(body)?.id ?? null);
+  if (ids.kbSpace) {
+    ids.kbPage = await grab(`/kb/spaces/${ids.kbSpace}/tree`, (body) => {
+      const page = (body?.items ?? []).find(
+        (item) => item?.kind === 'page' && item?.status === 'published',
+      );
+      return page?.id ?? null;
+    });
+  }
   ids.byModule = {
     tasks: ids.task,
     letters: ids.letter,
@@ -187,6 +200,7 @@ async function discoverIds(base, token) {
     chat: ids.conversation,
     directory: ids.user,
     files: ids.file,
+    kb: ids.kbPage,
     workflows: null,
     system: null,
     dictionaries: ids.dictionary,

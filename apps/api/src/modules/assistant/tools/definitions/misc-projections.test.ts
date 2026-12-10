@@ -158,4 +158,33 @@ describe('ui.open_entity: ссылка «Открыть» (#892)', () => {
     expect(fallback.entity?.label).toBe('задача');
     expect(fallback.text).toContain('Ссылка на карточку готова: задача');
   });
+
+  it('строит ссылку на статью базы знаний с опциональным headingSlug (#1209)', async () => {
+    const plain = await uiOpenEntityTool.handler!(
+      { kind: 'kb_page', id: CARD_ID, label: 'Учёт времени' },
+      context(),
+    );
+    expect(plain.entity).toEqual({
+      href: `/company/kb/pages/${CARD_ID}`,
+      label: 'Учёт времени',
+    });
+
+    const withHash = await uiOpenEntityTool.handler!(
+      { kind: 'kb_page', id: CARD_ID, label: 'Учёт времени', headingSlug: 'pravka-vremeni' },
+      context(),
+    );
+    expect(withHash.entity).toEqual({
+      href: `/company/kb/pages/${CARD_ID}#pravka-vremeni`,
+      label: 'Учёт времени',
+    });
+
+    // Невалидный якорь (path traversal / пробелы) отклоняется zod-схемой.
+    expect(
+      uiOpenEntityTool.input.safeParse({
+        kind: 'kb_page',
+        id: CARD_ID,
+        headingSlug: '../evil',
+      }).success,
+    ).toBe(false);
+  });
 });

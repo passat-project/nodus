@@ -87,6 +87,7 @@ export class KbSpacesMapper {
         projectEditMode: space.projectEditMode as KbProjectEditMode,
         curator: space.curatorId ? (userMap.get(space.curatorId) ?? null) : null,
         pageCount: counts.get(space.id) ?? 0,
+        isSystem: space.isSystem,
         archivedAt: space.archivedAt ? space.archivedAt.toISOString() : null,
         updatedAt: space.updatedAt.toISOString(),
         access,

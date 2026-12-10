@@ -51,7 +51,7 @@ export async function seedKb(prisma: PrismaClient): Promise<void> {
 
   await prisma.kbSpace.upsert({
     where: { id: KB_GUIDE_SPACE_ID },
-    update: {},
+    update: { isSystem: true },
     create: {
       id: KB_GUIDE_SPACE_ID,
       kind: 'corporate',
@@ -59,13 +59,14 @@ export async function seedKb(prisma: PrismaClient): Promise<void> {
       name: 'Руководство по Nodus',
       slug: 'rukovodstvo-po-nodus',
       description:
-        'Стартовая корпоративная база знаний: как устроены модули портала, задачи, письма, проекты и правила оформления статей.',
+        'Системная база знаний портала: как устроены модули Nodus, задачи, письма, проекты, учёт времени, чаты и ИИ-ассистент.',
       icon: 'book-open',
       tone: 1,
       readMode: 'all',
       editMode: 'restricted',
       projectEditMode: 'participants',
       curatorId: admin.id,
+      isSystem: true,
       createdById: admin.id,
     },
   });

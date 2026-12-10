@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { defineTool } from '../tool-definition.js';
-import { clip, entityLink, str } from '../projections.js';
+import { clip, entityLink, kbPageLink, str } from '../projections.js';
 import { searchTools } from '../search.js';
 import { systemMeta } from './meta/system.meta.js';
 
@@ -45,6 +45,8 @@ function kindLabel(kind: string): string {
       return 'письмо';
     case 'conversation':
       return 'беседа';
+    case 'kb_page':
+      return 'статья базы знаний';
     default:
       return kind;
   }
@@ -84,10 +86,14 @@ export const toolsSearchTool = defineTool({
   },
 });
 
+/** Разрешённый формат ASCII-якоря главы статьи БЗ (`splitMarkdownIntoSections`). */
+const HEADING_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
 const openEntityInput = z.object({
-  kind: z.enum(['task', 'project', 'letter', 'employee', 'conversation']),
+  kind: z.enum(['task', 'project', 'letter', 'employee', 'conversation', 'kb_page']),
   id: z.uuid(),
   label: z.string().trim().max(200).optional(),
+  headingSlug: z.string().trim().min(1).max(80).regex(HEADING_SLUG_RE).optional(),
 });
 
 /** Виды карточек портала: беседа открывается как мессенджер-карточка. */
@@ -104,16 +110,20 @@ export const uiOpenEntityTool = defineTool({
   id: 'ui.open_entity',
   title: 'Открыть сущность',
   description:
-    'Готовит кнопку «Открыть» к карточке сущности в ответе: передай вид и id найденной сущности. Ничего не меняет — только ссылка для интерфейса.',
-  keywords: ['открыть', 'ссылка', 'карточка', 'перейти', 'open'],
+    'Готовит кнопку «Открыть» к карточке сущности или статье базы знаний в ответе: передай вид, id и (для kb_page) опциональный headingSlug главы. Ничего не меняет — только ссылка для интерфейса.',
+  keywords: ['открыть', 'ссылка', 'карточка', 'статья', 'перейти', 'open'],
   module: 'system',
   kind: 'read',
   hot: true,
   input: openEntityInput,
   handler: (input) => {
+    const label = str(input.label) ?? kindLabel(input.kind);
+    if (input.kind === 'kb_page') {
+      const entity = kbPageLink(input.id, label, input.headingSlug);
+      return { text: `Ссылка на статью базы знаний готова: ${label}`, entity };
+    }
     const cardKind = CARD_KIND[input.kind] ?? null;
     if (!cardKind) return { text: 'Такой вид карточки не открывается' };
-    const label = str(input.label) ?? kindLabel(input.kind);
     const entity = entityLink(cardKind, input.id, label);
     return { text: `Ссылка на карточку готова: ${label}`, entity };
   },

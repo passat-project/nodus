@@ -1,0 +1,90 @@
+{
+  "space": {
+    "id": "00000000-0000-4000-8000-00000000b001",
+    "slug": "rukovodstvo-po-nodus",
+    "name": "Руководство по Nodus",
+    "description": "Системная база знаний портала: как устроены модули Nodus, задачи, письма, проекты, учёт времени, чаты и ИИ-ассистент.",
+    "icon": "book-open",
+    "tone": 1
+  },
+  "nodes": [
+    {
+      "id": "00000000-0000-4000-8000-00000000b101",
+      "parentId": null,
+      "kind": "folder",
+      "title": "Начало работы",
+      "sortOrder": 0,
+      "isPinned": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b102",
+      "parentId": "00000000-0000-4000-8000-00000000b101",
+      "kind": "page",
+      "title": "Добро пожаловать в Nodus",
+      "sortOrder": 0,
+      "isPinned": true,
+      "file": "getting-started/welcome.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b103",
+      "parentId": "00000000-0000-4000-8000-00000000b101",
+      "kind": "page",
+      "title": "Навигация, горячие клавиши и поиск",
+      "sortOrder": 1,
+      "isPinned": false,
+      "file": "getting-started/navigation-search.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b201",
+      "parentId": null,
+      "kind": "folder",
+      "title": "Модули портала",
+      "sortOrder": 1,
+      "isPinned": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b202",
+      "parentId": "00000000-0000-4000-8000-00000000b201",
+      "kind": "page",
+      "title": "Задачи, поручения и учёт времени",
+      "sortOrder": 0,
+      "isPinned": true,
+      "file": "modules/tasks-time.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b203",
+      "parentId": "00000000-0000-4000-8000-00000000b201",
+      "kind": "page",
+      "title": "Проекты и проектные базы знаний",
+      "sortOrder": 1,
+      "isPinned": false,
+      "file": "modules/projects-kb.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b204",
+      "parentId": "00000000-0000-4000-8000-00000000b201",
+      "kind": "page",
+      "title": "Корреспонденция, чаты и ИИ-ассистент",
+      "sortOrder": 2,
+      "isPinned": false,
+      "file": "modules/correspondence-chat-assistant.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b301",
+      "parentId": null,
+      "kind": "folder",
+      "title": "Как вести базу знаний",
+      "sortOrder": 2,
+      "isPinned": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000b302",
+      "parentId": "00000000-0000-4000-8000-00000000b301",
+      "kind": "page",
+      "title": "Редактор статей, права доступа и история версий",
+      "sortOrder": 0,
+      "isPinned": false,
+      "file": "kb-guide/editor-access-versions.md"
+    }
+  ]
+}

@@ -96,10 +96,17 @@ export type KbCalloutKind = z.infer<typeof kbCalloutKindSchema>;
 /** Префикс стабильной внутренней ссылки на файл хранилища внутри Markdown. */
 export const KB_FILE_TOKEN_PREFIX = 'nodus-file://';
 
+/** Фиксированный ID системной базы знаний «Руководство по Nodus» (#1209). */
+export const KB_SYSTEM_GUIDE_SPACE_ID = '00000000-0000-4000-8000-00000000b001';
+
+/** Фиксированный slug системной базы знаний «Руководство по Nodus» (#1209). */
+export const KB_SYSTEM_GUIDE_SLUG = 'rukovodstvo-po-nodus';
+
 /** Причина режима «только чтение» для базы знаний. */
 export const kbReadOnlyReasonSchema = z.enum([
   'no_edit_access',
   'space_archived',
   'project_archived',
+  'system_managed',
 ]);
 export type KbReadOnlyReason = z.infer<typeof kbReadOnlyReasonSchema>;

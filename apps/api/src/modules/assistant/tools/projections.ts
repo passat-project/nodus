@@ -164,3 +164,9 @@ export function finalize(text: string): string {
 export function entityLink(kind: string, id: string, label: string) {
   return { href: `?cards=${kind}:${id}`, label };
 }
+
+/** Ссылка «Открыть» на статью базы знаний (с опциональным якорем главы `#slug`, #1209). */
+export function kbPageLink(id: string, label: string, headingSlug?: string) {
+  const hash = headingSlug ? `#${headingSlug}` : '';
+  return { href: `/company/kb/pages/${id}${hash}`, label };
+}

@@ -3,10 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ui, type AssistantToolCall } from '@nodus/contracts';
 
-const bridge = vi.hoisted(() => ({ openCardViaBridge: vi.fn() }));
+const bridge = vi.hoisted(() => ({
+  openCardViaBridge: vi.fn(),
+  openKbPageViaBridge: vi.fn(),
+}));
 
 vi.mock('../../../shared/lib/card-bridge.js', () => ({
   openCardViaBridge: bridge.openCardViaBridge,
+  openKbPageViaBridge: bridge.openKbPageViaBridge,
 }));
 
 import {
@@ -45,6 +49,7 @@ function tool(overrides: Partial<AssistantToolCall> = {}): AssistantToolCall {
 beforeEach(() => {
   idSeq = 0;
   bridge.openCardViaBridge.mockClear();
+  bridge.openKbPageViaBridge.mockClear();
 });
 
 afterEach(cleanup);
@@ -181,8 +186,21 @@ describe('openCardFromHref: разбор внутреннего адреса', (
     ['?cards=task:../directory/users'], // path traversal
     [`?cards=admin:${task}`], // вид вне белого списка
     [`https://evil.example/?cards=task:${task}`], // внешний URL — не карточка
+    [`https://evil.example/company/kb/pages/${task}`], // внешний URL — не статья БЗ
+    ['/company/kb/pages/not-a-uuid'], // не UUID
+    [`/company/kb/pages/${task}#../evil`], // path traversal в якоре
   ])('%s — мост не вызывается', (href) => {
     openCardFromHref(href);
+    expect(bridge.openCardViaBridge).not.toHaveBeenCalled();
+    expect(bridge.openKbPageViaBridge).not.toHaveBeenCalled();
+  });
+
+  it('открывает статью БЗ с опциональным #headingSlug через openKbPageViaBridge (#1209)', () => {
+    openCardFromHref(`/company/kb/pages/${task}`);
+    expect(bridge.openKbPageViaBridge).toHaveBeenCalledWith(task, undefined);
+
+    openCardFromHref(`/company/kb/pages/${task}#pravka-vremeni`);
+    expect(bridge.openKbPageViaBridge).toHaveBeenCalledWith(task, 'pravka-vremeni');
     expect(bridge.openCardViaBridge).not.toHaveBeenCalled();
   });
 });

@@ -8,6 +8,7 @@ import { dictionariesTools } from './definitions/dictionaries.tools.js';
 import { dictionariesWriteTools } from './definitions/dictionaries-write.tools.js';
 import { directoryTools } from './definitions/directory.tools.js';
 import { filesTools } from './definitions/files.tools.js';
+import { kbTools } from './definitions/kb.tools.js';
 import { lettersPartsReadTools } from './definitions/letters-parts.tools.js';
 import { lettersPartsWriteTools } from './definitions/letters-parts-write.tools.js';
 import { lettersTools } from './definitions/letters.tools.js';
@@ -70,6 +71,7 @@ export const ALL_TOOLS: readonly AssistantToolDefinition[] = [
   ...notificationsTools,
   ...filesTools,
   ...searchTools,
+  ...kbTools,
   ...workflowsTools,
   ...systemTools,
   ...memoryTools,

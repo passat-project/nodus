@@ -3,10 +3,10 @@ import { ArrowUpRight, Check, ChevronRight, Loader2, X } from 'lucide-react';
 import { ui, type AssistantToolCall } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
+import { openCardViaBridge, openKbPageViaBridge } from '../../../shared/lib/card-bridge.js';
 import { isTouchOrMobile } from '../../../shared/lib/use-mobile.js';
 import { useAssistantStore } from '../model/assistant-store.js';
-import { cardRefFromHref } from './assistant-card-link.js';
+import { cardRefFromHref, kbPageRefFromHref } from './assistant-card-link.js';
 import { assistantToolLabel } from './assistant-tool-label.js';
 
 const strings = ui.assistant;
@@ -164,6 +164,13 @@ function ToolStatusIcon({ status }: { status: AssistantToolCall['status'] }) {
  * (`assistant-card-link.ts`).
  */
 export function openCardFromHref(href: string): void {
+  const kbRef = kbPageRefFromHref(href);
+  if (kbRef) {
+    // На телефоне ассистент перекрывает контент: сворачиваем его при переходе в БЗ (#1209).
+    if (isTouchOrMobile()) useAssistantStore.getState().setOpen(false);
+    openKbPageViaBridge(kbRef.pageId, kbRef.headingSlug);
+    return;
+  }
   const ref = cardRefFromHref(href);
   if (!ref) return;
   // На телефоне ассистент перекрывает слайдер (z-[65] > z-50): сворачиваем его, чтобы открыть карточку (#1283).

@@ -21,6 +21,7 @@ export interface KbSpaceRow {
   editMode: string;
   projectEditMode: string;
   curatorId: string | null;
+  isSystem: boolean;
   createdById: string;
   archivedAt: Date | null;
   createdAt: Date;

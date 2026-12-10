@@ -4,11 +4,12 @@ import type { FastifyInstance } from 'fastify';
 import { errorMessages } from '@nodus/contracts';
 
 import { asRecord, finalize, str } from './projections.js';
-import type {
-  AssistantToolDefinition,
-  ToolContext,
-  ToolEntity,
-  ToolRequest,
+import {
+  ToolExecutionError,
+  type AssistantToolDefinition,
+  type ToolContext,
+  type ToolEntity,
+  type ToolRequest,
 } from './tool-definition.js';
 
 /** Ошибка вызова (ok: false) — сужение для карточки и исполнителя. */
@@ -73,6 +74,9 @@ export class ToolExecutorService {
         result = await tool.handler(input, ctx);
       } catch (error) {
         if (ctx.signal.aborted) return aborted();
+        if (error instanceof ToolExecutionError) {
+          return { ok: false, errorCode: error.errorCode, message: error.message };
+        }
         return {
           ok: false,
           errorCode: 'ASSISTANT_TOOL_FAILED',
@@ -172,6 +176,23 @@ export class ToolExecutorService {
     const response = await this.inject(`/api/v1${path}`, authorization, signal);
     if ('error' in response || response.status >= 400) return null;
     return parseBody(response.body);
+  }
+
+  /**
+   * GET портала от имени сотрудника с сохранением кода ошибки (#1209):
+   * позволяет составным read-инструментам (например авто-fallback поиска)
+   * безопасно передавать 403/404/таймаут в цикл модели.
+   */
+  async callGet(
+    authorization: string,
+    request: ToolRequest,
+    signal: AbortSignal,
+  ): Promise<{ ok: true; data: unknown } | ToolFailure> {
+    const response = await this.inject(toUrl(request), authorization, signal);
+    if ('error' in response) return response.error as ToolFailure;
+    const data = parseBody(response.body);
+    if (response.status >= 400) return this.errorOf(response.status, data) as ToolFailure;
+    return { ok: true, data };
   }
 
   /** Запрос через Fastify inject: полный конвейер Nest + guard-ы. */

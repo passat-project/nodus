@@ -156,6 +156,9 @@ export class KbAccessService {
    */
   assertSpaceWritable(access: KbSpaceAccessState): void {
     this.assertSpaceReadable(access);
+    if (access.readOnlyReason === 'system_managed') {
+      throw new DomainException(ErrorCode.KB_SPACE_READ_ONLY, 'System knowledge base is read-only');
+    }
     if (access.readOnlyReason === 'space_archived') {
       throw new DomainException(ErrorCode.KB_SPACE_ARCHIVED, 'Knowledge base is archived');
     }
@@ -179,6 +182,9 @@ export class KbAccessService {
     options: { allowArchived?: boolean } = {},
   ): void {
     this.assertSpaceReadable(access);
+    if (access.readOnlyReason === 'system_managed') {
+      throw new DomainException(ErrorCode.KB_SPACE_READ_ONLY, 'System knowledge base is read-only');
+    }
     if (!options.allowArchived && access.readOnlyReason === 'project_archived') {
       throw new DomainException(
         ErrorCode.KB_SPACE_READ_ONLY,
@@ -297,6 +303,18 @@ export class KbAccessService {
     actor: KbActor,
     ctx: ResolvedActorContext,
   ): KbSpaceAccessState {
+    // Системная база (например «Руководство по Nodus», #1209) всегда только для чтения
+    // даже для администраторов и кураторов: содержимое синхронизируется с версией портала.
+    if (space.isSystem) {
+      if (space.archivedAt) return NO_ACCESS;
+      return {
+        canRead: true,
+        canEdit: false,
+        canManage: false,
+        readOnlyReason: 'system_managed',
+      };
+    }
+
     // Управляемый доступ: глобальное право `kb.manage_all` либо текущий куратор базы
     // (при создании `curatorId` ставится на создателя, но при смене куратора доступ отзывается).
     const canManage =

@@ -110,6 +110,7 @@ describe('Диалог БЗ, вкладка проекта, тулбар/слэ�
       curator: null,
       createdBy: null,
       pageCount: 2,
+      isSystem: false,
       archivedAt: null,
       createdAt: '2026-12-01T00:00:00.000Z',
       updatedAt: '2026-12-01T00:00:00.000Z',

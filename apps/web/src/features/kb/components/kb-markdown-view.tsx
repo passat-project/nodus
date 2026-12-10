@@ -13,7 +13,7 @@ import {
 } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
+import { openCardViaBridge, openKbPageViaBridge } from '../../../shared/lib/card-bridge.js';
 import { remarkNodusRichText } from '../../../shared/rich-text/remark-nodus-rich-text.js';
 import { NODUS_RICH_TEXT_SANITIZE_SCHEMA } from '../../../shared/rich-text/rich-text-view.js';
 import '../../../shared/rich-text/rich-text.css';
@@ -245,7 +245,8 @@ export const KbMarkdownView = memo(function KbMarkdownView({
           },
           a: ({ href, children }) => {
             if (!href) return <span>{children}</span>;
-            const kbPageMatch = /^\/company\/kb\/pages\/([0-9a-f-]{36})$/i.exec(href);
+            const kbPageMatch =
+              /^\/company\/kb\/pages\/([0-9a-f-]{36})(?:#([a-z0-9]+(?:-[a-z0-9]+)*))?$/i.exec(href);
             const isCardLink =
               /^\?cards=(task|letter|project|employee|messenger):[0-9a-f-]{36}$/i.test(href);
             const isAnchor = href.startsWith('#');
@@ -257,10 +258,19 @@ export const KbMarkdownView = memo(function KbMarkdownView({
                 rel={isInternal ? undefined : 'noopener noreferrer'}
                 className="text-info underline underline-offset-2 hover:opacity-85"
                 onClick={(event) => {
-                  if (kbPageMatch && onNavigatePage) {
-                    event.preventDefault();
-                    onNavigatePage(kbPageMatch[1]!);
-                    return;
+                  if (kbPageMatch) {
+                    const targetPageId = kbPageMatch[1]!;
+                    const targetSlug = kbPageMatch[2]?.toLowerCase();
+                    if (targetSlug) {
+                      event.preventDefault();
+                      openKbPageViaBridge(targetPageId, targetSlug);
+                      return;
+                    }
+                    if (onNavigatePage) {
+                      event.preventDefault();
+                      onNavigatePage(targetPageId);
+                      return;
+                    }
                   }
                   if (isCardLink) {
                     event.preventDefault();

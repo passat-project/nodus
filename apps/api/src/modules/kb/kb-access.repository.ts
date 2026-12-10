@@ -22,6 +22,7 @@ export interface KbSpaceAccessRecord {
   editMode: string;
   projectEditMode: string;
   curatorId: string | null;
+  isSystem: boolean;
   createdById: string;
   archivedAt: Date | null;
   accessRules: KbSpaceAccessRuleRow[];
@@ -45,6 +46,7 @@ export const kbSpaceAccessSelect = {
   editMode: true,
   projectEditMode: true,
   curatorId: true,
+  isSystem: true,
   createdById: true,
   archivedAt: true,
   accessRules: {

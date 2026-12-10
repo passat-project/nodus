@@ -6,6 +6,8 @@ import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { KbAccessCoreModule } from './kb-access-core.module.js';
 import { KbFilesController } from './kb-files.controller.js';
 import { KbFilesService } from './kb-files.service.js';
+import { KbGuideSyncRepository } from './kb-guide-sync.repository.js';
+import { KbGuideSyncService } from './kb-guide-sync.service.js';
 import { KbPagesController } from './kb-pages.controller.js';
 import { KbPagesMapper } from './kb-pages.mapper.js';
 import { KbPagesRepository } from './kb-pages.repository.js';
@@ -40,6 +42,9 @@ import { KbSpacesService } from './kb-spaces.service.js';
     KbPagesService,
     KbPagesTreeService,
     KbFilesService,
+    // Автосинхронизация системного «Руководства по Nodus» из docs/guide/ при старте API (#1209).
+    KbGuideSyncRepository,
+    KbGuideSyncService,
     // Источник поисковой проекции «статья БЗ» (находится SearchSourceRegistry через DiscoveryService).
     KbSearchSourceProvider,
   ],

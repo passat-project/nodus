@@ -11,9 +11,10 @@
   - `@Global KbFileAccessModule` → `KbFileAccessContributor` (`fileAccessContext = 'kb'`) для `FileAccessRegistry`.
   - `KbSearchSourceProvider` (`searchSourceType = 'kb_page'`) — регистрируется автоматически в `SearchSourceRegistry`; индексирует опубликованные статьи, заполняет `attachmentFileIds`, подмешивает текстовые выдержки OCR вложений через `FILE_TEXT_READER` и поддерживает `loadByFile(fileId)` для переиндексации после завершения OCR (#1250).
 - **Синхронизация вложений со `search` (#1250):** `KbFilesService.uploadFile` и `KbFilesService.deleteFile` для опубликованных статей публикуют `kb.page.updated` в той же транзакции outbox (I9), а при загрузке PDF/DOCX/изображений дополнительно ставят `file.ocr_requested` (`sourceKind: 'document'`).
+- **Системное руководство и автосинк (`docs/guide/`, #1209):** поле `kb_spaces.is_system` защищает системную базу «Руководство по Nodus» (`KB_SYSTEM_GUIDE_SPACE_ID`) режимом только чтение (`readOnlyReason: 'system_managed'`) даже от `kb.manage_all` и кураторов. При старте API (`KbGuideSyncService`, `OnApplicationBootstrap`, пропуск в `NODE_ENV=test` и `NODUS_WORKERS_DISABLED`) под транзакционной блокировкой `pg_advisory_xact_lock` сверяется `docs/guide/manifest.json` + Markdown-статьи (копируются в Docker-образ `apps/api/Dockerfile`) с БД по `contentSha`: обновляются только изменившиеся узлы, публикуются `kb.page.*` в outbox → `search_documents` и `search_chunks` переиндексируются автоматически.
 - **Отключаемость (I10):** все контроллеры закрыты `@RequireFeature('kb')`, `KbVisibilityProvider` и `KbFileAccessContributor` проверяют флаг `kb`.
 
 ## Задел для следующих фаз
 
-- **#1209 (RAG + ИИ-агент):** `content_markdown`, `content_sha`, `splitMarkdownIntoSections`, `KB_VISIBILITY_READER`, события `kb.page.*`, постоянные URL `/company/kb/pages/:id`.
+- **#1384 (наполнение «Руководства по Nodus»):** подробные пользовательские статьи в `docs/guide/` по всем рабочим модулям портала.
 - **#1210 (ночная ИИ-курация):** `curator_id` на базах знаний и папках/статьях, история версий и редактор Tiptap.
