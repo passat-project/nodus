@@ -13,6 +13,15 @@ export const SCHEME_AREA_MIN_WIDTH = 288;
 export const SCHEME_AREA_MIN_HEIGHT = 152;
 export const SCHEME_AREA_COLLAPSED_WIDTH = 240;
 export const SCHEME_AREA_COLLAPSED_HEIGHT = 56;
+/** Зазор выхода карточки целиком за границу области для открепления наружу, px (#1377). */
+export const SCHEME_AREA_DETACH_MARGIN = 48;
+
+export interface AreaFitOptions {
+  expandedCardIds?: ReadonlySet<string>;
+  stageCountByTypeId?: ReadonlyMap<string, number>;
+  /** Запретить смену `areaId` (например, для сработавшей карточки в идущем проекте). */
+  lockedReparent?: boolean;
+}
 
 /** Расчётная высота карточки работы с учётом раскрытого списка статусов маршрута. */
 export function estimateCardHeight(stagesCount: number, stagesExpanded: boolean): number {
@@ -56,54 +65,90 @@ export function computeAreaEnvelope(params: {
   };
 }
 
-/**
- * Нормализует область после перетаскивания карточки внутри неё (без жёсткого `extent: 'parent'`):
- * если карточку сдвинули левее/выше внутреннего отступа группы, сдвигает origin области
- * и компенсирует относительные координаты всех карточек области, пересчитывая `width`/`height`.
- */
-export function applyCardPositionWithAreaFit(
+/** Вычисляет прямоугольник области (с учётом свёрнутости и её карточек). */
+export function areaBounds(
+  scheme: ProjectSchemeDocument,
+  area: ProjectSchemeArea,
+  options?: AreaFitOptions,
+  excludeCardId?: string,
+): { x: number; y: number; w: number; h: number } {
+  if (area.collapsed) {
+    return {
+      x: area.position.x,
+      y: area.position.y,
+      w: SCHEME_AREA_COLLAPSED_WIDTH,
+      h: SCHEME_AREA_COLLAPSED_HEIGHT,
+    };
+  }
+  const cards = scheme.cards.filter((c) => c.areaId === area.id && c.id !== excludeCardId);
+  const env = computeAreaEnvelope({
+    area,
+    cards,
+    expandedCardIds: options?.expandedCardIds,
+    stageCountByTypeId: options?.stageCountByTypeId,
+  });
+  return { x: area.position.x, y: area.position.y, w: env.width, h: env.height };
+}
+
+/** Возвращает расчётную высоту конкретной карточки. */
+export function cardHeightOf(card: ProjectSchemeCard, options?: AreaFitOptions): number {
+  const stagesCount = options?.stageCountByTypeId?.get(card.typeId) ?? 0;
+  const expanded = options?.expandedCardIds?.has(card.id) ?? false;
+  return estimateCardHeight(stagesCount, expanded);
+}
+
+/** Пересчитывает обтекающий контур `areaId` после удаления/ухода одной из карточек. */
+export function fitAreaEnvelope(
+  scheme: ProjectSchemeDocument,
+  areaId: string,
+  options?: AreaFitOptions,
+): ProjectSchemeDocument {
+  const area = scheme.areas.find((a) => a.id === areaId);
+  if (!area) return scheme;
+  const remaining = scheme.cards.filter((c) => c.areaId === areaId);
+  if (remaining.length === 0) {
+    return {
+      ...scheme,
+      areas: scheme.areas.map((a) =>
+        a.id === areaId
+          ? { ...a, width: SCHEME_AREA_MIN_WIDTH, height: SCHEME_AREA_MIN_HEIGHT }
+          : a,
+      ),
+    };
+  }
+  const env = computeAreaEnvelope({
+    area,
+    cards: remaining,
+    expandedCardIds: options?.expandedCardIds,
+    stageCountByTypeId: options?.stageCountByTypeId,
+  });
+  return {
+    ...scheme,
+    areas: scheme.areas.map((a) =>
+      a.id === areaId ? { ...a, width: env.width, height: env.height } : a,
+    ),
+  };
+}
+
+/** Нормализует положение карточки внутри её текущей области `areaId` (Dynamo auto-fit). */
+export function fitCardInsideOwnArea(
   scheme: ProjectSchemeDocument,
   cardId: string,
-  pos: { x: number; y: number },
-  options?: {
-    expandedCardIds?: ReadonlySet<string>;
-    stageCountByTypeId?: ReadonlyMap<string, number>;
-  },
+  area: ProjectSchemeArea,
+  rounded: { x: number; y: number },
+  options?: AreaFitOptions,
 ): ProjectSchemeDocument {
-  const targetCard = scheme.cards.find((c) => c.id === cardId);
-  if (!targetCard) return scheme;
-  const rounded = { x: Math.round(pos.x), y: Math.round(pos.y) };
-  if (!targetCard.areaId) {
-    return {
-      ...scheme,
-      cards: scheme.cards.map((c) => (c.id === cardId ? { ...c, position: rounded } : c)),
-    };
-  }
-
-  const area = scheme.areas.find((a) => a.id === targetCard.areaId);
-  if (!area) {
-    return {
-      ...scheme,
-      cards: scheme.cards.map((c) => (c.id === cardId ? { ...c, position: rounded } : c)),
-    };
-  }
-
   const updatedAreaCards = scheme.cards
     .filter((c) => c.areaId === area.id)
     .map((c) => (c.id === cardId ? { ...c, position: rounded } : c));
-
   const minX = Math.min(...updatedAreaCards.map((c) => c.position.x));
   const minY = Math.min(...updatedAreaCards.map((c) => c.position.y));
   const minTop = SCHEME_AREA_HEADER_H + SCHEME_AREA_PAD_TOP;
   const shiftX = minX - SCHEME_AREA_PAD_X;
   const shiftY = minY - minTop;
-
   const shiftedCards = updatedAreaCards.map((c) => ({
     ...c,
-    position: {
-      x: Math.round(c.position.x - shiftX),
-      y: Math.round(c.position.y - shiftY),
-    },
+    position: { x: Math.round(c.position.x - shiftX), y: Math.round(c.position.y - shiftY) },
   }));
   const shiftedById = new Map(shiftedCards.map((c) => [c.id, c] as const));
   const nextAreaPos = {
@@ -116,7 +161,6 @@ export function applyCardPositionWithAreaFit(
     expandedCardIds: options?.expandedCardIds,
     stageCountByTypeId: options?.stageCountByTypeId,
   });
-
   return {
     ...scheme,
     areas: scheme.areas.map((a) =>
@@ -162,3 +206,11 @@ export function deleteSchemeAreas(
     ),
   };
 }
+
+export {
+  applyCardPositionWithAreaFit,
+  findDropTargetArea,
+  findFreeRootCardPosition,
+  moveCardToArea,
+  resolveCardDragDropAreaId,
+} from './scheme-card-reparent.js';

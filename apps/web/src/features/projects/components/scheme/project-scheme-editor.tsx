@@ -6,6 +6,7 @@ import { useOpenCard } from '../../../../app/shell/use-card-stack.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
 import { FlowCanvas } from '../../../../shared/flow/flow-canvas.js';
 import { useSchemeTaskTypeFacts } from '../../api/project-scheme.js';
+import { resolveCardDragDropAreaId } from './scheme-area-geometry.js';
 import { SchemeEdge } from './scheme-edge.js';
 import { canAddSchemeEdge, runSchemeToolbarAdd } from './scheme-editor-handlers.js';
 import { SchemeEditorToolbar } from './scheme-editor-toolbar.js';
@@ -113,6 +114,13 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
     firedCardIds,
     firedEdgeIds,
     editingAreaId: uiState.editingAreaId,
+    dropTargetAreaId: resolveCardDragDropAreaId({
+      scheme: effectiveScheme,
+      drag: uiState.drag,
+      firedCardIds: new Set(firedCardIds),
+      expandedCardIds: uiState.expandedCardIds,
+      stageCountByTypeId,
+    }),
     expandedCardIds: uiState.expandedCardIds,
     stagesByTypeId,
     onToggleCollapseArea: uiState.toggleCollapseArea,
@@ -159,10 +167,12 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
       workflow,
       activeTaskTypes,
       selected: uiState.selected,
+      editingAreaId: uiState.editingAreaId,
       readOnly,
       buildDefaultEdge: buildDefaultSchemeEdge,
       onChange,
       setSelected: uiState.setSelected,
+      setEditingAreaId: uiState.setEditingAreaId,
     });
 
   return (

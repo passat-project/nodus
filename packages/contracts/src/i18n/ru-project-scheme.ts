@@ -136,6 +136,8 @@ export const projectSchemeStrings = {
     openTaskTypeAction: 'Открыть маршрут типа задачи',
     enableCardAction: 'Включить карточку',
     disableCardAction: 'Выключить карточку',
+    removeCardFromArea: 'Убрать из папки',
+    moveCardToArea: 'В папку «{name}»',
     disableInsteadOfDelete: 'Уже сработала — можно только выключить',
     passedCardLockedHint: 'Карточка пройдена для всех папок области — настройки заблокированы',
     openTaskTypeHint: 'Двойной клик — открыть маршрут типа задачи',

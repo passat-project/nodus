@@ -113,15 +113,20 @@ export function buildSchemeCanvasOverlay(params: {
     onNodeDragStop: (id: string, pos: XYPosition) => {
       setDrag(null);
       if (readOnly) return;
-      setDraft(
-        (prev) =>
-          applySchemeNodePosition(
-            prev,
-            id,
-            { x: Math.round(pos.x), y: Math.round(pos.y) },
-            { expandedCardIds, stageCountByTypeId },
-          ) ?? prev,
+      const nextScheme = applySchemeNodePosition(
+        draft,
+        id,
+        { x: Math.round(pos.x), y: Math.round(pos.y) },
+        { expandedCardIds, stageCountByTypeId },
       );
+      if (!nextScheme) return;
+      setDraft(() => nextScheme);
+      if (id.startsWith('card:') && setEditingAreaId) {
+        const cardId = id.slice(5);
+        const beforeArea = draft.cards.find((c) => c.id === cardId)?.areaId ?? null;
+        const afterArea = nextScheme.cards.find((c) => c.id === cardId)?.areaId ?? null;
+        if (beforeArea !== afterArea) setEditingAreaId(afterArea);
+      }
     },
     onNodeClick: (node: Node) => {
       setContextMenu?.(null);

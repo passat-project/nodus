@@ -19,7 +19,7 @@ import {
   SwitchRow,
 } from '../../../../shared/ui/panel/panel-kit.js';
 import { SidePanel } from '../../../../shared/ui/panel/side-panel.js';
-import { deleteSchemeAreas } from './scheme-area-geometry.js';
+import { deleteSchemeAreas, moveCardToArea } from './scheme-area-geometry.js';
 import { SchemeSimpleConditionField } from './scheme-condition-field.js';
 import { SchemeCardInspector } from './scheme-inspector-card.js';
 import { SchemeEdgeInspector } from './scheme-inspector-edge.js';
@@ -178,6 +178,7 @@ export function SchemeInspectorHost({
             cards: scheme.cards.map((c) => (c.id === nextCard.id ? nextCard : c)),
           })
         }
+        onMoveArea={(targetAreaId) => onChange(moveCardToArea(scheme, card.id, targetAreaId))}
         onDelete={() => {
           if (hasFiredEdges) return;
           onChange({

@@ -309,9 +309,16 @@ describe('scheme-layer-helpers', () => {
 
     const tt = { id: 'tt-1', name: 'Задача' } as ProcessType;
     expect(createNextSchemeCard(draft, [], null)).toBeNull();
+    // Без выделенной папки карточка создаётся вне папки (#1377).
+    expect(createNextSchemeCard(draft, [tt], null)).toMatchObject({ areaId: null });
+    expect(createNextSchemeCard(draft, [tt], { kind: 'card', id: 'c1' })).toMatchObject({
+      areaId: null,
+    });
+    // При выделенной папке или в режиме правки папки — внутри неё.
     expect(createNextSchemeCard(draft, [tt], { kind: 'area', id: 'a1' })).toMatchObject({
       areaId: 'a1',
     });
+    expect(createNextSchemeCard(draft, [tt], null, 'a1')).toMatchObject({ areaId: 'a1' });
     expect(createNextSchemeCard({ ...draft, areas: [] }, [tt], null)).toMatchObject({
       areaId: null,
     });

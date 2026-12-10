@@ -17,6 +17,7 @@ import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/quer
 import { useUpdateProjectType } from '../../api/project-catalog-mutations.js';
 import { useProjectTypeRoles } from '../../api/project-type-roles.js';
 import { useSchemeTaskTypeFacts } from '../../api/project-scheme.js';
+import { resolveCardDragDropAreaId } from './scheme-area-geometry.js';
 import { patchSchemeEdgeLayout, remapSchemeTempWorkflowIds } from './scheme-connect-helpers.js';
 import { buildProjectSchemeOverlayGraph, syncAreasFromFolderTree } from './scheme-graph-builder.js';
 import {
@@ -125,6 +126,13 @@ export function useProjectTypeSchemeLayer({
     ],
   );
 
+  const dropTargetAreaId = resolveCardDragDropAreaId({
+    scheme: effectiveScheme,
+    drag: uiState.drag,
+    expandedCardIds: uiState.expandedCardIds,
+    stageCountByTypeId,
+  });
+
   const overlayGraph = buildProjectSchemeOverlayGraph({
     workflow,
     folderTree: type.folderTree,
@@ -137,6 +145,7 @@ export function useProjectTypeSchemeLayer({
     readOnly,
     canManageWorkflow,
     editingAreaId: uiState.editingAreaId,
+    dropTargetAreaId,
     expandedCardIds: uiState.expandedCardIds,
     stagesByTypeId,
     onToggleCollapseArea: uiState.toggleCollapseArea,
@@ -237,10 +246,16 @@ export function useProjectTypeSchemeLayer({
         canAddEdge={canAddSchemeEdge(draft, workflow)}
         canSyncAreas={Boolean(type.folderTree?.length)}
         onAddCard={() => {
-          const nextCard = createNextSchemeCard(draft, activeTaskTypes, uiState.selected);
+          const nextCard = createNextSchemeCard(
+            draft,
+            activeTaskTypes,
+            uiState.selected,
+            uiState.editingAreaId,
+          );
           if (!nextCard) return;
           setDraft((prev) => ({ ...prev, cards: [...prev.cards, nextCard] }));
           clearRouteSelection();
+          if (nextCard.areaId) uiState.setEditingAreaId(nextCard.areaId);
           uiState.setSelected({ kind: 'card', id: nextCard.id });
         }}
         onAddEdge={() => {

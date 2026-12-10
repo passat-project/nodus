@@ -23,6 +23,8 @@ export interface SchemeFolderAreaData extends Record<string, unknown> {
   collapsed: boolean;
   /** Включён ли режим редактирования карточек внутри этой области (двойной клик). */
   editing?: boolean;
+  /** Подсветка области как цели сброса при перетаскивании карточки (#1377). */
+  dropTarget?: boolean;
   cardCount: number;
   hasCondition: boolean;
   hasProblem: boolean;
@@ -140,12 +142,14 @@ export const SchemeFolderAreaNode = memo(function SchemeFolderAreaNode({
       className={cn(
         'relative flex flex-col overflow-hidden rounded-xl border bg-muted/20 transition-colors',
         !data.readOnly && !data.editing && 'cursor-grab active:cursor-grabbing',
-        data.editing
-          ? 'border-primary bg-primary/[0.03] ring-1 ring-primary/30'
-          : selected
-            ? 'border-ring ring-1 ring-ring/30'
-            : 'border-dashed border-border',
-        data.hasProblem && !data.editing && !selected && 'border-danger/70',
+        data.dropTarget
+          ? 'border-primary bg-primary/[0.08] ring-2 ring-primary/40'
+          : data.editing
+            ? 'border-primary bg-primary/[0.03] ring-1 ring-primary/30'
+            : selected
+              ? 'border-ring ring-1 ring-ring/30'
+              : 'border-dashed border-border',
+        data.hasProblem && !data.editing && !data.dropTarget && !selected && 'border-danger/70',
       )}
     >
       <Handle

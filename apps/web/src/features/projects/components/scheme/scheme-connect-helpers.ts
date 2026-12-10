@@ -75,6 +75,7 @@ export function applySchemeNodePosition(
   options?: {
     expandedCardIds?: ReadonlySet<string>;
     stageCountByTypeId?: ReadonlyMap<string, number>;
+    lockedReparent?: boolean;
   },
 ): ProjectSchemeDocument | null {
   if (nodeId.startsWith('area:')) {

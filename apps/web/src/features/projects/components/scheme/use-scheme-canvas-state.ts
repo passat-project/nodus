@@ -149,13 +149,24 @@ export function buildProjectSchemeFlowHandlers(params: {
   const onNodeDragStop: OnNodeDrag<Node> = (_e, n) => {
     uiState.setDrag(null);
     if (readOnly) return;
+    const cardId = n.id.startsWith('card:') ? n.id.slice(5) : null;
     const next = applySchemeNodePosition(
       scheme,
       n.id,
       { x: Math.round(n.position.x), y: Math.round(n.position.y) },
-      { expandedCardIds: uiState.expandedCardIds, stageCountByTypeId },
+      {
+        expandedCardIds: uiState.expandedCardIds,
+        stageCountByTypeId,
+        lockedReparent: cardId !== null && firedCardIds.includes(cardId),
+      },
     );
-    if (next) onChange(next);
+    if (!next) return;
+    onChange(next);
+    if (cardId) {
+      const beforeArea = scheme.cards.find((c) => c.id === cardId)?.areaId ?? null;
+      const afterArea = next.cards.find((c) => c.id === cardId)?.areaId ?? null;
+      if (beforeArea !== afterArea) uiState.setEditingAreaId(afterArea);
+    }
   };
   return {
     clearSelection,

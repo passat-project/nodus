@@ -1,10 +1,18 @@
 import { useEffect } from 'react';
-import { ChevronDown, ChevronRight, ExternalLink, Pencil, Power, Trash2 } from 'lucide-react';
-import type { ProjectSchemeDocument } from '@nodus/contracts';
+import {
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  FolderInput,
+  FolderOutput,
+  Pencil,
+  Power,
+  Trash2,
+} from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { deleteSchemeAreas } from './scheme-area-geometry.js';
+export { SchemeContextMenuHost } from './scheme-context-menu-host.js';
 
 /** Контекст открытого ПКМ-меню на холсте схемы проекта. */
 export interface SchemeContextMenuState {
@@ -26,21 +34,25 @@ interface MenuItemDef {
 
 /**
  * Контекстное меню по ПКМ для областей и карточек на холсте схемы проекта:
- * позволяет редактировать карточки области, сворачивать/разворачивать, удалять область/карточку
- * и открывать маршрут типа задачи в едином стиле Nodus (`bg-popover`).
+ * редактирование/сворачивание/удаление области, открытие типа задачи, перенос
+ * карточки в папку или из папки (#1377), включение/удаление карточки.
  */
 export function SchemeCanvasContextMenu({
   menu,
   areaCollapsed,
   areaEditing,
   cardEnabled,
+  cardAreaId,
+  availableAreas,
   canDelete,
+  canMoveCard = true,
   canOpenTaskType,
   readOnly,
   onToggleEditArea,
   onToggleCollapseArea,
   onDeleteArea,
   onOpenTaskType,
+  onMoveCardToArea,
   onToggleCardEnabled,
   onDeleteCard,
   onClose,
@@ -49,13 +61,17 @@ export function SchemeCanvasContextMenu({
   areaCollapsed?: boolean;
   areaEditing?: boolean;
   cardEnabled?: boolean;
+  cardAreaId?: string | null;
+  availableAreas?: readonly { id: string; name: string }[];
   canDelete: boolean;
+  canMoveCard?: boolean;
   canOpenTaskType: boolean;
   readOnly: boolean;
   onToggleEditArea?: () => void;
   onToggleCollapseArea?: () => void;
   onDeleteArea?: () => void;
   onOpenTaskType?: () => void;
+  onMoveCardToArea?: (targetAreaId: string | null) => void;
   onToggleCardEnabled?: () => void;
   onDeleteCard?: () => void;
   onClose: () => void;
@@ -76,6 +92,30 @@ export function SchemeCanvasContextMenu({
 
   if (!menu) return null;
   const s = ui.projectScheme.scheme;
+
+  const moveItems: MenuItemDef[] =
+    !readOnly && canMoveCard && onMoveCardToArea
+      ? [
+          ...(cardAreaId
+            ? [
+                {
+                  id: 'remove-from-area',
+                  label: s.removeCardFromArea,
+                  icon: <FolderOutput className="size-4" strokeWidth={1.75} />,
+                  onSelect: () => onMoveCardToArea(null),
+                },
+              ]
+            : []),
+          ...(availableAreas ?? [])
+            .filter((a) => a.id !== cardAreaId)
+            .map((a) => ({
+              id: `move-to-${a.id}`,
+              label: s.moveCardToArea.replace('{name}', a.name),
+              icon: <FolderInput className="size-4" strokeWidth={1.75} />,
+              onSelect: () => onMoveCardToArea(a.id),
+            })),
+        ]
+      : [];
 
   const items: MenuItemDef[] =
     menu.kind === 'area'
@@ -128,6 +168,7 @@ export function SchemeCanvasContextMenu({
                 },
               ]
             : []),
+          ...moveItems,
           ...(!readOnly && onToggleCardEnabled
             ? [
                 {
@@ -160,7 +201,7 @@ export function SchemeCanvasContextMenu({
       style={{
         position: 'fixed',
         left: Math.min(menu.x, window.innerWidth - 240),
-        top: Math.min(menu.y, window.innerHeight - 180),
+        top: Math.min(menu.y, window.innerHeight - 220),
       }}
       onPointerDown={(e) => e.stopPropagation()}
       className="z-[70] flex min-w-[210px] flex-col rounded-xl bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10"
@@ -190,103 +231,5 @@ export function SchemeCanvasContextMenu({
         </button>
       ))}
     </div>
-  );
-}
-
-/** Обёртка контекстного меню ПКМ, подключённая к состоянию `ProjectSchemeDocument`. */
-export function SchemeContextMenuHost({
-  menu,
-  scheme,
-  editingAreaId,
-  protectedAreaIds,
-  firedCardIds,
-  firedEdgeIds,
-  readOnly,
-  canManageWorkflow,
-  onChange,
-  onToggleCollapseArea,
-  onToggleEditArea,
-  onOpenTaskType,
-  onCloseSelection,
-  onClose,
-}: {
-  menu: SchemeContextMenuState | null;
-  scheme: ProjectSchemeDocument;
-  editingAreaId: string | null;
-  protectedAreaIds?: ReadonlySet<string>;
-  firedCardIds?: readonly string[];
-  firedEdgeIds?: readonly string[];
-  readOnly: boolean;
-  canManageWorkflow: boolean;
-  onChange: (next: ProjectSchemeDocument) => void;
-  onToggleCollapseArea: (areaId: string) => void;
-  onToggleEditArea: (areaId: string) => void;
-  onOpenTaskType: (typeId: string) => void;
-  onCloseSelection: () => void;
-  onClose: () => void;
-}) {
-  if (!menu) return null;
-  const area = menu.kind === 'area' ? scheme.areas.find((a) => a.id === menu.id) : undefined;
-  const card = menu.kind === 'card' ? scheme.cards.find((c) => c.id === menu.id) : undefined;
-  const cardProtected =
-    Boolean(card) &&
-    ((firedCardIds?.includes(card!.id) ?? false) ||
-      scheme.edges.some(
-        (e) =>
-          (firedEdgeIds?.includes(e.id) ?? false) &&
-          ((e.source.kind === 'card' && e.source.cardId === card!.id) ||
-            (e.target.kind === 'card' && e.target.cardId === card!.id)),
-      ));
-  const areaProtected = Boolean(area) && (protectedAreaIds?.has(area!.id) ?? false);
-
-  return (
-    <SchemeCanvasContextMenu
-      menu={menu}
-      areaCollapsed={area?.collapsed}
-      areaEditing={Boolean(area && editingAreaId === area.id)}
-      cardEnabled={card ? card.enabled !== false : undefined}
-      canDelete={menu.kind === 'area' ? !areaProtected : !cardProtected}
-      canOpenTaskType={canManageWorkflow && Boolean(card)}
-      readOnly={readOnly}
-      onToggleEditArea={area ? () => onToggleEditArea(area.id) : undefined}
-      onToggleCollapseArea={area ? () => onToggleCollapseArea(area.id) : undefined}
-      onDeleteArea={
-        area && !areaProtected
-          ? () => {
-              onChange(deleteSchemeAreas(scheme, new Set([area.id]), protectedAreaIds));
-              onCloseSelection();
-            }
-          : undefined
-      }
-      onOpenTaskType={card ? () => onOpenTaskType(card.typeId) : undefined}
-      onToggleCardEnabled={
-        card
-          ? () =>
-              onChange({
-                ...scheme,
-                cards: scheme.cards.map((c) =>
-                  c.id === card.id ? { ...c, enabled: c.enabled === false } : c,
-                ),
-              })
-          : undefined
-      }
-      onDeleteCard={
-        card && !cardProtected
-          ? () => {
-              onChange({
-                ...scheme,
-                cards: scheme.cards.filter((c) => c.id !== card.id),
-                edges: scheme.edges.filter(
-                  (e) =>
-                    !(e.source.kind === 'card' && e.source.cardId === card.id) &&
-                    !(e.target.kind === 'card' && e.target.cardId === card.id),
-                ),
-              });
-              onCloseSelection();
-            }
-          : undefined
-      }
-      onClose={onClose}
-    />
   );
 }

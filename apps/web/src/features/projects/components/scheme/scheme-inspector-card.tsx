@@ -38,6 +38,7 @@ export function SchemeCardInspector({
   fired,
   hasFiredEdges = false,
   onChange,
+  onMoveArea,
   onDelete,
   onOpenTaskType,
   onClose,
@@ -53,6 +54,8 @@ export function SchemeCardInspector({
   fired: boolean;
   hasFiredEdges?: boolean;
   onChange: (next: ProjectSchemeCard) => void;
+  /** Перенос карточки в другую область / на уровень проекта с пересчётом координат (#1377). */
+  onMoveArea?: (targetAreaId: string | null) => void;
   onDelete: () => void;
   onOpenTaskType: (typeId: string) => void;
   onClose: () => void;
@@ -114,13 +117,11 @@ export function SchemeCardInspector({
           placeholder={s.projectLevel}
           ariaLabel={s.cardAreaLabel}
           disabled={disabled || fired}
-          onChange={(val) =>
-            onChange({
-              ...card,
-              areaId: val === '__project__' ? null : val,
-              position: val === '__project__' ? { x: 80, y: 180 } : { x: 24, y: 64 },
-            })
-          }
+          onChange={(val) => {
+            const targetAreaId = val === '__project__' ? null : val;
+            if (onMoveArea) onMoveArea(targetAreaId);
+            else onChange({ ...card, areaId: targetAreaId });
+          }}
         />
       </PanelField>
 
