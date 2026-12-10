@@ -69,6 +69,14 @@ export function ChannelView({
   const containerRef = useRef<HTMLDivElement>(null);
   const paneRef = useRef<HTMLDivElement>(null);
   const [containerW, setContainerW] = useState(0);
+  /** Контейнер замерен хотя бы раз: первый рендер всегда идёт до замера. */
+  const [measured, setMeasured] = useState(false);
+  // Содержимое окна треда — только по замеренной раскладке (#1367): до замера
+  // контейнер «узкий», и монтировавшийся на один коммит drill-вариант успевал
+  // эффектами забрать цель прыжка (уведомление о правке/ответе, `?thread=`) —
+  // настоящее side-окно открывалось без цели, в конец обсуждения. Замер идёт
+  // в layout-эффекте, перерисовка — до первого кадра, пустой рамы не видно.
+  //
   // Контейнер меняет ширину ИЗВНЕ (drag колонки чата, рефлоу рельсы, окно
   // браузера): в это время цель ширины окна перевязывается ре-рендером
   // КАЖДЫЙ кадр (threadWidth клампится контейнером), и transition на окне
@@ -85,6 +93,7 @@ export function ChannelView({
     if (!el) return;
     const onResize = () => {
       setContainerW(el.clientWidth);
+      setMeasured(true);
       setContainerMoving(true);
       window.clearTimeout(settleTimer.current);
       settleTimer.current = window.setTimeout(() => setContainerMoving(false), 150);
@@ -156,13 +165,15 @@ export function ChannelView({
       {open && !side ? (
         <div className="flex h-full min-w-0 flex-1 flex-col">
           {header}
-          <ThreadPane
-            key={threadRootId}
-            conversationId={conversationId}
-            threadRootId={threadRootId}
-            variant="drill"
-            onClose={onCloseThread}
-          />
+          {measured ? (
+            <ThreadPane
+              key={threadRootId}
+              conversationId={conversationId}
+              threadRootId={threadRootId}
+              variant="drill"
+              onClose={onCloseThread}
+            />
+          ) : null}
         </div>
       ) : (
         <>
@@ -216,7 +227,7 @@ export function ChannelView({
             style={{ width: open ? effW : 0 }}
           >
             <div className="h-full" style={{ width: dragging ? '100%' : effW }}>
-              {shownThreadRootId ? (
+              {shownThreadRootId && measured ? (
                 <ThreadPane
                   key={shownThreadRootId}
                   conversationId={conversationId}
