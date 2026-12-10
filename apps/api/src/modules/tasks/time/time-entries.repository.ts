@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { TASK_EVENTS } from '@nodus/contracts';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
@@ -12,18 +13,26 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 export class TimeEntriesRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Записи задачи, свежие первыми; keyset (createdAt, id) DESC. */
-  pageByTask(taskId: string, after: { t: Date; id: string } | undefined, limit: number) {
+  /** Записи задачи, свежие по дате работы первыми; keyset (date, createdAt, id) DESC (#1374). */
+  pageByTask(taskId: string, after: { d?: Date; t: Date; id: string } | undefined, limit: number) {
     return this.prisma.timeEntry.findMany({
       where: {
         taskId,
         ...(after
-          ? {
-              OR: [{ createdAt: { lt: after.t } }, { createdAt: after.t, id: { lt: after.id } }],
-            }
+          ? after.d
+            ? {
+                OR: [
+                  { date: { lt: after.d } },
+                  { date: after.d, createdAt: { lt: after.t } },
+                  { date: after.d, createdAt: after.t, id: { lt: after.id } },
+                ],
+              }
+            : {
+                OR: [{ createdAt: { lt: after.t } }, { createdAt: after.t, id: { lt: after.id } }],
+              }
           : {}),
       },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
     });
   }
@@ -55,6 +64,55 @@ export class TimeEntriesRepository {
 
   async delete(tx: TransactionClient, id: string) {
     return tx.timeEntry.delete({ where: { id } });
+  }
+
+  /** Обновляет дату, длительность и комментарий существующей записи времени (#1374). */
+  update(
+    tx: TransactionClient,
+    id: string,
+    data: { minutes: number; date: Date; comment: string | null },
+  ) {
+    return tx.timeEntry.update({ where: { id }, data });
+  }
+
+  /**
+   * Читает события создания, правки и удаления записей времени задачи из event log (#1374).
+   * При передаче `entryId` фильтрует JSONB на уровне БД до `take`, чтобы сторонние события
+   * задачи не вытесняли журнал правок конкретной записи.
+   */
+  findTimeEventsByTask(taskId: string, entryId?: string, limit = 200) {
+    return this.prisma.event.findMany({
+      where: {
+        aggregateType: 'task',
+        aggregateId: taskId,
+        type: { in: [TASK_EVENTS.TIME_LOGGED, TASK_EVENTS.TIME_UPDATED] },
+        ...(entryId ? { payload: { path: ['entryId'], equals: entryId } } : {}),
+      },
+      select: { id: true, type: true, actorId: true, payload: true, createdAt: true },
+      orderBy: { seq: 'desc' },
+      take: limit,
+    });
+  }
+
+  /**
+   * Читает события редактирования для указанных записей задачи (для признака `edited`, #1374).
+   * Фильтр по `entryIds` на уровне БД исключает пропуск старых записей при большом числе событий.
+   */
+  findUpdatedTimeEventsByTask(taskId: string, entryIds?: readonly string[]) {
+    if (entryIds && entryIds.length === 0) return Promise.resolve([]);
+    return this.prisma.event.findMany({
+      where: {
+        aggregateType: 'task',
+        aggregateId: taskId,
+        type: TASK_EVENTS.TIME_UPDATED,
+        ...(entryIds
+          ? { OR: entryIds.map((id) => ({ payload: { path: ['entryId'], equals: id } })) }
+          : {}),
+      },
+      select: { payload: true },
+      orderBy: { seq: 'desc' },
+      ...(entryIds ? {} : { take: 500 }),
+    });
   }
 
   findByIdInTx(tx: TransactionClient, id: string) {
@@ -134,9 +192,14 @@ export class TimeEntriesRepository {
     return updated.count === 1;
   }
 
+  /** Берёт `FOR UPDATE` блокировку строки задачи для сериализации мутаций трудозатрат (#1374). */
+  async lockTask(tx: TransactionClient, taskId: string): Promise<void> {
+    await tx.$queryRaw`SELECT id FROM tasks WHERE id = ${taskId}::uuid FOR UPDATE`;
+  }
+
   /** Пересчёт spentMinutes задачи под `FOR UPDATE` строки задачи — исключает потерю минут (DATA-04). */
   async recalcSpentMinutes(tx: TransactionClient, taskId: string) {
-    await tx.$queryRaw`SELECT id FROM tasks WHERE id = ${taskId}::uuid FOR UPDATE`;
+    await this.lockTask(tx, taskId);
     const agg = await tx.timeEntry.aggregate({
       where: { taskId, NOT: { method: 'timer', endedAt: null } },
       _sum: { minutes: true },

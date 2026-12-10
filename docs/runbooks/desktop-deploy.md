@@ -47,7 +47,8 @@
 5. Выложить на сервер портала (забирает артефакт прогона, проверяет подпись,
    id ключа, версию и URL, раскладывает в `releases/<версия>/`, атомарно
    заменяет `latest.json`):
-   `node scripts/desktop-publish.mjs --run <id> --dest D:/NodusProd/desktop`
+   - **Штатно (кнопкой ops-репозитория):** `gh workflow run publish-desktop.yml -R passat-project/nodus-ops -f run_id=<id>`
+   - **Напрямую на `nodus-server`:** `node /opt/nodus-repo/scripts/desktop-publish.mjs --run <id> --dest /srv/nodus/desktop`
    Версия не перезаписывается: повторный выпуск той же версии отвергается.
 6. Проверка: `node scripts/prod-smoke.mjs --desktop-version <версия>` — зелёный
    смок означает, что манифест отдаётся, URL абсолютный, установщик скачивается.
@@ -79,7 +80,7 @@
    **В Git Bash** (в т.ч. на машине агента) аргумент, начинающийся с `/`,
    переписывается в путь Windows — команда падает на проверке формата URL.
    Запускать с `MSYS_NO_PATHCONV=1 node scripts/desktop-manifest.mjs …`.
-4. Выложить: `node scripts/desktop-publish.mjs --from <каталог-выпуска> --dest D:/NodusProd/desktop`
+4. Выложить на `nodus-server`: `node /opt/nodus-repo/scripts/desktop-publish.mjs --from <каталог-выпуска> --dest /srv/nodus/desktop`
    — проверки те же, что в CI (криптографическая проверка подписи, id ключа,
    версия, URL, запрет перезаписи).
 
@@ -115,7 +116,7 @@ NODUS_SERVER_NAME=Название компании
 # Минимальная версия оболочки (semver); 0.0.0 — без ограничения
 NODUS_MIN_SHELL_VERSION=0.0.0
 # Каталог артефактов оболочки: АБСОЛЮТНЫЙ путь на хосте, ВНЕ git-деревьев
-NODUS_DESKTOP_DIR=D:/NodusProd/desktop
+NODUS_DESKTOP_DIR=/srv/nodus/desktop
 ```
 
 **Путь только абсолютный и только вне git-деревьев.** Относительный

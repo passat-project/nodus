@@ -57,6 +57,11 @@ export const tasksKeys = {
   /** Каталог типов задач (ступень 1 — один системный «Задача»). */
   /** Записи времени задачи (I14). */
   timeEntries: (id: string) => [...tasksKeys.all, 'time-entries', id] as const,
+  /** Журнал изменений времени задачи (общий или по одной записи, #1374). */
+  timeHistory: (id: string, entryId?: string) =>
+    entryId
+      ? ([...tasksKeys.all, 'time-history', id, entryId] as const)
+      : ([...tasksKeys.all, 'time-history', id] as const),
   /** Идущий таймер текущего пользователя (один на сотрудника). */
   timer: () => [...tasksKeys.all, 'timer'] as const,
 };

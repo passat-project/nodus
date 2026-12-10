@@ -91,6 +91,7 @@ import { TasksRepository } from './tasks/tasks.repository.js';
 import { TasksService } from './tasks/tasks.service.js';
 import { TimeEntriesRepository } from './time/time-entries.repository.js';
 import { TimeController } from './time/time.controller.js';
+import { TimeEntryEditService } from './time/time-entry-edit.service.js';
 import { TimeService } from './time/time.service.js';
 import { TaskTypeChangeService } from './types/task-type-change.service.js';
 import { StageMover } from './workflow/stage-mover.js';
@@ -206,6 +207,7 @@ import { TasksDashboardProvider } from './dashboard/tasks-dashboard.provider.js'
     ParticipantsService,
     ChecklistService,
     TimeService,
+    TimeEntryEditService,
     ResultsService,
     RelationsService,
     HistoryService,

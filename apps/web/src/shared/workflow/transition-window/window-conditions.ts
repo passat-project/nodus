@@ -162,7 +162,7 @@ export function timeSectionIssue(
   section: Extract<EffectiveSection, { kind: 'time' }>,
   draft: WindowDraft,
   spentMinutes: number,
-): 'format' | 'limit' | null {
+): 'format' | 'limit' | 'future' | null {
   if (section.mode === 'if_empty' && spentMinutes > 0) return null;
   return timeEntryError(draft.time);
 }

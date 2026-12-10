@@ -64,6 +64,10 @@ export interface MobileDateTimeSheetProps {
   minuteOptions: readonly string[];
   /** Нижняя граница выбора дня (`YYYY-MM-DD`). */
   minDate?: string;
+  /** Верхняя граница выбора дня (`YYYY-MM-DD`, #1374). */
+  maxDate?: string;
+  /** Показывать ли быстрые чипы будущих дат (#1374). */
+  showQuickOptions?: boolean;
   /** Подпись кнопки очистки (если нужно очищать внутри шторки). */
   clearLabel?: string;
   /** Сдвиг месяца. */
@@ -102,6 +106,8 @@ export function MobileDateTimeSheet({
   timeStr,
   minuteOptions,
   minDate,
+  maxDate,
+  showQuickOptions = true,
   clearLabel,
   onShiftMonth,
   onShiftYearBlock,
@@ -132,35 +138,40 @@ export function MobileDateTimeSheet({
     <AdaptiveSheet open={open} onOpenChange={onOpenChange} title={title} footer={footer}>
       <div className="flex flex-col gap-3 py-3">
         {/* Быстрые варианты даты — одна непереносимая полоса чипов без обрезки */}
-        <div
-          data-no-scrollbar
-          className="flex flex-nowrap items-center gap-2 overflow-x-auto px-4 pb-1"
-        >
-          {QUICK_OPTIONS.map((item) => {
-            const date = quickOptionDate(item.id, now);
-            const beforeMin = minDate !== undefined && localDayIso(date) < minDate;
-            const selected = value !== null && sameDay(date, value);
-            return (
-              <button
-                key={item.id}
-                type="button"
-                disabled={beforeMin}
-                onClick={() => {
-                  if (!beforeMin) onCommitDay(date);
-                }}
-                className={cn(
-                  'h-9 shrink-0 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors',
-                  beforeMin && 'cursor-default opacity-40',
-                  selected
-                    ? 'border-primary/40 bg-primary/12 text-primary'
-                    : 'border-border bg-muted/40 text-foreground active:bg-accent',
-                )}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
+        {showQuickOptions ? (
+          <div
+            data-no-scrollbar
+            className="flex flex-nowrap items-center gap-2 overflow-x-auto px-4 pb-1"
+          >
+            {QUICK_OPTIONS.map((item) => {
+              const date = quickOptionDate(item.id, now);
+              const iso = localDayIso(date);
+              const disabledDay =
+                (minDate !== undefined && iso < minDate) ||
+                (maxDate !== undefined && iso > maxDate);
+              const selected = value !== null && sameDay(date, value);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={disabledDay}
+                  onClick={() => {
+                    if (!disabledDay) onCommitDay(date);
+                  }}
+                  className={cn(
+                    'h-9 shrink-0 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors',
+                    disabledDay && 'cursor-default opacity-40',
+                    selected
+                      ? 'border-primary/40 bg-primary/12 text-primary'
+                      : 'border-border bg-muted/40 text-foreground active:bg-accent',
+                  )}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
 
         {/* Календарь на всю ширину шторки с крупными ячейками под палец */}
         <div className="px-4">
@@ -227,22 +238,29 @@ export function MobileDateTimeSheet({
                 const selected = value !== null && sameDay(cell.date, value);
                 const today = sameDay(cell.date, now);
                 const weekend = cell.date.getDay() === 0 || cell.date.getDay() === 6;
-                const beforeMin = minDate !== undefined && localDayIso(cell.date) < minDate;
+                const iso = localDayIso(cell.date);
+                const disabledDay =
+                  (minDate !== undefined && iso < minDate) ||
+                  (maxDate !== undefined && iso > maxDate);
                 return (
                   <button
                     key={cell.date.toISOString()}
                     type="button"
-                    disabled={beforeMin}
+                    disabled={disabledDay}
                     aria-current={selected ? 'date' : undefined}
                     onClick={() => {
-                      if (!beforeMin) onCommitDay(cell.date);
+                      if (!disabledDay) onCommitDay(cell.date);
                     }}
                     className={cn(
                       'flex h-10 items-center justify-center rounded-xl text-sm tabular-nums transition-colors',
-                      beforeMin ? 'cursor-default text-muted-foreground/30' : 'active:bg-accent',
-                      !beforeMin && !cell.inMonth && 'text-muted-foreground/45',
-                      !beforeMin && cell.inMonth && weekend && !selected && 'text-muted-foreground',
-                      !beforeMin && today && !selected && 'font-semibold text-primary',
+                      disabledDay ? 'cursor-default text-muted-foreground/30' : 'active:bg-accent',
+                      !disabledDay && !cell.inMonth && 'text-muted-foreground/45',
+                      !disabledDay &&
+                        cell.inMonth &&
+                        weekend &&
+                        !selected &&
+                        'text-muted-foreground',
+                      !disabledDay && today && !selected && 'font-semibold text-primary',
                       selected && 'bg-primary font-medium text-primary-foreground',
                     )}
                   >
