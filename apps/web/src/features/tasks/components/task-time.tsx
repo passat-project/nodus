@@ -6,7 +6,6 @@ import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/po
 import { cn } from '@nodus/ui/lib/utils';
 
 import { formatMinutes } from '../../../shared/lib/format.js';
-import { formatDuration } from '../../../shared/lib/minutes.js';
 import { PauseGlyph } from '../../../shared/ui/pause-glyph.js';
 import {
   timerElapsedSeconds,
@@ -149,8 +148,9 @@ export function TaskTimerButton({ task }: { task: TaskDetail }) {
 }
 
 /**
- * Поле «Затрачено»: клик по сумме открывает парящую карточку «Учёт времени»
- * с FLIP-анимацией раскрытия из этого поля (#1374). Вне `TaskCardDataPanel`
+ * Поле «Затрачено»: всегда показывает полную маску `ЧЧ:ММ:СС` (`00:00:00` при нуле —
+ * удобная широкая зона клика в стиле Битрикс24). Клик открывает парящую карточку
+ * «Учёт времени» с FLIP-анимацией раскрытия из этого поля (#1374). Вне `TaskCardDataPanel`
  * (изолированный рендер в тестах) откатывается на компактный Popover с тем же телом.
  */
 export function TaskSpentField({ task }: { task: TaskDetail }) {
@@ -158,10 +158,12 @@ export function TaskSpentField({ task }: { task: TaskDetail }) {
   const [fallbackOpen, setFallbackOpen] = useState(false);
 
   const sum = (
-    <span className="font-mono text-label-sm tabular-nums">
-      {formatDuration(task.spentMinutes, ui.tasks.hoursShort, ui.tasks.minutesShort)}
+    <span className="font-mono text-sm whitespace-nowrap tabular-nums">
+      {formatHms(task.spentMinutes * 60)}
     </span>
   );
+  const triggerCls =
+    '-mx-2 inline-flex h-8 items-center rounded-md px-2 transition-colors hover:bg-accent';
 
   if (panel) {
     return (
@@ -173,7 +175,7 @@ export function TaskSpentField({ task }: { task: TaskDetail }) {
           if (panel.open) panel.close();
           else panel.openFrom(event.currentTarget);
         }}
-        className="-mx-1 inline-flex h-6 items-center rounded-md px-1 transition-colors hover:bg-accent"
+        className={triggerCls}
       >
         {sum}
       </button>
@@ -183,10 +185,7 @@ export function TaskSpentField({ task }: { task: TaskDetail }) {
   return (
     <Popover open={fallbackOpen} onOpenChange={setFallbackOpen}>
       <PopoverTrigger asChild aria-label={ui.tasks.timeTitle}>
-        <button
-          type="button"
-          className="-mx-1 inline-flex h-6 items-center rounded-md px-1 transition-colors hover:bg-accent"
-        >
+        <button type="button" className={triggerCls}>
           {sum}
         </button>
       </PopoverTrigger>
