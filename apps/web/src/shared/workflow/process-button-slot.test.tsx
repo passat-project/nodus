@@ -1,0 +1,94 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { Pause, X } from 'lucide-react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  MobileSlotSheetRow,
+  ProcessButtonSlot,
+  type ProcessSlotItem,
+} from './process-button-slot.js';
+
+/** Unit-тесты геометрии выпадающего меню split-кнопки карточки (`ProcessButtonSlot`, #1360). */
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+const makeItem = (
+  id: string,
+  name: string,
+  over: Partial<ProcessSlotItem> = {},
+): ProcessSlotItem => ({
+  id,
+  name,
+  icon: id === 'pause' ? <Pause className="size-4 shrink-0" /> : <X className="size-4 shrink-0" />,
+  onSelect: vi.fn(),
+  ...over,
+});
+
+describe('ProcessButtonSlot: геометрия меню split-кнопки (#1360)', () => {
+  it('выравнивает minWidth поповера по ширине split-кнопки, убирает p-1/rounded-xl и держит высоту строк h-9', async () => {
+    const items = [
+      makeItem('pause', 'Отложить'),
+      makeItem('hold', 'Перенести'),
+      makeItem('cancel', 'Отменить', { rare: true }),
+    ];
+
+    render(<ProcessButtonSlot items={items} slotLabel="Ещё действия" />);
+
+    const group = screen.getByRole('group', { name: 'Ещё действия' });
+    vi.spyOn(group, 'getBoundingClientRect').mockReturnValue({
+      width: 148,
+      height: 45,
+      top: 0,
+      left: 0,
+      right: 148,
+      bottom: 45,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    const trigger = screen.getByRole('button', { name: 'Ещё действия' });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+
+    const menu = await screen.findByRole('menu');
+    expect(menu.style.minWidth).toBe('148px');
+    expect(menu.style.borderRadius).toBe('var(--radius-md)');
+    expect(menu.className).toContain('p-0');
+    expect(menu.className).toContain('rounded-md');
+
+    const rows = within(menu).getAllByRole('menuitem');
+    expect(rows.map((row) => row.textContent)).toEqual(['Перенести', 'Отменить']);
+    for (const row of rows) {
+      expect(row.className).toContain('min-h-[calc(2.25rem-2px)]');
+      expect(row.className).toContain('rounded-none');
+      expect(row.className).toContain('px-3');
+    }
+    // Между пунктами присутствует разделитель.
+    expect(within(menu).getByRole('separator')).toBeTruthy();
+  });
+
+  it('MobileSlotSheetRow вызывает onClose и onSelect и отображает причину блокировки', () => {
+    const onSelect = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <MobileSlotSheetRow
+        item={makeItem('cancel', 'Отменить', {
+          blocked: true,
+          blockedText: 'Не хватает: время',
+          onSelect,
+        })}
+        onClose={onClose}
+      />,
+    );
+
+    const button = screen.getByRole('button', { name: /Отменить/ });
+    expect(button.textContent).toContain('Не хватает: время');
+    fireEvent.click(button);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+});

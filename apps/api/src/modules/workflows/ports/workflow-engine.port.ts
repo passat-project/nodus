@@ -8,6 +8,7 @@ import type {
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type {
+  WorkflowActivePress,
   WorkflowActor,
   WorkflowEntityStage,
 } from '../../../core/ports/workflow-entity.port.js';
@@ -77,6 +78,8 @@ export interface WorkflowEnginePort {
         transitions: WorkflowTransition[];
         actions: WorkflowAction[];
         pressTransitionIds: ReadonlySet<string>;
+        /** Сводка открытого раунда коллективной кнопки текущей стадии (#1360). */
+        activePress?: WorkflowActivePress | null;
       }
     >
   >;

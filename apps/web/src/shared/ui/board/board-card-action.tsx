@@ -5,6 +5,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@nodus/ui/components/to
 import { cn } from '@nodus/ui/lib/utils';
 
 import { primaryActionIcon } from '../../workflow/transition-icon.js';
+import { PressRing } from '../press-ring.js';
 
 /** Время жизни шага подтверждения встроенной кнопки, мс. */
 const CONFIRM_TIMEOUT_MS = 4000;
@@ -114,16 +115,53 @@ export function BoardCardAction({
 
   const isSplit = Boolean(moreAction && primary.hasMore);
   const Icon = primaryActionIcon(primary);
-  const blockedHint = primary.blocked
+  const press = primary.kind === 'press' ? primary.press : undefined;
+  const isMyPressed = Boolean(press && !press.canSubmit && press.myState === 'pressed');
+  const isWaitingPress = Boolean(press && !press.canSubmit && !isMyPressed);
+  const isQueuePress = Boolean(
+    isWaitingPress && (press?.myState === 'waiting' || press?.myState === 'returned'),
+  );
+  const label = press
+    ? press.canSubmit
+      ? primary.name
+      : isMyPressed
+        ? ui.tasks.press.kanbanPressed
+        : ui.tasks.press.kanbanWaiting
+    : primary.name;
+  const tooltipHint = primary.blocked
     ? (primary.blockedReason ?? ui.tasks.transitionBlocked)
-    : null;
+    : press
+      ? press.canSubmit
+        ? ui.tasks.press.kanbanSubmitHint(primary.name, press.pressed, press.total)
+        : isMyPressed
+          ? ui.tasks.press.kanbanPressedHint(primary.name, press.pressed, press.total)
+          : isQueuePress
+            ? ui.tasks.press.kanbanQueueHint(primary.name, press.pressed, press.total)
+            : ui.tasks.press.kanbanWatchingHint(primary.name, press.pressed, press.total)
+      : null;
+
+  const buttonTone =
+    primary.blocked || isWaitingPress
+      ? cn(
+          'border border-border/80 bg-muted/40 text-muted-foreground hover:bg-muted/70',
+          isSplit && 'border-r-0',
+        )
+      : isMyPressed
+        ? cn(
+            'border border-success/35 bg-success-soft/50 text-success hover:bg-success-soft',
+            isSplit && 'border-r-0',
+          )
+        : 'bg-primary/12 text-primary hover:bg-primary hover:text-primary-foreground';
 
   const rawMainButton = (
     <button
       type="button"
       data-card-primary-action=""
+      data-card-primary-press-state={
+        press ? (press.canSubmit ? 'submit' : isMyPressed ? 'pressed' : 'waiting') : undefined
+      }
       disabled={pending}
-      title={blockedHint ? undefined : primary.name}
+      title={tooltipHint ? undefined : primary.name}
       onPointerDown={isSplit ? undefined : (e) => e.stopPropagation()}
       onClick={(e) => {
         if (!isSplit) e.stopPropagation();
@@ -136,30 +174,37 @@ export function BoardCardAction({
       className={cn(
         'flex items-center justify-center gap-1.5 px-2 text-xs font-medium transition-colors',
         isSplit ? 'h-full min-w-0 flex-1 rounded-l-md' : 'mt-0.5 h-[1.8rem] w-full rounded-md',
-        primary.blocked
-          ? cn(
-              'border border-border/80 bg-muted/40 text-muted-foreground hover:bg-muted/70',
-              isSplit && 'border-r-0',
-            )
-          : 'bg-primary/12 text-primary hover:bg-primary hover:text-primary-foreground',
+        buttonTone,
         pending && 'opacity-60',
       )}
     >
-      <Icon className="size-[0.8rem] shrink-0" strokeWidth={2} />
-      <span className="truncate leading-none pt-px">{primary.name}</span>
+      {press ? (
+        <PressRing pressed={press.pressed} total={press.total} className="size-[0.8rem] shrink-0" />
+      ) : (
+        <Icon className="size-[0.8rem] shrink-0" strokeWidth={2} />
+      )}
+      <span className="truncate leading-none pt-px">{label}</span>
+      {press ? (
+        <span
+          data-card-primary-press-count=""
+          className="shrink-0 font-mono text-[11px] leading-none pt-px tabular-nums opacity-85"
+        >
+          {press.pressed}/{press.total}
+        </span>
+      ) : null}
       {primary.blocked ? (
         <Lock data-card-primary-lock="" className="size-[0.75rem] shrink-0" strokeWidth={2} />
       ) : null}
     </button>
   );
 
-  // Для заблокированной кнопки вместо нативного браузерного `title` показываем
-  // единый дизайн-системный тултип с причиной блокировки (как в меню split-кнопки).
-  const mainButton = blockedHint ? (
+  // Для заблокированной и коллективной кнопки вместо нативного браузерного `title`
+  // показываем единый дизайн-системный тултип (как в меню split-кнопки).
+  const mainButton = tooltipHint ? (
     <Tooltip>
       <TooltipTrigger asChild>{rawMainButton}</TooltipTrigger>
       <TooltipContent side="top" sideOffset={6}>
-        {blockedHint}
+        {tooltipHint}
       </TooltipContent>
     </Tooltip>
   ) : (

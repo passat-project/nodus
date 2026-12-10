@@ -196,4 +196,87 @@ describe('BoardTaskCard: встроенная кнопка-действие и �
     );
     expect(screen.queryByRole('button', { name: ui.tasks.moreActions })).toBeNull();
   });
+
+  it('коллективная кнопка (press): показывает PressRing и прогресс для canSubmit, myState=pressed и ожидания (#1360)', () => {
+    const onRunPrimaryAction = vi.fn();
+    const submitTask = taskOf({
+      primaryAction: primary({
+        kind: 'press',
+        name: 'Завершить',
+        needsForm: true,
+        press: { pressed: 1, total: 3, canSubmit: true, myState: 'waiting' },
+      }),
+    });
+
+    const { rerender } = render(
+      <TooltipProvider>
+        <BoardTaskCard
+          task={submitTask}
+          isVisible={() => true}
+          onOpen={vi.fn()}
+          onRunPrimaryAction={onRunPrimaryAction}
+        />
+      </TooltipProvider>,
+    );
+    const submitBtn = document.querySelector('[data-card-primary-action]') as HTMLButtonElement;
+    expect(submitBtn.getAttribute('data-card-primary-press-state')).toBe('submit');
+    expect(submitBtn.textContent).toContain('Завершить');
+    expect(submitBtn.textContent).toContain('1/3');
+    expect(submitBtn.querySelector('svg circle')).toBeTruthy();
+    // Клик сразу вызывает onRun (открытие карточки) без 2-шагового подтверждения.
+    fireEvent.click(submitBtn);
+    expect(onRunPrimaryAction).toHaveBeenCalledTimes(1);
+
+    // Пользователь уже проголосовал и ждёт остальных.
+    const pressedTask = taskOf({
+      primaryAction: primary({
+        kind: 'press',
+        name: 'Завершить',
+        needsForm: true,
+        press: { pressed: 1, total: 3, canSubmit: false, myState: 'pressed' },
+      }),
+    });
+    rerender(
+      <TooltipProvider>
+        <BoardTaskCard
+          task={pressedTask}
+          isVisible={() => true}
+          onOpen={vi.fn()}
+          onRunPrimaryAction={onRunPrimaryAction}
+        />
+      </TooltipProvider>,
+    );
+    const pressedBtn = document.querySelector('[data-card-primary-action]') as HTMLButtonElement;
+    expect(pressedBtn.getAttribute('data-card-primary-press-state')).toBe('pressed');
+    expect(pressedBtn.textContent).toContain(ui.tasks.press.kanbanPressed);
+    expect(pressedBtn.textContent).toContain('1/3');
+    expect(pressedBtn.className).toContain('text-success');
+    fireEvent.click(pressedBtn);
+    expect(onRunPrimaryAction).toHaveBeenCalledTimes(2);
+
+    // Ожидание очереди или зритель (не нажал, сейчас не его ход).
+    const waitingTask = taskOf({
+      primaryAction: primary({
+        kind: 'press',
+        name: 'Завершить',
+        needsForm: true,
+        press: { pressed: 2, total: 3, canSubmit: false, myState: 'waiting' },
+      }),
+    });
+    rerender(
+      <TooltipProvider>
+        <BoardTaskCard
+          task={waitingTask}
+          isVisible={() => true}
+          onOpen={vi.fn()}
+          onRunPrimaryAction={onRunPrimaryAction}
+        />
+      </TooltipProvider>,
+    );
+    const waitingBtn = document.querySelector('[data-card-primary-action]') as HTMLButtonElement;
+    expect(waitingBtn.getAttribute('data-card-primary-press-state')).toBe('waiting');
+    expect(waitingBtn.textContent).toContain(ui.tasks.press.kanbanWaiting);
+    expect(waitingBtn.textContent).toContain('2/3');
+    expect(waitingBtn.className).toContain('text-muted-foreground');
+  });
 });
