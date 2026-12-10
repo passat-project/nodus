@@ -259,13 +259,14 @@ export class AgentRunnerService {
         markDiscovered: (ids) => {
           for (const id of ids) discoveredToolIds.add(id);
         },
-        searchTools: async (query, limit) => {
+        searchTools: async (query, limit, kind) => {
+          const pool = kind ? toolsAll.filter((tool) => tool.kind === kind) : toolsAll;
           if (!this.semanticToolSearch) {
-            return lexicalSearchTools(toolsAll, query, limit);
+            return lexicalSearchTools(pool, query, limit);
           }
           const startedAt = Date.now();
           const outcome = await this.semanticToolSearch.search(
-            toolsAll,
+            pool,
             query,
             limit,
             active.controller.signal,
@@ -274,6 +275,7 @@ export class AgentRunnerService {
             {
               runId: params.runId,
               mode: outcome.mode,
+              kind: kind ?? 'all',
               results: outcome.tools.length,
               durationMs: Date.now() - startedAt,
             },

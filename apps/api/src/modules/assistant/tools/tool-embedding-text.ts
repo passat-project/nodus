@@ -116,13 +116,20 @@ export function formatFoundToolForModel(
         : 'запись — создаст карточку подтверждения'
       : 'чтение';
   const invokeTag = isNative ? 'базовый — можно вызывать напрямую' : 'вызов через tools.call';
-  const schemaJson = JSON.stringify(compactToolJsonSchema(tool));
+  const schema = compactToolJsonSchema(tool);
+  const requiredFields = Array.isArray(schema.required) ? (schema.required as string[]) : [];
+  const requiredLine = requiredFields.length > 0 ? requiredFields.join(', ') : 'нет обязательных';
+  const schemaJson = JSON.stringify(schema);
+  const consequences = tool.kind === 'write' ? tool.card?.consequences : undefined;
   const lines = [
     `${index + 1}. ${tool.id} — ${tool.title} [${kindTag}; ${invokeTag}]`,
     `   Зачем: ${tool.why ?? tool.description}`,
     tool.whenToUse ? `   Когда да: ${tool.whenToUse}` : null,
     tool.whenNotToUse ? `   Когда нет: ${tool.whenNotToUse}` : null,
+    consequences ? `   Последствия: ${consequences}` : null,
+    `   Обязательные аргументы: ${requiredLine}`,
     `   Аргументы (JSON Schema): ${schemaJson}`,
+    tool.returns ? `   Результат: ${tool.returns}` : null,
     tool.example ? `   Пример аргументов: ${JSON.stringify(tool.example.input)}` : null,
   ];
   return lines.filter((line): line is string => line !== null).join('\n');

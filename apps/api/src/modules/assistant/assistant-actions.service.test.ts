@@ -144,6 +144,8 @@ describe('AssistantActionsService: предложение (ADR-0048)', () => {
       expect.arrayContaining(['Смета', 'Иванов Иван']),
     );
     expect(result.text).toContain('ждёт подтверждения');
+    expect(result.text).toContain('Поля карточки:');
+    expect(result.text).toContain('Иванов Иван');
     expect(bus.publish).toHaveBeenCalledWith(RUN_ID, 'action.proposed', expect.anything());
   });
 

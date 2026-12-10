@@ -194,15 +194,13 @@ export function buildScoredSemanticEntries(
 }
 
 /** Склеивает лексические строки и догруженные векторные документы в отфильтрованный список кандидатов для реранка. */
-export function resolveHydratedSemanticCandidates<
-  TEntry extends { key: string; rankLex?: number; rrfScore: number },
->(
-  fused: readonly TEntry[],
+export function resolveHydratedSemanticCandidates(
+  fused: readonly RrfFusedCandidate[],
   lexByKey: ReadonlyMap<string, SearchResultRow>,
   fetchedDocs: readonly SemanticDocRawRow[],
   vecByKey: ReadonlyMap<string, VectorCandidateChunk>,
   query: string,
-): { entry: TEntry; row: SearchResultRow; vecChunk: VectorCandidateChunk | undefined }[] {
+): ResolvedSemanticCandidate[] {
   const docByKey = new Map<string, SearchResultRow>(lexByKey);
   for (const raw of fetchedDocs) {
     const key = docKeyOf(raw.source_type, raw.source_id);
@@ -216,13 +214,5 @@ export function resolveHydratedSemanticCandidates<
       row: docByKey.get(entry.key),
       vecChunk: vecByKey.get(entry.key),
     }))
-    .filter(
-      (
-        item,
-      ): item is {
-        entry: TEntry;
-        row: SearchResultRow;
-        vecChunk: VectorCandidateChunk | undefined;
-      } => item.row !== undefined,
-    );
+    .filter((item): item is ResolvedSemanticCandidate => item.row !== undefined);
 }

@@ -56,6 +56,12 @@ function kindLabel(kind: string): string {
 const searchInput = z.object({
   query: z.string().trim().min(1).max(200),
   limit: z.number().int().min(1).max(10).default(5),
+  kind: z
+    .enum(['read', 'write'])
+    .optional()
+    .describe(
+      'Необязательный фильтр вида: только чтение (read) или только запись/действие (write)',
+    ),
 });
 
 export const toolsSearchTool = defineTool({
@@ -77,9 +83,12 @@ export const toolsSearchTool = defineTool({
   hot: false,
   input: searchInput,
   handler: async (input, ctx) => {
+    const pool = input.kind
+      ? ctx.available.filter((tool) => tool.kind === input.kind)
+      : ctx.available;
     const matches = ctx.searchTools
-      ? await ctx.searchTools(input.query, input.limit)
-      : searchTools(ctx.available, input.query, input.limit);
+      ? await ctx.searchTools(input.query, input.limit, input.kind)
+      : searchTools(pool, input.query, input.limit);
     if (matches.length === 0) {
       return { text: `По запросу «${clip(input.query, 60)}» инструментов не найдено.` };
     }

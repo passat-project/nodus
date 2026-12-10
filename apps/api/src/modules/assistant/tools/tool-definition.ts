@@ -158,7 +158,11 @@ export interface ToolContext {
   /** Фиксирует найденные в текущем прогоне инструменты (без мутации `tools[]`, #1386). */
   markDiscovered?: (toolIds: readonly string[]) => void;
   /** Семантический гибридный поиск по каталогу (`Qwen3-Embedding-4B` + `bge-reranker-v2-m3`, #1386). */
-  searchTools?: (query: string, limit: number) => Promise<AssistantToolDefinition[]>;
+  searchTools?: (
+    query: string,
+    limit: number,
+    kind?: 'read' | 'write',
+  ) => Promise<AssistantToolDefinition[]>;
   /**
    * GET API портала от имени сотрудника — для подготовки карточки действия
    * (имена вместо id: «исполнитель Иванов», а не uuid). Ошибки — исключением;

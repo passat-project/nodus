@@ -42,7 +42,7 @@ describe('buildSystemPrompt: память сотрудника и стабиль
       today: '11 декабря 2026',
       memories: ['Запись Б'],
     });
-    const marker = 'Текущая дата в часовом поясе компании:';
+    const marker = 'Текущая дата в часовом поясе компании (Europe/Minsk):';
     const prefix1 = promptDay1.slice(0, promptDay1.indexOf(marker));
     const prefix2 = promptDay2.slice(0, promptDay2.indexOf(marker));
 
