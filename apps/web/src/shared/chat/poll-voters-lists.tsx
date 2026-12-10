@@ -30,7 +30,8 @@ export function PollByOptionList({
     <div className="flex flex-col gap-2.5">
       {options.map((option) => {
         const list = votersByOption.get(option.id) ?? [];
-        const count = list.length || option.votes;
+        // Компонент рендерится только при загруженном voters.data, поэтому 0 — истинное значение.
+        const count = list.length;
         const percent = totalVoters > 0 ? Math.round((count / totalVoters) * 100) : 0;
         const showAll = Boolean(expanded[option.id]);
         const visible = showAll ? list : list.slice(0, INITIAL_OPTION_VOTERS);

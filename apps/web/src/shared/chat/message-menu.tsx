@@ -116,22 +116,20 @@ export function MessageMenu({
   /** #273: меню управляемое — closeFirst-пункт закрывает его ЯВНО, а не
    *  через неявный handleSelect Radix. */
   const [menuOpen, setMenuOpen] = useState(false);
+  /** Момент открытия меню для проверки срока автозакрытия опроса без Date.now() в рендере. */
+  const [menuNow, setMenuNow] = useState(() => Date.now());
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const triggerRef = useRef<HTMLSpanElement>(null);
   const mobileMenu = useMobileMessageMenu(captureSelection);
 
   function captureSelection() {
+    setMenuNow(Date.now());
     const selection = window.getSelection();
     const trigger = triggerRef.current;
-    if (!selection || selection.isCollapsed || !trigger) {
-      setFragment(null);
-      return;
-    }
-    const anchor = selection.anchorNode;
-    const focus = selection.focusNode;
-    const inside = anchor && focus && trigger.contains(anchor) && trigger.contains(focus);
-    // Фрагмент — ТОЛЬКО текст сообщения (#1021): заезд выделения на имя,
-    // мету или чип файла цитату не порождает.
+    if (!selection || selection.isCollapsed || !trigger) return setFragment(null);
+    const { anchorNode: anchor, focusNode: focus } = selection;
+    const inside = Boolean(anchor && focus && trigger.contains(anchor) && trigger.contains(focus));
+    // Фрагмент — ТОЛЬКО текст сообщения (#1021): заезд выделения на имя, мету или чип файла игнорируется.
     setFragment(inside ? selectionFragmentIn(trigger) : null);
   }
 
@@ -149,8 +147,8 @@ export function MessageMenu({
   function confirmedSelectionIds(): string[] {
     const byKey = new Map((messagesOfSelection?.() ?? []).map((m) => [m.clientMessageId, m]));
     return selectedIds.flatMap((key) => {
-      const message = byKey.get(key);
-      return message && message.seq > 0 ? [message.id] : [];
+      const item = byKey.get(key);
+      return item && item.seq > 0 ? [item.id] : [];
     });
   }
 
@@ -203,14 +201,12 @@ export function MessageMenu({
         hideFavorite,
         variant,
         taskId: ownerConversation?.task?.id,
+        now: menuNow,
         actions: {
-          reply: () => {
-            if (replyMode === 'thread') {
-              onOpenThread?.(message.threadRootId ?? message.id);
-              return;
-            }
-            setReply(null);
-          },
+          reply: () =>
+            replyMode === 'thread'
+              ? onOpenThread?.(message.threadRootId ?? message.id)
+              : setReply(null),
           quoteFragment: () => {
             // #1139: в канале цитата уходит в тред поста, а не в ленту (#1027).
             if (replyMode === 'thread') {
@@ -248,11 +244,8 @@ export function MessageMenu({
           toTask: () => void toTask(message),
           markResult: (taskId) => markResult.mutate({ taskId, message }),
           pin: () => {
-            if (message.pinned) {
-              // Открепление — диалог: курсор вернёт dialog-hosts после закрытия.
-              useUnpinDialog.getState().ask(conversationId, message.id);
-              return;
-            }
+            // Открепление — диалог: курсор вернёт dialog-hosts после закрытия.
+            if (message.pinned) return useUnpinDialog.getState().ask(conversationId, message.id);
             pinToggle.pin.mutate(message.id);
             focusComposerWhenFree(scope);
           },
@@ -279,9 +272,8 @@ export function MessageMenu({
             useDeleteDialog
               .getState()
               .ask(conversationId, [message.id], message.kind === 'poll' ? 'poll' : 'message'),
-          withdrawPollVote: () => {
-            if (!pollWithdraw.isPending) pollWithdraw.mutate({ messageId: message.id });
-          },
+          withdrawPollVote: () =>
+            !pollWithdraw.isPending && pollWithdraw.mutate({ messageId: message.id }),
         },
       });
 
@@ -327,16 +319,25 @@ export function MessageMenu({
    *  реплая, канон Telegram): по тексту — нативное выделение слова, по
    *  интерактивам и в режиме селекта/каналов — не срабатывает. */
   function replyOnDoubleClick(event: React.MouseEvent) {
-    if (replyMode === 'thread' || selectionActive) return;
     const target = event.target as HTMLElement | null;
-    if (!target?.closest) return;
-    if (target.closest('[data-slot="message-text"]')) return;
-    if (target.closest('button, a, input, textarea, [contenteditable="true"]')) return;
+    if (replyMode === 'thread' || selectionActive || !target?.closest) return;
+    if (
+      target.closest(
+        '[data-slot="message-text"], button, a, input, textarea, [contenteditable="true"]',
+      )
+    )
+      return;
     setReply(null);
   }
 
   return (
-    <ContextMenu open={menuOpen} onOpenChange={setMenuOpen}>
+    <ContextMenu
+      open={menuOpen}
+      onOpenChange={(open) => {
+        setMenuOpen(open);
+        if (open) setMenuNow(Date.now());
+      }}
+    >
       <ContextMenuTrigger asChild>
         {/* data-chat-* — координаты для баббла-цитаты выделения
             (selection-quote-bubble): scope/беседа/автор без проп-дрилла. */}

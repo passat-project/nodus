@@ -144,6 +144,8 @@ export interface MessageMenuInput {
   variant?: 'source-window';
   /** Чат задачи (#252): id задачи беседы — пункт «Отметить как результат». */
   taskId: string | undefined;
+  /** Момент проверки срока автозакрытия опроса (ms) из состояния хоста без Date.now() в рендере. */
+  now?: number;
   actions: MessageMenuActions;
 }
 
@@ -180,7 +182,10 @@ export function buildMessageItems(input: MessageMenuInput): {
   const pollClosed =
     poll !== null &&
     poll !== undefined &&
-    (poll.closed || (poll.closesAt !== null && new Date(poll.closesAt).getTime() <= Date.now()));
+    (poll.closed ||
+      (poll.closesAt !== null &&
+        input.now !== undefined &&
+        new Date(poll.closesAt).getTime() <= input.now));
   const canWithdrawPollVote =
     Boolean(poll && poll.myOptionIds.length > 0 && poll.canVote && !pollClosed) &&
     variant !== 'source-window' &&

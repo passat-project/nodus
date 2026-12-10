@@ -69,8 +69,8 @@ export class PollsRepository {
       where: { messageId },
       include: {
         options: { orderBy: { sortOrder: 'asc' } },
-        // Детерминированный порядок голосов (I7): свежие первыми для recentVoters.
-        votes: { orderBy: [{ createdAt: 'desc' }, { optionId: 'asc' }] },
+        // Полностью детерминированный порядок голосов по первичному ключу (I7): свежие первыми.
+        votes: { orderBy: [{ createdAt: 'desc' }, { optionId: 'asc' }, { userId: 'asc' }] },
         message: {
           select: {
             authorId: true,
@@ -93,8 +93,8 @@ export class PollsRepository {
       where: { messageId: { in: messageIds } },
       include: {
         options: { orderBy: { sortOrder: 'asc' } },
-        // Детерминированный порядок голосов (I7): свежие первыми для recentVoters.
-        votes: { orderBy: [{ createdAt: 'desc' }, { optionId: 'asc' }] },
+        // Полностью детерминированный порядок голосов по первичному ключу (I7): свежие первыми.
+        votes: { orderBy: [{ createdAt: 'desc' }, { optionId: 'asc' }, { userId: 'asc' }] },
         message: {
           select: {
             authorId: true,

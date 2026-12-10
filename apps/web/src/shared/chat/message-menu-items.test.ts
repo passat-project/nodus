@@ -167,10 +167,28 @@ describe('меню опроса по ПКМ: «Отменить голос» (#1
         actions: { ...actions, withdrawPollVote },
       }).items.some((i) => i.id === 'withdrawPollVote'),
     ).toBe(false);
+    const expiredPoll = {
+      ...message,
+      kind: 'poll',
+      poll: {
+        myOptionIds: ['opt-1'],
+        canVote: true,
+        closed: false,
+        closesAt: '2026-12-10T00:00:00.000Z',
+      },
+    } as unknown as ChatMessage;
     expect(
       buildMessageItems({
         ...input('quote'),
         message: unvotedPoll,
+        actions: { ...actions, withdrawPollVote },
+      }).items.some((i) => i.id === 'withdrawPollVote'),
+    ).toBe(false);
+    expect(
+      buildMessageItems({
+        ...input('quote'),
+        message: expiredPoll,
+        now: Date.parse('2026-12-10T00:05:00.000Z'),
         actions: { ...actions, withdrawPollVote },
       }).items.some((i) => i.id === 'withdrawPollVote'),
     ).toBe(false);

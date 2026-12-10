@@ -136,7 +136,7 @@ export function PollVotersDialog({
           ) : tab === 'options' ? (
             <PollByOptionList
               options={options}
-              totalVoters={items.length || totalVoters}
+              totalVoters={voters.data ? items.length : totalVoters}
               votersByOption={votersByOption}
               expanded={expanded}
               onExpand={(id) => setExpanded((prev) => ({ ...prev, [id]: true }))}
