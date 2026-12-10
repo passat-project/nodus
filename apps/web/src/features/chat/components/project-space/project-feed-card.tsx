@@ -17,6 +17,7 @@ import {
 } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useFlashStore } from '../../../../shared/chat/jump-store.js';
 import { messageSurface } from '../../../../shared/chat/message-surface.js';
 import { ThreadStrip, ThreadStripEnter } from '../../../../shared/chat/post-thread-strip.js';
 import { PriorityCountBadge, hasAnyUnread } from '../../../../shared/chat/priority-count-badge.js';
@@ -93,114 +94,119 @@ export function ProjectFeedCardView({
 }) {
   const surface = messageSurface(false);
   const showUnread = card.isMember && card.following && hasAnyUnread(card.unread);
+  const flashing = useFlashStore((s) => s.messageId === card.id);
 
   return (
-    <article
+    <div
       data-feed-card-id={card.id}
       data-seq={card.kind === 'channel_post' ? (card.rootSeq ?? undefined) : undefined}
-      className={cn(
-        'w-full max-w-2xl rounded-xl border border-border transition-colors',
-        surface.fill,
-        open && 'ring-1 ring-primary/40',
-      )}
+      className={cn('-mx-2 rounded-xl px-2 py-1', flashing && 'message-flash')}
     >
-      {/* Шапка ветки: иконка, тип, номер/название, статус и личный счётчик. */}
-      <button
-        type="button"
-        onClick={() => onToggleDiscussion(card)}
-        className="flex w-full items-center gap-2 px-3 pt-2.5 pb-1.5 text-left"
-      >
-        <KindIcon card={card} />
-        {card.kind !== 'project_chat' ? (
-          <span className="shrink-0 text-xs font-medium text-muted-foreground">
-            {kindLabel(card.kind)}
-          </span>
-        ) : null}
-        {card.entityNumber && !card.title.startsWith(card.entityNumber) ? (
-          <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
-            {card.entityNumber}
-          </span>
-        ) : null}
-        <span
-          className="min-w-0 flex-1 truncate text-sm font-medium text-foreground"
-          title={card.title}
-        >
-          {card.title}
-        </span>
-        {card.entityStatus ? (
-          <span className="inline-flex h-5 shrink-0 items-center rounded bg-muted px-1.5 text-[11px] leading-none font-medium text-muted-foreground">
-            {card.entityStatus}
-          </span>
-        ) : null}
-        {showUnread ? <PriorityCountBadge unread={card.unread} size="sm" /> : null}
-      </button>
-
-      {/* Превью 1–2 последних живых сообщений ветки. */}
-      <div className="space-y-1.5 px-3 pb-2.5">
-        {card.hiddenCount > 0 ? (
-          <button
-            type="button"
-            onClick={() => onToggleDiscussion(card)}
-            className="text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-          >
-            {moreMessagesLabel(card.hiddenCount)}
-          </button>
-        ) : null}
-        {card.previewMessages.map((msg) => (
-          <div key={msg.id} className="flex items-baseline gap-2 text-sm leading-snug">
-            <span
-              className="shrink-0 text-xs font-semibold"
-              style={{ color: personTone(msg.author.id) }}
-            >
-              {withoutPatronymic(msg.author.displayName)}
-            </span>
-            <span className="line-clamp-2 min-w-0 flex-1 text-foreground/90">
-              {msg.urgent ? (
-                <Zap className="mr-1 inline size-3 text-danger align-[-2px]" strokeWidth={2} />
-              ) : null}
-              {msg.isPoll ? (
-                <BarChart2
-                  className="mr-1 inline size-3 text-muted-foreground align-[-2px]"
-                  strokeWidth={1.75}
-                />
-              ) : null}
-              {msg.text
-                ? stripMentionTokens(stripRichTextToPlain(msg.text))
-                : msg.hasAttachments
-                  ? ui.chat.notificationEmpty
-                  : ''}
-              {msg.hasAttachments && msg.text ? (
-                <Paperclip
-                  className="ml-1 inline size-3 text-muted-foreground align-[-2px]"
-                  strokeWidth={1.75}
-                />
-              ) : null}
-            </span>
-            <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
-              {formatTime(msg.createdAt)}
-            </span>
-          </div>
-        ))}
-      </div>
-
-      {/* Нижняя полоса обсуждения: участники + счётчик + тумблер «Обсудить → / Свернуть ←». */}
-      <button
-        type="button"
-        onClick={() => onToggleDiscussion(card)}
+      <article
         className={cn(
-          'flex h-8 w-full items-center gap-2 rounded-b-xl border-t border-border/50 px-3 transition-colors',
-          'hover:bg-accent/35',
+          'w-full max-w-2xl rounded-xl border border-border transition-colors',
+          surface.fill,
+          open && 'border-primary/60 ring-2 ring-primary/30',
         )}
       >
-        <ThreadStrip
-          surface={surface}
-          participants={card.participants}
-          repliesCount={card.totalRepliesCount}
-          lastReplyAt={card.at}
-          threadUnread={showUnread}
-        />
-        <ThreadStripEnter surface={surface} open={open} />
-      </button>
-    </article>
+        {/* Шапка ветки: иконка, тип, номер/название, статус и личный счётчик. */}
+        <button
+          type="button"
+          onClick={() => onToggleDiscussion(card)}
+          className="flex w-full items-center gap-2 px-3 pt-2.5 pb-1.5 text-left"
+        >
+          <KindIcon card={card} />
+          {card.kind !== 'project_chat' ? (
+            <span className="shrink-0 text-xs font-medium text-muted-foreground">
+              {kindLabel(card.kind)}
+            </span>
+          ) : null}
+          {card.entityNumber && !card.title.startsWith(card.entityNumber) ? (
+            <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
+              {card.entityNumber}
+            </span>
+          ) : null}
+          <span
+            className="min-w-0 flex-1 truncate text-sm font-medium text-foreground"
+            title={card.title}
+          >
+            {card.title}
+          </span>
+          {card.entityStatus ? (
+            <span className="inline-flex h-5 shrink-0 items-center rounded bg-muted px-1.5 text-[11px] leading-none font-medium text-muted-foreground">
+              {card.entityStatus}
+            </span>
+          ) : null}
+          {showUnread ? <PriorityCountBadge unread={card.unread} size="sm" /> : null}
+        </button>
+
+        {/* Превью 1–2 последних живых сообщений ветки. */}
+        <div className="space-y-1.5 px-3 pb-2.5">
+          {card.hiddenCount > 0 ? (
+            <button
+              type="button"
+              onClick={() => onToggleDiscussion(card)}
+              className="text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+            >
+              {moreMessagesLabel(card.hiddenCount)}
+            </button>
+          ) : null}
+          {card.previewMessages.map((msg) => (
+            <div key={msg.id} className="flex items-baseline gap-2 text-sm leading-snug">
+              <span
+                className="shrink-0 text-xs font-semibold"
+                style={{ color: personTone(msg.author.id) }}
+              >
+                {withoutPatronymic(msg.author.displayName)}
+              </span>
+              <span className="line-clamp-2 min-w-0 flex-1 text-foreground/90">
+                {msg.urgent ? (
+                  <Zap className="mr-1 inline size-3 text-danger align-[-2px]" strokeWidth={2} />
+                ) : null}
+                {msg.isPoll ? (
+                  <BarChart2
+                    className="mr-1 inline size-3 text-muted-foreground align-[-2px]"
+                    strokeWidth={1.75}
+                  />
+                ) : null}
+                {msg.text
+                  ? stripMentionTokens(stripRichTextToPlain(msg.text))
+                  : msg.hasAttachments
+                    ? ui.chat.notificationEmpty
+                    : ''}
+                {msg.hasAttachments && msg.text ? (
+                  <Paperclip
+                    className="ml-1 inline size-3 text-muted-foreground align-[-2px]"
+                    strokeWidth={1.75}
+                  />
+                ) : null}
+              </span>
+              <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
+                {formatTime(msg.createdAt)}
+              </span>
+            </div>
+          ))}
+        </div>
+
+        {/* Нижняя полоса обсуждения: участники + счётчик + тумблер «Обсудить → / Свернуть ←». */}
+        <button
+          type="button"
+          onClick={() => onToggleDiscussion(card)}
+          className={cn(
+            'flex h-8 w-full items-center gap-2 rounded-b-xl border-t border-border/50 px-3 transition-colors',
+            'hover:bg-accent/35',
+          )}
+        >
+          <ThreadStrip
+            surface={surface}
+            participants={card.participants}
+            repliesCount={card.totalRepliesCount}
+            lastReplyAt={card.at}
+            threadUnread={showUnread}
+          />
+          <ThreadStripEnter surface={surface} open={open} />
+        </button>
+      </article>
+    </div>
   );
 }

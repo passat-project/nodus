@@ -7,7 +7,6 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from '@nodus/ui/components/message-scroller';
-import { Button } from '@nodus/ui/components/button';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { toast } from 'sonner';
 import { MessageGroup } from '@nodus/ui/components/message';
@@ -275,6 +274,18 @@ function ConversationFeed({
     flushSync(() => syncToLive());
   }, [syncToLive]);
 
+  // Автоподключение наблюдателем/участником при первом сообщении в чужой задаче/письме (#456).
+  const joinMutation = useJoinConversation(conversation?.project?.id);
+  const canAutoJoin = Boolean(conversation?.readOnly && conversation.canJoin);
+  const beforeSendAutoJoin = useCallback(async () => {
+    try {
+      await joinMutation.mutateAsync(conversationId);
+    } catch (err) {
+      toast.error(ui.chat.projectSpace.joinDiscussionError);
+      throw err;
+    }
+  }, [conversationId, joinMutation]);
+
   // Протокол хоста ленты: отправка/правка, submit окна вложений, ↑-правка
   // последнего своего — use-feed-submit.ts.
   const { handleSubmit, handleEditLast } = useFeedSubmit({
@@ -282,6 +293,7 @@ function ConversationFeed({
     scope,
     items,
     meId: me?.id,
+    beforeSend: canAutoJoin ? beforeSendAutoJoin : undefined,
   });
 
   const hasMore = (data?.nextCursor ?? null) !== null;
@@ -327,7 +339,6 @@ function ConversationFeed({
   // IO по строкам, root=скроллер (механика — use-viewport-read.ts); тот же
   // «видел до» двигает локальный знак для границы непрочитанных (#845).
   // Окно переставилось — строки новые, наблюдение начинается заново.
-  const joinMutation = useJoinConversation(conversation?.project?.id);
   useFeedViewportRead(conversationId, viewportRef, items, {
     onSeen: markSeen,
     observeKey: `${feedWindow.range.start}:${feedWindow.range.end}`,
@@ -462,40 +473,25 @@ function ConversationFeed({
       </FeedDropzone>
       {/* key по conversationId: автофокус композера при входе/смене беседы
         (черновик при этом живёт в stores — не теряется, #87). */}
-      {conversation?.readOnly && conversation.canJoin ? (
-        <div className="flex min-h-16 shrink-0 items-center justify-between gap-3 border-t border-border bg-card px-4">
-          <p className="text-sm text-muted-foreground">
-            {ui.chat.projectSpace.readOnlyProjectHint}
-          </p>
-          <Button
-            type="button"
-            variant="default"
-            size="sm"
-            disabled={joinMutation.isPending}
-            onClick={() => {
-              joinMutation.mutate(conversationId, {
-                onSuccess: () => toast.success(ui.chat.projectSpace.joinedDiscussionToast),
-                onError: () => toast.error(ui.chat.projectSpace.joinDiscussionError),
-              });
-            }}
-          >
-            {ui.chat.projectSpace.joinDiscussionFull}
-          </Button>
+      {canAutoJoin ? (
+        <div className="shrink-0 border-t border-border/60 bg-muted/35 px-3 py-1.5 text-center text-xs text-muted-foreground">
+          {conversation?.type === 'task'
+            ? ui.chat.projectSpace.readOnlyTaskAutoJoinHint
+            : ui.chat.projectSpace.readOnlyLetterAutoJoinHint}
         </div>
-      ) : (
-        <ChatComposer
-          key={conversationId}
-          placeholder={composerPlaceholder}
-          focusId={scope}
-          conversationId={conversationId}
-          attachmentsEnabled
-          onEditLast={handleEditLast}
-          selection={selectionComposerProps(conversationId, selection)}
-          disabledPlaceholder={conversation?.readOnly ? ui.chat.readOnlyChat : null}
-          onSubmit={handleSubmit}
-          className={composerClassName}
-        />
-      )}
+      ) : null}
+      <ChatComposer
+        key={conversationId}
+        placeholder={composerPlaceholder}
+        focusId={scope}
+        conversationId={conversationId}
+        attachmentsEnabled
+        onEditLast={handleEditLast}
+        selection={selectionComposerProps(conversationId, selection)}
+        disabledPlaceholder={conversation?.readOnly && !canAutoJoin ? ui.chat.readOnlyChat : null}
+        onSubmit={handleSubmit}
+        className={composerClassName}
+      />
     </>
   );
 }

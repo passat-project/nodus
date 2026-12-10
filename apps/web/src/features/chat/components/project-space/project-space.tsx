@@ -187,6 +187,7 @@ export function ProjectSpace({
                 channelConversationId={channelConv?.id ?? null}
                 activeCardId={activeFeedCard?.id ?? null}
                 onToggleDiscussion={handleToggleFeedCard}
+                onOpenDiscussion={setActiveFeedCard}
                 onSwitchTab={(target) => setActiveTab(target)}
               />
             </ProjectDiscussionSplit>

@@ -1,8 +1,9 @@
-import { ArrowLeft, Bell, BellOff, X } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, SquareArrowOutUpRight, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ui, type ProjectFeedCard } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
+import { toast } from 'sonner';
 
 import { useOpenCard } from '../../../../app/shell/use-card-stack.js';
 import {
@@ -14,7 +15,11 @@ import {
   threadWidth,
 } from '../../../../shared/chat/channel-layout.js';
 import { ConversationPane } from '../../../../shared/chat/conversation-pane.js';
-import { useFollowConversation } from '../../../../shared/chat/project-space-queries.js';
+import {
+  useConversationById,
+  useFollowConversation,
+  useJoinConversation,
+} from '../../../../shared/chat/project-space-queries.js';
 import { ThreadPane } from '../../../../shared/chat/thread-pane.js';
 import { hasOpenPopperLayer } from '../../../../shared/lib/overlay-layers.js';
 import {
@@ -22,7 +27,6 @@ import {
   usePresenceValue,
 } from '../../../../shared/ui/panel/drawer-motion.js';
 import { usePaneWidth } from '../../../../shared/ui/use-pane-width.js';
-import { OpenCardButton } from '../open-card-button.js';
 
 /** Тело открытой панели `ОБСУЖДЕНИЕ`: `ThreadPane` для поста Канала или `ConversationPane` для остальных веток. */
 function DiscussionBody({
@@ -38,6 +42,17 @@ function DiscussionBody({
 }) {
   const openCard = useOpenCard();
   const followMutation = useFollowConversation(projectId);
+  const joinMutation = useJoinConversation(projectId);
+  const convQuery = useConversationById(
+    card.conversationId,
+    (card.kind === 'task' || card.kind === 'letter') && !card.isMember,
+  );
+  const canQuietWatch = Boolean(
+    (card.kind === 'task' || card.kind === 'letter') &&
+    !card.isMember &&
+    convQuery.data?.readOnly &&
+    convQuery.data.canJoin,
+  );
   const [following, setFollowing] = useState(card.following);
 
   useEffect(() => {
@@ -86,11 +101,17 @@ function DiscussionBody({
           {card.title}
         </span>
         {linkedCard ? (
-          <OpenCardButton
-            label={linkedCard.label}
-            compact
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
             onClick={() => openCard(linkedCard.ref)}
-          />
+            aria-label={linkedCard.label}
+            title={linkedCard.label}
+            className="shrink-0 text-muted-foreground"
+          >
+            <SquareArrowOutUpRight className="size-4" strokeWidth={1.75} />
+          </Button>
         ) : null}
         {card.kind === 'project_node' ? (
           <Button
@@ -98,6 +119,7 @@ function DiscussionBody({
             variant="ghost"
             size="sm"
             disabled={followMutation.isPending}
+            aria-label={following ? ui.chat.unwatchThread : ui.chat.watchThread}
             title={
               following
                 ? ui.chat.projectSpace.unfollowFolderHint
@@ -111,17 +133,41 @@ function DiscussionBody({
             className="shrink-0 text-xs text-muted-foreground"
           >
             {following ? (
-              <Bell className="size-4 text-primary" strokeWidth={1.75} />
+              <EyeOff className="size-4" strokeWidth={1.75} />
             ) : (
-              <BellOff className="size-4" strokeWidth={1.75} />
+              <Eye className="size-4" strokeWidth={1.75} />
             )}
-            {following ? ui.chat.projectSpace.followingFolder : ui.chat.projectSpace.followFolder}
+            {following ? ui.chat.unwatchThread : ui.chat.watchThread}
+          </Button>
+        ) : null}
+        {canQuietWatch ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={joinMutation.isPending}
+            aria-label={ui.chat.watchThread}
+            title={
+              card.kind === 'task'
+                ? ui.chat.projectSpace.readOnlyTaskAutoJoinHint
+                : ui.chat.projectSpace.readOnlyLetterAutoJoinHint
+            }
+            onClick={() => {
+              joinMutation.mutate(card.conversationId, {
+                onSuccess: () => toast.success(ui.chat.projectSpace.joinedDiscussionToast),
+                onError: () => toast.error(ui.chat.projectSpace.joinDiscussionError),
+              });
+            }}
+            className="shrink-0 text-xs text-muted-foreground"
+          >
+            <Eye className="size-4" strokeWidth={1.75} />
+            {ui.chat.watchThread}
           </Button>
         ) : null}
         <Button
           type="button"
           variant="ghost"
-          size="icon"
+          size="icon-sm"
           onClick={onClose}
           aria-label={ui.common.close}
           className="shrink-0 text-muted-foreground"

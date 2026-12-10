@@ -1,32 +1,80 @@
-import { ArrowDown, Megaphone, MessageSquare } from 'lucide-react';
-import { useEffect, useMemo, useRef } from 'react';
+import { ArrowDownIcon, ArrowUpIcon, Megaphone, MessageSquare } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ui, type ProjectFeedCard } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import { CountBadge } from '@nodus/ui/components/count-badge';
 import { Empty, EmptyDescription, EmptyTitle } from '@nodus/ui/components/empty';
 
+import { useFlashStore } from '../../../../shared/chat/jump-store.js';
 import { useProjectFeed } from '../../../../shared/chat/project-space-queries.js';
 import { hasAnyUnread } from '../../../../shared/chat/priority-count-badge.js';
 import { useFeedViewportRead } from '../../../../shared/chat/use-viewport-read.js';
 import { ProjectFeedCardView } from './project-feed-card.js';
+
+/** Направление стрелки навигации к ближайшей непрочитанной карточке «Ленты». */
+type UnreadFeedDirection = 'up' | 'down';
+
+/** Выбирает ближайшую к текущему экрану непрочитанную карточку и направление стрелки (канон #1297). */
+function pickNearestUnreadCard(
+  unreadCards: readonly ProjectFeedCard[],
+  activeCardId: string | null,
+  viewport: HTMLElement | null,
+): { card: ProjectFeedCard; direction: UnreadFeedDirection } | null {
+  if (unreadCards.length === 0) return null;
+  // Сначала важные (красные), затем остальные; если открыта одна из них — предпочитаем следующую.
+  const important = unreadCards.filter((c) => c.unread.important > 0);
+  const base = important.length > 0 ? important : unreadCards;
+  const others = activeCardId ? base.filter((c) => c.id !== activeCardId) : base;
+  const pool = others.length > 0 ? others : base;
+
+  const vpRect = viewport ? viewport.getBoundingClientRect() : null;
+  let best: { card: ProjectFeedCard; direction: UnreadFeedDirection; distance: number } | null =
+    null;
+
+  for (const card of pool) {
+    let direction: UnreadFeedDirection = 'up';
+    let distance = Number.POSITIVE_INFINITY;
+    const el = viewport?.querySelector<HTMLElement>(`[data-feed-card-id="${CSS.escape(card.id)}"]`);
+    if (el && vpRect) {
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom <= vpRect.top + 8) {
+        direction = 'up';
+        distance = vpRect.top - rect.bottom;
+      } else if (rect.top >= vpRect.bottom - 8) {
+        direction = 'down';
+        distance = rect.top - vpRect.bottom;
+      } else {
+        direction = 'up';
+        distance = 0;
+      }
+    }
+    if (!best || distance < best.distance) best = { card, direction, distance };
+  }
+
+  return best ? { card: best.card, direction: best.direction } : null;
+}
 
 /**
  * Общая «Лента» проекта (#456, В2):
  * - честная хронология активности снизу вверх (`ASC`), **без поля ввода**;
  * - 1 ветка = 1 компактная карточка `ProjectFeedCardView`;
  * - автопрочтение постов Канала (`channel_post` с `rootSeq`) через `useFeedViewportRead`;
- * - кнопка-стрелка перехода к ближайшей непрочитанной карточке (#1297).
+ * - кнопка-стрелка по центру снизу 1-в-1 с Каналом (#1297): динамическое направление `↑`/`↓`,
+ *   приоритет важных/красных, по клику прокрутка + вспышка `.message-flash` + открытие справа.
  */
 export function ProjectFeed({
   projectId,
   channelConversationId,
   activeCardId,
   onToggleDiscussion,
+  onOpenDiscussion,
   onSwitchTab,
 }: {
   projectId: string;
   channelConversationId: string | null;
   activeCardId: string | null;
   onToggleDiscussion: (card: ProjectFeedCard) => void;
+  onOpenDiscussion: (card: ProjectFeedCard) => void;
   onSwitchTab: (tab: 'channel' | 'general') => void;
 }) {
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -66,17 +114,50 @@ export function ProjectFeed({
     enabled: Boolean(channelConversationId) && channelPostRows.length > 0,
   });
 
-  const firstUnreadCard = useMemo(
-    () => cards.find((c) => c.isMember && c.following && hasAnyUnread(c.unread)) ?? null,
+  const unreadCards = useMemo(
+    () => cards.filter((c) => c.isMember && c.following && hasAnyUnread(c.unread)),
     [cards],
   );
+  const importantUnreadCount = useMemo(
+    () => unreadCards.filter((c) => c.unread.important > 0).length,
+    [unreadCards],
+  );
+  const [direction, setDirection] = useState<UnreadFeedDirection>('up');
+
+  const syncDirection = useCallback(() => {
+    const next = pickNearestUnreadCard(unreadCards, activeCardId, viewportRef.current);
+    if (next) setDirection(next.direction);
+  }, [activeCardId, unreadCards]);
+
+  useEffect(() => {
+    if (unreadCards.length === 0) return;
+    syncDirection();
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    let raf = 0;
+    const onScroll = () => {
+      if (raf !== 0) return;
+      raf = window.requestAnimationFrame(() => {
+        raf = 0;
+        syncDirection();
+      });
+    };
+    viewport.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      viewport.removeEventListener('scroll', onScroll);
+      if (raf !== 0) window.cancelAnimationFrame(raf);
+    };
+  }, [cards.length, syncDirection, unreadCards.length]);
 
   function jumpToUnread() {
-    if (!firstUnreadCard || !viewportRef.current) return;
-    const target = viewportRef.current.querySelector<HTMLElement>(
-      `[data-feed-card-id="${firstUnreadCard.id}"]`,
+    const target = pickNearestUnreadCard(unreadCards, activeCardId, viewportRef.current);
+    if (!target) return;
+    const el = viewportRef.current?.querySelector<HTMLElement>(
+      `[data-feed-card-id="${CSS.escape(target.card.id)}"]`,
     );
-    target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    useFlashStore.getState().flash(target.card.id);
+    onOpenDiscussion(target.card);
   }
 
   if (feedQuery.isLoading) {
@@ -115,15 +196,13 @@ export function ProjectFeed({
     );
   }
 
+  const badgeCount = importantUnreadCount > 0 ? importantUnreadCount : unreadCards.length;
+
   return (
     <div className="relative flex h-full min-h-0 flex-1 flex-col bg-chat-zone chat-wallpaper">
       <div
         ref={viewportRef}
-        className={
-          firstUnreadCard
-            ? 'flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-4 pt-4 pb-14'
-            : 'flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-4 py-4'
-        }
+        className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-4 py-4"
       >
         <div className="mt-auto flex flex-col gap-3">
           {feedQuery.hasNextPage ? (
@@ -150,17 +229,32 @@ export function ProjectFeed({
         </div>
       </div>
 
-      {firstUnreadCard ? (
+      {/* Единая с Чатом и Каналом (#1297) квадратная кнопка навигации в правом нижнем углу. */}
+      {unreadCards.length > 0 ? (
         <Button
           type="button"
-          variant="ghost"
-          size="sm"
-          onClick={jumpToUnread}
+          variant="secondary"
+          size="icon-sm"
+          data-slot="message-scroller-button"
+          data-mode="unread-feed"
+          data-direction={direction}
           aria-label={ui.chat.projectSpace.feedScrollToUnread}
-          className="absolute right-4 bottom-4 rounded-full border border-border bg-card shadow-sm hover:bg-accent"
+          title={ui.chat.projectSpace.feedScrollToUnread}
+          onClick={jumpToUnread}
+          className="absolute bottom-4 inset-e-4 border-border bg-background text-foreground shadow-sm transition-[translate,scale,opacity] duration-200 hover:bg-muted hover:text-foreground"
         >
-          <ArrowDown className="size-4" strokeWidth={1.75} />
-          {ui.chat.projectSpace.feedScrollToUnread}
+          {direction === 'up' ? <ArrowUpIcon /> : <ArrowDownIcon />}
+          <span className="sr-only">{ui.chat.projectSpace.feedScrollToUnread}</span>
+          <span
+            data-slot="feed-unread-badge"
+            className="absolute top-0 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2"
+          >
+            <CountBadge
+              count={badgeCount}
+              size="xs"
+              tone={importantUnreadCount > 0 ? 'danger' : 'bubble'}
+            />
+          </span>
         </Button>
       ) : null}
     </div>

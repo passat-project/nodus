@@ -6,9 +6,8 @@ import { PriorityCountBadge, hasAnyUnread } from './priority-count-badge.js';
 
 /**
  * Счётчик непрочитанного на вкладке топбара и мессенджера (#409, #456):
- * для вкладок мессенджера рендерит `PriorityCountBadge` (красный = только важные,
- * серый = обычные, точка = тихие); для прочих вкладок (например, «Новые» писем)
- * сохраняет числовой `CountBadge` (`dangerOutline`). Ноль не рендерится.
+ * единый стандарт со списком, рейкой и карточками — сплошной красный (`danger`)
+ * для важных, серый (`muted`) для обычных, точка для тихих. Ноль не рендерится.
  */
 export function TabUnreadBadge({
   count,
@@ -25,7 +24,7 @@ export function TabUnreadBadge({
       <PriorityCountBadge
         unread={unread}
         size="sm"
-        importantTone="dangerOutline"
+        importantTone="danger"
         className={cn('ml-1.5 shrink-0', className)}
       />
     );
@@ -34,7 +33,7 @@ export function TabUnreadBadge({
   return (
     <CountBadge
       count={count}
-      tone="dangerOutline"
+      tone="danger"
       size="sm"
       className={cn('ml-1.5 shrink-0', className)}
     />

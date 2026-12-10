@@ -1,4 +1,4 @@
-import { Bell, BellOff, Folder } from 'lucide-react';
+import { Eye, EyeOff, Folder } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ui, type ConversationListItem, type ProjectNodeChatRef } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -194,6 +194,7 @@ export function ProjectFoldersTab({
                   variant="ghost"
                   size="sm"
                   disabled={followMutation.isPending}
+                  aria-label={isFollowing ? ui.chat.unwatchThread : ui.chat.watchThread}
                   title={
                     isFollowing
                       ? ui.chat.projectSpace.unfollowFolderHint
@@ -208,13 +209,11 @@ export function ProjectFoldersTab({
                   className="shrink-0 text-xs text-muted-foreground"
                 >
                   {isFollowing ? (
-                    <Bell className="size-4 text-primary" strokeWidth={1.75} />
+                    <EyeOff className="size-4" strokeWidth={1.75} />
                   ) : (
-                    <BellOff className="size-4" strokeWidth={1.75} />
+                    <Eye className="size-4" strokeWidth={1.75} />
                   )}
-                  {isFollowing
-                    ? ui.chat.projectSpace.followingFolder
-                    : ui.chat.projectSpace.followFolder}
+                  {isFollowing ? ui.chat.unwatchThread : ui.chat.watchThread}
                 </Button>
               ) : null}
             </div>
