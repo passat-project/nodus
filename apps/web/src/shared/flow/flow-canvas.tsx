@@ -29,7 +29,7 @@ import { useSurfaceVisible } from '../lib/surface-visibility.js';
 import { AnyNode } from './any-node.js';
 import { FlowAutoFit } from './flow-autofit.js';
 import { FlowMarkers } from './flow-markers.js';
-import { FLOW_CANVAS_ARIA, snapToGuides, type SnapGuide } from './snap-guides.js';
+import { FLOW_CANVAS_ARIA, snapDraggedNode, type SnapGuide } from './snap-guides.js';
 import { StartNode } from './start-node.js';
 import { StatusNode } from './status-node.js';
 import { TransitionEdge } from './transition-edge.js';
@@ -208,25 +208,9 @@ function useSnapDrag(
   const [guides, setGuides] = useState<SnapGuide[]>([]);
   const zoomRef = useRef(1);
   const last = useRef<{ id: string; position: XYPosition } | null>(null);
-  const boxOf = (n: Node) => ({
-    x: n.position.x,
-    y: n.position.y,
-    w: n.measured?.width ?? n.width ?? 0,
-    h: n.measured?.height ?? n.height ?? 0,
-  });
 
   const drag: OnNodeDrag<Node> = (event, node, dragged) => {
-    const others = nodes
-      .filter(
-        (n) => n.id !== node.id && n.draggable !== false && !dragged.some((d) => d.id === n.id),
-      )
-      .map(boxOf)
-      .filter((b) => b.w > 0);
-    const snap = snapToGuides(
-      boxOf(node),
-      dragged.length > 1 ? [] : others,
-      SNAP_PX / (zoomRef.current || 1),
-    );
+    const snap = snapDraggedNode(node, nodes, dragged, SNAP_PX / (zoomRef.current || 1));
     const position = { x: snap.x, y: snap.y };
     last.current = { id: node.id, position };
     setGuides(snap.guides);
