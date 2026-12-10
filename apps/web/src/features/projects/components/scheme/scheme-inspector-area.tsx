@@ -161,6 +161,7 @@ export function SchemeInspectorHost({
     );
     return (
       <SchemeCardInspector
+        key={card.id}
         card={card}
         areas={scheme.areas}
         folderTree={folderTree}
@@ -200,6 +201,7 @@ export function SchemeInspectorHost({
     if (!edge) return null;
     return (
       <SchemeEdgeInspector
+        key={edge.id}
         edge={edge}
         cards={scheme.cards}
         areas={scheme.areas}
@@ -251,6 +253,7 @@ export function SchemeInspectorHost({
 
   return (
     <SchemeAreaOrMilestoneInspector
+      key={area ? `area:${area.id}` : `tr:${transition?.id ?? ''}`}
       area={area}
       folderTree={folderTree}
       transition={transition}

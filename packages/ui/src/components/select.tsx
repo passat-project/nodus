@@ -5,10 +5,25 @@ import { Select as SelectPrimitive } from 'radix-ui';
 
 import { cn } from '#lib/utils';
 import { useMobileSheetMode } from '#lib/use-mobile-sheet';
+import { useScopedOverlayOpen } from '#lib/overlay-scope';
 import { ChevronDownIcon, CheckIcon, ChevronUpIcon } from 'lucide-react';
 
-function Select({ ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
-  return <SelectPrimitive.Root data-slot="select" {...props} />;
+/** Выпадающий список Radix, автоматически закрывающийся при скрытии `OverlayScope`. */
+function Select({
+  open,
+  defaultOpen,
+  onOpenChange,
+  ...props
+}: React.ComponentProps<typeof SelectPrimitive.Root>) {
+  const scoped = useScopedOverlayOpen({ open, defaultOpen, onOpenChange });
+  return (
+    <SelectPrimitive.Root
+      data-slot="select"
+      open={scoped.open}
+      onOpenChange={scoped.onOpenChange}
+      {...props}
+    />
+  );
 }
 
 function SelectGroup({ className, ...props }: React.ComponentProps<typeof SelectPrimitive.Group>) {

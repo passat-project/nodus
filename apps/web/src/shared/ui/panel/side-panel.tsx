@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { NodeLabel } from '@nodus/ui/components/node-label';
+import { OverlayScope } from '@nodus/ui/lib/overlay-scope';
 import { cn } from '@nodus/ui/lib/utils';
 import { ArrowLeft, X } from 'lucide-react';
 
@@ -102,7 +103,7 @@ export function SidePanel({
           </Button>
         </div>
         <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-x-hidden overflow-y-auto p-4 *:min-w-0">
-          {children}
+          <OverlayScope active={open}>{children}</OverlayScope>
         </div>
       </aside>
     </div>
