@@ -102,6 +102,7 @@ export * from './projects/project-transitions.schemas.js';
 export * from './projects/folder-tree.schemas.js';
 export * from './projects/project-roles.schemas.js';
 export * from './projects/project-scheme.schemas.js';
+export * from './projects/project-scheme-layout.js';
 export * from './projects/project-scheme-api.schemas.js';
 export * from './projects/project-scheme-check.js';
 export * from './projects/ancestor-field-key.js';

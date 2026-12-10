@@ -3,11 +3,12 @@ import {
   type FlowHandleId,
   type ProjectSchemeDocument,
   type ProjectSchemeEdge,
-  type PublishWorkflowResult,
   type WorkflowDocument,
 } from '@nodus/contracts';
 
-import { applyCardPositionWithAreaFit } from './scheme-area-geometry.js';
+import { applyCardPositionWithAreaFit, type AreaFitOptions } from './scheme-area-geometry.js';
+
+export { patchSchemeEdgeLayout, remapSchemeTempWorkflowIds } from './scheme-edge-layout.js';
 
 /** Извлекает валидный идентификатор порта статуса (`t1..l3`), иначе `undefined`. */
 export function parseSchemeStageHandle(
@@ -71,10 +72,7 @@ export function applySchemeNodePosition(
   scheme: ProjectSchemeDocument,
   nodeId: string,
   pos: { x: number; y: number },
-  options?: {
-    expandedCardIds?: ReadonlySet<string>;
-    stageCountByTypeId?: ReadonlyMap<string, number>;
-  },
+  options?: AreaFitOptions,
 ): ProjectSchemeDocument | null {
   if (nodeId.startsWith('area:')) {
     const areaId = nodeId.slice(5);
@@ -236,33 +234,6 @@ export function reconnectSchemeEdge(params: {
   };
 }
 
-/** Обновляет геометрию оформления связи схемы (`labelT`, `shift`, `offset`). */
-export function patchSchemeEdgeLayout(
-  scheme: ProjectSchemeDocument,
-  edgeId: string,
-  patch: { labelT?: number; shift?: number | null; offset?: number | null },
-): ProjectSchemeDocument {
-  return {
-    ...scheme,
-    edges: scheme.edges.map((e) => {
-      if (e.id !== edgeId) return e;
-      const next = { ...e };
-      if (patch.labelT !== undefined) {
-        next.labelT = Math.max(0, Math.min(1, Math.round(patch.labelT * 1000) / 1000));
-      }
-      if (patch.shift !== undefined) {
-        if (patch.shift === null) delete next.shift;
-        else next.shift = Math.max(-2000, Math.min(2000, Math.round(patch.shift)));
-      }
-      if (patch.offset !== undefined) {
-        if (patch.offset === null) delete next.offset;
-        else next.offset = Math.max(0, Math.min(400, Math.round(patch.offset)));
-      }
-      return next;
-    }),
-  };
-}
-
 /** Обратная обёртка для тестов: соединение двух карточек на холсте. */
 export function buildConnectedCardEdge(
   sourceNodeId: string | null,
@@ -289,39 +260,6 @@ export function resolveSchemeEdgeSelection(
   if (edgeId.startsWith('edge:')) return { kind: 'edge', id: edgeId.slice(5) };
   if (workflow?.transitions.some((t) => t.id === edgeId)) return { kind: 'transition', id: edgeId };
   return null;
-}
-
-/**
- * Переписывает временные `new:*` ссылки маршрута (`stageId`, `transitionId`, `actionId`)
- * в связях и вехах схемы на реальные UUID, созданные при публикации маршрута (ADR-0065 п. 4).
- */
-export function remapSchemeTempWorkflowIds(
-  scheme: ProjectSchemeDocument,
-  createdIds: PublishWorkflowResult['createdIds'],
-): ProjectSchemeDocument {
-  if (!createdIds) return scheme;
-  const st = (id: string) => createdIds.stages[id] ?? id;
-  const tr = (id: string) => createdIds.transitions[id] ?? id;
-  const act = (id: string) => createdIds.actions[id] ?? id;
-  return {
-    ...scheme,
-    edges: scheme.edges.map((edge) => {
-      const source =
-        edge.source.kind === 'project_stage'
-          ? { ...edge.source, stageId: st(edge.source.stageId) }
-          : edge.source.kind === 'project_transition'
-            ? { ...edge.source, transitionId: tr(edge.source.transitionId) }
-            : edge.source.kind === 'project_action'
-              ? { ...edge.source, actionId: act(edge.source.actionId) }
-              : edge.source;
-      const target =
-        edge.target.kind === 'project_transition'
-          ? { ...edge.target, transitionId: tr(edge.target.transitionId) }
-          : edge.target;
-      return { ...edge, source, target };
-    }),
-    milestones: scheme.milestones.map((m) => ({ ...m, transitionId: tr(m.transitionId) })),
-  };
 }
 
 /**

@@ -1,8 +1,12 @@
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import {
+  extractProjectSchemeLayoutPatch,
+  mergeProjectSchemeLayout,
   Permission,
   PROJECT_SCHEME_LIMITS,
+  projectSchemeStructureKey,
   type ProjectSchemeDocument,
   ui,
 } from '@nodus/contracts';
@@ -21,10 +25,15 @@ import { useNodeKinds } from '../../../../shared/api/node-kinds.js';
 import { useAliveProcessTypes } from '../../../../shared/api/process-types-api.js';
 import { useAuthStore } from '../../../../shared/auth-store.js';
 import {
+  saveProjectInstanceSchemeLayout,
   useProjectInstanceScheme,
   useUpdateProjectInstanceScheme,
 } from '../../api/project-scheme.js';
 import { ProjectSchemeEditor } from './project-scheme-editor.js';
+import {
+  patchProjectInstanceSchemeInCache,
+  useSchemeLayoutAutosave,
+} from './use-scheme-layout-autosave.js';
 
 /**
  * Большое окно редактора схемы идущего проекта (#38 п.15):
@@ -42,6 +51,7 @@ export function ProjectSchemeDialog({
   onClose: () => void;
 }) {
   const s = ui.projectScheme.scheme.instanceEditor;
+  const queryClient = useQueryClient();
   const schemeQuery = useProjectInstanceScheme(projectId, open);
   const kindsQuery = useNodeKinds();
   const processTypesQuery = useAliveProcessTypes();
@@ -55,20 +65,59 @@ export function ProjectSchemeDialog({
     [data],
   );
   const [draft, setDraft] = useState<ProjectSchemeDocument | null>(null);
+  const [savedBaseline, setSavedBaseline] = useState<ProjectSchemeDocument | null>(null);
   const [syncedKey, setSyncedKey] = useState('');
   const [reason, setReason] = useState('');
   const [errorCount, setErrorCount] = useState(0);
   const submittingRef = useRef(false);
 
   if (data && serverKey !== syncedKey) {
+    const sameProject = syncedKey.startsWith(`${data.projectId}:`);
+    const structUntouched =
+      sameProject &&
+      draft !== null &&
+      savedBaseline !== null &&
+      projectSchemeStructureKey(draft) === projectSchemeStructureKey(savedBaseline);
     setSyncedKey(serverKey);
-    setDraft(data.scheme);
-    setReason('');
+    setSavedBaseline(data.scheme);
+    if (!sameProject || !draft) {
+      setDraft(data.scheme);
+      setReason('');
+    } else if (structUntouched) {
+      const pendingPatch = extractProjectSchemeLayoutPatch(draft, savedBaseline!);
+      setDraft(pendingPatch ? mergeProjectSchemeLayout(data.scheme, pendingPatch) : data.scheme);
+    }
   }
 
   const activeScheme = draft ?? data?.scheme ?? null;
+  const baseline = savedBaseline ?? data?.scheme ?? null;
+  const saveLayout = useCallback(
+    (patch: Parameters<typeof saveProjectInstanceSchemeLayout>[1]) =>
+      saveProjectInstanceSchemeLayout(projectId, patch),
+    [projectId],
+  );
+  const handleLayoutSaved = useCallback(
+    (nextScheme: ProjectSchemeDocument) => {
+      setSavedBaseline(nextScheme);
+      setSyncedKey(`${projectId}:${JSON.stringify(nextScheme)}`);
+      patchProjectInstanceSchemeInCache(queryClient, projectId, nextScheme);
+    },
+    [queryClient, projectId],
+  );
+  const { cancelPending: cancelPendingLayout } = useSchemeLayoutAutosave({
+    scopeKey: `project:${projectId}`,
+    enabled: Boolean(open && data?.canEdit),
+    draft: activeScheme,
+    baseline,
+    save: saveLayout,
+    onSaved: handleLayoutSaved,
+  });
+
   const dirty = Boolean(
-    data && activeScheme && `${data.projectId}:${JSON.stringify(activeScheme)}` !== serverKey,
+    data &&
+    activeScheme &&
+    baseline &&
+    projectSchemeStructureKey(activeScheme) !== projectSchemeStructureKey(baseline),
   );
   const reasonValid = reason.trim().length >= PROJECT_SCHEME_LIMITS.reasonMin;
   const canSave = Boolean(
@@ -83,6 +132,7 @@ export function ProjectSchemeDialog({
   /** Сохраняет изменения схемы этого проекта с указанной причиной (защита от двойного клика). */
   function handleSave() {
     if (!canSave || !activeScheme || submittingRef.current) return;
+    cancelPendingLayout();
     submittingRef.current = true;
     saveScheme.mutate(
       {

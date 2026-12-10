@@ -67,6 +67,9 @@ export function ProcessTypeCreateDialog({
   );
   /** Основа письма: выбранная копия или первый тип направления. */
   const letterBaseId = base.kind === 'copy' ? base.typeId : (baseTypes[0]?.id ?? null);
+  /** Выбранное значение списка основы: для задач доступен режим «Простой», для писем — копия. */
+  const selectedBaseValue =
+    category === 'letter' ? (letterBaseId ?? '') : base.kind === 'copy' ? base.typeId : 'simple';
   const trimmed = name.trim();
   const taken = baseTypes.some((t) => t.name.toLowerCase() === trimmed.toLowerCase());
 
@@ -219,7 +222,7 @@ export function ProcessTypeCreateDialog({
               <span className="text-xs text-muted-foreground">{ui.automation.letterBaseHint}</span>
             ) : null}
             <Select
-              value={letterBaseId ?? 'simple'}
+              value={selectedBaseValue}
               onValueChange={(value) =>
                 setBase(value === 'simple' ? { kind: 'simple' } : { kind: 'copy', typeId: value })
               }

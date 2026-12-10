@@ -3,6 +3,7 @@ import { DropdownMenu as DropdownMenuPrimitive } from 'radix-ui';
 
 import { cn } from '#lib/utils';
 import { useMobileSheetMode } from '#lib/use-mobile-sheet';
+import { useOverlayScopeActive } from '#lib/overlay-scope';
 import { CheckIcon, ChevronRightIcon } from 'lucide-react';
 
 /** Активное выпадающее меню верхнего уровня: внутри слайдер-карточек с
@@ -28,9 +29,11 @@ export function DropdownMenu({
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
   const idRef = React.useRef<symbol | null>(null);
   if (!idRef.current) idRef.current = Symbol('dropdown-menu');
+  const scopeActive = useOverlayScopeActive();
   const isControlled = open !== undefined;
   const [internalOpen, setInternalOpen] = React.useState(defaultOpen ?? false);
   const currentOpen = isControlled ? open : internalOpen;
+  const effectiveOpen = scopeActive ? currentOpen : false;
   const onOpenChangeRef = React.useRef(onOpenChange);
   onOpenChangeRef.current = onOpenChange;
 
@@ -40,13 +43,19 @@ export function DropdownMenu({
   }, [isControlled]);
 
   React.useEffect(() => {
+    if (scopeActive || !currentOpen) return;
+    closeSelf();
+  }, [scopeActive, currentOpen, closeSelf]);
+
+  React.useEffect(() => {
     const id = idRef.current!;
-    syncActiveMenu(id, currentOpen, closeSelf);
+    syncActiveMenu(id, effectiveOpen, closeSelf);
     return () => syncActiveMenu(id, false, closeSelf);
-  }, [currentOpen, closeSelf]);
+  }, [effectiveOpen, closeSelf]);
 
   const handleOpenChange = React.useCallback(
     (next: boolean) => {
+      if (next && !scopeActive) return;
       if (isControlled) {
         // Для controlled-меню не записываем себя до подтверждения родителем —
         // только закрываем чужое открытое меню, а регистрация пройдёт в эффекте.
@@ -57,13 +66,13 @@ export function DropdownMenu({
       }
       onOpenChangeRef.current?.(next);
     },
-    [isControlled, closeSelf],
+    [scopeActive, isControlled, closeSelf],
   );
 
   return (
     <DropdownMenuPrimitive.Root
       data-slot="dropdown-menu"
-      open={currentOpen}
+      open={effectiveOpen}
       onOpenChange={handleOpenChange}
       {...props}
     />

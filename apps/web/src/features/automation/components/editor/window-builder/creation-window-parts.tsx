@@ -199,71 +199,69 @@ export function CreationFixedRows({
   const hidden = !isLetter && hideTitle;
   return (
     <div className="flex min-w-0 flex-col gap-3 px-2" title={b.fixedRow}>
-      <div className="flex min-w-0 items-center gap-1">
-        <span
-          className={cn(
-            'flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border border-input px-2.5 text-body-lg text-muted-foreground dark:bg-transparent',
-            hidden && 'border-dashed bg-muted/30',
-          )}
-        >
-          <span className="min-w-0 flex-1 truncate">
-            {isLetter
-              ? ui.letters.fields.subject
-              : hidden
-                ? b.titleAutoPlaceholder
-                : ui.taskCreate.titlePlaceholder}
-          </span>
-          {hidden ? (
-            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-              {b.badgeHidden}
-            </span>
-          ) : null}
-          {titleFormula ? (
-            <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
-              {b.badgeFormula}
-            </span>
-          ) : null}
-        </span>
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              className="shrink-0 text-muted-foreground"
-              aria-label={b.titleFormula}
-              title={b.titleFormula}
-            >
-              <Settings2 className="size-3.5" strokeWidth={1.75} />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent align="end" className="w-80 space-y-3">
-            {!isLetter && onHideTitle ? (
-              <SwitchRow
-                title={b.hideTitle}
-                hint={b.hideTitleHint}
-                checked={hideTitle}
-                disabled={readOnly}
-                onChange={onHideTitle}
-              />
+      {/* Единообразный заголовок сверху над полем названия (как у типа, описания и атрибутов). */}
+      <div className="flex min-w-0 flex-col gap-1.5">
+        <NodeLabel label={isLetter ? ui.letters.fields.subject : ui.taskCreate.titlePlaceholder} />
+        <div className="flex min-w-0 items-center gap-1">
+          <span
+            className={cn(
+              'flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-input px-2.5 text-sm text-muted-foreground dark:bg-transparent',
+              hidden && 'border-dashed bg-muted/30',
+            )}
+          >
+            <span className="min-w-0 flex-1 truncate">{hidden ? b.titleAutoPlaceholder : ''}</span>
+            {hidden ? (
+              <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                {b.badgeHidden}
+              </span>
             ) : null}
-            <PanelField
-              label={b.titleFormula}
-              hint={hidden ? b.titleFormulaAutoHint : b.titleFormulaHint}
-            >
-              <TypeFormulaControl
-                hostKind={hostKind}
-                targetType="text"
-                label={isLetter ? ui.letters.fields.subject : b.systemLabels.title}
-                ownDefinitions={ownDefinitions}
-                value={titleFormula}
-                readOnly={readOnly}
-                allowRelated
-                onChange={onChange}
-              />
-            </PanelField>
-          </PopoverContent>
-        </Popover>
+            {titleFormula ? (
+              <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+                {b.badgeFormula}
+              </span>
+            ) : null}
+          </span>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="shrink-0 text-muted-foreground"
+                aria-label={b.titleFormula}
+                title={b.titleFormula}
+              >
+                <Settings2 className="size-3.5" strokeWidth={1.75} />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-80 space-y-3">
+              {!isLetter && onHideTitle ? (
+                <SwitchRow
+                  title={b.hideTitle}
+                  hint={b.hideTitleHint}
+                  checked={hideTitle}
+                  disabled={readOnly}
+                  onChange={onHideTitle}
+                />
+              ) : null}
+              <PanelField
+                label={b.titleFormula}
+                hint={hidden ? b.titleFormulaAutoHint : b.titleFormulaHint}
+              >
+                <TypeFormulaControl
+                  hostKind={hostKind}
+                  targetType="text"
+                  label={isLetter ? ui.letters.fields.subject : b.systemLabels.title}
+                  ownDefinitions={ownDefinitions}
+                  value={titleFormula}
+                  readOnly={readOnly}
+                  allowRelated
+                  onChange={onChange}
+                />
+              </PanelField>
+            </PopoverContent>
+          </Popover>
+        </div>
       </div>
       <div className="flex min-w-0 flex-col gap-1.5">
         <NodeLabel label={isLetter ? ui.letters.fields.type : ui.taskCreate.typeLabel} />

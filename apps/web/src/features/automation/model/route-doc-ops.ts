@@ -1,4 +1,5 @@
 import type {
+  FlowEdgeCurve,
   FlowHandleId,
   FlowPoint,
   TransitionDisplay,
@@ -156,11 +157,12 @@ export function reconnect(
   const transitions = doc.transitions.map((t) =>
     t.id === id ? { ...t, fromStageId: from, toStageId: connection.target } : t,
   );
-  // Ручной сдвиг участка относился к прежней форме стрелки — сбрасывается.
+  // Ручной сдвиг участка и waypoints относились к прежней форме стрелки — сбрасываются.
   return withTransitionLayout({ ...doc, transitions }, id, {
     ...(any ? {} : { sourceHandle: connection.sourceHandle }),
     targetHandle: connection.targetHandle,
     shift: undefined,
+    waypoints: undefined,
   });
 }
 
@@ -175,6 +177,37 @@ export function setEdgeBend(
   value: number | null,
 ): WorkflowDraftDocument {
   return withTransitionLayout(doc, id, { [param]: value === null ? undefined : Math.round(value) });
+}
+
+/**
+ * Ручные изломы ломаной стрелки (#1378): сохраняет округлённые вершины `waypoints`
+ * либо при `null` сбрасывает всю ручную геометрию (`waypoints`, `shift`, `offset`) в авто.
+ */
+export function setEdgeWaypoints(
+  doc: WorkflowDraftDocument,
+  id: string,
+  waypoints: readonly FlowPoint[] | null,
+): WorkflowDraftDocument {
+  if (waypoints === null) {
+    return withTransitionLayout(doc, id, {
+      waypoints: undefined,
+      shift: undefined,
+      offset: undefined,
+    });
+  }
+  const clean = waypoints.slice(0, 20).map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) }));
+  return withTransitionLayout(doc, id, {
+    waypoints: clean.length > 0 ? clean : undefined,
+  });
+}
+
+/** Режим отображения линии стрелки (`orthogonal` по умолчанию / `bezier` — плавная дуга, #1389). */
+export function setEdgeCurve(
+  doc: WorkflowDraftDocument,
+  id: string,
+  curve: FlowEdgeCurve,
+): WorkflowDraftDocument {
+  return withTransitionLayout(doc, id, { curve: curve === 'bezier' ? 'bezier' : undefined });
 }
 
 /** «Можно перейти из любого статуса»: вкл — кнопка с именем статуса, выкл —

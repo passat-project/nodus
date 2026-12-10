@@ -191,6 +191,7 @@ export function SchemeLayerInspector({
         <SchemeContextMenuHost
           menu={contextMenu}
           scheme={scheme}
+          folderTree={folderTree}
           editingAreaId={editingAreaId ?? null}
           protectedAreaIds={protectedAreaIds}
           firedCardIds={firedCardIds}

@@ -48,6 +48,7 @@ export function freezeLayout(
     }
     const endsKept = (t.fromStageId === null || keep.sourceHandle) && keep.targetHandle;
     if (endsKept && pinned.offset !== undefined) keep.offset = pinned.offset;
+    if (endsKept && pinned.waypoints !== undefined) keep.waypoints = pinned.waypoints;
     if (pinned.labelT !== undefined) keep.labelT = pinned.labelT;
     transitions[t.id] = { ...keep, ...layout.transitions[t.id] };
   }

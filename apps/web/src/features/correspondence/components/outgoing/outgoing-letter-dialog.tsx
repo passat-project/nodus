@@ -33,6 +33,7 @@ import {
 } from '@nodus/ui/components/select';
 
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
+import { FormFieldShell } from '../../../../shared/forms/form-grid.js';
 import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
 import { useCreateOutgoingLetter } from '../../api/letters-outgoing-mutations.js';
 import { useLetterTypes } from '../../api/letters-queries.js';
@@ -203,10 +204,7 @@ export function OutgoingLetterDialog({
             className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-x-hidden overflow-y-auto px-1 pt-0.5 pb-2.5"
           >
             {outgoingTypes.length > 1 ? (
-              <div className="flex flex-col gap-1">
-                <label className="text-xs font-medium text-muted-foreground">
-                  {ui.letters.fields.type}
-                </label>
+              <FormFieldShell label={ui.letters.fields.type}>
                 <Select
                   value={activeType?.id ?? ''}
                   disabled={submitting}
@@ -223,23 +221,20 @@ export function OutgoingLetterDialog({
                     ))}
                   </SelectContent>
                 </Select>
-              </div>
+              </FormFieldShell>
             ) : null}
 
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-medium text-muted-foreground">
-                {ui.letters.fields.subject}
-                <span className="ml-0.5 text-primary">*</span>
-              </label>
+            <FormFieldShell label={ui.letters.fields.subject} required>
               <Input
                 autoFocus={!isMobile}
                 value={subject}
                 disabled={submitting}
                 onChange={(e) => setSubject(e.target.value)}
                 placeholder={t.subjectPlaceholder}
+                aria-label={ui.letters.fields.subject}
                 className="h-8 text-sm"
               />
-            </div>
+            </FormFieldShell>
 
             <OutgoingDialogFields
               visibleSlots={visibleSlots}

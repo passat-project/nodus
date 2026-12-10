@@ -1,10 +1,18 @@
-import { useEffect } from 'react';
-import { ChevronDown, ChevronRight, ExternalLink, Pencil, Power, Trash2 } from 'lucide-react';
-import type { ProjectSchemeDocument } from '@nodus/contracts';
+import { useEffect, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  FolderInput,
+  FolderOutput,
+  Pencil,
+  Power,
+  Trash2,
+} from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { deleteSchemeAreas } from './scheme-area-geometry.js';
+export { SchemeContextMenuHost } from './scheme-context-menu-host.js';
 
 /** Контекст открытого ПКМ-меню на холсте схемы проекта. */
 export interface SchemeContextMenuState {
@@ -26,21 +34,26 @@ interface MenuItemDef {
 
 /**
  * Контекстное меню по ПКМ для областей и карточек на холсте схемы проекта:
- * позволяет редактировать карточки области, сворачивать/разворачивать, удалять область/карточку
- * и открывать маршрут типа задачи в едином стиле Nodus (`bg-popover`).
+ * редактирование/сворачивание/удаление области, открытие типа задачи, перенос
+ * карточки в папку через выпадающее подменю справа со скроллом или вывод из папки
+ * (#1377), включение/удаление карточки.
  */
 export function SchemeCanvasContextMenu({
   menu,
   areaCollapsed,
   areaEditing,
   cardEnabled,
+  cardAreaId,
+  availableAreas,
   canDelete,
+  canMoveCard = true,
   canOpenTaskType,
   readOnly,
   onToggleEditArea,
   onToggleCollapseArea,
   onDeleteArea,
   onOpenTaskType,
+  onMoveCardToArea,
   onToggleCardEnabled,
   onDeleteCard,
   onClose,
@@ -49,18 +62,25 @@ export function SchemeCanvasContextMenu({
   areaCollapsed?: boolean;
   areaEditing?: boolean;
   cardEnabled?: boolean;
+  cardAreaId?: string | null;
+  availableAreas?: readonly { id: string; name: string }[];
   canDelete: boolean;
+  canMoveCard?: boolean;
   canOpenTaskType: boolean;
   readOnly: boolean;
   onToggleEditArea?: () => void;
   onToggleCollapseArea?: () => void;
   onDeleteArea?: () => void;
   onOpenTaskType?: () => void;
+  onMoveCardToArea?: (targetAreaId: string | null) => void;
   onToggleCardEnabled?: () => void;
   onDeleteCard?: () => void;
   onClose: () => void;
 }) {
+  const [foldersSubmenuOpen, setFoldersSubmenuOpen] = useState(false);
+
   useEffect(() => {
+    setFoldersSubmenuOpen(false);
     if (!menu) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -76,8 +96,17 @@ export function SchemeCanvasContextMenu({
 
   if (!menu) return null;
   const s = ui.projectScheme.scheme;
+  const targetAreas =
+    menu.kind === 'card' && !readOnly && canMoveCard && onMoveCardToArea
+      ? (availableAreas ?? []).filter((a) => a.id !== cardAreaId)
+      : [];
 
-  const items: MenuItemDef[] =
+  const menuLeft = Math.min(menu.x, window.innerWidth - 240);
+  const menuTop = Math.min(menu.y, window.innerHeight - 240);
+  // Если справа мало места — раскрываем подменю папок влево, чтобы оно не уходило за экран.
+  const openSubmenuLeft = menuLeft + 230 + 230 > window.innerWidth;
+
+  const items: (MenuItemDef | { kind: 'folders_submenu'; id: string; label: string })[] =
     menu.kind === 'area'
       ? [
           ...(!readOnly && !areaCollapsed && onToggleEditArea
@@ -128,6 +157,25 @@ export function SchemeCanvasContextMenu({
                 },
               ]
             : []),
+          ...(!readOnly && canMoveCard && onMoveCardToArea && cardAreaId
+            ? [
+                {
+                  id: 'remove-from-area',
+                  label: s.removeCardFromArea,
+                  icon: <FolderOutput className="size-4" strokeWidth={1.75} />,
+                  onSelect: () => onMoveCardToArea(null),
+                },
+              ]
+            : []),
+          ...(targetAreas.length > 0
+            ? [
+                {
+                  kind: 'folders_submenu' as const,
+                  id: 'move-to-area-submenu',
+                  label: cardAreaId ? s.moveCardToAreaMenu : s.addCardToAreaMenu,
+                },
+              ]
+            : []),
           ...(!readOnly && onToggleCardEnabled
             ? [
                 {
@@ -157,136 +205,94 @@ export function SchemeCanvasContextMenu({
   return (
     <div
       role="menu"
-      style={{
-        position: 'fixed',
-        left: Math.min(menu.x, window.innerWidth - 240),
-        top: Math.min(menu.y, window.innerHeight - 180),
-      }}
+      style={{ position: 'fixed', left: menuLeft, top: menuTop }}
       onPointerDown={(e) => e.stopPropagation()}
       className="z-[70] flex min-w-[210px] flex-col rounded-xl bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10"
     >
-      {items.map((item) => (
-        <button
-          key={item.id}
-          type="button"
-          role="menuitem"
-          disabled={item.disabled}
-          onClick={() => {
-            if (item.disabled) return;
-            item.onSelect();
-            onClose();
-          }}
-          className={cn(
-            'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors outline-none',
-            item.disabled
-              ? 'cursor-default opacity-45'
-              : item.destructive
-                ? 'cursor-pointer text-danger hover:bg-danger/10'
-                : 'cursor-pointer text-foreground hover:bg-accent',
-          )}
-        >
-          <span className="shrink-0">{item.icon}</span>
-          <span className="whitespace-nowrap">{item.label}</span>
-        </button>
-      ))}
+      {items.map((item) => {
+        if ('kind' in item) {
+          return (
+            <div
+              key={item.id}
+              className="relative"
+              onMouseEnter={() => setFoldersSubmenuOpen(true)}
+            >
+              <button
+                type="button"
+                role="menuitem"
+                aria-haspopup="menu"
+                aria-expanded={foldersSubmenuOpen}
+                onClick={() => setFoldersSubmenuOpen((prev) => !prev)}
+                className={cn(
+                  'flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm text-foreground transition-colors outline-none hover:bg-accent',
+                  foldersSubmenuOpen && 'bg-accent',
+                )}
+              >
+                <span className="shrink-0">
+                  <FolderInput className="size-4" strokeWidth={1.75} />
+                </span>
+                <span className="flex-1 whitespace-nowrap">{item.label}</span>
+                <ChevronRight
+                  className="size-4 shrink-0 text-muted-foreground"
+                  strokeWidth={1.75}
+                />
+              </button>
+              {foldersSubmenuOpen ? (
+                <div
+                  role="menu"
+                  aria-label={item.label}
+                  className={cn(
+                    'absolute top-0 z-[71] flex max-h-60 min-w-[210px] max-w-[280px] flex-col overflow-x-hidden overflow-y-auto rounded-xl bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10',
+                    openSubmenuLeft ? 'right-full mr-1' : 'left-full ml-1',
+                  )}
+                >
+                  {targetAreas.map((area) => (
+                    <button
+                      key={area.id}
+                      type="button"
+                      role="menuitem"
+                      title={area.name}
+                      onClick={() => {
+                        onMoveCardToArea?.(area.id);
+                        onClose();
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm text-foreground transition-colors outline-none hover:bg-accent"
+                    >
+                      <span className="min-w-0 flex-1 truncate">{area.name}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          );
+        }
+
+        return (
+          <button
+            key={item.id}
+            type="button"
+            role="menuitem"
+            disabled={item.disabled}
+            onMouseEnter={() => setFoldersSubmenuOpen(false)}
+            onClick={() => {
+              if (item.disabled) return;
+              item.onSelect();
+              onClose();
+            }}
+            className={cn(
+              'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors outline-none',
+              item.disabled
+                ? 'cursor-default opacity-45'
+                : item.destructive
+                  ? 'cursor-pointer text-danger hover:bg-danger/10'
+                  : 'cursor-pointer text-foreground hover:bg-accent',
+            )}
+          >
+            <span className="shrink-0">{item.icon}</span>
+            <span className="whitespace-nowrap">{item.label}</span>
+          </button>
+        );
+      })}
     </div>
-  );
-}
-
-/** Обёртка контекстного меню ПКМ, подключённая к состоянию `ProjectSchemeDocument`. */
-export function SchemeContextMenuHost({
-  menu,
-  scheme,
-  editingAreaId,
-  protectedAreaIds,
-  firedCardIds,
-  firedEdgeIds,
-  readOnly,
-  canManageWorkflow,
-  onChange,
-  onToggleCollapseArea,
-  onToggleEditArea,
-  onOpenTaskType,
-  onCloseSelection,
-  onClose,
-}: {
-  menu: SchemeContextMenuState | null;
-  scheme: ProjectSchemeDocument;
-  editingAreaId: string | null;
-  protectedAreaIds?: ReadonlySet<string>;
-  firedCardIds?: readonly string[];
-  firedEdgeIds?: readonly string[];
-  readOnly: boolean;
-  canManageWorkflow: boolean;
-  onChange: (next: ProjectSchemeDocument) => void;
-  onToggleCollapseArea: (areaId: string) => void;
-  onToggleEditArea: (areaId: string) => void;
-  onOpenTaskType: (typeId: string) => void;
-  onCloseSelection: () => void;
-  onClose: () => void;
-}) {
-  if (!menu) return null;
-  const area = menu.kind === 'area' ? scheme.areas.find((a) => a.id === menu.id) : undefined;
-  const card = menu.kind === 'card' ? scheme.cards.find((c) => c.id === menu.id) : undefined;
-  const cardProtected =
-    Boolean(card) &&
-    ((firedCardIds?.includes(card!.id) ?? false) ||
-      scheme.edges.some(
-        (e) =>
-          (firedEdgeIds?.includes(e.id) ?? false) &&
-          ((e.source.kind === 'card' && e.source.cardId === card!.id) ||
-            (e.target.kind === 'card' && e.target.cardId === card!.id)),
-      ));
-  const areaProtected = Boolean(area) && (protectedAreaIds?.has(area!.id) ?? false);
-
-  return (
-    <SchemeCanvasContextMenu
-      menu={menu}
-      areaCollapsed={area?.collapsed}
-      areaEditing={Boolean(area && editingAreaId === area.id)}
-      cardEnabled={card ? card.enabled !== false : undefined}
-      canDelete={menu.kind === 'area' ? !areaProtected : !cardProtected}
-      canOpenTaskType={canManageWorkflow && Boolean(card)}
-      readOnly={readOnly}
-      onToggleEditArea={area ? () => onToggleEditArea(area.id) : undefined}
-      onToggleCollapseArea={area ? () => onToggleCollapseArea(area.id) : undefined}
-      onDeleteArea={
-        area && !areaProtected
-          ? () => {
-              onChange(deleteSchemeAreas(scheme, new Set([area.id]), protectedAreaIds));
-              onCloseSelection();
-            }
-          : undefined
-      }
-      onOpenTaskType={card ? () => onOpenTaskType(card.typeId) : undefined}
-      onToggleCardEnabled={
-        card
-          ? () =>
-              onChange({
-                ...scheme,
-                cards: scheme.cards.map((c) =>
-                  c.id === card.id ? { ...c, enabled: c.enabled === false } : c,
-                ),
-              })
-          : undefined
-      }
-      onDeleteCard={
-        card && !cardProtected
-          ? () => {
-              onChange({
-                ...scheme,
-                cards: scheme.cards.filter((c) => c.id !== card.id),
-                edges: scheme.edges.filter(
-                  (e) =>
-                    !(e.source.kind === 'card' && e.source.cardId === card.id) &&
-                    !(e.target.kind === 'card' && e.target.cardId === card.id),
-                ),
-              });
-              onCloseSelection();
-            }
-          : undefined
-      }
-      onClose={onClose}
-    />
   );
 }

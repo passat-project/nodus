@@ -8,7 +8,9 @@ import {
   type ProcessType,
   type ProjectInstanceSchemeResponse,
   type ProjectSchemeDocument,
+  type ProjectSchemeLayoutPatch,
   type ProjectSchemeUsageResponse,
+  type SaveProjectSchemeLayoutResult,
   type SchemeTaskTypeFacts,
   type StageColor,
   type TaskSystemState,
@@ -37,6 +39,28 @@ export function useProjectInstanceScheme(projectId: string | null | undefined, e
     enabled: Boolean(projectId) && enabled,
     staleTime: 10_000,
   });
+}
+
+/** Сохранение визуальной раскладки схемы типа проекта без публикации (`PUT /projects/types/:id/scheme/layout`, #1376). */
+export function saveProjectTypeSchemeLayout(
+  typeId: string,
+  patch: ProjectSchemeLayoutPatch,
+): Promise<SaveProjectSchemeLayoutResult> {
+  return api<SaveProjectSchemeLayoutResult>(
+    `/projects/types/${encodeURIComponent(typeId)}/scheme/layout`,
+    { method: 'PUT', body: patch },
+  );
+}
+
+/** Сохранение визуальной раскладки схемы идущего проекта без причины (`PUT /projects/:id/scheme/layout`, #1376). */
+export function saveProjectInstanceSchemeLayout(
+  projectId: string,
+  patch: ProjectSchemeLayoutPatch,
+): Promise<SaveProjectSchemeLayoutResult> {
+  return api<SaveProjectSchemeLayoutResult>(
+    `/projects/${encodeURIComponent(projectId)}/scheme/layout`,
+    { method: 'PUT', body: patch },
+  );
 }
 
 /** Сохранение схемы идущего проекта с обязательной причиной (`PUT /projects/:id/scheme`). */

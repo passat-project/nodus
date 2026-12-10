@@ -141,7 +141,8 @@ export function resolveRoute(
     if (!h || !a || !b) continue;
     ends.set(input.id, `${a.x},${a.y},${h.sourceHandle}|${b.x},${b.y},${h.targetHandle}`);
     const s = spread.get(input.id) ?? { offset: U_BASE, shift: 0 };
-    paths.set(input.id, edgePath(a, h.sourceHandle, b, h.targetHandle, s));
+    const waypoints = layout.transitions[input.id]?.waypoints;
+    paths.set(input.id, edgePath(a, h.sourceHandle, b, h.targetHandle, { ...s, waypoints }));
   }
 
   // Подписи: сохранённое место держится, пока свободно (сначала — подписи

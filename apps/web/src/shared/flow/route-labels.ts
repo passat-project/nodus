@@ -1,4 +1,5 @@
-import { orthogonalPoints, pointAt, type FlowPt } from './edge-geometry.js';
+import { pointAt, type FlowPt } from './edge-geometry.js';
+import { resolveEdgePoints } from './edge-waypoints.js';
 import { handleRatio, handleSide, type FlowBox } from './flow-handles.js';
 
 /**
@@ -39,15 +40,15 @@ export function portPoint(box: FlowBox, handleId: string): FlowPt {
   }
 }
 
-/** Путь стрелки между точками подключения (тот же, что рисует холст). */
+/** Путь стрелки между точками подключения (тот же, что рисует холст, с учётом `waypoints`). */
 export function edgePath(
   from: FlowBox,
   sourceHandle: string,
   to: FlowBox,
   targetHandle: string,
-  spread: { offset: number; shift: number },
+  spread: { offset: number; shift: number; waypoints?: readonly FlowPt[] },
 ): FlowPt[] {
-  return orthogonalPoints(
+  return resolveEdgePoints(
     portPoint(from, sourceHandle),
     handleSide(sourceHandle),
     portPoint(to, targetHandle),

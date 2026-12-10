@@ -1,5 +1,6 @@
 import type { Connection, Edge, EdgeTypes, Node, NodeTypes, XYPosition } from '@xyflow/react';
 import type {
+  FlowEdgeCurve,
   ProjectSchemeDocument,
   ProjectSchemeProblem,
   WorkflowDocument,
@@ -11,6 +12,7 @@ import { deleteSchemeAreas } from './scheme-area-geometry.js';
 import {
   applySchemeNodePosition,
   buildConnectedSchemeEdge,
+  patchSchemeEdgeLayout,
   reconnectSchemeEdge,
   resolveSchemeEdgeSelection,
   resolveSchemeNodeSelection,
@@ -113,15 +115,14 @@ export function buildSchemeCanvasOverlay(params: {
     onNodeDragStop: (id: string, pos: XYPosition) => {
       setDrag(null);
       if (readOnly) return;
-      setDraft(
-        (prev) =>
-          applySchemeNodePosition(
-            prev,
-            id,
-            { x: Math.round(pos.x), y: Math.round(pos.y) },
-            { expandedCardIds, stageCountByTypeId },
-          ) ?? prev,
+      const nextScheme = applySchemeNodePosition(
+        draft,
+        id,
+        { x: Math.round(pos.x), y: Math.round(pos.y) },
+        { expandedCardIds, stageCountByTypeId },
       );
+      if (!nextScheme) return;
+      setDraft(() => nextScheme);
     },
     onNodeClick: (node: Node) => {
       setContextMenu?.(null);
@@ -152,9 +153,10 @@ export function buildSchemeCanvasOverlay(params: {
       if (!card) return;
       if (card.areaId && editingAreaId !== card.areaId && !readOnly && setEditingAreaId) {
         setEditingAreaId(card.areaId);
-        return;
       }
-      if (canManageWorkflow) openTaskType(card.typeId);
+      // Открытие маршрута типа задачи — только через ПКМ-меню и инспектор, не по двойному клику.
+      void canManageWorkflow;
+      void openTaskType;
     },
     onNodeContextMenu: (event: React.MouseEvent, node: Node) => {
       const sel = resolveSchemeNodeSelection(node.id);
@@ -170,6 +172,15 @@ export function buildSchemeCanvasOverlay(params: {
       if (!next) return false;
       setSelected(next);
       return true;
+    },
+    edgeCurveOf: (edgeId: string): FlowEdgeCurve => {
+      const id = edgeId.startsWith('edge:') ? edgeId.slice(5) : edgeId;
+      return draft.edges.find((e) => e.id === id)?.curve === 'bezier' ? 'bezier' : 'orthogonal';
+    },
+    onEdgeCurve: (edgeId: string, curve: FlowEdgeCurve) => {
+      if (readOnly) return;
+      const id = edgeId.startsWith('edge:') ? edgeId.slice(5) : edgeId;
+      setDraft((prev) => patchSchemeEdgeLayout(prev, id, { curve }));
     },
     isValidConnection: (c: Edge | Connection): boolean | null => {
       const srcCard = Boolean(c.source?.startsWith('card:'));

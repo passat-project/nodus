@@ -163,13 +163,12 @@ export function ProjectCreateFirstPageFields({
 }) {
   return (
     <div className="flex shrink-0 flex-col gap-3">
-      {/* Явные звёздочки `*` и общая высота `h-8` выравнивают «Название» и «Тип» с остальными полями формы. */}
+      {/* Единообразная подпись сверху без дубля внутри поля и общая высота `h-8`, как у задачи и папки. */}
       <FormFieldShell label={ui.projects.fieldName} required>
         <Input
           autoFocus={!isMobile}
           value={name}
           onChange={(event) => onNameChange(event.target.value)}
-          placeholder={ui.projects.fieldName}
           aria-label={ui.projects.fieldName}
           className="h-8 shrink-0"
         />

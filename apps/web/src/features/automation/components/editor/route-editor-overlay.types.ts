@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { PublishWorkflowResult } from '@nodus/contracts';
+import type { FlowEdgeCurve, PublishWorkflowResult } from '@nodus/contracts';
 import type { Connection, Edge, EdgeTypes, Node, NodeTypes, XYPosition } from '@xyflow/react';
 
 /** Применяет локальный drag узла маршрута (двигая также узел старта за начальным статусом). */
@@ -49,6 +49,29 @@ export function mergeOverlayStagePorts(
 }
 
 /**
+ * Склеивает рёбра маршрута и внешнего слоя схемы проекта, при необходимости
+ * подмешивая обработчик ПКМ по чипу подписи для рёбер внешнего слоя (#1389).
+ */
+export function mergeRouteCanvasEdges(
+  baseEdges: readonly Edge[],
+  overlay: Pick<RouteCanvasOverlay, 'edges' | 'decorateEdge'> | null | undefined,
+  onOverlayEdgeContextMenu?: (edge: Edge, event: React.MouseEvent) => void,
+): Edge[] {
+  if (!overlay) return [...baseEdges];
+  const decorated = overlay.decorateEdge ? baseEdges.map(overlay.decorateEdge) : baseEdges;
+  const extraEdges = onOverlayEdgeContextMenu
+    ? overlay.edges.map((edge) => ({
+        ...edge,
+        data: {
+          ...edge.data,
+          onContextMenu: (event: React.MouseEvent) => onOverlayEdgeContextMenu(edge, event),
+        },
+      }))
+    : overlay.edges;
+  return [...decorated, ...extraEdges];
+}
+
+/**
  * Контракт подключаемого слоя схемы проекта поверх единого холста `RouteEditor`
  * (ADR-0065 п. 4, #38 п. 1, I6 — композиция фич `automation` и `projects` строго в `app/`).
  *
@@ -91,6 +114,10 @@ export interface RouteCanvasOverlay {
   onNodeContextMenu?: (event: React.MouseEvent, node: Node) => void;
   /** Возвращает `true`, если клик по ребру обработан слоем схемы. */
   onEdgeClick?: (edge: Edge) => boolean;
+  /** Возвращает текущий режим отображения связи внешнего слоя (`orthogonal`/`bezier`, #1389). */
+  edgeCurveOf?: (edgeId: string) => FlowEdgeCurve;
+  /** Переключает режим отображения связи внешнего слоя (`orthogonal`/`bezier`, #1389). */
+  onEdgeCurve?: (edgeId: string, curve: FlowEdgeCurve) => void;
   /** Возвращает `true`, если соединение обработано слоем схемы (`card↔card`, `stage→card`, `card→stage`). */
   onConnect?: (connection: Connection) => boolean;
   /** Переподключение конца существующей связи схемы на другой порт/узел. */

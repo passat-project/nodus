@@ -3,14 +3,29 @@ import { Popover as PopoverPrimitive } from 'radix-ui';
 
 import { cn } from '#lib/utils';
 import { useMobileSheetMode } from '#lib/use-mobile-sheet';
+import { useScopedOverlayOpen } from '#lib/overlay-scope';
 
 /**
  * Поповер — плавающая панель у триггера (панель фильтров и т.п.): тот же
  * визуальный язык, что у DropdownMenu/ContextMenu (консистентность меню
  * портала). Позиционирование и кламп в viewport — на стороне Radix.
+ * Уважает `OverlayScope`: при закрытии родительской панели портал скрывается.
  */
-function Popover({ ...props }: React.ComponentProps<typeof PopoverPrimitive.Root>) {
-  return <PopoverPrimitive.Root data-slot="popover" {...props} />;
+function Popover({
+  open,
+  defaultOpen,
+  onOpenChange,
+  ...props
+}: React.ComponentProps<typeof PopoverPrimitive.Root>) {
+  const scoped = useScopedOverlayOpen({ open, defaultOpen, onOpenChange });
+  return (
+    <PopoverPrimitive.Root
+      data-slot="popover"
+      open={scoped.open}
+      onOpenChange={scoped.onOpenChange}
+      {...props}
+    />
+  );
 }
 
 function PopoverTrigger({ ...props }: React.ComponentProps<typeof PopoverPrimitive.Trigger>) {

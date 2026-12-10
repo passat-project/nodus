@@ -145,14 +145,13 @@ describe('scheme-layer-helpers', () => {
     overlay.onNodeDragStop('unknown-id', { x: 5, y: 5 });
     expect(draft).toBe(before);
 
-    // Клики и двойной клик.
+    // Клики и двойной клик: двойной клик по карточке не открывает маршрут (открытие — только в ПКМ-меню).
     expect(overlay.onNodeClick({ id: 'st-1' } as Node)).toBe(false);
     expect(overlay.onNodeClick({ id: 'card:c1' } as Node)).toBe(true);
     expect(setSelected).toHaveBeenLastCalledWith({ kind: 'card', id: 'c1' });
     overlay.onNodeDoubleClick({ id: 'card:c1' } as Node);
     overlay.onNodeDoubleClick({ id: 'card:missing' } as Node);
-    expect(openTaskType).toHaveBeenCalledTimes(1);
-    expect(openTaskType).toHaveBeenCalledWith('tt-1');
+    expect(openTaskType).not.toHaveBeenCalled();
     expect(overlay.onEdgeClick({ id: 'tr-1' } as Edge)).toBe(false);
     expect(overlay.onEdgeClick({ id: 'edge:e1' } as Edge)).toBe(true);
     expect(setSelected).toHaveBeenLastCalledWith({ kind: 'edge', id: 'e1' });
@@ -286,44 +285,25 @@ describe('scheme-layer-helpers', () => {
 
     const nodes = [{ id: 'card:c1', position: { x: 0, y: 0 }, data: {} } as Node];
     expect(applySchemeDragNodes(nodes, null)).toBe(nodes);
-    expect(
-      applySchemeDragNodes(nodes, { id: 'card:c1', position: { x: 50, y: 60 } })[0]!.position,
-    ).toEqual({
-      x: 50,
-      y: 60,
-    });
+    const dragged = applySchemeDragNodes(nodes, { id: 'card:c1', position: { x: 50, y: 60 } });
+    expect(dragged[0]!.position).toEqual({ x: 50, y: 60 });
 
     expect(canAddSchemeEdge(draft, WORKFLOW)).toBe(true);
     const single = { ...draft, cards: [draft.cards[0]!], edges: [] };
     expect(canAddSchemeEdge(single, WORKFLOW)).toBe(true);
     expect(canAddSchemeEdge(single, null)).toBe(false);
-    expect(
-      canAddSchemeEdge(
-        {
-          ...draft,
-          edges: Array.from({ length: PROJECT_SCHEME_LIMITS.edges }, () => draft.edges[0]!),
-        },
-        WORKFLOW,
-      ),
-    ).toBe(false);
+    const maxEdges = Array.from({ length: PROJECT_SCHEME_LIMITS.edges }, () => draft.edges[0]!);
+    expect(canAddSchemeEdge({ ...draft, edges: maxEdges }, WORKFLOW)).toBe(false);
 
     const tt = { id: 'tt-1', name: 'Задача' } as ProcessType;
     expect(createNextSchemeCard(draft, [], null)).toBeNull();
-    expect(createNextSchemeCard(draft, [tt], { kind: 'area', id: 'a1' })).toMatchObject({
-      areaId: 'a1',
-    });
-    expect(createNextSchemeCard({ ...draft, areas: [] }, [tt], null)).toMatchObject({
-      areaId: null,
-    });
-    expect(
-      createNextSchemeCard(
-        {
-          ...draft,
-          cards: Array.from({ length: PROJECT_SCHEME_LIMITS.cards }, () => draft.cards[0]!),
-        },
-        [tt],
-        null,
-      ),
-    ).toBeNull();
+    // Без выделенной папки карточка создаётся вне папки (#1377), при выделенной/редактируемой — внутри неё.
+    expect(createNextSchemeCard(draft, [tt], null)?.areaId).toBeNull();
+    expect(createNextSchemeCard(draft, [tt], { kind: 'card', id: 'c1' })?.areaId).toBeNull();
+    expect(createNextSchemeCard(draft, [tt], { kind: 'area', id: 'a1' })?.areaId).toBe('a1');
+    expect(createNextSchemeCard(draft, [tt], null, 'a1')?.areaId).toBe('a1');
+    expect(createNextSchemeCard({ ...draft, areas: [] }, [tt], null)?.areaId).toBeNull();
+    const maxCards = Array.from({ length: PROJECT_SCHEME_LIMITS.cards }, () => draft.cards[0]!);
+    expect(createNextSchemeCard({ ...draft, cards: maxCards }, [tt], null)).toBeNull();
   });
 });

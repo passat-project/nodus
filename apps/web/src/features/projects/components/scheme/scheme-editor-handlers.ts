@@ -8,7 +8,7 @@ import {
 } from '@nodus/contracts';
 import { toast } from 'sonner';
 
-import { deleteSchemeAreas } from './scheme-area-geometry.js';
+import { deleteSchemeAreas, findFreeRootCardPosition } from './scheme-area-geometry.js';
 import { buildConnectedSchemeEdge, reconnectSchemeEdge } from './scheme-connect-helpers.js';
 import { defaultCardForType } from './scheme-graph-builder.js';
 import type { SchemeSelection } from './scheme-inspector-area.js';
@@ -80,18 +80,15 @@ export function shouldExitAreaEditing(
   return true;
 }
 
-/** Обрабатывает двойной клик по узлу схемы: вход в правку области или открытие типа задачи. */
+/** Обрабатывает двойной клик по узлу схемы: только вход/выход из правки области (маршрут типа задачи открывается через ПКМ-меню). */
 export function resolveSchemeDoubleClick(params: {
   nodeId: string;
   scheme: ProjectSchemeDocument;
   editingAreaId: string | null;
   readOnly: boolean;
-  canManageWorkflow: boolean;
-}):
-  | { kind: 'toggle_area'; areaId: string | null }
-  | { kind: 'open_task_type'; typeId: string }
-  | null {
-  const { nodeId, scheme, editingAreaId, readOnly, canManageWorkflow } = params;
+  canManageWorkflow?: boolean;
+}): { kind: 'toggle_area'; areaId: string | null } | null {
+  const { nodeId, scheme, editingAreaId, readOnly } = params;
   if (nodeId.startsWith('area:') && !readOnly) {
     const areaId = nodeId.slice(5);
     const area = scheme.areas.find((a) => a.id === areaId);
@@ -104,7 +101,7 @@ export function resolveSchemeDoubleClick(params: {
   if (card.areaId && editingAreaId !== card.areaId && !readOnly) {
     return { kind: 'toggle_area', areaId: card.areaId };
   }
-  return canManageWorkflow ? { kind: 'open_task_type', typeId: card.typeId } : null;
+  return null;
 }
 
 /** Применяет локальную позицию перетаскивания к узлам слоя схемы проекта. */
@@ -138,19 +135,30 @@ export function canAddSchemeEdge(
   );
 }
 
-/** Создаёт новую карточку работы по первому активному типу задачи в выбранной области схемы. */
+/**
+ * Создаёт новую карточку работы по первому активному типу задачи (#1377):
+ * если явно выделена область или активен режим её правки — добавляет внутрь неё;
+ * иначе создаёт карточку вне папок (`areaId: null`) на свободном месте холста.
+ */
 export function createNextSchemeCard(
   draft: ProjectSchemeDocument,
   activeTaskTypes: readonly ProcessType[],
   selected: SchemeSelection,
+  editingAreaId?: string | null,
 ) {
   if (draft.cards.length >= PROJECT_SCHEME_LIMITS.cards || !activeTaskTypes[0]) return null;
-  const areaId = selected?.kind === 'area' ? selected.id : (draft.areas[0]?.id ?? null);
-  return defaultCardForType({
+  const areaId =
+    selected?.kind === 'area'
+      ? selected.id
+      : editingAreaId && draft.areas.some((a) => a.id === editingAreaId)
+        ? editingAreaId
+        : null;
+  const card = defaultCardForType({
     areaId,
     taskType: activeTaskTypes[0],
     existingCount: draft.cards.filter((c) => c.areaId === areaId).length,
   });
+  return areaId === null ? { ...card, position: findFreeRootCardPosition(draft) } : card;
 }
 
 /** Обрабатывает новое соединение `onConnect` в автономном редакторе схемы проекта. */
@@ -218,6 +226,7 @@ export function runSchemeToolbarAdd(params: {
   workflow: WorkflowDocument | null;
   activeTaskTypes: readonly ProcessType[];
   selected: SchemeSelection;
+  editingAreaId?: string | null;
   readOnly: boolean;
   buildDefaultEdge: (
     s: ProjectSchemeDocument,
@@ -225,6 +234,7 @@ export function runSchemeToolbarAdd(params: {
   ) => ProjectSchemeDocument['edges'][number] | null;
   onChange: (next: ProjectSchemeDocument) => void;
   setSelected: (sel: SchemeSelection) => void;
+  setEditingAreaId?: (areaId: string | null) => void;
 }): void {
   const {
     kind,
@@ -232,16 +242,19 @@ export function runSchemeToolbarAdd(params: {
     workflow,
     activeTaskTypes,
     selected,
+    editingAreaId,
     readOnly,
     buildDefaultEdge,
     onChange,
     setSelected,
+    setEditingAreaId,
   } = params;
   if (readOnly) return;
   if (kind === 'card') {
-    const nextCard = createNextSchemeCard(scheme, activeTaskTypes, selected);
+    const nextCard = createNextSchemeCard(scheme, activeTaskTypes, selected, editingAreaId);
     if (!nextCard) return;
     onChange({ ...scheme, cards: [...scheme.cards, nextCard] });
+    if (nextCard.areaId) setEditingAreaId?.(nextCard.areaId);
     setSelected({ kind: 'card', id: nextCard.id });
     return;
   }

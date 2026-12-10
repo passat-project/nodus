@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ReactFlowProvider, type EdgeTypes, type NodeTypes } from '@xyflow/react';
 import { PROJECT_SCHEME_LIMITS, type ProjectSchemeDocument } from '@nodus/contracts';
 
 import { useOpenCard } from '../../../../app/shell/use-card-stack.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
+import {
+  EdgeCurveContextMenu,
+  type EdgeCurveMenuState,
+} from '../../../../shared/flow/edge-curve-menu.js';
 import { FlowCanvas } from '../../../../shared/flow/flow-canvas.js';
 import { useSchemeTaskTypeFacts } from '../../api/project-scheme.js';
 import { SchemeEdge } from './scheme-edge.js';
@@ -61,6 +65,25 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
     [onChange, scheme],
   );
   const uiState = useSchemeCanvasUiState({ readOnly, scheme, onUpdateScheme: applyUpdater });
+  const [edgeMenu, setEdgeMenu] = useState<EdgeCurveMenuState | null>(null);
+  const openEdgeMenu = useCallback(
+    (rawId: string, event: React.MouseEvent) => {
+      if (readOnly) return;
+      const id = rawId.startsWith('edge:') ? rawId.slice(5) : rawId;
+      const found = scheme.edges.find((e) => e.id === id);
+      if (!found) return;
+      uiState.setContextMenu(null);
+      uiState.setEditingAreaId(null);
+      uiState.setSelected({ kind: 'edge', id });
+      setEdgeMenu({
+        edgeId: id,
+        curve: found.curve === 'bezier' ? 'bezier' : 'orthogonal',
+        x: event.clientX,
+        y: event.clientY,
+      });
+    },
+    [readOnly, scheme.edges, uiState],
+  );
   const fieldDefsQuery = useCustomFieldDefinitions();
   const fieldDefs = useMemo(() => fieldDefsQuery.data ?? [], [fieldDefsQuery.data]);
   const activeTaskTypes = useMemo(
@@ -129,6 +152,10 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
       ? (edgeId, param, value) =>
           onChange(patchSchemeEdgeLayout(scheme, edgeId, { [param]: value }))
       : undefined,
+    onEdgeWaypoints: !readOnly
+      ? (edgeId, waypoints) => onChange(patchSchemeEdgeLayout(scheme, edgeId, { waypoints }))
+      : undefined,
+    onEdgeContextMenu: !readOnly ? openEdgeMenu : undefined,
   });
   const displayedNodes = uiState.drag
     ? graph.nodes.map((n) =>
@@ -156,10 +183,12 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
       workflow,
       activeTaskTypes,
       selected: uiState.selected,
+      editingAreaId: uiState.editingAreaId,
       readOnly,
       buildDefaultEdge: buildDefaultSchemeEdge,
       onChange,
       setSelected: uiState.setSelected,
+      setEditingAreaId: uiState.setEditingAreaId,
     });
 
   return (
@@ -203,9 +232,32 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
               onNodeClick={flowHandlers.onNodeClick}
               onNodeDoubleClick={flowHandlers.onNodeDoubleClick}
               onNodeContextMenu={flowHandlers.onNodeContextMenu}
-              onEdgeClick={flowHandlers.onEdgeClick}
-              onPaneClick={flowHandlers.onPaneClick}
-            />
+              onEdgeClick={(e, edge) => {
+                setEdgeMenu(null);
+                flowHandlers.onEdgeClick(e, edge);
+              }}
+              onEdgeContextMenu={
+                !readOnly
+                  ? (event, edge) => {
+                      if (!edge.id.startsWith('edge:')) return;
+                      event.preventDefault();
+                      openEdgeMenu(edge.id, event);
+                    }
+                  : undefined
+              }
+              onPaneClick={() => {
+                setEdgeMenu(null);
+                flowHandlers.onPaneClick();
+              }}
+            >
+              <EdgeCurveContextMenu
+                menu={edgeMenu}
+                onSelectCurve={(edgeId, curve) =>
+                  onChange(patchSchemeEdgeLayout(scheme, edgeId, { curve }))
+                }
+                onClose={() => setEdgeMenu(null)}
+              />
+            </FlowCanvas>
           </div>
           <SchemeLayerInspector
             selected={uiState.selected}

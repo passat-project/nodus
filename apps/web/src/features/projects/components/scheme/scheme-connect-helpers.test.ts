@@ -246,4 +246,46 @@ describe('buildConnectedSchemeEdge', () => {
       sourceHandle: 't2',
     });
   });
+
+  it('patchSchemeEdgeLayout сохраняет и сбрасывает waypoints вместе с shift/offset (#1378)', () => {
+    const scheme = {
+      version: 1,
+      areas: [],
+      cards: [],
+      edges: [
+        {
+          id: 'e1',
+          mode: 'auto',
+          source: { kind: 'card', cardId: 'c1', trigger: 'completed' },
+          target: { kind: 'card', cardId: 'c2' },
+          enabled: true,
+          shift: 20,
+          offset: 40,
+        },
+      ],
+      milestones: [],
+    } as unknown as ProjectSchemeDocument;
+
+    const withWp = patchSchemeEdgeLayout(scheme, 'e1', {
+      waypoints: [
+        { x: 110.4, y: 12.6 },
+        { x: 110.4, y: 88.2 },
+      ],
+    });
+    expect(withWp.edges[0]?.waypoints).toEqual([
+      { x: 110, y: 13 },
+      { x: 110, y: 88 },
+    ]);
+
+    const cleared = patchSchemeEdgeLayout(withWp, 'e1', { waypoints: null });
+    expect(cleared.edges[0]?.waypoints).toBeUndefined();
+    expect(cleared.edges[0]?.shift).toBeUndefined();
+    expect(cleared.edges[0]?.offset).toBeUndefined();
+
+    // Переключение режима отображения связи (`bezier` ↔ `orthogonal`, #1389).
+    const curved = patchSchemeEdgeLayout(cleared, 'e1', { curve: 'bezier' });
+    expect(curved.edges[0]?.curve).toBe('bezier');
+    const backToOrtho = patchSchemeEdgeLayout(curved, 'e1', { curve: 'orthogonal' });
+    expect(backToOrtho.edges[0]?.curve).toBeUndefined();
+  });
 });

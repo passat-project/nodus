@@ -99,6 +99,10 @@ const flowCoordSchema = z.number().finite().min(-100_000).max(100_000);
 export const flowPointSchema = z.object({ x: flowCoordSchema, y: flowCoordSchema });
 export type FlowPoint = z.infer<typeof flowPointSchema>;
 
+/** Режим отображения линии связи на холсте: прямые углы (по умолчанию) или плавная дуга Безье (#1389). */
+export const flowEdgeCurveSchema = z.enum(['orthogonal', 'bezier']);
+export type FlowEdgeCurve = z.infer<typeof flowEdgeCurveSchema>;
+
 export const workflowLayoutTransitionSchema = z.object({
   sourceHandle: flowHandleIdSchema.optional(),
   targetHandle: flowHandleIdSchema.optional(),
@@ -112,6 +116,10 @@ export const workflowLayoutTransitionSchema = z.object({
   /** Сдвиг свободного участка «ступеньки»/обхода «за спиной» от авто-
    *  положения, px холста: стрелку отодвинули вручную (#395). */
   shift: z.number().int().min(-2000).max(2000).optional(),
+  /** Ручные промежуточные вершины ортогональной ломаной (без концов `src`/`dst`, #1378). */
+  waypoints: z.array(flowPointSchema).max(20).optional(),
+  /** Режим отображения линии связи (`orthogonal` по умолчанию / `bezier` — плавная дуга, #1389). */
+  curve: flowEdgeCurveSchema.optional(),
 });
 export type WorkflowLayoutTransition = z.infer<typeof workflowLayoutTransitionSchema>;
 

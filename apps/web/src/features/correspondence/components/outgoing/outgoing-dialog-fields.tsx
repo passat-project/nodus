@@ -14,6 +14,7 @@ import { Switch } from '@nodus/ui/components/switch';
 import { projectsAvailable } from '../../../../shared/api/projects-available.js';
 import { CounterpartyCombobox } from '../../../../shared/counterparties/counterparty-combobox.js';
 import { CustomFieldEditor } from '../../../../shared/custom-fields/value-editor.js';
+import { FormFieldShell } from '../../../../shared/forms/form-grid.js';
 import { formatBytes } from '../../../../shared/lib/format.js';
 import { ProjectPicker } from '../../../../shared/ui/project-picker.js';
 import { SignerField } from '../registration/signer-field.js';
@@ -80,59 +81,42 @@ export function OutgoingDialogFields({
     <>
       {visibleSlots.map((slot) => {
         const label = slotLabel(slot, { definitions: typeDefinitions });
-        const reqMark = slot.required ? <span className="ml-0.5 text-primary">*</span> : null;
         if (slot.key === 'counterparty') {
           return (
-            <div key={slot.key} className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground">
-                {label}
-                {reqMark}
-              </span>
+            <FormFieldShell key={slot.key} label={label} required={slot.required}>
               <CounterpartyCombobox
                 ariaLabel={label}
                 value={counterparty}
                 onChange={onCounterpartyChange}
               />
-            </div>
+            </FormFieldShell>
           );
         }
         if (slot.key === 'signer') {
           return (
-            <div key={slot.key} className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground">
-                {label}
-                {reqMark}
-              </span>
+            <FormFieldShell key={slot.key} label={label} required={slot.required}>
               <SignerField
                 counterpartyId={counterparty?.id ?? null}
                 value={signer}
                 onChange={onSignerChange}
               />
-            </div>
+            </FormFieldShell>
           );
         }
         if (slot.key === 'project' && projectsAvailable('letters')) {
           return (
-            <div key={slot.key} className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground">
-                {label}
-                {reqMark}
-              </span>
+            <FormFieldShell key={slot.key} label={label} required={slot.required}>
               <ProjectPicker
                 ariaLabel={label}
                 value={projectId ?? undefined}
                 onChange={(next) => onProjectChange(next ?? null)}
               />
-            </div>
+            </FormFieldShell>
           );
         }
         if (slot.key === 'replyTo') {
           return (
-            <div key={slot.key} className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground">
-                {label}
-                {reqMark}
-              </span>
+            <FormFieldShell key={slot.key} label={label} required={slot.required}>
               <OutgoingReplyToField
                 value={replyTo}
                 counterparty={counterparty}
@@ -149,13 +133,12 @@ export function OutgoingDialogFields({
                   }
                 }}
               />
-            </div>
+            </FormFieldShell>
           );
         }
         if (slot.key === 'mainDocument') {
           return (
-            <div key={slot.key} className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground">{label}</span>
+            <FormFieldShell key={slot.key} label={label}>
               <input
                 ref={mainInputRef}
                 type="file"
@@ -185,7 +168,7 @@ export function OutgoingDialogFields({
               ) : (
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="ghost"
                   size="sm"
                   disabled={submitting}
                   onClick={() => mainInputRef.current?.click()}
@@ -195,13 +178,12 @@ export function OutgoingDialogFields({
                   {t.uploadDocument}
                 </Button>
               )}
-            </div>
+            </FormFieldShell>
           );
         }
         if (slot.key === 'attachments') {
           return (
-            <div key={slot.key} className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground">{label}</span>
+            <FormFieldShell key={slot.key} label={label}>
               <input
                 ref={attInputRef}
                 type="file"
@@ -248,7 +230,7 @@ export function OutgoingDialogFields({
                 <Paperclip className="size-3.5" data-icon="inline-start" />
                 {t.addAttachment}
               </Button>
-            </div>
+            </FormFieldShell>
           );
         }
         if (slot.key === 'confidential') {
@@ -270,11 +252,7 @@ export function OutgoingDialogFields({
         const def = cfId ? defsById.get(cfId) : undefined;
         if (def) {
           return (
-            <div key={slot.key} className="flex min-w-0 flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground">
-                {label}
-                {reqMark}
-              </span>
+            <FormFieldShell key={slot.key} label={label} required={slot.required}>
               <CustomFieldEditor
                 definition={def}
                 value={customFields[def.id]}
@@ -282,7 +260,7 @@ export function OutgoingDialogFields({
                 variant="form"
                 onCommit={(next) => onCustomFieldChange(def.id, next)}
               />
-            </div>
+            </FormFieldShell>
           );
         }
         return null;

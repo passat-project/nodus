@@ -2,7 +2,11 @@ import { z } from 'zod';
 
 import { customFieldKeySchema } from '../custom-fields/custom-field-key.js';
 import { formulaNodeSchema, formulaRelationKindSchema } from '../custom-fields/formula.js';
-import { flowHandleIdSchema, flowPointSchema } from '../workflows/workflow-document.schemas.js';
+import {
+  flowEdgeCurveSchema,
+  flowHandleIdSchema,
+  flowPointSchema,
+} from '../workflows/workflow-document.schemas.js';
 import {
   STEP_LIMITS,
   stepConditionSchema,
@@ -39,6 +43,14 @@ export const schemeElementIdSchema = z
   .max(64)
   .regex(/^[a-zA-Z0-9_:-]+$/, 'invalid scheme element id');
 
+/** Границы габаритов области папки на холсте схемы проекта (единый источник для документа и layout-патча). */
+export const PROJECT_SCHEME_AREA_SIZE = {
+  widthMin: 160,
+  widthMax: 4000,
+  heightMin: 100,
+  heightMax: 4000,
+} as const;
+
 /** Область папки на холсте схемы проекта (соответствует узлу дерева папок). */
 export const projectSchemeAreaSchema = z
   .object({
@@ -53,8 +65,18 @@ export const projectSchemeAreaSchema = z
     /** Позиция левого верхнего угла области на холсте. */
     position: flowPointSchema,
     /** Габариты области на холсте (если заданы вручную). */
-    width: z.number().finite().min(160).max(4000).optional(),
-    height: z.number().finite().min(100).max(4000).optional(),
+    width: z
+      .number()
+      .finite()
+      .min(PROJECT_SCHEME_AREA_SIZE.widthMin)
+      .max(PROJECT_SCHEME_AREA_SIZE.widthMax)
+      .optional(),
+    height: z
+      .number()
+      .finite()
+      .min(PROJECT_SCHEME_AREA_SIZE.heightMin)
+      .max(PROJECT_SCHEME_AREA_SIZE.heightMax)
+      .optional(),
   })
   .strict();
 export type ProjectSchemeArea = z.infer<typeof projectSchemeAreaSchema>;
@@ -247,6 +269,10 @@ export const projectSchemeEdgeSchema = z
     offset: z.number().int().min(0).max(400).optional(),
     /** Сдвиг свободного участка «ступеньки»/обхода от авто-положения (px холста). */
     shift: z.number().int().min(-2000).max(2000).optional(),
+    /** Ручные промежуточные вершины ортогональной ломаной (без концов `src`/`dst`, #1378). */
+    waypoints: z.array(flowPointSchema).max(20).optional(),
+    /** Режим отображения линии связи (`orthogonal` по умолчанию / `bezier` — плавная дуга, #1389). */
+    curve: flowEdgeCurveSchema.optional(),
   })
   .strict();
 export type ProjectSchemeEdge = z.infer<typeof projectSchemeEdgeSchema>;

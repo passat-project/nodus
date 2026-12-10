@@ -155,7 +155,8 @@ export function buildProjectSchemeFlowHandlers(params: {
       { x: Math.round(n.position.x), y: Math.round(n.position.y) },
       { expandedCardIds: uiState.expandedCardIds, stageCountByTypeId },
     );
-    if (next) onChange(next);
+    if (!next) return;
+    onChange(next);
   };
   return {
     clearSelection,
@@ -206,7 +207,7 @@ export function buildProjectSchemeFlowHandlers(params: {
         canManageWorkflow,
       });
       if (action?.kind === 'toggle_area') uiState.setEditingAreaId(action.areaId);
-      else if (action?.kind === 'open_task_type') openTaskType(action.typeId);
+      void openTaskType;
     },
     onNodeContextMenu: (e: React.MouseEvent, n: Node) => {
       const sel = resolveSchemeNodeSelection(n.id);
