@@ -105,4 +105,10 @@ describe('CardDataSplitter: панель данных | области вкла�
     fireEvent.doubleClick(splitter);
     expect(onReset).toHaveBeenCalledTimes(1);
   });
+
+  it('хит-зона начинается на границе и не нависает на скроллбар панели данных (#1366)', () => {
+    const { splitter } = setup();
+    expect(splitter.className).toContain('left-full');
+    expect(splitter.className).not.toContain('translate-x');
+  });
 });

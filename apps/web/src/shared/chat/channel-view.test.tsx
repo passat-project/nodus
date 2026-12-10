@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ui } from '@nodus/contracts';
 
 import { useJumpStore } from './jump-store.js';
 
 /** Смонтированные экземпляры окна треда: вариант и застал ли экземпляр цель
- *  прыжка ЭТОГО треда на маунте. Загушка ведёт себя как jump-резидент окна
+ *  прыжка ЭТОГО треда на маунте. Заглушка ведёт себя как jump-резидент окна
  *  (use-jump-responder.ts): совпавшая цель исполняется и забирается одноразово. */
 const h = vi.hoisted(() => ({
   mounts: [] as Array<{ variant: string; sawTarget: boolean }>,
@@ -35,31 +36,28 @@ import { ChannelView } from './channel-view.js';
 import { MIN_SIDE_BY_SIDE } from './channel-layout.js';
 
 /**
- * Канал: окно треда и замер контейнера (#42, #1135). Раскладку (side или
- * drill-down) выбирает ширина контейнера, которую хук меряет в layout-эффекте
- * ПОСЛЕ первого рендера: первый коммит всегда идёт с «узким» контейнером.
+ * Канал: окно треда, замер контейнера (#42, #1135, #1367) и перегородка
+ * ресайза (#1366). Раскладку (side или drill-down) выбирает ширина контейнера,
+ * которую хук меряет в layout-эффекте ПОСЛЕ первого рендера: первый коммит
+ * всегда идёт с «узким» контейнером.
  */
 
 const CONV = '11111111-1111-4111-8111-111111111111';
 const ROOT = '22222222-2222-4222-8222-222222222222';
 
-// jsdom без раскладки: каналу нужен ResizeObserver (замер контейнера).
+/** jsdom без раскладки: каналу нужен ResizeObserver (замер контейнера). */
 class ResizeObserverStub {
   observe(): void {}
   unobserve(): void {}
   disconnect(): void {}
 }
-vi.stubGlobal('ResizeObserver', ResizeObserverStub);
 
+/** Подменить ширину контейнера канала в jsdom для проверки выбора раскладки. */
 function stubContainerWidth(width: number): void {
-  Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
-    configurable: true,
-    get() {
-      return width;
-    },
-  });
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
 }
 
+/** Отрендерить канал с заданным активным тредом (или без треда). */
 function renderView(threadRootId: string | null) {
   return render(
     <ChannelView
@@ -74,14 +72,17 @@ function renderView(threadRootId: string | null) {
 beforeEach(() => {
   h.mounts.length = 0;
   useJumpStore.setState({ target: null });
+  vi.stubGlobal('ResizeObserver', ResizeObserverStub);
 });
 
 afterEach(() => {
   cleanup();
   useJumpStore.setState({ target: null });
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
-describe('ChannelView: окно треда монтируется по замеренной раскладке', () => {
+describe('ChannelView: окно треда монтируется по замеренной раскладке (#1367)', () => {
   it('широкий контейнер, тред открыт на маунте — один экземпляр и сразу side', () => {
     stubContainerWidth(MIN_SIDE_BY_SIDE + 400);
     renderView(ROOT);
@@ -119,5 +120,19 @@ describe('ChannelView: окно треда монтируется по заме�
       />,
     );
     expect(h.mounts.map((m) => m.variant)).toEqual(['side']);
+  });
+});
+
+describe('ChannelView: перегородка окна треда (#1366)', () => {
+  it('хит-зона начинается на границе и не нависает над лентой', () => {
+    stubContainerWidth(MIN_SIDE_BY_SIDE + 560);
+    renderView(ROOT);
+
+    const handle = screen.getByRole('separator', { name: ui.common.resizePanel });
+    // Правый край ленты — её скроллбар: ручка живёт справа от линии, в окне
+    // треда, а не в отрицательном отступе поверх ленты.
+    expect(handle.className).toContain('left-0');
+    expect(handle.className).not.toContain('-left');
+    expect(handle.className).not.toContain('translate-x');
   });
 });

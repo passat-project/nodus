@@ -154,17 +154,18 @@ export function CounterpartyCard({ counterpartyId }: { counterpartyId: string })
           </div>
         ) : null}
 
-        {/* Ручка перегородки: оверлей ПОВЕРХ структурной границы (канон
-            карточки задачи/сотрудника — та же ручка, память своя). */}
+        {/* Ручка перегородки: невидимый оверлей В ПЕРВЫХ 12PX ПРАВОЙ ЗОНЫ,
+            не поверх скроллбара левой панели (#1366; канон карточки
+            задачи/сотрудника — та же ручка, память своя). */}
         <div
           onPointerDown={split.onDividerDown}
           role="separator"
           aria-orientation="vertical"
           aria-label={ui.common.resizePanel}
           title={ui.common.resizePanel}
-          className="group absolute top-0 right-0 z-10 h-full w-3 translate-x-1/2 cursor-col-resize"
+          className="group absolute top-0 left-full z-10 h-full w-3 cursor-col-resize"
         >
-          <span className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-port/60 opacity-0 transition-opacity group-hover:opacity-100" />
+          <span className="absolute inset-y-0 left-0 w-px -translate-x-1/2 bg-port/60 opacity-0 transition-opacity group-hover:opacity-100" />
         </div>
       </div>
 

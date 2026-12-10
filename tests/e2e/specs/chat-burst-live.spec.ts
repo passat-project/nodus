@@ -204,7 +204,7 @@ test.describe('живой чат: бурст 30 сообщений (раунд 3
     );
     expect(reply.status).toBe(201);
 
-    const contextB = await browser.newContext();
+    const contextB = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
     const pageB = await contextB.newPage();
     await loginUi(pageB, PEER.email, PEER.password);
     await pageB.goto(`/chat/${channelId}`);
@@ -213,6 +213,27 @@ test.describe('живой чат: бурст 30 сообщений (раунд 3
     // в превью списка бесед — клик по нему только переходит в канал).
     await pageB.getByText('Обсудить', { exact: true }).first().click();
     await expect(pageB.getByText(`reply-b-${RUN}`, { exact: true }).first()).toBeVisible();
+    // #1366: хит-зона перегородки треда — справа от линии, не поверх ленты
+    // (правый край ленты занят её скроллбаром).
+    const geometry = await pageB.evaluate(() => {
+      const feed = document.querySelector('[data-slot="message-scroller-viewport"]');
+      const handle = document.querySelector<HTMLElement>(
+        '[role="separator"][aria-label="Изменить ширину панели"]',
+      );
+      if (!feed || !handle) return null;
+      const f = feed.getBoundingClientRect();
+      // Точка у правого края ленты (там скроллбар) должна принадлежать ленте,
+      // а не хит-зоне перегородки.
+      const atEdge = document.elementFromPoint(f.right - 3, f.top + f.height / 2);
+      return {
+        feedRight: f.right,
+        handleLeft: handle.getBoundingClientRect().left,
+        edgeHitsFeed: atEdge === feed || feed.contains(atEdge),
+      };
+    });
+    expect(geometry, 'широкая зона: перегородка окна треда отрендерена').not.toBeNull();
+    expect(geometry!.handleLeft).toBeGreaterThanOrEqual(geometry!.feedRight - 0.5);
+    expect(geometry!.edgeHitsFeed, 'скроллбар ленты не перекрыт перегородкой').toBe(true);
     // Закрытие треда: узкая зона — drill («К ленте»), широкая — X («Закрыть»).
     await pageB
       .getByRole('button', { name: /К ленте|Закрыть/ })

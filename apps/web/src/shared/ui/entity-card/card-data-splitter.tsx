@@ -9,6 +9,9 @@ import { useWindowPointerDrag } from '../use-window-pointer-drag.js';
  * предпочтения `widths.data` на pointerup; клавиатура (стрелки 8/24 px,
  * Home/End, Enter — дефолт 340) и двойной клик — сброс. Пол — 320 px:
  * данные не сжимаются ниже (I5/research: основной контент защищён).
+ * Хит-зона живёт в первых 12px ОБЛАСТЕЙ ВКЛАДОК (справа от границы): правый
+ * край панели данных — её скроллбар, нависание ручки отбирало у него мышь
+ * (#1366).
  */
 export function CardDataSplitter({
   dataRef,
@@ -90,10 +93,10 @@ export function CardDataSplitter({
       onPointerDown={onPointerDown}
       onDoubleClick={onReset}
       onKeyDown={onKeyDown}
-      className="group absolute top-0 right-0 z-20 h-full w-3 translate-x-1/2 cursor-col-resize touch-none outline-none focus-visible:bg-primary/10"
+      className="group absolute inset-y-0 left-full z-20 w-3 cursor-col-resize touch-none outline-none focus-visible:bg-primary/10"
       title={ui.common.resizePanel}
     >
-      <span className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-port/60 opacity-0 transition-[opacity,width,background-color] group-hover:opacity-100 group-focus-visible:w-0.5 group-focus-visible:bg-primary group-focus-visible:opacity-100" />
+      <span className="absolute inset-y-0 left-0 w-px -translate-x-1/2 bg-port/60 opacity-0 transition-[opacity,width,background-color] group-hover:opacity-100 group-focus-visible:w-0.5 group-focus-visible:bg-primary group-focus-visible:opacity-100" />
     </div>
   );
 }

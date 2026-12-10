@@ -49,7 +49,9 @@ export function CardBranchSlot({
   );
 }
 
-/** Перегородка ресайза левой колонки навигатора (задача / письмо). */
+/** Перегородка ресайза левой колонки навигатора (задача / письмо).
+ *  Хит-зона — первые 12px ПАНЕЛИ ДАННЫХ (справа от границы), не поверх
+ *  скроллбара навигатора (#1366). */
 export function CardBranchSplitter({
   onPointerDown,
   onDoubleClick,
@@ -65,9 +67,9 @@ export function CardBranchSplitter({
       aria-orientation="vertical"
       aria-label={ui.common.resizePanel}
       title={ui.common.resizePanel}
-      className="group absolute top-0 left-0 z-20 h-full w-3 -translate-x-1/2 cursor-col-resize"
+      className="group absolute top-0 left-0 z-20 h-full w-3 cursor-col-resize"
     >
-      <span className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-port/60 opacity-0 transition-opacity group-hover:opacity-100" />
+      <span className="absolute inset-y-0 left-0 w-px -translate-x-1/2 bg-port/60 opacity-0 transition-opacity group-hover:opacity-100" />
     </div>
   );
 }

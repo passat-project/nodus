@@ -99,14 +99,16 @@ export function CardTabSplitter({
       className={cn(
         // Фокус — не бокс-рамка на всю высоту (две вертикальные линии читались
         // «лестницей»), а подсвеченная полоса ручки + линия в цвет действия.
-        'group absolute inset-y-0 z-20 w-3 -translate-x-1/2 cursor-col-resize touch-none outline-none focus-visible:bg-primary/10',
+        // Хит-зона — первые 12px ПРАВОЙ области, не поверх скроллбара левой
+        // (#1366).
+        'group absolute inset-y-0 z-20 w-3 cursor-col-resize touch-none outline-none focus-visible:bg-primary/10',
         className,
       )}
       style={{ left: leftW }}
     >
       <span
         className={cn(
-          'absolute inset-y-0 left-1/2 -translate-x-1/2 bg-border transition-[background-color,width]',
+          'absolute inset-y-0 left-0 -translate-x-1/2 bg-border transition-[background-color,width]',
           dragging
             ? 'w-0.5 bg-port'
             : 'w-px group-hover:bg-port/60 group-focus-visible:w-0.5 group-focus-visible:bg-primary',
