@@ -130,6 +130,14 @@ describe('раздел «Должности» (#1151)', () => {
     expect(screen.queryByRole('button', { name: ui.common.rowMenu })).toBeNull();
   });
 
+  it('числовая колонка — фиксированная, цифры и шапка по центру', () => {
+    mount();
+    const cell = rowOf('BIM-менеджер').querySelector('[data-cell-field="holders"]') as HTMLElement;
+    const header = document.querySelector('[data-header-field="holders"]') as HTMLElement;
+    expect(cell.className).toContain('justify-center');
+    expect(header.className).toContain('justify-center');
+  });
+
   it('поиск фильтрует строки по названию', () => {
     mount();
     fireEvent.change(screen.getByPlaceholderText(ui.employees.positionSearch), {

@@ -83,6 +83,10 @@ export function PositionsSettingsSection({
         label: ui.employees.position,
         defaultVisible: true,
         locked: true,
+        // Гибкая колонка (#1151): забирает остаток ширины, длинные названия
+        // обрезаются с полным текстом в title — соседняя числовая колонка
+        // всегда видна и не уезжает в горизонтальный скролл.
+        flex: true,
         minWidth: 180,
         render: (position) => (
           <span className="min-w-0 truncate" title={position.name}>
@@ -95,8 +99,13 @@ export function PositionsSettingsSection({
         id: 'holders',
         label: ui.employees.positionHolders,
         defaultVisible: true,
-        defaultWidth: 120,
-        minWidth: 96,
+        // Фиксированная числовая колонка: ширина по шапке «Сотрудников»
+        // (128 design-px = 160 на экране при масштабе 1.25), не растягивается
+        // и не сжимается при ресайзе соседа; цифры и шапка — по центру.
+        defaultWidth: 128,
+        minWidth: 128,
+        maxWidth: 128,
+        align: 'center',
         render: (position) => (
           <span className="font-mono text-label-sm tabular-nums">
             {holdersById.get(position.id) ?? 0}
@@ -194,7 +203,7 @@ export function PositionsSettingsSection({
 
       <div className="min-h-0 flex-1">
         <DataTable
-          viewKey="directory.positions"
+          viewKey="directory.positions.v2"
           selectable={false}
           defs={defs}
           rows={rows}

@@ -151,10 +151,10 @@ describe('каркас окна настроек — слева разделы, 
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('size=fixed — 48rem и фиксированная высота 46rem; contentMode=fill отдаёт скролл содержимому', () => {
+  it('size=fixed — 48rem и фиксированная высота 34rem (как у настроек типа); contentMode=fill отдаёт скролл содержимому', () => {
     render(<Harness size="fixed" contentMode="fill" />);
     const dialog = screen.getByRole('dialog');
-    expect(dialog.className).toContain('h-[min(46rem,92vh)]');
+    expect(dialog.className).toContain('h-[min(34rem,88vh)]');
     expect(dialog.className).toContain('max-w-[min(48rem,calc(100%_-_2rem))]');
     const panel = screen.getByRole('tabpanel');
     expect(panel.className).toContain('overflow-hidden');

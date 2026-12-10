@@ -117,7 +117,11 @@ function DataTableRowInner<T>({
           key={field.id}
           role="cell"
           data-cell-field={field.id}
-          className="flex min-w-0 items-center gap-2 overflow-hidden"
+          className={cn(
+            'flex min-w-0 items-center gap-2 overflow-hidden',
+            field.align === 'center' && 'justify-center',
+            field.align === 'end' && 'justify-end',
+          )}
         >
           {field.render(row)}
         </span>

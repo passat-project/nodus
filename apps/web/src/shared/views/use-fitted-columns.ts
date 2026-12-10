@@ -80,7 +80,8 @@ export function useFittedColumnWidths<T extends FieldDef>({
       fields.map((field) => ({
         id: field.id,
         locked: widthSet.has(field.id),
-        base: field.width ?? uiPx(120),
+        flex: field.flex ?? false,
+        base: field.width ?? uiPx(field.defaultWidth ?? 120),
         min: uiPx(field.minWidth ?? 48),
         max: uiPx(field.maxWidth ?? 640),
       })),

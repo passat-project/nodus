@@ -26,7 +26,8 @@ export interface SettingsSplitSection {
  *  `wide` — настройка элемента маршрута (кнопка, действие): условия читаются
  *  фразой в несколько контролов в ряд — 64rem, высота ФИКСИРОВАННАЯ, чтобы
  *  окно не прыгало при смене раздела; `fixed` — окно настроек с таблицей:
- *  48rem и фиксированная высота 46rem, содержимое скроллится внутри таблицы. */
+ *  48rem и фиксированная высота 34rem (680 при масштабе 1.25 — тот же калибр,
+ *  что у окна настроек типа), содержимое скроллится внутри таблицы. */
 export type SettingsSplitSize = 'default' | 'wide' | 'fixed';
 
 const SIZE_CLASS: Record<SettingsSplitSize, string> = {
@@ -34,7 +35,7 @@ const SIZE_CLASS: Record<SettingsSplitSize, string> = {
     'max-h-[92vh] min-h-[min(34rem,88vh)] max-w-[min(48rem,calc(100%_-_2rem))] sm:max-w-[min(48rem,calc(100%_-_2rem))]',
   wide: 'h-[min(46rem,92vh)] max-w-[min(64rem,calc(100%_-_2rem))] sm:max-w-[min(64rem,calc(100%_-_2rem))]',
   fixed:
-    'h-[min(46rem,92vh)] max-h-[92vh] max-w-[min(48rem,calc(100%_-_2rem))] sm:max-w-[min(48rem,calc(100%_-_2rem))]',
+    'h-[min(34rem,88vh)] max-h-[92vh] max-w-[min(48rem,calc(100%_-_2rem))] sm:max-w-[min(48rem,calc(100%_-_2rem))]',
 };
 
 /**

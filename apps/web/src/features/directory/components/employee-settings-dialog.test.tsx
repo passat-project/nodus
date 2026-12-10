@@ -40,6 +40,9 @@ describe('«Настройки сотрудников» (#1151)', () => {
     ];
     renderDialog();
     expect(screen.getByRole('heading', { name: ui.employees.settingsTitle })).toBeTruthy();
+    // Фиксированная высота 34rem (680 при масштабе 1.25) — как у настроек типа;
+    // таблица должностей скроллится внутри, окно не растёт от длинного списка.
+    expect(screen.getByRole('dialog').className).toContain('h-[min(34rem,88vh)]');
     const nav = within(screen.getByRole('tablist', { name: ui.common.sections }));
     const tab = nav.getByRole('tab', { name: /Должности/ });
     expect(tab.getAttribute('aria-selected')).toBe('true');
