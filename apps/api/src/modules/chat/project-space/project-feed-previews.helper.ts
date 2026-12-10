@@ -73,13 +73,15 @@ async function loadChannelPostPreviews(
     FROM messages m
     WHERE m.id = ANY(${[...rootIds]}::uuid[])
     UNION ALL
-    SELECT DISTINCT ON (r.thread_root_id)
-      r.thread_root_id AS card_id, r.id, r.seq, r.author_id, r.text, r.kind, r.urgent, r.created_at
-    FROM messages r
-    WHERE r.thread_root_id = ANY(${[...rootIds]}::uuid[])
-      AND r.deleted_at IS NULL
-      AND NOT r.obliterated
-    ORDER BY r.thread_root_id, r.seq DESC
+    SELECT * FROM (
+      SELECT DISTINCT ON (r.thread_root_id)
+        r.thread_root_id AS card_id, r.id, r.seq, r.author_id, r.text, r.kind, r.urgent, r.created_at
+      FROM messages r
+      WHERE r.thread_root_id = ANY(${[...rootIds]}::uuid[])
+        AND r.deleted_at IS NULL
+        AND NOT r.obliterated
+      ORDER BY r.thread_root_id, r.seq DESC
+    ) last_replies
   `);
   return rows.map((r) => ({
     cardId: r.card_id,
@@ -196,7 +198,7 @@ async function loadFirstAttachments(
     SELECT DISTINCT ON (message_id) message_id, kind
     FROM message_attachments
     WHERE message_id = ANY(${[...messageIds]}::uuid[])
-    ORDER BY message_id, position ASC
+    ORDER BY message_id, sort_order ASC, id ASC
   `);
   return new Map(rows.map((r) => [r.message_id, r.kind]));
 }
