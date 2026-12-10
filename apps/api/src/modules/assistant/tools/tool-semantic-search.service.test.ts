@@ -203,4 +203,80 @@ describe('ToolSemanticSearchService (#1386)', () => {
     expect(outcome.tools.map((t) => t.id)).not.toContain('tools.search');
     expect(outcome.tools.map((t) => t.id)).not.toContain('tools.call');
   });
+
+  it('не зависает в self-deadlock с реальным AiSearchPriorityGate при доэмбеддинге MCP через waitForBackgroundTurn', async () => {
+    const gate = new AiSearchPriorityGate({
+      cooldownMs: 2_000,
+      maxAssistantWaitMs: 5_000,
+      maxBackgroundWaitMs: 5_000,
+    });
+    const externalTool: AssistantToolDefinition = defineTool({
+      id: 'ext.exa.web_search',
+      title: 'Exa: поиск в интернете',
+      description: 'Поиск нормативных документов в интернете через Exa MCP.',
+      keywords: ['exa', 'интернет', 'веб'],
+      module: 'ext',
+      kind: 'read',
+      hot: false,
+      input: z.record(z.string(), z.unknown()),
+      handler: () => ({ text: 'ok' }),
+    });
+
+    const embeddings: EmbeddingProvider = {
+      isAvailable: () => true,
+      modelName: () => 'Qwen3-Embedding-4B',
+      dimensions: () => 4,
+      // Эмулируем реальный HttpOpenAiEmbeddingProvider: embedDocuments вызывает waitForBackgroundTurn.
+      embedDocuments: vi.fn(async (texts: readonly string[], signal?: AbortSignal) => {
+        await gate.waitForBackgroundTurn(signal);
+        return texts.map((text) => (text.includes('ext.exa.web_search') ? unitVec(2) : unitVec(1)));
+      }),
+      embedQuery: vi.fn(async () => unitVec(2)),
+    };
+    const reranker: RerankerProvider = {
+      isAvailable: () => true,
+      modelName: () => 'bge-reranker-v2-m3',
+      rerank: vi.fn(async (_q: string, docs: readonly string[]) =>
+        docs.map((doc) => (doc.includes('ext.exa.web_search') ? 0.98 : 0.1)),
+      ),
+    };
+
+    const startedAt = Date.now();
+    const service = new ToolSemanticSearchService(embeddings, reranker, gate);
+    const outcome = await service.search([...ALL_TOOLS, externalTool], 'найти в интернете', 5);
+    const elapsedMs = Date.now() - startedAt;
+
+    expect(outcome.mode).toBe('hybrid');
+    expect(outcome.tools[0]?.id).toBe('ext.exa.web_search');
+    // Без реентерабельности waitForBackgroundTurn этот тест ждал бы maxBackgroundWaitMs (5000 мс).
+    expect(elapsedMs).toBeLessThan(1_000);
+    gate.onModuleDestroy();
+  });
+
+  it('ограничивает параллелизм GPU-поиска инструментов и мгновенно деградирует 5-й параллельный вызов', async () => {
+    let releaseQueries!: () => void;
+    const gatePromise = new Promise<void>((resolve) => {
+      releaseQueries = resolve;
+    });
+    const embeddings: EmbeddingProvider = {
+      isAvailable: () => true,
+      modelName: () => 'Qwen3-Embedding-4B',
+      dimensions: () => 4,
+      embedDocuments: vi.fn(async (texts: readonly string[]) => texts.map(() => unitVec(0))),
+      embedQuery: vi.fn(async () => {
+        await gatePromise;
+        return unitVec(0);
+      }),
+    };
+    const service = new ToolSemanticSearchService(embeddings);
+    await service.ensureCatalogWarmedUp();
+
+    const active = [1, 2, 3, 4].map(() => service.search(ALL_TOOLS, 'создать задачу', 5));
+    // 5-й одновременный запрос должен мгновенно уйти в lexical_fallback без ожидания GPU.
+    const fifth = await service.search(ALL_TOOLS, 'создать задачу', 5);
+    expect(fifth.mode).toBe('lexical_fallback');
+
+    releaseQueries();
+    await Promise.all(active);
+  });
 });

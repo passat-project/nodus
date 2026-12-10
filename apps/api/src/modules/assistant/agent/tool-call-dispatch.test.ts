@@ -150,4 +150,67 @@ describe('dispatchModelToolCall (#1386, tools.call и защита конвей�
       expect(allowed.targetToolId).toBe('tasks.history');
     }
   });
+
+  it('отбрасывает опасные ключи __proto__/constructor/prototype при нормализации аргументов tools.call', () => {
+    const rawJson =
+      '{"toolId":"tasks.log_time","arguments":"{\\"__proto__\\":{\\"polluted\\":true},\\"constructor\\":\\"bad\\",\\"taskId\\":\\"' +
+      TASK_ID +
+      '\\",\\"hours\\":\\"1\\"}"}';
+    const result = dispatchModelToolCall(
+      {
+        id: 'call_proto',
+        type: 'function',
+        function: { name: CALL_TOOL_ID, arguments: rawJson },
+      },
+      ALL_TOOLS,
+      fixedIds,
+      new Set(['tasks.log_time']),
+    );
+    expect(result.kind).toBe('write');
+    if (result.kind === 'write') {
+      expect(Object.getPrototypeOf(result.input)).toBe(Object.prototype);
+      expect((result.input as Record<string, unknown>).polluted).toBeUndefined();
+      expect(Object.hasOwn(result.input as object, 'constructor')).toBe(false);
+    }
+  });
+
+  it('отклоняет toolId длиннее 120 символов и гарантирует plain object rawInput на ветках ошибок', () => {
+    const overlong = dispatchModelToolCall(
+      {
+        id: 'call_long',
+        type: 'function',
+        function: {
+          name: CALL_TOOL_ID,
+          arguments: JSON.stringify({ toolId: 'x'.repeat(121), arguments: 'not-an-object' }),
+        },
+      },
+      ALL_TOOLS,
+      fixedIds,
+      new Set(),
+    );
+    expect(overlong.kind).toBe('error');
+    if (overlong.kind === 'error') {
+      expect(overlong.targetToolId).toBe(CALL_TOOL_ID);
+      expect(overlong.errorCode).toBe('VALIDATION_FAILED');
+      expect(overlong.rawInput).toEqual({});
+    }
+
+    const unknownWithArrayArgs = dispatchModelToolCall(
+      {
+        id: 'call_arr',
+        type: 'function',
+        function: {
+          name: CALL_TOOL_ID,
+          arguments: JSON.stringify({ toolId: 'missing.tool', arguments: [1, 2, 3] }),
+        },
+      },
+      ALL_TOOLS,
+      fixedIds,
+      new Set(),
+    );
+    expect(unknownWithArrayArgs.kind).toBe('error');
+    if (unknownWithArrayArgs.kind === 'error') {
+      expect(unknownWithArrayArgs.rawInput).toEqual({});
+    }
+  });
 });

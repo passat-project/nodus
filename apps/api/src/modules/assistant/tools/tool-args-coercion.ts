@@ -3,6 +3,12 @@ import { compactToolJsonSchema } from './tool-embedding-text.js';
 
 /** Максимальная глубина рекурсии при схемо-ориентированной нормализации аргументов `tools.call`. */
 const MAX_COERCION_DEPTH = 6;
+/** Опасные ключи прототипа, запрещённые при нормализации JSON-аргументов (`__proto__` / prototype pollution). */
+const DANGEROUS_OBJECT_KEYS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
 
 /** Упрощённый фрагмент JSON Schema для приведения строковых значений аргументов (#1386). */
 interface JsonSchemaNode {
@@ -99,10 +105,13 @@ function coerceBySchema(value: unknown, node: JsonSchemaNode | undefined, depth:
 
   if (isPlainObject(value)) {
     const objectNode = unwrapContainerNode(node, 'object');
-    if (!objectNode?.properties) return value;
     const out: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value)) {
-      const propSchema = objectNode.properties[key];
+      if (DANGEROUS_OBJECT_KEYS.has(key)) continue;
+      const propSchema =
+        objectNode?.properties && Object.hasOwn(objectNode.properties, key)
+          ? objectNode.properties[key]
+          : undefined;
       out[key] = propSchema ? coerceBySchema(item, propSchema, depth + 1) : item;
     }
     return out;

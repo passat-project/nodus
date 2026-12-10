@@ -51,6 +51,10 @@ const DEFAULT_RERANK_TIMEOUT_MS = 6_000;
 const WARMUP_RETRY_COOLDOWN_MS = 30_000;
 /** Потолок LRU-кэша векторов динамических внешних MCP-инструментов. */
 const MAX_EXTERNAL_VECTOR_CACHE = 256;
+/** Потолок новых внешних MCP-инструментов, доэмбеддиваемых за один вызов `tools.search`. */
+const MAX_EXTERNAL_EMBED_PER_CALL = 16;
+/** Лимит одновременных GPU-поисков инструментов на процесс (защита живого Ctrl+K от перегрузки). */
+const MAX_CONCURRENT_TOOL_SEMANTIC = 4;
 /** Служебные мета-инструменты, которые всегда в фиксированном ядре и не возвращаются в выдаче `tools.search`. */
 const META_TOOL_IDS = new Set(['tools.search', 'tools.call']);
 
@@ -84,6 +88,7 @@ export class ToolSemanticSearchService implements OnApplicationBootstrap, OnModu
   private catalogHash: string | null = null;
   private warmupPromise: Promise<void> | null = null;
   private lastWarmupFailureAt = 0;
+  private activeSearches = 0;
   private readonly destroyController = new AbortController();
 
   constructor(
@@ -139,64 +144,79 @@ export class ToolSemanticSearchService implements OnApplicationBootstrap, OnModu
       return { tools: lexCandidates.slice(0, limit), mode: 'lexical' };
     }
 
-    // Если прогрев ещё не успел завершиться или ранее упал — ждём/пробуем догреть в пределах таймаута.
-    const embedTimeoutMs = this.timeouts?.embedQueryTimeoutMs ?? DEFAULT_EMBED_TIMEOUT_MS;
-    const indexReady = await this.waitForIndexReady(embedTimeoutMs, signal);
-    if (!indexReady) {
+    // Ограничиваем параллелизм GPU-поиска инструментов на процесс (защита живого Ctrl+K).
+    if (this.activeSearches >= MAX_CONCURRENT_TOOL_SEMANTIC) {
+      this.logger?.warn(
+        { activeSearches: this.activeSearches },
+        'Превышен лимит параллельных GPU-поисков инструментов — аварийный fallback на лексический скорер',
+      );
       return { tools: lexCandidates.slice(0, limit), mode: 'lexical_fallback' };
     }
 
-    const runHybrid = async (): Promise<ToolSearchOutcome> => {
-      const embedSignal = combineTimeoutSignal(signal, embedTimeoutMs);
-      const queryVector = await this.embeddings!.embedQuery(query, embedSignal, {
-        instruction: TOOL_SEARCH_QUERY_INSTRUCTION,
-        priority: 'assistant',
-      });
-      if (signal?.aborted) {
-        return { tools: [], mode: 'lexical_fallback' };
-      }
-
-      // Доэмбеддим неизвестные внешние MCP-инструменты (если они есть в `searchable`).
-      await this.ensureExternalVectors(searchable, signal);
-
-      const vecCandidates = this.rankByCosine(searchable, queryVector, HYBRID_LEG_TOP_K);
-      const fused = fuseToolRrf(lexCandidates, vecCandidates, RERANK_TOP_N, RRF_K);
-      if (fused.length === 0) {
-        return { tools: lexCandidates.slice(0, limit), mode: 'hybrid_no_rerank' };
-      }
-
-      if (!this.reranker?.isAvailable() || fused.length <= 1) {
-        return { tools: fused.slice(0, limit).map((item) => item.tool), mode: 'hybrid_no_rerank' };
-      }
-
-      const rerankTimeoutMs = this.timeouts?.rerankTimeoutMs ?? DEFAULT_RERANK_TIMEOUT_MS;
-      const rerankSignal = combineTimeoutSignal(signal, rerankTimeoutMs);
-      try {
-        const docs = fused.map((item) => formatToolForRerank(item.tool));
-        const scores = await this.reranker.rerank(query, docs, rerankSignal);
-        if (scores.length !== fused.length) {
-          throw new Error(`Reranker returned ${scores.length} scores for ${fused.length} tools`);
-        }
-        const reranked = fused
-          .map((item, idx) => ({
-            tool: item.tool,
-            rerankScore: scores[idx]!,
-            rrfScore: item.rrfScore,
-          }))
-          .sort((a, b) => b.rerankScore - a.rerankScore || b.rrfScore - a.rrfScore);
-        return { tools: reranked.slice(0, limit).map((item) => item.tool), mode: 'hybrid' };
-      } catch (error) {
-        if (!signal?.aborted) {
-          this.logger?.warn(
-            { err: error },
-            'Реранкер инструментов недоступен — возвращаем RRF-выдачу (эмбеддинг + лексика)',
-          );
-        }
-        return { tools: fused.slice(0, limit).map((item) => item.tool), mode: 'hybrid_no_rerank' };
-      }
-    };
-
+    this.activeSearches += 1;
     try {
+      const embedTimeoutMs = this.timeouts?.embedQueryTimeoutMs ?? DEFAULT_EMBED_TIMEOUT_MS;
+      const indexReady = await this.waitForIndexReady(embedTimeoutMs, signal);
+      if (!indexReady) {
+        return { tools: lexCandidates.slice(0, limit), mode: 'lexical_fallback' };
+      }
+
+      const runHybrid = async (): Promise<ToolSearchOutcome> => {
+        const embedSignal = combineTimeoutSignal(signal, embedTimeoutMs);
+        const queryVector = await this.embeddings!.embedQuery(query, embedSignal, {
+          instruction: TOOL_SEARCH_QUERY_INSTRUCTION,
+          priority: 'assistant',
+        });
+        if (signal?.aborted) {
+          return { tools: [], mode: 'lexical_fallback' };
+        }
+
+        // Доэмбеддим неизвестные внешние MCP-инструменты в пределах интерактивного таймаута и батч-лимита.
+        await this.ensureExternalVectors(searchable, combineTimeoutSignal(signal, embedTimeoutMs));
+
+        const vecCandidates = this.rankByCosine(searchable, queryVector, HYBRID_LEG_TOP_K);
+        const fused = fuseToolRrf(lexCandidates, vecCandidates, RERANK_TOP_N, RRF_K);
+        if (fused.length === 0) {
+          return { tools: lexCandidates.slice(0, limit), mode: 'hybrid_no_rerank' };
+        }
+
+        if (!this.reranker?.isAvailable() || fused.length <= 1) {
+          return {
+            tools: fused.slice(0, limit).map((item) => item.tool),
+            mode: 'hybrid_no_rerank',
+          };
+        }
+
+        const rerankTimeoutMs = this.timeouts?.rerankTimeoutMs ?? DEFAULT_RERANK_TIMEOUT_MS;
+        const rerankSignal = combineTimeoutSignal(signal, rerankTimeoutMs);
+        try {
+          const docs = fused.map((item) => formatToolForRerank(item.tool));
+          const scores = await this.reranker.rerank(query, docs, rerankSignal);
+          if (scores.length !== fused.length) {
+            throw new Error(`Reranker returned ${scores.length} scores for ${fused.length} tools`);
+          }
+          const reranked = fused
+            .map((item, idx) => ({
+              tool: item.tool,
+              rerankScore: scores[idx]!,
+              rrfScore: item.rrfScore,
+            }))
+            .sort((a, b) => b.rerankScore - a.rerankScore || b.rrfScore - a.rrfScore);
+          return { tools: reranked.slice(0, limit).map((item) => item.tool), mode: 'hybrid' };
+        } catch (error) {
+          if (!signal?.aborted) {
+            this.logger?.warn(
+              { err: error },
+              'Реранкер инструментов недоступен — возвращаем RRF-выдачу (эмбеддинг + лексика)',
+            );
+          }
+          return {
+            tools: fused.slice(0, limit).map((item) => item.tool),
+            mode: 'hybrid_no_rerank',
+          };
+        }
+      };
+
       return this.priorityGate
         ? await this.priorityGate.runInteractive(runHybrid, {
             priority: 'assistant',
@@ -212,6 +232,8 @@ export class ToolSemanticSearchService implements OnApplicationBootstrap, OnModu
         );
       }
       return { tools: lexCandidates.slice(0, limit), mode: 'lexical_fallback' };
+    } finally {
+      this.activeSearches = Math.max(0, this.activeSearches - 1);
     }
   }
 
@@ -297,15 +319,16 @@ export class ToolSemanticSearchService implements OnApplicationBootstrap, OnModu
       missing.push({ tool, text, hash });
     }
     if (missing.length === 0 || signal?.aborted) return;
+    const batch = missing.slice(0, MAX_EXTERNAL_EMBED_PER_CALL);
 
     try {
       const vectors = await this.embeddings!.embedDocuments(
-        missing.map((item) => item.text),
+        batch.map((item) => item.text),
         signal,
       );
-      if (vectors.length !== missing.length) return;
-      for (let i = 0; i < missing.length; i += 1) {
-        const entry = missing[i]!;
+      if (vectors.length !== batch.length) return;
+      for (let i = 0; i < batch.length; i += 1) {
+        const entry = batch[i]!;
         if (this.externalVectors.size >= MAX_EXTERNAL_VECTOR_CACHE) {
           const oldestKey = this.externalVectors.keys().next().value;
           if (oldestKey !== undefined) this.externalVectors.delete(oldestKey);

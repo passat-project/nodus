@@ -7,6 +7,8 @@ import { CALL_TOOL_ID, SEARCH_TOOL_ID } from './run-routing.js';
 
 /** Максимальное число проблем zod, возвращаемых модели при ошибке аргументов `tools.call`. */
 const MAX_VALIDATION_ISSUES = 5;
+/** Максимальная длина `toolId` в `tools.call` (согласовано с `system.tools.ts`, защита БД и SSE). */
+const MAX_TOOL_ID_LENGTH = 120;
 
 /** Результат разбора и маршрутизации одного вызова инструмента моделью (#1386). */
 export type DispatchedToolCall =
@@ -35,6 +37,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** Гарантирует безопасный объект `Record<string, unknown>` для БД `assistant_tool_calls.args` и SSE `tool.started`. */
+function toSafeRecord(value: unknown): Record<string, unknown> {
+  return isRecord(value) ? value : {};
+}
+
 /**
  * Маршрутизирует вызов инструмента моделью через фиксированный `tools[]` и универсальный `tools.call` (#1386):
  * - при вызове `tools.call({ toolId, arguments })` разворачивает обёртку в целевой инструмент из
@@ -60,18 +67,28 @@ export function dispatchModelToolCall(
         errorCode: 'VALIDATION_FAILED',
         message:
           'Передай toolId (строка) и arguments (JSON-объект). Например: {"toolId":"tasks.log_time","arguments":{...}}',
-        rawInput: rawArgs,
+        rawInput: toSafeRecord(rawArgs),
       };
     }
 
     const targetId = rawArgs.toolId.trim();
+    if (targetId.length > MAX_TOOL_ID_LENGTH) {
+      return {
+        kind: 'error',
+        targetToolId: CALL_TOOL_ID,
+        errorCode: 'VALIDATION_FAILED',
+        message: `Идентификатор инструмента превышает ${MAX_TOOL_ID_LENGTH} символов. Вызови tools.search, чтобы получить точный toolId.`,
+        rawInput: {},
+      };
+    }
+
     if (targetId === CALL_TOOL_ID || targetId === SEARCH_TOOL_ID) {
       return {
         kind: 'error',
         targetToolId: CALL_TOOL_ID,
         errorCode: 'ASSISTANT_TOOL_INVALID',
         message: 'Вызывай tools.search напрямую, без обёртки tools.call',
-        rawInput: rawArgs,
+        rawInput: toSafeRecord(rawArgs),
       };
     }
 
@@ -82,7 +99,7 @@ export function dispatchModelToolCall(
         targetToolId: targetId,
         errorCode: 'ASSISTANT_TOOL_UNKNOWN',
         message: `Инструмент «${targetId}» недоступен или не существует. Вызови tools.search, чтобы найти подходящее действие.`,
-        rawInput: rawArgs.arguments ?? {},
+        rawInput: toSafeRecord(rawArgs.arguments),
       };
     }
 
@@ -94,7 +111,7 @@ export function dispatchModelToolCall(
         targetToolId: targetTool.id,
         errorCode: 'VALIDATION_FAILED',
         message: `${normalized.message}. Схема arguments для ${targetTool.id}: ${schemaJson}`,
-        rawInput: rawArgs.arguments ?? {},
+        rawInput: toSafeRecord(rawArgs.arguments),
       };
     }
 

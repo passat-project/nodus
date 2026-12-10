@@ -216,3 +216,22 @@ export function resolveHydratedSemanticCandidates(
     }))
     .filter((item): item is ResolvedSemanticCandidate => item.row !== undefined);
 }
+
+/** Собирает ключи недостающих документов и уникальные `fileId` чанков для догрузки перед реранком. */
+export function collectHydrationRefs(
+  fused: readonly RrfFusedCandidate[],
+  lexByKey: ReadonlyMap<string, SearchResultRow>,
+  vecByKey: ReadonlyMap<string, VectorCandidateChunk>,
+): { missingKeys: { sourceType: SearchSourceType; sourceId: string }[]; fileIds: string[] } {
+  const missingKeys = fused
+    .filter((entry) => !lexByKey.has(entry.key))
+    .map((entry) => ({ sourceType: entry.sourceType, sourceId: entry.sourceId }));
+  const fileIds = [
+    ...new Set(
+      fused
+        .map((entry) => vecByKey.get(entry.key)?.fileId)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0),
+    ),
+  ];
+  return { missingKeys, fileIds };
+}

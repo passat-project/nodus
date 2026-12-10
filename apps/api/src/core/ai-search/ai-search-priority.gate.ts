@@ -91,7 +91,9 @@ export class AiSearchPriorityGate implements AiSearchPriorityGatePort, OnModuleD
     if (signal?.aborted) {
       throw toAbortError(signal);
     }
-    if (this.destroyed || !this.isInteractiveBusy()) {
+    // Реентерабельность (#1386): если фоновый метод (`embedDocuments`) вызван внутри уже
+    // открытого интерактивного слота (`user`/`assistant`), пропускаем ожидание без самоблокировки.
+    if (this.destroyed || this.scope.getStore() !== undefined || !this.isInteractiveBusy()) {
       return;
     }
     await this.enqueueWaiter(this.backgroundWaiters, this.maxBackgroundWaitMs, signal);

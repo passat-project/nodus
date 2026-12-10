@@ -29,7 +29,6 @@ import {
   SEMANTIC_LEX_TOP_K,
   SEMANTIC_RERANK_TOP_N,
   SEMANTIC_VEC_TOP_K,
-  type SearchDocKey,
   type VectorCandidateChunk,
 } from './search-rrf.js';
 import type { SearchSqlParams } from './search-query.sql.js';
@@ -37,6 +36,7 @@ import {
   applySemanticCursor,
   buildScoredSemanticEntries,
   buildSemanticFacetCounts,
+  collectHydrationRefs,
   resolveHydratedSemanticCandidates,
 } from './search-semantic-helpers.js';
 import type { SemanticDocRawRow } from './search-semantic.sql.js';
@@ -232,25 +232,9 @@ export class SearchSemanticService {
       SEMANTIC_RERANK_TOP_N,
       lexAttachmentKeys,
     );
-    if (fused.length === 0) {
-      return {
-        degraded: false,
-        rows: [],
-        total: 0,
-        facetCounts: buildSemanticFacetCounts(params.enabledTypes, params.types, [], lexCounts),
-      };
-    }
+    if (fused.length === 0) return this.emptyOutcome(params, lexCounts);
 
-    const missingKeys: SearchDocKey[] = fused
-      .filter((entry) => !lexByKey.has(entry.key))
-      .map((entry) => ({ sourceType: entry.sourceType, sourceId: entry.sourceId }));
-    const fileIds = [
-      ...new Set(
-        fused
-          .map((entry) => vecByKey.get(entry.key)?.fileId)
-          .filter((id): id is string => typeof id === 'string' && id.length > 0),
-      ),
-    ];
+    const { missingKeys, fileIds } = collectHydrationRefs(fused, lexByKey, vecByKey);
 
     let fetchedDocs: SemanticDocRawRow[];
     let fileRefs: { id: string; name: string }[];
@@ -276,12 +260,7 @@ export class SearchSemanticService {
       params.q,
     );
     if (resolved.length === 0) {
-      return {
-        degraded: false,
-        rows: [],
-        total: 0,
-        facetCounts: buildSemanticFacetCounts(params.enabledTypes, params.types, [], lexCounts),
-      };
+      return this.emptyOutcome(params, lexCounts);
     }
 
     let rawScores: number[];
@@ -323,6 +302,19 @@ export class SearchSemanticService {
         gatedItems,
         lexCounts,
       ),
+    };
+  }
+
+  /** Формирует пустой недеградированный результат гибридного поиска с актуальными фасетами. */
+  private emptyOutcome(
+    params: SearchSqlParams,
+    lexCounts: readonly SearchCountRow[],
+  ): SemanticSearchOutcome {
+    return {
+      degraded: false,
+      rows: [],
+      total: 0,
+      facetCounts: buildSemanticFacetCounts(params.enabledTypes, params.types, [], lexCounts),
     };
   }
 
