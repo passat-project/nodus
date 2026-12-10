@@ -12,13 +12,14 @@ describe('PriorityCountBadge (#456, В1)', () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it('показывает значок молнии warning без цифр при наличии срочных (выше всех уровней)', () => {
+  it('показывает чистую залитую молнию фирменного цвета без квадратика и цифр при наличии срочных', () => {
     const { container } = render(
       <PriorityCountBadge unread={{ urgent: 2, important: 5, normal: 100, quiet: 3 }} />,
     );
     const badge = container.querySelector('[data-slot="urgent-unread-badge"]');
     expect(badge).not.toBeNull();
-    expect(badge?.className).toContain('bg-warning');
+    expect(badge?.className).toContain('text-primary');
+    expect(badge?.className).not.toContain('bg-');
     expect(screen.queryByText('2')).toBeNull();
     expect(screen.queryByText('5')).toBeNull();
   });

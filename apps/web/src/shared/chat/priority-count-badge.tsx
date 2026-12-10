@@ -7,11 +7,11 @@ import {
 } from '@nodus/ui/components/count-badge';
 import { cn } from '@nodus/ui/lib/utils';
 
-/** Габариты значка срочной молнии 1-в-1 с калибром `CountBadge` (`xs`/`sm`/`md`). */
-const URGENT_SIZES: Record<CountBadgeSize, { box: string; icon: string }> = {
-  xs: { box: 'h-[15px] w-[15px]', icon: 'size-[10px]' },
-  sm: { box: 'h-[17px] w-[17px]', icon: 'size-[12px]' },
-  md: { box: 'h-[20px] w-[20px]', icon: 'size-[12px]' },
+/** Чётные размеры чистой иконки срочной молнии (без рамки и фона, фирменный цвет `primary`). */
+const URGENT_ICON_SIZES: Record<CountBadgeSize, string> = {
+  xs: 'size-[14px]',
+  sm: 'size-4',
+  md: 'size-[18px]',
 };
 
 /** Проверяет, есть ли хоть одно непрочитанное сообщение в любом уровне важности. */
@@ -22,7 +22,7 @@ export function hasAnyUnread(unread: UnreadBuckets | null | undefined): boolean 
 
 /**
  * Четырёхуровневый индикатор непрочитанных сообщений (#456, В1):
- * - золотисто-янтарный бейдж со значком молнии (`warning`, без цифр) — срочные (`urgent`);
+ * - чистая залитая молния фирменного цвета (`primary`, без квадратика и фона) — срочные (`urgent`);
  * - красный `CountBadge` — важные (`important`: личка, `@упоминания`, прямые ответы, треды);
  * - серый `CountBadge` (`muted`) — обычные рабочие (`normal`), когда срочных и важных 0;
  * - тихая точка — замьюченные или системные переходы (`quiet`), когда выше 0.
@@ -41,7 +41,6 @@ export function PriorityCountBadge({
 }) {
   if (!unread) return null;
   if (unread.urgent > 0) {
-    const dims = URGENT_SIZES[size];
     return (
       <span
         data-slot="urgent-unread-badge"
@@ -49,17 +48,11 @@ export function PriorityCountBadge({
         aria-label={ui.chat.projectSpace.urgentUnreadHint}
         title={ui.chat.projectSpace.urgentUnreadHint}
         className={cn(
-          'inline-flex shrink-0 items-center justify-center rounded bg-warning text-warning-foreground select-none',
-          dims.box,
+          'inline-flex shrink-0 items-center justify-center text-primary select-none',
           className,
         )}
       >
-        <Zap
-          className={cn(dims.icon, 'translate-y-[0.5px]')}
-          fill="currentColor"
-          strokeWidth={0}
-          aria-hidden
-        />
+        <Zap className={URGENT_ICON_SIZES[size]} fill="currentColor" strokeWidth={0} aria-hidden />
       </span>
     );
   }
