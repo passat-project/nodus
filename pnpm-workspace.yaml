@@ -71,9 +71,11 @@ overrides:
 allowBuilds:
   '@prisma/engines': true
   msw: true
-  # argon2 несёт готовые prebuilds для win32/linux glibc+musl/darwin и грузит их
-  # через node-gyp-build(__dirname); install-скрипт не нужен, а на Windows через
-  # NTFS-junction worktree ломается (UNC-шим node-gyp-build, #1357).
+  # argon2 несёт готовые prebuilds: win32-x64, darwin-arm64, linux-x64/arm64
+  # (glibc+musl) — грузятся через node-gyp-build(__dirname); install-скрипт не
+  # нужен, а на Windows через NTFS-junction worktree падает (`.CMD`-шим
+  # node-gyp-build теряет путь, #1357). На прочих архитектурах prebuilds нет —
+  # argon2 там не поддерживается.
   argon2: false
   '@swc/core': true
   esbuild: true
