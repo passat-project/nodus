@@ -359,6 +359,9 @@ export function checkCreationForm(form: CreationForm, facts: CreationFormFacts):
         (key === 'project' && facts.projectsAvailable === false)
       ) {
         problems.push(creationProblem('creation_field_unavailable', key));
+        // Недоступный слот не проходит проверку пресета/обязательности —
+        // исключаем дублирующие ошибки и оракул существования сущностей (#1390).
+        continue;
       }
     }
 

@@ -234,6 +234,18 @@ describe('hasCreationPreset и creationPresetValue (#1390)', () => {
     expect(hasCreationPreset(filled, 'project')).toBe(true);
     expect(creationPresetValue(filled, 'project')).toBe('44444444-4444-4444-8444-444444444444');
   });
+
+  it('недоступный слот не проверяет presetFits (нет оракула для category=project)', () => {
+    const form: CreationForm = {
+      fields: [slot('project', { preset: '44444444-4444-4444-8444-444444444444' })],
+      chips: [],
+    };
+    const codes = checkCreationForm(
+      form,
+      facts({ category: 'project', activeProjectIds: new Set() }),
+    ).map((p) => p.code);
+    expect(codes).toEqual(['creation_field_unavailable']);
+  });
 });
 
 describe('форма создания: границы схемы и замки окна (#496)', () => {

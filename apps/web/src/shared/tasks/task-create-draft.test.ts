@@ -162,5 +162,35 @@ describe('buildCreateBody — ссылка-связка из сообщения 
     );
     expect(sameBody.projectId).toBeUndefined();
     expect(sameBody.nodeId).toBe(NODE_A);
+
+    // Глобальный вход (prefill.projectId пуст), пользователь выбрал PROJECT_B и NODE_A,
+    // затем переключился на тип с известным пресетом PROJECT_B → nodeId сохраняется.
+    const fromDraftProject = buildCreateBody(
+      {
+        ...emptyDraft(),
+        title: 'Переработка',
+        values: { project: PROJECT_B },
+        nodeId: NODE_A,
+      },
+      {},
+      sameProjectForm,
+    );
+    expect(fromDraftProject.projectId).toBeUndefined();
+    expect(fromDraftProject.nodeId).toBe(NODE_A);
+
+    // Вход из PROJECT_B, пользователь переключил черновик на PROJECT_A и выбрал NODE_A,
+    // затем выбрал тип с пресетом PROJECT_B → чужой nodeId отбрасывается.
+    const switchedAway = buildCreateBody(
+      {
+        ...emptyDraft({ projectId: PROJECT_B }),
+        title: 'Переработка',
+        values: { project: PROJECT_A },
+        nodeId: NODE_A,
+      },
+      { projectId: PROJECT_B },
+      sameProjectForm,
+    );
+    expect(switchedAway.projectId).toBeUndefined();
+    expect(switchedAway.nodeId).toBeUndefined();
   });
 });

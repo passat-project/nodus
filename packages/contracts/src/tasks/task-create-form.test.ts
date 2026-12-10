@@ -181,4 +181,13 @@ describe('applyCreationPresets — сброс чужого nodeId при пре�
     expect(result.projectId).toBe(PROJECT_B);
     expect(result.nodeId).toBe(NODE_A);
   });
+
+  it('сохраняет nodeId, если клиент не передал projectId (скрытый пресет), и ставит projectId из пресета', () => {
+    const result = applyCreationPresets(form, {
+      title: 'Переработка',
+      nodeId: NODE_A,
+    });
+    expect(result.projectId).toBe(PROJECT_B);
+    expect(result.nodeId).toBe(NODE_A);
+  });
 });

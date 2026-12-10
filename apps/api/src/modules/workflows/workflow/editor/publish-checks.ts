@@ -170,6 +170,8 @@ export async function checkDocumentForPublish(
     ctx.document.creation,
     ctx.tx,
     {
+      category: ctx.category,
+      actor: ctx.actor,
       projects: deps.projects,
       creationScopes: ctx.creationScopes,
     },

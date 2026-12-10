@@ -74,14 +74,22 @@ export function withCreateBodyValue(
 
 /** Скрытые значения формы ставятся поверх введённого: значение формы важнее
  *  (Р4) — на всех путях создания, включая API и будущего ИИ-агента.
- *  Если скрытый пресет `project` переводит задачу в другой проект, узел
- *  структуры старого проекта (`nodeId`) сбрасывается (#1390). */
+ *  Если скрытый пресет `project` переводит задачу из одного явно заданного
+ *  проекта в другой, узел структуры старого проекта (`nodeId`) сбрасывается;
+ *  когда `projectId` не передавался (клиент не шлёт скрытый пресет, но
+ *  передал `nodeId` этого же проекта), `nodeId` сохраняется и проверяется
+ *  сервером через `assertNodeAllowed` (#1390). */
 export function applyCreationPresets(form: CreationForm, body: CreateTaskBody): CreateTaskBody {
   return creationSlots(form)
     .filter((slot) => slot.preset !== null)
     .reduce((acc, slot) => {
       const next = withCreateBodyValue(acc, slot.key, slot.preset);
-      if (slot.key === 'project' && next.projectId !== acc.projectId && next.nodeId !== undefined) {
+      if (
+        slot.key === 'project' &&
+        acc.projectId !== undefined &&
+        next.projectId !== acc.projectId &&
+        next.nodeId !== undefined
+      ) {
         const { nodeId: _dropped, ...withoutNode } = next;
         void _dropped;
         return withoutNode;

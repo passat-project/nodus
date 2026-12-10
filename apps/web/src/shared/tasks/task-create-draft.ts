@@ -256,12 +256,20 @@ export function buildCreateBody(
   const rawProjectPreset = creationPresetValue(form, 'project');
   const knownProjectPreset =
     typeof rawProjectPreset === 'string' && rawProjectPreset.length > 0 ? rawProjectPreset : null;
+  // Актуальный проект, по которому окно строило список папок (совпадает с `TaskCreateWindow`):
+  // выбранный в черновике проект важнее `prefill.projectId`, иначе при переключении типов
+  // `buildCreateBody` расходится с валидацией структуры окна (#1390).
+  const draftProjectId =
+    typeof draft.values.project === 'string' && draft.values.project.length > 0
+      ? draft.values.project
+      : undefined;
+  const placeProjectId = draftProjectId ?? prefill.projectId;
   // При скрытом пресете `project` чужие `projectId` и `nodeId` из контекста
   // открытия не пробрасываются — проект ставит сервер (#1390).
   const keepNode =
-    !projectPreset || (knownProjectPreset !== null && knownProjectPreset === prefill.projectId);
+    !projectPreset || (knownProjectPreset !== null && knownProjectPreset === placeProjectId);
   const effectiveNodeId = keepNode ? (draft.nodeId ?? prefill.nodeId) : null;
-  const fallbackProjectId = projectPreset ? undefined : (draft.values.project ?? prefill.projectId);
+  const fallbackProjectId = projectPreset ? undefined : placeProjectId;
   const withPrefill: CreateTaskBody = {
     ...body,
     ...(description ? { description } : {}),
