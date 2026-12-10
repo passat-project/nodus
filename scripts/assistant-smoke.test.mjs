@@ -49,6 +49,7 @@ describe('substitutePath: фикстурные аргументы', () => {
     conversation: 'conv-1',
     dictionary: 'task_stage',
     kbSpace: 'space-1',
+    kbPage: 'page-1',
     byModule: { tasks: 'task-1', projects: null, directory: 'user-1', kb: 'page-1' },
   };
 
@@ -68,7 +69,7 @@ describe('substitutePath: фикстурные аргументы', () => {
     );
     assert.equal(substitutePath('/letters', 'letters', ids), '/letters');
     assert.equal(substitutePath('/kb/spaces/:spaceId/tree', 'kb', ids), '/kb/spaces/space-1/tree');
-    assert.equal(substitutePath('/kb/pages/:id', 'kb', ids), '/kb/pages/page-1');
+    assert.equal(substitutePath('/kb/pages/:pageId', 'kb', ids), '/kb/pages/page-1');
   });
 
   it('нет фикстуры — null, а не мусорный запрос', () => {

@@ -53,6 +53,7 @@ export function substitutePath(template, module, ids) {
     ':conversationId': ids.conversation ?? null,
     ':code': ids.dictionary ?? null,
     ':spaceId': ids.kbSpace ?? null,
+    ':pageId': ids.kbPage ?? null,
   };
   let unresolved = false;
   const path = template.replace(/:[a-zA-Z]+/g, (param) => {
