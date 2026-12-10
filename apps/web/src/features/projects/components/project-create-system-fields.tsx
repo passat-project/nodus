@@ -228,15 +228,17 @@ export function ProjectCreateFirstPageFields({
 }) {
   return (
     <>
+      {/* Высота h-8 и shrink-0 выравнивают системное «Название» с остальными полями формы
+          и не дают flex-контейнеру сжимать поле при появлении вертикального скролла. */}
       <Input
         autoFocus={!isMobile}
         value={name}
         onChange={(event) => onNameChange(event.target.value)}
         placeholder={ui.projects.fieldName}
         aria-label={ui.projects.fieldName}
-        className="h-9 text-body-lg"
+        className="h-8 shrink-0"
       />
-      <div className="flex flex-col gap-1">
+      <div className="flex shrink-0 flex-col gap-1">
         <NodeLabel label={ui.projects.fieldType} />
         {typesLoading ? (
           <Skeleton className="h-8 w-full" />
@@ -261,14 +263,17 @@ export function ProjectCreateFirstPageFields({
   );
 }
 
-/** Нижняя панель кнопок окна создания проекта с поддержкой многостраничности (#468). */
+/**
+ * Нижняя панель кнопок окна создания проекта (#468, вердикт 10.12.2026):
+ * максимум 2 кнопки стандартного размера — «Назад» (ghost без рамки в покое)
+ * и главное действие («Далее» / «Создать»); закрытие — крестиком в шапке и Esc.
+ */
 export function ProjectCreateFooter({
   isMultiPage,
   safePageIndex,
   isLastPage,
   canSubmit,
   disableNext,
-  onCancel,
   onPrev,
   onNext,
 }: {
@@ -277,26 +282,22 @@ export function ProjectCreateFooter({
   isLastPage: boolean;
   canSubmit: boolean;
   disableNext: boolean;
-  onCancel: () => void;
   onPrev: () => void;
   onNext: () => void;
 }) {
   return (
-    <DialogFooter className="h-12 shrink-0 flex-row items-center justify-end gap-2 px-5">
-      <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
-        {ui.common.cancel}
-      </Button>
+    <DialogFooter className="shrink-0 flex-row items-center justify-end gap-2 px-5 pt-2 pb-4">
       {isMultiPage && safePageIndex > 0 ? (
-        <Button type="button" size="sm" variant="outline" onClick={onPrev}>
+        <Button type="button" variant="ghost" onClick={onPrev}>
           {ui.projectScheme.forms.stepPrev}
         </Button>
       ) : null}
       {isLastPage ? (
-        <Button key="submit-project" type="submit" size="sm" disabled={!canSubmit}>
+        <Button key="submit-project" type="submit" disabled={!canSubmit}>
           {ui.projects.createSubmit}
         </Button>
       ) : (
-        <Button key="next-step" type="button" size="sm" disabled={disableNext} onClick={onNext}>
+        <Button key="next-step" type="button" disabled={disableNext} onClick={onNext}>
           {ui.projectScheme.forms.stepNext}
         </Button>
       )}

@@ -1,4 +1,8 @@
+import { X } from 'lucide-react';
 import type { EffectiveSection, WorkflowTransition } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
+import { DialogDescription, DialogHeader, DialogTitle } from '@nodus/ui/components/dialog';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 
 import { PressReturnSection } from './press-return-section.js';
@@ -13,6 +17,50 @@ import {
   type RenderWindowSection,
   type WindowSectionApi,
 } from './window-sections.js';
+
+/** Шапка окна перехода: заголовок, крестик на одной оси (для многошаговых окон) и маршрут стадий (#468). */
+export function TransitionWindowHeader({
+  title,
+  currentStageName,
+  toStageName,
+  showClose,
+  disabled,
+  onClose,
+}: {
+  title: string;
+  currentStageName?: string;
+  toStageName?: string;
+  showClose: boolean;
+  disabled: boolean;
+  onClose: () => void;
+}) {
+  return (
+    <DialogHeader className="shrink-0 gap-1 px-5 pt-3.5 pb-3">
+      <div className="flex items-center justify-between gap-2">
+        <DialogTitle className="leading-none">{title}</DialogTitle>
+        {showClose ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={ui.common.close}
+            title={ui.common.close}
+            disabled={disabled}
+            onClick={onClose}
+            className="-mr-2 shrink-0 text-muted-foreground hover:text-foreground"
+          >
+            <X className="size-4" strokeWidth={1.75} />
+          </Button>
+        ) : null}
+      </div>
+      {toStageName ? (
+        <DialogDescription>
+          {currentStageName} {ui.tasks.window.stageArrow} {toStageName}
+        </DialogDescription>
+      ) : null}
+    </DialogHeader>
+  );
+}
 
 /** Собирает API разделов окна перехода из черновика и метаданных перехода. */
 export function buildWindowSectionApi(params: {

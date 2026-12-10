@@ -226,7 +226,7 @@ function AddExtraFolderPopover({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         {triggerLabel ? (
-          <Button type="button" variant="outline" size="sm" className="h-8 px-2.5 text-xs">
+          <Button type="button" variant="ghost" size="sm" className="h-8 px-2.5 text-xs">
             <Plus data-icon="inline-start" className="size-4" strokeWidth={1.75} />
             {triggerLabel}
           </Button>

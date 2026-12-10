@@ -1,13 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { ExecuteTransitionBody, WorkflowTransition } from '@nodus/contracts';
 import { effectiveWindowSections, PRESS_WINDOW_SECTION_KINDS, ui } from '@nodus/contracts';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@nodus/ui/components/dialog';
+import { Dialog, DialogContent } from '@nodus/ui/components/dialog';
 import { cn } from '@nodus/ui/lib/utils';
 import { useMessagesLookup } from '../../chat/message-lookup-api.js';
 import {
@@ -19,7 +13,11 @@ import { buildExecuteBody } from './build-execute-body.js';
 import { selectedDraftAttachments } from './draft-files.js';
 import { stepInputsBody, stepInputsComplete, useStepInputsState } from './step-inputs-block.js';
 import type { GateDetailsHost } from './gate-details.js';
-import { buildWindowSectionApi, TransitionWindowBody } from './transition-window-body.js';
+import {
+  buildWindowSectionApi,
+  TransitionWindowBody,
+  TransitionWindowHeader,
+} from './transition-window-body.js';
 import { TransitionWindowFooter } from './transition-window-footer.js';
 import { emptyDraft, useWindowDraft, draftMessageIds } from './use-window-draft.js';
 import { PREVIEW_CONTEXT, splitWindowPages } from './window-labels.js';
@@ -255,15 +253,14 @@ export function TransitionWindow({
             widthClass,
           )}
         >
-          <DialogHeader className="shrink-0 px-5 pt-4 pb-3">
-            <DialogTitle>{title ?? (transition.form?.title || transition.name)}</DialogTitle>
-            {transition.toStageName ? (
-              <DialogDescription>
-                {effectiveContext?.currentStageName} {ui.tasks.window.stageArrow}{' '}
-                {transition.toStageName}
-              </DialogDescription>
-            ) : null}
-          </DialogHeader>
+          <TransitionWindowHeader
+            title={title ?? (transition.form?.title || transition.name)}
+            currentStageName={effectiveContext?.currentStageName}
+            toStageName={transition.toStageName}
+            showClose={isMultiPage}
+            disabled={Boolean(submitting)}
+            onClose={requestCancel}
+          />
           <FormStepperHeader
             pages={pages}
             currentIndex={safePageIndex}

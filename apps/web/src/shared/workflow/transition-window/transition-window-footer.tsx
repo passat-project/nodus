@@ -105,23 +105,26 @@ export function TransitionWindowFooter({
           className="min-h-14 text-sm"
         />
       ) : null}
+      {/* В многошаговых окнах закрытие вынесено крестиком в шапку — в футере максимум 2 кнопки (вердикт 10.12.2026). */}
       <DialogFooter>
-        <Button variant="ghost" onClick={onCancel} disabled={Boolean(submitting)}>
-          {ui.common.cancel}
-        </Button>
+        {!isMultiPage ? (
+          <Button variant="ghost" onClick={onCancel} disabled={Boolean(submitting)}>
+            {ui.common.cancel}
+          </Button>
+        ) : null}
         {isMultiPage && pageIndex > 0 && onPrevPage ? (
-          <Button variant="outline" onClick={onPrevPage} disabled={Boolean(submitting)}>
+          <Button variant="ghost" onClick={onPrevPage} disabled={Boolean(submitting)}>
             {ui.projectScheme.forms.stepPrev}
           </Button>
         ) : null}
         {isLastPage && canOverride && !overrideOpen ? (
-          <Button variant="outline" onClick={onOverrideOpen}>
+          <Button variant="ghost" onClick={onOverrideOpen}>
             {ui.tasks.overrideGate}
           </Button>
         ) : null}
         {isLastPage && canOverride && overrideOpen ? (
           <Button
-            variant="outline"
+            variant="ghost"
             disabled={!overrideReason.trim() || submitting}
             onClick={onSubmitOverride}
           >

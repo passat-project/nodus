@@ -243,7 +243,7 @@ describe('Модульные секции структуры проекта и F
         onChange={onChange}
       />,
     );
-    expect(screen.getByRole('button', { name: 'АР — Архитектурные решения' })).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'АР — Архитектурные решения' })).toBeTruthy();
 
     rerender(
       <FolderNodeField
@@ -257,7 +257,7 @@ describe('Модульные секции структуры проекта и F
         onChange={onChange}
       />,
     );
-    expect(screen.getByRole('button', { name: 'АР' })).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'АР' })).toBeTruthy();
 
     rerender(
       <FolderNodeField
@@ -276,7 +276,7 @@ describe('Модульные секции структуры проекта и F
     );
     const search = screen.getByPlaceholderText(c.selectOptionsSearchPlaceholder);
     fireEvent.change(search, { target: { value: 'КЖ' } });
-    fireEvent.click(screen.getByRole('button', { name: /КЖ/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /КЖ/ }));
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({ listValues: { 'n-list': ['opt-1', 'opt-2'] } }),
     );

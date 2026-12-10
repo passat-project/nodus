@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { X } from 'lucide-react';
 import type {
   CounterpartyRef,
   CustomFieldRef,
@@ -16,6 +17,7 @@ import {
   ui,
 } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
+import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@nodus/ui/components/dialog';
 
 import { useProjectTypes } from '../../../shared/api/projects-list.js';
@@ -207,8 +209,22 @@ export function ProjectCreateDialog({
           showCloseButton={false}
           onInteractOutside={(event) => event.preventDefault()}
         >
-          <DialogHeader className="px-5 pt-4 pb-3">
-            <DialogTitle className="text-base font-semibold">{ui.projects.createTitle}</DialogTitle>
+          {/* Шапка окна: крестик закрытия стоит ровно на одной горизонтальной оси с заголовком (вердикт 10.12.2026). */}
+          <DialogHeader className="flex flex-row items-center justify-between gap-2 px-5 pt-3.5 pb-3">
+            <DialogTitle className="text-base leading-none font-semibold">
+              {ui.projects.createTitle}
+            </DialogTitle>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={ui.common.close}
+              title={ui.common.close}
+              onClick={requestClose}
+              className="-mr-2 shrink-0 text-muted-foreground hover:text-foreground"
+            >
+              <X className="size-4" strokeWidth={1.75} />
+            </Button>
           </DialogHeader>
           <FormStepperHeader
             pages={pages}
@@ -273,7 +289,6 @@ export function ProjectCreateDialog({
                 (safePageIndex === 0 && (name.trim().length === 0 || typeId.length === 0)) ||
                 pageStructureBlocked
               }
-              onCancel={requestClose}
               onPrev={() => setPageIndex(Math.max(0, safePageIndex - 1))}
               onNext={goNextPage}
             />

@@ -176,7 +176,7 @@ export function ProjectEditDialog({
               onChange={(event) => setName(event.target.value)}
               placeholder={ui.projects.fieldName}
               aria-label={ui.projects.fieldName}
-              className="h-9 text-body-lg"
+              className="h-8 shrink-0"
             />
 
             {/* Окно проекта — на общей сетке (#496): атрибуты типа, системные
@@ -260,11 +260,11 @@ export function ProjectEditDialog({
               </p>
             ) : null}
           </div>
-          <DialogFooter className="h-12 shrink-0 flex-row items-center justify-end gap-2 px-5">
-            <Button type="button" size="sm" variant="ghost" onClick={onClose}>
+          <DialogFooter className="shrink-0 flex-row items-center justify-end gap-2 px-5 pt-2 pb-4">
+            <Button type="button" variant="ghost" onClick={onClose}>
               {ui.common.cancel}
             </Button>
-            <Button type="submit" size="sm" disabled={!canSubmit}>
+            <Button type="submit" disabled={!canSubmit}>
               {ui.common.save}
             </Button>
           </DialogFooter>

@@ -29,19 +29,20 @@ export function TaskCreateActions({
   const isMultiPage = pageCount > 1;
   const isLastPage = pageIndex >= pageCount - 1;
   return (
-    <DialogFooter className="h-12 shrink-0 flex-row items-center justify-end gap-2 px-4">
-      <Button size="sm" variant="ghost" type="button" onClick={onClose}>
-        {ui.common.cancel}
-      </Button>
+    <DialogFooter className="shrink-0 flex-row items-center justify-end gap-2 px-4 pt-2 pb-4">
+      {!isMultiPage ? (
+        <Button variant="ghost" type="button" onClick={onClose}>
+          {ui.common.cancel}
+        </Button>
+      ) : null}
       {isMultiPage && pageIndex > 0 && onPrevPage ? (
-        <Button size="sm" variant="outline" type="button" onClick={onPrevPage}>
+        <Button variant="ghost" type="button" onClick={onPrevPage}>
           {ui.projectScheme.forms.stepPrev}
         </Button>
       ) : null}
       {isLastPage ? (
         <Button
           key="submit-task"
-          size="sm"
           type="submit"
           disabled={disabled}
           aria-describedby={missingCount > 0 ? 'task-create-missing' : undefined}
@@ -49,7 +50,7 @@ export function TaskCreateActions({
           {taskCreateSubmitLabel(fixing, fixable)}
         </Button>
       ) : (
-        <Button key="next-step" size="sm" type="button" onClick={onNextPage}>
+        <Button key="next-step" type="button" onClick={onNextPage}>
           {ui.projectScheme.forms.stepNext}
         </Button>
       )}

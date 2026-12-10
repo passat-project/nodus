@@ -147,7 +147,7 @@ describe('TransitionWindow (#380, #434, #468)', () => {
     );
 
     fireEvent.click(screen.getByText('dirty-comment'));
-    fireEvent.click(screen.getByRole('button', { name: ui.common.cancel }));
+    fireEvent.click(screen.getByRole('button', { name: ui.common.close }));
     expect(screen.getByText(f.closeUnsavedTitle)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: f.closeUnsavedCancel }));
     expect(onCancel).not.toHaveBeenCalled();
@@ -165,7 +165,7 @@ describe('TransitionWindow (#380, #434, #468)', () => {
       steps: { s1: { nodeId: 'n-1' } },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: ui.common.cancel }));
+    fireEvent.click(screen.getByRole('button', { name: ui.common.close }));
     fireEvent.click(screen.getByRole('button', { name: f.closeUnsavedConfirm }));
     expect(onCancel).toHaveBeenCalledTimes(1);
   });

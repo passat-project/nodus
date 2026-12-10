@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { Check, ChevronDown, Search, X } from 'lucide-react';
+import { ChevronDown, Search, X } from 'lucide-react';
 import type { CustomFieldDefinition, FolderNodeDisplay, FolderTreeNode } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import { Checkbox } from '@nodus/ui/components/checkbox';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
@@ -21,10 +22,10 @@ function compactOptionLabel(name: string): { short: string; full: string } {
 }
 
 /**
- * Выбор значений справочника для узла режима `list_values` (#468):
+ * Выбор значений справочника для узла режима `list_values` (#468, вердикт 10.12.2026):
  * поддерживает 3 настраиваемых вида (`display`):
- * - `chips` — кнопки-чипы с явной галочкой множественного выбора и полным названием;
- * - `short_chips` — компактные пилюли-коды до тире « — » с галочкой и расшифровкой в `title`;
+ * - `chips` — обычные штатные чекбоксы (`Checkbox`) с полным названием без двойных рамок и фонов;
+ * - `short_chips` — обычные штатные чекбоксы с короткими кодами до тире « — » и расшифровкой в `title`;
  * - `select` — выпадающий мультиселект с поиском для больших справочников.
  */
 export function ListValuesNodeControl({
@@ -77,8 +78,8 @@ export function ListValuesNodeControl({
             <Button
               type="button"
               variant="ghost"
-              size="sm"
-              className="h-5 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+              size="xs"
+              className="text-muted-foreground hover:text-foreground"
               onClick={() => onChange(visibleItems.map((i) => i.id))}
             >
               {c.selectAll}
@@ -86,8 +87,8 @@ export function ListValuesNodeControl({
             <Button
               type="button"
               variant="ghost"
-              size="sm"
-              className="h-5 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+              size="xs"
+              className="text-muted-foreground hover:text-foreground"
               onClick={() => onChange([])}
             >
               {c.clearAll}
@@ -105,7 +106,7 @@ export function ListValuesNodeControl({
           onToggle={toggle}
         />
       ) : (
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 pt-0.5">
           {visibleItems.map((item) => {
             const active = selectedSet.has(item.id);
             const { short, full } =
@@ -113,33 +114,28 @@ export function ListValuesNodeControl({
                 ? compactOptionLabel(item.name)
                 : { short: item.name, full: item.name };
             return (
-              <button
+              <label
                 key={item.id}
-                type="button"
-                disabled={disabled}
-                aria-pressed={active}
                 title={full}
-                onClick={() => toggle(item.id)}
                 className={cn(
-                  'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors disabled:cursor-default',
-                  active
-                    ? 'border-primary/50 bg-primary/15 text-primary'
-                    : 'border-border/60 bg-muted/40 text-muted-foreground hover:bg-accent hover:text-foreground',
+                  'inline-flex items-center gap-2 text-sm select-none',
+                  disabled ? 'cursor-default opacity-60' : 'cursor-pointer',
                 )}
               >
+                <Checkbox
+                  checked={active}
+                  disabled={disabled}
+                  onCheckedChange={() => toggle(item.id)}
+                />
                 <span
-                  aria-hidden
                   className={cn(
-                    'flex size-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors',
-                    active
-                      ? 'border-primary bg-primary text-primary-foreground'
-                      : 'border-muted-foreground/40 bg-transparent',
+                    'optical-center',
+                    active ? 'text-foreground' : 'text-secondary-foreground',
                   )}
                 >
-                  {active ? <Check className="size-3" strokeWidth={2.5} /> : null}
+                  {short}
                 </span>
-                <span className="optical-center">{short}</span>
-              </button>
+              </label>
             );
           })}
         </div>
@@ -217,30 +213,18 @@ function MultiSelectDropdown({
               filtered.map((item) => {
                 const active = selectedSet.has(item.id);
                 return (
-                  <button
+                  <label
                     key={item.id}
-                    type="button"
-                    onClick={() => onToggle(item.id)}
                     className={cn(
                       'flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent/60',
                       active ? 'font-medium text-foreground' : 'text-secondary-foreground',
                     )}
                   >
-                    <span
-                      aria-hidden
-                      className={cn(
-                        'flex size-4 shrink-0 items-center justify-center rounded-[4px] border',
-                        active
-                          ? 'border-primary bg-primary text-primary-foreground'
-                          : 'border-muted-foreground/40 bg-transparent',
-                      )}
-                    >
-                      {active ? <Check className="size-3" strokeWidth={2.5} /> : null}
-                    </span>
+                    <Checkbox checked={active} onCheckedChange={() => onToggle(item.id)} />
                     <span className="min-w-0 flex-1 truncate" title={item.name}>
                       {item.name}
                     </span>
-                  </button>
+                  </label>
                 );
               })
             )}
@@ -253,7 +237,7 @@ function MultiSelectDropdown({
           {selectedItems.map((item) => (
             <span
               key={item.id}
-              className="inline-flex h-6 items-center gap-1 rounded-md bg-muted px-2 text-xs font-medium text-foreground"
+              className="inline-flex h-6 items-center gap-1 rounded-md border border-border/70 px-2 text-xs font-medium text-foreground"
             >
               <span className="max-w-48 truncate" title={item.name}>
                 {item.name}

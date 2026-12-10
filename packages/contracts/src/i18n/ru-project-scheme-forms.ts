@@ -83,13 +83,13 @@ export const projectSchemeTreeAndFormsStrings = {
       'Позволяет назначить исполнителей и сроки для работ, создаваемых сразу при старте',
     folderNodeDisplayLabel: 'Вид выбора',
     folderNodeDisplay: {
-      chips: 'Чипы',
+      chips: 'Чекбоксы',
       short_chips: 'Шифры',
       select: 'Список',
     },
     folderNodeDisplayHints: {
-      chips: 'Кнопки с галочками и полным названием',
-      short_chips: 'Короткие коды до тире « — », полное название в подсказке',
+      chips: 'Обычные чекбоксы с полным названием',
+      short_chips: 'Чекбоксы с короткими кодами до тире « — », полное название в подсказке',
       select: 'Выпадающий список с поиском — удобно для больших справочников',
     },
     folderNodeContext: 'в «{parent}»',
