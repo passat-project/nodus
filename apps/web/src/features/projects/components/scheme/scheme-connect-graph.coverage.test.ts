@@ -118,11 +118,15 @@ describe('scheme-connect-helpers — покрытие веток', () => {
     expect(
       applySchemeNodePosition(base, 'area:area-1', { x: 99, y: 88 })?.areas[0]!.position,
     ).toEqual({ x: 99, y: 88 });
-    // Карточка на уровне проекта (c2) сохраняет точные координаты, а карточка в области (c1) подстраивает контур области.
-    expect(applySchemeNodePosition(base, 'card:c2', { x: 55, y: 66 })?.cards[1]!.position).toEqual({
-      x: 55,
-      y: 66,
-    });
+    // Карточка на уровне проекта (c2) вне границ папок сохраняет точные координаты,
+    // при переносе внутрь раскрытой области area-1 переходит в неё (#1377),
+    // а карточка в области (c1) подстраивает контур области.
+    const freeMoved = applySchemeNodePosition(base, 'card:c2', { x: 500, y: 300 });
+    expect(freeMoved?.cards[1]!.areaId).toBeNull();
+    expect(freeMoved?.cards[1]!.position).toEqual({ x: 500, y: 300 });
+    const droppedIntoArea = applySchemeNodePosition(base, 'card:c2', { x: 55, y: 66 });
+    expect(droppedIntoArea?.cards[1]!.areaId).toBe('area-1');
+    expect(droppedIntoArea?.cards[1]!.position).toEqual({ x: 49, y: 60 });
     const fitted = applySchemeNodePosition(base, 'card:c1', { x: 55, y: 66 });
     expect(fitted?.cards[0]!.position).toEqual({ x: 24, y: 60 });
     expect(fitted?.areas[0]!.position).toEqual({ x: 41, y: 26 });

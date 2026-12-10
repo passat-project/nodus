@@ -30,17 +30,21 @@ afterEach(cleanup);
 
 function SegmentHarness({
   points,
+  sSide = 'r',
+  dSide = 't',
   selected = true,
   onWaypoints,
 }: {
   points: readonly FlowPt[];
+  sSide?: 't' | 'r' | 'b' | 'l';
+  dSide?: 't' | 'r' | 'b' | 'l';
   selected?: boolean;
   onWaypoints?: (wp: FlowPt[] | null) => void;
 }) {
   const { activePoints, segments, handlersForSegment } = useEdgeSegmentDrag({
     points,
-    sSide: 'r',
-    dSide: 't',
+    sSide,
+    dSide,
     selected,
     onWaypoints,
   });
@@ -107,6 +111,36 @@ describe('useEdgeSegmentDrag (#1378)', () => {
 
     fireEvent.doubleClick(seg0);
     expect(onWaypoints).toHaveBeenCalledWith(null);
+  });
+
+  it('при схлопывании П-образного обхода (5 → 1 сегмент) драг не залипает и сохраняет прямую', () => {
+    const onWaypoints = vi.fn();
+    const uBend: FlowPt[] = [
+      { x: 0, y: 0 },
+      { x: 40, y: 0 },
+      { x: 40, y: 80 },
+      { x: 160, y: 80 },
+      { x: 160, y: 0 },
+      { x: 200, y: 0 },
+    ];
+    const { container, getByTestId, queryByTestId } = render(
+      <SegmentHarness points={uBend} sSide="r" dSide="l" onWaypoints={onWaypoints} />,
+    );
+
+    const seg2 = getByTestId('seg-2');
+    fireEvent.pointerDown(seg2, { button: 0, pointerId: 7, clientX: 100, clientY: 80 });
+    // Подтягиваем средний сегмент к линии портов y = 0 (попадает в магнит selfLines y = 0):
+    // ломаная схлопывается до 1 сегмента, и исходный <path data-testid="seg-2"> размонтируется.
+    fireEvent.pointerMove(window, { pointerId: 7, clientX: 100, clientY: 2 });
+    expect(queryByTestId('seg-2')).toBeNull();
+    expect(queryByTestId('seg-0')).not.toBeNull();
+
+    // Завершаем жест на window: onWaypoints получает [], а dragPoints сбрасывается.
+    fireEvent.pointerUp(window, { pointerId: 7, clientX: 100, clientY: 2 });
+    expect(onWaypoints).toHaveBeenCalledTimes(1);
+    expect(onWaypoints).toHaveBeenCalledWith([]);
+    // После сброса dragPoints activePoints снова равен входным props (не залип).
+    expect(container.querySelector('svg')?.getAttribute('data-points')).toBe(JSON.stringify(uBend));
   });
 
   it('для невыделенной связи хит-полосы не рендерятся', () => {

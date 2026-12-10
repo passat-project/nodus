@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Permission, type AuthUser, type ProjectSchemeDocument } from '@nodus/contracts';
 
+import { ProjectSchemeController } from './project-scheme.controller.js';
 import {
+  ProjectSchemeLayoutService,
   runSaveInstanceSchemeLayout,
   runSaveTypeSchemeLayout,
 } from './project-scheme-layout.helpers.js';
@@ -9,24 +11,21 @@ import {
 const USER_MANAGER: AuthUser = {
   id: '00000000-0000-4000-8000-000000000010',
   email: 'pm@nodus.local',
-  fullName: 'Руководитель',
-  role: 'employee',
+  displayName: 'Руководитель',
   permissions: [],
 };
 
 const USER_STRANGER: AuthUser = {
   id: '00000000-0000-4000-8000-000000000099',
   email: 'other@nodus.local',
-  fullName: 'Коллега',
-  role: 'employee',
+  displayName: 'Коллега',
   permissions: [],
 };
 
 const USER_SETUP: AuthUser = {
   id: '00000000-0000-4000-8000-000000000020',
   email: 'setup@nodus.local',
-  fullName: 'Настройщик',
-  role: 'admin',
+  displayName: 'Настройщик',
   permissions: [Permission.PROJECT_SETUP_MANAGE],
 };
 
@@ -159,5 +158,97 @@ describe('project-scheme-layout.helpers (#1376)', () => {
     });
     expect(res.scheme.cards[0]?.position).toEqual({ x: 77, y: 88 });
     expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it('отклоняет патч, нарушающий инварианты projectSchemeDocumentSchema (defense-in-depth)', async () => {
+    const updateSchemeLayout = vi.fn().mockResolvedValue(true);
+    const update = vi.fn().mockResolvedValue(undefined);
+    const projectRow = {
+      id: 'proj-1',
+      managerId: USER_MANAGER.id,
+      visibility: 'open',
+      archivedAt: null,
+      schemeJson: sampleScheme(),
+    };
+
+    await expect(
+      runSaveTypeSchemeLayout(
+        {
+          txRunner: txRunner as never,
+          types: {
+            lockForms: vi.fn().mockResolvedValue(undefined),
+            findById: vi.fn().mockResolvedValue({ id: 'type-1', scheme: sampleScheme() }),
+            updateSchemeLayout,
+          } as never,
+          eventBus: { emit: vi.fn() } as never,
+        },
+        USER_SETUP,
+        'type-1',
+        { areas: { a1: { width: 120, height: 40 } }, cards: {}, edges: {} },
+      ),
+    ).rejects.toThrow();
+    expect(updateSchemeLayout).not.toHaveBeenCalled();
+
+    await expect(
+      runSaveInstanceSchemeLayout(
+        {
+          txRunner: txRunner as never,
+          projectsService: { assertVisible: vi.fn().mockResolvedValue(projectRow) } as never,
+          projects: {
+            lockForUpdate: vi.fn().mockResolvedValue(true),
+            findById: vi.fn().mockResolvedValue(projectRow),
+            update,
+          } as never,
+          participants: { isParticipant: vi.fn().mockResolvedValue(true) } as never,
+        },
+        USER_MANAGER,
+        'proj-1',
+        { areas: { a1: { width: 120, height: 40 } }, cards: {}, edges: {} },
+      ),
+    ).rejects.toThrow();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('ProjectSchemeLayoutService и ProjectSchemeController делегируют сохранение раскладки', async () => {
+    const updateSchemeLayout = vi.fn().mockResolvedValue(true);
+    const update = vi.fn().mockResolvedValue(undefined);
+    const projectRow = {
+      id: 'proj-1',
+      managerId: USER_MANAGER.id,
+      visibility: 'open',
+      archivedAt: null,
+      schemeJson: sampleScheme(),
+    };
+    const service = new ProjectSchemeLayoutService(
+      txRunner as never,
+      {
+        lockForms: vi.fn().mockResolvedValue(undefined),
+        findById: vi.fn().mockResolvedValue({ id: 'type-1', scheme: sampleScheme() }),
+        updateSchemeLayout,
+      } as never,
+      { emit: vi.fn().mockResolvedValue(undefined) } as never,
+      { assertVisible: vi.fn().mockResolvedValue(projectRow) } as never,
+      {
+        lockForUpdate: vi.fn().mockResolvedValue(true),
+        findById: vi.fn().mockResolvedValue(projectRow),
+        update,
+      } as never,
+      { isParticipant: vi.fn().mockResolvedValue(true) } as never,
+    );
+    const controller = new ProjectSchemeController({} as never, service);
+
+    const typeRes = await controller.saveTypeSchemeLayout(USER_SETUP, 'type-1', {
+      areas: { a1: { position: { x: 180, y: 120 } } },
+      cards: {},
+      edges: {},
+    });
+    expect(typeRes.scheme.areas[0]?.position).toEqual({ x: 180, y: 120 });
+
+    const instRes = await controller.saveInstanceSchemeLayout(USER_MANAGER, 'proj-1', {
+      areas: {},
+      cards: { c1: { position: { x: 55, y: 65 } } },
+      edges: {},
+    });
+    expect(instRes.scheme.cards[0]?.position).toEqual({ x: 55, y: 65 });
   });
 });

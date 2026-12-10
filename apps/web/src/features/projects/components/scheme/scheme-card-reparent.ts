@@ -104,12 +104,14 @@ export function moveCardToArea(
 ): ProjectSchemeDocument {
   const card = scheme.cards.find((c) => c.id === cardId);
   if (!card || card.areaId === targetAreaId) return scheme;
-  const oldArea = card.areaId ? scheme.areas.find((a) => a.id === card.areaId) : null;
-  const targetArea = targetAreaId ? scheme.areas.find((a) => a.id === targetAreaId) : null;
+  const oldArea = card.areaId ? (scheme.areas.find((a) => a.id === card.areaId) ?? null) : null;
+  const targetArea = targetAreaId
+    ? (scheme.areas.find((a) => a.id === targetAreaId) ?? null)
+    : null;
   if (targetAreaId !== null && !targetArea) return scheme;
 
   let nextPos: { x: number; y: number };
-  if (targetArea === null) {
+  if (!targetArea) {
     if (options?.absPosition) {
       nextPos = { x: Math.round(options.absPosition.x), y: Math.round(options.absPosition.y) };
     } else if (oldArea) {

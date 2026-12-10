@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { flowHandleIdSchema, flowPointSchema } from '../workflows/workflow-document.schemas.js';
 import {
+  PROJECT_SCHEME_AREA_SIZE,
   PROJECT_SCHEME_LIMITS,
   projectSchemeDocumentSchema,
   schemeElementIdSchema,
@@ -16,12 +17,22 @@ import {
  * и без требования причины изменения (паритет с `PUT /workflows/:id/layout`).
  */
 
-/** Визуальные поля одной области папок на холсте. */
+/** Визуальные поля одной области папок на холсте (границы габаритов синхронизированы с `projectSchemeAreaSchema`). */
 export const projectSchemeAreaLayoutSchema = z
   .object({
     position: flowPointSchema.optional(),
-    width: z.number().finite().min(120).max(2400).optional(),
-    height: z.number().finite().min(40).max(2400).optional(),
+    width: z
+      .number()
+      .finite()
+      .min(PROJECT_SCHEME_AREA_SIZE.widthMin)
+      .max(PROJECT_SCHEME_AREA_SIZE.widthMax)
+      .optional(),
+    height: z
+      .number()
+      .finite()
+      .min(PROJECT_SCHEME_AREA_SIZE.heightMin)
+      .max(PROJECT_SCHEME_AREA_SIZE.heightMax)
+      .optional(),
     collapsed: z.boolean().optional(),
   })
   .strict();
@@ -251,71 +262,4 @@ export function mergeProjectSchemeLayout(
   });
 
   return { ...current, areas, cards, edges };
-}
-
-/**
- * Мягко подмешивает сохранённую сервером раскладку в локальный `draft`,
- * не затирая ещё не отправленные локальные сдвиги и структурные правки.
- */
-export function adoptSavedSchemeLayout(
-  draft: ProjectSchemeDocument,
-  prevSaved: ProjectSchemeDocument,
-  nextSaved: ProjectSchemeDocument,
-): ProjectSchemeDocument {
-  const prevAreas = new Map(prevSaved.areas.map((a) => [a.id, a] as const));
-  const nextAreas = new Map(nextSaved.areas.map((a) => [a.id, a] as const));
-  const prevCards = new Map(prevSaved.cards.map((c) => [c.id, c] as const));
-  const nextCards = new Map(nextSaved.cards.map((c) => [c.id, c] as const));
-  const prevEdges = new Map(prevSaved.edges.map((e) => [e.id, e] as const));
-  const nextEdges = new Map(nextSaved.edges.map((e) => [e.id, e] as const));
-
-  const areaLayoutOf = (a: ProjectSchemeDocument['areas'][number]) =>
-    canonicalJson([a.position, a.width, a.height, a.collapsed]);
-  const cardLayoutOf = (c: ProjectSchemeDocument['cards'][number]) =>
-    canonicalJson([c.position, c.portsCollapsed]);
-  const edgeLayoutOf = (e: ProjectSchemeDocument['edges'][number]) =>
-    canonicalJson([e.sourceHandle, e.targetHandle, e.labelT, e.offset, e.shift, e.waypoints]);
-
-  return {
-    ...draft,
-    areas: draft.areas.map((a) => {
-      const prev = prevAreas.get(a.id);
-      const next = nextAreas.get(a.id);
-      if (!prev || !next || areaLayoutOf(a) !== areaLayoutOf(prev)) return a;
-      return {
-        ...a,
-        position: next.position,
-        width: next.width,
-        height: next.height,
-        collapsed: next.collapsed,
-      };
-    }),
-    cards: draft.cards.map((c) => {
-      const prev = prevCards.get(c.id);
-      const next = nextCards.get(c.id);
-      if (!prev || !next || c.areaId !== prev.areaId || cardLayoutOf(c) !== cardLayoutOf(prev)) {
-        return c;
-      }
-      return { ...c, position: next.position, portsCollapsed: next.portsCollapsed };
-    }),
-    edges: draft.edges.map((e) => {
-      const prev = prevEdges.get(e.id);
-      const next = nextEdges.get(e.id);
-      if (!prev || !next || edgeLayoutOf(e) !== edgeLayoutOf(prev)) return e;
-      const out = { ...e };
-      if (next.sourceHandle !== undefined) out.sourceHandle = next.sourceHandle;
-      else delete out.sourceHandle;
-      if (next.targetHandle !== undefined) out.targetHandle = next.targetHandle;
-      else delete out.targetHandle;
-      if (next.labelT !== undefined) out.labelT = next.labelT;
-      else delete out.labelT;
-      if (next.offset !== undefined) out.offset = next.offset;
-      else delete out.offset;
-      if (next.shift !== undefined) out.shift = next.shift;
-      else delete out.shift;
-      if (next.waypoints !== undefined) out.waypoints = next.waypoints;
-      else delete out.waypoints;
-      return out;
-    }),
-  };
 }

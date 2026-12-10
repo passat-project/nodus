@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   mergeProjectSchemeLayout,
+  projectSchemeDocumentSchema,
   projectSchemeOf,
   type AuthUser,
   type ProjectSchemeLayoutPatch,
@@ -90,7 +91,11 @@ export async function runSaveTypeSchemeLayout(
     await deps.types.lockForms(tx);
     const existing = await deps.types.findById(typeId, tx);
     if (!existing) throw DomainException.notFound('Project type not found');
-    const next = mergeProjectSchemeLayout(projectSchemeOf(existing.scheme), patch);
+    // Defense-in-depth: перевалидируем итоговый документ, чтобы layout-патч никогда не записал
+    // невалидный schemeJson, который при следующем чтении через `projectSchemeOf` сбросит схему.
+    const next = projectSchemeDocumentSchema.parse(
+      mergeProjectSchemeLayout(projectSchemeOf(existing.scheme), patch),
+    );
     await deps.types.updateSchemeLayout(tx, typeId, next);
     await emitProjectTypeChanged(deps.eventBus, tx, typeId, 'updated', ['scheme'], user.id);
     return { scheme: next };
@@ -122,7 +127,10 @@ export async function runSaveInstanceSchemeLayout(
     if (!fresh) throw DomainException.notFound('Project not found');
     await assertLockedProjectVisible(user, fresh, deps.participants, tx);
     assertProjectSchemeEditable(user, fresh);
-    const next = mergeProjectSchemeLayout(projectSchemeOf(fresh.schemeJson), patch);
+    // Defense-in-depth: гарантируем валидность итогового документа перед записью в `projects.scheme_json`.
+    const next = projectSchemeDocumentSchema.parse(
+      mergeProjectSchemeLayout(projectSchemeOf(fresh.schemeJson), patch),
+    );
     await deps.projects.update(tx, projectId, {
       schemeJson: next as unknown as Prisma.InputJsonValue,
     });

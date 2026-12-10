@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ProjectSchemeDocument } from './project-scheme.schemas.js';
 import {
-  adoptSavedSchemeLayout,
+  projectSchemeDocumentSchema,
+  type ProjectSchemeDocument,
+} from './project-scheme.schemas.js';
+import {
   extractProjectSchemeLayoutPatch,
   mergeProjectSchemeLayout,
   projectSchemeLayoutPatchSchema,
@@ -122,20 +124,40 @@ describe('project-scheme-layout (#1376)', () => {
     expect(merged.edges[0]?.waypoints).toEqual([{ x: 120, y: 40 }]);
   });
 
-  it('adoptSavedSchemeLayout подмешивает серверную раскладку, не затирая локально сдвинутое', () => {
-    const prev = baseScheme();
-    const draft: ProjectSchemeDocument = {
-      ...prev,
-      // Пользователь локально подвинул карточку c1, а область a1 не трогал.
-      cards: [{ ...prev.cards[0]!, position: { x: 99, y: 99 } }],
-    };
-    const nextServer: ProjectSchemeDocument = {
-      ...prev,
-      areas: [{ ...prev.areas[0]!, position: { x: 400, y: 400 } }],
-      cards: [{ ...prev.cards[0]!, position: { x: 10, y: 10 } }],
-    };
-    const adopted = adoptSavedSchemeLayout(draft, prev, nextServer);
-    expect(adopted.areas[0]?.position).toEqual({ x: 400, y: 400 });
-    expect(adopted.cards[0]?.position).toEqual({ x: 99, y: 99 });
+  it('projectSchemeLayoutPatchSchema синхронизирован с границами width/height projectSchemeAreaSchema', () => {
+    // Границы 160..4000 и 100..4000 проходят валидацию и дают валидный документ схемы.
+    const valid = projectSchemeLayoutPatchSchema.safeParse({
+      areas: { a1: { width: 160, height: 100 }, a2: { width: 4000, height: 4000 } },
+      cards: {},
+      edges: {},
+    });
+    expect(valid.success).toBe(true);
+    if (valid.success) {
+      const merged = mergeProjectSchemeLayout(baseScheme(), valid.data);
+      expect(projectSchemeDocumentSchema.safeParse(merged).success).toBe(true);
+    }
+
+    // Заниженные или завышенные габариты отклоняются, чтобы не ломать projectSchemeOf().
+    expect(
+      projectSchemeLayoutPatchSchema.safeParse({
+        areas: { a1: { width: 120, height: 100 } },
+        cards: {},
+        edges: {},
+      }).success,
+    ).toBe(false);
+    expect(
+      projectSchemeLayoutPatchSchema.safeParse({
+        areas: { a1: { width: 160, height: 40 } },
+        cards: {},
+        edges: {},
+      }).success,
+    ).toBe(false);
+    expect(
+      projectSchemeLayoutPatchSchema.safeParse({
+        areas: { a1: { width: 4001, height: 100 } },
+        cards: {},
+        edges: {},
+      }).success,
+    ).toBe(false);
   });
 });
