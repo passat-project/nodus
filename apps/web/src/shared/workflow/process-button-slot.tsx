@@ -93,7 +93,8 @@ export function ProcessButtonSlot({
   if (isMobile) {
     return (
       <>
-        <div className="inline-flex items-stretch" role="group" aria-label={slotLabel}>
+        {/* min-w-0 (#1356): мобильный слот тоже не вылезает за ширину контейнера. */}
+        <div className="inline-flex min-w-0 items-stretch" role="group" aria-label={slotLabel}>
           {first.pressNode ?? <SlotButton item={first} main={main} attached />}
           <button
             type="button"

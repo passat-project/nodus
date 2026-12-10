@@ -113,7 +113,7 @@ export async function openTaskCard(page: Page, taskId: string): Promise<Locator>
  * Оседание геометрии карточки после открытия (#1356): панель данных раскрывается
  * переходом `transition-[width]` уже ПОСЛЕ появления «Атрибутов», и клик по
  * кнопкам нижнего бара на неустоявшейся ширине перехватывался соседней колонкой.
- * Ждём двух подряд кадров с одной шириной панели (rAF-петля, без магических пауз).
+ * Ждём трёх подряд кадров с одной шириной панели (rAF-петля, без магических пауз).
  */
 async function waitForCardSettled(page: Page, timeoutMs = 3000): Promise<void> {
   await page.evaluate(async (budget) => {
@@ -123,11 +123,17 @@ async function waitForCardSettled(page: Page, timeoutMs = 3000): Promise<void> {
         .querySelector<HTMLElement>('[role="dialog"] [style*="min-width"]')
         ?.getBoundingClientRect().width ?? 0;
     let prev = -1;
+    let stableFrames = 0;
     while (performance.now() - start < budget) {
-      const current = width();
-      if (current > 0 && current === prev) return;
-      prev = current;
       await new Promise((resolve) => requestAnimationFrame(resolve));
+      const current = width();
+      if (current > 0 && current === prev) {
+        stableFrames += 1;
+        if (stableFrames >= 2) return;
+      } else {
+        stableFrames = 0;
+        prev = current;
+      }
     }
   }, timeoutMs);
 }
@@ -138,42 +144,53 @@ export function formulaCell(card: Locator, fieldId: string): Locator {
 }
 
 /**
- * Вернуть комплект в начальную стадию (меню «Ещё действия» → «Вернуть в
- * разработку»): критерий 3 должен воспроизводиться на тех же данных повторно,
- * а окно выдачи живёт на начальной стадии.
+ * Дождаться загрузки бара переходов карточки: на исходной стадии появляется
+ * «Выдать в печать», на выданной — «Вернуть в разработку» или слот «Ещё действия».
+ */
+async function waitForActionBar(card: Locator): Promise<void> {
+  const issueButton = card.getByRole('button', { name: 'Выдать в печать' });
+  const backButton = card.getByRole('button', { name: 'Вернуть в разработку' });
+  const moreButton = card.getByRole('button', { name: 'Ещё действия' });
+  await expect(issueButton.or(backButton).or(moreButton).first()).toBeVisible({
+    timeout: 15_000,
+  });
+}
+
+/**
+ * Вернуть комплект в начальную стадию (кнопка/меню «Вернуть в разработку»):
+ * критерий 3 должен воспроизводиться на тех же данных повторно, а окно выдачи
+ * живёт на начальной стадии.
  *
  * Гейт — кнопка «Выдать в печать» (#1356): на маршруте «Разработка комплекта»
  * это переход ПУСКА, доступный только в исходной стадии, — её наличие и есть
- * признак «комплект в работе». После выдачи переходы по сокету могли прийти
- * устаревшими (меню без возврата) — карточка один раз перезагружается и
- * попытка повторяется на свежем состоянии.
+ * признак «комплект в работе». Если переходы пришли устаревшими — карточка один
+ * раз перезагружается и попытка повторяется на свежем состоянии.
  */
 export async function ensureInitialStage(page: Page, card: Locator): Promise<void> {
   const issueButton = card.getByRole('button', { name: 'Выдать в печать' });
-  if ((await issueButton.count()) > 0) return;
-  await returnIssuedKit(page, card);
-  if ((await issueButton.count()) > 0) return;
+  await waitForActionBar(card);
+  if (await issueButton.isVisible()) return;
+  await returnIssuedKit(page, card, issueButton);
+  if (await issueButton.isVisible()) return;
   // Устаревшие переходы (смена стадии по сокету не успела): свежая загрузка.
   await page.reload();
   await expect(card.getByText('Атрибуты').first()).toBeVisible({ timeout: 20_000 });
   await waitForCardSettled(page);
-  if ((await issueButton.count()) > 0) return;
-  await returnIssuedKit(page, card);
+  await waitForActionBar(card);
+  if (await issueButton.isVisible()) return;
+  await returnIssuedKit(page, card, issueButton);
   await expect(issueButton).toBeVisible({ timeout: 10_000 });
 }
 
 /** Возврат выданного комплекта: «Вернуть в разработку» — переход display:menu,
  *  после редизайна слотов (16.11.2026) он стоит ВЕРХНЕЙ кнопкой слота «Ещё
- *  действия» (в меню уходят остальные); резерв — пункт меню. Переходы грузятся
- *  запросом — ждём готовность бара, а не считаем мгновенно (#1356). */
-async function returnIssuedKit(page: Page, card: Locator): Promise<void> {
+ *  действия» (в меню уходят остальные); резерв — пункт меню. После клика ждём
+ *  появления кнопки «Выдать в печать», чтобы не делать лишний reload (#1356). */
+async function returnIssuedKit(page: Page, card: Locator, issueButton: Locator): Promise<void> {
   const back = card.getByRole('button', { name: 'Вернуть в разработку' });
-  const appeared = await back
-    .waitFor({ state: 'visible', timeout: 10_000 })
-    .then(() => true)
-    .catch(() => false);
-  if (appeared) {
+  if (await back.isVisible()) {
     await back.click();
+    await issueButton.waitFor({ state: 'visible', timeout: 8_000 }).catch(() => {});
     await waitForCardSettled(page);
     return;
   }
@@ -182,7 +199,7 @@ async function returnIssuedKit(page: Page, card: Locator): Promise<void> {
   await more.first().click();
   const menuItem = page.getByRole('menuitem', { name: 'Вернуть в разработку' });
   const visible = await menuItem
-    .waitFor({ state: 'visible', timeout: 5000 })
+    .waitFor({ state: 'visible', timeout: 5_000 })
     .then(() => true)
     .catch(() => false);
   if (!visible) {
@@ -190,6 +207,7 @@ async function returnIssuedKit(page: Page, card: Locator): Promise<void> {
     return;
   }
   await menuItem.click();
+  await issueButton.waitFor({ state: 'visible', timeout: 8_000 }).catch(() => {});
   await waitForCardSettled(page);
 }
 
