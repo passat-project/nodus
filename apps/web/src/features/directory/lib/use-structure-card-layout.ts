@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
-/** Запасной габарит до первого замера (и для standalone-тестов/скелетона). */
+/** Запасной габарит до первого замера (пустое дерево/скелетон/standalone-тесты);
+ *  живая высота измеряется по самой заполненной карточке. */
 const FALLBACK_CARD_HEIGHT = 269;
 
 interface CardLayout {
