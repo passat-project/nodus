@@ -285,51 +285,25 @@ describe('scheme-layer-helpers', () => {
 
     const nodes = [{ id: 'card:c1', position: { x: 0, y: 0 }, data: {} } as Node];
     expect(applySchemeDragNodes(nodes, null)).toBe(nodes);
-    expect(
-      applySchemeDragNodes(nodes, { id: 'card:c1', position: { x: 50, y: 60 } })[0]!.position,
-    ).toEqual({
-      x: 50,
-      y: 60,
-    });
+    const dragged = applySchemeDragNodes(nodes, { id: 'card:c1', position: { x: 50, y: 60 } });
+    expect(dragged[0]!.position).toEqual({ x: 50, y: 60 });
 
     expect(canAddSchemeEdge(draft, WORKFLOW)).toBe(true);
     const single = { ...draft, cards: [draft.cards[0]!], edges: [] };
     expect(canAddSchemeEdge(single, WORKFLOW)).toBe(true);
     expect(canAddSchemeEdge(single, null)).toBe(false);
-    expect(
-      canAddSchemeEdge(
-        {
-          ...draft,
-          edges: Array.from({ length: PROJECT_SCHEME_LIMITS.edges }, () => draft.edges[0]!),
-        },
-        WORKFLOW,
-      ),
-    ).toBe(false);
+    const maxEdges = Array.from({ length: PROJECT_SCHEME_LIMITS.edges }, () => draft.edges[0]!);
+    expect(canAddSchemeEdge({ ...draft, edges: maxEdges }, WORKFLOW)).toBe(false);
 
     const tt = { id: 'tt-1', name: 'Задача' } as ProcessType;
     expect(createNextSchemeCard(draft, [], null)).toBeNull();
-    // Без выделенной папки карточка создаётся вне папки (#1377).
-    expect(createNextSchemeCard(draft, [tt], null)).toMatchObject({ areaId: null });
-    expect(createNextSchemeCard(draft, [tt], { kind: 'card', id: 'c1' })).toMatchObject({
-      areaId: null,
-    });
-    // При выделенной папке или в режиме правки папки — внутри неё.
-    expect(createNextSchemeCard(draft, [tt], { kind: 'area', id: 'a1' })).toMatchObject({
-      areaId: 'a1',
-    });
-    expect(createNextSchemeCard(draft, [tt], null, 'a1')).toMatchObject({ areaId: 'a1' });
-    expect(createNextSchemeCard({ ...draft, areas: [] }, [tt], null)).toMatchObject({
-      areaId: null,
-    });
-    expect(
-      createNextSchemeCard(
-        {
-          ...draft,
-          cards: Array.from({ length: PROJECT_SCHEME_LIMITS.cards }, () => draft.cards[0]!),
-        },
-        [tt],
-        null,
-      ),
-    ).toBeNull();
+    // Без выделенной папки карточка создаётся вне папки (#1377), при выделенной/редактируемой — внутри неё.
+    expect(createNextSchemeCard(draft, [tt], null)?.areaId).toBeNull();
+    expect(createNextSchemeCard(draft, [tt], { kind: 'card', id: 'c1' })?.areaId).toBeNull();
+    expect(createNextSchemeCard(draft, [tt], { kind: 'area', id: 'a1' })?.areaId).toBe('a1');
+    expect(createNextSchemeCard(draft, [tt], null, 'a1')?.areaId).toBe('a1');
+    expect(createNextSchemeCard({ ...draft, areas: [] }, [tt], null)?.areaId).toBeNull();
+    const maxCards = Array.from({ length: PROJECT_SCHEME_LIMITS.cards }, () => draft.cards[0]!);
+    expect(createNextSchemeCard({ ...draft, cards: maxCards }, [tt], null)).toBeNull();
   });
 });
