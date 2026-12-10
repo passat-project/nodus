@@ -310,9 +310,7 @@ describe('MessageMenu: closeFirst-пункты закрывают меню яв�
 });
 
 describe('MessageMenu: поверхность стикера (#288)', () => {
-  it('ПКМ по глифу стикера в плите тела открывает меню (data-slot сменился — гейт обязан знать новые)', async () => {
-    // Регресс полной ui-валидации #288: плита стикера переехала на тело
-    // «цитата+глиф» — allow-список onSurface без новых слотов глушил ПКМ.
+  const renderSticker = (withMeta = false) =>
     render(
       <QueryClientProvider client={queryClient}>
         <MessageMenu
@@ -326,31 +324,18 @@ describe('MessageMenu: поверхность стикера (#288)', () => {
               глиф
             </button>
           </span>
+          {withMeta ? <span data-slot="sticker-meta">мета</span> : null}
         </MessageMenu>
       </QueryClientProvider>,
     );
+
+  it('ПКМ по глифу стикера в плите тела открывает меню (data-slot сменился — гейт обязан знать новые)', async () => {
+    renderSticker();
     fireEvent.contextMenu(screen.getByText('глиф'), { button: 2, clientX: 10, clientY: 10 });
     await screen.findByRole('menuitem', { name: ui.chat.menu.copy });
   });
   it('ПКМ мимо поверхностей сообщение не открывает (как раньше)', () => {
-    render(
-      <QueryClientProvider client={queryClient}>
-        <MessageMenu
-          message={msg()}
-          mine={false}
-          conversationId="conv-1"
-          scope="conversation:conv-1"
-        >
-          <span data-slot="sticker-body">
-            <button type="button" data-slot="sticker-glyph">
-              глиф
-            </button>
-          </span>
-          <span data-slot="sticker-meta">мета</span>
-        </MessageMenu>
-      </QueryClientProvider>,
-    );
-    // Мета-строка снаружи плиты — поверхности нет: меню не собирается.
+    renderSticker(true);
     fireEvent.contextMenu(screen.getByText('мета'), { button: 2, clientX: 10, clientY: 10 });
     expect(screen.queryByRole('menu')).toBeNull();
   });

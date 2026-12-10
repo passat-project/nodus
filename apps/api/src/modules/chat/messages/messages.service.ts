@@ -260,12 +260,8 @@ export class MessagesService {
         );
       }
       // #456 UI-пакет: заглушка — в Пакете 2 бакеты из UNREAD_BUCKETS_LATERAL.
-      return {
-        upToSeq: Number(target),
-        lastSeq: Number(lastSeq),
-        unreadCount,
-        unread: { important: 0, normal: unreadCount, quiet: 0 },
-      };
+      const unread = { important: 0, normal: unreadCount, quiet: 0 };
+      return { upToSeq: Number(target), lastSeq: Number(lastSeq), unreadCount, unread };
     });
   }
 
@@ -597,28 +593,25 @@ export class MessagesService {
         const nextMentioned =
           message.text !== body.text ? mentionMatches : readMentionedUserIds(message);
         const everMentioned = Array.from(new Set([...previousEver, ...tokenIds]));
-        updated = await applyMessageEditMutation(
-          {
-            vault: this.vault,
-            lifecycle: this.lifecycle,
-            threadParticipants: this.threadParticipants,
-            eventBus: this.eventBus,
-          },
-          tx,
-          {
-            conversationId,
-            messageId,
-            userId,
-            message,
-            body,
-            attachmentsChanged,
-            mentionMatches,
-            nextMentioned,
-            previousEver,
-            everMentioned,
-            directNewMentioned,
-          },
-        );
+        const editDeps = {
+          vault: this.vault,
+          lifecycle: this.lifecycle,
+          threadParticipants: this.threadParticipants,
+          eventBus: this.eventBus,
+        };
+        updated = await applyMessageEditMutation(editDeps, tx, {
+          conversationId,
+          messageId,
+          userId,
+          message,
+          body,
+          attachmentsChanged,
+          mentionMatches,
+          nextMentioned,
+          previousEver,
+          everMentioned,
+          directNewMentioned,
+        });
       }
       return {
         message: updated,

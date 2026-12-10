@@ -18,6 +18,23 @@ export const unreadBucketsSchema = z.object({
 
 export type UnreadBuckets = z.infer<typeof unreadBucketsSchema>;
 
+/** Сводка непрочитанных по вкладкам мессенджера (#456, В1):
+ *  каждый срез несёт раскладку `{ important, normal, quiet }`.
+ *  `total` на левой рейке дедуплицирован (одно сообщение считается ровно один раз). */
+export const chatUnreadSummarySchema = z.object({
+  /** Вкладка «Чаты»: личные, группы и непроектные каналы. */
+  chats: unreadBucketsSchema,
+  /** Вкладка «Проекты»: все ветки проектов (`project_id IS NOT NULL`). */
+  projects: unreadBucketsSchema,
+  /** Вкладка «Задачи»: `type = 'task'`. */
+  tasks: unreadBucketsSchema,
+  /** Вкладка «Письма»: `type = 'letter'`. */
+  letters: unreadBucketsSchema,
+  /** Итог на левой рейке «Мессенджер» без двойного счёта проектных задач/писем. */
+  total: unreadBucketsSchema,
+});
+export type ChatUnreadSummary = z.infer<typeof chatUnreadSummarySchema>;
+
 /** Нулевые счётчики непрочитанных по всем трём уровням важности. */
 export const EMPTY_UNREAD_BUCKETS: UnreadBuckets = {
   important: 0,

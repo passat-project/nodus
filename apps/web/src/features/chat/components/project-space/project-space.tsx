@@ -110,6 +110,22 @@ export function ProjectSpace({
     setActiveFeedCard((prev) => (prev?.id === card.id ? null : card));
   }
 
+  /** Полоса вкладок `h-10` (border-box ровно 40px) — в «Ленте» и «Канале» живёт в левой колонке, чтобы шапка правой панели стояла с ней на одной линии. */
+  const tabsBar = (
+    <div className="h-10 shrink-0 border-b border-border bg-card">
+      <CardTabStrip
+        label={ui.chat.projectSpace.spaceTabsAria}
+        tabs={tabs}
+        active={effectiveTab}
+        tall
+        onActivate={(id) => {
+          setActiveTab(id as ProjectSpaceTabId);
+          if (id !== 'feed') setActiveFeedCard(null);
+        }}
+      />
+    </div>
+  );
+
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -157,19 +173,6 @@ export function ProjectSpace({
           </div>
         </div>
 
-        {/* Постоянная полоса вкладок h-10 (`CardTabStrip`). */}
-        <div className="shrink-0 border-b border-border bg-card">
-          <CardTabStrip
-            label={ui.chat.projectSpace.spaceTabsAria}
-            tabs={tabs}
-            active={effectiveTab}
-            onActivate={(id) => {
-              setActiveTab(id as ProjectSpaceTabId);
-              if (id !== 'feed') setActiveFeedCard(null);
-            }}
-          />
-        </div>
-
         {/* Тело активной вкладки пространства проекта. */}
         <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
           {effectiveTab === 'feed' ? (
@@ -177,6 +180,7 @@ export function ProjectSpace({
               projectId={project.id}
               activeCard={activeFeedCard}
               onClose={() => setActiveFeedCard(null)}
+              header={tabsBar}
             >
               <ProjectFeed
                 projectId={project.id}
@@ -193,35 +197,49 @@ export function ProjectSpace({
                 threadRootId={channelThreadId}
                 onOpenThread={setChannelThreadId}
                 onCloseThread={() => setChannelThreadId(null)}
+                header={tabsBar}
                 threadBarClass="h-10"
               />
             ) : (
-              <div className="flex h-full flex-1 items-center justify-center bg-chat-zone p-6">
-                <Empty>
-                  <EmptyTitle>{ui.projects.noChannel}</EmptyTitle>
-                </Empty>
+              <div className="flex h-full min-w-0 flex-1 flex-col">
+                {tabsBar}
+                <div className="flex min-h-0 flex-1 items-center justify-center bg-chat-zone p-6">
+                  <Empty>
+                    <EmptyTitle>{ui.projects.noChannel}</EmptyTitle>
+                  </Empty>
+                </div>
               </div>
             )
           ) : effectiveTab === 'general' ? (
-            generalConv ? (
-              <ConversationPane
-                conversationId={generalConv.id}
-                conversation={generalConv}
-                showAuthor
-                composerPlaceholder={ui.chat.newMessage}
-              />
-            ) : (
-              <div className="flex h-full flex-1 items-center justify-center bg-chat-zone p-6">
-                <Empty>
-                  <EmptyTitle>{ui.projects.noChat}</EmptyTitle>
-                </Empty>
-              </div>
-            )
+            <div className="flex h-full min-w-0 flex-1 flex-col">
+              {tabsBar}
+              {generalConv ? (
+                <div className="flex min-h-0 flex-1">
+                  <ConversationPane
+                    conversationId={generalConv.id}
+                    conversation={generalConv}
+                    showAuthor
+                    composerPlaceholder={ui.chat.newMessage}
+                  />
+                </div>
+              ) : (
+                <div className="flex min-h-0 flex-1 items-center justify-center bg-chat-zone p-6">
+                  <Empty>
+                    <EmptyTitle>{ui.projects.noChat}</EmptyTitle>
+                  </Empty>
+                </div>
+              )}
+            </div>
           ) : (
-            <ProjectFoldersTab
-              projectId={project.id}
-              onActiveConversationChange={setActiveFolderConv}
-            />
+            <div className="flex h-full min-w-0 flex-1 flex-col">
+              {tabsBar}
+              <div className="flex min-h-0 flex-1 overflow-hidden">
+                <ProjectFoldersTab
+                  projectId={project.id}
+                  onActiveConversationChange={setActiveFolderConv}
+                />
+              </div>
+            </div>
           )}
         </div>
       </div>

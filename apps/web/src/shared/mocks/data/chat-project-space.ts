@@ -69,72 +69,69 @@ function makeMessage(
   };
 }
 
+/** Компактный конструктор демо-беседы с общими пустыми полями. */
+function makeConv(
+  partial: Pick<RawDemoConversation, 'id' | 'type' | 'title' | 'membersPreview' | 'unreadCount'> &
+    Partial<RawDemoConversation>,
+): RawDemoConversation {
+  return {
+    avatarUrl: null,
+    project: null,
+    task: null,
+    letter: null,
+    lastMessage: null,
+    unread: { important: 0, normal: 0, quiet: 0 },
+    ...partial,
+  };
+}
+
 /** Демо-беседы `project_chat`, `project_node`, чужой `readOnly` задачи и завершённой задачи. */
 export const rawProjectSpaceConversations: RawDemoConversation[] = [
-  {
+  makeConv({
     id: cid(201),
     type: 'project_chat',
     title: `Чат: ${projectRefs.p4.name}`,
-    avatarUrl: null,
     project: projectRefs.p4,
-    task: null,
-    letter: null,
     membersPreview: [
-      userRef(userIds.vinnichek),
-      userRef(userIds.klevantovich),
-      userRef(userIds.matorin),
-      userRef(userIds.klimovich),
-    ],
-    lastMessage: null,
+      userIds.vinnichek,
+      userIds.klevantovich,
+      userIds.matorin,
+      userIds.klimovich,
+    ].map(userRef),
     unreadCount: 2,
     unread: { important: 0, normal: 2, quiet: 0 },
-  },
-  {
+  }),
+  makeConv({
     id: cid(202),
     type: 'project_chat',
     title: `Чат: ${projectRefs.p1.name}`,
-    avatarUrl: null,
     project: projectRefs.p1,
-    task: null,
-    letter: null,
-    membersPreview: [userRef(userIds.klimovich), userRef(userIds.shaiderova)],
-    lastMessage: null,
+    membersPreview: [userIds.klimovich, userIds.shaiderova].map(userRef),
     unreadCount: 1,
     unread: { important: 0, normal: 1, quiet: 0 },
-  },
-  {
+  }),
+  makeConv({
     id: cid(203),
     type: 'project_chat',
     title: `Чат: ${projectRefs.p2.name}`,
-    avatarUrl: null,
     project: projectRefs.p2,
-    task: null,
-    letter: null,
-    membersPreview: [userRef(userIds.akulich), userRef(userIds.klimovich)],
-    lastMessage: null,
+    membersPreview: [userIds.akulich, userIds.klimovich].map(userRef),
     unreadCount: 0,
-    unread: { important: 0, normal: 0, quiet: 0 },
-  },
-  {
+  }),
+  makeConv({
     id: cid(204),
     type: 'project_chat',
     title: `Чат: ${projectRefs.p3.name}`,
-    avatarUrl: null,
     project: projectRefs.p3,
-    task: null,
-    letter: null,
-    membersPreview: [userRef(userIds.klevantovich), userRef(userIds.klimovich)],
-    lastMessage: null,
+    membersPreview: [userIds.klevantovich, userIds.klimovich].map(userRef),
     unreadCount: 0,
-    unread: { important: 0, normal: 0, quiet: 0 },
     entityClosed: true,
-  },
-  {
+  }),
+  makeConv({
     // Папка КР Здания 1 в p4: активное отслеживание (`following=true`) + 1 важное @упоминание.
     id: cid(210),
     type: 'project_node',
     title: 'Конструктивные решения',
-    avatarUrl: null,
     project: projectRefs.p4,
     node: {
       id: nodeIds.b1kr,
@@ -145,24 +142,16 @@ export const rawProjectSpaceConversations: RawDemoConversation[] = [
       kindColor: 'pink',
       kindName: 'Раздел',
     },
-    task: null,
-    letter: null,
-    membersPreview: [
-      userRef(userIds.vinnichek),
-      userRef(userIds.matorin),
-      userRef(userIds.klimovich),
-    ],
-    lastMessage: null,
+    membersPreview: [userIds.vinnichek, userIds.matorin, userIds.klimovich].map(userRef),
     unreadCount: 2,
     unread: { important: 1, normal: 1, quiet: 0 },
     following: true,
-  },
-  {
+  }),
+  makeConv({
     // Папка АР Здания 1 в p4: живая переписка, пользователь не следит (`following=false`, счётчик 0).
     id: cid(211),
     type: 'project_node',
     title: 'Архитектурные решения',
-    avatarUrl: null,
     project: projectRefs.p4,
     node: {
       id: nodeIds.b1ar,
@@ -173,21 +162,15 @@ export const rawProjectSpaceConversations: RawDemoConversation[] = [
       kindColor: 'pink',
       kindName: 'Раздел',
     },
-    task: null,
-    letter: null,
-    membersPreview: [userRef(userIds.shaiderova), userRef(userIds.klevantovich)],
-    lastMessage: null,
+    membersPreview: [userIds.shaiderova, userIds.klevantovich].map(userRef),
     unreadCount: 0,
-    unread: { important: 0, normal: 0, quiet: 0 },
     following: false,
-  },
-  {
-    // Чужая неконфиденциальная задача проекта p4 (`readOnly=true, canJoin=true`):
-    // видна в «Ленте» тихо без счётчика, в панели «Обсуждение» кнопка «Присоединиться».
+  }),
+  makeConv({
+    // Чужая неконфиденциальная задача проекта p4 (`readOnly=true, canJoin=true`).
     id: cid(220),
     type: 'task',
     title: null,
-    avatarUrl: null,
     readOnly: true,
     canJoin: true,
     project: projectRefs.p4,
@@ -196,31 +179,24 @@ export const rawProjectSpaceConversations: RawDemoConversation[] = [
       number: 112,
       title: 'Проверить узлы примыкания витражей к перекрытию',
     },
-    letter: null,
-    membersPreview: [userRef(userIds.vinnichek), userRef(userIds.shaiderova)],
-    lastMessage: null,
+    membersPreview: [userIds.vinnichek, userIds.shaiderova].map(userRef),
     unreadCount: 0,
-    unread: { important: 0, normal: 0, quiet: 0 },
-  },
-  {
+  }),
+  makeConv({
     // Завершённая задача с 0 непрочитанных: скрыта в «Задачах» по умолчанию, видна в «Завершённые».
     id: cid(221),
     type: 'task',
     title: null,
-    avatarUrl: null,
     project: projectRefs.p1,
     task: {
       id: tid(4),
       number: 104,
       title: 'Выгрузить сводный реестр замечаний экспертизы',
     },
-    letter: null,
-    membersPreview: [userRef(userIds.klimovich), userRef(userIds.akulich)],
-    lastMessage: null,
+    membersPreview: [userIds.klimovich, userIds.akulich].map(userRef),
     unreadCount: 0,
-    unread: { important: 0, normal: 0, quiet: 0 },
     entityClosed: true,
-  },
+  }),
 ];
 
 /** Демо-сообщения для `project_chat`, `project_node`, чужой `readOnly` задачи и завершённой задачи. */

@@ -138,18 +138,22 @@ function DiscussionBody({
 
 /**
  * Сплит «Лента» + выдвижная панель `ОБСУЖДЕНИЕ` (механика `ChannelView`:
- * ручка `w-3` справа #1366, гейт `measured` #1367, `containerMoving` #65,
- * `drill` на узких контейнерах < 640px и закрытие по `Escape`).
+ * полоса вкладок `header` сжимается вместе с лентой, чтобы шапка `h-10` панели
+ * стояла на одной горизонтальной линии с `CardTabStrip`; ручка `w-3` справа
+ * #1366, гейт `measured` #1367, `containerMoving` #65, `drill` < 640px, `Escape`).
  */
 export function ProjectDiscussionSplit({
   projectId,
   activeCard,
   onClose,
+  header,
   children,
 }: {
   projectId: string;
   activeCard: ProjectFeedCard | null;
   onClose: () => void;
+  /** Верхняя полоса вкладок (`CardTabStrip h-10`) внутри левой колонки. */
+  header?: ReactNode;
   children: ReactNode;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -214,12 +218,16 @@ export function ProjectDiscussionSplit({
   return (
     <div ref={containerRef} className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
       <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col', drillOpen && 'hidden')}>
-        {children}
+        {header}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
       </div>
 
       {drillOpen && activeCard ? (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <DiscussionBody projectId={projectId} card={activeCard} drill onClose={onClose} />
+          {header}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <DiscussionBody projectId={projectId} card={activeCard} drill onClose={onClose} />
+          </div>
         </div>
       ) : null}
 
