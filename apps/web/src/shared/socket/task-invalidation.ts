@@ -47,6 +47,7 @@ const STRUCTURE_EVENTS = new Set<string>([
   TASK_EVENTS.COMPLETED,
   TASK_EVENTS.DELETED,
   TASK_EVENTS.TIME_LOGGED,
+  TASK_EVENTS.TIME_UPDATED,
   TASK_EVENTS.TIMER_STOPPED,
 ]);
 
@@ -60,6 +61,7 @@ const LETTER_ASSIGNMENT_EVENTS = new Set<string>([
   TASK_EVENTS.ASSIGNED,
   TASK_EVENTS.PARTICIPANTS_CHANGED,
   TASK_EVENTS.TIME_LOGGED,
+  TASK_EVENTS.TIME_UPDATED,
   TASK_EVENTS.DELETED,
 ]);
 
@@ -170,6 +172,7 @@ export function pushTaskKeys(
   if (taskId) {
     if (type.startsWith('task.time') || type.startsWith('task.timer')) {
       batcher.push(tasksKeys.timeEntries(taskId), 'feed');
+      batcher.push(tasksKeys.timeHistory(taskId), 'feed');
       batcher.push(tasksKeys.timer(), 'feed');
     }
     // Действия привязаны к статусу (аудит Б1): чужой переход обязан сменить

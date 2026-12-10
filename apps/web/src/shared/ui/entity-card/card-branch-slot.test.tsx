@@ -47,6 +47,8 @@ describe('CardBranchSlot и CardBranchSplitter (#1266)', () => {
     render(<CardBranchSplitter onPointerDown={onPointerDown} onDoubleClick={onDoubleClick} />);
 
     const separator = screen.getByRole('separator');
+    expect(separator.className).toContain('left-0');
+    expect(separator.className).not.toContain('-translate-x');
     fireEvent.pointerDown(separator);
     fireEvent.doubleClick(separator);
     expect(onPointerDown).toHaveBeenCalledTimes(1);

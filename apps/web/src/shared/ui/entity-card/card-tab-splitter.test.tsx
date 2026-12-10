@@ -97,4 +97,9 @@ describe('CardTabSplitter: перегородка областей', () => {
     fireEvent.doubleClick(splitter);
     expect(onReset).toHaveBeenCalledTimes(1);
   });
+
+  it('хит-зона начинается на границе и не нависает на левую область (#1366)', () => {
+    const { splitter } = setup();
+    expect(splitter.className).not.toContain('-translate-x');
+  });
 });

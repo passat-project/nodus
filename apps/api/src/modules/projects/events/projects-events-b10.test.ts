@@ -87,9 +87,17 @@ describe('Событийные обработчики проектов Б9/Б10 
       recalcForRegistryRow: ReturnType<typeof vi.fn>;
     };
 
+    expect(TaskTimeLoggedFolderIndicatorsHandler.eventTypes).toEqual([
+      TASK_EVENTS.TIME_LOGGED,
+      TASK_EVENTS.TIME_UPDATED,
+    ]);
     await new TaskTimeLoggedFolderIndicatorsHandler(runner).handle(
       mkEvent(TASK_EVENTS.TIME_LOGGED, { taskId: T_ID, number: 1, audience: [U_ID] }),
     );
+    await new TaskTimeLoggedFolderIndicatorsHandler(runner).handle(
+      mkEvent(TASK_EVENTS.TIME_UPDATED, { taskId: T_ID, number: 1, audience: [U_ID] }),
+    );
+    expect(runner.recalcForTask).toHaveBeenCalledTimes(2);
     expect(runner.recalcForTask).toHaveBeenCalledWith(T_ID, [], U_ID);
 
     const rowPayload = {

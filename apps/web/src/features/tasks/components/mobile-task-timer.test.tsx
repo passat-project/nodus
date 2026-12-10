@@ -126,7 +126,7 @@ describe('MobileTaskTimer', () => {
         date: '2026-12-06',
         comment: 'Проверка чертежей',
         method: 'manual',
-        endedAt: '2026-12-06T12:00:00Z',
+        endedAt: null,
         user: { id: 'me-1', displayName: 'Я', avatarUrl: null },
       },
     ];
@@ -145,10 +145,10 @@ describe('MobileTaskTimer', () => {
     fireEvent.click(screen.getByRole('button', { name: ui.tasks.timeShowMore }));
     expect(timeMocks.fetchNextPage).toHaveBeenCalledTimes(1);
 
-    // Открытие шторки ручного ввода, заполнение длительности и отправка.
+    // Открытие шторки ручного ввода, заполнение часов/минут и отправка.
     fireEvent.click(screen.getByRole('button', { name: ui.tasks.timeAdd }));
-    const inputs = screen.getAllByRole('textbox');
-    fireEvent.change(inputs[0]!, { target: { value: '1ч 30м' } });
+    fireEvent.change(screen.getByLabelText(ui.tasks.timeHoursLabel), { target: { value: '1' } });
+    fireEvent.change(screen.getByLabelText(ui.tasks.timeMinutesLabel), { target: { value: '30' } });
     const submitBtns = screen.getAllByRole('button', { name: ui.tasks.timeAdd });
     fireEvent.click(submitBtns[submitBtns.length - 1]!);
     expect(timeMocks.add).toHaveBeenCalledWith(

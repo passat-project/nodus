@@ -29,6 +29,8 @@ export const TASK_EVENTS = {
   COMPLETED: 'task.completed',
   OVERDUE: 'task.overdue',
   TIME_LOGGED: 'task.time_logged',
+  /** Редактирование существующей записи времени (#1374): хранит дифф «было → стало». */
+  TIME_UPDATED: 'task.time_updated',
   TIMER_STARTED: 'task.timer_started',
   TIMER_STOPPED: 'task.timer_stopped',
   /** Пауза/продолжение таймера (#1049): личные события сотрудника
@@ -252,8 +254,30 @@ export const taskTimeLoggedPayloadSchema = taskEventBaseSchema.extend({
   userId: z.uuid(),
   minutes: z.number().int(),
   spentMinutes: z.number().int(),
+  /** Расширенные метаданные для журнала истории времени (#1374; опциональны для старых событий). */
+  date: z.iso.date().optional(),
+  comment: z.string().nullable().optional(),
+  method: z.enum(['manual', 'timer']).optional(),
+  entryMinutes: z.number().int().min(0).optional(),
+  entryUserId: z.uuid().optional(),
+  deleted: z.boolean().optional(),
 });
 export type TaskTimeLoggedPayload = z.infer<typeof taskTimeLoggedPayloadSchema>;
+
+/** Редактирование существующей записи времени (#1374): дифф полей «было → стало». */
+export const taskTimeUpdatedPayloadSchema = taskEventBaseSchema.extend({
+  entryId: z.uuid(),
+  userId: z.uuid(),
+  entryUserId: z.uuid(),
+  minutes: z.number().int(),
+  spentMinutes: z.number().int(),
+  changes: z.object({
+    minutes: z.object({ from: z.number().int().min(0), to: z.number().int().min(0) }).optional(),
+    date: z.object({ from: z.iso.date(), to: z.iso.date() }).optional(),
+    comment: z.object({ from: z.string().nullable(), to: z.string().nullable() }).optional(),
+  }),
+});
+export type TaskTimeUpdatedPayload = z.infer<typeof taskTimeUpdatedPayloadSchema>;
 
 /** События таймера (#1049): личные, audience = [userId] владельца таймера;
  *  минут нет — время клиент считает по записи/дочитывает API. */

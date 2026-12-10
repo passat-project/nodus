@@ -71,6 +71,7 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.WORKFLOW_NUMBERING_NOT_CONFIGURED]: HttpStatus.CONFLICT,
   [ErrorCode.TASK_PARENT_CYCLE]: HttpStatus.CONFLICT,
   [ErrorCode.TASK_TIMER_NOT_RUNNING]: HttpStatus.CONFLICT,
+  [ErrorCode.TASK_TIME_DATE_IN_FUTURE]: HttpStatus.UNPROCESSABLE_ENTITY,
   // Вложения (#57, ADR-0013): лимит файла чата — 413; переполнение трея и
   // несовпадение размера — 400; карантин — 410 (файл был, больше не отдаётся).
   [ErrorCode.CHAT_ATTACHMENT_TOO_LARGE]: HttpStatus.PAYLOAD_TOO_LARGE,

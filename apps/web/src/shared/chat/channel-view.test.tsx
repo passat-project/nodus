@@ -1,45 +1,132 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
+import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ui } from '@nodus/contracts';
 
+import { useJumpStore } from './jump-store.js';
+
+/** Смонтированные экземпляры окна треда: вариант и застал ли экземпляр цель
+ *  прыжка ЭТОГО треда на маунте. Заглушка ведёт себя как jump-резидент окна
+ *  (use-jump-responder.ts): совпавшая цель исполняется и забирается одноразово. */
+const h = vi.hoisted(() => ({
+  mounts: [] as Array<{ variant: string; sawTarget: boolean }>,
+}));
+
+vi.mock('./thread-feed.js', () => ({ ThreadFeed: () => null }));
+vi.mock('./thread-pane.js', () => ({
+  ThreadPane: (props: {
+    variant: 'drill' | 'side';
+    threadRootId: string;
+    conversationId: string;
+  }) => {
+    useEffect(() => {
+      const target = useJumpStore.getState().target;
+      const mine =
+        target?.conversationId === props.conversationId &&
+        target?.threadRootId === props.threadRootId;
+      h.mounts.push({ variant: props.variant, sawTarget: mine });
+      if (target && mine) useJumpStore.getState().consume(target.nonce);
+    }, [props.conversationId, props.threadRootId, props.variant]);
+    return null;
+  },
+}));
+
 import { ChannelView } from './channel-view.js';
+import { MIN_SIDE_BY_SIDE } from './channel-layout.js';
 
-vi.mock('./thread-feed.js', () => ({ ThreadFeed: () => <div data-testid="feed" /> }));
-vi.mock('./thread-pane.js', () => ({ ThreadPane: () => <div data-testid="thread" /> }));
+/**
+ * Канал: окно треда, замер контейнера (#42, #1135, #1367) и перегородка
+ * ресайза (#1366). Раскладку (side или drill-down) выбирает ширина контейнера,
+ * которую хук меряет в layout-эффекте ПОСЛЕ первого рендера: первый коммит
+ * всегда идёт с «узким» контейнером.
+ */
 
-/** jsdom не считает layout: ширина контейнера подменяется, чтобы канал был
- *  в широком режиме «лента + окно треда» и перегородка отрендерилась. */
+const CONV = '11111111-1111-4111-8111-111111111111';
+const ROOT = '22222222-2222-4222-8222-222222222222';
+
+/** jsdom без раскладки: каналу нужен ResizeObserver (замер контейнера). */
 class ResizeObserverStub {
-  constructor(private readonly cb: ResizeObserverCallback) {}
-  observe(target: Element) {
-    this.cb([{ target } as ResizeObserverEntry], this as unknown as ResizeObserver);
-  }
-  unobserve() {}
-  disconnect() {}
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
+}
+
+/** Подменить ширину контейнера канала в jsdom для проверки выбора раскладки. */
+function stubContainerWidth(width: number): void {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
+}
+
+/** Отрендерить канал с заданным активным тредом (или без треда). */
+function renderView(threadRootId: string | null) {
+  return render(
+    <ChannelView
+      conversationId={CONV}
+      threadRootId={threadRootId}
+      onOpenThread={vi.fn()}
+      onCloseThread={vi.fn()}
+    />,
+  );
 }
 
 beforeEach(() => {
+  h.mounts.length = 0;
+  useJumpStore.setState({ target: null });
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
 });
 
 afterEach(() => {
   cleanup();
+  useJumpStore.setState({ target: null });
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-describe('ChannelView: перегородка окна треда (#1366)', () => {
-  it('хит-зона начинается на границе и не нависает над лентой', () => {
-    render(
+describe('ChannelView: окно треда монтируется по замеренной раскладке (#1367)', () => {
+  it('широкий контейнер, тред открыт на маунте — один экземпляр и сразу side', () => {
+    stubContainerWidth(MIN_SIDE_BY_SIDE + 400);
+    renderView(ROOT);
+    expect(h.mounts.map((m) => m.variant)).toEqual(['side']);
+  });
+
+  it('цель прыжка достаётся настоящему окну, а не короткоживущему drill', () => {
+    stubContainerWidth(MIN_SIDE_BY_SIDE + 400);
+    useJumpStore.getState().request(CONV, 'edited-reply', ROOT);
+    renderView(ROOT);
+    // Цель достаётся настоящему (единственному) окну и исполняется им.
+    // До правки первый коммит монтировал drill: его резидент забирал цель,
+    // и side открывался уже без цели — в конец обсуждения вместо
+    // отредактированного сообщения.
+    expect(JSON.stringify(h.mounts)).toBe(JSON.stringify([{ variant: 'side', sawTarget: true }]));
+    expect(useJumpStore.getState().target).toBeNull();
+  });
+
+  it('узкий контейнер — drill-down, без промежуточных side', () => {
+    stubContainerWidth(MIN_SIDE_BY_SIDE - 300);
+    renderView(ROOT);
+    expect(h.mounts.map((m) => m.variant)).toEqual(['drill']);
+  });
+
+  it('тред открыт позже, контейнер уже замерен — side без лишних экземпляров', () => {
+    stubContainerWidth(MIN_SIDE_BY_SIDE + 400);
+    const view = renderView(null);
+    expect(h.mounts).toEqual([]);
+    view.rerender(
       <ChannelView
-        conversationId="c-1"
-        threadRootId="root-1"
+        conversationId={CONV}
+        threadRootId={ROOT}
         onOpenThread={vi.fn()}
         onCloseThread={vi.fn()}
       />,
     );
+    expect(h.mounts.map((m) => m.variant)).toEqual(['side']);
+  });
+});
+
+describe('ChannelView: перегородка окна треда (#1366)', () => {
+  it('хит-зона начинается на границе и не нависает над лентой', () => {
+    stubContainerWidth(MIN_SIDE_BY_SIDE + 560);
+    renderView(ROOT);
 
     const handle = screen.getByRole('separator', { name: ui.common.resizePanel });
     // Правый край ленты — её скроллбар: ручка живёт справа от линии, в окне
