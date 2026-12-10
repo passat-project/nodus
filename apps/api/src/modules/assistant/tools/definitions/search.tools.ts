@@ -244,13 +244,14 @@ export const searchQueryTool = defineTool({
     const firstPayload = asTyped<SearchResponse>(first.data);
     const firstItems = Array.isArray(firstPayload?.items) ? firstPayload.items : [];
 
-    // Авто-fallback (#1209): если быстрый поиск ничего не нашёл, сам инструмент
-    // повторяет запрос по смыслу (`semantic`) с теми же фильтрами (в т.ч. `spaceIds`),
-    // чтобы даже дешёвая LLM не сдавалась после пустого instant.
+    // Авто-fallback (#1209): если быстрый поиск ничего не нашёл, а умный поиск доступен,
+    // сам инструмент повторяет запрос по смыслу (`semantic`) с теми же фильтрами
+    // (в т.ч. `spaceIds`), чтобы даже дешёвая LLM не сдавалась после пустого instant.
     if (
       effectiveMode === 'instant' &&
       firstItems.length === 0 &&
       firstPayload?.hint !== 'index_empty' &&
+      firstPayload?.semanticAvailable !== false &&
       (!ctx.semanticSearchBudget || ctx.semanticSearchBudget.tryConsume())
     ) {
       const semantic = await ctx.callApi(buildSearchRequest(input, 'semantic'));

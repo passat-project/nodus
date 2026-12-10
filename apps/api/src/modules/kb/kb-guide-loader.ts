@@ -90,7 +90,7 @@ export function resolveGuideDirectory(overrideDir?: string): string | null {
   const candidates = [
     resolve(process.cwd(), 'docs', 'guide'),
     resolve(process.cwd(), '..', '..', 'docs', 'guide'),
-    resolve(moduleDir, '..', '..', '..', '..', '..', '..', 'docs', 'guide'),
+    resolve(moduleDir, '..', '..', '..', '..', '..', 'docs', 'guide'),
   ];
   for (const candidate of candidates) {
     if (existsSync(resolve(candidate, 'manifest.json'))) return candidate;

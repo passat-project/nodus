@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { loadGuideBundle, resolveGuideDirectory } from './kb-guide-loader.js';
 
@@ -29,6 +29,17 @@ describe('kb-guide-loader: загрузка и безопасность docs/gui
       if (node.parentId) expect(seen.has(node.parentId)).toBe(true);
       seen.add(node.id);
       if (node.kind === 'page') expect(node.contentMarkdown.length).toBeGreaterThan(20);
+    }
+  });
+
+  it('находит docs/guide/ через fallback от moduleDir, даже если process.cwd() вне репозитория', () => {
+    const spy = vi.spyOn(process, 'cwd').mockReturnValue(tmpdir());
+    try {
+      const dir = resolveGuideDirectory();
+      expect(dir).not.toBeNull();
+      expect(dir?.replaceAll('\\', '/')).toMatch(/\/docs\/guide$/);
+    } finally {
+      spy.mockRestore();
     }
   });
 

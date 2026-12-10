@@ -63,7 +63,7 @@ export class KbGuideSyncRepository {
 
   /**
    * Находит технического автора системных статей: приоритетно `admin@nodus.by`,
-   * затем любого активного администратора, затем самого раннего активного пользователя.
+   * иначе самого раннего активного пользователя.
    */
   async findSystemAuthorId(tx: TransactionClient): Promise<string | null> {
     const defaultAdmin = await tx.user.findFirst({

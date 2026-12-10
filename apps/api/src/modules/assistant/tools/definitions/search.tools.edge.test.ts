@@ -203,4 +203,47 @@ describe('search.query — граничные случаи (#1277)', () => {
     expect(calls).toEqual(['instant']);
     expect(result.text).toContain('Достигнут лимит умного поиска за ход (2)');
   });
+
+  it('не запускает авто-fallback и не тратит бюджет, если semanticAvailable === false (#1209)', async () => {
+    const calls: string[] = [];
+    let consumed = 0;
+    const result = await searchQueryTool.handler!(
+      { query: 'переработка', mode: 'instant', limit: 6 },
+      {
+        authorization: 'Bearer t',
+        screen: { moduleId: null, cardKind: null, cardId: null },
+        signal: new AbortController().signal,
+        available: [],
+        activate: () => {},
+        callApi: async (req) => {
+          calls.push(req.query?.mode ?? '');
+          return {
+            ok: true as const,
+            data: {
+              items: [],
+              nextCursor: null,
+              total: 0,
+              totalCapped: false,
+              facets: { types: {} },
+              hint: null,
+              mode: 'instant',
+              semanticAvailable: false,
+              tookMs: 4,
+            },
+          };
+        },
+        semanticSearchBudget: {
+          tryConsume: () => {
+            consumed += 1;
+            return true;
+          },
+          remaining: () => 2 - consumed,
+        },
+      },
+    );
+
+    expect(calls).toEqual(['instant']);
+    expect(consumed).toBe(0);
+    expect(result.text).not.toContain('автоматически выполнен умный поиск');
+  });
 });
