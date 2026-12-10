@@ -267,14 +267,14 @@ export function ChannelFeed({
           <ScrollEndResponder scope={scope} viewportRef={viewportRef} feedWindow={windowApi} />
           {/* Браузерное якорение выключено: геометрию держит окно ленты —
               ровно одна компенсация (#1133). */}
-          <MessageScroller className="min-h-0 flex-1">
+          <MessageScroller className="@container min-h-0 flex-1">
             <MessageScrollerViewport ref={viewportRef} className="[overflow-anchor:none]">
               {/* Р.12: скелетоны-полоски убраны (три широкие полосы на первое
                   открытие после перезагрузки читались артефактом); лента
                   загрузки — пустая, контент проявляется feed-reveal. */}
               <MessageScrollerContent
                 className={cn(
-                  'feed-reveal px-4 pt-2 pb-0',
+                  'feed-reveal pt-2 pr-4 pb-0 pl-4 @[480px]:pr-16',
                   (selection.selectionActive || box.active) && 'select-none',
                 )}
               >
