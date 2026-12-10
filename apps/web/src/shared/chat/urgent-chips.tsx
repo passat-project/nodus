@@ -16,7 +16,7 @@ import { cn } from '@nodus/ui/lib/utils';
  * НЕ рендерится: надгробиям (#163 — контент обнулён).
  */
 /** Чип «Важное» отдельно (bare-медиа без нижней части: свой якорь):
- *  фирменный текст и молния `primary` на тёплой заливке `warning-soft`,
+ *  фирменный текст, рамка и молния `primary` на родственной мягкой пастели `info-soft`,
  *  подпись оптически отцентрирована классом `optical-center` (Onest). */
 export function UrgentChip() {
   return (
@@ -24,7 +24,7 @@ export function UrgentChip() {
       data-slot="urgent-chip"
       title={ui.notifications.urgentToggle}
       aria-label={ui.notifications.urgentToggle}
-      className="flex h-5 items-center gap-1 rounded-full border border-primary bg-warning-soft px-1.5 text-badge leading-none font-medium text-primary"
+      className="flex h-5 items-center gap-1 rounded-full border border-primary bg-info-soft px-1.5 text-badge leading-none font-medium text-primary"
     >
       <Zap className="size-3 shrink-0" fill="currentColor" strokeWidth={0} aria-hidden />
       <span className="optical-center">{ui.notifications.urgentToggle}</span>
