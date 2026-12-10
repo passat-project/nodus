@@ -26,6 +26,7 @@ export function ProjectPicker({
   ariaLabel,
   children,
   width = 'field',
+  excludedProjectTypeIds,
 }: {
   /** id выбранного проекта; undefined — «Без проекта». */
   value: string | undefined;
@@ -36,6 +37,9 @@ export function ProjectPicker({
   children?: ReactNode;
   /** Ширина списка: поле формы — по триггеру, инлайн-чип — 22rem (#1195). */
   width?: EntityPickerWidth;
+  /** Типы проектов, исключённые настройкой «Где создаётся» (#665, #1390): их
+   *  проекты скрываются из списка выбора (уже выбранный `value` в шапке сохраняется). */
+  excludedProjectTypeIds?: readonly string[];
 }) {
   const { data } = useProjectsList();
   const mobile = useIsMobile();
@@ -50,13 +54,18 @@ export function ProjectPicker({
   }
 
   const items = useMemo(() => data?.items ?? [], [data]);
+  const selectable = useMemo(() => {
+    if (!excludedProjectTypeIds || excludedProjectTypeIds.length === 0) return items;
+    const excluded = new Set(excludedProjectTypeIds);
+    return items.filter((project) => !project.type?.id || !excluded.has(project.type.id));
+  }, [items, excludedProjectTypeIds]);
   const selected = items.find((p) => p.id === value);
   const q = query.trim().toLowerCase();
   const filtered = q
-    ? items.filter(
+    ? selectable.filter(
         (p) => p.name.toLowerCase().includes(q) || (p.code ?? '').toLowerCase().includes(q),
       )
-    : items;
+    : selectable;
 
   function choose(projectId: string | undefined) {
     onChange(projectId);
@@ -70,7 +79,7 @@ export function ProjectPicker({
         value={value}
         placeholder={ui.tasks.noProject}
         choose={onChange}
-        options={items.map((p) => ({
+        options={selectable.map((p) => ({
           id: p.id,
           label: p.code ? `${p.code} — ${p.name}` : p.name,
           icon: <ProjectIdentityIcon color={p.color} className="size-7 shrink-0" />,

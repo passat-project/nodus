@@ -4,6 +4,7 @@ import {
   hasConditionFormulas,
   hasConditionRules,
   Permission,
+  type CreationScope,
   type ProcessCategory,
   type WorkflowDocument,
   type WorkflowMigration,
@@ -14,7 +15,7 @@ import { DomainException } from '../../../../core/errors/domain-exception.js';
 import type { UserProfileReader } from '../../../../core/ports/user-profile.port.js';
 import type { CustomFieldRegistry } from '../../../custom-fields/ports/custom-field-registry.port.js';
 import type { FieldBindingTargetReader } from '../../../projects/ports/field-binding-targets.port.js';
-import type { ProjectActor } from '../../../projects/ports/project-reader.port.js';
+import type { ProjectActor, ProjectReader } from '../../../projects/ports/project-reader.port.js';
 import type { RegistryReader } from '../../../registries/ports/registry-reader.port.js';
 import type { ProcessCatalogReader } from '../../ports/process-catalog-reader.port.js';
 import { creationFactsOf } from './creation-facts.js';
@@ -125,6 +126,8 @@ export async function checkDocumentForPublish(
     registries?: RegistryReader;
     /** Каталог процессов: проверка доступа к шаблонам задач в `create_tasks` без `workflow.manage`. */
     catalog?: Pick<ProcessCatalogReader, 'canUseTaskTemplate'>;
+    /** Ридер проектов (#1390): проверка живого/допустимого проекта в скрытом пресете `project`. */
+    projects?: ProjectReader;
   },
   ctx: {
     document: WorkflowDocument;
@@ -132,6 +135,8 @@ export async function checkDocumentForPublish(
     typeId?: string;
     /** Все типы маршрута (#646): привязки проверяются пересечением. */
     typeIds?: readonly string[];
+    /** Настройки «Где создаётся» типов маршрута — проверка совместимости пресета `project` (#1390). */
+    creationScopes?: readonly CreationScope[];
     /** У типа настроена серия номеров (#55): маршрут письма с
      *  `assign_number` без неё публиковать нельзя. */
     numberingConfigured?: boolean;
@@ -164,6 +169,12 @@ export async function checkDocumentForPublish(
     deps.profiles,
     ctx.document.creation,
     ctx.tx,
+    {
+      category: ctx.category,
+      actor: ctx.actor,
+      projects: deps.projects,
+      creationScopes: ctx.creationScopes,
+    },
   );
   // Сначала проверяем границы прав редактора маршрута проекта и ссылки на реестры (403 до загрузки фактов, #856).
   const registryProblems = await checkWorkflowRegistries(deps.registries, ctx.document, ctx.tx, {
@@ -202,6 +213,7 @@ export async function checkDocumentForPublish(
     category: ctx.category,
     definitions: creation.definitions,
     activeUserIds,
+    ...(creation.activeProjectIds ? { activeProjectIds: creation.activeProjectIds } : {}),
     // Проект — plain UUID без FK: значение сохраняется и до модуля #52,
     // окно показывает подсказку «недоступно» (веб, projectsAvailable).
     projectsAvailable: true,

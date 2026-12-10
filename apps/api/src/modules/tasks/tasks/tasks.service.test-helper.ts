@@ -43,6 +43,8 @@ export interface TasksServiceFixture {
     create: Mock;
     findListRow: Mock;
     findLiveIdBySource: Mock;
+    findWithParticipants: Mock;
+    lock: Mock;
     lockTree: Mock;
     liveAncestorId: Mock;
     softDelete: Mock;
@@ -51,6 +53,7 @@ export interface TasksServiceFixture {
   txRunner: { run: Mock };
   eventBus: { emit: Mock };
   catalog: { resolveType: Mock; liveStages: Mock };
+  query: { visibleRow: Mock };
   engine: { execute: Mock };
   press: { ensureForStage: Mock; cancelForRecord: Mock };
 }
@@ -70,6 +73,14 @@ export function setup(): TasksServiceFixture {
     }),
     findListRow: vi.fn().mockImplementation((id: string) => Promise.resolve({ id })),
     findLiveIdBySource: vi.fn().mockResolvedValue(null),
+    findWithParticipants: vi.fn().mockResolvedValue({
+      id: 'parent-1',
+      systemState: 'in_progress',
+      customFields: {},
+      projectId: null,
+      nodeId: null,
+    }),
+    lock: vi.fn(),
     lockTree: vi.fn(),
     liveAncestorId: vi.fn().mockResolvedValue('grand'),
     softDelete: vi.fn(),
@@ -137,6 +148,9 @@ export function setup(): TasksServiceFixture {
     {
       assertTaskProjectVisible: vi.fn(async () => void 0),
       assertMembersAllowed: vi.fn(async () => void 0),
+      assertNodeAllowed: vi.fn(async () => void 0),
+      lockProject: vi.fn(async () => ({ visibility: 'open', status: 'active' })),
+      lockNodeStructure: vi.fn(async () => void 0),
       numberContext: vi.fn(async () => ({ projects: [], nodes: [] })),
     } as never,
     customFields as never,
@@ -152,6 +166,7 @@ export function setup(): TasksServiceFixture {
     txRunner,
     eventBus,
     catalog,
+    query,
     engine,
     press,
   };

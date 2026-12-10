@@ -42,6 +42,7 @@ export function FieldPreview<X>({
     if (focusKey !== null && focusKey !== undefined && focusKey === field.key) setOpen(true);
   }, [focusKey, field.key]);
   const info = host.info(field.key);
+  const previewState = host.previewState?.(field);
   const half = field.width === 'half';
   const badges = [...(info.fromGate ? [b.fromGate] : []), ...(host.badges?.(field) ?? [])];
   const lock = lockOf(locks, field.key);
@@ -122,6 +123,9 @@ export function FieldPreview<X>({
               <PreviewControl
                 kind={info.preview}
                 height={info.multiline ? field.height : undefined}
+                hidden={previewState?.hidden}
+                valueText={previewState?.valueText}
+                emptyText={previewState?.emptyText}
               />
             </button>
           </FormFieldShell>

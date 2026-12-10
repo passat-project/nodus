@@ -157,7 +157,7 @@ function RouteEditorInner({
         : doc,
     [doc, creatingActionId],
   );
-  const conditionFacts = useConditionFacts(checkedDoc);
+  const conditionFacts = useConditionFacts(checkedDoc, type.id);
   const problems = useMemo(
     () =>
       checkWorkflowDocument(checkedDoc, {

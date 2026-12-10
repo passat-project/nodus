@@ -65,6 +65,28 @@ vi.mock('../../../../shared/custom-fields/queries.js', () => ({
 vi.mock('../../../../shared/api/projects-available.js', () => ({
   projectsAvailable: () => true,
 }));
+vi.mock('../../../../shared/api/projects-list.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../shared/api/projects-list.js')>();
+  return {
+    ...actual,
+    useProjectsList: () => ({
+      data: {
+        items: [
+          {
+            id: '44444444-4444-4444-8444-444444444444',
+            name: 'Переработки',
+            code: null,
+            color: 'blue',
+            type: { id: 'pt-overtime', name: 'Переработки' },
+          },
+        ],
+      },
+    }),
+  };
+});
+vi.mock('../../../../shared/api/users-list.js', () => ({
+  useActiveUsersList: () => ({ data: { items: [] } }),
+}));
 
 /** Живой стор: коммит меняет документ, компонент перерисовывается — как в приложении. */
 const route = vi.hoisted(() => ({ commits: [] as unknown[] }));
@@ -252,5 +274,21 @@ describe('вкладка «Форма создания»: правки идут 
     fireEvent.click(screen.getByRole('switch', { name: new RegExp(b.hideTitle, 'u') }));
     expect(lastCommit().hideTitle).toBe(true);
     expect(lastCommit().titleFormula).toEqual(TITLE_FORMULA);
+  });
+
+  it('показывает название скрытого проекта прямо на листе формы создания (#1390)', () => {
+    openTab({
+      fields: [
+        {
+          key: 'project',
+          label: null,
+          required: false,
+          preset: '44444444-4444-4444-8444-444444444444',
+        },
+      ],
+      chips: [],
+    });
+    expect(screen.getByText('Переработки')).toBeTruthy();
+    expect(screen.getByText(b.badgeHidden)).toBeTruthy();
   });
 });

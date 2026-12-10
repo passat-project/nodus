@@ -136,4 +136,19 @@ describe('окно создания: где предлагать тип (#665)',
     const free = chooseTypeAtPlace(draft, type().id, [type()], undefined, projects);
     expect(free.values.project).toBeUndefined();
   });
+
+  it('скрытый пресет project: тип доступен в общем меню при ≥2 проектах и не навязывает singleProjectOf (#1390)', () => {
+    const withPreset: ProcessType = {
+      ...type({ withoutProject: false }),
+      creationForm: {
+        // Имитируем замаскированный для обычного пользователя пресет `''`
+        fields: [{ key: 'project', label: null, required: false, preset: '' }],
+        chips: [],
+      },
+    };
+    expect(
+      typeAllowedAtPlace(withPreset, { projectTypeId: null, nodeKindId: null }, projects),
+    ).toBe(true);
+    expect(projectForType(withPreset, undefined, [projects[0]!])).toBeNull();
+  });
 });

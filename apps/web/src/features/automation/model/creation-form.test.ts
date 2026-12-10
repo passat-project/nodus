@@ -81,8 +81,9 @@ describe('слоты формы', () => {
     expect(hasSlot(base(), 'assignee')).toBe(true);
   });
 
-  it('начальное скрытое значение: приоритет — «Обычный», люди — пустой список', () => {
+  it('начальное скрытое значение: приоритет — «Обычный», конфиденциальность — false, люди — пустой список', () => {
     expect(initialPreset('priority')).toBe('normal');
+    expect(initialPreset('confidential')).toBe(false);
     expect(initialPreset('observers')).toEqual([]);
     expect(initialPreset('description')).toBe('');
     expect(initialPreset(KEY)).toBe('');

@@ -39,6 +39,7 @@ import {
   FIELD_BINDING_TARGET_READER,
   type FieldBindingTargetReader,
 } from '../../../projects/ports/field-binding-targets.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../../projects/ports/project-reader.port.js';
 import {
   REGISTRY_READER,
   type RegistryReader,
@@ -110,6 +111,9 @@ export class WorkflowEditorService {
     @Optional()
     @Inject(PROCESS_CATALOG_READER)
     private readonly catalog?: ProcessCatalogReader,
+    @Optional()
+    @Inject(PROJECT_READER)
+    private readonly projects?: ProjectReader,
   ) {}
 
   /** GET /workflows/:id — документ живого маршрута + счётчики. Маршрут
@@ -214,6 +218,7 @@ export class WorkflowEditorService {
       const numberingConfigured =
         typeRows.length > 0 &&
         typeRows.every((row) => Boolean(normalizeTypeConfig(row.config).numbering));
+      const creationScopes = typeRows.map((row) => normalizeTypeConfig(row.config).creation);
       const loaded = await assertPublishable(
         {
           registry: this.customFields,
@@ -224,11 +229,13 @@ export class WorkflowEditorService {
           templates: this.templates,
           registries: this.registries,
           catalog: this.catalog,
+          projects: this.projects,
         },
         {
           document: body.document,
           category,
           typeIds,
+          creationScopes,
           numberingConfigured,
           actor: user,
           migrations: body.migrations,

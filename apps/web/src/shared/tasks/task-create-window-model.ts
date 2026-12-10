@@ -6,8 +6,10 @@ import type {
   ProcessType,
 } from '@nodus/contracts';
 import {
+  creationPresetValue,
   creationSlots,
   customFieldIdOfKey,
+  hasCreationPreset,
   hasPairedRow,
   isFormDecor,
   isTitleHidden,
@@ -29,6 +31,7 @@ import {
   type TaskCreateDraft,
 } from './task-create-draft.js';
 import { syncDraftPlace, typeAllowedAtPlace, type ProjectPlaceRef } from './task-create-scope.js';
+import type { TaskCreateStructureState } from './task-create-structure.js';
 
 /** Форма без типа (типы не загрузились): пустая — низ окна покажет заглушку. */
 export const EMPTY_FORM: CreationForm = { fields: [], chips: [] };
@@ -155,9 +158,11 @@ export function computeTaskCreateState(params: {
     : [];
   const shownInvalidKeys =
     pastDateKeys.length > 0 ? new Set([...invalidKeys, ...pastDateKeys]) : invalidKeys;
+  const projectPreset = hasCreationPreset(form, 'project');
   const missingStructure = params.structureRequired && draft.nodeId === null;
   const missingProject =
     shownType !== undefined &&
+    !projectPreset &&
     !typeConfigOf(shownType).creation.withoutProject &&
     !draft.values.project &&
     !missing.includes('project');
@@ -222,6 +227,48 @@ export function resolveWindowTypeAndForm(params: {
   const synced = shownType ? syncDraftPlace(draft, shownType, projectId, projectPlaces) : null;
   const form = preview?.form ?? (shownType ? typeCreationFormOf(shownType) : EMPTY_FORM);
   return { types, shownType, synced, form };
+}
+
+/** Пустое состояние структуры, когда скрытый пресет уводит задачу из текущего проекта (#1390). */
+const EMPTY_STRUCTURE: TaskCreateStructureState = {
+  nodes: [],
+  loading: false,
+  required: false,
+  visible: false,
+};
+
+/**
+ * Эффективный контекст проекта и видимости структуры для окна создания (#1390):
+ * когда форма задаёт скрытый пресет `project`, чужой `prefill.projectId` не должен
+ * требовать выбора папки другого проекта и подмешивать его формулы.
+ */
+export function resolveEffectiveProjectContext(
+  form: CreationForm,
+  placeProjectId: string | undefined,
+  structure?: TaskCreateStructureState,
+): {
+  /** Проект, чей контекст используют формулы окна (известный пресет или выбранный проект). */
+  formulaProjectId: string | null;
+  /** Подходит ли загруженная структура `placeProjectId` целевому проекту создания. */
+  structureMatchesProject: boolean;
+  /** Структура, показываемая в окне и учитываемая в `canSubmit`. */
+  shownStructure: TaskCreateStructureState;
+} {
+  if (!hasCreationPreset(form, 'project')) {
+    return {
+      formulaProjectId: placeProjectId ?? null,
+      structureMatchesProject: true,
+      shownStructure: structure ?? EMPTY_STRUCTURE,
+    };
+  }
+  const raw = creationPresetValue(form, 'project');
+  const knownPresetId = typeof raw === 'string' && raw.length > 0 ? raw : null;
+  const structureMatchesProject = knownPresetId !== null && knownPresetId === placeProjectId;
+  return {
+    formulaProjectId: knownPresetId,
+    structureMatchesProject,
+    shownStructure: structureMatchesProject && structure ? structure : EMPTY_STRUCTURE,
+  };
 }
 
 /** Следы автозаполнения и ручных правок окна создания (сбрасываются при открытии). */

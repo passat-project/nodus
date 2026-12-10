@@ -4,9 +4,11 @@ import type { CreationFieldSlot, CreationForm, CreationFormFacts } from './creat
 import {
   checkCreationForm,
   creationFormSchema,
+  creationPresetValue,
   creationSlots,
   defaultCreationForm,
   effectiveCreationForm,
+  hasCreationPreset,
   isCreationValueFilled,
   isTitleHidden,
   presetAllowed,
@@ -202,6 +204,47 @@ describe('checkCreationForm', () => {
         dateFacts,
       ),
     ).toEqual([]);
+  });
+
+  it('пресет поля «Проект» проверяется по activeProjectIds (#1390)', () => {
+    const projectId = '44444444-4444-4444-8444-444444444444';
+    const form: CreationForm = {
+      fields: [slot('project', { preset: projectId })],
+      chips: [],
+    };
+    expect(checkCreationForm(form, facts({ activeProjectIds: new Set([projectId]) }))).toEqual([]);
+    expect(
+      checkCreationForm(form, facts({ activeProjectIds: new Set() })).map((p) => p.code),
+    ).toEqual(['creation_preset_invalid']);
+  });
+});
+
+describe('hasCreationPreset и creationPresetValue (#1390)', () => {
+  it('отличает видимый слот от скрытого и замаскированного пустой строкой', () => {
+    const visible: CreationForm = { fields: [slot('project')], chips: [] };
+    const masked: CreationForm = { fields: [slot('project', { preset: '' })], chips: [] };
+    const filled: CreationForm = {
+      fields: [slot('project', { preset: '44444444-4444-4444-8444-444444444444' })],
+      chips: [],
+    };
+    expect(hasCreationPreset(visible, 'project')).toBe(false);
+    expect(creationPresetValue(visible, 'project')).toBeNull();
+    expect(hasCreationPreset(masked, 'project')).toBe(true);
+    expect(creationPresetValue(masked, 'project')).toBe('');
+    expect(hasCreationPreset(filled, 'project')).toBe(true);
+    expect(creationPresetValue(filled, 'project')).toBe('44444444-4444-4444-8444-444444444444');
+  });
+
+  it('недоступный слот не проверяет presetFits (нет оракула для category=project)', () => {
+    const form: CreationForm = {
+      fields: [slot('project', { preset: '44444444-4444-4444-8444-444444444444' })],
+      chips: [],
+    };
+    const codes = checkCreationForm(
+      form,
+      facts({ category: 'project', activeProjectIds: new Set() }),
+    ).map((p) => p.code);
+    expect(codes).toEqual(['creation_field_unavailable']);
   });
 });
 

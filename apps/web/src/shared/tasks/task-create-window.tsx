@@ -34,6 +34,7 @@ import {
   createTrackingRefs,
   handleCreateDialogEscape,
   mergeFormulaPrefillIntoDraft,
+  resolveEffectiveProjectContext,
   resolveWindowTypeAndForm,
   withTitleSlot,
   type TaskCreatePreview,
@@ -134,13 +135,15 @@ export function TaskCreateWindow({
     setDraft(synced.draft);
   }
   const typesLoading = !preview && isLoading;
+  const { formulaProjectId, structureMatchesProject, shownStructure } =
+    resolveEffectiveProjectContext(form, projectId, structure);
   // Префилл формульных слотов (#632, Р12): считается при открытии и смене
   // места (проект/папка/родитель); значение остаётся редактируемым.
   const formulaPrefill = useCreationFormulaPrefill({
     slots: withTitleSlot(form),
     hostKind: shownType?.category === 'letter' ? 'letter' : 'task',
-    projectId: projectId ?? null,
-    nodeId: draft.nodeId,
+    projectId: formulaProjectId,
+    nodeId: structureMatchesProject ? draft.nodeId : null,
     parentId: prefill?.parentId ?? null,
     enabled: open && !preview,
   });
@@ -180,8 +183,8 @@ export function TaskCreateWindow({
       autoTypeId: trackingRef.current.autoType,
       fieldDefs,
       invalidKeys,
-      structureRequired: structure.required,
-      structureLoading: structure.loading,
+      structureRequired: shownStructure.required,
+      structureLoading: shownStructure.loading,
       preview: Boolean(preview),
       companyTimezone,
     });
@@ -301,7 +304,7 @@ export function TaskCreateWindow({
               fieldDefs={fieldDefs}
               shownInvalidKeys={shownInvalidKeys}
               companyToday={companyToday}
-              structure={structure}
+              structure={shownStructure}
               failure={failure}
               notice={notice}
               pastDateKeys={pastDateKeys}

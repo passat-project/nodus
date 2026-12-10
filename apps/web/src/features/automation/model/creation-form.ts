@@ -100,6 +100,7 @@ export function withChipToggled(form: CreationForm, chip: CreationChip): Creatio
  *  пусто до выбора (проверка публикации честно подсветит пустое). */
 export function initialPreset(key: CreationFieldKey): CreationPreset {
   if (key === 'priority') return 'normal';
+  if (key === 'confidential') return false;
   if (key === 'coexecutors' || key === 'observers') return [];
   return '';
 }

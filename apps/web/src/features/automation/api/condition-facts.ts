@@ -1,6 +1,11 @@
 import { useMemo } from 'react';
 import { useQueries } from '@tanstack/react-query';
-import { hasConditionRules } from '@nodus/contracts';
+import {
+  hasConditionRules,
+  hasCreationPreset,
+  typeAllowedInProjectType,
+  typeConfigOf,
+} from '@nodus/contracts';
 import type {
   ConditionPredicate,
   StepCondition,
@@ -11,7 +16,8 @@ import type {
 } from '@nodus/contracts';
 
 import { useNodeKinds } from '../../../shared/api/node-kinds.js';
-import { useProjectTypes } from '../../../shared/api/projects-list.js';
+import { projectsAvailable } from '../../../shared/api/projects-available.js';
+import { useProjectsList, useProjectTypes } from '../../../shared/api/projects-list.js';
 import { workflowDetailOptions } from '../../../shared/workflow/workflow-api.js';
 import { useProcessTypes } from './automation-api.js';
 
@@ -22,16 +28,25 @@ import { useProcessTypes } from './automation-api.js';
  * ругаются одинаково. Грузятся только когда в документе есть правила
  * выборки (`hasConditionRules`), иначе пусто.
  */
-export function useConditionFacts(document: WorkflowDraftDocument): {
+export function useConditionFacts(
+  document: WorkflowDraftDocument,
+  ownerTypeId?: string,
+): {
   conditionTypeFacts?: ReadonlySet<string>;
   conditionStageFacts?: ReadonlyMap<string, ReadonlySet<string>>;
   conditionNodeKindFacts?: ReadonlySet<string>;
+  activeProjectIds?: ReadonlySet<string>;
 } {
   const needed = hasConditionRules(document);
+  const projectPresetNeeded =
+    Boolean(document.creation) &&
+    hasCreationPreset(document.creation!, 'project') &&
+    projectsAvailable();
   // Живые типы задач/писем, проектов и папок (архив фильтрует сервер).
   const typesQuery = useProcessTypes();
   const projectTypesQuery = useProjectTypes();
   const nodeKindsQuery = useNodeKinds();
+  const projectsQuery = useProjectsList({ enabled: projectPresetNeeded });
 
   const types = useMemo(() => typesQuery.data ?? [], [typesQuery.data]);
   const projectTypes = useMemo(() => projectTypesQuery.data ?? [], [projectTypesQuery.data]);
@@ -64,7 +79,24 @@ export function useConditionFacts(document: WorkflowDraftDocument): {
   });
 
   return useMemo(() => {
-    if (!needed) return {};
+    const ownerType = ownerTypeId ? types.find((entry) => entry.id === ownerTypeId) : undefined;
+    const ownerScope = ownerType ? typeConfigOf(ownerType).creation : null;
+    // Живые проекты, разрешённые в «Где создаётся» типа (#1390): живая проверка
+    // пресета поля «Проект» в редакторе совпадает с серверной публикацией.
+    const activeProjectIds =
+      projectPresetNeeded && projectsQuery.data
+        ? new Set(
+            projectsQuery.data.items
+              .filter(
+                (project) =>
+                  !ownerScope ||
+                  !project.type?.id ||
+                  typeAllowedInProjectType(ownerScope, project.type.id),
+              )
+              .map((project) => project.id),
+          )
+        : undefined;
+    if (!needed) return activeProjectIds ? { activeProjectIds } : {};
     const conditionStageFacts = new Map<string, ReadonlySet<string>>();
     let stagesReady = typeIsIds.length > 0;
     typeIsIds.forEach((typeId, index) => {
@@ -87,9 +119,13 @@ export function useConditionFacts(document: WorkflowDraftDocument): {
       // Стадии — только полным набором: неполный факт молча пропустил бы
       // мёртвую ссылку stage_is.
       ...(typeIsIds.length === 0 || stagesReady ? { conditionStageFacts } : {}),
+      ...(activeProjectIds ? { activeProjectIds } : {}),
     };
   }, [
     needed,
+    projectPresetNeeded,
+    ownerTypeId,
+    projectsQuery.data,
     typeIsIds,
     stageQueries,
     types,

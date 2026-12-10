@@ -57,6 +57,9 @@ export function TaskCreateFormBody({
   companyToday?: string;
 }) {
   const roleLabels: RoleLabels = type ? typeConfigOf(type).card.roleLabels : {};
+  const excludedProjectTypeIds = type
+    ? typeConfigOf(type).creation.excludedProjectTypeIds
+    : undefined;
   const byId = useMemo(
     () => new Map(definitions.map((definition) => [definition.id, definition])),
     [definitions],
@@ -97,6 +100,7 @@ export function TaskCreateFormBody({
               invalid={invalidKeys?.has(element.key) ?? false}
               label={label}
               minDate={element.minDate === 'today' ? companyToday : undefined}
+              excludedProjectTypeIds={excludedProjectTypeIds}
               onChange={(value) => onChange(element.key, value)}
             />
           </FormFieldShell>
