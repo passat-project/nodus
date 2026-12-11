@@ -8,7 +8,13 @@ import {
   EntityInlineSkeleton,
   EntityInlineUnavailable,
 } from '../../../shared/chat/entity-inline-link.js';
-import { registerLinkPreview, type LinkPreviewProps } from '../../../shared/chat/link-previews.js';
+import {
+  cachedEntityLabel,
+  registerEntityHoverPreview,
+  registerLinkPreview,
+  type EntityHoverCardBodyProps,
+  type LinkPreviewProps,
+} from '../../../shared/chat/link-previews.js';
 import { stageTone } from '../../../shared/ui/board/stage-tone.js';
 import { ProcessTypeIdentityIcon } from '../../../shared/ui/process-type-identity-icon.js';
 import { ProcessTypeGlyph } from '../../../shared/workflow/process-type-icon.js';
@@ -78,7 +84,21 @@ export function LetterLinkPreview({ id, passive }: LinkPreviewProps) {
   const { data: letter, isLoading, isError } = useLetterDetail(id);
   const openCard = useOpenCard();
 
-  if (isLoading) return <EntityInlineSkeleton />;
+  if (isLoading) {
+    const instant = cachedEntityLabel('letter', id);
+    if (instant) {
+      return (
+        <EntityInlineLink
+          href={`?cards=letter:${id}`}
+          icon={<Mail className="size-[0.8rem]" strokeWidth={1.75} />}
+          title={instant}
+          onClick={() => openCard({ kind: 'letter', id })}
+          passive={passive}
+        />
+      );
+    }
+    return <EntityInlineSkeleton />;
+  }
   if (isError || !letter) {
     return (
       <EntityInlineUnavailable
@@ -108,4 +128,13 @@ export function LetterLinkPreview({ id, passive }: LinkPreviewProps) {
   );
 }
 
+/** Содержимое `HoverCard` письма по `id` для живого чипа в композере (#1395). */
+function LetterHoverCardById({ id }: EntityHoverCardBodyProps) {
+  const { data: letter, isLoading } = useLetterDetail(id);
+  if (isLoading) return <EntityInlineSkeleton />;
+  if (!letter) return <p className="text-xs text-muted-foreground">{ui.letters.card.notFound}</p>;
+  return <LetterHoverPreview letter={letter} />;
+}
+
 registerLinkPreview('letter', LetterLinkPreview);
+registerEntityHoverPreview('letter', LetterHoverCardById);

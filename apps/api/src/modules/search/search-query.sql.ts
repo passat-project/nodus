@@ -10,6 +10,9 @@ import {
   filePagesLegSql,
   type AttachmentTrgmCandidate,
 } from './search-query-attachments.sql.js';
+import { buildTsqExpr, cursorPredicateSql, type SearchCursor } from './search-query-tsq.sql.js';
+
+export type { SearchCursor };
 
 /**
  * SQL трёхноги запроса поиска (#952, Р7/Р14). Отдельно от репозитория: текст
@@ -29,10 +32,6 @@ import {
  * ставится SET LOCAL в транзакции); rank не индексируется — окна топ-N
  * ограничивают сортировку.
  */
-
-export type SearchCursor =
-  | { kind: 'relevance'; scoreInt: number; type: string; id: string }
-  | { kind: 'newest'; createdAtIso: string; type: string; id: string };
 
 export interface SearchSqlParams {
   q: string;
@@ -106,7 +105,9 @@ export function exactCondition(
     OR lower(doc.title) LIKE lower(${p.likePrefix}) ESCAPE '\\'
     ${p.digits ? Prisma.sql`OR (doc.source_type = 'task' AND doc.payload->>'number' = ${p.digits})` : Prisma.empty}
     OR doc.payload->>'regNumber' = ${p.q}
+    OR lower(doc.payload->>'regNumber') LIKE lower(${p.likePrefix}) ESCAPE '\\'
     OR doc.payload->>'code' = ${p.q}
+    OR lower(doc.payload->>'code') LIKE lower(${p.likePrefix}) ESCAPE '\\'
   )`;
 }
 
@@ -136,7 +137,7 @@ function ctePrefix(p: SearchSqlParams): Prisma.Sql {
   const counterpartyUnion =
     p.counterpartyIds.length === 0 ? Prisma.empty : Prisma.sql`UNION ALL SELECT * FROM cp_leg`;
   return Prisma.sql`
-    WITH tsq AS (SELECT websearch_to_tsquery('russian', ${p.q}) AS q),
+    WITH tsq AS (SELECT ${buildTsqExpr(p.q)} AS q),
     exact_leg AS (
       SELECT doc.source_type, doc.source_id, 1.0::float8 AS score_base, 'exact'::text AS leg
       FROM search_documents doc
@@ -217,7 +218,7 @@ export function buildCountsSql(p: SearchSqlParams, includeTrigram: boolean): Pri
       ? Prisma.empty
       : Prisma.sql`OR doc.counterparty_id = ANY(${[...p.counterpartyIds]}::uuid[])`;
   return Prisma.sql`
-    WITH tsq AS (SELECT websearch_to_tsquery('russian', ${p.q}) AS q),
+    WITH tsq AS (SELECT ${buildTsqExpr(p.q)} AS q),
     doc_matches AS (
       SELECT doc.source_type, doc.source_id,
              (search_tsv(doc.title, doc.body, doc.keywords) @@ tsq.q) AS doc_fts,
@@ -243,7 +244,7 @@ export function buildCountsSql(p: SearchSqlParams, includeTrigram: boolean): Pri
 /** Страница выдачи: скоринг, причины, сниппет, курсор. */
 export function buildPageSql(p: SearchSqlParams): Prisma.Sql {
   const types = Prisma.sql`doc.source_type = ANY(${[...p.types]}::text[])`;
-  const cursor = cursorPredicate(p);
+  const cursor = cursorPredicateSql(p.cursor);
   const order =
     p.sort === 'relevance'
       ? Prisma.sql`ORDER BY s.score_int DESC, s.source_type ASC, s.source_id ASC`
@@ -331,27 +332,4 @@ export function buildPageSql(p: SearchSqlParams): Prisma.Sql {
     ${order}
     LIMIT ${p.limit + 1}
   `;
-}
-
-/** Курсор без offset: строгий «после» по (score, type, id) или (дата, type, id). */
-function cursorPredicate(p: SearchSqlParams): Prisma.Sql {
-  if (!p.cursor) return Prisma.empty;
-  if (p.cursor.kind === 'relevance') {
-    const c = p.cursor;
-    return Prisma.sql`WHERE (
-      s.score_int < ${c.scoreInt}
-      OR (
-        s.score_int = ${c.scoreInt}
-        AND (s.source_type > ${c.type} OR (s.source_type = ${c.type} AND s.source_id > ${c.id}::uuid))
-      )
-    )`;
-  }
-  const c = p.cursor;
-  return Prisma.sql`WHERE (
-    s.source_created_at < ${c.createdAtIso}::timestamptz
-    OR (
-      s.source_created_at = ${c.createdAtIso}::timestamptz
-      AND (s.source_type > ${c.type} OR (s.source_type = ${c.type} AND s.source_id > ${c.id}::uuid))
-    )
-  )`;
 }

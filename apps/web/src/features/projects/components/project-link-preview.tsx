@@ -7,7 +7,13 @@ import {
   EntityInlineSkeleton,
   EntityInlineUnavailable,
 } from '../../../shared/chat/entity-inline-link.js';
-import { registerLinkPreview, type LinkPreviewProps } from '../../../shared/chat/link-previews.js';
+import {
+  cachedEntityLabel,
+  registerEntityHoverPreview,
+  registerLinkPreview,
+  type EntityHoverCardBodyProps,
+  type LinkPreviewProps,
+} from '../../../shared/chat/link-previews.js';
 import { identityTone } from '../../../shared/ui/identity-tone.js';
 import { ProjectIdentityIcon } from '../../../shared/ui/project-identity-icon.js';
 import { useProjectDetail } from '../api/projects-api.js';
@@ -67,7 +73,21 @@ export function ProjectLinkPreview({ id, passive }: LinkPreviewProps) {
   const { data: project, isLoading, isError } = useProjectDetail(id);
   const openCard = useOpenCard();
 
-  if (isLoading) return <EntityInlineSkeleton />;
+  if (isLoading) {
+    const instant = cachedEntityLabel('project', id);
+    if (instant) {
+      return (
+        <EntityInlineLink
+          href={`?cards=project:${id}`}
+          icon={<FolderKanban className="size-[0.8rem]" strokeWidth={1.75} />}
+          title={instant}
+          onClick={() => openCard({ kind: 'project', id })}
+          passive={passive}
+        />
+      );
+    }
+    return <EntityInlineSkeleton />;
+  }
   if (isError || !project) {
     return (
       <EntityInlineUnavailable
@@ -90,4 +110,17 @@ export function ProjectLinkPreview({ id, passive }: LinkPreviewProps) {
   );
 }
 
+/** Содержимое `HoverCard` проекта по `id` для живого чипа в композере (#1395). */
+function ProjectHoverCardById({ id }: EntityHoverCardBodyProps) {
+  const { data: project, isLoading } = useProjectDetail(id);
+  if (isLoading) return <EntityInlineSkeleton />;
+  if (!project) {
+    return (
+      <p className="text-xs text-muted-foreground">{ui.chat.entityMentions.projectUnavailable}</p>
+    );
+  }
+  return <ProjectHoverPreview project={project} />;
+}
+
 registerLinkPreview('project', ProjectLinkPreview);
+registerEntityHoverPreview('project', ProjectHoverCardById);

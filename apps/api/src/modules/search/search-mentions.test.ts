@@ -10,6 +10,7 @@ import { SearchIndexService } from './search-index.service.js';
 import { SearchController } from './search.controller.js';
 import type { SearchRepository, SearchResultRow } from './search.repository.js';
 import { SearchService } from './search.service.js';
+import { buildPrefixTsQuery } from './search-text.js';
 
 const ACTOR: AuthUser = {
   id: '00000000-0000-4000-8000-0000000000a1',
@@ -239,5 +240,11 @@ describe('Поиск для упоминаний: mentionSuggestions, project_no
     expect(hits).toHaveLength(4);
     expect(hits[1]?.type === 'message' && hits[1].meta.taskNumber).toBe(15);
     expect(hits[2]?.type === 'kb_page' && hits[2].meta.spaceName).toBe('Регламенты');
+
+    // Префиксный tsquery находит частичные шифры (`205` → `205:*`) и не ломает спец-операторы.
+    expect(buildPrefixTsQuery('205')).toBe('205:*');
+    expect(buildPrefixTsQuery('2053-АР')).toBe('2053:* & АР:*');
+    expect(buildPrefixTsQuery('"точная фраза"')).toBeNull();
+    expect(buildPrefixTsQuery('арматура -бетон')).toBeNull();
   });
 });

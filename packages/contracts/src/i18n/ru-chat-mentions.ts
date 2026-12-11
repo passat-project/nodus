@@ -45,4 +45,6 @@ export const entityMentionsChatStrings = {
   backlinksInThread: 'в обсуждении',
   /** Подсказки по умолчанию для панели папки. */
   aboutFolder: 'О папке',
+  /** Кнопка удаления чипа ссылки прямо из поля ввода чата. */
+  removeLink: 'Убрать ссылку',
 } as const;

@@ -91,7 +91,7 @@ export function EntityMentionAutocompletePanel({
   onPick: (index: number) => void;
   anchorRef: RefObject<HTMLElement | null>;
 }) {
-  const { listRef, style } = useMentionPanelFit(anchorRef);
+  const { listRef, style } = useMentionPanelFit(anchorRef, { maxWidth: 680, dynamicWidth: true });
 
   useEffect(() => {
     scrollActiveMentionIntoView(listRef.current, active);
@@ -108,7 +108,7 @@ export function EntityMentionAutocompletePanel({
         ...style,
         maxHeight: Math.min(typeof style.maxHeight === 'number' ? style.maxHeight : 320, 320),
       }}
-      className="z-[75] w-[22rem] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl bg-popover p-1.5 text-popover-foreground shadow-lg ring-1 ring-border"
+      className="z-[75] overflow-y-auto rounded-xl bg-popover p-1.5 text-popover-foreground shadow-lg ring-1 ring-border"
     >
       {isError ? (
         <div className="px-2.5 py-3 text-center text-xs text-muted-foreground">
@@ -154,7 +154,7 @@ export function EntityMentionAutocompletePanel({
                     </span>
                     <span className="min-w-0 flex-1">
                       <span
-                        className="block truncate text-sm leading-snug font-medium text-foreground"
+                        className="line-clamp-2 block text-sm leading-snug font-medium break-words text-foreground"
                         title={hit.title}
                       >
                         {hit.title}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import type { Editor } from '@tiptap/react';
 
 import {
@@ -6,7 +7,11 @@ import {
   unregisterComposerInsert,
   type EntityLinkInsertPayload,
 } from './composer-insert-registry.js';
-import { entityMentionChipLabel, useEntityMentionSearch } from './entity-mentions-api.js';
+import {
+  entityMentionChipLabel,
+  useEntityMentionSearch,
+  warmEntityPreview,
+} from './entity-mentions-api.js';
 import { detectEditorEntityMentionQuery } from './rich-chat-keydown.js';
 
 /**
@@ -22,6 +27,7 @@ export function useRichChatEntityMentions({
   focusId: string;
   projectId?: string;
 }) {
+  const queryClient = useQueryClient();
   const savedSelectionRef = useRef<{ from: number; to: number } | null>(null);
   const [entityHit, setEntityHit] =
     useState<ReturnType<typeof detectEditorEntityMentionQuery>>(null);
@@ -55,6 +61,8 @@ export function useRichChatEntityMentions({
       const hit = liveRef.current.entityHit;
       const candidate = liveRef.current.entityFlat[index];
       if (!editor || !hit || !candidate) return;
+      const label = entityMentionChipLabel(candidate);
+      warmEntityPreview(queryClient, candidate.type, candidate.id, label);
       editor
         .chain()
         .focus()
@@ -62,13 +70,13 @@ export function useRichChatEntityMentions({
         .insertEntityLink({
           kind: candidate.type,
           id: candidate.id,
-          label: entityMentionChipLabel(candidate),
+          label,
         })
         .run();
       setEntityHit(null);
       setDismissedEntityStart(null);
     },
-    [editor],
+    [editor, queryClient],
   );
 
   // Регистрация в реестре вставки для большого окна «Скрепка → Ссылка» (Р4 #1395).

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { ENTITY_MENTION_KINDS, ui, type EntityMentionKind } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@nodus/ui/components/dialog';
@@ -14,6 +15,7 @@ import { EntityMentionHitIcon, entityMentionSubline } from './entity-mention-aut
 import {
   entityMentionChipLabel,
   useEntityMentionSearch,
+  warmEntityPreview,
   type EntityMentionHit,
 } from './entity-mentions-api.js';
 
@@ -57,6 +59,7 @@ function EntityLinkPickerBody({
   request: EntityLinkPickerRequest;
   onClose: () => void;
 }) {
+  const queryClient = useQueryClient();
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<PickerTab>('all');
   const [onlyCurrentProject, setOnlyCurrentProject] = useState(Boolean(request.projectId));
@@ -81,13 +84,15 @@ function EntityLinkPickerBody({
   });
 
   function handlePick(hit: EntityMentionHit) {
+    const label = entityMentionChipLabel(hit);
+    warmEntityPreview(queryClient, hit.type, hit.id, label);
     onClose();
     // Даём Radix закрыть оверлей и затем вставляем живой чип прямо в сохранённую позицию курсора.
     requestAnimationFrame(() => {
       insertEntityLinkIntoComposer(request.focusId, {
         kind: hit.type,
         id: hit.id,
-        label: entityMentionChipLabel(hit),
+        label,
       });
     });
   }

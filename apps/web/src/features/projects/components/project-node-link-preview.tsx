@@ -7,7 +7,13 @@ import {
   EntityInlineSkeleton,
   EntityInlineUnavailable,
 } from '../../../shared/chat/entity-inline-link.js';
-import { registerLinkPreview, type LinkPreviewProps } from '../../../shared/chat/link-previews.js';
+import {
+  cachedEntityLabel,
+  registerEntityHoverPreview,
+  registerLinkPreview,
+  type EntityHoverCardBodyProps,
+  type LinkPreviewProps,
+} from '../../../shared/chat/link-previews.js';
 import { openProjectFolderViaBridge } from '../../../shared/lib/card-bridge.js';
 import { identityTone } from '../../../shared/ui/identity-tone.js';
 import { NodeKindGlyph, NodeKindTile } from '../../../shared/ui/node-kind-icon.js';
@@ -63,7 +69,21 @@ export function ProjectNodeHoverPreview({ node }: { node: ProjectNodePreview }) 
 export function ProjectNodeLinkPreview({ id, passive }: LinkPreviewProps) {
   const { data: node, isLoading, isError } = useProjectNodePreview(id);
 
-  if (isLoading) return <EntityInlineSkeleton />;
+  if (isLoading) {
+    const instant = cachedEntityLabel('project_node', id);
+    if (instant) {
+      return (
+        <EntityInlineLink
+          href={`?cards=project_node:${id}`}
+          icon={<Folder className="size-[0.8rem]" strokeWidth={1.75} />}
+          title={instant}
+          onClick={() => {}}
+          passive={passive}
+        />
+      );
+    }
+    return <EntityInlineSkeleton />;
+  }
   if (isError || !node) {
     return (
       <EntityInlineUnavailable
@@ -94,4 +114,19 @@ export function ProjectNodeLinkPreview({ id, passive }: LinkPreviewProps) {
   );
 }
 
+/** Содержимое `HoverCard` папки по `id` для живого чипа в композере (#1395). */
+function ProjectNodeHoverCardById({ id }: EntityHoverCardBodyProps) {
+  const { data: node, isLoading } = useProjectNodePreview(id);
+  if (isLoading) return <EntityInlineSkeleton />;
+  if (!node) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        {ui.chat.entityMentions.projectNodeUnavailable}
+      </p>
+    );
+  }
+  return <ProjectNodeHoverPreview node={node} />;
+}
+
 registerLinkPreview('project_node', ProjectNodeLinkPreview);
+registerEntityHoverPreview('project_node', ProjectNodeHoverCardById);

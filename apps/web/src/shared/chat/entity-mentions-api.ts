@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
   ENTITY_MENTION_KINDS,
   SEARCH_LIMITS,
   type EntityMentionKind,
+  type LetterDetail,
   type MentionSuggestionsResponse,
+  type ProjectDetail,
+  type ProjectNodePreview,
   type SearchLetterHit,
   type SearchProjectHit,
   type SearchProjectNodeHit,
@@ -14,8 +17,12 @@ import {
 } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
+import { lettersKeys } from '../api/letters-keys.js';
+import { projectNodePreviewKeys } from '../api/project-node-preview.js';
+import { projectsKeys } from '../api/projects-list.js';
 import { tasksKeys } from '../api/tasks-keys.js';
 import { cachedConversation } from './chat-queries.js';
+import { rememberEntityLabel } from './link-previews.js';
 
 /** Подмножество `SearchHit`, поддерживаемое для упоминаний сущностей (`task | letter | project | project_node`). */
 export type EntityMentionHit =
@@ -223,6 +230,51 @@ export function useEntityMentionSearch({
       activeQuery.isLoading || (trimmed.length >= SEARCH_LIMITS.queryMin && trimmed !== debounced),
     isError: activeQuery.isError,
   };
+}
+
+/**
+ * Предпрогревает кэш превью сущности и сохраняет её мгновенную подпись сразу при выборе
+ * в `++`/`@@` или окне скрепки (#1395): к моменту отправки сообщения `LetterLinkPreview` /
+ * `TaskLinkPreview` / `ProjectLinkPreview` / `ProjectNodeLinkPreview` рендерятся без мигания скелетона.
+ */
+export function warmEntityPreview(
+  queryClient: QueryClient,
+  kind: EntityMentionKind,
+  id: string,
+  label: string,
+): void {
+  const normalizedId = id.toLowerCase();
+  rememberEntityLabel(kind, normalizedId, label);
+  switch (kind) {
+    case 'task':
+      void queryClient.prefetchQuery({
+        queryKey: tasksKeys.detail(normalizedId),
+        queryFn: () => api<TaskDetail>(`/tasks/${normalizedId}`),
+        staleTime: 60_000,
+      });
+      return;
+    case 'letter':
+      void queryClient.prefetchQuery({
+        queryKey: lettersKeys.detail(normalizedId),
+        queryFn: () => api<LetterDetail>(`/letters/${normalizedId}`),
+        staleTime: 60_000,
+      });
+      return;
+    case 'project':
+      void queryClient.prefetchQuery({
+        queryKey: projectsKeys.detail(normalizedId),
+        queryFn: () => api<ProjectDetail>(`/projects/${normalizedId}`),
+        staleTime: 60_000,
+      });
+      return;
+    case 'project_node':
+      void queryClient.prefetchQuery({
+        queryKey: projectNodePreviewKeys.detail(normalizedId),
+        queryFn: () => api<ProjectNodePreview>(`/projects/nodes/${normalizedId}`),
+        staleTime: 60_000,
+      });
+      return;
+  }
 }
 
 /** Определяет контекстный `projectId` для композера: явный проп, кэш беседы или кэш задачи (Р5 #1395). */
