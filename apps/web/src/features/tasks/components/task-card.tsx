@@ -5,11 +5,6 @@ import { cn } from '@nodus/ui/lib/utils';
 import { ApiError } from '../../../shared/api-client.js';
 import { useReadEntityNotifications } from '../../../shared/api/read-entity-notifications.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
-import type {
-  CardTabHostContext,
-  CardTabRelatedTask,
-} from '../../../shared/card-tabs/card-tabs-model.js';
-import { useCardSourceTabs } from '../../../shared/card-tabs/use-card-source-tabs.js';
 import { useTaskConversation } from '../../../shared/chat/chat-queries.js';
 import { ViewerHostProvider } from '../../../shared/files/viewer-host.js';
 import {
@@ -41,14 +36,12 @@ import { useTaskTabs } from '../lib/use-task-tabs.js';
 import { TaskAboutDrawer } from './task-about-drawer.js';
 import { TaskBranchDrawer } from './task-branch-drawer.js';
 import { TaskCardDataPanel } from './task-card-data-panel.js';
-import { TaskCardSideTabs } from './task-card-side-tabs.js';
+import { TaskCardSideTabs, useTaskCardSourceTabs } from './task-card-side-tabs.js';
 import { TaskCardSkeleton } from './task-card-skeleton.js';
 import { MobileTaskCard } from './mobile-task-card.js';
 // Побочный эффект: регистрация превью ссылки на задачу в чате (#645).
 import './task-link-preview.js';
 
-/** Стабильные вкладки задачи: «Чат» — постоянная; вложения динамические. */
-const TASK_STABLE_TABS = ['chat'] as const;
 /** Панель «О задаче» — 360 px; не сжимается, при нехватке временно скрыта. */
 const ABOUT_W = 360;
 
@@ -79,35 +72,11 @@ export function TaskCard({ taskId }: { taskId: string }) {
     toggleBranch,
   } = useTaskBranchNav(taskId);
 
-  const relatedTasks: CardTabRelatedTask[] | undefined = useMemo(
-    () =>
-      relationsPage?.items.map((rel) => ({
-        id: rel.task.id,
-        number: rel.task.number,
-        title: rel.task.title,
-        relationKind: rel.kind,
-        direction: rel.direction === 'out' ? 'outgoing' : 'incoming',
-      })),
-    [relationsPage],
-  );
-  const tabHost: CardTabHostContext = useMemo(
-    () => ({
-      hostKind: 'task',
-      recordId: taskId,
-      projectId: task?.project?.id ?? null,
-      nodeId: task?.nodeId ?? null,
-    }),
-    [task?.nodeId, task?.project?.id, taskId],
-  );
-  const sourceTabs = useCardSourceTabs({
-    host: tabHost,
-    defaultTabs: task?.layout?.defaultTabs,
-    relatedTasks,
+  const { relatedTasks, tabHost, sourceTabs, stableTabs } = useTaskCardSourceTabs({
+    taskId,
+    task,
+    relations: relationsPage?.items,
   });
-  const stableTabs = useMemo(
-    () => [...TASK_STABLE_TABS, ...sourceTabs.runtimeIds],
-    [sourceTabs.runtimeIds],
-  );
 
   const rowRef = useRef<HTMLDivElement>(null);
   const branchRef = useRef<HTMLDivElement>(null);

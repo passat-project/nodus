@@ -57,6 +57,12 @@ vi.mock('./task-card-side-tabs.js', () => ({
       о задаче
     </button>
   ),
+  useTaskCardSourceTabs: () => ({
+    relatedTasks: [],
+    tabHost: { hostKind: 'task', recordId: 'task-1', projectId: null, nodeId: null },
+    sourceTabs: { runtimeIds: [], tabDefs: [], renderTab: () => null },
+    stableTabs: ['chat'],
+  }),
 }));
 vi.mock('./task-branch-drawer.js', () => ({ TaskBranchDrawer: () => <div>ветка</div> }));
 vi.mock('./task-about-drawer.js', () => ({ TaskAboutDrawer: () => <div>о задаче</div> }));
