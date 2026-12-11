@@ -16,6 +16,7 @@ export const searchStrings = {
     letter: 'Письма',
     message: 'Сообщения',
     project: 'Проекты',
+    project_node: 'Папки',
     employee: 'Сотрудники',
     kb_page: 'База знаний',
   },

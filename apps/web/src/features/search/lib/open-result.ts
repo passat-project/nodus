@@ -2,7 +2,11 @@ import { useCallback } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import type { SearchHit } from '@nodus/contracts';
 
-import { openCardViaBridge, replaceTopMessengerCard } from '../../../shared/lib/card-bridge.js';
+import {
+  openCardViaBridge,
+  openProjectFolderViaBridge,
+  replaceTopMessengerCard,
+} from '../../../shared/lib/card-bridge.js';
 import {
   stageMessengerConversation,
   stageMessengerThread,
@@ -34,6 +38,9 @@ export function useOpenSearchHit(closeOnPick = true) {
           return;
         case 'project':
           openCardViaBridge({ kind: 'project', id: hit.id });
+          return;
+        case 'project_node':
+          openProjectFolderViaBridge(hit.meta.projectId, hit.id);
           return;
         case 'employee':
           openCardViaBridge({ kind: 'employee', id: hit.id });

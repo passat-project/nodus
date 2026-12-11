@@ -1,5 +1,6 @@
 import {
   BookOpen,
+  Folder,
   FolderOpen,
   ListTodo,
   Mail,
@@ -16,6 +17,7 @@ export const SEARCH_TYPE_ORDER: readonly SearchSourceType[] = [
   'letter',
   'message',
   'project',
+  'project_node',
   'employee',
   'kb_page',
 ];
@@ -25,6 +27,7 @@ const ICONS: Record<SearchSourceType, LucideIcon> = {
   letter: Mail,
   message: MessageSquare,
   project: FolderOpen,
+  project_node: Folder,
   employee: Users,
   kb_page: BookOpen,
 };

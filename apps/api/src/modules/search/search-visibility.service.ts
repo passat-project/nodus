@@ -33,6 +33,8 @@ export interface SearchVisibility {
   enabledTypes: SearchSourceType[];
   /** Эффективные доступные базы знаний после пересечения с запрошенными `spaceIds`. */
   readableKbSpaces: string[];
+  /** Видимые зрителю проекты — переиспользуются сервисом для проверки `projectId`/`boostProjectId` (#1395). */
+  visibleProjectIds?: readonly string[];
 }
 
 /** Типы источников по фичефлагу модуля; сотрудники — ядро (право решает).
@@ -72,10 +74,10 @@ export class SearchVisibilityService {
     const enabled = await this.enabledTypes();
     const [taskScope, projectScope, readableConversations, allReadableKbSpaces] = await Promise.all(
       [
-        enabled.includes('task') || enabled.includes('project')
+        enabled.includes('task') || enabled.includes('project') || enabled.includes('project_node')
           ? this.tasks.resolve(actor)
           : Promise.resolve(null),
-        enabled.includes('task') || enabled.includes('project')
+        enabled.includes('task') || enabled.includes('project') || enabled.includes('project_node')
           ? this.projects.viewScopeFor(actor)
           : Promise.resolve(null),
         enabled.includes('message')
@@ -96,14 +98,16 @@ export class SearchVisibilityService {
     const scopedConversations = options.conversationId
       ? intersectIds(readableConversations, [options.conversationId])
       : readableConversations;
+    const visibleProjectIds = projectScope?.visibleProjectIds ?? [];
 
     return {
       enabledTypes: enabled,
       readableKbSpaces,
+      visibleProjectIds,
       sql: this.buildSql(actor, {
         enabled,
         taskScope,
-        visibleProjectIds: projectScope?.visibleProjectIds ?? [],
+        visibleProjectIds,
         hiddenProjectIds: projectScope?.hiddenProjectIds ?? [],
         readableConversations: scopedConversations,
         readableKbSpaces,
@@ -116,7 +120,7 @@ export class SearchVisibilityService {
     if (await this.flags.isEnabled('tasks')) enabled.push('task');
     if (await this.flags.isEnabled('correspondence')) enabled.push('letter');
     if (await this.flags.isEnabled('chat')) enabled.push('message');
-    if (await this.flags.isEnabled('projects')) enabled.push('project');
+    if (await this.flags.isEnabled('projects')) enabled.push('project', 'project_node');
     if (await this.flags.isEnabled('kb')) enabled.push('kb_page');
     return enabled;
   }

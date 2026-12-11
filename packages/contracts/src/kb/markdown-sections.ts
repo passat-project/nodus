@@ -362,7 +362,9 @@ export function extractPlainTextFromMarkdown(markdown: string, maxLength?: numbe
     if (!withoutPrefix) continue;
     const stripped = stripMarkdownLinksInLine(withoutPrefix, ' ')
       .replace(FILE_TOKEN_RE, '')
-      .replace(/[|`*_~]/gu, ' ');
+      .replace(/[|`*_~]/gu, ' ')
+      // Сохраняем канонический URI папки `portal://project_node/<uuid>` в сниппетах (#1395).
+      .replace(/portal:\/\/project node\//gu, 'portal://project_node/');
     if (stripped.trim()) parts.push(stripped);
   }
 

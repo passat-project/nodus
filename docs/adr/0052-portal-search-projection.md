@@ -137,3 +137,27 @@
   карточки проекта/сотрудника/контрагента): клиентский фильтр по курсорной
   пагинации видел только загруженные страницы. Локальными остались
   фильтры-атрибуты и полные малые справочники (сотрудники, проекты).
+
+## Дополнение (11.12.2026, #1395)
+
+- **Папки структуры проектов (`project_node`)** добавлены седьмым источником
+  поисковой проекции (`ProjectNodeSearchSourceProvider` в `ProjectsPortsModule`):
+  `acl_kind = 'project'`, видимость совпадает с проектом-владельцем, папки
+  архивных проектов получают tombstone (`indexNodesByProject` при архивации).
+  `SearchIndexProjectHandler` дополнительно подписан на
+  `project.node_created/updated/deleted`.
+- **Индексация безопасных кастомных атрибутов (белый список не-ссылочных типов):**
+  через порт `CUSTOM_FIELD_REGISTRY.extractSearchableAttrs` (резолв `enum`/`multienum`/валют
+  батчем через `DICTIONARY_READER.itemRefs`) для `task`, `letter`, `project`, `project_node`
+  в `keywords` (лимит 500 символов) и `payload.attrs` (≤ 12 пар, значение ≤ 80 символов)
+  попадают только типы `text`, `counter`, `number`, `money`, `link`, `enum`, `multienum`.
+  Ссылочные типы (`project`, `task`, `letter`, `node`, `user`, `users`, `department`,
+  `counterparty`, `registry_row`) строго исключены, чтобы в проекцию не утекали
+  названия скрытых сущностей. При совпадении не в заголовке `toSearchHit` возвращает
+  `matchedAttr: { label, value }`.
+- **Контекстный буст `boostProjectId` и свежие подсказки `GET /api/v1/search/mention-suggestions`:**
+  для быстрых упоминаний `++`/`@@` и окна «Ссылка» в чате параметр `boostProjectId`
+  умножает скор сущностей проекта на `1.35`, а `mention-suggestions` отдаёт до 4 свежих
+  сущностей каждого доступного типа (`task`, `letter`, `project`, `project_node`).
+  Оба параметра проверяются против `visibleProjectIds` (невидимый проект молча
+  сбрасывается в `null` без оракула существования).

@@ -7,8 +7,10 @@ import { Markdown } from '@tiptap/markdown';
 import StarterKit from '@tiptap/starter-kit';
 import { buildMentionToken } from '@nodus/contracts';
 
+import { NodusEntityLink } from './nodus-entity-link.js';
 import { NodusHighlight, NodusTextColor, NodusUnderline } from './rich-text-marks.js';
 
+export { NodusEntityLink } from './nodus-entity-link.js';
 export { NodusHighlight, NodusTextColor, NodusUnderline } from './rich-text-marks.js';
 
 declare module '@tiptap/react' {
@@ -269,7 +271,7 @@ export function createRichTextExtensions({
   ];
 
   if (isChat) {
-    return [...base, NodusMention];
+    return [...base, NodusMention, NodusEntityLink];
   }
 
   return [

@@ -1,4 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
+import {
+  SYSTEM_FIELD_IDS,
+  systemFieldValue,
+  type CustomFieldValues,
+  type ProjectNodePreview,
+} from '@nodus/contracts';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
@@ -66,5 +72,47 @@ export class NodeRefReaderProvider implements NodeRefReader {
       : await this.projects.viewScopeFor(actor);
     const visible = new Set(scope.visibleProjectIds);
     return new Set(rows.filter((row) => visible.has(row.projectId)).map((row) => row.id));
+  }
+
+  /** Превью папки с проверкой видимости проекта (#1395): при скрытом/удалённом узле или
+   *  выключенном модуле проектов возвращает `null` без оракула. */
+  async findVisiblePreview(
+    viewer: { id: string; permissions: readonly string[] },
+    nodeId: string,
+  ): Promise<ProjectNodePreview | null> {
+    const row = await this.prisma.projectNode.findUnique({
+      where: { id: nodeId },
+      select: {
+        id: true,
+        projectId: true,
+        name: true,
+        code: true,
+        customFields: true,
+        project: { select: { name: true } },
+        kind: { select: { name: true, icon: true, color: true } },
+        parent: { select: { name: true } },
+      },
+    });
+    if (!row) return null;
+    const scope = await this.projects.viewScopeFor(viewer);
+    if (!scope.visibleProjectIds.includes(row.projectId)) return null;
+    const cf =
+      row.customFields && typeof row.customFields === 'object' && !Array.isArray(row.customFields)
+        ? (row.customFields as CustomFieldValues)
+        : {};
+    const attrCode = systemFieldValue(cf, SYSTEM_FIELD_IDS.nodeCode);
+    const effectiveCode =
+      typeof attrCode === 'string' && attrCode.trim() !== '' ? attrCode.trim() : (row.code ?? null);
+    return {
+      id: row.id,
+      projectId: row.projectId,
+      projectName: row.project.name,
+      name: row.name,
+      code: effectiveCode,
+      kindName: row.kind?.name ?? null,
+      kindIcon: (row.kind?.icon ?? null) as ProjectNodePreview['kindIcon'],
+      kindColor: (row.kind?.color ?? null) as ProjectNodePreview['kindColor'],
+      parentName: row.parent?.name ?? null,
+    };
   }
 }

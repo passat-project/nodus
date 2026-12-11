@@ -18,6 +18,7 @@ import { AttachmentsRepository } from './attachments.repository.js';
 import { MessagesRepository } from './messages.repository.js';
 import { MessagesLifecycleRepository } from './messages-lifecycle.repository.js';
 import { FavoritesRepository } from '../favorites/favorites.repository.js';
+import { BacklinksWriteRepository } from '../backlinks/backlinks-write.repository.js';
 import { VaultWriteRepository } from '../vault/vault-write.repository.js';
 import { collapseAnchors } from './messages-delete-anchors.js';
 import { canDeleteForeignMessage } from './messages-delete.policy.js';
@@ -52,6 +53,8 @@ export class MessagesDeleteService {
     // #1264 (ADR-0050): очистка OCR-текста осиротевших вложений удалённого сообщения.
     @Optional() private readonly attachmentsRepo?: AttachmentsRepository,
     @Optional() @Inject(FILE_TEXT_PURGER) private readonly fileTextPurger?: FileTextPurger,
+    // #1395: синхронное удаление рёбер `message_entity_mentions` в транзакции удаления.
+    @Optional() private readonly backlinks?: BacklinksWriteRepository,
   ) {}
 
   /**
@@ -181,6 +184,9 @@ export class MessagesDeleteService {
       // Витрина #211: сообщение уходит из выдач (надгробие/бесследно) — его
       // вложения и ссылки гаснут: чистка строк ссылок + Δ счётчиков (та же tx).
       await this.vault.applyMessageDeleted(tx, conversationId, messageId);
+      if (this.backlinks) {
+        await this.backlinks.applyDeleted(tx, conversationId, messageId, userId);
+      }
       // Каскад закладок (#215): оригинал удалён — строки избранного гаснут у
       // ВСЕХ владельцев (карточка-призрак не висит в витрине надгробием),
       // каждому — событие в его user-комнату (как при ручном снятии звезды;

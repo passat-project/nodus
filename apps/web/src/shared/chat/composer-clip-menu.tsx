@@ -1,4 +1,4 @@
-import { Camera, ChartColumn, FileText, Image, Paperclip } from 'lucide-react';
+import { ChartColumn, FileText, Image, Link2, Paperclip } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -6,9 +6,10 @@ import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/pop
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useIsTouchOrMobile } from '../lib/use-mobile.js';
-import { AdaptiveSheet } from '../ui/adaptive-sheet.js';
+import { ComposerClipMobileSheet } from './composer-clip-mobile-sheet.js';
 import { addFiles } from './composer-files.js';
-import { usePollDialog } from './dialog-stores.js';
+import { captureComposerSelection } from './composer-insert-registry.js';
+import { useEntityLinkPickerDialog, usePollDialog } from './dialog-stores.js';
 
 /** Задержка закрытия при переезде курсора со скрепки на панель (hover-intent,
  *  как у попапа реакций #132). */
@@ -40,7 +41,10 @@ export function ComposerClipMenu({
   align,
   disabled = false,
   conversationId,
+  projectId,
+  attachmentsEnabled = true,
   pollEnabled = false,
+  linkEnabled = true,
 }: {
   draftKey: string;
   islandRef: RefObject<HTMLSpanElement | null>;
@@ -48,8 +52,14 @@ export function ComposerClipMenu({
   disabled?: boolean;
   /** Беседа для окна опроса (#1121). */
   conversationId?: string;
+  /** Текущий проект контекста для окна «Ссылка» (#1395). */
+  projectId?: string;
+  /** Файлы/фото доступны (false — например, в пустой папке, остаётся пункт «Ссылка»). */
+  attachmentsEnabled?: boolean;
   /** Опросы только в корневой ленте беседы, не в треде/без беседы. */
   pollEnabled?: boolean;
+  /** Пункт «Ссылка» в меню скрепки (#1395). */
+  linkEnabled?: boolean;
 }) {
   const isTouchOrMobile = useIsTouchOrMobile();
   const clipRef = useRef<HTMLButtonElement>(null);
@@ -103,11 +113,22 @@ export function ComposerClipMenu({
     setOpen(true);
   }
 
-  /** Клик по скрепке: на десктопе — сразу проводник (модель Telegram),
-   *  на телефоне — шторка выбора «Сделать фото / Галерея / Файл / Опрос» (#1283). */
+  function openEntityLinkPicker() {
+    closePanel();
+    setMobileSheetOpen(false);
+    captureComposerSelection(draftKey);
+    useEntityLinkPickerDialog.getState().open(draftKey, projectId);
+  }
+
+  /** Клик по скрепке: на десктопе — сразу проводник (если вложения включены)
+   *  или окно «Ссылка» (если доступны только ссылки), на телефоне — шторка (#1283, #1395). */
   function handleClipClick() {
     if (isTouchOrMobile) {
       if (!disabled) setMobileSheetOpen(true);
+      return;
+    }
+    if (!attachmentsEnabled && linkEnabled) {
+      openEntityLinkPicker();
       return;
     }
     closePanel();
@@ -181,26 +202,30 @@ export function ComposerClipMenu({
         >
           {/* Просторные строки меню (gap/padding как в tdesktop): текст и
               значок дышат и оптически выровнены (баг-вердикт 24.09). */}
-          <button
-            type="button"
-            role="menuitem"
-            className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm hover:bg-accent focus-visible:outline-none focus-visible:bg-accent"
-            onClick={() => onPickType(photoInputRef.current)}
-          >
-            <Image className="size-4" strokeWidth={1.75} />
-            {ui.chat.attachPhoto}
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm hover:bg-accent focus-visible:outline-none focus-visible:bg-accent"
-            onClick={() => onPickType(fileInputRef.current)}
-          >
-            <FileText className="size-4" strokeWidth={1.75} />
-            {ui.chat.attachDocument}
-          </button>
+          {attachmentsEnabled ? (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm hover:bg-accent focus-visible:outline-none focus-visible:bg-accent"
+                onClick={() => onPickType(photoInputRef.current)}
+              >
+                <Image className="size-4" strokeWidth={1.75} />
+                {ui.chat.attachPhoto}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm hover:bg-accent focus-visible:outline-none focus-visible:bg-accent"
+                onClick={() => onPickType(fileInputRef.current)}
+              >
+                <FileText className="size-4" strokeWidth={1.75} />
+                {ui.chat.attachDocument}
+              </button>
+            </>
+          ) : null}
           {/* Опрос (#1121): окно создания; в треде и без беседы пункт скрыт. */}
-          {pollEnabled ? (
+          {attachmentsEnabled && pollEnabled ? (
             <button
               type="button"
               role="menuitem"
@@ -214,55 +239,37 @@ export function ComposerClipMenu({
               {ui.chat.attachPoll}
             </button>
           ) : null}
+          {/* Ссылка на сущность портала (В2 #1395): доступна даже без вложений (пустая папка). */}
+          {linkEnabled ? (
+            <button
+              type="button"
+              role="menuitem"
+              className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm hover:bg-accent focus-visible:outline-none focus-visible:bg-accent"
+              onClick={openEntityLinkPicker}
+            >
+              <Link2 className="size-4" strokeWidth={1.75} />
+              {ui.chat.entityMentions.clipMenuLink}
+            </button>
+          ) : null}
         </PopoverContent>
       </Popover>
       {/* Мобильная шторка выбора вложения с камерой телефона (#1283). */}
       {isTouchOrMobile ? (
-        <AdaptiveSheet
+        <ComposerClipMobileSheet
           open={mobileSheetOpen}
           onOpenChange={setMobileSheetOpen}
-          title={ui.chat.attachFile}
-        >
-          <div className="flex flex-col gap-1 px-3 py-3">
-            <button
-              type="button"
-              onClick={() => onPickType(cameraInputRef.current)}
-              className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground active:bg-accent"
-            >
-              <Camera className="size-5 shrink-0 text-primary" strokeWidth={1.75} />
-              <span>{ui.mobile.chat.takePhoto}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onPickType(photoInputRef.current)}
-              className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground active:bg-accent"
-            >
-              <Image className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-              <span>{ui.mobile.chat.photoOrVideo}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onPickType(fileInputRef.current)}
-              className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground active:bg-accent"
-            >
-              <FileText className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-              <span>{ui.mobile.chat.attachFile}</span>
-            </button>
-            {pollEnabled ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileSheetOpen(false);
-                  if (conversationId) usePollDialog.getState().open(conversationId);
-                }}
-                className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground active:bg-accent"
-              >
-                <ChartColumn className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                <span>{ui.mobile.chat.createPoll}</span>
-              </button>
-            ) : null}
-          </div>
-        </AdaptiveSheet>
+          attachmentsEnabled={attachmentsEnabled}
+          pollEnabled={pollEnabled}
+          linkEnabled={linkEnabled}
+          onPickCamera={() => onPickType(cameraInputRef.current)}
+          onPickPhoto={() => onPickType(photoInputRef.current)}
+          onPickFile={() => onPickType(fileInputRef.current)}
+          onOpenPoll={() => {
+            setMobileSheetOpen(false);
+            if (conversationId) usePollDialog.getState().open(conversationId);
+          }}
+          onOpenLink={openEntityLinkPicker}
+        />
       ) : null}
       {/* Скрытые инпуты ВСЕГДА смонтированы: e2e ставит файлы напрямую в
           input[accept] (chat-attachments-live), клик скрепки/пунктов меню

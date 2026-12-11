@@ -6,10 +6,12 @@ import { DeleteDialogHost } from './delete-dialog.js';
 import {
   useAttachSendDialog,
   useDeleteDialog,
+  useEntityLinkPickerDialog,
   useForwardDialog,
   usePollDialog,
   useUnpinDialog,
 } from './dialog-stores.js';
+import { EntityLinkPickerDialogHost } from './entity-link-picker-dialog.js';
 import { ForwardDialogHost } from './forward-dialog.js';
 import { PollCreateDialogHost } from './poll-create-dialog.js';
 import { SelectionQuoteBubble } from './selection-quote-bubble.js';
@@ -32,6 +34,7 @@ export function ChatDialogHosts() {
       <UnpinDialogHost />
       <AttachSendDialogHost />
       <PollCreateDialogHost />
+      <EntityLinkPickerDialogHost />
       <SelectionQuoteBubble />
     </>
   );
@@ -48,9 +51,11 @@ function useComposerRestoreAfterDialogs() {
   const remove = useDeleteDialog((s) => s.request);
   const unpin = useUnpinDialog((s) => s.request);
   const attachScope = useAttachSendDialog((s) => s.scope);
+  const entityLinkPicker = useEntityLinkPickerDialog((s) => s.request);
   const poll = usePollDialog((s) => s.request);
   const lastSource = useRef<string | null>(null);
   const lastAttach = useRef<string | null>(null);
+  const focusScope = attachScope ?? entityLinkPicker?.focusId ?? null;
   const source =
     forward?.sourceConversationId ??
     remove?.conversationId ??
@@ -58,12 +63,12 @@ function useComposerRestoreAfterDialogs() {
     poll?.conversationId ??
     null;
   useEffect(() => {
-    if (attachScope) {
-      lastAttach.current = attachScope;
+    if (focusScope) {
+      lastAttach.current = focusScope;
       return;
     }
     if (lastAttach.current) {
-      // Окно вложений знает scope черновика само (и thread:<id> тоже).
+      // Окна вложений и выбора ссылки знают точный focusId композера (вкл. thread:<id> и lazy-node:<id>).
       focusComposerWhenFree(lastAttach.current);
       lastAttach.current = null;
       return;
@@ -76,5 +81,5 @@ function useComposerRestoreAfterDialogs() {
       focusConversationComposerWhenFree(lastSource.current);
       lastSource.current = null;
     }
-  }, [source, attachScope]);
+  }, [source, focusScope]);
 }

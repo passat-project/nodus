@@ -39,13 +39,25 @@ export interface MentionPanelPlacement {
   top?: number;
 }
 
+export interface MentionPanelFitOptions {
+  /** Минимальная комфортная ширина панели (чтобы в узком сплите/треде поповер не сжимался до ширины текста между кнопками). */
+  minWidth?: number;
+  /** Потолок ширины панели (по умолчанию 420px для списка сотрудников). */
+  maxWidth?: number;
+  /** Подстраивать ширину под самое широкое название в списке в пределах `[min, maxWidth]`. */
+  dynamicWidth?: boolean;
+}
+
 /** Чистая геометрия панели над/под полем по вьюпорту (flip/size/shift). */
 export function placeMentionPanel(
   anchor: { top: number; bottom: number; left: number; width: number },
   viewport: { width: number; height: number },
+  maxWidth = PANEL_WIDTH_MAX,
+  minWidth = 0,
 ): MentionPanelPlacement {
-  const width = Math.min(anchor.width, PANEL_WIDTH_MAX, viewport.width - EDGE * 2);
-  const left = Math.min(Math.max(anchor.left, EDGE), viewport.width - width - EDGE);
+  const preferred = Math.max(anchor.width, minWidth);
+  const width = Math.min(preferred, maxWidth, viewport.width - EDGE * 2);
+  const left = Math.min(Math.max(anchor.left, EDGE), Math.max(EDGE, viewport.width - width - EDGE));
   const spaceAbove = anchor.top - EDGE - PANEL_GAP;
   const spaceBelow = viewport.height - anchor.bottom - EDGE - PANEL_GAP;
   // Поле обычно у нижней кромки (композер) — приоритет вверху; вниз — только
@@ -62,13 +74,23 @@ export function placeMentionPanel(
  *  pointer-events: auto — ОБЯЗАТЕЛЕН в окне вложений: модальный Radix Dialog
  *  ставит body.style.pointerEvents = 'none' (DismissableLayer), и портал в body
  *  без явного auto не получал бы ни клики, ни наведение, ни колесо. */
-export function mentionPanelStyle(placement: MentionPanelPlacement | null): CSSProperties {
+export function mentionPanelStyle(
+  placement: MentionPanelPlacement | null,
+  dynamicWidth = false,
+): CSSProperties {
   const base: CSSProperties = { position: 'fixed', pointerEvents: 'auto' };
   if (!placement) return { ...base, visibility: 'hidden' };
+  const widthStyle: CSSProperties = dynamicWidth
+    ? {
+        width: 'max-content',
+        minWidth: Math.min(340, placement.width),
+        maxWidth: placement.width,
+      }
+    : { width: placement.width };
   return {
     ...base,
     left: placement.left,
-    width: placement.width,
+    ...widthStyle,
     maxHeight: placement.maxHeight,
     ...(placement.side === 'above' ? { bottom: placement.bottom } : { top: placement.top }),
   };
@@ -79,7 +101,13 @@ export function mentionPanelStyle(placement: MentionPanelPlacement | null): CSSP
  * растёт), ресайз окна и скролл любого контейнера (fixed-координаты «уезжают»
  * вместе с якорем). Портал — обязанность панели, хук отдаёт style.
  */
-export function useMentionPanelFit(anchorRef?: RefObject<HTMLElement | null>) {
+export function useMentionPanelFit(
+  anchorRef?: RefObject<HTMLElement | null>,
+  options?: MentionPanelFitOptions,
+) {
+  const minWidth = options?.minWidth ?? 0;
+  const maxWidth = options?.maxWidth ?? PANEL_WIDTH_MAX;
+  const dynamicWidth = options?.dynamicWidth ?? false;
   const listRef = useRef<HTMLDivElement>(null);
   const [placement, setPlacement] = useState<MentionPanelPlacement | null>(null);
 
@@ -88,10 +116,12 @@ export function useMentionPanelFit(anchorRef?: RefObject<HTMLElement | null>) {
     if (!anchor) return undefined;
     const measure = () => {
       setPlacement(
-        placeMentionPanel(anchor.getBoundingClientRect(), {
-          width: window.innerWidth,
-          height: window.innerHeight,
-        }),
+        placeMentionPanel(
+          anchor.getBoundingClientRect(),
+          { width: window.innerWidth, height: window.innerHeight },
+          maxWidth,
+          minWidth,
+        ),
       );
     };
     measure();
@@ -106,9 +136,9 @@ export function useMentionPanelFit(anchorRef?: RefObject<HTMLElement | null>) {
       window.removeEventListener('resize', measure);
       window.removeEventListener('scroll', measure, true);
     };
-  }, [anchorRef]);
+  }, [anchorRef, maxWidth, minWidth]);
 
-  return { listRef, style: mentionPanelStyle(placement) };
+  return { listRef, style: mentionPanelStyle(placement, dynamicWidth) };
 }
 
 /** Активный ряд — всегда в видимой области списка: ↑/↓ с заворотом уводили

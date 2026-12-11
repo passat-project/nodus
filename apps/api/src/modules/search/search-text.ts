@@ -69,6 +69,23 @@ export function digitsOf(query: string): string | null {
 }
 
 /**
+ * Безопасный префиксный `tsquery` для частичного поиска по шифрам, кодам и кастомным
+ * атрибутам (`205` → `205:*` находит `2053-АР` через существующий GIN-индекс `search_tsv`, #1395).
+ * При наличии операторов websearch (`"`, `OR`, ведущий `-`) возвращает `null`, сохраняя
+ * точную семантику `websearch_to_tsquery`.
+ */
+export function buildPrefixTsQuery(query: string): string | null {
+  const trimmed = query.trim();
+  if (trimmed.length < 2) return null;
+  if (trimmed.includes('"') || /\bOR\b/u.test(trimmed) || /(?:^|\s)-/u.test(trimmed)) {
+    return null;
+  }
+  const tokens = trimmed.match(/[\p{L}\p{N}]+/gu)?.filter((t) => t.length >= 2) ?? [];
+  if (tokens.length === 0 || tokens.length > 4) return null;
+  return tokens.map((token) => `${token}:*`).join(' & ');
+}
+
+/**
  * Окно сниппета для exact/trigram-ног (#952, Р8): ±80 символов вокруг
  * первого вхождения слова запроса, маркеры `\u0001`/`\u0002`. Опечатка не
  * находится буквально — тогда отдаём начало текста без подсветки (строка

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { detectMentionQuery, mergeMentionCandidates } from './composer-mentions.js';
+import {
+  detectEntityMentionQuery,
+  detectMentionQuery,
+  mergeMentionCandidates,
+} from './composer-mentions.js';
 
 /** Логика @упоминаний композера (#176/#228): детектор запроса у каретки и
  *  слияние кандидатов; чипы/токены — composer-mention-registry (свои тесты). */
@@ -44,6 +48,41 @@ describe('detectMentionQuery', () => {
     expect(detectMentionQuery('плюс +10', 8)).toBeNull();
     expect(detectMentionQuery('итого 2+2', 9)).toBeNull();
     expect(detectMentionQuery('C++', 3)).toBeNull();
+  });
+});
+
+describe('detectEntityMentionQuery (++/@@ #1395)', () => {
+  it('срабатывает на ++ и @@ в начале строки и после пробела', () => {
+    expect(detectEntityMentionQuery('++', 2)).toEqual({
+      trigger: '++',
+      query: '',
+      start: 0,
+      end: 2,
+    });
+    expect(detectEntityMentionQuery('см. @@ОВ1', 9)).toEqual({
+      trigger: '@@',
+      query: 'ОВ1',
+      start: 4,
+      end: 9,
+    });
+  });
+
+  it('допускает один пробел внутри запроса и закрывается на втором пробеле или скобке', () => {
+    expect(detectEntityMentionQuery('++раздел АР', 11)).toEqual({
+      trigger: '++',
+      query: 'раздел АР',
+      start: 0,
+      end: 11,
+    });
+    expect(detectEntityMentionQuery('++раздел АР 2', 13)).toBeNull();
+    expect(detectEntityMentionQuery('++раздел  ', 10)).toBeNull();
+    expect(detectEntityMentionQuery('++раздел(', 9)).toBeNull();
+  });
+
+  it('не конфликтует с ++подчёркиванием++, C++ и длинными строками', () => {
+    expect(detectEntityMentionQuery('++важно++', 9)).toBeNull();
+    expect(detectEntityMentionQuery('C++', 3)).toBeNull();
+    expect(detectEntityMentionQuery('++' + 'а'.repeat(41), 43)).toBeNull();
   });
 });
 

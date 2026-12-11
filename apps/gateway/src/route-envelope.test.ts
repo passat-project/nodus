@@ -156,6 +156,25 @@ describe('routeEnvelope', () => {
     expect(calls.map((c) => c.room)).toEqual([`conv:${CONV}`, `user:${USER_A}`]);
   });
 
+  it('backlinks_changed (#1395): комната беседы + user-комнаты только участников беседы (без presence)', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = {
+      isMember: vi.fn(),
+      memberIds: vi.fn(async () => [USER_A, USER_B]),
+      userRef: vi.fn(),
+    };
+    await routeEnvelope(
+      io,
+      store,
+      envelope('chat.backlinks_changed', {
+        conversationId: CONV,
+        targets: [{ entityKind: 'task', entityId: '00000000-0000-4000-8000-0000000000t1' }],
+      }),
+    );
+    expect(calls.map((c) => c.room)).toEqual([`conv:${CONV}`, `user:${USER_A}`, `user:${USER_B}`]);
+    expect(calls.every((c) => c.room !== 'presence')).toBe(true);
+  });
+
   it('conversation_created: user-комнаты первичных участников', async () => {
     const { io, calls } = fakeIo();
     const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };

@@ -25,7 +25,7 @@ import {
   SearchIndexMessageHandler,
   SearchIndexProjectHandler,
   SearchIndexTaskHandler,
-} from './search-index.handlers.js';
+} from './search-index.subscribers.js';
 import { SearchIndexService } from './search-index.service.js';
 import { SearchIndexRepository } from './search-index.repository.js';
 import { SearchRepository } from './search.repository.js';

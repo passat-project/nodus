@@ -15,6 +15,7 @@
     "db:deploy": "prisma migrate deploy",
     "db:seed": "prisma db seed",
     "ocr:backfill": "tsx src/modules/files/ocr/backfill-ocr.cli.ts",
+    "backlinks:backfill": "node dist/modules/chat/cli/backlinks-backfill.js",
     "search:embed-backfill": "tsx src/modules/search/cli/embed-backfill.ts",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "test:integration:coverage": "vitest run --config vitest.integration.config.ts --coverage"

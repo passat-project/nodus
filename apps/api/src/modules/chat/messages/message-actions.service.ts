@@ -35,6 +35,7 @@ import type { MessageRow } from './message-row.js';
 import { MessagesRepository } from './messages.repository.js';
 import { MessagesWriteRepository } from './messages-write.repository.js';
 import { ThreadParticipantsRepository } from './thread-participants.repository.js';
+import { BacklinksWriteRepository } from '../backlinks/backlinks-write.repository.js';
 import { VaultWriteRepository } from '../vault/vault-write.repository.js';
 
 /**
@@ -61,6 +62,8 @@ export class MessageActionsService {
     // #1264 (ADR-0050): запрет пересылки из конфиденциальных бесед писем/задач наружу.
     @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
+    // #1395: синхронная запись обратных ссылок при пересылке (копии + комментарий).
+    @Optional() private readonly backlinks?: BacklinksWriteRepository,
   ) {}
 
   // ===== Пересылка =====
@@ -239,9 +242,7 @@ export class MessageActionsService {
           }
           return raced;
         }
-        if (draft.sourceId) {
-          await this.writes.copyAttachments(draft.sourceId, row.id, tx);
-        }
+        if (draft.sourceId) await this.writes.copyAttachments(draft.sourceId, row.id, tx);
         vaultCopies.push({
           message: row,
           text: draft.text,
@@ -249,9 +250,8 @@ export class MessageActionsService {
         });
         created.push(row);
       }
-      // Витрина #211: копии несут текст (ссылки — в проекцию) и вложения
-      // источников (Δ счётчиков) — весь механизм в репозитории витрины.
       await this.vault.applyForwardCopies(tx, targetConversationId, vaultCopies);
+      await this.backlinks?.applyForwardCopies(tx, targetConversationId, vaultCopies, userId);
 
       if (threadRootId !== null) {
         const root = await this.messages.findByIdInConversation(

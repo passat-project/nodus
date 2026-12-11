@@ -32,10 +32,11 @@ export const favoriteSourcesKey = [...favoriteKeys.all, 'sources'] as const;
 
 /** Счётчики категорий витрины — O(1) из денормализованных stats (модель
  *  Telegram getSearchCounters); WS-инвалидации message_* накрывают префиксом. */
-export function useConversationVaultCounts(conversationId: string) {
+export function useConversationVaultCounts(conversationId: string, enabled = true) {
   return useQuery({
     queryKey: vaultKeys.counts(conversationId),
     queryFn: () => api<VaultCounts>(`/chat/conversations/${conversationId}/attachments/counts`),
+    enabled: enabled && conversationId.length > 0,
   });
 }
 

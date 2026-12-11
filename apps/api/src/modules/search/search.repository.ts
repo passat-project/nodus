@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   ErrorCode,
+  type EntityMentionKind,
   type SearchMatchMeta,
   type SearchMatchSource,
   type SearchSourceType,
@@ -259,6 +260,77 @@ export class SearchRepository {
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw(Prisma.sql`SELECT set_config('statement_timeout', '3000ms', true)`);
       return tx.$queryRaw<SemanticDocRawRow[]>(buildSemanticDocsByKeysSql(params, keys));
+    });
+  }
+
+  /**
+   * Возвращает свежие подсказки (≤ 4 на каждый доступный тип сущности) для поповера `++`/`@@`
+   * и окна «Ссылка» при пустом/коротком запросе (#1395).
+   * Если передан проверенный на видимость `projectId`, сущности этого проекта сортируются выше.
+   */
+  async findMentionSuggestions(opts: {
+    visibility: Prisma.Sql;
+    enabledTypes: readonly EntityMentionKind[];
+    projectId: string | null;
+    onlyProject?: boolean;
+  }): Promise<SearchResultRow[]> {
+    if (opts.enabledTypes.length === 0) return [];
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw(Prisma.sql`SELECT set_config('statement_timeout', '3000ms', true)`);
+      return tx.$queryRaw<SearchResultRow[]>(Prisma.sql`
+        WITH ranked AS (
+          SELECT
+            doc.source_type,
+            doc.source_id,
+            doc.title,
+            doc.body,
+            doc.payload,
+            doc.source_created_at,
+            doc.author_id,
+            doc.participant_ids,
+            ROW_NUMBER() OVER (
+              PARTITION BY doc.source_type
+              ORDER BY
+                ${
+                  opts.projectId
+                    ? Prisma.sql`(doc.project_id = ${opts.projectId}::uuid) DESC NULLS LAST,`
+                    : Prisma.empty
+                }
+                doc.source_updated_at DESC,
+                doc.source_id ASC
+            ) AS rn
+          FROM search_documents doc
+          WHERE doc.source_type = ANY(${[...opts.enabledTypes]}::text[])
+            ${
+              opts.onlyProject && opts.projectId
+                ? Prisma.sql`AND doc.project_id = ${opts.projectId}::uuid`
+                : Prisma.empty
+            }
+            AND ${opts.visibility}
+        )
+        SELECT
+          source_type,
+          source_id,
+          title,
+          body,
+          payload,
+          source_created_at,
+          author_id,
+          participant_ids,
+          100000::int AS score_int,
+          true AS exact_leg,
+          false AS fts_leg,
+          false AS trgm_leg,
+          false AS cp_leg,
+          false AS title_hit,
+          false AS body_hit,
+          false AS number_hit,
+          false AS recent_hit,
+          ''::text AS body_headline
+        FROM ranked
+        WHERE rn <= 4
+        ORDER BY source_type ASC, rn ASC
+      `);
     });
   }
 }

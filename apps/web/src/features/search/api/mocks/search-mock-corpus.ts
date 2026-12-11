@@ -2,6 +2,8 @@ import type {
   ConversationListItem,
   KbSpaceKind,
   LetterDirection,
+  NodeKindIcon,
+  ProjectColor,
   SearchSourceType,
 } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -10,6 +12,11 @@ import { demoConversations, demoMessages } from '../../../../shared/mocks/data/c
 import { mockKbSearchItems } from '../../../../shared/mocks/data/kb.js';
 import { demoLetters } from '../../../../shared/mocks/data/letters.js';
 import { canSeeLetter } from '../../../../shared/mocks/data/letters-model.js';
+import {
+  demoNodeKinds,
+  nodesOfProject,
+  projectNodeDto,
+} from '../../../../shared/mocks/data/project-nodes.js';
 import { canSeeProject } from '../../../../shared/mocks/data/project-views.js';
 import { demoProjectRows } from '../../../../shared/mocks/data/projects.js';
 import { demoTasks, detailsExtra } from '../../../../shared/mocks/data/tasks.js';
@@ -54,6 +61,10 @@ export interface MockDocument {
   spaceName?: string;
   spaceKind?: KbSpaceKind;
   pathLabel?: string;
+  kindName?: string | null;
+  kindIcon?: NodeKindIcon | null;
+  kindColor?: ProjectColor | null;
+  attrs?: Array<{ label: string; value: string }>;
 }
 
 /** Полураспад свежести: сообщения гаснут быстрее задач и писем (#952 Р7). */
@@ -62,6 +73,7 @@ export const HALF_LIFE_DAYS: Record<SearchSourceType, number | null> = {
   task: 30,
   letter: 30,
   project: 90,
+  project_node: 60,
   employee: null,
   kb_page: null,
 };
@@ -258,13 +270,52 @@ function kbDocs(): MockDocument[] {
   }));
 }
 
-/** Проекция мок-мира для актёра (видимость писем/проектов/сотрудников/БЗ). */
+/** Папки структуры видимых проектов (`project_node`, #1395). */
+function projectNodeDocs(actor: MockActor): MockDocument[] {
+  const kindsById = new Map(demoNodeKinds.map((k) => [k.id, k]));
+  const docs: MockDocument[] = [];
+  for (const project of demoProjectRows) {
+    if (!canSeeProject(project, actor)) continue;
+    for (const nodeRow of nodesOfProject(project.id)) {
+      const dto = projectNodeDto(nodeRow);
+      const kind = kindsById.get(nodeRow.kindId) ?? null;
+      const attrs: Array<{ label: string; value: string }> = [];
+      if (dto.code) attrs.push({ label: 'Шифр', value: dto.code });
+      docs.push({
+        type: 'project_node',
+        id: nodeRow.id,
+        title: nodeRow.name,
+        body: [dto.code, kind?.name, project.name].filter(Boolean).join(' '),
+        keywords: [dto.code, project.code, kind?.name].filter(Boolean).join(' '),
+        identifiers: [dto.code].filter((v): v is string => Boolean(v)),
+        projectId: project.id,
+        projectName: project.name,
+        counterpartyId: null,
+        counterpartyName: null,
+        authorId: null,
+        authorName: null,
+        participantIds: [],
+        sourceCreatedAt: nodeRow.createdAt,
+        sourceUpdatedAt: nodeRow.createdAt,
+        code: dto.code ?? null,
+        kindName: kind?.name ?? null,
+        kindIcon: kind?.icon ?? null,
+        kindColor: kind?.color ?? null,
+        attrs,
+      });
+    }
+  }
+  return docs;
+}
+
+/** Проекция мок-мира для актёра (видимость писем/проектов/папок/сотрудников/БЗ). */
 export function mockSearchDocuments(actor: MockActor): MockDocument[] {
   return [
     ...taskDocs(),
     ...letterDocs(actor),
     ...messageDocs(),
     ...projectDocs(actor),
+    ...projectNodeDocs(actor),
     ...employeeDocs(),
     ...kbDocs(),
   ];

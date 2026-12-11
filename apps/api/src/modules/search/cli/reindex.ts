@@ -33,7 +33,9 @@ async function main(): Promise<void> {
   const rebuild = args.includes('--rebuild');
   const parsedType = typeArg ? searchSourceTypeSchema.safeParse(typeArg) : null;
   if (typeArg && !parsedType?.success) {
-    throw new Error(`Неизвестный тип «${typeArg}»: task|letter|message|project|employee|kb_page`);
+    throw new Error(
+      `Неизвестный тип «${typeArg}»: task|letter|message|project|project_node|employee|kb_page`,
+    );
   }
 
   const app = await NestFactory.createApplicationContext(AppModule, { logger: ['error', 'warn'] });

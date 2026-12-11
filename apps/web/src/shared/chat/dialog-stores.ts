@@ -116,3 +116,23 @@ export const usePollDialog = create<PollDialogState>((set) => ({
     set({ request: { conversationId, edit: { messageId, poll } } }),
   close: () => set({ request: null }),
 }));
+
+/** Большое окно выбора ссылки на сущность из меню «Скрепка → Ссылка» (В2 #1395). */
+export interface EntityLinkPickerRequest {
+  /** Идентификатор целевого композера (`focusId`) для вставки чипа в позицию курсора и возврата фокуса. */
+  focusId: string;
+  /** Текущий проект контекста (для тоггла «Текущий проект» и буста ранжирования). */
+  projectId?: string;
+}
+
+interface EntityLinkPickerDialogState {
+  request: EntityLinkPickerRequest | null;
+  open: (focusId: string, projectId?: string) => void;
+  close: () => void;
+}
+
+export const useEntityLinkPickerDialog = create<EntityLinkPickerDialogState>((set) => ({
+  request: null,
+  open: (focusId, projectId) => set({ request: { focusId, projectId } }),
+  close: () => set({ request: null }),
+}));

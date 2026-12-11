@@ -205,3 +205,7 @@ query-параметрах, транспорт `jsonQueryParam` контракт
 `ports/task-list-export-source.provider.ts` (порт views). Неизвестное поле
 фильтра/сортировки — 422 `LIST_FIELD_INVALID`. Сохранённые настройки видов —
 модуль `views`.
+
+## Поисковая проекция (#952, #1395)
+
+`ports/task-search-source.provider.ts` индексирует название, описание, номер `ПП-<number>` и безопасные не-ссылочные кастомные атрибуты (`CUSTOM_FIELD_REGISTRY.extractSearchableAttrs` лениво через `ModuleRef` — белый список типов, ссылочные поля исключены).

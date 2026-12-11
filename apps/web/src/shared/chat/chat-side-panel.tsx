@@ -9,6 +9,8 @@ import { cn } from '@nodus/ui/lib/utils';
 import { ChatSearchPanel } from './chat-search-panel.js';
 import { isNotesConversation } from './conversations.js';
 import { ConversationMembersPanel } from './conversation-members.js';
+import { backlinkTargetFromConversation, type BacklinkTarget } from './backlinks-api.js';
+import { BacklinksWindow } from './backlinks-window.js';
 import { ChatProfilePane } from './chat-profile-pane.js';
 import { useFavorites } from './favorites-api.js';
 import { NotesSourcesPane, type NotesSourceId } from './notes-sources-pane.js';
@@ -80,6 +82,7 @@ export function useChatSidePanel() {
 export function ChatSidePanel({
   conversationId,
   conversation,
+  backlinkTarget,
   open,
   onClose,
   title,
@@ -92,10 +95,13 @@ export function ChatSidePanel({
   onAddMembers,
   onOpenNotesSource,
 }: {
-  conversationId: string;
+  /** Идентификатор беседы; `null`/`undefined` допустим для пустых папок с `backlinkTarget` (Р10 #1395). */
+  conversationId?: string | null;
   /** Беседа для вида «Участники» (#186) и профиля (ревизия 05.10): роли,
    *  права матрицы, аватар/подпись/звук. */
-  conversation?: ConversationListItem;
+  conversation?: ConversationListItem | null;
+  /** Цель раздела «Обратные ссылки» (#1395); без явной — вычисляется из `conversation`. */
+  backlinkTarget?: BacklinkTarget | null;
   open: boolean;
   onClose: () => void;
   title: string;
@@ -127,8 +133,10 @@ export function ChatSidePanel({
   const meId = useAuthStore((s) => s.user?.id ?? null);
   // Чат «Избранное»: панель — источники звёзд (Ф3), НЕ хранилище файлов.
   const isNotes = Boolean(conversation && isNotesConversation(conversation, meId));
-  // Окно категории витрины (ревизия 05.10): поверх всей панели, «назад».
+  // Окно категории витрины (ревизия 05.10) и окно «Обратные ссылки» (#1395): поверх всей панели.
   const [vaultType, setVaultType] = useState<VaultItemType | null>(null);
+  const [backlinksOpen, setBacklinksOpen] = useState(false);
+  const effectiveBacklinkTarget = backlinkTarget ?? backlinkTargetFromConversation(conversation);
   // Карточки звёзд для категорий «Избранного» (режим окна): тот же кэш,
   // что у витрины чата (ключ useFavorites() — без фильтров).
   const favorites = useFavorites();
@@ -152,7 +160,8 @@ export function ChatSidePanel({
   // подменяет без ремаунта), свёртка колонки и чужие виды сбрасывают.
   useEffect(() => {
     setVaultType(null);
-  }, [conversationId, open, view]);
+    setBacklinksOpen(false);
+  }, [conversationId, effectiveBacklinkTarget?.id, effectiveBacklinkTarget?.kind, open, view]);
 
   return (
     <div
@@ -262,7 +271,11 @@ export function ChatSidePanel({
                 <ChatProfilePane
                   conversationId={conversationId}
                   conversation={conversation}
-                  onOpenVaultType={setVaultType}
+                  backlinkTarget={effectiveBacklinkTarget}
+                  onOpenVaultType={conversationId ? setVaultType : undefined}
+                  onOpenBacklinks={
+                    effectiveBacklinkTarget ? () => setBacklinksOpen(true) : undefined
+                  }
                 />
               )}
             </div>
@@ -271,27 +284,39 @@ export function ChatSidePanel({
                 первый выезд панели — чистая смена классов, тот же ритм
                 анимации, что у вложений/участников (ремаунт в кадре
                 анимации давал «инерцию с запаздыванием», 04.10 р.5). */}
-            <ChatSearchPanel
-              conversationId={conversationId}
-              isFavorites={isNotes}
-              active={view === 'search'}
-              overFiles={open}
-              onBack={onSearchBack ?? onClose}
-              onClose={onClose}
-              className={view !== 'search' ? 'hidden' : undefined}
-            />
+            {conversationId ? (
+              <ChatSearchPanel
+                conversationId={conversationId}
+                isFavorites={isNotes}
+                active={view === 'search'}
+                overFiles={open}
+                onBack={onSearchBack ?? onClose}
+                onClose={onClose}
+                className={view !== 'search' ? 'hidden' : undefined}
+              />
+            ) : null}
           </>
         )}
         {/* Окно категории витрины (ревизия 05.10): absolute на КОРНЕ aside —
             перекрывает и верхний бар панели; смонтировано всегда (закон
             выдвижных поверхностей, w-0 в покое). «Избранное» — карточный
             режим (категории считают ЗВЁЗДЫ, не беседу «Избранное»). */}
-        <VaultWindow
-          conversationId={conversationId}
-          type={vaultType}
-          cards={isNotes ? favoriteCards : undefined}
-          onClose={() => setVaultType(null)}
-        />
+        {conversationId ? (
+          <VaultWindow
+            conversationId={conversationId}
+            type={vaultType}
+            cards={isNotes ? favoriteCards : undefined}
+            onClose={() => setVaultType(null)}
+          />
+        ) : null}
+        {effectiveBacklinkTarget ? (
+          <BacklinksWindow
+            target={effectiveBacklinkTarget}
+            open={backlinksOpen}
+            onClose={() => setBacklinksOpen(false)}
+            headerClass={headerClass}
+          />
+        ) : null}
       </aside>
     </div>
   );

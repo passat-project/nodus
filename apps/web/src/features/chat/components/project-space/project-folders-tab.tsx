@@ -1,8 +1,7 @@
-import { ArrowLeft, Eye, EyeOff, Folder, X } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ui, type ConversationListItem, type ProjectNodeChatRef } from '@nodus/contracts';
+import { ui, type ConversationListItem } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { Empty, EmptyDescription, EmptyTitle } from '@nodus/ui/components/empty';
 import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
 
@@ -15,13 +14,11 @@ import {
   threadMaxW,
   threadWidth,
 } from '../../../../shared/chat/channel-layout.js';
-import { ChatComposer } from '../../../../shared/chat/chat-composer.js';
 import { ConversationPane } from '../../../../shared/chat/conversation-pane.js';
 import {
   useFollowConversation,
   useProjectNodeConversation,
   useProjectNodesSummary,
-  useSendFirstNodeMessage,
 } from '../../../../shared/chat/project-space-queries.js';
 import { hasOpenPopperLayer } from '../../../../shared/lib/overlay-layers.js';
 import { NodeKindTile } from '../../../../shared/ui/node-kind-icon.js';
@@ -30,41 +27,8 @@ import {
   usePresenceValue,
 } from '../../../../shared/ui/panel/drawer-motion.js';
 import { usePaneWidth } from '../../../../shared/ui/use-pane-width.js';
+import { LazyFolderChatPane } from './lazy-folder-chat-pane.js';
 import { ProjectFolderChatTree } from './project-folder-chat-tree.js';
-
-/** Панель пустой папки: подсказка + композер для ленивого создания `project_node` при 1-м сообщении. */
-function LazyFolderChatPane({ projectId, node }: { projectId: string; node: ProjectNodeChatRef }) {
-  const sendFirst = useSendFirstNodeMessage(projectId, node.id);
-
-  return (
-    <div className="flex h-full min-h-0 flex-1 flex-col bg-chat-zone chat-wallpaper">
-      <div className="flex flex-1 items-center justify-center p-6">
-        <Empty>
-          <Folder className="mb-2 size-6 text-muted-foreground" strokeWidth={1.75} />
-          <EmptyTitle>{ui.chat.projectSpace.folderEmptyTitle}</EmptyTitle>
-          <EmptyDescription>{ui.chat.projectSpace.folderEmptyHint}</EmptyDescription>
-        </Empty>
-      </div>
-      <ChatComposer
-        key={`lazy-node:${projectId}:${node.id}`}
-        placeholder={ui.chat.projectSpace.folderMessagePlaceholder}
-        focusId={`lazy-node:${node.id}`}
-        attachmentsEnabled={false}
-        stickersEnabled={false}
-        pollEnabled={false}
-        urgentEnabled={false}
-        onSubmit={(payload) => {
-          const text = payload.text.trim();
-          if (!text) return;
-          sendFirst.mutate(
-            { text, textFormat: payload.textFormat },
-            { onError: () => toast.error(ui.common.sendError) },
-          );
-        }}
-      />
-    </div>
-  );
-}
 
 /**
  * Вкладка «Папки» пространства проекта (#456, В3):
@@ -76,12 +40,18 @@ function LazyFolderChatPane({ projectId, node }: { projectId: string; node: Proj
 export function ProjectFoldersTab({
   projectId,
   header,
+  targetNodeId,
   onActiveConversationChange,
+  onActiveNodeChange,
 }: {
   projectId: string;
   /** Верхняя полоса вкладок (`CardTabStrip h-10`) внутри левой колонки. */
   header?: ReactNode;
+  /** Целевая папка внешней навигации (прыжок из поиска/обратных ссылок, Р11 #1395). */
+  targetNodeId?: string | null;
   onActiveConversationChange?: (conversation: ConversationListItem | null) => void;
+  /** Колбэк активного идентификатора папки (работает и для пустой папки без `conversationId`). */
+  onActiveNodeChange?: (nodeId: string | null) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const paneRef = useRef<HTMLDivElement>(null);
@@ -120,7 +90,15 @@ export function ProjectFoldersTab({
 
   const structure = useProjectStructure(projectId);
   const summaryQuery = useProjectNodesSummary(projectId);
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(targetNodeId ?? null);
+
+  // Внешняя навигация в конкретную папку (Р11 #1395): синхронизируем только при смене `targetNodeId`.
+  const appliedTargetNodeRef = useRef<string | null>(targetNodeId ?? null);
+  useEffect(() => {
+    if (!targetNodeId || appliedTargetNodeRef.current === targetNodeId) return;
+    appliedTargetNodeRef.current = targetNodeId;
+    setSelectedNodeId(targetNodeId);
+  }, [targetNodeId]);
 
   const summaryByNodeId = useMemo(
     () => new Map((summaryQuery.data?.items ?? []).map((item) => [item.nodeId, item])),
@@ -149,6 +127,10 @@ export function ProjectFoldersTab({
   useEffect(() => {
     onActiveConversationChange?.(open ? conversation : null);
   }, [conversation, onActiveConversationChange, open]);
+
+  useEffect(() => {
+    onActiveNodeChange?.(selectedNodeId);
+  }, [onActiveNodeChange, selectedNodeId]);
 
   useEffect(() => {
     if (!activeNode) return;

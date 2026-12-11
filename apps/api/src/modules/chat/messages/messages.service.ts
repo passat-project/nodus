@@ -71,6 +71,7 @@ import { ThumbnailQueue } from './thumbnail.queue.js';
 import { warmMissingPreviews } from './preview-warmup.js';
 import { ThreadParticipantsRepository } from './thread-participants.repository.js';
 import { ThreadReadsRepository } from './thread-reads.repository.js';
+import { BacklinksWriteRepository } from '../backlinks/backlinks-write.repository.js';
 import { VaultWriteRepository } from '../vault/vault-write.repository.js';
 import {
   assertMessageEditable,
@@ -133,6 +134,8 @@ export class MessagesService {
     @Optional() private readonly voiceTranscribe?: VoiceTranscribeService,
     // #1264 (ADR-0050): очистка OCR-текста при отвязке вложения при правке сообщения.
     @Optional() @Inject(FILE_TEXT_PURGER) private readonly fileTextPurger?: FileTextPurger,
+    // #1395: синхронное обновление обратных ссылок `message_entity_mentions` в транзакциях отправки/правки.
+    @Optional() private readonly backlinks?: BacklinksWriteRepository,
   ) {}
 
   // ===== Чтение =====
@@ -372,6 +375,7 @@ export class MessagesService {
         threadParticipants: this.threadParticipants,
         stickersRepo: this.stickersRepo,
         vault: this.vault,
+        backlinks: this.backlinks,
         projectChat: this.projectChat,
         polls: this.polls,
         voiceTranscribe: this.voiceTranscribe,
@@ -472,6 +476,7 @@ export class MessagesService {
         const everMentioned = Array.from(new Set([...previousEver, ...tokenIds]));
         const editDeps = {
           vault: this.vault,
+          backlinks: this.backlinks,
           lifecycle: this.lifecycle,
           threadParticipants: this.threadParticipants,
           eventBus: this.eventBus,

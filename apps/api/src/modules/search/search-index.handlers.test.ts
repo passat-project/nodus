@@ -10,15 +10,15 @@ import {
   type DomainEvent,
 } from '@nodus/contracts';
 
+import { SearchIndexRunner } from './search-index.handlers.js';
 import {
   SearchIndexDirectoryHandler,
   SearchIndexKbHandler,
   SearchIndexLetterHandler,
   SearchIndexMessageHandler,
   SearchIndexProjectHandler,
-  SearchIndexRunner,
   SearchIndexTaskHandler,
-} from './search-index.handlers.js';
+} from './search-index.subscribers.js';
 
 /**
  * Инкрементальная индексация из outbox (#952): подписки `eventTypes` на

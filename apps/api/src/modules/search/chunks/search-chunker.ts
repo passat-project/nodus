@@ -172,6 +172,12 @@ function buildParentLabel(doc: SearchSourceRow): string {
       raw = title ? `${prefix} · ${title}` : prefix;
       break;
     }
+    case 'project_node': {
+      const code = typeof payload['code'] === 'string' ? payload['code'].trim() : '';
+      const prefix = code ? `Папка ${code}` : 'Папка';
+      raw = title ? `${prefix} · ${title}` : prefix;
+      break;
+    }
     case 'message':
       return 'Чат';
     case 'employee':

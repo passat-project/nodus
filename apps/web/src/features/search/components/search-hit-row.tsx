@@ -19,15 +19,39 @@ export function searchHitPrimary(hit: SearchHit): string {
 export function searchHitMeta(hit: SearchHit): string {
   switch (hit.type) {
     case 'task':
-      return [hit.meta.number ? `ПП-${hit.meta.number}` : null, hit.meta.projectName]
+      return [
+        hit.meta.number ? `ПП-${hit.meta.number}` : null,
+        hit.meta.projectName,
+        hit.matchedAttr ? `${hit.matchedAttr.label}: ${hit.matchedAttr.value}` : null,
+      ]
         .filter(Boolean)
         .join(' · ');
     case 'letter':
-      return [hit.meta.regNumber, hit.meta.counterpartyName].filter(Boolean).join(' · ');
+      return [
+        hit.meta.regNumber,
+        hit.meta.counterpartyName,
+        hit.matchedAttr ? `${hit.matchedAttr.label}: ${hit.matchedAttr.value}` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ');
     case 'message':
       return hit.meta.authorName ?? '';
     case 'project':
-      return hit.meta.code ?? '';
+      return [
+        hit.meta.code,
+        hit.matchedAttr ? `${hit.matchedAttr.label}: ${hit.matchedAttr.value}` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+    case 'project_node':
+      return [
+        hit.meta.code,
+        hit.meta.projectName,
+        hit.meta.kindName,
+        hit.matchedAttr ? `${hit.matchedAttr.label}: ${hit.matchedAttr.value}` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ');
     case 'employee':
       return [hit.meta.positionName, hit.meta.departmentName].filter(Boolean).join(' · ');
     case 'kb_page':
@@ -41,6 +65,7 @@ export function searchHitDate(hit: SearchHit): string | null {
     case 'task':
     case 'letter':
     case 'project':
+    case 'project_node':
     case 'kb_page':
       return formatListTimestamp(hit.sourceCreatedAt);
     case 'message':

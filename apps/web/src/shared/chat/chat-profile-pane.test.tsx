@@ -38,6 +38,10 @@ vi.mock('./conversation-actions.js', () => ({
 }));
 vi.mock('./conversation-subtitle.js', () => ({ useConversationSubtitle: () => 'подпись' }));
 vi.mock('./vault-api.js', () => ({ useConversationVaultCounts: () => ({ data: null }) }));
+vi.mock('./backlinks-api.js', () => ({
+  backlinkTargetFromConversation: () => null,
+  useEntityBacklinksCount: () => ({ data: null }),
+}));
 vi.mock('./conversations.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./conversations.js')>()),
   conversationTitle: () => 'Задача №1',

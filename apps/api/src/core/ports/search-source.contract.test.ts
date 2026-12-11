@@ -36,6 +36,7 @@ const ACL_BY_TYPE = {
   letter: 'letter',
   message: 'conversation',
   project: 'project',
+  project_node: 'project',
   employee: 'portal',
   kb_page: 'kb',
 } as const;

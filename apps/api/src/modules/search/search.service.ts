@@ -2,9 +2,15 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   SEARCH_LIMITS,
   type AuthUser,
+  type EntityMentionKind,
+  type MentionSuggestionsResponse,
+  type SearchLetterHit,
   type SearchMode,
+  type SearchProjectHit,
+  type SearchProjectNodeHit,
   type SearchRequest,
   type SearchResponse,
+  type SearchTaskHit,
 } from '@nodus/contracts';
 
 import type { AiSearchInteractivePriority } from '../../core/ports/ai-search-priority-gate.port.js';
@@ -15,7 +21,6 @@ import {
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import {
   CHAT_MEMBERSHIP_READER,
-  type ChatConversationRef,
   type ChatMembershipReader,
 } from '../chat/membership-reader.port.js';
 import {
@@ -25,7 +30,11 @@ import {
 import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
 import { SearchAnalyticsRepository } from './search-analytics.repository.js';
 import { decodeSearchCursor, encodeSearchCursor } from './search-cursor.js';
-import { toSearchHit, type SearchHitContext } from './search-hit.mapper.js';
+import {
+  hydrateSearchHits,
+  parseSearchFrom,
+  parseSearchToExclusive,
+} from './search-hits-hydrator.helper.js';
 import type { SearchResultRow } from './search.repository.js';
 import { SearchRepository } from './search.repository.js';
 import { SearchSemanticService } from './search-semantic.service.js';
@@ -36,6 +45,14 @@ import { SearchVisibilityService } from './search-visibility.service.js';
 /** TTL проверки «проекция пуста» (#952 Р15): сигнал «бэкфилл не прогнан»,
  *  а не «ничего не найдено»; рестарт/бэкфилл подхватываются за минуту. */
 const INDEX_EMPTY_TTL_MS = 60_000;
+
+/** Типы сущностей, возвращаемые в подсказках `++`/`@@` и окна «Ссылка» (#1395). */
+const MENTION_SUGGESTION_KINDS: readonly EntityMentionKind[] = [
+  'task',
+  'letter',
+  'project',
+  'project_node',
+];
 
 /**
  * Поиск по порталу (#952): видимость → три ноги → имена → DTO → аналитика.
@@ -67,7 +84,11 @@ export class SearchService {
     const startedAt = Date.now();
     const semanticAvailable = this.semantic?.isAvailable() ?? false;
     const requestedMode: SearchMode = request.mode ?? 'instant';
-    const { enabledTypes, sql: visibilitySql } = await this.visibility.build(actor, {
+    const {
+      enabledTypes,
+      sql: visibilitySql,
+      visibleProjectIds: precomputedVisibleProjectIds,
+    } = await this.visibility.build(actor, {
       spaceIds: request.spaceIds,
       conversationId: request.conversationId,
     });
@@ -94,28 +115,32 @@ export class SearchService {
       });
     }
 
-    // Фильтр по проекту не должен раскрывать привязанные письма или сам факт
-    // существования скрытого секретного проекта (аудит SEC-10).
-    if (request.projectId) {
-      const projectScope = await this.projects.viewScopeFor(actor);
-      if (!projectScope.visibleProjectIds.includes(request.projectId)) {
-        return this.finish(actor, request, startedAt, {
-          items: [],
-          nextCursor: null,
-          total: 0,
-          totalCapped: false,
-          facets: {
-            types: Object.fromEntries(enabledTypes.map((type) => [type, 0])),
-          },
-          hint: null,
-          mode: requestedMode === 'semantic' && semanticAvailable ? 'semantic' : 'instant',
-          semanticAvailable,
-          ...(requestedMode === 'semantic' && !semanticAvailable
-            ? { degradedToInstant: true }
-            : {}),
-        });
-      }
+    // Фильтр по проекту и буст `boostProjectId` проверяются по visibleProjectIds,
+    // чтобы не раскрывать скрытые секретные проекты (аудит SEC-10, #1395).
+    const needProjectScope = Boolean(request.projectId || request.boostProjectId);
+    const visibleProjectIds = needProjectScope
+      ? (precomputedVisibleProjectIds ??
+        (await this.projects.viewScopeFor(actor)).visibleProjectIds)
+      : [];
+    if (request.projectId && !visibleProjectIds.includes(request.projectId)) {
+      return this.finish(actor, request, startedAt, {
+        items: [],
+        nextCursor: null,
+        total: 0,
+        totalCapped: false,
+        facets: {
+          types: Object.fromEntries(enabledTypes.map((type) => [type, 0])),
+        },
+        hint: null,
+        mode: requestedMode === 'semantic' && semanticAvailable ? 'semantic' : 'instant',
+        semanticAvailable,
+        ...(requestedMode === 'semantic' && !semanticAvailable ? { degradedToInstant: true } : {}),
+      });
     }
+    const effectiveBoostProjectId =
+      request.boostProjectId && visibleProjectIds.includes(request.boostProjectId)
+        ? request.boostProjectId
+        : null;
 
     const counterpartyIds = await this.counterparties.searchIds(request.q, 20);
     const baseSqlParams: SearchSqlParams = {
@@ -127,6 +152,7 @@ export class SearchService {
       types,
       visibility: visibilitySql,
       projectId: request.projectId,
+      boostProjectId: effectiveBoostProjectId,
       conversationId: request.conversationId,
       restrictToKbSpaces,
       excludeConfidential: request.excludeConfidential === true,
@@ -219,6 +245,53 @@ export class SearchService {
     });
   }
 
+  /**
+   * Сгруппированные свежие подсказки (≤ 4 на тип) для поповера `++`/`@@` и окна «Ссылка» (#1395).
+   * Невидимый `projectId` молча сбрасывается в `null` (а при `onlyProject=true` даёт пустые группы),
+   * чтобы не создавать оракул существования проекта.
+   */
+  async mentionSuggestions(
+    actor: AuthUser,
+    projectId?: string,
+    onlyProject = false,
+  ): Promise<MentionSuggestionsResponse> {
+    const groups: MentionSuggestionsResponse['groups'] = {
+      task: [],
+      letter: [],
+      project: [],
+      project_node: [],
+    };
+    const vis = await this.visibility.build(actor);
+    const enabledMentionTypes = MENTION_SUGGESTION_KINDS.filter((kind) =>
+      vis.enabledTypes.includes(kind),
+    );
+    if (enabledMentionTypes.length === 0) return { groups };
+
+    const visibleProjectIds = projectId
+      ? (vis.visibleProjectIds ?? (await this.projects.viewScopeFor(actor)).visibleProjectIds)
+      : [];
+    const effectiveProjectId =
+      projectId && visibleProjectIds.includes(projectId) ? projectId : null;
+    if (onlyProject && projectId && !effectiveProjectId) return { groups };
+
+    const rows = await this.repo.findMentionSuggestions({
+      visibility: vis.sql,
+      enabledTypes: enabledMentionTypes,
+      projectId: effectiveProjectId,
+      onlyProject: Boolean(onlyProject && effectiveProjectId),
+    });
+    if (rows.length === 0) return { groups };
+
+    const hits = await this.toHits(actor, rows, '');
+    for (const hit of hits) {
+      if (hit.type === 'task') groups.task.push(hit as SearchTaskHit);
+      else if (hit.type === 'letter') groups.letter.push(hit as SearchLetterHit);
+      else if (hit.type === 'project') groups.project.push(hit as SearchProjectHit);
+      else if (hit.type === 'project_node') groups.project_node.push(hit as SearchProjectNodeHit);
+    }
+    return { groups };
+  }
+
   /** Ответ + best-effort аналитика (сбой записи не ломает выдачу, Р13). */
   private finish(
     actor: AuthUser,
@@ -245,89 +318,23 @@ export class SearchService {
   }
 
   /** Имена/подписи — при выдаче, из индекса только id (Р9). */
-  private async toHits(
+  private toHits(
     actor: AuthUser,
     rows: readonly SearchResultRow[],
     query: string,
   ): Promise<SearchResponse['items']> {
-    const projectIds = new Set<string>();
-    const counterpartyIds = new Set<string>();
-    const conversationIds = new Set<string>();
-    const authorIds = new Set<string>();
-    const kbSpaceIds = new Set<string>();
-    for (const row of rows) {
-      if (row.source_type === 'task') {
-        const id = row.payload['projectId'];
-        if (typeof id === 'string') projectIds.add(id);
-      }
-      if (row.source_type === 'letter') {
-        const id = row.payload['counterpartyId'];
-        if (typeof id === 'string') counterpartyIds.add(id);
-      }
-      if (row.source_type === 'message') {
-        const id = row.payload['conversationId'];
-        if (typeof id === 'string') conversationIds.add(id);
-        if (row.author_id) authorIds.add(row.author_id);
-      }
-      if (row.source_type === 'kb_page') {
-        const id = row.payload['spaceId'];
-        if (typeof id === 'string') kbSpaceIds.add(id);
-      }
-    }
-
-    const [projectRefs, counterpartyRefs, authorRefs, conversations, kbSpaces] = await Promise.all([
-      this.projects.refsFor(actor, [...projectIds]),
-      this.counterparties.refs([...counterpartyIds]),
-      this.users.findRefs([...authorIds]),
-      this.chat.conversationRefs([...conversationIds]),
-      this.kb.spaceMeta([...kbSpaceIds]),
-    ]);
-    const conversationMap = new Map<string, ChatConversationRef>(
-      conversations.map((ref) => [ref.id, ref]),
-    );
-    const taskIds = conversations.flatMap((ref) => (ref.taskId ? [ref.taskId] : []));
-    const letterIds = conversations.flatMap((ref) => (ref.letterId ? [ref.letterId] : []));
-    const [taskRows, letterRows] = await Promise.all([
-      this.repo.sourceRefs('task', taskIds),
-      this.repo.sourceRefs('letter', letterIds),
-    ]);
-
-    const context: SearchHitContext = {
-      actorId: actor.id,
+    return hydrateSearchHits(
+      {
+        repo: this.repo,
+        projects: this.projects,
+        counterparties: this.counterparties,
+        users: this.users,
+        chat: this.chat,
+        kb: this.kb,
+      },
+      actor,
+      rows,
       query,
-      projectNames: new Map(projectRefs.map((ref) => [ref.id, ref.name])),
-      counterpartyNames: new Map(counterpartyRefs.map((ref) => [ref.id, ref.name])),
-      authorNames: new Map(authorRefs.map((ref) => [ref.id, ref.displayName])),
-      conversations: conversationMap,
-      taskNumbers: new Map(
-        taskRows.flatMap((row) =>
-          typeof row.payload['number'] === 'number'
-            ? [[row.source_id, row.payload['number'] as number] as const]
-            : [],
-        ),
-      ),
-      letterNumbers: new Map(
-        letterRows.flatMap((row) =>
-          typeof row.payload['regNumber'] === 'string'
-            ? [[row.source_id, row.payload['regNumber']] as const]
-            : [],
-        ),
-      ),
-      kbSpaces,
-    };
-    return rows.map((row) => toSearchHit(row, context));
+    );
   }
-}
-
-/** Разбирает границу `from`: точный ISO-момент или начало UTC-дня `YYYY-MM-DD` (#1264). */
-function parseSearchFrom(raw: string): Date {
-  return raw.includes('T') ? new Date(raw) : new Date(`${raw}T00:00:00.000Z`);
-}
-
-/** Разбирает верхнюю границу `to`: точный ISO-момент или конец UTC-дня `YYYY-MM-DD` включительно (#1264). */
-function parseSearchToExclusive(raw: string): Date {
-  if (raw.includes('T')) return new Date(raw);
-  const date = new Date(`${raw}T00:00:00.000Z`);
-  date.setUTCDate(date.getUTCDate() + 1);
-  return date;
 }

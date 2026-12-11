@@ -1,6 +1,7 @@
 import {
   Bell,
   BellOff,
+  CornerUpLeft,
   FileText,
   Image as ImageIcon,
   Link2,
@@ -13,6 +14,11 @@ import type { ConversationListItem, VaultItemType } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
+import {
+  backlinkTargetFromConversation,
+  useEntityBacklinksCount,
+  type BacklinkTarget,
+} from './backlinks-api.js';
 import { useConversations } from './chat-queries.js';
 import { chatConversationUrl } from './messenger-nav.js';
 import { useUpdateConversation } from './conversation-actions.js';
@@ -33,21 +39,36 @@ import { useAuthStore } from '../auth-store.js';
 export function ChatProfilePane({
   conversationId,
   conversation,
+  backlinkTarget,
   onOpenVaultType,
+  onOpenBacklinks,
   onOpenMembers,
 }: {
-  conversationId: string;
+  /** Идентификатор беседы; может быть `null`/`undefined` для пустой папки проекта (Р10 #1395). */
+  conversationId?: string | null;
   /** Строка «Участники · N» над категориями (хост без шапки беседы —
    *  панель «О задаче», #252): открывает вид участников. */
   onOpenMembers?: () => void;
   /** Беседа из кэша хоста; карточки-хосты могут не передать — берём из списка. */
-  conversation?: ConversationListItem;
-  onOpenVaultType: (type: VaultItemType) => void;
+  conversation?: ConversationListItem | null;
+  /** Явная цель для раздела «Обратные ссылки» (если не передана — определяется по `conversation`). */
+  backlinkTarget?: BacklinkTarget | null;
+  onOpenVaultType?: (type: VaultItemType) => void;
+  /** Открыть окно «Обратные ссылки» (#1395). */
+  onOpenBacklinks?: () => void;
 }) {
   const meId = useAuthStore((s) => s.user?.id);
   const list = useConversations();
-  const item = conversation ?? list.data?.items.find((c) => c.id === conversationId) ?? null;
-  const counts = useConversationVaultCounts(conversationId);
+  const item =
+    conversation ??
+    (conversationId ? (list.data?.items.find((c) => c.id === conversationId) ?? null) : null);
+  const counts = useConversationVaultCounts(conversationId ?? '', Boolean(conversationId));
+  const effectiveBacklinkTarget = backlinkTarget ?? backlinkTargetFromConversation(item);
+  const backlinksCountQuery = useEntityBacklinksCount(
+    effectiveBacklinkTarget,
+    Boolean(onOpenBacklinks),
+  );
+  const backlinksCount = backlinksCountQuery.data?.count ?? 0;
   const update = useUpdateConversation();
   const subtitle = useConversationSubtitle(item);
 
@@ -57,6 +78,7 @@ export function ChatProfilePane({
   }
 
   async function copyLink() {
+    if (!conversationId) return;
     try {
       // Ссылка несёт вкладку по типу беседы (#1062): получатель открывает
       // чат задачи на «Чатах задач и писем», а не на пустом списке «Чатов».
@@ -104,33 +126,49 @@ export function ChatProfilePane({
             </span>
           </button>
         ) : null}
-        {(
-          [
-            ['image', ui.chat.vaultImages, ImageIcon],
-            ['video', ui.chat.vaultVideos, Video],
-            ['audio', ui.chat.vaultAudios, Music],
-            ['document', ui.chat.vaultFiles, FileText],
-            ['link', ui.chat.vaultLinks, Link2],
-          ] as const
-        ).map(([type, label, Icon]) => {
-          const count = counts.data?.[type] ?? 0;
-          if (count === 0) return null;
-          return (
-            <button
-              key={type}
-              type="button"
-              onClick={() => onOpenVaultType(type)}
-              title={ui.chat.vaultOpenCategory}
-              className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-accent"
-            >
-              <Icon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-              <span className="flex-1 truncate text-sm">{label}</span>
-              <span className="font-mono text-label-sm tabular-nums text-muted-foreground">
-                {count}
-              </span>
-            </button>
-          );
-        })}
+        {conversationId && onOpenVaultType
+          ? (
+              [
+                ['image', ui.chat.vaultImages, ImageIcon],
+                ['video', ui.chat.vaultVideos, Video],
+                ['audio', ui.chat.vaultAudios, Music],
+                ['document', ui.chat.vaultFiles, FileText],
+                ['link', ui.chat.vaultLinks, Link2],
+              ] as const
+            ).map(([type, label, Icon]) => {
+              const count = counts.data?.[type] ?? 0;
+              if (count === 0) return null;
+              return (
+                <button
+                  key={type}
+                  type="button"
+                  onClick={() => onOpenVaultType(type)}
+                  title={ui.chat.vaultOpenCategory}
+                  className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-accent"
+                >
+                  <Icon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                  <span className="flex-1 truncate text-sm">{label}</span>
+                  <span className="font-mono text-label-sm tabular-nums text-muted-foreground">
+                    {count}
+                  </span>
+                </button>
+              );
+            })
+          : null}
+        {/* Обратные ссылки (В3/Р10 #1395): сразу под «Ссылки», скрыты при 0. */}
+        {effectiveBacklinkTarget && onOpenBacklinks && backlinksCount > 0 ? (
+          <button
+            type="button"
+            onClick={onOpenBacklinks}
+            className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-accent"
+          >
+            <CornerUpLeft className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+            <span className="flex-1 truncate text-sm">{ui.chat.entityMentions.backlinksTitle}</span>
+            <span className="font-mono text-label-sm tabular-nums text-muted-foreground">
+              {backlinksCount}
+            </span>
+          </button>
+        ) : null}
       </nav>
     </div>
   );

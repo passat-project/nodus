@@ -7,6 +7,7 @@ import type { ProjectChatReader } from '../../projects/ports/project-reader.port
 import type { MemberRow } from '../conversations/conversations.repository.js';
 import { can, parsePermissions } from '../permissions.js';
 import type { ThreadParticipantsRepository } from './thread-participants.repository.js';
+import type { BacklinksWriteRepository } from '../backlinks/backlinks-write.repository.js';
 import type { VaultAttachmentDelta } from '../vault/vault-kinds.js';
 import type { VaultWriteRepository } from '../vault/vault-write.repository.js';
 import { emitMessageEditedEvent } from './messages-edit-attachments.js';
@@ -71,6 +72,7 @@ export function assertReplaySameConversation(
 export async function applyMessageEditMutation(
   deps: {
     vault: Pick<VaultWriteRepository, 'applyMessageEdited'>;
+    backlinks?: Pick<BacklinksWriteRepository, 'applyEdited'>;
     lifecycle: Pick<MessagesLifecycleRepository, 'updateEditText'>;
     threadParticipants: ThreadParticipantsRepository;
     eventBus: Pick<EventBus, 'emit'>;
@@ -104,6 +106,9 @@ export async function applyMessageEditMutation(
     directNewMentioned,
   } = input;
   await deps.vault.applyMessageEdited(tx, message, body, attachmentsChanged);
+  if (message.text !== body.text && deps.backlinks) {
+    await deps.backlinks.applyEdited(tx, message, body.text, userId);
+  }
   const editArgs = [
     conversationId,
     messageId,

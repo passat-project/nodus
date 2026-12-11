@@ -14,6 +14,7 @@ import type {
 import { buildPollBlock, buildPollDraft } from '../polls/poll-draft.js';
 import type { PollsRepository } from '../polls/polls.repository.js';
 import type { StickersRepository } from '../stickers/stickers.repository.js';
+import type { BacklinksWriteRepository } from '../backlinks/backlinks-write.repository.js';
 import type { VaultWriteRepository } from '../vault/vault-write.repository.js';
 import type { VoiceTranscribeService } from '../voice/voice-transcribe.service.js';
 import { addMentionWatchers } from './mentions.js';
@@ -53,6 +54,7 @@ export interface SendInTxDeps {
   threadParticipants: ThreadParticipantsRepository;
   stickersRepo: StickersRepository;
   vault: VaultWriteRepository;
+  backlinks?: BacklinksWriteRepository;
   projectChat: ProjectChatReader;
   polls?: PollsRepository;
   voiceTranscribe?: VoiceTranscribeService;
@@ -198,6 +200,9 @@ export async function executeSendInTx(
     attachmentsForMessage,
     pollDraft === null ? body.text : '',
   );
+  if (pollDraft === null && deps.backlinks) {
+    await deps.backlinks.applySent(tx, inserted, body.text, userId);
+  }
   if (pollDraft === null && stickerHit === null) {
     await deps.drafts.clearDraft(conversationId, userId, tx);
   }

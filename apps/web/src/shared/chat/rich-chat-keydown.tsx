@@ -6,7 +6,7 @@ import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/pop
 
 import { markEscapePassthrough } from '../lib/overlay-layers.js';
 import { useChatDrafts } from './chat-drafts.js';
-import { detectMentionQuery } from './composer-mentions.js';
+import { detectEntityMentionQuery, detectMentionQuery } from './composer-mentions.js';
 import { useForwardPending } from './forward-pending.js';
 import { isNewlineShortcut, isSendShortcut } from './send-keys.js';
 
@@ -15,6 +15,31 @@ export interface MentionEditTarget {
   id: string;
   label: string;
   rect: DOMRect;
+}
+
+/** Определяет активный запрос сущности (`++` или `@@`) прямо перед кареткой в ProseMirror (#1395). */
+export function detectEditorEntityMentionQuery(editor: Editor): {
+  trigger: '++' | '@@';
+  query: string;
+  from: number;
+  to: number;
+  start: number;
+} | null {
+  const { selection } = editor.state;
+  if (!selection.empty) return null;
+  const $from = selection.$from;
+  if (editor.isActive('codeBlock') || editor.isActive('code')) return null;
+  const blockText = $from.parent.textBetween(0, $from.parentOffset, '\uFFFC', '\uFFFC');
+  const hit = detectEntityMentionQuery(blockText, $from.parentOffset);
+  if (!hit) return null;
+  const delta = $from.parentOffset - hit.start;
+  return {
+    trigger: hit.trigger,
+    query: hit.query,
+    from: selection.from - delta,
+    to: selection.from,
+    start: selection.from - delta,
+  };
 }
 
 /** Определяет активный запрос `@упоминания` прямо перед кареткой в ProseMirror. */

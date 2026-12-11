@@ -9,7 +9,13 @@ import {
   EntityInlineSkeleton,
   EntityInlineUnavailable,
 } from '../../../shared/chat/entity-inline-link.js';
-import { registerLinkPreview, type LinkPreviewProps } from '../../../shared/chat/link-previews.js';
+import {
+  cachedEntityLabel,
+  registerEntityHoverPreview,
+  registerLinkPreview,
+  type EntityHoverCardBodyProps,
+  type LinkPreviewProps,
+} from '../../../shared/chat/link-previews.js';
 import {
   formatDateTime,
   formatDateTimeCompact,
@@ -102,7 +108,21 @@ export function TaskLinkPreview({ id, passive }: LinkPreviewProps) {
   const { data: task, isLoading, isError } = useTaskDetail(id);
   const openCard = useOpenCard();
 
-  if (isLoading) return <EntityInlineSkeleton />;
+  if (isLoading) {
+    const instant = cachedEntityLabel('task', id);
+    if (instant) {
+      return (
+        <EntityInlineLink
+          href={`?cards=task:${id}`}
+          icon={<ListTodo className="size-[0.8rem]" strokeWidth={1.75} />}
+          title={instant}
+          onClick={() => openCard({ kind: 'task', id })}
+          passive={passive}
+        />
+      );
+    }
+    return <EntityInlineSkeleton />;
+  }
   if (isError || !task) {
     return (
       <EntityInlineUnavailable
@@ -125,4 +145,15 @@ export function TaskLinkPreview({ id, passive }: LinkPreviewProps) {
   );
 }
 
+/** Содержимое `HoverCard` задачи по `id` для живого чипа в композере (#1395). */
+function TaskHoverCardById({ id }: EntityHoverCardBodyProps) {
+  const { data: task, isLoading } = useTaskDetail(id);
+  if (isLoading) return <EntityInlineSkeleton />;
+  if (!task) {
+    return <p className="text-xs text-muted-foreground">{ui.tasks.linkPreviewUnavailable}</p>;
+  }
+  return <TaskHoverPreview task={task} />;
+}
+
 registerLinkPreview('task', TaskLinkPreview);
+registerEntityHoverPreview('task', TaskHoverCardById);

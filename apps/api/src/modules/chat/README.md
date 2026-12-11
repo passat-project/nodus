@@ -45,6 +45,17 @@ count, MAX(favoritedAt)) и псевдоисточник «Записи» (св�
 Новый файл → событие НЕ плодим: клиент рефечит по `chat.message_*`
 / `chat.favorite_*` (WS-инвалидации).
 
+Обратные ссылки (`backlinks/`, #1395): write-time проекция `message_entity_mentions`
+(прямые `portal://<kind>/<id>` и вставленные URL `?cards=<kind>:<id>` на задачи,
+письма, проекты и папки структуры) обновляется синхронно в 4 транзакциях состава
+(`send`, `edit`, `delete`/`batchDelete`, `forward`) с `created_at = message.createdAt`
+и эмитом `chat.backlinks_changed` (gateway доставляет строго в `user`-комнаты
+участников `conversationId`). Чтение `GET /chat/backlinks/count` и
+`GET /chat/backlinks` защищено двойным замком приватности: (1) проверка фичефлага
+и видимости целевой сущности (404 без оракула) и (2) SQL pre-filter по
+`CHAT_MEMBERSHIP_READER.readableConversationIds` зрителя (личные и закрытые чаты
+невидимы посторонним). Исторический бэкфилл: `pnpm --filter @nodus/api backlinks:backfill`.
+
 Избранное (#171, `favorites/`; ревизия 04.10): личные закладки-ссылки на
 сообщения («закладка, не копия» — контент живёт в оригинале, правки
 отражаются, удаление оригинала гасит закладку у всех владельцев — каскад

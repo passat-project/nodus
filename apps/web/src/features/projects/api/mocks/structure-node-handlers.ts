@@ -60,6 +60,30 @@ import { createIssues, formOfKind, updateIssues } from './node-form-rules.js';
 import { structureNodeMoveHandlers } from './structure-node-move-handlers.js';
 
 export const structureNodeHandlers = [
+  /** Компактное превью папки по id (`GET /api/v1/projects/nodes/:nodeId`, #1395):
+   *  скрытый проект или отсутствующая папка дают 404 без оракула. */
+  http.get('/api/v1/projects/nodes/:nodeId', ({ params }) => {
+    const node = findDemoNodeRow(String(params.nodeId));
+    if (!node) return nodeNotFound();
+    const project = findDemoProjectRow(node.projectId);
+    const actor = getMockActor();
+    if (!project || !canSeeProject(project, actor)) return nodeNotFound();
+    const kind = demoNodeKinds.find((k) => k.id === node.kindId) ?? null;
+    const parent = node.parentId ? findDemoNodeRow(node.parentId) : null;
+    const dto = projectNodeDto(node);
+    return HttpResponse.json({
+      id: node.id,
+      projectId: project.id,
+      projectName: project.name,
+      name: node.name,
+      code: dto.code ?? null,
+      kindName: kind?.name ?? null,
+      kindIcon: kind?.icon ?? null,
+      kindColor: kind?.color ?? null,
+      parentName: parent?.name ?? null,
+    });
+  }),
+
   http.get('/api/v1/projects/:id/structure', ({ params }) => {
     const row = findDemoProjectRow(String(params.id));
     const actor = getMockActor();

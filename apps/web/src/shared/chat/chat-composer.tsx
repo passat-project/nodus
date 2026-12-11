@@ -23,6 +23,7 @@ import { RichChatField, type RichChatFieldHandle } from './rich-chat-field.js';
 import { useComposerInputActions, useGrown } from './composer-input-utils.js';
 import { useSelectionPhase } from './selection-phase.js';
 import { EMPTY_DRAFT, useChatDrafts } from './chat-drafts.js';
+import { useResolvedComposerProjectId } from './entity-mentions-api.js';
 import { ComposerUrgentButton } from './composer-urgent.js';
 import { useComposerSendError } from './composer-errors.js';
 import { ComposerBanner } from './composer-banner.js';
@@ -85,6 +86,7 @@ export function ChatComposer({
   placeholder,
   focusId,
   conversationId,
+  projectId,
   typingThreadRootId = null,
   onSubmit,
   attachmentsEnabled: attachmentsEnabledProp = false,
@@ -112,6 +114,8 @@ export function ChatComposer({
   focusId: string;
   /** Беседа — для прыжка по клику на бар ответа. */
   conversationId?: string;
+  /** Текущий проект контекста — для приоритета в `++`/`@@` и окне «Ссылка» (#1395). */
+  projectId?: string;
   /** Печать В ТРЕДЕ (раунд 3): индикатор — шапка окна треда, не список бесед. */
   typingThreadRootId?: string | null;
   onSubmit: (submit: ComposerSubmit) => void;
@@ -165,6 +169,8 @@ export function ChatComposer({
   // и на моках, и вживую.
   const attachmentsEnabled = attachmentsEnabledProp;
 
+  const queryClient = useQueryClient();
+  const resolvedProjectId = useResolvedComposerProjectId(projectId, conversationId);
   const draft = useChatDrafts((s) => s.drafts[focusId] ?? EMPTY_DRAFT);
   const setText = useChatDrafts((s) => s.setText);
   const setRichText = useChatDrafts((s) => s.setRichText);
@@ -271,7 +277,6 @@ export function ChatComposer({
   // случая = «ушёл из беседы». Инвалидация списка — ТОЛЬКО после завершения
   // PUT: одновременный refetch обгонял PUT и приходил без метки (дефект
   // приёмки 25.09 «метка появляется только при выходе из модуля»).
-  const queryClient = useQueryClient();
   useEffect(() => {
     return () => {
       void flushDraftSync(focusId).then((sent) => {
@@ -483,26 +488,29 @@ export function ChatComposer({
               />
             ) : (
               <span data-composer-row="" className="flex items-end gap-0.5">
-                {attachmentsEnabled ? (
+                {leadingControl ? (
+                  leadingControl
+                ) : attachmentsEnabled || formattingEnabled ? (
                   <ComposerClipMenu
                     draftKey={focusId}
                     islandRef={islandRef}
                     align={align}
                     disabled={pending !== null}
                     conversationId={conversationId}
+                    projectId={resolvedProjectId}
+                    attachmentsEnabled={attachmentsEnabled}
+                    linkEnabled={formattingEnabled}
                     pollEnabled={
                       pollEnabled && typingThreadRootId === null && conversationId !== undefined
                     }
                   />
-                ) : leadingControl ? (
-                  leadingControl
                 ) : (
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon"
                     className={cn('shrink-0 text-muted-foreground', align)}
-                    // Хост запретил вложения: скрепка на месте, но выключена.
+                    // Хост запретил вложения и ссылки: скрепка на месте, но выключена.
                     aria-label={ui.chat.attachFile}
                     title={ui.chat.attachFile}
                     disabled
@@ -528,6 +536,7 @@ export function ChatComposer({
                   <RichChatField
                     focusId={focusId}
                     conversationId={conversationId}
+                    projectId={resolvedProjectId}
                     typingThreadRootId={typingThreadRootId}
                     value={draftMentions.length > 0 ? toWireText(text, draftMentions) : text}
                     onChange={(md, plain, caret) => {

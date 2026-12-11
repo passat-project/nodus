@@ -18,7 +18,7 @@ import type {
 import { ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 
-import { api } from '../../../shared/api-client.js';
+import { api, ApiError } from '../../../shared/api-client.js';
 import { projectsKeys } from '../../../shared/api/projects-list.js';
 import { applyServerTask } from '../../../shared/api/task-cache.js';
 import { invalidateAfterTaskMutation } from '../../../shared/api/task-invalidate.js';
@@ -55,7 +55,8 @@ export function useProjectsJournal(filters: ProjectJournalFilters) {
   });
 }
 
-/** Карточка проекта (деталь: поля, атрибуты, права). */
+/** Карточка проекта (деталь: поля, атрибуты, права). 404 не ретраится, чтобы
+ *  инлайн-ссылки на недоступные проекты не спамили повторными запросами (#1395). */
 export function useProjectDetail(id: string) {
   return useQuery({
     queryKey: projectsKeys.detail(id),
@@ -64,6 +65,7 @@ export function useProjectDetail(id: string) {
     // грузится новый — панель не мигает скелетоном (I4).
     placeholderData: keepPreviousData,
     enabled: id.length > 0,
+    retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 3,
   });
 }
 
