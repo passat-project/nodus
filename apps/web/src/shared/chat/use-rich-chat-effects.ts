@@ -3,6 +3,38 @@ import type { Editor } from '@tiptap/react';
 
 import { isTouchOrMobile } from '../lib/use-mobile.js';
 import { registerComposer, unregisterComposer } from './composer-focus.js';
+import type { useMentionAutocomplete } from './composer-mention-autocomplete.js';
+import type { detectEditorMentionQuery } from './rich-chat-keydown.js';
+
+/** Снимок состояния автокомплита людей и сущностей для стабильного обработчика клавиатуры Tiptap (#1395). */
+export interface RichChatMentionState {
+  open: boolean;
+  hit: ReturnType<typeof detectEditorMentionQuery>;
+  candidates: ReturnType<typeof useMentionAutocomplete>['candidates'];
+  active: number;
+  setActive: (i: number) => void;
+  entityOpen: boolean;
+  entityCount: number;
+  entityActive: number;
+  setEntityActive: (i: number) => void;
+  pickEntity: (i: number) => void;
+  dismissEntity: () => void;
+}
+
+/** Начальное пустое состояние `mentionRef` до первого рендера автокомплита. */
+export const EMPTY_RICH_CHAT_MENTION_STATE: RichChatMentionState = {
+  open: false,
+  hit: null,
+  candidates: [],
+  active: 0,
+  setActive: () => {},
+  entityOpen: false,
+  entityCount: 0,
+  entityActive: 0,
+  setEntityActive: () => {},
+  pickEntity: () => {},
+  dismissEntity: () => {},
+};
 
 export interface RichChatFieldHandle {
   /** Текущий экземпляр Tiptap-редактора (для внешней панели `Aa`). */

@@ -14,9 +14,11 @@ import {
 import { EntityMentionAutocompletePanel } from './entity-mention-autocomplete.js';
 import { buildEntityLinkPasteContent } from './rich-chat-entity-paste.js';
 import {
+  EMPTY_RICH_CHAT_MENTION_STATE,
   useRichChatEffects,
   type RichChatFieldHandle,
   type RichChatFieldProps,
+  type RichChatMentionState,
 } from './use-rich-chat-effects.js';
 import { useRichChatEntityMentions } from './use-rich-chat-entity-mentions.js';
 import {
@@ -89,31 +91,7 @@ export function RichChatField({
   callbacksRef.current = liveCallbacks;
 
   const pickMentionRef = useRef<(index: number) => void>(() => {});
-  const mentionRef = useRef<{
-    open: boolean;
-    hit: ReturnType<typeof detectEditorMentionQuery>;
-    candidates: ReturnType<typeof useMentionAutocomplete>['candidates'];
-    active: number;
-    setActive: (i: number) => void;
-    entityOpen: boolean;
-    entityCount: number;
-    entityActive: number;
-    setEntityActive: (i: number) => void;
-    pickEntity: (i: number) => void;
-    dismissEntity: () => void;
-  }>({
-    open: false,
-    hit: null,
-    candidates: [],
-    active: 0,
-    setActive: () => {},
-    entityOpen: false,
-    entityCount: 0,
-    entityActive: 0,
-    setEntityActive: () => {},
-    pickEntity: () => {},
-    dismissEntity: () => {},
-  });
+  const mentionRef = useRef<RichChatMentionState>(EMPTY_RICH_CHAT_MENTION_STATE);
 
   const extensions = useMemo(
     () => createRichTextExtensions({ profile: 'chat', placeholder }),
