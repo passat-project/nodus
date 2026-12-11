@@ -162,7 +162,7 @@ export function mediaAndUploadTick() {
   const bot = pickRandom(w.bots);
 
   if (Math.random() < 0.7 && w.adminId) {
-    if (!cachedAvatarUrl || Date.now() - cachedAvatarAt > 60_000) {
+    if (cachedAvatarAt === 0 || Date.now() - cachedAvatarAt > 60_000) {
       const uRes = http.get(`${API}/api/v1/directory/users/${w.adminId}`, {
         headers: buildAuthHeaders(bot),
         tags: { op: 'media_user_profile' },
