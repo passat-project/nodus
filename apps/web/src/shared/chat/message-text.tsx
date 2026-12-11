@@ -44,8 +44,11 @@ function linkifyPortalUrisInMarkdown(markdown: string): string {
 
 /**
  * Рендерит массив сегментов `parseEntityTokens` в виде инлайн-узлов:
- * зарегистрированные сущности заменяются компонентом из `linkPreviewFor`,
- * а текстовые куски и незарегистрированные ссылки передаются в `renderText`.
+ * подряд идущие `entity`-токены из одного URL (одинаковый `raw`, например стек
+ * `?cards=project:...,task:...`) обрабатываются группой — если среди них есть
+ * хотя бы один зарегистрированный вид (`linkPreviewFor`), выводятся только
+ * зарегистрированные инлайн-ссылки через пробел (единообразно с `renderAutoLink`),
+ * иначе остаётся исходный URL через `renderText`.
  */
 function renderEntityTokens(
   tokens: EntityTokenSegment[],
@@ -54,34 +57,43 @@ function renderEntityTokens(
   passive = false,
 ): ReactNode[] {
   const nodes: ReactNode[] = [];
-  let lastRawFallback: string | null = null;
 
-  tokens.forEach((token, idx) => {
-    const key = `${keyPrefix}:${idx}`;
+  for (let i = 0; i < tokens.length;) {
+    const token = tokens[i]!;
+    const key = `${keyPrefix}:${i}`;
     if (token.kind === 'text') {
-      lastRawFallback = null;
       nodes.push(<Fragment key={key}>{renderText(token.value, key)}</Fragment>);
-      return;
+      i += 1;
+      continue;
     }
 
-    const Preview = linkPreviewFor(token.entity);
-    if (Preview) {
-      lastRawFallback = null;
-      // Если в одном ?cards=a:1,b:2 подряд две сущности — разделяем их пробелом.
-      const prev = tokens[idx - 1];
-      if (prev?.kind === 'entity' && linkPreviewFor(prev.entity)) {
-        nodes.push(<Fragment key={`${key}:sep`}> </Fragment>);
+    // Собираем всю группу entity-сегментов, порождённых одним исходным URL (`raw`).
+    const group: Array<Extract<EntityTokenSegment, { kind: 'entity' }>> = [token];
+    let j = i + 1;
+    while (j < tokens.length) {
+      const next = tokens[j]!;
+      if (next.kind === 'entity' && next.raw === token.raw) {
+        group.push(next);
+        j += 1;
+      } else {
+        break;
       }
-      nodes.push(<Preview key={key} id={token.id} passive={passive} />);
-      return;
     }
 
-    // Незарегистрированный вид сущности остаётся исходным URL (без дублирования при стеке).
-    if (token.raw !== lastRawFallback) {
-      lastRawFallback = token.raw;
+    const known = group.filter((item) => linkPreviewFor(item.entity) !== undefined);
+    if (known.length > 0) {
+      known.forEach((item, idx) => {
+        const Preview = linkPreviewFor(item.entity);
+        if (!Preview) return;
+        const itemKey = `${key}:${idx}`;
+        if (idx > 0) nodes.push(<Fragment key={`${itemKey}:sep`}> </Fragment>);
+        nodes.push(<Preview key={itemKey} id={item.id} passive={passive} />);
+      });
+    } else {
       nodes.push(<Fragment key={key}>{renderText(token.raw, key)}</Fragment>);
     }
-  });
+    i = j;
+  }
 
   return nodes;
 }

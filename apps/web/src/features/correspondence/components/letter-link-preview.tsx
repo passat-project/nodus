@@ -16,7 +16,7 @@ import { useLetterDetail } from '../api/letters-queries.js';
 import { letterNumber, letterSubject } from '../lib/letter-format.js';
 
 /** Карточка-сводка письма в `HoverCard` при наведении на инлайн-ссылку (#1412). */
-function LetterHoverPreview({ letter }: { letter: LetterDetail }) {
+export function LetterHoverPreview({ letter }: { letter: LetterDetail }) {
   const typeColor = letter.type?.color ?? 'neutral';
   const typeIcon = letter.type?.icon;
 

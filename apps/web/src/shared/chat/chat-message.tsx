@@ -336,8 +336,8 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               <PollMessageBody message={message} mine={mine} disabled={reactionsHidden} />
             ) : null}
             {/* Текст + мета: MetaGhost (призрак в потоке — ширина карточки
-                всегда вмещает метку); при entity/OG-карточках призрак и
-                булавка не рисуются — мета строкой ПОД карточками (#238). */}
+                всегда вмещает метку); при OG-карточке призрак и булавка не
+                рисуются — мета строкой ПОД карточкой (#238). */}
             {message.poll ? null : (
               <span
                 className={cn(

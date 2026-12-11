@@ -132,5 +132,14 @@ describe('Автолинк http(s)-ссылок (#212 ревизия: ссылк
 
     const { container: feedC } = render(<InlineEntityText text={`Смотри ${url}, ок`} />);
     expect(feedC.textContent).toBe('Смотри Задача #5577, ок');
+
+    // Смешанный стек карточек (?cards=unregistered:...,demo_task:...): сырой URL не дублируется.
+    const mixedUrl = `https://nodus.by/projects?cards=project:11111111-1111-4111-8111-111111111111,demo_task:${taskId}`;
+    const { container: mixedPlain } = render(<MessageText text={`Стек ${mixedUrl} готов`} />);
+    expect(mixedPlain.textContent).toBe('Стек Задача #5577 готов');
+    expect(mixedPlain.textContent).not.toContain('https://nodus.by');
+
+    const { container: mixedFeed } = render(<InlineEntityText text={`Стек ${mixedUrl} готов`} />);
+    expect(mixedFeed.textContent).toBe('Стек Задача #5577 готов');
   });
 });

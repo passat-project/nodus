@@ -15,7 +15,7 @@ vi.mock('../api/tasks-api.js', () => ({
   useTaskDetail: (id: string) => mocks.useTaskDetail(id),
 }));
 
-import { TaskLinkPreview } from './task-link-preview.js';
+import { TaskHoverPreview, TaskLinkPreview } from './task-link-preview.js';
 
 /** Превью ссылки на задачу в чате (#645): состав карточки, клик, недоступность. */
 
@@ -101,5 +101,41 @@ describe('TaskLinkPreview (инлайн-ссылка #645, #1412)', () => {
 
     expect(container.textContent).toBe('');
     expect(container.querySelector('[data-slot="entity-inline-skeleton"]')).not.toBeNull();
+  });
+
+  it('режим passive рендерит нейтральный span без ссылки, а Ctrl-клик не вызывает openCard', () => {
+    mockTask({ data: taskFixture() });
+    const { container } = render(<TaskLinkPreview id={TASK} passive />);
+    expect(container.querySelector('[data-slot="entity-inline-passive"]')).not.toBeNull();
+    expect(screen.queryByRole('link')).toBeNull();
+
+    cleanup();
+    render(<TaskLinkPreview id={TASK} />);
+    fireEvent.click(screen.getByRole('link', { name: 'Подготовить раздел АР стадии П' }), {
+      ctrlKey: true,
+    });
+    expect(mocks.openCard).not.toHaveBeenCalled();
+  });
+
+  it('TaskHoverPreview отображает номер, тип, стадию, ответственного, приоритет и просрочку', () => {
+    render(<TaskHoverPreview task={taskFixture({ priority: 'high' })} />);
+    expect(screen.getByText('Подготовить раздел АР стадии П')).toBeTruthy();
+    expect(screen.getByText('№ 125')).toBeTruthy();
+    expect(screen.getByText('Поручение')).toBeTruthy();
+    expect(screen.getByText('В работе')).toBeTruthy();
+    expect(screen.getByText('Александр Климович')).toBeTruthy();
+    expect(screen.getByText('Высокий')).toBeTruthy();
+
+    cleanup();
+    render(
+      <TaskHoverPreview
+        task={taskFixture({
+          priority: 'urgent',
+          deadline: new Date(Date.now() - 86_400_000).toISOString(),
+        })}
+      />,
+    );
+    expect(screen.getByText('Срочный')).toBeTruthy();
+    expect(screen.getByText('Просрочена')).toBeTruthy();
   });
 });

@@ -22,7 +22,7 @@ import { useTaskDetail } from '../api/tasks-api.js';
 
 /** Карточка-сводка задачи в `HoverCard` при наведении на инлайн-ссылку (#1412):
  *  показывает полные метаданные без перегрузки самого сообщения и без обрезки подписей. */
-function TaskHoverPreview({ task }: { task: TaskDetail }) {
+export function TaskHoverPreview({ task }: { task: TaskDetail }) {
   const overdue =
     task.deadline !== null &&
     isOpenState(task.stage.systemState) &&
