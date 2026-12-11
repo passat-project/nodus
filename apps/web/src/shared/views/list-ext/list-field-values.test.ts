@@ -145,6 +145,31 @@ describe('letterRowValue — сырые ключи групп писем', () =>
     const noDates = { ...letter, sentAt: null, theirDate: undefined } as unknown as LetterListItem;
     expect(letterRowValue(noDates, 'sentAt')).toBeNull();
   });
+
+  it('системные даты письма — ключами групп: дата без UTC-сдвига, sentAt — день компании', () => {
+    const dated = {
+      ...letter,
+      regDate: '2026-10-05',
+      responseDeadline: '2026-10-20',
+      sentAt: '2026-10-25T21:30:00.000Z',
+    } as unknown as LetterListItem;
+    expect(letterRowValue(dated, 'regDate')).toBe('2026-10-05');
+    expect(letterRowValue(dated, 'deadline')).toBe('2026-10-20');
+    expect(letterRowValue(dated, 'sentAt')).toBe('2026-10-26');
+  });
+
+  it('пустые системные даты письма — null (группа «Без значения»)', () => {
+    const empty = {
+      ...letter,
+      regDate: null,
+      responseDeadline: null,
+      sentAt: null,
+      theirDate: null,
+    } as unknown as LetterListItem;
+    expect(letterRowValue(empty, 'regDate')).toBeNull();
+    expect(letterRowValue(empty, 'deadline')).toBeNull();
+    expect(letterRowValue(empty, 'sentAt')).toBeNull();
+  });
 });
 
 describe('folderRowValue и registryRowValue — день компании (#1337)', () => {

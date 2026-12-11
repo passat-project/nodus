@@ -137,7 +137,7 @@ export function FilterCombobox({
         onInteractOutside={(e) => {
           if (anchorRef.current?.contains(e.target as Node)) e.preventDefault();
         }}
-        className="max-h-[min(16rem,var(--radix-popover-content-available-height))] w-(--radix-popover-anchor-width) overflow-y-auto p-1"
+        className="max-h-[min(21.25rem,var(--radix-popover-content-available-height))] w-(--radix-popover-anchor-width) overflow-y-auto overscroll-contain p-1"
       >
         {filtered.length === 0 ? (
           <p className="px-2 py-3 text-center text-xs text-muted-foreground">

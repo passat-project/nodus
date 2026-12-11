@@ -49,4 +49,14 @@ describe('useGroupKeyLabeler — перевод ISO-момента в день �
     expect(result.current('deadline', '2026-10-25T02:30:00.000Z')).toBe('2026-10-24');
     expect(result.current(`cf.${CF_DATETIME_ID}`, '2026-10-25T02:30:00.000Z')).toBe('2026-10-24');
   });
+
+  it('подписи групп письма: даты и «Без значения» (#1355)', () => {
+    const { result } = renderHook(() => useGroupKeyLabeler('letter', []));
+    expect(result.current('regDate', '2026-10-05')).toBe('2026-10-05');
+    expect(result.current('deadline', '2026-10-20')).toBe('2026-10-20');
+    // sentAt — момент: день компании (21:30Z = следующий день в Минске).
+    expect(result.current('sentAt', '2026-10-25T21:30:00.000Z')).toBe('2026-10-26');
+    // Пустой ключ — пустая подпись, потребитель подставит «Без значения».
+    expect(result.current('deadline', null)).toBe('');
+  });
 });
