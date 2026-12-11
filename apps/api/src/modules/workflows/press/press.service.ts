@@ -197,6 +197,24 @@ export class PressService {
           ? 1
           : Math.min(config.quorum.count, total);
     if (pressed < required) {
+      // В последовательном сборе (`sequential`) ход переходит к следующему
+      // ожидающему участнику — отправляем ему адресное уведомление (#1416).
+      if (config.order === 'sequential' && !broadcast) {
+        const nextWaiting = [...round.entries]
+          .sort((a, b) => a.order - b.order)
+          .find(
+            (item) =>
+              item.userId !== user.id && (item.state === 'waiting' || item.state === 'returned'),
+          );
+        if (nextWaiting) {
+          await host.events.started(tx, record, {
+            transitionName: round.transitionName,
+            participantIds: [nextWaiting.userId],
+            broadcast: false,
+            actorId: user.id,
+          });
+        }
+      }
       return this.rounds.viewForRecord(category, recordId, round.stageId, user.id, canManage, tx);
     }
 

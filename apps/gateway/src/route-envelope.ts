@@ -381,9 +381,10 @@ function routeStickerEvent(
 }
 
 /**
- * `audience` и `deciderIds` — служебные поля адресации (task.*): клиенту не
- * нужно и может раскрывать лишнее (кто ещё установил чужой личный пак,
- * текущий состав задачи, кто ещё ждёт решения — #433). Доменные составы
+ * `audience`, `deciderIds`, `participantIds`, `roleActionUserIds`, `awaitingUserIds`
+ * — служебные поля адресации событий (`task.*`, `project.*`): клиенту не нужны и
+ * могут раскрывать лишнее (кто ещё установил чужой личный пак, текущий состав задачи,
+ * кто ещё ждёт решения или ручной кнопки — #433, #1416). Доменные составы
  * (`memberIds`/`userIds` событий беседы) — данные события, их видят и так.
  */
 function withoutAudience(
@@ -394,7 +395,9 @@ function withoutAudience(
     !('audience' in payload) &&
     !('deciderIds' in payload) &&
     !('participantIds' in payload) &&
-    !('realtimeBroadcast' in payload)
+    !('realtimeBroadcast' in payload) &&
+    !('roleActionUserIds' in payload) &&
+    !('awaitingUserIds' in payload)
   ) {
     return envelope;
   }
@@ -405,6 +408,9 @@ function withoutAudience(
   delete visible.participantIds;
   // #465: служебный флаг широковещательной рассылки корреспонденции.
   delete visible.realtimeBroadcast;
+  // #1416: списки получателей уведомлений о передаче хода — не утекают в WS клиентам.
+  delete visible.roleActionUserIds;
+  delete visible.awaitingUserIds;
   return { ...envelope, payload: visible };
 }
 

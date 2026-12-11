@@ -18,6 +18,7 @@ import {
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useLetterCounters } from '../../shared/api/letters-counters.js';
+import { useProjectCounters } from '../../shared/api/projects-counters.js';
 import { useTaskCounters } from '../../shared/api/tasks-counters.js';
 import { useChatUnreadSummary } from '../../shared/chat/chat-queries.js';
 import { useAuthStore } from '../../shared/auth-store.js';
@@ -67,6 +68,7 @@ export function NodeRail() {
   const { data: unreadSummary } = useChatUnreadSummary();
   const { data: letterCounters } = useLetterCounters();
   const { data: taskCounters } = useTaskCounters();
+  const { data: projectCounters } = useProjectCounters();
 
   const personal = useUiPrefsStore((s) => s.personal);
   const applyNav = useUiPrefsStore((s) => s.applyNav);
@@ -107,26 +109,33 @@ export function NodeRail() {
   }
 
   const badges = (m: NavModuleDef): number | undefined => {
-    // Задачи (#438): задачи, требующие моего действия прямо сейчас (1:1 с «Моими действиями»).
+    // Число для режима настройки порядка рейки (в обычном режиме рисуется PriorityCountBadge).
     if (m.badge === 'tasks') {
-      const n = taskCounters?.actionRequired ?? 0;
+      const n = totalUnreadBuckets(taskCounters?.buckets);
       return n || undefined;
     }
-    // Корреспонденция (#465): письма, требующие моего действия (единый SQL с пресетом).
     if (m.badge === 'letters') {
-      const n = letterCounters?.actionRequired ?? 0;
+      const n = totalUnreadBuckets(letterCounters?.buckets);
+      return n || undefined;
+    }
+    if (m.badge === 'projects') {
+      const n = totalUnreadBuckets(projectCounters?.buckets);
       return n || undefined;
     }
     if (m.badge === 'chat') {
-      // Дедуплицированный итог по всем беседам (#409, #456) для режима настройки рейки.
       const n = totalUnreadBuckets(unreadSummary?.total);
       return n || undefined;
     }
     return undefined;
   };
-  /** Приоритетный счётчик `UnreadBuckets` на левой рейке для модуля «Мессенджер» (#456). */
-  const unreadOf = (m: NavModuleDef): UnreadBuckets | undefined =>
-    m.badge === 'chat' ? unreadSummary?.total : undefined;
+  /** Единый 4-уровневый счётчик `UnreadBuckets` на левой рейке для всех рабочих модулей (#1416). */
+  const unreadOf = (m: NavModuleDef): UnreadBuckets | undefined => {
+    if (m.badge === 'chat') return unreadSummary?.total;
+    if (m.badge === 'tasks') return taskCounters?.buckets;
+    if (m.badge === 'letters') return letterCounters?.buckets;
+    if (m.badge === 'projects') return projectCounters?.buckets;
+    return undefined;
+  };
 
   const isActive = (m: NavModuleDef) => (m.exact ? pathname === m.to : pathname.startsWith(m.to));
   const remeasure = () => window.dispatchEvent(new Event(CIRCUIT_REMEASURE));

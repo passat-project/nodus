@@ -76,6 +76,12 @@ export const notificationKindSchema = z.enum([
   /** Правило отключилось само после серии сбоев (#448): владельцу правила —
    *  проверьте журнал и включите снова. Источник — маршрут (`workflow`). */
   'rule_disabled',
+  /** Задача перешла на стадию, где ждут действия по роли сотрудника (#1416). */
+  'task.stage_action',
+  /** Проект перешёл на стадию, ожидающую ручной кнопки руководства (#1416). */
+  'project.action_required',
+  /** Стадия проекта сменилась автоматически по схеме (#1416, низкий приоритет). */
+  'project.stage_changed',
 ]);
 export type NotificationKind = z.infer<typeof notificationKindSchema>;
 

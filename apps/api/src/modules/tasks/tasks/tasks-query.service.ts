@@ -23,6 +23,7 @@ import { DomainException } from '../../../core/errors/domain-exception.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
 import { actorRoles, taskAccess } from '../access/task-access.js';
+import { TaskProjectRights } from '../access/task-project-rights.js';
 import { ViewerResolver, visibleTasksWhere, type Viewer } from '../access/task-visibility.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { NODE_REF_READER, type NodeRefReader } from '../../projects/ports/node-ref-reader.port.js';
@@ -88,6 +89,7 @@ export class TasksQueryService {
     @Optional() @Inject(REGISTRY_READER) private readonly registries?: RegistryReader,
     @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
     @Optional() @Inject(NODE_REF_READER) private readonly nodeRefs?: NodeRefReader,
+    @Optional() private readonly projectRights?: TaskProjectRights,
   ) {}
 
   viewer(user: Pick<AuthUser, 'id' | 'permissions'>): Promise<Viewer> {
@@ -141,13 +143,9 @@ export class TasksQueryService {
     const me = user.id;
     const order = this.order(q);
     const modeWhere = taskModeWhere(viewer, me, q);
-    if (q.role === 'decider') {
-      modeWhere.push({ id: { in: [...(viewer.deciderTaskIds ?? [])] } });
-    }
+    if (q.role === 'decider') modeWhere.push({ id: { in: [...(viewer.deciderTaskIds ?? [])] } });
     const { rows, sortKeys } = await this.reads.list(
-      {
-        AND: [...modeWhere, ...this.reads.feedFilters(q, me, new Date())],
-      },
+      { AND: [...modeWhere, ...this.reads.feedFilters(q, me, new Date())] },
       order,
       q.limit,
       me,
@@ -214,8 +212,12 @@ export class TasksQueryService {
         })
       ).map((definition) => definition.id),
     );
-    // Право пути — часть `canEdit` замка (Р10): без него PATCH даст 403.
-    const access = taskAccess(actorRoles(row, user.id), user.permissions);
+    // Право пути — часть `canEdit` замка (Р10): учитываем права руководства проекта (#1416).
+    const baseRoles = actorRoles(row, user.id);
+    const roles = this.projectRights
+      ? await this.projectRights.supplement(baseRoles, user.id, row.projectId)
+      : baseRoles;
+    const access = taskAccess(roles, user.permissions);
     const lockKeys = detailLockKeys(row.fieldLocks, boundFieldIds);
     const refs = await this.mapper.refs([
       ...this.mapper.userIdsOf([row, ...children]),
@@ -224,7 +226,6 @@ export class TasksQueryService {
       ...detailLockUserIds(row.fieldLocks, lockKeys),
     ]);
     const catalog = await this.mapper.catalogOf([row, ...children]);
-    // Проект задачи — ссылка видна только участнику секретного (Т1).
     const projectRefs = await this.projectsRefsFor(user, [row, ...children]);
     const cardConfig = normalizeTypeConfig(type?.config);
     const visibleProjectId = row.projectId && projectRefs.has(row.projectId) ? row.projectId : null;
@@ -242,27 +243,21 @@ export class TasksQueryService {
       defaultTabs,
     };
     const origin = [
-      // Узлы чата строятся только при чтении (по правам смотрящего); старые
-      // снимки в origin, если есть, не отдаются (security-гейт #37, р.3).
+      // Узлы чата строятся только при чтении (по правам смотрящего, security-гейт #37).
       ...((full.origin as TaskChainNode[] | null) ?? []).filter((n) => n.kind !== 'chat_message'),
       ...(full.source === 'chat_message' && full.sourceId
         ? [await this.messageNode(full.sourceId, user.id)]
         : []),
     ];
-    // Один stateFor/снапшот на родителя и подзадач, ссылки — по эффективным
-    // значениям (формула типа не лежит в строке): иначе fx есть, а имя
-    // ссылки — «Запись недоступна».
-    const withFormulas = await withFormulaState(
+    const [withFormulasParent, ...withFormulasChildren] = await withFormulaState(
       this.formulas,
       [row, ...children].map((item) => this.mapper.toListItem(item, refs, catalog, projectRefs)),
       { registry: this.customFields, actor: user },
     );
-    const [withFormulasParent, ...withFormulasChildren] = withFormulas;
     const stageReadOnlyKeys = (catalog.stages.get(row.stageId)?.readOnlyFields ?? []).filter(
-      (key) => {
-        if (!isLockableKey(key)) return false;
-        const cfId = customFieldIdOfKey(key);
-        return cfId === null || boundFieldIds.has(cfId);
+      (k) => {
+        const cfId = customFieldIdOfKey(k);
+        return isLockableKey(k) && (cfId === null || boundFieldIds.has(cfId));
       },
     );
     const visibleNodeId = visibleProjectId ? row.nodeId : null;
@@ -299,30 +294,24 @@ export class TasksQueryService {
       completedAt: full.completedAt?.toISOString() ?? null,
       customFieldRefs: withFormulasParent?.customFieldRefs ?? [],
       layout,
-      // Замки записи (#496, Р10): кто и почему закрепил, `canEdit` по
-      // правилу замка без причины (окно причины решает клиент).
+      // Замки записи (#496, Р10): кто и почему закрепил, `canEdit` по правилу замка.
       fieldLocks: detailFieldLocks(
         row.fieldLocks,
         lockKeys,
         user,
         row.creatorId,
         access.canEdit,
-        (userId) => this.mapper.ref(refs, userId),
+        (uid) => this.mapper.ref(refs, uid),
       ),
       ...(stageReadOnlyKeys.length > 0 ? { stageReadOnlyKeys } : {}),
-      ...(visibleNodeId && nodeRefInfo
-        ? { nodeRef: { id: nodeRefInfo.id, name: nodeRefInfo.name } }
-        : { nodeRef: null }),
+      nodeRef: visibleNodeId && nodeRefInfo ? { id: nodeRefInfo.id, name: nodeRefInfo.name } : null,
       access,
       press: await this.press.viewForRecord('task', full.id, full.stageId, user.id, access.canEdit),
       createdAt: full.createdAt.toISOString(),
     };
   }
 
-  /** Узел «сообщение чата» цепочки — по правам СМОТРЯЩЕГО: участник беседы
-   *  видит её название и выдержку, остальные — нейтральную заглушку (снимок
-   *  не хранится в задаче — иначе «В задачу» пересылал бы закрытую беседу
-   *  исполнителю вне неё; security-гейт #37, р.2). */
+  /** Узел «сообщение чата» цепочки — по правам смотрящего (security-гейт #37). */
   private async messageNode(messageId: string, viewerId: string): Promise<TaskChainNode> {
     const snap = await this.messages.snapshot(messageId, viewerId);
     if (!snap) return { kind: 'chat_message', ref: 'Чат', label: 'Сообщение чата' };

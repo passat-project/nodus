@@ -111,7 +111,10 @@ describe('letter-journal-sql (#465)', () => {
     ).toContain('FALSE');
     expect(presetSql('mine', { ...base, box: 'incoming' }).sql).toContain('addressee_id');
     expect(presetSql('mine', { ...base, box: 'outgoing' }).sql).toContain('created_by');
-    expect(presetSql('overdue', base).sql).toContain('response_deadline <');
+    const overdueSql = presetSql('overdue', base).sql;
+    expect(overdueSql).toContain('response_deadline <');
+    expect(overdueSql).toContain('executor_id');
+    expect(overdueSql).toContain('resolver_id');
     expect(presetSql('confidential', base).sql).toContain('confidential = true');
     expect(presetSql('closed_unregistered', base).sql).toContain("system_state = 'closed'");
     expect(presetSql('closed_unregistered', { ...base, canRegister: false }).sql).toContain(

@@ -111,4 +111,20 @@ describe('actionHistoryRows — нажатия действий в «Истор�
       ]),
     ).toEqual([]);
   });
+
+  it('правка закреплённого поля с lockReason попадает в «Историю» задачи (#1416)', () => {
+    const [row] = actionHistoryRows([
+      item({
+        id: 'l1',
+        type: TASK_EVENTS.UPDATED,
+        payload: { fields: ['deadline'], lockReason: 'Перенос по письму заказчика' },
+      }),
+    ]);
+    expect(row).toEqual({
+      id: 'l1',
+      text: `${ui.tasks.historyLockedChange}: Перенос по письму заказчика`,
+      at: '2026-11-16T10:00:00.000Z',
+      actor: 'Администратор',
+    });
+  });
 });

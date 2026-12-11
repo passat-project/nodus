@@ -5,6 +5,8 @@ import { ui } from '@nodus/contracts';
 import { ProjectsPage } from '../features/projects/pages/projects-page.js';
 import { TasksPage } from '../features/tasks/pages/tasks-page.js';
 import { useModuleEnabled } from '../shared/api/module-available.js';
+import { useProjectCounters } from '../shared/api/projects-counters.js';
+import { useTaskCounters } from '../shared/api/tasks-counters.js';
 import { useIsMobile } from '../shared/lib/use-mobile.js';
 import { MobileTabPager, type MobileTabItem } from '../shared/ui/entity-card/mobile-tab-pager.js';
 
@@ -27,6 +29,8 @@ function MobileTasksProjectsPager({
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as { mobileTab?: unknown };
   const [overlayHost, setOverlayHost] = useState<HTMLDivElement | null>(null);
+  const { data: taskCounters } = useTaskCounters();
+  const { data: projectCounters } = useProjectCounters();
 
   const active: TasksProjectsTab =
     search.mobileTab === 'projects'
@@ -37,10 +41,10 @@ function MobileTasksProjectsPager({
 
   const tabs = useMemo<MobileTabItem[]>(
     () => [
-      { id: 'tasks', label: ui.nav.tasks },
-      { id: 'projects', label: ui.nav.projects },
+      { id: 'tasks', label: ui.nav.tasks, unread: taskCounters?.buckets },
+      { id: 'projects', label: ui.nav.projects, unread: projectCounters?.buckets },
     ],
-    [],
+    [taskCounters?.buckets, projectCounters?.buckets],
   );
 
   return (

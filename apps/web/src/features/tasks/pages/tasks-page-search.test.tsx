@@ -41,6 +41,9 @@ vi.mock('../../../shared/lib/use-debounced-value.js', () => ({
   useDebouncedValue: (value: string) => value,
 }));
 vi.mock('../../../shared/api/task-stages.js', () => ({ useTaskStages: () => ({ data: [] }) }));
+vi.mock('../../../shared/api/tasks-counters.js', () => ({
+  useTaskCounters: () => ({ data: undefined }),
+}));
 vi.mock('../../../shared/api/projects-available.js', () => ({ projectsAvailable: () => true }));
 vi.mock('../../../shared/views/task-card-fields.js', () => ({ useTaskCardFields: () => [] }));
 vi.mock('../../../shared/views/task-filter-fields.js', () => ({

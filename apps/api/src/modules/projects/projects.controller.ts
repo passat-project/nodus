@@ -28,6 +28,7 @@ import {
   listProjectsQuerySchema,
   paginatedSchema,
   projectDetailSchema,
+  projectCountersSchema,
   projectHistoryEntrySchema,
   projectListItemSchema,
   projectSecretPreviewSchema,
@@ -40,6 +41,7 @@ import {
   type FormulaResponse,
   type ListProjectsQuery,
   type Paginated,
+  type ProjectCounters,
   type ProjectDetail,
   type ProjectHistoryEntry,
   type ProjectListItem,
@@ -56,6 +58,7 @@ import { ApiErrors } from '../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe.js';
 import { ProjectLifecycleService } from './project-lifecycle.service.js';
+import { ProjectCountersService } from './holders/project-counters.service.js';
 import { ProjectFormulaService } from './project-formula.service.js';
 import { ProjectsQueryService } from './projects-query.service.js';
 import { ProjectsService } from './projects.service.js';
@@ -80,7 +83,31 @@ export class ProjectsController {
     private readonly projects: ProjectsService,
     private readonly lifecycle: ProjectLifecycleService,
     private readonly formulas: ProjectFormulaService,
+    private readonly countersService: ProjectCountersService,
   ) {}
+
+  @Get('counters')
+  @ApiOperation({
+    summary: 'Счётчики раздела «Проекты» для левой рейки (ручные кнопки и автосмены, #1416)',
+  })
+  @ApiOkResponse({ standardSchema: projectCountersSchema })
+  @ApiErrors(401)
+  counters(@GetUser() user: AuthUser): Promise<ProjectCounters> {
+    return this.countersService.counters(user);
+  }
+
+  @Post(':id/view')
+  @HttpCode(204)
+  @ApiOperation({
+    summary: 'Отметить проект просмотренным (гасит серую точку автосмены стадии, #1416)',
+  })
+  @ApiErrors(400, 401, 404)
+  markViewed(
+    @Param('id', new ZodValidationPipe(idParamSchema)) id: string,
+    @GetUser() user: AuthUser,
+  ): Promise<void> {
+    return this.countersService.markViewed(user, id);
+  }
 
   @Get()
   @ApiOperation({

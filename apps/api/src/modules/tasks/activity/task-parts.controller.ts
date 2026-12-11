@@ -44,6 +44,7 @@ import { ApiErrors } from '../../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../../core/pipes/zod-validation.pipe.js';
 import { ChecklistService } from '../checklist/checklist.service.js';
+import { TaskCountersService } from '../holders/task-counters.service.js';
 import { ParticipantsService } from '../participants/participants.service.js';
 import { HistoryService } from './history.service.js';
 import { RelationsService } from './relations.service.js';
@@ -63,7 +64,16 @@ export class TaskPartsController {
     private readonly relations: RelationsService,
     private readonly results: ResultsService,
     private readonly history: HistoryService,
+    private readonly counters: TaskCountersService,
   ) {}
+
+  @Post('view')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Отметить задачу просмотренной (гасит серую точку наблюдателя, #1416)' })
+  @ApiErrors(400, 401, 404)
+  markViewed(@GetUser() user: AuthUser, @Param('id', uuid) id: string): Promise<void> {
+    return this.counters.markViewed(user, id);
+  }
 
   @Post('participants')
   @Audit({ action: 'task.participant_add', entity: 'task' })

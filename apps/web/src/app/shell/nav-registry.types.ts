@@ -34,7 +34,7 @@ export interface NavModuleDef {
   /** Страница раздела (`app/page-imports.ts`): её чанк грузится заранее. */
   page: PageImportKey;
   /** Источник счётчика-значка (считается в рейке по живым данным). */
-  badge?: 'tasks' | 'letters' | 'chat';
+  badge?: 'tasks' | 'letters' | 'projects' | 'chat';
   /** Окно-сплит (мессенджер, Автоматизация, База знаний). */
   splitWindow?: boolean;
   /** `false` — техническая страница вне левой рейки (Настройки портала, #558). */

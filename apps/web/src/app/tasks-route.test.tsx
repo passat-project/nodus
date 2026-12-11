@@ -23,6 +23,14 @@ vi.mock('../shared/api/module-available.js', () => ({
   useModuleEnabled: () => mocks.projectsEnabled,
 }));
 
+vi.mock('../shared/api/tasks-counters.js', () => ({
+  useTaskCounters: () => ({ data: undefined }),
+}));
+
+vi.mock('../shared/api/projects-counters.js', () => ({
+  useProjectCounters: () => ({ data: undefined }),
+}));
+
 vi.mock('../features/tasks/pages/tasks-page.js', () => ({
   TasksPage: ({
     isActiveTab,

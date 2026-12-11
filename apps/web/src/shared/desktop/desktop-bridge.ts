@@ -5,6 +5,8 @@ import {
   downloadStartedEventSchema,
   openConversationEventSchema,
   openLetterEventSchema,
+  openProjectEventSchema,
+  openTaskEventSchema,
   openUrlEventSchema,
   popupDiagnosticSchema,
   popupPayloadSchema,
@@ -16,6 +18,8 @@ import {
   systemActivityEventSchema,
   type OpenConversationEvent,
   type OpenLetterEvent,
+  type OpenProjectEvent,
+  type OpenTaskEvent,
   type OpenUrlEvent,
   type PopupReplyEvent,
   type ShellUpdateState,
@@ -215,6 +219,8 @@ export function bindDesktopShellEvents(handlers: {
   onPopupReply: (payload: PopupReplyEvent) => void;
   onOpenConversation: (payload: OpenConversationEvent) => void;
   onOpenLetter: (payload: OpenLetterEvent) => void;
+  onOpenTask?: (payload: OpenTaskEvent) => void;
+  onOpenProject?: (payload: OpenProjectEvent) => void;
   /** Адрес портала из глубокого входа `nodus://open?url=…` (#1126). */
   onOpenUrl: (payload: OpenUrlEvent) => void;
 }): () => void {
@@ -227,6 +233,19 @@ export function bindDesktopShellEvents(handlers: {
     ),
     // Клик по попапу «Поступило письмо» (#618) — карточка письма.
     onDesktopEvent(DESKTOP_BRIDGE_EVENTS.openLetter, openLetterEventSchema, handlers.onOpenLetter),
+    // Клик по попапу задачи или проекта (#1416) — карточка сущности.
+    ...(handlers.onOpenTask
+      ? [onDesktopEvent(DESKTOP_BRIDGE_EVENTS.openTask, openTaskEventSchema, handlers.onOpenTask)]
+      : []),
+    ...(handlers.onOpenProject
+      ? [
+          onDesktopEvent(
+            DESKTOP_BRIDGE_EVENTS.openProject,
+            openProjectEventSchema,
+            handlers.onOpenProject,
+          ),
+        ]
+      : []),
     // Ссылка на портал из другой программы (#1126): адрес уже свернут
     // оболочкой с origin портала и пришел маршрутом — ведёт роутер.
     onDesktopEvent(DESKTOP_BRIDGE_EVENTS.openUrl, openUrlEventSchema, handlers.onOpenUrl),

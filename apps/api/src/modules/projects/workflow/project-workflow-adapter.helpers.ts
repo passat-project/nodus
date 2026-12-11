@@ -1,6 +1,7 @@
 import {
   ErrorCode,
   PROJECT_EVENTS,
+  projectSchemeOf,
   type CustomFieldValue,
   type CustomFieldValues,
   type ProjectRole,
@@ -171,4 +172,99 @@ export function asProjectRecord(raw: unknown): Record<string, unknown> {
   return raw !== null && typeof raw === 'object' && !Array.isArray(raw)
     ? (raw as Record<string, unknown>)
     : {};
+}
+
+/** Извлекает UUID помощников из JSONB-поля `assistantIds`. */
+export function asAssistantIds(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string') : [];
+}
+
+/** Собирает payload события `project.stage_changed` (#856, #1416). */
+export function buildProjectStageChangedPayload(params: {
+  projectId: string;
+  prev: Pick<ProjectRow, 'stageId' | 'systemState'>;
+  next: Pick<ProjectRow, 'typeId' | 'workflowId' | 'name' | 'managerId' | 'assistantIds'>;
+  target: { id: string; name: string; systemState: string; outcome?: string | null };
+  meta: {
+    transitionId: string | null;
+    transitionName?: string;
+    fromStageName?: string;
+    cause: string;
+    recordId?: string;
+    comment?: string;
+    commentLabel?: string;
+    overriddenGates?: string[];
+    overrideReason?: string;
+    adminBypass?: boolean;
+    automation?: boolean;
+  };
+  awaitingUserIds?: string[];
+  audience: string[];
+}): Record<string, unknown> {
+  const { projectId, prev, next, target, meta, awaitingUserIds, audience } = params;
+  const overridden = meta.overriddenGates?.length ? meta.overriddenGates : undefined;
+  return {
+    projectId,
+    typeId: next.typeId,
+    workflowId: next.workflowId,
+    projectName: next.name,
+    managerId: next.managerId,
+    assistantIds: asAssistantIds(next.assistantIds),
+    ...(awaitingUserIds !== undefined ? { awaitingUserIds } : {}),
+    ...(meta.automation ? { automation: true } : {}),
+    fromStageId: prev.stageId,
+    ...(meta.fromStageName ? { fromStageName: meta.fromStageName.slice(0, 60) } : {}),
+    toStageId: target.id,
+    toStageName: target.name.slice(0, 60),
+    fromSystemState: prev.systemState,
+    toSystemState: target.systemState,
+    toStageOutcome: target.outcome ?? null,
+    transitionId: meta.transitionId,
+    ...(meta.transitionName ? { transitionName: meta.transitionName.slice(0, 60) } : {}),
+    cause: meta.cause,
+    ...(meta.recordId ? { recordId: meta.recordId } : {}),
+    ...(meta.comment ? { comment: meta.comment.slice(0, 2000) } : {}),
+    ...(meta.commentLabel ? { commentLabel: meta.commentLabel.slice(0, 60) } : {}),
+    ...(overridden ? { overriddenGates: overridden } : {}),
+    ...(meta.overrideReason ? { overrideReason: meta.overrideReason.slice(0, 500) } : {}),
+    ...(meta.adminBypass ? { adminBypass: true } : {}),
+    audience,
+  };
+}
+
+/**
+ * Вычисляет множество `transitionId` созревших ручных вех схемы проекта (#1416):
+ * к переходу сведены связи задач, веха НЕ `autoApply`, и все входящие задачи завершены
+ * (`evalRes.ready === true`). Пока задачи идут или у проекта нет схемы/вех — множество пусто.
+ */
+export async function resolveReadyManualMilestoneIds(
+  tx: TransactionClient,
+  project: ProjectRow,
+  milestones?: {
+    evaluateMilestone(
+      tx: TransactionClient,
+      project: ProjectRow,
+      transitionId: string,
+    ): Promise<{ ready: boolean } | null>;
+  },
+): Promise<Set<string>> {
+  const readyIds = new Set<string>();
+  if (!milestones) return readyIds;
+  const scheme = projectSchemeOf(project.schemeJson);
+  const autoIds = new Set(scheme.milestones.filter((m) => m.autoApply).map((m) => m.transitionId));
+  const candidateIds = new Set<string>();
+  for (const edge of scheme.edges) {
+    if (
+      edge.enabled !== false &&
+      edge.target.kind === 'project_transition' &&
+      !autoIds.has(edge.target.transitionId)
+    ) {
+      candidateIds.add(edge.target.transitionId);
+    }
+  }
+  for (const transitionId of candidateIds) {
+    const evalRes = await milestones.evaluateMilestone(tx, project, transitionId);
+    if (evalRes?.ready) readyIds.add(transitionId);
+  }
+  return readyIds;
 }

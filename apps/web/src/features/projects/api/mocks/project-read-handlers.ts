@@ -105,6 +105,15 @@ export const projectReadHandlers = [
     });
   }),
 
+  http.get('/api/v1/projects/counters', () =>
+    HttpResponse.json({
+      actionRequired: 0,
+      buckets: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+    }),
+  ),
+
+  http.post('/api/v1/projects/:id/view', () => new HttpResponse(null, { status: 204 })),
+
   http.get('/api/v1/projects/:id', ({ params }) => {
     const row = findDemoProjectRow(String(params.id));
     const actor = getMockActor();

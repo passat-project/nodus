@@ -45,8 +45,21 @@ export const tasksListHandlers = [
     const actionRequired = demoTasks.filter(
       (t) => t.stage.systemState !== 'closed' && t.assignee?.id === actor.id,
     ).length;
-    return HttpResponse.json({ actionRequired });
+    const empty = { urgent: 0, important: 0, normal: 0, quiet: 0 };
+    return HttpResponse.json({
+      actionRequired,
+      overdue: 0,
+      buckets: { urgent: 0, important: 0, normal: actionRequired, quiet: 0 },
+      byRole: {
+        assignee: { urgent: 0, important: 0, normal: actionRequired, quiet: 0 },
+        creator: { ...empty },
+        coexecutor: { ...empty },
+        observer: { ...empty },
+      },
+    });
   }),
+
+  http.post('/api/v1/tasks/:id/view', () => new HttpResponse(null, { status: 204 })),
 
   http.get('/api/v1/tasks', ({ request }) => {
     const url = new URL(request.url);

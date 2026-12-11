@@ -2,7 +2,12 @@ import { useCallback, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 
-import type { OpenLetterEvent, OpenUrlEvent } from '@nodus/contracts';
+import type {
+  OpenLetterEvent,
+  OpenProjectEvent,
+  OpenTaskEvent,
+  OpenUrlEvent,
+} from '@nodus/contracts';
 
 import { cachedConversation } from '../chat/chat-queries.js';
 import { chatConversationUrl } from '../chat/messenger-nav.js';
@@ -25,8 +30,14 @@ export function moduleTabPrefix(url: string): string {
  * импортирует app (направление слоёв).
  */
 export function useDesktopBridge(handlers: {
+  /** Клик по попапу карточки (письмо/задача/проект, #618, #1416). */
+  onOpenCard?: (ref: { kind: 'letter' | 'task' | 'project'; id: string }) => void;
   /** Клик по попапу «Поступило письмо»: открыть карточку письма. */
-  onOpenLetter: (payload: OpenLetterEvent) => void;
+  onOpenLetter?: (payload: OpenLetterEvent) => void;
+  /** Клик по попапу задачи (#1416): открыть карточку задачи. */
+  onOpenTask?: (payload: OpenTaskEvent) => void;
+  /** Клик по попапу проекта (#1416): открыть карточку проекта. */
+  onOpenProject?: (payload: OpenProjectEvent) => void;
 }): void {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -67,6 +78,8 @@ export function useDesktopBridge(handlers: {
     [navigate],
   );
 
+  const { onOpenCard, onOpenLetter, onOpenTask, onOpenProject } = handlers;
+
   useEffect(() => {
     if (!isDesktopShell()) return;
     return bindDesktopShellEvents({
@@ -81,10 +94,21 @@ export function useDesktopBridge(handlers: {
       // messageId попапа — прыжок к сообщению-причине (#1072).
       onOpenConversation: ({ conversationId, threadRootId, messageId }) =>
         openConversation(conversationId, threadRootId ?? null, messageId ?? null),
-      // Клик по попапу «Поступило письмо» (#618): карточка письма поверх
-      // текущего раздела — тем же стеком, что клик по уведомлению журнала.
-      onOpenLetter: handlers.onOpenLetter,
+      // Клик по попапу карточки (письмо/задача/проект, #618, #1416):
+      // открывается поверх текущего раздела в стеке карточек.
+      onOpenLetter: (p) => {
+        onOpenLetter?.(p);
+        onOpenCard?.({ kind: 'letter', id: p.letterId });
+      },
+      onOpenTask: (p) => {
+        onOpenTask?.(p);
+        onOpenCard?.({ kind: 'task', id: p.taskId });
+      },
+      onOpenProject: (p) => {
+        onOpenProject?.(p);
+        onOpenCard?.({ kind: 'project', id: p.projectId });
+      },
       onOpenUrl: openUrl,
     });
-  }, [queryClient, openConversation, openUrl, handlers.onOpenLetter]);
+  }, [queryClient, openConversation, openUrl, onOpenCard, onOpenLetter, onOpenTask, onOpenProject]);
 }

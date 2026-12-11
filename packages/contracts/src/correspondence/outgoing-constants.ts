@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { customFieldValuesInputSchema } from '../custom-fields/custom-field-values.js';
+import { unreadBucketsSchema } from '../chat/unread-buckets.schemas.js';
 import { LETTER_LIMITS } from './letter-registration.schemas.js';
 
 /**
@@ -90,10 +91,10 @@ export const letterConfirmActorInputSchema = z
   .strict();
 export type LetterConfirmActorInput = z.infer<typeof letterConfirmActorInputSchema>;
 
-/** `GET /letters/counters` (#465): единый источник счётчиков раздела
- *  «Корреспонденция» — значок левой рейки и вкладка «Новые». */
+/** `GET /letters/counters` (#465, #1416): единый источник счётчиков раздела
+ *  «Корреспонденция» — значок левой рейки и вкладки «Новые / Входящие / Исходящие». */
 export const letterCountersSchema = z.object({
-  /** Всего писем, требующих моего действия (бейдж на иконке «Корреспонденция»). */
+  /** Всего писем, требующих моего действия. */
   actionRequired: z.number().int().min(0),
   /** Новые незарегистрированные входящие (только у канцелярии, иначе 0). */
   newIncoming: z.number().int().min(0),
@@ -101,6 +102,16 @@ export const letterCountersSchema = z.object({
   incomingActionRequired: z.number().int().min(0),
   /** Исходящие, требующие моего действия (включая очередь канцелярии). */
   outgoingActionRequired: z.number().int().min(0),
+  /** Входящие с истёкшим сроком ответа (для исполнителя и расписавшего). */
+  overdue: z.number().int().min(0),
+  /** Четырёхуровневый итог раздела «Корреспонденция» для левой рейки. */
+  buckets: unreadBucketsSchema,
+  /** Бакеты вкладки «Новые» (канцелярия: > 24ч — красный, иначе серый). */
+  newBuckets: unreadBucketsSchema,
+  /** Бакеты вкладки «Входящие» (срок ответа/шаги/просмотр наблюдателем). */
+  incomingBuckets: unreadBucketsSchema,
+  /** Бакеты вкладки «Исходящие» (готово к отправке > 24ч/шаги/просмотр). */
+  outgoingBuckets: unreadBucketsSchema,
 });
 export type LetterCounters = z.infer<typeof letterCountersSchema>;
 

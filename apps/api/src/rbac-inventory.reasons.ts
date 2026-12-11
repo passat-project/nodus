@@ -210,6 +210,7 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'PUT /tasks/:id/custom-fields/:fieldId/formula': TASK_ACCESS,
   'DELETE /tasks/:id/custom-fields/:fieldId/formula': TASK_ACCESS,
   'POST /tasks/:id/move-preview': TASK_ACCESS,
+  'POST /tasks/:id/view': TASK_VISIBLE_ONE,
   'GET /tasks/counters': TASK_VISIBILITY,
   // Изменения (#320)
   'POST /auth/logout-all': SELF,

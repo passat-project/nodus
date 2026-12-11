@@ -1,8 +1,9 @@
 import type { ReactNode, RefObject } from 'react';
 import { X } from 'lucide-react';
-import { ui } from '@nodus/contracts';
+import { ui, type UnreadBuckets } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { PriorityCountBadge, hasAnyUnread } from '../../chat/priority-count-badge.js';
 import { TabUnreadBadge } from '../../chat/tab-unread-badge.js';
 
 export interface MobileTabItem {
@@ -12,6 +13,8 @@ export interface MobileTabItem {
   label: string;
   /** Красный бейдж непрочитанных (чат/канал). */
   badge?: number;
+  /** Единый 4-уровневый счётчик портала (Задачи/Проекты/Корреспонденция, #1416). */
+  unread?: UnreadBuckets;
   /** Спокойный числовой счётчик (задачи/проекты сотрудника). */
   count?: number;
   /** Можно ли закрыть вкладку (открытый файл вложения). */
@@ -66,7 +69,11 @@ export function MobileTabStrip({
                 )}
               >
                 <span className="truncate">{item.label}</span>
-                {item.badge ? <TabUnreadBadge count={item.badge} /> : null}
+                {hasAnyUnread(item.unread) ? (
+                  <PriorityCountBadge unread={item.unread} size="xs" />
+                ) : item.badge ? (
+                  <TabUnreadBadge count={item.badge} />
+                ) : null}
                 {item.count ? (
                   <span className="font-mono text-xs text-muted-foreground tabular-nums">
                     {item.count}

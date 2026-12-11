@@ -131,3 +131,10 @@ export function viaOf(payload: Record<string, unknown>): AutomationVia | null {
   const parsed = automationViaSchema.safeParse(payload.via);
   return parsed.success ? parsed.data : null;
 }
+
+/** Безопасное чтение списка кодов обойдённых проверок из payload события. */
+export function stringArrayOf(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const items = raw.filter((item): item is string => typeof item === 'string');
+  return items.length > 0 ? items : undefined;
+}

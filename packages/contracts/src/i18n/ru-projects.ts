@@ -16,6 +16,10 @@ export const projectsStrings = {
   filterStatus: 'Статус',
   scopeAll: 'Все',
   scopeMine: 'Мои',
+  summaryAttention: 'Требует внимания',
+  presetAttention: 'Требует внимания',
+  presetMine: 'Мои проекты',
+  presetAll: 'Все доступные',
   presetManaging: 'Руковожу',
   presetOpen: 'Открытые',
   presetSecret: 'Секретные',
@@ -286,4 +290,7 @@ export const projectsStrings = {
     autoBadge: 'Авто',
     actionsTrigger: 'Действия проекта',
   },
+  /** Персональный чип в колонке «Статус» для держателя созревшей ручной вехи схемы (#1416). */
+  actionWaiting: 'Ждёт действия',
+  actionWaitingHint: 'Задачи схемы завершены — требуется перевод проекта на следующий этап',
 } as const;

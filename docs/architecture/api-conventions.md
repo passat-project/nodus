@@ -166,3 +166,11 @@ INTERNAL_ERROR      # непредвиденное (без деталей нар
 - **Список задач, роль решающего (#433):** `GET /tasks?role=decider` —
   серверный срез «Ждут моего решения» (scope принудительно `all`); остальные
   значения `role` (`assignee`/`creator`/`coexecutor`/`observer`) — как раньше.
+
+### Единые счётчики портала и передачи хода (#1416)
+
+- **Пороги**: `COUNTER_THRESHOLDS` в `@nodus/contracts` (`TASK_DEADLINE_SOON_HOURS: 24`, `LETTER_DEADLINE_SOON_HOURS: 24`, `LETTER_NEW_STALE_HOURS: 24`, `PROJECT_MANUAL_STEP_STALE_HOURS: 24`; для сроков «скоро срок» — 1 рабочий день по Пн–Пт в поясе компании через `workdayDeadlineCutoff`, чтобы в пятницу уже были видны понедельничные сроки).
+- **Задачи**: `GET /tasks/counters` возвращает `{ actionRequired, overdue, byRole, buckets }`; `POST /tasks/:id/view` — идемпотентная отметка личного просмотра задачи (204, для гашения точки наблюдателя `task_views`, без аудита).
+- **Корреспонденция**: `GET /letters/counters` возвращает 4-уровневые бакеты `buckets`, `newBuckets`, `incomingBuckets`, `outgoingBuckets` и `overdue`; `POST /letters/:id/view` — идемпотентный `upsert` в `letter_views`.
+- **Проекты**: `GET /projects/counters` возвращает `{ actionRequired, buckets }` (серый — созревшая ручная веха схемы ждёт нажатия руководства; красный — ждёт > 24ч от момента созревания; тихая точка — автосмена стадии до `project_views`); `POST /projects/:id/view` — идемпотентная отметка личного просмотра (`project_views`, 204); `GET /projects?actionRequired=true` — срез проектов с созревшей ручной вехой.
+- **События проектов**: `project.stage_changed` расширен полями `automation`, `projectName`, `managerId`, `assistantIds`, `awaitingUserIds`; добавлено событие `project.holders_changed` (realtime-инвалидация счётчиков проектов при смене держателей или ручного действия).

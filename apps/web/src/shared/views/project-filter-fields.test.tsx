@@ -94,7 +94,7 @@ describe('useProjectFilterDefs: поле «Портфель» (#559)', () => {
     expect(def.match(inPortfolio, PORTFOLIO.id)).toBe(true);
   });
 
-  it('остальные журнальные фильтры на месте: тип, статус маршрута, архив, роль, видимость', async () => {
+  it('остальные журнальные фильтры на месте: тип, статус маршрута, архив, роль, видимость, участие, требует внимания', async () => {
     const { result } = hookDefs();
     await waitFor(() => {
       const stageDef = result.current.find((item) => item.id === 'stageId');
@@ -108,6 +108,8 @@ describe('useProjectFilterDefs: поле «Портфель» (#559)', () => {
       'archived',
       'role',
       'visibility',
+      'scope',
+      'actionRequired',
     ]);
   });
 });

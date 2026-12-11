@@ -9,8 +9,10 @@ import type { FilterPreset } from './use-list-toolbar.js';
 /** Поисковая строка проекта: шифр (может отсутствовать) + название. */
 export const projectSearchText = (p: ProjectListItem) => `${p.code ?? ''} ${p.name}`;
 
-/** Встроенные пресеты проектов (левая колонка панели фильтра). */
+/** Встроенные пресеты проектов (левая колонка панели фильтра, #1416). */
 export const projectBuiltinPresets: FilterPreset[] = [
+  { id: 'attention', name: ui.projects.presetAttention, state: { actionRequired: 'yes' } },
+  { id: 'mine', name: ui.projects.presetMine, state: { scope: 'mine' } },
   { id: 'managing', name: ui.projects.presetManaging, state: { role: 'manager' } },
   { id: 'open', name: ui.projects.presetOpen, state: { visibility: 'open' } },
   { id: 'secret', name: ui.projects.presetSecret, state: { visibility: 'secret' } },
@@ -110,6 +112,24 @@ export function useProjectFilterDefs(): FilterFieldDef<ProjectListItem>[] {
           label,
         })),
         match: (p: ProjectListItem, v: FilterValue) => p.visibility === v,
+      },
+      {
+        // Серверный охват «Мои проекты» (#1416): заменил отдельный переключатель «Все / Мои».
+        id: 'scope',
+        label: ui.projects.presetMine,
+        type: 'select' as const,
+        hidden: true,
+        options: [{ value: 'mine', label: ui.projects.presetMine }],
+        match: () => true,
+      },
+      {
+        // Скрытое служебное поле для быстрого переключателя и пресета «Требует внимания» (#1416).
+        id: 'actionRequired',
+        label: ui.projects.presetAttention,
+        type: 'select' as const,
+        hidden: true,
+        options: [{ value: 'yes', label: ui.filters.yes }],
+        match: (p: ProjectListItem, v: FilterValue) => v !== 'yes' || Boolean(p.requiresMyAction),
       },
     ],
     [groups, stages, types],

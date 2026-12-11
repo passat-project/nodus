@@ -18,6 +18,8 @@ export const tasksStrings = {
   viewList: 'Список',
   viewKanban: 'Канбан',
   summaryOverdue: 'Просрочено',
+  summaryAttention: 'Требует внимания',
+  presetAttention: 'Требует внимания',
   subtaskOf: 'Подзадача',
   chatNode: 'Чат',
   collapseBranch: 'Свернуть подзадачи',
@@ -90,6 +92,7 @@ export const tasksStrings = {
   /** Строка журнала нажатия действия (#633): «Действие: X · в статусе Y». */
   historyAction: 'Действие',
   historyInStage: 'в статусе',
+  historyLockedChange: 'Изменено закреплённое поле',
   historyMore: 'Показать ещё',
   favorite: 'В избранное',
   created: 'Задача создана',

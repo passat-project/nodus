@@ -19,7 +19,7 @@ const NOBODY: WorkflowActor = { id: '00000000-0000-0000-0000-000000000000', perm
 /** Извлекает роли и источники решающих из условий «кто видит» кнопки или действия. */
 function collectConditionTargets(
   conditions: readonly WorkflowCondition[],
-  defaultActionRole: WorkflowActorRole | undefined,
+  defaultActionRoles: readonly WorkflowActorRole[],
   roles: Set<WorkflowActorRole>,
   deciderSources: DeciderSource[],
 ): void {
@@ -37,8 +37,8 @@ function collectConditionTargets(
       hasActorCondition = true;
     }
   }
-  if (!hasActorCondition && defaultActionRole) {
-    roles.add(defaultActionRole);
+  if (!hasActorCondition) {
+    for (const role of defaultActionRoles) roles.add(role);
   }
 }
 
@@ -81,10 +81,15 @@ export function awaitingTargets(
   stageId: string,
   options: {
     pressTransitionIds?: ReadonlySet<string>;
+    excludeTransitionIds?: ReadonlySet<string>;
+    includeTransitionIds?: ReadonlySet<string>;
     defaultActionRole?: WorkflowActorRole;
+    defaultActionRoles?: readonly WorkflowActorRole[];
   } = {},
 ): { roles: WorkflowActorRole[]; deciderSources: DeciderSource[] } {
   const pressIds = options.pressTransitionIds ?? new Set<string>();
+  const defaultRoles =
+    options.defaultActionRoles ?? (options.defaultActionRole ? [options.defaultActionRole] : []);
   const stageStates = new Map(workflow.stages.map((s) => [s.id, s.systemState]));
   const currentState = stageStates.get(stageId);
   // Завершённая/отменённая запись никогда не должна требовать действия пользователя
@@ -97,28 +102,27 @@ export function awaitingTargets(
 
   for (const transition of workflow.transitions) {
     if (!isTransitionApplicable(transition, stageId, currentState, stageStates)) continue;
+    // Если адаптер передал белый список готовых ручных вех (проекты, #1416) —
+    // в ожидание попадают строго переходы из этого списка.
+    if (options.includeTransitionIds && !options.includeTransitionIds.has(transition.id)) continue;
+    // Переходы, которые выполняет автоматика (например, авто-вехи схемы проекта),
+    // не требуют ручного нажатия и не создают ожидание у руководства (#1416).
+    if (options.excludeTransitionIds?.has(transition.id)) continue;
     // Коллективная кнопка (#434/#463): держателей даёт только `pressWaiting`,
     // а не роли условий — иначе нажавший оставался бы в `*_action_holders`.
     if (transition.intent !== 'action' || transition.press || pressIds.has(transition.id)) {
       continue;
     }
-    collectConditionTargets(
-      transition.rules.conditions,
-      options.defaultActionRole,
-      roles,
-      deciderSources,
-    );
+    collectConditionTargets(transition.rules.conditions, defaultRoles, roles, deciderSources);
   }
 
-  for (const action of workflow.actions) {
-    if ((action.intent ?? 'service') !== 'action') continue;
-    if (!isActionApplicable(action, stageId, currentState)) continue;
-    collectConditionTargets(
-      action.rules.conditions,
-      options.defaultActionRole,
-      roles,
-      deciderSources,
-    );
+  // При режиме белого списка готовых вех (проекты) обычные действия вне вех не создают ожидания.
+  if (!options.includeTransitionIds) {
+    for (const action of workflow.actions ?? []) {
+      if ((action.intent ?? 'service') !== 'action') continue;
+      if (!isActionApplicable(action, stageId, currentState)) continue;
+      collectConditionTargets(action.rules.conditions, defaultRoles, roles, deciderSources);
+    }
   }
 
   return { roles: [...roles], deciderSources };
@@ -147,11 +151,14 @@ export async function awaitingOf(
   entityId: string,
 ): Promise<string[]> {
   if (!adapter.peopleOfRoles && !adapter.decidersOf && !adapter.pressWaiting) return [];
-  const subject = await adapter.subject(tx, entityId, NOBODY);
+  const subject = await adapter.subject(tx, entityId, NOBODY, { awaitingProbe: true });
   const workflow = await workflows.load(subject.workflowId, tx);
   const { roles, deciderSources } = awaitingTargets(workflow, subject.stageId, {
     pressTransitionIds: subject.pressTransitionIds,
+    excludeTransitionIds: subject.excludeAwaitingTransitionIds,
+    includeTransitionIds: subject.includeAwaitingTransitionIds,
     defaultActionRole: adapter.defaultActionRole,
+    defaultActionRoles: adapter.defaultActionRoles,
   });
   const people =
     roles.length > 0 && adapter.peopleOfRoles

@@ -260,9 +260,15 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
           })
         ).slice(0, 200)
       : [];
+    // Держатели ролей кнопок нового статуса (#1416): для уведомления `task.stage_action`.
+    const roleActionUserIds =
+      meta.cause !== 'workflow_migration' && meta.awaitingRoles?.length
+        ? (await this.peopleOfRoles(tx, taskId, meta.awaitingRoles)).slice(0, 200)
+        : [];
     await this.mover.apply(tx, task, target, actorId, {
       ...meta,
       ...(deciderIds.length > 0 ? { deciderIds } : {}),
+      ...(roleActionUserIds.length > 0 ? { roleActionUserIds } : {}),
     });
     // Вход в стадию с коллективной кнопкой (#434): раунд и снимок состава
     // стартуют той же транзакцией, что и смена стадии; выход из такой стадии
@@ -297,8 +303,7 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
   }
 
   /** Люди ролей задачи (#438, ADR-0026): обратная сторона `subject().roles` —
-   *  только действующие сотрудники; на конфиденциальной задаче руководство проекта
-   *  вне состава не получает ожидание. */
+   *  только действующие сотрудники (постановщик, исполнитель и участники задачи). */
   async peopleOfRoles(
     tx: TransactionClient,
     taskId: string,
@@ -312,25 +317,6 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
     if (roleSet.has('assignee')) ids.add(task.assigneeId);
     for (const participant of task.participants) {
       if (roleSet.has(participant.role)) ids.add(participant.userId);
-    }
-    if (roleSet.has('project_manager') && task.projectId && !task.confidential) {
-      const managers = await this.projects.usersWithRoles(
-        task.projectId,
-        ['manager', 'assistant'],
-        tx,
-      );
-      const restricted =
-        this.catalog?.restrictedTaskTypeIds &&
-        (await this.catalog.restrictedTaskTypeIds()).includes(task.typeId);
-      for (const userId of managers) {
-        // Security (#437): для задачи ограниченного типа руководитель проекта
-        // без роли допуска не попадает в task_action_holders и не получает WS-сигнал.
-        if (restricted && this.catalog?.taskVisibilityScope) {
-          const vis = await this.catalog.taskVisibilityScope(userId);
-          if (!vis.allowedRestrictedTypeIds.includes(task.typeId)) continue;
-        }
-        ids.add(userId);
-      }
     }
     if (ids.size === 0) return [];
     return this.profiles.filterActiveUserIds([...ids], tx);

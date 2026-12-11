@@ -102,6 +102,9 @@ export class StageMover {
         ...(meta.commentLabel ? { commentLabel: meta.commentLabel.slice(0, 60) } : {}),
         ...(meta.result ? { result: meta.result } : {}),
         ...(meta.deciderIds?.length ? { deciderIds: [...meta.deciderIds] } : {}),
+        ...(meta.roleActionUserIds?.length
+          ? { roleActionUserIds: [...meta.roleActionUserIds] }
+          : {}),
       },
       meta2,
     );

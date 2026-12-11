@@ -117,6 +117,14 @@ export interface WorkflowActorSubject {
   /** Актор — действующий участник открытого раунда сбора текущей стадии
    *  (`waiting | pressed | returned`, #464): для условия `press_participant`. */
   inOpenPress?: boolean;
+  /** Переходы, выполняемые автоматикой (например, авто-вехи схемы проекта, #1416):
+   *  исключаются из расчёта держателей ручных кнопок `awaitingOf`. */
+  excludeAwaitingTransitionIds?: ReadonlySet<string>;
+  /** Белый список переходов, которые реально готовы и ждут ручного нажатия
+   *  (для проектов — только созревшие ручные вехи схемы, у которых завершились
+   *  все входящие задачи, #1416). Если задан — все остальные переходы и действия
+   *  исключаются из расчёта держателей. */
+  includeAwaitingTransitionIds?: ReadonlySet<string>;
   facts: WorkflowGateFacts;
 }
 
@@ -149,6 +157,10 @@ export interface WorkflowStageChangeMeta {
   wasDeciderOfTransition?: boolean;
   /** Решающие нового статуса (#433): payload `task.stage_changed`. */
   deciderIds?: readonly string[];
+  /** Роли кнопок-«действий» нового статуса (#1416): для уведомления нового держателя шага. */
+  awaitingRoles?: readonly string[];
+  /** Сотрудники ролей нового статуса (#1416): payload `task.stage_changed`. */
+  roleActionUserIds?: readonly string[];
   /** Возврат в статус с коллективной кнопкой (#434, В2): кого вернуть. */
   pressReturnUserIds?: readonly string[];
   /** Строка общего журнала (#380): блок в чате пишется только с ней. */
@@ -177,6 +189,8 @@ export interface WorkflowStageChangeMeta {
   fieldChanges?: Readonly<Record<string, { from: unknown; to: unknown }>>;
   /** Переход выполнен в обход условий «кто» по администраторскому праву (`bypassConditions`, #856). */
   adminBypass?: boolean;
+  /** Переход выполнен автоматикой (авто-веха схемы или правило, #1416), не ручным нажатием. */
+  automation?: boolean;
 }
 
 /** Что применило окно перехода (#380): дифф полей, запись времени, ревизия
@@ -247,6 +261,7 @@ export interface WorkflowEntityAdapter {
     tx: TransactionClient,
     entityId: string,
     actor: WorkflowActor,
+    options?: { awaitingProbe?: boolean },
   ): Promise<WorkflowActorSubject>;
 
   /** Батч-чтение субъектов и фактов для страницы записей без N+1 (PERF-01). */
@@ -300,6 +315,10 @@ export interface WorkflowEntityAdapter {
   /** Роль-держатель по умолчанию для action-кнопок без явных условий «кто видит» (#438):
    *  у задач — `'assignee'`, у писем — не задана (условие роли обязательно). */
   readonly defaultActionRole?: WorkflowActorRole;
+
+  /** Список ролей-держателей по умолчанию для action-кнопок без условий (#1416):
+   *  например, у проектов — `['manager', 'assistant']` (консистентно с `actsWithoutConditions`). */
+  readonly defaultActionRoles?: readonly WorkflowActorRole[];
 
   /** Живые и видящие запись решающие по источникам `decider_in` (#438). */
   decidersOf?(

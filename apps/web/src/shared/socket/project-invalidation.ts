@@ -19,6 +19,8 @@ export function pushProjectKeys(
   payload: Record<string, unknown>,
 ): boolean {
   if (!PROJECT_EVENTS.has(type)) return false;
+  // Счётчики раздела «Проекты» (#1416) и списки обновляются при любом событии проекта.
+  batcher.push(projectsKeys.counters(), 'list');
   // Журнал, портфели и пикеры — префиксами: параметры фильтра у каждого клиента свои.
   batcher.push(projectsKeys.journals(), 'list');
   batcher.push(projectsKeys.groupsPrefix(), 'list');

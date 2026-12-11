@@ -33,6 +33,9 @@ vi.mock('../api/projects-api.js', () => ({
 vi.mock('../../../shared/api/read-entity-notifications.js', () => ({
   useReadEntityNotifications: () => undefined,
 }));
+vi.mock('../api/mark-project-viewed.js', () => ({
+  useMarkProjectViewed: () => undefined,
+}));
 vi.mock('../../../shared/chat/chat-queries.js', () => ({
   useProjectConversation: () => ({ data: undefined }),
 }));

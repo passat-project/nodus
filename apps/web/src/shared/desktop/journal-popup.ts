@@ -56,8 +56,27 @@ export function notifyDesktopJournal(
     showUrgentRepeat(snapshot, queryClient);
     return;
   }
-  // Прочие kinds: новые сообщения покрыты живым путём; task/action — журнал и
-  // колокольчик (попапы задач — отдельный задел, вне скоупа #880).
+  // Уведомления задач и проектов (#1416): все рабочие и срочные (`priority !== 'low'`)
+  // события поднимают всплывающий попап Tauri; клик открывает карточку сущности.
+  if (
+    snapshot.priority !== 'low' &&
+    snapshot.silent !== true &&
+    (snapshot.sourceType === 'task' || snapshot.sourceType === 'project')
+  ) {
+    const title = ui.notifications.kindTitles[snapshot.kind] || ui.notifications.detailTitle;
+    const preview = (snapshot.preview ?? snapshot.actorName ?? '').slice(0, 500);
+    void desktopShowPopup({
+      id: snapshot.notificationId,
+      ...(snapshot.sourceType === 'task'
+        ? { taskId: snapshot.sourceId }
+        : { projectId: snapshot.sourceId }),
+      title: title.slice(0, 200),
+      preview,
+      urgent: snapshot.priority === 'urgent',
+      canReply: false,
+    });
+    void desktopFlashTaskbar(snapshot.priority === 'urgent');
+  }
 }
 
 /** Гейт попапа о правке (сам попап — `edit-popup.ts`, #1079).

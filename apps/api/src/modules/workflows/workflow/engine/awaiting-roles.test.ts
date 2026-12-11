@@ -117,4 +117,52 @@ describe('awaitingRoles (#463, ADR-0026)', () => {
     );
     expect(closedTargets).toEqual({ roles: [], deciderSources: [] });
   });
+
+  it('defaultActionRoles подставляет все роли руководства и исключает авто-вехи (#1416)', () => {
+    const stages = [{ id: STAGE, systemState: 'active' }] as never;
+    const transitions = [
+      transition({
+        id: 't-manual',
+        fromStageId: STAGE,
+        toStageId: 's-next',
+        intent: 'action',
+        rules: { conditions: [], validators: [], steps: [] },
+      }),
+      transition({
+        id: 't-auto',
+        fromStageId: STAGE,
+        toStageId: 's-auto',
+        intent: 'action',
+        rules: { conditions: [], validators: [], steps: [] },
+      }),
+    ];
+    const targets = awaitingTargets({ stages, transitions, actions: [] }, STAGE, {
+      defaultActionRoles: ['manager', 'assistant'],
+      excludeTransitionIds: new Set(['t-auto']),
+    });
+    expect(targets.roles).toEqual(['manager', 'assistant']);
+
+    const onlyAuto = awaitingTargets(
+      { stages, transitions: [transitions[1]!], actions: [] },
+      STAGE,
+      {
+        defaultActionRoles: ['manager', 'assistant'],
+        excludeTransitionIds: new Set(['t-auto']),
+      },
+    );
+    expect(onlyAuto.roles).toEqual([]);
+
+    // Белый список готовых ручных вех (проекты): пустое множество → 0 держателей,
+    // непустое → только переходы из белого списка.
+    const noReady = awaitingTargets({ stages, transitions, actions: [] }, STAGE, {
+      defaultActionRoles: ['manager', 'assistant'],
+      includeTransitionIds: new Set(),
+    });
+    expect(noReady.roles).toEqual([]);
+    const withReady = awaitingTargets({ stages, transitions, actions: [] }, STAGE, {
+      defaultActionRoles: ['manager', 'assistant'],
+      includeTransitionIds: new Set(['t-manual']),
+    });
+    expect(withReady.roles).toEqual(['manager', 'assistant']);
+  });
 });

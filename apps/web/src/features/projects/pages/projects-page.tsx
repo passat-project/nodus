@@ -10,8 +10,9 @@ import { useAuthStore } from '../../../shared/auth-store.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { openProjectCreate } from '../../../shared/projects/project-create-store.js';
 import { MobileFab } from '../../../shared/ui/mobile-fab.js';
-import { SEGMENTED_ACTIVE_TONAL, SegmentedControl } from '../../../shared/ui/segmented-control.js';
+import { useProjectCounters } from '../../../shared/api/projects-counters.js';
 import { DataTable, type DataTableExt } from '../../../shared/views/data-table.js';
+import { JournalCounterToggles } from '../../../shared/views/journal-counter-toggles.js';
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
 import { activeFiltersCount } from '../../../shared/views/list-filters.js';
 import { makeCardRowMenuItems } from '../../../shared/views/card-row-menu.js';
@@ -42,7 +43,6 @@ import {
   type ProjectJournalFilters,
   type ProjectRoleFilter,
 } from '../lib/project-journal.js';
-import { useJournalScope } from '../lib/use-journal-scope.js';
 import { canEditProject } from '../lib/project-edit-rights.js';
 import {
   buildPortfolioFolders,
@@ -70,11 +70,13 @@ export function ProjectsPage({
   mobileOverlayHost?: HTMLElement | null;
 } = {}) {
   const isMobile = useIsMobile();
-  const [savedScope, setScope] = useJournalScope();
-  // Телефон (#1283): без переключателя «Все/Мои» — весь видимый срез, а портфель выбирается в «Фильтрах».
-  const scope = isMobile ? 'all' : savedScope;
   const [serverSort, setServerSort] = useState<ViewSort | null>(null);
   const toolbar = useListToolbar('projects.journal', projectBuiltinPresets);
+  // Переключатель «Все / Мои» убран в фильтры (#1416): по умолчанию виден весь доступный срез,
+  // а пресет «Мои проекты» (`scope: 'mine'`) сужает до личного участия.
+  const scope: 'all' | 'mine' = toolbar.filters.scope === 'mine' ? 'mine' : 'all';
+  const actionRequiredActive = toolbar.filters.actionRequired === 'yes';
+  const { data: projectCounters } = useProjectCounters();
   // Реестр колонок — хук: атрибуты портала (#632) приходят с сервера.
   const fields = useProjectTableFields();
   const filterDefs = useProjectFilterDefs();
@@ -98,8 +100,9 @@ export function ProjectsPage({
       sortDir: sortBy ? serverSort?.dir : undefined,
       portfolioId:
         typeof state.portfolio === 'string' && state.portfolio !== '' ? state.portfolio : undefined,
+      actionRequired: actionRequiredActive || undefined,
     };
-  }, [scope, search, toolbar.filters, archived, serverSort]);
+  }, [scope, search, toolbar.filters, archived, serverSort, actionRequiredActive]);
   const { data, isLoading, hasNextPage, isFetchingNextPage, fetchNextPage } =
     useProjectsJournal(filters);
   const items = useMemo(() => data?.pages.flatMap((page) => page.items) ?? [], [data]);
@@ -204,21 +207,6 @@ export function ProjectsPage({
     />
   );
 
-  const scopeControl = (
-    <SegmentedControl
-      size="sm"
-      ariaLabel={ui.projects.title}
-      value={scope}
-      options={[
-        { value: 'all', label: ui.projects.scopeAll },
-        { value: 'mine', label: ui.projects.scopeMine },
-      ]}
-      onChange={setScope}
-      activeClassName={SEGMENTED_ACTIVE_TONAL}
-      className="w-32 shrink-0"
-    />
-  );
-
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-col">
       <div className={isMobile ? 'shrink-0' : 'flex h-14 shrink-0 items-center gap-3 px-6'}>
@@ -255,7 +243,18 @@ export function ProjectsPage({
           }
           right={
             <>
-              {!isMobile ? scopeControl : null}
+              {!isMobile ? (
+                <JournalCounterToggles
+                  attention={{
+                    count: projectCounters?.actionRequired ?? 0,
+                    active: actionRequiredActive,
+                    label: ui.projects.summaryAttention,
+                    tone: (projectCounters?.buckets.important ?? 0) > 0 ? 'danger' : 'muted',
+                    onToggle: () =>
+                      toolbar.setFilter('actionRequired', actionRequiredActive ? undefined : 'yes'),
+                  }}
+                />
+              ) : null}
               {!isMobile ? <ViewSettings viewKey="projects.list" defs={fields} /> : null}
             </>
           }

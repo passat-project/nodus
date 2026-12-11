@@ -192,10 +192,18 @@ export function PopupView() {
 
   function openTarget() {
     if (!data) return;
-    // Письмо (#618): своя цель — карточка письма (событие open-letter);
+    // Письмо (#618), задача или проект (#1416): свои цели карточек;
     // трэд (попап об ответе в трэде, #300) — портал раскроет окно трэда.
     if (data.letterId) {
       void invoke('popup_open', { letterId: data.letterId }).then(close);
+      return;
+    }
+    if (data.taskId) {
+      void invoke('popup_open', { taskId: data.taskId }).then(close);
+      return;
+    }
+    if (data.projectId) {
+      void invoke('popup_open', { projectId: data.projectId }).then(close);
       return;
     }
     void invoke('popup_open', {

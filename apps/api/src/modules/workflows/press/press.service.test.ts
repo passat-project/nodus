@@ -71,6 +71,7 @@ function setup(state = 'waiting', config = { quorum: { kind: 'all' }, order: 'pa
     ),
     withdrawEffects: vi.fn(async () => void 0),
     events: {
+      started: vi.fn(async () => void 0),
       updated: vi.fn(async () => void 0),
       submitted: vi.fn(async () => void 0),
       completionBlocked: vi.fn(async () => void 0),

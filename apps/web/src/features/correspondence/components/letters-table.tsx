@@ -40,6 +40,7 @@ import {
   visibleLetterColumnsOf,
 } from '../lib/letter-journal-query.js';
 import { LettersEmpty, LettersLoadError } from './letters-empty.js';
+import { LettersCounterToggles } from './letters-counter-toggles.js';
 import { LETTER_JOURNAL_COPY, LettersHeader } from './letters-header.js';
 import { ManualLetterDialog } from './manual-letter-dialog.js';
 import { MobileLetterCardList } from './mobile-letter-card-list.js';
@@ -204,7 +205,18 @@ export function LettersTable({
               </Button>
             ) : undefined
           }
-          right={!isMobile ? <ViewSettings viewKey={viewKey} defs={fields} /> : undefined}
+          right={
+            !isMobile ? (
+              <>
+                <LettersCounterToggles
+                  box={box}
+                  filters={toolbar.filters}
+                  onSetPreset={(next) => toolbar.setFilter('preset', next)}
+                />
+                <ViewSettings viewKey={viewKey} defs={fields} />
+              </>
+            ) : undefined
+          }
         />
       </LettersHeader>
       <div className="min-h-0 flex-1">

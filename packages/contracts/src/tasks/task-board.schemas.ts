@@ -8,6 +8,7 @@ import {
   type TaskSystemState,
 } from '../workflows/workflow-primitives.schemas.js';
 import { pressEntryStateSchema } from '../workflows/press.js';
+import { unreadBucketsSchema } from '../chat/unread-buckets.schemas.js';
 
 /**
  * Схемы доски, стадий, счётчиков и режимов раздела «Задачи» (#378, #438).
@@ -40,10 +41,25 @@ export const taskStageWithCountSchema = taskStageSchema.extend({
 
 export type TaskStageWithCount = z.infer<typeof taskStageWithCountSchema>;
 
-/** Счётчики раздела «Задачи» для бейджа в левой рейке (#438). */
+/** Раздельные четырёхуровневые счётчики по ролям переключателя «Задачи» (#1416). */
+export const taskRoleBucketsSchema = z.object({
+  assignee: unreadBucketsSchema,
+  creator: unreadBucketsSchema,
+  coexecutor: unreadBucketsSchema,
+  observer: unreadBucketsSchema,
+});
+export type TaskRoleBuckets = z.infer<typeof taskRoleBucketsSchema>;
+
+/** Счётчики раздела «Задачи» для бейджа в левой рейке и ролей (#438, #1416). */
 export const taskCountersSchema = z.object({
   /** Количество видимых пользователю задач, требующих его действия сейчас. */
   actionRequired: z.number().int().min(0),
+  /** Количество просроченных задач в личном срезе пользователя. */
+  overdue: z.number().int().min(0),
+  /** Единый четырёхуровневый счётчик раздела для левой рейки и мобильной навигации. */
+  buckets: unreadBucketsSchema,
+  /** Раздельные счётчики по ролям («Делаю» / «Поручил» / «Помогаю» / «Наблюдаю»). */
+  byRole: taskRoleBucketsSchema,
 });
 export type TaskCounters = z.infer<typeof taskCountersSchema>;
 
