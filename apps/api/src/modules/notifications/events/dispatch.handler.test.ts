@@ -142,7 +142,7 @@ describe('DispatchHandler: повторы важного (#177)', () => {
 
   it('#1439: не ставит задачу в WebPushQueue без активной подписки или при выключенном Web Push', async () => {
     const webPushQueue = {
-      isEnabled: vi.fn().mockReturnValue(true),
+      isConfigured: vi.fn().mockReturnValue(true),
       enqueue: vi.fn().mockResolvedValue(undefined),
     };
     const pushRepo = { findSubscribedUserIds: vi.fn() };
@@ -185,7 +185,7 @@ describe('DispatchHandler: повторы важного (#177)', () => {
     // Web Push выключен → даже не ходим в pushRepo
     webPushQueue.enqueue.mockClear();
     pushRepo.findSubscribedUserIds.mockClear();
-    webPushQueue.isEnabled.mockReturnValueOnce(false);
+    webPushQueue.isConfigured.mockReturnValueOnce(false);
     repo.findById.mockResolvedValueOnce({
       id: '99999999-9999-9999-9999-999999999999',
       priority: 'high',

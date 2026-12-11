@@ -10,12 +10,12 @@ describe('WebPushQueue (#1283 / #1439)', () => {
     else process.env.WEB_PUSH_ENABLED = originalEnabled;
   });
 
-  it('возвращает isEnabled() === false и работает как no-op при выключенном WEB_PUSH_ENABLED', async () => {
+  it('возвращает isConfigured() === false и работает как no-op при выключенном WEB_PUSH_ENABLED', async () => {
     process.env.WEB_PUSH_ENABLED = 'false';
     const logger = { setContext: vi.fn(), warn: vi.fn() };
     const queue = new WebPushQueue(logger as never);
 
-    expect(queue.isEnabled()).toBe(false);
+    expect(queue.isConfigured()).toBe(false);
     await expect(queue.enqueue('n-1', 0)).resolves.toBeUndefined();
     await expect(queue.enqueueBatch(['n-1', 'n-2'], 0)).resolves.toBeUndefined();
     await queue.onModuleDestroy();

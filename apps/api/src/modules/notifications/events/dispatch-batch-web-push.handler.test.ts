@@ -58,7 +58,7 @@ describe('DispatchBatchWebPushHandler (групповые и массовые We
   it('#1439: предфильтрует получателей по push_subscriptions одним запросом и не шлёт пустые задачи', async () => {
     const pushRepo = { findSubscribedUserIds: vi.fn() };
     const queueWithFlag = {
-      isEnabled: vi.fn().mockReturnValue(true),
+      isConfigured: vi.fn().mockReturnValue(true),
       enqueueBatch: vi.fn().mockResolvedValue(undefined),
     };
     const filteredHandler = new DispatchBatchWebPushHandler(
@@ -102,7 +102,7 @@ describe('DispatchBatchWebPushHandler (групповые и массовые We
     // 3. При выключенном Web Push не ходим ни в featureFlags, ни в pushRepo
     featureFlags.isEnabled.mockClear();
     pushRepo.findSubscribedUserIds.mockClear();
-    queueWithFlag.isEnabled.mockReturnValueOnce(false);
+    queueWithFlag.isConfigured.mockReturnValueOnce(false);
     await filteredHandler.handle({
       id: 'ev-6',
       type: NOTIFICATION_EVENTS.DISPATCH_BATCH,

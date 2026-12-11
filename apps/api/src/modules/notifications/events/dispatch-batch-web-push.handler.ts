@@ -54,7 +54,7 @@ export class DispatchBatchWebPushHandler implements DomainEventHandler<DispatchB
 
   async handle(event: DomainEvent<DispatchBatchPayload>): Promise<void> {
     if (!this.webPushQueue) return;
-    if (typeof this.webPushQueue.isEnabled === 'function' && !this.webPushQueue.isEnabled()) {
+    if (typeof this.webPushQueue.isConfigured === 'function' && !this.webPushQueue.isConfigured()) {
       return;
     }
     if (!(await this.featureFlags.isEnabled('notifications'))) return;

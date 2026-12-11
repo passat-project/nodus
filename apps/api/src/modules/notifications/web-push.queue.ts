@@ -41,7 +41,7 @@ export class WebPushQueue implements OnModuleDestroy {
   }
 
   /** Возвращает `true`, если Web Push активен и очередь BullMQ инициализирована. */
-  isEnabled(): boolean {
+  isConfigured(): boolean {
     return this.queue !== null;
   }
 

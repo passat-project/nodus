@@ -58,7 +58,7 @@ NotificationPriority>` не даст собрать код без строки.
 - `push_subscriptions` (#1283, ADR-0064) — подписки браузеров/телефонов на Web Push
   (`user_id`, уникальный `endpoint`, ключи `p256dh`/`auth`, `user_agent`).
   При `WEB_PUSH_ENABLED=false` (дефолт, I11) очередь и воркер не стартуют и не делают
-  внешних запросов (`WebPushQueue.isEnabled() === false` → быстрый выход без обращений к БД);
+  внешних запросов (`WebPushQueue.isConfigured() === false` → быстрый выход без обращений к БД);
   при `WEB_PUSH_ENABLED=true` одиночные доставки (`DispatchHandler` на
   `notification.dispatch_requested`) и групповые пакеты (`DispatchBatchWebPushHandler` на
   `notification.dispatch_batch`, #1278/#1283) предварительно отсеивают получателей без

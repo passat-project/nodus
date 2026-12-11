@@ -83,7 +83,7 @@ export class DispatchHandler implements DomainEventHandler<DispatchPayload> {
     // Предфильтр `findSubscribedUserIds` не плодит холостые задачи для пользователей без подписок.
     const webPushEnabled =
       this.webPushQueue &&
-      (typeof this.webPushQueue.isEnabled !== 'function' || this.webPushQueue.isEnabled());
+      (typeof this.webPushQueue.isConfigured !== 'function' || this.webPushQueue.isConfigured());
     if (webPushEnabled && alive.priority !== 'low') {
       const hasSubscription = this.pushRepo
         ? (await this.pushRepo.findSubscribedUserIds([snapshot.userId])).has(snapshot.userId)
