@@ -1,5 +1,5 @@
-import type { QueryClient } from '@tanstack/react-query';
-import type { ConversationListItem } from '@nodus/contracts';
+import type { InfiniteData, QueryClient } from '@tanstack/react-query';
+import type { ConversationListItem, Paginated } from '@nodus/contracts';
 
 import { chatKeys } from './chat-keys.js';
 
@@ -32,4 +32,27 @@ export function conversationRowKeys(
     if (isRow(row) && row.id === conversationId) keys.push(query.queryKey);
   }
   return keys;
+}
+
+/** Строка беседы из кэшей списка: общий список, вкладки (бесконечные
+ *  страницы) и find-or-create (direct/by-task) — все под `conversations()`. */
+export function cachedConversation(
+  queryClient: QueryClient,
+  conversationId: string,
+): ConversationListItem | undefined {
+  type Cached =
+    | Paginated<ConversationListItem>
+    | InfiniteData<Paginated<ConversationListItem>>
+    | ConversationListItem
+    | undefined;
+  for (const [, data] of queryClient.getQueriesData<Cached>({
+    queryKey: chatKeys.conversations(),
+  })) {
+    if (!data) continue;
+    const items =
+      'pages' in data ? data.pages.flatMap((p) => p.items) : 'items' in data ? data.items : [data];
+    const hit = items.find((c) => c.id === conversationId);
+    if (hit) return hit;
+  }
+  return undefined;
 }

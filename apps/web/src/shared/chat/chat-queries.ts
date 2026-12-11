@@ -4,8 +4,6 @@ import {
   useInfiniteQuery,
   useQuery,
   useQueryClient,
-  type InfiniteData,
-  type QueryClient,
 } from '@tanstack/react-query';
 import {
   PAGINATION_MAX_LIMIT,
@@ -386,28 +384,7 @@ export function useThreadStates(conversationId: string) {
   });
 }
 
-/** Строка беседы из кэшей списка: общий список, вкладки (бесконечные
- *  страницы) и find-or-create (direct/by-task) — все под conversations(). */
-export function cachedConversation(
-  queryClient: QueryClient,
-  conversationId: string,
-): ConversationListItem | undefined {
-  type Cached =
-    | Paginated<ConversationListItem>
-    | InfiniteData<Paginated<ConversationListItem>>
-    | ConversationListItem
-    | undefined;
-  for (const [, data] of queryClient.getQueriesData<Cached>({
-    queryKey: chatKeys.conversations(),
-  })) {
-    if (!data) continue;
-    const items =
-      'pages' in data ? data.pages.flatMap((p) => p.items) : 'items' in data ? data.items : [data];
-    const hit = items.find((c) => c.id === conversationId);
-    if (hit) return hit;
-  }
-  return undefined;
-}
+export { cachedConversation } from './conversation-rows.js';
 
 /** Личный диалог с сотрудником (карточка сотрудника — чат всегда справа):
  *  find-or-create на стороне API (POST — у вызова есть побочный эффект,
