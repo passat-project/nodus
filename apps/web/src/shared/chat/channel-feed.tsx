@@ -331,6 +331,7 @@ export function ChannelFeed({
         placeholder={ui.chat.newPostPlaceholder}
         focusId={scope}
         conversationId={conversationId}
+        projectId={conversation?.project?.id}
         attachmentsEnabled
         onEditLast={handleEditLast}
         selection={selectionComposerProps(conversationId, selection)}

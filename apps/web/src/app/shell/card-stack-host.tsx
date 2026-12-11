@@ -20,6 +20,8 @@ import {
 } from '../../shared/chat/messenger-nav.js';
 import { useProjectDetail } from '../../features/projects/api/projects-api.js';
 import { ProjectCard } from '../../features/projects/components/project-card.js';
+import '../../features/projects/components/project-link-preview.js';
+import '../../features/projects/components/project-node-link-preview.js';
 import { ProjectTitle } from '../../features/projects/components/project-title.js';
 import { TaskCard } from '../../features/tasks/components/task-card.js';
 import { TaskTitle } from '../../features/tasks/components/task-title.js';

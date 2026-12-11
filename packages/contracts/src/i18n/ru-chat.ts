@@ -1,4 +1,5 @@
 /** UI-строки мессенджера: секция вынесена из ru.ts (лимит 500 строк, #91). */
+import { entityMentionsChatStrings } from './ru-chat-mentions.js';
 import { pollStrings } from './ru-chat-poll.js';
 import { projectSpaceChatStrings } from './ru-chat-project.js';
 import { voiceTranscriptStrings } from './ru-chat-voice.js';
@@ -516,4 +517,6 @@ export const chatStrings = {
   voiceTranscript: voiceTranscriptStrings,
   /** Пространство проекта в мессенджере (#456): вкладки, «Лента», «Папки», завершённые. */
   projectSpace: projectSpaceChatStrings,
+  /** Прямые упоминания сущностей (`++`/`@@`, окно «Ссылка`) и «Обратные ссылки» (#1395). */
+  entityMentions: entityMentionsChatStrings,
 } as const;

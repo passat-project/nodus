@@ -34,6 +34,50 @@ export interface MentionQuery {
 }
 
 const QUERY_MAX = 32;
+const ENTITY_QUERY_MAX = 40;
+
+/** Активный запрос автокомплита сущностей (`++` или `@@`, #1395). */
+export interface EntityMentionQuery {
+  /** Триггер, открывший автокомплит (`++` или `@@`). */
+  trigger: '++' | '@@';
+  /** Введённый после триггера поисковый текст (до 40 симв., допускается 1 пробел внутри). */
+  query: string;
+  /** Смещение первого символа триггера в тексте. */
+  start: number;
+  /** Конец запроса = позиция каретки. */
+  end: number;
+}
+
+/**
+ * Детектор `++` или `@@` у каретки для выбора сущностей портала (В1 #1395):
+ * - срабатывает в начале строки или после пробела / знака препинания (не после буквы, цифры, `+` или `@`);
+ * - длина запроса ≤ 40 символов, допускает один пробел внутри (для многословных названий);
+ * - закрывается на двух пробелах подряд, переносе строки, `(` или закрывающих `++` (чтобы `++подчёркивание++` не мешало).
+ */
+export function detectEntityMentionQuery(text: string, caret: number): EntityMentionQuery | null {
+  const before = text.slice(0, caret);
+  const plusIdx = before.lastIndexOf('++');
+  const atIdx = before.lastIndexOf('@@');
+  const start = Math.max(plusIdx, atIdx);
+  if (start === -1) return null;
+
+  const trigger: '++' | '@@' = start === plusIdx ? '++' : '@@';
+  const prev = start > 0 ? text[start - 1] : '';
+  if (prev && /[\p{L}\p{M}\p{N}@+]/u.test(prev)) return null;
+
+  const query = before.slice(start + 2);
+  if (query.length > ENTITY_QUERY_MAX) return null;
+  // Закрываем при переносе строки, открывающей скобке, двойном пробеле или закрытии `++`/`@@`.
+  if (/[\r\n(]/.test(query)) return null;
+  if (query.includes('  ')) return null;
+  if (trigger === '++' && query.includes('++')) return null;
+  if (trigger === '@@' && query.includes('@@')) return null;
+  // Не более одного пробела внутри запроса (чтобы обычная фраза после «++» не держала панель вечно).
+  const spaceCount = (query.match(/ /g) ?? []).length;
+  if (spaceCount > 1) return null;
+
+  return { trigger, query, start, end: caret };
+}
 
 /** @ или + запрос у каретки (#176, #440): '@' или '+' стоит в начале строки /
  *  после пробела или знака (email `a@b.by`, `2+2` и `++` панелью не становятся;

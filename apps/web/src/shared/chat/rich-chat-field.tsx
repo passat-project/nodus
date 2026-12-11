@@ -14,7 +14,16 @@ import {
 } from './composer-mention-autocomplete.js';
 import { registerComposer, unregisterComposer } from './composer-focus.js';
 import {
+  registerComposerInsert,
+  unregisterComposerInsert,
+  type EntityLinkInsertPayload,
+} from './composer-insert-registry.js';
+import { EntityMentionAutocompletePanel } from './entity-mention-autocomplete.js';
+import { entityMentionChipLabel, useEntityMentionSearch } from './entity-mentions-api.js';
+import { buildEntityLinkPasteContent } from './rich-chat-entity-paste.js';
+import {
   applyMentionNodeEdit,
+  detectEditorEntityMentionQuery,
   detectEditorMentionQuery,
   handleRichChatKeyDown,
   resolveMentionClickTarget,
@@ -41,6 +50,7 @@ export interface RichChatFieldHandle {
 export function RichChatField({
   focusId,
   conversationId,
+  projectId,
   typingThreadRootId = null,
   value,
   onChange,
@@ -62,6 +72,8 @@ export function RichChatField({
 }: {
   focusId: string;
   conversationId?: string;
+  /** Контекстный проект для буста подсказок `++`/`@@` (#1395). */
+  projectId?: string;
   typingThreadRootId?: string | null;
   value: string;
   onChange: (markdown: string, plainText: string, caretOffset: number) => void;
@@ -91,8 +103,13 @@ export function RichChatField({
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const lastEmittedRef = useRef<string>(value);
+  const savedSelectionRef = useRef<{ from: number; to: number } | null>(null);
   const [mentionHit, setMentionHit] = useState<ReturnType<typeof detectEditorMentionQuery>>(null);
   const [dismissedStart, setDismissedStart] = useState<number | null>(null);
+  const [entityHit, setEntityHit] =
+    useState<ReturnType<typeof detectEditorEntityMentionQuery>>(null);
+  const [dismissedEntityStart, setDismissedEntityStart] = useState<number | null>(null);
+  const [entityActive, setEntityActive] = useState(0);
   const [editMention, setEditMention] = useState<MentionEditTarget | null>(null);
   const [editLabel, setEditLabel] = useState('');
 
@@ -115,16 +132,34 @@ export function RichChatField({
   const callbacksRef = useRef(liveCallbacks);
   callbacksRef.current = liveCallbacks;
 
-  const syntheticText = mentionHit ? `@${mentionHit.query}` : '';
+  const entityOpen = entityHit !== null && entityHit.start !== dismissedEntityStart;
+  const entitySearch = useEntityMentionSearch({
+    query: entityHit?.query ?? '',
+    projectId,
+    maxPerGroup: 4,
+    enabled: entityOpen,
+  });
+  useEffect(() => {
+    setEntityActive(0);
+  }, [entityHit?.query]);
+
+  // Приоритет: если активна панель `++`/`@@` (сущности), панель `@`/`+` (люди) закрыта (Р3 #1395).
+  const syntheticText = !entityOpen && mentionHit ? `@${mentionHit.query}` : '';
   const autocomplete = useMentionAutocomplete(conversationId, syntheticText, syntheticText.length);
-  const mentionOpen = mentionHit !== null && mentionHit.start !== dismissedStart;
+  const mentionOpen = !entityOpen && mentionHit !== null && mentionHit.start !== dismissedStart;
   const pickMentionRef = useRef<(index: number) => void>(() => {});
+  const pickEntityRef = useRef<(index: number) => void>(() => {});
   const liveMention = {
     open: mentionOpen,
     hit: mentionHit,
     candidates: autocomplete.candidates,
     active: autocomplete.active,
     setActive: autocomplete.setActive,
+    entityOpen,
+    entityHit,
+    entityFlat: entitySearch.flat,
+    entityActive,
+    setEntityActive,
   };
   const mentionRef = useRef(liveMention);
   mentionRef.current = liveMention;
@@ -151,9 +186,17 @@ export function RichChatField({
       },
       handlePaste: (_view, event) => {
         const files = Array.from(event.clipboardData?.files ?? []);
-        if (files.length === 0) return false;
+        if (files.length > 0) {
+          event.preventDefault();
+          callbacksRef.current.onPasteFiles?.(files);
+          return true;
+        }
+        // Автоконверсия `Ctrl+V` ссылок `portal://<kind>/<uuid>` и `?cards=` в живой чип (Р1 #1395).
+        const plain = event.clipboardData?.getData('text/plain') ?? '';
+        const pasteNodes = buildEntityLinkPasteContent(plain);
+        if (!pasteNodes || !editorRef.current) return false;
         event.preventDefault();
-        callbacksRef.current.onPasteFiles?.(files);
+        editorRef.current.chain().focus().insertContent(pasteNodes).run();
         return true;
       },
       handleClick: (view, pos, event) => {
@@ -174,14 +217,23 @@ export function RichChatField({
           hasEdit: cb.hasEdit,
           pendingForward: cb.pendingForward,
           stickerSuggest: cb.stickerSuggest,
-          mention: {
-            open: m.open,
-            count: m.candidates.length,
-            active: m.active,
-            setActive: m.setActive,
-            pick: (idx) => pickMentionRef.current(idx),
-            dismiss: () => setDismissedStart(m.hit?.start ?? null),
-          },
+          mention: m.entityOpen
+            ? {
+                open: true,
+                count: m.entityFlat.length,
+                active: m.entityActive,
+                setActive: m.setEntityActive,
+                pick: (idx) => pickEntityRef.current(idx),
+                dismiss: () => setDismissedEntityStart(m.entityHit?.start ?? null),
+              }
+            : {
+                open: m.open,
+                count: m.candidates.length,
+                active: m.active,
+                setActive: m.setActive,
+                pick: (idx) => pickMentionRef.current(idx),
+                dismiss: () => setDismissedStart(m.hit?.start ?? null),
+              },
         });
       },
     },
@@ -193,16 +245,22 @@ export function RichChatField({
         ? current.state.doc.textBetween(0, current.state.selection.from, '\n').length
         : -1;
       lastEmittedRef.current = md;
-      setMentionHit(detectEditorMentionQuery(current));
+      const nextEntityHit = detectEditorEntityMentionQuery(current);
+      setEntityHit(nextEntityHit);
+      setMentionHit(nextEntityHit ? null : detectEditorMentionQuery(current));
       callbacksRef.current.onChange(md, plain, caret);
       if (callbacksRef.current.conversationId && md.length > 0) {
         emitTyping(callbacksRef.current.conversationId, callbacksRef.current.typingThreadRootId);
       }
     },
     onSelectionUpdate: ({ editor: current }) => {
-      setMentionHit(detectEditorMentionQuery(current));
+      const nextEntityHit = detectEditorEntityMentionQuery(current);
+      setEntityHit(nextEntityHit);
+      setMentionHit(nextEntityHit ? null : detectEditorMentionQuery(current));
     },
   });
+  const editorRef = useRef<Editor | null>(null);
+  editorRef.current = editor;
 
   const pickMention = useCallback(
     (index: number) => {
@@ -222,10 +280,32 @@ export function RichChatField({
   );
   pickMentionRef.current = pickMention;
 
-  // Сообщаем родителю о состоянии панели @-автокомплита без привязки к ссылке колбэка (#1294).
+  const pickEntity = useCallback(
+    (index: number) => {
+      const hit = mentionRef.current.entityHit;
+      const candidate = mentionRef.current.entityFlat[index];
+      if (!editor || !hit || !candidate) return;
+      editor
+        .chain()
+        .focus()
+        .deleteRange({ from: hit.from, to: hit.to })
+        .insertEntityLink({
+          kind: candidate.type,
+          id: candidate.id,
+          label: entityMentionChipLabel(candidate),
+        })
+        .run();
+      setEntityHit(null);
+      setDismissedEntityStart(null);
+    },
+    [editor],
+  );
+  pickEntityRef.current = pickEntity;
+
+  // Сообщаем родителю о состоянии панели автокомплита (люди или сущности) (#1294, #1395).
   useEffect(() => {
-    callbacksRef.current.onMentionOpenChange?.(mentionOpen);
-  }, [mentionOpen]);
+    callbacksRef.current.onMentionOpenChange?.(mentionOpen || entityOpen);
+  }, [entityOpen, mentionOpen]);
 
   useEffect(() => {
     if (!editor || value === lastEmittedRef.current) return;
@@ -246,7 +326,13 @@ export function RichChatField({
       editor,
       insertText: (val) => editor.chain().focus().insertContent(val).run(),
       focus: () => editor.commands.focus('end'),
-      dismissMention: () => setDismissedStart(mentionRef.current.hit?.start ?? null),
+      dismissMention: () => {
+        if (mentionRef.current.entityOpen) {
+          setDismissedEntityStart(mentionRef.current.entityHit?.start ?? null);
+        } else {
+          setDismissedStart(mentionRef.current.hit?.start ?? null);
+        }
+      },
     });
     return () => {
       callbacksRef.current.registerHandle?.(null);
@@ -257,6 +343,37 @@ export function RichChatField({
   // Регистрация «вечного курсора» зависит строго от editor/focusId/registerFocusOwner (#1294):
   // нестабильные колбэки родителя при наборе текста не должны вызывать unregisterComposer
   // и перебрасывать фокус в соседний композер (канал ↔ обсуждение).
+  // Регистрация в реестре вставки для большого окна «Скрепка → Ссылка» (Р4 #1395):
+  // сохраняем позицию курсора до открытия диалога и вставляем живой чип ровно туда.
+  useEffect(() => {
+    if (!editor) return;
+    const target = {
+      captureSelection: () => {
+        const { from, to } = editor.state.selection;
+        savedSelectionRef.current = { from, to };
+      },
+      insertEntityLink: (payload: EntityLinkInsertPayload) => {
+        const range = savedSelectionRef.current;
+        savedSelectionRef.current = null;
+        const docSize = editor.state.doc.content.size;
+        const content = [
+          {
+            type: 'nodusEntityLink',
+            attrs: { kind: payload.kind, id: payload.id.toLowerCase(), label: payload.label },
+          },
+          { type: 'text', text: ' ' },
+        ];
+        if (range && range.from >= 0 && range.to <= docSize) {
+          editor.chain().focus().insertContentAt(range, content).run();
+        } else {
+          editor.chain().focus().insertContent(content).run();
+        }
+      },
+    };
+    registerComposerInsert(focusId, target);
+    return () => unregisterComposerInsert(focusId, target);
+  }, [editor, focusId]);
+
   useEffect(() => {
     if (!editor || !registerFocusOwner) return;
     const dom = editor.view.dom;
@@ -295,7 +412,17 @@ export function RichChatField({
       onContextMenu={suppressShellContextMenu}
       className="relative flex min-w-0 flex-1 flex-col"
     >
-      {mentionOpen ? (
+      {entityOpen ? (
+        <EntityMentionAutocompletePanel
+          groups={entitySearch.groups}
+          active={entityActive}
+          isLoading={entitySearch.isLoading}
+          isError={entitySearch.isError}
+          onHover={setEntityActive}
+          onPick={pickEntity}
+          anchorRef={containerRef as never}
+        />
+      ) : mentionOpen ? (
         <MentionAutocompletePanel
           candidates={autocomplete.candidates}
           active={autocomplete.active}

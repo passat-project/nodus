@@ -1,5 +1,5 @@
 import { ArrowLeft, FolderTree, LayoutList, Megaphone, MessageSquare } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   EMPTY_UNREAD_BUCKETS,
   addUnreadBuckets,
@@ -30,6 +30,7 @@ import { OpenCardButton } from '../open-card-button.js';
 import { ProjectDiscussionSplit } from './project-discussion-drawer.js';
 import { ProjectFeed } from './project-feed.js';
 import { ProjectFoldersTab } from './project-folders-tab.js';
+import { useProjectSpaceTargetNav } from './use-project-space-target-nav.js';
 
 export type ProjectSpaceTabId = 'feed' | 'channel' | 'general' | 'folders';
 
@@ -42,9 +43,18 @@ export type ProjectSpaceTabId = 'feed' | 'channel' | 'general' | 'folders';
  */
 export function ProjectSpace({
   project,
+  targetConversationId,
+  targetConversation,
+  targetThreadRootId,
   onBackToList,
 }: {
   project: ProjectMessengerItem;
+  /** Целевая беседа внешней навигации (прыжок из поиска/уведомлений/обратных ссылок, Р11 #1395). */
+  targetConversationId?: string;
+  /** Загруженная мета-информация целевой беседы (для мгновенного выбора вкладки/папки). */
+  targetConversation?: ConversationListItem | null;
+  /** Целевой тред канала при прыжке в ответ на пост. */
+  targetThreadRootId?: string | null;
   /** Возврат к списку проектов на мобильном. */
   onBackToList?: () => void;
 }) {
@@ -53,11 +63,40 @@ export function ProjectSpace({
   const [activeFeedCard, setActiveFeedCard] = useState<ProjectFeedCard | null>(null);
   const [channelThreadId, setChannelThreadId] = useState<string | null>(null);
   const [activeFolderConv, setActiveFolderConv] = useState<ConversationListItem | null>(null);
+  const [activeFolderNodeId, setActiveFolderNodeId] = useState<string | null>(null);
+  const [targetNodeId, setTargetNodeId] = useState<string | null>(null);
   const [sidePanelOpen, setSidePanelOpen] = useState(false);
 
   const { data: channelConv } = useProjectConversation(project.id, true);
   const { data: generalConv } = useProjectChatConversation(project.id, true);
   const { data: nodesSummary } = useProjectNodesSummary(project.id, project.hasFolders);
+
+  const handleNavChannel = useCallback((threadId: string | null) => {
+    setActiveTab('channel');
+    setActiveFeedCard(null);
+    setChannelThreadId(threadId);
+  }, []);
+  const handleNavGeneral = useCallback(() => {
+    setActiveTab('general');
+    setActiveFeedCard(null);
+  }, []);
+  const handleNavFolder = useCallback((nodeId: string) => {
+    setActiveTab('folders');
+    setActiveFeedCard(null);
+    setTargetNodeId(nodeId);
+  }, []);
+
+  useProjectSpaceTargetNav({
+    targetConversationId,
+    targetConversation,
+    targetThreadRootId,
+    channelConvId: channelConv?.id,
+    generalConvId: generalConv?.id,
+    nodesSummary,
+    onSelectChannel: handleNavChannel,
+    onSelectGeneral: handleNavGeneral,
+    onSelectFolder: handleNavFolder,
+  });
 
   const foldersUnread = useMemo(
     () =>
@@ -101,14 +140,19 @@ export function ProjectSpace({
   const effectiveTab: ProjectSpaceTabId =
     activeTab === 'folders' && !project.hasFolders ? 'feed' : activeTab;
 
-  // Активная беседа для `ChatSidePanel`: в «Папках» — выбранная папка,
-  // в «Канале» — канал, в «Общем чате» и «Ленте» — общий чат (fallback: канал).
-  const sideConversation =
-    effectiveTab === 'folders'
-      ? (activeFolderConv ?? generalConv ?? channelConv ?? null)
-      : effectiveTab === 'channel'
-        ? (channelConv ?? null)
-        : (generalConv ?? channelConv ?? null);
+  // Активная беседа и цель «Обратных ссылок» для `ChatSidePanel` (Р10 #1395):
+  // в «Папках» при выбранной папке — строго её беседа (без fallback на чат проекта, чтобы
+  // пустая папка показывала свои обратные ссылки); в остальных вкладках — цель проекта.
+  const folderSelected = effectiveTab === 'folders' && activeFolderNodeId !== null;
+  const sideConversation = folderSelected
+    ? activeFolderConv
+    : effectiveTab === 'channel'
+      ? (channelConv ?? null)
+      : (generalConv ?? channelConv ?? null);
+  const sideBacklinkTarget = folderSelected
+    ? { kind: 'project_node' as const, id: activeFolderNodeId }
+    : { kind: 'project' as const, id: project.id };
+  const hasSidePanel = sideConversation !== null || sideBacklinkTarget !== null;
 
   function handleToggleFeedCard(card: ProjectFeedCard) {
     setActiveFeedCard((prev) => (prev?.id === card.id ? null : card));
@@ -178,7 +222,7 @@ export function ProjectSpace({
               label={ui.chat.openProject}
               onClick={() => openCard({ kind: 'project', id: project.id })}
             />
-            {sideConversation ? (
+            {hasSidePanel ? (
               <ChatPanelToggle open={sidePanelOpen} onToggle={() => setSidePanelOpen((v) => !v)} />
             ) : null}
           </div>
@@ -246,19 +290,22 @@ export function ProjectSpace({
             <ProjectFoldersTab
               projectId={project.id}
               header={tabsBar}
+              targetNodeId={targetNodeId}
               onActiveConversationChange={setActiveFolderConv}
+              onActiveNodeChange={setActiveFolderNodeId}
             />
           )}
         </div>
       </div>
 
-      {sideConversation ? (
+      {hasSidePanel ? (
         <ChatSidePanel
-          conversationId={sideConversation.id}
+          conversationId={sideConversation?.id ?? null}
           conversation={sideConversation}
+          backlinkTarget={sideBacklinkTarget}
           open={sidePanelOpen}
           onClose={() => setSidePanelOpen(false)}
-          title={ui.chat.aboutProject}
+          title={folderSelected ? ui.chat.entityMentions.aboutFolder : ui.chat.aboutProject}
           headerClass="h-14"
         />
       ) : null}

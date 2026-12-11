@@ -41,6 +41,7 @@ import { ProjectGroupsRepository } from './project-groups.repository.js';
 import { ProjectHistoryRepository } from './project-history.repository.js';
 import { ProjectMembersController } from './project-members.controller.js';
 import { ProjectNodeKindsController } from './project-node-kinds.controller.js';
+import { ProjectNodePreviewController } from './project-node-preview.controller.js';
 import { ProjectLifecycleService } from './project-lifecycle.service.js';
 import { ProjectMembersService } from './project-members.service.js';
 import { ProjectSecretPreviewService } from './project-secret-preview.service.js';
@@ -151,6 +152,7 @@ import {
     ProjectTransitionsController,
     ProjectTypeRolesController,
     ProjectSchemeController,
+    ProjectNodePreviewController,
     ProjectsController,
     ProjectMembersController,
     ProjectCatalogsController,

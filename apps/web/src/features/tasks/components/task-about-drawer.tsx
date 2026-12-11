@@ -6,6 +6,7 @@ import { Button } from '@nodus/ui/components/button';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { BacklinksWindow } from '../../../shared/chat/backlinks-window.js';
 import { useTaskConversation } from '../../../shared/chat/chat-queries.js';
 import { ChatProfilePane } from '../../../shared/chat/chat-profile-pane.js';
 import { ConversationMembersPanel } from '../../../shared/chat/conversation-members.js';
@@ -58,6 +59,7 @@ export const TaskAboutDrawer = memo(function TaskAboutDrawer({
   const conversation = useTaskConversation(task.id).data;
   const conversationId = conversation?.id;
   const [vaultType, setVaultType] = useState<VaultItemType | null>(null);
+  const [backlinksOpen, setBacklinksOpen] = useState(false);
   const [membersOpen, setMembersOpen] = useState(false);
   const historyQuery = useTaskHistory(task.id);
   // Нажатия действий — строки журнала (#633, аудит Б3). Порядок серверный:
@@ -138,11 +140,20 @@ export const TaskAboutDrawer = memo(function TaskAboutDrawer({
               <ChatProfilePane
                 conversationId={conversationId}
                 conversation={conversation}
+                backlinkTarget={{ kind: 'task', id: task.id }}
                 onOpenVaultType={setVaultType}
+                onOpenBacklinks={() => setBacklinksOpen(true)}
                 onOpenMembers={() => setMembersOpen(true)}
               />
             </div>
-          ) : null}
+          ) : (
+            <div className="shrink-0">
+              <ChatProfilePane
+                backlinkTarget={{ kind: 'task', id: task.id }}
+                onOpenBacklinks={() => setBacklinksOpen(true)}
+              />
+            </div>
+          )}
 
           <Section icon={History} title={ui.tasks.history}>
             <span className="flex justify-between gap-2 text-sm">
@@ -194,6 +205,12 @@ export const TaskAboutDrawer = memo(function TaskAboutDrawer({
           onClose={() => setVaultType(null)}
         />
       ) : null}
+      <BacklinksWindow
+        target={{ kind: 'task', id: task.id }}
+        open={backlinksOpen}
+        onClose={() => setBacklinksOpen(false)}
+        headerClass={onClose ? 'h-10' : 'h-11'}
+      />
     </aside>
   );
 });

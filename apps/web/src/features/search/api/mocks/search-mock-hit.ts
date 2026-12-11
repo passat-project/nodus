@@ -28,6 +28,7 @@ export interface ScoredMockDocument {
 /** Весовой коэффициент типа сущности при финальном ранжировании мок-поиска. */
 const TYPE_WEIGHT: Record<SearchSourceType, number> = {
   project: 1.1,
+  project_node: 1.05,
   employee: 1.1,
   task: 1.05,
   letter: 1.05,
@@ -84,14 +85,25 @@ export function buildMockSearchHit(
   actor: MockActor,
   snippet: string,
   mode: SearchMode = 'instant',
+  opts?: { boostProjectId?: string; rawQuery?: string },
 ): SearchHit {
   const { doc } = scored;
-  const raw = scored.base * TYPE_WEIGHT[doc.type] * participantBoost(scored, actor);
+  const projectBoost =
+    opts?.boostProjectId &&
+    (doc.projectId === opts.boostProjectId || doc.id === opts.boostProjectId)
+      ? 1.35
+      : 1;
+  const raw = scored.base * TYPE_WEIGHT[doc.type] * participantBoost(scored, actor) * projectBoost;
   const ageDays = Math.max(0, (Date.now() - Date.parse(doc.sourceCreatedAt)) / 86_400_000);
   const halfLife = HALF_LIFE_DAYS[doc.type];
   const recency = halfLife === null ? 1 : 0.7 + 0.3 * Math.exp(-ageDays / halfLife);
   const score = Math.min(1, Math.round(raw * recency * 10_000) / 10_000);
   const semanticExtra = mode === 'semantic' ? resolveMockSemanticFields(scored, score) : {};
+  const qLower = opts?.rawQuery?.trim().toLowerCase() ?? '';
+  const matchedAttr =
+    qLower.length > 0 && !doc.title.toLowerCase().includes(qLower)
+      ? (doc.attrs?.find((a) => a.value.toLowerCase().includes(qLower)) ?? null)
+      : null;
   const base = {
     id: doc.id,
     title: doc.title,
@@ -101,6 +113,7 @@ export function buildMockSearchHit(
     match: scored.match,
     reasons: scored.reasons,
     sourceCreatedAt: doc.sourceCreatedAt,
+    matchedAttr,
   };
   switch (doc.type) {
     case 'task':
@@ -150,6 +163,19 @@ export function buildMockSearchHit(
         ...base,
         type: 'project',
         meta: { code: doc.code ?? null, status: doc.status ?? 'active' },
+      };
+    case 'project_node':
+      return {
+        ...base,
+        type: 'project_node',
+        meta: {
+          projectId: doc.projectId ?? '',
+          projectName: doc.projectName,
+          code: doc.code ?? null,
+          kindName: doc.kindName ?? null,
+          kindIcon: doc.kindIcon ?? null,
+          kindColor: doc.kindColor ?? null,
+        },
       };
     case 'employee':
       return {

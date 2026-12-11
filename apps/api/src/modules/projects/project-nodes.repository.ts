@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
+import type { ProjectNodePreview } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
@@ -73,6 +74,34 @@ export class ProjectNodesRepository {
       where: { id },
     });
     return row;
+  }
+
+  /** Компактное превью папки по id для `GET /projects/nodes/:nodeId` и `NODE_REF_READER` (#1395). */
+  async findPreviewById(id: string, tx?: TransactionClient): Promise<ProjectNodePreview | null> {
+    const row = await (tx ?? this.prisma).projectNode.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        projectId: true,
+        name: true,
+        code: true,
+        project: { select: { name: true } },
+        kind: { select: { name: true, icon: true, color: true } },
+        parent: { select: { name: true } },
+      },
+    });
+    if (!row) return null;
+    return {
+      id: row.id,
+      projectId: row.projectId,
+      projectName: row.project.name,
+      name: row.name,
+      code: row.code ?? null,
+      kindName: row.kind?.name ?? null,
+      kindIcon: (row.kind?.icon ?? null) as ProjectNodePreview['kindIcon'],
+      kindColor: (row.kind?.color ?? null) as ProjectNodePreview['kindColor'],
+      parentName: row.parent?.name ?? null,
+    };
   }
 
   /** Узлы пачкой по id (пересчёт формул удалённого атрибута, #632). */

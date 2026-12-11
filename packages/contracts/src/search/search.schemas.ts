@@ -2,6 +2,8 @@ import { z } from 'zod';
 
 import { conversationTypeSchema } from '../chat/chat.schemas.js';
 import { kbSpaceKindSchema } from '../kb/kb-primitives.schemas.js';
+import { nodeKindIconSchema } from '../projects/node-kind.schemas.js';
+import { projectColorSchema } from '../projects/project-primitives.schemas.js';
 import { letterDirectionSchema } from '../workflows/process-type.schemas.js';
 
 /**
@@ -42,12 +44,13 @@ export const SEARCH_LIMITS = {
 export const SEARCH_SNIPPET_START = '\u0001';
 export const SEARCH_SNIPPET_END = '\u0002';
 
-/** Источники единого поиска (закрытое множество, #952 Р1 + #1208 БЗ). */
+/** Источники единого поиска (закрытое множество, #952 Р1 + #1208 БЗ + #1395 папки). */
 export const searchSourceTypeSchema = z.enum([
   'task',
   'letter',
   'message',
   'project',
+  'project_node',
   'employee',
   'kb_page',
 ]);
@@ -114,7 +117,7 @@ const searchTypesParam = z.preprocess(
   z
     .array(searchSourceTypeSchema)
     .min(1)
-    .max(6)
+    .max(7)
     // Дубли не расширяют фильтр, но ломают фасеты/подписи — массив уникален.
     .refine((types) => new Set(types).size === types.length, {
       message: 'types must be unique',
@@ -166,6 +169,9 @@ export const searchRequestSchema = z.object({
   q: z.string().trim().min(SEARCH_LIMITS.queryMin).max(SEARCH_LIMITS.queryMax),
   types: searchTypesParam,
   projectId: z.uuid().optional(),
+  /** Мягкий буст ранжирования для сущностей указанного проекта (для `++`/`@@` и окна скрепки, #1395).
+   *  Если проект не виден зрителю, сервер молча игнорирует параметр (без оракула). */
+  boostProjectId: z.uuid().optional(),
   /** Фильтр «сообщения этой беседы» (#956). Видимость по-прежнему
    *  pre-filter членства: чужая беседа даёт пустую выдачу (не 403). */
   conversationId: z.uuid().optional(),
@@ -209,6 +215,8 @@ const searchHitBase = {
   reasons: z.array(searchReasonSchema),
   /** Дата создания источника — строка «12 ноя» и сортировка `newest`. */
   sourceCreatedAt: z.iso.datetime(),
+  /** Первый совпавший кастомный атрибут (например, шифр), если запрос не совпал в заголовке (#1395). */
+  matchedAttr: z.object({ label: z.string(), value: z.string() }).nullable().optional(),
 };
 
 export const searchTaskHitSchema = z.object({
@@ -266,6 +274,21 @@ export const searchProjectHitSchema = z.object({
 });
 export type SearchProjectHit = z.infer<typeof searchProjectHitSchema>;
 
+/** Результат поиска — папка структуры проекта (#1395). */
+export const searchProjectNodeHitSchema = z.object({
+  ...searchHitBase,
+  type: z.literal('project_node'),
+  meta: z.object({
+    projectId: z.uuid(),
+    projectName: z.string().nullable(),
+    code: z.string().nullable(),
+    kindName: z.string().nullable(),
+    kindIcon: nodeKindIconSchema.nullable().optional(),
+    kindColor: projectColorSchema.nullable().optional(),
+  }),
+});
+export type SearchProjectNodeHit = z.infer<typeof searchProjectNodeHitSchema>;
+
 export const searchEmployeeHitSchema = z.object({
   ...searchHitBase,
   type: z.literal('employee'),
@@ -298,6 +321,7 @@ export const searchHitSchema = z.discriminatedUnion('type', [
   searchLetterHitSchema,
   searchMessageHitSchema,
   searchProjectHitSchema,
+  searchProjectNodeHitSchema,
   searchEmployeeHitSchema,
   searchKbPageHitSchema,
 ]);
@@ -334,3 +358,20 @@ export const searchResponseSchema = z.object({
   tookMs: z.number().int().nonnegative(),
 });
 export type SearchResponse = z.infer<typeof searchResponseSchema>;
+
+/** Query-параметры свежих подсказок для `++`/`@@` и окна «Ссылка» (`GET /api/v1/search/mention-suggestions`, #1395). */
+export const mentionSuggestionsQuerySchema = z.object({
+  projectId: z.uuid().optional(),
+});
+export type MentionSuggestionsQuery = z.infer<typeof mentionSuggestionsQuerySchema>;
+
+/** Сгруппированные свежие подсказки сущностей (≤ 4 на группу, при `q.length < 2`, #1395). */
+export const mentionSuggestionsResponseSchema = z.object({
+  groups: z.object({
+    task: z.array(searchTaskHitSchema),
+    letter: z.array(searchLetterHitSchema),
+    project: z.array(searchProjectHitSchema),
+    project_node: z.array(searchProjectNodeHitSchema),
+  }),
+});
+export type MentionSuggestionsResponse = z.infer<typeof mentionSuggestionsResponseSchema>;

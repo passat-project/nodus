@@ -14,6 +14,7 @@ import { demoConversations } from '../../../../shared/mocks/data/chat.js';
 import { demoTasks } from '../../../../shared/mocks/data/tasks.js';
 import { demoUserListItems, userRef } from '../../../../shared/mocks/data/users.js';
 import { getMockActor } from '../../../../shared/mocks/mock-actor.js';
+import { backlinksHandlers } from './backlinks-handlers.js';
 import { chatMessageHandlers } from './chat-message-handlers.js';
 import { chatMutationHandlers } from './chat-mutation-handlers.js';
 import { pollMockHandlers } from './poll-mock-handlers.js';
@@ -268,4 +269,5 @@ export const chatHandlers = [
   ...stickerHandlers,
   ...favoriteHandlers,
   ...vaultHandlers,
+  ...backlinksHandlers,
 ];

@@ -1,6 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ui, type ConversationListItem, type UserListItem } from '@nodus/contracts';
+import {
+  EMPTY_UNREAD_BUCKETS,
+  ui,
+  type ConversationListItem,
+  type ProjectMessengerItem,
+  type UserListItem,
+} from '@nodus/contracts';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 
 import { api } from '../../../shared/api-client.js';
@@ -153,7 +159,18 @@ export function MessengerBody({
   );
   useExternalMessengerTab(active, onTabChange);
 
-  const activeProject = useMemo(() => {
+  // Внешняя навигация в беседу проекта (прыжок из поиска/уведомлений/обратных ссылок, Р11 #1395):
+  // при смене целевой `conversationId` проект целевой беседы имеет приоритет над `selectedProjectId`.
+  const lastNavTargetRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!conversationId || !active?.project) return;
+    const navKey = `${conversationId}:${threadRootId ?? ''}`;
+    if (lastNavTargetRef.current === navKey) return;
+    lastNavTargetRef.current = navKey;
+    setSelectedProjectId(active.project.id);
+  }, [active?.project, conversationId, threadRootId]);
+
+  const activeProject = useMemo<ProjectMessengerItem | null>(() => {
     if (selectedProjectId) {
       const found = projectItems.find((p) => p.id === selectedProjectId);
       if (found) return found;
@@ -161,9 +178,26 @@ export function MessengerBody({
     if (active?.project) {
       const byConv = projectItems.find((p) => p.id === active.project?.id);
       if (byConv) return byConv;
+      // Если проект ещё не на загруженной странице списка — собираем синтетический элемент,
+      // чтобы `ProjectSpace` открылся сразу без потери прыжка.
+      if (!selectedProjectId || selectedProjectId === active.project.id) {
+        return {
+          id: active.project.id,
+          name: active.project.name,
+          code: active.project.code ?? null,
+          color: active.project.color,
+          closed: false,
+          hasFolders: active.type === 'project_node' || Boolean(active.node),
+          pinned: false,
+          muted: false,
+          unread: { ...EMPTY_UNREAD_BUCKETS },
+          lastActivityAt: null,
+          lastPreview: null,
+        };
+      }
     }
     return isMobile ? null : (projectItems[0] ?? null);
-  }, [active?.project, isMobile, projectItems, selectedProjectId]);
+  }, [active?.node, active?.project, active?.type, isMobile, projectItems, selectedProjectId]);
 
   const hostNavigation = useMemo(
     () => ({
@@ -238,6 +272,11 @@ export function MessengerBody({
               <ProjectSpace
                 key={activeProject.id}
                 project={activeProject}
+                targetConversationId={
+                  active?.project?.id === activeProject.id ? conversationId : undefined
+                }
+                targetConversation={active?.project?.id === activeProject.id ? active : null}
+                targetThreadRootId={active?.project?.id === activeProject.id ? threadRootId : null}
                 onBackToList={isMobile ? () => setSelectedProjectId(null) : undefined}
               />
             ) : (

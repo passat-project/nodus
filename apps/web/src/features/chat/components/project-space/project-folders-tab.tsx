@@ -49,6 +49,7 @@ function LazyFolderChatPane({ projectId, node }: { projectId: string; node: Proj
         key={`lazy-node:${projectId}:${node.id}`}
         placeholder={ui.chat.projectSpace.folderMessagePlaceholder}
         focusId={`lazy-node:${node.id}`}
+        projectId={projectId}
         attachmentsEnabled={false}
         stickersEnabled={false}
         pollEnabled={false}
@@ -76,12 +77,18 @@ function LazyFolderChatPane({ projectId, node }: { projectId: string; node: Proj
 export function ProjectFoldersTab({
   projectId,
   header,
+  targetNodeId,
   onActiveConversationChange,
+  onActiveNodeChange,
 }: {
   projectId: string;
   /** Верхняя полоса вкладок (`CardTabStrip h-10`) внутри левой колонки. */
   header?: ReactNode;
+  /** Целевая папка внешней навигации (прыжок из поиска/обратных ссылок, Р11 #1395). */
+  targetNodeId?: string | null;
   onActiveConversationChange?: (conversation: ConversationListItem | null) => void;
+  /** Колбэк активного идентификатора папки (работает и для пустой папки без `conversationId`). */
+  onActiveNodeChange?: (nodeId: string | null) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const paneRef = useRef<HTMLDivElement>(null);
@@ -120,7 +127,15 @@ export function ProjectFoldersTab({
 
   const structure = useProjectStructure(projectId);
   const summaryQuery = useProjectNodesSummary(projectId);
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(targetNodeId ?? null);
+
+  // Внешняя навигация в конкретную папку (Р11 #1395): синхронизируем только при смене `targetNodeId`.
+  const appliedTargetNodeRef = useRef<string | null>(targetNodeId ?? null);
+  useEffect(() => {
+    if (!targetNodeId || appliedTargetNodeRef.current === targetNodeId) return;
+    appliedTargetNodeRef.current = targetNodeId;
+    setSelectedNodeId(targetNodeId);
+  }, [targetNodeId]);
 
   const summaryByNodeId = useMemo(
     () => new Map((summaryQuery.data?.items ?? []).map((item) => [item.nodeId, item])),
@@ -149,6 +164,10 @@ export function ProjectFoldersTab({
   useEffect(() => {
     onActiveConversationChange?.(open ? conversation : null);
   }, [conversation, onActiveConversationChange, open]);
+
+  useEffect(() => {
+    onActiveNodeChange?.(selectedNodeId);
+  }, [onActiveNodeChange, selectedNodeId]);
 
   useEffect(() => {
     if (!activeNode) return;

@@ -1,4 +1,5 @@
 import type { InjectionToken } from '@nestjs/common';
+import type { ProjectNodePreview } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 
@@ -43,4 +44,10 @@ export interface NodeRefReader {
     viewer: { id: string; permissions: readonly string[] },
     opts?: { fresh?: boolean },
   ): Promise<ReadonlySet<string>>;
+
+  /** Превью папки с проверкой видимости проекта для актёра (#1395); null без оракула. */
+  findVisiblePreview(
+    viewer: { id: string; permissions: readonly string[] },
+    nodeId: string,
+  ): Promise<ProjectNodePreview | null>;
 }

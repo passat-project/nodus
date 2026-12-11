@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { messageSchema, linkPreviewSchema } from '../chat/chat.schemas.js';
+import { entityMentionKindSchema } from '../chat/entity-mentions.js';
 import { unreadBucketsSchema } from '../chat/unread-buckets.schemas.js';
 import { messageTextFormatSchema } from '../rich-text/rich-text.schemas.js';
 import { voiceTranscriptStatusSchema } from '../chat/chat-attachment.schemas.js';
@@ -65,6 +66,10 @@ export const CHAT_EVENTS = {
   // gateway маршрутизирует в user-комнаты участников проекта (вырезая `audience`),
   // клиент обновляет список «Проекты» и открытую «Ленту» без утечки текста/сущности.
   PROJECT_ACTIVITY: 'chat.project_activity',
+  // Изменились обратные ссылки на сущности в беседе (#1395):
+  // gateway рассылает только в user-комнаты участников `conversationId` (`LIST_EVENTS`),
+  // клиенты инвалидируют кэш «Обратные ссылки» затронутых целей без F5.
+  BACKLINKS_CHANGED: 'chat.backlinks_changed',
 } as const;
 
 export const chatConversationCreatedPayloadSchema = z.object({
@@ -386,3 +391,16 @@ export const chatProjectActivityPayloadSchema = z.object({
   conversationId: z.uuid(),
 });
 export type ChatProjectActivityPayload = z.infer<typeof chatProjectActivityPayloadSchema>;
+
+/** Изменились обратные ссылки сообщения в беседе (#1395): gateway доставляет
+ *  участникам `conversationId` (не-участники личных/закрытых бесед событие не получают). */
+export const chatBacklinksChangedPayloadSchema = z.object({
+  conversationId: z.uuid(),
+  targets: z.array(
+    z.object({
+      entityKind: entityMentionKindSchema,
+      entityId: z.uuid(),
+    }),
+  ),
+});
+export type ChatBacklinksChangedPayload = z.infer<typeof chatBacklinksChangedPayloadSchema>;

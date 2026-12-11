@@ -48,6 +48,7 @@ export const PROJECTS_WITHOUT_PERMISSION: Record<string, string> = {
   'POST /projects/:id/join': PROJECT_MEMBERSHIP,
   'POST /projects/:id/leave': PROJECT_MEMBERSHIP,
   'GET /projects/:id/structure': PROJECT_STRUCTURE,
+  'GET /projects/nodes/:nodeId': PROJECT_STRUCTURE,
   'GET /projects/:id/folders': PROJECT_FOLDERS_LIST,
   'GET /projects/:id/custom-fields/:fieldId/formula': PROJECT_VISIBILITY,
   'PUT /projects/:id/custom-fields/:fieldId/formula': PROJECT_MANAGE,

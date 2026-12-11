@@ -8,7 +8,8 @@ import {
   customFieldValuesSchema,
 } from '../custom-fields/custom-field-values.js';
 import { folderIndicatorValuesSchema } from './folder-indicator.schemas.js';
-import { nodeKindListSchema } from './node-kind.schemas.js';
+import { nodeKindIconSchema, nodeKindListSchema } from './node-kind.schemas.js';
+import { projectColorSchema } from './project-primitives.schemas.js';
 import { projectFolderTreeSchema } from './folder-tree.schemas.js';
 
 /**
@@ -174,3 +175,18 @@ export const moveProjectNodeBodySchema = z
   .refine((v) => !(v.beforeId && v.afterId), { message: 'at most one anchor' });
 
 export type MoveProjectNodeBody = z.infer<typeof moveProjectNodeBodySchema>;
+
+/** Компактное превью папки структуры проекта (`GET /api/v1/projects/nodes/:nodeId`, #1395):
+ *  используется для инлайн-ссылок `portal://project_node/<id>` и их `HoverCard`. */
+export const projectNodePreviewSchema = z.object({
+  id: z.uuid(),
+  projectId: z.uuid(),
+  projectName: z.string(),
+  name: z.string(),
+  code: z.string().nullable(),
+  kindName: z.string().nullable(),
+  kindIcon: nodeKindIconSchema.nullable(),
+  kindColor: projectColorSchema.nullable(),
+  parentName: z.string().nullable(),
+});
+export type ProjectNodePreview = z.infer<typeof projectNodePreviewSchema>;
