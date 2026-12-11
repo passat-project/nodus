@@ -30,7 +30,7 @@ export function ConversationRowPreview({ conversation }: { conversation: Convers
         ? ui.chat.typing
         : `${withoutPatronymic(name)} ${ui.chat.typing}`;
     return (
-      <span className="truncate text-[13px] leading-[1.35] italic text-info md:text-xs md:leading-normal">
+      <span className="h-[2.7em] truncate text-[13px] leading-[1.35] italic text-info md:h-[2.8em] md:text-xs md:leading-[1.4]">
         {label}
       </span>
     );
@@ -38,7 +38,7 @@ export function ConversationRowPreview({ conversation }: { conversation: Convers
   const preview = conversation.draft?.text || '';
   if (preview) {
     return (
-      <span className="line-clamp-2 break-words text-[13px] leading-[1.35] md:text-xs md:leading-[1.4]">
+      <span className="line-clamp-2 h-[2.7em] break-words text-[13px] leading-[1.35] md:h-[2.8em] md:text-xs md:leading-[1.4]">
         <span className="font-medium text-destructive">{ui.chat.draftLabel}:</span>{' '}
         {stripRichTextToPlain(preview)}
       </span>
@@ -55,7 +55,7 @@ export function ConversationRowPreview({ conversation }: { conversation: Convers
           ? stripRichTextToPlain(last.text)
           : stripMentionTokens(last.text)) || attachFallback;
   return (
-    <span className="line-clamp-2 break-words text-[13px] leading-[1.35] text-muted-foreground md:text-xs md:leading-[1.4]">
+    <span className="line-clamp-2 h-[2.7em] break-words text-[13px] leading-[1.35] text-muted-foreground md:h-[2.8em] md:text-xs md:leading-[1.4]">
       {text}
     </span>
   );

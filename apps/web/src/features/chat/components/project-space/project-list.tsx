@@ -139,8 +139,8 @@ export function ProjectList({
                   </span>
                 ) : null}
               </span>
-              <span className="mt-0.5 flex min-h-[36px] items-start justify-between gap-2 md:min-h-[34px]">
-                <span className="min-w-0 flex-1 text-xs leading-[1.4] text-muted-foreground">
+              <span className="mt-0.5 flex items-start justify-between gap-2">
+                <span className="h-[2.8em] min-w-0 flex-1 overflow-hidden text-xs leading-[1.4] text-muted-foreground">
                   {preview ? (
                     <span className="line-clamp-2 break-words">
                       <span className="text-foreground/75">

@@ -271,7 +271,7 @@ export function ConversationList({
                 </span>
               ) : null}
             </span>
-            <span className="mt-0.5 flex min-h-[36px] items-start justify-between gap-2 md:min-h-[34px]">
+            <span className="mt-0.5 flex items-start justify-between gap-2">
               <ConversationRowPreview conversation={conversation} />
               {/* «Посмотреть позже» прячет счётчик до нового сообщения; тон — по важности (#456). */}
               {!conversation.snoozed && hasAnyUnread(conversation.unread) ? (
