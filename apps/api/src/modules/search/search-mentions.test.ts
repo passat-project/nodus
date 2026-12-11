@@ -106,8 +106,20 @@ describe('Поиск для упоминаний: mentionSuggestions, project_no
     // Чужой projectId сбрасывается в null (без оракула).
     await service.mentionSuggestions(ACTOR, '99999999-9999-4999-8999-999999999999');
     expect(findMentionSuggestions).toHaveBeenLastCalledWith(
-      expect.objectContaining({ projectId: null }),
+      expect.objectContaining({ projectId: null, onlyProject: false }),
     );
+
+    // Строгий режим `onlyProject=true` пробрасывается для видимого проекта и возвращает пусто для скрытого.
+    await controller.mentionSuggestions(ACTOR, { projectId: PROJ_ID, onlyProject: true });
+    expect(findMentionSuggestions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ projectId: PROJ_ID, onlyProject: true }),
+    );
+    const hiddenOnly = await service.mentionSuggestions(
+      ACTOR,
+      '99999999-9999-4999-8999-999999999999',
+      true,
+    );
+    expect(hiddenOnly.groups).toEqual({ task: [], letter: [], project: [], project_node: [] });
   });
 
   it('SearchIndexService.indexNodesByProject и SearchIndexRunner обрабатывают события папок и архивации проекта', async () => {
@@ -136,6 +148,13 @@ describe('Поиск для упоминаний: mentionSuggestions, project_no
     } as never);
     expect(spyIndex.indexIds).toHaveBeenCalledWith('project', [PROJ_ID]);
     expect(spyIndex.indexNodesByProject).toHaveBeenCalledWith(PROJ_ID);
+
+    // Смена видимости проекта (`open` ↔ `secret`) также переиндексирует его папки (#1395).
+    await runner.run({
+      type: PROJECT_EVENTS.UPDATED,
+      payload: { projectId: PROJ_ID, fields: ['visibility'] },
+    } as never);
+    expect(spyIndex.indexNodesByProject).toHaveBeenCalledTimes(2);
 
     await runner.run({
       type: PROJECT_EVENTS.NODE_CREATED,

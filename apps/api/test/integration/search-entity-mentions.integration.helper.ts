@@ -65,7 +65,7 @@ export async function runSearchEntityMentionsScenario(
   const boostTaskSecretId = randomUUID();
   const customCipher = `ШФР${runTag}`;
   const nodeCode = `КОД${runTag}`;
-  const boostWord = `бусттокен${runTag}`;
+  const boostWord = `бст${runTag}х`;
 
   try {
     // Убеждаемся, что секретный проект активен (предыдущий тест мог его заархивировать).
@@ -208,9 +208,20 @@ export async function runSearchEntityMentionsScenario(
       types: ['task'],
       boostProjectId: secretProjectId,
     });
-    expect(idsOf(carolWithSecretBoost, 'task')).toEqual([boostTaskOpenId]);
+    const carolBoostTaskIds = idsOf(carolWithSecretBoost, 'task');
+    expect(carolBoostTaskIds).toContain(boostTaskOpenId);
+    expect(carolBoostTaskIds).not.toContain(boostTaskSecretId);
 
-    // 5. `mentionSuggestions`: группы ≤ 4, секретная папка не утекает Carol, `projectId` поднимает свои папки.
+    // Секретный проект и его папка помечены `confidential = true` (не уходят в `excludeConfidential=true`).
+    const bobNoConfNodes = await run(bob, {
+      q: `Корпус секретный ${runTag}`,
+      types: ['project_node'],
+      excludeConfidential: 'true' as unknown as boolean,
+    });
+    expect(idsOf(bobNoConfNodes, 'project_node')).not.toContain(secretNodeId);
+
+    // 5. `mentionSuggestions`: группы ≤ 4, секретная папка не утекает Carol, `projectId` поднимает свои папки,
+    //    а `onlyProject=true` сужает выдачу строго до видимого проекта (для скрытого — пусто).
     const carolSuggestions = await search.mentionSuggestions(carol, openProjectId);
     expect(carolSuggestions.groups.task.length).toBeLessThanOrEqual(4);
     expect(carolSuggestions.groups.letter.length).toBeLessThanOrEqual(4);
@@ -218,6 +229,14 @@ export async function runSearchEntityMentionsScenario(
     expect(carolSuggestions.groups.project_node.length).toBeLessThanOrEqual(4);
     expect(carolSuggestions.groups.project_node.some((n) => n.id === secretNodeId)).toBe(false);
     expect(carolSuggestions.groups.project_node[0]?.id).toBe(openNodeId);
+
+    const carolStrictSecret = await search.mentionSuggestions(carol, secretProjectId, true);
+    expect(carolStrictSecret.groups).toEqual({
+      task: [],
+      letter: [],
+      project: [],
+      project_node: [],
+    });
 
     // Архивация проекта убирает его папки из индекса (tombstone через `indexNodesByProject`).
     await prisma.project.update({

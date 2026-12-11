@@ -35,8 +35,11 @@ import {
   type BacklinkQueryRow,
 } from './backlinks.repository.js';
 
+/** Строгая проверка ISO-даты курсора (до 6 знаков микросекунд, UTC `Z`, без года `0000` — защита от PG 22007). */
+const BACKLINK_CURSOR_ISO_RE = /^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/;
+
 const backlinkCursorSchema = z.object({
-  createdAt: z.string().min(1),
+  createdAt: z.iso.datetime().regex(BACKLINK_CURSOR_ISO_RE),
   messageId: z.uuid(),
 });
 

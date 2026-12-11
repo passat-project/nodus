@@ -247,11 +247,13 @@ export class SearchService {
 
   /**
    * Сгруппированные свежие подсказки (≤ 4 на тип) для поповера `++`/`@@` и окна «Ссылка» (#1395).
-   * Невидимый `projectId` молча сбрасывается в `null`, чтобы не создавать оракул существования проекта.
+   * Невидимый `projectId` молча сбрасывается в `null` (а при `onlyProject=true` даёт пустые группы),
+   * чтобы не создавать оракул существования проекта.
    */
   async mentionSuggestions(
     actor: AuthUser,
     projectId?: string,
+    onlyProject = false,
   ): Promise<MentionSuggestionsResponse> {
     const groups: MentionSuggestionsResponse['groups'] = {
       task: [],
@@ -270,11 +272,13 @@ export class SearchService {
       : [];
     const effectiveProjectId =
       projectId && visibleProjectIds.includes(projectId) ? projectId : null;
+    if (onlyProject && projectId && !effectiveProjectId) return { groups };
 
     const rows = await this.repo.findMentionSuggestions({
       visibility: vis.sql,
       enabledTypes: enabledMentionTypes,
       projectId: effectiveProjectId,
+      onlyProject: Boolean(onlyProject && effectiveProjectId),
     });
     if (rows.length === 0) return { groups };
 

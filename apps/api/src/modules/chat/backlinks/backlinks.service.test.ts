@@ -211,6 +211,14 @@ describe('BacklinksService, BacklinksController и BacklinksRepository (#1395)',
       limit: 20,
     });
     expect(next.items).toHaveLength(8);
+
+    // Невалидная дата в курсоре отсекается как 400 VALIDATION_FAILED (без PG 22007).
+    const badCursor = Buffer.from(
+      JSON.stringify({ createdAt: 'not-a-date', messageId: TARGET_ID }),
+    ).toString('base64url');
+    await expect(
+      service.list(USER, { entityKind: 'task', entityId: TARGET_ID, cursor: badCursor, limit: 20 }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
   });
 
   it('BacklinksRepository: пустой readableIds даёт 0/[], непустой — маппит строки и directPeerIds', async () => {

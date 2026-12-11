@@ -24,7 +24,7 @@ const projectNodeSelect = {
   customFields: true,
   createdAt: true,
   updatedAt: true,
-  project: { select: { status: true } },
+  project: { select: { status: true, visibility: true } },
   kind: { select: { name: true, icon: true, color: true } },
 } as const;
 
@@ -139,7 +139,8 @@ export class ProjectNodeSearchSourceProvider implements SearchSourceProvider {
         counterpartyId: null,
         authorId: null,
         participantIds: [],
-        confidential: false,
+        // Папки секретного проекта не векторизуются и не уходят в облачный LLM-ассистент (ADR-0032, I11).
+        confidential: row.project.visibility === 'secret',
         registered: true,
         aclKind: 'project',
         payload: {

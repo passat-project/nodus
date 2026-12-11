@@ -3,6 +3,7 @@ import type { ModuleRef } from '@nestjs/core';
 import { SYSTEM_FIELD_IDS, type AuthUser } from '@nodus/contracts';
 
 import type { PrismaService } from '../../../core/database/prisma.service.js';
+import { DomainException } from '../../../core/errors/domain-exception.js';
 import {
   CUSTOM_FIELD_REGISTRY,
   asCustomFieldValues,
@@ -40,7 +41,7 @@ describe('ProjectNodeSearchSourceProvider, превью и безопасные 
         customFields: { [SYSTEM_FIELD_IDS.nodeCode]: 'КР-01' },
         createdAt: now,
         updatedAt: now,
-        project: { status: 'active' },
+        project: { status: 'active', visibility: 'secret' },
         kind: { name: 'Раздел', icon: 'folder', color: 'blue' },
       },
       {
@@ -51,7 +52,7 @@ describe('ProjectNodeSearchSourceProvider, превью и безопасные 
         customFields: {},
         createdAt: now,
         updatedAt: now,
-        project: { status: 'archived' },
+        project: { status: 'archived', visibility: 'open' },
         kind: { name: 'Раздел', icon: 'folder', color: 'blue' },
       },
     ];
@@ -79,6 +80,7 @@ describe('ProjectNodeSearchSourceProvider, превью и безопасные 
       id: NODE_ID,
       title: 'Корпус А',
       keywords: 'КР-01 2053-КР',
+      confidential: true,
       aclKind: 'project',
       payload: {
         projectId: PROJECT_ID,
@@ -108,6 +110,7 @@ describe('ProjectNodeSearchSourceProvider, превью и безопасные 
             name: 'ЖК Парк',
             description: 'Описание',
             status: 'active',
+            visibility: 'secret',
             customFields: { f1: 'Ш-2053' },
             createdAt: now,
             updatedAt: now,
@@ -130,6 +133,7 @@ describe('ProjectNodeSearchSourceProvider, превью и безопасные 
     const docs = await provider.load([PROJECT_ID]);
     expect(docs[0]).toMatchObject({
       type: 'project',
+      confidential: true,
       keywords: '2053 Ш-2053',
       payload: { code: '2053', attrs: [{ label: 'Код', value: 'Ш-2053' }] },
     });
@@ -173,6 +177,21 @@ describe('ProjectNodeSearchSourceProvider, превью и безопасные 
     expect(await controller.getPreview(NODE_ID, ACTOR)).toEqual(preview);
     await expect(controller.getPreview(MISSING_ID, ACTOR)).rejects.toMatchObject({
       code: 'NOT_FOUND',
+      message: 'Project node not found',
+    });
+
+    // Скрытый проект даёт идентичный 404 без оракула (message не выдаёт «Project not found»).
+    const secretController = new ProjectNodePreviewController(
+      { findPreviewById: vi.fn(async () => preview) } as unknown as ProjectNodesRepository,
+      {
+        assertVisible: vi.fn(async () => {
+          throw DomainException.notFound('Project not found');
+        }),
+      } as unknown as ProjectsService,
+    );
+    await expect(secretController.getPreview(NODE_ID, ACTOR)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+      message: 'Project node not found',
     });
 
     const nodePrisma = {
@@ -181,7 +200,8 @@ describe('ProjectNodeSearchSourceProvider, превью и безопасные 
           id: NODE_ID,
           projectId: PROJECT_ID,
           name: 'Раздел АР',
-          code: 'АР-1',
+          code: 'LEGACY',
+          customFields: { [SYSTEM_FIELD_IDS.nodeCode]: 'АР-1' },
           project: { name: 'ЖК Парк' },
           kind: { name: 'Раздел', icon: 'folder', color: 'blue' },
           parent: { name: 'Очередь 1' },
@@ -194,6 +214,7 @@ describe('ProjectNodeSearchSourceProvider, превью и безопасные 
     expect(await nodeReader.findVisiblePreview(ACTOR, NODE_ID)).toMatchObject({
       id: NODE_ID,
       projectId: PROJECT_ID,
+      code: 'АР-1',
     });
 
     const hiddenReader = new NodeRefReaderProvider(nodePrisma, {

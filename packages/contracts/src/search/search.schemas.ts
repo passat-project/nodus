@@ -362,6 +362,11 @@ export type SearchResponse = z.infer<typeof searchResponseSchema>;
 /** Query-параметры свежих подсказок для `++`/`@@` и окна «Ссылка» (`GET /api/v1/search/mention-suggestions`, #1395). */
 export const mentionSuggestionsQuerySchema = z.object({
   projectId: z.uuid().optional(),
+  /** Строго ограничить подсказки сущностями указанного видимого проекта (тоггл «Текущий проект» в окне скрепки). */
+  onlyProject: z
+    .enum(['true', 'false'])
+    .transform((value) => value === 'true')
+    .optional(),
 });
 export type MentionSuggestionsQuery = z.infer<typeof mentionSuggestionsQuerySchema>;
 

@@ -1,5 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { ProjectNodePreview } from '@nodus/contracts';
+import {
+  SYSTEM_FIELD_IDS,
+  systemFieldValue,
+  type CustomFieldValues,
+  type ProjectNodePreview,
+} from '@nodus/contracts';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
@@ -82,6 +87,7 @@ export class NodeRefReaderProvider implements NodeRefReader {
         projectId: true,
         name: true,
         code: true,
+        customFields: true,
         project: { select: { name: true } },
         kind: { select: { name: true, icon: true, color: true } },
         parent: { select: { name: true } },
@@ -90,12 +96,19 @@ export class NodeRefReaderProvider implements NodeRefReader {
     if (!row) return null;
     const scope = await this.projects.viewScopeFor(viewer);
     if (!scope.visibleProjectIds.includes(row.projectId)) return null;
+    const cf =
+      row.customFields && typeof row.customFields === 'object' && !Array.isArray(row.customFields)
+        ? (row.customFields as CustomFieldValues)
+        : {};
+    const attrCode = systemFieldValue(cf, SYSTEM_FIELD_IDS.nodeCode);
+    const effectiveCode =
+      typeof attrCode === 'string' && attrCode.trim() !== '' ? attrCode.trim() : (row.code ?? null);
     return {
       id: row.id,
       projectId: row.projectId,
       projectName: row.project.name,
       name: row.name,
-      code: row.code ?? null,
+      code: effectiveCode,
       kindName: row.kind?.name ?? null,
       kindIcon: (row.kind?.icon ?? null) as ProjectNodePreview['kindIcon'],
       kindColor: (row.kind?.color ?? null) as ProjectNodePreview['kindColor'],

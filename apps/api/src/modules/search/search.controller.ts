@@ -83,6 +83,6 @@ export class SearchController {
     })
     query: MentionSuggestionsQuery,
   ): Promise<MentionSuggestionsResponse> {
-    return this.search.mentionSuggestions(user, query.projectId);
+    return this.search.mentionSuggestions(user, query.projectId, query.onlyProject);
   }
 }

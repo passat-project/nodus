@@ -43,8 +43,15 @@ export class ProjectNodePreviewController {
   ): Promise<ProjectNodePreview> {
     const preview = await this.nodes.findPreviewById(nodeId);
     if (!preview) throw DomainException.notFound('Project node not found');
-    // Проверяем видимость проекта-владельца (секретный не-участнику — 404 без оракула).
-    await this.projects.assertVisible(user, preview.projectId);
+    // Проверяем видимость проекта-владельца; при скрытом проекте маскируем сообщение под общий 404 без оракула.
+    try {
+      await this.projects.assertVisible(user, preview.projectId);
+    } catch (error) {
+      if (error instanceof DomainException && error.code === 'NOT_FOUND') {
+        throw DomainException.notFound('Project node not found');
+      }
+      throw error;
+    }
     return preview;
   }
 }

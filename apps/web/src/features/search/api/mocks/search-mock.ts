@@ -306,11 +306,18 @@ export function runMockSearch(request: SearchRequest, actor: MockActor): SearchR
 export function runMockMentionSuggestions(
   projectId: string | undefined,
   actor: MockActor,
+  onlyProject = false,
 ): MentionSuggestionsResponse {
   const docs = mockSearchDocuments(actor);
   const pick = <T extends 'task' | 'letter' | 'project' | 'project_node'>(kind: T) =>
     docs
-      .filter((d) => d.type === kind)
+      .filter((d) => {
+        if (d.type !== kind) return false;
+        if (onlyProject && projectId) {
+          return d.projectId === projectId || d.id === projectId;
+        }
+        return true;
+      })
       .sort((a, b) => {
         const aBoost = projectId && (a.projectId === projectId || a.id === projectId) ? 1 : 0;
         const bBoost = projectId && (b.projectId === projectId || b.id === projectId) ? 1 : 0;

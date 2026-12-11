@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ui } from '@nodus/contracts';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,8 +13,9 @@ vi.mock('../api-client.js', () => ({
   api: h.api,
   ApiError: class ApiError extends Error {
     constructor(
-      public status: number,
+      public code: string,
       message: string,
+      public status: number,
     ) {
       super(message);
     }
@@ -93,7 +95,7 @@ describe('NodusEntityLink Tiptap NodeView (#1395)', () => {
 
   it('при ошибке 404 показывает заглушку без бесконечных повторов', async () => {
     const { ApiError } = await import('../api-client.js');
-    h.api.mockRejectedValue(new ApiError(404, 'Not found'));
+    h.api.mockRejectedValue(new ApiError('NOT_FOUND', 'Not found', 404));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
     render(
@@ -102,6 +104,6 @@ describe('NodusEntityLink Tiptap NodeView (#1395)', () => {
       </QueryClientProvider>,
     );
 
-    await waitFor(() => expect(screen.getByText(/Недоступно|недоступна|Задача/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(ui.tasks.linkPreviewUnavailable)).toBeTruthy());
   });
 });

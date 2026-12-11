@@ -17,6 +17,7 @@ const projectSelect = {
   name: true,
   description: true,
   status: true,
+  visibility: true,
   customFields: true,
   createdAt: true,
   updatedAt: true,
@@ -84,6 +85,7 @@ export class ProjectSearchSourceProvider implements SearchSourceProvider {
       name: string;
       description: string;
       status: string;
+      visibility: string;
       customFields: unknown;
       createdAt: Date;
       updatedAt: Date;
@@ -122,7 +124,8 @@ export class ProjectSearchSourceProvider implements SearchSourceProvider {
         counterpartyId: null,
         authorId: null,
         participantIds: [],
-        confidential: false,
+        // Секретный проект не векторизуется и не уходит в облачный LLM-ассистент (ADR-0032, I11).
+        confidential: row.visibility === 'secret',
         registered: true,
         aclKind: 'project',
         payload: {

@@ -272,6 +272,7 @@ export class SearchRepository {
     visibility: Prisma.Sql;
     enabledTypes: readonly EntityMentionKind[];
     projectId: string | null;
+    onlyProject?: boolean;
   }): Promise<SearchResultRow[]> {
     if (opts.enabledTypes.length === 0) return [];
     return this.prisma.$transaction(async (tx) => {
@@ -300,6 +301,11 @@ export class SearchRepository {
             ) AS rn
           FROM search_documents doc
           WHERE doc.source_type = ANY(${[...opts.enabledTypes]}::text[])
+            ${
+              opts.onlyProject && opts.projectId
+                ? Prisma.sql`AND doc.project_id = ${opts.projectId}::uuid`
+                : Prisma.empty
+            }
             AND ${opts.visibility}
         )
         SELECT

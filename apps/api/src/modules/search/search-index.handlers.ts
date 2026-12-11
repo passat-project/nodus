@@ -160,11 +160,13 @@ export class SearchIndexRunner {
         if (!projectId) return;
         await this.index.indexIds('project', [projectId]);
         const projectFields = stringArray(payload['fields']);
-        // При архивации/разархивации проекта его папки синхронно получают tombstone или возвращаются в индекс (#1395).
+        // При архивации/разархивации или смене видимости (`open` ↔ `secret`) проекта его папки синхронно
+        // получают tombstone / возвращаются в индекс или обновляют флаг `confidential` (удаляя чанки, #1395).
         if (
           typeof payload['archived'] === 'boolean' ||
           projectFields.includes('status') ||
-          projectFields.includes('archivedAt')
+          projectFields.includes('archivedAt') ||
+          projectFields.includes('visibility')
         ) {
           await this.index.indexNodesByProject(projectId);
         }
@@ -294,13 +296,3 @@ function stringArray(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((item): item is string => typeof item === 'string' && item !== '');
 }
-
-/** Реэкспорт подписчиков outbox для `SearchModule` и тестов (вынесено по I5). */
-export {
-  SearchIndexDirectoryHandler,
-  SearchIndexKbHandler,
-  SearchIndexLetterHandler,
-  SearchIndexMessageHandler,
-  SearchIndexProjectHandler,
-  SearchIndexTaskHandler,
-} from './search-index.subscribers.js';

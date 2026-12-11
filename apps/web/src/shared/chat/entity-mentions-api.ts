@@ -30,8 +30,13 @@ export interface EntityMentionGroup {
 /** Ключи TanStack Query для подсказок и поиска упоминаний сущностей (#1395). */
 export const entityMentionsKeys = {
   all: ['chat', 'entity-mentions'] as const,
-  suggestions: (projectId?: string) =>
-    [...entityMentionsKeys.all, 'suggestions', projectId ?? 'global'] as const,
+  suggestions: (projectId?: string, onlyProject = false) =>
+    [
+      ...entityMentionsKeys.all,
+      'suggestions',
+      projectId ?? 'global',
+      onlyProject ? 'strict' : 'boost',
+    ] as const,
   search: (
     q: string,
     types: readonly EntityMentionKind[],
@@ -138,11 +143,16 @@ export function useEntityMentionSearch({
 
   const useServerSearch = debounced.length >= SEARCH_LIMITS.queryMin;
 
+  const strictSuggestions = Boolean(filterByProject && projectId);
+
   const suggestionsQuery = useQuery({
-    queryKey: entityMentionsKeys.suggestions(projectId),
+    queryKey: entityMentionsKeys.suggestions(projectId, strictSuggestions),
     queryFn: () => {
-      const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
-      return api<MentionSuggestionsResponse>(`/search/mention-suggestions${qs}`);
+      const params = new URLSearchParams();
+      if (projectId) params.set('projectId', projectId);
+      if (strictSuggestions) params.set('onlyProject', 'true');
+      const qs = params.toString();
+      return api<MentionSuggestionsResponse>(`/search/mention-suggestions${qs ? `?${qs}` : ''}`);
     },
     enabled: enabled && !useServerSearch,
     staleTime: 30_000,
@@ -185,14 +195,6 @@ export function useEntityMentionSearch({
       for (const kind of ENTITY_MENTION_KINDS) {
         if (!allowed.has(kind)) continue;
         let list: EntityMentionHit[] = [...raw[kind]];
-        if (filterByProject && projectId) {
-          list = list.filter((hit) => {
-            if (hit.type === 'project') return hit.id === projectId;
-            if (hit.type === 'task') return hit.meta.projectId === projectId;
-            if (hit.type === 'project_node') return hit.meta.projectId === projectId;
-            return false;
-          });
-        }
         if (trimmed.length === 1) {
           list = list.filter((hit) => matchesSingleChar(hit, trimmed));
         }
@@ -209,16 +211,7 @@ export function useEntityMentionSearch({
       }
     }
     return out;
-  }, [
-    filterByProject,
-    maxPerGroup,
-    projectId,
-    searchQuery.data,
-    suggestionsQuery.data,
-    trimmed,
-    types,
-    useServerSearch,
-  ]);
+  }, [maxPerGroup, searchQuery.data, suggestionsQuery.data, trimmed, types, useServerSearch]);
 
   const flat = useMemo<EntityMentionHit[]>(() => groups.flatMap((g) => g.items), [groups]);
 

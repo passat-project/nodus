@@ -11,6 +11,8 @@ export const searchHandlers = [
     const raw: Record<string, string> = {};
     const projectId = url.searchParams.get('projectId');
     if (projectId !== null) raw.projectId = projectId;
+    const onlyProject = url.searchParams.get('onlyProject');
+    if (onlyProject !== null) raw.onlyProject = onlyProject;
     const parsed = mentionSuggestionsQuerySchema.safeParse(raw);
     if (!parsed.success) {
       return HttpResponse.json(
@@ -18,7 +20,9 @@ export const searchHandlers = [
         { status: 400 },
       );
     }
-    return HttpResponse.json(runMockMentionSuggestions(parsed.data.projectId, getMockActor()));
+    return HttpResponse.json(
+      runMockMentionSuggestions(parsed.data.projectId, getMockActor(), parsed.data.onlyProject),
+    );
   }),
 
   http.get('/api/v1/search', ({ request }) => {
