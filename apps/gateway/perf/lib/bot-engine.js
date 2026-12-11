@@ -4,19 +4,28 @@ import http from 'k6/http';
 import { Counter, Trend, Gauge } from 'k6/metrics';
 
 /**
- * Общий движок бота-сотрудника для k6-профилей #117: один WS-сеанс
+ * Общий движок бота-сотрудника для k6-профилей #117 / #473 / #1432: один WS-сеанс
  * (engine.io v4 фрейминг Socket.IO — auth в payload "40{...}", ping "2"/pong
  * "3"), подписка на свою команду и общий канал, пейсинг операций с джиттером
  * (отправка 55% / typing 15% / read-watermark 15% / реакция 10% / пауза 5%).
  *
- * Доставка собственного сообщения меряется до события на ЭТОМ же сокете —
- * путь api→outbox→Redis Stream→gateway→socket целиком (канон chat-ws-load.js).
- * Участник получает message_sent дважды (conv-комната + user-комната, роутинг
- * fanout.ts): первое совпадение закрывает ожидание, второе — просто events_rx.
+ * Поддерживает два режима адресации:
+ * - прямой (`API`, `GW`) — обратная совместимость с #117/#473;
+ * - продовый путь через обратный прокси (`BASE_URL=https://nodus.passatproekt.by` или
+ *   `BASE_URL=https://127.0.0.1` + `HOST_HEADER=nodus.passatproekt.by` — Caddy → Nginx → API/Gateway).
+ *
+ * Реактивный режим (`reactiveRefetch: true`, #1432): при входящем `chat.message_sent`,
+ * `notification.dispatch_requested` и при переподключении сокета бот с реалистичным
+ * батчингом/джиттером дергает клиентские read-эндпоинты (`/chat/conversations/unread-summary`,
+ * `/notifications/summary`, `/tasks/counters`, `/letters/counters`), как настоящий SPA.
  */
 
-export const API = __ENV.API ?? 'http://host.docker.internal:3001';
-export const GW = __ENV.GW ?? 'ws://host.docker.internal:3002';
+const RAW_BASE_URL = (__ENV.BASE_URL ?? '').replace(/\/+$/, '');
+export const API = __ENV.API ?? (RAW_BASE_URL || 'http://host.docker.internal:3001');
+export const GW =
+  __ENV.GW ??
+  (RAW_BASE_URL ? RAW_BASE_URL.replace(/^http(s?):/, 'ws$1:') : 'ws://host.docker.internal:3002');
+export const HOST_HEADER = __ENV.HOST_HEADER ?? '';
 
 export const metrics = {
   delivery: new Trend('chat_delivery_ms', true),
@@ -31,6 +40,8 @@ export const metrics = {
   connectErrors: new Counter('ws_connect_errors'),
   failedAttempts: new Counter('ws_failed_attempts'),
   reconnects: new Counter('ws_reconnects'),
+  reactiveRefetchMs: new Trend('ws_reactive_refetch_ms', true),
+  reactiveRefetchFail: new Counter('ws_reactive_refetch_failures'),
 };
 
 const EMOJIS = ['👍', '🔥', '❤️', '🎯', '💪'];
@@ -54,12 +65,38 @@ function buildMessageText(seq, realisticText) {
   return `${phrase} [k6-${__VU}-${seq}]`;
 }
 
-function headers(bot) {
-  return {
-    'content-type': 'application/json',
+/** Базовые HTTP-заголовки с Bearer-токеном и опциональным Host (для прогона через локальный Caddy). */
+export function buildAuthHeaders(bot, extra = {}) {
+  const h = {
     authorization: `Bearer ${bot.token}`,
-    'Idempotency-Key': `k6-${bot.id.slice(0, 8)}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    ...extra,
   };
+  if (HOST_HEADER) h.Host = HOST_HEADER;
+  return h;
+}
+
+/** Заголовки мутирующего HTTP-запроса (JSON + Idempotency-Key + Host). */
+export function buildJsonHeaders(bot) {
+  return buildAuthHeaders(bot, {
+    'content-type': 'application/json',
+    'Idempotency-Key': `k6-${bot.id.slice(0, 8)}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+  });
+}
+
+/** Выполняет один реактивный GET-рефетч от имени бота и фиксирует метрики. */
+function performReactiveGet(bot, path, op) {
+  const res = http.get(`${API}${path}`, {
+    headers: buildAuthHeaders(bot),
+    tags: { op },
+  });
+  if (res.status === 200) {
+    metrics.reactiveRefetchMs.add(res.timings.duration);
+  } else {
+    metrics.reactiveRefetchFail.add(1);
+    if (Math.random() < 0.05) {
+      console.log(`reactive ${op} ${res.status}: ${String(res.body).slice(0, 80)}`);
+    }
+  }
 }
 
 /**
@@ -68,11 +105,14 @@ function headers(bot) {
  *   mix — 'full' | 'msg' (только отправка);
  *   endTime — Date.now() окончания прогона;
  *   selfChurnProb — вероятность само-разрыва сокета на тике (churn-реализм);
- *   deliveryTimeoutMs — порог пропажи события (default 10s).
+ *   deliveryTimeoutMs — порог пропажи события (default 10s);
+ *   reactiveRefetch — имитация клиентских батч-рефетчей при WS-событиях и реконнекте (#1432);
+ *   isReconnect — признак переподключения после обрыва (запускает каскад счётчиков после join).
  * Возвращает 'done' | 'closed' | 'connect-failed'.
  */
 export function botSession(bot, world, opts) {
   const url = `${GW}/socket.io/?EIO=4&transport=websocket`;
+  const wsParams = HOST_HEADER ? { headers: { Host: HOST_HEADER } } : {};
   const st = {
     connected: false,
     pending: {}, // messageId → момент начала запроса отправки
@@ -83,11 +123,14 @@ export function botSession(bot, world, opts) {
     closedByServer: false,
     joined: { 1: false, 2: false }, // ack-id → conv:join подтверждён
     liveCounted: false,
+    dirtyUnread: false,
+    dirtyNotif: false,
+    reconnectRefetchDone: !opts.isReconnect,
   };
 
   let res;
   try {
-    res = ws.connect(url, {}, (socket) => {
+    res = ws.connect(url, wsParams, (socket) => {
       const startedAt = Date.now();
 
       socket.on('open', () => {
@@ -141,13 +184,19 @@ export function botSession(bot, world, opts) {
             delete st.pending[id];
           }
         }
-        // Состояние для read-watermark и целей реакций
+        // Состояние для read-watermark, реакций и реактивных батч-рефетчей (#1432).
         const seqM = /"seq":(\d+)/.exec(msg);
         const convM = /"conversationId":"([0-9a-f-]{36})"/.exec(msg);
         if (seqM && convM) st.lastSeq[convM[1]] = Number(seqM[1]);
         if (convM && msg.includes('"chat.message_sent"')) {
           const idM = /"id":"([0-9a-f-]{36})"/.exec(msg);
-          if (idM && !msg.includes(bot.id)) st.seenMsg = { id: idM[1], conv: convM[1] };
+          if (idM && !msg.includes(bot.id)) {
+            st.seenMsg = { id: idM[1], conv: convM[1] };
+            if (opts.reactiveRefetch) st.dirtyUnread = true;
+          }
+        }
+        if (opts.reactiveRefetch && msg.includes('"notification.dispatch_requested"')) {
+          st.dirtyNotif = true;
         }
       });
 
@@ -166,6 +215,42 @@ export function botSession(bot, world, opts) {
         metrics.disconnects.add(1);
       });
 
+      // Реактивный батчер (#1432): раз в ~2.5–4.5 с сбрасывает накопленные WS-сигналы
+      // в реальные read-запросы (имитирует invalidation-batcher.ts с джиттером).
+      if (opts.reactiveRefetch) {
+        const batchInterval = Math.round(2500 + Math.random() * 2000);
+        socket.setInterval(() => {
+          if (!st.connected || Date.now() >= opts.endTime) return;
+          if (!st.reconnectRefetchDone && st.joined[1] && st.joined[2]) {
+            st.reconnectRefetchDone = true;
+            performReactiveGet(
+              bot,
+              '/api/v1/chat/conversations/unread-summary',
+              'reconnect_unread',
+            );
+            performReactiveGet(bot, '/api/v1/tasks/counters', 'reconnect_tasks_counters');
+            performReactiveGet(bot, '/api/v1/letters/counters', 'reconnect_letters_counters');
+            performReactiveGet(bot, '/api/v1/notifications/summary', 'reconnect_notif');
+            return;
+          }
+          if (st.dirtyUnread) {
+            st.dirtyUnread = false;
+            // ~25% клиентов открывают/обновляют сводку непрочитанных по приходу пачки сообщений.
+            if (Math.random() < 0.25) {
+              performReactiveGet(
+                bot,
+                '/api/v1/chat/conversations/unread-summary',
+                'reactive_unread',
+              );
+            }
+          }
+          if (st.dirtyNotif) {
+            st.dirtyNotif = false;
+            performReactiveGet(bot, '/api/v1/notifications/summary', 'reactive_notif');
+          }
+        }, batchInterval);
+      }
+
       // Тик операций: джиттер периода рассинхронизирует VU (без синхроволн).
       const every = Math.round(opts.sendEveryMs * (0.75 + Math.random() * 0.5));
       socket.setInterval(() => {
@@ -183,7 +268,7 @@ export function botSession(bot, world, opts) {
           const r = http.post(
             `${API}/api/v1/chat/conversations/${target}/messages`,
             JSON.stringify({ text: buildMessageText(st.seq, opts.realisticText) }),
-            { headers: headers(bot), tags: { op: 'send' } },
+            { headers: buildJsonHeaders(bot), tags: { op: 'send' } },
           );
           if (r.status !== 201) {
             metrics.sendFail.add(1);
@@ -207,7 +292,7 @@ export function botSession(bot, world, opts) {
             const r = http.post(
               `${API}/api/v1/chat/conversations/${conv}/read`,
               JSON.stringify({ upToSeq: st.lastSeq[conv] }),
-              { headers: headers(bot), tags: { op: 'read' } },
+              { headers: buildJsonHeaders(bot), tags: { op: 'read' } },
             );
             if (r.status >= 400) metrics.opFail.add(1);
           }
@@ -215,7 +300,7 @@ export function botSession(bot, world, opts) {
           const r = http.post(
             `${API}/api/v1/chat/conversations/${st.seenMsg.conv}/messages/${st.seenMsg.id}/reactions`,
             JSON.stringify({ emoji: EMOJIS[st.seq % EMOJIS.length] }),
-            { headers: headers(bot), tags: { op: 'react' } },
+            { headers: buildJsonHeaders(bot), tags: { op: 'react' } },
           );
           if (r.status >= 400) metrics.opFail.add(1);
         }

@@ -10,6 +10,7 @@ import { validateEnv } from './core/config/env.schema.js';
 import { registerCoreFastifyPlugins } from './core/http/register-fastify-plugins.js';
 import { buildRateLimitKey } from './core/http/rate-limit-key.js';
 import { registerUnhandledRejectionHandler } from './core/logging/unhandled-rejection.js';
+import { registerSlowHttpHook } from './core/observability/slow-http.hook.js';
 import { setupOpenApi } from './core/openapi/openapi.setup.js';
 import { TokenService } from './modules/auth/token.service.js';
 
@@ -43,6 +44,11 @@ async function bootstrap(): Promise<void> {
   // Сквозные плагины (cookie, multipart вложений #57) — общая точка с
   // интеграционными фикстурами (core/http/register-fastify-plugins).
   await registerCoreFastifyPlugins(app);
+
+  // Лёгкий мониторинг медленных HTTP-запросов (> 300 мс, #1432, zero cloud).
+  registerSlowHttpHook(app.getHttpAdapter().getInstance(), {
+    onSlowRequest: (payload) => logger.warn(payload, 'Медленный HTTP-запрос'),
+  });
 
   // Базовый rate limit (защита от флода); брутфорс login ограничен пер-аккаунтным
   // счётчиком неудач в AuthService (Redis) — плагин считает по IP до парсинга

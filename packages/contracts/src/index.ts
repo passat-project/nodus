@@ -148,3 +148,4 @@ export * from './assistant/assistant.schemas.js';
 export * from './assistant/assistant-memory.schemas.js';
 export * from './assistant/ai-settings.schemas.js';
 export * from './assistant/mcp-settings.schemas.js';
+export * from './observability/rum.schema.js';

@@ -31,6 +31,7 @@
     "format:check": "prettier --check .",
     "prepare": "node scripts/install-hooks.mjs",
     "compose:check": "node scripts/check-compose.mjs",
+    "bundle:check": "node scripts/check-bundle-size.mjs",
     "plan:check": "node scripts/check-plan.mjs",
     "incubator:check": "node scripts/check-incubator.mjs",
     "gotchas:check": "node scripts/check-gotchas.mjs"
