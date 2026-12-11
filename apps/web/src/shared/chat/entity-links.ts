@@ -17,8 +17,59 @@ const LINK_RE = new RegExp(
 );
 const CARD_REF_RE = new RegExp(`([a-z_]+):(${ENTITY_ID_PATTERN})`, 'g');
 
+/** Символы хвостовой пунктуации, которые не относятся к URL (единый канон с `firstHttpUrl`). */
+const TRAILING_PUNCT_RE = /[.,;:!?)\]}'>"]+$/;
+
 export type MessageSegment =
   { kind: 'text'; value: string } | { kind: 'entity'; entity: string; id: string };
+
+/** Расширенный сегмент с исходной подстрокой URL, чтобы для незарегистрированного
+ *  вида сущности инлайн-рендер мог оставить исходную ссылку без потерь. */
+export type EntityTokenSegment =
+  { kind: 'text'; value: string } | { kind: 'entity'; entity: string; id: string; raw: string };
+
+/**
+ * Разбить текст на текстовые сегменты и сущности-ссылки с сохранением исходного URL
+ * и бережным сохранением хвостовой пунктуации (запятая/точка/скобка после ссылки
+ * остаётся обычным текстом, а не проглатывается ссылкой).
+ */
+export function parseEntityTokens(text: string): EntityTokenSegment[] {
+  if (!text.includes('portal://') && !text.includes('cards=')) {
+    return text.length > 0 ? [{ kind: 'text', value: text }] : [];
+  }
+  const segments: EntityTokenSegment[] = [];
+  let cursor = 0;
+  for (const match of text.matchAll(LINK_RE)) {
+    const start = match.index ?? 0;
+    if (start > cursor) segments.push({ kind: 'text', value: text.slice(cursor, start) });
+    const [matched, portalKind, portalId] = match;
+    if (portalKind && portalId) {
+      segments.push({ kind: 'entity', entity: portalKind, id: portalId, raw: matched });
+      cursor = start + matched.length;
+    } else {
+      // Отделяем хвостовую пунктуацию, чтобы «см. https://...?cards=task:..., ок» сохраняло запятую.
+      const cleanRaw = matched.replace(TRAILING_PUNCT_RE, '');
+      const cardsIdx = cleanRaw.indexOf('cards=');
+      const cards = cardsIdx === -1 ? '' : cleanRaw.slice(cardsIdx + 'cards='.length);
+      const refs = [...cards.matchAll(CARD_REF_RE)];
+      if (refs.length === 0) {
+        segments.push({ kind: 'text', value: cleanRaw });
+      } else {
+        for (const ref of refs) {
+          segments.push({
+            kind: 'entity',
+            entity: ref[1] as string,
+            id: ref[2] as string,
+            raw: cleanRaw,
+          });
+        }
+      }
+      cursor = start + cleanRaw.length;
+    }
+  }
+  if (cursor < text.length) segments.push({ kind: 'text', value: text.slice(cursor) });
+  return segments.filter((s) => s.kind !== 'text' || s.value.length > 0);
+}
 
 /** Разбить текст на текстовые сегменты и сущности-ссылки (сырые URI из
  *  текста убираются — их заменит превью). Пустых текстовых сегментов нет. */
@@ -26,26 +77,7 @@ export function parseEntityLinks(text: string): MessageSegment[] {
   if (!text.includes('portal://') && !text.includes('cards=')) {
     return [{ kind: 'text', value: text }];
   }
-  const segments: MessageSegment[] = [];
-  let cursor = 0;
-  for (const match of text.matchAll(LINK_RE)) {
-    const start = match.index ?? 0;
-    if (start > cursor) segments.push({ kind: 'text', value: text.slice(cursor, start) });
-    const [raw, portalKind, portalId] = match;
-    if (portalKind && portalId) {
-      segments.push({ kind: 'entity', entity: portalKind, id: portalId });
-    } else {
-      // Deep-link стека: пары «вид:id» из ?cards= (стек может быть глубже 1 —
-      // превью получит каждая сущность). URL без валидных пар остаётся текстом.
-      const cards = raw.slice(raw.indexOf('cards=') + 'cards='.length);
-      const refs = [...cards.matchAll(CARD_REF_RE)];
-      if (refs.length === 0) segments.push({ kind: 'text', value: raw });
-      for (const ref of refs) {
-        segments.push({ kind: 'entity', entity: ref[1] as string, id: ref[2] as string });
-      }
-    }
-    cursor = start + raw.length;
-  }
-  if (cursor < text.length) segments.push({ kind: 'text', value: text.slice(cursor) });
-  return segments.filter((s) => s.kind !== 'text' || s.value.length > 0);
+  return parseEntityTokens(text).map((s) =>
+    s.kind === 'entity' ? { kind: 'entity', entity: s.entity, id: s.id } : s,
+  );
 }

@@ -17,6 +17,7 @@ import {
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { InlineEntityText } from '../../../../shared/chat/message-text.js';
 import { PriorityCountBadge } from '../../../../shared/chat/priority-count-badge.js';
 import { usePatchMessengerProject } from '../../../../shared/chat/project-space-queries.js';
 import { formatListTimestamp, withoutPatronymic } from '../../../../shared/lib/format.js';
@@ -152,7 +153,10 @@ export function ProjectList({
                         {previewKindPrefix(preview.branchKind)} ·{' '}
                         {withoutPatronymic(preview.authorName)}:
                       </span>{' '}
-                      {stripMentionTokens(stripRichTextToPlain(preview.text))}
+                      <InlineEntityText
+                        text={stripMentionTokens(stripRichTextToPlain(preview.text))}
+                        passive
+                      />
                     </span>
                   ) : project.code ? (
                     <span className="block truncate font-mono text-label-sm text-muted-foreground/80 tabular-nums">

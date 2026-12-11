@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { Fragment, useCallback, useMemo, type ReactNode } from 'react';
 
 import {
   parseMentionSegments,
@@ -7,9 +7,10 @@ import {
 } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { ENTITY_ID_PATTERN } from '../lib/entity-id.js';
 import { RichTextView } from '../rich-text/rich-text-view.js';
 
-import { parseEntityLinks, type MessageSegment } from './entity-links.js';
+import { parseEntityTokens, type EntityTokenSegment, type MessageSegment } from './entity-links.js';
 import { httpUrlSegments } from './link-preview-card.js';
 import { linkPreviewFor } from './link-previews.js';
 import { MentionChip } from './mention-chip.js';
@@ -18,6 +19,118 @@ import { reactionAsset } from './reaction-presets.js';
 
 type EntitySegment = Extract<MessageSegment, { kind: 'entity' }>;
 export type ContentSegment = MentionSegment | EntitySegment;
+
+/** Поиск канонических URI `portal://<вид>/<uuid>` вне кодовых блоков Markdown. */
+const PORTAL_URI_RE = new RegExp(`portal://([a-z_]+)/(${ENTITY_ID_PATTERN})`, 'g');
+
+/** Максимум уникальных сущностей, разворачиваемых сетевыми инлайн-ссылками
+ *  в одном сообщении (защита от клиентской амплификации GET-запросов, #1412). */
+const MAX_MESSAGE_ENTITY_LINKS = 10;
+/** Максимум уникальных инлайн-ссылок в превью сообщения Ленты (`line-clamp-2`). */
+const MAX_FEED_PREVIEW_ENTITY_LINKS = 3;
+/** Максимум уникальных пассивных инлайн-ссылок в сниппете списка проектов/бесед. */
+const MAX_LIST_PASSIVE_ENTITY_LINKS = 2;
+
+/** Ключ сущности для дедупликации и лимитирования разворачиваемых ссылок. */
+function entityKey(entity: string, id: string): string {
+  return `${entity}:${id}`;
+}
+
+/**
+ * Собирает множество первых `limit` уникальных зарегистрированных сущностей в тексте.
+ * Чистая функция без мутаций во время рендера: гарантирует жёсткий потолок уникальных
+ * сетевых запросов на сообщение/сниппет при повторных рендерах и повторах одной ссылки.
+ */
+function collectAllowedEntityKeys(text: string, limit: number): Set<string> {
+  const allowed = new Set<string>();
+  for (const token of parseEntityTokens(text)) {
+    if (token.kind !== 'entity') continue;
+    if (!linkPreviewFor(token.entity)) continue;
+    allowed.add(entityKey(token.entity, token.id));
+    if (allowed.size >= limit) break;
+  }
+  return allowed;
+}
+
+/**
+ * Превращает голые `portal://<вид>/<uuid>` в Markdown-ссылки `[portal://...](?cards=...)`
+ * вне fenced/inline code-блоков, чтобы `RichTextView` смог отрендерить их инлайн-ссылкой
+ * на сущность прямо на исходном месте в тексте (в пределах `allowedKeys`).
+ */
+function linkifyPortalUrisInMarkdown(markdown: string, allowedKeys: Set<string>): string {
+  if (!markdown.includes('portal://') || allowedKeys.size === 0) return markdown;
+  // Разбиваем по fenced-блокам (``` или ~~~) и inline-коду (`...`), не трогая их содержимое.
+  const parts = markdown.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g);
+  return parts
+    .map((part, idx) => {
+      if (idx % 2 === 1) return part;
+      return part.replace(PORTAL_URI_RE, (full, kind: string, id: string) =>
+        allowedKeys.has(entityKey(kind, id)) ? `[${full}](?cards=${kind}:${id})` : full,
+      );
+    })
+    .join('');
+}
+
+/**
+ * Рендерит массив сегментов `parseEntityTokens` в виде инлайн-узлов:
+ * подряд идущие `entity`-токены из одного URL (одинаковый `raw`, например стек
+ * `?cards=project:...,task:...`) обрабатываются группой — если среди них есть
+ * хотя бы одна разрешённая (в пределах `allowedKeys`) сущность, выводятся только
+ * разрешённые инлайн-ссылки через пробел (единообразно с `renderAutoLink`),
+ * иначе остаётся исходный URL через `renderText` без сетевых запросов.
+ */
+function renderEntityTokens(
+  tokens: EntityTokenSegment[],
+  keyPrefix: string,
+  allowedKeys: Set<string>,
+  renderText: (value: string, key: string) => ReactNode,
+  passive = false,
+): ReactNode[] {
+  const nodes: ReactNode[] = [];
+
+  for (let i = 0; i < tokens.length;) {
+    const token = tokens[i]!;
+    const key = `${keyPrefix}:${i}`;
+    if (token.kind === 'text') {
+      nodes.push(<Fragment key={key}>{renderText(token.value, key)}</Fragment>);
+      i += 1;
+      continue;
+    }
+
+    // Собираем всю группу entity-сегментов, порождённых одним исходным URL (`raw`).
+    const group: Array<Extract<EntityTokenSegment, { kind: 'entity' }>> = [token];
+    let j = i + 1;
+    while (j < tokens.length) {
+      const next = tokens[j]!;
+      if (next.kind === 'entity' && next.raw === token.raw) {
+        group.push(next);
+        j += 1;
+      } else {
+        break;
+      }
+    }
+
+    const allowed = group.filter(
+      (item) =>
+        allowedKeys.has(entityKey(item.entity, item.id)) &&
+        linkPreviewFor(item.entity) !== undefined,
+    );
+    if (allowed.length > 0) {
+      allowed.forEach((item, idx) => {
+        const Preview = linkPreviewFor(item.entity);
+        if (!Preview) return;
+        const itemKey = `${key}:${idx}`;
+        if (idx > 0) nodes.push(<Fragment key={`${itemKey}:sep`}> </Fragment>);
+        nodes.push(<Preview key={itemKey} id={item.id} passive={passive} />);
+      });
+    } else {
+      nodes.push(<Fragment key={key}>{renderText(token.raw, key)}</Fragment>);
+    }
+    i = j;
+  }
+
+  return nodes;
+}
 
 /** Гиперссылка в тексте пузыря: подчёркнутый стальной синий (--info — канон
  *  ссылок продукта, text-info+underline как в диалогах); на СВОЁМ цветном
@@ -54,22 +167,21 @@ export function LinkifiedText({ text }: { text: string }) {
   );
 }
 
-/** Есть ли в тексте карточки-превью сущностей (portal://ссылки)? Хосты меты
- *  времени переключают раскладку: flex-col текст с превью не дружит с
- *  inline-спейсером MetaCorner — там мета строкой ниже (#187 раунд 5). */
-export function hasEntityPreviews(text: string): boolean {
-  return parseEntityLinks(text).some(
-    (s) => s.kind === 'entity' && linkPreviewFor(s.entity) !== undefined,
-  );
+/**
+ * Plain-текст с инлайн-ссылками на сущности портала (`?cards=task:...`, `portal://...`)
+ * без markdown-разметки — для превью сообщений в «Ленте» проекта и списках (#1412):
+ * сохраняет естественный перенос на 2+ строки внутри `line-clamp-2` и жёстко
+ * ограничивает число сетевых инлайн-ссылок на сниппет.
+ */
+export function InlineEntityText({ text, passive = false }: { text: string; passive?: boolean }) {
+  const limit = passive ? MAX_LIST_PASSIVE_ENTITY_LINKS : MAX_FEED_PREVIEW_ENTITY_LINKS;
+  const tokens = useMemo(() => parseEntityTokens(text), [text]);
+  const allowedKeys = useMemo(() => collectAllowedEntityKeys(text, limit), [text, limit]);
+
+  if (allowedKeys.size === 0) return <>{text}</>;
+  return <>{renderEntityTokens(tokens, 'et', allowedKeys, (value) => value, passive)}</>;
 }
 
-/** Текст сообщения: межстрочный leading-tight (1.25 — плотность Telegram;
- *  вердикт #187 п.10: 1.375 (#181) читался просторнее телеграма). Ссылки
- *  на сущности (portal:// и deep-link ?cards=) ЗАРЕГИСТРИРОВАННЫХ видов
- *  заменяются карточкой-превью (сырая ссылка из текста убирается —
- *  пересылка писем запрещена, вместо неё ссылка, вердикт владельца
- *  22.09.2026); @упоминания-токены `@[текст](user:id)` — чипами
- *  персонального цвета (#176); без превью и чипов — сырой текст. */
 /** Одиночный эмодзи сообщения (#130, канон Telegram single-emoji): крупный
  *  живой глиф — анимированный WebP из набора реакций, если анимация есть,
  *  иначе крупный глиф шрифтом Noto Color Emoji. */
@@ -80,23 +192,36 @@ function SingleEmoji({ emoji }: { emoji: string }) {
   return <span className="text-4xl leading-none">{emoji}</span>;
 }
 
-/** Inline-поток: текстовые куски (с автолинком ссылок) и чипы упоминаний
- *  вперемешку (entity-URI уже вырезаны — их заменяют карточки ниже).
+/** Превращает обычный текстовый кусок в текст + `UrlLink` для внешних http(s)-ссылок. */
+function renderPlainWithUrls(value: string, keyPrefix: string): ReactNode {
+  return httpUrlSegments(value).map((piece, j) =>
+    piece.kind === 'url' ? <UrlLink key={`${keyPrefix}:u:${j}`} url={piece.url} /> : piece.value,
+  );
+}
+
+/** Inline-поток: текстовые куски (с автолинком http-ссылок), инлайн-ссылки
+ *  на сущности (задачи, письма) и чипы упоминаний вперемешку.
  *  wrap-anywhere, не break-words (#277): пузырь `w-fit` + `overflow-hidden`,
- *  а авто-минимум flex-элемента = min-content текста; MDN overflow-wrap: у
- *  `break-word` точки аварийного переноса НЕ учитываются в min-content —
- *  сплошная строка без пробелов растягивала слой до своей ширины, и клип
- *  пузыря её обрезал; `anywhere` учитывает — слово рвётся по границе пузыря.
- *  Ссылки этого же файла живут на wrap-anywhere с #212 (та же механика). */
-function InlineContent({ segments }: { segments: MentionSegment[] }) {
+ *  а авто-минимум flex-элемента = min-content текста; `anywhere` учитывает
+ *  точки аварийного переноса — сплошное слово рвётся по границе пузыря. */
+function InlineContent({
+  segments,
+  allowedKeys,
+}: {
+  segments: MentionSegment[];
+  allowedKeys: Set<string>;
+}) {
   return (
     <span className="whitespace-pre-wrap wrap-anywhere leading-tight">
       {segments.map((segment, i) =>
         segment.kind === 'mention' ? (
           <MentionChip key={i} id={segment.id} label={segment.label} />
         ) : (
-          httpUrlSegments(segment.value).map((piece, j) =>
-            piece.kind === 'url' ? <UrlLink key={`${i}:${j}`} url={piece.url} /> : piece.value,
+          renderEntityTokens(
+            parseEntityTokens(segment.value),
+            `s:${i}`,
+            allowedKeys,
+            renderPlainWithUrls,
           )
         ),
       )}
@@ -104,6 +229,11 @@ function InlineContent({ segments }: { segments: MentionSegment[] }) {
   );
 }
 
+/** Текст сообщения: межстрочный leading-tight (1.25 — плотность Telegram;
+ *  вердикт #187 п.10). Ссылки на сущности (`portal://` и `?cards=`)
+ *  зарегистрированных видов разворачиваются ИНЛАЙН прямо в потоке текста
+ *  (значок типа + название + ховер-превью, #1412); `@упоминания-токены` —
+ *  чипами персонального цвета (#176). */
 export function MessageText({
   text,
   textFormat = 'plain',
@@ -113,30 +243,49 @@ export function MessageText({
    *  markdown — расширенный безопасный Markdown через единый RichTextView. */
   textFormat?: MessageTextFormat;
 }) {
-  // Упоминания — первыми: токен цельный, entity-ссылки ищутся в текстовых
-  // кусках между чипами (токен не может содержать portal://).
+  // Упоминания — первыми: токен цельный, entity-ссылки ищутся в текстовых кусках.
   const segments = useMemo(() => parseMentionSegments(text), [text]);
-  const entities = useMemo(
-    () =>
-      segments.flatMap((s): EntitySegment[] =>
-        s.kind === 'text'
-          ? parseEntityLinks(s.value).filter(
-              (e): e is EntitySegment =>
-                e.kind === 'entity' && linkPreviewFor(e.entity) !== undefined,
-            )
-          : [],
-      ),
-    [segments],
+  const allowedKeys = useMemo(
+    () => collectAllowedEntityKeys(text, MAX_MESSAGE_ENTITY_LINKS),
+    [text],
   );
   const renderMention = useCallback(
     (id: string, label: string) => <MentionChip id={id} label={label} />,
     [],
   );
-  // Строка без превью-карточек: сырой текст + чипы (portal:// неизвестных
-  // видов остаётся текстом — прежняя семантика).
-  const inlineRaw = segments;
-  const single =
-    isSingleEmoji(text) && entities.length === 0 && !segments.some((s) => s.kind === 'mention');
+  /** Подменяет сырую автоссылку на сущность в Markdown инлайн-компонентом из `linkPreviewFor`. */
+  const renderAutoLink = useCallback(
+    (href: string, label: string): ReactNode | null => {
+      const isAutoUrl = label === href;
+      const isPortalStub = href.startsWith('?cards=') && label.startsWith('portal://');
+      if (!isAutoUrl && !isPortalStub) return null;
+
+      const source = isPortalStub ? label : href;
+      const tokens = parseEntityTokens(source);
+      const allowed = tokens.filter(
+        (t): t is Extract<EntityTokenSegment, { kind: 'entity' }> =>
+          t.kind === 'entity' &&
+          allowedKeys.has(entityKey(t.entity, t.id)) &&
+          linkPreviewFor(t.entity) !== undefined,
+      );
+      if (allowed.length === 0) return null;
+
+      return allowed.map((seg, idx) => {
+        const Preview = linkPreviewFor(seg.entity);
+        if (!Preview) return null;
+        return (
+          <Fragment key={`${seg.entity}:${seg.id}:${idx}`}>
+            {idx > 0 ? ' ' : null}
+            <Preview id={seg.id} />
+          </Fragment>
+        );
+      });
+    },
+    [allowedKeys],
+  );
+
+  const hasMention = segments.some((s) => s.kind === 'mention');
+  const single = isSingleEmoji(text) && !hasMention;
 
   if (single) {
     return (
@@ -147,80 +296,23 @@ export function MessageText({
   }
 
   if (textFormat === 'markdown') {
-    if (entities.length === 0) {
-      return (
-        <span data-slot="message-text" className="inline-block max-w-full align-bottom">
-          <RichTextView
-            markdown={text}
-            density="chat"
-            enableMentions
-            renderMention={renderMention}
-          />
-        </span>
-      );
-    }
-    const strippedMarkdown = segments
-      .map((s) =>
-        s.kind === 'mention'
-          ? `@[${s.label}](user:${s.id})`
-          : parseEntityLinks(s.value)
-              .map((e) => (e.kind === 'text' ? e.value : ''))
-              .join(''),
-      )
-      .join('')
-      .trim();
-
+    const preparedMarkdown = linkifyPortalUrisInMarkdown(text, allowedKeys);
     return (
-      <span data-slot="message-text" className="flex min-w-0 flex-col gap-1.5">
-        {strippedMarkdown ? (
-          <RichTextView
-            markdown={strippedMarkdown}
-            density="chat"
-            enableMentions
-            renderMention={renderMention}
-          />
-        ) : null}
-        {entities.map((segment) => {
-          const Preview = linkPreviewFor(segment.entity);
-          return Preview ? (
-            <Preview key={`${segment.entity}:${segment.id}`} id={segment.id} />
-          ) : null;
-        })}
+      <span data-slot="message-text" className="inline-block max-w-full align-bottom">
+        <RichTextView
+          markdown={preparedMarkdown}
+          density="chat"
+          enableMentions
+          renderMention={renderMention}
+          renderAutoLink={renderAutoLink}
+        />
       </span>
     );
   }
-
-  if (entities.length === 0) {
-    return (
-      <span data-slot="message-text" className="inline-block">
-        <InlineContent segments={inlineRaw} />
-      </span>
-    );
-  }
-
-  // Есть карточки-превью: entity-URI вырезаются из текста, карточки — ниже.
-  const inline = segments.flatMap((s): MentionSegment[] =>
-    s.kind === 'mention'
-      ? [s]
-      : parseEntityLinks(s.value).map((e): MentionSegment =>
-          e.kind === 'text' ? e : { kind: 'text', value: '' },
-        ),
-  );
-  const visibleText = inline
-    .filter((s) => s.kind === 'text')
-    .map((s) => s.value)
-    .join('')
-    .trim();
 
   return (
-    <span data-slot="message-text" className="flex min-w-0 flex-col gap-1.5">
-      {visibleText || inline.some((s) => s.kind === 'mention') ? (
-        <InlineContent segments={inline} />
-      ) : null}
-      {entities.map((segment) => {
-        const Preview = linkPreviewFor(segment.entity);
-        return Preview ? <Preview key={`${segment.entity}:${segment.id}`} id={segment.id} /> : null;
-      })}
+    <span data-slot="message-text" className="inline-block">
+      <InlineContent segments={segments} allowedKeys={allowedKeys} />
     </span>
   );
 }

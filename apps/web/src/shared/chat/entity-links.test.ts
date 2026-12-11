@@ -44,4 +44,13 @@ describe('parseEntityLinks: ссылки на сущности в тексте �
     expect(segments.every((s) => s.kind === 'entity')).toBe(false);
     expect(segments.map((s) => (s.kind === 'text' ? s.value : '')).join('')).toContain('погляди');
   });
+
+  it('хвостовая пунктуация после deep-link остаётся текстом (#1412)', () => {
+    const segments = parseEntityLinks(`см. https://nodus.by/projects?cards=task:${ID}, срочно`);
+    expect(segments).toEqual([
+      { kind: 'text', value: 'см. ' },
+      { kind: 'entity', entity: 'task', id: ID },
+      { kind: 'text', value: ', срочно' },
+    ]);
+  });
 });

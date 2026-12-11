@@ -1,58 +1,110 @@
 import { Mail } from 'lucide-react';
-import { ui } from '@nodus/contracts';
-import { Skeleton } from '@nodus/ui/components/skeleton';
+import { ui, type LetterDetail } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
+import {
+  EntityInlineLink,
+  EntityInlineSkeleton,
+  EntityInlineUnavailable,
+} from '../../../shared/chat/entity-inline-link.js';
 import { registerLinkPreview, type LinkPreviewProps } from '../../../shared/chat/link-previews.js';
+import { stageTone } from '../../../shared/ui/board/stage-tone.js';
+import { ProcessTypeIdentityIcon } from '../../../shared/ui/process-type-identity-icon.js';
+import { ProcessTypeGlyph } from '../../../shared/workflow/process-type-icon.js';
 import { useLetterDetail } from '../api/letters-queries.js';
 import { letterNumber, letterSubject } from '../lib/letter-format.js';
 
-/** Превью письма в чате (#55): ссылка `portal://letter/<id>` или deep-ссылка
- *  стека разворачивается карточкой — тема, корреспондент и статус, номер;
- *  клик — карточка письма в стеке. Нет доступа или письма — объяснение
- *  вместо вечного скелета. Регистрация в реестре link-previews — побочный
- *  эффект модуля: карточка письма (eager-импорт стека) тянет его на старте. */
-export function LetterLinkPreview({ id }: LinkPreviewProps) {
+/** Карточка-сводка письма в `HoverCard` при наведении на инлайн-ссылку (#1412). */
+export function LetterHoverPreview({ letter }: { letter: LetterDetail }) {
+  const typeColor = letter.type?.color ?? 'neutral';
+  const typeIcon = letter.type?.icon;
+
+  return (
+    <div className="space-y-2 text-left">
+      <div className="flex items-center gap-2">
+        <ProcessTypeIdentityIcon
+          color={typeColor}
+          icon={typeIcon}
+          fallback="letter"
+          className="size-6 rounded-md"
+          iconClassName="size-[0.7rem]"
+        />
+        <span className="min-w-0 flex-1 text-xs font-medium text-muted-foreground">
+          {letter.type?.name ?? ui.chat.projectSpace.feedKindLetter}
+        </span>
+        <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
+          {letterNumber(letter)}
+        </span>
+      </div>
+
+      <p
+        className={cn(
+          'line-clamp-2 text-sm leading-snug font-medium',
+          letter.subject ? 'text-foreground' : 'text-muted-foreground',
+        )}
+      >
+        {letterSubject(letter)}
+      </p>
+
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+        <span className="inline-flex items-center gap-1.5 text-foreground/90">
+          <span
+            className={cn('size-1.5 shrink-0 rounded-full', stageTone[letter.stage.color].dot)}
+            aria-hidden
+          />
+          <span>{letter.stage.name}</span>
+        </span>
+        {letter.counterparty?.name ? (
+          <>
+            <span className="text-border" aria-hidden>
+              ·
+            </span>
+            <span>{letter.counterparty.name}</span>
+          </>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Инлайн-ссылка на письмо в мессенджере и Ленте проекта (#55, #1412):
+ * ссылка `portal://letter/<id>` или deep-link стека разворачивается прямо в тексте
+ * в значок типа письма и кликабельную тему; при наведении — сводка с номером,
+ * контрагентом и статусом. Нет доступа/письма — нейтральная заглушка без темы.
+ */
+export function LetterLinkPreview({ id, passive }: LinkPreviewProps) {
   const { data: letter, isLoading, isError } = useLetterDetail(id);
   const openCard = useOpenCard();
 
-  if (isLoading) return <Skeleton className="h-12 w-full max-w-sm" />;
+  if (isLoading) return <EntityInlineSkeleton />;
   if (isError || !letter) {
     return (
-      <div className="node-panel flex w-full max-w-sm items-center gap-2.5 p-2.5 text-xs text-muted-foreground">
-        <Mail className="size-4 shrink-0" strokeWidth={1.5} aria-hidden />
-        {ui.letters.card.notFound}
-      </div>
+      <EntityInlineUnavailable
+        icon={<Mail className="size-[0.8rem]" strokeWidth={1.75} />}
+        label={ui.letters.card.notFound}
+      />
     );
   }
 
+  const icon = letter.type?.icon ? (
+    <ProcessTypeGlyph icon={letter.type.icon} className="size-[0.8rem]" />
+  ) : (
+    <Mail className="size-[0.8rem]" strokeWidth={1.75} />
+  );
+  const iconToneClass = letter.type?.color ? stageTone[letter.type.color].glyph : undefined;
+
   return (
-    <button
-      type="button"
+    <EntityInlineLink
+      href={`?cards=letter:${letter.id}`}
+      icon={icon}
+      iconToneClass={iconToneClass}
+      title={letterSubject(letter)}
       onClick={() => openCard({ kind: 'letter', id: letter.id })}
-      className="node-panel flex w-full max-w-sm items-center gap-2.5 p-2.5 text-left transition-colors hover:border-port/60"
-    >
-      <span className="node-panel flex size-8 shrink-0 items-center justify-center">
-        <Mail className="size-4 text-muted-foreground" strokeWidth={1.5} />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span
-          className={cn(
-            'block truncate text-xs font-medium',
-            letter.subject ? 'text-foreground' : 'text-muted-foreground',
-          )}
-        >
-          {letterSubject(letter)}
-        </span>
-        <span className="mt-0.5 block truncate text-label-sm text-muted-foreground">
-          {[letter.counterparty?.name, letter.stage.name].filter(Boolean).join(' · ')}
-        </span>
-      </span>
-      <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
-        {letterNumber(letter)}
-      </span>
-    </button>
+      preview={<LetterHoverPreview letter={letter} />}
+      passive={passive}
+    />
   );
 }
 

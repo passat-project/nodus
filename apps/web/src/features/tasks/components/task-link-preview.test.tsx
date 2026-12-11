@@ -15,7 +15,7 @@ vi.mock('../api/tasks-api.js', () => ({
   useTaskDetail: (id: string) => mocks.useTaskDetail(id),
 }));
 
-import { TaskLinkPreview } from './task-link-preview.js';
+import { TaskHoverPreview, TaskLinkPreview } from './task-link-preview.js';
 
 /** Превью ссылки на задачу в чате (#645): состав карточки, клик, недоступность. */
 
@@ -60,54 +60,82 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-describe('TaskLinkPreview', () => {
-  it('показывает тип, название, номер, стадию, ответственного и срок', () => {
+describe('TaskLinkPreview (инлайн-ссылка #645, #1412)', () => {
+  it('рендерит инлайн-ссылку со значком типа и названием задачи', () => {
     mockTask({ data: taskFixture() });
+    const { container } = render(<TaskLinkPreview id={TASK} />);
+
+    const link = screen.getByRole('link', { name: 'Подготовить раздел АР стадии П' });
+    expect(link).toBeTruthy();
+    expect(link.getAttribute('href')).toBe(`?cards=task:${TASK}`);
+    expect(link.getAttribute('data-slot')).toBe('entity-inline-link');
+    expect(container.querySelector('svg')).not.toBeNull();
+    expect(mocks.useTaskDetail).toHaveBeenCalledWith(TASK);
+  });
+
+  it('клик открывает карточку задачи в приложении и останавливает всплытие', () => {
+    mockTask({ data: taskFixture() });
+    const parentClick = vi.fn();
+    render(
+      <div onClick={parentClick}>
+        <TaskLinkPreview id={TASK} />
+      </div>,
+    );
+
+    fireEvent.click(screen.getByRole('link', { name: 'Подготовить раздел АР стадии П' }));
+    expect(mocks.openCard).toHaveBeenCalledWith({ kind: 'task', id: TASK });
+    expect(parentClick).not.toHaveBeenCalled();
+  });
+
+  it('нет доступа или задача удалена — нейтральная заглушка без названия', () => {
+    mockTask({ isError: true });
     render(<TaskLinkPreview id={TASK} />);
 
+    expect(screen.getByText('Задача недоступна')).toBeTruthy();
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
+  it('загрузка — инлайн-скелетон без текста задачи', () => {
+    mockTask({ isLoading: true });
+    const { container } = render(<TaskLinkPreview id={TASK} />);
+
+    expect(container.textContent).toBe('');
+    expect(container.querySelector('[data-slot="entity-inline-skeleton"]')).not.toBeNull();
+  });
+
+  it('режим passive рендерит нейтральный span без ссылки, а Ctrl-клик не вызывает openCard', () => {
+    mockTask({ data: taskFixture() });
+    const { container } = render(<TaskLinkPreview id={TASK} passive />);
+    expect(container.querySelector('[data-slot="entity-inline-passive"]')).not.toBeNull();
+    expect(screen.queryByRole('link')).toBeNull();
+
+    cleanup();
+    render(<TaskLinkPreview id={TASK} />);
+    fireEvent.click(screen.getByRole('link', { name: 'Подготовить раздел АР стадии П' }), {
+      ctrlKey: true,
+    });
+    expect(mocks.openCard).not.toHaveBeenCalled();
+  });
+
+  it('TaskHoverPreview отображает номер, тип, стадию, ответственного, приоритет и просрочку', () => {
+    render(<TaskHoverPreview task={taskFixture({ priority: 'high' })} />);
     expect(screen.getByText('Подготовить раздел АР стадии П')).toBeTruthy();
     expect(screen.getByText('№ 125')).toBeTruthy();
     expect(screen.getByText('Поручение')).toBeTruthy();
     expect(screen.getByText('В работе')).toBeTruthy();
     expect(screen.getByText('Александр Климович')).toBeTruthy();
-    expect(mocks.useTaskDetail).toHaveBeenCalledWith(TASK);
-  });
-
-  it('клик открывает карточку задачи в приложении', () => {
-    mockTask({ data: taskFixture() });
-    render(<TaskLinkPreview id={TASK} />);
-
-    fireEvent.click(screen.getByText('Подготовить раздел АР стадии П'));
-    expect(mocks.openCard).toHaveBeenCalledWith({ kind: 'task', id: TASK });
-  });
-
-  it('высокий приоритет — чип приоритета', () => {
-    mockTask({ data: taskFixture({ priority: 'high' }) });
-    render(<TaskLinkPreview id={TASK} />);
-
     expect(screen.getByText('Высокий')).toBeTruthy();
-  });
 
-  it('просроченный срок — красный маркер «Просрочена»', () => {
-    mockTask({
-      data: taskFixture({ deadline: new Date(Date.now() - 86_400_000).toISOString() }),
-    });
-    render(<TaskLinkPreview id={TASK} />);
-
+    cleanup();
+    render(
+      <TaskHoverPreview
+        task={taskFixture({
+          priority: 'urgent',
+          deadline: new Date(Date.now() - 86_400_000).toISOString(),
+        })}
+      />,
+    );
+    expect(screen.getByText('Срочный')).toBeTruthy();
     expect(screen.getByText('Просрочена')).toBeTruthy();
-  });
-
-  it('нет доступа или задача удалена — плашка без названия', () => {
-    mockTask({ isError: true });
-    render(<TaskLinkPreview id={TASK} />);
-
-    expect(screen.getByText('Задача недоступна')).toBeTruthy();
-  });
-
-  it('загрузка — скелетон без текста задачи', () => {
-    mockTask({ isLoading: true });
-    const { container } = render(<TaskLinkPreview id={TASK} />);
-
-    expect(container.textContent).toBe('');
   });
 });

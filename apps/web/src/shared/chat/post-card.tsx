@@ -19,7 +19,7 @@ import {
 } from './message-media-bubble.js';
 import { MessageMeta } from './message-meta.js';
 import { UrgentChips } from './urgent-chips.js';
-import { hasEntityPreviews, MessageText } from './message-text.js';
+import { MessageText } from './message-text.js';
 import { linkCardVisible, MessageLinkPreview } from './link-preview-card.js';
 import { ThreadStrip, ThreadStripEnter } from './post-thread-strip.js';
 import { PollCard } from './poll-card.js';
@@ -100,8 +100,6 @@ export function PostCard({
   // Соло-медиа пост: реакции — ЧИПАМИ ПОД карточкой (раунд 5 п.6, как у
   // сообщений чата), НЕ создают нижний бар внутри карточки.
   const soloMedia = imageOnly && media;
-  // Текст с карточками-превью (flex-col) — мета строкой ниже, не уголком.
-  const entityRow = Boolean(!message.poll && message.text && hasEntityPreviews(message.text));
   // OG-карточка под текстом — мета строкой ПОД карточкой (#238): булавка
   // (absolute bottom) перекрывала карточку; условие видимости общее с
   // MessageLinkPreview (#240). У опроса превью ссылок нет.
@@ -119,6 +117,7 @@ export function PostCard({
         )}
         data-slot="post-surface"
         data-surface={surface.tone}
+        data-variant={mine ? 'default' : 'card'}
       >
         {/* Имя в надгробии — у ЧУЖИХ постов (контент пуст, авторство — опора
             цепочки обсуждения #163); свой удалённый пост БЕЗ имени, как свои
@@ -179,6 +178,7 @@ export function PostCard({
         )}
         data-slot="post-surface"
         data-surface={surface.tone}
+        data-variant={mine ? 'default' : 'card'}
         style={postWidth ? { width: postWidth, maxWidth: '100%' } : undefined}
       >
         {/* Клип углов full-bleed медиа — ВНУТРЕННЕЙ обёрткой: ховер-кнопка
@@ -284,7 +284,7 @@ export function PostCard({
               {message.poll ? null : (
                 <MessageText text={message.text} textFormat={message.textFormat} />
               )}
-              {message.reactions.length > 0 || entityRow || linkRow ? null : (
+              {message.reactions.length > 0 || linkRow ? null : (
                 <MetaGhost message={message} mine={mine} onFilled={surface.onFilled} />
               )}
               {/* Карточка первой ссылки ПОД текстом (#212, канон Telegram/
@@ -294,12 +294,12 @@ export function PostCard({
                 text={message.poll ? '' : message.text}
                 preview={message.poll ? null : message.linkPreview}
               />
-              {(entityRow || linkRow) && message.reactions.length === 0 ? (
+              {linkRow && message.reactions.length === 0 ? (
                 <span className="flex justify-end">
                   <MessageMeta message={message} onFilled={surface.onFilled} ticks={mine} />
                 </span>
               ) : null}
-              {message.reactions.length > 0 || entityRow || linkRow ? null : (
+              {message.reactions.length > 0 || linkRow ? null : (
                 <MetaPin
                   message={message}
                   mine={mine}

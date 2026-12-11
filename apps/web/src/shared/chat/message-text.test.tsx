@@ -2,8 +2,9 @@
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { isSingleEmoji, MessageText } from './message-text.js';
+import { isSingleEmoji, InlineEntityText, MessageText } from './message-text.js';
 import { httpUrlSegments } from './link-preview-card.js';
+import { registerLinkPreview } from './link-previews.js';
 
 /** Одиночный эмодзи (#130, канон Telegram single-emoji): крупный живой глиф. */
 
@@ -110,5 +111,53 @@ describe('Автолинк http(s)-ссылок (#212 ревизия: ссылк
     expect(mdC.querySelector('u[data-rt-u]')?.textContent).toBe('проверить');
     expect(mdC.querySelector('span[data-rt-color="red"]')?.textContent).toBe('отметку');
     expect(mdC.querySelector('button')?.textContent).toBe('Борис');
+  });
+
+  it('инлайн-ссылки на сущности в plain, markdown и InlineEntityText (#1412)', () => {
+    registerLinkPreview('demo_task', ({ id }) => (
+      <span data-testid={`demo-preview-${id}`}>Задача #{id.slice(0, 4)}</span>
+    ));
+    const taskId = '5577e3bb-8658-4265-8b3d-b198b32131db';
+    const url = `https://nodus.by/projects?cards=demo_task:${taskId}`;
+
+    const { container: plainC } = render(<MessageText text={`Важная! ${url} проверь`} />);
+    expect(plainC.textContent).toBe('Важная! Задача #5577 проверь');
+    expect(plainC.querySelector(`[data-testid="demo-preview-${taskId}"]`)).not.toBeNull();
+
+    const { container: mdC } = render(
+      <MessageText text={`Срочно ${url} и portal://demo_task/${taskId}`} textFormat="markdown" />,
+    );
+    expect(mdC.querySelectorAll(`[data-testid="demo-preview-${taskId}"]`).length).toBe(2);
+    expect(mdC.textContent).not.toContain('https://nodus.by');
+
+    const { container: feedC } = render(<InlineEntityText text={`Смотри ${url}, ок`} />);
+    expect(feedC.textContent).toBe('Смотри Задача #5577, ок');
+
+    // Смешанный стек карточек (?cards=unregistered:...,demo_task:...): сырой URL не дублируется.
+    const mixedUrl = `https://nodus.by/projects?cards=project:11111111-1111-4111-8111-111111111111,demo_task:${taskId}`;
+    const { container: mixedPlain } = render(<MessageText text={`Стек ${mixedUrl} готов`} />);
+    expect(mixedPlain.textContent).toBe('Стек Задача #5577 готов');
+    expect(mixedPlain.textContent).not.toContain('https://nodus.by');
+
+    const { container: mixedFeed } = render(<InlineEntityText text={`Стек ${mixedUrl} готов`} />);
+    expect(mixedFeed.textContent).toBe('Стек Задача #5577 готов');
+
+    // Лимит уникальных разворачиваемых сущностей (защита от амплификации запросов).
+    const manyUrls = Array.from({ length: 15 }, (_, idx) => {
+      const hex = String(idx + 1).padStart(12, '0');
+      return `https://nodus.by/projects?cards=demo_task:5577e3bb-8658-4265-8b3d-${hex}`;
+    }).join(' ');
+
+    const { container: cappedPlain } = render(<MessageText text={manyUrls} />);
+    expect(cappedPlain.querySelectorAll('[data-testid^="demo-preview-"]').length).toBe(10);
+
+    const { container: cappedMd } = render(<MessageText text={manyUrls} textFormat="markdown" />);
+    expect(cappedMd.querySelectorAll('[data-testid^="demo-preview-"]').length).toBe(10);
+
+    const { container: cappedFeed } = render(<InlineEntityText text={manyUrls} />);
+    expect(cappedFeed.querySelectorAll('[data-testid^="demo-preview-"]').length).toBe(3);
+
+    const { container: cappedPassive } = render(<InlineEntityText text={manyUrls} passive />);
+    expect(cappedPassive.querySelectorAll('[data-testid^="demo-preview-"]').length).toBe(2);
   });
 });

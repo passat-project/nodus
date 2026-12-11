@@ -27,7 +27,6 @@ import { TransitionBlock } from './transition-block.js';
 import { MessageAuthorAvatar } from './message-avatar.js';
 import { PressBlock } from './press-block.js';
 import { MediaMessage, MetaGhost, MetaPin } from './message-media-bubble.js';
-import { hasEntityPreviews } from './message-text.js';
 import { UrgentChips } from './urgent-chips.js';
 
 /** Реакции — в собственном файле (потребитель-стикер #143); реэкспорт для
@@ -234,11 +233,9 @@ export const ChatMessageItem = memo(function ChatMessageItem({
     );
   }
 
-  // Текст с карточками-превью (flex-col) — мета строкой ниже, не уголком.
-  const entityRow = Boolean(!message.poll && message.text && hasEntityPreviews(message.text));
-  // Карточка OG-превью — тот же канон (#238): флоат-мета (призрак+булавка)
-  // перекрывала карточку; мета становится строкой ПОД карточкой, как у
-  // entity-карточек. У опроса превью ссылок нет (вопрос — не текст-сообщение).
+  // Карточка OG-превью — канон (#238): флоат-мета (призрак+булавка)
+  // перекрывала карточку; мета становится строкой ПОД карточкой. У опроса
+  // превью ссылок нет (вопрос — не текст-сообщение).
   const linkRow = !message.poll && linkCardVisible(message.text, message.linkPreview);
   const contentWidth = mediaBubbleWidth(message.attachments, {
     hasTextColumn: true,
@@ -339,8 +336,8 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               <PollMessageBody message={message} mine={mine} disabled={reactionsHidden} />
             ) : null}
             {/* Текст + мета: MetaGhost (призрак в потоке — ширина карточки
-                всегда вмещает метку); при entity/OG-карточках призрак и
-                булавка не рисуются — мета строкой ПОД карточками (#238). */}
+                всегда вмещает метку); при OG-карточке призрак и булавка не
+                рисуются — мета строкой ПОД карточкой (#238). */}
             {message.poll ? null : (
               <span
                 className={cn(
@@ -355,7 +352,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                 )}
               >
                 {textSlot ?? <MessageText text={message.text} textFormat={message.textFormat} />}
-                {hasReactionsRow || entityRow || linkRow ? null : (
+                {hasReactionsRow || linkRow ? null : (
                   <MetaGhost message={message} mine={mine} noReceipts={receiptsHidden} />
                 )}
               </span>
@@ -379,10 +376,9 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                   className="ml-auto"
                 />
               </span>
-            ) : entityRow || linkRow ? (
-              /* Мета строкой под карточками превью (entity/OG) — призрак и
-                 булавка гаснут (#238): карточка всегда заканчивается выше
-                 метки, как в Telegram. */
+            ) : linkRow ? (
+              /* Мета строкой под OG-карточкой — призрак и булавка гаснут (#238):
+                 карточка всегда заканчивается выше метки, как в Telegram. */
               <span className="flex justify-end">
                 <MessageMeta
                   message={message}
