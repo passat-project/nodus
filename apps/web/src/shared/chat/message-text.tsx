@@ -23,20 +23,49 @@ export type ContentSegment = MentionSegment | EntitySegment;
 /** Поиск канонических URI `portal://<вид>/<uuid>` вне кодовых блоков Markdown. */
 const PORTAL_URI_RE = new RegExp(`portal://([a-z_]+)/(${ENTITY_ID_PATTERN})`, 'g');
 
+/** Максимум уникальных сущностей, разворачиваемых сетевыми инлайн-ссылками
+ *  в одном сообщении (защита от клиентской амплификации GET-запросов, #1412). */
+const MAX_MESSAGE_ENTITY_LINKS = 10;
+/** Максимум уникальных инлайн-ссылок в превью сообщения Ленты (`line-clamp-2`). */
+const MAX_FEED_PREVIEW_ENTITY_LINKS = 3;
+/** Максимум уникальных пассивных инлайн-ссылок в сниппете списка проектов/бесед. */
+const MAX_LIST_PASSIVE_ENTITY_LINKS = 2;
+
+/** Ключ сущности для дедупликации и лимитирования разворачиваемых ссылок. */
+function entityKey(entity: string, id: string): string {
+  return `${entity}:${id}`;
+}
+
+/**
+ * Собирает множество первых `limit` уникальных зарегистрированных сущностей в тексте.
+ * Чистая функция без мутаций во время рендера: гарантирует жёсткий потолок уникальных
+ * сетевых запросов на сообщение/сниппет при повторных рендерах и повторах одной ссылки.
+ */
+function collectAllowedEntityKeys(text: string, limit: number): Set<string> {
+  const allowed = new Set<string>();
+  for (const token of parseEntityTokens(text)) {
+    if (token.kind !== 'entity') continue;
+    if (!linkPreviewFor(token.entity)) continue;
+    allowed.add(entityKey(token.entity, token.id));
+    if (allowed.size >= limit) break;
+  }
+  return allowed;
+}
+
 /**
  * Превращает голые `portal://<вид>/<uuid>` в Markdown-ссылки `[portal://...](?cards=...)`
  * вне fenced/inline code-блоков, чтобы `RichTextView` смог отрендерить их инлайн-ссылкой
- * на сущность прямо на исходном месте в тексте.
+ * на сущность прямо на исходном месте в тексте (в пределах `allowedKeys`).
  */
-function linkifyPortalUrisInMarkdown(markdown: string): string {
-  if (!markdown.includes('portal://')) return markdown;
+function linkifyPortalUrisInMarkdown(markdown: string, allowedKeys: Set<string>): string {
+  if (!markdown.includes('portal://') || allowedKeys.size === 0) return markdown;
   // Разбиваем по fenced-блокам (``` или ~~~) и inline-коду (`...`), не трогая их содержимое.
   const parts = markdown.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g);
   return parts
     .map((part, idx) => {
       if (idx % 2 === 1) return part;
       return part.replace(PORTAL_URI_RE, (full, kind: string, id: string) =>
-        linkPreviewFor(kind) ? `[${full}](?cards=${kind}:${id})` : full,
+        allowedKeys.has(entityKey(kind, id)) ? `[${full}](?cards=${kind}:${id})` : full,
       );
     })
     .join('');
@@ -46,13 +75,14 @@ function linkifyPortalUrisInMarkdown(markdown: string): string {
  * Рендерит массив сегментов `parseEntityTokens` в виде инлайн-узлов:
  * подряд идущие `entity`-токены из одного URL (одинаковый `raw`, например стек
  * `?cards=project:...,task:...`) обрабатываются группой — если среди них есть
- * хотя бы один зарегистрированный вид (`linkPreviewFor`), выводятся только
- * зарегистрированные инлайн-ссылки через пробел (единообразно с `renderAutoLink`),
- * иначе остаётся исходный URL через `renderText`.
+ * хотя бы одна разрешённая (в пределах `allowedKeys`) сущность, выводятся только
+ * разрешённые инлайн-ссылки через пробел (единообразно с `renderAutoLink`),
+ * иначе остаётся исходный URL через `renderText` без сетевых запросов.
  */
 function renderEntityTokens(
   tokens: EntityTokenSegment[],
   keyPrefix: string,
+  allowedKeys: Set<string>,
   renderText: (value: string, key: string) => ReactNode,
   passive = false,
 ): ReactNode[] {
@@ -80,9 +110,13 @@ function renderEntityTokens(
       }
     }
 
-    const known = group.filter((item) => linkPreviewFor(item.entity) !== undefined);
-    if (known.length > 0) {
-      known.forEach((item, idx) => {
+    const allowed = group.filter(
+      (item) =>
+        allowedKeys.has(entityKey(item.entity, item.id)) &&
+        linkPreviewFor(item.entity) !== undefined,
+    );
+    if (allowed.length > 0) {
+      allowed.forEach((item, idx) => {
         const Preview = linkPreviewFor(item.entity);
         if (!Preview) return;
         const itemKey = `${key}:${idx}`;
@@ -135,18 +169,17 @@ export function LinkifiedText({ text }: { text: string }) {
 
 /**
  * Plain-текст с инлайн-ссылками на сущности портала (`?cards=task:...`, `portal://...`)
- * без markdown-разметки — для превью сообщений в «Ленте» проекта (#1412):
- * сохраняет естественный перенос на 2+ строки внутри `line-clamp-2`.
+ * без markdown-разметки — для превью сообщений в «Ленте» проекта и списках (#1412):
+ * сохраняет естественный перенос на 2+ строки внутри `line-clamp-2` и жёстко
+ * ограничивает число сетевых инлайн-ссылок на сниппет.
  */
 export function InlineEntityText({ text, passive = false }: { text: string; passive?: boolean }) {
+  const limit = passive ? MAX_LIST_PASSIVE_ENTITY_LINKS : MAX_FEED_PREVIEW_ENTITY_LINKS;
   const tokens = useMemo(() => parseEntityTokens(text), [text]);
-  const hasKnownEntity = useMemo(
-    () => tokens.some((t) => t.kind === 'entity' && linkPreviewFor(t.entity) !== undefined),
-    [tokens],
-  );
+  const allowedKeys = useMemo(() => collectAllowedEntityKeys(text, limit), [text, limit]);
 
-  if (!hasKnownEntity) return <>{text}</>;
-  return <>{renderEntityTokens(tokens, 'et', (value) => value, passive)}</>;
+  if (allowedKeys.size === 0) return <>{text}</>;
+  return <>{renderEntityTokens(tokens, 'et', allowedKeys, (value) => value, passive)}</>;
 }
 
 /** Одиночный эмодзи сообщения (#130, канон Telegram single-emoji): крупный
@@ -171,14 +204,25 @@ function renderPlainWithUrls(value: string, keyPrefix: string): ReactNode {
  *  wrap-anywhere, не break-words (#277): пузырь `w-fit` + `overflow-hidden`,
  *  а авто-минимум flex-элемента = min-content текста; `anywhere` учитывает
  *  точки аварийного переноса — сплошное слово рвётся по границе пузыря. */
-function InlineContent({ segments }: { segments: MentionSegment[] }) {
+function InlineContent({
+  segments,
+  allowedKeys,
+}: {
+  segments: MentionSegment[];
+  allowedKeys: Set<string>;
+}) {
   return (
     <span className="whitespace-pre-wrap wrap-anywhere leading-tight">
       {segments.map((segment, i) =>
         segment.kind === 'mention' ? (
           <MentionChip key={i} id={segment.id} label={segment.label} />
         ) : (
-          renderEntityTokens(parseEntityTokens(segment.value), `s:${i}`, renderPlainWithUrls)
+          renderEntityTokens(
+            parseEntityTokens(segment.value),
+            `s:${i}`,
+            allowedKeys,
+            renderPlainWithUrls,
+          )
         ),
       )}
     </span>
@@ -201,35 +245,44 @@ export function MessageText({
 }) {
   // Упоминания — первыми: токен цельный, entity-ссылки ищутся в текстовых кусках.
   const segments = useMemo(() => parseMentionSegments(text), [text]);
+  const allowedKeys = useMemo(
+    () => collectAllowedEntityKeys(text, MAX_MESSAGE_ENTITY_LINKS),
+    [text],
+  );
   const renderMention = useCallback(
     (id: string, label: string) => <MentionChip id={id} label={label} />,
     [],
   );
   /** Подменяет сырую автоссылку на сущность в Markdown инлайн-компонентом из `linkPreviewFor`. */
-  const renderAutoLink = useCallback((href: string, label: string): ReactNode | null => {
-    const isAutoUrl = label === href;
-    const isPortalStub = href.startsWith('?cards=') && label.startsWith('portal://');
-    if (!isAutoUrl && !isPortalStub) return null;
+  const renderAutoLink = useCallback(
+    (href: string, label: string): ReactNode | null => {
+      const isAutoUrl = label === href;
+      const isPortalStub = href.startsWith('?cards=') && label.startsWith('portal://');
+      if (!isAutoUrl && !isPortalStub) return null;
 
-    const source = isPortalStub ? label : href;
-    const tokens = parseEntityTokens(source);
-    const known = tokens.filter(
-      (t): t is Extract<EntityTokenSegment, { kind: 'entity' }> =>
-        t.kind === 'entity' && linkPreviewFor(t.entity) !== undefined,
-    );
-    if (known.length === 0) return null;
-
-    return known.map((seg, idx) => {
-      const Preview = linkPreviewFor(seg.entity);
-      if (!Preview) return null;
-      return (
-        <Fragment key={`${seg.entity}:${seg.id}:${idx}`}>
-          {idx > 0 ? ' ' : null}
-          <Preview id={seg.id} />
-        </Fragment>
+      const source = isPortalStub ? label : href;
+      const tokens = parseEntityTokens(source);
+      const allowed = tokens.filter(
+        (t): t is Extract<EntityTokenSegment, { kind: 'entity' }> =>
+          t.kind === 'entity' &&
+          allowedKeys.has(entityKey(t.entity, t.id)) &&
+          linkPreviewFor(t.entity) !== undefined,
       );
-    });
-  }, []);
+      if (allowed.length === 0) return null;
+
+      return allowed.map((seg, idx) => {
+        const Preview = linkPreviewFor(seg.entity);
+        if (!Preview) return null;
+        return (
+          <Fragment key={`${seg.entity}:${seg.id}:${idx}`}>
+            {idx > 0 ? ' ' : null}
+            <Preview id={seg.id} />
+          </Fragment>
+        );
+      });
+    },
+    [allowedKeys],
+  );
 
   const hasMention = segments.some((s) => s.kind === 'mention');
   const single = isSingleEmoji(text) && !hasMention;
@@ -243,7 +296,7 @@ export function MessageText({
   }
 
   if (textFormat === 'markdown') {
-    const preparedMarkdown = linkifyPortalUrisInMarkdown(text);
+    const preparedMarkdown = linkifyPortalUrisInMarkdown(text, allowedKeys);
     return (
       <span data-slot="message-text" className="inline-block max-w-full align-bottom">
         <RichTextView
@@ -259,7 +312,7 @@ export function MessageText({
 
   return (
     <span data-slot="message-text" className="inline-block">
-      <InlineContent segments={segments} />
+      <InlineContent segments={segments} allowedKeys={allowedKeys} />
     </span>
   );
 }

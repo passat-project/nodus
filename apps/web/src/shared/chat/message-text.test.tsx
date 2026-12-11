@@ -141,5 +141,23 @@ describe('Автолинк http(s)-ссылок (#212 ревизия: ссылк
 
     const { container: mixedFeed } = render(<InlineEntityText text={`Стек ${mixedUrl} готов`} />);
     expect(mixedFeed.textContent).toBe('Стек Задача #5577 готов');
+
+    // Лимит уникальных разворачиваемых сущностей (защита от амплификации запросов).
+    const manyUrls = Array.from({ length: 15 }, (_, idx) => {
+      const hex = String(idx + 1).padStart(12, '0');
+      return `https://nodus.by/projects?cards=demo_task:5577e3bb-8658-4265-8b3d-${hex}`;
+    }).join(' ');
+
+    const { container: cappedPlain } = render(<MessageText text={manyUrls} />);
+    expect(cappedPlain.querySelectorAll('[data-testid^="demo-preview-"]').length).toBe(10);
+
+    const { container: cappedMd } = render(<MessageText text={manyUrls} textFormat="markdown" />);
+    expect(cappedMd.querySelectorAll('[data-testid^="demo-preview-"]').length).toBe(10);
+
+    const { container: cappedFeed } = render(<InlineEntityText text={manyUrls} />);
+    expect(cappedFeed.querySelectorAll('[data-testid^="demo-preview-"]').length).toBe(3);
+
+    const { container: cappedPassive } = render(<InlineEntityText text={manyUrls} passive />);
+    expect(cappedPassive.querySelectorAll('[data-testid^="demo-preview-"]').length).toBe(2);
   });
 });

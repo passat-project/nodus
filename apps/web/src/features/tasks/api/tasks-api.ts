@@ -21,7 +21,7 @@ import { toast } from 'sonner';
 
 import { buildTempSubtask } from '../lib/temp-records.js';
 
-import { api } from '../../../shared/api-client.js';
+import { ApiError, api } from '../../../shared/api-client.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { invalidateAfterTaskMutation } from '../../../shared/api/task-invalidate.js';
 import { tasksKeys } from '../../../shared/api/tasks-keys.js';
@@ -114,6 +114,9 @@ export function useTaskDetail(id: string) {
   return useQuery({
     queryKey: tasksKeys.detail(id),
     queryFn: () => api<TaskDetail>(`/tasks/${id}`),
+    // 404 (удалённая/недоступная задача) не повторяем — защищает от амплификации
+    // запросов в списках и сразу показывает нейтральную заглушку (#1412).
+    retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 1,
     // Смена задачи в навигаторе ветки: прежний контент остаётся, пока грузится
     // новый — карточка не мигает скелетоном (плавность, I4).
     placeholderData: keepPreviousData,
