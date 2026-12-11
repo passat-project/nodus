@@ -168,7 +168,9 @@ export function FieldRow({
  * карточка сотрудника): чистые строки полей из реестра, видимость
  * настраивается кнопкой «+ Поле» с чекбоксами (persist localStorage).
  * Сетка на container queries зоны (@container у родителя): узко — 1 колонка,
- * широко — 2; зазор фикс, блок max-w-4xl центрируется (растут отступы).
+ * широко — 2; зазор фикс, блок заполняет ширину панели до 6xl — на широкой
+ * зоне длинные значения не режутся при пустых отступах, но и не расползаются
+ * на всю сверхширокую панель (#1397).
  */
 export function EntityFields({
   defs,
@@ -195,7 +197,7 @@ export function EntityFields({
   return (
     <div
       className={cn(
-        'mx-auto grid max-w-4xl grid-cols-1 gap-x-12 gap-y-0.5 @min-[55rem]:grid-cols-2',
+        'mx-auto grid w-full max-w-6xl grid-cols-1 gap-x-12 gap-y-0.5 @min-[55rem]:grid-cols-2',
         className ?? 'mt-5',
       )}
     >

@@ -31,7 +31,19 @@ export function CardDataColumn({
       )}
     >
       {gutter ? <div className="absolute top-6 left-[1.625rem]">{gutter}</div> : null}
-      <div className={cn('mx-auto max-w-4xl pb-4', gutter && 'pl-16')}>{children}</div>
+      <div
+        className={cn(
+          // На широкой панели поля заполняют ширину: 2-колоночная сетка
+          // стартует с 55rem, и с этого же порога снимаем потолок 4xl —
+          // колонка растёт до 6xl, чтобы длинные значения (статус, тип) не
+          // резались при пустых отступах по бокам, но не расползалась на
+          // всю сверхширокую панель (#1397). До порога — центрированная 4xl.
+          'mx-auto w-full max-w-4xl pb-4 @min-[55rem]:max-w-6xl',
+          gutter && 'pl-16',
+        )}
+      >
+        {children}
+      </div>
     </div>
   );
 }

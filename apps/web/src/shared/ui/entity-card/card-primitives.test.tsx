@@ -104,6 +104,10 @@ describe('общие примитивы карточек', () => {
     );
     expect(screen.getByText('данные')).not.toBeNull();
     expect(screen.getByRole('button', { name: 'ветка' })).not.toBeNull();
+    // На широкой панели (с порога 2-колоночной сетки) потолок 4xl снят —
+    // длинные значения полей не режутся при пустых отступах (#1397).
+    const content = screen.getByText('данные').parentElement;
+    expect(content?.className).toContain('@min-[55rem]:max-w-6xl');
   });
 
   it('ViewerFullscreenButton — ghost-иконка с колбэком', () => {
