@@ -41,6 +41,9 @@ function messageRow(overrides: Partial<MessageRow> = {}): MessageRow {
     errorCode: null,
     createdAt: NOW,
     runStatus: 'running',
+    runStartedAt: null,
+    runFinishedAt: null,
+    notes: [],
     toolCalls: [],
     actions: [],
     actionBatch: null,
@@ -53,6 +56,7 @@ function toolCallRow(overrides: Partial<ToolCallRow> = {}): ToolCallRow {
     id: 'call-1',
     runId: RUN_ID,
     messageId: MESSAGE_ID,
+    step: 1,
     seq: 1,
     toolId: 'tasks.list',
     title: '',
@@ -117,6 +121,26 @@ describe('сериализаторы: строки БД → контракты (
     expect(toMessageDto(messageRow({ runStatus: null })).streaming).toBe(false);
     expect(toMessageDto(messageRow({ role: 'user' })).role).toBe('user');
     expect(toMessageDto(messageRow({ role: 'system' })).role).toBe('assistant');
+  });
+
+  it('ход работы: шаг вызова, реплики и длительность завершённого прогона (#1422)', () => {
+    expect(toToolCallDto(toolCallRow({ step: 3 })).step).toBe(3);
+    const notes = [{ step: 1, text: 'Сейчас посмотрю задачи.' }];
+    const finished = toMessageDto(
+      messageRow({
+        runStatus: 'completed',
+        notes,
+        runStartedAt: NOW,
+        runFinishedAt: new Date(NOW.getTime() + 8_200),
+      }),
+    );
+    expect(finished).toMatchObject({ notes, workMs: 8_200 });
+    // Прогон ещё идёт или не стартовал — длительности нет; у вопроса сотрудника её нет никогда.
+    expect(toMessageDto(messageRow({ runStartedAt: NOW })).workMs).toBeNull();
+    expect(toMessageDto(messageRow()).workMs).toBeNull();
+    expect(
+      toMessageDto(messageRow({ role: 'user', runStartedAt: NOW, runFinishedAt: NOW })).workMs,
+    ).toBeNull();
   });
 
   it('прогон: неизвестный статус — queued, даты в ISO', () => {

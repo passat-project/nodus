@@ -41,6 +41,8 @@ export function mergeLiveMessage(
     streaming: live.status === 'running',
     errorCode: live.errorCode,
     toolCalls: live.tools,
+    notes: live.notes,
+    workMs: live.workMs,
     actions: live.actions,
     actionBatch: serverAssistant?.actionBatch ?? null,
   };
@@ -60,6 +62,8 @@ export function mergeLiveMessage(
           streaming: false,
           errorCode: null,
           toolCalls: [],
+          notes: [],
+          workMs: null,
           actions: [],
           actionBatch: null,
         }

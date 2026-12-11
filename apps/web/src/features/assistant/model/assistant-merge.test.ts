@@ -20,6 +20,8 @@ function baseLive(patch: Partial<AssistantLiveRun> = {}): AssistantLiveRun {
     startedAt: Date.UTC(2026, 10, 17, 9, 0, 0),
     text: '',
     reasoning: '',
+    notes: [],
+    workMs: null,
     tools: [],
     actions: [],
     status: 'running',
@@ -43,6 +45,8 @@ function message(patch: Partial<AssistantMessage>): AssistantMessage {
     streaming: false,
     errorCode: null,
     toolCalls: [],
+    notes: [],
+    workMs: null,
     actions: [],
     actionBatch: null,
     ...patch,
@@ -94,5 +98,26 @@ describe('mergeLiveMessage', () => {
     );
     expect(merged.filter((item) => item.role === 'assistant')).toHaveLength(1);
     expect(merged.at(-1)?.actionBatch).toEqual(batch);
+  });
+
+  it('ход работы живого прогона — реплики и длительность — попадает в пузырь-заглушку (#1422)', () => {
+    const merged = mergeLiveMessage(
+      [],
+      baseLive({
+        status: 'done',
+        text: 'Две задачи.',
+        notes: [{ step: 1, text: 'Сейчас посмотрю.' }],
+        workMs: 8_200,
+      }),
+      's-1',
+    );
+    expect(merged.at(-1)).toMatchObject({
+      text: 'Две задачи.',
+      streaming: false,
+      notes: [{ step: 1, text: 'Сейчас посмотрю.' }],
+      workMs: 8_200,
+    });
+    // Вопрос сотрудника хода работы не имеет.
+    expect(merged[0]).toMatchObject({ role: 'user', notes: [], workMs: null });
   });
 });

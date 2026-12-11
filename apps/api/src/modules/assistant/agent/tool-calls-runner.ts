@@ -29,6 +29,8 @@ export interface ExecuteToolCallsBatchParams {
   authorization: string;
   autoExecute: boolean;
   messageId: string;
+  /** Шаг прогона (1..n): порядок хода работы в ленте (#1422). */
+  step: number;
   calls: readonly LlmToolCall[];
   catalog: readonly AssistantToolDefinition[];
   fixedToolIds: ReadonlySet<string>;
@@ -86,6 +88,7 @@ export async function executeToolCallsBatch(params: ExecuteToolCallsBatchParams)
     authorization,
     autoExecute,
     messageId,
+    step,
     calls,
     catalog,
     fixedToolIds,
@@ -121,6 +124,7 @@ export async function executeToolCallsBatch(params: ExecuteToolCallsBatchParams)
       const toolCallId = await repo.createToolCall({
         runId,
         messageId,
+        step,
         seq: index,
         toolId: dispatched.targetToolId,
         title: humanTitle,
@@ -130,6 +134,7 @@ export async function executeToolCallsBatch(params: ExecuteToolCallsBatchParams)
         toolCallId,
         toolId: dispatched.targetToolId,
         title: humanTitle,
+        step,
         args: dispatched.rawInput,
       });
       prepared.push({
@@ -152,6 +157,7 @@ export async function executeToolCallsBatch(params: ExecuteToolCallsBatchParams)
     const toolCallId = await repo.createToolCall({
       runId,
       messageId,
+      step,
       seq: index,
       toolId: dispatched.targetToolId,
       title: humanTitle,
@@ -161,6 +167,7 @@ export async function executeToolCallsBatch(params: ExecuteToolCallsBatchParams)
       toolCallId,
       toolId: dispatched.targetToolId,
       title: humanTitle,
+      step,
       args: dispatched.input,
     });
     prepared.push({

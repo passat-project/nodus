@@ -42,6 +42,9 @@ export function fakeRepository() {
         errorCode: null,
         createdAt: new Date(),
         runStatus: 'running',
+        runStartedAt: null,
+        runFinishedAt: null,
+        notes: [],
         toolCalls: [],
         actions: [],
         actionBatch: null,
@@ -57,13 +60,17 @@ export function fakeRepository() {
       const row = messages.find((item) => item.id === id);
       if (row) Object.assign(row, patch);
     }),
-    createToolCall: vi.fn(async () => {
+    saveMessageNotes: vi.fn(async (id: string, notes: MessageRow['notes']) => {
+      const row = messages.find((item) => item.id === id);
+      if (row) row.notes = [...notes];
+    }),
+    createToolCall: vi.fn(async (input: { step: number; seq: number; toolId: string }) => {
       const id = `call-${toolCalls.size + 1}`;
-      toolCalls.set(id, {});
+      toolCalls.set(id, { step: input.step, seq: input.seq, toolId: input.toolId });
       return id;
     }),
     finishToolCall: vi.fn(async (id: string, patch: Record<string, unknown>) => {
-      toolCalls.set(id, patch);
+      toolCalls.set(id, { ...(toolCalls.get(id) ?? {}), ...patch });
     }),
     maxEventSeq: vi.fn(async () => seq),
     appendEvent: vi.fn(async (_runId: string, eventSeq: number, type: string, payload: unknown) => {

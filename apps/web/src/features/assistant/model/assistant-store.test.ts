@@ -52,6 +52,7 @@ describe('буфер прогона', () => {
       id: 'call-1',
       toolId: 'tasks.list',
       title: 'Задачи: список',
+      step: 1,
       status: 'running',
       args: null,
       resultPreview: null,
@@ -64,6 +65,7 @@ describe('буфер прогона', () => {
       id: 'call-1',
       toolId: 'tasks.list',
       title: 'Задачи: список',
+      step: 1,
       status: 'done',
       args: null,
       resultPreview: '12 задач',
@@ -75,6 +77,48 @@ describe('буфер прогона', () => {
     const tools = useAssistantStore.getState().live?.tools ?? [];
     expect(tools).toHaveLength(1);
     expect(tools[0]).toMatchObject({ status: 'done', href: '?cards=task:1' });
+  });
+
+  it('финал вызова не стирает аргументы и шаг, пришедшие со стартом (#1422)', () => {
+    const store = useAssistantStore.getState();
+    store.startLive({ runId: 'run-2', sessionId: 's-1', userText: 'вопрос', userMessageId: null });
+    const call = {
+      id: 'call-1',
+      toolId: 'tasks.list',
+      title: 'Задачи: список',
+      resultPreview: null,
+      durationMs: null,
+      errorCode: null,
+      href: null,
+      hrefLabel: null,
+    };
+    store.upsertTool({ ...call, step: 2, status: 'running', args: { scope: 'mine' } });
+    // `tool.finished` не несёт ни аргументов, ни шага.
+    store.upsertTool({ ...call, step: 0, status: 'done', args: null, durationMs: 20 });
+    expect(useAssistantStore.getState().live?.tools[0]).toMatchObject({
+      status: 'done',
+      step: 2,
+      args: { scope: 'mine' },
+      durationMs: 20,
+    });
+  });
+
+  it('реплика перед вызовами уходит из пузыря в ход работы (#1422)', () => {
+    const store = useAssistantStore.getState();
+    store.startLive({ runId: 'run-6', sessionId: 's-1', userText: 'вопрос', userMessageId: null });
+    store.appendDelta('text', 'Сейчас посмотрю.');
+    store.commitNote({ step: 1, text: 'Сейчас посмотрю.' });
+    expect(useAssistantStore.getState().live).toMatchObject({
+      text: '',
+      notes: [{ step: 1, text: 'Сейчас посмотрю.' }],
+    });
+    // Пузырь свободен: текст следующего шага не склеивается с репликой.
+    store.appendDelta('text', 'Две задачи.');
+    // Повтор события из журнала дубля не даёт и ответ не стирает.
+    store.commitNote({ step: 1, text: 'Сейчас посмотрю.' });
+    const live = useAssistantStore.getState().live;
+    expect(live?.notes).toHaveLength(1);
+    expect(live?.text).toBe('Две задачи.');
   });
 
   it('отмена сохраняет текст и закрывает приём дельт', () => {

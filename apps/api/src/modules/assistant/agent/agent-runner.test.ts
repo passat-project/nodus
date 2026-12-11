@@ -104,6 +104,11 @@ describe('AgentRunnerService: цикл (#893)', () => {
     const message = fake.messages[0];
     expect(message?.text).toContain('токен0');
     expect(message?.errorCode).toBeNull();
+    // Длительность хода работы до остановки (#1422): свёрнутая строка вживую
+    // и после перечитывания истории совпадает.
+    const cancelled = events.at(-1)!;
+    expect(cancelled.type).toBe('run.cancelled');
+    expect(typeof (cancelled.data as { workMs?: number }).workMs).toBe('number');
   });
 
   it('лимит шагов: модель зациклилась на вызовах — прогон останавливается', async () => {
@@ -124,6 +129,7 @@ describe('AgentRunnerService: цикл (#893)', () => {
     const events = await streamDone;
     const error = events.find((event) => event.type === 'run.error');
     expect(error?.data).toMatchObject({ code: 'max_steps', retryable: true });
+    expect(typeof (error?.data as { workMs?: number }).workMs).toBe('number');
     expect(fake.runs.get('run-1')?.status).toBe('failed');
   });
 

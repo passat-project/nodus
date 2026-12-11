@@ -29,6 +29,7 @@ const toolCall = {
   id: UUID,
   toolId: 'tasks.list',
   title: 'Задачи: список',
+  step: 1,
   status: 'done',
   args: { scope: 'mine' },
   resultPreview: 'Задачи: 1',
@@ -48,6 +49,8 @@ const message = {
   streaming: false,
   errorCode: null,
   toolCalls: [toolCall],
+  notes: [{ step: 1, text: 'Сейчас посмотрю задачи.' }],
+  workMs: 8200,
   actions: [],
   actionBatch: null,
 };

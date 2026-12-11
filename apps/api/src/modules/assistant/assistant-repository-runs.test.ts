@@ -183,6 +183,7 @@ describe('AssistantRepository: вызовы инструментов (#893)', ()
     const id = await repo.createToolCall({
       runId: RUN_ID,
       messageId: null,
+      step: 2,
       seq: 1,
       toolId: 'tasks.list',
       title: 'Задачи: список',
@@ -193,6 +194,7 @@ describe('AssistantRepository: вызовы инструментов (#893)', ()
       data: {
         runId: RUN_ID,
         messageId: null,
+        step: 2,
         seq: 1,
         toolId: 'tasks.list',
         title: 'Задачи: список',

@@ -56,6 +56,8 @@ export async function failRun(input: {
   reasoning: string;
   inputTokens: number | null;
   outputTokens: number | null;
+  /** Старт прогона: длительность работы до сбоя/остановки (#1422). */
+  startedAt: Date | null;
 }): Promise<void> {
   const { repo, bus, logger, runId, active, error } = input;
   const aborted = active.controller.signal.aborted;
@@ -90,6 +92,13 @@ export async function failRun(input: {
     logger.error({ err: error, runId }, 'Agent run failed');
   }
 
+  // Длительность хода работы у остановленного и упавшего прогона: лента
+  // показывает её вживую, история — из отметок прогона (#1422). Одна формула.
+  const finishedAt = new Date();
+  const workMs = input.startedAt
+    ? Math.max(0, finishedAt.getTime() - input.startedAt.getTime())
+    : null;
+
   if (cancelled && !timedOut) {
     if (input.messageId) {
       await repo.finishMessage(input.messageId, {
@@ -100,11 +109,11 @@ export async function failRun(input: {
     }
     await repo.updateRun(runId, {
       status: 'cancelled',
-      finishedAt: new Date(),
+      finishedAt,
       inputTokens: input.inputTokens,
       outputTokens: input.outputTokens,
     });
-    await bus.publish(runId, 'run.cancelled', {});
+    await bus.publish(runId, 'run.cancelled', { workMs });
     return;
   }
 
@@ -117,11 +126,11 @@ export async function failRun(input: {
   }
   await repo.updateRun(runId, {
     status: 'failed',
-    finishedAt: new Date(),
+    finishedAt,
     inputTokens: input.inputTokens,
     outputTokens: input.outputTokens,
     errorCode: code,
     errorMessage: message,
   });
-  await bus.publish(runId, 'run.error', { code, message, retryable });
+  await bus.publish(runId, 'run.error', { code, message, retryable, workMs });
 }

@@ -14,6 +14,8 @@ export interface ToolCallRow {
   id: string;
   runId: string;
   messageId: string | null;
+  /** Шаг прогона, на котором модель попросила вызов (#1422). */
+  step: number;
   seq: number;
   toolId: string;
   title: string;
@@ -51,6 +53,12 @@ export interface ActionRow {
   updatedAt: Date;
 }
 
+/** Промежуточная реплика агента перед вызовами шага (#1422). */
+export interface MessageNoteRow {
+  step: number;
+  text: string;
+}
+
 export interface MessageRow {
   id: string;
   sessionId: string;
@@ -62,6 +70,11 @@ export interface MessageRow {
   createdAt: Date;
   /** Состояние прогона сообщения: `streaming` в DTO выводится из него. */
   runStatus: string | null;
+  /** Границы прогона: длительность работы над ответом в DTO (#1422). */
+  runStartedAt: Date | null;
+  runFinishedAt: Date | null;
+  /** Промежуточные реплики хода работы (#1422), по порядку шагов. */
+  notes: MessageNoteRow[];
   toolCalls: ToolCallRow[];
   actions: ActionRow[];
   /** Пачка карточек хода (#916): состояние для липкой строки. */
