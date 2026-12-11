@@ -230,6 +230,12 @@ function CustomTabsHarness() {
       >
         add-custom
       </button>
+      <button type="button" onClick={() => tabs.setDataWidth(480)}>
+        set-data-w
+      </button>
+      <button type="button" onClick={() => tabs.setDataWidth(undefined)}>
+        reset-data-w
+      </button>
       <button type="button" onClick={() => tabs.removeCustomTab('personal:my-1')}>
         remove-custom
       </button>
@@ -253,6 +259,16 @@ describe('useCardTabs: личные вкладки customTabs (#637)', () => {
     expect(screen.getByTestId('custom-groups').textContent).toBe('chat+personal:my-1');
     expect(screen.getByTestId('custom-active').textContent).toBe('personal:my-1');
     expect(useUiPrefsStore.getState().personal.cardTabs?.task?.customTabs).toHaveLength(1);
+
+    await act(async () => {
+      screen.getByRole('button', { name: 'set-data-w' }).click();
+    });
+    expect(useUiPrefsStore.getState().personal.cardTabs?.task?.widths?.data).toBe(480);
+
+    await act(async () => {
+      screen.getByRole('button', { name: 'reset-data-w' }).click();
+    });
+    expect(useUiPrefsStore.getState().personal.cardTabs?.task?.widths?.data).toBeUndefined();
 
     await act(async () => {
       screen.getByRole('button', { name: 'remove-custom' }).click();
