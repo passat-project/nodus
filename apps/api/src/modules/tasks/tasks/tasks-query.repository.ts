@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { statesOfPhase, type ListTasksQuery, type TaskRef } from '@nodus/contracts';
+import { statesOfPhase, type ListTasksQuery } from '@nodus/contracts';
 
 import type { Prisma } from '../../../generated/prisma/client.js';
 import { escapeLikePattern } from '../../../core/database/like-pattern.js';
@@ -254,11 +254,11 @@ export class TasksQueryRepository {
     });
   }
 
-  /** Номер и название задач по id (ссылки чата). */
-  findRefs(taskIds: string[]): Promise<TaskRef[]> {
+  /** Номер, название и typeId задач по id (ссылки чата). */
+  findRefs(taskIds: string[]) {
     return this.prisma.task.findMany({
       where: { id: { in: taskIds } },
-      select: { id: true, number: true, title: true },
+      select: { id: true, number: true, title: true, typeId: true },
     });
   }
 

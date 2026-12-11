@@ -9,6 +9,10 @@ import {
   ROLE_MEMBERSHIP_READER,
   type RoleMembershipReader,
 } from '../../../core/ports/role-membership.port.js';
+import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../../workflows/ports/process-catalog-reader.port.js';
 import { canInviteLetterParticipants, canViewLetter } from '../access/letter-access.js';
 import { LettersRepository } from '../letters/letters.repository.js';
 import { joinLetterAsObserverTx, loadLetterFeedMeta } from './letter-chat-feed.helper.js';
@@ -36,6 +40,7 @@ export class LetterChatReaderProvider implements LetterChatReader {
     @Optional() private readonly prisma?: PrismaService,
     @Optional() private readonly eventBus?: EventBus,
     @Optional() private readonly flags?: FeatureFlagService,
+    @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
   ) {}
 
   async roster(letterId: string): Promise<LetterChatRoster | null> {
@@ -104,8 +109,20 @@ export class LetterChatReaderProvider implements LetterChatReader {
     return [...members].map(([userId, muted]) => ({ userId, muted }));
   }
 
-  refs(ids: readonly string[]): Promise<LetterRef[]> {
-    return this.letters.refs(ids) as Promise<LetterRef[]>;
+  async refs(ids: readonly string[]): Promise<LetterRef[]> {
+    if (ids.length === 0) return [];
+    const rows = await this.letters.refs(ids);
+    const typeIds = [...new Set(rows.map((r) => r.typeId))];
+    const types =
+      this.catalog && typeIds.length > 0
+        ? new Map((await this.catalog.typeRefs(typeIds)).map((t) => [t.id, t]))
+        : new Map();
+    return rows.map((r) => ({
+      id: r.id,
+      regNumber: r.regNumber,
+      subject: r.subject,
+      ...(types.has(r.typeId) ? { type: types.get(r.typeId) } : {}),
+    }));
   }
 
   /** Поиск бесед писем по номеру/теме (#956): id писем, дальше chat

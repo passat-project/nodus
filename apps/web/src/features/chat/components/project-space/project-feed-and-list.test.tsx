@@ -93,8 +93,8 @@ function makeCard(overrides: Partial<ProjectFeedCard> = {}): ProjectFeedCard {
     title: 'Проверить узел АР',
     entityId: 'task-1',
     entityNumber: '№12',
-    statusName: 'В работе',
-    closed: false,
+    entityStatus: 'В работе',
+    entityClosed: false,
     rootMessageId: null,
     rootSeq: null,
     at: '2026-12-10T10:00:00.000Z',
@@ -103,6 +103,7 @@ function makeCard(overrides: Partial<ProjectFeedCard> = {}): ProjectFeedCard {
     following: true,
     unread: { ...EMPTY_UNREAD_BUCKETS },
     hiddenCount: 2,
+    totalRepliesCount: 4,
     participants: [{ id: 'u-1', displayName: 'Алиса Иванова', avatarUrl: null }],
     previewMessages: [
       {
@@ -110,8 +111,8 @@ function makeCard(overrides: Partial<ProjectFeedCard> = {}): ProjectFeedCard {
         seq: 1,
         author: { id: 'u-1', displayName: 'Алиса Иванова', avatarUrl: null },
         text: 'Первый текст',
-        textFormat: 'plain',
         createdAt: '2026-12-10T09:50:00.000Z',
+        hasAttachments: false,
         urgent: false,
       },
       {
@@ -119,8 +120,8 @@ function makeCard(overrides: Partial<ProjectFeedCard> = {}): ProjectFeedCard {
         seq: 2,
         author: { id: 'u-2', displayName: 'Боб Петров', avatarUrl: null },
         text: 'Срочно проверь',
-        textFormat: 'plain',
         createdAt: '2026-12-10T10:00:00.000Z',
+        hasAttachments: false,
         urgent: true,
       },
     ],

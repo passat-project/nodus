@@ -79,4 +79,51 @@ describe('TaskChatReaderProvider.canInviteObservers (#440)', () => {
     expect(reads.findConfidentialIds).toHaveBeenCalledWith(['task-open', 'task-secret']);
     expect(ids.has('task-secret')).toBe(true);
   });
+
+  it('refs гидратирует тип задачи (icon, color) через catalog.typeRefs (#1407)', async () => {
+    const reads = {
+      findRefs: vi
+        .fn()
+        .mockResolvedValue([{ id: TASK_ID, number: 101, title: 'Задача 1', typeId: 'type-1' }]),
+    };
+    const catalog = {
+      typeRefs: vi.fn().mockResolvedValue([
+        {
+          id: 'type-1',
+          code: 'assignment',
+          category: 'task',
+          name: 'Поручение',
+          icon: 'square-check',
+          color: 'info',
+        },
+      ]),
+    };
+    const provider = new TaskChatReaderProvider(
+      reads as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      undefined,
+      undefined,
+      undefined,
+      catalog as never,
+    );
+    const refs = await provider.refs([TASK_ID]);
+    expect(catalog.typeRefs).toHaveBeenCalledWith(['type-1']);
+    expect(refs).toEqual([
+      {
+        id: TASK_ID,
+        number: 101,
+        title: 'Задача 1',
+        type: {
+          id: 'type-1',
+          code: 'assignment',
+          category: 'task',
+          name: 'Поручение',
+          icon: 'square-check',
+          color: 'info',
+        },
+      },
+    ]);
+  });
 });
