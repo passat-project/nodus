@@ -75,6 +75,8 @@ export const taskRefSchema = z.object({
   id: z.uuid(),
   number: z.number().int().min(1),
   title: z.string().min(1),
+  /** Тип задачи (иконка и цвет) для отображения в списке чатов (#1407). */
+  type: processTypeRefSchema.optional(),
 });
 
 export type TaskRef = z.infer<typeof taskRefSchema>;

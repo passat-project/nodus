@@ -88,6 +88,8 @@ export const letterRefSchema = z.object({
   id: z.uuid(),
   regNumber: z.string().nullable(),
   subject: z.string().nullable(),
+  /** Тип письма (иконка и цвет) для отображения в списке чатов (#1408). */
+  type: processTypeRefSchema.optional(),
 });
 export type LetterRef = z.infer<typeof letterRefSchema>;
 

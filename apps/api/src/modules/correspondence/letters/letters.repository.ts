@@ -334,7 +334,7 @@ export class LettersRepository {
     if (ids.length === 0) return Promise.resolve([]);
     return this.prisma.letter.findMany({
       where: { id: { in: [...ids] } },
-      select: { id: true, regNumber: true, subject: true },
+      select: { id: true, regNumber: true, subject: true, typeId: true },
     });
   }
 

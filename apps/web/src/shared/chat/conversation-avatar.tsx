@@ -3,6 +3,7 @@ import type { ConversationListItem, ConversationType } from '@nodus/contracts';
 
 import { NotesGlyph } from '../ui/notes-glyph.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
+import { ProcessTypeIdentityIcon } from '../ui/process-type-identity-icon.js';
 import { UserPresenceDot, type PresenceDotRing } from '../socket/presence-dot.js';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -45,6 +46,14 @@ export function ConversationAvatar({
 }) {
   const TypeIcon = conversationTypeIcon[conversation.type];
   const notes = isNotesConversation(conversation, meId);
+  const processType =
+    conversation.type === 'task'
+      ? conversation.task?.type
+      : conversation.type === 'letter'
+        ? conversation.letter?.type
+        : undefined;
+  const isEntityTile =
+    (conversation.type === 'task' || conversation.type === 'letter') && !conversation.avatarUrl;
   const peer =
     presenceRing && conversation.type === 'direct' && !notes
       ? directPeer(conversation, meId)
@@ -53,6 +62,13 @@ export function ConversationAvatar({
     <span className={cn('relative shrink-0', className)}>
       {notes ? (
         <NotesGlyph className="size-full" />
+      ) : isEntityTile ? (
+        <ProcessTypeIdentityIcon
+          color={processType?.color}
+          icon={processType?.icon}
+          fallback={conversation.type === 'letter' ? 'letter' : 'task'}
+          className="size-full"
+        />
       ) : (
         <PersonAvatar
           name={conversationTitle(conversation, meId)}
@@ -60,7 +76,7 @@ export function ConversationAvatar({
           className="size-full"
         />
       )}
-      {TypeIcon ? (
+      {TypeIcon && !isEntityTile ? (
         <span
           aria-hidden
           className="absolute -right-0.5 -bottom-0.5 rounded-full bg-muted p-0.5 text-muted-foreground"

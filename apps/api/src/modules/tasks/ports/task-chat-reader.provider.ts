@@ -48,9 +48,20 @@ export class TaskChatReaderProvider implements TaskChatReader {
     };
   }
 
-  refs(taskIds: string[]): Promise<TaskRef[]> {
-    if (taskIds.length === 0) return Promise.resolve([]);
-    return this.reads.findRefs(taskIds);
+  async refs(taskIds: string[]): Promise<TaskRef[]> {
+    if (taskIds.length === 0) return [];
+    const rows = await this.reads.findRefs(taskIds);
+    const typeIds = [...new Set(rows.map((r) => r.typeId))];
+    const types =
+      this.catalog && typeIds.length > 0
+        ? new Map((await this.catalog.typeRefs(typeIds)).map((t) => [t.id, t]))
+        : new Map();
+    return rows.map((r) => ({
+      id: r.id,
+      number: r.number,
+      title: r.title,
+      ...(types.has(r.typeId) ? { type: types.get(r.typeId) } : {}),
+    }));
   }
 
   /** Поиск бесед задач по названию/номеру (#956): id задач, дальше chat

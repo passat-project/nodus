@@ -161,4 +161,79 @@ describe('ConversationAvatar — фото собеседника в личном
     expect(notes.container.querySelector('[data-presence]')).toBeNull();
     usePresenceStore.getState().reset();
   });
+
+  it('задача и письмо без фото: цветной квадрат с иконкой типа вместо инициалов (#1407, #1408)', () => {
+    const taskView = render(
+      <ConversationAvatar
+        conversation={conv({
+          type: 'task',
+          task: {
+            id: '00000000-0000-4000-8000-0000000000t1',
+            number: 105,
+            title: 'Разработать модель 3D',
+            type: {
+              id: 'tt-1',
+              code: 'design',
+              category: 'task',
+              name: 'Проектирование',
+              icon: 'drafting-compass',
+              color: 'orange',
+            },
+          },
+        })}
+        meId={ME}
+      />,
+    );
+    const taskTile = taskView.container.querySelector('[data-slot="process-type-identity-icon"]');
+    expect(taskTile).not.toBeNull();
+    expect(taskTile?.className).toContain('text-tone-orange');
+    expect(fallbackText(taskView.container)).toBeNull();
+    cleanup();
+
+    const letterView = render(
+      <ConversationAvatar
+        conversation={conv({
+          type: 'letter',
+          letter: {
+            id: '00000000-0000-4000-8000-0000000000l1',
+            regNumber: 'Вх-2026/115',
+            subject: 'Замечания по разделу КЖ',
+            type: {
+              id: 'lt-1',
+              code: 'incoming',
+              category: 'letter',
+              name: 'Входящее',
+              icon: 'file-text',
+              color: 'info',
+            },
+          },
+        })}
+        meId={ME}
+      />,
+    );
+    const letterTile = letterView.container.querySelector(
+      '[data-slot="process-type-identity-icon"]',
+    );
+    expect(letterTile).not.toBeNull();
+    expect(letterTile?.className).toContain('text-info');
+    expect(fallbackText(letterView.container)).toBeNull();
+    cleanup();
+
+    // Без type — нейтральный квадрат с базовым глифом, но не инициалы.
+    const fallbackTask = render(
+      <ConversationAvatar
+        conversation={conv({
+          type: 'task',
+          task: { id: '00000000-0000-4000-8000-0000000000t2', number: 106, title: 'Задача' },
+        })}
+        meId={ME}
+      />,
+    );
+    const fallbackTile = fallbackTask.container.querySelector(
+      '[data-slot="process-type-identity-icon"]',
+    );
+    expect(fallbackTile).not.toBeNull();
+    expect(fallbackTile?.className).toContain('text-secondary-foreground');
+    expect(fallbackText(fallbackTask.container)).toBeNull();
+  });
 });
