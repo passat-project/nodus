@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query';
 import {
   ENTITY_MENTION_KINDS,
   SEARCH_LIMITS,
@@ -180,6 +185,7 @@ export function useEntityMentionSearch({
       return api<SearchResponse>(`/search?${params.toString()}`);
     },
     enabled: enabled && useServerSearch,
+    placeholderData: keepPreviousData,
     staleTime: 15_000,
   });
 
@@ -192,8 +198,9 @@ export function useEntityMentionSearch({
       project_node: [],
     };
 
-    if (useServerSearch) {
-      for (const hit of searchQuery.data?.items ?? []) {
+    const hasServerItems = useServerSearch && searchQuery.data !== undefined;
+    if (hasServerItems) {
+      for (const hit of searchQuery.data.items) {
         if (!isEntityMentionHit(hit) || !allowed.has(hit.type)) continue;
         byKind[hit.type].push(hit);
       }
@@ -202,7 +209,9 @@ export function useEntityMentionSearch({
       for (const kind of ENTITY_MENTION_KINDS) {
         if (!allowed.has(kind)) continue;
         let list: EntityMentionHit[] = [...raw[kind]];
-        if (trimmed.length === 1) {
+        // Фильтруем локально и на 1 символе, и во время 180-мс дебаунса перехода 1→2 символа,
+        // чтобы список не сбрасывался обратно ко всем подсказкам до прихода ответа `/search`.
+        if (trimmed.length >= 1) {
           list = list.filter((hit) => matchesSingleChar(hit, trimmed));
         }
         byKind[kind] = list;

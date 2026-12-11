@@ -24,17 +24,9 @@ import { entityHoverPreviewFor, rememberEntityLabel } from '../chat/link-preview
 export const VALID_ENTITY_KIND_SET: ReadonlySet<string> = new Set(ENTITY_MENTION_KINDS);
 export const VALID_ENTITY_UUID_RE = new RegExp(`^${ENTITY_UUID_PATTERN}$`, 'i');
 
-/** Максимальная длина подписи чипа в поле ввода (полное название — в `HoverCard` / `title`). */
-const CHIP_LABEL_MAX = 42;
-
 /** Очищает подпись чипа от переводов строк и лишних пробелов. */
 export function sanitizeChipLabel(raw: string): string {
   return raw.replace(/[\r\n]+/g, ' ').trim();
-}
-
-/** Обрезает подпись чипа для компактности в строке ввода. */
-function clipLabel(label: string): string {
-  return label.length > CHIP_LABEL_MAX ? `${label.slice(0, CHIP_LABEL_MAX - 1)}…` : label;
 }
 
 /** Иконка вида сущности внутри живого чипа редактора. */
@@ -132,10 +124,11 @@ function useEntityChipLabel(
 }
 
 /** React NodeView живого чипа сущности в Tiptap (`RichChatField`, В6 #1395):
- *  - `display: inline` (без `inline-flex` + `overflow: hidden`) выравнивает текст
- *    чипа пиксел в пиксел на одной базовой линии с окружающим текстом композера;
- *  - наведение показывает `HoverCard` с живыми метаданными сущности;
- *  - кнопка `×` внутри чипа удаляет ссылку в 1 клик без ловли курсора. */
+ *  - `inline-flex whitespace-nowrap max-w-[min(26rem,100%)]` с `truncate` — чип никогда
+ *    не рвётся на две строки, а в узком чате аккуратно обрезается многоточием;
+ *  - `align-[-0.28em]` компенсирует `overflow: hidden` на дочернем `.truncate`, ставя текст
+ *    чипа ровно на базовую линию текста композера;
+ *  - наведение показывает `HoverCard` с полным названием и метаданными, кнопка `×` удаляет чип. */
 export function EntityLinkChipView({ node, selected, deleteNode }: NodeViewProps) {
   const rawKind = String(node.attrs.kind ?? 'task');
   const kind: EntityMentionKind = VALID_ENTITY_KIND_SET.has(rawKind)
@@ -147,7 +140,6 @@ export function EntityLinkChipView({ node, selected, deleteNode }: NodeViewProps
   if (!unavailable && label && VALID_ENTITY_UUID_RE.test(id)) {
     rememberEntityLabel(kind, id, label);
   }
-  const shown = clipLabel(label);
   const HoverBody =
     !unavailable && VALID_ENTITY_UUID_RE.test(id) ? entityHoverPreviewFor(kind) : undefined;
 
@@ -157,17 +149,15 @@ export function EntityLinkChipView({ node, selected, deleteNode }: NodeViewProps
       data-rt-entity-id={id}
       title={HoverBody ? undefined : label}
       className={cn(
-        'rt-entity-link-chip group/chip mx-0.5 inline rounded-md border px-1.5 py-px text-sm leading-snug font-medium select-none',
+        'rt-entity-link-chip group/chip mx-0.5 inline-flex max-w-[min(26rem,100%)] items-center gap-1 whitespace-nowrap rounded-md border px-1.5 py-px align-[-0.28em] text-sm leading-snug font-medium select-none',
         unavailable
           ? 'border-border bg-muted text-muted-foreground'
           : 'border-primary/25 bg-primary/10 text-primary',
         selected && 'ring-2 ring-ring/60',
       )}
     >
-      <span className="mr-1 inline-flex align-[-0.18em]">
-        <EntityChipIcon kind={kind} />
-      </span>
-      <span>{shown}</span>
+      <EntityChipIcon kind={kind} />
+      <span className="min-w-0 truncate">{label}</span>
       <button
         type="button"
         contentEditable={false}
@@ -178,7 +168,7 @@ export function EntityLinkChipView({ node, selected, deleteNode }: NodeViewProps
           event.stopPropagation();
           deleteNode();
         }}
-        className="ml-1 inline-flex size-4 cursor-pointer items-center justify-center rounded-sm align-[-0.18em] opacity-55 transition-opacity hover:bg-primary/15 hover:opacity-100"
+        className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm opacity-55 transition-opacity hover:bg-primary/15 hover:opacity-100"
       >
         <X className="size-3" strokeWidth={2} aria-hidden />
       </button>
