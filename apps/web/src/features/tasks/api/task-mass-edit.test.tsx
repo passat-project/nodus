@@ -97,6 +97,53 @@ describe('массовые правки задач: один раунд (#1051)'
     expectStampedRound(env);
   });
 
+  it('пропуск при массовой смене статуса: тост «Не изменены» с пояснением (#1445)', async () => {
+    server.use(
+      http.post('/api/v1/tasks/bulk', () =>
+        HttpResponse.json({
+          results: [
+            { taskId: 't-1', ok: false, code: 'WORKFLOW_TRANSITION_FORM_INVALID' },
+            { taskId: 't-2', ok: true },
+          ],
+        }),
+      ),
+    );
+    const env = setup();
+    const hook = renderHook(() => useBulkTasks(), { wrapper: env.wrapper });
+
+    act(() => {
+      hook.result.current.mutate({
+        taskIds: ['t-1', 't-2'],
+        action: { kind: 'move_to_stage', stageId: 's-1' },
+      });
+    });
+    await waitFor(() => expect(hook.result.current.isSuccess).toBe(true));
+
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('1'), {
+      description: expect.any(String),
+    });
+  });
+
+  it('пропуск при другом массовом действии: тост без пояснения про переходы (#1445)', async () => {
+    server.use(
+      http.post('/api/v1/tasks/bulk', () =>
+        HttpResponse.json({ results: [{ taskId: 't-1', ok: false, code: 'FORBIDDEN' }] }),
+      ),
+    );
+    const env = setup();
+    const hook = renderHook(() => useBulkTasks(), { wrapper: env.wrapper });
+
+    act(() => {
+      hook.result.current.mutate({
+        taskIds: ['t-1'],
+        action: { kind: 'set_priority', priority: 'high' },
+      });
+    });
+    await waitFor(() => expect(hook.result.current.isSuccess).toBe(true));
+
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('1'), undefined);
+  });
+
   it('каскад срока подзадач: витрины задач — сразу и с меткой', async () => {
     server.use(
       http.patch('/api/v1/tasks/:id', ({ params }) =>
