@@ -12,6 +12,47 @@ export const TINY_PNG_BYTES = encoding.b64decode(
   'b',
 );
 
+const MULTIPART_BOUNDARY = '----NodusK6Boundary1432';
+
+/**
+ * Собирает детерминированное тело `multipart/form-data` в `ArrayBuffer` с
+ * ГАРАНТИРОВАННЫМ порядком частей (`size`, `width`, `height`, затем `file`).
+ * В Grafana k6 передача plain JS-объекта в `http.post` переводит поля в Go `map`
+ * со случайным порядком обхода, из-за чего `file` приходит раньше `size` и серверный
+ * стримовый `AttachmentsController.readMultipart` отклоняет запрос с 400 (#1432).
+ */
+export function buildTinyPngMultipart() {
+  const pngBytes = new Uint8Array(TINY_PNG_BYTES);
+  const headText =
+    `--${MULTIPART_BOUNDARY}\r\n` +
+    `Content-Disposition: form-data; name="size"\r\n\r\n${pngBytes.byteLength}\r\n` +
+    `--${MULTIPART_BOUNDARY}\r\n` +
+    `Content-Disposition: form-data; name="width"\r\n\r\n1\r\n` +
+    `--${MULTIPART_BOUNDARY}\r\n` +
+    `Content-Disposition: form-data; name="height"\r\n\r\n1\r\n` +
+    `--${MULTIPART_BOUNDARY}\r\n` +
+    `Content-Disposition: form-data; name="file"; filename="k6-probe.png"\r\n` +
+    `Content-Type: image/png\r\n\r\n`;
+  const tailText = `\r\n--${MULTIPART_BOUNDARY}--\r\n`;
+
+  const encodeAscii = (str) => {
+    const out = new Uint8Array(str.length);
+    for (let i = 0; i < str.length; i += 1) out[i] = str.charCodeAt(i);
+    return out;
+  };
+  const head = encodeAscii(headText);
+  const tail = encodeAscii(tailText);
+  const body = new Uint8Array(head.byteLength + pngBytes.byteLength + tail.byteLength);
+  body.set(head, 0);
+  body.set(pngBytes, head.byteLength);
+  body.set(tail, head.byteLength + pngBytes.byteLength);
+
+  return {
+    contentType: `multipart/form-data; boundary=${MULTIPART_BOUNDARY}`,
+    body: body.buffer,
+  };
+}
+
 /** Подстроки для ILIKE-фильтров списков задач и писем. */
 export const ILIKE_QUERIES = [
   'проект',

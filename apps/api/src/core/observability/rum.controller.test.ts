@@ -2,7 +2,7 @@ import type { AuthUser } from '@nodus/contracts';
 import type { PinoLogger } from 'nestjs-pino';
 import { describe, expect, it, vi } from 'vitest';
 
-import { RumController } from './rum.controller.js';
+import { RumController, sanitizeRumRouteForLog } from './rum.controller.js';
 
 const USER: AuthUser = {
   id: 'user-1',
@@ -59,5 +59,31 @@ describe('RumController', () => {
     }
 
     expect(logger.info).toHaveBeenCalledTimes(30);
+  });
+
+  it('маскирует одноразовые токены приглашения/сброса и длинные сегменты в маршруте перед логированием', () => {
+    const logger = { setContext: vi.fn(), info: vi.fn() } as unknown as PinoLogger;
+    const controller = new RumController(logger);
+
+    expect(sanitizeRumRouteForLog('/invite/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcd')).toBe(
+      '/invite/:token',
+    );
+    expect(sanitizeRumRouteForLog('/reset/short-token')).toBe('/reset/:token');
+    expect(sanitizeRumRouteForLog('/custom/AbCdEfGhIjKlMnOpQrStUvWxYz0123')).toBe('/custom/:token');
+
+    controller.ingestRum(USER, {
+      metrics: [
+        {
+          name: 'INP',
+          value: 280,
+          rating: 'needs-improvement',
+          route: '/invite/SecretToken123456789012345678901234',
+        },
+      ],
+    });
+    expect(logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({ route: '/invite/:token' }),
+      expect.any(String),
+    );
   });
 });

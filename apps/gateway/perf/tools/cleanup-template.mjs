@@ -57,6 +57,7 @@ DELETE FROM task_views WHERE user_id IN (SELECT id FROM _k6_users) OR task_id IN
 DELETE FROM project_views WHERE user_id IN (SELECT id FROM _k6_users);
 DELETE FROM tasks WHERE id IN (SELECT id FROM _k6_tasks);
 
+DELETE FROM message_attachments WHERE owner_id IN (SELECT id FROM _k6_users);
 DELETE FROM file_objects WHERE id IN (SELECT id FROM _k6_files);
 
 CREATE TEMP TABLE _k6_events(id uuid);

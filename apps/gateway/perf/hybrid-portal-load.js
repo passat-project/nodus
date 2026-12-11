@@ -7,12 +7,12 @@ import { Counter, Trend } from 'k6/metrics';
 import { API, botSession, buildAuthHeaders, buildJsonHeaders, metrics } from './lib/bot-engine.js';
 import {
   buildHybridOptions,
+  buildTinyPngMultipart,
   COUNTER_PATHS,
   ILIKE_QUERIES,
   INSTANT_QUERIES,
   pickRandom,
   SEMANTIC_QUERIES,
-  TINY_PNG_BYTES,
   WIDGET_BODIES,
 } from './lib/hybrid-data.js';
 
@@ -50,6 +50,7 @@ const searchSemanticFail = new Counter('search_semantic_failures');
 const searchSemanticDegraded = new Counter('search_semantic_degraded');
 
 const world = new SharedArray('world', () => [JSON.parse(open('./run/world.json'))]);
+const TINY_PNG_MULTIPART = buildTinyPngMultipart();
 
 export const options = buildHybridOptions({
   durationMs: DURATION_MS,
@@ -180,16 +181,11 @@ export function mediaAndUploadTick() {
     return;
   }
 
-  const formData = {
-    size: String(TINY_PNG_BYTES.byteLength),
-    width: '1',
-    height: '1',
-    file: http.file(TINY_PNG_BYTES, 'k6-probe.png', 'image/png'),
-  };
   const headers = buildAuthHeaders(bot, {
+    'content-type': TINY_PNG_MULTIPART.contentType,
     'Idempotency-Key': `k6-up-${bot.id.slice(0, 8)}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
   });
-  const res = http.post(`${API}/api/v1/chat/attachments`, formData, {
+  const res = http.post(`${API}/api/v1/chat/attachments`, TINY_PNG_MULTIPART.body, {
     headers,
     tags: { op: 'attachment_upload' },
   });

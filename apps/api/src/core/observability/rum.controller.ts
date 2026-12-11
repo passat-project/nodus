@@ -1,9 +1,10 @@
 import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
-import { ApiNoContentResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiNoContentResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { rumBatchSchema, type AuthUser, type RumBatch } from '@nodus/contracts';
 import { PinoLogger } from 'nestjs-pino';
 
 import { GetUser } from '../decorators/get-user.decorator.js';
+import { ApiErrors } from '../openapi/api-errors.decorator.js';
 import { ZodValidationPipe } from '../pipes/zod-validation.pipe.js';
 
 /** Окно персонального антифлуд-лимита приёма RUM-батчей (1 минута). */
@@ -12,6 +13,17 @@ const RUM_RATE_WINDOW_MS = 60_000;
 const RUM_MAX_BATCHES_PER_MINUTE = 30;
 /** Верхний предел числа активных ключей в карте антифлуда (защита памяти). */
 const MAX_RATE_BUCKETS = 2_000;
+/** Сегменты маршрутов, за которыми могут идти одноразовые токены (#101, ADR-0054 §8). */
+const TOKEN_ROUTE_PREFIX_RE = /^(\/(?:invite|reset|invitations|password-resets))\/[^/]+/i;
+/** Длинные сегменты высокой энтропии (≥ 24 символов), подлежащие маскированию в логах. */
+const LONG_OPAQUE_SEGMENT_RE = /\/[a-zA-Z0-9_-]{24,}(?=\/|$)/g;
+
+/** Defense-in-depth: маскирует одноразовые токены и длинные непрозрачные сегменты перед записью в pino-лог. */
+export function sanitizeRumRouteForLog(route: string): string {
+  return route
+    .replace(TOKEN_ROUTE_PREFIX_RE, '$1/:token')
+    .replace(LONG_OPAQUE_SEGMENT_RE, '/:token');
+}
 
 interface RateBucket {
   count: number;
@@ -24,6 +36,7 @@ interface RateBucket {
  * и не зашумляет аудит — только структурированный pino-лог для последующей диагностики.
  */
 @ApiTags('observability')
+@ApiBearerAuth()
 @Controller('observability')
 export class RumController {
   private readonly rateBuckets = new Map<string, RateBucket>();
@@ -37,6 +50,7 @@ export class RumController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Отправка браузерных метрик производительности (self-hosted RUM)' })
   @ApiNoContentResponse({ description: 'Метрики приняты' })
+  @ApiErrors(400, 401)
   ingestRum(
     @GetUser() user: AuthUser,
     @Body({
@@ -57,7 +71,7 @@ export class RumController {
           metric: metric.name,
           value: Math.round(metric.value * 100) / 100,
           rating: metric.rating,
-          route: metric.route,
+          route: sanitizeRumRouteForLog(metric.route),
           ...(metric.target ? { target: metric.target } : {}),
         },
         'Браузерная метрика производительности (RUM)',

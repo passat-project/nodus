@@ -267,7 +267,7 @@ if (extraMessages.length > 0) {
 sql += 'COMMIT;\n';
 
 mkdirSync(new URL('../run/', import.meta.url), { recursive: true });
-writeFileSync(new URL('../run/bots.sql', import.meta.url), sql);
+writeFileSync(new URL('../run/bots.sql', import.meta.url), sql, { mode: 0o600 });
 writeFileSync(new URL('../run/cleanup.sql', import.meta.url), K6_CLEANUP_SQL);
 writeFileSync(
   new URL('../run/world.json', import.meta.url),
@@ -280,9 +280,9 @@ writeFileSync(
     sampleLetterIds,
     sampleProjectIds,
     sampleAvatarFileIds,
-    ...(BOT_PASSWORD ? { botPassword: BOT_PASSWORD } : {}),
     bots,
   }),
+  { mode: 0o600 },
 );
 console.log(
   `готово: ${bots.length} ботов, ${teams.length} команд + общий канал + ${extraConvs.length} доп. бесед, ` +

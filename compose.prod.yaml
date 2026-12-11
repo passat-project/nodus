@@ -95,6 +95,8 @@ services:
         '-c',
         'pg_stat_statements.track=top',
         '-c',
+        'pg_stat_statements.track_utility=off',
+        '-c',
         'pg_stat_statements.max=5000',
         '-c',
         'random_page_cost=${NODUS_POSTGRES_RANDOM_PAGE_COST:-1.1}',

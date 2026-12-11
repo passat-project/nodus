@@ -205,9 +205,9 @@ async function runBrowserWorker(playwright, bot, password, workerIndex) {
 
 async function main() {
   const world = JSON.parse(readFileSync(WORLD_FILE, 'utf8'));
-  const password = BOT_PASSWORD || world.botPassword;
+  const password = BOT_PASSWORD;
   if (!password) {
-    throw new Error('Задайте BOT_PASSWORD или сгенерируйте world.json с BOT_PASSWORD');
+    throw new Error('Задайте пароль ботов через переменную окружения BOT_PASSWORD');
   }
   const playwright = loadPlaywright();
   const selectedBots = world.bots.slice(0, Math.min(BROWSERS, world.bots.length));
