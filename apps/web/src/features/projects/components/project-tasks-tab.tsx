@@ -19,6 +19,7 @@ import {
   useTaskFilterDefs,
 } from '../../../shared/views/task-filter-fields.js';
 import { ViewSettings } from '../../../shared/views/view-settings.js';
+import { KanbanViewSettings } from '../../../shared/views/kanban-view-settings.js';
 import { useTaskCardFields } from '../../../shared/views/task-card-fields.js';
 import { useTaskTableFields } from '../../../shared/views/task-table-fields.js';
 import { ProjectKanban } from './project-kanban.js';
@@ -46,10 +47,15 @@ export function ProjectTasksTab({ projectId }: { projectId: string }) {
   // видел только загруженную страницу.
   const search = useDebouncedValue(toolbar.query.trim(), 250);
   const defs = useTaskFilterDefs({ projectVisible: false });
-  // Реестры видов с атрибутами портала (#632): шестерёнка показывает их
-  // вместе с системными полями; «Проект» скрыт — контекст очевиден.
+  /** Выбранный в фильтре тип задач для контекстных атрибутов канбана (#1426). */
+  const filterTypeId =
+    typeof toolbar.filters.type === 'string' && toolbar.filters.type.length > 0
+      ? toolbar.filters.type
+      : undefined;
+  // Реестры видов: в списке — все атрибуты задач, в канбане — только атрибуты
+  // выбранного типа (#1426); «Проект» скрыт — контекст карточки очевиден.
   const listFields = useTaskTableFields({ projectVisible: false });
-  const cardFields = useTaskCardFields({ projectVisible: false });
+  const cardFields = useTaskCardFields({ projectVisible: false, typeId: filterTypeId });
   const filter = useMemo<ActiveListFilter<TaskListItem>>(
     // Запрос уже применил сервер: на клиенте — только атрибуты фильтра.
     () => ({ defs, state: toolbar.filters, query: '', searchText: taskSearchText }),
@@ -101,10 +107,11 @@ export function ProjectTasksTab({ projectId }: { projectId: string }) {
           }
           right={
             !isMobile ? (
-              <ViewSettings
-                viewKey={view === 'list' ? 'projects.tasks' : 'projects.kanban'}
-                defs={view === 'list' ? listFields : cardFields}
-              />
+              view === 'kanban' ? (
+                <KanbanViewSettings viewKey="projects.kanban" defs={cardFields} />
+              ) : (
+                <ViewSettings viewKey="projects.tasks" defs={listFields} />
+              )
             ) : undefined
           }
         />

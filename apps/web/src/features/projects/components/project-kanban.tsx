@@ -63,7 +63,7 @@ export function ProjectKanban({
 
   const move = useMoveProjectTask();
   const quick = useQuickCreate();
-  const cardFields = useTaskCardFields({ projectVisible: false });
+  const cardFields = useTaskCardFields({ projectVisible: false, typeId: filterTypeId });
   const { isVisible, fields } = useViewFields('projects.kanban', cardFields);
   const openCard = useOpenCard();
 

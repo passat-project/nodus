@@ -8,23 +8,35 @@ import type { FieldDef } from './use-view-fields.js';
 
 /**
  * ЕДИНЫЙ реестр блоков карточки задачи на канбан-доске (стандарт владельца,
- * раунд 3): id — те, что читает общая BoardTaskCard; видимость — шестерёнка
- * ViewSettings того же viewKey. Потребители: «Мой план» (tasks.kanban) и
- * канбан карточки проекта (projects.kanban — там «Проект» по умолчанию
+ * раунд 3): id — те, что читает общая BoardTaskCard; видимость — панель
+ * настроек вида того же viewKey. Потребители: канбан «Задачи» (`tasks.kanban`)
+ * и канбан карточки проекта (`projects.kanban` — там «Проект» по умолчанию
  * скрыт: доска открыта в контексте проекта).
  *
- * `definitions` — атрибуты модуля «Задачи» (#632): блоки карточки с
- * `group: 'attributes'` и определением — BoardTaskCard рисует значение
- * через грамматику типа, пустое значение блок не показывает.
+ * Контекстность атрибутов (#1426):
+ * — в режиме «Все типы» (`typeId === undefined`) кастомные атрибуты не
+ *   добавляются в реестр карточки (не захламляют панель видимости чужими полями);
+ * — при выбранном конкретном типе (`typeId`) добавляются только атрибуты,
+ *   привязанные к этому типу (`group: 'attributes'`, скрыты по умолчанию).
+ *
+ * `projectAvailable` — доступен ли модуль «Проекты»: при `false` поле «Проект»
+ * не попадает в реестр карточки и в панель видимости.
  */
 export function makeTaskCardFields({
   projectVisible = true,
+  projectAvailable = true,
+  typeId,
   definitions,
 }: {
+  /** Показывать ли «Проект» на карточке по умолчанию. */
   projectVisible?: boolean;
+  /** Включён ли модуль «Проекты» для текущего пользователя. */
+  projectAvailable?: boolean;
+  /** Выбранный тип задач: `undefined` = «Все типы» (без кастомных атрибутов). */
+  typeId?: string;
   definitions?: readonly CustomFieldDefinition[];
 } = {}): FieldDef[] {
-  return [
+  const fields: FieldDef[] = [
     { id: 'parent', label: ui.tasks.subtaskOf, defaultVisible: true },
     { id: 'number', label: ui.tasks.fieldNumber, defaultVisible: true },
     { id: 'type', label: ui.tasks.fieldType, defaultVisible: true },
@@ -33,22 +45,35 @@ export function makeTaskCardFields({
     // Приоритет (#730): в мета-строке карточки — флажком у высокого и
     // срочного; «обычный»/«низкий» не печатаются (место в узкой колонке).
     { id: 'priority', label: ui.tasks.fieldPriority, defaultVisible: true },
-    { id: 'project', label: ui.tasks.project, defaultVisible: projectVisible },
+  ];
+  if (projectAvailable) {
+    fields.push({ id: 'project', label: ui.tasks.project, defaultVisible: projectVisible });
+  }
+  fields.push(
     { id: 'assignee', label: ui.tasks.assignee, defaultVisible: true },
     { id: 'comments', label: ui.tasks.comments, defaultVisible: true },
     { id: 'spent', label: ui.tasks.colSpent, defaultVisible: true },
-    ...attributeFieldDefs({ definitions, module: 'task' }),
-  ];
+  );
+  if (typeId) {
+    fields.push(...attributeFieldDefs({ definitions, module: 'task', targetId: typeId }));
+  }
+  return fields;
 }
 
-/** Реестр блоков карточки канбана с атрибутами портала (#632): определения
- *  грузятся один раз на операцию, реестр — мемо-производная. */
+/** Реестр блоков карточки канбана с контекстными атрибутами выбранного типа (#1426):
+ *  определения грузятся из общего кэша query, реестр — мемо-производная. */
 export function useTaskCardFields({
   projectVisible = true,
-}: { projectVisible?: boolean } = {}): FieldDef[] {
+  projectAvailable = true,
+  typeId,
+}: {
+  projectVisible?: boolean;
+  projectAvailable?: boolean;
+  typeId?: string;
+} = {}): FieldDef[] {
   const { data } = useCustomFieldDefinitions('task');
   return useMemo(
-    () => makeTaskCardFields({ projectVisible, definitions: data }),
-    [projectVisible, data],
+    () => makeTaskCardFields({ projectVisible, projectAvailable, typeId, definitions: data }),
+    [projectVisible, projectAvailable, typeId, data],
   );
 }

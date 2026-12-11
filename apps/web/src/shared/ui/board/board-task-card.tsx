@@ -5,6 +5,7 @@ import { isCustomFieldValueFilled, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { formatMinutes } from '../../lib/format.js';
+import { isDashOnly } from '../../custom-fields/formula/formula-preview.js';
 import { useCommentsCount } from '../../tasks/comments-live.js';
 import {
   attributeFormula,
@@ -71,6 +72,12 @@ function BoardTaskCardInner({
   // Приоритет — только когда он что-то меняет в поведении: «обычный» и
   // «низкий» на узкой карточке не занимают места (как в превью ссылки).
   const priority = task.priority === 'high' || task.priority === 'urgent' ? task.priority : null;
+  /** Показывать ли иконку источника (для ручных задач значка нет, #1426). */
+  const showSource =
+    isVisible('source') && (task.source === 'letter' || task.source === 'chat_message');
+  /** Показывать ли верхнюю строку карточки: без номера, типа и иконки источника
+   *  пустая обёртка не должна съедать вертикальный зазор (#1426). */
+  const showTopRow = isVisible('number') || isVisible('type') || showSource;
   // Мета-строка рисуется, только если в ней есть что показать: пустая строка
   // съедала бы зазор карточки (при включённом «Сроке» без срока).
   const showMeta =
@@ -126,8 +133,8 @@ function BoardTaskCardInner({
           </span>
         </span>
       ) : null}
-      {isVisible('number') || isVisible('source') || isVisible('type') ? (
-        <span className="flex items-center justify-between gap-1.5">
+      {showTopRow ? (
+        <span data-card-top="" className="flex items-center justify-between gap-1.5">
           {isVisible('number') ? (
             <span className="font-mono text-label-sm text-muted-foreground tabular-nums">
               № {task.number}
@@ -150,10 +157,10 @@ function BoardTaskCardInner({
                 <ProcessTypeGlyph icon={task.type.icon} className="size-3 shrink-0" />
               </span>
             ) : null}
-            {isVisible('source') && task.source === 'letter' ? (
+            {showSource && task.source === 'letter' ? (
               <Mail className="size-3 text-info/70" aria-label={ui.tasks.fromLetter} />
             ) : null}
-            {isVisible('source') && task.source === 'chat_message' ? (
+            {showSource && task.source === 'chat_message' ? (
               <MessageSquare className="size-3 text-info/70" aria-label={ui.tasks.fromChat} />
             ) : null}
           </span>
@@ -190,7 +197,9 @@ function BoardTaskCardInner({
       {attributes.map((field) => {
         const definition = field.attribute;
         if (!definition) return null;
-        const value = attributeValue(task, definition);
+        const rawValue = attributeValue(task, definition);
+        // Легаси-прочерк трактуем как пустое значение единообразно со списками (#1426).
+        const value = isDashOnly(rawValue) ? undefined : rawValue;
         const formula = attributeFormula(task, definition);
         // Ошибка формулы видна и без значения (бейдж «!»).
         if (!isCustomFieldValueFilled(value) && !formula?.error) return null;
