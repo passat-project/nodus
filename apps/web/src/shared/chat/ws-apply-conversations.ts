@@ -21,11 +21,13 @@ function updateConversationCaches(
   queryClient: QueryClient,
   conversationId: string,
   mapRow: (conversation: ConversationListItem) => ConversationListItem,
-): void {
+): boolean {
+  let found = false;
   const patchList = (items: ConversationListItem[]): ConversationListItem[] => {
     let changed = false;
     const next = items.map((item) => {
       if (item.id !== conversationId) return item;
+      found = true;
       const updated = mapRow(item);
       if (updated !== item) changed = true;
       return updated;
@@ -64,8 +66,13 @@ function updateConversationCaches(
   );
 
   for (const key of conversationRowKeys(queryClient, conversationId)) {
-    queryClient.setQueryData<ConversationListItem>(key, (old) => (old ? mapRow(old) : old));
+    queryClient.setQueryData<ConversationListItem>(key, (old) => {
+      if (!old) return old;
+      found = true;
+      return mapRow(old);
+    });
   }
+  return found;
 }
 
 /** Патч списка бесед после чужой квитанции (#799): у СВОЕГО последнего
@@ -93,16 +100,17 @@ export function patchConversationReadAt(
   });
 }
 
-/** Синхронный патч lastMessage в кэшах списка бесед при отправке/получении
- *  корневого сообщения (#1403): устраняет окно гонки, пока рефетч списка
- *  ещё не завершился, чтобы квитанция chat.message_read нашла актуальный seq. */
+/** Синхронный патч lastMessage и счётчика непрочитанных в кэшах списка бесед (#1403, #1431):
+ *  устраняет массовый рефетч GET /chat/conversations на каждое сообщение в общий чат.
+ *  Возвращает true, если беседа найдена в кэше (для новых бесед нужен рефетч списка). */
 export function patchConversationLastMessage(
   queryClient: QueryClient,
   conversationId: string,
   message: ChatMessage,
-): void {
-  if (message.threadRootId !== null) return;
-  updateConversationCaches(queryClient, conversationId, (conversation) => {
+  meId: string | null = null,
+): boolean {
+  if (message.threadRootId !== null) return false;
+  return updateConversationCaches(queryClient, conversationId, (conversation) => {
     const last = conversation.lastMessage;
     if (last !== null && last.seq > message.seq) return conversation;
     if (last !== null && last.seq === message.seq) {
@@ -117,7 +125,37 @@ export function patchConversationLastMessage(
       conversation.lastActivityAt === null || message.createdAt > conversation.lastActivityAt
         ? message.createdAt
         : conversation.lastActivityAt;
-    return { ...conversation, lastMessage: message, lastActivityAt };
+    const isForeignNew =
+      meId !== null &&
+      message.author.id !== meId &&
+      !conversation.snoozed &&
+      message.seq > conversation.myLastReadSeq &&
+      (last === null || message.seq > last.seq);
+    if (!isForeignNew) {
+      return { ...conversation, lastMessage: message, lastActivityAt };
+    }
+    const baseUnread = conversation.unread ?? { urgent: 0, important: 0, normal: 0, quiet: 0 };
+    const nextUnread = { ...baseUnread };
+    if (message.urgent) {
+      nextUnread.urgent += 1;
+    } else if (conversation.muted) {
+      nextUnread.quiet += 1;
+    } else if (conversation.following !== false) {
+      nextUnread.normal += 1;
+    }
+    const delta =
+      nextUnread.urgent +
+      nextUnread.important +
+      nextUnread.normal +
+      nextUnread.quiet -
+      (baseUnread.urgent + baseUnread.important + baseUnread.normal + baseUnread.quiet);
+    return {
+      ...conversation,
+      lastMessage: message,
+      lastActivityAt,
+      unreadCount: conversation.unreadCount + delta,
+      unread: nextUnread,
+    };
   });
 }
 

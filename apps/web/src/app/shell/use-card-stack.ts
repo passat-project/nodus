@@ -7,10 +7,12 @@ import { useShellStore } from './shell-store.js';
 import type { SourceRect } from './slider-panel.js';
 
 /** Стек карточек из URL (search `?cards=`): порядок массива = порядок наслоения
- *  (последний — верхний). Единственный источник истины — ADR-0009. */
+ *  (последний — верхний). Единственный источник истины — ADR-0009.
+ *  select по `s.cards` (#1431): смена чужих search-параметров (?tab=, ?box=, ?view=)
+ *  не перерисовывает AppShell, RightRail и CardStackHost. */
 export function useCardStack(): CardRef[] {
-  const search = useSearch({ strict: false });
-  return useMemo(() => parseCardStack(search.cards), [search.cards]);
+  const cards = useSearch({ strict: false, select: (s) => s.cards });
+  return useMemo(() => parseCardStack(cards), [cards]);
 }
 
 /** Открыть карточку ПОВЕРХ стека (push + запись в истории: «назад» браузера

@@ -3,6 +3,7 @@ import {
   createKeyBatcher,
   type InvalidationTier,
   type KeyBatcher,
+  type KeyBatcherOptions,
 } from './invalidation-batcher.js';
 
 /**
@@ -41,7 +42,10 @@ export function isOwnEvent(actorId: string | null): boolean {
   return actorId !== null && actorId === useAuthStore.getState().user?.id;
 }
 
-export function createEchoBatcher(invalidate: Invalidate): {
+export function createEchoBatcher(
+  invalidate: Invalidate,
+  options?: KeyBatcherOptions,
+): {
   /** Окно батчера для одного события: все его ключи помечены автором. */
   forEvent: (actorId: string | null) => EchoAwareBatcher;
   flush: () => void;
@@ -53,7 +57,7 @@ export function createEchoBatcher(invalidate: Invalidate): {
     const mark = marks.get(stamp);
     marks.delete(stamp);
     invalidate(key, mark);
-  });
+  }, options);
 
   return {
     forEvent(actorId) {

@@ -1,16 +1,11 @@
-import { useCallback, useEffect, useMemo, type ReactNode } from 'react';
-import { useNavigate } from '@tanstack/react-router';
-import { Permission } from '@nodus/contracts';
+import { useCallback, useMemo, type ReactNode } from 'react';
 
-import { useProcessTypes } from '../features/automation/api/automation-api.js';
 import { RouteEditor } from '../features/automation/components/editor/route-editor.js';
 import { RulesTab } from '../features/automation/components/editor/rules/rules-tab.js';
 import { useRouteDocStore } from '../features/automation/model/route-doc-store.js';
 import { FieldDialog } from '../features/automation/components/fields/field-dialog.js';
-import { ProcessTypeSettingsDialog } from '../features/automation/components/processes/process-type-settings-dialog.js';
 import { ProcessTypeCreateDialog } from '../features/automation/components/types/type-create-dialog.js';
 import { ProjectTypeCreateDialog } from '../features/projects/components/project-type-create-dialog.js';
-import { ProjectTypeSettingsDialog } from '../features/projects/components/project-type-settings-dialog.js';
 import {
   ProjectTypeWorkspace,
   type ProjectRouteEditorSlot,
@@ -18,16 +13,12 @@ import {
 import { useProjectTypeSchemeLayer } from '../features/projects/components/scheme/use-project-type-scheme-layer.js';
 import { NodeKindCreateDialog } from '../features/projects/node-kinds/components/node-kind-create-dialog.js';
 import { NodeKindScreen } from '../features/projects/node-kinds/components/node-kind-screen.js';
-import { NodeKindSettingsDialog } from '../features/projects/node-kinds/components/node-kind-settings-dialog.js';
-import { useNodeKinds } from '../shared/api/node-kinds.js';
-import { useProjectTypes } from '../shared/api/projects-list.js';
 import { useCanManageWorkflows } from '../shared/api/use-can-manage-workflows.js';
-import { useAuthStore } from '../shared/auth-store.js';
 import { useCanManageFields } from '../shared/custom-fields/use-can-manage-fields.js';
 import { useCustomFieldDefinitions } from '../shared/custom-fields/queries.js';
-import { useTypeSettingsStore, type TypeSettingsTarget } from '../shared/ui/type-settings-store.js';
 import { useWorkflowDetail } from '../shared/workflow/workflow-api.js';
-import { parseCardStack, serializeCardStack } from './shell/card-stack.js';
+
+export { TypeSettingsHost } from './type-settings-host.js';
 
 /** Слот окна создания типа (фича-потребитель не импортирует владельца окна, I6). */
 export interface TypeCreateSlot {
@@ -178,113 +169,5 @@ export function NodeKindScreenHost({
       renderProcessTypeCreate={renderProcessTypeCreate}
       renderProjectTypeCreate={renderProjectTypeCreate}
     />
-  );
-}
-
-/** Убрать карточку сущности из стека (`?cards=`), на каком бы уровне она ни
- *  стояла: после архива типа окно настроек закрывается — карточка тоже. */
-function useDropCard(): (target: TypeSettingsTarget) => void {
-  const navigate = useNavigate();
-  return useCallback(
-    (target) => {
-      void navigate({
-        to: '.',
-        replace: true,
-        search: (prev: Record<string, unknown>) => ({
-          ...prev,
-          cards: serializeCardStack(
-            parseCardStack(prev.cards).filter(
-              (ref) => !(ref.kind === target.kind && ref.id === target.id),
-            ),
-          ),
-        }),
-      });
-    },
-    [navigate],
-  );
-}
-
-/**
- * Окно настроек типа — резидентный хост ШЕЛЛА (ревизия UI v3): по
- * `{ kind, id }` из `useTypeSettingsStore` рендерит одно из трёх окон (код —
- * фичи automation и projects, I6), беря сущность из тех же списков, что и
- * колонка. Живёт в `app-shell.tsx`, не в маршруте раздела: карточки типов
- * переживают смену раздела (ADR-0009), и настройки обязаны открываться из
- * карточки в любом разделе. Форма создания настраивается вкладкой рамы, окно
- * настроек — только «мелочь» сущности.
- */
-export function TypeSettingsHost() {
-  const target = useTypeSettingsStore((s) => s.target);
-  // Пока окно настроек закрыто, списки типов не запрашиваем — избегаем 3 фоновых
-  // запросов у всех 170 сотрудников на старте портала (аудит PERF-15).
-  if (!target) return null;
-  return <TypeSettingsDialogBody target={target} />;
-}
-
-/** Содержимое окна настроек типа: монтируется и грузит списки только при открытии окна. */
-function TypeSettingsDialogBody({ target }: { target: TypeSettingsTarget }) {
-  const dropCard = useDropCard();
-  // Селектор возвращает ссылку из стора без создания нового `[]` на каждом рендере (PERF-07).
-  const canSetup =
-    useAuthStore((s) => s.user?.permissions)?.includes(Permission.PROJECT_SETUP_MANAGE) ?? false;
-
-  const process = useProcessTypes('include');
-  const projects = useProjectTypes(true);
-  const kinds = useNodeKinds();
-  const processType =
-    target.kind === 'process-type'
-      ? process.data?.find((entry) => entry.id === target.id)
-      : undefined;
-  const projectType =
-    target.kind === 'project-type'
-      ? projects.data?.find((entry) => entry.id === target.id)
-      : undefined;
-  const kind =
-    target.kind === 'node-kind' ? kinds.data?.find((entry) => entry.id === target.id) : undefined;
-  // Сущность окна пропала, пока оно было открыто (архив из другого окна
-  // браузера) — пустого окна не держим.
-  const missing =
-    !processType &&
-    !projectType &&
-    !kind &&
-    !process.isLoading &&
-    !projects.isLoading &&
-    !kinds.isLoading;
-  useEffect(() => {
-    if (missing) useTypeSettingsStore.getState().closeSettings();
-  }, [missing]);
-
-  const archived = (id: string) => {
-    useTypeSettingsStore.getState().closeSettings();
-    dropCard({ kind: target.kind, id });
-  };
-  const close = () => useTypeSettingsStore.getState().closeSettings();
-
-  return (
-    <>
-      {processType ? (
-        <ProcessTypeSettingsDialog
-          type={processType}
-          onClose={close}
-          onArchived={() => archived(processType.id)}
-        />
-      ) : null}
-      {projectType ? (
-        <ProjectTypeSettingsDialog
-          type={projectType}
-          canSetup={canSetup}
-          onClose={close}
-          onArchived={() => archived(projectType.id)}
-        />
-      ) : null}
-      {kind ? (
-        <NodeKindSettingsDialog
-          kind={kind}
-          canSetup={canSetup}
-          onClose={close}
-          onArchived={() => archived(kind.id)}
-        />
-      ) : null}
-    </>
   );
 }

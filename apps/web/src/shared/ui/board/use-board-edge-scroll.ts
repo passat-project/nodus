@@ -135,14 +135,14 @@ export function useBoardEdgeScroll(
       if (hitRef.current) stop();
       return;
     }
+    const room = scrollRoom(el.scrollLeft, el.clientWidth, el.scrollWidth);
+    // Ранний выход (#1431): если горизонтального скролла нет, не вызываем getBoundingClientRect().
+    if (!room.left && !room.right) {
+      if (hitRef.current) stop();
+      return;
+    }
     const bounds = el.getBoundingClientRect();
-    const hit = edgeHit(
-      e.clientX,
-      bounds,
-      scrollRoom(el.scrollLeft, el.clientWidth, el.scrollWidth),
-      undefined,
-      insetLeft,
-    );
+    const hit = edgeHit(e.clientX, bounds, room, undefined, insetLeft);
     if (!hit) {
       if (hitRef.current) stop();
       return;

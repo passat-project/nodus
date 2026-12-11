@@ -1,5 +1,5 @@
 import { BellOff, ChevronDown, Clock, EyeOff, Pin } from 'lucide-react';
-import { Fragment, useRef } from 'react';
+import { Fragment, useMemo, useRef } from 'react';
 import type { ConversationListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -74,11 +74,20 @@ export function ConversationList({
   const scrollRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   useInfiniteSentinel(scrollRef, sentinelRef, { hasNextPage, isFetchingNextPage, onLoadMore });
-  // Подъём беседы с черновиком (сортировка) — ТОЛЬКО от серверного draft
-  // (вердикт 25.09: во время набора список живёт своей жизнью; беседа
-  // поднимается после ухода из чата, когда черновик зафиксирован сервером).
-  const hasDraft = (conversationId: string) =>
-    conversations.some((c) => c.id === conversationId && c.draft?.text);
+  const { searchSplit, sorted } = useMemo(() => {
+    // O(1) проверка черновиков через Set + мемоизация сортировки (#1431 вместо O(N² log N)).
+    const draftIds = new Set<string>();
+    for (const c of conversations) {
+      if (c.draft?.text) draftIds.add(c.id);
+    }
+    const hasDraft = (conversationId: string) => draftIds.has(conversationId);
+    const hasMemberMatches = conversations.some((c) => c.searchMatch === 'member');
+    const split = hasMemberMatches ? splitSearchConversations(conversations, hasDraft) : null;
+    return {
+      searchSplit: split,
+      sorted: split ? [] : sortByActivity(conversations, hasDraft),
+    };
+  }, [conversations]);
 
   if (isLoading) {
     return (
@@ -89,10 +98,6 @@ export function ConversationList({
       </div>
     );
   }
-
-  const hasMemberMatches = conversations.some((c) => c.searchMatch === 'member');
-  const searchSplit = hasMemberMatches ? splitSearchConversations(conversations, hasDraft) : null;
-  const sorted = searchSplit ? [] : sortByActivity(conversations, hasDraft);
   const closedButton =
     showClosedToggle && onToggleIncludeClosed ? (
       <Button
@@ -182,7 +187,7 @@ export function ConversationList({
             // (mx + border + px = 1rem обычной строки px-4): аватары и время
             // вне рамки и внутри — на одной вертикали на любом шаге --ui-scale.
             // Строки с 2-строчным превью и на мобильном, и на ПК (канон Bitrix24 / Telegram, #456).
-            'flex items-start gap-3 rounded-lg py-3 text-left transition-colors hover:bg-accent/40 md:py-2.5',
+            'flex items-start gap-3 rounded-lg py-3 text-left transition-colors [contain-intrinsic-size:auto_4.25rem] [content-visibility:auto] hover:bg-accent/40 md:py-2.5',
             inPinnedArea
               ? 'w-full rounded-[calc(var(--radius-xl)-1px)] px-[calc(0.75rem-1px)]'
               : // Ширина = 100% минус боковые поля 5px: кнопка — inline-level

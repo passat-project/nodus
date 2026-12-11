@@ -6,6 +6,7 @@ import {
 } from '@tanstack/react-query';
 
 import { currentSessionEpoch } from './session-epoch.js';
+import { useSocketStatusStore } from '../socket/socket-status-store.js';
 
 /**
  * Мутация привязана к сессии, в которой её запустили (AUD-005): после сброса
@@ -87,6 +88,9 @@ export const queryClient = new QueryClient({
       // пустой скелет до ответа сервера (#1051). Выход кэш чистит целиком
       // (`session-reset.ts`) — чужие данные в памяти не задерживаются.
       gcTime: 30 * 60_000,
+      // При живом WebSocket возврат фокуса окна не запускает залп 10–25 GET (#1431);
+      // при отвале сокета вкладка освежается при возврате пользователя.
+      refetchOnWindowFocus: () => !useSocketStatusStore.getState().connected,
       retry: 1,
     },
   },

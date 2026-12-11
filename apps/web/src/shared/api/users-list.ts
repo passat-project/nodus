@@ -47,7 +47,7 @@ export async function fetchAllUsers(): Promise<Paginated<UserListItem>> {
 /** Поиск активных сотрудников для пикеров (серверный фильтр по ФИО/email —
  *  живой ввод не фильтрует полный справочник на каждый символ); пустой
  *  запрос — первая страница справочника. */
-export function useUsersSearch(search: string) {
+export function useUsersSearch(search: string, options: { enabled?: boolean } = {}) {
   const q = search.trim();
   return useQuery({
     queryKey: usersKeys.search('search', q),
@@ -55,8 +55,9 @@ export function useUsersSearch(search: string) {
       api<Paginated<UserListItem>>(
         `/directory/users?status=active&limit=30${q ? `&search=${encodeURIComponent(q)}` : ''}`,
       ),
+    enabled: options.enabled ?? true,
     placeholderData: keepPreviousData,
-    staleTime: 60_000,
+    staleTime: 2 * 60_000,
   });
 }
 
@@ -68,6 +69,8 @@ export function useUsersList(options: { enabled?: boolean } = {}) {
     queryKey: usersListKey,
     queryFn: fetchAllUsers,
     enabled: options.enabled ?? true,
+    // Малый справочник (~170 чел.) редко меняется; мутации/WS инвалидируют явно (#1431).
+    staleTime: 5 * 60_000,
   });
 }
 

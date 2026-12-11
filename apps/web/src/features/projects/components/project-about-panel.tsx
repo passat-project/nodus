@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import type { ProjectDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { NodeLabel } from '@nodus/ui/components/node-label';
@@ -12,8 +12,12 @@ import { useUpdateProjectCustomField } from '../api/project-member-mutations.js'
 import { useProjectActions, useProjectTransitions } from '../api/project-transitions-api.js';
 import { projectPassportDefs } from '../lib/project-passport.js';
 import { ProjectRouteDialog } from './project-route-dialog.js';
-import { ProjectSchemeDialog } from './scheme/project-scheme-dialog.js';
 import { useProjectActionRunner, useProjectTransitionRunner } from './project-transition-runner.js';
+
+/** Редактор схемы проекта (@xyflow/react) грузится лениво при открытии диалога (#1431). */
+const LazyProjectSchemeDialog = lazy(() =>
+  import('./scheme/project-scheme-dialog.js').then((m) => ({ default: m.ProjectSchemeDialog })),
+);
 
 /**
  * Вкладка «О проекте» карточки проекта (вердикт владельца 10.11.2026, #735, #856):
@@ -90,11 +94,13 @@ export function ProjectAboutPanel({ project }: { project: ProjectDetail }) {
       ) : null}
 
       {schemeOpen && project.type ? (
-        <ProjectSchemeDialog
-          projectId={project.id}
-          open={schemeOpen}
-          onClose={() => setSchemeOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <LazyProjectSchemeDialog
+            projectId={project.id}
+            open={schemeOpen}
+            onClose={() => setSchemeOpen(false)}
+          />
+        </Suspense>
       ) : null}
 
       {transitionRunner.dialog}

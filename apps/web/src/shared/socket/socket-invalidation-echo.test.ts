@@ -98,7 +98,7 @@ describe('эхо собственной мутации не повторяет �
 
     const invalidator = createRealtimeInvalidator(client as never);
     invalidator.handle(event('chat.message_sent', { conversationId: CONV }, ME));
-    vi.advanceTimersByTime(700);
+    vi.advanceTimersByTime(1_500);
     expect(listCalls(invalidateQueries)).toBe(1);
     invalidator.dispose();
 
@@ -106,7 +106,7 @@ describe('эхо собственной мутации не повторяет �
     invalidateQueries.mockClear();
     const later = createRealtimeInvalidator(client as never);
     later.handle(event('chat.message_sent', { conversationId: CONV }, ME));
-    vi.advanceTimersByTime(700);
+    vi.advanceTimersByTime(1_500);
     expect(listCalls(invalidateQueries)).toBe(1);
     later.dispose();
   });
@@ -126,7 +126,7 @@ describe('эхо собственной мутации не повторяет �
     const invalidator = createRealtimeInvalidator(client as never);
     invalidator.handle(event('task.updated', { taskId: 't1', fields: ['title'] }, COLLEAGUE));
     invalidator.handle(event('chat.message_sent', { conversationId: CONV }, COLLEAGUE));
-    vi.advanceTimersByTime(700);
+    vi.advanceTimersByTime(1_500);
 
     expect(invalidated(invalidateQueries)).toContain(TASK_DETAIL);
     expect(listCalls(invalidateQueries)).toBe(1);
@@ -141,7 +141,7 @@ describe('эхо собственной мутации не повторяет �
 
     const invalidator = createRealtimeInvalidator(client as never);
     invalidator.handle(event('task.overdue', { taskId: 't1' }));
-    vi.advanceTimersByTime(700);
+    vi.advanceTimersByTime(1_500);
 
     // Пропущенное реальное изменение дороже лишнего запроса.
     expect(invalidated(invalidateQueries)).toContain(TASK_DETAIL);
@@ -162,7 +162,7 @@ describe('эхо собственной мутации не повторяет �
 
     const invalidator = createRealtimeInvalidator(client as never);
     invalidator.handle(event('task.updated', { taskId: 't1', fields: ['title'] }, ME));
-    vi.advanceTimersByTime(700);
+    vi.advanceTimersByTime(1_500);
     const keys = invalidated(invalidateQueries);
     expect(keys).not.toContain(TASK_DETAIL);
     expect(keys).not.toContain('["tasks","transitions","t1"]');
@@ -185,12 +185,12 @@ describe('эхо собственной мутации не повторяет �
     invalidator.handle(
       event('task.stage_changed', { taskId: 't1', fromStageId: 's1', toStageId: 's2' }, ME),
     );
-    vi.advanceTimersByTime(700);
+    vi.advanceTimersByTime(1_500);
     expect(invalidated(invalidateQueries)).not.toContain(TASK_DETAIL);
 
     invalidateQueries.mockClear();
     invalidator.handle(event('task.updated', { taskId: 't1', fields: ['priority'] }, COLLEAGUE));
-    vi.advanceTimersByTime(700);
+    vi.advanceTimersByTime(1_500);
     expect(invalidated(invalidateQueries)).toContain(TASK_DETAIL);
     invalidator.dispose();
   });
@@ -200,7 +200,7 @@ describe('эхо собственной мутации не повторяет �
     const { client, invalidateQueries } = fakeClient();
     const invalidator = createRealtimeInvalidator(client as never);
     invalidator.handle(event('task.updated', { taskId: 't1', fields: ['title', 'priority'] }));
-    vi.advanceTimersByTime(700);
+    vi.advanceTimersByTime(1_500);
     expect(invalidated(invalidateQueries).some((k) => k.includes('structure'))).toBe(false);
     invalidator.dispose();
   });
@@ -216,14 +216,14 @@ describe('эхо собственной мутации не повторяет �
     invalidator.handle(
       event('chat.message_sent', { conversationId: OTHER_CONVERSATION }, COLLEAGUE),
     );
-    vi.advanceTimersByTime(700);
+    vi.advanceTimersByTime(1_500);
     expect(invalidated(invalidateQueries)).toContain(projectRow);
     expect(invalidated(invalidateQueries)).not.toContain(taskRow);
 
     // Сообщение в беседе задачи: её строки (вкладка карточки, deep-link) живые.
     invalidateQueries.mockClear();
     invalidator.handle(event('chat.message_sent', { conversationId: CONV }, COLLEAGUE));
-    vi.advanceTimersByTime(700);
+    vi.advanceTimersByTime(1_500);
     const keys = invalidated(invalidateQueries);
     expect(keys).toContain(taskRow);
     expect(keys).toContain(JSON.stringify(chatKeys.conversationLookup(CONV)));
@@ -244,7 +244,7 @@ describe('эхо собственной мутации не повторяет �
     const invalidator = createRealtimeInvalidator(client);
 
     invalidator.handle(event('chat.message_sent', { conversationId: CONV }, ME));
-    vi.advanceTimersByTime(700);
+    vi.advanceTimersByTime(1_500);
 
     expect(invalidated(invalidateQueries)).not.toContain(JSON.stringify(chatKeys.byTask('t1')));
     invalidator.dispose();
@@ -288,7 +288,7 @@ describe('эхо собственной мутации не повторяет �
     // Сразу, до перезапроса: не участнику сервер ответит отказом, а после отказа
     // библиотека держит прежние данные — переписка оставалась бы на экране.
     expect(cached()).toEqual([false, false]);
-    vi.advanceTimersByTime(200);
+    vi.advanceTimersByTime(350);
     expect(invalidated(invalidateQueries)).toEqual(aboutMe);
     expect(invalidateQueries.mock.calls[0]![0]).toEqual({ queryKey: chatKeys.conversations() });
 
@@ -298,7 +298,7 @@ describe('эхо собственной мутации не повторяет �
     invalidator.handle(event('chat.member_role_changed', { conversationId: CONV, userId: ME }, ME));
     // Доступ остаётся: данные на месте, перезапрос принесёт новые права.
     expect(cached()).toEqual([true, true]);
-    vi.advanceTimersByTime(200);
+    vi.advanceTimersByTime(350);
     expect(invalidated(invalidateQueries)).toEqual(aboutMe);
 
     // Исключили ДРУГОГО: мой кэш и мой доступ не тронуты.
@@ -307,7 +307,7 @@ describe('эхо собственной мутации не повторяет �
     invalidator.handle(
       event('chat.member_removed', { conversationId: CONV, userId: COLLEAGUE }, ME),
     );
-    vi.advanceTimersByTime(700);
+    vi.advanceTimersByTime(1_500);
     expect(cached()).toEqual([true, true]);
     expect(invalidated(invalidateQueries)).not.toContain(key(chatKeys.messages(CONV)));
     expect(invalidateQueries.mock.calls.some((c) => JSON.stringify(c[0]?.queryKey) === LIST)).toBe(

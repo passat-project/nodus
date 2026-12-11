@@ -171,27 +171,23 @@ export function TaskList({
     [layoutFields, maxDepth],
   );
 
-  /** Раскрытие/сворачивание ветки (стабильная ссылка — пропс строки). */
-  const toggleBranch = useCallback(
-    (taskId: string) => {
-      const expanding = collapsed.has(taskId);
-      setCollapsed((prev) => {
-        const next = new Set(prev);
-        if (next.has(taskId)) next.delete(taskId);
-        else next.add(taskId);
-        return next;
-      });
-      if (expanding) {
-        // Диапазон анимации граф вычисляет по id: индексы после раскрытия
-        // ещё не посчитаны, а перерисовываться должен только ствол этой
-        // ветки и её новые дети (#1018).
-        setReveal((prev) => ({ taskId, key: (prev?.key ?? 0) + 1 }));
+  /** Раскрытие/сворачивание ветки (стабильная ссылка без зависимости от collapsed, #1431 —
+   *  не пробивает React.memo(TaskListRow) для всех строк списка). */
+  const toggleBranch = useCallback((taskId: string) => {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(taskId)) {
+        next.delete(taskId);
+        // Диапазон анимации граф вычисляет по id: перерисовывается только ствол
+        // этой ветки и её новые дети (#1018).
+        setReveal((r) => ({ taskId, key: (r?.key ?? 0) + 1 }));
       } else {
+        next.add(taskId);
         setReveal(null);
       }
-    },
-    [collapsed],
-  );
+      return next;
+    });
+  }, []);
 
   /** Автоподбор ширины (двойной клик на ручке): shared-хук, сдвиг на
    *  ведущую колонку (выбор+меню) и колонку графа. */

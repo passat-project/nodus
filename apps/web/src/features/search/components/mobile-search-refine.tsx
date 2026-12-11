@@ -19,17 +19,26 @@ const row =
 export function MobileSearchRefine() {
   const [open, setOpen] = useState(false);
   const [page, setPage] = useState<'root' | 'project' | 'period'>('root');
-  const state = useSearchStore();
+  // Точечные селекторы (#1431): ввод текста в query больше не перерисовывает кнопку фильтров.
+  const types = useSearchStore((s) => s.types);
+  const projectId = useSearchStore((s) => s.projectId);
+  const period = useSearchStore((s) => s.period);
+  const sort = useSearchStore((s) => s.sort);
+  const toggleType = useSearchStore((s) => s.toggleType);
+  const setProjectId = useSearchStore((s) => s.setProjectId);
+  const setPeriod = useSearchStore((s) => s.setPeriod);
+  const setSort = useSearchStore((s) => s.setSort);
+  const resetFilters = useSearchStore((s) => s.resetFilters);
   const hasProjects = projectsAvailable(
     'search',
     useAuthStore((s) => s.user?.modules),
   );
   const projects = useProjectsList({ enabled: open && hasProjects });
   const selected =
-    state.types.length +
-    Number(hasProjects && !!state.projectId) +
-    Number(state.period !== 'any') +
-    Number(state.sort !== 'relevance');
+    types.length +
+    Number(hasProjects && !!projectId) +
+    Number(period !== 'any') +
+    Number(sort !== 'relevance');
   const labels = ui.search.filters;
   const title =
     page === 'project'
@@ -89,9 +98,9 @@ export function MobileSearchRefine() {
           {page === 'project' && (
             <SearchProjectFilterStep
               items={projects.data?.items ?? []}
-              selectedId={state.projectId}
+              selectedId={projectId}
               onSelect={(id) => {
-                state.setProjectId(id);
+                setProjectId(id);
                 setPage('root');
               }}
             />
@@ -103,12 +112,12 @@ export function MobileSearchRefine() {
                 key={p}
                 className={row}
                 onClick={() => {
-                  state.setPeriod(p);
+                  setPeriod(p);
                   setPage('root');
                 }}
               >
                 {p === 'any' ? labels.anyPeriod : labels[p]}
-                {p === state.period && <Check className="size-4 text-primary" />}
+                {p === period && <Check className="size-4 text-primary" />}
               </button>
             ))}
           {page === 'root' && (
@@ -121,14 +130,12 @@ export function MobileSearchRefine() {
                   <button
                     key={type}
                     type="button"
-                    aria-pressed={state.types.includes(type)}
-                    className={cn(row, state.types.includes(type) && 'bg-accent')}
-                    onClick={() => state.toggleType(type)}
+                    aria-pressed={types.includes(type)}
+                    className={cn(row, types.includes(type) && 'bg-accent')}
+                    onClick={() => toggleType(type)}
                   >
                     {searchTypeLabel(type)}
-                    {state.types.includes(type) && (
-                      <Check className="size-4 shrink-0 text-primary" />
-                    )}
+                    {types.includes(type) && <Check className="size-4 shrink-0 text-primary" />}
                   </button>
                 ))}
               </div>
@@ -136,7 +143,7 @@ export function MobileSearchRefine() {
                 <button type="button" className={row} onClick={() => setPage('project')}>
                   <span className="shrink-0">{labels.project}</span>
                   <span className="ml-auto min-w-0 truncate text-muted-foreground">
-                    {projects.data?.items.find((p) => p.id === state.projectId)?.name ??
+                    {projects.data?.items.find((p) => p.id === projectId)?.name ??
                       labels.anyProject}
                   </span>
                   <ChevronRight className="size-4 shrink-0" />
@@ -145,7 +152,7 @@ export function MobileSearchRefine() {
               <button type="button" className={row} onClick={() => setPage('period')}>
                 <span className="shrink-0">{labels.period}</span>
                 <span className="ml-auto min-w-0 truncate text-muted-foreground">
-                  {state.period === 'any' ? labels.anyPeriod : labels[state.period]}
+                  {period === 'any' ? labels.anyPeriod : labels[period]}
                 </span>
                 <ChevronRight className="size-4 shrink-0" />
               </button>
@@ -154,20 +161,16 @@ export function MobileSearchRefine() {
                   <button
                     type="button"
                     key={s}
-                    aria-pressed={state.sort === s}
-                    className={cn(row, state.sort === s && 'bg-accent')}
-                    onClick={() => state.setSort(s)}
+                    aria-pressed={sort === s}
+                    className={cn(row, sort === s && 'bg-accent')}
+                    onClick={() => setSort(s)}
                   >
                     {labels[s]}
                   </button>
                 ))}
               </div>
               {selected > 0 && (
-                <button
-                  type="button"
-                  className={cn(row, 'text-primary')}
-                  onClick={state.resetFilters}
-                >
+                <button type="button" className={cn(row, 'text-primary')} onClick={resetFilters}>
                   {labels.reset}
                 </button>
               )}

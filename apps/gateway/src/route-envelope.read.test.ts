@@ -12,17 +12,18 @@ const USER_A = '00000000-0000-4000-8000-0000000000a1';
 function fakeIo() {
   const calls: { room: string; except?: string; type: string; envelope: RealtimeEnvelope }[] = [];
   const io = {
-    to(room: string) {
+    to(target: string | string[]) {
+      const rooms = Array.isArray(target) ? target : [target];
       return {
         except(excluded: string) {
           return {
             emit(type: string, envelope: RealtimeEnvelope) {
-              calls.push({ room, except: excluded, type, envelope });
+              for (const room of rooms) calls.push({ room, except: excluded, type, envelope });
             },
           };
         },
         emit(type: string, envelope: RealtimeEnvelope) {
-          calls.push({ room, type, envelope });
+          for (const room of rooms) calls.push({ room, type, envelope });
         },
       };
     },

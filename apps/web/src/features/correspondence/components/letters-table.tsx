@@ -1,5 +1,5 @@
 import { FilePlus2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { LetterBox, LetterListItem, ViewSort } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -77,10 +77,7 @@ export function LettersTable({
   const definitionList = useMemo(() => definitions ?? [], [definitions]);
   const { data: letterTypes } = useLetterTypes();
   const typeGlyphs = useMemo(
-    () =>
-      new Map(
-        (letterTypes ?? []).map((type) => [type.id, { icon: type.icon, name: type.name }] as const),
-      ),
+    () => new Map((letterTypes ?? []).map((t) => [t.id, { icon: t.icon, name: t.name }] as const)),
     [letterTypes],
   );
   const showClosedReason = box === 'new' && toolbar.filters.preset === 'closed_unregistered';
@@ -152,6 +149,20 @@ export function LettersTable({
   const countLabel = activeQuery.isSuccess
     ? `${rows.length}${activeQuery.hasNextPage ? '+' : ''}`
     : undefined;
+
+  const handleHoverLetter = useCallback(
+    (letter: LetterListItem) => prefetch(letter.id),
+    [prefetch],
+  );
+  const handleOpenLetterRow = useCallback(
+    (letter: LetterListItem, rowEl: HTMLElement) =>
+      openCard({ kind: 'letter', id: letter.id }, rowEl.getBoundingClientRect()),
+    [openCard],
+  );
+  const handleLetterRowMenu = useCallback(
+    (letter: LetterListItem) => makeCardRowMenuItems({ kind: 'letter', id: letter.id }, openCard),
+    [openCard],
+  );
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
@@ -248,11 +259,9 @@ export function LettersTable({
             onLoadMore={() => void activeQuery.fetchNextPage()}
             label={copy.label}
             emptyTitle={ui.filters.notFound}
-            onHoverRow={(letter) => prefetch(letter.id)}
-            onOpenRow={(letter, rowEl) =>
-              openCard({ kind: 'letter', id: letter.id }, rowEl.getBoundingClientRect())
-            }
-            rowMenu={(letter) => makeCardRowMenuItems({ kind: 'letter', id: letter.id }, openCard)}
+            onHoverRow={handleHoverLetter}
+            onOpenRow={handleOpenLetterRow}
+            rowMenu={handleLetterRowMenu}
             ext={{
               serverSort,
               onServerSortCycle: (fieldId) =>

@@ -33,18 +33,57 @@ export function formatMinutes(total: number): string {
   return `${h}:${String(m).padStart(2, '0')}`;
 }
 
+/** Безопасное форматирование через кэшированный Intl-форматтер (#1431). */
+function formatWith(
+  iso: string,
+  getFormatter: () => Intl.DateTimeFormat,
+  fallback: (d: Date) => string,
+): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? fallback(date) : getFormatter().format(date);
+}
+
+const DATE_TIME_OPTIONS: Intl.DateTimeFormatOptions = {
+  day: 'numeric',
+  month: 'long',
+  hour: '2-digit',
+  minute: '2-digit',
+};
+const DATE_OPTIONS: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long' };
+const DATE_TIME_COMPACT_OPTIONS: Intl.DateTimeFormatOptions = {
+  day: '2-digit',
+  month: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+};
+const DATE_TIME_SHORT_OPTIONS: Intl.DateTimeFormatOptions = {
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+};
+const LIST_DAY_MONTH_OPTIONS: Intl.DateTimeFormatOptions = { day: '2-digit', month: '2-digit' };
+const LIST_DAY_MONTH_YEAR_OPTIONS: Intl.DateTimeFormatOptions = {
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+};
+
+const dateTimeFormat = zonedFormatterFactory('ru-RU', DATE_TIME_OPTIONS);
+const dateFormat = zonedFormatterFactory('ru-RU', DATE_OPTIONS);
+const dateTimeCompactFormat = zonedFormatterFactory('ru-RU', DATE_TIME_COMPACT_OPTIONS);
+const dateTimeShortFormat = zonedFormatterFactory('ru-RU', DATE_TIME_SHORT_OPTIONS);
+const listDayMonthFormat = zonedFormatterFactory('ru-RU', LIST_DAY_MONTH_OPTIONS);
+const listDayMonthYearFormat = zonedFormatterFactory('ru-RU', LIST_DAY_MONTH_YEAR_OPTIONS);
+
 /** Дата/время в русской деловой форме: «3 сентября, 17:00». */
 export function formatDateTime(iso: string): string {
-  return new Date(iso).toLocaleString('ru-RU', {
-    day: 'numeric',
-    month: 'long',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return formatWith(iso, dateTimeFormat, (d) => d.toLocaleString('ru-RU', DATE_TIME_OPTIONS));
 }
 
 export function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
+  return formatWith(iso, dateFormat, (d) => d.toLocaleDateString('ru-RU', DATE_OPTIONS));
 }
 
 /** Дата с годом для кадровых полей, где год несёт смысл (дата приёма —
@@ -52,8 +91,10 @@ export function formatDate(iso: string): string {
  *  день/месяц; «г.» не дописывается (#999). */
 export function formatDateWithYear(iso: string): string {
   const date = new Date(iso);
-  const dayAndMonth = date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
-  return `${dayAndMonth} ${date.getFullYear()}`;
+  if (Number.isNaN(date.getTime())) {
+    return `${date.toLocaleDateString('ru-RU', DATE_OPTIONS)} ${date.getFullYear()}`;
+  }
+  return `${dateFormat().format(date)} ${date.getFullYear()}`;
 }
 
 /**
@@ -97,12 +138,9 @@ export function formatTime(iso: string): string {
 
 /** Компактная дата/время для тесных карточек (превью ссылки): «12.11, 14:00». */
 export function formatDateTimeCompact(iso: string): string {
-  return new Date(iso).toLocaleString('ru-RU', {
-    day: '2-digit',
-    month: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return formatWith(iso, dateTimeCompactFormat, (d) =>
+    d.toLocaleString('ru-RU', DATE_TIME_COMPACT_OPTIONS),
+  );
 }
 
 /** Метка времени в СПИСКАХ (беседы, уведомления; модель Битрикс24, вердикт
@@ -121,22 +159,15 @@ export function formatListTimestamp(iso: string, now: Date = new Date()): string
     // Сокращённые дни недели — из i18n (I15): «Пн», «Вт», … (getDay: 0 — Вс).
     return ui.common.weekdaysShort[(day.getDay() + 6) % 7] ?? '';
   }
-  return day.toLocaleDateString('ru-RU', {
-    day: '2-digit',
-    month: '2-digit',
-    ...(day.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
-  });
+  const sameYear = day.getFullYear() === now.getFullYear();
+  return sameYear ? listDayMonthFormat().format(day) : listDayMonthYearFormat().format(day);
 }
 
 /** Компактная дата/время для таблиц (моно-колонки): «03.09.2026, 17:00». */
 export function formatDateTimeShort(iso: string): string {
-  return new Date(iso).toLocaleString('ru-RU', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return formatWith(iso, dateTimeShortFormat, (d) =>
+    d.toLocaleString('ru-RU', DATE_TIME_SHORT_OPTIONS),
+  );
 }
 
 /** Русская плюральная форма числа: plural(5, ['письмо','письма','писем']) → 'писем'.

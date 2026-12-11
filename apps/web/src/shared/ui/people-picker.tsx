@@ -1,5 +1,5 @@
 import { Check } from 'lucide-react';
-import { useDeferredValue, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { UserListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -15,6 +15,7 @@ import {
 import { AbsenceStatusOr } from '../absences/absence-badge.js';
 import { useActiveUsersList, useUsersSearch } from '../api/users-list.js';
 import { withoutPatronymic } from '../lib/format.js';
+import { useDebouncedValue } from '../lib/use-debounced-value.js';
 import { useIsMobile } from '../lib/use-mobile.js';
 import {
   EntityPickerOption,
@@ -56,11 +57,11 @@ export function PeoplePicker({
   const [open, setOpen] = useState(false);
   const isMobile = useIsMobile();
   const [text, setText] = useState('');
-  const search = useDeferredValue(text);
+  const search = useDebouncedValue(text, 250);
   // На телефоне читаем общий предзагруженный справочник активных сотрудников:
   // список открывается мгновенно без сетевого мигания и «Ничего не найдено» (#1283).
   const activeUsers = useActiveUsersList({ enabled: isMobile });
-  const desktopSearch = useUsersSearch(!isMobile && open ? search : '');
+  const desktopSearch = useUsersSearch(search, { enabled: !isMobile && open });
   const selected = new Set(selectedIds);
   const excluded = new Set(excludeIds);
   const q = search.trim().toLocaleLowerCase();

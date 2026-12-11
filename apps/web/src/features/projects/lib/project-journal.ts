@@ -64,6 +64,34 @@ export function archivedOfFilter(value: unknown): ProjectArchivedFilter | undefi
   return value === 'exclude' || value === 'only' || value === 'all' ? value : undefined;
 }
 
+/** Собирает серверные фильтры журнала проектов из состояния тулбара и сортировки (#1431). */
+export function buildProjectJournalFilters(args: {
+  scope: 'all' | 'mine';
+  search: string;
+  state: Record<string, unknown>;
+  archived: ProjectArchivedFilter | undefined;
+  serverSort: { field: string; dir: 'asc' | 'desc' } | null;
+  actionRequiredActive: boolean;
+}): ProjectJournalFilters {
+  const { scope, search, state, archived, serverSort, actionRequiredActive } = args;
+  const str = (v: unknown) => (typeof v === 'string' && v !== '' ? v : undefined);
+  const sortBy = serverSort ? PROJECT_SERVER_SORT_FIELD[serverSort.field] : undefined;
+  return {
+    scope,
+    search,
+    role: typeof state.role === 'string' ? (state.role as ProjectRoleFilter) : undefined,
+    visibility:
+      state.visibility === 'open' || state.visibility === 'secret' ? state.visibility : undefined,
+    typeId: str(state.typeId),
+    stageId: str(state.stageId),
+    archived,
+    sortBy,
+    sortDir: sortBy ? serverSort?.dir : undefined,
+    portfolioId: str(state.portfolio),
+    actionRequired: actionRequiredActive || undefined,
+  };
+}
+
 /** Параметры запроса журнала (пустые значения не уходят в URL). */
 export function projectJournalParams(
   filters: ProjectJournalFilters,

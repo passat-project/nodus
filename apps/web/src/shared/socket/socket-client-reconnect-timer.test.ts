@@ -50,12 +50,12 @@ describe('socket-client: reconnect инвалидирует таймер (#1049)
   it('на reconnect после обрыва перечитывается tasksKeys.timer() с джиттером (PERF-14)', () => {
     // Первый connect при старте SPA не устраивает шторм рефечей.
     handlers.get('connect')!();
-    vi.advanceTimersByTime(2_000);
+    vi.advanceTimersByTime(6_500);
     expect(invalidate).not.toHaveBeenCalled();
 
-    // Повторный connect (реконнект после разрыва) сглаживается джиттером и перечитывает таймер.
+    // Повторный connect (реконнект после разрыва) сглаживается джиттером до 6 с и перечитывает таймер.
     handlers.get('connect')!();
-    vi.advanceTimersByTime(2_000);
+    vi.advanceTimersByTime(6_500);
     const keys = invalidate.mock.calls.map(
       (call: unknown[]) => (call[0] as { queryKey: unknown }).queryKey,
     );

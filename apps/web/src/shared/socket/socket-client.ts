@@ -3,7 +3,6 @@ import { io, type Socket } from 'socket.io-client';
 import {
   CHAT_EVENTS,
   REALTIME_EVENTS,
-  chatMessageSentPayloadSchema,
   presenceStatusSchema,
   realtimeEnvelopeSchema,
   type PresenceStatus,
@@ -19,7 +18,7 @@ import { invalidateConversationLists } from '../chat/conversation-list-invalidat
 import { createPresenceReporter, type PresenceReporter } from './presence-reporter.js';
 import { usePresenceStore, type PresenceSnapshotItem } from './presence-store.js';
 import { notifyDesktopMessage } from '../desktop/desktop-notify.js';
-import { notificationDispatched, notificationRead } from './notification-bridge.js';
+import { dispatchNotification, isFirstDelivery } from './socket-dispatch-helpers.js';
 import { createRealtimeInvalidator, type RealtimeInvalidator } from './socket-invalidation.js';
 import { DOMAIN_EVENTS } from './socket-domain-events.js';
 import { notifySocketReconnect } from './socket-reconnect.js';
@@ -55,13 +54,21 @@ const conversationRoomRefs = new Map<string, number>();
 let revertedToClassicUpgrade = false;
 /** Был ли хотя бы один успешный `connect` в текущей сессии (PERF-14). */
 let hasConnectedOnce = false;
-/** Таймер случайного джиттера реконнект-инвалидаций (против шторма 170 клиентов). */
+/** Таймер случайного джиттера реконнект-инвалидаций (против шторма 170 клиентов, #1431). */
 let reconnectSyncTimer: ReturnType<typeof setTimeout> | null = null;
-const RECONNECT_JITTER_MAX_MS = 1_500;
+const RECONNECT_JITTER_MAX_MS = 6_000;
+/** Таймер случайного джиттера при auth:reauth (смена прав роли у отдела, #1431). */
+let reauthTimer: ReturnType<typeof setTimeout> | null = null;
+const REAUTH_JITTER_MAX_MS = 3_000;
 
 function clearReconnectSync(): void {
   if (reconnectSyncTimer !== null) clearTimeout(reconnectSyncTimer);
   reconnectSyncTimer = null;
+}
+
+function clearReauthTimer(): void {
+  if (reauthTimer !== null) clearTimeout(reauthTimer);
+  reauthTimer = null;
 }
 
 /** Повтор хендшейка, когда refresh не удался, а сессия жива (сервер
@@ -85,10 +92,14 @@ export function connectChatSocket(queryClient: QueryClient): void {
     return;
   }
   const client = io({
-    // Тот же origin: vite dev / nginx прооксируют /socket.io на gateway.
+    // Тот же origin: vite dev / nginx проксируют /socket.io на gateway.
     // Websocket-first (раунд 2 #104): без предварительного polling-хендшейка —
     // минус круг запросов через прокси до первого события.
     transports: ['websocket', 'polling'],
+    // Размазываем переподключения при обрыве шлюза (#1431).
+    reconnectionDelay: 1_000,
+    reconnectionDelayMax: 10_000,
+    randomizationFactor: 0.7,
     auth: (cb) => {
       cb({ token: useAuthStore.getState().accessToken });
     },
@@ -150,25 +161,33 @@ export function connectChatSocket(queryClient: QueryClient): void {
     wsDebugLog('disconnect:', reason);
     if (reason === 'io server disconnect' && pendingReauth) {
       pendingReauth = false;
-      void useAuthStore
-        .getState()
-        .tryRefresh()
-        .then((refreshed) => {
-          if (socket !== client) return;
-          if (refreshed) {
-            authRetryAttempt = 0;
-            client.connect();
-          } else if (useAuthStore.getState().status === 'authenticated') {
-            scheduleRetry();
-          }
-        })
-        .catch(() => undefined);
+      clearReauthTimer();
+      // Джиттер при массовом auth:reauth (#1431): смена прав роли не бьёт залпом в /auth/refresh.
+      const reauthDelay = Math.floor(Math.random() * REAUTH_JITTER_MAX_MS);
+      reauthTimer = setTimeout(() => {
+        reauthTimer = null;
+        if (socket !== client) return;
+        void useAuthStore
+          .getState()
+          .tryRefresh()
+          .then((refreshed) => {
+            if (socket !== client) return;
+            if (refreshed) {
+              authRetryAttempt = 0;
+              client.connect();
+            } else if (useAuthStore.getState().status === 'authenticated') {
+              scheduleRetry();
+            }
+          })
+          .catch(() => undefined);
+      }, reauthDelay);
     }
   });
-  /** Повтор хендшейка с экспонентой (один таймер на клиент). */
+  /** Повтор хендшейка с экспонентой и джиттером ±25% (один таймер на клиент, #1431). */
   const scheduleRetry = () => {
     if (authRetryTimer !== null) return;
-    const delay = Math.min(AUTH_RETRY_BASE_MS * 2 ** authRetryAttempt, AUTH_RETRY_MAX_MS);
+    const base = Math.min(AUTH_RETRY_BASE_MS * 2 ** authRetryAttempt, AUTH_RETRY_MAX_MS);
+    const delay = Math.round(base * (0.75 + Math.random() * 0.5));
     authRetryAttempt += 1;
     authRetryTimer = setTimeout(() => {
       authRetryTimer = null;
@@ -267,54 +286,7 @@ export function connectChatSocket(queryClient: QueryClient): void {
   });
 }
 
-/**
- * Дедуп доставки message_sent (gateway fanout шлёт событие и в conv-комнату,
- * и в user-комнаты участников — at-least-once): клиент в открытой беседе
- * получает ОДНО сообщение дважды; без дедупа каждый канал всплытия
- * срабатывал бы на каждую копию (2 попапа оболочки, 2 тоста, 2 flash).
- * Порядок вставки Set = очередь; старейший выпадает за пределами лимита.
- */
-const deliveredMessageIds = new Set<string>();
-const DELIVERED_LIMIT = 500;
-
-/**
- * Первая ли это доставка message_sent (экспорт — для юнит-теста дедупа).
- */
-export function isFirstDelivery(payload: unknown): boolean {
-  const parsed = chatMessageSentPayloadSchema.safeParse(payload);
-  if (!parsed.success || !parsed.data.message) return true; // мусор — гейты ниже молчат
-  const id = parsed.data.message.id;
-  if (deliveredMessageIds.has(id)) return false;
-  deliveredMessageIds.add(id);
-  if (deliveredMessageIds.size > DELIVERED_LIMIT) {
-    const oldest = deliveredMessageIds.values().next().value;
-    if (oldest) deliveredMessageIds.delete(oldest);
-  }
-  return true;
-}
-
-/** Будила журнала (#100): тосты/гашение — через мост в фичу. */
-export function dispatchNotification(envelope: RealtimeEnvelope): void {
-  const payload = (envelope.payload ?? {}) as Record<string, unknown>;
-  if (envelope.type === 'notification.dispatch_requested') {
-    const snapshot = payload.snapshot as Record<string, unknown> | null;
-    if (snapshot && typeof snapshot.notificationId === 'string') {
-      notificationDispatched(
-        snapshot as never,
-        typeof payload.attempt === 'number' ? payload.attempt : 0,
-      );
-    }
-    return;
-  }
-  if (envelope.type === 'notification.read') {
-    if (typeof payload.userId === 'string') {
-      const ids = Array.isArray(payload.notificationIds)
-        ? payload.notificationIds.filter((id): id is string => typeof id === 'string')
-        : null;
-      notificationRead(payload.userId, (payload.sourceId as string | null) ?? null, ids);
-    }
-  }
-}
+export { dispatchNotification, isFirstDelivery } from './socket-dispatch-helpers.js';
 
 export function disconnectChatSocket(): void {
   if (socket === null) {
@@ -324,6 +296,7 @@ export function disconnectChatSocket(): void {
   socket = null;
   clearAuthRetry();
   clearReconnectSync();
+  clearReauthTimer();
   hasConnectedOnce = false;
   authRetryAttempt = 0;
   presenceReporter?.dispose();

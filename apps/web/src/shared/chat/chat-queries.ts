@@ -53,7 +53,7 @@ export function fetchUrgentPolicy(queryClient: ReturnType<typeof useQueryClient>
  *  основной путь — WS-события → инвалидации, опрос остаётся fallback:
  *  редкий при живом сокете (60 с), частый — без него (разрыв). В мок-режиме
  *  поллинг не нужен — данные статичны; фоновые табы не опрашиваются. */
-const LIVE_CHAT_POLL = { conversations: 10_000, messages: 5_000 } as const;
+const LIVE_CHAT_POLL = { conversations: 25_000, messages: 15_000 } as const;
 const SOCKET_POLL_FALLBACK_MS = 60_000;
 
 function livePoll(intervalMs: number, socketConnected: boolean): number | false {

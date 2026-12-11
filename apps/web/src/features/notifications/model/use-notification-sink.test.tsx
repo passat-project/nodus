@@ -8,7 +8,6 @@ import type { NotificationSnapshot } from '@nodus/contracts';
 import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
 import { notifyDesktopJournal } from '../../../shared/desktop/journal-popup.js';
 import { chatKeys } from '../../../shared/chat/chat-keys.js';
-import { notificationsKeys } from '../../../shared/notifications-keys.js';
 import {
   registerNotificationSink,
   type NotificationSink,
@@ -81,7 +80,7 @@ describe('useNotificationSink: канал по контуру', () => {
     });
   });
 
-  it('браузер: событие — личный тост + инвалидация сводки', async () => {
+  it('браузер: событие — личный тост, без дублирующей инвалидации в обход батчера (#1431)', async () => {
     vi.mocked(isDesktopShell).mockReturnValue(false);
     const { queryClient } = mount();
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
@@ -90,7 +89,7 @@ describe('useNotificationSink: канал по контуру', () => {
       expect(useNotificationsToastStore.getState().personal).toHaveLength(1);
     });
     expect(notifyDesktopJournal).not.toHaveBeenCalled();
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: notificationsKeys.summary() });
+    expect(invalidate).not.toHaveBeenCalled();
   });
 
   it('оболочка: событие — попап оболочки, внутренний тост не всплывает (#618, #880)', () => {
@@ -102,7 +101,7 @@ describe('useNotificationSink: канал по контуру', () => {
     expect(useNotificationsToastStore.getState().personal).toHaveLength(0);
   });
 
-  it('DND (silent): без тоста и попапа, но журнал инвалидируется (#1142)', () => {
+  it('DND (silent): без тоста и попапа, инвалидация идёт только через общий батчер (#1142, #1431)', () => {
     vi.mocked(isDesktopShell).mockReturnValue(false);
     const { queryClient } = mount();
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
@@ -110,7 +109,7 @@ describe('useNotificationSink: канал по контуру', () => {
 
     expect(useNotificationsToastStore.getState().personal).toHaveLength(0);
     expect(notifyDesktopJournal).not.toHaveBeenCalled();
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: notificationsKeys.all });
+    expect(invalidate).not.toHaveBeenCalled();
   });
 
   it('прочтение беседы на другом устройстве гасит тост до watermark (#771)', () => {
@@ -140,7 +139,7 @@ describe('useNotificationSink: канал по контуру', () => {
     expect(useNotificationsToastStore.getState().personal).toHaveLength(0);
   });
 
-  it('уже прочитанное (read-курсор) не всплывает, журнал обновляется (#771)', () => {
+  it('уже прочитанное (read-курсор) не всплывает и не дублирует инвалидацию (#771, #1431)', () => {
     vi.mocked(isDesktopShell).mockReturnValue(false);
     const { queryClient } = mount();
     queryClient.setQueryData(chatKeys.conversations(), {
@@ -152,7 +151,7 @@ describe('useNotificationSink: канал по контуру', () => {
 
     expect(useNotificationsToastStore.getState().personal).toHaveLength(0);
     expect(notifyDesktopJournal).not.toHaveBeenCalled();
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: notificationsKeys.all });
+    expect(invalidate).not.toHaveBeenCalled();
   });
 
   it('задача/письмо с messageSeq: 0 не глушатся (#771, регрессия)', () => {
