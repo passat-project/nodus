@@ -85,6 +85,9 @@ export const GROUPABLE_SYSTEM_FIELDS: Record<ListEntity, readonly ListSystemFiel
     'decidedAt',
   ],
   letter: [
+    'deadline',
+    'regDate',
+    'sentAt',
     'correspondent',
     'project',
     'stage',

@@ -43,6 +43,7 @@ const PER_ENTITY: Partial<Record<ListEntity, Partial<Record<ListSystemField, str
   letter: {
     assignee: 'Адресат',
     stage: 'Статус маршрута',
+    deadline: 'Срок ответа',
   },
 };
 
