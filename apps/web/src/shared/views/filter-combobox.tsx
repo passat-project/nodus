@@ -26,6 +26,7 @@ export function FilterCombobox({
   onChange,
   ariaLabel,
   placeholder,
+  menuClassName,
 }: {
   options: FilterOption[];
   value: string | undefined;
@@ -33,6 +34,8 @@ export function FilterCombobox({
   ariaLabel: string;
   /** Пустое значение (дефолт — «Все» фильтров). */
   placeholder?: string;
+  /** Доп. классы контейнера меню (высота списка у конкретного фильтра). */
+  menuClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
@@ -137,7 +140,10 @@ export function FilterCombobox({
         onInteractOutside={(e) => {
           if (anchorRef.current?.contains(e.target as Node)) e.preventDefault();
         }}
-        className="max-h-[min(21.25rem,var(--radix-popover-content-available-height))] w-(--radix-popover-anchor-width) overflow-y-auto overscroll-contain p-1"
+        className={cn(
+          'max-h-[min(16rem,var(--radix-popover-content-available-height))] w-(--radix-popover-anchor-width) overflow-y-auto p-1',
+          menuClassName,
+        )}
       >
         {filtered.length === 0 ? (
           <p className="px-2 py-3 text-center text-xs text-muted-foreground">

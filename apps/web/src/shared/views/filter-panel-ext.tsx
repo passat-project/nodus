@@ -130,6 +130,7 @@ export function FilterPanelExtSections({
           value={state.group?.field ?? ''}
           onChange={(v) => state.setGroup(v ? { field: v as ListField } : undefined)}
           ariaLabel={t.groupBy}
+          menuClassName="max-h-[min(23rem,var(--radix-popover-content-available-height))]"
         />
       </div>
       <NodeLabel label={t.totals} className="pt-1" />
