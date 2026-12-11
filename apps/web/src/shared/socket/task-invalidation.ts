@@ -118,13 +118,24 @@ function pushKanbanKeys(
     return;
   }
   const targets = new Set(stringsOf(payload.fromStageId, payload.toStageId, payload.stageId));
+  // Системные (`system:<state>`) и объединённые (`<state>::<name>`) колонки
+  // режима «Все типы» (#1441): иначе целевая колонка (например «На утверждении»)
+  // не матчится по UUID `toStageId` и карточка пропадает с доски до F5.
+  const states = new Set(stringsOf(payload.fromState, payload.toState));
+  for (const state of states) targets.add(`system:${state}`);
+  const matchesColumn = (stageId: string) => {
+    if (targets.has(stageId)) return true;
+    const sep = stageId.indexOf('::');
+    return sep > 0 && states.has(stageId.slice(0, sep));
+  };
+  const trackedIds = new Set(stringsOf(taskId, payload.parentId, payload.previousParentId));
   for (const columns of boardsInCache(queryClient).values()) {
     const holds = (c: ColumnInCache) =>
-      taskId !== null && (c.page?.items.some((t) => t.id === taskId) ?? false);
+      trackedIds.size > 0 && (c.page?.items.some((t) => trackedIds.has(t.id)) ?? false);
     const onBoard = columns.some(holds);
     for (const column of columns) {
       const mayHide = !onBoard && taskId !== null && Boolean(column.page?.nextCursor);
-      if (holds(column) || targets.has(column.stageId) || mayHide) {
+      if (holds(column) || matchesColumn(column.stageId) || mayHide) {
         batcher.push(column.key, 'list');
       }
     }
@@ -170,6 +181,7 @@ export function pushTaskKeys(
     batcher.push(tasksKeys.transitions(taskId), 'feed');
   }
   if (taskId) {
+    queryClient.removeQueries({ queryKey: ['tasks', 'card-more-actions', taskId] });
     if (type.startsWith('task.time') || type.startsWith('task.timer')) {
       batcher.push(tasksKeys.timeEntries(taskId), 'feed');
       batcher.push(tasksKeys.timeHistory(taskId), 'feed');
@@ -189,6 +201,14 @@ export function pushTaskKeys(
     if (type === TASK_EVENTS.RELATION_CHANGED) {
       batcher.push(tasksKeys.relations(taskId), 'feed');
     }
+  }
+  // Изменение подзадачи (стадия, создание, удаление, перепривязка) меняет
+  // гейт `no_open_subtasks` у родителя — обновляем карточку и кнопки родителя (#1441).
+  for (const parentId of stringsOf(payload.parentId, payload.previousParentId)) {
+    queryClient.removeQueries({ queryKey: ['tasks', 'card-more-actions', parentId] });
+    batcher.push(tasksKeys.detail(parentId), 'feed');
+    batcher.push(tasksKeys.transitions(parentId), 'feed');
+    batcher.push(tasksKeys.actions(parentId), 'feed');
   }
   pushKanbanKeys(batcher, queryClient, type, taskId, payload);
   const fields = Array.isArray(payload.fields) ? payload.fields : [];

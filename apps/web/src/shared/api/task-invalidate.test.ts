@@ -5,7 +5,9 @@ import { projectsKeys } from './projects-list.js';
 import {
   invalidateAfterTaskMutation,
   invalidateAllTasksNow,
+  invalidateKanbanColumnsHolding,
   invalidateNow,
+  invalidateParentTaskGates,
   resetRecentInvalidations,
   wasInvalidatedRecently,
 } from './task-invalidate.js';
@@ -105,5 +107,34 @@ describe('invalidateAfterTaskMutation (#1051): одна правка — оди�
     expect(wasInvalidatedRecently(tasksKeys.detail('t1'))).toBe(true);
     vi.setSystemTime(start + 2_000);
     expect(wasInvalidatedRecently(tasksKeys.detail('t1'))).toBe(false);
+  });
+
+  it('invalidateParentTaskGates и invalidateKanbanColumnsHolding сразу обновляют родителя и колонку канбана (#1441)', () => {
+    const client = new QueryClient();
+    const colWork = [...tasksKeys.kanban('global'), 'column', 'st-work'] as const;
+    const colDone = [...tasksKeys.kanban('global'), 'column', 'st-done'] as const;
+    client.setQueryData(colWork, { items: [{ id: 'parent-1' }], nextCursor: null });
+    client.setQueryData(colDone, { items: [{ id: 'other-1' }], nextCursor: null });
+    const spy = vi.spyOn(client, 'invalidateQueries');
+
+    invalidateParentTaskGates(client, 'parent-1');
+    const keys = collected(spy)
+      .filter((f) => f.refetchType !== 'none')
+      .map((f) => JSON.stringify(f.queryKey));
+
+    expect(keys).toContain(JSON.stringify(tasksKeys.detail('parent-1')));
+    expect(keys).toContain(JSON.stringify(tasksKeys.transitions('parent-1')));
+    expect(keys).toContain(JSON.stringify(tasksKeys.actions('parent-1')));
+    expect(keys).toContain(JSON.stringify(colWork));
+    expect(keys).not.toContain(JSON.stringify(colDone));
+
+    spy.mockClear();
+    const colReview = [...tasksKeys.kanban('global'), 'column', 'system:done'] as const;
+    client.setQueryData(colReview, { items: [], nextCursor: null });
+    invalidateKanbanColumnsHolding(client, ['other-1'], { id: 'st-review', systemState: 'done' });
+    expect(collected(spy).map((f) => JSON.stringify(f.queryKey))).toEqual([
+      JSON.stringify(colDone),
+      JSON.stringify(colReview),
+    ]);
   });
 });

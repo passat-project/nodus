@@ -18,6 +18,8 @@ export interface MovableTask {
   systemState: string;
   creatorId: string;
   assigneeId: string;
+  /** Родитель подзадачи (#1441): пробрасывается в `stage_changed` для снятия замочка родителя в реальном времени. */
+  parentId?: string | null;
   completedAt: Date | null;
   resultIssuedAt?: Date | null;
   participants: { userId: string; role: string }[];
@@ -88,6 +90,7 @@ export class StageMover {
         transitionId: meta.transitionId,
         creatorId: task.creatorId,
         assigneeId: task.assigneeId,
+        ...(task.parentId ? { parentId: task.parentId } : {}),
         ...(typeof previousAssignee === 'string' ? { previousAssigneeId: previousAssignee } : {}),
         coexecutorIds: task.participants
           .filter((p) => p.role === 'coexecutor')

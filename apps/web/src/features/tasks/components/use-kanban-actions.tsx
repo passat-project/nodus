@@ -15,7 +15,11 @@ import {
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { api } from '../../../shared/api-client.js';
 import { toastApiError } from '../../../shared/api/error-toast.js';
-import { invalidateAfterTaskMutation, invalidateNow } from '../../../shared/api/task-invalidate.js';
+import {
+  invalidateAfterTaskMutation,
+  invalidateNow,
+  invalidateParentTaskGates,
+} from '../../../shared/api/task-invalidate.js';
 import { tasksKeys } from '../../../shared/api/tasks-keys.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
 import {
@@ -63,8 +67,9 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
 
   const refreshAfterMutation = useCallback(
     (taskId: string) => {
+      const parentId = queryClient.getQueryData<TaskDetail>(tasksKeys.detail(taskId))?.parentId;
       invalidateAfterTaskMutation(queryClient, taskId);
-      queryClient.removeQueries({ queryKey: ['tasks', 'card-more-actions', taskId] });
+      invalidateParentTaskGates(queryClient, parentId);
       void invalidateNow(queryClient, tasksKeys.stages());
       void invalidateNow(queryClient, tasksKeys.kanbanAll());
       void invalidateNow(queryClient, tasksKeys.listPages());

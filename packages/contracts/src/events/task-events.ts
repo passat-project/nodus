@@ -156,6 +156,8 @@ export const taskStageChangedPayloadSchema = taskEventBaseSchema.extend({
   reason: z.string().max(500).optional(),
   creatorId: z.uuid(),
   assigneeId: z.uuid(),
+  /** Родитель подзадачи (#1441): клиент обновляет гейт `no_open_subtasks` и замочек родителя в реальном времени. */
+  parentId: z.uuid().nullable().optional(),
   /** Ответственный ДО перехода, если окно его сменило (#741). Блоку перехода
    *  в чате нужен точный признак «нажавший был участником беседы в момент
    *  нажатия»: смена ответственного сама снимает его с состава `sync`-ом,
