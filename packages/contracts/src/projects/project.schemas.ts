@@ -101,8 +101,10 @@ export const projectListItemSchema = z.object({
   customFields: customFieldValuesSchema.optional(),
   customFieldRefs: z.array(customFieldRefSchema).optional(),
   customFieldFormulas: customFieldFormulasSchema.optional(),
-  /** Признак ожидания ручной кнопки маршрута от текущего пользователя (#1416). */
+  /** Признак ожидания ручной вехи маршрута от текущего пользователя (#1416). */
   requiresMyAction: z.boolean().optional(),
+  /** Созревшая ручная веха ждёт нажатия текущего пользователя дольше 24ч (красный чип, #1416). */
+  actionOverdue: z.boolean().optional(),
 });
 
 export type ProjectListItem = z.infer<typeof projectListItemSchema>;

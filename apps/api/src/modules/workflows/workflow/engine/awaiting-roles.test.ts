@@ -151,5 +151,18 @@ describe('awaitingRoles (#463, ADR-0026)', () => {
       },
     );
     expect(onlyAuto.roles).toEqual([]);
+
+    // Белый список готовых ручных вех (проекты): пустое множество → 0 держателей,
+    // непустое → только переходы из белого списка.
+    const noReady = awaitingTargets({ stages, transitions, actions: [] }, STAGE, {
+      defaultActionRoles: ['manager', 'assistant'],
+      includeTransitionIds: new Set(),
+    });
+    expect(noReady.roles).toEqual([]);
+    const withReady = awaitingTargets({ stages, transitions, actions: [] }, STAGE, {
+      defaultActionRoles: ['manager', 'assistant'],
+      includeTransitionIds: new Set(['t-manual']),
+    });
+    expect(withReady.roles).toEqual(['manager', 'assistant']);
   });
 });

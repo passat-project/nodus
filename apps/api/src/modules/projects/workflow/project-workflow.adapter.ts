@@ -4,7 +4,6 @@ import {
   isFinalState,
   Permission,
   PROJECT_EVENTS,
-  projectSchemeOf,
   type CustomFieldValue,
   type TransitionFormInput,
 } from '@nodus/contracts';
@@ -39,12 +38,14 @@ import { projectAudience } from '../project-audience.js';
 import { ProjectFormulaRecalcService } from '../project-formula-recalc.service.js';
 import { ProjectParticipantsRepository } from '../project-participants.repository.js';
 import { ProjectHoldersService } from '../holders/project-holders.service.js';
+import { ProjectSchemeMilestoneService } from '../scheme/project-scheme-milestone.service.js';
 import { eventValue } from '../project-structure.values.js';
 import { ProjectsRepository } from '../projects.repository.js';
 import {
   applyProjectWorkflowForm,
   asProjectRecord,
   buildProjectStageChangedPayload,
+  resolveReadyManualMilestoneIds,
   rolesOfProjectActor,
 } from './project-workflow-adapter.helpers.js';
 
@@ -76,6 +77,7 @@ export class ProjectWorkflowAdapter implements WorkflowEntityAdapter {
     private readonly formulaRecalc: ProjectFormulaRecalcService,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
     @Optional() private readonly holders?: ProjectHoldersService,
+    @Optional() private readonly milestones?: ProjectSchemeMilestoneService,
   ) {}
 
   /** Захват строки проекта `FOR UPDATE` для сериализации переходов и действий. */
@@ -115,12 +117,11 @@ export class ProjectWorkflowAdapter implements WorkflowEntityAdapter {
       { target: { kind: 'project_type', id: project.typeId } },
       tx,
     );
-    // Переходы с авто-вехой схемы выполняются автоматически — исключаем их из ожидания (#1416).
-    const autoMilestoneTransitionIds = new Set(
-      projectSchemeOf(project.schemeJson)
-        .milestones.filter((m) => m.autoApply)
-        .map((m) => m.transitionId),
-    );
+    // В расчёте держателей «Требует внимания» проекта (#1416) участвуют ТОЛЬКО
+    // созревшие ручные вехи схемы (`evalRes.ready === true`).
+    const readyManualMilestoneIds = isAwaitingProbe
+      ? await resolveReadyManualMilestoneIds(tx, project, this.milestones)
+      : undefined;
     return {
       workflowId: project.workflowId,
       typeId: project.typeId,
@@ -134,8 +135,7 @@ export class ProjectWorkflowAdapter implements WorkflowEntityAdapter {
       // При пустых условиях кнопки её по умолчанию жмёт руководство проекта.
       actsWithoutConditions: isMgmt,
       projectRoles,
-      excludeAwaitingTransitionIds:
-        autoMilestoneTransitionIds.size > 0 ? autoMilestoneTransitionIds : undefined,
+      includeAwaitingTransitionIds: readyManualMilestoneIds,
       facts: {
         stageId: project.stageId,
         acceptRequired: false,

@@ -23,6 +23,7 @@ import {
   PROJECT_WORKFLOW_BRIDGE,
   type ProjectWorkflowBridge,
 } from '../../workflows/ports/project-workflow-bridge.port.js';
+import { ProjectHoldersService } from '../holders/project-holders.service.js';
 import { ProjectNodesRepository } from '../project-nodes.repository.js';
 import { ProjectsRepository } from '../projects.repository.js';
 import { ProjectSchemeEngineService } from './project-scheme-engine.service.js';
@@ -70,6 +71,7 @@ export class ProjectSchemeTriggerService {
     @Optional() private readonly logger?: PinoLogger,
     @Optional() @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields?: CustomFieldRegistry,
     @Optional() private readonly featureFlags?: FeatureFlagService,
+    @Optional() private readonly holders?: ProjectHoldersService,
   ) {
     this.logger?.setContext(ProjectSchemeTriggerService.name);
   }
@@ -88,9 +90,12 @@ export class ProjectSchemeTriggerService {
       const sourceTask = ctx.allTasks.find((t) => t.id === params.taskId);
       if (!sourceTask) return;
       if (sourceTask.outcome === 'cancelled' || sourceTask.outcome === 'rejected') {
-        // Отмена/отклонение задачи (например, Изм. 1 или лишнего выпуска) может разблокировать авто-веху.
+        // Отмена/отклонение задачи может разблокировать авто-веху или ручную веху (#1416).
         if (ctx.scheme.milestones.some((m) => m.autoApply)) {
           await this.milestones.tryAutoApplyInTx(tx, ctx.project.id);
+        }
+        if (ctx.scheme.edges.some((e) => e.target.kind === 'project_transition')) {
+          await this.holders?.recompute(tx, ctx.project.id);
         }
         return;
       }
@@ -125,7 +130,10 @@ export class ProjectSchemeTriggerService {
           touchedMilestone = true;
         }
       }
-      if (touchedMilestone) await this.milestones.tryAutoApplyInTx(tx, ctx.project.id);
+      if (touchedMilestone) {
+        await this.milestones.tryAutoApplyInTx(tx, ctx.project.id);
+        await this.holders?.recompute(tx, ctx.project.id);
+      }
     });
   }
 
@@ -171,6 +179,12 @@ export class ProjectSchemeTriggerService {
       if (touchedMilestone || ctx.scheme.milestones.some((m) => m.autoApply)) {
         await this.milestones.tryAutoApplyInTx(tx, ctx.project.id);
       }
+      if (
+        touchedMilestone ||
+        ctx.scheme.edges.some((e) => e.target.kind === 'project_transition')
+      ) {
+        await this.holders?.recompute(tx, ctx.project.id);
+      }
     });
   }
 
@@ -191,15 +205,21 @@ export class ProjectSchemeTriggerService {
         });
       }
       await this.milestones.tryAutoApplyInTx(tx, ctx.project.id);
+      await this.holders?.recompute(tx, ctx.project.id);
     });
   }
 
-  /** Обработка удаления папки проекта: сокращение состава может сделать авто-веху готовой. */
+  /** Обработка удаления папки проекта: сокращение состава может сделать веху готовой. */
   async onProjectNodeDeleted(params: { projectId: string }): Promise<void> {
     await this.txRunner.run(async (tx) => {
       const ctx = await loadLockedTriggerContext(tx, params.projectId, this.ctxDeps());
-      if (!ctx || !ctx.scheme.milestones.some((m) => m.autoApply)) return;
-      await this.milestones.tryAutoApplyInTx(tx, ctx.project.id);
+      if (!ctx) return;
+      if (ctx.scheme.milestones.some((m) => m.autoApply)) {
+        await this.milestones.tryAutoApplyInTx(tx, ctx.project.id);
+      }
+      if (ctx.scheme.edges.some((e) => e.target.kind === 'project_transition')) {
+        await this.holders?.recompute(tx, ctx.project.id);
+      }
     });
   }
 

@@ -82,6 +82,7 @@ export function awaitingTargets(
   options: {
     pressTransitionIds?: ReadonlySet<string>;
     excludeTransitionIds?: ReadonlySet<string>;
+    includeTransitionIds?: ReadonlySet<string>;
     defaultActionRole?: WorkflowActorRole;
     defaultActionRoles?: readonly WorkflowActorRole[];
   } = {},
@@ -101,6 +102,9 @@ export function awaitingTargets(
 
   for (const transition of workflow.transitions) {
     if (!isTransitionApplicable(transition, stageId, currentState, stageStates)) continue;
+    // Если адаптер передал белый список готовых ручных вех (проекты, #1416) —
+    // в ожидание попадают строго переходы из этого списка.
+    if (options.includeTransitionIds && !options.includeTransitionIds.has(transition.id)) continue;
     // Переходы, которые выполняет автоматика (например, авто-вехи схемы проекта),
     // не требуют ручного нажатия и не создают ожидание у руководства (#1416).
     if (options.excludeTransitionIds?.has(transition.id)) continue;
@@ -112,10 +116,13 @@ export function awaitingTargets(
     collectConditionTargets(transition.rules.conditions, defaultRoles, roles, deciderSources);
   }
 
-  for (const action of workflow.actions ?? []) {
-    if ((action.intent ?? 'service') !== 'action') continue;
-    if (!isActionApplicable(action, stageId, currentState)) continue;
-    collectConditionTargets(action.rules.conditions, defaultRoles, roles, deciderSources);
+  // При режиме белого списка готовых вех (проекты) обычные действия вне вех не создают ожидания.
+  if (!options.includeTransitionIds) {
+    for (const action of workflow.actions ?? []) {
+      if ((action.intent ?? 'service') !== 'action') continue;
+      if (!isActionApplicable(action, stageId, currentState)) continue;
+      collectConditionTargets(action.rules.conditions, defaultRoles, roles, deciderSources);
+    }
   }
 
   return { roles: [...roles], deciderSources };
@@ -149,6 +156,7 @@ export async function awaitingOf(
   const { roles, deciderSources } = awaitingTargets(workflow, subject.stageId, {
     pressTransitionIds: subject.pressTransitionIds,
     excludeTransitionIds: subject.excludeAwaitingTransitionIds,
+    includeTransitionIds: subject.includeAwaitingTransitionIds,
     defaultActionRole: adapter.defaultActionRole,
     defaultActionRoles: adapter.defaultActionRoles,
   });

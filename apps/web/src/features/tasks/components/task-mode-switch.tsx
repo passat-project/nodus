@@ -125,21 +125,13 @@ export function TaskModeSwitch({
       aria-expanded={open}
       title={ui.tasks.modeAllMineHint}
       className={cn(
-        'flex h-8 shrink-0 items-center gap-2 rounded-lg border border-input px-3 text-sm whitespace-nowrap transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30',
+        'flex h-8 w-[6.5rem] shrink-0 items-center justify-between gap-2 rounded-lg border border-input px-2.5 text-sm whitespace-nowrap transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30',
         isAllAvailable ? 'text-muted-foreground' : 'text-foreground',
       )}
     >
-      {/* Резерв ширины по самой длинной подписи («Наблюдаю» в font-medium),
-          чтобы кнопка и выпадающий список совпадали по ширине без обрезания. */}
-      <span className="grid text-left">
-        <span
-          aria-hidden
-          className="invisible col-start-1 row-start-1 font-medium leading-none pt-px"
-        >
-          {ui.tasks.myRoles.observer}
-        </span>
-        <span className="col-start-1 row-start-1 leading-none pt-px">{triggerLabel}</span>
-      </span>
+      {/* Компактная фиксированная ширина `w-[6.5rem]` (130px) совпадает 1:1 с поповером;
+          галочки в списке нет, счётчики и точки выровнены ровно по правому краю (#1416). */}
+      <span className="optical-center text-left">{triggerLabel}</span>
       <ChevronDown
         className={cn('size-3.5 shrink-0 transition-transform duration-150', open && 'rotate-180')}
         strokeWidth={1.75}
@@ -155,7 +147,7 @@ export function TaskModeSwitch({
         align="end"
         sideOffset={6}
         collisionPadding={8}
-        className="min-w-(--radix-popover-trigger-width) w-auto p-1"
+        className="w-(--radix-popover-trigger-width) p-1"
         onOpenAutoFocus={(event) => event.preventDefault()}
       >
         <button
@@ -164,16 +156,13 @@ export function TaskModeSwitch({
           aria-selected={!isAllAvailable && !role}
           onClick={() => selectRole(undefined)}
           className={cn(
-            'flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm whitespace-nowrap transition-colors hover:bg-accent/60',
+            'flex h-[1.6rem] w-full items-center gap-1.5 rounded-md px-2 text-left text-sm whitespace-nowrap transition-colors hover:bg-accent/60',
             !isAllAvailable && !role
               ? 'bg-accent/50 font-medium text-foreground'
               : 'text-foreground/90',
           )}
         >
-          <span className="flex-1 leading-none pt-px">{ui.tasks.modeAllMine}</span>
-          <span className="flex size-3.5 shrink-0 items-center justify-center">
-            {!isAllAvailable && !role ? <Check className="size-3.5 text-primary" /> : null}
-          </span>
+          <span className="flex-1 optical-center">{ui.tasks.modeAllMine}</span>
         </button>
         {MY_ROLES.map((item) => {
           const active = !isAllAvailable && role === item;
@@ -185,17 +174,14 @@ export function TaskModeSwitch({
               aria-selected={active}
               onClick={() => selectRole(item)}
               className={cn(
-                'flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm whitespace-nowrap transition-colors hover:bg-accent/60',
+                'flex h-[1.6rem] w-full items-center gap-1.5 rounded-md px-2 text-left text-sm whitespace-nowrap transition-colors hover:bg-accent/60',
                 active ? 'bg-accent/50 font-medium text-foreground' : 'text-foreground/90',
               )}
             >
-              <span className="flex-1 leading-none pt-px">{ui.tasks.myRoles[item]}</span>
+              <span className="flex-1 optical-center">{ui.tasks.myRoles[item]}</span>
               {hasAnyUnread(byRole?.[item]) ? (
                 <PriorityCountBadge unread={byRole?.[item]} size="xs" />
               ) : null}
-              <span className="flex size-3.5 shrink-0 items-center justify-center">
-                {active ? <Check className="size-3.5 text-primary" /> : null}
-              </span>
             </button>
           );
         })}

@@ -1,6 +1,7 @@
 import {
   ErrorCode,
   PROJECT_EVENTS,
+  projectSchemeOf,
   type CustomFieldValue,
   type CustomFieldValues,
   type ProjectRole,
@@ -229,4 +230,41 @@ export function buildProjectStageChangedPayload(params: {
     ...(meta.adminBypass ? { adminBypass: true } : {}),
     audience,
   };
+}
+
+/**
+ * Вычисляет множество `transitionId` созревших ручных вех схемы проекта (#1416):
+ * к переходу сведены связи задач, веха НЕ `autoApply`, и все входящие задачи завершены
+ * (`evalRes.ready === true`). Пока задачи идут или у проекта нет схемы/вех — множество пусто.
+ */
+export async function resolveReadyManualMilestoneIds(
+  tx: TransactionClient,
+  project: ProjectRow,
+  milestones?: {
+    evaluateMilestone(
+      tx: TransactionClient,
+      project: ProjectRow,
+      transitionId: string,
+    ): Promise<{ ready: boolean } | null>;
+  },
+): Promise<Set<string>> {
+  const readyIds = new Set<string>();
+  if (!milestones) return readyIds;
+  const scheme = projectSchemeOf(project.schemeJson);
+  const autoIds = new Set(scheme.milestones.filter((m) => m.autoApply).map((m) => m.transitionId));
+  const candidateIds = new Set<string>();
+  for (const edge of scheme.edges) {
+    if (
+      edge.enabled !== false &&
+      edge.target.kind === 'project_transition' &&
+      !autoIds.has(edge.target.transitionId)
+    ) {
+      candidateIds.add(edge.target.transitionId);
+    }
+  }
+  for (const transitionId of candidateIds) {
+    const evalRes = await milestones.evaluateMilestone(tx, project, transitionId);
+    if (evalRes?.ready) readyIds.add(transitionId);
+  }
+  return readyIds;
 }

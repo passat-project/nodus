@@ -155,28 +155,25 @@ function TasksSection({
     typeof toolbar.filters.type === 'string' && toolbar.filters.type.length > 0
       ? toolbar.filters.type
       : undefined;
-  // Каталог всех стадий по всем типам текущего режима: даёт и счётчики
-  // в «Все типы ▾» (не пропадают при выборе одного типа), и просроченные;
+  // Каталог всех стадий по всем типам текущего режима: даёт счётчики
+  // в «Все типы ▾» (не пропадают при выборе одного типа);
   // в «Все типы» разделяет один ключ кэша с TaskKanban (0 лишних запросов).
   const { data: allTypeStages } = useTaskStages({
     mode: effectiveMode,
     role: deciderActive ? 'decider' : effectiveMode === 'all_mine' ? role : undefined,
   });
-  const { countsByType, totalTypesCount, overdueTotal } = useMemo(() => {
+  const { countsByType, totalTypesCount } = useMemo(() => {
     const byType: Record<string, number> = {};
     let total = 0;
-    let overdue = 0;
     for (const stage of allTypeStages ?? []) {
       total += stage.count;
       if (stage.typeId) byType[stage.typeId] = (byType[stage.typeId] ?? 0) + stage.count;
-      if (!filterTypeId || stage.typeId === filterTypeId) overdue += stage.overdueCount;
     }
     return {
       countsByType: allTypeStages ? byType : undefined,
       totalTypesCount: allTypeStages ? total : undefined,
-      overdueTotal: overdue,
     };
-  }, [allTypeStages, filterTypeId]);
+  }, [allTypeStages]);
 
   /** Переключение личного режима сбрасывает фильтр-чип «Все доступные» / «Требует внимания». */
   const handleChangeMode = (next: TaskListMode) => {
@@ -317,11 +314,14 @@ function TasksSection({
         count: taskCounters?.actionRequired ?? 0,
         active: attentionActive,
         label: ui.tasks.summaryAttention,
-        tone: (taskCounters?.buckets.important ?? 0) > 0 ? 'danger' : 'muted',
+        // «Требует внимания» — рабочая очередь (спокойный серый), красной горит только «Просрочено».
+        tone: 'muted',
         onToggle: toggleAttention,
       }}
       overdue={{
-        count: overdueTotal,
+        // Глобальный счётчик из `GET /tasks/counters`: не обнуляется при включении
+        // «Требует внимания», поэтому кнопка «Просрочено» не исчезает и не прыгает (#1416).
+        count: taskCounters?.overdue ?? 0,
         active: overdueActive,
         label: ui.tasks.summaryOverdue,
         title: ui.tasks.showOverdue,

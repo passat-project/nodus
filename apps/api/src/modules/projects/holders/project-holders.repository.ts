@@ -58,14 +58,14 @@ export class ProjectHoldersRepository {
     return { added, removed };
   }
 
-  /** Какие из переданных проектов сейчас ждут ручной кнопки данного сотрудника. */
-  async heldProjectIds(userId: string, projectIds: readonly string[]): Promise<Set<string>> {
-    if (projectIds.length === 0) return new Set();
+  /** Какие из переданных проектов сейчас ждут нажатия данного сотрудника (projectId → момент созревания вехи). */
+  async heldProjectsMap(userId: string, projectIds: readonly string[]): Promise<Map<string, Date>> {
+    if (projectIds.length === 0) return new Map();
     const rows = await this.prisma.projectActionHolder.findMany({
       where: { userId, projectId: { in: [...projectIds] } },
-      select: { projectId: true },
+      select: { projectId: true, createdAt: true },
     });
-    return new Set(rows.map((row) => row.projectId));
+    return new Map(rows.map((row) => [row.projectId, row.createdAt]));
   }
 
   /** Есть ли хотя бы одна строка в `project_action_holders` (для первичного прогрева после миграции). */
@@ -113,8 +113,9 @@ export class ProjectHoldersRepository {
 
   /**
    * 4-уровневая сводка счётчиков раздела «Проекты» одним SQL-запросом (#1416):
-   * - `important` (красный): ручная кнопка маршрута ждёт дольше `staleCutoff`;
-   * - `normal` (серый): ручная кнопка маршрута ждёт в срок;
+   * - `important` (красный): созревшая ручная веха схемы ждёт нажатия дольше
+   *   `staleCutoff` от момента созревания (`project_action_holders.created_at`);
+   * - `normal` (серый): созревшая ручная веха схемы ждёт нажатия в пределах суток;
    * - `quiet` (точка): руководитель/помощник, стадия сменилась автоматически
    *   (`last_stage_change_via = 'automation'`), проект не открывался после смены.
    */
@@ -137,12 +138,9 @@ export class ProjectHoldersRepository {
       WITH scoped AS (
         SELECT
           p.id,
-          p.state_changed_at,
           p.last_stage_change_via,
-          EXISTS (
-            SELECT 1 FROM project_action_holders h
-            WHERE h.project_id = p.id AND h.user_id = ${userId}::uuid
-          ) AS is_holder,
+          (h.user_id IS NOT NULL) AS is_holder,
+          h.created_at AS holder_created_at,
           (
             p.manager_id = ${userId}::uuid
             OR p.assistant_ids @> jsonb_build_array(${userId}::text)
@@ -154,14 +152,16 @@ export class ProjectHoldersRepository {
               AND pv.viewed_at >= p.state_changed_at
           ) AS is_unseen
         FROM projects p
+        LEFT JOIN project_action_holders h
+          ON h.project_id = p.id AND h.user_id = ${userId}::uuid
         WHERE p.archived_at IS NULL
           AND p.system_state <> 'closed'
           AND ${visibilitySql}
       )
       SELECT
         COUNT(*) FILTER (WHERE is_holder)::int AS action_required,
-        COUNT(*) FILTER (WHERE is_holder AND state_changed_at <= ${staleCutoff})::int AS important,
-        COUNT(*) FILTER (WHERE is_holder AND state_changed_at > ${staleCutoff})::int AS normal,
+        COUNT(*) FILTER (WHERE is_holder AND holder_created_at <= ${staleCutoff})::int AS important,
+        COUNT(*) FILTER (WHERE is_holder AND holder_created_at > ${staleCutoff})::int AS normal,
         COUNT(*) FILTER (
           WHERE NOT is_holder
             AND is_mgmt

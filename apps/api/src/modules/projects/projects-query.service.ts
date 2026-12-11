@@ -1,7 +1,9 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import {
+  COUNTER_THRESHOLDS,
   Permission,
+  staleThresholdCutoff,
   type AuthUser,
   type ListProjectsQuery,
   type ProjectDetail,
@@ -111,12 +113,15 @@ export class ProjectsQueryService {
     const rows = await this.repo.findPage(filter, cursor, query.limit);
     const page = rows.slice(0, query.limit);
     const pageIds = page.map((row) => row.id);
-    const [participants, heldIds] = await Promise.all([
+    const [participants, heldMap] = await Promise.all([
       this.participantsRepo.rowsOfProjects(pageIds),
-      this.holdersRepo
-        ? this.holdersRepo.heldProjectIds(user.id, pageIds)
-        : Promise.resolve(new Set<string>()),
+      this.holdersRepo?.heldProjectsMap(user.id, pageIds) ??
+        Promise.resolve(new Map<string, Date>()),
     ]);
+    const staleAt = staleThresholdCutoff(
+      new Date(),
+      COUNTER_THRESHOLDS.PROJECT_MANUAL_STEP_STALE_HOURS,
+    );
     const mapped = await this.mapper.toListItems(
       page.map((row) => ({
         row,
@@ -124,10 +129,14 @@ export class ProjectsQueryService {
         viewer: user,
       })),
     );
-    const items = mapped.map((item) => ({
-      ...item,
-      requiresMyAction: heldIds.has(item.id),
-    }));
+    const items = mapped.map((item) => {
+      const heldAt = heldMap.get(item.id);
+      return {
+        ...item,
+        requiresMyAction: heldAt !== undefined,
+        actionOverdue: heldAt !== undefined && heldAt <= staleAt,
+      };
+    });
     const last = page[page.length - 1];
     let nextCursor: string | null = null;
     if (rows.length > query.limit && last) {

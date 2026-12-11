@@ -232,14 +232,38 @@ describe('ProjectWorkflowAdapter (#856, G1)', () => {
     );
   });
 
-  it('subject: секретный проект пропускает только явный awaitingProbe с пустыми правами и исключает авто-вехи (#1416)', async () => {
+  it('subject: секретный проект пропускает только явный awaitingProbe и отбирает строго созревшие ручные вехи (#1416)', async () => {
     const secret = makeAdapter(
       projectRow({
         visibility: 'secret',
         schemeJson: {
           areas: [],
-          cards: [],
-          edges: [],
+          cards: [
+            {
+              id: 'c1',
+              taskTypeId: '22222222-2222-4222-8222-222222222222',
+              folderKindIds: [],
+              enabled: true,
+              x: 0,
+              y: 0,
+            },
+          ],
+          edges: [
+            {
+              id: 'e1',
+              mode: 'auto',
+              source: { kind: 'card', cardId: 'c1', trigger: 'completed' },
+              target: { kind: 'project_transition', transitionId: 'tr-manual' },
+              enabled: true,
+            },
+            {
+              id: 'e2',
+              mode: 'auto',
+              source: { kind: 'card', cardId: 'c1', trigger: 'completed' },
+              target: { kind: 'project_transition', transitionId: 'tr-auto' },
+              enabled: true,
+            },
+          ],
           milestones: [{ transitionId: 'tr-auto', autoApply: true }],
         },
       }),
@@ -249,11 +273,50 @@ describe('ProjectWorkflowAdapter (#856, G1)', () => {
     await expect(secret.adapter.subject({} as never, PROJECT_ID, nilActor)).rejects.toMatchObject({
       code: ErrorCode.NOT_FOUND,
     });
-    // С явным флагом awaitingProbe и пустыми правами — допускается для расчёта держателей.
+    // С явным флагом awaitingProbe и пустыми правами — допускается для расчёта держателей;
+    // без сервиса вех (или пока веха не готова) белый список пуст.
     const probed = await secret.adapter.subject({} as never, PROJECT_ID, nilActor, {
       awaitingProbe: true,
     });
-    expect(probed.excludeAwaitingTransitionIds).toEqual(new Set(['tr-auto']));
+    expect(probed.includeAwaitingTransitionIds).toEqual(new Set());
     expect(secret.adapter.defaultActionRoles).toEqual(['manager', 'assistant']);
+
+    // Когда ручная веха схемы созрела (evalRes.ready === true), её transitionId попадает в белый список.
+    const readyMilestones = {
+      evaluateMilestone: vi.fn(async (_tx: unknown, _p: unknown, trId: string) => ({
+        ready: trId === 'tr-manual',
+      })),
+    };
+    const { resolveReadyManualMilestoneIds } =
+      await import('./project-workflow-adapter.helpers.js');
+    const ready = await resolveReadyManualMilestoneIds(
+      {} as never,
+      projectRow({
+        schemeJson: {
+          areas: [],
+          cards: [],
+          edges: [
+            {
+              id: 'e1',
+              mode: 'auto',
+              source: { kind: 'card', cardId: 'c1', trigger: 'completed' },
+              target: { kind: 'project_transition', transitionId: 'tr-manual' },
+              enabled: true,
+            },
+            {
+              id: 'e2',
+              mode: 'auto',
+              source: { kind: 'card', cardId: 'c1', trigger: 'completed' },
+              target: { kind: 'project_transition', transitionId: 'tr-auto' },
+              enabled: true,
+            },
+          ],
+          milestones: [{ transitionId: 'tr-auto', autoApply: true }],
+        },
+      }),
+      readyMilestones,
+    );
+    expect(ready).toEqual(new Set(['tr-manual']));
+    expect(readyMilestones.evaluateMilestone).toHaveBeenCalledTimes(1);
   });
 });

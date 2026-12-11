@@ -109,7 +109,7 @@ previousClientId для crm-проекции, `status` при статусном
 
 ## Счётчики, держатели и просмотры (#1416)
 
-- **Проекция `project_action_holders`** (`holders/project-holders.service.ts`): хранит пары `(project_id, user_id)` руководства, от которого ждут ручной кнопки маршрута (переходы с авто-вехой схемы `milestones[].autoApply` исключены). При изменении состава эмитит `project.holders_changed`.
+- **Проекция `project_action_holders`** (`holders/project-holders.service.ts`): хранит пары `(project_id, user_id)` руководства, от которого ждут нажатия **созревшей ручной вехи схемы** (к переходу сведены связи задач, веха не `autoApply`, и все входящие задачи завершены). Проекты без схемы и стадии с незавершёнными задачами держателей не создают. Отсчёт 24ч до красного уровня идёт от `project_action_holders.created_at` (момента созревания вехи). При изменении состава эмитит `project.holders_changed`.
 - **`GET /projects/counters`** (`ProjectCountersService`): возвращает `{ actionRequired, buckets }` — красный при ожидании ручной кнопки дольше `COUNTER_THRESHOLDS.PROJECT_MANUAL_STEP_STALE_HOURS`, серый в срок, точка при автосмене стадии (`projects.last_stage_change_via = 'automation'`) до просмотра.
 - **`POST /projects/:id/view`** (`project_views`): 204 после проверки видимости (секретный без доступа — 404), гасит серую точку автосмены стадии. В `GET /projects` доступен фильтр `actionRequired=true` и признак строки `requiresMyAction`.
 

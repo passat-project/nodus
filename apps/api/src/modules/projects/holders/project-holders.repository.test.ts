@@ -24,12 +24,13 @@ describe('ProjectHoldersRepository (#1416)', () => {
     });
   });
 
-  it('heldProjectIds, hasAny, liveAllPage, liveByWorkflowPage, projectIdsByUser и markViewed вызывают Prisma', async () => {
+  it('heldProjectsMap, hasAny, liveAllPage, liveByWorkflowPage, projectIdsByUser и markViewed вызывают Prisma', async () => {
+    const heldAt = new Date('2026-12-10T10:00:00Z');
     const prisma = {
       projectActionHolder: {
         findMany: vi
           .fn()
-          .mockResolvedValueOnce([{ projectId: 'p1' }])
+          .mockResolvedValueOnce([{ projectId: 'p1', createdAt: heldAt }])
           .mockResolvedValueOnce([{ projectId: 'p2' }]),
         findFirst: vi.fn().mockResolvedValueOnce({ projectId: 'p1' }).mockResolvedValueOnce(null),
       },
@@ -45,8 +46,8 @@ describe('ProjectHoldersRepository (#1416)', () => {
     };
     const repo = new ProjectHoldersRepository(prisma as never);
 
-    expect([...(await repo.heldProjectIds('u1', []))]).toEqual([]);
-    expect([...(await repo.heldProjectIds('u1', ['p1']))]).toEqual(['p1']);
+    expect([...(await repo.heldProjectsMap('u1', [])).entries()]).toEqual([]);
+    expect([...(await repo.heldProjectsMap('u1', ['p1'])).entries()]).toEqual([['p1', heldAt]]);
     expect(await repo.projectIdsByUser('u1')).toEqual(['p2']);
     expect(await repo.hasAny()).toBe(true);
     expect(await repo.hasAny()).toBe(false);

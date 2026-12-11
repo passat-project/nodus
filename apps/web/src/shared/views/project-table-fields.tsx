@@ -39,7 +39,8 @@ export function ProjectVisibilityChip({ project }: { project: ProjectListItem })
 }
 
 /** Статус маршрута проекта (#856): цвет и название стадии из маршрута типа;
- *  для проектов в системном архиве рядом тихая иконка архива (без замены статуса). */
+ *  для держателя созревшей ручной вехи рядом персональный чип «Ждёт действия»
+ *  (серый до суток, красный после суток, #1416); для архива — тихая иконка архива. */
 export function ProjectStatusChip({ project }: { project: ProjectListItem }) {
   const tone = stageTone[project.stage.color];
   return (
@@ -53,6 +54,16 @@ export function ProjectStatusChip({ project }: { project: ProjectListItem }) {
         <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', tone.dot)} />
         <span className="leading-none pt-px whitespace-nowrap">{project.stage.name}</span>
       </span>
+      {project.requiresMyAction ? (
+        <span title={ui.projects.actionWaitingHint} className="inline-flex shrink-0">
+          <NodeChip
+            tone={project.actionOverdue ? 'danger' : 'muted'}
+            className="shrink-0 whitespace-nowrap"
+          >
+            {ui.projects.actionWaiting}
+          </NodeChip>
+        </span>
+      ) : null}
       {project.archivedAt !== null ? (
         <span
           className="inline-flex shrink-0 items-center text-muted-foreground"
@@ -124,13 +135,6 @@ const projectSystemFields: DataTableField<ProjectListItem>[] = [
       <>
         <ProjectIdentityIcon color={project.color} />
         <span className="truncate text-sm font-medium">{project.name}</span>
-        {project.requiresMyAction ? (
-          <span
-            className="size-2 shrink-0 rounded-full bg-primary"
-            title={ui.projects.summaryAttention}
-            aria-label={ui.projects.summaryAttention}
-          />
-        ) : null}
         {project.visibility === 'secret' ? (
           <span
             className="flex shrink-0 items-center text-muted-foreground"
@@ -226,7 +230,7 @@ const projectSystemFields: DataTableField<ProjectListItem>[] = [
     id: 'status',
     label: ui.projects.fieldStatus,
     defaultVisible: true,
-    defaultWidth: 160,
+    defaultWidth: 224,
     minWidth: 120,
     render: (project) => <ProjectStatusChip project={project} />,
     sortValue: (project) => project.stage.order,
