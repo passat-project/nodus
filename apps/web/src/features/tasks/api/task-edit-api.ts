@@ -172,11 +172,20 @@ export function useBulkTasks() {
   return useMutation({
     mutationFn: (body: TaskBulkBody) =>
       api<TaskBulkResult>('/tasks/bulk', { method: 'POST', body }),
-    onSuccess: ({ results }) => {
+    onSuccess: ({ results }, { action }) => {
       const ok = results.filter((r) => r.ok).length;
       const failed = results.length - ok;
       if (ok > 0) toast.success(`${ui.tasks.bulkDone} ${ok} ${ui.common.of} ${results.length}`);
-      if (failed > 0) toast.error(`${ui.tasks.bulkSkipped} ${failed}`);
+      // Смена статуса пачкой идёт как «перетаскивание на доске»: переходы с окном
+      // (причина, итог) и закрытыми условиями пропускаются — объясняем почему (#1445).
+      if (failed > 0) {
+        toast.error(
+          `${ui.tasks.bulkSkipped} ${failed}`,
+          action.kind === 'move_to_stage'
+            ? { description: ui.tasks.bulkStageSkippedHint }
+            : undefined,
+        );
+      }
     },
     onError: () => toast.error(ui.common.saveError),
     onSettled: () => invalidateAllTasksNow(queryClient),

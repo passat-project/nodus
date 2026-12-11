@@ -1,14 +1,13 @@
 import { CalendarClock, ChevronDown, Flag, Milestone, User } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type { TaskBulkAction, TaskListItem } from '@nodus/contracts';
-import { taskPrioritySchema, ui } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@nodus/ui/components/dropdown-menu';
-import { NodeChip } from '@nodus/ui/components/node-chip';
 import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
 
@@ -17,8 +16,8 @@ import { BulkIsland, bulkActionClass as action } from '../../../shared/views/bul
 import { stageTone } from '../../../shared/ui/board/stage-tone.js';
 import { DateTimePicker } from '../../../shared/ui/date-time-picker.js';
 import { PeoplePicker } from '../../../shared/ui/people-picker.js';
-import { priorityTone } from '../../../shared/views/task-table-fields.js';
 import { useBulkTasks } from '../api/task-edit-api.js';
+import { TaskPriorityMenuItems } from './task-priority-menu-items.js';
 
 const BULK_LIMIT = 100;
 
@@ -35,9 +34,11 @@ function ActionLabel({ icon, children }: { icon: ReactNode; children: ReactNode 
 /**
  * Островок массовых действий журнала задач (#311): каркас — общий
  * `shared/views/bulk-island` (одна механика во всех модулях), здесь —
- * только действия задачи: стадия, ответственный, срок, приоритет. Каждая
- * задача проверяется сервером отдельно (права, гейты маршрута): отчёт
- * «изменено n из m» + сколько пропущено.
+ * только действия задачи: стадия (только для задач одного типа),
+ * ответственный, срок, приоритет. Каждая задача проверяется сервером
+ * отдельно (права, гейты маршрута): отчёт «изменено n из m» + сколько
+ * пропущено. Меню островка не модальные (modal={false}): открытие не
+ * блокирует прокрутку и не двигает раскладку (#1445).
  */
 export function TaskBulkIsland({
   selectedIds,
@@ -78,32 +79,32 @@ export function TaskBulkIsland({
       pending={bulk.isPending}
       onClear={onClear}
     >
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          className={action}
-          tabIndex={visible ? 0 : -1}
-          disabled={!singleType}
-          title={!singleType ? ui.tasks.bulkSingleType : undefined}
-        >
-          <ActionLabel icon={<Milestone className="size-4" strokeWidth={1.75} />}>
-            {ui.tasks.bulkStage}
-          </ActionLabel>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="center" side="top" className="w-56">
-          {stages?.map((s) => (
-            <DropdownMenuItem
-              key={s.id}
-              onSelect={() => run({ kind: 'move_to_stage', stageId: s.id })}
-            >
-              <span
-                aria-hidden
-                className={cn('size-2 shrink-0 rounded-full', stageTone[s.color].dot)}
-              />
-              {s.name}
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
+      {/* «Статус» — только для задач одного типа: у каждого типа свой маршрут
+          и свои статусы (#378). При разных типах кнопки нет: задизейленная, но
+          выглядящая рабочей кнопка молча не реагировала (#1445). */}
+      {singleType ? (
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger className={action} tabIndex={visible ? 0 : -1}>
+            <ActionLabel icon={<Milestone className="size-4" strokeWidth={1.75} />}>
+              {ui.tasks.bulkStage}
+            </ActionLabel>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="center" side="top" className="w-56">
+            {stages?.map((s) => (
+              <DropdownMenuItem
+                key={s.id}
+                onSelect={() => run({ kind: 'move_to_stage', stageId: s.id })}
+              >
+                <span
+                  aria-hidden
+                  className={cn('size-2 shrink-0 rounded-full', stageTone[s.color].dot)}
+                />
+                {s.name}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
       <PeoplePicker
         selectedIds={[]}
         onToggle={(assigneeId) => run({ kind: 'set_assignee', assigneeId })}
@@ -128,18 +129,16 @@ export function TaskBulkIsland({
           </ActionLabel>
         </button>
       </DateTimePicker>
-      <DropdownMenu>
+      <DropdownMenu modal={false}>
         <DropdownMenuTrigger className={action} tabIndex={visible ? 0 : -1}>
           <ActionLabel icon={<Flag className="size-4" strokeWidth={1.75} />}>
             {ui.tasks.bulkPriority}
           </ActionLabel>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="center" side="top" className="w-44">
-          {taskPrioritySchema.options.map((p) => (
-            <DropdownMenuItem key={p} onSelect={() => run({ kind: 'set_priority', priority: p })}>
-              <NodeChip tone={priorityTone[p]}>{ui.tasks.priority[p]}</NodeChip>
-            </DropdownMenuItem>
-          ))}
+        {/* Ширина = ширине кнопки (--radix-dropdown-menu-trigger-width по умолчанию),
+            без запаса справа: вертикальный попап ровно над кнопкой (#1445). */}
+        <DropdownMenuContent align="center" side="top" className="min-w-0">
+          <TaskPriorityMenuItems onPick={(priority) => run({ kind: 'set_priority', priority })} />
         </DropdownMenuContent>
       </DropdownMenu>
     </BulkIsland>

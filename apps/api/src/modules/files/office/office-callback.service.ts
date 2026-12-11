@@ -188,7 +188,15 @@ export class OfficeCallbackService {
     // DS без lastsave. Быстрая проверка до скачивания; авторитетный дедуп и
     // номер версии считаются в транзакции под замком строки файла (AUD-015).
     const existing = await this.repository.findVersion(file.id, nextVersion);
-    if (existing?.sourceKey === body.key) {
+    // Тот же ключ документа — не всегда повтор: DS продолжает сессию под прежним
+    // ключом (forcesave), и параллельный колбэк с ДРУГИМ lastsave — отдельное
+    // сохранение, которое просто обогнало нас между чтением `file` и этой
+    // проверкой (флак #1392-семейства: вторая версия терялась). Повтором считаем
+    // совпадение lastsave либо отсутствие lastsave у входящего колбэка.
+    if (
+      existing?.sourceKey === body.key &&
+      (incomingLastsave === null || existing.sourceLastsave === incomingLastsave)
+    ) {
       this.logger.info(
         { fileId: file.id, version: nextVersion },
         'Office save already stored (unique-key dedup)',

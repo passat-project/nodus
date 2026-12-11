@@ -75,6 +75,38 @@ describe('OfficeCallbackService: гонка сохранений (AUD-015)', () 
     expect(h.mocks.remove).toHaveBeenCalledWith([h.mocks.put.mock.calls[0]?.[0]]);
   });
 
+  it('версия с тем же ключом, но ДРУГИМ lastsave — не повтор: сохранение не теряется (флак интеграции)', async () => {
+    vi.stubGlobal('fetch', mockFetchOk(2));
+    // Параллельный колбэк обогнал нас между чтением файла (v1) и быстрой проверкой:
+    // версия v2 уже стоит под тем же ключом сессии DS, но с другим lastsave.
+    const h = makeHarness(makeFile(1), []);
+    h.mocks.findVersion.mockResolvedValue(
+      makeVersionRow(2, `${FILE_ID}.v1`, '2026-09-28T20:00:00.000Z'),
+    );
+    h.mocks.lockForSave.mockResolvedValue({
+      file: makeFile(2),
+      latest: makeVersionRow(2, `${FILE_ID}.v1`, '2026-09-28T20:00:00.000Z'),
+    });
+    await h.service.handle(FILE_ID, {
+      status: 2,
+      key: `${FILE_ID}.v1`,
+      url: SAVE_URL,
+      lastsave: '2026-09-28T20:05:00.000Z',
+    });
+    expect(h.mocks.saveVersion).toHaveBeenCalledTimes(1);
+    expect(h.mocks.saveVersion.mock.calls[0]?.[1]).toMatchObject({ version: 3 });
+  });
+
+  it('повтор без lastsave при уже сохранённой версии того же ключа — дедуп до скачивания', async () => {
+    const fetchSpy = mockFetchOk(2);
+    vi.stubGlobal('fetch', fetchSpy);
+    const h = makeHarness(makeFile(1), []);
+    h.mocks.findVersion.mockResolvedValue(makeVersionRow(2, `${FILE_ID}.v1`, null));
+    await h.service.handle(FILE_ID, { status: 2, key: `${FILE_ID}.v1`, url: SAVE_URL });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(h.mocks.saveVersion).not.toHaveBeenCalled();
+  });
+
   it('устаревший ключ по свежей строке под замком — подтверждение, объект убран', async () => {
     vi.stubGlobal('fetch', mockFetchOk(2));
     // До транзакции файл v1 (ключ совпадает); пока скачивали, сохранение ушло

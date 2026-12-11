@@ -5,9 +5,9 @@ import { NodeChip } from '@nodus/ui/components/node-chip';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { openCardViaBridge } from '../lib/card-bridge.js';
-import { formatDateTime, shortPersonName } from '../lib/format.js';
-import { personTone } from '../ui/person-tone.js';
+import { formatDateTime } from '../lib/format.js';
 import { StageChip } from '../ui/stage-chip.js';
+import { JournalBlockFrame } from './journal-block-frame.js';
 import { MessageAuthorAvatar } from './message-avatar.js';
 import { LinkifiedText } from './message-text.js';
 
@@ -22,8 +22,9 @@ function plural(n: number, forms: readonly [string, string, string]): string {
 
 /**
  * Блок перехода в ленте чата (#380): «↪ Приостановить · В работе →
- * Приостановлена», подпись и текст причины, строка «Итог обновлён · N
- * файлов». Компактный, без пузыря: это запись журнала, а не реплика
+ * Приостановлена · Итог обновлён · N файлов» и подпись «кто · время» — в
+ * одной тонкой строке каркаса `JournalBlockFrame` (#1446), текст причины —
+ * строкой ниже. Без пузыря: это запись журнала, а не реплика
  * (задел #313 — системные строки). Виден во всех хостах единого движка.
  * Оба вида: задача (итог, #380) и письмо (#55 Р10 — цель чипом цвета
  * стадии: «Ошибочно зарегистрировано» видно издалека).
@@ -31,12 +32,10 @@ function plural(n: number, forms: readonly [string, string, string]): string {
 export function TransitionBlock({
   message,
   mine,
-  showName,
   avatarSlot,
 }: {
   message: ChatMessage;
   mine: boolean;
-  showName: boolean;
   avatarSlot: 'avatar' | 'none';
 }) {
   const block = message.block;
@@ -71,71 +70,54 @@ export function TransitionBlock({
       </div>
     );
   }
+  // Служебная строка (#1446): событие, детали и подпись «кто · во сколько» — в
+  // одной строке каркаса; причина (если есть) — одна строка под ней.
   return (
-    <div className={cn('flex w-full min-w-0 gap-2 py-0.5', mine && 'flex-row-reverse')}>
-      {avatarSlot === 'avatar' ? (
-        <MessageAuthorAvatar
-          author={message.author}
-          mine={mine}
-          className="mt-auto shrink-0"
-          avatarClassName="size-8"
-        />
-      ) : null}
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        {showName ? (
-          <span
-            className={cn(
-              'flex min-w-0 items-baseline gap-1 text-sm leading-[19px] font-semibold',
-              personTone(message.author.id),
-            )}
-          >
-            <span className="truncate">{shortPersonName(message.author.displayName)}</span>
+    <JournalBlockFrame
+      message={message}
+      mine={mine}
+      avatarSlot={avatarSlot}
+      header={
+        <>
+          {block.kind === 'task_action' ? (
+            <Zap className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+          ) : (
+            <CornerDownRight className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+          )}
+          <span className="font-medium text-foreground">
+            {block.kind === 'task_action'
+              ? `${ui.chat.transitionBlock.action}: ${block.actionName}`
+              : block.transitionName}
           </span>
-        ) : null}
-        <div className="flex min-w-0 flex-col gap-1 rounded-lg border border-border bg-muted/30 px-3 py-2">
-          <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
+          <span aria-hidden>·</span>
+          <span>
             {block.kind === 'task_action' ? (
-              <Zap className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+              block.stageName
             ) : (
-              <CornerDownRight className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+              <>
+                {block.fromStageName} {ui.chat.transitionBlock.arrow}
+                {block.kind === 'task_transition' ? ` ${block.toStageName}` : null}
+              </>
             )}
-            <span className="font-medium text-foreground">
-              {block.kind === 'task_action'
-                ? `${ui.chat.transitionBlock.action}: ${block.actionName}`
-                : block.transitionName}
-            </span>
-            <span aria-hidden>·</span>
-            <span>
-              {block.kind === 'task_action' ? (
-                block.stageName
-              ) : (
-                <>
-                  {block.fromStageName} {ui.chat.transitionBlock.arrow}
-                  {block.kind === 'task_transition' ? ` ${block.toStageName}` : null}
-                </>
-              )}
-            </span>
-            {block.kind === 'letter_transition' ? (
-              <StageChip name={block.toStageName} color={block.toStageColor} />
-            ) : null}
-          </p>
-          {message.text ? (
-            <p className="text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap">
-              {block.commentLabel ? (
-                <span className="text-muted-foreground">{block.commentLabel}: </span>
-              ) : null}
-              <LinkifiedText text={message.text} />
-            </p>
+          </span>
+          {block.kind === 'letter_transition' ? (
+            <StageChip name={block.toStageName} color={block.toStageColor} />
           ) : null}
           {block.kind !== 'letter_transition' && block.result ? (
             <ResultLine result={block.result} />
           ) : null}
-          <p className="text-[11px] text-muted-foreground">
-            {shortPersonName(message.author.displayName)} · {formatDateTime(message.createdAt)}
-          </p>
-        </div>
-      </div>
-    </div>
+        </>
+      }
+    >
+      {message.text ? (
+        <p className="text-sm leading-snug wrap-anywhere whitespace-pre-wrap">
+          {block.commentLabel ? (
+            <span className="text-muted-foreground">{block.commentLabel}: </span>
+          ) : null}
+          <LinkifiedText text={message.text} />
+        </p>
+      ) : null}
+    </JournalBlockFrame>
   );
 }
 
@@ -180,9 +162,13 @@ function ResultLine({ result }: { result: { fileCount: number; messageCount: num
     );
   }
   if (parts.length === 0) return null;
+  // Встраивается в заголовочную строку блока: отдельной строки под итог нет.
   return (
-    <p className="text-xs text-muted-foreground">
-      {ui.chat.transitionBlock.resultUpdated} · {parts.join(' · ')}
-    </p>
+    <>
+      <span aria-hidden>·</span>
+      <span>
+        {ui.chat.transitionBlock.resultUpdated} · {parts.join(' · ')}
+      </span>
+    </>
   );
 }

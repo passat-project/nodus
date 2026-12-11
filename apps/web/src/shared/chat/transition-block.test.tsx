@@ -53,12 +53,26 @@ const message: ChatMessage = {
 
 describe('блок перехода в ленте (#380)', () => {
   it('показывает кнопку, переход, подпись и текст причины, строку итога', () => {
-    render(<TransitionBlock message={message} mine={false} showName avatarSlot="avatar" />);
+    render(<TransitionBlock message={message} mine={false} avatarSlot="avatar" />);
     expect(screen.getByText('Приостановить')).toBeTruthy();
     expect(screen.getByText(/В работе → Приостановлена/)).toBeTruthy();
     expect(screen.getByText('Причина приостановки:')).toBeTruthy();
     expect(screen.getByText(/Ждём согласование заказчика/)).toBeTruthy();
     expect(screen.getByText(/Итог обновлён · 2 файла · 1 сообщение/)).toBeTruthy();
+  });
+
+  it('тонкая строка (#1446): подпись «кто · время» — в той же строке, что и название перехода', () => {
+    render(<TransitionBlock message={message} mine={false} avatarSlot="none" />);
+    const headerRow = screen.getByText('Приостановить').closest('p');
+    // Автор и время лежат в строке заголовка, а не в отдельной строке под текстом.
+    expect(headerRow?.textContent).toContain(message.author.displayName);
+    const time = headerRow?.querySelector('time');
+    expect(time).toBeTruthy();
+    // Только время суток: день ленты назван разделителем, полная дата — в подсказке.
+    expect(time?.textContent).toMatch(/^\d{2}:\d{2}$/);
+    expect(time?.getAttribute('title')).toBeTruthy();
+    // Имя автора не дублируется отдельной строкой над блоком.
+    expect(screen.getAllByText(message.author.displayName)).toHaveLength(1);
   });
 
   it('блок письма (#55): цель — чип цвета стадии, причина с подписью, без строки итога', () => {
@@ -77,7 +91,7 @@ describe('блок перехода в ленте (#380)', () => {
         commentLabel: 'Причина',
       },
     };
-    render(<TransitionBlock message={letterMessage} mine={false} showName avatarSlot="avatar" />);
+    render(<TransitionBlock message={letterMessage} mine={false} avatarSlot="avatar" />);
     expect(screen.getByText('Отменить регистрацию')).toBeTruthy();
     expect(
       screen.getByText('Ошибочно зарегистрировано').closest('span[class*="text-danger"]'),
@@ -107,7 +121,7 @@ describe('блок перехода в ленте (#380)', () => {
         },
       },
     };
-    render(<TransitionBlock message={stepMessage} mine={false} showName avatarSlot="avatar" />);
+    render(<TransitionBlock message={stepMessage} mine={false} avatarSlot="avatar" />);
 
     const link = screen.getByRole('button', { name: ui.chat.openTask });
     expect(link.textContent).toBe('Задача №42 «Подготовить ответ заказчику»');
@@ -134,7 +148,7 @@ describe('блок перехода в ленте (#380)', () => {
         sourceId: '00000000-0000-4000-8000-000000000007',
       },
     };
-    render(<TransitionBlock message={stepMessage} mine={false} showName avatarSlot="avatar" />);
+    render(<TransitionBlock message={stepMessage} mine={false} avatarSlot="avatar" />);
 
     expect(screen.getByText('Просто сообщение шага')).toBeTruthy();
     expect(screen.queryByRole('button', { name: ui.chat.openTask })).toBeNull();
