@@ -41,9 +41,8 @@ export function normalizeRumRoute(rawPath: string): string {
   const segments = withoutQuery.split('/').filter(Boolean);
   const cleaned: string[] = [];
 
-  for (let i = 0; i < segments.length; i += 1) {
-    const segment = segments[i]!;
-    const prev = cleaned[i - 1]?.toLowerCase() ?? '';
+  for (const segment of segments) {
+    const prev = cleaned.at(-1)?.toLowerCase() ?? '';
     if (TOKEN_SEGMENT_PARENTS.has(prev)) {
       cleaned.push(':token');
       continue;
@@ -268,9 +267,12 @@ export function startRumReporter(options: RumReporterOptions = {}): () => void {
   }
 
   const flushOnHide = (): void => {
-    if (!lcpReported && latestLcpMs >= LCP_THRESHOLD_MS) {
+    if (!lcpReported) {
+      // Первое скрытие вкладки финализирует окно LCP (firstHiddenTime), даже если порог не был достигнут.
       lcpReported = true;
-      pushIfSafe('LCP', latestLcpMs);
+      if (latestLcpMs >= LCP_THRESHOLD_MS) {
+        pushIfSafe('LCP', latestLcpMs);
+      }
     }
     buffer.flush();
   };

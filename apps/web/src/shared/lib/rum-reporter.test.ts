@@ -26,6 +26,7 @@ describe('rum-reporter', () => {
       '/invite/:token',
     );
     expect(normalizeRumRoute('/reset/secret-reset-tok')).toBe('/reset/:token');
+    expect(normalizeRumRoute('/тест/invite/short-tok')).toBe('/invite/:token');
     expect(normalizeRumRoute('/custom/AbCdEfGhIjKlMnOpQrStUvWxYz012345')).toBe('/custom/:token');
     expect(normalizeRumRoute('/')).toBe('/');
 

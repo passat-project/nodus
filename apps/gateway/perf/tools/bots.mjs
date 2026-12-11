@@ -16,7 +16,7 @@
  */
 import { createHmac, randomUUID } from 'node:crypto';
 import { execFileSync, execSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { K6_CLEANUP_SQL } from './cleanup-template.mjs';
 
 const API = process.env.API ?? 'http://127.0.0.1:3001';
@@ -266,11 +266,19 @@ if (extraMessages.length > 0) {
 }
 sql += 'COMMIT;\n';
 
-mkdirSync(new URL('../run/', import.meta.url), { recursive: true });
-writeFileSync(new URL('../run/bots.sql', import.meta.url), sql, { mode: 0o600 });
+const runDirUrl = new URL('../run/', import.meta.url);
+const botsSqlUrl = new URL('../run/bots.sql', import.meta.url);
+const worldJsonUrl = new URL('../run/world.json', import.meta.url);
+mkdirSync(runDirUrl, { recursive: true, mode: 0o700 });
+try {
+  chmodSync(runDirUrl, 0o700);
+} catch {
+  /* Windows не поддерживает POSIX chmod */
+}
+writeFileSync(botsSqlUrl, sql, { mode: 0o600 });
 writeFileSync(new URL('../run/cleanup.sql', import.meta.url), K6_CLEANUP_SQL);
 writeFileSync(
-  new URL('../run/world.json', import.meta.url),
+  worldJsonUrl,
   JSON.stringify({
     adminId: creatorId,
     commonId: common.id,
@@ -284,6 +292,12 @@ writeFileSync(
   }),
   { mode: 0o600 },
 );
+try {
+  chmodSync(botsSqlUrl, 0o600);
+  chmodSync(worldJsonUrl, 0o600);
+} catch {
+  /* Windows не поддерживает POSIX chmod */
+}
 console.log(
   `готово: ${bots.length} ботов, ${teams.length} команд + общий канал + ${extraConvs.length} доп. бесед, ` +
     `tasks=${sampleTaskIds.length}, letters=${sampleLetterIds.length}, projects=${sampleProjectIds.length}, ` +

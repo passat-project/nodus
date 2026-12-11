@@ -14,7 +14,7 @@ const RUM_MAX_BATCHES_PER_MINUTE = 30;
 /** Верхний предел числа активных ключей в карте антифлуда (защита памяти). */
 const MAX_RATE_BUCKETS = 2_000;
 /** Сегменты маршрутов, за которыми могут идти одноразовые токены (#101, ADR-0054 §8). */
-const TOKEN_ROUTE_PREFIX_RE = /^(\/(?:invite|reset|invitations|password-resets))\/[^/]+/i;
+const TOKEN_ROUTE_PREFIX_RE = /(\/(?:invite|reset|invitations|password-resets))\/[^/]+/gi;
 /** Длинные сегменты высокой энтропии (≥ 24 символов), подлежащие маскированию в логах. */
 const LONG_OPAQUE_SEGMENT_RE = /\/[a-zA-Z0-9_-]{24,}(?=\/|$)/g;
 

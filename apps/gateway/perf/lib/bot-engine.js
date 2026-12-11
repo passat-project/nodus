@@ -11,8 +11,8 @@ import { Counter, Trend, Gauge } from 'k6/metrics';
  *
  * Поддерживает два режима адресации:
  * - прямой (`API`, `GW`) — обратная совместимость с #117/#473;
- * - продовый путь через обратный прокси (`BASE_URL=https://nodus.passatproekt.by` или
- *   `BASE_URL=https://127.0.0.1` + `HOST_HEADER=nodus.passatproekt.by` — Caddy → Nginx → API/Gateway).
+ * - продовый путь через обратный прокси (`BASE_URL=https://nodus.by` или
+ *   `BASE_URL=https://127.0.0.1` + `HOST_HEADER=nodus.by` — Caddy → Nginx → API/Gateway).
  *
  * Реактивный режим (`reactiveRefetch: true`, #1432): при входящем `chat.message_sent`,
  * `notification.dispatch_requested` и при переподключении сокета бот с реалистичным

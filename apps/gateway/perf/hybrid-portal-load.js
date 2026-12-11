@@ -19,8 +19,8 @@ import {
 /**
  * Гибридный реалистичный нагрузочный профиль Nodus (#1432):
  * гоняет трафик через ПОЛНЫЙ продовый путь `Caddy → Nginx → API/Gateway`
- * (`BASE_URL=https://nodus.passatproekt.by` или `BASE_URL=https://127.0.0.1` +
- * `HOST_HEADER=nodus.passatproekt.by`) и имитирует одновременную работу офиса:
+ * (`BASE_URL=https://nodus.by` или `BASE_URL=https://127.0.0.1` +
+ * `HOST_HEADER=nodus.by`) и имитирует одновременную работу офиса:
  * реактивные WS-боты, счётчики левой рейки, списки с ILIKE и BI-виджеты Главной,
  * медиа/304 + multipart PNG через sharp, мутации задач, быстрый и умный поиск с пагинацией.
  */

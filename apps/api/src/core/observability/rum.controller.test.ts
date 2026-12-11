@@ -69,6 +69,10 @@ describe('RumController', () => {
       '/invite/:token',
     );
     expect(sanitizeRumRouteForLog('/reset/short-token')).toBe('/reset/:token');
+    expect(sanitizeRumRouteForLog('//invite/short:tok')).toBe('//invite/:token');
+    expect(sanitizeRumRouteForLog('/api/v1/invitations/short-tok/accept')).toBe(
+      '/api/v1/invitations/:token/accept',
+    );
     expect(sanitizeRumRouteForLog('/custom/AbCdEfGhIjKlMnOpQrStUvWxYz0123')).toBe('/custom/:token');
 
     controller.ingestRum(USER, {

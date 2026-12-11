@@ -47,7 +47,7 @@ async function bootstrap(): Promise<void> {
 
   // Лёгкий мониторинг медленных HTTP-запросов (> 300 мс, #1432, zero cloud).
   registerSlowHttpHook(app.getHttpAdapter().getInstance(), {
-    onSlowRequest: (payload) => logger.warn(payload, 'Медленный HTTP-запрос'),
+    onSlowRequest: (payload) => logger.warn(payload, 'Медленный HTTP-запрос', 'SlowHttpHook'),
   });
 
   // Базовый rate limit (защита от флода); брутфорс login ограничен пер-аккаунтным

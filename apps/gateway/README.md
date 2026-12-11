@@ -175,20 +175,34 @@ emit для ВСЕХ событий (#328); доменные составы со
     мгновенного поиска (`search_instant`, 30 req/min, `p95 < 250 мс`) и гибридного
     семантического поиска (`search_semantic`, 10 req/min, 0 деградаций); оркестрация
     `perf/tools/run-soak.sh` (поддерживает `DOCKER_NET=host`, `ENV_FILE`, `LOG_TAG`, `RESTART_AT=0`).
-- Мир нагрузки: `perf/tools/bots.mjs` генерирует ботов-сотрудников и беседы в БД
-  напрямую (SQL для psql) и HS256-токены ботов (payload как у token.service) в
-  `perf/run/world.json` (git-ignored). Поддерживает два режима (#473): локальный dev
+  - `perf/hybrid-portal-load.js` (+ справочники/multipart-сборщик `perf/lib/hybrid-data.js`, #1432) —
+    гибридный офисный профиль через полный продовый путь `Caddy → Nginx → API/Gateway`
+    (`BASE_URL`, `HOST_HEADER`): реактивные WS-боты (`reactiveRefetch` в `bot-engine.js` —
+    батчевые `unread-summary`/`notifications/summary` и каскад счётчиков после реконнекта),
+    счётчики левой рейки, списки с `ILIKE` и BI-виджеты Главной (`POST /home/widgets/query`),
+    аватарки/304 и детерминированная multipart-загрузка PNG через `sharp`, мутации задач `[k6]`,
+    быстрый и умный поиск с пагинацией 2-й страницы.
+  - `perf/browser-inp-probe.mjs` (#1432) — параллельный браузерный слой (3–5 реальных Chromium
+    через Playwright на фоне k6-шторма): замеряет реальный `INP` (p50/p95/max, бюджет `p95 < 200 мс`),
+    `LCP`, `CLS`, `Long Tasks (>50ms)` и HTTP `5xx`.
+- Мир нагрузки: `perf/tools/bots.mjs` (и шаблон зачистки `perf/tools/cleanup-template.mjs`)
+  генерирует ботов-сотрудников, беседы (включая плотную топологию `EXTRA_CONVS_PER_BOT` с
+  историей сообщений для `UNREAD_BUCKETS_LATERAL`, #1432) и HS256-токены ботов в `perf/run/world.json`
+  (git-ignored, права `0600` без открытого пароля). Поддерживает два режима (#473): локальный dev
   (по паролю админа) и автономный Linux-прод (`ENV_FILE=/srv/nodus/.env`,
   `BOT_PASSWORD=…` — права читаются из `role_permissions`, `argon2id`-хэш считается
-  внутри `nodus_api`, собираются `sampleTaskIds`/`sampleLetterIds`). Вычистка:
-  `perf/run/cleanup.sql` (полная, включая `search_chunks`, `search_documents`,
+  внутри `nodus_api`, собираются `sampleTaskIds`/`sampleLetterIds`/`sampleProjectIds`/`sampleAvatarFileIds`).
+  Вычистка: `perf/run/cleanup.sql` (полная, включая задачи `[k6]%`, `message_attachments`,
+  `file_objects`, `task_views`, `project_views`, `search_chunks`, `search_documents`,
   `search_chat_backfill_state`, `search_queries`, `events`, `event_deliveries`,
   `audit_logs`, `notifications`, `sessions`, `user_roles`). Общий движок бота —
   `perf/lib/bot-engine.js` (engine.io-фрейминг, join по ack, pending-матчинг доставки,
-  опция `realisticText`).
+  опции `realisticText`, `reactiveRefetch`, `BASE_URL`, `HOST_HEADER`).
 - Мониторинг прогонов: `perf/tools/monitor.sh` (CPU/RAM ядра и AI-контейнеров
   `embed`/`rerank`/`ocr`/`stt`, `nvidia-smi`, активные PG-сессии, события/мин,
-  `search_chunks`, длина стрима, pending consumer-группы и очереди BullMQ `nodus:search-embed:*`).
+  `search_chunks`, длина стрима, pending consumer-группы и очереди BullMQ `nodus:search-embed:*`)
+  и `perf/tools/pg-top.sh` (`reset`/`report` — cache hit ratio БД и ТОП-15 SQL из `pg_stat_statements`
+  по `total_exec_time`, `mean_exec_time` и `shared_blks_read`, #1432).
 
 ### Известная ловушка: два consumer'а в группе `nodus:gateway`
 

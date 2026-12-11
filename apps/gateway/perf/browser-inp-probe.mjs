@@ -12,7 +12,7 @@
  * - Ошибки консоли и HTTP 5xx.
  *
  * Запуск:
- *   BASE_URL=https://nodus.passatproekt.by BROWSERS=3 \
+ *   BASE_URL=https://nodus.by BROWSERS=3 \
  *     BOT_PASSWORD='...' WORLD_FILE=apps/gateway/perf/run/world.json \
  *     node apps/gateway/perf/browser-inp-probe.mjs
  */
@@ -25,7 +25,7 @@ function loadPlaywright() {
   for (const candidate of [
     'playwright',
     'playwright-core',
-    '../../../apps/e2e/node_modules/playwright',
+    '../../../tests/e2e/node_modules/@playwright/test',
   ]) {
     try {
       return require(candidate);
@@ -38,7 +38,7 @@ function loadPlaywright() {
   );
 }
 
-const BASE_URL = (process.env.BASE_URL ?? 'https://nodus.passatproekt.by').replace(/\/+$/, '');
+const BASE_URL = (process.env.BASE_URL ?? 'http://127.0.0.1:4173').replace(/\/+$/, '');
 const BROWSERS = Number(process.env.BROWSERS ?? 3);
 const ROUNDS = Number(process.env.ROUNDS ?? 2);
 const INP_P95_BUDGET_MS = Number(process.env.INP_P95_BUDGET_MS ?? 200);

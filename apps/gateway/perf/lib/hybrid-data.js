@@ -5,7 +5,7 @@ import encoding from 'k6/encoding';
  * вынесены из `hybrid-portal-load.js` ради соблюдения лимита I5 (≤ 300 строк).
  */
 
-/** Минимальный валидный 1×1 PNG (68 байт) для проверки multipart + sharp-лимитера. */
+/** Минимальный валидный 1×1 PNG (70 байт) для проверки multipart + sharp-лимитера. */
 export const TINY_PNG_BYTES = encoding.b64decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
   'std',
