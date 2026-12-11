@@ -11,6 +11,7 @@ import {
   MAX_SEARCHABLE_ATTR_VALUE_CHARS,
   extractSearchableAttrsBatch,
 } from './searchable-attrs.helper.js';
+import { CustomFieldRegistryProvider } from './custom-field-registry.provider.js';
 
 /** Создаёт минимальное определение кастомного поля нужного типа для unit-теста. */
 function makeDef(
@@ -166,5 +167,24 @@ describe('extractSearchableAttrsBatch (#1395)', () => {
       expect(attr.value.length).toBeLessThanOrEqual(MAX_SEARCHABLE_ATTR_VALUE_CHARS);
     }
     expect((res?.keywords ?? '').length).toBeLessThanOrEqual(MAX_SEARCHABLE_ATTRS_KEYWORDS_CHARS);
+  });
+
+  it('CustomFieldRegistryProvider.extractSearchableAttrs обрабатывает пустой и непустой батч', async () => {
+    const provider = new CustomFieldRegistryProvider(
+      { list: vi.fn(async () => [{ id: 'f1' }]) } as never,
+      {
+        toDtos: vi.fn(async () => [{ id: 'f1', name: 'Шифр', type: 'text', isCompany: false }]),
+      } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { setContext: vi.fn() } as never,
+      undefined,
+    );
+    expect(await provider.extractSearchableAttrs([])).toEqual([]);
+    expect(await provider.extractSearchableAttrs([{}])).toEqual([{ keywords: '', attrs: [] }]);
+    expect(await provider.extractSearchableAttrs([{ f1: '2053-АР' }])).toEqual([
+      { keywords: '2053-АР', attrs: [{ label: 'Шифр', value: '2053-АР' }] },
+    ]);
   });
 });

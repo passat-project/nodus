@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MentionSuggestionsResponse, SearchResponse } from '@nodus/contracts';
@@ -10,7 +10,8 @@ vi.mock('../api-client.js', () => ({
   api: (...args: unknown[]) => apiMock(...args),
 }));
 
-import { useEntityMentionSearch } from './entity-mentions-api.js';
+import { EntityMentionAutocompletePanel } from './entity-mention-autocomplete.js';
+import { useEntityMentionSearch, type EntityMentionGroup } from './entity-mentions-api.js';
 
 function Harness({ query, projectId }: { query: string; projectId?: string }) {
   const { groups, flat } = useEntityMentionSearch({ query, projectId, maxPerGroup: 4 });
@@ -131,5 +132,134 @@ describe('useEntityMentionSearch — порог 2 символов и matchedAtt
     expect(String(apiMock.mock.calls[0]?.[0])).toContain(
       'boostProjectId=33333333-3333-4333-8333-333333333333',
     );
+  });
+
+  it('EntityMentionAutocompletePanel рендерит 4 группы, matchedAttr, состояния loading/error/empty и выбор', () => {
+    const anchorRef = { current: document.createElement('div') };
+    const onHover = vi.fn();
+    const onPick = vi.fn();
+    const groups: EntityMentionGroup[] = [
+      { kind: 'task', items: [SUGGESTIONS.groups.task[0]!] },
+      {
+        kind: 'letter',
+        items: [
+          {
+            id: '22222222-2222-4222-8222-222222222222',
+            type: 'letter',
+            title: 'Запрос по смете',
+            snippet: '',
+            score: 1,
+            match: 'exact',
+            reasons: ['title'],
+            sourceCreatedAt: '2026-12-01T10:00:00.000Z',
+            meta: {
+              regNumber: 'Вх-2026/9',
+              counterpartyId: null,
+              counterpartyName: 'ООО Строй',
+              direction: 'incoming',
+            },
+          },
+        ],
+      },
+      {
+        kind: 'project',
+        items: [
+          {
+            id: '33333333-3333-4333-8333-333333333333',
+            type: 'project',
+            title: 'ЖК Северный',
+            snippet: '',
+            score: 1,
+            match: 'exact',
+            reasons: ['title'],
+            sourceCreatedAt: '2026-12-01T10:00:00.000Z',
+            meta: { code: '2053', status: 'active' },
+          },
+        ],
+      },
+      {
+        kind: 'project_node',
+        items: [
+          {
+            id: '44444444-4444-4444-8444-444444444444',
+            type: 'project_node',
+            title: 'Раздел КЖ',
+            snippet: '',
+            score: 1,
+            match: 'exact',
+            reasons: ['title'],
+            sourceCreatedAt: '2026-12-01T10:00:00.000Z',
+            matchedAttr: { label: 'Шифр', value: '0431-КЖ' },
+            meta: {
+              projectId: '33333333-3333-4333-8333-333333333333',
+              projectName: 'ЖК Северный',
+              code: '0431-КЖ',
+              kindName: 'Раздел',
+            },
+          },
+        ],
+      },
+    ];
+
+    const { rerender } = render(
+      <EntityMentionAutocompletePanel
+        groups={[]}
+        active={0}
+        isLoading
+        isError={false}
+        onHover={onHover}
+        onPick={onPick}
+        anchorRef={anchorRef as never}
+      />,
+    );
+    expect(screen.getByText(/Поиск/i)).toBeTruthy();
+
+    rerender(
+      <EntityMentionAutocompletePanel
+        groups={[]}
+        active={0}
+        isLoading={false}
+        isError
+        onHover={onHover}
+        onPick={onPick}
+        anchorRef={anchorRef as never}
+      />,
+    );
+    expect(screen.getByText(/Не удалось загрузить/i)).toBeTruthy();
+
+    rerender(
+      <EntityMentionAutocompletePanel
+        groups={[]}
+        active={0}
+        isLoading={false}
+        isError={false}
+        onHover={onHover}
+        onPick={onPick}
+        anchorRef={anchorRef as never}
+      />,
+    );
+    expect(screen.getByText(/Ничего не найдено/i)).toBeTruthy();
+
+    rerender(
+      <EntityMentionAutocompletePanel
+        groups={groups}
+        active={0}
+        isLoading={false}
+        isError={false}
+        onHover={onHover}
+        onPick={onPick}
+        anchorRef={anchorRef as never}
+      />,
+    );
+    expect(screen.getByText('Фундамент корпуса')).toBeTruthy();
+    expect(screen.getByText('Запрос по смете')).toBeTruthy();
+    expect(screen.getByText('ЖК Северный')).toBeTruthy();
+    expect(screen.getByText('Шифр: 0431-КЖ')).toBeTruthy();
+
+    const options = screen.getAllByRole('option');
+    fireEvent.mouseEnter(options[2]!);
+    expect(onHover).toHaveBeenCalledWith(2);
+    fireEvent.mouseDown(options[3]!);
+    expect(onPick).toHaveBeenCalledWith(3);
   });
 });
