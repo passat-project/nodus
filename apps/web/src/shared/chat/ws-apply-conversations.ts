@@ -1,52 +1,230 @@
 import type { InfiniteData, QueryClient } from '@tanstack/react-query';
-import type { ChatMessageReadPayload, ConversationListItem, Paginated } from '@nodus/contracts';
+import type {
+  ChatMessage,
+  ChatMessageReadPayload,
+  ConversationListItem,
+  Paginated,
+} from '@nodus/contracts';
 
+import { api } from '../api-client.js';
 import { chatKeys } from './chat-keys.js';
+import { conversationRowKeys } from './conversation-rows.js';
 
-/** Патчи списка бесед по read-событиям: чужие галки и своё прочтение с
- *  другого устройства (#771) — одна ответственность (I5). */
+/** Патчи списка бесед по read/sent-событиям и защита от гонки рефетча:
+ *  чужие галки, синхронное обновление lastMessage и откат устаревших
+ *  ответов списка (#771, #799, #1403). */
 export { applyOwnReadEvent } from './read-receipt-cache.js';
+
+/** Единое обновление строки беседы во всех кэшах списка (общий, scoped-вкладки
+ *  с поиском/фильтрами, поиск для пикеров и одиночные строки беседы). */
+function updateConversationCaches(
+  queryClient: QueryClient,
+  conversationId: string,
+  mapRow: (conversation: ConversationListItem) => ConversationListItem,
+): void {
+  const patchList = (items: ConversationListItem[]): ConversationListItem[] => {
+    let changed = false;
+    const next = items.map((item) => {
+      if (item.id !== conversationId) return item;
+      const updated = mapRow(item);
+      if (updated !== item) changed = true;
+      return updated;
+    });
+    return changed ? next : items;
+  };
+
+  queryClient.setQueryData<Paginated<ConversationListItem>>(chatKeys.conversations(), (old) => {
+    if (!old) return old;
+    const items = patchList(old.items);
+    return items === old.items ? old : { ...old, items };
+  });
+
+  // Все scoped-вкладки (chats, tasks, letters, all) включая поиск и фильтры (#1403).
+  queryClient.setQueriesData<InfiniteData<Paginated<ConversationListItem>>>(
+    { queryKey: [...chatKeys.conversations(), 'scope'] },
+    (old) => {
+      if (!old) return old;
+      let changed = false;
+      const pages = old.pages.map((page) => {
+        const items = patchList(page.items);
+        if (items !== page.items) changed = true;
+        return items === page.items ? page : { ...page, items };
+      });
+      return changed ? { ...old, pages } : old;
+    },
+  );
+
+  queryClient.setQueriesData<Paginated<ConversationListItem>>(
+    { queryKey: [...chatKeys.conversations(), 'search'] },
+    (old) => {
+      if (!old) return old;
+      const items = patchList(old.items);
+      return items === old.items ? old : { ...old, items };
+    },
+  );
+
+  for (const key of conversationRowKeys(queryClient, conversationId)) {
+    queryClient.setQueryData<ConversationListItem>(key, (old) => (old ? mapRow(old) : old));
+  }
+}
 
 /** Патч списка бесед после чужой квитанции (#799): у СВОЕГО последнего
  *  сообщения, покрытого upToSeq и ещё не прочитанного, выставляем readAt —
  *  галка в строке списка становится «прочитано» без рефетча. readAt — момент
- *  ПЕРВОГО прочитавшего (канон #102): уже заполненную метку не трогаем.
- *  Патч живёт в ОБОИХ формах кэша списка: обычный Paginated и infinite-вкладки
- *  scoped (#252). Вынесен из `ws-apply.ts` отдельной ответственностью (I5). */
+ *  ПЕРВОГО прочитавшего (канон #102): уже заполненную метку не трогаем. */
 export function patchConversationReadAt(
   queryClient: QueryClient,
   payload: Pick<ChatMessageReadPayload, 'conversationId' | 'upToSeq' | 'readAt'>,
   meId: string | null,
 ): void {
   const { conversationId, upToSeq, readAt } = payload;
-  const patchItems = (items: ConversationListItem[]): ConversationListItem[] =>
-    items.map((conversation) => {
-      if (conversation.id !== conversationId) return conversation;
-      const last = conversation.lastMessage;
-      if (
-        last === null ||
-        last.author.id !== meId ||
-        last.deletedAt !== null ||
-        last.seq > upToSeq ||
-        last.readAt !== null
-      ) {
-        return conversation;
-      }
-      return { ...conversation, lastMessage: { ...last, readAt } };
-    });
-  queryClient.setQueryData<Paginated<ConversationListItem>>(chatKeys.conversations(), (old) =>
-    old ? { ...old, items: patchItems(old.items) } : old,
-  );
-  for (const scope of ['chats', 'entities'] as const) {
-    queryClient.setQueryData<InfiniteData<Paginated<ConversationListItem>>>(
-      chatKeys.scoped(scope),
-      (old) =>
-        old
-          ? {
-              ...old,
-              pages: old.pages.map((page) => ({ ...page, items: patchItems(page.items) })),
-            }
-          : old,
-    );
+  updateConversationCaches(queryClient, conversationId, (conversation) => {
+    const last = conversation.lastMessage;
+    if (
+      last === null ||
+      last.author.id !== meId ||
+      last.deletedAt !== null ||
+      last.seq > upToSeq ||
+      last.readAt !== null
+    ) {
+      return conversation;
+    }
+    return { ...conversation, lastMessage: { ...last, readAt } };
+  });
+}
+
+/** Синхронный патч lastMessage в кэшах списка бесед при отправке/получении
+ *  корневого сообщения (#1403): устраняет окно гонки, пока рефетч списка
+ *  ещё не завершился, чтобы квитанция chat.message_read нашла актуальный seq. */
+export function patchConversationLastMessage(
+  queryClient: QueryClient,
+  conversationId: string,
+  message: ChatMessage,
+): void {
+  if (message.threadRootId !== null) return;
+  updateConversationCaches(queryClient, conversationId, (conversation) => {
+    const last = conversation.lastMessage;
+    if (last !== null && last.seq > message.seq) return conversation;
+    if (last !== null && last.seq === message.seq) {
+      // Не откатываем readAt, если локально уже известно о прочтении (и сообщение не редактировалось).
+      const keepReadAt =
+        last.readAt !== null && message.readAt === null && last.editedAt === message.editedAt;
+      if (keepReadAt) return conversation;
+      if (last.readAt === message.readAt && last.editedAt === message.editedAt) return conversation;
+      return { ...conversation, lastMessage: message };
+    }
+    const lastActivityAt =
+      conversation.lastActivityAt === null || message.createdAt > conversation.lastActivityAt
+        ? message.createdAt
+        : conversation.lastActivityAt;
+    return { ...conversation, lastMessage: message, lastActivityAt };
+  });
+}
+
+/** Защита от перезатирания более свежего lastMessage / readAt устаревшим
+ *  HTTP-ответом списка бесед (#1403): если за время полёта запроса кэш
+ *  получил более новый seq или WS-квитанцию прочтения, сохраняем их. */
+export function mergeStaleConversationPage(
+  queryClient: QueryClient,
+  queryKey: readonly unknown[],
+  incoming: Paginated<ConversationListItem>,
+): Paginated<ConversationListItem> {
+  const cachedById = collectCachedConversations(queryClient, queryKey);
+  if (cachedById.size === 0) return incoming;
+  let changed = false;
+  const items = incoming.items.map((row) => {
+    const cached = cachedById.get(row.id);
+    if (!cached?.lastMessage) return row;
+    const cachedLast = cached.lastMessage;
+    const incomingLast = row.lastMessage;
+    if (!incomingLast || cachedLast.seq > incomingLast.seq) {
+      changed = true;
+      const lastActivityAt =
+        cached.lastActivityAt !== null &&
+        (row.lastActivityAt === null || cached.lastActivityAt > row.lastActivityAt)
+          ? cached.lastActivityAt
+          : row.lastActivityAt;
+      return { ...row, lastMessage: cachedLast, lastActivityAt };
+    }
+    if (
+      cachedLast.seq === incomingLast.seq &&
+      cachedLast.readAt !== null &&
+      incomingLast.readAt === null &&
+      cachedLast.editedAt === incomingLast.editedAt
+    ) {
+      changed = true;
+      return { ...row, lastMessage: { ...incomingLast, readAt: cachedLast.readAt } };
+    }
+    return row;
+  });
+  return changed ? { ...incoming, items } : incoming;
+}
+
+/** Сбор уже закэшированных строк бесед для сравнения свежести при рефетче. */
+function collectCachedConversations(
+  queryClient: QueryClient,
+  queryKey: readonly unknown[],
+): Map<string, ConversationListItem> {
+  const byId = new Map<string, ConversationListItem>();
+  const addItems = (items: readonly ConversationListItem[] | undefined) => {
+    if (!items) return;
+    for (const item of items) byId.set(item.id, item);
+  };
+  const direct = queryClient.getQueryData<
+    Paginated<ConversationListItem> | InfiniteData<Paginated<ConversationListItem>>
+  >(queryKey);
+  if (direct) {
+    if ('pages' in direct) {
+      for (const page of direct.pages) addItems(page.items);
+    } else if ('items' in direct) {
+      addItems(direct.items);
+    }
   }
+  const base = queryClient.getQueryData<Paginated<ConversationListItem>>(chatKeys.conversations());
+  addItems(base?.items);
+  return byId;
+}
+
+/** Поиск UserRef читателя/реагировавшего в закэшированных списках бесед (#124, #1403). */
+export function readerRefFromCache(
+  queryClient: QueryClient,
+  conversationId: string,
+  userId: string,
+): ConversationListItem['membersPreview'][number] | null {
+  const list = queryClient.getQueryData<Paginated<ConversationListItem>>(chatKeys.conversations());
+  const fromList = list?.items.find((item) => item.id === conversationId);
+  const fromListRef = fromList?.membersPreview.find((ref) => ref.id === userId);
+  if (fromListRef) return fromListRef;
+
+  for (const query of queryClient
+    .getQueryCache()
+    .findAll({ queryKey: [...chatKeys.conversations(), 'scope'] })) {
+    const data = query.state.data as InfiniteData<Paginated<ConversationListItem>> | undefined;
+    for (const page of data?.pages ?? []) {
+      const ref = page.items
+        .find((item) => item.id === conversationId)
+        ?.membersPreview.find((m) => m.id === userId);
+      if (ref) return ref;
+    }
+  }
+
+  for (const key of conversationRowKeys(queryClient, conversationId)) {
+    const single = queryClient.getQueryData<ConversationListItem>(key);
+    const ref = single?.membersPreview.find((m) => m.id === userId);
+    if (ref) return ref;
+  }
+  return null;
+}
+
+/** Загрузка страницы списка бесед с защитой от гонки рефетча (#1403). */
+export async function fetchSafeConversationPage(
+  queryClient: QueryClient,
+  queryKey: readonly unknown[],
+  url: string,
+): Promise<Paginated<ConversationListItem>> {
+  return mergeStaleConversationPage(
+    queryClient,
+    queryKey,
+    await api<Paginated<ConversationListItem>>(url),
+  );
 }
