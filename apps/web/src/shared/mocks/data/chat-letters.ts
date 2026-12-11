@@ -47,7 +47,7 @@ export const rawLetterConversations: RawConversation[] = [
       regNumber: 'Вх-2026/115',
       subject: 'Замечания по разделу КЖ главного корпуса (этап 0359)',
       type: {
-        id: 'lt-in',
+        id: '00000000-0000-4000-8000-000000002001',
         code: 'incoming',
         category: 'letter',
         name: 'Входящее',
@@ -75,7 +75,7 @@ export const rawLetterConversations: RawConversation[] = [
       regNumber: 'Вх-2026/109',
       subject: 'О согласовании изменений в проектную документацию (корпус Б)',
       type: {
-        id: 'lt-out',
+        id: '00000000-0000-4000-8000-000000002002',
         code: 'approval',
         category: 'letter',
         name: 'Согласование',
@@ -99,7 +99,7 @@ export const rawLetterConversations: RawConversation[] = [
       regNumber: 'Вх-2026/112',
       subject: 'Счёт-фактура № 418 за сентябрь 2026 года',
       type: {
-        id: 'lt-fin',
+        id: '00000000-0000-4000-8000-000000002003',
         code: 'finance',
         category: 'letter',
         name: 'Финансы',

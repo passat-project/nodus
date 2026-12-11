@@ -156,7 +156,7 @@ const rawConversations: RawDemoConversation[] = [
       number: 105,
       title: 'Подготовить ответ заказчику по замечаниям',
       type: {
-        id: 'tt-1',
+        id: '00000000-0000-4000-8000-000000001001',
         code: 'assignment',
         category: 'task',
         name: 'Поручение',
@@ -181,7 +181,7 @@ const rawConversations: RawDemoConversation[] = [
       number: 102,
       title: 'Разработать модель 3D по облаку точек',
       type: {
-        id: 'tt-2',
+        id: '00000000-0000-4000-8000-000000001002',
         code: 'design',
         category: 'task',
         name: 'Проектирование',

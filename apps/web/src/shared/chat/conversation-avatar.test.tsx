@@ -172,7 +172,7 @@ describe('ConversationAvatar — фото собеседника в личном
             number: 105,
             title: 'Разработать модель 3D',
             type: {
-              id: 'tt-1',
+              id: '00000000-0000-4000-8000-000000001001',
               code: 'design',
               category: 'task',
               name: 'Проектирование',
@@ -199,7 +199,7 @@ describe('ConversationAvatar — фото собеседника в личном
             regNumber: 'Вх-2026/115',
             subject: 'Замечания по разделу КЖ',
             type: {
-              id: 'lt-1',
+              id: '00000000-0000-4000-8000-000000002001',
               code: 'incoming',
               category: 'letter',
               name: 'Входящее',

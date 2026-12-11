@@ -179,7 +179,7 @@ export const rawProjectSpaceConversations: RawDemoConversation[] = [
       number: 112,
       title: 'Проверить узлы примыкания витражей к перекрытию',
       type: {
-        id: 'tt-3',
+        id: '00000000-0000-4000-8000-000000001003',
         code: 'control',
         category: 'task',
         name: 'Контроль',
@@ -201,7 +201,7 @@ export const rawProjectSpaceConversations: RawDemoConversation[] = [
       number: 104,
       title: 'Выгрузить сводный реестр замечаний экспертизы',
       type: {
-        id: 'tt-4',
+        id: '00000000-0000-4000-8000-000000001004',
         code: 'docs',
         category: 'task',
         name: 'Документация',
