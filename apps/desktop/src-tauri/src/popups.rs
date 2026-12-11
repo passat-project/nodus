@@ -814,6 +814,10 @@ pub fn popup_submit_reply(
     Ok(())
 }
 
+// Восемь параметров — это IPC-контракт `invoke('popup_open', {...})` из окна
+// попапа (#1416): каждая цель — отдельный именованный аргумент. Свёртка в
+// структуру изменила бы контракт фронта; линт выключен осознанно.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub fn popup_open(
     app: AppHandle,
@@ -857,16 +861,12 @@ pub fn popup_open(
     };
     crate::show_main(&app);
     match target {
-        OpenTarget::Letter(id) => bridge::push_to_portal(
-            &app,
-            "open-letter",
-            &serde_json::json!({ "letterId": id }),
-        ),
-        OpenTarget::Task(id) => bridge::push_to_portal(
-            &app,
-            "open-task",
-            &serde_json::json!({ "taskId": id }),
-        ),
+        OpenTarget::Letter(id) => {
+            bridge::push_to_portal(&app, "open-letter", &serde_json::json!({ "letterId": id }))
+        }
+        OpenTarget::Task(id) => {
+            bridge::push_to_portal(&app, "open-task", &serde_json::json!({ "taskId": id }))
+        }
         OpenTarget::Project(id) => bridge::push_to_portal(
             &app,
             "open-project",
