@@ -86,6 +86,9 @@ function MobileProjectsTabList({
     <ProjectList
       projects={projects}
       isLoading={query.isLoading}
+      hasNextPage={query.hasNextPage}
+      isFetchingNextPage={query.isFetchingNextPage}
+      onLoadMore={() => void query.fetchNextPage()}
       activeProjectId={activeProjectId}
       includeClosed={includeClosed}
       searching={false}

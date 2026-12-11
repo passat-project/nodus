@@ -68,6 +68,8 @@ export interface SendInTxParams {
   everMentioned: string[];
   confidential: boolean;
   skipOcr: boolean;
+  /** Можно ли рассылать `chat.project_activity` на весь состав проекта (false для restricted задач / черновиков писем). */
+  broadcastProjectActivity?: boolean;
 }
 
 /** Результат транзакционной отправки с сырой строкой и ссылкой на задачу/письмо. */
@@ -248,14 +250,25 @@ export async function executeSendInTx(
     mentionMatches,
     payloadMessage,
   });
-  if (conversation.projectId && !confidential && typeof deps.projectChat?.roster === 'function') {
-    const roster = await deps.projectChat.roster(conversation.projectId, tx);
-    if (roster) {
+  if (conversation.projectId && !confidential) {
+    let audience: string[] | null = null;
+    if (
+      params.broadcastProjectActivity !== false &&
+      typeof deps.projectChat?.roster === 'function'
+    ) {
+      const roster = await deps.projectChat.roster(conversation.projectId, tx);
+      if (roster) audience = [roster.managerId, ...roster.memberIds];
+    } else if (params.broadcastProjectActivity === false) {
+      // Незарегистрированное письмо или задача ограниченного типа: уведомляем
+      // только фактических участников беседы без раскрытия факта активности посторонним (#456).
+      audience = members.map((member) => member.userId);
+    }
+    if (audience && audience.length > 0) {
       await emitProjectActivityEvent(deps.eventBus, tx, {
         projectId: conversation.projectId,
         conversationId,
         actorId: userId,
-        audience: [roster.managerId, ...roster.memberIds],
+        audience,
       });
     }
   }

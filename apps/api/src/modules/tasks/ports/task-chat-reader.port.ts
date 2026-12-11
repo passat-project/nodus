@@ -86,6 +86,13 @@ export interface TaskChatReader {
   /** Батч метаданных задач для карточек «Ленты» проекта (#456). */
   taskFeedMeta?(taskIds: readonly string[]): Promise<TaskFeedMeta[]>;
 
+  /**
+   * Возвращает `true`, только если задача жива, не конфиденциальна и её тип не
+   * ограничен (`restricted`): безопасно ли рассылать `chat.project_activity` всему
+   * составу проекта (#456).
+   */
+  isPublicToProject?(taskId: string): Promise<boolean>;
+
   /** Добавляет участника проекта наблюдателем открытой неконфиденциальной задачи (`POST /join`, #456). */
   joinAsObserver?(
     taskId: string,

@@ -93,7 +93,9 @@ export function ProjectFeedCardView({
   onToggleDiscussion: (card: ProjectFeedCard) => void;
 }) {
   const surface = messageSurface(false);
-  const showUnread = card.isMember && card.following && hasAnyUnread(card.unread);
+  // Сервер уже обнуляет `normal`/`quiet` для неотслеживаемых папок (`following=false`),
+  // оставляя `urgent` (молния) и `important` (@упоминания/ответы) видимыми на карточке.
+  const showUnread = card.isMember && hasAnyUnread(card.unread);
   const flashing = useFlashStore((s) => s.messageId === card.id);
 
   return (

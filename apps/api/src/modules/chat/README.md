@@ -1,6 +1,6 @@
 # Модуль chat (M6, #58)
 
-Беседы (direct/group/project_channel/task/letter), сообщения, треды, реакции,
+Беседы (direct/group/project_channel/project_chat/project_node/task/letter), сообщения, треды, реакции,
 закрепы, прочитанность, пересылка. REST-контур под готовый контракт UI
 (`packages/contracts/src/chat/chat.schemas.ts`). Поиск бесед (`GET /chat/conversations?search=`)
 классифицирует строки в `searchMatch` (`direct` — личный чат с найденным сотрудником
@@ -208,7 +208,7 @@ SET last_seq = last_seq + n RETURNING` в транзакции отправки 
   атомарное условие в UPDATE + своё событие, в той же транзакции.
   **Модерация #245**: чужое сообщение удаляют админ/владелец беседы и
   глобальный модератор портала (право `chat.moderate`, роль `moderator` в
-  сиде) — только в `group`/`project_channel`; проверка в транзакции
+  сиде) — только в `group`/`project_channel`/`project_chat`/`project_node`; проверка в транзакции
   (`messages-delete.policy.ts`), чужое удаление — детальная аудит-запись
   `chat.message_moderated_delete` поверх route-аудита. След — тот же #163,
   второй механики нет.

@@ -1,10 +1,15 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { TASK_EVENTS, type TaskRef } from '@nodus/contracts';
 
+import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
+import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../../workflows/ports/process-catalog-reader.port.js';
 import { actorRoles, taskAccess } from '../access/task-access.js';
 import { TaskDecidersRepository } from '../access/task-deciders.repository.js';
 import { TaskDeciders } from '../access/task-deciders.service.js';
@@ -24,6 +29,7 @@ export class TaskChatReaderProvider implements TaskChatReader {
     @Optional() private readonly prisma?: PrismaService,
     @Optional() private readonly eventBus?: EventBus,
     @Optional() private readonly flags?: FeatureFlagService,
+    @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
   ) {}
 
   async roster(taskId: string): Promise<TaskChatRoster | null> {
@@ -172,38 +178,51 @@ export class TaskChatReaderProvider implements TaskChatReader {
     }));
   }
 
+  async isPublicToProject(taskId: string): Promise<boolean> {
+    if (!this.prisma) return false;
+    const row = await this.prisma.task.findUnique({
+      where: { id: taskId },
+      select: { confidential: true, deletedAt: true, typeId: true },
+    });
+    if (!row || row.deletedAt !== null || row.confidential) return false;
+    if (!this.catalog?.restrictedTaskTypeIds) return false;
+    const restricted = await this.catalog.restrictedTaskTypeIds();
+    return !restricted.includes(row.typeId);
+  }
+
   async joinAsObserver(
     taskId: string,
     actor: { id: string; permissions: readonly string[] },
   ): Promise<'joined' | 'already_member' | 'forbidden'> {
     if (!this.prisma) return 'forbidden';
     if (this.flags && !(await this.flags.isEnabled('tasks'))) return 'forbidden';
-    const task = await this.prisma.task.findUnique({
-      where: { id: taskId },
-      select: {
-        id: true,
-        projectId: true,
-        creatorId: true,
-        assigneeId: true,
-        confidential: true,
-        systemState: true,
-        deletedAt: true,
-        participants: { select: { userId: true } },
-      },
-    });
-    if (!task || task.deletedAt !== null || task.confidential) return 'forbidden';
-    if (
-      task.creatorId === actor.id ||
-      task.assigneeId === actor.id ||
-      task.participants.some((p) => p.userId === actor.id)
-    ) {
-      return 'already_member';
-    }
-    if (task.systemState === 'closed') return 'forbidden';
     const viewer = await this.viewers.resolve(actor);
     const visible = await this.reads.isVisible(taskId, visibleTasksWhere(viewer, 'all'));
     if (!visible) return 'forbidden';
-    await this.prisma.$transaction(async (tx) => {
+    // Блокируем строку задачи `FOR UPDATE`, чтобы исключить TOCTOU при параллельном
+    // включении `confidential`, закрытии или удалении задачи (#456).
+    return this.prisma.$transaction(async (tx) => {
+      const [locked] = await tx.$queryRaw<
+        {
+          creator_id: string;
+          assignee_id: string;
+          confidential: boolean;
+          system_state: string;
+          deleted_at: Date | null;
+        }[]
+      >(Prisma.sql`
+        SELECT creator_id, assignee_id, confidential, system_state, deleted_at
+        FROM tasks WHERE id = ${taskId}::uuid FOR UPDATE
+      `);
+      if (!locked || locked.deleted_at !== null || locked.confidential) return 'forbidden';
+      const existing = await tx.taskParticipant.findUnique({
+        where: { taskId_userId: { taskId, userId: actor.id } },
+        select: { userId: true },
+      });
+      if (locked.creator_id === actor.id || locked.assignee_id === actor.id || existing) {
+        return 'already_member';
+      }
+      if (locked.system_state === 'closed') return 'forbidden';
       await tx.taskParticipant.upsert({
         where: { taskId_userId: { taskId, userId: actor.id } },
         create: { taskId, userId: actor.id, role: 'observer', muted: false },
@@ -217,7 +236,7 @@ export class TaskChatReaderProvider implements TaskChatReader {
           { actorId: actor.id, aggregateType: 'task', aggregateId: taskId },
         );
       }
+      return 'joined';
     });
-    return 'joined';
   }
 }

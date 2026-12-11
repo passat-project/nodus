@@ -1,5 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { CORRESPONDENCE_EVENTS, Permission, type LetterRef } from '@nodus/contracts';
+import { Permission, type LetterRef } from '@nodus/contracts';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
@@ -11,6 +11,7 @@ import {
 } from '../../../core/ports/role-membership.port.js';
 import { canInviteLetterParticipants, canViewLetter } from '../access/letter-access.js';
 import { LettersRepository } from '../letters/letters.repository.js';
+import { joinLetterAsObserverTx, loadLetterFeedMeta } from './letter-chat-feed.helper.js';
 import type {
   LetterChatReader,
   LetterChatRoster,
@@ -231,38 +232,17 @@ export class LetterChatReaderProvider implements LetterChatReader {
   }
 
   async letterFeedMeta(letterIds: readonly string[]): Promise<LetterFeedMeta[]> {
-    const unique = [...new Set(letterIds)];
-    if (!this.prisma || unique.length === 0) return [];
-    const rows = await this.prisma.letter.findMany({
-      where: { id: { in: unique }, deletedAt: null },
-      select: {
-        id: true,
-        regNumber: true,
-        subject: true,
-        stageId: true,
-        systemState: true,
-        confidential: true,
-        registeredAt: true,
-      },
+    if (!this.prisma) return [];
+    return loadLetterFeedMeta(this.prisma, letterIds);
+  }
+
+  async isPublicToProject(letterId: string): Promise<boolean> {
+    if (!this.prisma) return false;
+    const row = await this.prisma.letter.findUnique({
+      where: { id: letterId },
+      select: { confidential: true, deletedAt: true, registeredAt: true },
     });
-    const stageIds = [...new Set(rows.map((r) => r.stageId))];
-    const stages =
-      stageIds.length > 0
-        ? await this.prisma.workflowStage.findMany({
-            where: { id: { in: stageIds } },
-            select: { id: true, name: true },
-          })
-        : [];
-    const stageMap = new Map(stages.map((s) => [s.id, s.name]));
-    return rows.map((r) => ({
-      id: r.id,
-      regNumber: r.regNumber,
-      subject: r.subject,
-      statusName: stageMap.get(r.stageId) ?? null,
-      closed: r.systemState === 'closed',
-      confidential: r.confidential,
-      registered: r.registeredAt !== null,
-    }));
+    return Boolean(row && row.deletedAt === null && !row.confidential && row.registeredAt !== null);
   }
 
   async joinAsObserver(
@@ -272,36 +252,21 @@ export class LetterChatReaderProvider implements LetterChatReader {
     if (!this.prisma) return 'forbidden';
     if (this.flags && !(await this.flags.isEnabled('correspondence'))) return 'forbidden';
     const row = await this.letters.findDetailById(letterId);
-    if (!row || row.deletedAt !== null || row.confidential || row.registeredAt === null) {
+    if (
+      !row ||
+      row.deletedAt !== null ||
+      row.confidential ||
+      row.registeredAt === null ||
+      row.systemState === 'closed'
+    ) {
       return 'forbidden';
     }
     const existing = await this.letters.participants(letterId);
     const participantIds = new Set(existing.map((p) => p.userId));
-    if (
-      row.addresseeId === viewer.id ||
-      row.executorId === viewer.id ||
-      row.resolverId === viewer.id ||
-      row.createdBy === viewer.id ||
-      participantIds.has(viewer.id)
-    ) {
-      return 'already_member';
-    }
     if (!canViewLetter(viewer, row, participantIds)) return 'forbidden';
-    await this.prisma.$transaction(async (tx) => {
-      await tx.letterParticipant.upsert({
-        where: { letterId_userId_role: { letterId, userId: viewer.id, role: 'participant' } },
-        create: { letterId, userId: viewer.id, role: 'participant' },
-        update: {},
-      });
-      if (this.eventBus) {
-        await this.eventBus.emit(
-          tx,
-          CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
-          { letterId, addedUserIds: [viewer.id], removedUserIds: [] },
-          { actorId: viewer.id, aggregateType: 'letter', aggregateId: letterId },
-        );
-      }
-    });
-    return 'joined';
+    // Под строчным замком `FOR UPDATE` перепроверяем статусы письма и добавляем `role: 'observer'`.
+    return this.prisma.$transaction((tx) =>
+      joinLetterAsObserverTx(tx, letterId, viewer.id, this.eventBus),
+    );
   }
 }

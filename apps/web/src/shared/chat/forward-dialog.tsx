@@ -156,9 +156,9 @@ function ForwardBody({ request, onDone }: { request: ForwardRequest; onDone: () 
         return;
       }
       if (route === 'navigate-chat') {
-        // Вкладка — по типу получателя (#1062): пересылка в чат задачи ведёт
-        // на «Чаты задач и писем», в личный — на «Чаты» (параметр снимается).
-        const tabSearch = messengerTabSearch(conversation.type);
+        // Вкладка — по типу получателя и привязке к проекту (#1062, #456): проектные каналы
+        // живут в «Проектах», ручные каналы и личка — в «Чатах», задачи/письма — в своих вкладках.
+        const tabSearch = messengerTabSearch(conversation.type, Boolean(conversation.project));
         void navigate({
           to: '/chat/$conversationId',
           params: { conversationId: conversation.id },

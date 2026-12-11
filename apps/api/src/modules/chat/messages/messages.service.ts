@@ -34,7 +34,10 @@ import {
 } from '../conversations/conversations.repository.js';
 import { ConversationMembersRepository } from '../conversations/conversation-members.repository.js';
 import { ConversationDraftsRepository } from '../conversations/conversation-drafts.repository.js';
-import { checkProjectFeedAccess } from '../conversations/project-feed-access.helper.js';
+import {
+  canBroadcastProjectActivity,
+  checkProjectFeedAccess,
+} from '../conversations/project-feed-access.helper.js';
 import {
   LETTER_CHAT_READER,
   type LetterChatReader,
@@ -331,6 +334,13 @@ export class MessagesService {
       this.taskChat,
       conversationId,
     );
+    const broadcastProjectActivity = await canBroadcastProjectActivity(
+      this.conversations,
+      this.letterChat,
+      this.taskChat,
+      conversationId,
+      confidential,
+    );
     const skipOcr = body.poll || (body.attachmentIds?.length ?? 0) === 0 ? false : confidential;
     const txResult = await this.txRunner.run((tx) =>
       this.sendInTx(tx, {
@@ -342,6 +352,7 @@ export class MessagesService {
         everMentioned,
         confidential,
         skipOcr,
+        broadcastProjectActivity,
       }),
     );
     return this.runPostSendEffects(actor, conversationId, body, txResult);

@@ -212,8 +212,10 @@ export function MessengerBody({
             projectsLoading={projectsQuery.isLoading}
             tabItems={tabItems}
             tabLoading={tabQuery.isLoading}
-            hasNextPage={tabQuery.hasNextPage}
-            isFetchingNextPage={tabQuery.isFetchingNextPage}
+            hasNextPage={isProjectsTab ? projectsQuery.hasNextPage : tabQuery.hasNextPage}
+            isFetchingNextPage={
+              isProjectsTab ? projectsQuery.isFetchingNextPage : tabQuery.isFetchingNextPage
+            }
             peopleMatches={peopleMatches}
             createKind={createKind}
             onQueryChange={setQuery}
@@ -223,7 +225,9 @@ export function MessengerBody({
             onRevealAndOpen={(conv) => void revealAndOpen(conv)}
             onOpenDirectChat={(uid) => void openDirectChat(uid)}
             onSelectProject={(project) => setSelectedProjectId(project.id)}
-            onLoadMore={() => void tabQuery.fetchNextPage()}
+            onLoadMore={() =>
+              void (isProjectsTab ? projectsQuery.fetchNextPage() : tabQuery.fetchNextPage())
+            }
             onCreateKindChange={setCreateKind}
           />
         ) : null}

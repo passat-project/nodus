@@ -29,7 +29,10 @@ export interface ProjectFeedAccessDeps {
   conversations: Pick<ConversationsRepository, 'findTypeAndPermissions'>;
   projects?: Pick<ProjectChatReader, 'canView' | 'roster'>;
   taskChat?: Pick<TaskChatReader, 'confidentialTaskIds' | 'canView' | 'projectIdAndClosed'>;
-  letterChat?: Pick<LetterChatReader, 'textDeniedLetterIds' | 'canView' | 'letterFeedMeta'>;
+  letterChat?: Pick<
+    LetterChatReader,
+    'textDeniedLetterIds' | 'canView' | 'projectIdAndClosed' | 'letterFeedMeta'
+  >;
 }
 
 /**
@@ -66,9 +69,10 @@ export async function checkProjectFeedAccess(
       return { allowed: false, canJoin: false };
     }
     const entity = await deps.taskChat.projectIdAndClosed?.(conv.taskId);
+    if (!entity || entity.projectId !== conv.projectId) return { allowed: false, canJoin: false };
     return {
       allowed: true,
-      canJoin: !(entity?.closed ?? false),
+      canJoin: !entity.closed,
       entityType: 'task',
       entityId: conv.taskId,
     };
@@ -81,10 +85,12 @@ export async function checkProjectFeedAccess(
     if (!(await deps.letterChat.canView(conv.letterId, actor))) {
       return { allowed: false, canJoin: false };
     }
+    const entity = await deps.letterChat.projectIdAndClosed?.(conv.letterId);
+    if (!entity || entity.projectId !== conv.projectId) return { allowed: false, canJoin: false };
     const [meta] = (await deps.letterChat.letterFeedMeta?.([conv.letterId])) ?? [];
     return {
       allowed: true,
-      canJoin: Boolean(meta && !meta.closed && meta.registered),
+      canJoin: Boolean(meta && !entity.closed && !meta.closed && meta.registered),
       entityType: 'letter',
       entityId: conv.letterId,
     };
@@ -189,4 +195,34 @@ export async function loadReadableConversationRow(
   }
   if (!row) throw DomainException.notFound('Conversation not found');
   return { row, viewerId };
+}
+
+/**
+ * Определяет, можно ли рассылать `chat.project_activity` на весь `roster` проекта
+ * или только участникам беседы (#456): незарегистрированные письма и задачи
+ * ограниченных типов (`restricted`) не должны раскрывать факт активности посторонним.
+ */
+export async function canBroadcastProjectActivity(
+  conversations: Partial<Pick<ConversationsRepository, 'findLetterId' | 'findTaskId'>>,
+  letterChat: Pick<LetterChatReader, 'isPublicToProject'> | undefined,
+  taskChat: Pick<TaskChatReader, 'isPublicToProject'> | undefined,
+  conversationId: string,
+  confidential: boolean,
+): Promise<boolean> {
+  if (confidential) return false;
+  if (typeof conversations.findLetterId === 'function') {
+    const letterId = await conversations.findLetterId(conversationId);
+    if (letterId) {
+      return Boolean(
+        letterChat?.isPublicToProject && (await letterChat.isPublicToProject(letterId)),
+      );
+    }
+  }
+  if (typeof conversations.findTaskId === 'function') {
+    const taskId = await conversations.findTaskId(conversationId);
+    if (taskId) {
+      return Boolean(taskChat?.isPublicToProject && (await taskChat.isPublicToProject(taskId)));
+    }
+  }
+  return true;
 }

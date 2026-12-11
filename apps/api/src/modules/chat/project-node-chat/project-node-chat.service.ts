@@ -58,22 +58,33 @@ export class ProjectNodeChatService {
     nodeId: string,
     actor: ProjectNodeChatActor,
   ): Promise<ProjectNodeConversationResult> {
-    const roster = await this.requireProjectMember(projectId, actor);
+    await this.requireProjectMember(projectId, actor);
     const node = await this.projects.nodeInfo?.(projectId, nodeId);
     if (!node) throw DomainException.notFound('Project node not found');
 
     const conversationId = await this.repo.findByNode(nodeId);
     if (!conversationId) return { conversation: null, node };
 
-    // Лениво добавляем участника проекта в существующую беседу папки с `following=false`.
-    await this.txRunner.run((tx) =>
-      this.repo.addMembers(
+    // Лениво добавляем участника проекта в существующую беседу папки с `following=false`
+    // под замком структуры и повторной проверкой `roster` (защита от TOCTOU при
+    // параллельном `open → secret` или исключении участника).
+    await this.txRunner.run(async (tx) => {
+      const locked = await this.projects.lockNodeStructureForChat?.(projectId, tx);
+      if (!locked) throw DomainException.notFound('Project not found');
+      const freshRoster = await this.projects.roster(projectId, tx);
+      if (
+        !freshRoster ||
+        (freshRoster.managerId !== actor.id && !freshRoster.memberIds.includes(actor.id))
+      ) {
+        throw DomainException.notFound('Project not found');
+      }
+      await this.repo.addMembers(
         tx,
         conversationId,
-        [{ userId: actor.id, role: actor.id === roster.managerId ? 'owner' : 'member' }],
+        [{ userId: actor.id, role: actor.id === freshRoster.managerId ? 'owner' : 'member' }],
         false,
-      ),
-    );
+      );
+    });
     const conversation = await this.conversations.item(conversationId, actor);
     return { conversation, node };
   }

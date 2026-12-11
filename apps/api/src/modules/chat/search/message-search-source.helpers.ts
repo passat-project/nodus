@@ -48,11 +48,16 @@ export interface ParentPrivacySets {
   deniedFileIds: ReadonlySet<string>;
 }
 
-/** Проверяет, должна ли беседа считаться конфиденциальной fail-closed (неизвестный тип или битая связка, ADR-0050). */
+/**
+ * Проверяет, должна ли беседа считаться конфиденциальной fail-closed (неизвестный
+ * тип, битая связка или проектные типы `project_chat`/`project_node`, чья
+ * индексация с учётом секретных проектов вынесена в #1269, ADR-0050, #456).
+ */
 export function isFailClosedConversation(
   conv: { type: string; letterId: string | null; taskId: string | null } | null | undefined,
 ): boolean {
   if (!conv || !ALLOWED_CHAT_CONVERSATION_TYPES.has(conv.type)) return true;
+  if (conv.type === 'project_chat' || conv.type === 'project_node') return true;
   if (conv.type === 'letter' && !conv.letterId) return true;
   if (conv.type === 'task' && !conv.taskId) return true;
   return false;

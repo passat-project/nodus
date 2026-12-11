@@ -74,6 +74,4 @@ export const projectSpaceChatStrings = {
   /** Срочный и тихий индикаторы непрочитанных (`urgent` молния / `quiet` точка). */
   urgentUnreadHint: 'Есть срочное сообщение',
   quietUnreadHint: 'Есть тихие непрочитанные',
-  /** Ошибка 409 при удалении папки с перепиской. */
-  nodeHasMessagesError: 'Нельзя удалить папку — в её чате есть сообщения',
 } as const;

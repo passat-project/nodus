@@ -116,7 +116,7 @@ export function ProjectFeed({
   });
 
   const unreadCards = useMemo(
-    () => cards.filter((c) => c.isMember && c.following && hasAnyUnread(c.unread)),
+    () => cards.filter((c) => c.isMember && hasAnyUnread(c.unread)),
     [cards],
   );
   const urgentUnreadCount = useMemo(

@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ui, type ConversationListItem, type ProjectNodeChatRef } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Empty, EmptyDescription, EmptyTitle } from '@nodus/ui/components/empty';
+import { toast } from 'sonner';
 
 import { useProjectStructure } from '../../../../shared/api/project-structure.js';
 import { ChatComposer } from '../../../../shared/chat/chat-composer.js';
@@ -47,7 +48,10 @@ function LazyFolderChatPane({ projectId, node }: { projectId: string; node: Proj
         onSubmit={(payload) => {
           const text = payload.text.trim();
           if (!text) return;
-          sendFirst.mutate({ text, textFormat: payload.textFormat });
+          sendFirst.mutate(
+            { text, textFormat: payload.textFormat },
+            { onError: () => toast.error(ui.common.error) },
+          );
         }}
       />
     </div>

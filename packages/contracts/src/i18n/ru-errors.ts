@@ -151,7 +151,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.PROJECT_NODE_INVALID]: 'Узел недоступен — проверьте структуру проекта',
   [ErrorCode.PROJECT_NODE_CYCLE]: 'Узел нельзя перенести внутрь самого себя',
   [ErrorCode.PROJECT_NODE_NOT_EMPTY]:
-    'Узел не пустой — сначала перенесите из него задачи и дочерние узлы',
+    'Узел не пустой — сначала перенесите из него задачи, дочерние узлы и очистите чат папки',
   [ErrorCode.PROJECT_NODE_CODE_TAKEN]: 'Шифр уже занят другим узлом этого проекта',
   [ErrorCode.PROJECT_NODE_LIMIT_REACHED]: 'Достигнут предел структуры проекта',
   [ErrorCode.PROJECT_NODE_KIND_ARCHIVED]: 'Этот тип папки в архиве — выберите другой',

@@ -32,7 +32,7 @@ export function MessengerTabs({
   };
 
   const unreadKey = unread
-    ? `${unread.chats.important}:${unread.chats.normal}:${unread.chats.quiet}|${unread.projects.important}:${unread.projects.normal}:${unread.projects.quiet}|${unread.tasks.important}:${unread.tasks.normal}:${unread.tasks.quiet}|${unread.letters.important}:${unread.letters.normal}:${unread.letters.quiet}`
+    ? `${unread.chats.urgent}:${unread.chats.important}:${unread.chats.normal}:${unread.chats.quiet}|${unread.projects.urgent}:${unread.projects.important}:${unread.projects.normal}:${unread.projects.quiet}|${unread.tasks.urgent}:${unread.tasks.important}:${unread.tasks.normal}:${unread.tasks.quiet}|${unread.letters.urgent}:${unread.letters.important}:${unread.letters.normal}:${unread.letters.quiet}`
     : '';
 
   useEffect(() => {

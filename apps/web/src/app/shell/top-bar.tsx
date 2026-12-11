@@ -93,7 +93,7 @@ export function TopBar() {
   // иначе точка фокуса и вспышка застревают на прежнем подмодуле (баг #91).
   const activeTabId = tabs.find((t) => t.isActive(search, permissions, pathname))?.id ?? null;
   const unreadKey = unread
-    ? `${unread.chats.important}:${unread.chats.normal}:${unread.chats.quiet}|${unread.projects.important}:${unread.projects.normal}:${unread.projects.quiet}|${unread.tasks.important}:${unread.tasks.normal}:${unread.tasks.quiet}|${unread.letters.important}:${unread.letters.normal}:${unread.letters.quiet}`
+    ? `${unread.chats.urgent}:${unread.chats.important}:${unread.chats.normal}:${unread.chats.quiet}|${unread.projects.urgent}:${unread.projects.important}:${unread.projects.normal}:${unread.projects.quiet}|${unread.tasks.urgent}:${unread.tasks.important}:${unread.tasks.normal}:${unread.tasks.quiet}|${unread.letters.urgent}:${unread.letters.important}:${unread.letters.normal}:${unread.letters.quiet}`
     : '';
   const newIncomingLetters = letterCounters?.newIncoming ?? 0;
   useLayoutEffect(() => {

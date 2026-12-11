@@ -176,6 +176,9 @@ export function MessengerSidebar({
           <ProjectList
             projects={projectItems}
             isLoading={projectsLoading}
+            hasNextPage={hasNextPage}
+            isFetchingNextPage={isFetchingNextPage}
+            onLoadMore={onLoadMore}
             activeProjectId={activeProjectId}
             includeClosed={includeClosed}
             searching={search.length > 0}

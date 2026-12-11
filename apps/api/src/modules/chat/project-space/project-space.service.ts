@@ -47,7 +47,7 @@ import {
 } from './project-space.mappers.js';
 import { ProjectSpaceRepository, type ProjectLastPreviewRow } from './project-space.repository.js';
 
-const feedCursorSchema = z.object({ at: z.string(), id: z.string().uuid() });
+const feedCursorSchema = z.object({ at: z.iso.datetime(), id: z.string().uuid() });
 const projectsCursorSchema = z.object({ offset: z.number().int().min(0) });
 
 /** Актор-пользователь для проверок видимости в пространстве проекта. */

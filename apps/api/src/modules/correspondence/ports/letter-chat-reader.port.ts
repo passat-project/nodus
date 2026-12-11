@@ -87,6 +87,13 @@ export interface LetterChatReader {
   /** Батч метаданных писем для карточек «Ленты» проекта (#456). */
   letterFeedMeta?(letterIds: readonly string[]): Promise<LetterFeedMeta[]>;
 
+  /**
+   * Возвращает `true`, только если письмо живо, не конфиденциально и уже
+   * зарегистрировано: незарегистрированные письма не рассылают `chat.project_activity`
+   * всему составу проекта (#456).
+   */
+  isPublicToProject?(letterId: string): Promise<boolean>;
+
   /** Добавляет участника проекта в обсуждение неконфиденциального зарегистрированного письма (#456). */
   joinAsObserver?(
     letterId: string,

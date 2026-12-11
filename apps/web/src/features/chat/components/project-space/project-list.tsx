@@ -1,5 +1,5 @@
 import { Bell, BellOff, ChevronDown, ChevronUp, Pin, PinOff } from 'lucide-react';
-import { Fragment } from 'react';
+import { Fragment, useRef } from 'react';
 import {
   stripMentionTokens,
   stripRichTextToPlain,
@@ -21,6 +21,7 @@ import { PriorityCountBadge } from '../../../../shared/chat/priority-count-badge
 import { usePatchMessengerProject } from '../../../../shared/chat/project-space-queries.js';
 import { formatListTimestamp, withoutPatronymic } from '../../../../shared/lib/format.js';
 import { ProjectIdentityIcon } from '../../../../shared/ui/project-identity-icon.js';
+import { useInfiniteSentinel } from '../../../../shared/views/use-infinite-sentinel.js';
 
 /** Короткая метка источника последней активности в превью строки проекта. */
 function previewKindPrefix(kind: ProjectFeedCardKind): string {
@@ -46,6 +47,9 @@ function previewKindPrefix(kind: ProjectFeedCardKind): string {
 export function ProjectList({
   projects,
   isLoading,
+  hasNextPage,
+  isFetchingNextPage,
+  onLoadMore,
   activeProjectId,
   includeClosed,
   searching,
@@ -54,6 +58,10 @@ export function ProjectList({
 }: {
   projects: ProjectMessengerItem[];
   isLoading?: boolean;
+  /** Курсорная подгрузка следующих страниц проектов (компания может иметь > 50 объектов, #456). */
+  hasNextPage?: boolean;
+  isFetchingNextPage?: boolean;
+  onLoadMore?: () => void;
   activeProjectId?: string;
   includeClosed: boolean;
   searching: boolean;
@@ -61,6 +69,9 @@ export function ProjectList({
   onSelect: (project: ProjectMessengerItem) => void;
 }) {
   const patchProject = usePatchMessengerProject();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  useInfiniteSentinel(scrollRef, sentinelRef, { hasNextPage, isFetchingNextPage, onLoadMore });
 
   if (isLoading) {
     return (
@@ -192,6 +203,7 @@ export function ProjectList({
 
   return (
     <div
+      ref={scrollRef}
       className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto pb-20 md:pb-2"
       data-no-scrollbar
     >
@@ -225,6 +237,8 @@ export function ProjectList({
           ))}
         </>
       )}
+
+      {hasNextPage ? <div ref={sentinelRef} aria-hidden className="h-px" /> : null}
 
       {!searching ? (
         <div className="mt-2 px-2 pb-2">
