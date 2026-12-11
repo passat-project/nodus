@@ -154,6 +154,7 @@ export function LetterActionMoreMenu({
   menu,
   canInvite,
   canDeleteSpam,
+  autoFitWidth = false,
   baseClassName,
   iconOf,
   onSelectTransition,
@@ -166,6 +167,8 @@ export function LetterActionMoreMenu({
   menu: readonly WorkflowTransition[];
   canInvite: boolean;
   canDeleteSpam: boolean;
+  /** При автоподборе ширины скрывать лишний триггер `⋯`, если все кнопки уже на панели. */
+  autoFitWidth?: boolean;
   baseClassName: string;
   iconOf: (transition: WorkflowTransition) => LucideIcon;
   onSelectTransition: (transition: WorkflowTransition) => void;
@@ -178,7 +181,7 @@ export function LetterActionMoreMenu({
   const [isNarrow, setIsNarrow] = useState(false);
   const hasAlwaysMenu = menu.length > 0 || canDeleteSpam || canInvite;
   const hasOverflowMenu = visible.length > 0 || slotActions.length > 0;
-  if (!hasAlwaysMenu && !hasOverflowMenu) return null;
+  if (!hasAlwaysMenu && (!hasOverflowMenu || autoFitWidth)) return null;
 
   if (isMobile) {
     return (

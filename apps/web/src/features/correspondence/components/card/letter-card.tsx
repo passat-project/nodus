@@ -21,6 +21,10 @@ import {
   solveCardWidths,
 } from '../../../../shared/ui/entity-card/card-tabs-width.js';
 import {
+  resolveAutoDataWidths,
+  useActionBarWidth,
+} from '../../../../shared/ui/entity-card/use-action-bar-width.js';
+import {
   mergeAllGroups,
   splitActiveTab,
 } from '../../../../shared/ui/entity-card/card-tabs-actions.js';
@@ -100,9 +104,20 @@ export function LetterCard({ letterId }: { letterId: string }) {
     onCloseFile,
   } = useLetterCardTabs(letterId, letter);
   const { state } = cardTabs;
+  const hasUserDataWidth = cardTabs.widths.data !== undefined;
+  const { ref: actionBarRef, requiredWidth: requiredActionW } = useActionBarWidth(
+    !isMobile && !hasUserDataWidth,
+  );
+  const { dataPref, dataMin } = resolveAutoDataWidths({
+    requiredActionW,
+    rowWidth,
+    userWidth: cardTabs.widths.data,
+  });
 
   const branchRendered =
-    branch.open && rowWidth >= 320 + 420 + Math.min(branchWidth.branchW, rowWidth / 2);
+    branch.open &&
+    rowWidth >=
+      CARD_TAB_WIDTH.dataMin + CARD_TAB_WIDTH.chatMin + Math.min(branchWidth.branchW, rowWidth / 2);
   // Передаём целевую ширину ветки в solver, чтобы плавный CSS-выезд не
   // пересчитывал раскладку на каждый кадр (#1266).
   const effectiveBranchW = branchRendered ? branchWidth.branchW : 0;
@@ -113,7 +128,8 @@ export function LetterCard({ letterId }: { letterId: string }) {
       solveCardWidths({
         rowWidth: Math.max(0, rowWidth - effectiveBranchW),
         dataEnabled: true,
-        dataPref: cardTabs.widths.data,
+        dataPref,
+        dataMin,
         panelOpen: panelRequested,
         panelW: 300,
         groups: state.groups.map((group, index) => ({
@@ -122,7 +138,15 @@ export function LetterCard({ letterId }: { letterId: string }) {
           prefW: cardTabs.widths.groups?.[index],
         })),
       }),
-    [cardTabs.widths, effectiveBranchW, panelRequested, rowWidth, state.groups],
+    [
+      cardTabs.widths.groups,
+      dataMin,
+      dataPref,
+      effectiveBranchW,
+      panelRequested,
+      rowWidth,
+      state.groups,
+    ],
   );
   const dataW = solved.dataW || 340;
   const dataMax = Math.max(
@@ -236,9 +260,13 @@ export function LetterCard({ letterId }: { letterId: string }) {
             <LetterAttachedRefsBlock letter={letter} />
             <LetterFilesBlock letter={letter} activeId={activeFileId} onOpen={openAttachment} />
           </CardDataColumn>
-          <div className="flex h-16 shrink-0 items-center border-t border-border px-5">
+          <div
+            ref={actionBarRef}
+            className="flex h-16 min-w-0 shrink-0 items-center overflow-hidden border-t border-border bg-card px-5"
+          >
             <LetterActionBar
               letter={letter}
+              autoFitWidth={!hasUserDataWidth}
               onInvite={() => setInviteOpen(true)}
               onDeleteSpam={() => setSpamOpen(true)}
             />
@@ -248,7 +276,7 @@ export function LetterCard({ letterId }: { letterId: string }) {
             dataW={dataW}
             max={dataMax}
             onCommit={cardTabs.setDataWidth}
-            onReset={() => cardTabs.setDataWidth(340)}
+            onReset={() => cardTabs.setDataWidth(undefined)}
             onDraggingChange={setDataDragging}
           />
         </div>
@@ -268,7 +296,11 @@ export function LetterCard({ letterId }: { letterId: string }) {
             onSplitTab={cardTabs.splitIntoTwo}
             onGroupWidthsChange={cardTabs.setGroupWidths}
             groupMin={(group) =>
-              group.tabs.includes('chat') ? (solved.panelRendered ? 280 : 420) : 280
+              group.tabs.includes('chat')
+                ? solved.panelRendered
+                  ? CARD_TAB_WIDTH.chatMinWithPanel
+                  : CARD_TAB_WIDTH.chatMin
+                : CARD_TAB_WIDTH.groupMin
             }
             onActivate={onActivateTab}
             onClose={onCloseFile}

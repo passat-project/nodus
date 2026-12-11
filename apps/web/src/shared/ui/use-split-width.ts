@@ -22,8 +22,16 @@ export function useSplitWidth(
     storeKey,
     defaultRatio = 0.5,
     min,
+    minAuto,
     minOther,
-  }: { storeKey: string; defaultRatio?: number; min: number; minOther: number },
+  }: {
+    storeKey: string;
+    defaultRatio?: number;
+    min: number;
+    /** Минимальная ширина по умолчанию до ручного перетягивания (например, под кнопки бара). */
+    minAuto?: number;
+    minOther: number;
+  },
 ) {
   const [width, setWidth] = useState<number | null>(() => {
     const stored = Number(localStorage.getItem(storeKey));
@@ -106,7 +114,12 @@ export function useSplitWidth(
   return {
     /** Ширина колонки в px; null — дефолтная доля контейнера. */
     width,
-    style: width === null ? { width: `${defaultRatio * 100}%` } : { width },
+    style:
+      width === null
+        ? {
+            width: minAuto ? `max(${defaultRatio * 100}%, ${minAuto}px)` : `${defaultRatio * 100}%`,
+          }
+        : { width },
     onDividerDown,
     dragging,
   };
