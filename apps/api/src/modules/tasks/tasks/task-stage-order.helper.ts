@@ -4,9 +4,10 @@ import { safeKeyBetween } from '../../../core/lib/fractional-index.js';
 /**
  * Вычисляет безопасный ключ порядка `stageOrder` для позиции `index` в стадии
  * (без самой задачи, #1448):
- * - берёт транзакционный advisory-лок колонки стадии (убирает гонку дублей);
  * - фильтрует мягко удалённые задачи (`deletedAt: null`);
- * - перешагивает унаследованные дубли ключей и защищён от хвостовых `'0'`.
+ * - перешагивает унаследованные или конкурентные дубли ключей (сортировка
+ *   детерминирована парой `(stageOrder, id)`, без блокировки всей стадии);
+ * - защищён от ключей с хвостовым `'0'` через `safeKeyBetween`.
  */
 export async function computeStageKeyAt(
   tx: TransactionClient,
@@ -14,7 +15,6 @@ export async function computeStageKeyAt(
   index: number | undefined,
   exceptId?: string,
 ): Promise<string> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('nodus:tasks:stage:' || ${stageId}))`;
   const where = {
     stageId,
     deletedAt: null,
