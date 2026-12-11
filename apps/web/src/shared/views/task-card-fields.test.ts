@@ -4,9 +4,13 @@ import { ui } from '@nodus/contracts';
 
 import { makeTaskCardFields } from './task-card-fields.js';
 
-/** Реестр блоков карточки канбана (#403) и атрибутные блоки (#632). */
+/** Реестр блоков карточки канбана (#403, #632, #1426): базовые поля и
+ *  контекстные атрибуты выбранного типа задач. */
 
 const FIELD = '55000000-0000-4000-8000-000000000001';
+const OTHER_FIELD = '55000000-0000-4000-8000-000000000002';
+const TYPE_A = '31000000-0000-4000-8000-000000000001';
+const TYPE_B = '31000000-0000-4000-8000-000000000002';
 
 function attribute(extra: Partial<CustomFieldDefinition> = {}): CustomFieldDefinition {
   return {
@@ -23,7 +27,7 @@ function attribute(extra: Partial<CustomFieldDefinition> = {}): CustomFieldDefin
     isCompany: false,
     companyValue: null,
     bindings: {
-      processTypeIds: ['31000000-0000-4000-8000-000000000001'],
+      processTypeIds: [TYPE_A],
       projectTypeIds: [],
       nodeKindIds: [],
       registryIds: [],
@@ -37,7 +41,7 @@ function attribute(extra: Partial<CustomFieldDefinition> = {}): CustomFieldDefin
   };
 }
 
-describe('makeTaskCardFields (#403)', () => {
+describe('makeTaskCardFields (#403, #1426)', () => {
   it('тип задачи — поле карточки, видимое по умолчанию', () => {
     expect(makeTaskCardFields().find((f) => f.id === 'type')).toMatchObject({
       id: 'type',
@@ -46,32 +50,54 @@ describe('makeTaskCardFields (#403)', () => {
     });
   });
 
-  it('без определений атрибутных блоков нет (старый API)', () => {
-    expect(makeTaskCardFields().some((f) => f.group === 'attributes')).toBe(false);
+  it('в режиме «Все типы» (без typeId) кастомные атрибуты в карточку не попадают (#1426)', () => {
+    const fields = makeTaskCardFields({ definitions: [attribute()] });
+    expect(fields.some((f) => f.group === 'attributes')).toBe(false);
   });
 
-  it('атрибут задачи — блок карточки, скрытый по умолчанию (#632)', () => {
-    const definition = attribute();
-    const fields = makeTaskCardFields({ definitions: [definition] });
+  it('при выборе конкретного типа попадают только привязанные к нему атрибуты (#1426)', () => {
+    const fieldOfA = attribute();
+    const fieldOfB = attribute({
+      id: OTHER_FIELD,
+      name: 'Причина отклонения',
+      bindings: {
+        processTypeIds: [TYPE_B],
+        projectTypeIds: [],
+        nodeKindIds: [],
+        registryIds: [],
+        employeeCard: false,
+      },
+    });
+    const fields = makeTaskCardFields({ typeId: TYPE_A, definitions: [fieldOfA, fieldOfB] });
     expect(fields.find((f) => f.id === `cf.${FIELD}`)).toMatchObject({
       id: `cf.${FIELD}`,
       label: 'Марка',
       defaultVisible: false,
       group: 'attributes',
-      attribute: definition,
+      attribute: fieldOfA,
     });
+    expect(fields.find((f) => f.id === `cf.${OTHER_FIELD}`)).toBeUndefined();
   });
 
-  it('атрибут письма в карточку задачи не попадает', () => {
+  it('атрибут письма в карточку задачи не попадает даже при совпадении id', () => {
     const letterField = attribute({ processCategories: ['letter'] });
     expect(
-      makeTaskCardFields({ definitions: [letterField] }).some((f) => f.group === 'attributes'),
+      makeTaskCardFields({ typeId: TYPE_A, definitions: [letterField] }).some(
+        (f) => f.group === 'attributes',
+      ),
     ).toBe(false);
   });
 
-  it('«Проект» скрывается контекстом доски, атрибуты — независимо от него', () => {
-    const fields = makeTaskCardFields({ projectVisible: false, definitions: [attribute()] });
+  it('«Проект» скрывается контекстом доски или полностью убирается при отключённом модуле', () => {
+    const fields = makeTaskCardFields({
+      projectVisible: false,
+      typeId: TYPE_A,
+      definitions: [attribute()],
+    });
     expect(fields.find((f) => f.id === 'project')?.defaultVisible).toBe(false);
     expect(fields.find((f) => f.id === `cf.${FIELD}`)?.defaultVisible).toBe(false);
+
+    const withoutProjects = makeTaskCardFields({ projectAvailable: false });
+    expect(withoutProjects.find((f) => f.id === 'project')).toBeUndefined();
   });
 });

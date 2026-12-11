@@ -25,7 +25,7 @@ export function AssistantToolRows({ tools }: { tools: readonly AssistantToolCall
   const rows = tools.filter((tool) => tool.toolId !== 'ui.open_entity');
   if (rows.length === 0) return null;
   return (
-    <div className="mb-1.5 flex flex-col gap-0.5">
+    <div className="flex flex-col gap-0.5">
       {rows.map((tool) => (
         <AssistantToolRow key={tool.id} tool={tool} />
       ))}

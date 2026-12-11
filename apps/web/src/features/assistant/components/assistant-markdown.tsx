@@ -34,13 +34,20 @@ const strings = ui.assistant;
  * - таблица — горизонтальный скролл ВНУТРИ пузыря (ширина окна не ломается),
  *   код-блок — кнопка «Копировать».
  */
-export const AssistantMarkdown = memo(function AssistantMarkdown({ text }: { text: string }) {
+export const AssistantMarkdown = memo(function AssistantMarkdown({
+  text,
+  className,
+}: {
+  text: string;
+  /** Кегль и тон хоста: реплика хода работы мельче и серее ответа (#1422). */
+  className?: string;
+}) {
   // Парсинг полного документа на каждую дельту — дорого; отложенное значение
   // отдаёт приоритет кадрам стриминга (официальный код react-markdown парсит
   // строку целиком синхронно, инкрементального парсинга нет).
   const deferred = useDeferredValue(text);
   return (
-    <div className="min-w-0 text-sm leading-relaxed break-words">
+    <div className={cn('min-w-0 text-sm leading-relaxed break-words', className)}>
       <Markdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeSanitize]}

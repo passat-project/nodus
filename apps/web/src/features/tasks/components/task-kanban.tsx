@@ -3,6 +3,7 @@ import { DndContext, DragOverlay } from '@dnd-kit/core';
 import { ui, type TaskListItem, type TaskListMode } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { projectsAvailable } from '../../../shared/api/projects-available.js';
 import { useTaskStages } from '../../../shared/api/task-stages.js';
 import type { BoardAxis } from '../../../shared/lib/board/kanban-board.js';
 import {
@@ -99,7 +100,10 @@ export function TaskKanban({
 
   const quick = useQuickCreate();
   const liveTouchedAt = useCommentsTouchedAt();
-  const cardFields = useTaskCardFields();
+  const cardFields = useTaskCardFields({
+    projectAvailable: projectsAvailable(),
+    typeId: filterTypeId,
+  });
   const { isVisible, fields } = useViewFields('tasks.kanban', cardFields);
 
   const [countDelta, setCountDelta] = useState<Record<string, number>>({});

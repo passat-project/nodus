@@ -1,13 +1,8 @@
 import { HttpResponse, http } from 'msw';
-import {
-  ErrorCode,
-  ui,
-  type AssistantMessage,
-  type AssistantSession,
-  type AssistantToolCall,
-} from '@nodus/contracts';
+import { ErrorCode, ui, type AssistantMessage, type AssistantSession } from '@nodus/contracts';
 
 import { assistantActionHandlers } from './assistant-action-handlers.js';
+import { DEMO_NOTE, demoStep } from './assistant-chat-demo.js';
 import {
   batchStates,
   demoAction,
@@ -40,49 +35,6 @@ function toDto(session: MockSession): AssistantSession {
     updatedAt: session.updatedAt,
     lastMessageAt: session.lastMessageAt,
     messageCount: session.messageCount,
-  };
-}
-
-/** Демонстрационный ход: инструмент + текст, честно про демо-режим. */
-function demoStep(question: string): { text: string; tool: AssistantToolCall } {
-  const lower = question.toLowerCase();
-  const tools: AssistantToolCall = {
-    id: crypto.randomUUID(),
-    toolId: 'context.get',
-    title: 'Контекст экрана',
-    status: 'done',
-    args: {},
-    resultPreview: 'Демо-режим: данные портала не запрашивались',
-    durationMs: 6,
-    errorCode: null,
-    href: null,
-    hrefLabel: null,
-  };
-  if (/просроч|дедлайн|горит/.test(lower)) {
-    return {
-      text: 'В демонстрационном режиме данных портала нет. На рабочем портале я вызову журнал задач и покажу просроченные поручения со сроками, стадиями и исполнителями.',
-      tool: {
-        ...tools,
-        toolId: 'tasks.list',
-        title: 'Задачи: список',
-        args: { scope: 'mine', overdue: true },
-      },
-    };
-  }
-  if (/письм|контрагент|корреспонденц/.test(lower)) {
-    return {
-      text: 'В демонстрационном режиме реестр писем пуст. На рабочем портале я найду письма по корреспонденту: номер, тема, стадия, срок ответа; вложения — только описью, содержимое файлов не читается.',
-      tool: {
-        ...tools,
-        toolId: 'letters.list',
-        title: 'Письма: реестр',
-        args: { box: 'incoming' },
-      },
-    };
-  }
-  return {
-    text: 'Это демонстрационный режим ИИ-ассистента: провайдер моделей не подключён, данные портала не запрашиваются. На рабочем портале отвечу по задачам, письмам, проектам и беседам в пределах ваших прав.',
-    tool: tools,
   };
 }
 
@@ -164,6 +116,8 @@ export const assistantChatHandlers = [
       streaming: false,
       errorCode: null,
       toolCalls: [],
+      notes: [],
+      workMs: null,
       actions: [],
       actionBatch: null,
     });
@@ -182,6 +136,7 @@ export const assistantChatHandlers = [
     const assistantMessageId = crypto.randomUUID();
     const encoder = new TextEncoder();
     const state = { seq: 0 };
+    const startedAt = Date.now();
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         const send = (type: string, data: Record<string, unknown>) => {
@@ -203,16 +158,28 @@ export const assistantChatHandlers = [
           send('reasoning.delta', { text: `${word} ` });
           await wait(24);
         }
+        // Реплика печатается как обычный текст; шаг закончился вызовом —
+        // сервер объявляет её промежуточной, окно переносит в ход работы.
+        for (const word of DEMO_NOTE.split(' ')) {
+          send('message.delta', { text: `${word} ` });
+          await wait(40);
+        }
+        const notes = [{ step: 1, text: DEMO_NOTE }];
+        send('message.note', notes[0]!);
         send('tool.started', {
           toolCallId: step.tool.id,
           toolId: step.tool.toolId,
           title: step.tool.title,
+          step: 1,
           args: step.tool.args,
         });
-        await wait(180);
+        await wait(900);
         send('tool.finished', {
           toolCallId: step.tool.id,
           toolId: step.tool.toolId,
+          // Как на API: название несут оба события, иначе после выполнения
+          // строка показывала бы сырой id инструмента.
+          title: step.tool.title,
           status: 'done',
           resultPreview: step.tool.resultPreview,
           durationMs: 18,
@@ -237,10 +204,13 @@ export const assistantChatHandlers = [
           send('message.delta', { text: `${word} ` });
           await wait(18);
         }
+        const workMs = Date.now() - startedAt;
         send('message.completed', {
           messageId: assistantMessageId,
           text: step.text,
           reasoning: 'Выбираю действие по вопросу.',
+          notes,
+          workMs,
         });
         // Ответ сохраняется в историю, как на API: карточки живут в снимке
         // сообщения, решения обновляют его же.
@@ -255,6 +225,8 @@ export const assistantChatHandlers = [
             streaming: false,
             errorCode: null,
             toolCalls: [step.tool],
+            notes,
+            workMs,
             actions: action ? [action] : [],
             actionBatch: null,
           };

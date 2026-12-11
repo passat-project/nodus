@@ -5,6 +5,7 @@ import { isCustomFieldValueFilled, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { formatMinutes } from '../../lib/format.js';
+import { isDashOnly } from '../../custom-fields/formula/formula-preview.js';
 import { useCommentsCount } from '../../tasks/comments-live.js';
 import {
   attributeFormula,
@@ -16,7 +17,7 @@ import type { FieldDef } from '../../views/use-view-fields.js';
 import { PersonAvatar } from '../person-avatar.js';
 import { DeadlineChip } from '../deadline-chip.js';
 import { identityTone } from '../identity-tone.js';
-import { ProcessTypeGlyph } from '../../workflow/process-type-icon.js';
+import { TaskTypeIcon } from '../task-type-icon.js';
 import { BoardCardAction } from './board-card-action.js';
 import { stageTone } from './stage-tone.js';
 
@@ -71,6 +72,12 @@ function BoardTaskCardInner({
   // Приоритет — только когда он что-то меняет в поведении: «обычный» и
   // «низкий» на узкой карточке не занимают места (как в превью ссылки).
   const priority = task.priority === 'high' || task.priority === 'urgent' ? task.priority : null;
+  /** Показывать ли иконку источника (для ручных задач значка нет, #1426). */
+  const showSource =
+    isVisible('source') && (task.source === 'letter' || task.source === 'chat_message');
+  /** Показывать ли верхнюю строку карточки: только для номера или иконки
+   *  источника — значок типа живёт перед названием и строку не раздувает (#1426). */
+  const showTopRow = isVisible('number') || showSource;
   // Мета-строка рисуется, только если в ней есть что показать: пустая строка
   // съедала бы зазор карточки (при включённом «Сроке» без срока).
   const showMeta =
@@ -126,8 +133,8 @@ function BoardTaskCardInner({
           </span>
         </span>
       ) : null}
-      {isVisible('number') || isVisible('source') || isVisible('type') ? (
-        <span className="flex items-center justify-between gap-1.5">
+      {showTopRow ? (
+        <span data-card-top="" className="flex items-center justify-between gap-1.5">
           {isVisible('number') ? (
             <span className="font-mono text-label-sm text-muted-foreground tabular-nums">
               № {task.number}
@@ -135,31 +142,27 @@ function BoardTaskCardInner({
           ) : (
             <span />
           )}
-          {/* Приметы карточки — одним кластером справа: тип (значок, название
-              по наведению) и источник. Отдельной строкой значок типа читался
-              чекбоксом-контролом и зря съедал строку; в левом верхнем углу
-              карточки он спорил с местом отметки о выполнении (§403). */}
-          <span className="flex shrink-0 items-center gap-1">
-            {isVisible('type') ? (
-              <span
-                role="img"
-                className="flex items-center text-muted-foreground"
-                title={task.type.name}
-                aria-label={task.type.name}
-              >
-                <ProcessTypeGlyph icon={task.type.icon} className="size-3 shrink-0" />
-              </span>
-            ) : null}
-            {isVisible('source') && task.source === 'letter' ? (
-              <Mail className="size-3 text-info/70" aria-label={ui.tasks.fromLetter} />
-            ) : null}
-            {isVisible('source') && task.source === 'chat_message' ? (
-              <MessageSquare className="size-3 text-info/70" aria-label={ui.tasks.fromChat} />
-            ) : null}
-          </span>
+          {showSource ? (
+            <span className="flex shrink-0 items-center gap-1">
+              {task.source === 'letter' ? (
+                <Mail className="size-3 text-info/70" aria-label={ui.tasks.fromLetter} />
+              ) : null}
+              {task.source === 'chat_message' ? (
+                <MessageSquare className="size-3 text-info/70" aria-label={ui.tasks.fromChat} />
+              ) : null}
+            </span>
+          ) : null}
         </span>
       ) : null}
-      <span className="line-clamp-2 text-body-xs font-medium">{task.title}</span>
+      {/* Заголовок карточки: цветной значок типа перед названием (как в списках,
+          #1426) выровнен по 20px-высоте первой строки `--text-body-xs--line-height`. */}
+      <span
+        data-card-title=""
+        className="flex min-w-0 items-start gap-1.5 text-body-xs font-medium"
+      >
+        {isVisible('type') ? <TaskTypeIcon type={task.type} className="h-[20px]" /> : null}
+        <span className="min-w-0 line-clamp-2">{task.title}</span>
+      </span>
       {showStageBadge ? (
         <span
           data-card-stage-badge=""
@@ -190,7 +193,9 @@ function BoardTaskCardInner({
       {attributes.map((field) => {
         const definition = field.attribute;
         if (!definition) return null;
-        const value = attributeValue(task, definition);
+        const rawValue = attributeValue(task, definition);
+        // Легаси-прочерк трактуем как пустое значение единообразно со списками (#1426).
+        const value = isDashOnly(rawValue) ? undefined : rawValue;
         const formula = attributeFormula(task, definition);
         // Ошибка формулы видна и без значения (бейдж «!»).
         if (!isCustomFieldValueFilled(value) && !formula?.error) return null;

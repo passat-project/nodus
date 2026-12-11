@@ -12,6 +12,8 @@
 
 ## TypeScript и ESLint
 
+- **`tsc --noEmit` по `apps/api`/`apps/web` падает `JavaScript heap out of memory` без увеличенного лимита кучи:** V8 по умолчанию держит кучу ~4 ГБ, а typecheck этих пакетов на неё не помещается — и на main тоже. В CI лимит задан (`NODE_OPTIONS: --max-old-space-size=8192` в `.github/workflows/ci.yml`), локально запускай `NODE_OPTIONS=--max-old-space-size=8192 pnpm turbo typecheck`; ошибка выглядит как поломка кода, но это лимит.
+
 - **Стрелочная функция в `const` с возвратом `: never` без аннотации переменной не сужает control flow в TypeScript:** при `const fail = (r: string): never => { throw ... }` компилятор считает тип выведенным и после `if (!x) fail(...)` всё равно выдаёт `TS18047` («possibly null»). Пиши `function fail(...): never` или явно типизируй переменную: `const fail: (r: string) => never = ...` (TypeScript CFA rules, TS 5.9).
 - **Type-aware правила ESLint (`projectService: true`) падают фатально на файлах вне `tsconfig.json`:** при ошибке парсинга остальные правила (включая `boundaries`) на таком файле молча не запускаются. Новые `.ts`/`.tsx` под путями из `promiseSafetyConfig` (`packages/config/eslint/index.mjs`) должны входить в ближайший `tsconfig.json` (docs `typescript-eslint` `projectService`).
 - **ESLint 10 ищет ближайший `eslint.config.*` от директории каждого файла, а не от `cwd`:** вложенный `tests/lint/fixtures/eslint.config.mjs` не имеет `ignores`, поэтому при передаче пути напрямую (например, через `lint-staged`) корневой `ignores` не действует. Исключения для подпроектов со своим конфигом фильтруй в `lint-staged.config.mjs` или запускай с `--config` (ESLint v10 migration guide).

@@ -265,6 +265,19 @@ PDF/DOCX читается инструментом `files.extract_text` чере
   одновременных прогонов на процесс.
 - Отмена — `AbortController` (провайдер и инструменты), статус `cancelled`, частичный
   текст сохраняется.
+- **Ход работы над ответом (#1422).** Прогон — цепочка шагов модели. Текст шага,
+  который закончился вызовами инструментов, — **промежуточная реплика** («Сейчас
+  посмотрю задачи»), а не ответ: цикл сохраняет её в `assistant_messages.notes`
+  (`[{ step, text }]`) и публикует `message.note` ДО `tool.started` этого шага —
+  лента переносит напечатанное из пузыря в ход работы, вызовы встают под репликой.
+  Вызовы несут номер шага (`assistant_tool_calls.step`, поле `step` в
+  `tool.started`); история отдаёт их по `step, seq`. Шаг, который только открывает
+  карточку (`ui.open_entity`), репликой не считается — модели пишут ответ и тут же
+  просят открыть карточку (`agent/run-notes.ts`). Ответом остаётся самый
+  содержательный блок текста; в сообщение попадают только реплики, сказанные до
+  шага-ответа. `message.completed` несёт итоговые `notes` и `workMs` (длительность
+  работы = `finishedAt − startedAt` прогона, та же пара отметок, что в DTO
+  сообщения). Сбой и отмена реплик не стирают: они записаны по ходу шагов.
 - Токен сотрудника живёт только в памяти прогона и в БД не пишется.
 
 ## Лимиты (без квот)
@@ -330,7 +343,8 @@ OCR (`ai-ocr`, до 120 МБ) распознаёт сканы, PDF без тек
 Доменных событий в outbox модуль не публикует: изменения портала идут через API
 модулей-владельцев (их события — там). События ленты действий живут в журнале
 прогона: `action.proposed/executed/cancelled/failed/undone` (полный DTO карточки),
-`tool.started/finished`, `run.completed` (с `cachedInputTokens`).
+`tool.started/finished`, `message.note` (реплика хода работы, #1422),
+`run.completed` (с `cachedInputTokens`).
 
 Аудит — `@Audit` на сообщениях/сессиях/настройках и явные записи действий:
 `assistant.action_execute` / `assistant.action_failed` (в т.ч. при байпасе — там
@@ -355,8 +369,8 @@ Env `SECRETS_ENCRYPTION_KEY` задаёт ключ шифрования; без 
 `*.repository.ts` — единственная точка доступа к таблицам модуля;
 `assistant-actions.*` — карточки действий (ADR-0048), `assistant-batches.*` —
 решения по пачке (#916), `assistant-memory.*` — блокнот (#900),
-`agent/agent-runner.*` — цикл и его помощники, `agent/tool-call-dispatch.ts` —
-разворачивание `tools.call`, `agent/continuation.service.ts` —
+`agent/agent-runner.*` — цикл и его помощники, `agent/run-notes.ts` — реплики
+хода работы, `agent/tool-call-dispatch.ts` — разворачивание `tools.call`, `agent/continuation.service.ts` —
 прогон-продолжение, `tools/tool-semantic-search.service.ts` — локальный гибридный
 поиск инструментов (эмбеддинг + RRF + реранкер), `tools/tool-embedding-text.ts` —
 богатые описания и компактные JSON-схемы, `tools/tool-args-coercion.ts` —

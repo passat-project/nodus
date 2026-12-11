@@ -41,6 +41,7 @@ export function toToolCallDto(row: ToolCallRow): AssistantToolCall {
     id: row.id,
     toolId: row.toolId,
     title: row.title || row.toolId,
+    step: row.step,
     status: row.status === 'done' ? 'done' : row.status === 'error' ? 'error' : 'running',
     args: isRecord(row.args) ? row.args : null,
     resultPreview: row.resultPreview,
@@ -67,6 +68,8 @@ export function toMessageDto(row: MessageRow): AssistantMessage {
     streaming: row.runStatus === 'running' || row.runStatus === 'queued',
     errorCode: row.errorCode,
     toolCalls: row.toolCalls.map(toToolCallDto),
+    notes: row.notes,
+    workMs: workMsOf(row),
     actions,
     actionBatch: row.actionBatch
       ? {
@@ -82,6 +85,12 @@ export function toMessageDto(row: MessageRow): AssistantMessage {
         }
       : null,
   };
+}
+
+/** Длительность работы над ответом (#1422): только у завершённого прогона. */
+function workMsOf(row: MessageRow): number | null {
+  if (row.role === 'user' || !row.runStartedAt || !row.runFinishedAt) return null;
+  return Math.max(0, row.runFinishedAt.getTime() - row.runStartedAt.getTime());
 }
 
 const ACTION_STATES: readonly AssistantActionState[] = [

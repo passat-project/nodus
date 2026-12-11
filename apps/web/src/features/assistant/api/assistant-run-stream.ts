@@ -172,6 +172,9 @@ function applyEvent(
     case 'reasoning.delta':
       live.appendDelta('reasoning', parsed.data.text);
       break;
+    case 'message.note':
+      live.commitNote({ step: parsed.data.step, text: parsed.data.text });
+      break;
     case 'tool.started':
       live.upsertTool(toolFromEvent(parsed.data, 'running'));
       break;
@@ -189,6 +192,9 @@ function applyEvent(
       live.patchLive({
         text: parsed.data.text,
         reasoning: parsed.data.reasoning ?? '',
+        // Финал авторитетен: сервер мог выбрать ответом текст другого шага.
+        ...(parsed.data.notes ? { notes: parsed.data.notes } : {}),
+        workMs: parsed.data.workMs ?? null,
         status: 'done',
       });
       break;
@@ -201,10 +207,14 @@ function applyEvent(
       onTerminal();
       break;
     case 'run.error':
+      // Длительность до сбоя: без неё свёрнутая строка хода вживую была бы
+      // короче, чем после перечитывания истории (#1422).
+      if (parsed.data.workMs != null) live.patchLive({ workMs: parsed.data.workMs });
       live.finishLive('error', { code: parsed.data.code, message: parsed.data.message });
       onTerminal();
       break;
     case 'run.cancelled':
+      if (parsed.data.workMs != null) live.patchLive({ workMs: parsed.data.workMs });
       live.finishLive('cancelled');
       onTerminal();
       break;
@@ -222,6 +232,7 @@ function toolFromEvent(
     toolCallId: string;
     toolId: string;
     title?: string;
+    step?: number;
     args?: Record<string, unknown> | null;
     resultPreview?: string | null;
     durationMs?: number | null;
@@ -233,6 +244,7 @@ function toolFromEvent(
     id: payload.toolCallId,
     toolId: payload.toolId,
     title: assistantToolLabel(payload.toolId, payload.title),
+    step: payload.step ?? 0,
     status,
     args: payload.args ?? null,
     resultPreview: payload.resultPreview ?? null,

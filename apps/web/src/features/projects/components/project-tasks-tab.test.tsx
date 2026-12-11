@@ -33,7 +33,12 @@ vi.mock('../../../shared/views/task-table-fields.js', () => ({
 vi.mock('../../../shared/views/task-card-fields.js', () => ({
   useTaskCardFields: () => [],
 }));
-vi.mock('../../../shared/views/view-settings.js', () => ({ ViewSettings: () => null }));
+vi.mock('../../../shared/views/view-settings.js', () => ({
+  ViewSettings: () => <div data-testid="list-view-settings" />,
+}));
+vi.mock('../../../shared/views/kanban-view-settings.js', () => ({
+  KanbanViewSettings: () => <div data-testid="kanban-view-settings" />,
+}));
 vi.mock('./project-task-list.js', () => ({
   ProjectTaskList: ({ projectId }: { projectId: string }) => <div>list:{projectId}</div>,
 }));
@@ -50,10 +55,12 @@ describe('ProjectTasksTab (#736)', () => {
     render(<ProjectTasksTab projectId="p-1" />);
 
     expect(screen.getByText('list:p-1')).toBeTruthy();
+    expect(screen.getByTestId('list-view-settings')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: ui.common.create }));
     expect(openTaskCreate).toHaveBeenCalledWith({ projectId: 'p-1' });
 
     fireEvent.click(screen.getByRole('button', { name: ui.tasks.viewKanban }));
     expect(screen.getByText('kanban:p-1')).toBeTruthy();
+    expect(screen.getByTestId('kanban-view-settings')).toBeTruthy();
   });
 });

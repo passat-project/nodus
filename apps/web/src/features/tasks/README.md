@@ -94,11 +94,16 @@
   реестр списка-дерева — `lib/task-fields.tsx` (`taskListFields`, с контекстом
   ветки); реестры плоских таблиц задач/проектов и блоков карточки канбана —
   ЕДИНЫЕ в shared (`shared/views/task-table-fields.tsx` `useTaskTableFields`,
-  `task-card-fields.ts` `makeTaskCardFields`, `project-table-fields.tsx`
+  `task-card-fields.ts` `makeTaskCardFields`/`useTaskCardFields`, `project-table-fields.tsx`
   `useProjectTableFields`; потребители: задачи проекта, карточка сотрудника —
   «модули не отличаются», вердикт раунда 3); видимость полей — шестерёнка в
-  строке инструментов; ширина колонок — ручкой на грани хедера (`ColumnResizer`);
-  пресеты персистятся в localStorage (`nodus-views-v1`, схема — contracts
+  строке инструментов (`ViewSettings` для списков/таблиц и отдельный компактный
+  drill-down поповер `KanbanViewSettings` для канбана, #1426: на первом экране
+  только базовые поля карточки без поиска, а при выборе конкретного типа задач
+  — переход «Атрибуты типа ›» только для атрибутов, привязанных к этому типу;
+  в режиме «Все типы» кастомные атрибуты в канбан не попадают); ширина колонок
+  — ручкой на грани хедера (`ColumnResizer`);
+  пресеты персистятся в localStorage (`nodus-views-v2:<userId>`, схема — contracts
   `viewPresetSchema`, на проде — API персонализации). В ячейке названия любого
   списка задач — значок типа (`shared/ui/task-type-icon.tsx`, #670): глиф и цвет
   из справочника типов, имя в тултипе; тип виден без открытия карточки, это не

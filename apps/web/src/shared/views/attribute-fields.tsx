@@ -80,49 +80,62 @@ export function isAttributeFieldId(fieldId: string): boolean {
  * Привязан ли атрибут к месту показа этой категории вида:
  * — задачи и письма — категория типа процесса (`processCategories`, сервер
  *   считает по привязкам: один и тот же тип-категория не путает задачу с
- *   письмом);
- * — папки — вид папки, проекты — тип проекта (привязки напрямую).
+ *   письмом); при переданном `targetId` дополнительно проверяется привязка
+ *   именно к этому типу процесса (#1426);
+ * — папки — вид папки, проекты — тип проекта, реестры — реестр (привязки напрямую).
  * Старый API `processCategories` не присылает — тогда решает наличие
  * привязок к типам процессов (список уже отфильтрован сервером по модулю).
  */
 export function attributeFitsModule(
   definition: CustomFieldDefinition,
   module: AttributeModule,
+  targetId?: string,
 ): boolean {
   if (definition.isCompany) return false;
   const bindings = bindingsOf(definition);
   switch (module) {
-    case 'task':
-      return definition.processCategories
+    case 'task': {
+      const fitsCategory = definition.processCategories
         ? definition.processCategories.includes('task')
         : bindings.processTypeIds.length > 0;
-    case 'letter':
-      return definition.processCategories
+      if (!fitsCategory) return false;
+      return targetId ? bindings.processTypeIds.includes(targetId) : true;
+    }
+    case 'letter': {
+      const fitsCategory = definition.processCategories
         ? definition.processCategories.includes('letter')
         : bindings.processTypeIds.length > 0;
+      if (!fitsCategory) return false;
+      return targetId ? bindings.processTypeIds.includes(targetId) : true;
+    }
     case 'project':
-      return bindings.projectTypeIds.length > 0;
+      return targetId
+        ? bindings.projectTypeIds.includes(targetId)
+        : bindings.projectTypeIds.length > 0;
     case 'node':
-      return bindings.nodeKindIds.length > 0;
+      return targetId ? bindings.nodeKindIds.includes(targetId) : bindings.nodeKindIds.length > 0;
     case 'registry':
-      return bindings.registryIds.length > 0;
+      return targetId ? bindings.registryIds.includes(targetId) : bindings.registryIds.length > 0;
   }
 }
 
 /**
- * Поля вида из атрибутов места: фильтр по привязкам, id `cf.<fieldId>`,
- * скрыты по умолчанию, ширина по типу. Порядок — реестра (sortOrder
- * приходит с сервера).
+ * Поля вида из атрибутов места: фильтр по привязкам (и опционально по
+ * конкретному `targetId`, #1426), id `cf.<fieldId>`, скрыты по умолчанию,
+ * ширина по типу. Порядок — реестра (sortOrder приходит с сервера).
  */
 export function attributeFieldDefs({
   definitions,
   module,
+  targetId,
 }: {
   definitions?: readonly CustomFieldDefinition[];
   module: AttributeModule;
+  /** Идентификатор конкретного типа процесса/проекта/папки/реестра (опционально). */
+  targetId?: string;
 }): FieldDef[] {
   return (definitions ?? [])
-    .filter((definition) => attributeFitsModule(definition, module))
+    .filter((definition) => attributeFitsModule(definition, module, targetId))
     .map((definition) => ({
       id: attributeFieldId(definition),
       label: definition.name,

@@ -4,7 +4,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ui, type AssistantMessage, type AssistantToolCall } from '@nodus/contracts';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
-import { AssistantFeed, AssistantReasoning, errorText } from './assistant-feed.js';
+import { AssistantFeed, errorText } from './assistant-feed.js';
+import { AssistantReasoning } from './assistant-reasoning.js';
 import type { AssistantLiveRun } from '../model/assistant-store.js';
 
 /** Фото сотрудника и «избранное» — чужие запросы ленты, к тесту не относятся. */
@@ -18,8 +19,8 @@ vi.mock('../../../shared/chat/favorites-api.js', () => ({
 
 /**
  * Лента ассистента (#895): сегменты по автору, вопрос сотрудника справа,
- * ответ агента слева, строки вызовов инструментов, скрываемые размышления,
- * ошибка прогона с «Повторить», статус отмены и чип дня.
+ * ответ агента слева, ход работы (вызовы, реплики, размышления) — свёрнут
+ * у готового ответа (#1422), ошибка прогона с «Повторить», отмена, чип дня.
  */
 
 let messageSeq = 0;
@@ -39,6 +40,8 @@ function message(
     streaming: false,
     errorCode: null,
     toolCalls: [],
+    notes: [],
+    workMs: null,
     actions: [],
     actionBatch: null,
     ...overrides,
@@ -50,6 +53,7 @@ function tool(overrides: Partial<AssistantToolCall> = {}): AssistantToolCall {
     id: '10000000-0000-4000-8000-000000000001',
     toolId: 'tasks.list',
     title: 'Задачи: список',
+    step: 1,
     status: 'done',
     args: null,
     resultPreview: null,
@@ -71,6 +75,8 @@ function live(overrides: Partial<AssistantLiveRun> = {}): AssistantLiveRun {
     startedAt: Date.now(),
     text: '',
     reasoning: '',
+    notes: [],
+    workMs: null,
     tools: [],
     actions: [],
     status: 'running',
@@ -168,17 +174,16 @@ describe('AssistantFeed: сегменты и выравнивание', () => {
   it('ход с вызовами инструментов разрывает серию на вводный блок', () => {
     const { container } = renderFeed([
       message('assistant', { text: 'Прошлый ответ.' }),
-      message('assistant', { text: 'Сейчас посмотрю.', toolCalls: [tool()] }),
-      message('assistant', { text: 'Готово: две задачи.' }),
+      message('assistant', { text: 'Две задачи.', toolCalls: [tool()] }),
+      message('assistant', { text: 'Могу показать подробнее.' }),
     ]);
 
     // Прошлый ответ — своя серия; новый ход с вызовами начинает отдельный
-    // сегмент (строки действий сверху), продолжение примыкает к нему.
+    // сегмент (ход работы сверху), продолжение примыкает к нему.
     expect(runs(container)).toHaveLength(2);
-    expect(screen.getByText('Задачи: список')).toBeTruthy();
     expect(screen.getByText('Прошлый ответ.')).toBeTruthy();
-    expect(screen.getByText('Сейчас посмотрю.')).toBeTruthy();
-    expect(screen.getByText('Готово: две задачи.')).toBeTruthy();
+    expect(screen.getByText('Две задачи.')).toBeTruthy();
+    expect(screen.getByText('Могу показать подробнее.')).toBeTruthy();
   });
 
   it('размышления модели — свёрнутый details над пузырём', () => {
@@ -225,7 +230,8 @@ describe('AssistantFeed: вызовы и навигация', () => {
       }),
     ]);
 
-    expect(screen.getByText('Задачи: список')).toBeTruthy();
+    // Ответ готов — вызов в свёрнутом ходе работы; навигация — под ответом.
+    expect(screen.queryByText('Задачи: список')).toBeNull();
     expect(screen.queryByText('Открыть задачу')).toBeNull();
     const open = screen.getByRole('button', { name: `${ui.assistant.open}: №12 Проверить` });
     expect(open).toBeTruthy();

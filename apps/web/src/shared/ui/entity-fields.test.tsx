@@ -65,6 +65,19 @@ describe('FieldRow — лестница employee-профиля (#814)', () => {
     const row = container.querySelector('.flex-nowrap') as HTMLElement | null;
     expect(row?.className).toContain('@max-[22rem]:flex-col');
   });
+
+  it('сетка полей заполняет ширину панели, а не зажата max-w-4xl (#1397)', () => {
+    const { container } = render(
+      <EntityFields
+        defs={[{ key: 'k', icon: null, label: 'Метка', render: () => 'значение' }]}
+        storageKey="nodus-test-fields"
+      />,
+    );
+    const grid = container.firstElementChild as HTMLElement;
+    expect(grid.className).toContain('w-full');
+    expect(grid.className).toContain('max-w-6xl');
+    expect(grid.className).not.toContain('max-w-4xl');
+  });
 });
 
 describe('useFieldVisibility — ключ на пользователя (AUD-005)', () => {

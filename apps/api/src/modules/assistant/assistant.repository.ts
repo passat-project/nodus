@@ -16,16 +16,14 @@ import {
   type ContextSegmentRow,
   type EventRow,
   type MemoryRow,
+  type MessageNoteRow,
   type MessageRow,
   type RunRow,
   type SessionRow,
   type ToolCallRow,
 } from './assistant.repository.types.js';
-import {
-  AssistantActionsRepository,
-  mapAction,
-  type ActionDbRow,
-} from './assistant-actions.repository.js';
+import { AssistantActionsRepository } from './assistant-actions.repository.js';
+import { mapMemory, mapMessage, mapRun } from './assistant.repository.mappers.js';
 
 export type {
   ActionBatchRow,
@@ -33,6 +31,7 @@ export type {
   ContextSegmentRow,
   EventRow,
   MemoryRow,
+  MessageNoteRow,
   MessageRow,
   RunRow,
   SessionRow,
@@ -40,11 +39,12 @@ export type {
 };
 
 const MESSAGE_INCLUDE = {
-  toolCalls: { orderBy: { seq: 'asc' } },
+  // Порядок хода работы: шаг прогона, внутри шага — порядок вызова (#1422).
+  toolCalls: { orderBy: [{ step: 'asc' }, { seq: 'asc' }] },
   actions: { orderBy: { createdAt: 'asc' } },
-  run: { select: { status: true } },
+  run: { select: { status: true, startedAt: true, finishedAt: true } },
   actionBatch: { select: { state: true } },
-} as const;
+} satisfies Prisma.AssistantMessageInclude;
 
 @Injectable()
 export class AssistantRepository extends AssistantActionsRepository {
@@ -191,13 +191,35 @@ export class AssistantRepository extends AssistantActionsRepository {
     return mapMessage(row);
   }
 
+  /**
+   * Финал сообщения. `notes` — итоговые реплики хода работы; не переданы
+   * (сбой/отмена прогона) — остаются сохранённые по ходу шагов.
+   */
   async finishMessage(
     id: string,
-    patch: { text: string; reasoning: string | null; errorCode: string | null },
+    patch: {
+      text: string;
+      reasoning: string | null;
+      errorCode: string | null;
+      notes?: readonly MessageNoteRow[];
+    },
   ): Promise<void> {
     await this.prisma.assistantMessage.update({
       where: { id },
-      data: { text: patch.text, reasoning: patch.reasoning, errorCode: patch.errorCode },
+      data: {
+        text: patch.text,
+        reasoning: patch.reasoning,
+        errorCode: patch.errorCode,
+        ...(patch.notes ? { notes: patch.notes as unknown as Prisma.InputJsonValue } : {}),
+      },
+    });
+  }
+
+  /** Реплики хода работы на текущий шаг (#1422): прогон оборвётся — ход уже в БД. */
+  async saveMessageNotes(id: string, notes: readonly MessageNoteRow[]): Promise<void> {
+    await this.prisma.assistantMessage.update({
+      where: { id },
+      data: { notes: notes as unknown as Prisma.InputJsonValue },
     });
   }
 
@@ -359,6 +381,7 @@ export class AssistantRepository extends AssistantActionsRepository {
   async createToolCall(input: {
     runId: string;
     messageId: string | null;
+    step: number;
     seq: number;
     toolId: string;
     title: string;
@@ -368,6 +391,7 @@ export class AssistantRepository extends AssistantActionsRepository {
       data: {
         runId: input.runId,
         messageId: input.messageId,
+        step: input.step,
         seq: input.seq,
         toolId: input.toolId,
         title: input.title,
@@ -424,121 +448,4 @@ export class AssistantRepository extends AssistantActionsRepository {
     });
     return result.count === 1;
   }
-}
-
-function mapMessage(row: {
-  id: string;
-  sessionId: string;
-  runId: string | null;
-  role: string;
-  text: string;
-  reasoning: string | null;
-  errorCode: string | null;
-  createdAt: Date;
-  run: { status: string } | null;
-  toolCalls: {
-    id: string;
-    runId: string;
-    messageId: string | null;
-    seq: number;
-    toolId: string;
-    title: string;
-    status: string;
-    args: unknown;
-    resultPreview: string | null;
-    durationMs: number | null;
-    errorCode: string | null;
-    href: string | null;
-    hrefLabel: string | null;
-  }[];
-  actions: ActionDbRow[];
-  actionBatch: { state: string } | null;
-}): MessageRow {
-  const actions = row.actions.map(mapAction);
-  return {
-    id: row.id,
-    sessionId: row.sessionId,
-    runId: row.runId,
-    role: row.role,
-    text: row.text,
-    reasoning: row.reasoning,
-    errorCode: row.errorCode,
-    createdAt: row.createdAt,
-    runStatus: row.run?.status ?? null,
-    toolCalls: row.toolCalls.map((call) => ({
-      id: call.id,
-      runId: call.runId,
-      messageId: call.messageId,
-      seq: call.seq,
-      toolId: call.toolId,
-      title: call.title,
-      status: call.status,
-      args: call.args,
-      resultPreview: call.resultPreview,
-      durationMs: call.durationMs,
-      errorCode: call.errorCode,
-      href: call.href,
-      hrefLabel: call.hrefLabel,
-    })),
-    actions,
-    actionBatch: row.actionBatch,
-  };
-}
-
-function mapMemory(row: {
-  id: string;
-  userId: string;
-  text: string;
-  sourceRunId: string | null;
-  archivedAt: Date | null;
-  createdAt: Date;
-  updatedAt: Date;
-}): MemoryRow {
-  return {
-    id: row.id,
-    userId: row.userId,
-    text: row.text,
-    sourceRunId: row.sourceRunId,
-    archivedAt: row.archivedAt,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
-function mapRun(row: {
-  id: string;
-  sessionId: string;
-  userId: string;
-  status: string;
-  continuationOfMessageId: string | null;
-  providerId: string | null;
-  modelId: string | null;
-  inputTokens: number | null;
-  outputTokens: number | null;
-  cachedInputTokens: number | null;
-  contextTokens: number | null;
-  errorCode: string | null;
-  errorMessage: string | null;
-  startedAt: Date | null;
-  finishedAt: Date | null;
-  createdAt: Date;
-}): RunRow {
-  return {
-    id: row.id,
-    sessionId: row.sessionId,
-    userId: row.userId,
-    status: row.status,
-    continuationOfMessageId: row.continuationOfMessageId,
-    providerId: row.providerId,
-    modelId: row.modelId,
-    inputTokens: row.inputTokens,
-    outputTokens: row.outputTokens,
-    cachedInputTokens: row.cachedInputTokens,
-    contextTokens: row.contextTokens,
-    errorCode: row.errorCode,
-    errorMessage: row.errorMessage,
-    startedAt: row.startedAt,
-    finishedAt: row.finishedAt,
-    createdAt: row.createdAt,
-  };
 }
