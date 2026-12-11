@@ -213,6 +213,31 @@ describe('attributeFieldDefs: какие атрибуты становятся �
     expect(attributeFieldDefs({ definitions: undefined, module: 'task' })).toEqual([]);
     expect(attributeFieldDefs({ definitions: [], module: 'node' })).toEqual([]);
   });
+
+  it('targetId сужает атрибуты до конкретного типа процесса/проекта/папки (#1426)', () => {
+    expect(
+      attributeFieldDefs({ definitions: ALL, module: 'task', targetId: TASK_TYPE }).map(
+        (f) => f.label,
+      ),
+    ).toEqual(['Марка']);
+    expect(
+      attributeFieldDefs({
+        definitions: ALL,
+        module: 'task',
+        targetId: '31000000-0000-4000-8000-000000000099',
+      }),
+    ).toEqual([]);
+    expect(
+      attributeFieldDefs({ definitions: ALL, module: 'project', targetId: PROJECT_TYPE }).map(
+        (f) => f.label,
+      ),
+    ).toEqual(['Шифр']);
+    expect(
+      attributeFieldDefs({ definitions: ALL, module: 'node', targetId: NODE_KIND }).map(
+        (f) => f.label,
+      ),
+    ).toEqual(['Код']);
+  });
 });
 
 describe('значение и ссылки атрибута в строке списка (#632, Р9)', () => {

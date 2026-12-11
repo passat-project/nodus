@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CustomFieldDefinition, CustomFieldRef, TaskListItem } from '@nodus/contracts';
+import {
+  ui,
+  type CustomFieldDefinition,
+  type CustomFieldRef,
+  type TaskListItem,
+} from '@nodus/contracts';
 
 import type { FieldDef } from '../../views/use-view-fields.js';
 import { stubLoadedImage } from '../../../test/stub-loaded-image.js';
@@ -118,10 +123,13 @@ function renderCard({
 
 afterEach(cleanup);
 
-describe('BoardTaskCard type field (#403)', () => {
-  it('показывает значок типа, когда поле включено', () => {
-    renderCard({ isVisible: (id) => id === 'type' });
-    expect(screen.getByLabelText('Стандартный')).toBeTruthy();
+describe('BoardTaskCard type field (#403, #1426)', () => {
+  it('показывает цветной значок типа перед названием, не создавая пустую верхнюю строку', () => {
+    const { container } = renderCard({ isVisible: (id) => id === 'type' });
+    const titleRow = container.querySelector('[data-card-title]');
+    expect(titleRow).not.toBeNull();
+    expect(titleRow?.querySelector('[aria-label="Стандартный"]')).not.toBeNull();
+    expect(container.querySelector('[data-card-top]')).toBeNull();
   });
 
   it('скрывает значок типа, когда поле выключено', () => {
@@ -173,6 +181,34 @@ describe('BoardTaskCard: атрибутные блоки (#632)', () => {
     renderCard({ task: taskOf({ customFields: { [FIELD]: 'АР-1' } }) });
     expect(screen.getByText('Согласовать АР')).toBeTruthy();
     expect(screen.queryByText('АР-1')).toBeNull();
+  });
+
+  it('легаси-прочерк в значении атрибута не создаёт пустой блок (#1426)', () => {
+    const { container } = renderCard({
+      task: taskOf({ customFields: { [FIELD]: '—' } }),
+      fields: [attributeField()],
+    });
+    expect(container.querySelector(`[data-card-field="cf.${FIELD}"]`)).toBeNull();
+    expect(screen.queryByText('Марка')).toBeNull();
+  });
+});
+
+describe('BoardTaskCard: верхняя строка без пустого зазора (#1426)', () => {
+  it('при скрытых № и Тип у ручной задачи верхняя строка не рендерится', () => {
+    const { container } = renderCard({
+      task: taskOf({ source: 'manual' }),
+      isVisible: (id) => id === 'source',
+    });
+    expect(container.querySelector('[data-card-top]')).toBeNull();
+  });
+
+  it('при скрытых № и Тип у задачи из письма верхняя строка со значком источника остаётся', () => {
+    const { container } = renderCard({
+      task: taskOf({ source: 'letter' }),
+      isVisible: (id) => id === 'source',
+    });
+    expect(container.querySelector('[data-card-top]')).not.toBeNull();
+    expect(screen.getByLabelText(ui.tasks.fromLetter)).toBeTruthy();
   });
 });
 

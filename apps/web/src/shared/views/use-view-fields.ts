@@ -105,6 +105,12 @@ export function useViewFields<T extends FieldDef>(viewKey: string, defs: T[]) {
     [applyOrder, viewKey, fields],
   );
 
+  /** Множество id видимых полей для O(1)-проверки в карточках канбана (#1426). */
+  const visibleIdSet = useMemo(
+    () => new Set(fields.filter((f) => f.visible).map((f) => f.id)),
+    [fields],
+  );
+
   return {
     fields,
     visibleFields: useMemo(() => fields.filter((f) => f.visible), [fields]),
@@ -122,10 +128,7 @@ export function useViewFields<T extends FieldDef>(viewKey: string, defs: T[]) {
     ),
     // Стабильная идентичность: предикат уходит в memo-компоненты карточек
     // (канбан на объёме), новая стрелка на каждый рендер ломала бы memo.
-    isVisible: useCallback(
-      (id: string) => fields.find((f) => f.id === id)?.visible ?? false,
-      [fields],
-    ),
+    isVisible: useCallback((id: string) => visibleIdSet.has(id), [visibleIdSet]),
     toggleField: (id: string, visible: boolean) => setFieldVisible(viewKey, id, visible),
     setWidth: (id: string, width: number) => setFieldWidth(viewKey, id, width),
     setOrder: (entries: { id: string; visible: boolean }[]) => applyOrder(viewKey, entries),

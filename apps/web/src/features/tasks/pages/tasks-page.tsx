@@ -21,6 +21,7 @@ import type { ActiveListFilter, FilterState } from '../../../shared/views/list-f
 import { useListToolbar } from '../../../shared/views/use-list-toolbar.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { ViewSettings } from '../../../shared/views/view-settings.js';
+import { KanbanViewSettings } from '../../../shared/views/kanban-view-settings.js';
 import { useTaskCounters } from '../../../shared/api/tasks-counters.js';
 import { useTaskStages } from '../../../shared/api/task-stages.js';
 import { projectsAvailable } from '../../../shared/api/projects-available.js';
@@ -122,9 +123,6 @@ function TasksSection({
 }) {
   const viewKey = view === 'list' ? 'tasks.list' : 'tasks.kanban';
   const taskListFields = useTreeFields();
-  // Реестр блоков карточки канбана — с атрибутами портала (#632): реестр
-  // меняется вместе с определениями, поэтому хук, а не module-константа.
-  const cardFields = useTaskCardFields();
   const ext = useListExt();
   const [activeViewId, setActiveViewId] = useState<string | undefined>(undefined);
   // «Ждут моего решения» и «Все доступные» доступны в обоих видах раздела «Задачи»
@@ -155,6 +153,11 @@ function TasksSection({
     typeof toolbar.filters.type === 'string' && toolbar.filters.type.length > 0
       ? toolbar.filters.type
       : undefined;
+  /** Реестр блоков карточки канбана зависит от выбранного типа и доступности проектов (#1426). */
+  const cardFields = useTaskCardFields({
+    projectAvailable: projectsAvailable(),
+    typeId: filterTypeId,
+  });
   // Каталог всех стадий по всем типам текущего режима: даёт счётчики
   // в «Все типы ▾» (не пропадают при выборе одного типа);
   // в «Все типы» разделяет один ключ кэша с TaskKanban (0 лишних запросов).
@@ -426,12 +429,11 @@ function TasksSection({
                   />
                 ) : null}
                 {!isMobile ? (
-                  <ViewSettings
-                    viewKey={viewKey}
-                    defs={
-                      grouped ? flatFields : effectiveView === 'list' ? taskListFields : cardFields
-                    }
-                  />
+                  effectiveView === 'kanban' ? (
+                    <KanbanViewSettings viewKey={viewKey} defs={cardFields} />
+                  ) : (
+                    <ViewSettings viewKey={viewKey} defs={grouped ? flatFields : taskListFields} />
+                  )
                 ) : null}
               </>
             }
