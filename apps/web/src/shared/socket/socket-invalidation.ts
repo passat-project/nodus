@@ -1,5 +1,9 @@
 import type { QueryClient } from '@tanstack/react-query';
-import { chatVoiceTranscribedPayloadSchema, type RealtimeEnvelope } from '@nodus/contracts';
+import {
+  CHAT_EVENTS,
+  chatVoiceTranscribedPayloadSchema,
+  type RealtimeEnvelope,
+} from '@nodus/contracts';
 
 import { useAuthStore } from '../auth-store.js';
 import { lettersKeys } from '../api/letters-keys.js';
