@@ -33,7 +33,14 @@ import { PROVIDER_RETRY_DELAYS_MS, addTokens, describeCause } from './agent-runn
 import { RunCompletionNotifier } from './run-completion.js';
 import { finalNotes, isNavigationOnlyStep } from './run-notes.js';
 import { continuationPrompt, fixedCoreTools } from './run-routing.js';
-import { abortReason, AssistantRunError, failRun, type ActiveRun } from './run-failure.js';
+import {
+  abortReason,
+  AssistantRunError,
+  createActiveRun,
+  failOverloadedRun,
+  failRun,
+  type ActiveRun,
+} from './run-failure.js';
 import { buildSystemPrompt, companyToday } from './system-prompt.js';
 import { executeToolCallsBatch } from './tool-calls-runner.js';
 
@@ -143,35 +150,16 @@ export class AgentRunnerService {
   }
 
   private async execute(params: RunParams): Promise<void> {
-    const active: ActiveRun = {
-      controller: new AbortController(),
-      reason: null,
-      sessionId: params.sessionId,
-      userId: params.userId,
-    };
+    const active = createActiveRun(params.sessionId, params.userId);
     if (this.active.size >= MAX_ACTIVE_RUNS) {
-      this.logger.warn(
-        { runId: params.runId, activeCount: this.active.size },
-        'Превышен потолок одновременных прогонов ассистента',
-      );
-      await failRun({
-        repo: this.repo,
-        bus: this.bus,
-        logger: this.logger,
-        runId: params.runId,
+      return failOverloadedRun(
+        this.repo,
+        this.bus,
+        this.logger,
+        params.runId,
         active,
-        error: new AssistantRunError(
-          'overload',
-          'Слишком много одновременных запросов к ассистенту, повторите попытку чуть позже',
-          true,
-        ),
-        messageId: null,
-        text: '',
-        reasoning: '',
-        inputTokens: null,
-        outputTokens: null,
-      });
-      return;
+        this.active.size,
+      );
     }
     this.active.set(params.runId, active);
     const timer = setTimeout(() => {

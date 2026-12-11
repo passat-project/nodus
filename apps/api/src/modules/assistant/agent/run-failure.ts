@@ -134,3 +134,38 @@ export async function failRun(input: {
   });
   await bus.publish(runId, 'run.error', { code, message, retryable, workMs });
 }
+
+/** Создаёт дескриптор активного прогона с новым `AbortController`. */
+export function createActiveRun(sessionId: string, userId: string): ActiveRun {
+  return { controller: new AbortController(), reason: null, sessionId, userId };
+}
+
+/** Отказ запуска при превышении потолка одновременных прогонов ассистента (#1431). */
+export async function failOverloadedRun(
+  repo: AssistantRepository,
+  bus: RunBusService,
+  logger: PinoLogger,
+  runId: string,
+  active: ActiveRun,
+  activeCount: number,
+): Promise<void> {
+  logger.warn({ runId, activeCount }, 'Превышен потолок одновременных прогонов ассистента');
+  await failRun({
+    repo,
+    bus,
+    logger,
+    runId,
+    active,
+    error: new AssistantRunError(
+      'overload',
+      'Слишком много одновременных запросов к ассистенту, повторите попытку чуть позже',
+      true,
+    ),
+    messageId: null,
+    text: '',
+    reasoning: '',
+    inputTokens: null,
+    outputTokens: null,
+    startedAt: null,
+  });
+}

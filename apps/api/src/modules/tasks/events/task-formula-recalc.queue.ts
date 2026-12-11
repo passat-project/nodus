@@ -4,6 +4,7 @@ import { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
 import type { DomainEvent } from '@nodus/contracts';
 
+import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
 
 /** Очередь фонового массового пересчёта формул задач (#1431; без двоеточий, урок #150). */
@@ -30,6 +31,8 @@ export class TaskFormulaRecalcQueue implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleInit(): void {
+    // При отключённых воркерах (интеграционные тесты) оставляем синхронный fallback в хендлере.
+    if (isWorkersDisabled()) return;
     const url = process.env.REDIS_URL;
     if (!url) return;
     this.connection = createRedisClient(url, 'api:bull:task-formula-recalc', {
@@ -51,10 +54,24 @@ export class TaskFormulaRecalcQueue implements OnModuleInit, OnModuleDestroy {
   async enqueue(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     if (!this.queue) throw new Error('Очередь пересчёта формул задач не инициализирована');
     const safeJobId = `task_formula_${event.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    // Извлекаем строго JSON-совместимые поля: строка outbox из Prisma несёт `seq: BigInt`,
+    // на котором `JSON.stringify` внутри BullMQ падает с TypeError (#1431).
+    const serializableEvent: DomainEvent<Record<string, unknown>> = {
+      id: event.id,
+      type: event.type,
+      aggregateType: event.aggregateType,
+      aggregateId: event.aggregateId,
+      actorId: event.actorId,
+      payload: event.payload,
+      createdAt:
+        (event.createdAt as unknown) instanceof Date
+          ? (event.createdAt as unknown as Date).toISOString()
+          : String(event.createdAt),
+    };
     try {
       await this.queue.add(
         'recalc',
-        { event },
+        { event: serializableEvent },
         {
           jobId: safeJobId,
           attempts: 3,
