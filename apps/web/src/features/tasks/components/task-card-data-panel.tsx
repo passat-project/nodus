@@ -1,3 +1,4 @@
+import type { Ref } from 'react';
 import { Waypoints } from 'lucide-react';
 import type { TaskDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -32,6 +33,7 @@ export function TaskCardDataPanel({
   showBranch,
   branchOpen,
   onToggleBranch,
+  actionBarRef,
 }: {
   task: TaskDetail;
   layout: TaskCardLayoutView;
@@ -40,6 +42,8 @@ export function TaskCardDataPanel({
   showBranch: boolean;
   branchOpen: boolean;
   onToggleBranch: () => void;
+  /** Необязательный ref на контейнер нижнего бара действий для измерения требуемой ширины. */
+  actionBarRef?: Ref<HTMLDivElement>;
   /** Необязательный обработчик перехода в чат задачи (зарезервировано для совместимости). */
   onOpenChat?: () => void;
 }) {
@@ -87,6 +91,7 @@ export function TaskCardDataPanel({
           без дублирования safe-area (его даёт нижняя панель); если действий нет,
           пустая полоса скрывается. */}
       <div
+        ref={actionBarRef}
         className={cn(
           // min-w-0 + overflow-hidden (#1356): бар не выпускает кнопки процесса
           // за границу панели данных — на минимуме ширины (320) правая колонка

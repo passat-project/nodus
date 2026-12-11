@@ -1,16 +1,23 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ConversationListItem, TaskDetail } from '@nodus/contracts';
+import type { ConversationListItem, TaskDetail, TaskRelation } from '@nodus/contracts';
 
 import { useViewerStore, type ViewerTarget } from '../../../shared/files/viewer-store.js';
-import { TaskCardSideTabs } from './task-card-side-tabs.js';
+import { TaskCardSideTabs, useTaskCardSourceTabs } from './task-card-side-tabs.js';
 import { initialTaskTabs, openTaskFileTab } from '../lib/task-tabs.js';
 import { createCardTabsState } from '../../../shared/ui/entity-card/card-tabs-model.js';
 
 vi.mock('./task-discussion.js', () => ({ TaskDiscussion: () => <div>лента</div> }));
 vi.mock('./task-card-menu.js', () => ({ TaskCardMenu: () => <div>меню</div> }));
+vi.mock('../../../shared/card-tabs/use-card-source-tabs.js', () => ({
+  useCardSourceTabs: () => ({
+    runtimeIds: ['src:1'],
+    tabDefs: [],
+    renderTab: () => null,
+  }),
+}));
 vi.mock('../../../shared/files/file-viewer-body.js', () => ({
   FileViewerBody: ({ onFullscreen }: { onFullscreen?: () => void }) => (
     <button type="button" onClick={onFullscreen}>
@@ -68,5 +75,38 @@ describe('правая зона карточки задачи', () => {
     expect(onToggleAbout).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'фулскрин' }));
     expect(useViewerStore.getState().target).toEqual(file);
+  });
+
+  it('useTaskCardSourceTabs собирает relatedTasks, tabHost и stableTabs', () => {
+    const relations = [
+      {
+        kind: 'blocks',
+        direction: 'out',
+        task: { id: 't2', number: 42, title: 'Смежная' },
+      },
+    ] as unknown as TaskRelation[];
+    const { result } = renderHook(() =>
+      useTaskCardSourceTabs({
+        taskId: 'task-1',
+        task: { id: 'task-1', project: { id: 'p1' }, nodeId: 'n1' } as unknown as TaskDetail,
+        relations,
+      }),
+    );
+    expect(result.current.tabHost).toEqual({
+      hostKind: 'task',
+      recordId: 'task-1',
+      projectId: 'p1',
+      nodeId: 'n1',
+    });
+    expect(result.current.relatedTasks).toEqual([
+      {
+        id: 't2',
+        number: 42,
+        title: 'Смежная',
+        relationKind: 'blocks',
+        direction: 'outgoing',
+      },
+    ]);
+    expect(result.current.stableTabs).toEqual(['chat', 'src:1']);
   });
 });

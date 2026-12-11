@@ -5,11 +5,6 @@ import { cn } from '@nodus/ui/lib/utils';
 import { ApiError } from '../../../shared/api-client.js';
 import { useReadEntityNotifications } from '../../../shared/api/read-entity-notifications.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
-import type {
-  CardTabHostContext,
-  CardTabRelatedTask,
-} from '../../../shared/card-tabs/card-tabs-model.js';
-import { useCardSourceTabs } from '../../../shared/card-tabs/use-card-source-tabs.js';
 import { useTaskConversation } from '../../../shared/chat/chat-queries.js';
 import { ViewerHostProvider } from '../../../shared/files/viewer-host.js';
 import {
@@ -24,6 +19,10 @@ import {
   splitActiveTab,
 } from '../../../shared/ui/entity-card/card-tabs-actions.js';
 import { CARD_TAB_WIDTH, solveCardWidths } from '../../../shared/ui/entity-card/card-tabs-width.js';
+import {
+  resolveAutoDataWidths,
+  useActionBarWidth,
+} from '../../../shared/ui/entity-card/use-action-bar-width.js';
 import { useCardTabs } from '../../../shared/ui/entity-card/use-card-tabs.js';
 import { usePanelExpanded } from '../../../shared/lib/panel-expanded.js';
 import { DRAWER_WIDTH_TRANSITION } from '../../../shared/ui/panel/drawer-motion.js';
@@ -37,14 +36,12 @@ import { useTaskTabs } from '../lib/use-task-tabs.js';
 import { TaskAboutDrawer } from './task-about-drawer.js';
 import { TaskBranchDrawer } from './task-branch-drawer.js';
 import { TaskCardDataPanel } from './task-card-data-panel.js';
-import { TaskCardSideTabs } from './task-card-side-tabs.js';
+import { TaskCardSideTabs, useTaskCardSourceTabs } from './task-card-side-tabs.js';
 import { TaskCardSkeleton } from './task-card-skeleton.js';
 import { MobileTaskCard } from './mobile-task-card.js';
 // Побочный эффект: регистрация превью ссылки на задачу в чате (#645).
 import './task-link-preview.js';
 
-/** Стабильные вкладки задачи: «Чат» — постоянная; вложения динамические. */
-const TASK_STABLE_TABS = ['chat'] as const;
 /** Панель «О задаче» — 360 px; не сжимается, при нехватке временно скрыта. */
 const ABOUT_W = 360;
 
@@ -75,35 +72,11 @@ export function TaskCard({ taskId }: { taskId: string }) {
     toggleBranch,
   } = useTaskBranchNav(taskId);
 
-  const relatedTasks: CardTabRelatedTask[] | undefined = useMemo(
-    () =>
-      relationsPage?.items.map((rel) => ({
-        id: rel.task.id,
-        number: rel.task.number,
-        title: rel.task.title,
-        relationKind: rel.kind,
-        direction: rel.direction === 'out' ? 'outgoing' : 'incoming',
-      })),
-    [relationsPage],
-  );
-  const tabHost: CardTabHostContext = useMemo(
-    () => ({
-      hostKind: 'task',
-      recordId: taskId,
-      projectId: task?.project?.id ?? null,
-      nodeId: task?.nodeId ?? null,
-    }),
-    [task?.nodeId, task?.project?.id, taskId],
-  );
-  const sourceTabs = useCardSourceTabs({
-    host: tabHost,
-    defaultTabs: task?.layout?.defaultTabs,
-    relatedTasks,
+  const { relatedTasks, tabHost, sourceTabs, stableTabs } = useTaskCardSourceTabs({
+    taskId,
+    task,
+    relations: relationsPage?.items,
   });
-  const stableTabs = useMemo(
-    () => [...TASK_STABLE_TABS, ...sourceTabs.runtimeIds],
-    [sourceTabs.runtimeIds],
-  );
 
   const rowRef = useRef<HTMLDivElement>(null);
   const branchRef = useRef<HTMLDivElement>(null);
@@ -130,6 +103,15 @@ export function TaskCard({ taskId }: { taskId: string }) {
     requestedActive: tabs.active,
   });
   const { state } = cardTabs;
+  const hasUserDataWidth = cardTabs.widths.data !== undefined;
+  const { ref: actionBarRef, requiredWidth: requiredActionW } = useActionBarWidth(
+    !isMobile && !hasUserDataWidth,
+  );
+  const { dataPref, dataMin } = resolveAutoDataWidths({
+    requiredActionW,
+    rowWidth,
+    userWidth: cardTabs.widths.data,
+  });
   const aboutOpen = cardTabs.panelOpen;
   const [aboutMounted, setAboutMounted] = useState(cardTabs.panelOpen);
   // panelOpen может прийти с сервера/другого устройства уже после маунта:
@@ -144,7 +126,9 @@ export function TaskCard({ taskId }: { taskId: string }) {
   // целевую ширину (не живой ResizeObserver), чтобы CSS-анимация выезда не
   // вызывала покадровые пересчёты раскладки (#1266).
   const branchRendered =
-    branchOpen && rowWidth >= 320 + 420 + Math.min(branch.branchW, rowWidth / 2);
+    branchOpen &&
+    rowWidth >=
+      CARD_TAB_WIDTH.dataMin + CARD_TAB_WIDTH.chatMin + Math.min(branch.branchW, rowWidth / 2);
   const effectiveBranchW = branchRendered ? branch.branchW : 0;
 
   const solved = useMemo(
@@ -152,7 +136,8 @@ export function TaskCard({ taskId }: { taskId: string }) {
       solveCardWidths({
         rowWidth: Math.max(0, rowWidth - effectiveBranchW),
         dataEnabled: true,
-        dataPref: cardTabs.widths.data,
+        dataPref,
+        dataMin,
         panelOpen: aboutOpen,
         panelW: ABOUT_W,
         groups: state.groups.map((group, index) => ({
@@ -161,7 +146,15 @@ export function TaskCard({ taskId }: { taskId: string }) {
           prefW: cardTabs.widths.groups?.[index],
         })),
       }),
-    [aboutOpen, cardTabs.widths, effectiveBranchW, rowWidth, state.groups],
+    [
+      aboutOpen,
+      cardTabs.widths.groups,
+      dataMin,
+      dataPref,
+      effectiveBranchW,
+      rowWidth,
+      state.groups,
+    ],
   );
   const dataW = solved.dataW || 340;
   const dataMax = Math.max(
@@ -266,13 +259,14 @@ export function TaskCard({ taskId }: { taskId: string }) {
               showBranch={showBranch}
               branchOpen={branchOpen}
               onToggleBranch={toggleBranch}
+              actionBarRef={actionBarRef}
             />
             <CardDataSplitter
               dataRef={dataRef}
               dataW={dataW}
               max={dataMax}
               onCommit={cardTabs.setDataWidth}
-              onReset={() => cardTabs.setDataWidth(340)}
+              onReset={() => cardTabs.setDataWidth(undefined)}
               onDraggingChange={setDataDragging}
             />
           </div>
@@ -294,7 +288,11 @@ export function TaskCard({ taskId }: { taskId: string }) {
               onSplitTab={cardTabs.splitIntoTwo}
               onGroupWidthsChange={cardTabs.setGroupWidths}
               groupMin={(group) =>
-                group.tabs.includes('chat') ? (solved.panelRendered ? 280 : 420) : 280
+                group.tabs.includes('chat')
+                  ? solved.panelRendered
+                    ? CARD_TAB_WIDTH.chatMinWithPanel
+                    : CARD_TAB_WIDTH.chatMin
+                  : CARD_TAB_WIDTH.groupMin
               }
               hintText={aboutOpen && !solved.panelRendered ? PANEL_HIDDEN_HINT : undefined}
               layoutButton={

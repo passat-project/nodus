@@ -1,5 +1,4 @@
 import { useMemo, useRef, useState } from 'react';
-import { Waypoints } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -12,7 +11,6 @@ import {
   CardBranchSlot,
   CardBranchSplitter,
 } from '../../../../shared/ui/entity-card/card-branch-slot.js';
-import { CardDataColumn } from '../../../../shared/ui/entity-card/card-data-column.js';
 import { CardDataSplitter } from '../../../../shared/ui/entity-card/card-data-splitter.js';
 import { CardLayoutButton } from '../../../../shared/ui/entity-card/card-layout-button.js';
 import { PANEL_HIDDEN_HINT } from '../../../../shared/ui/entity-card/card-width-hint.js';
@@ -20,6 +18,10 @@ import {
   CARD_TAB_WIDTH,
   solveCardWidths,
 } from '../../../../shared/ui/entity-card/card-tabs-width.js';
+import {
+  resolveAutoDataWidths,
+  useActionBarWidth,
+} from '../../../../shared/ui/entity-card/use-action-bar-width.js';
 import {
   mergeAllGroups,
   splitActiveTab,
@@ -35,15 +37,8 @@ import { useCloseAfterRegistration } from '../../lib/use-close-after-registratio
 import { useLetterBranch } from '../../lib/use-letter-branch.js';
 import { useLetterBranchWidth } from '../../lib/use-letter-branch-width.js';
 import { useLetterCardTabs } from '../../lib/use-letter-card-tabs.js';
-import { SpamConfirmDialog } from '../spam-confirm-dialog.js';
-import { InviteParticipantDialog } from './invite-participant-dialog.js';
-import { LetterActionBar } from './letter-action-bar.js';
-import { LetterAttributes } from './letter-attributes.js';
-import { LetterAttachedRefsBlock } from './letter-attached-refs.js';
+import { LetterCardDataPane, LetterCardDialogs } from './letter-card-data-pane.js';
 import { LetterCardSkeleton } from './letter-card-skeleton.js';
-import { LetterFieldsBoard } from './letter-fields-board.js';
-import { LetterResolutionBlock } from './letter-resolution-block.js';
-import { LetterFilesBlock } from './letter-files-block.js';
 import { LetterRelationsDrawer } from './letter-relations-drawer.js';
 import { LetterSideTabs } from './letter-side-tabs.js';
 import { MobileLetterCard } from './mobile-letter-card.js';
@@ -100,9 +95,20 @@ export function LetterCard({ letterId }: { letterId: string }) {
     onCloseFile,
   } = useLetterCardTabs(letterId, letter);
   const { state } = cardTabs;
+  const hasUserDataWidth = cardTabs.widths.data !== undefined;
+  const { ref: actionBarRef, requiredWidth: requiredActionW } = useActionBarWidth(
+    !isMobile && !hasUserDataWidth,
+  );
+  const { dataPref, dataMin } = resolveAutoDataWidths({
+    requiredActionW,
+    rowWidth,
+    userWidth: cardTabs.widths.data,
+  });
 
   const branchRendered =
-    branch.open && rowWidth >= 320 + 420 + Math.min(branchWidth.branchW, rowWidth / 2);
+    branch.open &&
+    rowWidth >=
+      CARD_TAB_WIDTH.dataMin + CARD_TAB_WIDTH.chatMin + Math.min(branchWidth.branchW, rowWidth / 2);
   // Передаём целевую ширину ветки в solver, чтобы плавный CSS-выезд не
   // пересчитывал раскладку на каждый кадр (#1266).
   const effectiveBranchW = branchRendered ? branchWidth.branchW : 0;
@@ -113,7 +119,8 @@ export function LetterCard({ letterId }: { letterId: string }) {
       solveCardWidths({
         rowWidth: Math.max(0, rowWidth - effectiveBranchW),
         dataEnabled: true,
-        dataPref: cardTabs.widths.data,
+        dataPref,
+        dataMin,
         panelOpen: panelRequested,
         panelW: 300,
         groups: state.groups.map((group, index) => ({
@@ -122,7 +129,15 @@ export function LetterCard({ letterId }: { letterId: string }) {
           prefW: cardTabs.widths.groups?.[index],
         })),
       }),
-    [cardTabs.widths, effectiveBranchW, panelRequested, rowWidth, state.groups],
+    [
+      cardTabs.widths.groups,
+      dataMin,
+      dataPref,
+      effectiveBranchW,
+      panelRequested,
+      rowWidth,
+      state.groups,
+    ],
   );
   const dataW = solved.dataW || 340;
   const dataMax = Math.max(
@@ -157,19 +172,17 @@ export function LetterCard({ letterId }: { letterId: string }) {
           onDeleteSpam={() => setSpamOpen(true)}
           branch={branch}
         />
-        <SpamConfirmDialog
-          open={spamOpen}
-          onCancel={() => setSpamOpen(false)}
-          onConfirm={() => {
+        <LetterCardDialogs
+          letterId={letter.id}
+          spamOpen={spamOpen}
+          onSpamOpenChange={setSpamOpen}
+          onConfirmSpam={() => {
             setSpamOpen(false);
             closeCard();
             deleteSpam.mutate(letter.id);
           }}
-        />
-        <InviteParticipantDialog
-          letterId={letter.id}
-          open={inviteOpen}
-          onOpenChange={setInviteOpen}
+          inviteOpen={inviteOpen}
+          onInviteOpenChange={setInviteOpen}
         />
       </>
     );
@@ -213,42 +226,23 @@ export function LetterCard({ letterId }: { letterId: string }) {
               onDoubleClick={branchWidth.onDividerReset}
             />
           ) : null}
-          <CardDataColumn
-            gutter={
-              <button
-                type="button"
-                onClick={branch.toggle}
-                aria-expanded={branch.open}
-                aria-label={ui.letters.relations.toggle}
-                title={ui.letters.relations.toggle}
-                className={cn(
-                  'rounded-lg p-1.5 transition-colors hover:bg-accent',
-                  branch.open ? 'text-foreground' : 'text-muted-foreground',
-                )}
-              >
-                <Waypoints className="size-4" strokeWidth={1.75} />
-              </button>
-            }
-          >
-            <LetterResolutionBlock letter={letter} />
-            <LetterFieldsBoard letter={letter} />
-            <LetterAttributes letter={letter} />
-            <LetterAttachedRefsBlock letter={letter} />
-            <LetterFilesBlock letter={letter} activeId={activeFileId} onOpen={openAttachment} />
-          </CardDataColumn>
-          <div className="flex h-16 shrink-0 items-center border-t border-border px-5">
-            <LetterActionBar
-              letter={letter}
-              onInvite={() => setInviteOpen(true)}
-              onDeleteSpam={() => setSpamOpen(true)}
-            />
-          </div>
+          <LetterCardDataPane
+            letter={letter}
+            branchOpen={branch.open}
+            onToggleBranch={branch.toggle}
+            activeFileId={activeFileId}
+            onOpenAttachment={openAttachment}
+            actionBarRef={actionBarRef}
+            autoFitWidth={!hasUserDataWidth}
+            onInvite={() => setInviteOpen(true)}
+            onDeleteSpam={() => setSpamOpen(true)}
+          />
           <CardDataSplitter
             dataRef={dataRef}
             dataW={dataW}
             max={dataMax}
             onCommit={cardTabs.setDataWidth}
-            onReset={() => cardTabs.setDataWidth(340)}
+            onReset={() => cardTabs.setDataWidth(undefined)}
             onDraggingChange={setDataDragging}
           />
         </div>
@@ -268,7 +262,11 @@ export function LetterCard({ letterId }: { letterId: string }) {
             onSplitTab={cardTabs.splitIntoTwo}
             onGroupWidthsChange={cardTabs.setGroupWidths}
             groupMin={(group) =>
-              group.tabs.includes('chat') ? (solved.panelRendered ? 280 : 420) : 280
+              group.tabs.includes('chat')
+                ? solved.panelRendered
+                  ? CARD_TAB_WIDTH.chatMinWithPanel
+                  : CARD_TAB_WIDTH.chatMin
+                : CARD_TAB_WIDTH.groupMin
             }
             onActivate={onActivateTab}
             onClose={onCloseFile}
@@ -306,19 +304,17 @@ export function LetterCard({ letterId }: { letterId: string }) {
         ) : null}
       </div>
 
-      <SpamConfirmDialog
-        open={spamOpen}
-        onCancel={() => setSpamOpen(false)}
-        onConfirm={() => {
+      <LetterCardDialogs
+        letterId={letter.id}
+        spamOpen={spamOpen}
+        onSpamOpenChange={setSpamOpen}
+        onConfirmSpam={() => {
           setSpamOpen(false);
           closeCard();
           deleteSpam.mutate(letter.id);
         }}
-      />
-      <InviteParticipantDialog
-        letterId={letter.id}
-        open={inviteOpen}
-        onOpenChange={setInviteOpen}
+        inviteOpen={inviteOpen}
+        onInviteOpenChange={setInviteOpen}
       />
     </div>
   );

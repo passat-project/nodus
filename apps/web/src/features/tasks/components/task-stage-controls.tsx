@@ -103,7 +103,7 @@ export function TaskActionBar({
     if (isMobile) return <span data-mobile-action-empty="" className="hidden" />;
     return (
       <div className={barCls}>
-        <span className="ml-auto" />
+        <span data-bar-spacer="" className="ml-auto" />
         {showTime ? <TaskTimerButton task={task} /> : null}
       </div>
     );

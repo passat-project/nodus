@@ -54,10 +54,10 @@ describe('solveCardWidths — таблица письма/задачи (пане
     expect(r.panelRendered).toBe(false);
   });
 
-  it('740: минимум карточки — данные 320 + чат 420, панель скрыта', () => {
-    const r = letter(740);
-    expect([r.dataW, r.groupW[0], r.panelW]).toEqual([320, 420, 0]);
-    expect(r.totalW).toBe(740);
+  it('600: минимум карточки — данные 320 + чат 280, панель скрыта', () => {
+    const r = letter(600);
+    expect([r.dataW, r.groupW[0], r.panelW]).toEqual([320, 280, 0]);
+    expect(r.totalW).toBe(600);
   });
 
   it('с ростом ширины всё возвращается к предпочтениям (derived не залипает)', () => {
@@ -149,9 +149,22 @@ describe('solveCardWidths — инварианты', () => {
     }
   });
 
-  it('чат без панели не ниже 420', () => {
+  it('чат без панели не ниже 280', () => {
     const r = solveCardWidths({ rowWidth: 500, groups: [CHAT] });
-    expect(r.groupW[0]).toBeGreaterThanOrEqual(420);
+    expect(r.groupW[0]).toBeGreaterThanOrEqual(280);
+  });
+
+  it('при автоширине левой панели под кнопки (dataMin=520) чат уступает до 280, сохраняя кнопки', () => {
+    const r = solveCardWidths({
+      rowWidth: 820,
+      dataEnabled: true,
+      dataMin: 520,
+      dataPref: 520,
+      groups: [CHAT],
+    });
+    expect(r.dataW).toBe(520);
+    expect(r.groupW[0]).toBe(300);
+    expect(r.totalW).toBe(820);
   });
 
   it('входные предпочтения не мутируются', () => {

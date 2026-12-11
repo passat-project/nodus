@@ -214,8 +214,8 @@ export function useCardTabs(options: UseCardTabsOptions) {
   );
 
   const setDataWidth = useCallback(
-    (data: number) => {
-      const next = { ...widths, data: Math.round(data) };
+    (data: number | undefined) => {
+      const next = { ...widths, data: data === undefined ? undefined : Math.round(data) };
       setWidths(next);
       persist(state, hidden, next, panelOpen);
     },
