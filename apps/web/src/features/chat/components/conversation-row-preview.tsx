@@ -2,6 +2,7 @@ import type { ConversationListItem } from '@nodus/contracts';
 import { stripMentionTokens, stripRichTextToPlain, ui } from '@nodus/contracts';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { InlineEntityText } from '../../../shared/chat/message-text.js';
 import { withoutPatronymic } from '../../../shared/lib/format.js';
 import { useTypingStore } from '../../../shared/socket/typing-store.js';
 
@@ -56,7 +57,7 @@ export function ConversationRowPreview({ conversation }: { conversation: Convers
           : stripMentionTokens(last.text)) || attachFallback;
   return (
     <span className="line-clamp-2 h-[2.7em] break-words text-[13px] leading-[1.35] text-muted-foreground md:h-[2.8em] md:text-xs md:leading-[1.4]">
-      {text}
+      <InlineEntityText text={text} passive />
     </span>
   );
 }

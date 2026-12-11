@@ -7,6 +7,9 @@ import type { ComponentType } from 'react';
  *  загружаемого на старте (letter-card — eager-импорт стека). */
 export interface LinkPreviewProps {
   id: string;
+  /** Пассивный режим для сниппетов внутри кликабельных строк (список проектов/бесед):
+   *  рендерит иконку и название обычным `<span>` без ссылки и `HoverCard`. */
+  passive?: boolean;
 }
 
 const registry = new Map<string, ComponentType<LinkPreviewProps>>();

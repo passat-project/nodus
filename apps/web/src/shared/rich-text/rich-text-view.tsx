@@ -42,6 +42,8 @@ export interface RichTextViewProps {
   enableMentions?: boolean;
   /** Кастомный рендерер чипа упоминания (например, `MentionChip` в чате). */
   renderMention?: (id: string, label: string) => ReactNode;
+  /** Кастомный инлайн-рендерер автоссылок (например, инлайн-ссылка на задачу/письмо в чате). */
+  renderAutoLink?: (href: string, label: string) => ReactNode | null;
   /** Дополнительный CSS-класс корневого контейнера. */
   className?: string;
 }
@@ -67,6 +69,7 @@ export const RichTextView = memo(function RichTextView({
   breaks,
   enableMentions = false,
   renderMention,
+  renderAutoLink,
   className,
 }: RichTextViewProps) {
   const effectiveBreaks = breaks ?? density !== 'article';
@@ -233,6 +236,10 @@ export const RichTextView = memo(function RichTextView({
       hr: () => <hr className={isChat ? 'my-1.5 border-border' : 'my-3 border-border'} />,
       a: ({ href, children }: { href?: string; children?: ReactNode }) => {
         if (!href) return <span>{children}</span>;
+        if (renderAutoLink && typeof children === 'string') {
+          const custom = renderAutoLink(href, children);
+          if (custom !== null && custom !== undefined) return <>{custom}</>;
+        }
         const isInternal =
           href.startsWith('?cards=') || href.startsWith('/') || href.startsWith('#');
         return (
@@ -277,7 +284,7 @@ export const RichTextView = memo(function RichTextView({
         return <span>{Children.toArray(props.children)}</span>;
       },
     }),
-    [handleLinkClick, isChat, renderMention],
+    [handleLinkClick, isChat, renderAutoLink, renderMention],
   );
 
   return (

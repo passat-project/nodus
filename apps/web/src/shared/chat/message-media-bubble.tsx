@@ -14,7 +14,7 @@ import { useFavoriteIds, useNotesConversationId } from './favorites-api.js';
 import { ForwardedHeader, ReplyHeader } from './message-headers.js';
 import { MessageMeta } from './message-meta.js';
 import { MessageReactions } from './message-reactions.js';
-import { hasEntityPreviews, MessageText } from './message-text.js';
+import { MessageText } from './message-text.js';
 import { linkCardVisible, MessageLinkPreview } from './link-preview-card.js';
 import { ReadTicks } from './read-ticks.js';
 import { UrgentChip, UrgentChips } from './urgent-chips.js';
@@ -75,8 +75,6 @@ export function MediaMessage({
   const reply = message.reply;
   const hasHeader = showName || !!message.forwardedFrom || reply;
   const hasText = Boolean(message.text?.trim());
-  // Текст с карточками-превью (flex-col) — мета строкой ниже, не уголком.
-  const entityRow = Boolean(message.text && hasEntityPreviews(message.text));
   // Нижняя часть — ТОЛЬКО для текста/срочности (раунд 5 п.2): реакции НЕ
   // создают её — у чистого изображения реакции чипами ПОД сообщением,
   // время остаётся чипом на картинке.
@@ -211,13 +209,13 @@ export function MediaMessage({
               {hasText ? (
                 <span className="block">
                   <MessageText text={message.text} textFormat={message.textFormat} />
-                  {hasReactionsRow || entityRow || linkRow ? null : (
+                  {hasReactionsRow || linkRow ? null : (
                     <MetaGhost message={message} mine={mine} noReceipts={receiptsHidden} />
                   )}
                   {/* Карточка первой ссылки ПОД подписью (#212, канон Telegram);
                       мета — строкой ПОД ней (#238). */}
                   <MessageLinkPreview text={message.text} preview={message.linkPreview} />
-                  {(entityRow || linkRow) && !hasReactionsRow ? (
+                  {linkRow && !hasReactionsRow ? (
                     <span className="flex justify-end">
                       <MessageMeta
                         message={message}
@@ -240,7 +238,7 @@ export function MediaMessage({
                     className="ml-auto"
                   />
                 </span>
-              ) : entityRow || linkRow ? null : (
+              ) : linkRow ? null : (
                 <MetaPin
                   message={message}
                   mine={mine}

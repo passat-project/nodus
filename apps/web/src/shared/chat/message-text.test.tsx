@@ -2,8 +2,9 @@
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { isSingleEmoji, MessageText } from './message-text.js';
+import { isSingleEmoji, InlineEntityText, MessageText } from './message-text.js';
 import { httpUrlSegments } from './link-preview-card.js';
+import { registerLinkPreview } from './link-previews.js';
 
 /** Одиночный эмодзи (#130, канон Telegram single-emoji): крупный живой глиф. */
 
@@ -110,5 +111,26 @@ describe('Автолинк http(s)-ссылок (#212 ревизия: ссылк
     expect(mdC.querySelector('u[data-rt-u]')?.textContent).toBe('проверить');
     expect(mdC.querySelector('span[data-rt-color="red"]')?.textContent).toBe('отметку');
     expect(mdC.querySelector('button')?.textContent).toBe('Борис');
+  });
+
+  it('инлайн-ссылки на сущности в plain, markdown и InlineEntityText (#1412)', () => {
+    registerLinkPreview('demo_task', ({ id }) => (
+      <span data-testid={`demo-preview-${id}`}>Задача #{id.slice(0, 4)}</span>
+    ));
+    const taskId = '5577e3bb-8658-4265-8b3d-b198b32131db';
+    const url = `https://nodus.by/projects?cards=demo_task:${taskId}`;
+
+    const { container: plainC } = render(<MessageText text={`Важная! ${url} проверь`} />);
+    expect(plainC.textContent).toBe('Важная! Задача #5577 проверь');
+    expect(plainC.querySelector(`[data-testid="demo-preview-${taskId}"]`)).not.toBeNull();
+
+    const { container: mdC } = render(
+      <MessageText text={`Срочно ${url} и portal://demo_task/${taskId}`} textFormat="markdown" />,
+    );
+    expect(mdC.querySelectorAll(`[data-testid="demo-preview-${taskId}"]`).length).toBe(2);
+    expect(mdC.textContent).not.toContain('https://nodus.by');
+
+    const { container: feedC } = render(<InlineEntityText text={`Смотри ${url}, ок`} />);
+    expect(feedC.textContent).toBe('Смотри Задача #5577, ок');
   });
 });

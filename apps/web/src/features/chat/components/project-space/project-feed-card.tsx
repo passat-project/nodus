@@ -19,6 +19,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { useFlashStore } from '../../../../shared/chat/jump-store.js';
 import { messageSurface } from '../../../../shared/chat/message-surface.js';
+import { InlineEntityText } from '../../../../shared/chat/message-text.js';
 import { ThreadStrip, ThreadStripEnter } from '../../../../shared/chat/post-thread-strip.js';
 import { PriorityCountBadge, hasAnyUnread } from '../../../../shared/chat/priority-count-badge.js';
 import { formatTime, plural, withoutPatronymic } from '../../../../shared/lib/format.js';
@@ -175,11 +176,13 @@ export function ProjectFeedCardView({
                     strokeWidth={1.75}
                   />
                 ) : null}
-                {msg.text
-                  ? stripMentionTokens(stripRichTextToPlain(msg.text))
-                  : msg.hasAttachments
-                    ? ui.chat.notificationEmpty
-                    : ''}
+                {msg.text ? (
+                  <InlineEntityText text={stripMentionTokens(stripRichTextToPlain(msg.text))} />
+                ) : msg.hasAttachments ? (
+                  ui.chat.notificationEmpty
+                ) : (
+                  ''
+                )}
                 {msg.hasAttachments && msg.text ? (
                   <Paperclip
                     className="ml-1 inline size-3 text-muted-foreground align-[-2px]"
