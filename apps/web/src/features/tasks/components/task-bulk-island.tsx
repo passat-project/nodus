@@ -135,7 +135,9 @@ export function TaskBulkIsland({
             {ui.tasks.bulkPriority}
           </ActionLabel>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="center" side="top" className="w-44">
+        {/* Ширина = ширине кнопки (--radix-dropdown-menu-trigger-width по умолчанию),
+            без запаса справа: вертикальный попап ровно над кнопкой (#1445). */}
+        <DropdownMenuContent align="center" side="top" className="min-w-0">
           <TaskPriorityMenuItems onPick={(priority) => run({ kind: 'set_priority', priority })} />
         </DropdownMenuContent>
       </DropdownMenu>
