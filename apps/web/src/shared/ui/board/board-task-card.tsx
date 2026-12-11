@@ -17,7 +17,7 @@ import type { FieldDef } from '../../views/use-view-fields.js';
 import { PersonAvatar } from '../person-avatar.js';
 import { DeadlineChip } from '../deadline-chip.js';
 import { identityTone } from '../identity-tone.js';
-import { ProcessTypeGlyph } from '../../workflow/process-type-icon.js';
+import { TaskTypeIcon } from '../task-type-icon.js';
 import { BoardCardAction } from './board-card-action.js';
 import { stageTone } from './stage-tone.js';
 
@@ -75,9 +75,9 @@ function BoardTaskCardInner({
   /** Показывать ли иконку источника (для ручных задач значка нет, #1426). */
   const showSource =
     isVisible('source') && (task.source === 'letter' || task.source === 'chat_message');
-  /** Показывать ли верхнюю строку карточки: без номера, типа и иконки источника
-   *  пустая обёртка не должна съедать вертикальный зазор (#1426). */
-  const showTopRow = isVisible('number') || isVisible('type') || showSource;
+  /** Показывать ли верхнюю строку карточки: только для номера или иконки
+   *  источника — значок типа живёт перед названием и строку не раздувает (#1426). */
+  const showTopRow = isVisible('number') || showSource;
   // Мета-строка рисуется, только если в ней есть что показать: пустая строка
   // съедала бы зазор карточки (при включённом «Сроке» без срока).
   const showMeta =
@@ -142,31 +142,27 @@ function BoardTaskCardInner({
           ) : (
             <span />
           )}
-          {/* Приметы карточки — одним кластером справа: тип (значок, название
-              по наведению) и источник. Отдельной строкой значок типа читался
-              чекбоксом-контролом и зря съедал строку; в левом верхнем углу
-              карточки он спорил с местом отметки о выполнении (§403). */}
-          <span className="flex shrink-0 items-center gap-1">
-            {isVisible('type') ? (
-              <span
-                role="img"
-                className="flex items-center text-muted-foreground"
-                title={task.type.name}
-                aria-label={task.type.name}
-              >
-                <ProcessTypeGlyph icon={task.type.icon} className="size-3 shrink-0" />
-              </span>
-            ) : null}
-            {showSource && task.source === 'letter' ? (
-              <Mail className="size-3 text-info/70" aria-label={ui.tasks.fromLetter} />
-            ) : null}
-            {showSource && task.source === 'chat_message' ? (
-              <MessageSquare className="size-3 text-info/70" aria-label={ui.tasks.fromChat} />
-            ) : null}
-          </span>
+          {showSource ? (
+            <span className="flex shrink-0 items-center gap-1">
+              {task.source === 'letter' ? (
+                <Mail className="size-3 text-info/70" aria-label={ui.tasks.fromLetter} />
+              ) : null}
+              {task.source === 'chat_message' ? (
+                <MessageSquare className="size-3 text-info/70" aria-label={ui.tasks.fromChat} />
+              ) : null}
+            </span>
+          ) : null}
         </span>
       ) : null}
-      <span className="line-clamp-2 text-body-xs font-medium">{task.title}</span>
+      {/* Заголовок карточки: цветной значок типа перед названием (как в списках,
+          #1426) выровнен по 20px-высоте первой строки `--text-body-xs--line-height`. */}
+      <span
+        data-card-title=""
+        className="flex min-w-0 items-start gap-1.5 text-body-xs font-medium"
+      >
+        {isVisible('type') ? <TaskTypeIcon type={task.type} className="h-[20px]" /> : null}
+        <span className="min-w-0 line-clamp-2">{task.title}</span>
+      </span>
       {showStageBadge ? (
         <span
           data-card-stage-badge=""

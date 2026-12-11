@@ -123,10 +123,13 @@ function renderCard({
 
 afterEach(cleanup);
 
-describe('BoardTaskCard type field (#403)', () => {
-  it('показывает значок типа, когда поле включено', () => {
-    renderCard({ isVisible: (id) => id === 'type' });
-    expect(screen.getByLabelText('Стандартный')).toBeTruthy();
+describe('BoardTaskCard type field (#403, #1426)', () => {
+  it('показывает цветной значок типа перед названием, не создавая пустую верхнюю строку', () => {
+    const { container } = renderCard({ isVisible: (id) => id === 'type' });
+    const titleRow = container.querySelector('[data-card-title]');
+    expect(titleRow).not.toBeNull();
+    expect(titleRow?.querySelector('[aria-label="Стандартный"]')).not.toBeNull();
+    expect(container.querySelector('[data-card-top]')).toBeNull();
   });
 
   it('скрывает значок типа, когда поле выключено', () => {
