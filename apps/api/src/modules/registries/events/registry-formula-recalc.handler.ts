@@ -20,6 +20,7 @@ import {
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import { RegistryAccessService } from '../registry-access.service.js';
 import { RegistryRowsRepository } from '../registry-rows.repository.js';
+import { RegistryFormulaRecalcQueue } from './registry-formula-recalc.queue.js';
 
 /** Размер партии строк реестра на одну транзакцию фонового пересчёта (BIZ-08). */
 const RECALC_BATCH_SIZE = 100;
@@ -87,6 +88,7 @@ export class RegistryFormulaRecalcHandler implements DomainEventHandler<Record<s
     private readonly rows: RegistryRowsRepository,
     @Inject(FORMULA_CELLS) private readonly formulaCells: FormulaCells,
     @Optional() private readonly access?: RegistryAccessService,
+    @Optional() private readonly queue?: RegistryFormulaRecalcQueue,
   ) {}
 
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
@@ -98,19 +100,51 @@ export class RegistryFormulaRecalcHandler implements DomainEventHandler<Record<s
       const registryId =
         typeof event.payload.registryId === 'string' ? event.payload.registryId : undefined;
       this.access?.invalidateCache(registryId);
-      if (registryId) await this.recalcByRegistrySource(registryId);
+      if (!registryId) return;
+      if (this.queue?.isReady()) {
+        await this.queue.enqueue(event);
+        return;
+      }
+      await this.recalcByRegistrySource(registryId);
       return;
     }
 
     if (event.type === CUSTOM_FIELD_EVENTS.DEFINITION_CHANGED) {
+      if (this.queue?.isReady()) {
+        await this.queue.enqueue(event);
+        return;
+      }
       await this.handleDefinitionChanged(event.payload);
       return;
     }
 
-    // При изменении контекстов сбрасываем короткий TTL-кэш видимости строк (PERF-03),
-    // синхронизируем проект/папку строк при переносе задачи/письма (BIZ-09) и пересчитываем формулы.
+    // При изменении контекстов сразу сбрасываем кэш видимости (PERF-03) и синхронизируем
+    // project_id/node_id (BIZ-09), а тяжёлый пересчёт формул уводим в BullMQ (#1431).
     this.access?.invalidateCache();
     await this.syncMovedContexts(event.type, event.payload);
+    if (this.queue?.isReady()) {
+      await this.queue.enqueue(event);
+      return;
+    }
+    await this.handleContextSourceChanged(event.type, event.payload);
+  }
+
+  /** Выполняет тяжёлый пересчёт формул реестров по событию (вызывается воркером BullMQ). */
+  async processRecalc(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    if (
+      event.type === REGISTRY_EVENTS.ROW_CREATED ||
+      event.type === REGISTRY_EVENTS.ROW_UPDATED ||
+      event.type === REGISTRY_EVENTS.ROW_DELETED
+    ) {
+      const registryId =
+        typeof event.payload.registryId === 'string' ? event.payload.registryId : undefined;
+      if (registryId) await this.recalcByRegistrySource(registryId);
+      return;
+    }
+    if (event.type === CUSTOM_FIELD_EVENTS.DEFINITION_CHANGED) {
+      await this.handleDefinitionChanged(event.payload);
+      return;
+    }
     await this.handleContextSourceChanged(event.type, event.payload);
   }
 

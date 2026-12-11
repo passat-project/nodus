@@ -35,6 +35,8 @@ async function rejectHandshake(): Promise<void> {
 describe('socket-client: повтор хендшейка после refresh', () => {
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
+    // Фиксируем random=0.5 (множитель джиттера 1.0), чтобы таймеры были детерминированы (#1431).
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
     handlers.clear();
     vi.clearAllMocks();
     auth.status = 'authenticated';
@@ -43,6 +45,7 @@ describe('socket-client: повтор хендшейка после refresh', ()
 
   afterEach(() => {
     disconnectChatSocket();
+    vi.restoreAllMocks();
     vi.useRealTimers();
   });
 

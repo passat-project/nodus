@@ -51,8 +51,14 @@ export interface FileVersionRow {
  * file_versions (I3/I6). Чужие модули ссылаются на файлы plain UUID (правило
  * data-model: между таблицами модулей — без FK).
  */
+/** TTL и потолок LRU-кэша метаданных `file_objects` (#1431): снимает `SELECT` на каждый хит аватарки/превью. */
+const FILE_META_CACHE_TTL_MS = 60_000;
+const FILE_META_CACHE_MAX = 2_000;
+
 @Injectable()
 export class FilesRepository {
+  private readonly metaCache = new Map<string, { row: FileObjectRow; expiresAt: number }>();
+
   constructor(private readonly prisma: PrismaService) {}
 
   /** FileObject + FileVersion v1 одной транзакции (после успешного put). */
@@ -92,7 +98,37 @@ export class FilesRepository {
   }
 
   async findById(id: string): Promise<FileObjectRow | null> {
-    return this.prisma.fileObject.findFirst({ where: { id, deletedAt: null } });
+    const cached = this.metaCache.get(id);
+    if (cached) {
+      if (cached.expiresAt > Date.now()) {
+        // Обновляем порядок LRU при попадании.
+        this.metaCache.delete(id);
+        this.metaCache.set(id, cached);
+        return cached.row;
+      }
+      this.metaCache.delete(id);
+    }
+    const row = await this.prisma.fileObject.findFirst({ where: { id, deletedAt: null } });
+    // Кэшируем только проверенные (`clean`) файлы либо неизменяемые серверные
+    // WebP-дериваты (аватарки/миниатюры с `derivedFrom !== null` и не `infected`):
+    // непроверенные (`pending`) оригиналы всегда читаются напрямую из БД, чтобы
+    // карантин (`infected`) или удаление срабатывали без 60-секундной задержки (#1431).
+    const cacheable =
+      row !== null &&
+      (row.scanStatus === 'clean' || (row.scanStatus !== 'infected' && row.derivedFrom !== null));
+    if (cacheable) {
+      if (this.metaCache.size >= FILE_META_CACHE_MAX) {
+        const oldest = this.metaCache.keys().next().value;
+        if (oldest !== undefined) this.metaCache.delete(oldest);
+      }
+      this.metaCache.set(id, { row, expiresAt: Date.now() + FILE_META_CACHE_TTL_MS });
+    }
+    return row;
+  }
+
+  /** Сбрасывает кэш метаданных указанных файлов (после смены версии, карантина или удаления). */
+  invalidateMetaCache(ids: readonly string[]): void {
+    for (const id of ids) this.metaCache.delete(id);
   }
 
   /** Живые файлы по id пачкой (#55): метаданные для вложений писем. */
@@ -175,6 +211,7 @@ export class FilesRepository {
       where: { id: input.fileObjectId },
       data: { key: input.key, size: input.size, version: input.version },
     });
+    this.metaCache.delete(input.fileObjectId);
     return row;
   }
 
@@ -280,5 +317,6 @@ export class FilesRepository {
   async deleteMany(ids: string[]): Promise<void> {
     if (ids.length === 0) return;
     await this.prisma.fileObject.deleteMany({ where: { id: { in: ids } } });
+    this.invalidateMetaCache(ids);
   }
 }

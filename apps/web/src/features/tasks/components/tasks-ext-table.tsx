@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import type { ListSort, TaskListItem, TaskListMode, ViewSort } from '@nodus/contracts';
 import { projectsAvailable } from '../../../shared/api/projects-available.js';
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
@@ -67,20 +67,25 @@ export function TasksExtTable({
     return first ? { field: columnIdOfServer(first.field), dir: first.dir } : null;
   }, [extParams.sort]);
 
+  const handleOpenTaskRow = useCallback(
+    (task: TaskListItem, rowEl: HTMLElement) =>
+      openCard({ kind: 'task', id: task.id }, rowEl.getBoundingClientRect()),
+    [openCard],
+  );
+  const taskRowKey = useCallback((task: TaskListItem) => task.id, []);
+
   return (
     <DataTable
       viewKey="tasks.list"
       selectable={false}
       defs={fields}
       rows={rows}
-      rowKey={(task) => task.id}
+      rowKey={taskRowKey}
       isLoading={isLoading}
       hasNextPage={hasNextPage}
       isFetchingNextPage={isFetchingNextPage}
       onLoadMore={() => void fetchNextPage()}
-      onOpenRow={(task, rowEl) =>
-        openCard({ kind: 'task', id: task.id }, rowEl.getBoundingClientRect())
-      }
+      onOpenRow={handleOpenTaskRow}
       ext={{
         serverSort,
         onServerSortCycle: (fieldId) =>

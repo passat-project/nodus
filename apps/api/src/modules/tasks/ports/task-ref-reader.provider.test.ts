@@ -98,37 +98,3 @@ describe('TaskRefReaderProvider.visibleFor (Р5 #631)', () => {
     expect(where.deletedAt).toBeUndefined();
   });
 });
-
-describe('TaskRefReaderProvider.hiddenTaskIdsFor (#636)', () => {
-  it('возвращает пустой список при отсутствии кандидатов и отсекает видимые среди кандидатов', async () => {
-    const empty = make([], false);
-    expect(await empty.provider.hiddenTaskIdsFor({ id: 'u1', permissions: [] })).toEqual([]);
-    expect(empty.reads.visibleIds).not.toHaveBeenCalled();
-
-    const prisma = { task: { findMany: vi.fn(async () => [{ id: T1 }, { id: T2 }]) } };
-    const reads = { visibleIds: vi.fn(async () => [T1]) };
-    const viewers = {
-      resolve: vi.fn(async () => ({
-        ...RESOLVED,
-        hiddenProjectIds: ['proj-secret'],
-        restrictedTypeIds: ['type-restricted'],
-      })),
-    };
-    const provider = new TaskRefReaderProvider(prisma as never, reads as never, viewers as never);
-    const hidden = await provider.hiddenTaskIdsFor({ id: 'u1', permissions: [] });
-    expect(hidden).toEqual([T2]);
-    expect(prisma.task.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          OR: expect.arrayContaining([
-            { confidential: true },
-            { projectId: null },
-            { deletedAt: { not: null } },
-            { projectId: { in: ['proj-secret'] } },
-            { typeId: { in: ['type-restricted'] } },
-          ]),
-        }),
-      }),
-    );
-  });
-});

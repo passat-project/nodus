@@ -111,4 +111,21 @@ describe('createKeyBatcher: таймеры по умолчанию', () => {
     batcher.dispose();
     vi.useRealTimers();
   });
+
+  it('добавляет случайный джиттер jitterMs поверх окна яруса (#1431)', () => {
+    const clock = manualSchedule();
+    const invalidate = vi.fn();
+    const batcher = createKeyBatcher(invalidate, {
+      schedule: clock.schedule,
+      windowMs: { list: 600 },
+      jitterMs: { list: 800 },
+      random: () => 0.5,
+    });
+    batcher.push(['chat', 'conversations'], 'list');
+    clock.advance(999);
+    expect(invalidate).not.toHaveBeenCalled();
+    clock.advance(1); // 600 + 0.5 * 800 = 1000 мс
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    batcher.dispose();
+  });
 });

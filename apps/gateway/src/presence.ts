@@ -248,16 +248,31 @@ export class PresenceTracker {
   }
 
   private async snapshot(now: number): Promise<PresenceEntry[]> {
-    const entries: PresenceEntry[] = [];
+    const active: Array<{ userId: string; status: PresenceStatus }> = [];
     for (const userId of this.connections.keys()) {
       const status = this.statusFor(userId, now);
-      if (status === 'offline') continue;
-      const ref = await this.store.userRef(userId);
-      if (ref) {
-        entries.push(entry(ref, status));
+      if (status !== 'offline') {
+        active.push({ userId, status });
       }
     }
-    return entries;
+    if (active.length === 0) return [];
+    // Пакетная загрузка профилей (#1431): снимает N+1 в PG при массовом подключении.
+    if (typeof this.store.userRefs === 'function') {
+      const refs = await this.store.userRefs(active.map((item) => item.userId));
+      const entries: PresenceEntry[] = [];
+      for (const item of active) {
+        const ref = refs.get(item.userId);
+        if (ref) entries.push(entry(ref, item.status));
+      }
+      return entries;
+    }
+    const resolved = await Promise.all(
+      active.map(async (item) => ({
+        status: item.status,
+        ref: await this.store.userRef(item.userId),
+      })),
+    );
+    return resolved.flatMap((item) => (item.ref ? [entry(item.ref, item.status)] : []));
   }
 }
 

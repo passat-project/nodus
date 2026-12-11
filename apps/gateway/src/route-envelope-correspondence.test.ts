@@ -12,11 +12,14 @@ const LETTER_ID = '33333333-3333-4333-8333-333333333333';
 function fakeIo() {
   const calls: { room: string; type: string; envelope: RealtimeEnvelope }[] = [];
   const io = {
-    to: (room: string) => ({
-      emit: (type: string, env: RealtimeEnvelope) => {
-        calls.push({ room, type, envelope: env });
-      },
-    }),
+    to: (target: string | string[]) => {
+      const rooms = Array.isArray(target) ? target : [target];
+      return {
+        emit: (type: string, env: RealtimeEnvelope) => {
+          for (const room of rooms) calls.push({ room, type, envelope: env });
+        },
+      };
+    },
   } as unknown as Server;
   return { io, calls };
 }

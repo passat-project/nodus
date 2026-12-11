@@ -1,12 +1,17 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CreationForm, FormulaNode, ProcessType } from '@nodus/contracts';
 import { customFieldKey, ui } from '@nodus/contracts';
 
 /** Вкладка «Форма создания» типа задачи (#496; #857, единая модель
  *  «Процессов»): редактор окна целиком во вкладке, правки — прямо в черновик
  *  маршрута, одна правка — один коммит стора; без «Готово» и «Отмена». */
+
+// Прогреваем ленивый чанк RichTextEditor до тестов, чтобы под v8-coverage не ловить таймаут 1000 мс (#1431).
+beforeAll(async () => {
+  await import('../../../../shared/rich-text/rich-text-editor-impl.js');
+});
 
 const b = ui.forms.builder;
 const c = ui.automation.creation;
@@ -226,13 +231,13 @@ describe('вкладка «Форма создания»: правки идут 
     });
   });
 
-  it('скрытое значение: включение, ввод текста и снятая обязательность — каждый шаг своим коммитом', () => {
+  it('скрытое значение: включение, ввод текста и снятая обязательность — каждый шаг своим коммитом', async () => {
     openTab(FORM);
     openSettings('Описание');
     fireEvent.click(screen.getByRole('switch', { name: new RegExp(c.hideTitle) }));
     expect(commits()).toHaveLength(1);
-    // Описание теперь рендерится визуальным RichTextEditor (#720) — вставляем текст через paste.
-    const presetEditor = screen.getByLabelText(c.preset);
+    // Описание теперь рендерится ленивым визуальным RichTextEditor (#720, #1431) — ждём и вставляем через paste.
+    const presetEditor = await screen.findByLabelText(c.preset);
     fireEvent.paste(presetEditor, {
       clipboardData: {
         getData: (type: string) => (type === 'text/plain' ? 'По умолчанию' : ''),

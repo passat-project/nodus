@@ -60,33 +60,47 @@ function bucketsOf(important: number, normal: number, quiet: number): UnreadBuck
 export class LetterCountersRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Возвращает все счётчики и 4-уровневые бакеты «Корреспонденции» одним запросом. */
+  /** Возвращает все счётчики и 4-уровневые бакеты «Корреспонденции» одним CTE-запросом (#1431):
+   *  флаги вычисляются по одному разу на строку вместо повторных коррелированных EXISTS в FILTER. */
   async countSummary(p: LetterCounterPredicates): Promise<LetterCounterSummary> {
     const rows = await this.prisma.$queryRaw<CounterRow[]>`
+      WITH flags AS (
+        SELECT
+          (${p.newCond}) AS f_new,
+          (${p.newImportantCond}) AS f_new_imp,
+          (${p.incomingActionCond}) AS f_in_act,
+          (${p.incomingImportantCond}) AS f_in_imp,
+          (${p.incomingQuietCond}) AS f_in_quiet,
+          (${p.incomingOverdueCond}) AS f_in_overdue,
+          (${p.outgoingActionCond}) AS f_out_act,
+          (${p.outgoingImportantCond}) AS f_out_imp,
+          (${p.outgoingQuietCond}) AS f_out_quiet
+        FROM letters l
+        WHERE l.deleted_at IS NULL
+          AND (
+            (${p.newCond})
+            OR (${p.incomingActionCond})
+            OR (${p.incomingImportantCond})
+            OR (${p.incomingQuietCond})
+            OR (${p.outgoingActionCond})
+            OR (${p.outgoingImportantCond})
+            OR (${p.outgoingQuietCond})
+          )
+      )
       SELECT
-        COUNT(*) FILTER (WHERE ${p.newCond})::int AS new_incoming,
-        COUNT(*) FILTER (WHERE ${p.newImportantCond})::int AS new_important,
-        COUNT(*) FILTER (WHERE (${p.newCond}) AND NOT (${p.newImportantCond}))::int AS new_normal,
-        COUNT(*) FILTER (WHERE ${p.incomingActionCond})::int AS incoming_action,
-        COUNT(*) FILTER (WHERE ${p.incomingImportantCond})::int AS incoming_important,
-        COUNT(*) FILTER (WHERE (${p.incomingActionCond}) AND NOT (${p.incomingImportantCond}))::int AS incoming_normal,
-        COUNT(*) FILTER (WHERE ${p.incomingQuietCond})::int AS incoming_quiet,
-        COUNT(*) FILTER (WHERE ${p.incomingOverdueCond})::int AS incoming_overdue,
-        COUNT(*) FILTER (WHERE ${p.outgoingActionCond})::int AS outgoing_action,
-        COUNT(*) FILTER (WHERE ${p.outgoingImportantCond})::int AS outgoing_important,
-        COUNT(*) FILTER (WHERE (${p.outgoingActionCond}) AND NOT (${p.outgoingImportantCond}))::int AS outgoing_normal,
-        COUNT(*) FILTER (WHERE ${p.outgoingQuietCond})::int AS outgoing_quiet
-      FROM letters l
-      WHERE l.deleted_at IS NULL
-        AND (
-          (${p.newCond})
-          OR (${p.incomingActionCond})
-          OR (${p.incomingImportantCond})
-          OR (${p.incomingQuietCond})
-          OR (${p.outgoingActionCond})
-          OR (${p.outgoingImportantCond})
-          OR (${p.outgoingQuietCond})
-        )
+        COUNT(*) FILTER (WHERE f_new)::int AS new_incoming,
+        COUNT(*) FILTER (WHERE f_new_imp)::int AS new_important,
+        COUNT(*) FILTER (WHERE f_new AND NOT f_new_imp)::int AS new_normal,
+        COUNT(*) FILTER (WHERE f_in_act)::int AS incoming_action,
+        COUNT(*) FILTER (WHERE f_in_imp)::int AS incoming_important,
+        COUNT(*) FILTER (WHERE f_in_act AND NOT f_in_imp)::int AS incoming_normal,
+        COUNT(*) FILTER (WHERE f_in_quiet)::int AS incoming_quiet,
+        COUNT(*) FILTER (WHERE f_in_overdue)::int AS incoming_overdue,
+        COUNT(*) FILTER (WHERE f_out_act)::int AS outgoing_action,
+        COUNT(*) FILTER (WHERE f_out_imp)::int AS outgoing_important,
+        COUNT(*) FILTER (WHERE f_out_act AND NOT f_out_imp)::int AS outgoing_normal,
+        COUNT(*) FILTER (WHERE f_out_quiet)::int AS outgoing_quiet
+      FROM flags
     `;
     const row = rows[0];
     return {

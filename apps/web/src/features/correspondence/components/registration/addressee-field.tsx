@@ -1,11 +1,12 @@
 import { Check, X } from 'lucide-react';
-import { useDeferredValue, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { UserRef } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useDebouncedValue } from '../../../../shared/lib/use-debounced-value.js';
 import { useUsersSearch } from '../../../../shared/api/users-list.js';
 import { withoutPatronymic } from '../../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
@@ -53,9 +54,9 @@ export function AddresseeField({
   const fromPointer = useRef(false);
   const anchorRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const search = useDeferredValue(text.trim());
+  const search = useDebouncedValue(text.trim(), 250);
   const { data: resolvers = [] } = useLetterResolvers();
-  const { data: people } = useUsersSearch(open ? search : '');
+  const { data: people } = useUsersSearch(search, { enabled: open });
 
   const q = search.toLowerCase();
   const top = resolvers.filter((user) => q === '' || user.displayName.toLowerCase().includes(q));

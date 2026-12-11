@@ -47,8 +47,4 @@ export interface TaskRefReader {
     viewer: TaskRefViewer,
     opts?: { includeDeleted?: boolean },
   ): Promise<ReadonlySet<string>>;
-
-  /** Список id конфиденциальных и скрытых по типу задач, НЕ видимых актору (#636):
-   *  используется для invoker-rights SQL-фильтрации строк реестров без доступа к таблице tasks. */
-  hiddenTaskIdsFor?(viewer: TaskRefViewer): Promise<string[]>;
 }

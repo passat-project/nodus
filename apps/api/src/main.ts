@@ -8,6 +8,7 @@ import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module.js';
 import { validateEnv } from './core/config/env.schema.js';
 import { registerCoreFastifyPlugins } from './core/http/register-fastify-plugins.js';
+import { buildRateLimitKey } from './core/http/rate-limit-key.js';
 import { registerUnhandledRejectionHandler } from './core/logging/unhandled-rejection.js';
 import { setupOpenApi } from './core/openapi/openapi.setup.js';
 import { TokenService } from './modules/auth/token.service.js';
@@ -51,7 +52,9 @@ async function bootstrap(): Promise<void> {
       global: true,
       max: env.RATE_LIMIT_MAX,
       timeWindow: '1 minute',
-      keyGenerator: (request) => request.ip,
+      // Считаем rate-limit по верифицированному userId (кроме /api/v1/auth/*, где всегда IP, #1431).
+      keyGenerator: (request) =>
+        buildRateLimitKey(request, (token) => tokenService.verifyAccessToken(token)),
       errorResponseBuilder: (request, context) => ({
         // Обязателен числовой statusCode: DomainExceptionFilter.isFastifyError
         // маппит ошибку в 429 RATE_LIMITED только по нему, без него уходит 500.

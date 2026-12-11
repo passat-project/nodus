@@ -1,6 +1,8 @@
 import 'reflect-metadata';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+import { invalidateAllOrgRoleCaches } from '../../src/core/ports/org-role-cache.js';
 
 import {
   ORG_STRUCTURE_READER,
@@ -22,6 +24,12 @@ describe('Порт оргструктуры: решающие (#441)', () => {
   beforeAll(async () => {
     chat = await setupChatFixture(['a', 'b', 'c', 'd']);
     port = chat.app.get(ORG_STRUCTURE_READER);
+  });
+
+  // Фикстура меняет таблицы users/departments напрямую через Prisma в обход DirectoryService и outbox,
+  // поэтому сбрасываем in-process кэш оргструктуры между кейсами (#1431).
+  beforeEach(() => {
+    invalidateAllOrgRoleCaches();
   });
 
   afterAll(async () => {

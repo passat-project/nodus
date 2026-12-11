@@ -1,5 +1,5 @@
 import { Plus, Search } from 'lucide-react';
-import { useDeferredValue, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { Role } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Checkbox } from '@nodus/ui/components/checkbox';
@@ -11,6 +11,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { usePrefetchRoleMembers, useRoleMembers, useToggleRoleMember } from '../api/role-admin.js';
 import { flattenDepartments, useDepartmentTreeManagement } from '../api/departments-list.js';
 import { useUsersSearch } from '../api/users-list.js';
+import { useDebouncedValue } from '../lib/use-debounced-value.js';
 import { withoutPatronymic } from '../lib/format.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
 import { SEGMENTED_ACTIVE_TONAL, SegmentedControl } from '../ui/segmented-control.js';
@@ -30,12 +31,12 @@ export function RoleMembersPopover({ role, canManage }: { role: Role; canManage:
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<Tab>('users');
   const [text, setText] = useState('');
-  const query = useDeferredValue(text.trim());
+  const query = useDebouncedValue(text.trim(), 250);
   const departmentsAllowed = !isLockedRole(role);
   const activeTab: Tab = departmentsAllowed ? tab : 'users';
   const members = useRoleMembers(role.id, open);
   const prefetch = usePrefetchRoleMembers();
-  const people = useUsersSearch(open && activeTab === 'users' ? query : '');
+  const people = useUsersSearch(query, { enabled: open && activeTab === 'users' });
   const tree = useDepartmentTreeManagement();
   const toggle = useToggleRoleMember();
 

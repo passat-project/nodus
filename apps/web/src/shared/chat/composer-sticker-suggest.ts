@@ -29,12 +29,25 @@ export function isEmojiCluster(cluster: string): boolean {
   return /\p{Extended_Pictographic}/u.test(cluster);
 }
 
+/** Кэш одного Intl.Segmenter на модуль (#1431) — не пересоздаётся на каждый ввод символа. */
+let cachedSegmenter: Intl.Segmenter | null | undefined;
+
+function getSegmenter(): Intl.Segmenter | null {
+  if (cachedSegmenter === undefined) {
+    cachedSegmenter =
+      typeof Intl !== 'undefined' && 'Segmenter' in Intl
+        ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+        : null;
+  }
+  return cachedSegmenter;
+}
+
 /** Разбиение на графем-кластеры: Intl.Segmenter (базлайн 2022, WebView2
  *  ок). Фолбэк — посимвольно по кодовым точкам: подсказка на древних
  *  движках срабатывает реже (ZWJ-цепочки не соберутся), не ломается. */
 function graphemes(text: string): string[] {
-  if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
-    const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  const segmenter = getSegmenter();
+  if (segmenter) {
     return [...segmenter.segment(text)].map((s) => s.segment);
   }
   return [...text];
@@ -44,7 +57,8 @@ function graphemes(text: string): string[] {
  *  конце. Иначе null. Каретка — selectionStart поля: выделение всего текста
  *  даёт 0 ≠ length → подсказки нет (модель Telegram Desktop). */
 export function detectEmojiStickerQuery(text: string, caret: number): string | null {
-  if (text.length === 0 || caret !== text.length) return null;
+  // Самая длинная ZWJ-эмодзи в Unicode < 32 UTF-16 code units — отсекаем длинный ввод сразу (#1431).
+  if (text.length === 0 || text.length > 32 || caret !== text.length) return null;
   const clusters = graphemes(text);
   if (clusters.length !== 1) return null;
   const only = clusters[0]!;

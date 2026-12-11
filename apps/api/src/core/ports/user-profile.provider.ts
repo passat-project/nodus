@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { UserRef } from '@nodus/contracts';
 
-import { SignedUrlService } from '../crypto/signed-url.service.js';
+import { IMMUTABLE_MEDIA_BUCKET_SECONDS, SignedUrlService } from '../crypto/signed-url.service.js';
 import { escapeLikePattern } from '../database/like-pattern.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { TransactionClient } from '../database/transaction-runner.js';
@@ -140,7 +140,9 @@ export class UserProfileProvider implements UserProfileReader {
       avatarUrl: row.avatarFileId
         ? this.signedUrls.fileContentUrl(
             row.avatarFileId,
-            avatarTtlSeconds === undefined ? undefined : { ttlSeconds: avatarTtlSeconds },
+            avatarTtlSeconds === undefined
+              ? { bucketSeconds: IMMUTABLE_MEDIA_BUCKET_SECONDS }
+              : { ttlSeconds: avatarTtlSeconds },
           )
         : null,
     };

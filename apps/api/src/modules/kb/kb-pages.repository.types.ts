@@ -58,6 +58,30 @@ export interface KbRevisionRow {
   createdAt: Date;
 }
 
+/** Облегчённая запись ревизии для списка истории (#1431): без тяжёлого тела Markdown. */
+export type KbRevisionSummaryRow = Omit<KbRevisionRow, 'contentMarkdown'>;
+
+/** Строка результата полнотекстового поиска по базе знаний (`searchInSpace`). */
+export interface KbSpaceSearchRow {
+  id: string;
+  title: string;
+  contentMarkdown: string;
+  status: string;
+  updatedAt: Date;
+}
+
+/** Проекция истории ревизий без `contentMarkdown` (#1431). */
+export const kbRevisionSummarySelect = {
+  id: true,
+  pageId: true,
+  version: true,
+  title: true,
+  status: true,
+  changeNote: true,
+  authorId: true,
+  createdAt: true,
+} as const;
+
 /** Выборка всех полей страницы с базой знаний и привязками файлов. */
 export const pageDetailSelect = {
   id: true,

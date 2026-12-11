@@ -64,7 +64,6 @@ model KbSpaceAccess {
   space KbSpace @relation(fields: [spaceId], references: [id], onDelete: Cascade)
 
   @@unique([spaceId, subjectKind, subjectId, level])
-  @@index([spaceId])
   @@index([subjectKind, subjectId])
   @@map("kb_space_access")
 }

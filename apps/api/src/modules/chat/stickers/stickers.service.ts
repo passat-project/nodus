@@ -10,7 +10,10 @@ import {
   type StickerPackScope,
 } from '@nodus/contracts';
 
-import { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
+import {
+  IMMUTABLE_MEDIA_BUCKET_SECONDS,
+  SignedUrlService,
+} from '../../../core/crypto/signed-url.service.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { FILE_STORAGE, type FileStorage } from '../../../core/ports/file-storage.port.js';
@@ -314,7 +317,9 @@ export class StickersService {
         id: sticker.id,
         packId: sticker.packId,
         emojis: sticker.emojis,
-        url: this.signedUrls.fileContentUrl(sticker.fileId),
+        url: this.signedUrls.fileContentUrl(sticker.fileId, {
+          bucketSeconds: IMMUTABLE_MEDIA_BUCKET_SECONDS,
+        }),
         mime: sticker.mime,
         size: sticker.size,
         width: sticker.width,

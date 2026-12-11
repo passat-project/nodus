@@ -9,7 +9,10 @@ import type {
   UserRef,
 } from '@nodus/contracts';
 
-import { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
+import {
+  IMMUTABLE_MEDIA_BUCKET_SECONDS,
+  SignedUrlService,
+} from '../../../core/crypto/signed-url.service.js';
 import {
   USER_PROFILE_READER,
   type UserProfileReader,
@@ -119,7 +122,11 @@ export class ConversationItemMapper {
         type: row.type as ConversationListItem['type'],
         title: row.title,
         // Аватар — файл-дериват (#186): подписная ссылка отдачи files.
-        avatarUrl: row.avatar_file_id ? this.signedUrls.fileContentUrl(row.avatar_file_id) : null,
+        avatarUrl: row.avatar_file_id
+          ? this.signedUrls.fileContentUrl(row.avatar_file_id, {
+              bucketSeconds: IMMUTABLE_MEDIA_BUCKET_SECONDS,
+            })
+          : null,
         myRole: row.role as ConversationListItem['myRole'],
         ...(row.readerAccess ? { readOnly: true } : {}),
         ...(row.canJoin ? { canJoin: true } : {}),

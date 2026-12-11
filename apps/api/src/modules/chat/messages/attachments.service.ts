@@ -9,7 +9,10 @@ import {
 } from '@nodus/contracts';
 import { PinoLogger } from 'nestjs-pino';
 
-import { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
+import {
+  IMMUTABLE_MEDIA_BUCKET_SECONDS,
+  SignedUrlService,
+} from '../../../core/crypto/signed-url.service.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { FILE_STORAGE, type FileStorage } from '../../../core/ports/file-storage.port.js';
@@ -268,7 +271,11 @@ export class AttachmentsService {
       url: this.signedUrls.fileContentUrl(row.fileId),
       // Превью — дериват в хранилище (#150); до готовности null (клиент
       // грузит оригинал, геометрия детерминирована отдельно).
-      thumbnailUrl: row.thumbFileId ? this.signedUrls.fileContentUrl(row.thumbFileId) : null,
+      thumbnailUrl: row.thumbFileId
+        ? this.signedUrls.fileContentUrl(row.thumbFileId, {
+            bucketSeconds: IMMUTABLE_MEDIA_BUCKET_SECONDS,
+          })
+        : null,
       // Маршрут просмотрщика и fallback-ссылка (#139) — как в mapper ленты.
       previewKind: attachmentPreviewKind(row.name, row.mime),
       pdfUrl: null,

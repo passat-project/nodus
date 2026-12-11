@@ -55,14 +55,26 @@ describe('RegistryAccessService (#636)', () => {
       freshViewScopeFor: vi.fn(async () => ({ hiddenProjectIds: [] })),
     };
     const tasks = {
-      hiddenTaskIdsFor: vi.fn(async () => [TASK_ID]),
       visibleFor: vi.fn(async (id: string) => id !== TASK_ID),
+      visibleForMany: vi.fn(
+        async (ids: readonly string[]) => new Set(ids.filter((id) => id !== TASK_ID)),
+      ),
+    };
+    const rowsRepo = {
+      distinctContextIds: vi.fn(async () => ({
+        taskIds: [TASK_ID],
+        letterIds: [],
+        orphanNodeIds: [],
+      })),
     };
     const svc = new RegistryAccessService(
       roles as unknown as RoleMembershipReader,
       org as unknown as OrgStructureReader,
       projects as unknown as ProjectReader,
       tasks as unknown as TaskRefReader,
+      undefined,
+      undefined,
+      rowsRepo as never,
     );
 
     const actor = await svc.resolveActor({
@@ -77,13 +89,13 @@ describe('RegistryAccessService (#636)', () => {
     });
     expect(svc.viewerAccessFor(DEFAULT_REGISTRY_ACCESS, actor).canManage).toBe(true);
 
-    expect(await svc.resolveVisibilityFilter(user)).toEqual({
+    expect(await svc.resolveVisibilityFilter(user, { registryId: REG_ID })).toEqual({
       hiddenProjectIds: [PROJ_ID],
       hiddenTaskIds: [TASK_ID],
       hiddenLetterIds: [],
       hiddenNodeIds: [],
     });
-    expect(await svc.resolveVisibilityFilter(user, { fresh: true })).toEqual({
+    expect(await svc.resolveVisibilityFilter(user, { registryId: REG_ID, fresh: true })).toEqual({
       hiddenProjectIds: [],
       hiddenTaskIds: [TASK_ID],
       hiddenLetterIds: [],

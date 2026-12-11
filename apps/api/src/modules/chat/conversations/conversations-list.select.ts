@@ -120,7 +120,11 @@ export const UNREAD_BUCKETS_LATERAL = (userId: string): Prisma.Sql => {
             AND NOT (NOT cm.muted AND ${imp})
         )::int END AS unread_quiet
       FROM messages um
-      WHERE um.conversation_id = c.id
+      WHERE NOT cm.snoozed
+        AND (c.last_seq > cm.last_read_seq
+             OR (c.last_edited_at IS NOT NULL
+                 AND (cm.last_read_at IS NULL OR c.last_edited_at > cm.last_read_at)))
+        AND um.conversation_id = c.id
         AND um.author_id <> ${userId}::uuid
         AND um.deleted_at IS NULL
         AND NOT um.obliterated

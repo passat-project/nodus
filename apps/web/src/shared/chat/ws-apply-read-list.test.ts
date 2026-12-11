@@ -311,16 +311,30 @@ describe('applyReadEvent — галки в списке бесед (#799)', () =
     const edited = mergeStaleConversationPage(client, chatKeys.conversations(), {
       items: [
         conversation(
-          msg({
-            author: ME_REF,
-            seq: 5,
-            readAt: null,
-            editedAt: '2026-11-12T10:10:00Z',
-          }),
+          msg({ author: ME_REF, seq: 5, readAt: null, editedAt: '2026-11-12T10:10:00Z' }),
         ),
       ],
       nextCursor: null,
     });
     expect(edited.items[0]?.lastMessage?.readAt).toBeNull();
+  });
+
+  it('patchConversationLastMessage инкрементирует unreadCount и бакеты для чужих сообщений (#1431)', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    seedList(client, msg({ author: ME_REF, seq: 4, readAt: READ_AT }));
+    const foreign = msg({
+      id: 'm-foreign',
+      author: { id: READER, displayName: 'Коллега', avatarUrl: null },
+      seq: 5,
+      readAt: null,
+      urgent: true,
+      createdAt: '2026-11-12T10:02:00Z',
+    });
+
+    expect(patchConversationLastMessage(client, CONV, foreign, ME)).toBe(true);
+    const updated = client.getQueryData<{ items: ConversationListItem[] }>(chatKeys.conversations())
+      ?.items[0];
+    expect(updated?.unreadCount).toBe(1);
+    expect(updated?.unread?.urgent).toBe(1);
   });
 });

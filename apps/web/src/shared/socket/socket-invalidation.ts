@@ -7,7 +7,6 @@ import {
 
 import { useAuthStore } from '../auth-store.js';
 import { lettersKeys } from '../api/letters-keys.js';
-import { notificationsKeys } from '../notifications-keys.js';
 import { wasInvalidatedRecently } from '../api/task-invalidate.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { conversationRowKeys } from '../chat/conversation-rows.js';
@@ -17,7 +16,6 @@ import {
   isConversationListsKey,
 } from '../chat/conversation-list-invalidation.js';
 import { favoriteKeys } from '../chat/favorites-api.js';
-import { stickerKeys } from '../chat/sticker-api.js';
 import { vaultKeys } from '../chat/vault-api.js';
 import {
   applyAttachmentPreviewEvent,
@@ -38,6 +36,7 @@ import {
   dispatchDomainInvalidation,
   handleAboutMeMembership,
 } from './socket-domain-invalidation.js';
+import { dispatchChatMetaInvalidation } from './socket-invalidation-chat-meta.js';
 
 /**
  * Роутер WS-событий → инвалидации (#104: сервер — единственная истина).
@@ -68,21 +67,25 @@ export interface RealtimeInvalidator {
 }
 
 export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInvalidator {
-  const echo = createEchoBatcher((key, mark) => {
-    // Своё эхо (#1051): мутация уже перезапросила ключ по ответу — второй
-    // раунд той же волны не нужен. Гасится ТОЛЬКО эхо текущего пользователя:
-    // правка коллеги по тому же ключу в эти же 2 секунды проходит. Событие без
-    // автора (старый gateway, системный таймер) не гасим.
-    if (mark?.ownOnly && wasInvalidatedRecently(key)) return;
-    // Куст бесед — списками; целиком — когда меняется сам куст (из меня
-    // исключили, у меня сменилась роль): устареть обязаны и одиночные строки.
-    if (isConversationListsKey(key)) {
-      if (mark?.wide) void queryClient.invalidateQueries({ queryKey: key });
-      else invalidateConversationLists(queryClient);
-      return;
-    }
-    void queryClient.invalidateQueries({ queryKey: key });
-  });
+  const echo = createEchoBatcher(
+    (key, mark) => {
+      // Своё эхо (#1051): мутация уже перезапросила ключ по ответу — второй
+      // раунд той же волны не нужен. Гасится ТОЛЬКО эхо текущего пользователя:
+      // правка коллеги по тому же ключу в эти же 2 секунды проходит. Событие без
+      // автора (старый gateway, системный таймер) не гасим.
+      if (mark?.ownOnly && wasInvalidatedRecently(key)) return;
+      // Куст бесед — списками; целиком — когда меняется сам куст (из меня
+      // исключили, у меня сменилась роль): устареть обязаны и одиночные строки.
+      if (isConversationListsKey(key)) {
+        if (mark?.wide) void queryClient.invalidateQueries({ queryKey: key });
+        else invalidateConversationLists(queryClient);
+        return;
+      }
+      void queryClient.invalidateQueries({ queryKey: key });
+    },
+    // Джиттер поверх окна (#1431): размазывает синхронный залп 170 клиентов на broadcast/list.
+    { jitterMs: { feed: 150, list: 800 } },
+  );
 
   function push(
     batcher: EchoAwareBatcher,
@@ -146,15 +149,36 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           // беседы в карточке перечитывает чужое сообщение (моё непрочитанным
           // не считается).
           push(batcher, conversationId, 'states');
-          if (!isOwnEvent(envelope.actorId ?? null)) pushRows(batcher, conversationId);
+          const own = isOwnEvent(envelope.actorId ?? null);
+          if (!own) pushRows(batcher, conversationId);
           // Витрина #211 (PERF-14): инвалидируем точечно по беседе.
           pushVault(batcher, conversationId);
-          if (conversationId) batcher.push(chatKeys.conversations(), 'list');
+          // #1431: если корневое сообщение с DTO однозначно классифицировано и пропатчило
+          // известную беседу в кэше, не устраиваем шторм GET /chat/conversations на 170 человек —
+          // для чужих обновляем только лёгкую сводку непрочитанных; для новых бесед, без DTO или
+          // при цитате с неизвестным автором (`replyToId` без `reply.author`) — полный рефетч списка.
+          const msgDto = payload.message as
+            { replyToId?: string | null; reply?: { author?: unknown } | null } | undefined;
+          const isAmbiguousReply = Boolean(msgDto?.replyToId && !msgDto.reply?.author);
+          const isRootWithDto =
+            Boolean(msgDto) &&
+            !isAmbiguousReply &&
+            (payload.threadRootId === null || payload.threadRootId === undefined);
+          const knownInCache =
+            conversationId !== null &&
+            cachedConversation(queryClient, conversationId) !== undefined;
+          if (conversationId) {
+            if (isRootWithDto && knownInCache) {
+              if (!own) batcher.push(chatKeys.unreadSummary(), 'list');
+            } else {
+              batcher.push(chatKeys.conversations(), 'list');
+            }
+          }
           // Индикатор «Новое в чате» в журнале писем (#465): при чужом сообщении
           // в беседе письма обновляем активный список (счётчик раздела не меняется).
           if (
             conversationId &&
-            !isOwnEvent(envelope.actorId ?? null) &&
+            !own &&
             cachedConversation(queryClient, conversationId)?.letter?.id
           ) {
             batcher.push(lettersKeys.lists(), 'list');
@@ -330,52 +354,8 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           }
           return;
         }
-        case 'chat.favorite_added':
-          // Личное состояние (#171) + активность: новая звезда поднимает
-          // «Избранное» в списке бесед (сервер трогает last_message_at,
-          // фидбек приёмки #215) — рефечим список.
-          batcher.push(favoriteKeys.all, 'feed');
-          batcher.push(chatKeys.conversations(), 'list');
-          return;
-        case 'chat.favorite_removed':
-        case 'chat.favorite_updated':
-          // Личное состояние (#171): событие приходит только в свою
-          // user-комнату — обновляем витрины и звёзды-индикаторы.
-          batcher.push(favoriteKeys.all, 'feed');
-          return;
-        case 'chat.sticker_pack_created':
-        case 'chat.sticker_pack_updated':
-        case 'chat.sticker_pack_deleted':
-        case 'chat.sticker_added':
-        case 'chat.sticker_removed':
-        case 'chat.sticker_pack_installed':
-        case 'chat.sticker_pack_uninstalled':
-          // Стикеры (#318): коллега создал/пополнил/удалил пак (корпоративный —
-          // у всех, личный — у владельца и установивших) или набор «моих»
-          // сменился с другого устройства — пикер и открытое окно пака.
-          batcher.push(stickerKeys.packs(), 'feed');
-          if (typeof payload.packId === 'string') {
-            batcher.push(stickerKeys.pack(payload.packId), 'feed');
-          }
-          return;
-        case 'notification.dispatch_requested': {
-          batcher.push(notificationsKeys.all, 'feed');
-          // Приём почты (#56, вердикт владельца 28.10): будильник держателям
-          // `correspondence.register` приходит в их user-комнату — очередь
-          // «Новые» обновляется сама, без F5 и «пришло через несколько минут».
-          const snapshot = payload.snapshot as { kind?: unknown; sourceId?: unknown } | undefined;
-          if (snapshot?.kind === 'letter.arrived') {
-            batcher.push(lettersKeys.lists(), 'feed');
-            if (typeof snapshot.sourceId === 'string') {
-              batcher.push(lettersKeys.detail(snapshot.sourceId), 'feed');
-            }
-          }
-          return;
-        }
-        case 'notification.read':
-          batcher.push(notificationsKeys.all, 'feed');
-          return;
         default:
+          if (dispatchChatMetaInvalidation(batcher, envelope.type, payload)) return;
           // Доменные события задач, писем, каталогов, реестров и процессов (I5).
           dispatchDomainInvalidation(batcher, queryClient, envelope, payload);
           return;

@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import type { ConversationListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -113,11 +114,16 @@ export function RightRail() {
   }
 
   // Экспресс-лента: все беседы КРОМЕ чатов задач; закреплённые сверху, затем
-  // по активности (та же сортировка, что список мессенджера).
-  const railChats = (data?.items ?? []).filter((c) => c.type !== 'task' && c.type !== 'letter');
-  const chats = sortByActivity(railChats, (id) =>
-    railChats.some((c) => c.id === id && c.draft?.text),
-  );
+  // по активности (O(1) Set черновиков + useMemo, #1431).
+  const chats = useMemo(() => {
+    const items = data?.items ?? [];
+    const railChats = items.filter((c) => c.type !== 'task' && c.type !== 'letter');
+    const draftIds = new Set<string>();
+    for (const c of railChats) {
+      if (c.draft?.text) draftIds.add(c.id);
+    }
+    return sortByActivity(railChats, (id) => draftIds.has(id));
+  }, [data?.items]);
 
   return (
     <aside

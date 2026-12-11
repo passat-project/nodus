@@ -128,9 +128,17 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     }));
   }
 
+  /** Singleflight-кэш построения области видимости (#1431): параллельные запросы
+   *  колонок канбана или виджетов Главной не дублируют 3 SQL-запроса. */
+  private readonly scopeInFlight = new Map<string, Promise<ProjectViewScope>>();
+  /** Поколение кэша видимости: растёт при `invalidateScopeCache()` — отсекает гонку inFlight. */
+  private scopeEpoch = 0;
+
   /** Сброс кэша множеств (события project.* меняют состав видимости). */
   invalidateScopeCache(): void {
+    this.scopeEpoch += 1;
     this.scopeCache.clear();
+    this.scopeInFlight.clear();
   }
 
   async viewScopeFor(actor: ProjectActor): Promise<ProjectViewScope> {
@@ -142,9 +150,23 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     const cached = this.scopeCache.get(cacheKey);
     const now = Date.now();
     if (cached && cached.expiresAt > now) return cached.scope;
-    const scope = await this.buildScope(actor);
-    this.scopeCache.set(cacheKey, { scope, expiresAt: now + SCOPE_TTL_MS });
-    return scope;
+    const epochAtStart = this.scopeEpoch;
+    const inflightKey = `${epochAtStart}:${cacheKey}`;
+    const inflight = this.scopeInFlight.get(inflightKey);
+    if (inflight) return inflight;
+    const request = this.buildScope(actor)
+      .then((scope) => {
+        // Если за время SQL пришла инвалидация секретного проекта, не сохраняем устаревший снимок.
+        if (this.scopeEpoch === epochAtStart) {
+          this.scopeCache.set(cacheKey, { scope, expiresAt: Date.now() + SCOPE_TTL_MS });
+        }
+        return scope;
+      })
+      .finally(() => {
+        this.scopeInFlight.delete(inflightKey);
+      });
+    this.scopeInFlight.set(inflightKey, request);
+    return request;
   }
 
   /** Без кэша — путь записи значения-ссылки (#646). */
@@ -164,11 +186,14 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
   }
 
   private async buildScope(actor: ProjectActor, tx?: TransactionClient): Promise<ProjectViewScope> {
-    const myProjectIds = await this.projects.participantProjectIds(actor.id, tx);
-    const mine = new Set(myProjectIds);
     const seeSecret = actor.permissions.includes(Permission.PROJECT_VIEW_SECRET);
-    const openIds = await this.projects.openProjectIds(tx);
-    const secretIds = await this.projects.secretProjectIds(tx);
+    // Параллельное чтение 3 списков вместо 3 последовательных await (#1431).
+    const [myProjectIds, openIds, secretIds] = await Promise.all([
+      this.projects.participantProjectIds(actor.id, tx),
+      this.projects.openProjectIds(tx),
+      this.projects.secretProjectIds(tx),
+    ]);
+    const mine = new Set(myProjectIds);
     const visible = seeSecret
       ? [...new Set([...openIds, ...secretIds])]
       : [...new Set([...openIds, ...myProjectIds])];

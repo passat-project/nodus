@@ -47,6 +47,7 @@ function setup(type: Record<string, unknown> | null = TYPE) {
   };
   const workflows = {
     findStages: vi.fn(async () => [stage('s1')]),
+    findStagesOfWorkflows: vi.fn(async () => [stage('s1')]),
     stagesByIds: vi.fn(async () => [stage('s1')]),
     findStageById: vi.fn(async () => stage('s1')),
     creationOf: vi.fn(async () => null),

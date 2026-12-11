@@ -24,7 +24,7 @@ import {
 import { recomputeHiddenTaskTitle } from './task-auto-title.js';
 import { cascadeSubtasksNodeMove } from './task-branch.js';
 import { assertCanLeaveProject, lockAffectedProjects } from './task-project-move.guard.js';
-import type { TaskListRow } from './task-row.js';
+import type { TaskDetailRow, TaskListRow } from './task-row.js';
 import { TaskFieldsWriter } from './task-fields.writer.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { TaskHoldersService } from '../holders/task-holders.service.js';
@@ -265,7 +265,7 @@ export class TaskEditService {
   private async applyFields(
     tx: TransactionClient,
     user: AuthUser,
-    row: TaskListRow,
+    row: TaskDetailRow,
     body: TaskEditBody,
     fields: readonly string[],
   ): Promise<void> {

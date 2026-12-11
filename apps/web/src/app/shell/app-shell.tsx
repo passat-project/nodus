@@ -6,8 +6,6 @@ import { TooltipProvider } from '@nodus/ui/components/tooltip';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useAssistantHotkey } from '../../features/assistant/components/assistant-entry.js';
-import { AssistantPanel } from '../../features/assistant/components/assistant-panel.js';
-import { useNotificationSummary } from '../../features/notifications/api/notifications-api.js';
 import { useTabsController } from '../../features/portal-tabs/model/use-tabs-controller.js';
 import { SearchCommand } from '../../features/search/components/search-command.js';
 import {
@@ -16,7 +14,6 @@ import {
   registerReplaceTopMessenger,
 } from '../../shared/lib/card-bridge.js';
 import { SurfaceVisibilityProvider } from '../../shared/lib/surface-visibility.js';
-import { useAppBadge } from '../../shared/lib/use-app-badge.js';
 import { useIsMobile } from '../../shared/lib/use-mobile.js';
 import { syncExistingWebPush } from '../../shared/lib/web-push.js';
 import { MobileChatLayout } from '../../shared/chat/chat-layout.js';
@@ -26,7 +23,7 @@ import { startModalLayerTracking } from '../../shared/attention/modal-layers.js'
 import { stageMessengerNavigation, stageMessengerThread } from '../../shared/chat/messenger-nav.js';
 import { ChatDialogHosts } from '../../shared/chat/dialog-hosts.js';
 import { TaskCreateHost } from '../../shared/tasks/task-create-host.js';
-import { TypeSettingsHost } from '../automation-hosts.js';
+import { TypeSettingsHost } from '../type-settings-host.js';
 import { ProjectCreateHost } from '../../features/projects/components/project-create-host.js';
 import { NumberConfirmHost } from '../../shared/custom-fields/number-confirm.js';
 import { AttachmentViewer } from '../../shared/files/attachment-viewer.js';
@@ -47,6 +44,7 @@ import { WsDebugBadge } from '../../shared/socket/ws-debug-badge.js';
 import { PopupDebugBadge } from '../../shared/desktop/popup-diagnostics-badge.js';
 import { FileServersSync } from '../../features/settings/components/file-servers-sync.js';
 import { CircuitFrame } from './circuit-frame.js';
+import { AppBadgeSync, AssistantPanelHost } from './app-shell-aux.js';
 import { CardStackHost } from './card-stack-host.js';
 import { DownloadsPanelHost } from './downloads-popover.js';
 import { AppToaster } from './app-toaster.js';
@@ -109,10 +107,6 @@ export function AppShell() {
 
   // Отслеживание экранной клавиатуры на мобильных (iOS Safari + Android Chrome).
   useVisualViewportKeyboard(isMobile);
-
-  // Синхронизация красного счётчика на иконке установленного PWA (Badging API).
-  const { data: notificationSummary } = useNotificationSummary();
-  useAppBadge(notificationSummary?.attention ?? 0);
 
   // При чтении беседы сохраняем разделы внизу, но не дублируем её собственную шапку.
   const inMobileConversation =
@@ -332,7 +326,7 @@ export function AppShell() {
                   ) : null}
                   {/* Окно ассистента: плавающий лист поверх правой части рамы
                     (на мобильном — полноэкранный оверлей поверх всего экрана). */}
-                  <AssistantPanel />
+                  <AssistantPanelHost />
                 </div>
                 {isMobile ? <MobileBottomNav /> : null}
                 {/* Стек карточек сущностей поверх раздела (ADR-0009, ?cards=) */}
@@ -367,6 +361,7 @@ export function AppShell() {
           действия, выдающие номер (кнопка процесса, создание, смена типа). */}
         <NumberConfirmHost />
         <AttachmentViewer stripW={viewerStripW} />
+        <AppBadgeSync />
         <AppToaster theme={theme} isMobile={isMobile} />
       </TooltipProvider>
     </MobileChatLayout>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { SignedUrlService } from './signed-url.service.js';
+import { IMMUTABLE_MEDIA_BUCKET_SECONDS, SignedUrlService } from './signed-url.service.js';
 
 const ENV = { STORAGE_URL_SECRET: 'test-secret-32-chars-aaaaaaaaaaaa' };
 
@@ -50,15 +50,23 @@ describe('SignedUrlService (#57, ADR-0013)', () => {
     expect(urls.size).toBe(1);
   });
 
-  it('бакет exp: граница часа меняет подпись, экспонента кратна бакету', () => {
+  it('бакет exp: по умолчанию 1 ч, суточный бакет только opt-in и ограничен <= ttl (#1431)', () => {
     const service = new SignedUrlService(ENV);
     const { exp } = service.sign('file-1');
     expect(exp % 3_600).toBe(0);
-    // Истинный ttl (60 с) меньше бакета — exp всё равно следующий бакет.
+    // Opt-in 24ч бакет для неизменяемых аватарок/стикеров/миниатюр.
+    const avatarUrl = service.fileContentUrl('file-1', {
+      bucketSeconds: IMMUTABLE_MEDIA_BUCKET_SECONDS,
+    });
+    const avatarExp = Number(new URL(avatarUrl, 'http://portal').searchParams.get('exp'));
+    expect(avatarExp % 86_400).toBe(0);
+    // При уменьшенном STORAGE_URL_TTL_SECONDS бакет сжимается до ttl и не раздувает срок жизни.
     const short = new SignedUrlService({ ...ENV, STORAGE_URL_TTL_SECONDS: '60' });
-    const { exp: shortExp } = short.sign('file-1');
-    expect(shortExp % 3_600).toBe(0);
-    expect(shortExp).toBeGreaterThan(Math.floor(Date.now() / 1000));
+    const { exp: shortExp } = short.sign('file-1', undefined, IMMUTABLE_MEDIA_BUCKET_SECONDS);
+    expect(shortExp % 60).toBe(0);
+    const shortRemaining = shortExp - Math.floor(Date.now() / 1000);
+    expect(shortRemaining).toBeGreaterThanOrEqual(60);
+    expect(shortRemaining).toBeLessThanOrEqual(120);
   });
 
   it('office=1 входит в подпись: обычная ссылка флаг не принимает (#1007)', () => {

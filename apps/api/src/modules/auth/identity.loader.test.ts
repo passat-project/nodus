@@ -22,7 +22,7 @@ describe('IdentityLoader', () => {
     const identity = await new IdentityLoader(repo as never, membership as never).load('u1');
 
     expect(identity).toEqual({ ...PROFILE, permissions: [Permission.TASK_CREATE] });
-    expect(membership.effectivePermissions).toHaveBeenCalledWith('u1', undefined);
+    expect(membership.effectivePermissions).toHaveBeenCalledWith('u1', undefined, { fresh: true });
   });
 
   it('нет сотрудника → null, права не запрашиваются', async () => {
@@ -42,6 +42,6 @@ describe('IdentityLoader', () => {
     await new IdentityLoader(repo as never, membership as never).load('u1', 'tx' as never);
 
     expect(repo.findProfileById).toHaveBeenCalledWith('u1', 'tx');
-    expect(membership.effectivePermissions).toHaveBeenCalledWith('u1', 'tx');
+    expect(membership.effectivePermissions).toHaveBeenCalledWith('u1', 'tx', { fresh: true });
   });
 });

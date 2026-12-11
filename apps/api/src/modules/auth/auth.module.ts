@@ -9,6 +9,7 @@ import { getAuthConfig } from './auth.config.js';
 import { AuthController } from './auth.controller.js';
 import { AuthRepository } from './auth.repository.js';
 import { AuthService } from './auth.service.js';
+import { OrgRoleCacheInvalidatorHandler } from './events/org-role-cache-invalidator.handler.js';
 import { RoleAccessChangedHandler } from './events/role-access-changed.handler.js';
 import { PasswordCredentialEventsHandler } from './events/password-credential-events.handler.js';
 import { UserDeactivatedHandler } from './events/user-deactivated.handler.js';
@@ -44,6 +45,9 @@ import { TokenService } from './token.service.js';
     IdentityLoader,
     TokenService,
     JwtAuthGuard,
+    // Инвалидация кэша прав регистрируется ПЕРВОЙ — до отзыва токенов в Redis,
+    // чтобы немедленный /auth/refresh после 401 уже видел чистую эпоху (#1431).
+    OrgRoleCacheInvalidatorHandler,
     UserDeactivatedHandler,
     UserRolesChangedHandler,
     RoleAccessChangedHandler,

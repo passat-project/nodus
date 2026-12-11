@@ -4,6 +4,7 @@ import { DiscoveryModule } from '@nestjs/core';
 import { DatabaseModule } from '../../core/database/database.module.js';
 import { DashboardSourceRegistry } from '../../core/ports/dashboard-source.registry.js';
 import { HomeController } from './home.controller.js';
+import { HomeWidgetCacheInvalidatorHandler } from './events/home-widget-cache-invalidator.handler.js';
 import { HomeDashboardRepository } from './home-dashboard.repository.js';
 import { HomeDashboardService } from './home-dashboard.service.js';
 import { HomeRepository } from './home.repository.js';
@@ -24,6 +25,7 @@ import { HomeService } from './home.service.js';
     HomeRepository,
     HomeDashboardRepository,
     HomeDashboardService,
+    HomeWidgetCacheInvalidatorHandler,
   ],
 })
 export class HomeModule {}

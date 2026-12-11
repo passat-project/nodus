@@ -2,7 +2,7 @@
 import { StrictMode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CreationForm } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
@@ -12,6 +12,11 @@ import { ui } from '@nodus/contracts';
  *  `task-create-host-key.test.tsx` — на старом хосте он красный; jsdom не
  *  воспроизводит тайминг Tiptap/Radix, поэтому этот файл — пользовательский
  *  контракт, а не red-тест бага. */
+
+// Прогреваем ленивый чанк RichTextEditor до тестов, чтобы под v8-coverage не ловить таймаут 1000 мс (#1431).
+beforeAll(async () => {
+  await import('../rich-text/rich-text-editor-impl.js');
+});
 
 const h = vi.hoisted(() => {
   const creationForm: CreationForm = {
@@ -83,8 +88,8 @@ function description(): string {
   return (screen.getByLabelText('Описание').textContent ?? '').trim();
 }
 
-function setDescription(next: string): void {
-  const element = screen.getByLabelText('Описание');
+async function setDescription(next: string): Promise<void> {
+  const element = await screen.findByLabelText('Описание');
   fireEvent.keyDown(element, { key: 'a', ctrlKey: true });
   fireEvent.paste(element, {
     clipboardData: { getData: (type: string) => (type === 'text/plain' ? next : '') },
@@ -103,11 +108,11 @@ describe('TaskCreateHost — acceptance переоткрытия (#1279)', () =>
     closeTaskCreate();
   });
 
-  it('данные закрытого окна не попадают в следующее открытие', () => {
+  it('данные закрытого окна не попадают в следующее открытие', async () => {
     renderHost();
     act(() => openTaskCreate());
     fireEvent.change(titleInput(), { target: { value: 'Задача из прошлого открытия' } });
-    setDescription('Описание из прошлого открытия');
+    await setDescription('Описание из прошлого открытия');
     expect(titleInput().value).toBe('Задача из прошлого открытия');
 
     act(() => closeTaskCreate());
@@ -117,14 +122,14 @@ describe('TaskCreateHost — acceptance переоткрытия (#1279)', () =>
     expect(description()).toBe('');
   });
 
-  it('данные созданной задачи не попадают в следующее открытие', () => {
+  it('данные созданной задачи не попадают в следующее открытие', async () => {
     h.create.mutate.mockImplementation((_body, options) => {
       options?.onSuccess?.({ id: 'task-1', number: 1, title: 'Созданная задача' });
     });
     renderHost();
     act(() => openTaskCreate());
     fireEvent.change(titleInput(), { target: { value: 'Созданная задача' } });
-    setDescription('Описание созданной задачи');
+    await setDescription('Описание созданной задачи');
     fireEvent.click(screen.getByRole('button', { name: ui.common.create }));
 
     act(() => openTaskCreate());

@@ -284,6 +284,7 @@ export async function routeEnvelope(
   }
   if (envelope.type === 'chat.member_added') {
     if (conversationId) {
+      store.invalidateConversation?.(conversationId);
       io.to(convRoom(conversationId)).emit(envelope.type, envelope);
     }
     emitToUsers(io, envelope, memberIdsOf(payload.userIds));
@@ -293,6 +294,7 @@ export async function routeEnvelope(
     // #186: исключённый (payload.userId) теряет беседу из списка — его
     // user-комната; остальные участники рефечат счётчик и панель в conv-комнате.
     if (conversationId) {
+      store.invalidateConversation?.(conversationId);
       io.to(convRoom(conversationId)).emit(envelope.type, envelope);
     }
     if (typeof payload.userId === 'string') {
@@ -350,11 +352,11 @@ export async function routeEnvelope(
   const cRoom = convRoom(conversationId);
   io.to(cRoom).emit(envelope.type, envelope);
   if (LIST_EVENTS.has(envelope.type)) {
-    // PERF-14: сокеты, уже подписанные на комнату беседы, событие уже получили —
-    // исключаем `conv:<id>`, чтобы избежать двойной доставки и трафика.
-    const uniqueUsers = new Set(await store.memberIds(conversationId));
-    for (const userId of uniqueUsers) {
-      const target = io.to(userRoom(userId));
+    // PERF-14 + #1431: исключаем `conv:<id>` и шлём одним батчевым io.to(rooms)
+    // вместо N отдельных сериализаций пакета на каждого участника.
+    const rooms = [...new Set(await store.memberIds(conversationId))].map(userRoom);
+    if (rooms.length > 0) {
+      const target = io.to(rooms.length === 1 ? rooms[0]! : rooms);
       const emitter = typeof target.except === 'function' ? target.except(cRoom) : target;
       emitter.emit(envelope.type, envelope);
     }
@@ -415,9 +417,9 @@ function withoutAudience(
 }
 
 function emitToUsers(io: Server, envelope: RealtimeEnvelope, userIds: string[]): void {
-  for (const userId of userIds) {
-    io.to(userRoom(userId)).emit(envelope.type, envelope);
-  }
+  const rooms = [...new Set(userIds)].map(userRoom);
+  if (rooms.length === 0) return;
+  io.to(rooms.length === 1 ? rooms[0]! : rooms).emit(envelope.type, envelope);
 }
 
 function memberIdsOf(value: unknown): string[] {

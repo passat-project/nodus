@@ -1,12 +1,17 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { TaskDetail, TaskFieldLock, UserRef } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 /** Замок записи в карточке (#496, Р10): название, описание, участники и
  *  атрибуты правятся через окно причины; без правила — только чтение. */
+
+// Прогреваем ленивый чанк RichTextEditor до тестов, чтобы под v8-coverage не ловить таймаут 1000 мс (#1431).
+beforeAll(async () => {
+  await import('../../../shared/rich-text/rich-text-editor-impl.js');
+});
 
 const l = ui.forms.locks;
 const FIELD_ID = 'c0000000-0000-4000-8000-0000000000e1';
@@ -171,11 +176,11 @@ describe('TaskTitle: закреплённое название (#496)', () => {
 });
 
 describe('TaskDescription: закреплённое описание (#496)', () => {
-  it('пустое описание приглашает добавить; Ctrl+Enter сохраняет', () => {
+  it('пустое описание приглашает добавить; Ctrl+Enter сохраняет', async () => {
     render(<TaskDescription task={task()} />);
 
     fireEvent.click(screen.getByRole('button', { name: new RegExp(ui.tasks.addDescription) }));
-    const area = screen.getByRole('textbox', { name: ui.tasks.description });
+    const area = await screen.findByRole('textbox', { name: ui.tasks.description });
     fireEvent.paste(area, {
       clipboardData: {
         getData: (type: string) => (type === 'text/plain' ? '  Сначала грунт ' : ''),
@@ -185,11 +190,11 @@ describe('TaskDescription: закреплённое описание (#496)', ()
     expect(spies.update).toHaveBeenCalledWith({ description: 'Сначала грунт' });
   });
 
-  it('существующее описание правится по клику; Esc отменяет', () => {
+  it('существующее описание правится по клику; Esc отменяет', async () => {
     render(<TaskDescription task={task({ description: 'Старый текст' })} />);
 
     fireEvent.click(screen.getByTitle(ui.tasks.descriptionEdit));
-    fireEvent.keyDown(screen.getByRole('textbox', { name: ui.tasks.description }), {
+    fireEvent.keyDown(await screen.findByRole('textbox', { name: ui.tasks.description }), {
       key: 'Escape',
     });
     expect(spies.update).not.toHaveBeenCalled();
@@ -212,7 +217,7 @@ describe('TaskDescription: закреплённое описание (#496)', ()
     expect(screen.getByRole('button', { name: l.badge })).toBeTruthy();
   });
 
-  it('закреплённое с canEdit — окно причины перед сохранением', () => {
+  it('закреплённое с canEdit — окно причины перед сохранением', async () => {
     render(
       <TaskDescription
         task={task({ description: 'Текст', fieldLocks: [lock('description', true)] })}
@@ -220,7 +225,7 @@ describe('TaskDescription: закреплённое описание (#496)', ()
     );
 
     fireEvent.click(screen.getByTitle(ui.tasks.descriptionEdit));
-    const area = screen.getByRole('textbox', { name: ui.tasks.description });
+    const area = await screen.findByRole('textbox', { name: ui.tasks.description });
     fireEvent.keyDown(area, { key: 'a', ctrlKey: true });
     fireEvent.paste(area, {
       clipboardData: { getData: (type: string) => (type === 'text/plain' ? 'Новый текст' : '') },

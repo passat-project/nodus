@@ -14,15 +14,16 @@ const USER_B = '00000000-0000-4000-8000-0000000000a2';
 function fakeIo() {
   const calls: { room: string; type: string; envelope: RealtimeEnvelope; except?: string }[] = [];
   const io = {
-    to(room: string) {
+    to(target: string | string[]) {
+      const rooms = Array.isArray(target) ? target : [target];
       return {
         emit(type: string, envelope: RealtimeEnvelope) {
-          calls.push({ room, type, envelope });
+          for (const room of rooms) calls.push({ room, type, envelope });
         },
         except(excluded: string) {
           return {
             emit(type: string, envelope: RealtimeEnvelope) {
-              calls.push({ room, type, envelope, except: excluded });
+              for (const room of rooms) calls.push({ room, type, envelope, except: excluded });
             },
           };
         },

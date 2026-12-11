@@ -33,6 +33,7 @@ import { processTypeDto } from '../types/process-type.mapper.js';
 import { ProcessTypesRepository } from '../types/process-types.repository.js';
 import { typeSubjectOf } from '../types/type-subject.js';
 import { parseReadOnlyFields, WorkflowRepository } from '../workflow/workflow.repository.js';
+import { StageCatalogCache } from './stage-catalog-cache.js';
 import {
   checkTypeVisibleFor,
   computeTaskVisibilityScope,
@@ -59,6 +60,8 @@ import type {
  */
 @Injectable()
 export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
+  private readonly stageCache: StageCatalogCache;
+
   constructor(
     private readonly types: ProcessTypesRepository,
     private readonly workflows: WorkflowRepository,
@@ -70,7 +73,9 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
     @Optional()
     @Inject(forwardRef(() => CUSTOM_FIELD_REGISTRY))
     private readonly customFields?: CustomFieldRegistry,
-  ) {}
+  ) {
+    this.stageCache = new StageCatalogCache(types, workflows);
+  }
 
   async resolveType(
     typeId: string | undefined,
@@ -182,23 +187,12 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
         typeName: type.name,
       }));
     }
-    const types = await this.visibleTypes(opts.category, opts.viewerId);
-    const workflowMap = await this.types.workflowMap();
-    const result: CatalogStageWithType[] = [];
-    for (const type of types) {
-      const workflowId = workflowMap.get(type.id);
-      if (!workflowId) continue;
-      const stages = await this.workflows.findStages(workflowId);
-      result.push(
-        ...stages.map((s) => ({
-          ...s,
-          readOnlyFields: parseReadOnlyFields(s.readOnlyFields),
-          typeId: type.id,
-          typeName: type.name,
-        })),
-      );
-    }
-    return result;
+    const [types, cachedAll] = await Promise.all([
+      this.visibleTypes(opts.category, opts.viewerId),
+      this.stageCache.getAllStagesCatalog(opts.category),
+    ]);
+    const allowedIds = new Set(types.map((t) => t.id));
+    return cachedAll.filter((stage) => allowedIds.has(stage.typeId));
   }
 
   /** Живые типы категории, видимые смотрящему (без `viewerId` — все). */
@@ -215,27 +209,13 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
     );
   }
 
-  async liveStageFlags(category: ProcessCategory): Promise<CatalogStageFlag[]> {
-    // Только живые типы категории: архивные маршруты предикатам не поставляют
-    // стадий (как живой индекс вычисления #635).
-    const types = await this.types.list('exclude', category);
-    const workflowMap = await this.types.workflowMap();
-    const workflowIds = [
-      ...new Set(
-        types.flatMap((type) => (workflowMap.has(type.id) ? [workflowMap.get(type.id)!] : [])),
-      ),
-    ];
-    if (workflowIds.length === 0) return [];
-    const stages = await this.workflows.findStagesOfWorkflows(workflowIds);
-    return stages.map((s) => ({
-      id: s.id,
-      workflowId: s.workflowId,
-      code: s.code ?? null,
-      sortOrder: s.sortOrder,
-      systemState: s.systemState,
-      outcome: s.outcome,
-      resultIssued: s.resultIssued,
-    }));
+  /** Сброс кэшей флагов и каталога стадий (вызывается при публикации/изменении маршрутов). */
+  invalidateStageFlagsCache(): void {
+    this.stageCache.invalidate();
+  }
+
+  liveStageFlags(category: ProcessCategory): Promise<CatalogStageFlag[]> {
+    return this.stageCache.getLiveStageFlags(category);
   }
 
   /** Срез видимости задач по типам (#437, ADR-0042 п.11). */

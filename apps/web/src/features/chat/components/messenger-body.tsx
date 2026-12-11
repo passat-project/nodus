@@ -84,7 +84,11 @@ export function MessengerBody({
     () => tabQuery.data?.pages.flatMap((p) => p.items) ?? [],
     [tabQuery.data],
   );
-  const projectsQuery = useMessengerProjects(tab === 'projects' ? search : '', includeClosed);
+  const projectsQuery = useMessengerProjects(
+    tab === 'projects' ? search : '',
+    includeClosed,
+    tab === 'projects',
+  );
   const projectItems = useMemo(
     () => projectsQuery.data?.pages.flatMap((p) => p.items) ?? [],
     [projectsQuery.data],
@@ -93,7 +97,8 @@ export function MessengerBody({
   const meId = useAuthStore((s) => s.user?.id);
   const [createKind, setCreateKind] = useState<CreateConversationKind | null>(null);
   const q = isMobile ? '' : query.trim().toLowerCase();
-  const { data: usersData } = useActiveUsersList();
+  // Полный справочник нужен только при живом поиске коллег (≥2 символов на вкладке «Чаты», #1431).
+  const { data: usersData } = useActiveUsersList({ enabled: tab === 'chats' && q.length >= 2 });
   const queryClient = useQueryClient();
 
   useEffect(() => {

@@ -6,7 +6,36 @@ import type {
 } from '@nodus/contracts';
 import type { Prisma } from '../../generated/prisma/client.js';
 
-/** Строка проекта для DTO и прав; участники — отдельно (mapper). */
+/** Облегчённая проекция строки проекта для журнала (#1431): без тяжёлых JSON-деревьев и описания. */
+export const projectListSelect = {
+  id: true,
+  name: true,
+  color: true,
+  typeId: true,
+  workflowId: true,
+  stageId: true,
+  systemState: true,
+  stateChangedAt: true,
+  portfolioId: true,
+  managerId: true,
+  assistantIds: true,
+  visibility: true,
+  status: true,
+  completedAt: true,
+  archivedAt: true,
+  startedAt: true,
+  endsAt: true,
+  customFields: true,
+  creatorId: true,
+  createdAt: true,
+  updatedAt: true,
+  type: { select: { id: true, name: true } },
+  portfolio: { select: { id: true, name: true } },
+} as const;
+
+export type ProjectListRow = Prisma.ProjectGetPayload<{ select: typeof projectListSelect }>;
+
+/** Строка проекта для карточки и мутаций; участники — отдельно (mapper). */
 export const projectSelect = {
   id: true,
   name: true,

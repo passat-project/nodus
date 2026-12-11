@@ -22,8 +22,8 @@ describe('инфраструктура корпоративного хоста (
     const hits = conf.match(/proxy_set_header X-Forwarded-Proto \$desktop_scheme;/g) ?? [];
     assert.equal(
       hits.length,
-      3,
-      'ожидалось 3 прокси-блока с $desktop_scheme (api, ws, onlyoffice)',
+      4,
+      'ожидалось 4 прокси-блока с $desktop_scheme (api uploads, api, ws, onlyoffice)',
     );
     assert.ok(
       conf.includes('map $http_x_real_ip $nodus_proxy_ip'),
@@ -46,18 +46,21 @@ describe('инфраструктура корпоративного хоста (
       'статический proxy_pass http://nodus_gateway:3002 кэширует IP и даёт 502 после пересоздания контейнера',
     );
 
+    const upstreamBlock = conf.match(/upstream nodus_api\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    assert.ok(
+      conf.includes('resolver 127.0.0.11 valid=10s ipv6=off;'),
+      'для динамического резолва нужен Docker DNS resolver valid=10s',
+    );
+    assert.ok(
+      upstreamBlock.includes('zone nodus_api') &&
+        upstreamBlock.includes('server nodus_api:3001 resolve;') &&
+        upstreamBlock.includes('keepalive '),
+      'в upstream nodus_api нужны zone, server nodus_api:3001 resolve и keepalive-пул (#1348, #1431)',
+    );
     const apiBlock = conf.match(/location \/api\/\s*\{[\s\S]*?\n {2}\}/)?.[0] ?? '';
     assert.ok(
-      apiBlock.includes('resolver 127.0.0.11 valid=10s ipv6=off;'),
-      'в /api/ нужен Docker DNS resolver valid=10s',
-    );
-    assert.ok(
-      apiBlock.includes('set $nodus_api_upstream http://nodus_api:3001;'),
-      'в /api/ нужна переменная upstream',
-    );
-    assert.ok(
-      apiBlock.includes('proxy_pass $nodus_api_upstream;'),
-      'в /api/ proxy_pass должен быть без хвостового слэша, чтобы сохранялся URI и query string',
+      apiBlock.includes('proxy_pass http://nodus_api;'),
+      'в /api/ proxy_pass должен идти на keepalive upstream http://nodus_api без хвостового слэша',
     );
 
     const wsBlock = conf.match(/location \/socket\.io\/\s*\{[\s\S]*?\n {2}\}/)?.[0] ?? '';

@@ -1,12 +1,18 @@
-import { useDeferredValue, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Archive, Plus, RotateCcw } from 'lucide-react';
-import type { ProjectListItem, ViewSort } from '@nodus/contracts';
-import { isFinalState, Permission, ui } from '@nodus/contracts';
+import {
+  isFinalState,
+  Permission,
+  ui,
+  type ProjectListItem,
+  type ViewSort,
+} from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { openProjectCreate } from '../../../shared/projects/project-create-store.js';
 import { MobileFab } from '../../../shared/ui/mobile-fab.js';
@@ -38,10 +44,10 @@ import { PortfolioDeleteDialog, PortfolioRenameDialog } from '../components/port
 import { PortfolioMenu } from '../components/portfolio-menu.js';
 import {
   archivedOfFilter,
+  buildProjectJournalFilters,
   folderOfFilter,
   PROJECT_SERVER_SORT_FIELD,
   type ProjectJournalFilters,
-  type ProjectRoleFilter,
 } from '../lib/project-journal.js';
 import { canEditProject } from '../lib/project-edit-rights.js';
 import {
@@ -80,29 +86,21 @@ export function ProjectsPage({
   // Реестр колонок — хук: атрибуты портала (#632) приходят с сервера.
   const fields = useProjectTableFields();
   const filterDefs = useProjectFilterDefs();
-  const search = useDeferredValue(toolbar.query);
+  const search = useDebouncedValue(toolbar.query, 250);
   const selection = folderOfFilter(toolbar.filters.portfolio);
   const archived = archivedOfFilter(toolbar.filters.archived);
-  const filters = useMemo<ProjectJournalFilters>(() => {
-    const state = toolbar.filters;
-    const sortBy = serverSort ? PROJECT_SERVER_SORT_FIELD[serverSort.field] : undefined;
-    return {
-      scope,
-      search,
-      role: typeof state.role === 'string' ? (state.role as ProjectRoleFilter) : undefined,
-      visibility:
-        state.visibility === 'open' || state.visibility === 'secret' ? state.visibility : undefined,
-      typeId: typeof state.typeId === 'string' && state.typeId !== '' ? state.typeId : undefined,
-      stageId:
-        typeof state.stageId === 'string' && state.stageId !== '' ? state.stageId : undefined,
-      archived,
-      sortBy,
-      sortDir: sortBy ? serverSort?.dir : undefined,
-      portfolioId:
-        typeof state.portfolio === 'string' && state.portfolio !== '' ? state.portfolio : undefined,
-      actionRequired: actionRequiredActive || undefined,
-    };
-  }, [scope, search, toolbar.filters, archived, serverSort, actionRequiredActive]);
+  const filters = useMemo<ProjectJournalFilters>(
+    () =>
+      buildProjectJournalFilters({
+        scope,
+        search,
+        state: toolbar.filters,
+        archived,
+        serverSort,
+        actionRequiredActive,
+      }),
+    [scope, search, toolbar.filters, archived, serverSort, actionRequiredActive],
+  );
   const { data, isLoading, hasNextPage, isFetchingNextPage, fetchNextPage } =
     useProjectsJournal(filters);
   const items = useMemo(() => data?.pages.flatMap((page) => page.items) ?? [], [data]);
@@ -112,7 +110,6 @@ export function ProjectsPage({
   const permissions = useAuthStore((s) => s.user?.permissions);
   const canManageAny = (permissions ?? []).includes(Permission.PROJECT_MANAGE);
   const canCreate = (permissions ?? []).includes(Permission.PROJECT_CREATE);
-
   const groupsQuery = useProjectGroups();
   const countsQuery = useProjectPortfolioCounts(scope);
   const folders = useMemo(
@@ -207,6 +204,13 @@ export function ProjectsPage({
     />
   );
 
+  const handleOpenProjectRow = useCallback(
+    (project: ProjectListItem, rowEl: HTMLElement) =>
+      openCard({ kind: 'project', id: project.id }, rowEl.getBoundingClientRect()),
+    [openCard],
+  );
+  const projectRowKey = useCallback((project: ProjectListItem) => project.id, []);
+
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-col">
       <div className={isMobile ? 'shrink-0' : 'flex h-14 shrink-0 items-center gap-3 px-6'}>
@@ -277,14 +281,12 @@ export function ProjectsPage({
             viewKey="projects.list"
             defs={fields}
             rows={items}
-            rowKey={(project) => project.id}
+            rowKey={projectRowKey}
             isLoading={isLoading}
             hasNextPage={hasNextPage}
             isFetchingNextPage={isFetchingNextPage}
             onLoadMore={() => void fetchNextPage()}
-            onOpenRow={(project, rowEl) =>
-              openCard({ kind: 'project', id: project.id }, rowEl.getBoundingClientRect())
-            }
+            onOpenRow={handleOpenProjectRow}
             rowMenu={rowMenu}
             ext={tableExt}
             label={ui.projects.title}

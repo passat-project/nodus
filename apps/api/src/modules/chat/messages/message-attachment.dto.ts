@@ -8,6 +8,7 @@ import {
 
 import {
   DOCUMENT_URL_TTL_SECONDS,
+  IMMUTABLE_MEDIA_BUCKET_SECONDS,
   SignedUrlService,
 } from '../../../core/crypto/signed-url.service.js';
 
@@ -71,13 +72,22 @@ export function toAttachmentDto(
     mime: a.mime,
     kind: a.kind as 'image' | 'video' | 'voice' | 'file' | 'sticker',
     // SEC-07: для документов (`kind === 'file'`) — короткий TTL (30 мин),
-    // для медиа-кэша (картинки/видео/голосовые/стикеры) — штатные 24 ч (ADR-0013).
+    // для неизменяемых стикеров — суточный бакет 24 ч (#1431), для приватных
+    // фото/видео/голосовых — штатный 1-часовой бакет (ADR-0013).
     url: signedUrls.fileContentUrl(
       a.fileId,
-      a.kind === 'file' ? { ttlSeconds: DOCUMENT_URL_TTL_SECONDS } : undefined,
+      a.kind === 'file'
+        ? { ttlSeconds: DOCUMENT_URL_TTL_SECONDS }
+        : a.kind === 'sticker'
+          ? { bucketSeconds: IMMUTABLE_MEDIA_BUCKET_SECONDS }
+          : undefined,
     ),
-    // Серверное превью-дериват (#150); null — не сгенерировано.
-    thumbnailUrl: a.thumbFileId ? signedUrls.fileContentUrl(a.thumbFileId) : null,
+    // Серверное превью-дериват (#150): неизменяемый WebP, суточный бакет (#1431).
+    thumbnailUrl: a.thumbFileId
+      ? signedUrls.fileContentUrl(a.thumbFileId, {
+          bucketSeconds: IMMUTABLE_MEDIA_BUCKET_SECONDS,
+        })
+      : null,
     // Маршрут просмотрщика и fallback-ссылка (#139): подпись детерминирована
     // от fileId — pdfUrl выдаётся КОНВЕРТИРУЕМЫМ офисным без похода в БД
     // (таблицы не конвертятся — спека), неготовая производная отвечает 404.

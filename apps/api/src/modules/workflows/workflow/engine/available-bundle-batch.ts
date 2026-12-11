@@ -10,6 +10,7 @@ import type { ConditionEvaluator } from '../conditions/evaluator.service.js';
 import type { LoadedWorkflow, StageRow, WorkflowRepository } from '../workflow.repository.js';
 import { approverContext } from './approver-context.js';
 import type { WorkflowEntityRegistry } from './entity-adapter.registry.js';
+import { createConditionBatchCache } from '../conditions/evaluator.service.js';
 import { engineGates } from './gate-runtime.js';
 import { actionOptions, transitionOptions } from './transition-availability.js';
 import { DomainException } from '../../../../core/errors/domain-exception.js';
@@ -125,6 +126,9 @@ export async function computeAvailableBundleBatch(
     return loaded;
   };
 
+  // Единый батч-кэш справочников определений и стадий на страницу (#1431).
+  const sharedGatesCache = createConditionBatchCache();
+
   for (const id of entityIds) {
     const baseSubject = rawSubjects.get(id);
     if (!baseSubject) continue;
@@ -139,6 +143,7 @@ export async function computeAvailableBundleBatch(
       category,
       actor,
       true,
+      sharedGatesCache,
     );
     const transitions = transitionOptions(
       workflow,

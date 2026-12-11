@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CreationForm } from '@nodus/contracts';
 import { ErrorCode, ui } from '@nodus/contracts';
 
@@ -12,6 +12,11 @@ import { ApiError } from '../api-client.js';
  * правку и осознанную очистку, а при переоткрытии окна применяется заново —
  * след прошлого префилла не влияет.
  */
+
+// Прогреваем ленивый чанк RichTextEditor до тестов, чтобы под v8-coverage не ловить таймаут 1000 мс (#1431).
+beforeAll(async () => {
+  await import('../rich-text/rich-text-editor-impl.js');
+});
 
 const h = vi.hoisted(() => {
   const creationForm: CreationForm = {
@@ -92,8 +97,8 @@ function description(): string {
 }
 
 /** Заменяет текст в визуальном редакторе описания через команды ProseMirror. */
-function setDescription(next: string): void {
-  const el = screen.getByLabelText('Описание');
+async function setDescription(next: string): Promise<void> {
+  const el = await screen.findByLabelText('Описание');
   fireEvent.keyDown(el, { key: 'a', ctrlKey: true });
   if (!next) {
     fireEvent.keyDown(el, { key: 'Backspace' });
@@ -110,12 +115,13 @@ describe('TaskCreateWindow — формульный префилл (#632, Р12)'
     h.prefill = { values: {}, version: 0 };
   });
   afterEach(cleanup);
-  it('очистка слота человеком не затирается ре-эвалом при смене места (A8-3)', () => {
+  it('очистка слота человеком не затирается ре-эвалом при смене места (A8-3)', async () => {
     h.prefill = { values: { description: 'Из формулы' }, version: 1 };
     const { rerender } = renderWindow(true);
+    await screen.findByLabelText('Описание');
     expect(description()).toBe('Из формулы');
 
-    setDescription('');
+    await setDescription('');
     expect(description()).toBe('');
 
     // Смена проекта: новый посчитанный префилл приходит новой версией.
@@ -130,10 +136,10 @@ describe('TaskCreateWindow — формульный префилл (#632, Р12)'
     expect(description()).toBe('');
   });
 
-  it('переоткрытие окна: прежние метки не мешают префиллу (A8-4)', () => {
+  it('переоткрытие окна: прежние метки не мешают префиллу (A8-4)', async () => {
     h.prefill = { values: { description: 'Из формулы' }, version: 1 };
     const { rerender } = renderWindow(true);
-    setDescription('Ручное');
+    await setDescription('Ручное');
     expect(description()).toBe('Ручное');
 
     const view = (open: boolean) => (

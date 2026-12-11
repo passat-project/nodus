@@ -18,8 +18,12 @@ import {
   type TaskViewerReader,
 } from '../tasks/ports/task-viewer.port.js';
 
-/** Опции построения pre-filter видимости (сужение по БЗ `#1250` и по одной беседе `#1264`). */
+/** Опции построения pre-filter видимости (сужение по типам `#1431`, БЗ `#1250` и беседе `#1264`). */
 export interface SearchVisibilityOptions {
+  /** Запрошенные типы поиска (#1431): считаем ACL только для реально нужных доменов. */
+  types?: readonly SearchSourceType[];
+  /** Фильтр по проекту/бусту требует `projectScope`, даже если ищутся только сообщения/письма. */
+  needProjectScope?: boolean;
   /** Запрошенные пользователем UUID баз знаний (пересекаются с доступными ДО SQL). */
   spaceIds?: readonly string[];
   /** Поиск внутри одной беседы: пересекается с `readableConversations` до 1 UUID (#1264). */
@@ -72,20 +76,26 @@ export class SearchVisibilityService {
 
   async build(actor: AuthUser, options: SearchVisibilityOptions = {}): Promise<SearchVisibility> {
     const enabled = await this.enabledTypes();
+    // Считаем ACL только для реально запрошенных типов (#1431): поиск внутри чата
+    // не гоняет 12+ SQL прав по задачам, проектам и Базе знаний.
+    const active =
+      options.types && options.types.length > 0
+        ? options.types.filter((t) => enabled.includes(t))
+        : enabled;
+    const needTasks = active.includes('task');
+    const needProjects =
+      options.needProjectScope === true ||
+      active.includes('task') ||
+      active.includes('project') ||
+      active.includes('project_node');
+    const needMessages = active.includes('message');
+    const needKb = active.includes('kb_page');
     const [taskScope, projectScope, readableConversations, allReadableKbSpaces] = await Promise.all(
       [
-        enabled.includes('task') || enabled.includes('project') || enabled.includes('project_node')
-          ? this.tasks.resolve(actor)
-          : Promise.resolve(null),
-        enabled.includes('task') || enabled.includes('project') || enabled.includes('project_node')
-          ? this.projects.viewScopeFor(actor)
-          : Promise.resolve(null),
-        enabled.includes('message')
-          ? this.chat.readableConversationIds(actor.id)
-          : Promise.resolve<string[]>([]),
-        enabled.includes('kb_page')
-          ? this.kb.readableSpaceIds(actor)
-          : Promise.resolve<string[]>([]),
+        needTasks ? this.tasks.resolve(actor) : Promise.resolve(null),
+        needProjects ? this.projects.viewScopeFor(actor) : Promise.resolve(null),
+        needMessages ? this.chat.readableConversationIds(actor.id) : Promise.resolve<string[]>([]),
+        needKb ? this.kb.readableSpaceIds(actor) : Promise.resolve<string[]>([]),
       ],
     );
     // Пересечение запрошенных `spaceIds` с доступными БЗ строго в pre-filter (#1250):
@@ -116,12 +126,19 @@ export class SearchVisibilityService {
   }
 
   private async enabledTypes(): Promise<SearchSourceType[]> {
+    const [tasks, correspondence, chat, projects, kb] = await Promise.all([
+      this.flags.isEnabled('tasks'),
+      this.flags.isEnabled('correspondence'),
+      this.flags.isEnabled('chat'),
+      this.flags.isEnabled('projects'),
+      this.flags.isEnabled('kb'),
+    ]);
     const enabled: SearchSourceType[] = ['employee'];
-    if (await this.flags.isEnabled('tasks')) enabled.push('task');
-    if (await this.flags.isEnabled('correspondence')) enabled.push('letter');
-    if (await this.flags.isEnabled('chat')) enabled.push('message');
-    if (await this.flags.isEnabled('projects')) enabled.push('project', 'project_node');
-    if (await this.flags.isEnabled('kb')) enabled.push('kb_page');
+    if (tasks) enabled.push('task');
+    if (correspondence) enabled.push('letter');
+    if (chat) enabled.push('message');
+    if (projects) enabled.push('project', 'project_node');
+    if (kb) enabled.push('kb_page');
     return enabled;
   }
 

@@ -33,7 +33,14 @@ import { PROVIDER_RETRY_DELAYS_MS, addTokens, describeCause } from './agent-runn
 import { RunCompletionNotifier } from './run-completion.js';
 import { finalNotes, isNavigationOnlyStep } from './run-notes.js';
 import { continuationPrompt, fixedCoreTools } from './run-routing.js';
-import { abortReason, AssistantRunError, failRun, type ActiveRun } from './run-failure.js';
+import {
+  abortReason,
+  AssistantRunError,
+  createActiveRun,
+  failOverloadedRun,
+  failRun,
+  type ActiveRun,
+} from './run-failure.js';
 import { buildSystemPrompt, companyToday } from './system-prompt.js';
 import { executeToolCallsBatch } from './tool-calls-runner.js';
 
@@ -47,6 +54,8 @@ export {
 
 /** Лимит вызовов умного поиска (`mode: 'semantic'`) за один прогон (#1209, защита GPU). */
 const MAX_SEMANTIC_SEARCH_PER_RUN = 2;
+/** Потолок одновременных прогонов ассистента на процесс API (#1431, защита памяти). */
+const MAX_ACTIVE_RUNS = 50;
 
 /** Параметры прогона: всё, что нужно циклу, передаётся явно. */
 export interface RunParams {
@@ -141,12 +150,17 @@ export class AgentRunnerService {
   }
 
   private async execute(params: RunParams): Promise<void> {
-    const active: ActiveRun = {
-      controller: new AbortController(),
-      reason: null,
-      sessionId: params.sessionId,
-      userId: params.userId,
-    };
+    const active = createActiveRun(params.sessionId, params.userId);
+    if (this.active.size >= MAX_ACTIVE_RUNS) {
+      return failOverloadedRun(
+        this.repo,
+        this.bus,
+        this.logger,
+        params.runId,
+        active,
+        this.active.size,
+      );
+    }
     this.active.set(params.runId, active);
     const timer = setTimeout(() => {
       active.reason = 'timeout';

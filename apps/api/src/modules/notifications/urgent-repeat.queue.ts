@@ -70,6 +70,36 @@ export class UrgentRepeatQueue implements OnModuleDestroy {
     }
   }
 
+  /** Пакетная постановка повторов срочных через `addBulk` (#1431): один раунд-трип в Redis вместо N. */
+  async enqueueMany(notificationIds: readonly string[]): Promise<void> {
+    if (notificationIds.length === 0) return;
+    if (notificationIds.length === 1) {
+      await this.enqueue(notificationIds[0]!);
+      return;
+    }
+    const delay = urgentRepeatSec() * 1000;
+    try {
+      await this.queue.addBulk(
+        notificationIds.map((notificationId) => ({
+          name: 'remind',
+          data: { notificationId, attempt: 1 },
+          opts: {
+            jobId: `urgt-${notificationId}`,
+            delay,
+            attempts: 1,
+            removeOnComplete: true,
+            removeOnFail: 500,
+          },
+        })),
+      );
+    } catch (error) {
+      this.logger.warn(
+        { count: notificationIds.length, err: error },
+        'Пакетная постановка повторов срочных не удалась (не критично)',
+      );
+    }
+  }
+
   /** Перепланирование следующего повтора (вызывает воркер). */
   async reenqueue(notificationId: string, nextAttempt: number): Promise<void> {
     try {

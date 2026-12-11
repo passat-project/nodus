@@ -130,7 +130,6 @@ model Project {
   @@index([archivedAt, updatedAt(sort: Desc), id])
   /// Видимый срез для видимости задач: открытые проекты одним индексом.
   @@index([visibility, id])
-  @@index([typeId])
   @@index([portfolioId])
   /// Вкладка «Проекты» карточки контрагента (#460).
   @@index([clientId])

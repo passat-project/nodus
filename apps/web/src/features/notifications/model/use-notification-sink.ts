@@ -2,7 +2,6 @@ import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
 import { registerNotificationSink } from '../../../shared/socket/notification-bridge.js';
-import { notificationsKeys } from '../../../shared/notifications-keys.js';
 import { cachedConversation } from '../../../shared/chat/chat-queries.js';
 import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
 import { notifyDesktopJournal } from '../../../shared/desktop/journal-popup.js';
@@ -38,7 +37,8 @@ export function useNotificationSink(): void {
           snapshot.messageSeq !== undefined &&
           snapshot.messageSeq > 0 &&
           snapshot.messageSeq <= readUpTo;
-        // #1142: серверная тишина DND — журнал/бейдж обновляем, тост/попап нет.
+        // #1142: серверная тишина DND — журнал/бейдж обновляем (через единый
+        // socket-invalidation батчер, #1431), тост/попап нет.
         if (!snapshot.silent && !alreadyRead) {
           if (isDesktopShell()) {
             notifyDesktopJournal(snapshot, attempt, queryClient);
@@ -46,15 +46,11 @@ export function useNotificationSink(): void {
             push(snapshot, attempt);
           }
         }
-        void queryClient.invalidateQueries({ queryKey: notificationsKeys.summary() });
-        void queryClient.invalidateQueries({ queryKey: notificationsKeys.all });
       },
       read: ({ notificationIds }) => {
         if (notificationIds) {
           useNotificationsToastStore.getState().dismissByNotificationIds(notificationIds);
         }
-        // #771: журнал другого устройства сходится без F5 — не только сводка.
-        void queryClient.invalidateQueries({ queryKey: notificationsKeys.all });
       },
       messagesRead: ({ conversationId, upToSeq }) => {
         // #771: тост-сообщение, уже прочитанное на другом устройстве, гаснет.

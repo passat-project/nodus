@@ -298,4 +298,29 @@ describe('PresenceTracker', () => {
     expect(tracker.statusFor(USER)).toBe('offline');
     expect(broadcast).toHaveLength(0);
   });
+
+  it('snapshot использует пакетный userRefs вместо поштучного userRef (#1431)', async () => {
+    const { io } = fakeIo();
+    const userRefs = vi.fn(async (ids: readonly string[]) => {
+      const map = new Map<string, typeof REF>();
+      for (const id of ids) {
+        if (id === USER) map.set(id, REF);
+        if (id === USER_B) map.set(id, REF_B);
+      }
+      return map;
+    });
+    const store: MembershipStore = { ...fakeStore(), userRefs };
+    const tracker = createTracker(store, io, { sweepIntervalMs: 0 });
+    await tracker.connect(fakeSocket('s1', USER));
+    const s2 = fakeSocket('s2', USER_B);
+    await tracker.connect(s2);
+
+    expect(userRefs).toHaveBeenCalledWith([USER, USER_B]);
+    expect(s2.emit).toHaveBeenCalledWith(REALTIME_EVENTS.PRESENCE_SNAPSHOT, {
+      entries: [
+        { user: REF, status: 'online' },
+        { user: REF_B, status: 'online' },
+      ],
+    });
+  });
 });

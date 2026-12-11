@@ -19,7 +19,7 @@ import {
   type ListExtCursor,
   type ListSqlContext,
 } from '../../../core/lists/list-ext-sql.js';
-import { taskListInclude, type TaskListRow } from './task-row.js';
+import { taskListSelect, type TaskListRow } from './task-row.js';
 import {
   mapTaskExportRow,
   normalizeGroupKey,
@@ -271,7 +271,7 @@ export class TasksExtRepository {
   rowsByIds(ids: readonly string[], viewerId: string): Promise<TaskListRow[]> {
     return this.prisma.task.findMany({
       where: { id: { in: [...ids] } },
-      include: taskListInclude(viewerId),
+      select: taskListSelect(viewerId),
     });
   }
 

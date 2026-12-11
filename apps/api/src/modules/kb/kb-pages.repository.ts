@@ -6,16 +6,24 @@ import { PrismaService } from '../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import {
+  kbRevisionSummarySelect,
   pageDetailSelect,
   type CreateKbPageRowData,
   type CreateKbRevisionRowData,
   type KbPageRow,
   type KbRevisionRow,
+  type KbRevisionSummaryRow,
+  type KbSpaceSearchRow,
   type KbTreeNodeRow,
   type UpdateKbPageRowPatch,
 } from './kb-pages.repository.types.js';
 
-export type { KbPageRow, KbRevisionRow, KbTreeNodeRow } from './kb-pages.repository.types.js';
+export type {
+  KbPageRow,
+  KbRevisionRow,
+  KbRevisionSummaryRow,
+  KbTreeNodeRow,
+} from './kb-pages.repository.types.js';
 
 /**
  * Единственная точка доступа к таблицам `kb_pages`, `kb_page_revisions` и `kb_page_files` (#1208).
@@ -265,33 +273,30 @@ export class KbPagesRepository {
     await tx.kbPage.delete({ where: { id: pageId } });
   }
 
-  /** Возвращает список ревизий страницы (сначала самые свежие). */
-  async listRevisions(pageId: string): Promise<KbRevisionRow[]> {
+  /** Возвращает список ревизий страницы (сначала самые свежие, до 100 записей, без тела Markdown, #1431). */
+  listRevisions(pageId: string, limit = 100): Promise<KbRevisionSummaryRow[]> {
     return this.prisma.kbPageRevision.findMany({
       where: { pageId },
+      select: kbRevisionSummarySelect,
       orderBy: { version: 'desc' },
+      take: limit,
     });
   }
 
   /** Находит конкретную ревизию страницы по номеру версии. */
-  async findRevision(pageId: string, version: number): Promise<KbRevisionRow | null> {
+  findRevision(pageId: string, version: number): Promise<KbRevisionRow | null> {
     return this.prisma.kbPageRevision.findUnique({
       where: { pageId_version: { pageId, version } },
     });
   }
 
   /** Считает привязанные к странице файлы (для лимита 100 файлов). */
-  async countPageFiles(pageId: string, tx?: TransactionClient): Promise<number> {
+  countPageFiles(pageId: string, tx?: TransactionClient): Promise<number> {
     return (tx ?? this.prisma).kbPageFile.count({ where: { pageId } });
   }
 
   /** Привязывает загруженный файл к странице в `kb_page_files`. */
-  async attachFile(
-    tx: TransactionClient,
-    pageId: string,
-    fileId: string,
-    uploadedById: string,
-  ): Promise<{ createdAt: Date }> {
+  attachFile(tx: TransactionClient, pageId: string, fileId: string, uploadedById: string) {
     return tx.kbPageFile.create({
       data: { pageId, fileId, uploadedById },
       select: { createdAt: true },
@@ -300,12 +305,11 @@ export class KbPagesRepository {
 
   /** Отвязывает файл от страницы; возвращает число удалённых связей. */
   async detachFile(tx: TransactionClient, pageId: string, fileId: string): Promise<number> {
-    const res = await tx.kbPageFile.deleteMany({ where: { pageId, fileId } });
-    return res.count;
+    return (await tx.kbPageFile.deleteMany({ where: { pageId, fileId } })).count;
   }
 
   /** Считает оставшиеся привязки файла в `kb_page_files` (для безопасного удаления из `FILE_STORAGE`). */
-  async countFileBindings(tx: TransactionClient, fileId: string): Promise<number> {
+  countFileBindings(tx: TransactionClient, fileId: string): Promise<number> {
     return tx.kbPageFile.count({ where: { fileId } });
   }
 
@@ -335,17 +339,13 @@ export class KbPagesRepository {
     includeDrafts: boolean,
     actorId: string,
     limit: number,
-  ): Promise<
-    { id: string; title: string; contentMarkdown: string; status: string; updatedAt: Date }[]
-  > {
+  ): Promise<KbSpaceSearchRow[]> {
     const pattern = `%${escapeLikePattern(query.trim())}%`;
     const statusFilter = includeDrafts
       ? Prisma.sql`status IN ('published', 'draft')`
       : Prisma.sql`(status = 'published' OR (status = 'draft' AND author_id = ${actorId}::uuid))`;
 
-    return this.prisma.$queryRaw<
-      { id: string; title: string; contentMarkdown: string; status: string; updatedAt: Date }[]
-    >(Prisma.sql`
+    return this.prisma.$queryRaw<KbSpaceSearchRow[]>(Prisma.sql`
       SELECT id, title, content_markdown AS "contentMarkdown", status, updated_at AS "updatedAt"
       FROM kb_pages
       WHERE space_id = ${spaceId}::uuid

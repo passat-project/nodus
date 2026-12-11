@@ -57,6 +57,59 @@ const CARD_SETTLE_MS = 480;
  * засечки к вкладкам карточки; первый замер — после оседания FLIP-раскрытия
  * (CARD_SETTLE_MS), перемер на смену вкладок — по событию CIRCUIT_REMEASURE.
  */
+/** Сравнение геометрии контура (#1431): предотвращает лишний ре-рендер 2 SVG,
+ *  если после скролла/resize координаты портов и вкладок не изменились. */
+function sameGeometry(a: CircuitGeometry | null, b: CircuitGeometry | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (
+    a.axisY !== b.axisY ||
+    a.tabY !== b.tabY ||
+    a.rightEdge !== b.rightEdge ||
+    a.axisFull !== b.axisFull ||
+    a.spineEndY !== b.spineEndY ||
+    a.cardMode !== b.cardMode ||
+    a.junction.x !== b.junction.x ||
+    a.junction.y !== b.junction.y ||
+    a.leftNode?.x !== b.leftNode?.x ||
+    a.leftNode?.y !== b.leftNode?.y ||
+    a.terminus?.x !== b.terminus?.x ||
+    a.terminus?.y !== b.terminus?.y ||
+    a.modules.length !== b.modules.length ||
+    a.tabs.length !== b.tabs.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.modules.length; i += 1) {
+    const am = a.modules[i]!;
+    const bm = b.modules[i]!;
+    if (
+      am.to !== bm.to ||
+      am.active !== bm.active ||
+      am.port.x !== bm.port.x ||
+      am.port.y !== bm.port.y
+    ) {
+      return false;
+    }
+  }
+  for (let i = 0; i < a.tabs.length; i += 1) {
+    const at = a.tabs[i]!;
+    const bt = b.tabs[i]!;
+    if (at.active !== bt.active || at.x !== bt.x || at.label !== bt.label) return false;
+  }
+  return true;
+}
+
+/** Скролл влияет на геометрию контура только если прокручивается рейка/топбар (#1431). */
+function isCircuitScrollTarget(target: EventTarget | null): boolean {
+  if (target === document || target === window) return true;
+  if (!(target instanceof Element)) return false;
+  return Boolean(
+    target.closest('nav, [data-topbar], [data-card-topbar]') ||
+    target.querySelector('[data-module-port], [data-tab-port]'),
+  );
+}
+
 export function CircuitFrame() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const searchStr = useRouterState({ select: (s) => s.location.searchStr });
@@ -180,11 +233,16 @@ export function CircuitFrame() {
     let settle = 0;
     const applyGeo = () => {
       if (settling.current) return;
-      setGeo(measureCircuit(pathname, cardModeLive));
+      const next = measureCircuit(pathname, cardModeLive);
+      setGeo((prev) => (sameGeometry(prev, next) ? prev : next));
     };
     const remeasure = () => {
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(applyGeo);
+    };
+    const onScroll = (event: Event) => {
+      // Не перемеряем контур на каждый кадр скролла таблиц, чатов и канбана (#1431).
+      if (isCircuitScrollTarget(event.target)) remeasure();
     };
     // Хук движения снимает гвард и перемеряет контур на осевшей геометрии —
     // через живой реф (его хуку виден только актуальный замер).
@@ -202,7 +260,7 @@ export function CircuitFrame() {
     remeasure();
     const ro = new ResizeObserver(remeasure);
     ro.observe(document.documentElement);
-    document.addEventListener('scroll', remeasure, { capture: true, passive: true });
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true });
     // Вкладки фулскрин-карточки — локальное состояние (не маршрут): хром шлёт
     // CIRCUIT_REMEASURE после коммита data-active — перемер и вспышка фокуса.
     window.addEventListener(CIRCUIT_REMEASURE, remeasure);
@@ -210,7 +268,7 @@ export function CircuitFrame() {
       cancelAnimationFrame(raf);
       window.clearTimeout(settle);
       ro.disconnect();
-      document.removeEventListener('scroll', remeasure, { capture: true });
+      document.removeEventListener('scroll', onScroll, { capture: true });
       window.removeEventListener(CIRCUIT_REMEASURE, remeasure);
     };
     // searchStr в deps НЕ входит намеренно: замеры зависят только от режимов

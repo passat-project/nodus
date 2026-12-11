@@ -9,10 +9,12 @@ import type { TransactionClient } from '../../core/database/transaction-runner.j
 import { findProjectsByRawSort } from './projects-sort.repository.js';
 import { buildProjectVisibleWhere } from './projects-where.helper.js';
 import {
+  projectListSelect,
   projectSelect,
   type ProjectFieldsPatch,
   type ProjectListCursor,
   type ProjectListFilter,
+  type ProjectListRow,
   type ProjectRefRow,
   type ProjectRow,
   type ProjectWriteData,
@@ -44,7 +46,7 @@ export class ProjectsRepository {
     filter: ProjectListFilter,
     cursor: ProjectListCursor | null,
     limit: number,
-  ): Promise<ProjectRow[]> {
+  ): Promise<ProjectListRow[]> {
     const base = this.visibleWhere(filter);
     const sortBy = filter.sortBy ?? 'activity';
     const sortDir =
@@ -61,7 +63,7 @@ export class ProjectsRepository {
         where.AND = [...baseAnd, keyset];
       }
       return this.prisma.project.findMany({
-        select: projectSelect,
+        select: projectListSelect,
         where,
         orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
         take: limit + 1,
@@ -92,7 +94,7 @@ export class ProjectsRepository {
             : [{ updatedAt: sortDir }, { id: sortDir }];
 
     return this.prisma.project.findMany({
-      select: projectSelect,
+      select: projectListSelect,
       where: base,
       orderBy,
       skip: offset,
@@ -367,22 +369,12 @@ export class ProjectsRepository {
     return rows.map((row) => row.id);
   }
 
-  /**
-   * Краткое состояние проектов для модуля «База знаний» без блокировки строк (#1208):
-   * возвращает видимость, статус (для проверки заморозки архива) и название.
-   */
-  async knowledgeStatesByIds(
-    ids: readonly string[],
-  ): Promise<{ id: string; status: string; visibility: string; name: string }[]> {
+  /** Краткое состояние проектов для БЗ без блокировки строк (#1208). */
+  async knowledgeStatesByIds(ids: readonly string[]) {
     if (ids.length === 0) return [];
     return this.prisma.project.findMany({
       select: { id: true, status: true, visibility: true, name: true },
       where: { id: { in: [...new Set(ids)] } },
     });
   }
-
-  // ===== Портальные настройки =====
-  // Настройка «видимость новых проектов» удалена (#738). Таблица
-  // `portal_settings` живёт в модуле «Настройки портала» (#558): здесь её
-  // больше нет — модуль проектов к настройкам не ходит.
 }

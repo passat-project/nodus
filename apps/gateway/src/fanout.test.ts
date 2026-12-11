@@ -246,4 +246,43 @@ describe('ChatEventsConsumer: восстановление после NOGROUP (A
 
     expect(consumer.isHealthy()).toBe(false);
   });
+
+  it('батчует XACK в один вызов на пачку и отбрасывает poison после 5 сбоев (#1431)', async () => {
+    const { io } = fakeIo();
+    const memberIds = vi.fn(async () => [USER_A]);
+    const store: MembershipStore = { isMember: vi.fn(), memberIds, userRef: vi.fn() };
+    const raw = JSON.stringify(envelope('chat.message_sent', { conversationId: CONV }));
+    const redis = fakeRedis({
+      xreadgroup: vi.fn(async () => [
+        [
+          DOMAIN_EVENTS_STREAM,
+          [
+            ['1-0', ['envelope', raw]],
+            ['2-0', ['envelope', raw]],
+          ],
+        ],
+      ]),
+    });
+    const consumer = new ChatEventsConsumer(redis as unknown as Redis, io, store, { group: 'g' });
+    await consumer.pollOnce();
+    expect(redis.xack).toHaveBeenCalledTimes(1);
+    expect(redis.xack).toHaveBeenCalledWith(DOMAIN_EVENTS_STREAM, 'g', '1-0', '2-0');
+
+    // Постоянно падающая запись не должна крутиться вечно: на 5-й попытке ACK-ается.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    memberIds.mockRejectedValue(new Error('invalid input syntax for type uuid'));
+    const failRedis = fakeRedis({
+      xreadgroup: vi.fn(async () => [[DOMAIN_EVENTS_STREAM, [['9-0', ['envelope', raw]]]]]),
+    });
+    const failConsumer = new ChatEventsConsumer(failRedis as unknown as Redis, io, store, {
+      group: 'g',
+    });
+    for (let i = 0; i < 4; i++) {
+      await failConsumer.pollOnce();
+      expect(failRedis.xack).not.toHaveBeenCalled();
+    }
+    await failConsumer.pollOnce();
+    expect(failRedis.xack).toHaveBeenCalledWith(DOMAIN_EVENTS_STREAM, 'g', '9-0');
+    warn.mockRestore();
+  });
 });

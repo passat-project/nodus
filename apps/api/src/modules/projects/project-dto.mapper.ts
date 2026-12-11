@@ -46,21 +46,28 @@ import {
   type ProjectFacts,
 } from './project-access.js';
 import { clientOf, codeOf } from './project-legacy-fields.js';
-import type { ProjectRow } from './projects.repository.js';
+import type { ProjectListRow, ProjectRow } from './projects.repository.js';
 
 export interface ProjectViewer {
   id: string;
   permissions: readonly string[];
 }
 
-/** Строка журнала/карточки без ссылок (состав — отдельным запросом). */
+/** Строка журнала без ссылок (состав — отдельным запросом). */
 export interface ProjectDtoInput {
+  row: ProjectListRow;
+  participants: readonly MembershipRow[];
+  viewer: ProjectViewer;
+}
+
+/** Полная строка карточки проекта для детального DTO (`toDetail`). */
+export interface ProjectDetailDtoInput {
   row: ProjectRow;
   participants: readonly MembershipRow[];
   viewer: ProjectViewer;
 }
 
-function toFacts(row: ProjectRow): ProjectFacts {
+function toFacts(row: ProjectListRow): ProjectFacts {
   return {
     managerId: row.managerId,
     assistantIds: Array.isArray(row.assistantIds) ? (row.assistantIds as string[]) : [],
@@ -73,7 +80,7 @@ function toFacts(row: ProjectRow): ProjectFacts {
 
 /** Приведение стадии маршрута из порта к DTO карточки/строки журнала (#856). */
 function toStageRef(
-  row: ProjectRow,
+  row: ProjectListRow,
   stage: ProjectWorkflowStage | undefined,
 ): ProjectListItem['stage'] {
   return {
@@ -166,7 +173,7 @@ export class ProjectDtoMapper {
     );
   }
 
-  async toDetail(input: ProjectDtoInput): Promise<ProjectDetail> {
+  async toDetail(input: ProjectDetailDtoInput): Promise<ProjectDetail> {
     const { row, participants, viewer } = input;
     const observerIds = [
       ...new Set(
@@ -247,7 +254,7 @@ export class ProjectDtoMapper {
   }
 
   private listItem(
-    row: ProjectRow,
+    row: ProjectListRow,
     participants: readonly MembershipRow[],
     viewer: ProjectViewer,
     users: Map<string, UserRef>,

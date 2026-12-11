@@ -4,6 +4,7 @@ import { Permission } from '@nodus/contracts';
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { TransactionClient } from '../database/transaction-runner.js';
+import { getOrLoadOrgRoleCache } from './org-role-cache.js';
 import type { RoleMembershipReader, PermissionHolder } from './role-membership.port.js';
 
 /** Предохранитель рекурсии: глубина дерева подразделений на порядок меньше. */
@@ -21,37 +22,54 @@ export class RoleMembershipProvider implements RoleMembershipReader {
   constructor(private readonly prisma: PrismaService) {}
 
   async effectiveRoleIds(userId: string, tx?: TransactionClient): Promise<string[]> {
-    const rows = await this.db(tx).$queryRaw<{ role_id: string }[]>(this.roleIdsQuery(userId));
-    return rows.map((row) => row.role_id);
+    const load = async (): Promise<string[]> => {
+      const rows = await this.db(tx).$queryRaw<{ role_id: string }[]>(this.roleIdsQuery(userId));
+      return rows.map((row) => row.role_id);
+    };
+    if (tx) return load();
+    return getOrLoadOrgRoleCache(this.prisma, `role:ids:${userId}`, load, (ids) => [...ids]);
   }
 
   async effectiveRoles(
     userId: string,
     tx?: TransactionClient,
   ): Promise<{ id: string; code: string }[]> {
-    return this.db(tx).$queryRaw<{ id: string; code: string }[]>(
-      Prisma.sql`
-        WITH ${this.roleIdsCte(userId)}
-        SELECT r.id AS id, r.code AS code
-        FROM role_ids ri JOIN roles r ON r.id = ri.role_id
-        ORDER BY r.code
-      `,
+    const load = async (): Promise<{ id: string; code: string }[]> =>
+      this.db(tx).$queryRaw<{ id: string; code: string }[]>(
+        Prisma.sql`
+          WITH ${this.roleIdsCte(userId)}
+          SELECT r.id AS id, r.code AS code
+          FROM role_ids ri JOIN roles r ON r.id = ri.role_id
+          ORDER BY r.code
+        `,
+      );
+    if (tx) return load();
+    return getOrLoadOrgRoleCache(this.prisma, `role:roles:${userId}`, load, (rows) =>
+      rows.map((r) => ({ ...r })),
     );
   }
 
-  async effectivePermissions(userId: string, tx?: TransactionClient): Promise<Permission[]> {
-    const rows = await this.db(tx).$queryRaw<{ permission: string }[]>(
-      Prisma.sql`
-        WITH ${this.roleIdsCte(userId)}
-        SELECT DISTINCT rp.permission AS permission
-        FROM role_permissions rp JOIN role_ids r ON r.role_id = rp.role_id
-        ORDER BY permission
-      `,
-    );
-    const known = new Set<string>(Object.values(Permission));
-    return rows
-      .map((row) => row.permission)
-      .filter((permission): permission is Permission => known.has(permission));
+  async effectivePermissions(
+    userId: string,
+    tx?: TransactionClient,
+    opts?: { fresh?: boolean },
+  ): Promise<Permission[]> {
+    const load = async (): Promise<Permission[]> => {
+      const rows = await this.db(tx).$queryRaw<{ permission: string }[]>(
+        Prisma.sql`
+          WITH ${this.roleIdsCte(userId)}
+          SELECT DISTINCT rp.permission AS permission
+          FROM role_permissions rp JOIN role_ids r ON r.role_id = rp.role_id
+          ORDER BY permission
+        `,
+      );
+      const known = new Set<string>(Object.values(Permission));
+      return rows
+        .map((row) => row.permission)
+        .filter((permission): permission is Permission => known.has(permission));
+    };
+    if (tx || opts?.fresh) return load();
+    return getOrLoadOrgRoleCache(this.prisma, `role:perms:${userId}`, load, (perms) => [...perms]);
   }
 
   /**
@@ -62,35 +80,40 @@ export class RoleMembershipProvider implements RoleMembershipReader {
    * участвуют.
    */
   async holdersOf(permission: Permission, tx?: TransactionClient): Promise<PermissionHolder[]> {
-    return this.db(tx).$queryRaw<PermissionHolder[]>(
-      Prisma.sql`
-        WITH RECURSIVE perm_roles AS (
-          SELECT role_id FROM role_permissions WHERE permission = ${permission}
-        ), subtree(id, role_id, depth) AS (
-          SELECT d.id, dr.role_id, 0
-          FROM department_roles dr
-          JOIN departments d ON d.id = dr.department_id AND d.is_active AND d.kind = 'management'
-          JOIN perm_roles pr ON pr.role_id = dr.role_id
-          UNION ALL
-          SELECT child.id, s.role_id, s.depth + 1
-          FROM departments child JOIN subtree s ON child.parent_id = s.id
-          WHERE s.depth < ${MAX_DEPTH}
-        )
-        SELECT DISTINCT u.id AS id, u.display_name AS "displayName"
-        FROM users u
-        WHERE u.status = 'active'
-          AND (
-            EXISTS (
-              SELECT 1 FROM user_roles ur JOIN perm_roles pr ON pr.role_id = ur.role_id
-              WHERE ur.user_id = u.id
-            )
-            OR EXISTS (
-              SELECT 1 FROM subtree s JOIN perm_roles pr ON pr.role_id = s.role_id
-              WHERE s.id = u.department_id
-            )
+    const load = async (): Promise<PermissionHolder[]> =>
+      this.db(tx).$queryRaw<PermissionHolder[]>(
+        Prisma.sql`
+          WITH RECURSIVE perm_roles AS (
+            SELECT role_id FROM role_permissions WHERE permission = ${permission}
+          ), subtree(id, role_id, depth) AS (
+            SELECT d.id, dr.role_id, 0
+            FROM department_roles dr
+            JOIN departments d ON d.id = dr.department_id AND d.is_active AND d.kind = 'management'
+            JOIN perm_roles pr ON pr.role_id = dr.role_id
+            UNION ALL
+            SELECT child.id, s.role_id, s.depth + 1
+            FROM departments child JOIN subtree s ON child.parent_id = s.id
+            WHERE s.depth < ${MAX_DEPTH}
           )
-        ORDER BY u.display_name, u.id
-      `,
+          SELECT DISTINCT u.id AS id, u.display_name AS "displayName"
+          FROM users u
+          WHERE u.status = 'active'
+            AND (
+              EXISTS (
+                SELECT 1 FROM user_roles ur JOIN perm_roles pr ON pr.role_id = ur.role_id
+                WHERE ur.user_id = u.id
+              )
+              OR EXISTS (
+                SELECT 1 FROM subtree s JOIN perm_roles pr ON pr.role_id = s.role_id
+                WHERE s.id = u.department_id
+              )
+            )
+          ORDER BY u.display_name, u.id
+        `,
+      );
+    if (tx) return load();
+    return getOrLoadOrgRoleCache(this.prisma, `role:holders:${permission}`, load, (rows) =>
+      rows.map((r) => ({ ...r })),
     );
   }
 

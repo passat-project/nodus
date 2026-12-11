@@ -11,13 +11,20 @@ import { formatDurationClock, parseDuration } from '../lib/minutes.js';
  */
 
 const NBSP = /[\u00a0\u202f\s]/g;
+/** Кэш форматтеров чисел по точности (#1431): снимает пересоздание Intl.NumberFormat на ячейку. */
+const numberFormatters = new Map<number, Intl.NumberFormat>();
 
 /** Число с фиксированной точностью и группировкой: 1234.5 → «1 234,50». */
 export function formatNumber(value: number, precision: number): string {
-  return new Intl.NumberFormat('ru-RU', {
-    minimumFractionDigits: precision,
-    maximumFractionDigits: precision,
-  }).format(value);
+  let formatter = numberFormatters.get(precision);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat('ru-RU', {
+      minimumFractionDigits: precision,
+      maximumFractionDigits: precision,
+    });
+    numberFormatters.set(precision, formatter);
+  }
+  return formatter.format(value);
 }
 
 /** Ввод числа: пробелы-группы и запятая допустимы; null — не число/точность. */

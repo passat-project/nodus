@@ -153,6 +153,7 @@ import { ProjectWorkflowBridgeProvider } from './ports/project-workflow-bridge.p
   exports: [
     WORKFLOW_ENGINE,
     PROCESS_CATALOG_READER,
+    ProcessCatalogReaderProvider,
     WORKFLOW_FIELD_USAGE_READER,
     WORKFLOW_RULES_READER,
     WORKFLOW_PRESS_READER,

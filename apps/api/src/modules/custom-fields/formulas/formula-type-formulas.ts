@@ -47,14 +47,27 @@ export async function applyTypeFormulas(args: {
   // Нет ни одной формулы типа/вида на портале — не читаем хосты вовсе:
   // список не платит N+1 за фичу, которой ещё не пользуются.
   if (snapshot.bindingFormulas.size === 0) return;
-  for (const hostId of hostIds) {
-    // Место известно из строки листинга: если у него нет формул, запись
-    // хоста не читается (иначе одна формула на портале включает N+1 всем).
-    if (places) {
-      const place = places.get(hostId);
-      if (!place) continue;
-      if ((snapshot.bindingFormulas.get(place) ?? []).length === 0) continue;
+
+  // Отсекаем хосты без формул места и при отсутствии tx прогреваем записи
+  // ограниченными параллельными батчами (#1431), снимая последовательный N+1.
+  const relevantHostIds = hostIds.filter((hostId) => {
+    if (!places) return true;
+    const place = places.get(hostId);
+    return Boolean(place && (snapshot.bindingFormulas.get(place) ?? []).length > 0);
+  });
+  if (relevantHostIds.length === 0) return;
+  if (!tx && relevantHostIds.length > 1) {
+    const PREFETCH_CONCURRENCY = 8;
+    for (let index = 0; index < relevantHostIds.length; index += PREFETCH_CONCURRENCY) {
+      await Promise.all(
+        relevantHostIds
+          .slice(index, index + PREFETCH_CONCURRENCY)
+          .map((hostId) => context.record(hostKind, hostId, actor, undefined, cache, true)),
+      );
     }
+  }
+
+  for (const hostId of relevantHostIds) {
     const host = await context.record(hostKind, hostId, actor, tx, cache, true);
     if (!host?.placeId) continue;
     const slots = snapshot.bindingFormulas.get(host.placeId) ?? [];

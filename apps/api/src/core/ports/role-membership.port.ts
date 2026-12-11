@@ -19,8 +19,13 @@ export interface RoleMembershipReader {
    *  процесса сравнивается по id, а «администратор» узнаётся по коду (#432). */
   effectiveRoles(userId: string, tx?: TransactionClient): Promise<{ id: string; code: string }[]>;
 
-  /** Объединение прав этих ролей — только значения каталога `Permission`, по алфавиту. */
-  effectivePermissions(userId: string, tx?: TransactionClient): Promise<Permission[]>;
+  /** Объединение прав этих ролей — только значения каталога `Permission`, по алфавиту.
+   *  `opts.fresh = true` обходит 30-секундный кэш (обязательно при выпуске JWT, AUD-002). */
+  effectivePermissions(
+    userId: string,
+    tx?: TransactionClient,
+    opts?: { fresh?: boolean },
+  ): Promise<Permission[]>;
 
   /** Активные сотрудники — держатели права (#55): адресаты «сверху» в
    *  регистрации письма — держатели `correspondence.resolve`. Учитывает

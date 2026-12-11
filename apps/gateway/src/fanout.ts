@@ -30,6 +30,9 @@ const ORPHAN_IDLE_MS = 10 * 60_000;
  *  (interval 10s × retries 5 + start_period 10s): 503 успевает перевести
  *  контейнер в unhealthy, а краткий сбой Redis короче порога рестарта не даёт. */
 const UNHEALTHY_READ_MS = 30_000;
+/** Предел повторных сбоев одной записи стрима (#1431): защита от вечного PEL-цикла
+ *  на детерминированно битом payload (например, невалидный UUID для PG). */
+const MAX_DEFERRED_ATTEMPTS = 5;
 
 export interface ChatEventsConsumerOptions {
   /** Имя consumer group (по умолчанию nodus:gateway); тесты подставляют своё. */
@@ -69,6 +72,8 @@ export class ChatEventsConsumer {
   private lastMaintenanceAt = 0;
   /** Момент первого неудачного чтения подряд (AUD-021): null — чтение живо. */
   private failingSince: number | null = null;
+  /** Счётчик повторных сбоев записи (#1431): защита от вечного PEL-цикла на битых payload. */
+  private readonly deferredAttempts = new Map<string, number>();
 
   constructor(
     redis: Redis,
@@ -149,9 +154,9 @@ export class ChatEventsConsumer {
       batch: CONSUMER_BATCH,
     };
     try {
-      const reclaimed = await reclaimIdlePending(this.redis, options, (id, fields) =>
-        this.processEntry(id, fields),
-      );
+      const reclaimed = await reclaimIdlePending(this.redis, options, async (id, fields) => {
+        await this.processEntry(id, fields);
+      });
       if (reclaimed > 0) {
         console.warn(`[gateway] reclaimed ${reclaimed} abandoned stream entries`);
       }
@@ -197,8 +202,14 @@ export class ChatEventsConsumer {
         return true; // BLOCK истёк без записей
       }
       const entries = result[0]?.[1] ?? [];
+      const ackIds: string[] = [];
       for (const [id, fields] of entries) {
-        await this.processEntry(id, fields);
+        if (await this.processEntry(id, fields, false)) {
+          ackIds.push(id);
+        }
+      }
+      if (ackIds.length > 0) {
+        await this.redis.xack(DOMAIN_EVENTS_STREAM, this.group, ...ackIds);
       }
       return true;
     } catch (error) {
@@ -226,7 +237,7 @@ export class ChatEventsConsumer {
     }
   }
 
-  private async processEntry(id: string, fields: string[]): Promise<void> {
+  private async processEntry(id: string, fields: string[], ackNow = true): Promise<boolean> {
     const entry = parseStreamEntry(fields);
     if (entry.kind === 'poison') {
       // Битый/неконтрактный envelope: ретрай не поможет, группу не блокируем.
@@ -234,25 +245,40 @@ export class ChatEventsConsumer {
         `[gateway] poison stream entry skipped: entry=${id} reason=${entry.reason}` +
           ` type=${entry.eventType ?? '-'} conversation=${entry.conversationId ?? '-'}`,
       );
-      await this.redis.xack(DOMAIN_EVENTS_STREAM, this.group, id);
-      return;
+      this.deferredAttempts.delete(id);
+      if (ackNow) await this.redis.xack(DOMAIN_EVENTS_STREAM, this.group, id);
+      return true;
     }
     try {
       await routeEnvelope(this.io, this.store, entry.envelope);
     } catch (error) {
+      const attempts = (this.deferredAttempts.get(id) ?? 0) + 1;
+      if (attempts >= MAX_DEFERRED_ATTEMPTS) {
+        this.deferredAttempts.delete(id);
+        console.warn(
+          `[gateway] poison stream entry skipped after ${attempts} attempts: entry=${id}` +
+            ` type=${entry.envelope.type} payload=${envelopeConversationId(entry.envelope.payload)}` +
+            ` reason=${error instanceof Error ? error.message : String(error)}`,
+        );
+        if (ackNow) await this.redis.xack(DOMAIN_EVENTS_STREAM, this.group, id);
+        return true;
+      }
+      this.deferredAttempts.set(id, attempts);
       // Инфраструктурный сбой (membership/Postgres, Redis, исключение
       // маршрутизации) — НЕ ACK (#810): запись остаётся в PEL, maintenance
       // (XAUTOCLAIM, idle > 60 с) перехватит её и доставит после
       // восстановления. Эффекты идемпотентны: клиент дедуплицирует
       // message_sent по message.id, инвалидации кэшей идемпотентны.
       console.warn(
-        `[gateway] delivery deferred (infrastructure), entry=${id}` +
+        `[gateway] delivery deferred (infrastructure), entry=${id} attempt=${attempts}` +
           ` type=${entry.envelope.type} payload=${envelopeConversationId(entry.envelope.payload)}` +
           ` reason=${error instanceof Error ? error.message : String(error)}`,
       );
-      return;
+      return false;
     }
-    await this.redis.xack(DOMAIN_EVENTS_STREAM, this.group, id);
+    this.deferredAttempts.delete(id);
+    if (ackNow) await this.redis.xack(DOMAIN_EVENTS_STREAM, this.group, id);
+    return true;
   }
 }
 

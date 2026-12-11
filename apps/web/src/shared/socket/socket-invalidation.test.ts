@@ -48,9 +48,9 @@ function envelope(type: string, payload: Record<string, unknown>): RealtimeEnvel
 const CONV = '00000000-0000-4000-8000-0000000000c1';
 const ME = '00000000-0000-4000-8000-0000000000me'.replace('me', '01');
 
-/** Прокрутить ярусы окон батчера (feed 150 / list 600 мс). */
+/** Прокрутить ярусы окон батчера с учётом джиттера (feed 150+150 / list 600+800 мс, #1431). */
 function flushWindows(): void {
-  vi.advanceTimersByTime(700);
+  vi.advanceTimersByTime(1_500);
 }
 
 // Метки «перезапрошено своей мутацией» — модульное состояние: fake-таймеры

@@ -35,6 +35,8 @@ interface OpenAiTranscriptionResponse {
 async function readBoundedResponseText(response: Response, maxBytes: number): Promise<string> {
   const contentLength = Number(response.headers?.get?.('content-length'));
   if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    // Явно отменяем нечитаемый поток, чтобы освободить keep-alive сокет undici (#1431).
+    await response.body?.cancel().catch(() => undefined);
     throw new Error(`STT response exceeds ${maxBytes} bytes`);
   }
 
@@ -120,6 +122,8 @@ export class HttpOpenAiSttProvider implements SttProvider {
     });
 
     if (!response.ok) {
+      // Дренируем/отменяем тело ошибки для возврата сокета в пул undici (#1431).
+      await response.body?.cancel().catch(() => undefined);
       // Не логируем заголовки и тело с возможными внутренними деталями, только статус.
       throw new Error(`STT server responded with HTTP ${response.status}`);
     }

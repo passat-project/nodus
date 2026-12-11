@@ -35,6 +35,9 @@ model Conversation {
   lastSeq       BigInt    @default(0) @map("last_seq")
   /// Момент последнего корневого сообщения — ось курсора списка бесед.
   lastMessageAt DateTime? @map("last_message_at") @db.Timestamptz()
+  /// Момент последней правки сообщения в беседе (#1431): позволяет
+  /// `UNREAD_BUCKETS_LATERAL` пропускать чтение `messages` у прочитанных бесед.
+  lastEditedAt  DateTime? @map("last_edited_at") @db.Timestamptz()
   /// Инициатор создания (для direct — кто нашёл/создал).
   createdBy     String    @map("created_by") @db.Uuid
   /// Нормализованная пара direct: min/max id участников (равны у «Заметок»).
@@ -171,14 +174,14 @@ model Message {
 
   @@unique([conversationId, seq])
   @@unique([authorId, clientMessageId])
-  @@index([conversationId, seq(sort: Desc)])
-  @@index([conversationId, editedAt(sort: Desc)])
   @@index([authorId, createdAt])
   @@index([threadRootId])
   @@index([replyToId])
-  /// Partial-индексы `messages_conv_main_created_idx` (conversation_id, created_at, seq) и
-  /// `messages_conv_thread_root_idx` (conversation_id, thread_root_id) для выборки UTC-окон и
-  /// нативного `SELECT DISTINCT thread_root_id` созданы в `20261208120000_search_chunks_chat_episodes` (#1269).
+  /// Partial-индексы:
+  /// - `messages_conv_main_created_idx` (conversation_id, created_at, seq) и
+  ///   `messages_conv_thread_root_idx` (conversation_id, thread_root_id) (#1269);
+  /// - `messages_conversation_id_edited_at_partial_idx` (conversation_id, edited_at DESC)
+  ///   WHERE edited_at IS NOT NULL AND deleted_at IS NULL AND NOT obliterated (#1431).
   @@map("messages")
 }
 
@@ -235,7 +238,6 @@ model MessagePollOption {
   votes MessagePollVote[]
 
   @@unique([pollId, sortOrder])
-  @@index([pollId])
   @@index([pollId, createdById])
   @@map("message_poll_options")
 }

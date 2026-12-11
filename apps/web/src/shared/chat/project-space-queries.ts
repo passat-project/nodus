@@ -30,7 +30,7 @@ import { invalidateConversationLists } from './conversation-list-invalidation.js
 /** Интервал fallback-опроса пространства проекта (в мок-режиме поллинг выключен). */
 function spacePoll(connected: boolean): number | false {
   if (isDomainMocked('chat')) return false;
-  return connected ? 60_000 : 10_000;
+  return connected ? 60_000 : 25_000;
 }
 
 /** Общий чат проекта (`project_chat`, Срез 1 под #685 и вкладка «Общий чат» #456). */
@@ -71,7 +71,7 @@ export function useConversationById(id: string | null, enabled = true) {
 }
 
 /** Список проектов-участий во вкладке «Проекты» мессенджера (`GET /chat/projects`). */
-export function useMessengerProjects(search?: string, includeClosed = false) {
+export function useMessengerProjects(search?: string, includeClosed = false, enabled = true) {
   const chatEnabled = useModuleEnabled('chat', 'chat');
   const socketConnected = useSocketStatusStore((s) => s.connected);
   const query = search?.trim() ?? '';
@@ -87,7 +87,7 @@ export function useMessengerProjects(search?: string, includeClosed = false) {
     },
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
-    enabled: chatEnabled,
+    enabled: chatEnabled && enabled,
     refetchInterval: spacePoll(socketConnected),
     refetchIntervalInBackground: false,
     placeholderData: keepPreviousData,

@@ -202,6 +202,18 @@ export class HomeDashboardService {
     };
   }
 
+  /** Короткий per-actor кэш виджетов Главной (10 с + singleflight + epoch, #1431). */
+  private widgetEpoch = 0;
+  private readonly widgetCache = new Map<string, { value: WidgetQueryResult; expiresAt: number }>();
+  private readonly widgetInFlight = new Map<string, Promise<WidgetQueryResult>>();
+
+  /** Сброс кэша виджетов Главной (при смене прав, состава проектов или отсутствий). */
+  invalidateWidgetCache(): void {
+    this.widgetEpoch += 1;
+    this.widgetCache.clear();
+    this.widgetInFlight.clear();
+  }
+
   /** Выполнение декларативного BI-запроса виджета от имени `actor` (I8). */
   async queryWidget(query: WidgetQueryBody, actor: AuthUser): Promise<WidgetQueryResult> {
     const sourceKind = resolveQuerySource(query);
@@ -213,7 +225,35 @@ export class HomeDashboardService {
         data: null,
       };
     }
-    return provider.execute(query, actor);
+    const sortedPerms = [...actor.permissions].sort().join(',');
+    const cacheKey = `${actor.id}:${sortedPerms}:${JSON.stringify(query)}`;
+    const now = Date.now();
+    const cached = this.widgetCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      return cached.value;
+    }
+    const epochAtStart = this.widgetEpoch;
+    const inflightKey = `${epochAtStart}:${cacheKey}`;
+    const inflight = this.widgetInFlight.get(inflightKey);
+    if (inflight) return inflight;
+    const request = provider
+      .execute(query, actor)
+      .then((value) => {
+        // Не кладём устаревший агрегат, если за время расчёта сменились права/состав проектов/отсутствия.
+        if (this.widgetEpoch === epochAtStart) {
+          if (this.widgetCache.size >= 300) {
+            const oldest = this.widgetCache.keys().next().value;
+            if (oldest !== undefined) this.widgetCache.delete(oldest);
+          }
+          this.widgetCache.set(cacheKey, { value, expiresAt: Date.now() + 10_000 });
+        }
+        return value;
+      })
+      .finally(() => {
+        this.widgetInFlight.delete(inflightKey);
+      });
+    this.widgetInFlight.set(inflightKey, request);
+    return request;
   }
 
   private toResponse(row: DashboardRow, isDefault: boolean): DashboardResponse {

@@ -48,9 +48,10 @@ export function applySentMessage(
   if (!payload.message) return false;
   const { conversationId, threadRootId } = payload;
   const message = normalizeSentVoiceListened(payload.message);
-  // Корневое сообщение сразу отражаем в списке бесед (#1403), даже если сама лента не открыта.
+  // Корневое сообщение сразу отражаем в списке бесед (#1403, #1431), даже если сама лента не открыта.
   if (threadRootId === null || threadRootId === undefined) {
-    patchConversationLastMessage(queryClient, conversationId, message);
+    const meId = useAuthStore.getState().user?.id ?? null;
+    patchConversationLastMessage(queryClient, conversationId, message, meId);
   }
   const listKey = chatKeys.messages(conversationId);
   if (!queryClient.getQueryData<Paginated<ChatMessage>>(listKey)) return false; // беседа не открыта — кэша нет, рефеч не нужен
