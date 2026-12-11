@@ -297,6 +297,7 @@ export class FilesController {
       pipes: [new ZodValidationPipe(derivativeQuerySchema)],
     })
     query: z.infer<typeof derivativeQuerySchema>,
+    @Req() request: FastifyRequest,
     @Res() reply: FastifyReply,
   ): Promise<void> {
     if (!this.signedUrls.verify(`${id}:deriv:${kind}`, query.exp, query.sig)) {
@@ -312,6 +313,11 @@ export class FilesController {
       throw DomainException.notFound('File derivative is not ready');
     }
     const etag = `"${id}-v${file.version}-deriv-${kind}"`;
+    // Честный 304 Not Modified (#1431): не гоняем готовый PDF повторно из MinIO при совпадении ETag.
+    if (request.headers['if-none-match'] === etag) {
+      void reply.status(304).send();
+      return;
+    }
     // Заголовки (и кодирование имени) — до открытия потока, как в content:
     // бросок не оставляет соединение с хранилищем открытым (security-ревью
     // #1005). CSP-песочницу на производную НЕ ставим: PDF забирается pdf.js

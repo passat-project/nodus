@@ -7,6 +7,7 @@ import { PinoLogger } from 'nestjs-pino';
 import { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import { runWithSharpSlot } from '../../../core/media/sharp-limiter.js';
 import { FILE_STORAGE, type FileStorage } from '../../../core/ports/file-storage.port.js';
 import { MAX_ATTACHMENT_BYTES } from './attachments.constants.js';
 import { AttachmentsRepository, type AttachmentRow } from './attachments.repository.js';
@@ -95,23 +96,31 @@ export class ThumbnailService {
     const input = await readAll(original.stream, MAX_ATTACHMENT_BYTES);
 
     try {
-      const meta = await sharp(input, { failOn: 'none', limitInputPixels: pixelLimit }).metadata();
-      if (!meta.width || !meta.height) {
+      const { size, thumb } = await runWithSharpSlot(async () => {
+        const meta = await sharp(input, {
+          failOn: 'none',
+          limitInputPixels: pixelLimit,
+        }).metadata();
+        if (!meta.width || !meta.height) {
+          return { size: null, thumb: null };
+        }
+        const oriented = orientedSize(meta.width, meta.height, meta.orientation);
+        const buf = await sharp(input, { failOn: 'none', limitInputPixels: pixelLimit })
+          .rotate() // авто-поворот по EXIF — превью всегда в экспонируемой ориентации
+          .resize({
+            width: THUMB_MAX_EDGE,
+            height: THUMB_MAX_EDGE,
+            fit: 'inside',
+            withoutEnlargement: true,
+          })
+          .webp({ quality: 82 })
+          .toBuffer();
+        return { size: oriented, thumb: buf };
+      });
+      if (!size || !thumb) {
         this.logger.warn({ attachmentId }, 'Превью: изображение без габаритов');
         return;
       }
-      const size = orientedSize(meta.width, meta.height, meta.orientation);
-
-      const thumb = await sharp(input, { failOn: 'none', limitInputPixels: pixelLimit })
-        .rotate() // авто-поворот по EXIF — превью всегда в экспонируемой ориентации
-        .resize({
-          width: THUMB_MAX_EDGE,
-          height: THUMB_MAX_EDGE,
-          fit: 'inside',
-          withoutEnlargement: true,
-        })
-        .webp({ quality: 82 })
-        .toBuffer();
 
       const { fileId: thumbFileId } = await this.storage.save(
         {

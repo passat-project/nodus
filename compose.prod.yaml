@@ -38,6 +38,8 @@ services:
     environment:
       # Ограничиваем кучу V8 основного потока до 1280 МБ: оставляет ≥ 1.25 ГБ под worker_threads PDF.js и буферы.
       NODE_OPTIONS: ${NODUS_API_NODE_OPTIONS:---max-old-space-size=1280}
+      # Пул libuv под sharp, DNS, файловые и крипто-операции (#1431; дефолт Node — 4).
+      UV_THREADPOOL_SIZE: ${NODUS_API_UV_THREADPOOL_SIZE:-8}
     deploy:
       resources:
         limits:
@@ -58,9 +60,12 @@ services:
     pull_policy: missing
     # Дефолт Docker /dev/shm = 64 МБ режет параллельные запросы и индексы PG.
     shm_size: ${NODUS_POSTGRES_SHM_SIZE:-1g}
-    # Дефолты выровнены под лимит контейнера postgres=6g (хост 32 ГБ, #1264, #1269, #1281):
+    # Дефолты выровнены под лимит контейнера postgres=6g (хост 32 ГБ, #1264, #1269, #1281, #1431):
     # shared_buffers=1536MB (~25%), effective_cache_size=4GB (~66%),
     # maintenance_work_mem=512MB + 2 воркера под быструю сборку HNSW pgvector 0.8,
+    # work_mem=16MB (сортировки и LATERAL в RAM), max_wal_size=2GB (реже чекпоинты),
+    # jit=off (нет накладных расходов LLVM-компиляции на OLTP-запросах),
+    # log_min_duration_statement=500 (диагностика медленных запросов > 500 мс),
     # random_page_cost=1.1 — стандарт PostgreSQL для NVMe/SSD (вместо HDD-дефолта 4).
     command:
       [
@@ -73,6 +78,14 @@ services:
         'maintenance_work_mem=${NODUS_POSTGRES_MAINTENANCE_WORK_MEM:-512MB}',
         '-c',
         'max_parallel_maintenance_workers=${NODUS_POSTGRES_MAX_PARALLEL_MAINTENANCE_WORKERS:-2}',
+        '-c',
+        'work_mem=${NODUS_POSTGRES_WORK_MEM:-16MB}',
+        '-c',
+        'max_wal_size=${NODUS_POSTGRES_MAX_WAL_SIZE:-2GB}',
+        '-c',
+        'jit=${NODUS_POSTGRES_JIT:-off}',
+        '-c',
+        'log_min_duration_statement=${NODUS_POSTGRES_LOG_MIN_DURATION_MS:-500}',
         '-c',
         'random_page_cost=${NODUS_POSTGRES_RANDOM_PAGE_COST:-1.1}',
       ]
@@ -97,12 +110,14 @@ services:
     deploy:
       resources:
         limits:
+          cpus: '${NODUS_OFFICE_CPU_LIMIT:-4.0}'
           memory: ${NODUS_OFFICE_MEM_LIMIT:-4g}
 
   gotenberg:
     deploy:
       resources:
         limits:
+          cpus: '${NODUS_GOTENBERG_CPU_LIMIT:-2.0}'
           memory: ${NODUS_GOTENBERG_MEM_LIMIT:-1536m}
 
   caddy:
@@ -116,6 +131,7 @@ services:
     deploy:
       resources:
         limits:
+          cpus: '${NODUS_STT_CPU_LIMIT:-4.0}'
           memory: ${NODUS_STT_MEM_LIMIT:-2560m}
 
   ocr:
@@ -126,6 +142,7 @@ services:
     deploy:
       resources:
         limits:
+          cpus: '${NODUS_OCR_CPU_LIMIT:-4.0}'
           # Тяжёлые PDF-сканы (80+ МБ, десятки страниц 220 DPI) в RapidOCR ONNX выходят к 2.5 ГБ RSS — 4g даёт безопасный запас (#1275).
           memory: ${NODUS_OCR_MEM_LIMIT:-4g}
 

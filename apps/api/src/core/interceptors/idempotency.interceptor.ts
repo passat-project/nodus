@@ -20,6 +20,8 @@ import { sha256Hex, stableStringify } from './stable-stringify.js';
 
 /** TTL сохранённого ответа и замка (ADR-0005). */
 const RESPONSE_TTL_SECONDS = 86_400; // 24 ч
+/** Потолок размера кэшируемого тела ответа в Redis (256 КБ, #1431): защита от OOM при массовых тяжёлых ответах. */
+const MAX_CACHED_BODY_BYTES = 256 * 1024;
 /** Замок живёт 5 с без продления: упавший процесс освобождает ключ сам. */
 const LOCK_TTL_MS = 5_000;
 /** Heartbeat продления замка, пока исполняется хендлер (≈ TTL/3 — переживает
@@ -173,10 +175,16 @@ export class IdempotencyInterceptor implements NestInterceptor {
             // Статус-код не храним: в интерсепторе он ещё не финальный (Nest применит
             // @HttpCode/дефолт 201 позже); при replay статус выставит сам Nest.
             const record: CachedResponse = { body, bodyHash };
+            const serialized = JSON.stringify(record);
+            if (Buffer.byteLength(serialized, 'utf8') > MAX_CACHED_BODY_BYTES) {
+              // Тело превышает лимит — снимаем замок без раздувания Redis (#1431).
+              void this.releaseLock(lockKey, lockToken);
+              return;
+            }
             void runRedisCommand(this.redis, () =>
               this.redis
                 .pipeline()
-                .set(scopedKey, JSON.stringify(record), 'EX', RESPONSE_TTL_SECONDS)
+                .set(scopedKey, serialized, 'EX', RESPONSE_TTL_SECONDS)
                 .eval(RELEASE_LOCK_SCRIPT, 1, lockKey, lockToken)
                 .exec(),
             ).catch((error: unknown) =>

@@ -51,7 +51,20 @@ async function bootstrap(): Promise<void> {
       global: true,
       max: env.RATE_LIMIT_MAX,
       timeWindow: '1 minute',
-      keyGenerator: (request) => request.ip,
+      // Считаем rate-limit по верифицированному userId для авторизованных сотрудников (#1431),
+      // чтобы 170 человек за одним офисным NAT не делили общий лимит IP; невалидный/анонимный — по IP.
+      keyGenerator: async (request) => {
+        const auth = request.headers.authorization;
+        if (typeof auth === 'string' && auth.startsWith('Bearer ')) {
+          try {
+            const payload = await tokenService.verifyAccessToken(auth.slice(7).trim());
+            if (payload?.sub) return `user:${payload.sub}`;
+          } catch {
+            // Невалидный/истёкший токен падает в IP-бакет — подделать sub невозможно.
+          }
+        }
+        return `ip:${request.ip}`;
+      },
       errorResponseBuilder: (request, context) => ({
         // Обязателен числовой statusCode: DomainExceptionFilter.isFastifyError
         // маппит ошибку в 429 RATE_LIMITED только по нему, без него уходит 500.

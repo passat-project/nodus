@@ -46,6 +46,8 @@ export {
 
 /** Лимит вызовов умного поиска (`mode: 'semantic'`) за один прогон (#1209, защита GPU). */
 const MAX_SEMANTIC_SEARCH_PER_RUN = 2;
+/** Потолок одновременных прогонов ассистента на процесс API (#1431, защита памяти). */
+const MAX_ACTIVE_RUNS = 50;
 
 /** Параметры прогона: всё, что нужно циклу, передаётся явно. */
 export interface RunParams {
@@ -146,6 +148,30 @@ export class AgentRunnerService {
       sessionId: params.sessionId,
       userId: params.userId,
     };
+    if (this.active.size >= MAX_ACTIVE_RUNS) {
+      this.logger.warn(
+        { runId: params.runId, activeCount: this.active.size },
+        'Превышен потолок одновременных прогонов ассистента',
+      );
+      await failRun({
+        repo: this.repo,
+        bus: this.bus,
+        logger: this.logger,
+        runId: params.runId,
+        active,
+        error: new AssistantRunError(
+          'overload',
+          'Слишком много одновременных запросов к ассистенту, повторите попытку чуть позже',
+          true,
+        ),
+        messageId: null,
+        text: '',
+        reasoning: '',
+        inputTokens: null,
+        outputTokens: null,
+      });
+      return;
+    }
     this.active.set(params.runId, active);
     const timer = setTimeout(() => {
       active.reason = 'timeout';

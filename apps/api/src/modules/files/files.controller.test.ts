@@ -37,14 +37,21 @@ function setup(fileOverrides: Partial<typeof file> = {}) {
   const driver = {
     get: vi.fn(async () => Readable.from([Buffer.from('Смета: 100\n')])),
   };
+  const derivatives = {
+    find: vi.fn(async () => ({
+      status: 'ready',
+      key: `deriv/${FILE_ID}.pdf`,
+      size: 123,
+    })),
+  };
   const signedUrls = new SignedUrlService({ STORAGE_URL_SECRET: SECRET });
   const controller = new FilesController(
     repository as never,
-    {} as never,
+    derivatives as never,
     driver as never,
     signedUrls,
   );
-  return { controller, repository, driver, signedUrls };
+  return { controller, repository, derivatives, driver, signedUrls };
 }
 
 function makeReply() {
@@ -166,5 +173,22 @@ describe('FilesController.content — подпись office (#1007)', () => {
 
     expect(driver.get).not.toHaveBeenCalled();
     expect(reply.raw.writeHead).toHaveBeenCalledOnce();
+  });
+
+  it('derivative отвечает 304 Not Modified при совпадении If-None-Match (#1431)', async () => {
+    const { controller, driver, signedUrls } = setup();
+    const { reply } = makeReply();
+    const url = signedUrls.fileDerivativeUrl(FILE_ID, 'pdf');
+    const query = queryOf(url);
+    const req = {
+      method: 'GET',
+      headers: { 'if-none-match': `"${FILE_ID}-v1-deriv-pdf"` },
+    } as never;
+
+    await controller.derivative(FILE_ID, 'pdf', query, req, reply as never);
+
+    expect(reply.status).toHaveBeenCalledWith(304);
+    expect(reply.send).toHaveBeenCalledWith();
+    expect(driver.get).not.toHaveBeenCalled();
   });
 });

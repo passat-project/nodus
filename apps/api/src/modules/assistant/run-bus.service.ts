@@ -20,9 +20,13 @@ const TERMINAL_EVENTS: ReadonlySet<AssistantRunEventType> = new Set([
   'run.cancelled',
 ]);
 
+/** TTL осиротевших каналов шины (15 мин, #1431): защита от утечки Map, если ранний stream() не дождался run. */
+const ORPHAN_CHANNEL_TTL_MS = 15 * 60_000;
+
 interface Channel {
   subject: Subject<RunEvent>;
   seq: number;
+  createdAtMs: number;
 }
 
 /**
@@ -52,15 +56,21 @@ export class RunBusService {
 
   /** Открыть канал прогона (продолжение нумерации — от последнего seq в БД). */
   async open(runId: string): Promise<void> {
+    this.sweepOrphanChannels();
     const existing = this.channels.get(runId);
     if (existing) {
       // Ранний подписчик уже создал канал — НЕ заменяем subject, иначе его
       // подписка осиротеет и поток клиента закончится пустым.
       existing.seq = await this.repo.maxEventSeq(runId);
+      existing.createdAtMs = Date.now();
       return;
     }
     const start = await this.repo.maxEventSeq(runId);
-    this.channels.set(runId, { subject: new Subject<RunEvent>(), seq: start });
+    this.channels.set(runId, {
+      subject: new Subject<RunEvent>(),
+      seq: start,
+      createdAtMs: Date.now(),
+    });
   }
 
   isLive(runId: string): boolean {
@@ -113,8 +123,13 @@ export class RunBusService {
    * закрываемся (клиент увидит финал).
    */
   stream(runId: string, lastEventId: number, options: { terminal: boolean }): Observable<RunEvent> {
+    this.sweepOrphanChannels();
     if (!this.channels.has(runId) && !options.terminal) {
-      this.channels.set(runId, { subject: new Subject<RunEvent>(), seq: 0 });
+      this.channels.set(runId, {
+        subject: new Subject<RunEvent>(),
+        seq: 0,
+        createdAtMs: Date.now(),
+      });
     }
     const channel = this.channels.get(runId);
     let lastReplayed = lastEventId;
@@ -139,6 +154,17 @@ export class RunBusService {
     if (!channel) return;
     this.channels.delete(runId);
     channel.subject.complete();
+  }
+
+  /** Снимает протухшие каналы, оставшиеся без терминального события (#1431). */
+  private sweepOrphanChannels(): void {
+    const cutoff = Date.now() - ORPHAN_CHANNEL_TTL_MS;
+    for (const [id, channel] of this.channels) {
+      if (channel.createdAtMs < cutoff) {
+        this.channels.delete(id);
+        channel.subject.complete();
+      }
+    }
   }
 }
 

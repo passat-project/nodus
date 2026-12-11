@@ -50,14 +50,14 @@ describe('SignedUrlService (#57, ADR-0013)', () => {
     expect(urls.size).toBe(1);
   });
 
-  it('бакет exp: граница часа меняет подпись, экспонента кратна бакету', () => {
+  it('бакет exp: граница суток меняет подпись, экспонента кратна 24ч бакету (#1431)', () => {
     const service = new SignedUrlService(ENV);
     const { exp } = service.sign('file-1');
-    expect(exp % 3_600).toBe(0);
+    expect(exp % 86_400).toBe(0);
     // Истинный ttl (60 с) меньше бакета — exp всё равно следующий бакет.
     const short = new SignedUrlService({ ...ENV, STORAGE_URL_TTL_SECONDS: '60' });
     const { exp: shortExp } = short.sign('file-1');
-    expect(shortExp % 3_600).toBe(0);
+    expect(shortExp % 86_400).toBe(0);
     expect(shortExp).toBeGreaterThan(Math.floor(Date.now() / 1000));
   });
 

@@ -268,13 +268,17 @@ services:
     # процесс хоста/LAN мог FLUSHALL и читать стрим событий (аудит #123).
     # maxmemory-policy noeviction обязателен для BullMQ и Redis Streams (#1221):
     # вытеснение ключей ломает очереди задач и доставку событий.
+    # --save "" отключает RDB-fork при включённом AOF, а maxmemory 512mb оставляет
+    # 2x запас до лимита контейнера 1g на AOF rewrite (#1431).
     command:
       [
         'redis-server',
         '--appendonly',
         'yes',
+        '--save',
+        '',
         '--maxmemory',
-        '${REDIS_MAXMEMORY:-768mb}',
+        '${REDIS_MAXMEMORY:-512mb}',
         '--maxmemory-policy',
         'noeviction',
         '--requirepass',

@@ -6,6 +6,7 @@ import { PinoLogger } from 'nestjs-pino';
 
 import { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { runWithSharpSlot } from '../../../core/media/sharp-limiter.js';
 import { FILE_STORAGE, type FileStorage } from '../../../core/ports/file-storage.port.js';
 import {
   AVATAR_DERIVATIVE_SIDE,
@@ -85,26 +86,31 @@ export class AvatarService {
     let meta: SharpMetadata;
     let derivative: Buffer;
     try {
-      meta = await sharp(bytes, { limitInputPixels: AVATAR_PIXEL_LIMIT }).metadata();
-      // Квадратная сторона: минимум из ориентированных сторон и потолка —
-      // cover-кроп этой величиной никогда не апскейлит (без enlargement)
-      // и всегда даёт точный квадрат (sharp безEnlargement на cover не
-      // кропит — сторону считаем сами).
-      const size = orientedSize(meta.width, meta.height, meta.orientation);
-      if (size.width < AVATAR_MIN_SIDE || size.height < AVATAR_MIN_SIDE) {
-        throw new DomainException(ErrorCode.FILE_AVATAR_INVALID, 'Avatar image is too small', {
-          minSide: AVATAR_MIN_SIDE,
-        });
-      }
-      const side = Math.min(size.width, size.height, AVATAR_DERIVATIVE_SIDE);
-      derivative = await sharp(bytes, { limitInputPixels: AVATAR_PIXEL_LIMIT })
-        .rotate()
-        .resize(side, side, {
-          fit: 'cover',
-          position: sharp.strategy.attention,
-        })
-        .webp({ quality: 82 })
-        .toBuffer();
+      const processed = await runWithSharpSlot(async () => {
+        const m = await sharp(bytes, { limitInputPixels: AVATAR_PIXEL_LIMIT }).metadata();
+        // Квадратная сторона: минимум из ориентированных сторон и потолка —
+        // cover-кроп этой величиной никогда не апскейлит (без enlargement)
+        // и всегда даёт точный квадрат (sharp безEnlargement на cover не
+        // кропит — сторону считаем сами).
+        const size = orientedSize(m.width, m.height, m.orientation);
+        if (size.width < AVATAR_MIN_SIDE || size.height < AVATAR_MIN_SIDE) {
+          throw new DomainException(ErrorCode.FILE_AVATAR_INVALID, 'Avatar image is too small', {
+            minSide: AVATAR_MIN_SIDE,
+          });
+        }
+        const side = Math.min(size.width, size.height, AVATAR_DERIVATIVE_SIDE);
+        const d = await sharp(bytes, { limitInputPixels: AVATAR_PIXEL_LIMIT })
+          .rotate()
+          .resize(side, side, {
+            fit: 'cover',
+            position: sharp.strategy.attention,
+          })
+          .webp({ quality: 82 })
+          .toBuffer();
+        return { meta: m, derivative: d };
+      });
+      meta = processed.meta;
+      derivative = processed.derivative;
     } catch (error) {
       if (error instanceof DomainException) throw error;
       // Пиксельный потолок (#231) — отдельный код (#725): файл не битый и не
@@ -172,10 +178,12 @@ export class AvatarService {
    *  EXIF-ориентация запекается в пиксели (как её уже применяет дериват). */
   private async withoutMetadata(bytes: Buffer, meta: SharpMetadata, mime: string): Promise<Buffer> {
     if (!hasSensitiveMetadata(meta) && !hasSensitiveContainerMetadata(bytes)) return bytes;
-    const pipeline = sharp(bytes, { limitInputPixels: AVATAR_PIXEL_LIMIT }).rotate();
-    if (mime === 'image/png') return pipeline.png().toBuffer();
-    if (mime === 'image/webp') return pipeline.webp({ quality: 95 }).toBuffer();
-    return pipeline.jpeg({ quality: 95 }).toBuffer();
+    return runWithSharpSlot(async () => {
+      const pipeline = sharp(bytes, { limitInputPixels: AVATAR_PIXEL_LIMIT }).rotate();
+      if (mime === 'image/png') return pipeline.png().toBuffer();
+      if (mime === 'image/webp') return pipeline.webp({ quality: 95 }).toBuffer();
+      return pipeline.jpeg({ quality: 95 }).toBuffer();
+    });
   }
 
   /** Подписанный URL отдачи аватара для DTO (сущность хранит fileId). */
