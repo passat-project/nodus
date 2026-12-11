@@ -75,7 +75,7 @@ export function PriorityCountBadge({
         aria-label={ui.chat.projectSpace.quietUnreadHint}
         title={ui.chat.projectSpace.quietUnreadHint}
         className={cn(
-          'inline-block size-2 shrink-0 rounded-full bg-muted-foreground/45',
+          'inline-block size-2 shrink-0 rounded-full bg-muted-foreground/55 dark:bg-foreground/45',
           className,
         )}
       />

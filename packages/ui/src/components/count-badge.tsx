@@ -13,9 +13,10 @@ const tones = {
   /** Контурный акцентный счётчик (вкладки топбара, список бесед). */
   dangerOutline: 'border border-danger/45 bg-transparent text-danger',
   primary: 'bg-primary text-primary-foreground',
-  // muted-foreground на bg-muted даёт 4.35:1 — ниже AA для цифр; secondary
-  // foreground держит 8.06:1 в обеих темах.
-  muted: 'bg-muted text-secondary-foreground',
+  // В светлой теме `bg-muted` (#edebe8) чётко отделяется от `#fbfaf9` карточки;
+  // в тёмной теме `--muted` (#141416) почти сливается с `--card` (#121214),
+  // поэтому для dark поднимаем плашку на `foreground/15` (~#323234) с чистым текстом.
+  muted: 'bg-muted text-secondary-foreground dark:bg-foreground/15 dark:text-foreground',
   secondary: 'bg-secondary text-secondary-foreground',
   bubble: 'bg-bubble-out text-bubble-out-foreground',
 } as const;
