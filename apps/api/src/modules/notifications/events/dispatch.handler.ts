@@ -6,6 +6,7 @@ import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.ser
 import { NotificationsRepository } from '../notifications.repository.js';
 import { UrgentRepeatQueue } from '../urgent-repeat.queue.js';
 import { WebPushQueue } from '../web-push.queue.js';
+import { WebPushRepository } from '../web-push.repository.js';
 
 interface DispatchPayload {
   snapshot: {
@@ -45,6 +46,7 @@ export class DispatchHandler implements DomainEventHandler<DispatchPayload> {
     private readonly repeats: UrgentRepeatQueue,
     private readonly featureFlags: FeatureFlagService,
     @Optional() private readonly webPushQueue?: WebPushQueue,
+    @Optional() private readonly pushRepo?: WebPushRepository,
   ) {}
 
   async handle(event: DomainEvent<DispatchPayload>): Promise<void> {
@@ -76,10 +78,19 @@ export class DispatchHandler implements DomainEventHandler<DispatchPayload> {
       }
     });
 
-    // Web Push (#1283, ADR-0064): постановка в фоновую BullMQ-очередь вне транзакции БД,
+    // Web Push (#1283, ADR-0064, #1439): постановка в фоновую BullMQ-очередь вне транзакции БД,
     // чтобы внешние HTTPS-вызовы APNs/FCM никогда не блокировали EventDispatcher.
-    if (this.webPushQueue && alive.priority !== 'low') {
-      await this.webPushQueue.enqueue(alive.id, attempt);
+    // Предфильтр `findSubscribedUserIds` не плодит холостые задачи для пользователей без подписок.
+    const webPushEnabled =
+      this.webPushQueue &&
+      (typeof this.webPushQueue.isEnabled !== 'function' || this.webPushQueue.isEnabled());
+    if (webPushEnabled && alive.priority !== 'low') {
+      const hasSubscription = this.pushRepo
+        ? (await this.pushRepo.findSubscribedUserIds([snapshot.userId])).has(snapshot.userId)
+        : true;
+      if (hasSubscription) {
+        await this.webPushQueue!.enqueue(alive.id, attempt);
+      }
     }
   }
 }

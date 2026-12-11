@@ -71,4 +71,18 @@ describe('WebPushRepository', () => {
       where: { userId: 'u-1' },
     });
   });
+
+  it('findSubscribedUserIds дедуплицирует userIds и не ходит в БД при пустом входе (#1439)', async () => {
+    expect(await repo.findSubscribedUserIds([])).toEqual(new Set());
+    expect(pushSubscription.findMany).not.toHaveBeenCalled();
+
+    pushSubscription.findMany.mockResolvedValueOnce([{ userId: 'u-2' }]);
+    const res = await repo.findSubscribedUserIds(['u-1', 'u-2', 'u-1', 'u-3']);
+    expect(res).toEqual(new Set(['u-2']));
+    expect(pushSubscription.findMany).toHaveBeenCalledWith({
+      where: { userId: { in: ['u-1', 'u-2', 'u-3'] } },
+      select: { userId: true },
+      distinct: ['userId'],
+    });
+  });
 });
