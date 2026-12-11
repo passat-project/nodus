@@ -84,7 +84,7 @@ export function ConversationList({
     return (
       <div className="flex flex-col gap-2 p-3">
         {[0, 1, 2, 3].map((i) => (
-          <Skeleton key={i} className="h-14 w-full" />
+          <Skeleton key={i} className="h-[68px] w-full" />
         ))}
       </div>
     );
@@ -182,8 +182,8 @@ export function ConversationList({
             // все подсветки списка стоят на одной вертикали. Ритм текста единый
             // (mx + border + px = 1rem обычной строки px-4): аватары и время
             // вне рамки и внутри — на одной вертикали на любом шаге --ui-scale.
-            // На телефоне строки просторнее (аватар 48px, превью в 2 строки, #1283); на ПК — компактный ритм.
-            'flex items-start gap-3 rounded-lg py-3 text-left transition-colors hover:bg-accent/40 md:items-center md:py-2.5',
+            // Строки с 2-строчным превью и на мобильном, и на ПК (канон Bitrix24 / Telegram, #456).
+            'flex items-start gap-3 rounded-lg py-3 text-left transition-colors hover:bg-accent/40 md:py-2.5',
             inPinnedArea
               ? 'w-full rounded-[calc(var(--radius-xl)-1px)] px-[calc(0.75rem-1px)]'
               : // Ширина = 100% минус боковые поля 5px: кнопка — inline-level
@@ -197,7 +197,7 @@ export function ConversationList({
           <ConversationAvatar
             conversation={conversation}
             meId={meId}
-            className="size-12 md:size-9"
+            className="mt-0.5 size-12 md:size-10"
             presenceRing={active ? 'accent' : 'card'}
           />
           <span className="min-w-0 flex-1">
@@ -271,11 +271,11 @@ export function ConversationList({
                 </span>
               ) : null}
             </span>
-            <span className="mt-0.5 flex items-start justify-between gap-2 md:items-center">
+            <span className="mt-0.5 flex items-start justify-between gap-2">
               <ConversationRowPreview conversation={conversation} />
               {/* «Посмотреть позже» прячет счётчик до нового сообщения; тон — по важности (#456). */}
               {!conversation.snoozed && hasAnyUnread(conversation.unread) ? (
-                <PriorityCountBadge unread={conversation.unread} size="sm" />
+                <PriorityCountBadge unread={conversation.unread} size="sm" className="mt-0.5" />
               ) : null}
             </span>
           </span>

@@ -77,7 +77,7 @@ export function ProjectList({
     return (
       <div className="flex flex-col gap-1 p-2">
         {Array.from({ length: 5 }).map((_, i) => (
-          <div key={i} className="h-14 animate-pulse rounded-lg bg-muted/40" />
+          <div key={i} className="h-[68px] animate-pulse rounded-lg bg-muted/40" />
         ))}
       </div>
     );
@@ -96,14 +96,14 @@ export function ProjectList({
             type="button"
             onClick={() => onSelect(project)}
             className={cn(
-              'flex items-center gap-3 rounded-lg py-2.5 text-left transition-colors hover:bg-accent/50',
+              'flex items-start gap-3 rounded-lg py-2.5 text-left transition-colors hover:bg-accent/50',
               inPinnedBox
                 ? 'w-full rounded-[calc(var(--radius-xl)-1px)] px-[calc(0.75rem-1px)]'
                 : 'mx-1 w-[calc(100%-0.5rem)] px-3',
               active && 'bg-accent/60 hover:bg-accent/60',
             )}
           >
-            <ProjectIdentityIcon color={project.color} className="size-9 rounded-lg" />
+            <ProjectIdentityIcon color={project.color} className="mt-0.5 size-10 rounded-lg" />
             <span className="min-w-0 flex-1">
               <span className="flex items-baseline justify-between gap-2">
                 <span className="flex min-w-0 items-center gap-1.5">
@@ -113,6 +113,11 @@ export function ProjectList({
                   >
                     {project.name}
                   </span>
+                  {project.closed ? (
+                    <span className="inline-flex h-5 shrink-0 items-center rounded bg-muted px-1.5 text-[11px] leading-none font-medium text-muted-foreground">
+                      {ui.chat.projectSpace.closedProjectBadge}
+                    </span>
+                  ) : null}
                   {project.pinned ? (
                     <Pin
                       aria-label={ui.chat.projectSpace.projectMenuPin}
@@ -134,29 +139,23 @@ export function ProjectList({
                   </span>
                 ) : null}
               </span>
-              <span className="mt-0.5 flex items-center justify-between gap-2">
-                <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                  {project.code ? (
-                    <span className="shrink-0 font-mono text-label-sm text-muted-foreground/80 tabular-nums">
-                      {project.code}
-                    </span>
-                  ) : null}
-                  {project.closed ? (
-                    <span className="inline-flex h-5 shrink-0 items-center rounded bg-muted px-1.5 text-[11px] leading-none font-medium text-muted-foreground">
-                      {ui.chat.projectSpace.closedProjectBadge}
-                    </span>
-                  ) : null}
+              <span className="mt-0.5 flex items-start justify-between gap-2">
+                <span className="min-w-0 flex-1 text-xs leading-[1.4] text-muted-foreground">
                   {preview ? (
-                    <span className="min-w-0 truncate">
+                    <span className="line-clamp-2 break-words">
                       <span className="text-foreground/75">
                         {previewKindPrefix(preview.branchKind)} ·{' '}
                         {withoutPatronymic(preview.authorName)}:
                       </span>{' '}
                       {stripMentionTokens(stripRichTextToPlain(preview.text))}
                     </span>
+                  ) : project.code ? (
+                    <span className="block truncate font-mono text-label-sm text-muted-foreground/80 tabular-nums">
+                      {project.code}
+                    </span>
                   ) : null}
                 </span>
-                <PriorityCountBadge unread={project.unread} size="sm" />
+                <PriorityCountBadge unread={project.unread} size="sm" className="mt-0.5" />
               </span>
             </span>
           </button>

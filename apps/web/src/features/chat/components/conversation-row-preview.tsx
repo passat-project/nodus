@@ -17,7 +17,7 @@ const ATTACH_PREVIEW: Record<string, string> = {
  * Превью последней строки беседы в списке чатов.
  * Приоритет отображения: «печатает…» → серверный черновик («Черновик: …») →
  * удалённое сообщение / текст последнего сообщения / тип вложения.
- * На мобильной ширине текст занимает до 2 строк, на десктопе — 1 строку.
+ * На мобильной ширине и десктопе текст занимает до 2 строк (канон Bitrix24 / Telegram, #456).
  */
 export function ConversationRowPreview({ conversation }: { conversation: ConversationListItem }) {
   const meId = useAuthStore((s) => s.user?.id);
@@ -38,7 +38,7 @@ export function ConversationRowPreview({ conversation }: { conversation: Convers
   const preview = conversation.draft?.text || '';
   if (preview) {
     return (
-      <span className="line-clamp-2 break-words text-[13px] leading-[1.35] md:line-clamp-none md:truncate md:text-xs md:leading-normal">
+      <span className="line-clamp-2 break-words text-[13px] leading-[1.35] md:text-xs md:leading-[1.4]">
         <span className="font-medium text-destructive">{ui.chat.draftLabel}:</span>{' '}
         {stripRichTextToPlain(preview)}
       </span>
@@ -55,7 +55,7 @@ export function ConversationRowPreview({ conversation }: { conversation: Convers
           ? stripRichTextToPlain(last.text)
           : stripMentionTokens(last.text)) || attachFallback;
   return (
-    <span className="line-clamp-2 break-words text-[13px] leading-[1.35] text-muted-foreground md:line-clamp-none md:truncate md:text-xs md:leading-normal">
+    <span className="line-clamp-2 break-words text-[13px] leading-[1.35] text-muted-foreground md:text-xs md:leading-[1.4]">
       {text}
     </span>
   );
