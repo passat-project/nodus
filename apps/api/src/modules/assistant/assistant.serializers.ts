@@ -41,6 +41,7 @@ export function toToolCallDto(row: ToolCallRow): AssistantToolCall {
     id: row.id,
     toolId: row.toolId,
     title: row.title || row.toolId,
+    step: 0,
     status: row.status === 'done' ? 'done' : row.status === 'error' ? 'error' : 'running',
     args: isRecord(row.args) ? row.args : null,
     resultPreview: row.resultPreview,
@@ -67,6 +68,8 @@ export function toMessageDto(row: MessageRow): AssistantMessage {
     streaming: row.runStatus === 'running' || row.runStatus === 'queued',
     errorCode: row.errorCode,
     toolCalls: row.toolCalls.map(toToolCallDto),
+    notes: [],
+    workMs: null,
     actions,
     actionBatch: row.actionBatch
       ? {

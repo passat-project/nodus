@@ -38,6 +38,8 @@ function message(overrides: Partial<AssistantMessage> = {}): AssistantMessage {
     streaming: false,
     errorCode: null,
     toolCalls: [],
+    notes: [],
+    workMs: null,
     actions: [],
     actionBatch: null,
     ...overrides,

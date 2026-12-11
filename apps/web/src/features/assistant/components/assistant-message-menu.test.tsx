@@ -28,6 +28,8 @@ function bubble(text: string) {
       streaming: false,
       errorCode: null,
       toolCalls: [],
+      notes: [],
+      workMs: null,
       actions: [],
       actionBatch: null,
     },

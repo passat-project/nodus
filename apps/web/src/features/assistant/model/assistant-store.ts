@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { AssistantAction, AssistantToolCall } from '@nodus/contracts';
+import type { AssistantAction, AssistantNote, AssistantToolCall } from '@nodus/contracts';
 
 import { safeLocalGet } from '../../../shared/lib/safe-storage.js';
 import { uiPx } from '../../../shared/ui/ui-scale.js';
@@ -25,8 +25,14 @@ export interface AssistantLiveRun {
   userMessageId: string | null;
   /** Клиентская метка старта — время синтетического пузыря. */
   startedAt: number;
+  /** Текст ТЕКУЩЕГО шага: пузырь ответа. Шаг закончился вызовами — текст
+   *  уходит в `notes` (`message.note`), пузырь освобождается (#1422). */
   text: string;
   reasoning: string;
+  /** Промежуточные реплики хода работы — в порядке шагов. */
+  notes: AssistantNote[];
+  /** Длительность работы над ответом: приходит с финалом прогона. */
+  workMs: number | null;
   tools: AssistantToolCall[];
   /** Карточки действий прогона (Ф2): подтверждение/результат записи. */
   actions: AssistantAction[];
@@ -70,6 +76,8 @@ interface AssistantState {
   }) => void;
   patchLive: (patch: Partial<AssistantLiveRun>) => void;
   appendDelta: (kind: 'text' | 'reasoning', chunk: string) => void;
+  /** Текст шага оказался репликой перед вызовами: из пузыря — в ход работы. */
+  commitNote: (note: AssistantNote) => void;
   upsertTool: (tool: AssistantToolCall) => void;
   upsertAction: (action: AssistantAction) => void;
   finishLive: (
@@ -135,6 +143,8 @@ export const useAssistantStore = create<AssistantState>()((set) => ({
         startedAt: Date.now(),
         text: '',
         reasoning: '',
+        notes: [],
+        workMs: null,
         tools: [],
         actions: [],
         status: 'running',
@@ -157,6 +167,14 @@ export const useAssistantStore = create<AssistantState>()((set) => ({
             : { ...state.live, reasoning: state.live.reasoning + chunk },
       };
     }),
+  commitNote: (note) =>
+    set((state) => {
+      if (!state.live) return state;
+      // Повтор события (переподключение к журналу) — без дублей и без
+      // стирания текста, который уже печатает следующий шаг.
+      if (state.live.notes.some((item) => item.step === note.step)) return state;
+      return { live: { ...state.live, text: '', notes: [...state.live.notes, note] } };
+    }),
   upsertTool: (tool) =>
     set((state) => {
       if (!state.live) return state;
@@ -164,7 +182,14 @@ export const useAssistantStore = create<AssistantState>()((set) => ({
       const tools =
         existing === -1
           ? [...state.live.tools, tool]
-          : state.live.tools.map((item, index) => (index === existing ? tool : item));
+          : state.live.tools.map((item, index) =>
+              // `tool.finished` не несёт аргументов и шага: берём их из
+              // строки, начатой `tool.started`, иначе раскрытый вызов терял
+              // параметры до перечитывания истории.
+              index === existing
+                ? { ...tool, args: tool.args ?? item.args, step: tool.step || item.step }
+                : item,
+            );
       return { live: { ...state.live, tools } };
     }),
   upsertAction: (action) =>

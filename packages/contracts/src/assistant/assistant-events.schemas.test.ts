@@ -48,6 +48,38 @@ describe('assistantRunEventDataSchema: события SSE (#889)', () => {
     expect(finished).toMatchObject({ type: 'tool.finished', status: 'error' });
   });
 
+  it('промежуточная реплика и шаг вызова: ход работы восстановим из журнала (#1422)', () => {
+    expect(
+      assistantRunEventDataSchema.parse({
+        type: 'message.note',
+        step: 1,
+        text: 'Сейчас посмотрю.',
+      }),
+    ).toEqual({ type: 'message.note', step: 1, text: 'Сейчас посмотрю.' });
+    // Пустая реплика — не реплика: в ход работы не попадает.
+    expect(
+      assistantRunEventDataSchema.safeParse({ type: 'message.note', step: 1, text: '' }).success,
+    ).toBe(false);
+    const started = assistantRunEventDataSchema.parse({
+      type: 'tool.started',
+      toolCallId: UUID,
+      toolId: 'tasks.list',
+      title: 'Задачи: список',
+      step: 2,
+      args: null,
+    });
+    expect(started).toMatchObject({ step: 2 });
+    const completed = assistantRunEventDataSchema.parse({
+      type: 'message.completed',
+      messageId: UUID,
+      text: 'Ответ',
+      reasoning: null,
+      notes: [{ step: 1, text: 'Сейчас посмотрю.' }],
+      workMs: 8200,
+    });
+    expect(completed).toMatchObject({ notes: [{ step: 1 }], workMs: 8200 });
+  });
+
   it('финал, ошибка и отмена', () => {
     expect(
       assistantRunEventDataSchema.parse({

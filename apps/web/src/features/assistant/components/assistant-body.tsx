@@ -312,6 +312,8 @@ function pendingAssistantMessage(pending: { text: string; at: number }): Assista
     streaming: false,
     errorCode: null,
     toolCalls: [],
+    notes: [],
+    workMs: null,
     actions: [],
     actionBatch: null,
   };

@@ -137,6 +137,8 @@ function message(
     streaming: false,
     errorCode: null,
     toolCalls: [],
+    notes: [],
+    workMs: null,
     actions: [],
     actionBatch: null,
     ...overrides,

@@ -27,6 +27,8 @@ describe('ассистент и сброс сессии', () => {
         startedAt: Date.now(),
         text: 'чужой ответ',
         reasoning: '',
+        notes: [],
+        workMs: null,
         tools: [],
         actions: [],
         status: 'running',

@@ -60,6 +60,9 @@ export const assistantToolCallSchema = z.object({
   toolId: z.string().min(1),
   /** Человеческое название действия («Задачи: список»). */
   title: z.string().min(1),
+  /** Шаг прогона (1..n), на котором модель попросила вызов: порядок хода
+   *  работы в ленте — по шагу, внутри шага — по порядку вызова (#1422). */
+  step: z.number().int().nonnegative(),
   status: assistantToolCallStatusSchema,
   /** Аргументы вызова (после валидации zod-схемой инструмента). */
   args: z.record(z.string(), z.unknown()).nullable(),
@@ -73,6 +76,19 @@ export const assistantToolCallSchema = z.object({
   hrefLabel: z.string().nullable(),
 });
 export type AssistantToolCall = z.infer<typeof assistantToolCallSchema>;
+
+/**
+ * Промежуточная реплика агента (#1422): что модель сказала ПЕРЕД вызовами
+ * шага («Сейчас посмотрю задачи»). Это не ответ: реплика живёт в ходе
+ * работы рядом с вызовами и сворачивается вместе с ними, пузырём рисуется
+ * только финальный текст сообщения.
+ */
+export const assistantNoteSchema = z.object({
+  /** Шаг прогона, перед вызовами которого сказана реплика. */
+  step: z.number().int().nonnegative(),
+  text: z.string().min(1),
+});
+export type AssistantNote = z.infer<typeof assistantNoteSchema>;
 
 /** Состояние карточки действия (Ф2, ADR-0048): предложено → выполнено/
  *  отменено/ошибка; `undone` — выполненное действие отменено сотрудником. */
@@ -161,6 +177,11 @@ export const assistantMessageSchema = z.object({
   /** Код ошибки прогона, если ответ не состоялся (UI переводит по коду). */
   errorCode: z.string().nullable(),
   toolCalls: z.array(assistantToolCallSchema),
+  /** Промежуточные реплики хода работы (#1422), по порядку шагов. */
+  notes: z.array(assistantNoteSchema),
+  /** Сколько агент работал над ответом, мс (старт прогона → финал);
+   *  `null` — вопрос сотрудника или прогон ещё не завершён. */
+  workMs: z.number().int().nonnegative().nullable(),
   /** Карточки действий (Ф2): подтверждение/результат записи в портал. */
   actions: z.array(assistantActionSchema),
   /** Пачка действий этого хода (#916); `null` — карточек не было. */
@@ -278,6 +299,7 @@ export const assistantRunEventTypeSchema = z.enum([
   'run.started',
   'message.delta',
   'reasoning.delta',
+  'message.note',
   'tool.started',
   'tool.finished',
   'action.proposed',
@@ -301,11 +323,20 @@ export const assistantRunEventDataSchema = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('message.delta'), text: z.string() }),
   z.object({ type: z.literal('reasoning.delta'), text: z.string() }),
+  /** Шаг закончился вызовами: его текст — промежуточная реплика, а не
+   *  ответ (#1422). Клиент переносит напечатанное в ход работы. */
+  z.object({
+    type: z.literal('message.note'),
+    step: z.number().int().nonnegative(),
+    text: z.string().min(1),
+  }),
   z.object({
     type: z.literal('tool.started'),
     toolCallId: z.uuid(),
     toolId: z.string(),
     title: z.string(),
+    /** Шаг прогона (#1422). Необязательное: старые журналы — без поля. */
+    step: z.number().int().nonnegative().optional(),
     args: z.record(z.string(), z.unknown()).nullable(),
   }),
   z.object({
@@ -334,6 +365,10 @@ export const assistantRunEventDataSchema = z.discriminatedUnion('type', [
     messageId: z.uuid(),
     text: z.string(),
     reasoning: z.string().nullable(),
+    /** Итоговые реплики хода работы и длительность (#1422): финал
+     *  авторитетен — заменяет собранное из потока. Старые журналы — без полей. */
+    notes: z.array(assistantNoteSchema).optional(),
+    workMs: z.number().int().nonnegative().nullable().optional(),
   }),
   z.object({
     type: z.literal('run.completed'),

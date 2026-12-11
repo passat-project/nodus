@@ -35,6 +35,7 @@ function tool(overrides: Partial<AssistantToolCall> = {}): AssistantToolCall {
     id: `10000000-0000-4000-8000-${String(idSeq).padStart(12, '0')}`,
     toolId: 'tasks.list',
     title: 'Задачи: список',
+    step: 1,
     status: 'done',
     args: null,
     resultPreview: null,

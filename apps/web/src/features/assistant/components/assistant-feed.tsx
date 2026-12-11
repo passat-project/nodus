@@ -1,9 +1,10 @@
-import { ChevronRight, RotateCcw } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { RotateCcw } from 'lucide-react';
+import { useRef } from 'react';
 import {
   ui,
   type AssistantAction,
   type AssistantMessage,
+  type AssistantNote,
   type AssistantToolCall,
 } from '@nodus/contracts';
 import {
@@ -38,7 +39,8 @@ import { batchFor, groupActionsByMessage } from '../model/assistant-batch-state.
 import { toChatMessage } from '../model/assistant-messages.js';
 import { ASSISTANT_SCROLL_SCOPE } from '../model/assistant-scroll.js';
 import { useStickyBottom } from '../model/use-sticky-bottom.js';
-import { AssistantEntityLinks, AssistantToolRows } from './assistant-tool-rows.js';
+import { AssistantEntityLinks } from './assistant-tool-rows.js';
+import { AssistantWorkLog } from './assistant-work-log.js';
 
 const strings = ui.assistant;
 
@@ -78,46 +80,14 @@ function TypingDots() {
   );
 }
 
-/**
- * Размышления модели — СКРЫТЫЙ блок с шевроном (требование владельца
- * 17.11.2026): по умолчанию свёрнут, чтобы не мешать читать ответ; при
- * желании сотрудник раскрывает и видит «полутоны» решения. Живёт ВНУТРИ
- * хода ассистента, над пузырём — служебная строка, не ответ.
- */
-export function AssistantReasoning({
-  reasoning,
-  streaming,
-}: {
-  reasoning: string;
-  streaming: boolean;
-}) {
-  const ref = useRef<HTMLDetailsElement>(null);
-  // Раскрытые размышления следуют за потоком, пока сотрудник не закрыл блок.
-  useEffect(() => {
-    const el = ref.current?.querySelector('[data-reasoning-body]');
-    if (el && ref.current?.open) el.scrollTop = el.scrollHeight;
-  }, [reasoning]);
-  return (
-    <details ref={ref} className="group mb-1.5 rounded-lg bg-muted/40 px-2 py-1">
-      <summary className="flex cursor-pointer list-none items-center gap-1.5 text-label text-muted-foreground hover:text-foreground">
-        <ChevronRight className="size-3 shrink-0 transition-transform group-open:rotate-90" />
-        {strings.reasoningTitle}
-        {streaming ? <span className="text-badge opacity-70">•</span> : null}
-      </summary>
-      <div
-        data-reasoning-body
-        className="mt-1 max-h-56 overflow-y-auto whitespace-pre-wrap px-4 text-badge leading-relaxed text-muted-foreground"
-      >
-        {reasoning}
-      </div>
-    </details>
-  );
-}
-
-/** Сегмент ленты: серия реплик одного автора + вводная часть хода. */
+/** Сегмент ленты: серия реплик одного автора + ход работы над ответом. */
 interface Segment {
   run: MessageRun;
   tools: AssistantToolCall[];
+  /** Промежуточные реплики хода работы (#1422): не пузыри. */
+  notes: AssistantNote[];
+  /** Длительность работы над ответом — в свёрнутую строку хода. */
+  workMs: number | null;
   /** Карточки действий хода (Ф2): подтверждение/результат записи. */
   actions: AssistantAction[];
   reasoning: string | null;
@@ -134,13 +104,14 @@ function meOf(meId: string | undefined) {
   return meId ? ({ id: meId, displayName: ui.common.you, avatarUrl: null } as const) : null;
 }
 
-/** Разбиение ленты на сегменты: ассистентский ход с вызовами/размышлениями
- *  начинается с вводного блока (вызовы + шеврон размышлений), затем пузыри. */
+/** Разбиение ленты на сегменты: ассистентский ход с вызовами, репликами или
+ *  размышлениями начинается с хода работы, затем пузыри ответа. */
 function buildSegments(messages: readonly AssistantMessage[], meId: string | undefined): Segment[] {
   const groups: AssistantMessage[][] = [];
   for (const message of messages) {
     const preamble =
-      message.role === 'assistant' && (message.toolCalls.length > 0 || Boolean(message.reasoning));
+      message.role === 'assistant' &&
+      (message.toolCalls.length > 0 || message.notes.length > 0 || Boolean(message.reasoning));
     const current = groups.at(-1);
     const sameAuthor = current?.at(-1)?.role === message.role;
     if (!current || !sameAuthor || preamble) groups.push([message]);
@@ -156,6 +127,8 @@ function buildSegments(messages: readonly AssistantMessage[], meId: string | und
     return {
       run: runs[0]!,
       tools: first.role === 'assistant' ? first.toolCalls : [],
+      notes: first.role === 'assistant' ? first.notes : [],
+      workMs: first.role === 'assistant' ? first.workMs : null,
       actions: group.flatMap((message) => message.actions),
       reasoning: first.role === 'assistant' ? first.reasoning : null,
       streaming: group.some((message) => message.streaming),
@@ -169,8 +142,9 @@ function buildSegments(messages: readonly AssistantMessage[], meId: string | und
 }
 
 /**
- * Лента диалога (#895): канон мессенджера (серии, пузыри, чип дня) + строки
- * вызовов инструментов и скрываемые размышления модели внутри хода.
+ * Лента диалога (#895): канон мессенджера (серии, пузыри, чип дня) + ход
+ * работы агента над ответом (вызовы, реплики, размышления), который после
+ * ответа сворачивается в одну строку (#1422).
  */
 export function AssistantFeed({
   messages,
@@ -218,19 +192,13 @@ export function AssistantFeed({
                 {segment.showDay ? (
                   <DayChip label={formatDayLabel(segment.run.first.createdAt)} />
                 ) : null}
-                {segment.tools.length > 0 ? (
-                  <div className="pl-9">
-                    <AssistantToolRows tools={segment.tools} />
-                  </div>
-                ) : null}
-                {segment.reasoning ? (
-                  <div className="pl-9">
-                    <AssistantReasoning
-                      reasoning={segment.reasoning}
-                      streaming={segment.streaming}
-                    />
-                  </div>
-                ) : null}
+                <AssistantWorkLog
+                  reasoning={segment.reasoning}
+                  notes={segment.notes}
+                  tools={segment.tools}
+                  streaming={segment.streaming}
+                  workMs={segment.workMs}
+                />
                 {segment.actions.length > 0 ? (
                   <div className="mb-1.5 flex flex-col gap-2 pl-9">
                     {groupActionsByMessage(segment.actions).map(([messageId, actions]) => (
