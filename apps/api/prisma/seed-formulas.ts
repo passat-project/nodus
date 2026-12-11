@@ -20,6 +20,7 @@ import type { CustomFieldType } from '@nodus/contracts';
 import { SYSTEM_FIELD_IDS } from '@nodus/contracts';
 import type { FormulaFieldMeta } from '@nodus/formula-engine';
 
+import { keyBetween } from '../src/core/lib/fractional-index.js';
 import type { PrismaClient } from '../src/generated/prisma/client.js';
 import { seedZeroDivisionDemo } from './seed-formulas-extras.js';
 import { ensureProjectWorkflowCopy } from './seed-project-workflow.js';
@@ -225,16 +226,18 @@ export async function seedFormulaWorld(
   ];
   // Демо-поля папки (место, вид, имя, порядок, «№ по ГП») — из сида; прочие
   // значения атрибутов папки сохраняются слиянием.
-  for (const [index, building] of buildings.entries()) {
+  let prevBuildingOrder: string | null = null;
+  for (const building of buildings) {
     const current = await prisma.projectNode.findUnique({
       where: { id: building.id },
       select: { customFields: true },
     });
+    prevBuildingOrder = keyBetween(prevBuildingOrder, null);
     const demo = {
       projectId: building.projectId,
       kindId: buildingKind.id,
       name: building.name,
-      order: `a${index + 1}`,
+      order: prevBuildingOrder,
       customFields: mergeCustomFields(current?.customFields, { [buildingGp.id]: building.gp }),
     };
     await prisma.projectNode.upsert({
@@ -274,8 +277,9 @@ export async function seedFormulaWorld(
   // «Номер») ре-сид восстанавливает; стадия, ответственный и прочие значения
   // атрибутов — состояние приёмки, его не трогаем (только при создании).
   let seededTasks = 0;
+  let prevStageOrder: string | null = null;
   const missingMarks: string[] = [];
-  for (const [index, task] of tasks.entries()) {
+  for (const task of tasks) {
     const markId = markItems.find((item) => item.code === task.mark)?.id;
     if (!markId) {
       // Молчаливый `continue` оставлял демо-мир без комплекта (A10-05): e2e
@@ -303,8 +307,9 @@ export async function seedFormulaWorld(
         [marka.id]: markId,
       }),
     };
-    // Валидный ключ fractional-index (без завершающего '0', иначе keyBetween(null, 'a0') падает с 500).
-    const validStageOrder = `a${index + 1}`;
+    // Валидный ключ fractional-index через штатный генератор (без хвостового '0', #1448).
+    prevStageOrder = keyBetween(prevStageOrder, null);
+    const validStageOrder = prevStageOrder;
     await prisma.task.upsert({
       where: { id: task.id },
       update: { ...demo, stageOrder: validStageOrder },

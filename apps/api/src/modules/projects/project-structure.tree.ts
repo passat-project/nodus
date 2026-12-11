@@ -1,6 +1,6 @@
 import { ErrorCode, NODE_LIMITS } from '@nodus/contracts';
 
-import { keyBetween } from '../../core/lib/fractional-index.js';
+import { safeKeyBetween } from '../../core/lib/fractional-index.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 
 /** Минимальная форма узла для расчётов дерева (порядок — fractional-ключ). */
@@ -108,19 +108,22 @@ export function orderKeyFor(
   side: AnchorSide,
 ): string {
   if (side === 'end' || anchorOrder === null) {
-    return keyBetween(siblingOrders.at(-1) ?? null, null);
+    return safeKeyBetween(siblingOrders.at(-1) ?? null, null);
   }
   const index = siblingOrders.indexOf(anchorOrder);
   if (index < 0) {
     throw new Error(`structure: anchor order "${anchorOrder}" not among siblings`);
   }
   if (side === 'before') {
-    return keyBetween(index > 0 ? siblingOrders[index - 1]! : null, anchorOrder);
+    // При дублях ключей ищем ближайший строго меньший ключ слева (#1448).
+    let left = index - 1;
+    while (left >= 0 && siblingOrders[left]! >= anchorOrder) left -= 1;
+    return safeKeyBetween(left >= 0 ? siblingOrders[left]! : null, anchorOrder);
   }
-  return keyBetween(
-    anchorOrder,
-    index < siblingOrders.length - 1 ? siblingOrders[index + 1]! : null,
-  );
+  // При дублях ключей ищем ближайший строго больший ключ справа (#1448).
+  let right = index + 1;
+  while (right < siblingOrders.length && siblingOrders[right]! <= anchorOrder) right += 1;
+  return safeKeyBetween(anchorOrder, right < siblingOrders.length ? siblingOrders[right]! : null);
 }
 
 /** Узел не подходит (не найден / чужой проект) — без оракула (I7). */

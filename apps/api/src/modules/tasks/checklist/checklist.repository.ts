@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
-import { keyBetween } from '../../../core/lib/fractional-index.js';
+import { keyBetween, safeKeyBetween } from '../../../core/lib/fractional-index.js';
 
 /**
  * Пункты чек-листа (`task_checklist_items`): порядок — fractional-index
@@ -20,14 +20,21 @@ export class ChecklistRepository {
     if (data.length > 0) await tx.taskChecklistItem.createMany({ data });
   }
 
-  /** Новый пункт — в конец списка. */
+  /** Блокирует строку задачи `FOR UPDATE` на время транзакции чек-листа (#1448):
+   *  сериализует генерацию `sortOrder` и пересчёт `checklistDone`/`checklistTotal`,
+   *  исключая потерю галочек в `READ COMMITTED` и гонку дублей ключей. */
+  async lockTask(tx: TransactionClient, taskId: string): Promise<void> {
+    await tx.$queryRaw`SELECT id FROM tasks WHERE id = ${taskId}::uuid FOR UPDATE`;
+  }
+
+  /** Новый пункт — в конец списка (вызывается под `lockTask`). */
   async append(tx: TransactionClient, taskId: string, text: string) {
     const last = await tx.taskChecklistItem.findFirst({
       where: { taskId },
       orderBy: [{ sortOrder: 'desc' }, { id: 'desc' }],
     });
     return tx.taskChecklistItem.create({
-      data: { taskId, text, sortOrder: keyBetween(last?.sortOrder ?? null, null) },
+      data: { taskId, text, sortOrder: safeKeyBetween(last?.sortOrder ?? null, null) },
     });
   }
 
@@ -55,7 +62,7 @@ export class ChecklistRepository {
     return count;
   }
 
-  /** Ключ для позиции index (без самого пункта). */
+  /** Ключ для позиции index (без самого пункта; защищён от дублей и битых ключей #1448). */
   async keyAt(tx: TransactionClient, taskId: string, itemId: string, index: number) {
     const near = await tx.taskChecklistItem.findMany({
       where: { taskId, id: { not: itemId } },
@@ -64,13 +71,25 @@ export class ChecklistRepository {
       take: index === 0 ? 1 : 2,
       select: { sortOrder: true },
     });
-    return index === 0
-      ? keyBetween(null, near[0]?.sortOrder ?? null)
-      : keyBetween(near[0]?.sortOrder ?? null, near[1]?.sortOrder ?? null);
+    if (index === 0) {
+      return safeKeyBetween(null, near[0]?.sortOrder ?? null);
+    }
+    const before = near[0]?.sortOrder ?? null;
+    let after = near[1]?.sortOrder ?? null;
+    if (before !== null && after !== null && before >= after) {
+      const next = await tx.taskChecklistItem.findFirst({
+        where: { taskId, id: { not: itemId }, sortOrder: { gt: before } },
+        orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+        select: { sortOrder: true },
+      });
+      after = next?.sortOrder ?? null;
+    }
+    return safeKeyBetween(before, after);
   }
 
-  /** Пересчёт checklistDone/Total задачи в той же tx. */
+  /** Пересчёт checklistDone/Total задачи под `FOR UPDATE` строки задачи (#1448). */
   async recount(tx: TransactionClient, taskId: string): Promise<{ total: number; done: number }> {
+    await this.lockTask(tx, taskId);
     const [total, done] = await Promise.all([
       tx.taskChecklistItem.count({ where: { taskId } }),
       tx.taskChecklistItem.count({ where: { taskId, done: true } }),

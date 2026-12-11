@@ -147,4 +147,15 @@ describe('project-structure.tree: ключи порядка при перено�
   it('пустой список — стартовый ключ', () => {
     expect(orderKeyFor([], null, 'end')).toBe(keyBetween(null, null));
   });
+
+  it('дубли ключей и ключи с хвостовым 0 не роняют orderKeyFor (#1448)', () => {
+    const beforeKey = orderKeyFor(['a1', 'a3', 'a3', 'a5'], 'a3', 'before');
+    expect(beforeKey > 'a1' && beforeKey < 'a3').toBe(true);
+
+    const afterKey = orderKeyFor(['a1', 'a3', 'a3', 'a5'], 'a3', 'after');
+    expect(afterKey > 'a3' && afterKey < 'a5').toBe(true);
+
+    const legacyBefore = orderKeyFor(['a0000010', 'a0000020'], 'a0000010', 'before');
+    expect(legacyBefore < 'a0000010' && !legacyBefore.endsWith('0')).toBe(true);
+  });
 });
