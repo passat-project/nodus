@@ -238,15 +238,11 @@ export function ProjectSpace({
               )}
             </div>
           ) : (
-            <div className="flex h-full min-w-0 flex-1 flex-col">
-              {tabsBar}
-              <div className="flex min-h-0 flex-1 overflow-hidden">
-                <ProjectFoldersTab
-                  projectId={project.id}
-                  onActiveConversationChange={setActiveFolderConv}
-                />
-              </div>
-            </div>
+            <ProjectFoldersTab
+              projectId={project.id}
+              header={tabsBar}
+              onActiveConversationChange={setActiveFolderConv}
+            />
           )}
         </div>
       </div>

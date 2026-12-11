@@ -1,11 +1,20 @@
-import { Eye, EyeOff, Folder } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Eye, EyeOff, Folder, X } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ui, type ConversationListItem, type ProjectNodeChatRef } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Empty, EmptyDescription, EmptyTitle } from '@nodus/ui/components/empty';
+import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
 
 import { useProjectStructure } from '../../../../shared/api/project-structure.js';
+import {
+  isSideBySide,
+  MIN_THREAD_W,
+  THREAD_DEFAULT_W,
+  THREAD_MAX_W,
+  threadMaxW,
+  threadWidth,
+} from '../../../../shared/chat/channel-layout.js';
 import { ChatComposer } from '../../../../shared/chat/chat-composer.js';
 import { ConversationPane } from '../../../../shared/chat/conversation-pane.js';
 import {
@@ -14,15 +23,14 @@ import {
   useProjectNodesSummary,
   useSendFirstNodeMessage,
 } from '../../../../shared/chat/project-space-queries.js';
+import { hasOpenPopperLayer } from '../../../../shared/lib/overlay-layers.js';
 import { NodeKindTile } from '../../../../shared/ui/node-kind-icon.js';
+import {
+  DRAWER_WIDTH_TRANSITION,
+  usePresenceValue,
+} from '../../../../shared/ui/panel/drawer-motion.js';
 import { usePaneWidth } from '../../../../shared/ui/use-pane-width.js';
 import { ProjectFolderChatTree } from './project-folder-chat-tree.js';
-
-/** Границы ширины дерева папок слева во вкладке «Папки» (справа оставляем минимум 320px под чат). */
-const FOLDERS_TREE_DEFAULT_W = 288;
-const FOLDERS_TREE_MIN_W = 200;
-const FOLDERS_TREE_MAX_W = 520;
-const FOLDERS_CHAT_MIN_W = 320;
 
 /** Панель пустой папки: подсказка + композер для ленивого создания `project_node` при 1-м сообщении. */
 function LazyFolderChatPane({ projectId, node }: { projectId: string; node: ProjectNodeChatRef }) {
@@ -60,42 +68,54 @@ function LazyFolderChatPane({ projectId, node }: { projectId: string; node: Proj
 
 /**
  * Вкладка «Папки» пространства проекта (#456, В3):
- * слева компактное дерево всей структуры проекта с перетягиваемой перегородкой
- * (память `nodus-project-folders-w-v1`), справа чат выбранной папки (живой
- * `ConversationPane` с кнопкой «Следить» либо `LazyFolderChatPane`).
+ * единая со «Лентой» и «Каналом» механика выдвижной правой панели — полоса
+ * вкладок `header` (`h-10`) сжимается в левой колонке вместе с деревом папок,
+ * а шапка выбранной папки (`h-10`) с кнопкой «Следить» и крестиком `X` стоит
+ * на одной горизонтальной линии с `CardTabStrip`.
  */
 export function ProjectFoldersTab({
   projectId,
+  header,
   onActiveConversationChange,
 }: {
   projectId: string;
+  /** Верхняя полоса вкладок (`CardTabStrip h-10`) внутри левой колонки. */
+  header?: ReactNode;
   onActiveConversationChange?: (conversation: ConversationListItem | null) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const treePaneRef = useRef<HTMLDivElement>(null);
+  const paneRef = useRef<HTMLDivElement>(null);
   const [containerW, setContainerW] = useState(0);
+  const [measured, setMeasured] = useState(false);
+  const [containerMoving, setContainerMoving] = useState(false);
+  const settleTimer = useRef(0);
 
   useLayoutEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    const onResize = () => setContainerW(el.clientWidth);
+    const onResize = () => {
+      setContainerW(el.clientWidth);
+      setMeasured(true);
+      setContainerMoving(true);
+      window.clearTimeout(settleTimer.current);
+      settleTimer.current = window.setTimeout(() => setContainerMoving(false), 150);
+    };
     onResize();
     const ro = new ResizeObserver(onResize);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      window.clearTimeout(settleTimer.current);
+    };
   }, []);
 
-  const maxTreeW =
-    containerW > 0
-      ? Math.max(FOLDERS_TREE_MIN_W, Math.min(FOLDERS_TREE_MAX_W, containerW - FOLDERS_CHAT_MIN_W))
-      : FOLDERS_TREE_MAX_W;
-  const { width: treeWidth, onDividerDown } = usePaneWidth({
-    storeKey: 'nodus-project-folders-w-v1',
-    defaultW: FOLDERS_TREE_DEFAULT_W,
-    minW: FOLDERS_TREE_MIN_W,
-    maxW: maxTreeW,
-    paneRef: treePaneRef,
-    edge: 'right',
+  const maxW = containerW ? threadMaxW(containerW) : THREAD_MAX_W;
+  const { width, onDividerDown, dragging } = usePaneWidth({
+    storeKey: 'nodus-thread-w-v2',
+    defaultW: THREAD_DEFAULT_W,
+    minW: MIN_THREAD_W,
+    maxW,
+    paneRef,
   });
 
   const structure = useProjectStructure(projectId);
@@ -110,138 +130,200 @@ export function ProjectFoldersTab({
   const nodes = useMemo(() => structure.data?.nodes ?? [], [structure.data?.nodes]);
   const kinds = useMemo(() => structure.data?.kinds ?? [], [structure.data?.kinds]);
 
-  // По умолчанию выбираем первую живую папку проекта (либо первую корневую).
-  const effectiveNodeId = useMemo(() => {
-    if (selectedNodeId && nodes.some((n) => n.id === selectedNodeId)) return selectedNodeId;
-    const firstLive = nodes.find((n) => summaryByNodeId.has(n.id));
-    return firstLive?.id ?? nodes[0]?.id ?? null;
-  }, [nodes, selectedNodeId, summaryByNodeId]);
+  const activeNode = useMemo(
+    () => (selectedNodeId ? (nodes.find((n) => n.id === selectedNodeId) ?? null) : null),
+    [nodes, selectedNodeId],
+  );
 
-  const nodeChatQuery = useProjectNodeConversation(projectId, effectiveNodeId);
+  const open = activeNode !== null;
+  const side = open && isSideBySide(containerW);
+  const effW = threadWidth(width, containerW || THREAD_MAX_W);
+  const shownNode = usePresenceValue(side ? activeNode : null);
+  const displayedNode = side ? shownNode : activeNode;
+
+  const nodeChatQuery = useProjectNodeConversation(projectId, displayedNode?.id ?? null);
   const conversation = nodeChatQuery.data?.conversation ?? null;
   const nodeRef = nodeChatQuery.data?.node ?? null;
   const followMutation = useFollowConversation(projectId);
 
   useEffect(() => {
-    onActiveConversationChange?.(conversation);
-  }, [conversation, onActiveConversationChange]);
+    onActiveConversationChange?.(open ? conversation : null);
+  }, [conversation, onActiveConversationChange, open]);
 
-  const selectedNode = nodes.find((n) => n.id === effectiveNodeId) ?? null;
-  const selectedKind = selectedNode ? kinds.find((k) => k.id === selectedNode.kindId) : null;
-  const isFollowing = conversation?.following ?? false;
+  useEffect(() => {
+    if (!activeNode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || hasOpenPopperLayer()) return;
+      const dialogs = document.querySelectorAll('[role="dialog"]');
+      if (dialogs.length > 0) {
+        const top = dialogs[dialogs.length - 1];
+        const mine = containerRef.current?.closest('[role="dialog"]') ?? null;
+        if (top !== mine) return;
+      }
+      e.preventDefault();
+      setSelectedNodeId(null);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [activeNode]);
+
+  const drillOpen = open && measured && !side;
+
+  function renderFolderDiscussion(node: (typeof nodes)[number], drill: boolean) {
+    const kind = kinds.find((k) => k.id === node.kindId);
+    const title = node.displayTitle ?? node.name;
+    const isFollowing = conversation?.following ?? false;
+
+    return (
+      <div className="flex h-full min-h-0 flex-1 flex-col bg-card">
+        <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-card px-3">
+          {drill ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() => setSelectedNodeId(null)}
+              aria-label={ui.common.back}
+              className="shrink-0"
+            >
+              <ArrowLeft className="size-4" strokeWidth={1.75} />
+            </Button>
+          ) : null}
+          {kind ? (
+            <NodeKindTile icon={kind.icon} color={kind.color} className="size-5 shrink-0 rounded" />
+          ) : null}
+          {node.code && !title.startsWith(node.code) ? (
+            <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
+              {node.code}
+            </span>
+          ) : null}
+          <span
+            className="min-w-0 flex-1 truncate text-sm font-medium text-foreground"
+            title={title}
+          >
+            {title}
+          </span>
+          {conversation ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={followMutation.isPending}
+              aria-label={isFollowing ? ui.chat.unwatchThread : ui.chat.watchThread}
+              title={
+                isFollowing
+                  ? ui.chat.projectSpace.unfollowFolderHint
+                  : ui.chat.projectSpace.followFolderHint
+              }
+              onClick={() =>
+                followMutation.mutate(
+                  { conversationId: conversation.id, following: !isFollowing },
+                  { onError: () => toast.error(ui.common.saveError) },
+                )
+              }
+              className="shrink-0 text-xs text-muted-foreground"
+            >
+              {isFollowing ? (
+                <EyeOff className="size-4" strokeWidth={1.75} />
+              ) : (
+                <Eye className="size-4" strokeWidth={1.75} />
+              )}
+              {isFollowing ? ui.chat.unwatchThread : ui.chat.watchThread}
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => setSelectedNodeId(null)}
+            aria-label={ui.common.close}
+            className="shrink-0 text-muted-foreground"
+          >
+            <X className="size-4" strokeWidth={1.75} />
+          </Button>
+        </div>
+
+        {conversation ? (
+          <div className="flex min-h-0 flex-1">
+            <ConversationPane
+              conversationId={conversation.id}
+              conversation={conversation}
+              showAuthor
+              composerPlaceholder={ui.chat.projectSpace.folderMessagePlaceholder}
+            />
+          </div>
+        ) : nodeRef ? (
+          <LazyFolderChatPane projectId={projectId} node={nodeRef} />
+        ) : null}
+      </div>
+    );
+  }
 
   return (
-    <div ref={containerRef} className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
-      <div
-        ref={treePaneRef}
-        style={{ width: treeWidth }}
-        className="flex shrink-0 flex-col bg-card"
-      >
-        {structure.isLoading ? (
-          <div className="flex flex-col gap-1.5 p-2">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="h-8 animate-pulse rounded-lg bg-muted/40" />
-            ))}
-          </div>
-        ) : (
-          <ProjectFolderChatTree
-            nodes={nodes}
-            kinds={kinds}
-            summaryByNodeId={summaryByNodeId}
-            selectedNodeId={effectiveNodeId}
-            onSelectNode={setSelectedNodeId}
-          />
-        )}
-      </div>
-
-      {/* Перетягиваемая перегородка между деревом папок и чатом папки (хит-зона 12px справа, #1366). */}
-      <div className="relative w-px shrink-0 bg-border">
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          aria-label={ui.common.resizePanel}
-          title={ui.common.resizePanel}
-          onPointerDown={onDividerDown}
-          className="absolute inset-y-0 left-0 z-10 w-3 cursor-col-resize"
-        />
-      </div>
-
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {selectedNode ? (
-          <>
-            <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3">
-              <div className="flex min-w-0 items-center gap-2">
-                {selectedKind ? (
-                  <NodeKindTile
-                    icon={selectedKind.icon}
-                    color={selectedKind.color}
-                    className="size-5 rounded"
-                  />
-                ) : null}
-                {selectedNode.code &&
-                !(selectedNode.displayTitle ?? selectedNode.name).startsWith(selectedNode.code) ? (
-                  <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
-                    {selectedNode.code}
-                  </span>
-                ) : null}
-                <span
-                  className="min-w-0 truncate text-sm font-medium text-foreground"
-                  title={selectedNode.displayTitle ?? selectedNode.name}
-                >
-                  {selectedNode.displayTitle ?? selectedNode.name}
-                </span>
-              </div>
-
-              {conversation ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={followMutation.isPending}
-                  aria-label={isFollowing ? ui.chat.unwatchThread : ui.chat.watchThread}
-                  title={
-                    isFollowing
-                      ? ui.chat.projectSpace.unfollowFolderHint
-                      : ui.chat.projectSpace.followFolderHint
-                  }
-                  onClick={() =>
-                    followMutation.mutate({
-                      conversationId: conversation.id,
-                      following: !isFollowing,
-                    })
-                  }
-                  className="shrink-0 text-xs text-muted-foreground"
-                >
-                  {isFollowing ? (
-                    <EyeOff className="size-4" strokeWidth={1.75} />
-                  ) : (
-                    <Eye className="size-4" strokeWidth={1.75} />
-                  )}
-                  {isFollowing ? ui.chat.unwatchThread : ui.chat.watchThread}
-                </Button>
-              ) : null}
+    <div ref={containerRef} className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col bg-card', drillOpen && 'hidden')}>
+        {header}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {structure.isLoading ? (
+            <div className="flex flex-col gap-1.5 p-2">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="h-8 animate-pulse rounded-lg bg-muted/40" />
+              ))}
             </div>
+          ) : (
+            <ProjectFolderChatTree
+              nodes={nodes}
+              kinds={kinds}
+              summaryByNodeId={summaryByNodeId}
+              selectedNodeId={activeNode?.id ?? null}
+              onSelectNode={setSelectedNodeId}
+            />
+          )}
+        </div>
+      </div>
 
-            {conversation ? (
-              <div className="flex min-h-0 flex-1">
-                <ConversationPane
-                  conversationId={conversation.id}
-                  conversation={conversation}
-                  showAuthor
-                  composerPlaceholder={ui.chat.projectSpace.folderMessagePlaceholder}
-                />
-              </div>
-            ) : nodeRef ? (
-              <LazyFolderChatPane projectId={projectId} node={nodeRef} />
-            ) : null}
-          </>
-        ) : (
-          <div className="flex h-full items-center justify-center bg-chat-zone p-6">
-            <Empty>
-              <EmptyTitle>{ui.chat.projectSpace.foldersSelectHint}</EmptyTitle>
-            </Empty>
+      {drillOpen && activeNode ? (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {header}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {renderFolderDiscussion(activeNode, true)}
           </div>
+        </div>
+      ) : null}
+
+      <div
+        className={cn('relative w-px shrink-0 bg-border transition-opacity', !side && 'opacity-0')}
+      >
+        {side ? (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={ui.common.resizePanel}
+            title={ui.common.resizePanel}
+            onPointerDown={onDividerDown}
+            className="absolute inset-y-0 left-0 z-10 w-3 cursor-col-resize"
+          />
+        ) : null}
+      </div>
+
+      <div
+        ref={paneRef}
+        aria-hidden={!side}
+        inert={!side}
+        style={{ width: side ? effW : 0 }}
+        className={cn(
+          'relative flex h-full shrink-0 overflow-hidden',
+          !dragging && !containerMoving && DRAWER_WIDTH_TRANSITION,
         )}
+      >
+        {measured && shownNode ? (
+          <div
+            style={{ width: dragging ? '100%' : effW }}
+            className="flex h-full shrink-0 flex-col"
+          >
+            {renderFolderDiscussion(shownNode, false)}
+          </div>
+        ) : null}
       </div>
     </div>
   );
