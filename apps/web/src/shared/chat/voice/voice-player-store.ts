@@ -111,12 +111,9 @@ function ensureAudio(): HTMLAudioElement | null {
       useVoicePlayerStore.getState().toggle(nextTrack, state.queue, onTrackStartHook ?? undefined);
       return;
     }
-    useVoicePlayerStore.setState({
-      playing: false,
-      loading: false,
-      currentTimeMs: 0,
-      positions: nextPositions,
-    });
+    // Канон Telegram: после завершения последнего голосового в очереди мини-плеер закрывается.
+    useVoicePlayerStore.setState({ positions: nextPositions });
+    useVoicePlayerStore.getState().stop();
   });
 
   sharedAudio = audio;
