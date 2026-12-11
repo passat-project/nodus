@@ -181,7 +181,7 @@ export function pushTaskKeys(
     batcher.push(tasksKeys.transitions(taskId), 'feed');
   }
   if (taskId) {
-    queryClient.removeQueries({ queryKey: ['tasks', 'card-more-actions', taskId] });
+    queryClient.removeQueries?.({ queryKey: ['tasks', 'card-more-actions', taskId] });
     if (type.startsWith('task.time') || type.startsWith('task.timer')) {
       batcher.push(tasksKeys.timeEntries(taskId), 'feed');
       batcher.push(tasksKeys.timeHistory(taskId), 'feed');
@@ -205,7 +205,7 @@ export function pushTaskKeys(
   // Изменение подзадачи (стадия, создание, удаление, перепривязка) меняет
   // гейт `no_open_subtasks` у родителя — обновляем карточку и кнопки родителя (#1441).
   for (const parentId of stringsOf(payload.parentId, payload.previousParentId)) {
-    queryClient.removeQueries({ queryKey: ['tasks', 'card-more-actions', parentId] });
+    queryClient.removeQueries?.({ queryKey: ['tasks', 'card-more-actions', parentId] });
     batcher.push(tasksKeys.detail(parentId), 'feed');
     batcher.push(tasksKeys.transitions(parentId), 'feed');
     batcher.push(tasksKeys.actions(parentId), 'feed');
