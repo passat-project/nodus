@@ -1,0 +1,293 @@
+// ===== Модуль directory + auth (issue #3, эпик M2 #18) =====
+
+/// Статус учётной записи. Deactivated = архивация (уволен), вход запрещён,
+/// исторические связи (задачи, события) сохраняются.
+enum UserStatus {
+  active
+  deactivated
+  /// Приглашён по ссылке (#101): строка существует, пароля нет, до активации
+  /// не участвует в структуре, пикерах, поиске и назначениях.
+  invited
+}
+
+enum Gender {
+  male
+  female
+}
+
+/// Вид орг-единицы: management — управленческая структура (по ней живут БП
+/// и задачи). legal — legacy-значение enum: юридические справочники удалены
+/// миграцией #1060, новых данных нет.
+enum OrgUnitKind {
+  management
+  legal
+}
+
+/// Сотрудник (data-model.md: User). password_hash — Argon2id PHC-строка.
+model User {
+  id           String     @id @default(uuid()) @db.Uuid
+  email        String     @unique
+  passwordHash String?    @map("password_hash")
+  lastName     String     @map("last_name")
+  firstName    String     @map("first_name")
+  middleName   String?    @map("middle_name")
+  /// Отображаемое имя (денормализация ФИО; меняется вместе с ФИО).
+  displayName  String     @map("display_name")
+  status       UserStatus @default(active)
+  avatarUrl    String?    @map("avatar_url")
+  /// Аватар сотрудника (#186): файл модуля files — квадратный WebP-дериват;
+  /// plain UUID без FK (I3). avatar_url (внешняя ссылка) не используется.
+  avatarFileId String?    @map("avatar_file_id") @db.Uuid
+
+  // Орг-связи (справочники по ID, I15)
+  /// Прямой руководитель — гибкая связь внутри группы (ГИП ↔ помощник),
+  /// без фиктивных отделов (эпик M2).
+  managerId    String? @map("manager_id") @db.Uuid
+  departmentId String? @map("department_id") @db.Uuid
+  positionId   String? @map("position_id") @db.Uuid
+
+  // Контактный блок карточки
+  mobilePhone    String?   @map("mobile_phone")
+  city           String?
+  /// Кабинет / где находится.
+  officeLocation String?   @map("office_location")
+  isRemote       Boolean   @default(false) @map("is_remote")
+  /// Рабочая ставка (1 = полная).
+  workRate       Float?    @map("work_rate")
+  gender         Gender?
+  birthDate      DateTime? @map("birth_date") @db.Date
+  /// Дата приёма на работу.
+  hiredAt        DateTime? @map("hired_at") @db.Date
+  /// Начало рабочего дня, «HH:mm».
+  workdayStart   String?   @map("workday_start")
+
+  /// Кастомные атрибуты сотрудника (#814): значения по id определения
+  /// (`field_definitions.employee_card`), ключи только employee-атрибутов.
+  /// JSONB — как у задач/писем/проектов: карточка читает один документ,
+  /// фильтров и сортировок по атрибутам нет (GIN не нужен).
+  customFields Json @default("{}") @map("custom_fields")
+
+  /// Приглашение по ссылке (#101): когда создано; история не перезаписывается.
+  invitedAt   DateTime? @map("invited_at") @db.Timestamptz()
+  /// Первая активация (пароль задан). NULL — строку никогда не активировали:
+  /// истечение приглашения удаляет её; у бывшего сотрудника остаётся история.
+  activatedAt DateTime? @map("activated_at") @db.Timestamptz()
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  manager      User?       @relation("UserManager", fields: [managerId], references: [id], onDelete: SetNull)
+  subordinates User[]      @relation("UserManager")
+  department   Department? @relation("DepartmentMembers", fields: [departmentId], references: [id], onDelete: SetNull)
+  position     Position?   @relation("ManagementPosition", fields: [positionId], references: [id], onDelete: SetNull)
+
+  roles               UserRole[]
+  sessions            Session[]
+  tokens              UserToken[]
+  letterViews         LetterView[]
+  headedDepartments   Department[]       @relation("DepartmentHead")
+  /// Заместительства (#817): сотрудник — зам ровно одного отдела (UNIQUE).
+  deputyships         DepartmentDeputy[]
+  /// ИИ-агент (#889): сессии и прогоны принадлежат сотруднику.
+  assistantSessions   AssistantSession[]
+  assistantRuns       AssistantRun[]     @relation("AssistantRuns")
+  /// Личный блокнот агента (#900): только владелец.
+  assistantMemories   AssistantMemory[]
+  /// Отсутствия (#1097): свои, замещаемые и внесённые сотрудником.
+  absences            Absence[]          @relation("AbsenceUser")
+  substitutedAbsences Absence[]          @relation("AbsenceSubstitute")
+  createdAbsences     Absence[]          @relation("AbsenceCreator")
+  /// База знаний (#1208): кураторство, авторство, ревизии и загрузки файлов.
+  curatedKbSpaces     KbSpace[]          @relation("KbSpaceCurator")
+  createdKbSpaces     KbSpace[]          @relation("KbSpaceCreator")
+  createdKbLinks      KbProjectLink[]    @relation("KbProjectLinkCreator")
+  curatedKbPages      KbPage[]           @relation("KbPageCurator")
+  authoredKbPages     KbPage[]           @relation("KbPageAuthor")
+  updatedKbPages      KbPage[]           @relation("KbPageUpdater")
+  authoredKbRevisions KbPageRevision[]   @relation("KbRevisionAuthor")
+  uploadedKbFiles     KbPageFile[]       @relation("KbPageFileUploader")
+
+  /// Список сотрудников: фильтр по статусу + детерминированная сортировка курсора.
+  @@index([status, lastName, firstName, id])
+  @@index([managerId])
+  @@index([departmentId])
+  /// FK SetNull-проверки при архивации справочников.
+  @@index([positionId])
+  @@map("users")
+}
+
+/// Подразделение (data-model.md: Department). Дерево по parent_id;
+/// руководитель (head) и заместители (deputy, #817) — роли сотрудников.
+model Department {
+  id        String      @id @default(uuid()) @db.Uuid
+  name      String
+  kind      OrgUnitKind @default(management)
+  parentId  String?     @map("parent_id") @db.Uuid
+  headId    String?     @map("head_id") @db.Uuid
+  sortOrder Int         @default(0) @map("sort_order")
+  /// Архивация вместо удаления (связи сотрудников и история сохраняются).
+  isActive  Boolean     @default(true) @map("is_active")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  parent   Department?  @relation("DepartmentTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children Department[] @relation("DepartmentTree")
+  head     User?        @relation("DepartmentHead", fields: [headId], references: [id], onDelete: SetNull)
+
+  /// Заместители отдела (#817): их несколько, порядок — sortOrder.
+  deputies DepartmentDeputy[]
+
+  members User[] @relation("DepartmentMembers")
+
+  /// Роли, привязанные к подразделению (#379, ADR-0034).
+  roles DepartmentRole[]
+
+  /// Один человек — глава одного подразделения (#817): NULL-ов сколько угодно.
+  @@unique([headId])
+  @@index([kind, parentId, sortOrder])
+  /// FK SetNull-проверки (удаление подразделения/сотрудника) и подъём по дереву.
+  @@index([parentId])
+  @@map("departments")
+}
+
+/// Заместитель подразделения (#817). Их несколько у отдела; sortOrder — порядок
+/// показа (первый — «старший»). Сотрудник — зам ровно одного отдела (UNIQUE
+/// user_id): «одно место» — роль в своём отделе, а не второе место.
+model DepartmentDeputy {
+  departmentId String   @map("department_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  sortOrder    Int      @default(0) @map("sort_order")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  department Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([departmentId, userId])
+  /// «Один сотрудник — одно место»: зам ровно одного отдела.
+  @@unique([userId])
+  @@map("department_deputies")
+}
+
+/// Должность — плоский справочник управленческой структуры (юридические
+/// удалены миграцией #1060).
+model Position {
+  id        String      @id @default(uuid()) @db.Uuid
+  name      String
+  kind      OrgUnitKind @default(management)
+  sortOrder Int         @default(0) @map("sort_order")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  users User[] @relation("ManagementPosition")
+
+  @@unique([name, kind])
+  @@map("positions")
+}
+
+/// Роль RBAC — бизнес-данные (навык auth-route-guards): права собираются
+/// администратором из каталога Permission и разворачиваются в JWT при логине.
+model Role {
+  id          String  @id @default(uuid()) @db.Uuid
+  code        String  @unique
+  name        String
+  description String?
+  /// Системная роль (seed): не удаляется, код не переименовывается.
+  isSystem    Boolean @default(false) @map("is_system")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  users       UserRole[]
+  permissions RolePermission[]
+  departments DepartmentRole[]
+
+  @@map("roles")
+}
+
+/// Роль, привязанная к управленческому подразделению (#379, ADR-0034):
+/// действует на сотрудников подразделения и всех вложенных. Юридическая
+/// структура не участвует; архивная привязка прав не даёт.
+model DepartmentRole {
+  departmentId String   @map("department_id") @db.Uuid
+  roleId       String   @map("role_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  department Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([departmentId, roleId])
+  @@index([roleId])
+  @@map("department_roles")
+}
+
+model UserRole {
+  userId String @map("user_id") @db.Uuid
+  roleId String @map("role_id") @db.Uuid
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@index([roleId])
+  @@map("user_roles")
+}
+
+/// Право роли — строка из каталога Permission контрактов.
+model RolePermission {
+  roleId     String @map("role_id") @db.Uuid
+  permission String
+
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permission])
+  @@map("role_permissions")
+}
+
+/// Сессия (data-model.md: Session): refresh-токен с ротацией и reuse-detection.
+/// Храним хэши текущего и предыдущего refresh-токена: предъявление предыдущего
+/// после ротации = компрометация → отзыв всей сессии (подход Auth0).
+model Session {
+  id                       String    @id @default(uuid()) @db.Uuid
+  userId                   String    @map("user_id") @db.Uuid
+  /// SHA-256 текущего refresh-токена (сам токен — только в httpOnly-cookie).
+  refreshTokenHash         String    @map("refresh_token_hash")
+  /// SHA-256 предыдущего токена (grace-окно ротации + reuse-detection).
+  previousRefreshTokenHash String?   @map("previous_refresh_token_hash")
+  userAgent                String?   @map("user_agent")
+  ip                       String?
+  expiresAt                DateTime  @map("expires_at") @db.Timestamptz()
+  revokedAt                DateTime? @map("revoked_at") @db.Timestamptz()
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@map("sessions")
+}
+
+/// Одноразовые ссылки приглашения и сброса пароля (#101): в БД только
+/// SHA-256 от сырого токена. `used_at` — израсходован, `revoked_at` —
+/// перевыпущен/отменён; действует тот, у кого оба NULL и `expires_at > now()`.
+/// `created_by` — голый UUID администратора без FK (как audit, I3).
+model UserToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  /// 'invite' | 'reset' (CHECK в миграции: Prisma не выражает CHECK).
+  kind      String
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz()
+  usedAt    DateTime? @map("used_at") @db.Timestamptz()
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz()
+  createdBy String?   @map("created_by") @db.Uuid
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, kind])
+  @@index([kind, expiresAt])
+  @@map("user_tokens")
+}

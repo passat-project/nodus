@@ -28,7 +28,8 @@ if (blocked) {
 }
 
 export default defineConfig({
-  schema: 'prisma/schema.prisma',
+  // Multi-file схема: корневой prisma/schema.prisma + домены в prisma/models/*.prisma.
+  schema: 'prisma',
   migrations: {
     path: 'prisma/migrations',
     // Демо-оргструктура (ADR-0002): идемпотентный upsert-сеед.

@@ -1,0 +1,150 @@
+// ===== Модуль custom-fields (#431, ADR-0029; ревизия #631, ADR-0037 п.2) =====
+// Реестр определений атрибутов ПОРТАЛА: одно определение — много мест
+// (привязки field_bindings), глобально уникальное имя. Значения НЕ здесь:
+// они живут в JSONB сущности-владельца (tasks.custom_fields, …) по id
+// определения — переименование безопасно. Видимость — у формы места
+// (слоты состояний), глобального hidden нет (О2 #631).
+
+/// Определение кастомного атрибута. Удаление — физическое, всегда разрешено
+/// (окно показывает последствия); значения стирают владельцы по событию.
+model FieldDefinition {
+  id               String  @id @default(uuid()) @db.Uuid
+  /// Внутренний номер (Р2 #631): адрес атрибута в формулах #632, sequence,
+  /// не переиспользуется, в интерфейсе не показывается.
+  number           Int     @unique
+  /// Тип из `customFieldTypeSchema` (19 значений) — домен в CHECK миграции.
+  type             String
+  name             String
+  hint             String?
+  /// Настройки типа: precision (число), currencyId (деньги), dictionaryId (список).
+  settings         Json    @default("{}")
+  /// Умолчание: {kind:'static', value} | {kind:'author_department'}.
+  defaultValue     Json?   @map("default_value")
+  /// Флаг «индексировать для отчётов» (Р9): материализация — по триггеру (Н4).
+  reportIndexed    Boolean @default(false) @map("report_indexed")
+  /// Глобальная переменная (Р7 #631): значений у записей не принимает,
+  /// привязок не имеет; значение — строка company_values.
+  isCompany        Boolean @default(false) @map("is_company")
+  /// Место использования «Карточка сотрудника» (#814): атрибут появляется у
+  /// всех сотрудников, значение у каждого своё (users.custom_fields) и
+  /// вводится вручную. Привязок к целям может не быть; XOR с isCompany
+  /// (CHECK миграции). Меняется PATCH-ом вместе с набором bindings.
+  employeeCard     Boolean @default(false) @map("employee_card")
+  /// Обязательный при приглашении сотрудника (#815): только у атрибута с
+  /// employee_card (CHECK `field_definitions_required_on_invite_employee_check`).
+  /// На существующих сотрудников не ретроактивен — проверяется при создании.
+  requiredOnInvite Boolean @default(false) @map("required_on_invite")
+  sortOrder        Int     @default(0) @map("sort_order")
+  /// Автор определения — plain UUID без FK (пользователь живёт в auth, I3).
+  createdById      String? @map("created_by_id") @db.Uuid
+  /// Серия нумерации при типе `counter` (#630, Р1): правило 1:1 с серией.
+  /// Удаление атрибута серию не удаляет — номера не переиспользуются (Р10).
+  numberSeriesId   String? @unique @map("number_series_id") @db.Uuid
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  bindings     FieldBinding[]
+  companyValue CompanyValue?
+  formulaCells FormulaCell[]
+  numberSeries NumberSeries?  @relation(fields: [numberSeriesId], references: [id], onDelete: SetNull)
+
+  /// Выдача реестра портала в порядке карточки: (sort_order, id). Имя
+  /// уникально глобально — выраженный индекс lower(btrim(name)) в миграции.
+  @@index([sortOrder, id])
+  @@map("field_definitions")
+}
+
+/// Привязка атрибута к месту (Р3 #631): тип процесса, тип проекта или вид
+/// папки. Цель — plain UUID без FK (полиморфная, прецедент createdById):
+/// целостность проверяет сервис (тип существует и не архивный).
+/// Заполненное при снятии привязки не стирается.
+model FieldBinding {
+  id             String   @id @default(uuid()) @db.Uuid
+  definitionId   String   @map("definition_id") @db.Uuid
+  /// process_type | project_type | node_kind — CHECK в миграции (#636 добавит registry_kind).
+  targetKind     String   @map("target_kind")
+  targetId       String   @map("target_id") @db.Uuid
+  /// Формула места (#632, Р6): вычисляется НА ЧТЕНИИ для записей без своего
+  /// значения и своей формулы. У каждой привязки своя формула — у одного
+  /// атрибута в разных типах/видах формулы разные. JSONB — AST `formula.ts`.
+  defaultFormula Json?    @map("default_formula")
+  /// Счётчик (#630, модель v3): этот тип получает номер при создании записи
+  /// и при смене типа/вида на этот. Кнопки — в маршрутах (`assign_number`).
+  numberOnCreate Boolean  @default(false) @map("number_on_create")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  definition FieldDefinition @relation(fields: [definitionId], references: [id], onDelete: Cascade)
+
+  @@unique([definitionId, targetKind, targetId])
+  /// Список «атрибуты места» читается на каждой карточке и форме.
+  @@index([targetKind, targetId])
+  @@map("field_bindings")
+}
+
+/// Значение глобальной переменной (Р7 #631): одно на компанию. Грамматика —
+/// тип определения; правит custom_field.manage из реестра атрибутов.
+model CompanyValue {
+  definitionId String   @id @map("definition_id") @db.Uuid
+  value        Json
+  /// Кто задал — plain UUID без FK (пользователь живёт в auth, I3).
+  updatedById  String?  @map("updated_by_id") @db.Uuid
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  definition FieldDefinition @relation(fields: [definitionId], references: [id], onDelete: Cascade)
+
+  @@map("company_values")
+}
+
+/// Своя формула ячейки атрибута (#632, Р1/Р4): значение ИЛИ формула —
+/// взаимоисключающи; результат материализуется обычным значением в
+/// `custom_fields` хоста. Хост полиморфный (task|letter|node|project) —
+/// plain UUID без FK, целостность держат обработчики владельцев.
+model FormulaCell {
+  id          String   @id @default(uuid()) @db.Uuid
+  /// task | letter | node | project — CHECK в миграции.
+  hostKind    String   @map("host_kind")
+  hostId      String   @map("host_id") @db.Uuid
+  /// Атрибут-цель: каскад — ячейка умирает вместе с определением (Р1).
+  fieldId     String   @map("field_id") @db.Uuid
+  /// AST формулы (`formula.ts` в contracts), адресация атрибутов по number.
+  ast         Json
+  /// Ошибка ячейки (runtime, Р13): null — вычислено без ошибки.
+  error       Json?
+  computedAt  DateTime @default(now()) @map("computed_at") @db.Timestamptz()
+  /// Глубина последнего пересчёта (Р8): диагностика живого цикла.
+  recalcDepth Int      @default(0) @map("recalc_depth")
+  /// Автор формулы — plain UUID без FK (пользователь живёт в auth, I3).
+  createdById String?  @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  field FieldDefinition @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+  deps  FormulaDep[]
+
+  @@unique([hostKind, hostId, fieldId])
+  /// Чтение формульного состояния хоста (деталь/список) и уборка хоста.
+  @@index([hostKind, hostId])
+  /// Уборка ячеек удалённого определения и usage-агрегат «В формулах».
+  @@index([fieldId])
+  @@map("formula_cells")
+}
+
+/// Зависимости ячейки-формулы (#632, Р4): ключи данных, изменение которых
+/// требует пересчёта. `attr_number` вытащен из ключа колонкой — поиск
+/// «кто ссылается на атрибут N» при удалении определения (Р13).
+model FormulaDep {
+  cellId     String @map("cell_id") @db.Uuid
+  /// v:<kind>:<uuid>:<number> | company:<number> | tree:project:<uuid> |
+  /// rel:task:<uuid> | nodetasks:node:<uuid> (Р4).
+  depKey     String @map("dep_key")
+  /// Номер атрибута зависимости (NULL — зависимость не от значения).
+  attrNumber Int?   @map("attr_number")
+
+  cell FormulaCell @relation(fields: [cellId], references: [id], onDelete: Cascade)
+
+  @@id([cellId, depKey])
+  @@index([depKey])
+  @@index([attrNumber])
+  @@map("formula_deps")
+}

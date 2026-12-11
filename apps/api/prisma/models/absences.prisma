@@ -1,0 +1,63 @@
+// ===== Модуль absences (#1097, ADR-0057) =====
+// График отсутствий: период календарных дней с причиной. Причина — ключ
+// закрытого каталога контрактов (`ABSENCE_TYPES`), не справочник: несёт
+// поведение (значок, приоритет, открытый период, приватность).
+
+/// Отсутствие сотрудника. Даты — календарные дни компании (не моменты);
+/// `end_date IS NULL` — открытый период (болезнь без даты выхода), не больше
+/// одного на сотрудника (частичный UNIQUE-индекс в миграции). CHECK
+/// `end_date >= start_date` — в миграции (Prisma не выражает).
+model Absence {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  /// Ключ причины из `absenceTypeSchema` контрактов.
+  type         String
+  /// planned — по графику отпусков | confirmed — оформлено.
+  status       String    @default("confirmed")
+  startDate    DateTime  @map("start_date") @db.Date
+  endDate      DateTime? @map("end_date") @db.Date
+  startTime    String?   @map("start_time") @db.VarChar(5)
+  endTime      String?   @map("end_time") @db.VarChar(5)
+  comment      String?
+  /// Кто замещает на время отсутствия (подсказка; переадресация — #442).
+  substituteId String?   @map("substitute_id") @db.Uuid
+  createdById  String?   @map("created_by_id") @db.Uuid
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  user       User  @relation("AbsenceUser", fields: [userId], references: [id], onDelete: Cascade)
+  substitute User? @relation("AbsenceSubstitute", fields: [substituteId], references: [id], onDelete: SetNull)
+  createdBy  User? @relation("AbsenceCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  /// Отсутствия сотрудника по времени (карточка, пересечения) + FK.
+  @@index([userId, startDate])
+  /// Срез окна графика: `start_date <= to AND (end_date IS NULL OR end_date >= from)`.
+  @@index([startDate])
+  @@index([endDate])
+  @@index([substituteId])
+  @@index([createdById])
+  @@map("absences")
+}
+
+/// История изменений отсутствий: кто, когда и что сделал; снимки «до/после»
+/// (причина, статус, период, время, комментарий, заместитель). Append-only,
+/// пишется в той же транзакции, что и изменение. Без FK на `absences`: запись
+/// об удалении должна пережить саму запись.
+model AbsenceHistory {
+  id        String   @id @default(uuid()) @db.Uuid
+  absenceId String   @map("absence_id") @db.Uuid
+  /// Сотрудник, чьё отсутствие менялось.
+  userId    String   @map("user_id") @db.Uuid
+  actorId   String?  @map("actor_id") @db.Uuid
+  /// create | update | delete (CHECK в миграции).
+  action    String
+  before    Json?
+  after     Json?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  @@index([userId, createdAt(sort: Desc)], map: "absence_history_user_created_idx")
+  @@index([createdAt(sort: Desc)], map: "absence_history_created_idx")
+  @@index([absenceId])
+  @@map("absence_history")
+}

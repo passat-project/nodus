@@ -1,0 +1,300 @@
+// ===== Модуль корреспонденции (#55, ADR-0027) =====
+// Письмо — сущность на движке «Процессы»: тип/маршрут/стадия — plain UUID без
+// FK (I3, как задачи). Регистрационный номер выдаёт движок (assign_number),
+// письмо хранит его денормализацией ради реестров и уникальности.
+
+/// Письмо: «Новое» (не зарегистрировано) → регистрация → маршрут.
+/// Удаление — физическое (спам, только из «Новое»); история — event log.
+model Letter {
+  id             String   @id @default(uuid()) @db.Uuid
+  typeId         String   @map("type_id") @db.Uuid
+  workflowId     String   @map("workflow_id") @db.Uuid
+  stageId        String   @map("stage_id") @db.Uuid
+  /// Денормализация stage.systemState в той же tx (фильтры, I14).
+  systemState    String   @map("system_state")
+  /// Денормализация stage.outcome (success | cancelled | rejected | null):
+  /// позволяет SQL-фильтрам журналов и ответов отличать аннулированные и
+  /// успешно закрытые письма без кросс-модульного JOIN к workflow_stages (I3).
+  stageOutcome   String?  @map("stage_outcome")
+  stateChangedAt DateTime @default(now()) @map("state_changed_at") @db.Timestamptz()
+  /// incoming | outgoing (совпадает с ProcessType.direction; CHECK в миграции).
+  direction      String
+
+  /// Регистрационный номер «Вх-2026/118»: выдаётся один раз, неизменяем.
+  /// Поля reg_* заполняются вместе (CHECK в миграции).
+  regNumber    String?   @map("reg_number")
+  regSeriesId  String?   @map("reg_series_id") @db.Uuid
+  regYear      Int?      @map("reg_year")
+  regSeq       Int?      @map("reg_seq")
+  /// Дата регистрации (день Минска) — печатается в карточке.
+  regDate      DateTime? @map("reg_date") @db.Date
+  registeredAt DateTime? @map("registered_at") @db.Timestamptz()
+  registrarId  String?   @map("registrar_id") @db.Uuid
+
+  subject          String?
+  theirNumber      String?   @map("their_number")
+  theirDate        DateTime? @map("their_date") @db.Date
+  counterpartyId   String?   @map("counterparty_id") @db.Uuid
+  signerId         String?   @map("signer_id") @db.Uuid
+  receiptMethodId  String?   @map("receipt_method_id") @db.Uuid
+  projectId        String?   @map("project_id") @db.Uuid
+  addresseeId      String?   @map("addressee_id") @db.Uuid
+  responseDeadline DateTime? @map("response_deadline") @db.Date
+  /// Исполнитель письма (#463): кому руководитель поручил расписать поручения.
+  executorId       String?   @map("executor_id") @db.Uuid
+  /// Расписавший (#463): кто наложил резолюцию; закрывает письмо только он.
+  resolverId       String?   @map("resolver_id") @db.Uuid
+  /// Текст резолюции (#463): реквизит письма, а не комментарий перехода.
+  resolution       String?   @db.Text
+  /// Когда расписавший наложил резолюцию (#463) — подпись под её текстом;
+  /// null — резолюции нет. Обновляется при смене расписавшего и редакции текста.
+  resolvedAt       DateTime? @map("resolved_at") @db.Timestamptz()
+  /// Кастомные поля (FieldDefinition области `letter`); GIN — в миграции.
+  customFields     Json      @default("{}") @map("custom_fields")
+
+  /// manual (создано в портале) | mail (#56, CHECK в миграции).
+  source     String   @default("manual")
+  createdBy  String   @map("created_by") @db.Uuid
+  /// Момент поступления — ось очереди «Новые» (у ручного = создания).
+  receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz()
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  // ===== Почтовый конверт (#56, ADR-0035; null у ручных писем по смыслу
+  // полей: адрес/Message-ID пусты, флаги не горят). =====
+  /// Message-ID конверта: дедуп повторной доставки и ключ цепочки «ответ
+  /// на»; частичный unique — в миграции. null — письмо без него.
+  mailMessageId         String?   @map("mail_message_id")
+  /// In-Reply-To конверта (один ID; диагностика цепочки).
+  mailInReplyTo         String?   @map("mail_in_reply_to")
+  /// References конверта — список ID предков (кап 100 на приёме).
+  mailReferences        Json?     @map("mail_references")
+  mailFromAddress       String?   @map("mail_from_address")
+  mailFromName          String?   @map("mail_from_name")
+  /// Письмо не разобрано целиком — реквизиты и файлы неполные (анти-яд).
+  mailParseIssue        Boolean   @default(false) @map("mail_parse_issue")
+  /// Часть письма не сохранена (исходник/вложения сверх лимита) — Р12.
+  mailStorageIncomplete Boolean   @default(false) @map("mail_storage_incomplete")
+  /// PDF-копия тела не создана (конвертер отказал после ретраев — «Основной
+  /// документ письма» #56): кандидат «текст-PDF» недоступен, письмо живёт.
+  mailBodyPdfIssue      Boolean   @default(false) @map("mail_body_pdf_issue")
+  /// Надгробие спама (Р13): файлы снесены, строка живёт ради Message-ID —
+  /// переимпорт удалённого не возвращает его в «Новые». Списки/GET фильтруют.
+  deletedAt             DateTime? @map("deleted_at") @db.Timestamptz()
+
+  /// «Конфиденциально» (#461, Р4, В3): письмо, его чат, файлы и созданные из
+  /// него поручения видят ТОЛЬКО участники (регистратор, адресат, участники
+  /// обсуждения) и держатели `correspondence.view_confidential` — ни списки,
+  /// ни поиск, ни ссылка чужому не отдают письмо (404 без оракула). По
+  /// умолчанию флаг никому не выдаётся, даже администратору.
+  confidential Boolean @default(false)
+
+  // ===== Исходящее письмо: подпись и отправка (#464) =====
+  /// Сотрудник компании, подписавший исходящее (или за кого канцелярия
+  /// отметила бумажную подпись); сбрасывается при возврате автору.
+  signedById   String?   @map("signed_by_id") @db.Uuid
+  /// Когда исходящее подписано.
+  signedAt     DateTime? @map("signed_at") @db.Timestamptz()
+  /// Способ подписи: paper | esign | null (CHECK в миграции).
+  signMethod   String?   @map("sign_method")
+  /// Фактическая дата/время отправки исходящего (почта — момент SMTP, иначе — указанная).
+  sentAt       DateTime? @map("sent_at") @db.Timestamptz()
+  /// Способ отправки — элемент справочника `delivery-method` (plain UUID, I15).
+  sendMethodId String?   @map("send_method_id") @db.Uuid
+  /// Адресаты электронной отправки `{ to: string[], cc?: string[] }`.
+  sentToEmails Json?     @map("sent_to_emails")
+  /// Примечание к отправке («Отправлено иначе»).
+  sendNote     String?   @map("send_note") @db.Text
+  /// Последняя ошибка окончательного отказа SMTP (очищается при новой попытке/успехе).
+  sendError    String?   @map("send_error") @db.Text
+  /// Причина закрытия без регистрации / отмены / аннулирования (#464, #465).
+  closedReason String?   @map("closed_reason") @db.Text
+
+  // ===== Проекция поручений для серверной сортировки/итогов журналов (#465, I3) =====
+  /// Всего поручений (задач, созданных из письма).
+  assignmentsTotal        Int @default(0) @map("assignments_total")
+  /// Завершённых поручений (с любым итогом).
+  assignmentsClosed       Int @default(0) @map("assignments_closed")
+  /// Сумма списанного времени поручений вместе с подзадачами, минуты.
+  assignmentsSpentMinutes Int @default(0) @map("assignments_spent_minutes")
+
+  attachments   LetterAttachment[]
+  attachedRefs  LetterAttachedRef[]
+  participants  LetterParticipant[]
+  views         LetterView[]
+  actionHolders LetterActionHolder[]
+  relations     LetterRelation[]     @relation("LetterRelationsFrom")
+  replyToLink   LetterRelation[]     @relation("LetterRelationsTo")
+
+  @@unique([regSeriesId, regYear, regSeq])
+  /// Очередь «Новые» и реестр зарегистрированных (keyset, id — tiebreak).
+  @@index([receivedAt(sort: Desc), id])
+  @@index([registeredAt(sort: Desc), id])
+  @@index([sentAt(sort: Desc), id])
+  @@index([counterpartyId, registeredAt(sort: Desc), id])
+  @@index([addresseeId, systemState])
+  @@index([executorId, systemState])
+  @@index([resolverId, systemState])
+  @@index([createdBy, direction])
+  @@index([signedById])
+  @@index([sendMethodId])
+  @@index([stageId])
+  @@index([typeId])
+  @@index([projectId])
+  @@index([customFields(ops: JsonbPathOps)], type: Gin, map: "letters_custom_fields_gin")
+  @@map("letters")
+}
+
+/// Файл письма. Роль: main — основной документ («Письмо» во вьювере), body —
+/// HTML/текст тела, body_pdf — PDF-копия тела («Основной документ письма»
+/// #56: системный кандидат, роль неизменна — главным становится де-факто,
+/// пока main не выбран), attachment — приложение, source — исходник почты
+/// (#56). Частичные unique «один main, один body и один body_pdf на письмо»
+/// — в миграции.
+model LetterAttachment {
+  id        String   @id @default(uuid()) @db.Uuid
+  letterId  String   @map("letter_id") @db.Uuid
+  /// Файл модуля files — plain UUID без FK (I3).
+  fileId    String   @map("file_id") @db.Uuid
+  /// main | body | body_pdf | attachment | source | signed_scan (CHECK в миграции).
+  role      String
+  sortOrder Int      @default(0) @map("sort_order")
+  /// Content-ID MIME-части (#56): связывает inline-картинку HTML-тела с
+  /// вложением (cid: резолв на показе); null — обычное вложение.
+  contentId String?  @map("content_id")
+  /// Inline-часть (картинка в HTML-теле): из блока «Файлы» скрыта.
+  inline    Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  letter Letter @relation(fields: [letterId], references: [id], onDelete: Cascade)
+
+  @@index([letterId, sortOrder])
+  @@index([fileId])
+  @@map("letter_attachments")
+}
+
+/// Участник письма в одной из ролей (#463): состав чата — адресат, исполнитель,
+/// расписавший и все участники письма; регистратор в чат не входит (В2).
+model LetterParticipant {
+  letterId  String   @map("letter_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  /// participant — участник обсуждения, observer — наблюдатель, reader —
+  /// получатель ознакомления, task — участник поручения (производная строка:
+  /// модуль писем пересобирает её по событиям задач), round — участник
+  /// маршрута/сбора исходящего (согласующие, подписанты). CHECK — в миграции.
+  role      String   @default("participant")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  letter Letter @relation(fields: [letterId], references: [id], onDelete: Cascade)
+
+  @@id([letterId, userId, role])
+  @@index([userId])
+  @@index([letterId, role])
+  @@map("letter_participants")
+}
+
+/// Личный признак «просмотрено» (редизайн #56): строка на сотрудника —
+/// индикатор «я ещё не открывал» гаснет при открытии карточки. Общего
+/// счётчика «никто не смотрел» нет (решение владельца 28.10).
+model LetterView {
+  letterId String   @map("letter_id") @db.Uuid
+  userId   String   @map("user_id") @db.Uuid
+  viewedAt DateTime @default(now()) @map("viewed_at") @db.Timestamptz()
+
+  letter Letter @relation(fields: [letterId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([letterId, userId])
+  @@index([userId])
+  @@map("letter_views")
+}
+
+/// Держатель «требует моего действия» у письма (#463, ADR-0026 п.2): от кого
+/// сейчас ждут кнопку — люди ролей кнопок-переходов «действие» текущего статуса
+/// и ожидающие отметки сбора. Проекция движка «Процессы»: пересчитывается
+/// идемпотентно по событиям письма и публикации маршрута; в строке — только
+/// действующие сотрудники на момент пересчёта.
+model LetterActionHolder {
+  letterId  String   @map("letter_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  letter Letter @relation(fields: [letterId], references: [id], onDelete: Cascade)
+
+  @@id([letterId, userId])
+  @@index([userId, letterId])
+  @@map("letter_action_holders")
+}
+
+/// Связь письма с письмом (#56, Р5; UI связей — #461): сейчас единственный
+/// вид — «ответ на» (kind='reply_to'), не больше одного на письмо (частичный
+/// unique в миграции); source: auto — почтовая цепочка, manual — галочка Вики.
+model LetterRelation {
+  id              String   @id @default(uuid()) @db.Uuid
+  letterId        String   @map("letter_id") @db.Uuid
+  relatedLetterId String   @map("related_letter_id") @db.Uuid
+  /// reply_to — «ответ на» (авто по почтовой цепочке или ручная связь);
+  /// nested_in — «вложено в» (матрёшка: письмо лежит в конверте другого).
+  /// CHECK списка и запрет самосвязи — в миграции; частичные unique «один
+  /// reply_to» и «один nested_in» — там же (#461, Р1).
+  kind            String
+  /// auto | manual (CHECK в миграции).
+  source          String
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  letter        Letter @relation("LetterRelationsFrom", fields: [letterId], references: [id], onDelete: Cascade)
+  relatedLetter Letter @relation("LetterRelationsTo", fields: [relatedLetterId], references: [id], onDelete: Cascade)
+
+  @@index([letterId])
+  @@index([relatedLetterId])
+  @@map("letter_relations")
+}
+
+/// Строка «приложенных писем» (#461, Р3): конверт-матрёшка — письмо
+/// пришло пачкой вложенных документов («№ 456, Беларуськалий, 18.10.2026»).
+/// Организация — ВСЕГДА контрагент справочника (вердикт владельца 05.11.2026:
+/// свободного текста нет — нет организации вне CRM, лишних «одноразовых»
+/// строк и расхождений с карточкой); нет нужного контрагента — его заводят
+/// из окна строки. `counterparty_id` — plain UUID без FK (I3: CRM — чужой
+/// модуль, как `letters.counterparty_id`). Вложения-файлы сюда не входят —
+/// это реестр вложенных ДОКУМЕНТОВ.
+model LetterAttachedRef {
+  id             String    @id @default(uuid()) @db.Uuid
+  letterId       String    @map("letter_id") @db.Uuid
+  /// № приложенного письма — ключ поиска по реестрам (кап 64).
+  number         String
+  counterpartyId String    @map("counterparty_id") @db.Uuid
+  letterDate     DateTime? @map("letter_date") @db.Date
+  sortOrder      Int       @default(0) @map("sort_order")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  letter Letter @relation(fields: [letterId], references: [id], onDelete: Cascade)
+
+  @@index([letterId, sortOrder])
+  /// Поиск «найди письмо с приложенным № 456» (Р8): подстрока по номеру.
+  @@index([number])
+  @@map("letter_attached_refs")
+}
+
+/// Ящик-источник почты (#56, ADR-0035; ADR-0027 «ящики, курсор
+/// UIDVALIDITY/UID»): курсор и аккумуляторы цикла приёма. Один ящик до #477
+/// (код 'chancery' сидируется миграцией); personal — там же.
+model MailSource {
+  id                  String    @id @default(uuid()) @db.Uuid
+  /// Системный код ящика ('chancery') — адресует события sync_failed.
+  code                String    @unique
+  /// UIDVALIDITY INBOX: смена — полный переобход под дедупом Message-ID.
+  uidValidity         BigInt?   @map("uid_validity")
+  /// Курсор: обработаны UID ≤ lastUid; null/0 при первом запуске = max UID.
+  lastUid             BigInt?   @map("last_uid")
+  /// Аккумулятор порога (Р4): ≥3 неудачных циклов подряд — уведомление.
+  consecutiveFailures Int       @default(0) @map("consecutive_failures")
+  /// Троттлинг уведомления о молчании ящика: раз в 24 ч.
+  lastNotifiedAt      DateTime? @map("last_notified_at") @db.Timestamptz()
+  lastError           String?   @map("last_error")
+  lastSyncAt          DateTime? @map("last_sync_at") @db.Timestamptz()
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@map("mail_sources")
+}

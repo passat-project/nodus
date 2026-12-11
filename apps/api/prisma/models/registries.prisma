@@ -1,0 +1,58 @@
+// ===== Модуль registries (#636, ADR-0037 п.9, ADR-0042 п.8–10) =====
+// Операционные журналы и справочные таблицы со своими строками.
+
+/// Реестр: метаданные, права доступа и форма строки.
+model Registry {
+  id              String    @id @default(uuid()) @db.Uuid
+  /// Системный код реестра для идемпотентного «засева один раз» (ADR-0021).
+  code            String?   @unique
+  name            String
+  description     String?
+  icon            String?
+  color           String?
+  accessJson      Json      @default("{\"view\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]},\"create\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]},\"edit\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]},\"delete\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]}}") @map("access_json")
+  formJson        Json      @default("{\"fields\":[]}") @map("form_json")
+  titleFieldId    String?   @map("title_field_id") @db.Uuid
+  /// Режим «только добавление»: физическое удаление строк запрещено всем (409; #557).
+  appendOnly      Boolean   @default(false) @map("append_only")
+  /// Правился руками в редакторе: повторный посев не перезаписывает (ADR-0021).
+  customizedAt    DateTime? @map("customized_at") @db.Timestamptz()
+  /// Ревизия системного посева реестра (ADR-0021).
+  catalogRevision Int       @default(0) @map("catalog_revision")
+  archivedAt      DateTime? @map("archived_at") @db.Timestamptz()
+  createdBy       String    @map("created_by") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  rows RegistryRow[]
+
+  @@index([createdBy], map: "registries_created_by_idx")
+  @@map("registries")
+}
+
+/// Строка реестра: значения колонок в JSONB и контекст создания (plain UUID, I3).
+model RegistryRow {
+  id           String   @id @default(uuid()) @db.Uuid
+  registryId   String   @map("registry_id") @db.Uuid
+  projectId    String?  @map("project_id") @db.Uuid
+  nodeId       String?  @map("node_id") @db.Uuid
+  taskId       String?  @map("task_id") @db.Uuid
+  letterId     String?  @map("letter_id") @db.Uuid
+  customFields Json     @default("{}") @map("custom_fields")
+  createdBy    String   @map("created_by") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  registry Registry @relation(fields: [registryId], references: [id], onDelete: Cascade)
+
+  @@index([registryId, createdAt(sort: Desc), id(sort: Desc)], map: "registry_rows_registry_created_idx")
+  @@index([registryId, projectId], map: "registry_rows_registry_project_idx")
+  @@index([registryId, nodeId], map: "registry_rows_registry_node_idx")
+  @@index([registryId, taskId], map: "registry_rows_registry_task_idx")
+  @@index([registryId, letterId], map: "registry_rows_registry_letter_idx")
+  @@index([projectId], map: "registry_rows_project_idx")
+  @@index([taskId], map: "registry_rows_task_idx")
+  @@index([createdBy], map: "registry_rows_created_by_idx")
+  @@index([customFields(ops: JsonbPathOps)], type: Gin, map: "registry_rows_custom_fields_gin")
+  @@map("registry_rows")
+}

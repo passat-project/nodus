@@ -1,0 +1,117 @@
+// ===== Модуль notifications (#100, ADR-0016) =====
+
+/// Приоритет уведомления (ADR-0017): абстрактная шкала важности urgent |
+/// high | medium | low, маппинг kind → priority — таблица на бэке.
+/// Системная константа (не бизнес-справочник, I15): enum допустим в БД? — нет:
+/// TEXT + zod-контракт (канон prisma-migrations: бизнес-значения без ENUM).
+
+/// Журнал уведомлений — источник истины (ADR-0016): каждое уведомление
+/// персистентно; WS только будит. seq — bigserial (курсор дельты после
+/// reconnect); (event_id, user_id) — дедуп повторной доставки события (D4).
+model Notification {
+  id                String    @id @default(uuid()) @db.Uuid
+  /// Глобальный порядок журнала: курсор дельты `?afterSeq=` (D1/D3).
+  seq               BigInt    @unique @default(autoincrement())
+  userId            String    @map("user_id") @db.Uuid
+  /// urgent | high | medium | low (zod-контракт, ADR-0017).
+  priority          String
+  /// Механика источника (urgent.message, chat.mention, action.assignment…).
+  kind              String
+  /// conversation | message | task | letter | workflow.
+  sourceType        String    @map("source_type")
+  /// Id агрегата источника (переход по клику, группировка строк).
+  sourceId          String    @map("source_id") @db.Uuid
+  /// seq события-источника в беседе (гашение по watermark прочтения).
+  sourceSeq         BigInt    @map("source_seq")
+  /// Правило процесса (для source_type=workflow, #1110): переход к правилу.
+  ruleId            String?   @map("rule_id")
+  actorId           String?   @map("actor_id") @db.Uuid
+  /// Превью текста (поиск, строка ленты).
+  preview           String?
+  /// Полный текст важного — тело строки журнала/пуша (только urgent).
+  urgentText        String?   @map("urgent_text")
+  conversationId    String?   @map("conversation_id") @db.Uuid
+  conversationTitle String?   @map("conversation_title")
+  messageId         String?   @map("message_id") @db.Uuid
+  threadRootId      String?   @map("thread_root_id") @db.Uuid
+  /// Событие-первоисточник: дедуп (event_id, user_id) = один экземпляр.
+  eventId           String    @map("event_id") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  readAt            DateTime? @map("read_at") @db.Timestamptz()
+  /// Ознакомление (СЭД-паттерн): только urgent; отдельный от readAt акт.
+  ackAt             DateTime? @map("ack_at") @db.Timestamptz()
+  /// Повторы срочного остановлены (прочтение/ответ/реакция/потолок, C2/C3).
+  repeatsStoppedAt  DateTime? @map("repeats_stopped_at") @db.Timestamptz()
+
+  deliveries NotificationDelivery[]
+
+  @@unique([eventId, userId])
+  @@index([userId, readAt, seq(sort: Desc)])
+  @@index([userId, seq(sort: Desc)])
+  @@index([sourceId, priority, ackAt])
+  @@index([priority, readAt, createdAt])
+  /// Чистка журнала по удалённому сообщению (#267: DELETE WHERE message_id).
+  @@index([messageId])
+  @@map("notifications")
+}
+
+/// Журнал доставок по каналам (C11/D6): когда и каким каналом доставлено;
+/// повторы срочного — строки channel='repeat' с номером попытки.
+model NotificationDelivery {
+  id             String   @id @default(uuid()) @db.Uuid
+  notificationId String   @map("notification_id") @db.Uuid
+  /// ws | repeat (расширяемо: будущие desktop/push-каналы).
+  channel        String
+  /// 0 — первая доставка; 1..N — попытки повтора.
+  attempt        Int      @default(0)
+  deliveredAt    DateTime @default(now()) @map("delivered_at") @db.Timestamptz()
+
+  notification Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+
+  @@index([notificationId, deliveredAt])
+  @@map("notification_deliveries")
+}
+
+/// Настройки уведомлений пользователя (DND-расписание; ADR-0016 §3).
+model NotificationSetting {
+  userId     String  @id @map("user_id") @db.Uuid
+  dndEnabled Boolean @default(false) @map("dnd_enabled")
+  /// Окно «не беспокоить», локальное «HH:mm» (подавление на клиенте).
+  dndStart   String  @default("22:00") @map("dnd_start")
+  dndEnd     String  @default("08:00") @map("dnd_end")
+
+  @@map("notification_settings")
+}
+
+/// Подписки устройств на Web Push (#1283, RFC 8030 + VAPID).
+/// Plain UUID `userId` (I3: users — ядро auth); `endpoint` уникален и при
+/// перелогине на том же устройстве перепривязывается к новому пользователю.
+model PushSubscription {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  /// URL push-сервиса (Apple APNs / Google FCM / Mozilla autopush), только https://.
+  endpoint  String   @unique
+  /// Публичный ECDH-ключ браузера (base64url, RFC 8291).
+  p256dh    String
+  /// Секрет аутентификации браузера (base64url, RFC 8291).
+  auth      String
+  /// Короткая подпись устройства («iPhone · Safari», «Android · Chrome»).
+  userAgent String?  @map("user_agent")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@index([userId])
+  @@map("push_subscriptions")
+}
+
+/// Личные настройки интерфейса сотрудника (#745): навигация и раскладка
+/// карточек. Одна строка на пользователя, `data` — валидированный
+/// `UiPreferences` (JSONB), формат — packages/contracts. Plain UUID без FK
+/// (I3: users — ядро auth, чужие таблицы не связываем).
+model UserPreference {
+  userId    String   @id @map("user_id") @db.Uuid
+  data      Json     @default("{}")
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@map("user_preferences")
+}

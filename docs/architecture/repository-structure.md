@@ -32,7 +32,7 @@ nodus/
 │   │           ├── socket/    #   WS-клиент (#104): соединение, применение событий, typing/presence
 │   │           ├── views/ ui/ lib/ tasks/ files/ desktop/ mocks/
 │   ├── api/                   # NestJS backend (Fastify)
-│   │   ├── prisma/            # schema.prisma, миграции (задним числом не меняются), seed dev-БД
+│   │   ├── prisma/            # schema.prisma + models/*.prisma, миграции (задним числом не меняются), seed dev-БД
 │   │   └── src/
 │   │       ├── core/          # event bus, audit, guards RBAC, ошибки, логирование,
 │   │       │                  # пагинация, идемпотентность, feature flags, database (Prisma),
