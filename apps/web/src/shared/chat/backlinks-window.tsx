@@ -195,7 +195,7 @@ export function BacklinksWindow({
                       </div>
 
                       <div className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-                        <InlineEntityText text={item.snippet} passive />
+                        <InlineEntityText text={item.snippet} passive maxLinks={4} />
                       </div>
                     </button>
                   ))}

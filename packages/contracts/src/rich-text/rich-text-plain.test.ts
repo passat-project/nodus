@@ -107,4 +107,11 @@ describe('stripRichTextToPlain — безопасность и линейная 
     expect(out.length).toBeGreaterThan(0);
     expect(elapsedMs).toBeLessThan(300);
   });
+
+  it('сохраняет portal://project_node/<uuid> неповреждённым в plain-сниппетах (#1395)', () => {
+    const id = '93c22594-32d9-405e-9624-d3388fd90a31';
+    expect(stripRichTextToPlain(`См. папку portal://project_node/${id} и _курсив_`)).toBe(
+      `См. папку portal://project_node/${id} и курсив`,
+    );
+  });
 });

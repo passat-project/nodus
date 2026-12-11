@@ -173,8 +173,18 @@ export function LinkifiedText({ text }: { text: string }) {
  * сохраняет естественный перенос на 2+ строки внутри `line-clamp-2` и жёстко
  * ограничивает число сетевых инлайн-ссылок на сниппет.
  */
-export function InlineEntityText({ text, passive = false }: { text: string; passive?: boolean }) {
-  const limit = passive ? MAX_LIST_PASSIVE_ENTITY_LINKS : MAX_FEED_PREVIEW_ENTITY_LINKS;
+export function InlineEntityText({
+  text,
+  passive = false,
+  maxLinks,
+}: {
+  text: string;
+  passive?: boolean;
+  /** Явный потолок разворачиваемых ссылок (по умолчанию 2 для списков, 3 для превью Ленты). */
+  maxLinks?: number;
+}) {
+  const limit =
+    maxLinks ?? (passive ? MAX_LIST_PASSIVE_ENTITY_LINKS : MAX_FEED_PREVIEW_ENTITY_LINKS);
   const tokens = useMemo(() => parseEntityTokens(text), [text]);
   const allowedKeys = useMemo(() => collectAllowedEntityKeys(text, limit), [text, limit]);
 

@@ -40,6 +40,13 @@ export function useRichChatEntityMentions({
     setEntityActive(0);
   }, [entityHit?.query]);
 
+  // Сбрасываем подавление по Escape, как только пользователь стёр триггер или сменил его позицию.
+  useEffect(() => {
+    if (dismissedEntityStart !== null && entityHit?.start !== dismissedEntityStart) {
+      setDismissedEntityStart(null);
+    }
+  }, [entityHit?.start, dismissedEntityStart]);
+
   const liveRef = useRef({ entityHit, entityFlat: entitySearch.flat });
   liveRef.current = { entityHit, entityFlat: entitySearch.flat };
 
