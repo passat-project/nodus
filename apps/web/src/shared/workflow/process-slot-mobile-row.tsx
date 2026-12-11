@@ -1,9 +1,9 @@
-import { CircleSlash, Loader2 } from 'lucide-react';
+import { Loader2, Lock } from 'lucide-react';
 import { cn } from '@nodus/ui/lib/utils';
 
 import type { ProcessSlotItem } from './process-button-slot.js';
 
-/** Строка мобильной шторки действий слота процесса (#1283). */
+/** Строка мобильной шторки действий слота процесса (#1283, единый замочек #1441). */
 export function MobileSlotSheetRow({
   item,
   onClose,
@@ -28,6 +28,12 @@ export function MobileSlotSheetRow({
           className="size-4 shrink-0 animate-spin text-muted-foreground"
           strokeWidth={1.75}
         />
+      ) : item.blocked ? (
+        <Lock
+          data-slot-row-lock=""
+          className="size-4 shrink-0 text-muted-foreground"
+          strokeWidth={1.75}
+        />
       ) : (
         <span className="shrink-0 text-muted-foreground">{item.icon}</span>
       )}
@@ -36,9 +42,8 @@ export function MobileSlotSheetRow({
           {item.name}
         </span>
         {reasons ? (
-          <span className="mt-0.5 flex items-center gap-1 text-xs font-normal text-muted-foreground">
-            <CircleSlash className="size-3 shrink-0 text-danger" strokeWidth={1.75} aria-hidden />
-            <span className="truncate">{reasons}</span>
+          <span className="mt-0.5 block truncate text-xs font-normal text-muted-foreground">
+            {reasons}
           </span>
         ) : null}
       </span>

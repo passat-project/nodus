@@ -50,13 +50,13 @@ export {
 import { workflowActorRoleSchema } from './workflow-roles.js';
 
 /** Поля сущности, которые могут требовать гейты `fields_required` (DoR/DoD).
- *  Реестр полей — словарь категории: адаптер отдаёт заполненность по имени. */
+ *  Реестр полей — словарь категории: адаптер отдаёт заполненность по имени.
+ *  Текст итога задачи проверяется отдельным валидатором `result_present` (#1441). */
 export const workflowRequirableFieldSchema = z.enum([
   'description',
   'deadline',
   'assignee',
   'plannedMinutes',
-  'result',
   /** Поля письма (#463): заполненность отдаёт адаптер письма. */
   'resolution',
   'executor',
@@ -67,10 +67,10 @@ export const workflowRequirableFieldSchema = z.enum([
   'endDate',
 ]);
 
-/** Требуемые поля гейта «Заполнены поля» по категории (#463, #856): чужое —
+/** Требуемые поля гейта «Заполнены поля» по категории (#463, #856, #1441): чужое —
  *  `gate_field_not_in_category`. */
 export const WORKFLOW_REQUIRABLE_FIELDS_BY_CATEGORY = {
-  task: ['description', 'deadline', 'assignee', 'plannedMinutes', 'result'],
+  task: ['description', 'deadline', 'assignee', 'plannedMinutes'],
   letter: ['resolution', 'executor', 'deadline', 'project', 'readers', 'addressee'],
   project: ['description', 'endDate'],
 } as const satisfies Record<

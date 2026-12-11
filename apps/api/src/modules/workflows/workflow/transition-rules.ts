@@ -129,7 +129,6 @@ function missingFields(fields: WorkflowFieldKey[], facts: WorkflowGateFacts): Wo
     deadline: facts.deadline !== null,
     assignee: facts.assigneeId !== null,
     plannedMinutes: facts.plannedMinutes !== null,
-    result: facts.hasResult,
     resolution: extra.resolution ?? false,
     executor: extra.executor ?? false,
     project: extra.project ?? false,

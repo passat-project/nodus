@@ -77,8 +77,8 @@ describe('transition-rules: правки правил кнопки (#378)', () =
   it('поля: по умолчанию описание; последнее поле не снимается', () => {
     const withFields = toggleValidator(base, 'fields_required');
     expect(validatorOf(withFields, 'fields_required')?.fields).toEqual(['description']);
-    const two = toggleField(withFields, 'result');
-    expect(validatorOf(two, 'fields_required')?.fields).toEqual(['description', 'result']);
+    const two = toggleField(withFields, 'deadline');
+    expect(validatorOf(two, 'fields_required')?.fields).toEqual(['description', 'deadline']);
     expect(toggleField(withFields, 'description')).toBe(withFields);
   });
 

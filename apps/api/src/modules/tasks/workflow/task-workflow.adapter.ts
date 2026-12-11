@@ -37,7 +37,7 @@ import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
-import { actorRoles, audienceIds } from '../access/task-access.js';
+import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
 import { TaskDeciders } from '../access/task-deciders.service.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { TaskFactsRepository } from '../tasks/task-facts.repository.js';
@@ -145,6 +145,7 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
     const projectRoles = task.projectId
       ? new Set((await this.projects.rolesIn(actor.id, [task.projectId], tx))[task.projectId] ?? [])
       : new Set<ProjectRole>();
+    const access = taskAccess(roles, actor.permissions);
     return {
       workflowId: task.workflowId,
       typeId: task.typeId,
@@ -153,6 +154,11 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
       bypassConditions: actor.permissions.includes(Permission.TASK_MANAGE_ANY),
       canOverrideGates: actor.permissions.includes(Permission.TASK_OVERRIDE_GATE),
       actsWithoutConditions: roles.has('creator') || roles.has('assignee'),
+      windowAccess: {
+        canEdit: access.canEdit,
+        canLogTime: access.canLogTime,
+        canCheck: access.canCheck,
+      },
       ...(deciderContext
         ? {
             deciderFacts: deciderContext.facts,

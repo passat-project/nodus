@@ -104,8 +104,15 @@ export async function runKanbanTransition(
 ): Promise<void> {
   const detail = await ctx.loadDetail(taskId);
   const route = routeTransition(transition, detail.access);
+  // Возврат в статус с завершённым коллективным сбором открывает выбор участников (#434, #1441).
+  const pressReturn = Boolean(
+    detail.press?.completed &&
+    detail.press.entries.length > 0 &&
+    transition.toStageId === detail.press.stageId,
+  );
   const needsWindow =
     route === 'window' ||
+    pressReturn ||
     Boolean(transition.form?.enabled) ||
     (transition.stepInputs?.length ?? 0) > 0;
   if (needsWindow) {

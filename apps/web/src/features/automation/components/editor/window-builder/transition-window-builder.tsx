@@ -291,7 +291,7 @@ function TransitionFooter({
       .map((item) => (item as { key: string }).key),
   );
   const gateOnly = (validatorOf(transition.rules, 'fields_required')?.fields ?? []).filter(
-    (key) => !configured.has(key) && key !== 'result',
+    (key) => !configured.has(key),
   );
   if (gateOnly.length === 0) return null;
   return (

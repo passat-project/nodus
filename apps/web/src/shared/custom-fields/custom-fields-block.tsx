@@ -50,6 +50,7 @@ export function CustomFieldsBlock({
   formulas,
   locks,
   readOnlyKeys,
+  requiredKeys,
   title,
   className,
   heading,
@@ -73,6 +74,8 @@ export function CustomFieldsBlock({
   locks?: readonly TaskFieldLock[];
   /** Поля «только чтение» на текущем статусе маршрута (без возможности обхода, #557). */
   readOnlyKeys?: readonly string[];
+  /** Ключи (`cf.<uuid>`) обязательных полей записи из настроек типа — показывают `*` (#1441). */
+  requiredKeys?: readonly string[];
   /** Заголовок группы по умолчанию: у записей — канонический «Атрибуты».
    *  Если передан `heading`, он заменяет и заголовок, и счётчик. */
   title?: string;
@@ -160,6 +163,7 @@ export function CustomFieldsBlock({
               key={definition.id}
               icon={<CustomFieldTypeIcon type={definition.type} className="size-3.5" />}
               label={definition.name}
+              required={requiredKeys?.includes(fieldKey)}
               labelAddon={labelAddon}
               hint={definition.hint}
               hintId={hintId}

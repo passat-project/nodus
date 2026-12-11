@@ -55,4 +55,68 @@ describe('ConditionsList: формулировки условий окна пе�
 
     expect(screen.getByText('Чек-лист выполнен не полностью · 2 из 5')).toBeTruthy();
   });
+
+  it('скрывает условия, исправимые в форме окна (fixable: true), оставляя только внешние блокеры (#1441)', () => {
+    const { container } = render(
+      <ConditionsList
+        lines={[
+          { validator: { kind: 'result_present' }, ok: false, fixable: true },
+          {
+            validator: { kind: 'fields_required', fields: ['deadline'] },
+            ok: false,
+            fixable: true,
+            missingFields: ['deadline'],
+          },
+        ]}
+        gate={{ task: TASK, definitions: [] }}
+      />,
+    );
+    expect(container.firstChild).toBeNull();
+  });
+
+  it('показывает живые missingFields, счётчик файлов и две проверки records без склейки (#1441)', () => {
+    render(
+      <ConditionsList
+        lines={[
+          {
+            validator: { kind: 'fields_required', fields: ['description', 'deadline'] },
+            ok: false,
+            fixable: false,
+            missingFields: ['deadline'],
+            reason: { kind: 'fields_required', fields: ['description', 'deadline'] },
+          },
+          {
+            validator: { kind: 'result_files', min: 2 },
+            ok: false,
+            fixable: false,
+            attachmentCount: 1,
+            reason: { kind: 'result_files', count: 0, min: 2 },
+          },
+          {
+            validator: {
+              kind: 'records',
+              title: 'Акт подписан',
+              query: { subject: { kind: 'subtasks' }, where: [], quantifier: 'all' },
+            },
+            ok: true,
+            fixable: false,
+          },
+          {
+            validator: {
+              kind: 'records',
+              title: 'Смета согласована',
+              query: { subject: { kind: 'subtasks' }, where: [], quantifier: 'all' },
+            },
+            ok: false,
+            fixable: false,
+            reason: { kind: 'records', title: 'Смета согласована' },
+          },
+        ]}
+        gate={{ task: TASK, definitions: [] }}
+      />,
+    );
+    expect(screen.getByText('Нет файлов итога · 1 из 2')).toBeTruthy();
+    expect(screen.getByText('Смета согласована')).toBeTruthy();
+    expect(screen.getByText('Проверка по записям пройдена')).toBeTruthy();
+  });
 });

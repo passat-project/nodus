@@ -1,5 +1,5 @@
 import { Fragment, useState } from 'react';
-import { Check, Loader2, MoreHorizontal, X } from 'lucide-react';
+import { Check, Loader2, Lock, MoreHorizontal, X } from 'lucide-react';
 import type { TaskDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -156,12 +156,16 @@ export function MobileTaskActionBar({
               }
               onClick={primaryItem.onSelect}
               className={cn(
-                'inline-flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-primary px-3.5 text-sm font-medium text-primary-foreground transition-colors active:bg-primary-hover',
-                primaryItem.blocked && 'opacity-50',
+                'inline-flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl px-3.5 text-sm font-medium transition-colors',
+                primaryItem.blocked
+                  ? 'border border-border/80 bg-muted/40 text-muted-foreground active:bg-muted/70'
+                  : 'bg-primary text-primary-foreground active:bg-primary-hover',
               )}
             >
               {primaryItem.running ? (
                 <Loader2 className="size-4 shrink-0 animate-spin" strokeWidth={1.75} />
+              ) : primaryItem.blocked ? (
+                <Lock data-mobile-primary-lock="" className="size-4 shrink-0" strokeWidth={1.75} />
               ) : (
                 primaryItem.icon
               )}

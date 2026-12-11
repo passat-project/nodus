@@ -1,10 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  splitTransitionBlockers,
   ui,
   type AuthUser,
   type TaskListItem,
   type TaskPrimaryAction,
   type TransitionBlockReason,
+  type TransitionWindowAccess,
   type WorkflowAction,
   type WorkflowTransition,
 } from '@nodus/contracts';
@@ -16,6 +18,13 @@ import {
   type WorkflowEnginePort,
 } from '../../workflows/ports/workflow-engine.port.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
+
+/** Права по умолчанию при вызове без контекста прав: все гейты считаются внешними. */
+const NO_WINDOW_ACCESS: TransitionWindowAccess = {
+  canEdit: false,
+  canLogTime: false,
+  canCheck: false,
+};
 
 /** Короткая текстовая причина блокировки для тултипа главной кнопки на карточке (#438). */
 function blockReasonText(reason: TransitionBlockReason | undefined): string | null {
@@ -40,33 +49,55 @@ function blockReasonText(reason: TransitionBlockReason | undefined): string | nu
       return reason.title ?? gate.formula;
     case 'decider_vacant':
       return gate.decider_vacant;
+    case 'scheme_milestone':
+      return reason.title ?? gate.scheme_milestone;
     default:
       return ui.tasks.transitionBlocked;
   }
 }
 
+/** Объединяет все уникальные тексты внешних причин блокировки для тултипа (#1441). */
+function blockReasonsText(reasons: readonly TransitionBlockReason[]): string | null {
+  if (reasons.length === 0) return null;
+  const texts = [
+    ...new Set(
+      reasons
+        .map((reason) => blockReasonText(reason))
+        .filter((text): text is string => Boolean(text)),
+    ),
+  ];
+  return texts.length > 0 ? texts.join('; ') : null;
+}
+
 /** Приоритет выбора кнопки на карточке: сначала `primary`, затем `button`, затем `menu`;
- *  среди равных по `display` — незаблокированная выше заблокированной. */
+ *  среди равных по `display` — без внешних блокеров выше заблокированной, затем мгновенная выше окна (#1441). */
 function pickBest<T extends { display: string; blockedBy: readonly TransitionBlockReason[] }>(
   items: readonly T[],
+  access: TransitionWindowAccess,
 ): T | undefined {
   if (items.length === 0) return undefined;
   const rank = (display: string) => (display === 'primary' ? 0 : display === 'button' ? 1 : 2);
+  const externalCount = (item: T) =>
+    splitTransitionBlockers(item.blockedBy, access).external.length;
   return [...items].sort((a, b) => {
     const r = rank(a.display) - rank(b.display);
     if (r !== 0) return r;
+    const ea = externalCount(a) > 0 ? 1 : 0;
+    const eb = externalCount(b) > 0 ? 1 : 0;
+    if (ea !== eb) return ea - eb;
     const ba = a.blockedBy.length > 0 ? 1 : 0;
     const bb = b.blockedBy.length > 0 ? 1 : 0;
     return ba - bb;
   })[0];
 }
 
-/** Выбирает одну главную кнопку-действие для карточки канбана (#438, #1360). */
+/** Выбирает одну главную кнопку-действие для карточки канбана (#438, #1360, #1441). */
 export function selectPrimaryAction(
   transitions: readonly WorkflowTransition[],
   actions: readonly WorkflowAction[],
   pressTransitionIds: ReadonlySet<string> = new Set(),
   activePress?: WorkflowActivePress | null,
+  windowAccess: TransitionWindowAccess = NO_WINDOW_ACCESS,
 ): TaskPrimaryAction | null {
   // 1. Активный открытый раунд коллективного нажатия на текущей стадии (#1360):
   //    отдаётся и когда актор может проголосовать сейчас, и когда он уже нажал
@@ -119,17 +150,23 @@ export function selectPrimaryAction(
 
   // 2. Переход с назначением «действие» (`intent === 'action'`).
   const actionTransitions = transitions.filter((t) => (t.intent ?? 'action') === 'action');
-  const bestTransition = pickBest(actionTransitions);
+  const bestTransition = pickBest(actionTransitions, windowAccess);
   if (bestTransition) {
+    const { windowFixable, external } = splitTransitionBlockers(
+      bestTransition.blockedBy,
+      windowAccess,
+    );
     const needsForm =
-      Boolean(bestTransition.form?.enabled) || (bestTransition.stepInputs?.length ?? 0) > 0;
+      Boolean(bestTransition.form?.enabled) ||
+      (bestTransition.stepInputs?.length ?? 0) > 0 ||
+      windowFixable.length > 0;
     return {
       kind: 'transition',
       id: bestTransition.id,
       name: bestTransition.name,
       needsForm,
-      blocked: bestTransition.blockedBy.length > 0,
-      blockedReason: blockReasonText(bestTransition.blockedBy[0]),
+      blocked: external.length > 0,
+      blockedReason: blockReasonsText(external),
       hasMore,
       toStageState: bestTransition.toStageState,
       toStageOutcome: bestTransition.toStageOutcome,
@@ -138,16 +175,20 @@ export function selectPrimaryAction(
 
   // 3. Действие без смены статуса с назначением «действие» (`intent === 'action'`).
   const actionButtons = actions.filter((a) => (a.intent ?? 'service') === 'action');
-  const bestAction = pickBest(actionButtons);
+  const bestAction = pickBest(actionButtons, windowAccess);
   if (bestAction) {
-    const needsForm = Boolean(bestAction.form?.enabled) || (bestAction.stepInputs?.length ?? 0) > 0;
+    const { windowFixable, external } = splitTransitionBlockers(bestAction.blockedBy, windowAccess);
+    const needsForm =
+      Boolean(bestAction.form?.enabled) ||
+      (bestAction.stepInputs?.length ?? 0) > 0 ||
+      windowFixable.length > 0;
     return {
       kind: 'action',
       id: bestAction.id,
       name: bestAction.name,
       needsForm,
-      blocked: bestAction.blockedBy.length > 0,
-      blockedReason: blockReasonText(bestAction.blockedBy[0]),
+      blocked: external.length > 0,
+      blockedReason: blockReasonsText(external),
       hasMore,
     };
   }
@@ -193,6 +234,7 @@ export class TaskPrimaryActionService {
                 bundle.actions,
                 bundle.pressTransitionIds,
                 bundle.activePress,
+                bundle.windowAccess,
               )
             : null,
         };
@@ -218,6 +260,7 @@ export class TaskPrimaryActionService {
                   bundle.actions,
                   bundle.pressTransitionIds,
                   bundle.activePress,
+                  bundle.windowAccess,
                 )
               : null,
           );

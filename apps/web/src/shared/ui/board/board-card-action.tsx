@@ -143,7 +143,7 @@ export function BoardCardAction({
   const buttonTone =
     primary.blocked || isWaitingPress
       ? cn(
-          'border border-border/80 bg-muted/40 text-muted-foreground hover:bg-muted/70',
+          'border border-border/80 bg-muted/40 text-muted-foreground hover:bg-muted/70 hover:text-foreground',
           isSplit && 'border-r-0',
         )
       : isMyPressed
@@ -180,6 +180,8 @@ export function BoardCardAction({
     >
       {press ? (
         <PressRing pressed={press.pressed} total={press.total} className="size-[0.8rem] shrink-0" />
+      ) : primary.blocked ? (
+        <Lock data-card-primary-lock="" className="size-[0.8rem] shrink-0" strokeWidth={2} />
       ) : (
         <Icon className="size-[0.8rem] shrink-0" strokeWidth={2} />
       )}
@@ -191,9 +193,6 @@ export function BoardCardAction({
         >
           {press.pressed}/{press.total}
         </span>
-      ) : null}
-      {primary.blocked ? (
-        <Lock data-card-primary-lock="" className="size-[0.75rem] shrink-0" strokeWidth={2} />
       ) : null}
     </button>
   );

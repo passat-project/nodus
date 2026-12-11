@@ -75,6 +75,22 @@ const TRANSITIONS: WorkflowTransition[] = [
     toStageOutcome: 'cancelled',
     display: 'menu',
     intent: 'service',
+    blockedBy: [{ kind: 'no_open_subtasks', count: 1 }],
+    canOverride: false,
+    validators: [],
+    form: null,
+  },
+  {
+    id: '10000000-0000-4000-8000-000000000004',
+    name: 'Списать и сдать',
+    toStageId: '20000000-0000-4000-8000-000000000004',
+    toStageName: 'На проверке',
+    toStageColor: 'info',
+    toStageState: 'done',
+    toStageOutcome: null,
+    toStageOrder: 4,
+    display: 'button',
+    intent: 'action',
     blockedBy: [{ kind: 'time_logged' }],
     canOverride: false,
     validators: [],
@@ -125,9 +141,10 @@ describe('KanbanCardMoreMenu (#438)', () => {
     expect(screen.queryByText('Согласовать')).toBeNull();
     expect(screen.getByText('Напомнить')).toBeTruthy();
     expect(screen.getByText('Отменить')).toBeTruthy();
-    // Причина блокировки не выводится текстом в строке — только замочек с тултипом.
-    expect(screen.queryByText(ui.tasks.gate.time_logged, { exact: false })).toBeNull();
-    expect(document.querySelector('[data-card-more-lock]')).toBeTruthy();
+    // Причина внешнего блокера не выводится текстом в строке — только замочек слева с тултипом.
+    // Переход с вводным условием (`time_logged`) замочек не получает (#1441).
+    expect(screen.queryByText(ui.tasks.gate.no_open_subtasks, { exact: false })).toBeNull();
+    expect(document.querySelectorAll('[data-card-more-lock]').length).toBe(1);
 
     fireEvent.click(rejectItem);
     await waitFor(() => expect(onSelect).toHaveBeenCalledTimes(1));

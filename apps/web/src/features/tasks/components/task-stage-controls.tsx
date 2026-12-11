@@ -1,7 +1,7 @@
 ﻿import { lazy, Suspense, useState } from 'react';
-import { Check, ChevronDown, Workflow, Zap } from 'lucide-react';
+import { Check, ChevronDown, Lock, Workflow, Zap } from 'lucide-react';
 import type { TaskDetail, WorkflowAction, WorkflowTransition } from '@nodus/contracts';
-import { isFinalState, ui } from '@nodus/contracts';
+import { isFinalState, splitTransitionBlockers, ui } from '@nodus/contracts';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -143,14 +143,15 @@ export function TaskActionBar({
     : orderedActions;
 
   const actionItem = (action: WorkflowAction): ProcessSlotItem => {
-    const blocked = action.blockedBy.length > 0;
+    const { external } = splitTransitionBlockers(action.blockedBy, task.access);
+    const blocked = external.length > 0;
     return {
       id: action.id,
       name: action.name,
       icon: <Zap className="size-4 shrink-0" strokeWidth={1.75} />,
       blocked,
       ...(blocked
-        ? { blockedText: `${ui.tasks.processBlockedMissing} ${gateReasonsText(action.blockedBy)}` }
+        ? { blockedText: `${ui.tasks.processBlockedMissing} ${gateReasonsText(external)}` }
         : {}),
       running: actionRunner.runningId === action.id,
       title: action.form ? `${action.name} — ${ui.tasks.actionOpensWindow}` : action.name,
@@ -189,7 +190,9 @@ export function TaskActionBar({
       }
       return null;
     }
-    const blocked = t.blockedBy.length > 0;
+    // Внешними считаются только блокеры, которые текущий актор не может закрыть в окне (#1441).
+    const { external } = splitTransitionBlockers(t.blockedBy, task.access);
+    const blocked = external.length > 0;
     const Icon = transitionIcon(t);
     return {
       id: t.id,
@@ -197,7 +200,7 @@ export function TaskActionBar({
       icon: <Icon className="size-4 shrink-0" strokeWidth={1.75} />,
       blocked,
       ...(blocked
-        ? { blockedText: `${ui.tasks.processBlockedMissing} ${gateReasonsText(t.blockedBy)}` }
+        ? { blockedText: `${ui.tasks.processBlockedMissing} ${gateReasonsText(external)}` }
         : {}),
       running: runner.runningId === t.id,
       title: `${t.name}: ${t.toStageName}`,
@@ -323,17 +326,28 @@ export function TaskStageField({
           </DropdownMenuItem>
           {shown?.map((t) => {
             const color = t.toStageColor;
+            const { external } = splitTransitionBlockers(t.blockedBy, task.access);
+            const blocked = external.length > 0;
             return (
               <DropdownMenuItem
                 key={t.id}
-                className={cn(t.blockedBy.length > 0 && 'opacity-50')}
-                title={t.blockedBy.length > 0 ? gateReasonsText(t.blockedBy) : undefined}
+                data-blocked={blocked || undefined}
+                className={cn(blocked && 'text-muted-foreground')}
+                title={
+                  blocked
+                    ? `${ui.tasks.processBlockedMissing} ${gateReasonsText(external)}`
+                    : undefined
+                }
                 onSelect={() => runner.run(t)}
               >
-                <span
-                  aria-hidden
-                  className={cn('size-2 shrink-0 rounded-full', stageTone[color].dot)}
-                />
+                {blocked ? (
+                  <Lock className="size-[0.8rem] shrink-0 text-muted-foreground" strokeWidth={2} />
+                ) : (
+                  <span
+                    aria-hidden
+                    className={cn('size-2 shrink-0 rounded-full', stageTone[color].dot)}
+                  />
+                )}
                 <span className="truncate">{t.toStageName}</span>
               </DropdownMenuItem>
             );

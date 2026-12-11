@@ -96,6 +96,33 @@ describe('runKanbanTransition (#438)', () => {
     });
     expect(refresh).toHaveBeenCalledWith('task-1');
   });
+
+  it('открывает окно при возврате в стадию с завершённым коллективным сбором (pressReturn, #1441)', async () => {
+    const detailWithPress = {
+      ...DETAIL,
+      press: {
+        stageId: 'st-2',
+        completed: true,
+        entries: [{ userId: 'u1', displayName: 'Иван', state: 'pressed' }],
+      },
+    } as unknown as TaskDetail;
+    const transition = baseTransition({ toStageId: 'st-2', form: null, blockedBy: [] });
+    const openWindow = vi.fn();
+
+    await runKanbanTransition('task-1', transition, {
+      loadDetail: vi.fn().mockResolvedValue(detailWithPress),
+      openWindow,
+      openBlockedDialog: vi.fn(),
+      refresh: vi.fn(),
+    });
+
+    expect(openWindow).toHaveBeenCalledWith({
+      kind: 'transition',
+      task: detailWithPress,
+      transition,
+    });
+    expect(apiMock).not.toHaveBeenCalled();
+  });
 });
 
 describe('runKanbanStageMove (DnD по колонкам, #438)', () => {

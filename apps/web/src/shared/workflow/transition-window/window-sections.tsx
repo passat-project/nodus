@@ -76,6 +76,8 @@ export interface WindowSectionApi {
   renderSection?: RenderWindowSection;
   /** Ключи, которые кнопка закрепит после нажатия, и её название (#496). */
   lockKeys?: readonly string[];
+  /** Ключи обязательных полей гейта `fields_required` — помечаются `*` (#1441). */
+  requiredFieldKeys?: ReadonlySet<string>;
   transitionName?: string;
 }
 
@@ -127,6 +129,7 @@ export function WindowSection({
           setFields={api.setFields}
           disabled={api.disabled}
           lockKeys={api.lockKeys}
+          requiredFieldKeys={api.requiredFieldKeys}
           transitionName={api.transitionName}
         />
       );
