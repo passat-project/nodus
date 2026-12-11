@@ -1,0 +1,138 @@
+/// Поисковая проекция портала (#952): одна строка = один источник (задача,
+/// письмо, сообщение, проект, сотрудник). Заполняется провайдерами модулей
+/// через outbox-события; ядро `search` — единственный читатель.
+///
+/// tsvector — НЕ колонка: выражение `search_tsv(title, body, keywords)` в
+/// expression-GIN (миграция `20261201120000_search_core`), поэтому Prisma его
+/// не описывает. Запрос обязан использовать ту же функцию — иначе индекс не
+/// применится. Точные ноги (номер/рег. номер/шифр) — выраженные btree по
+/// `payload->>'…'`, их Prisma тоже не описывает. Partial-индекс `search_documents_msg_conv_idx`
+/// для быстрого отбора бесед в `search:embed-backfill` создан в `20261208120000_search_chunks_chat_episodes` (#1269).
+/// Заморожено после P0 (#952 §8).
+model SearchDocument {
+  /// task | letter | message | project | employee | kb_page (closed set, contracts).
+  sourceType        String   @map("source_type")
+  sourceId          String   @map("source_id") @db.Uuid
+  title             String   @default("")
+  body              String   @default("")
+  keywords          String   @default("")
+  projectId         String?  @map("project_id") @db.Uuid
+  /// ID базы знаний для строк `kb_page` (nullable для прочих источников, #1208).
+  spaceId           String?  @map("space_id") @db.Uuid
+  conversationId    String?  @map("conversation_id") @db.Uuid
+  counterpartyId    String?  @map("counterparty_id") @db.Uuid
+  authorId          String?  @map("author_id") @db.Uuid
+  /// Постановщик + ответственный + участники (задача) / участники + адресат +
+  /// регистратор (письмо); у сообщений доступ по беседе, массив пуст.
+  participantIds    String[] @default([]) @map("participant_ids") @db.Uuid
+  /// ID вложений источника для постраничной ноги поиска по `file_text_pages` (#1246).
+  /// Для конфиденциальных писем всегда пуст (ADR-0050: приватность at rest).
+  attachmentFileIds String[] @default([]) @map("attachment_file_ids") @db.Uuid
+  /// Конфиденциальная задача/письмо: вне прямого участия не видна (#461).
+  confidential      Boolean  @default(false)
+  /// Письмо зарегистрировано (Новые видят только регистраторы).
+  registered        Boolean  @default(true)
+  /// portal | project | conversation | task | letter | kb — формула видимости.
+  aclKind           String   @map("acl_kind")
+  /// Точные ключи источника: number, regNumber, code, seq, threadRootId…
+  payload           Json     @default("{}")
+  /// Дата создания источника (не правки): сортировка newest и фильтр периода.
+  sourceCreatedAt   DateTime @map("source_created_at") @db.Timestamptz()
+  /// Версия источника: идемпотентный upsert отбрасывает устаревшие события.
+  sourceUpdatedAt   DateTime @map("source_updated_at") @db.Timestamptz()
+  indexedAt         DateTime @default(now()) @map("indexed_at") @db.Timestamptz()
+
+  @@id([sourceType, sourceId])
+  @@index([sourceCreatedAt(sort: Desc), sourceType, sourceId], map: "search_documents_created_idx")
+  @@index([sourceType, sourceUpdatedAt, sourceId], map: "search_documents_scan_idx")
+  @@index([projectId], map: "search_documents_project_id_idx")
+  @@index([spaceId], map: "search_documents_space_id_idx")
+  @@index([conversationId], map: "search_documents_conversation_id_idx")
+  @@index([counterpartyId], map: "search_documents_counterparty_id_idx")
+  @@index([participantIds], type: Gin, map: "search_documents_participant_ids_gin")
+  @@index([attachmentFileIds], type: Gin, map: "search_documents_attachment_file_ids_gin")
+  /// Триграммы — только по title (короткое поле; на body индекс неэффективен).
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "search_documents_title_trgm")
+  @@map("search_documents")
+}
+
+/// Единая таблица векторных чанков `search_chunks` (#1251, #1264, #1269, ADR-0062).
+/// Общая для `Ctrl+K` (#1252), RAG Базы знаний (#1209) и ИИ-ассистента (#889).
+/// Expression-индекс `search_chunks_identity_uidx`, partial `search_chunks_file_idx` созданы в
+/// `20261207120000_search_chunks_pgvector`; переход на `halfvec(1024)` (`halfvec_cosine_ops`) и
+/// partial HNSW-индекс `search_chunks_kb_embedding_hnsw_idx` — в `20261208100000_search_chunks_halfvec_and_kb_index`;
+/// `cluster_message_ids`, `conversation_id`, `thread_root_id`, `has_root_context` и partial-индексы
+/// `search_chunks_cluster_message_ids_gin_idx`, `search_chunks_chat_scope_idx`,
+/// `search_chunks_thread_root_idx` — в `20261208120000_search_chunks_chat_episodes`.
+model SearchChunk {
+  id                String                       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// task | letter | message | project | employee | kb_page.
+  sourceType        String                       @map("source_type")
+  sourceId          String                       @map("source_id") @db.Uuid
+  /// ID вложения, если чанк построен из `file_text_pages`; null для текста самой сущности.
+  fileId            String?                      @map("file_id") @db.Uuid
+  chunkIndex        Int                          @map("chunk_index")
+  /// Номер страницы PDF/скана (1-based) для бейджа `[стр. N]`.
+  page              Int?
+  /// Якорь заголовка статьи БЗ для переходов `/kb/pages/:id#<slug>` (#1209).
+  headingSlug       String?                      @map("heading_slug")
+  /// Цепочка заголовков статьи БЗ (`Раздел → Подраздел`).
+  headingPath       String?                      @map("heading_path")
+  /// Контекстная шапка (`[БЗ · ...]`, `[Письмо №... · Файл.pdf · стр. N/M]`, `[Чат · ...]`).
+  contextPrefix     String                       @default("") @map("context_prefix")
+  /// Чистый текст чанка (для превью и кросс-энкодера реранкера).
+  content           String
+  /// SHA-256 от `context_prefix + "\n" + content` для инкрементального пересчёта.
+  contentSha256     String                       @map("content_sha256") @db.Char(64)
+  /// Имя модели эмбеддингов (контроль совместимости при смене модели).
+  embeddingModel    String                       @map("embedding_model")
+  /// L2-нормализованный Matryoshka-вектор размерности 1024 в формате `halfvec(1024)` (float16, `pgvector` 0.8.7).
+  embedding         Unsupported("halfvec(1024)")
+  /// Упорядоченный список ID сообщений чата, склеенных в чанк эпизода/треда (#1269); пуст для остальных источников.
+  clusterMessageIds String[]                     @default([]) @map("cluster_message_ids") @db.Uuid
+  /// ID беседы для чанков `source_type = 'message'` (обслуживание и ADR-0050 без `JOIN search_documents`, #1269).
+  conversationId    String?                      @map("conversation_id") @db.Uuid
+  /// ID корня треда для текстовых чанков тредов (`null` для основной ленты и прочих источников, #1269).
+  threadRootId      String?                      @map("thread_root_id") @db.Uuid
+  /// `true` строго у 0-го чанка треда с контекстной выдержкой корня (`rootSnippet`) для точечной очистки при правке корня (#1269).
+  hasRootContext    Boolean                      @default(false) @map("has_root_context")
+  updatedAt         DateTime                     @default(now()) @map("updated_at") @db.Timestamptz()
+
+  @@index([sourceType, sourceId], map: "search_chunks_source_idx")
+  @@map("search_chunks")
+}
+
+/// Водяной знак завершённого полного бэкфилла эпизодов и тредов беседы чата под конкретную модель (#1269).
+model SearchChatBackfillState {
+  conversationId String   @id @map("conversation_id") @db.Uuid
+  embeddingModel String   @map("embedding_model")
+  completedAt    DateTime @default(now()) @map("completed_at") @db.Timestamptz()
+
+  @@map("search_chat_backfill_state")
+}
+
+/// Аналитика поиска (#952, Р13): один заход на `GET /search`. Пишется
+/// best-effort после ответа (ошибка записи не ломает выдачу); клики и экран
+/// аналитики — отдельная задача (нужен queryId + мутация). Текст запроса —
+/// персонально чувствительный: доступа из UI нет, хранение 90 дней, чистка
+/// вручную по README модуля.
+model SearchQuery {
+  id          String    @id @default(uuid()) @db.Uuid
+  actorId     String    @map("actor_id") @db.Uuid
+  query       String
+  types       String[]  @default([])
+  projectId   String?   @map("project_id") @db.Uuid
+  periodFrom  DateTime? @map("period_from") @db.Date
+  periodTo    DateTime? @map("period_to") @db.Date
+  /// total ответа (с учётом потолка счёта) — сигнал «слишком общий запрос».
+  resultCount Int       @map("result_count")
+  tookMs      Int       @map("took_ms")
+  /// Режим поиска (#1252): `instant` | `semantic`.
+  mode        String    @default("instant")
+  /// stopwords | index_empty — подсказка ответа (null — обычная выдача).
+  hint        String?
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  @@index([createdAt(sort: Desc)], map: "search_queries_created_idx")
+  @@map("search_queries")
+}

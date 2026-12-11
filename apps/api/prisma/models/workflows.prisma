@@ -1,0 +1,508 @@
+// ===== Модуль tasks (issue #37, эпик M4 #49; ADR-0008, ADR-0020) =====
+// Системные константы (kind, systemState, role, method, source, priority,
+// color) — TEXT с проверкой zod-контрактами (I15: бизнес-списки — данные).
+// Пользователи и проекты — plain UUID без FK (I3). Порядковые ключи
+// (stage_order, sort_order) — fractional-index TEXT COLLATE "C" (байтовый
+// порядок; коллация задаётся в миграции — Prisma её не декларирует).
+
+/// Тип процесса — глобальный справочник (ADR-0020, ADR-0024): задача или
+/// письмо. code — стабильный ключ системного каталога (бутстрап модуля
+/// создаёт недостающее, не перезаписывает).
+model ProcessType {
+  id              String    @id @default(uuid()) @db.Uuid
+  code            String    @unique
+  name            String
+  /// Категория сущности (ADR-0024): task | letter. Неизменяема после
+  /// создания — от неё зависят карточка, реестры и адаптер движка.
+  category        String    @default("task")
+  /// Направление письма: incoming | outgoing; null у задач (CHECK в
+  /// миграции: (category = 'letter') = (direction IS NOT NULL)).
+  direction       String?
+  /// УСТАРЕЛО (#428): узлы дерева проекта — сущность модуля проектов
+  /// (ADR-0030), флаг не читается; колонка снимается contract-chore #439.
+  structural      Boolean   @default(false)
+  isSystem        Boolean   @default(false) @map("is_system")
+  /// Значок-ключ закрытого реестра contracts (processTypeIconSchema, #378).
+  icon            String    @default("square-check")
+  /// Тон плитки-значка (stageColorSchema).
+  color           String    @default("neutral")
+  description     String    @default("")
+  /// Доступен в экспресс-форме создания задач (#378).
+  creatable       Boolean   @default(true)
+  /// Правился руками (редактор): каталог «засев один раз» не трогает (#378).
+  customizedAt    DateTime? @map("customized_at") @db.Timestamptz()
+  /// Ревизия каталога, последняя применённая к типу (ADR-0021).
+  catalogRevision Int       @default(0) @map("catalog_revision")
+  sortOrder       Int       @default(0) @map("sort_order")
+  /// Конфигурация типа (#432, ADR-0024 п.5): состав карточки (`card`) и
+  /// доступ (`access`). Сохраняется сразу, публикации не требует; схема
+  /// `processTypeConfigSchema`, битый раздел читается как умолчание.
+  config          Json      @default("{}")
+  archivedAt      DateTime? @map("archived_at") @db.Timestamptz()
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  schemeEntries WorkflowSchemeEntry[]
+  taskTemplates TaskTemplate[]
+
+  @@map("process_types")
+}
+
+/// Шаблон задачи у типа процесса (#436, ADR-0037 п.6): раздел «Шаблоны» в
+/// настройке типа. Один шаблон используют несколько кнопок и веток — он
+/// описывает, ЧТО заполнить в создаваемой задаче (тип, название-формулу,
+/// поля, исполнителя, срок), а где и в каком режиме её создать, решает шаг
+/// «Создать задачи по шаблону» (`rules.steps`). Удаление — архивация: на
+/// шаблон ссылаются кнопки и ветки маршрутов.
+model TaskTemplate {
+  id          String    @id @default(uuid()) @db.Uuid
+  typeId      String    @map("type_id") @db.Uuid
+  /// Имя шаблона в разделе «Шаблоны» (не название создаваемой задачи).
+  name        String
+  /// Название создаваемой задачи — формула с подстановками (FormulaNode,
+  /// contracts `taskTemplateBodySchema`); считается по исходной записи.
+  title       Json
+  /// Описание создаваемой задачи — текст/формула того же вида, что название
+  /// (#463); null — описания нет.
+  description Json?
+  /// Поля шаблона (StepFieldWrite[]): срок, приоритет, значения атрибутов.
+  fields      Json      @default("[]")
+  /// Исполнитель (TaskTemplateAssignee) или null — постановщик.
+  assignee    Json?
+  /// Срок (StepValue) или null — без срока.
+  deadline    Json?
+  sortOrder   Int       @default(0) @map("sort_order")
+  /// Архив шаблона: ссылки кнопок и веток переживают удаление.
+  archivedAt  DateTime? @map("archived_at") @db.Timestamptz()
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  type ProcessType @relation(fields: [typeId], references: [id], onDelete: Cascade)
+
+  /// Раздел «Шаблоны» типа — порядок показа.
+  @@index([typeId, sortOrder])
+  @@map("task_templates")
+}
+
+/// Маршрут: стадии + переходы. kind: task (маршрут типа задачи) | letter
+/// (маршрут типа письма) | project (маршрут типа проекта, #856) | personal
+/// (личный «Мой план», ownerId; шаблон — isTemplate без владельца).
+/// Один личный маршрут на сотрудника — частичный unique в миграции.
+model Workflow {
+  id              String    @id @default(uuid()) @db.Uuid
+  /// Ключ системного каталога (null у личных экземпляров).
+  code            String?   @unique
+  name            String
+  kind            String
+  ownerId         String?   @map("owner_id") @db.Uuid
+  isSystem        Boolean   @default(false) @map("is_system")
+  isTemplate      Boolean   @default(false) @map("is_template")
+  /// Версия публикации (#378, ADR-0021): optimistic concurrency — публикация
+  /// сверяет baseVersion, конфликт → 409.
+  version         Int       @default(1)
+  publishedAt     DateTime? @map("published_at") @db.Timestamptz()
+  publishedById   String?   @map("published_by_id") @db.Uuid
+  /// Правился руками (редактор): каталог «засев один раз» не трогает (#378).
+  customizedAt    DateTime? @map("customized_at") @db.Timestamptz()
+  /// Ревизия каталога, последняя применённая к маршруту (ADR-0021).
+  catalogRevision Int       @default(0) @map("catalog_revision")
+  /// Раскладка холста редактора — общая для всех (#378 ред. 2, ADR-0022):
+  /// позиции статусов, точки подключения и положение подписей кнопок
+  /// (схема `workflowLayoutSchema`). Пусто — авторасстановка.
+  layout          Json      @default("{}")
+  /// Форма создания — окно узла «Создание» (#432): слоты и чипы. null —
+  /// форма по умолчанию (нынешняя экспресс-форма). Публикуется версией.
+  creation        Json?
+  /// Правила процесса (#448): опубликованный раздел документа `rules` —
+  /// «событие → условия → шаги» (схема `workflowRuleSchema`). Часть версии
+  /// маршрута, как форма создания: публикуется одним шагом, читается
+  /// обработчиками событий и журналом запусков.
+  rules           Json      @default("[]")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  stages        WorkflowStage[]
+  transitions   WorkflowTransition[]
+  actions       WorkflowAction[]
+  schemeEntries WorkflowSchemeEntry[]
+  ruleRuns      WorkflowRuleRun[]
+  ruleStates    WorkflowRuleState[]
+
+  @@index([kind, ownerId])
+  @@map("workflows")
+}
+
+/// Запуск правила (#448): журнал отвечает «почему не сработало». Один запуск
+/// на ключ (rule_id, record_id, event_id) — повтор события (at-least-once
+/// outbox) и повтор задания очереди не дают второго запуска.
+model WorkflowRuleRun {
+  id         String   @id @default(uuid()) @db.Uuid
+  workflowId String   @map("workflow_id") @db.Uuid
+  /// id правила из документа маршрута (строка, не uuid: редактор выдаёт
+  /// устойчивый ключ правила).
+  ruleId     String   @map("rule_id")
+  /// task | letter (проектные записи — #38/#856).
+  recordKind String   @map("record_kind")
+  recordId   String   @map("record_id") @db.Uuid
+  /// Событие-источник запуска: id строки `events`.
+  eventId    String   @map("event_id") @db.Uuid
+  /// done | skipped | failed (workflowRuleRunStatusSchema).
+  status     String
+  /// Почему не сработало или упало (workflowRuleRunReasonSchema) — null у done.
+  reason     Json?
+  /// Что сделали шаги: номер шага и затронутые записи (StepReportEntry[]).
+  report     Json     @default("[]")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@unique([ruleId, recordId, eventId])
+  @@index([workflowId, ruleId, createdAt(sort: Desc)])
+  @@map("workflow_rule_runs")
+}
+
+/// Состояние правила вне документа (#448): сбои подряд и автоотключение после
+/// `RULE_LIMITS.failuresToDisable`. Включение сбрасывает счётчик.
+model WorkflowRuleState {
+  workflowId String    @map("workflow_id") @db.Uuid
+  ruleId     String    @map("rule_id")
+  failures   Int       @default(0)
+  disabledAt DateTime? @map("disabled_at") @db.Timestamptz()
+
+  workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@id([workflowId, ruleId])
+  @@map("workflow_rule_states")
+}
+
+/// Стадия маршрута = колонка канбана. Удаление = архивация (I15): задачи и
+/// история ссылаются на стадию навсегда.
+model WorkflowStage {
+  id             String    @id @default(uuid()) @db.Uuid
+  workflowId     String    @map("workflow_id") @db.Uuid
+  /// Ключ стадии системного каталога (null у пользовательских).
+  code           String?
+  name           String
+  /// Тон палитры темы (stageColorSchema).
+  color          String
+  sortOrder      Int       @map("sort_order")
+  /// backlog | active | paused | done | closed (скрытая ось, ADR-0008);
+  /// фазы open / review (done = «Утверждение») / final — ADR-0020 доп. 2.
+  systemState    String    @map("system_state")
+  /// Итог закрытой стадии (#378, #430): success | cancelled | rejected;
+  /// только у этапа «Итог» (CHECK в миграции: (system_state = 'closed') = (outcome NOT NULL)).
+  outcome        String?
+  /// «Результат выдан» (#635, §11): с этого статуса результат работы считается
+  /// выданным, хотя работа ещё не закрыта. Ни одной отметки в маршруте —
+  /// «выдана» значит «закрыта успешно».
+  resultIssued   Boolean   @default(false) @map("result_issued")
+  /// Поля «только чтение» на этой стадии (#557, ADR-0037 п.4): список ключей полей (`deadline`, `cf.<uuid>`, ...).
+  readOnlyFields Json      @default("[]") @map("read_only_fields")
+  /// Ссылка на исходную стадию типа проекта у копии маршрута проекта (ADR-0065 п.9):
+  /// список проектов фильтрует и группирует проекты одного типа по этой связи.
+  sourceStageId  String?   @map("source_stage_id") @db.Uuid
+  /// Начальная стадия маршрута (новые задачи без колонки).
+  isInitial      Boolean   @default(false) @map("is_initial")
+  archivedAt     DateTime? @map("archived_at") @db.Timestamptz()
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  workflow        Workflow                @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  transitionsFrom WorkflowTransition[]    @relation("TransitionFrom")
+  transitionsTo   WorkflowTransition[]    @relation("TransitionTo")
+  actionStages    WorkflowAction[]        @relation("ActionStage")
+  placements      TaskPersonalPlacement[]
+
+  @@unique([workflowId, code])
+  @@index([workflowId, sortOrder])
+  @@index([sourceStageId])
+  @@map("workflow_stages")
+}
+
+/// Переход маршрута (кнопка). fromStageId null — «из любой стадии».
+/// rules — {conditions, validators, postFunctions} закрытого реестра
+/// contracts (workflowTransitionRulesSchema); неизвестный вид сервер отвергает.
+model WorkflowTransition {
+  id          String    @id @default(uuid()) @db.Uuid
+  workflowId  String    @map("workflow_id") @db.Uuid
+  code        String?
+  name        String
+  fromStageId String?   @map("from_stage_id") @db.Uuid
+  toStageId   String    @map("to_stage_id") @db.Uuid
+  /// Показ кнопки (#378): primary | button | menu.
+  display     String    @default("button")
+  /// Смысл кнопки (#430): action | service; служебные не попадают в «Мои действия».
+  intent      String    @default("action")
+  /// Удаление в редакторе = архивация: история и события ссылаются (#378).
+  archivedAt  DateTime? @map("archived_at") @db.Timestamptz()
+  sortOrder   Int       @default(0) @map("sort_order")
+  rules       Json      @default("{}")
+  /// Окно при нажатии (#380): часть документа маршрута, публикуется с ним.
+  form        Json      @default("{}")
+  /// Коллективное нажатие (#434): настройка «кнопку жмут несколько» или null.
+  press       Json?
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  workflow  Workflow       @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  fromStage WorkflowStage? @relation("TransitionFrom", fields: [fromStageId], references: [id], onDelete: Restrict)
+  toStage   WorkflowStage  @relation("TransitionTo", fields: [toStageId], references: [id], onDelete: Restrict)
+
+  @@unique([workflowId, code])
+  @@index([workflowId, fromStageId])
+  @@index([toStageId])
+  @@map("workflow_transitions")
+}
+
+/// Схема маршрутов: тип → маршрут. isDefault — системная схема задач без
+/// проекта (одна); проект выбирает свою (ступень 3).
+model WorkflowScheme {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String?  @unique
+  name      String
+  isDefault Boolean  @default(false) @map("is_default")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  entries WorkflowSchemeEntry[]
+
+  @@map("workflow_schemes")
+}
+
+model WorkflowSchemeEntry {
+  schemeId      String @map("scheme_id") @db.Uuid
+  processTypeId String @map("process_type_id") @db.Uuid
+  workflowId    String @map("workflow_id") @db.Uuid
+
+  scheme      WorkflowScheme @relation(fields: [schemeId], references: [id], onDelete: Cascade)
+  processType ProcessType    @relation(fields: [processTypeId], references: [id], onDelete: Restrict)
+  workflow    Workflow       @relation(fields: [workflowId], references: [id], onDelete: Restrict)
+
+  @@id([schemeId, processTypeId])
+  @@index([processTypeId])
+  @@index([workflowId])
+  @@map("workflow_scheme_entries")
+}
+
+/// Серия номеров (#630, ADR-0037 §8, концепция 08.11): правило «внутри чего
+/// свой счёт × когда заново × вид номера × старт нового счёта». Серия 1:1 с
+/// определением атрибута типа `counter` — правило одно на атрибут, все его
+/// привязки получают номера из одного счётчика (письмо-серии — без
+/// атрибута, из `config.numbering` типа). `prefix`/`reset` (#55) остаются до
+/// contract-шага #630: читаются только старым DTO типа.
+/// Серии `letter-incoming`/`letter-outgoing` засевает каталог.
+model NumberSeries {
+  id         String   @id @default(uuid()) @db.Uuid
+  code       String   @unique
+  /// Префикс номера: «Вх» → «Вх-2026/118» (уходит в contract-шаге #630).
+  prefix     String
+  /// Правило сброса счётчика: year (единственное в #55; CHECK в миграции).
+  reset      String   @default("year")
+  /// Человекочитаемое имя: «Входящие письма», «Изм.».
+  name       String
+  /// «Вести счёт отдельно для»: список условий 0–3 (`numberContainerSchema`),
+  /// пусто — сквозная. Когда выдаётся — у привязок (`FieldBinding.numberOnCreate`).
+  containers Json     @default("[]")
+  /// Когда заново: none|year|quarter|month|day (CHECK); допустимость — по датам в шаблоне.
+  period     String   @default("none")
+  /// Шаблон номера: сегменты counter/literal/year/quarter/month/day/field.
+  template   Json
+  /// С какого номера начинается КАЖДЫЙ новый счёт (новая папка, новый год).
+  startValue Int      @default(1) @map("start_value")
+  /// Шаг номера (1–1000, CHECK).
+  step       Int      @default(1)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  counters    NumberCounter[]
+  assignments NumberAssignment[]
+  attribute   FieldDefinition?
+
+  @@map("number_series")
+}
+
+/// Счёт серии: контейнер × период (#630). Ключ `scope_key` — `numberCountKey`
+/// («uuid|2026», письма — «2026»), PRIMARY KEY вместе с series_id. Писатели —
+/// только `NumberSeriesService`: `next` (upsert `last_value + 1` в tx
+/// действия, сериализует параллельные выдачи; откат не сдвигает счётчик) и
+/// `setNext` (только вперёд). `year` — информационная колонка.
+model NumberCounter {
+  seriesId      String   @map("series_id") @db.Uuid
+  scopeKey      String   @map("scope_key")
+  year          Int
+  lastValue     Int      @default(0) @map("last_value")
+  /// Значения условий счёта [{entity, id}] в порядке правила — plain UUID без
+  /// FK (полиморфные, чужие модули, I3); [] — сквозная.
+  containerRefs Json     @default("[]") @map("container_refs")
+  /// '' | '2026' | '2026-Q1' | '2026-11' | '2026-11-08' — период счёта.
+  periodKey     String   @default("") @map("period_key")
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  series NumberSeries @relation(fields: [seriesId], references: [id], onDelete: Cascade)
+
+  @@id([seriesId, scopeKey])
+  @@index([containerRefs(ops: JsonbPathOps)], type: Gin)
+  @@map("number_counters")
+}
+
+/// Журнал выдач номеров (#630): только дописывается, писатель —
+/// `NumberSeriesService.next`. Помнит контейнер, запись, атрибут и того, кто
+/// нажал: номер у записи заморожен, перенос и удаление атрибута историю не
+/// стирают; «выдано номеров» — count по серии.
+model NumberAssignment {
+  id            String   @id @default(uuid()) @db.Uuid
+  seriesId      String   @map("series_id") @db.Uuid
+  scopeKey      String   @map("scope_key")
+  /// Значения условий счёта [{entity, id}] на момент выдачи.
+  containerRefs Json     @default("[]") @map("container_refs")
+  periodKey     String   @map("period_key")
+  seq           Int
+  display       String
+  /// task | letter | node | project (CHECK).
+  hostKind      String   @map("host_kind")
+  hostId        String   @map("host_id") @db.Uuid
+  /// Атрибут-цель (null у письмо-серий), без FK — переживает удаление.
+  fieldId       String?  @map("field_id") @db.Uuid
+  /// Кто нажал — plain UUID без FK (пользователь живёт в auth, I3).
+  actorId       String?  @map("actor_id") @db.Uuid
+  /// Способ выдачи: create|type_change|transition|backfill|rule|registry|import (CHECK).
+  source        String
+  /// Название кнопки на момент выдачи (у transition), иначе null.
+  sourceLabel   String?  @map("source_label")
+  assignedAt    DateTime @default(now()) @map("assigned_at") @db.Timestamptz()
+
+  series NumberSeries @relation(fields: [seriesId], references: [id], onDelete: Cascade)
+
+  /// Номер в счёте не повторяется; один номер счётчика на запись.
+  @@unique([seriesId, scopeKey, seq])
+  @@unique([seriesId, hostKind, hostId, fieldId])
+  @@index([seriesId, assignedAt])
+  @@index([hostKind, hostId])
+  @@map("number_assignments")
+}
+
+/// Общий журнал переходов «Процессов» (ADR-0024 п.4): пишет движок (#380).
+/// Сущность — (entity_kind, entity_id) plain UUID: задачи и письма живут в
+/// своих модулях. Переход null — запись сбора отметок. Создана пустой в #428.
+model TransitionRecord {
+  id            String   @id @default(uuid()) @db.Uuid
+  /// task | letter — категория сущности (словарь ProcessType.category).
+  entityKind    String   @map("entity_kind")
+  entityId      String   @map("entity_id") @db.Uuid
+  /// Переход маршрута; null — отметка сбора/возврат/снятие.
+  transitionId  String?  @map("transition_id") @db.Uuid
+  /// Действие без смены статуса (#633); null — запись перехода/сбора.
+  actionId      String?  @map("action_id") @db.Uuid
+  fromStageId   String   @map("from_stage_id") @db.Uuid
+  toStageId     String   @map("to_stage_id") @db.Uuid
+  /// Актёр (сотрудник) или null, когда запись породило правило/система.
+  actorId       String?  @map("actor_id") @db.Uuid
+  /// Правило, породившее запись (postFunction/validator), если актёра нет.
+  rule          String?
+  /// transition | action | press | return | withdraw | exclude (ADR-0024/0025;
+  /// action — нажатие кнопки без смены статуса, #633).
+  recordKind    String   @map("record_kind")
+  /// Участник сбора отметок (press/return/withdraw/exclude).
+  participantId String?  @map("participant_id") @db.Uuid
+  comment       String?
+  /// Итог перехода — id ревизии итога сущности (TaskResult у задач), а не исход.
+  resultId      String?  @map("result_id") @db.Uuid
+  /// Изменённые поля (закрытый словарь категории), JSONB.
+  fields        Json     @default("{}")
+  timeEntryId   String?  @map("time_entry_id") @db.Uuid
+  /// Ответы на вопросы окна перехода (#381), JSONB-массив.
+  answers       Json     @default("[]")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  @@index([entityKind, entityId, createdAt(sort: Desc)])
+  @@index([entityKind, entityId, actorId, createdAt(sort: Desc), id(sort: Desc)], map: "transition_records_decided_idx")
+  /// FK-индекс действия (#633): миграция `20261125140000_workflow_actions`
+  /// его создавала, схема не декларировала — дрейф `migrate diff` (#952 P0).
+  @@index([actionId])
+  @@map("transition_records")
+}
+
+/// Действия маршрута (#633): кнопка без смены статуса — окно и/или шаги.
+/// Хранение построчно, как у переходов (ADR-0021); удаление = архивация.
+model WorkflowAction {
+  id         String    @id @default(uuid()) @db.Uuid
+  workflowId String    @map("workflow_id") @db.Uuid
+  code       String?
+  name       String
+  /// null — «в любом статусе».
+  stageId    String?   @map("stage_id") @db.Uuid
+  /// Показ кнопки: primary | button | menu.
+  display    String    @default("button")
+  /// Смысл действия (#438/#633): action (ждёт нажатия) | service (служебная, умолчание).
+  intent     String    @default("service")
+  sortOrder  Int       @default(0) @map("sort_order")
+  /// Правила: кто видит, проверки и шаги (`steps`, #634) — одно место.
+  rules      Json      @default("{}")
+  /// Окно при нажатии (#496) — часть документа маршрута.
+  form       Json      @default("{}")
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz()
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  workflow Workflow       @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  stage    WorkflowStage? @relation("ActionStage", fields: [stageId], references: [id], onDelete: Restrict)
+
+  @@unique([workflowId, code])
+  @@index([workflowId, stageId])
+  @@map("workflow_actions")
+}
+
+/// Раунд сбора отметок (#434): настройка «кнопку жмут несколько» на кнопке
+/// маршрута. Один открытый раунд на сущность (partial unique в миграции).
+/// Снимок config/form на старте: публикация не меняет правила идущего сбора.
+model PressRound {
+  id             String       @id @default(uuid()) @db.Uuid
+  /// task | letter — категория сущности (словарь ProcessType.category).
+  entityKind     String       @map("entity_kind")
+  entityId       String       @map("entity_id") @db.Uuid
+  stageId        String       @map("stage_id") @db.Uuid
+  transitionId   String       @map("transition_id") @db.Uuid
+  /// Название кнопки на момент старта (аналитика не зависит от переименования).
+  transitionName String       @map("transition_name")
+  cycle          Int          @default(1)
+  /// Снимок pressConfigSchema: источники, кворум, порядок, excludeAuthor.
+  config         Json
+  /// Снимок окна кнопки (TransitionForm) на момент старта.
+  form           Json         @default("{}")
+  startedAt      DateTime     @default(now()) @map("started_at") @db.Timestamptz()
+  completedAt    DateTime?    @map("completed_at") @db.Timestamptz()
+  cancelledAt    DateTime?    @map("cancelled_at") @db.Timestamptz()
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz()
+  entries        PressEntry[]
+
+  @@unique([entityKind, entityId, transitionId, cycle])
+  @@index([entityKind, entityId, stageId])
+  @@index([entityKind, entityId, startedAt(sort: Desc)])
+  @@map("press_rounds")
+}
+
+/// Отметка участника раунда (#434). input — сырой TransitionFormInput,
+/// result — проекция для таблицы «Статусы участников»; timeEntryId связывает
+/// запись времени, чтобы отзыв отметки снял её.
+model PressEntry {
+  id           String     @id @default(uuid()) @db.Uuid
+  roundId      String     @map("round_id") @db.Uuid
+  userId       String     @map("user_id") @db.Uuid
+  order        Int
+  /// waiting | pressed | returned | excluded | withdrawn.
+  state        String     @default("waiting")
+  pressedAt    DateTime?  @map("pressed_at") @db.Timestamptz()
+  input        Json?
+  result       Json?
+  timeEntryId  String?    @map("time_entry_id") @db.Uuid
+  returnReason String?    @map("return_reason")
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz()
+  round        PressRound @relation(fields: [roundId], references: [id], onDelete: Cascade)
+
+  @@unique([roundId, userId])
+  @@index([roundId, state, order])
+  @@index([userId, state])
+  @@map("press_entries")
+}

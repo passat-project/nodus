@@ -1,0 +1,541 @@
+// ===== Модуль chat (issue #58, эпик M6) =====
+
+/// Беседа. type/visibility/роли — системные константы (TEXT, не pg enum, I15).
+/// Привязки к сущностям других модулей (project/task/letter, author_id, user_*)
+/// — plain UUID без FK: связь живёт на уровне приложения и событий (I3).
+/// Пару direct-беседы охраняет частичный уникальный индекс
+/// (user_min, user_max) WHERE type='direct' + CHECK user_min <= user_max
+/// («диалог с собой» разрешён) — ДDL в миграции (Prisma не декларирует).
+model Conversation {
+  id            String    @id @default(uuid()) @db.Uuid
+  /// direct | group | project_channel | task | letter.
+  type          String
+  title         String?
+  description   String?
+  /// closed | open (null у direct/task/letter).
+  visibility    String?
+  projectId     String?   @map("project_id") @db.Uuid
+  taskId        String?   @map("task_id") @db.Uuid
+  letterId      String?   @map("letter_id") @db.Uuid
+  /// Матрица прав беседы: {changeInfo,addMembers,removeMembers,post,manageSettings}
+  /// → минимальная роль (owner>admin>member); дефолты — contracts.
+  permissions   Json
+  /// Счётчик порядка сообщений: seq сообщений = last_seq после инкремента
+  /// В ТОЙ ЖЕ транзакции отправки. Лок этой строки сериализует вставки беседы
+  /// → порядок seq == порядок коммита (глобальный bigserial этого не даёт:
+  /// значение выделяется до коммита, конкурентные транзакции коммитятся вне
+  /// порядка seq — курсор «всё после N» навсегда пропускает поздние вставки
+  /// с меньшим seq; postgres.org/docs/functions-sequence + Sequin).
+  lastSeq       BigInt    @default(0) @map("last_seq")
+  /// Момент последнего корневого сообщения — ось курсора списка бесед.
+  lastMessageAt DateTime? @map("last_message_at") @db.Timestamptz()
+  /// Инициатор создания (для direct — кто нашёл/создал).
+  createdBy     String    @map("created_by") @db.Uuid
+  /// Нормализованная пара direct: min/max id участников (равны у «Заметок»).
+  userMin       String?   @map("user_min") @db.Uuid
+  userMax       String?   @map("user_max") @db.Uuid
+  /// Аватар беседы (группа/канал, #186): файл модуля files — квадратный
+  /// WebP-дериват; plain UUID без FK (I3). null — заглушка из инициалов.
+  avatarFileId  String?   @map("avatar_file_id") @db.Uuid
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  members    ConversationMember[]
+  messages   Message[]
+  pins       ConversationPin[]
+  drafts     ConversationDraft[]
+  vaultStats ConversationVaultStats?
+
+  @@index([lastMessageAt(sort: Desc), id])
+  /// Непрочитанные/поиск сообщений беседы задачи (#952): читаемые беседы
+  /// решающего выбираются по task_id.
+  @@index([taskId])
+  /// Поиск бесед писем по названию сущности (#956): фильтр по letter_id.
+  @@index([letterId])
+  @@map("conversations")
+}
+
+/// Участие: роль, персональные настройки списка и якорь прочитанности.
+/// last_read_seq — watermark (монотонный GREATEST, не откатывается): unread =
+/// сообщения с seq > last_read_seq ИЛИ отредактированные после last_read_at.
+model ConversationMember {
+  conversationId  String    @map("conversation_id") @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  /// owner | admin | member.
+  role            String
+  /// Курсор БЕСЕДЫ (бейдж непрочитанного): двигается и лентой, и тредом
+  /// («увидел где угодно»). Квитанции «Просмотрено» живут на курсоре ленты.
+  lastReadSeq     BigInt    @default(0) @map("last_read_seq")
+  /// Момент последнего продвижения курсора беседы (для «правка → непрочитано»).
+  lastReadAt      DateTime? @map("last_read_at") @db.Timestamptz()
+  /// Курсор ЛЕНТЫ (квитанции «Просмотрено» сообщений беседы/канала, #971):
+  /// двигают только квитанции ленты — чтение обсуждения (треда) его не трогает.
+  lastFeedReadSeq BigInt    @default(0) @map("last_feed_read_seq")
+  /// Момент последнего продвижения курсора ленты (правки: «прочитал после»).
+  lastFeedReadAt  DateTime? @map("last_feed_read_at") @db.Timestamptz()
+  pinned          Boolean   @default(false)
+  muted           Boolean   @default(false)
+  /// «Посмотреть позже»: гасится своей отправкой/пересылкой (мок-семантика).
+  snoozed         Boolean   @default(false)
+  /// Архив беседы (история сохраняется). Раскрывается активностью (отправка/
+  /// пересылка — revealHidden, #103) и открытием из поиска людей (PATCH).
+  hidden          Boolean   @default(false)
+  joinedAt        DateTime  @default(now()) @map("joined_at") @db.Timestamptz()
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@id([conversationId, userId])
+  @@index([userId])
+  @@map("conversation_members")
+}
+
+/// Сообщение. seq уникален в беседе (порядок/курсор/якорь прочтения).
+/// Идемпотентность в БД: unique(author_id, client_message_id); значение —
+/// Idempotency-Key запроса (+суффикс «:i» у копий пересылки) — crash-окно
+/// между Redis-реплеем и фиксацией закрывает БД (ADR-0005).
+model Message {
+  id                   String    @id @default(uuid()) @db.Uuid
+  conversationId       String    @map("conversation_id") @db.Uuid
+  seq                  BigInt
+  authorId             String    @map("author_id") @db.Uuid
+  clientMessageId      String    @map("client_message_id")
+  text                 String    @default("")
+  /// Формат текста сообщения (ADR-0063, #720): plain | markdown.
+  /// По умолчанию plain — исторические инженерные сообщения не искажаются.
+  textFormat           String    @default("plain") @map("text_format")
+  /// Вид сообщения (#380): text | task_transition | letter_transition | task_action.
+  kind                 String    @default("text")
+  /// Данные блока по виду сообщения (task_transition: TaskTransitionBlock,
+  /// task_action: TaskActionBlock — #633).
+  payload              Json?
+  replyToId            String?   @map("reply_to_id") @db.Uuid
+  /// Замороженный снапшот цитаты {authorId, text, quoteText, attachmentKind}:
+  /// правка оригинала снапшот не меняет (вердикт 24.09); удалённость оригинала
+  /// (deleted: true) вычисляется при чтении — «удаление сильнее заморозки».
+  replySnapshot        Json?     @map("reply_snapshot")
+  /// Тред ровно одного уровня: ссылка на корневое сообщение.
+  threadRootId         String?   @map("thread_root_id") @db.Uuid
+  /// Атрибуция пересылки (источник может быть удалён — переход решает сервис).
+  fwdConversationId    String?   @map("fwd_conversation_id") @db.Uuid
+  fwdMessageId         String?   @map("fwd_message_id") @db.Uuid
+  fwdAuthorId          String?   @map("fwd_author_id") @db.Uuid
+  fwdThreadRootId      String?   @map("fwd_thread_root_id") @db.Uuid
+  editedAt             DateTime? @map("edited_at") @db.Timestamptz()
+  deletedAt            DateTime? @map("deleted_at") @db.Timestamptz()
+  /// Бесследное удаление (нет живых ответов, #163): строка остаётся ради
+  /// непрерывности seq, ссылок тредов/цитат/пинов и аудита, но исключается
+  /// из всех выдач. false у надгробия (видно как «Сообщение удалено»).
+  obliterated          Boolean   @default(false)
+  /// «Важное сообщение» (#100, ревизия модели 05.10): пробивается через
+  /// mute/DND верхним ярусом; непрочитавшим повторяем пуш каждые 5 минут
+  /// до часа (аналитика прочтений — watermark/readBy); действий получателя
+  /// не требует (ack-механика выпилена решением владельца 05.10).
+  urgent               Boolean   @default(false)
+  /// userId упомянутых @Имя — снапшот текущей версии (#100, канон
+  /// Discord/Zulip; правка пересчитывает, #176).
+  mentionedUserIds     Json?     @map("mentioned_user_ids")
+  /// Накопительное множество упомянутых за ВСЮ историю сообщения (#239):
+  /// дифф-уведомления правок пингуют только при ПЕРВОМ упоминании человека
+  /// (вердикт владельца: «убрали-вернули того же — не дёргается»).
+  everMentionedUserIds Json?     @map("ever_mentioned_user_ids")
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  conversation       Conversation         @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  replyTo            Message?             @relation("MessageReply", fields: [replyToId], references: [id], onDelete: Restrict)
+  replies            Message[]            @relation("MessageReply")
+  threadRoot         Message?             @relation("ThreadTree", fields: [threadRootId], references: [id], onDelete: Restrict)
+  threadReplies      Message[]            @relation("ThreadTree")
+  threadParticipants ThreadParticipant[]  @relation("ThreadParticipants")
+  threadReads        ThreadRead[]         @relation("ThreadReads")
+  reactions          MessageReaction[]
+  messagePins        ConversationPin[]
+  attachments        MessageAttachment[]
+  voiceListens       MessageVoiceListen[]
+  favorites          Favorite[]
+  links              MessageLink[]
+  poll               MessagePoll?
+
+  @@unique([conversationId, seq])
+  @@unique([authorId, clientMessageId])
+  @@index([conversationId, seq(sort: Desc)])
+  @@index([conversationId, editedAt(sort: Desc)])
+  @@index([authorId, createdAt])
+  @@index([threadRootId])
+  @@index([replyToId])
+  /// Partial-индексы `messages_conv_main_created_idx` (conversation_id, created_at, seq) и
+  /// `messages_conv_thread_root_idx` (conversation_id, thread_root_id) для выборки UTC-окон и
+  /// нативного `SELECT DISTINCT thread_root_id` созданы в `20261208120000_search_chunks_chat_episodes` (#1269).
+  @@map("messages")
+}
+
+/// Реакция (toggle, контракт messageReactionToggleBodySchema): PK исключает
+/// дубль своей реакции тем же эмодзи.
+model MessageReaction {
+  messageId String   @map("message_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  emoji     String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, userId, emoji])
+  @@map("message_reactions")
+}
+
+/// Опрос в чате (#1121): статический снимок вопроса/настроек. Голоса — в
+/// message_poll_votes; счётчики в DTO считаются батчем, payload сообщения
+/// несёт pollBlockSchema (вопрос/варианты/настройки).
+model MessagePoll {
+  id              String    @id @db.Uuid
+  messageId       String    @unique @map("message_id") @db.Uuid
+  question        String
+  multiple        Boolean   @default(false)
+  anonymous       Boolean   @default(false)
+  revote          Boolean   @default(true)
+  /// Разрешено ли участникам добавлять свои варианты ответа (#1359).
+  allowAddOptions Boolean   @default(true) @map("allow_add_options")
+  closesAt        DateTime? @map("closes_at") @db.Timestamptz()
+  closedAt        DateTime? @map("closed_at") @db.Timestamptz()
+  createdBy       String    @map("created_by") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  message Message             @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  options MessagePollOption[]
+  votes   MessagePollVote[]
+
+  @@map("message_polls")
+}
+
+/// Вариант ответа опроса: порядок фиксирован (sort_order), ID — из снапшота
+/// payload, чтобы блок и строки БД не расходились.
+model MessagePollOption {
+  id          String  @id @db.Uuid
+  pollId      String  @map("poll_id") @db.Uuid
+  text        String
+  sortOrder   Int     @map("sort_order")
+  /// Кто добавил вариант после создания (null — вариант автора опроса).
+  createdById String? @map("created_by_id") @db.Uuid
+
+  poll  MessagePoll       @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  votes MessagePollVote[]
+
+  @@unique([pollId, sortOrder])
+  @@index([pollId])
+  @@index([pollId, createdById])
+  @@map("message_poll_options")
+}
+
+/// Голос: уникальность (опрос, сотрудник, вариант) исключает дубли; для
+/// одиночного выбора сервис удаляет прежние строки. userId — без FK к users
+/// (directory-изоляция, как message_reactions).
+model MessagePollVote {
+  pollId    String   @map("poll_id") @db.Uuid
+  optionId  String   @map("option_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  poll   MessagePoll       @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  option MessagePollOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+
+  @@id([pollId, userId, optionId])
+  @@index([optionId])
+  @@map("message_poll_votes")
+}
+
+/// Закреп: одно на сообщение (лента закрепов — GET /pins, свежие первыми).
+model ConversationPin {
+  conversationId String   @map("conversation_id") @db.Uuid
+  messageId      String   @unique @map("message_id") @db.Uuid
+  pinnedBy       String   @map("pinned_by") @db.Uuid
+  pinnedAt       DateTime @default(now()) @map("pinned_at") @db.Timestamptz()
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  message      Message      @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, pinnedAt(sort: Desc)])
+  @@map("conversation_pins")
+}
+
+/// Черновик: отдельная таблица (не поле участника) — горячая строка
+/// last_read_* не пухнет от TOAST-текста. revision монотонно растит сервер
+/// (last-write-wins между устройствами); пустой текст = удаление (мок-модель).
+model ConversationDraft {
+  conversationId String   @map("conversation_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  text           String
+  revision       Int      @default(0)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@id([conversationId, userId])
+  @@map("conversation_drafts")
+}
+
+/// Участник треда (уведомления треда — только участникам, core-flows поток Д):
+/// автор корня | ответивший | наблюдатель. Заполняется с первого ответа;
+/// потребитель — трек уведомлений (после M13).
+model ThreadParticipant {
+  threadRootId String   @map("thread_root_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  /// author | replier | watcher | mentioned (@-упоминание — тоже наблюдатель,
+  /// раунд 3).
+  source       String
+  /// Watermark трэда (точка «есть новые» на посте, раунд 3): чужие ответы
+  /// с seq > lastReadSeq — непрочитанные; двигается квитанцией из треда
+  /// (POST /read c threadRootId), GREATEST — не откатывается. Квитанции
+  /// «Просмотрено» ответов треда живут отдельно (ThreadRead, #971).
+  lastReadSeq  BigInt   @default(0) @map("last_read_seq")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  threadRoot Message @relation("ThreadParticipants", fields: [threadRootId], references: [id], onDelete: Cascade)
+
+  @@id([threadRootId, userId])
+  @@index([userId])
+  @@map("thread_participants")
+}
+
+/// Квитанция чтения треда (#971): «видел ответы этого обсуждения» — для
+/// «Просмотрено» ответов треда. Пишется ЛЮБЫМ участником беседы при квитанции
+/// из треда (не только наблюдателям), поэтому отделена от ThreadParticipant
+/// (участие = уведомления; молчаливый читатель наблюдателем не становится).
+model ThreadRead {
+  threadRootId String    @map("thread_root_id") @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  /// Watermark чтения треда: ответы с seq > lastReadSeq непрочитанны; GREATEST,
+  /// не откатывается. Время — для правила «прочитал после правки».
+  lastReadSeq  BigInt    @default(0) @map("last_read_seq")
+  lastReadAt   DateTime? @map("last_read_at") @db.Timestamptz()
+
+  threadRoot Message @relation("ThreadReads", fields: [threadRootId], references: [id], onDelete: Cascade)
+
+  @@id([threadRootId, userId])
+  @@index([userId])
+  @@map("thread_reads")
+}
+
+/// Вложение сообщения (Ф6 — после #57: файлы/MinIO). Загруженное-но-не-
+/// отправленное живёт с message_id IS NULL у владельца; привязка при отправке
+/// ОДНОРАЗОВАЯ (мок-модель). file_id → сущность модуля files, plain UUID (I3).
+model MessageAttachment {
+  id               String   @id @default(uuid()) @db.Uuid
+  messageId        String?  @map("message_id") @db.Uuid
+  fileId           String   @map("file_id") @db.Uuid
+  /// Кто загрузил (валидация одноразовой привязки).
+  ownerId          String   @map("owner_id") @db.Uuid
+  name             String
+  size             Int
+  mime             String
+  /// image | video | voice | file | sticker — явный вид (НЕ выводится из mime).
+  kind             String
+  width            Int?
+  height           Int?
+  /// Длительность видео или голосового, мс (#250, #1172): ffprobe — авторитетно.
+  durationMs       Int?     @map("duration_ms")
+  /// Нормализованные пики звуковой волны голосового (0..100, до 128 шт., #1172).
+  waveform         Json?
+  /// Задел под будущую транскрибацию голосовых (I13, #1172): none|pending|ready|failed.
+  transcriptStatus String?  @map("transcript_status")
+  /// Текст расшифровки голосового (задел I13, #1172); null — не расшифровано.
+  transcriptText   String?  @map("transcript_text")
+  /// FileObject серверного превью (WebP-дериват, #150); null — не сгенерировано
+  /// (воркер ещё не дошёл / формат не декодируется). Пересылка копирует ссылку.
+  thumbFileId      String?  @map("thumb_file_id") @db.Uuid
+  /// Снапшот метаданных стикера (kind='sticker', #143): {packId, packTitle,
+  /// packScope, emojis} — заморожен на момент отправки, как reply-цитаты;
+  /// удаление пака рендер отправленных сообщений не ломает.
+  stickerMeta      Json?    @map("sticker_meta")
+  sortOrder        Int      @default(0) @map("sort_order")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  message Message? @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([messageId])
+  @@index([ownerId])
+  /// Гейт доступа к файлу (`WHERE file_id = ?` на каждую отдачу вложения).
+  @@index([fileId])
+  @@map("message_attachments")
+}
+
+/// Личный статус прослушивания голосового сообщения (#1172): PK (messageId, userId)
+/// гарантирует идемпотентность отметки и мгновенный батч-поиск для ленты.
+model MessageVoiceListen {
+  messageId  String   @map("message_id") @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  listenedAt DateTime @default(now()) @map("listened_at") @db.Timestamptz()
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, userId])
+  @@index([userId])
+  @@map("message_voice_listens")
+}
+
+// ===================== избранное чата (#171, M6) =====================
+
+/// Проекция ссылок сообщения (#211): URL из текста, извлекаемые ПРИ
+/// ОТПРАВКЕ/ПРАВКЕ в той же транзакции (write-time projection, модель
+/// Telegram/Bitrix — счётчики и списки секции «Ссылки» без скана текстов;
+/// переиспользуется превью ссылок #212). Удаление/бесследие сообщения
+/// чистит строки физически (восстановления нет, #163).
+model MessageLink {
+  id             String   @id @default(uuid()) @db.Uuid
+  messageId      String   @map("message_id") @db.Uuid
+  /// Денормализация для keyset-списка витрины без join на навигацию.
+  conversationId String   @map("conversation_id") @db.Uuid
+  /// Денормализация треда (скоуп «Этот тред», null у корней ленты).
+  threadRootId   String?  @map("thread_root_id") @db.Uuid
+  /// Порядок в тексте сообщения (устойчивый ключ страницы внутри seq).
+  position       Int
+  url            String
+  /// Автор сообщения — контекст строки витрины (кто отправил).
+  authorId       String   @map("author_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, position])
+  @@index([conversationId, threadRootId, position])
+  @@index([authorId])
+  @@map("message_links")
+}
+
+/// Кэш превью ссылок (#212, ADR-0018): асинхронный конвейер BullMQ —
+/// сообщение летит мгновенно, карточка дозревает фоном (WS-событие).
+/// Ключ — нормализованный URL (url-normalize.ts, общий для ключа и
+/// обогащения); TTL готовых 24ч, отрицательный (failed) 1ч, blocked —
+/// навсегда. expand-only: обратной миграции данных нет.
+model LinkPreview {
+  id            String    @id @default(uuid()) @db.Uuid
+  normalizedUrl String    @unique @map("normalized_url")
+  /// pending | ready | failed | blocked (blocked = SSRF/отказ гварда).
+  status        String
+  title         String?
+  description   String?
+  siteName      String?   @map("site_name")
+  /// og:image-дериват в SILO (≤640px webp, #139); null — без картинки.
+  imageFileId   String?   @map("image_file_id") @db.Uuid
+  faviconFileId String?   @map("favicon_file_id") @db.Uuid
+  fetchedAt     DateTime? @map("fetched_at") @db.Timestamptz()
+  /// Годен до: ready 24ч, failed 1ч, blocked бессрочно (null).
+  expiresAt     DateTime? @map("expires_at") @db.Timestamptz()
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@index([status, expiresAt])
+  @@map("link_previews")
+}
+
+/// Денормализованные счётчики витрины беседы (#211): image (kind='image'),
+/// video/audio (файлы с mime video/*|audio/*), document (остальные файлы),
+/// link (строки message_links) — только ЖИВЫЕ сообщения (надгробие/
+/// бесследие уменьшает). Обслуживание — Δ в тех же транзакциях состава
+/// (send/edit/delete/batch-delete/forward), модель Telegram getSearchCounters /
+/// Битрикс24 (чтение O(1), «не для пилотных объёмов»); backfill-миграции
+/// обеспечивают стартовую консистентность, инвариант stats == COUNT(живых)
+/// проверяется integration-тестами.
+model ConversationVaultStats {
+  conversationId String @id @map("conversation_id") @db.Uuid
+  imageCount     Int    @default(0) @map("image_count")
+  videoCount     Int    @default(0) @map("video_count")
+  audioCount     Int    @default(0) @map("audio_count")
+  documentCount  Int    @default(0) @map("document_count")
+  linkCount      Int    @default(0) @map("link_count")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@map("conversation_vault_stats")
+}
+
+/// Личная закладка-ссылка на сообщение (#171, «закладка, не копия»):
+/// контент живёт в оригинале — правки отражаются, удаление оригинала гасит
+/// карточку в надгробие (#163), строки оригинала не удаляются физически.
+/// PK (user_id, message_id) = идемпотентность звезды. Метки — ЛИЧНЫЕ
+/// эмодзи-реакции (JSONB ["🔑"] ≤ 20, модель Telegram Premium, ревизия
+/// 04.10; НЕ справочник: I15 про бизнес-списки).
+model Favorite {
+  userId    String   @map("user_id") @db.Uuid
+  messageId String   @map("message_id") @db.Uuid
+  /// Историческая колонка (контракт note не отдаёт с ревизии 04.10;
+  /// удаление — contract-этап по канону prisma-migrations).
+  note      String   @default("")
+  /// ["🔑"] ≤ 20 — личные эмодзи-метки (чипы поиска витрины «Избранного»).
+  labels    Json     @default("[]")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@id([userId, messageId])
+  @@index([userId, createdAt(sort: Desc)])
+  /// Чистка закладок при удалении сообщения (`WHERE message_id = ?`) + каскад FK.
+  @@index([messageId])
+  @@map("favorites")
+}
+
+// ===================== стикеры чата (#143, M6) =====================
+
+/// Пак стикеров: корпоративный (право sticker.manage, ownerId null) или
+/// личный (каждый сотрудник себе). Дистрибуция личных — только «из чата»
+/// (получатель ставит пак себе); каталога с поиском нет осознанно.
+/// Удаление — soft: пак исчезает из пикеров у всех, отправленные сообщения
+/// рендерятся дальше по снапшоту message_attachments.sticker_meta.
+model StickerPack {
+  id        String    @id @default(uuid()) @db.Uuid
+  title     String
+  /// corporate | personal — системная константа (zod в contracts), не бизнес-справочник.
+  scope     String
+  /// Владелец личного пака; null для корпоративного.
+  ownerId   String?   @map("owner_id") @db.Uuid
+  /// Создатель (у корпоративного — админ с правом sticker.manage).
+  createdBy String    @map("created_by") @db.Uuid
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz()
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  stickers         Sticker[]
+  installedByUsers UserStickerPack[]
+
+  @@index([ownerId])
+  @@map("sticker_packs")
+}
+
+/// Стикер пака: файл в модуле files (file_id plain UUID, I3 — паттерн
+/// MessageAttachment), эмодзи-привязки 1–3 (поиск/подсказки «эмодзи →
+/// стикеры», фаза 2). Формат: WebP/PNG ≤512КБ, WebM/VP9 без звука ≤256КБ
+/// (валидация magic bytes на сервере).
+model Sticker {
+  id        String   @id @default(uuid()) @db.Uuid
+  packId    String   @map("pack_id") @db.Uuid
+  fileId    String   @map("file_id") @db.Uuid
+  emojis    String[]
+  width     Int?
+  height    Int?
+  mime      String
+  size      Int
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  pack StickerPack @relation(fields: [packId], references: [id], onDelete: Cascade)
+
+  @@index([packId])
+  @@map("stickers")
+}
+
+/// Пак, установленный пользователю («добавил из чата»). PK (userId, packId)
+/// даёт идемпотентность установки. Корпоративные видны всем без установки.
+model UserStickerPack {
+  userId  String   @map("user_id") @db.Uuid
+  packId  String   @map("pack_id") @db.Uuid
+  addedAt DateTime @default(now()) @map("added_at") @db.Timestamptz()
+
+  pack StickerPack @relation(fields: [packId], references: [id], onDelete: Cascade)
+
+  @@id([userId, packId])
+  @@index([packId])
+  @@map("user_sticker_packs")
+}

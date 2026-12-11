@@ -1,0 +1,234 @@
+// ===== Модуль projects (#52, ADR-0030) =====
+// Проект = договор («тема» — без шифра): тип, портфель, заказчик (контрагент
+// crm — plain UUID без FK, I3), руководство (руководитель + помощники) и
+// двухрежимное участие (открытый — динамика из задач, секретный — ручной
+// состав). Удаления нет — архив статусом; шифр не освобождается архивацией
+// (частичный unique — Trimble-паттерн «number previously used»).
+
+/// Тип проекта — справочник раздела «Автоматизация» (сид-миграция: «Договор»,
+/// «Тема»); маршрут типа — `workflowId` (plain UUID на `workflows.id`, I3, #856).
+model ProjectType {
+  id              String    @id @default(uuid()) @db.Uuid
+  /// Системный код для идемпотентного «засева один раз» (`contract`, `topic`, #856).
+  code            String?   @unique
+  name            String    @unique
+  /// Маршрут типа проекта в движке «Процессы» (`workflows.id`, `kind = 'project'`, plain UUID, I3).
+  workflowId      String    @map("workflow_id") @db.Uuid
+  /// Форма типа (Р10 #631, #468): слоты атрибутов, страницы, ширина окна и элемент состава.
+  form            Json?
+  /// Значок и цвет плитки типа (#556, вердикт владельца 02.11) — ключи закрытых
+  /// реестров contracts (processTypeIconSchema, projectColorSchema).
+  icon            String    @default("file-text")
+  color           String    @default("blue")
+  /// Допустимые виды папок типа (#556): null — все виды справочника (свободный порядок).
+  /// Когда собрано `folderTreeJson`, синхронизируется с множеством видов из дерева (#468).
+  kindIds         Json?     @map("kind_ids")
+  /// Дерево папок типа проекта (#468, ADR-0065 п.1-2): null — дерево не собрано.
+  folderTreeJson  Json?     @map("folder_tree_json")
+  /// Именованные роли типа проекта (#38, ADR-0065 п.10): атрибуты `user` и их источники по умолчанию.
+  rolesJson       Json      @default("[]") @map("roles_json")
+  /// Схема работ типа проекта (#38, ADR-0065 п.4-8): области папок, карточки работ, связи и вехи.
+  schemeJson      Json      @default("{}") @map("scheme_json")
+  /// Закреплённые типом проекта вкладки карточки (#637, ADR-0037 п.10).
+  defaultTabsJson Json      @default("[]") @map("default_tabs_json")
+  /// Правился руками (редактор): бутстрап «засев один раз» не перезаписывает (#856).
+  customizedAt    DateTime? @map("customized_at") @db.Timestamptz()
+  /// Ревизия системного посева типа проекта (ADR-0021, #856).
+  catalogRevision Int       @default(0) @map("catalog_revision")
+  archivedAt      DateTime? @map("archived_at") @db.Timestamptz()
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  projects Project[]
+
+  @@index([workflowId])
+  @@map("project_types")
+}
+
+/// Портфель — плоский список группировки проектов (один заказчик — один
+/// большой объект, ADR-0030 п.2); состав заказчиков выводится из проектов.
+model ProjectGroup {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  /// Создатель портфеля — plain UUID без FK (справочник directory, I3).
+  creatorId String   @map("creator_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  projects Project[]
+
+  /// Реестр: keyset по (name, id).
+  @@index([name, id])
+  @@map("project_groups")
+}
+
+/// Проект. Руководитель/создатель/заказчик — plain UUID без FK (модули
+/// directory/crm, I3); помощники — массив UUID в JSONB (паттерн
+/// mentionedUserIds; лимит ≤10 — контракт и CHECK в миграции).
+model Project {
+  id             String    @id @default(uuid()) @db.Uuid
+  /// ЗАМОРОЖЕНА (#631 Р9): шифр переехал в атрибут «Шифр» (SYSTEM_FIELD_IDS);
+  /// колонка не читается кодом, unique снят (В2 — дубли разрешены),
+  /// удаляется отдельным chore после релиза.
+  code           String?
+  name           String
+  description    String    @default("")
+  /// Тон плитки-идентичности (projectColorSchema: ключи, не hex, I15).
+  color          String    @default("blue")
+  typeId         String    @map("type_id") @db.Uuid
+  portfolioId    String?   @map("portfolio_id") @db.Uuid
+  /// ЗАМОРОЖЕНА (#631 Р9): заказчик — атрибут «Заказчик»; не читается кодом.
+  clientId       String?   @map("client_id") @db.Uuid
+  managerId      String    @map("manager_id") @db.Uuid
+  assistantIds   Json      @default("[]") @map("assistant_ids")
+  /// open | secret (CHECK в миграции): секретный видят только участники
+  /// (+ project.view_secret — системный надзор).
+  visibility     String    @default("open")
+  /// Производный статус (`active | completed | archived`, #856): вычисляется из
+  /// `(archivedAt, systemState)` и поддерживается синхронно для обратной
+  /// совместимости (`kb`, `dashboard`, `search`, `PROJECT_READER`).
+  status         String    @default("active")
+  /// Маршрут проекта (`workflows.id`, plain UUID, I3, #856).
+  workflowId     String    @map("workflow_id") @db.Uuid
+  /// Текущая стадия маршрута (`workflow_stages.id`, plain UUID, I3, #856).
+  stageId        String    @map("stage_id") @db.Uuid
+  /// Системная группа текущей стадии (`backlog|active|paused|done|closed`, #856).
+  systemState    String    @default("active") @map("system_state")
+  /// Момент последней смены стадии маршрута (#856).
+  stateChangedAt DateTime  @default(now()) @map("state_changed_at") @db.Timestamptz()
+  completedAt    DateTime? @map("completed_at") @db.Timestamptz()
+  archivedAt     DateTime? @map("archived_at") @db.Timestamptz()
+  startedAt      DateTime? @map("started_at") @db.Date
+  endsAt         DateTime? @map("ends_at") @db.Date
+  /// Кастомные атрибуты области `project` (ADR-0029); GIN — в миграции.
+  customFields   Json      @default("{}") @map("custom_fields")
+  /// Своя копия дерева папок проекта на момент создания (#468, #38, ADR-0065 п.9).
+  folderTreeJson Json?     @map("folder_tree_json")
+  /// Своя копия схемы работ проекта (#38, ADR-0065 п.9): правится в идущем проекте с причиной.
+  schemeJson     Json      @default("{}") @map("scheme_json")
+  creatorId      String    @map("creator_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  type         ProjectType          @relation(fields: [typeId], references: [id], onDelete: Restrict)
+  portfolio    ProjectGroup?        @relation(fields: [portfolioId], references: [id], onDelete: SetNull)
+  participants ProjectParticipant[]
+  nodes        ProjectNode[]
+
+  /// Журнал: keyset по (updated_at DESC, id) — активность = updatedAt.
+  @@index([status, updatedAt(sort: Desc), id])
+  /// Фильтрация по статусу маршрута и системному архиву (#856).
+  @@index([stageId])
+  @@index([typeId, stageId])
+  @@index([archivedAt, updatedAt(sort: Desc), id])
+  /// Видимый срез для видимости задач: открытые проекты одним индексом.
+  @@index([visibility, id])
+  @@index([typeId])
+  @@index([portfolioId])
+  /// Вкладка «Проекты» карточки контрагента (#460).
+  @@index([clientId])
+  /// «Руковожу»: проекты руководителя.
+  @@index([managerId])
+  @@index([assistantIds(ops: JsonbPathOps)], type: Gin, map: "projects_assistants_gin")
+  @@index([customFields(ops: JsonbPathOps)], type: Gin, map: "projects_custom_fields_gin")
+  @@map("projects")
+}
+
+/// Проекция участия (Р2 техплана #52): строка на (проект, сотрудник,
+/// источник). manager/assistant — из полей проекта; task — динамика живых
+/// задач открытых проектов (события task.*, истина — порт
+/// TASK_PROJECT_READER; наблюдатели задач НЕ попадают — вердикт 29.10);
+/// member/observer — ручное управление составом секретного; observer
+/// (joined) — «Присоединиться» в открытом. У одного сотрудника в проекте
+/// может быть несколько источников.
+model ProjectParticipant {
+  projectId    String   @map("project_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  /// manager | assistant | task | member | observer (CHECK в миграции).
+  source       String
+  /// invited | creator | joined — только у source=observer (CHECK).
+  observerKind String?  @map("observer_kind")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  /// «Мои проекты» и roster канала.
+  @@id([projectId, userId, source])
+  @@index([userId])
+  @@map("project_participants")
+}
+
+/// Вид папки структуры (#467, #556): настраиваемый тип папки — ярлык
+/// (значок + цвет) и конфигурация (форма создания + возможности).
+/// Справочник «Автоматизации»; удаление = архивация (папки архивного вида
+/// создавать нельзя, существующие живут). Уникальность имени без учёта
+/// регистра и краёв — lower(btrim(name)) индексом в миграции (Prisma это
+/// не выражает). Посев 6 видов — миграцией (ТКП 45-1.02-295).
+model NodeKind {
+  id              String    @id @default(uuid()) @db.Uuid
+  /// Системный код вида папки для идемпотентного «засева один раз» (ADR-0021).
+  code            String?   @unique
+  name            String
+  /// Ключ закрытого реестра contracts (nodeKindIconSchema, I15).
+  icon            String
+  /// Тон ярлыка (projectColorSchema).
+  color           String
+  /// Конфигурация вида (#556, Р2; ревизия #631, #865, #469):
+  /// {form:{fields:[{fieldId,state}]}, indicators:[…], actions:[…], titleFormula}.
+  /// Закрытая zod-схема, толерантное чтение (normalizeNodeKindConfig); `{}` — умолчания.
+  /// Слот задаёт видимость; привязка «атрибут × вид» — `field_bindings`.
+  config          Json      @default("{}")
+  /// Правился руками в редакторе: повторный посев не перезаписывает (ADR-0021).
+  customizedAt    DateTime? @map("customized_at") @db.Timestamptz()
+  /// Ревизия системного посева вида папки (ADR-0021).
+  catalogRevision Int       @default(0) @map("catalog_revision")
+  archivedAt      DateTime? @map("archived_at") @db.Timestamptz()
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  nodes ProjectNode[]
+
+  @@map("node_kinds")
+}
+
+/// Узел структуры проекта (#467): папка-агрегат со свободной вложенностью
+/// («папки в проводнике, задачи — файлы»); задачи — листья через
+/// tasks.node_id (plain UUID, модуль задач). Порядок среди детей родителя —
+/// fractional-ключ `order` TEXT COLLATE "C" (канон 20261016180000). Узлы
+/// БЕЗ архивации: пустой удаляется, непустой — 409. Лимиты (контракты
+/// NODE_LIMITS): ≤1000 узлов на проект, глубина ≤10, детей ≤100. Колонка
+/// `code` заморожена (#631): код — атрибут «Код», unique снят (В2).
+model ProjectNode {
+  id              String   @id @default(uuid()) @db.Uuid
+  projectId       String   @map("project_id") @db.Uuid
+  parentId        String?  @map("parent_id") @db.Uuid
+  kindId          String   @map("kind_id") @db.Uuid
+  /// Узел дерева папок проекта, по которому создана эта папка (#468, ADR-0065 п.1); null для старых/свободных папок.
+  treeNodeId      String?  @map("tree_node_id")
+  name            String
+  code            String?
+  order           String
+  /// Кастомные атрибуты папки (#556, ADR-0029; #631 — без областей): значения
+  /// по id определения. Хранятся ВСЕ значения, включая скрытые сменой вида;
+  /// форма фильтрует помощником nodeFormValues. GIN — в миграции.
+  customFields    Json     @default("{}") @map("custom_fields")
+  /// Материализованные показатели папки (#865, ADR-0042): карта
+  /// indicatorId → FolderIndicatorValue. Вычисляется системой, руками не пишется.
+  indicatorValues Json     @default("{}") @map("indicator_values")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  project  Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  parent   ProjectNode?  @relation("NodeTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children ProjectNode[] @relation("NodeTree")
+  kind     NodeKind      @relation(fields: [kindId], references: [id], onDelete: Restrict)
+
+  @@index([projectId, parentId])
+  @@index([projectId, order])
+  @@index([projectId, treeNodeId])
+  @@index([kindId])
+  @@index([customFields(ops: JsonbPathOps)], type: Gin, map: "project_nodes_custom_fields_gin")
+  @@index([indicatorValues(ops: JsonbPathOps)], type: Gin, map: "project_nodes_indicator_values_gin")
+  @@map("project_nodes")
+}

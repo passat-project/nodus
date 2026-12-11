@@ -1,0 +1,158 @@
+// ===================== files (#57, M9 фаза 1) =====================
+
+/// Файл в объектном хранилище (MinIO, ADR-0013): логическая сущность;
+/// физические версии — FileVersion (фаза 1 создаёт ровно одну, v1).
+/// Право на файл решает модуль-потребитель (chat: message_attachments
+/// plain file_id, I3 — без FK между модулями).
+model FileObject {
+  id          String    @id @default(uuid()) @db.Uuid
+  ownerId     String    @map("owner_id") @db.Uuid
+  bucket      String
+  /// Ключ ТЕКУЩЕЙ версии в бакете (указатель; история — в FileVersion).
+  key         String    @unique
+  /// Номер текущей версии (указатель на FileObject.versions[N]; растёт при
+  /// сохранениях ONLYOFFICE, #138). Миграция 28.09: существующие файлы = v1.
+  version     Int       @default(1)
+  name        String
+  mime        String
+  size        Int
+  /// pending | clean | infected — гейт отдачи (ADR-0013): infected не
+  /// отдаётся никогда (410); pending отдаётся, пока сканера нет (ClamAV —
+  /// фаза 2, M14). Карантин — префикс ключа quarantine/, фаза 2.
+  scanStatus  String    @default("pending") @map("scan_status")
+  /// Дериват: FileObject порождён из файла derivedFrom (превью вложений
+  /// #150). null — «пользовательский» файл; дериваты исключаются из
+  /// выборок «файлов пользователя» и живут вместе с оригиналом (plain UUID,
+  /// между модулями без FK, I3).
+  derivedFrom String?   @map("derived_from") @db.Uuid
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz()
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  versions    FileVersion[]
+  derivatives FileDerivative[]
+  textExtract FileTextExtract?
+  textPages   FileTextPage[]
+
+  @@index([ownerId])
+  @@map("file_objects")
+}
+
+/// Кэш текста вложения для ИИ-агента (#922): PDF (текстовый слой) и DOCX,
+/// извлечение по запросу. Ключ — текущая версия файла: правка ONLYOFFICE
+/// создаёт новую версию и текст пересчитывается. Текст — данные портала:
+/// наружу только через API с проверкой прав контекста (FileAccessRegistry).
+model FileTextExtract {
+  id            String   @id @default(uuid()) @db.Uuid
+  fileId        String   @unique @map("file_id") @db.Uuid
+  /// Версия файла, для которой извлечён текст (file_objects.version).
+  version       Int
+  /// pdf | docx | image
+  kind          String
+  /// Текст по страницам: [{ page, text, source?, confidence? }] (DOCX — одна «страница»).
+  pages         Json
+  /// Всего страниц в документе; null — формат без страниц (DOCX).
+  totalPages    Int?     @map("total_pages")
+  /// Сколько знаков сохранено (после лимита).
+  chars         Int
+  /// Текст обрезан лимитом знаков/страниц.
+  truncated     Boolean  @default(false)
+  /// Номера страниц без распознанного текста (скан в очереди, ошибка OCR или OCR выключен).
+  scannedPages  Json     @default("[]") @map("scanned_pages")
+  /// Статус фонового OCR (#1246, #1250): none | pending | partial | ready | failed | skipped.
+  ocrStatus     String   @default("none") @map("ocr_status")
+  /// SHA-256 содержимого файла для дедупликации повторного OCR одинаковых сканов.
+  contentSha256 String?  @map("content_sha256")
+  /// Краткая техническая причина ошибки OCR (без текста документа).
+  ocrError      String?  @map("ocr_error")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  file FileObject @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@index([contentSha256], map: "file_text_extracts_content_sha256_idx")
+  @@index([ocrStatus], map: "file_text_extracts_ocr_status_idx")
+  @@map("file_text_extracts")
+}
+
+/// Постраничный индекс извлечённого и распознанного (OCR) текста вложений (#1246).
+/// Используется для: (1) постраничного FTS-поиска в `Ctrl+K` по объёмным PDF
+/// (через раскрытый expression-GIN `file_text_pages_tsv_expr_idx`), (2) точечного
+/// поиска внутри 100-страничного файла (`files.search_in_file`) и чтения диапазона
+/// страниц (`files.read_pages`) для ИИ-агента.
+model FileTextPage {
+  id         String   @id @default(uuid()) @db.Uuid
+  fileId     String   @map("file_id") @db.Uuid
+  version    Int
+  /// Номер страницы с 1.
+  page       Int
+  text       String   @db.Text
+  /// Источник текста: native (текстовый слой) | ocr (локальный RapidOCR).
+  source     String   @default("native")
+  /// Средняя уверенность OCR по странице (0..1); null для нативного текста.
+  confidence Float?
+  /// Статус страницы: pending | ready | failed | skipped.
+  ocrStatus  String   @default("ready") @map("ocr_status")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  file FileObject @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@unique([fileId, page], map: "file_text_pages_file_id_page_key")
+  @@index([fileId, version], map: "file_text_pages_file_id_version_idx")
+  @@map("file_text_pages")
+}
+
+/// Производная версия файла из конвейера #139: PDF-копия офисного документа
+/// (fallback-просмотр при лежащем движке) и PNG-иконка первой страницы
+/// (карточка вложения). Ключ генерации = (fileObject, version): правки
+/// ONLYOFFICE создают новую версию → конвейер перегенерирует. Миниатюры
+/// изображений — отдельный конвейер чата (#150, WebP), здесь не дублируются.
+model FileDerivative {
+  id           String   @id @default(uuid()) @db.Uuid
+  fileObjectId String   @map("file_object_id") @db.Uuid
+  version      Int
+  /// pdf | icon (спека #139; thumbnail живёт в конвейере #150).
+  kind         String
+  /// pending | ready | failed (ретраи очереди — attempts).
+  status       String   @default("pending")
+  /// Ключ объекта в хранилище (SILO); null, пока не ready.
+  key          String?
+  size         Int      @default(0)
+  mime         String
+  error        String?
+  attempts     Int      @default(0)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  fileObject FileObject @relation(fields: [fileObjectId], references: [id], onDelete: Cascade)
+
+  @@unique([fileObjectId, version, kind])
+  @@index([fileObjectId])
+  @@map("file_derivatives")
+}
+
+/// Физическая версия файла в хранилище: фаза 1 — одна (v1) на каждый upload;
+/// таблица с первого дня — версии (перегрузки писем и пр.) не потребуют
+/// миграций и смены контрактов.
+model FileVersion {
+  id             String   @id @default(uuid()) @db.Uuid
+  fileObjectId   String   @map("file_object_id") @db.Uuid
+  /// 1.. — монотонно; уникально в пределах файла.
+  version        Int
+  key            String
+  size           Int
+  mime           String
+  /// Ключ документа ONLYOFFICE, из которого сохранена версия (#138):
+  /// `${fileId}.v{N}` на момент правки — дедуп повторных колбэков
+  /// (алфавит ключа DS без двоеточия — см. office-session.service).
+  sourceKey      String?  @map("source_key")
+  /// lastsave колбэка (мс epoch): повторная доставка того же сохранения
+  /// (forcesave → закрытие) не создаёт дубликат-версию.
+  sourceLastsave BigInt?  @map("source_lastsave")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  fileObject FileObject @relation(fields: [fileObjectId], references: [id], onDelete: Cascade)
+
+  @@unique([fileObjectId, version])
+  @@map("file_versions")
+}

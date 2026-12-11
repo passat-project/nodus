@@ -1,0 +1,276 @@
+/// Задача. Проект необязателен (projectId nullable, без FK — I3): задача без
+/// проекта — обычный случай. number — глобальный счётчик (sequence; дыры
+/// при откате допустимы), «ПП-N» — слой отображения. Удаление — мягкое.
+/// type_id / workflow_id / stage_id — plain UUID без FK (ADR-0024): типы,
+/// маршруты и стадии принадлежат модулю «Процессы» (I3); целостность держится
+/// тем, что они архивируются, а не удаляются.
+model Task {
+  id                String    @id @default(uuid()) @db.Uuid
+  number            Int       @unique @default(autoincrement())
+  title             String
+  description       String    @default("")
+  typeId            String    @map("type_id") @db.Uuid
+  workflowId        String    @map("workflow_id") @db.Uuid
+  stageId           String    @map("stage_id") @db.Uuid
+  /// Денормализация stage.systemState в той же tx (фильтры/счётчики, I14).
+  systemState       String    @map("system_state")
+  stateChangedAt    DateTime  @default(now()) @map("state_changed_at") @db.Timestamptz()
+  /// Порядок в колонке глобальной оси (fractional-index, COLLATE "C").
+  stageOrder        String    @map("stage_order")
+  priority          String    @default("normal")
+  deadline          DateTime? @db.Timestamptz()
+  plannedMinutes    Int?      @map("planned_minutes")
+  acceptRequired    Boolean   @default(false) @map("accept_required")
+  creatorId         String    @map("creator_id") @db.Uuid
+  assigneeId        String    @map("assignee_id") @db.Uuid
+  parentId          String?   @map("parent_id") @db.Uuid
+  projectId         String?   @map("project_id") @db.Uuid
+  /// Узел структуры проекта (#467, ADR-0030 «Дополнение»): дерево — сущность
+  /// модуля проектов, поэтому plain UUID без FK (канон projectId, I3);
+  /// задача — лист дерева. null — вне структуры («Без узла»).
+  nodeId            String?   @map("node_id") @db.Uuid
+  /// manual | chat_message | letter; sourceId — id сообщения/поручения
+  /// (дедуп: частичный unique (source, source_id, creator_id) по живым
+  /// задачам — в миграции).
+  source            String    @default("manual")
+  sourceId          String?   @map("source_id") @db.Uuid
+  /// Снимок цепочки происхождения (TaskChainNode[] без узла самой задачи).
+  origin            Json?
+  spentMinutes      Int       @default(0) @map("spent_minutes")
+  checklistDone     Int       @default(0) @map("checklist_done")
+  checklistTotal    Int       @default(0) @map("checklist_total")
+  /// Сообщений в чате задачи (денорм подпиской на chat.message_sent, #252).
+  commentsCount     Int       @default(0) @map("comments_count")
+  /// Кастомные поля (FieldDefinition, data-model.md); GIN — в миграции.
+  customFields      Json      @default("{}") @map("custom_fields")
+  /// Замки записи (#496, Р4): ключ поля → { editors, lockedAt, lockedBy,
+  /// source, lastChange }. Ставит окно создания или выполненная кнопка;
+  /// сам не снимается (ни возвратом по маршруту, ни сменой типа). Строже
+  /// побеждает (mergeLocks, I-L8). Читается деталью (Р10).
+  fieldLocks        Json      @default("{}") @map("field_locks")
+  /// «Конфиденциально» (#461, Р5): задача видна ТОЛЬКО участникам (создатель,
+  /// ответственный, соисполнители, наблюдатели) — без руководителей по
+  /// оргструктуре, видимых проектов и `task.view_all`; список/карточка/ветка/
+  /// поиск/счётчики наследуют правило через `visibleTasksWhere`. Пишется
+  /// поручениями из конфиденциального письма (#463); интерфейс-переключатель
+  /// у задач — там же.
+  confidential      Boolean   @default(false)
+  /// Ключ внешней системы (импорт из Битрикса: «b24:12345»).
+  externalRef       String?   @unique @map("external_ref")
+  /// Момент входа в «Итог» (closed: выполнена/отменена); снимается выходом.
+  /// «Утверждение» (done) — не завершение (ADR-0020, дополнение 2).
+  completedAt       DateTime? @map("completed_at") @db.Timestamptz()
+  /// Момент первого входа в зону «результат выдан» (сбрасывается выходом в невыданную стадию, #557).
+  resultIssuedAt    DateTime? @map("result_issued_at") @db.Timestamptz()
+  /// Однократное уведомление о просрочке; сбрасывается сменой срока.
+  overdueNotifiedAt DateTime? @map("overdue_notified_at") @db.Timestamptz()
+  deletedAt         DateTime? @map("deleted_at") @db.Timestamptz()
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  parent   Task?  @relation("TaskTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children Task[] @relation("TaskTree")
+
+  participants  TaskParticipant[]
+  placements    TaskPersonalPlacement[]
+  checklist     TaskChecklistItem[]
+  relationsFrom TaskRelation[]          @relation("RelationFrom")
+  relationsTo   TaskRelation[]          @relation("RelationTo")
+  timeEntries   TimeEntry[]
+  results       TaskResult[]
+  /// Происхождение «создана шагом кнопки/правила» (#436) — отдельно от
+  /// `origin` (снимок цепочки происхождения задачи).
+  recordOrigin  RecordOrigin?
+  /// Держатели «Моих действий» (#438, ADR-0026 п.2): проекция движка «Процессы».
+  actionHolders TaskActionHolder[]
+
+  @@index([source, sourceId])
+  @@index([stageId, stageOrder, id])
+  @@index([assigneeId, systemState])
+  @@index([creatorId, systemState])
+  @@index([parentId])
+  @@index([projectId])
+  /// Срез задач узла дерева (#467): rollup-агрегаты и перенос задач.
+  @@index([nodeId])
+  /// Последняя выданная работа в папке (показатели папки, #557).
+  @@index([nodeId, resultIssuedAt(sort: Desc)], map: "tasks_node_result_issued_idx")
+  /// Фильтр по типу и маршруту (FK между модулями нет — ADR-0024).
+  @@index([typeId])
+  @@index([workflowId])
+  @@index([systemState, deadline])
+  @@index([completedAt(sort: Desc)])
+  @@index([updatedAt(sort: Desc), id])
+  @@index([customFields(ops: JsonbPathOps)], type: Gin, map: "tasks_custom_fields_gin")
+  @@map("tasks")
+}
+
+/// Соисполнитель / наблюдатель. Ответственный и постановщик — колонки Task.
+model TaskParticipant {
+  taskId    String   @map("task_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  /// coexecutor | observer.
+  role      String
+  /// Новый наблюдатель — без звука (Битрикс24); уведомления только явные.
+  muted     Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, userId])
+  @@index([userId, role])
+  @@map("task_participants")
+}
+
+/// Держатель «Моих действий» у задачи (#438, ADR-0026 п.2): от кого прямо
+/// сейчас ждут нажатия кнопки (роль, решающий, активная отметка коллективной
+/// кнопки, действие со смыслом «ждёт нажатия»). Проекция движка «Процессы»:
+/// пересчитывается идемпотентно по событиям задачи, публикации маршрута,
+/// оргструктуры и ролей проекта. Доска, список и счётчик читают её же.
+model TaskActionHolder {
+  taskId    String   @map("task_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, userId])
+  @@index([userId, taskId])
+  @@map("task_action_holders")
+}
+
+/// Происхождение задачи, созданной шагом кнопки или правила (#436, ADR-0037
+/// п.6): из какой записи, какой кнопкой/правилом и за какое отмеченное
+/// значение. Отдельная таблица, а НЕ `tasks.source/source_id`: там дедуп
+/// «В задачу» из чата (уникальный `tasks_source_dedup_key` не даёт создать
+/// вторую задачу из той же записи), а шаг законно создаёт несколько задач из
+/// одной записи — по одной на отмеченное значение. Запись неизменяема:
+/// имя кнопки/правила сохраняется на момент создания (история не
+/// переписывается переименованием настройки).
+model RecordOrigin {
+  taskId     String   @id @map("task_id") @db.Uuid
+  /// task | letter | project | node — вид записи-источника (StepRecordKind).
+  sourceKind String   @map("source_kind")
+  /// Запись-источник: plain UUID без FK (живёт в своём модуле, I3).
+  sourceId   String   @map("source_id") @db.Uuid
+  /// button | rule | scheme — что именно создало задачу (кнопка, правило или схема проекта).
+  ownerKind  String   @map("owner_kind")
+  /// Id кнопки перехода/действия или правила.
+  ownerId    String   @map("owner_id")
+  /// Имя кнопки/правила на момент создания.
+  ownerName  String   @map("owner_name")
+  /// Id шага каталога `create_tasks` — защита от повтора живёт на нём.
+  stepId     String   @map("step_id")
+  /// Отмеченное значение режима «по задаче на каждое» (null — одиночная).
+  valueKey   String?  @map("value_key")
+  /// Нажавший (у правила — владелец правила): автор в истории и событиях.
+  actorId    String?  @map("actor_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  /// «Что создано этим шагом из этой записи» — окно кнопки и guard.
+  @@index([sourceKind, sourceId, stepId])
+  @@map("record_origins")
+}
+
+/// Размещение задачи на личной доске «Мой план» (ADR-0008).
+model TaskPersonalPlacement {
+  taskId    String   @map("task_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  stageId   String   @map("stage_id") @db.Uuid
+  sortOrder String   @map("sort_order")
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  task  Task          @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  stage WorkflowStage @relation(fields: [stageId], references: [id], onDelete: Restrict)
+
+  @@id([taskId, userId])
+  @@index([userId, stageId, sortOrder, taskId])
+  @@map("task_personal_placements")
+}
+
+model TaskChecklistItem {
+  id        String    @id @default(uuid()) @db.Uuid
+  taskId    String    @map("task_id") @db.Uuid
+  text      String
+  done      Boolean   @default(false)
+  sortOrder String    @map("sort_order")
+  doneBy    String?   @map("done_by") @db.Uuid
+  doneAt    DateTime? @map("done_at") @db.Timestamptz()
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, sortOrder])
+  @@map("task_checklist_items")
+}
+
+/// Связь задач (relates | blocks | precedes | duplicates).
+model TaskRelation {
+  id         String   @id @default(uuid()) @db.Uuid
+  fromTaskId String   @map("from_task_id") @db.Uuid
+  toTaskId   String   @map("to_task_id") @db.Uuid
+  kind       String
+  createdBy  String   @map("created_by") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  fromTask Task @relation("RelationFrom", fields: [fromTaskId], references: [id], onDelete: Cascade)
+  toTask   Task @relation("RelationTo", fields: [toTaskId], references: [id], onDelete: Cascade)
+
+  @@unique([fromTaskId, toTaskId, kind])
+  @@index([toTaskId])
+  @@map("task_relations")
+}
+
+/// Трудозатраты (I14). taskId и projectId необязательны (задел «раскида
+/// дня» без миграций). Идущий таймер — method=timer, ended_at NULL; один на
+/// сотрудника — частичный unique в миграции.
+/// Пауза (#1049): started_at — начало ТЕКУЩЕГО рабочего сегмента,
+/// accumulated_seconds — секунды прошлых сегментов, paused_at != NULL — таймер
+/// на паузе (сегмент не тикает). Оба поля сбрасываются/замораживаются закрытием.
+model TimeEntry {
+  id                 String    @id @default(uuid()) @db.Uuid
+  taskId             String?   @map("task_id") @db.Uuid
+  projectId          String?   @map("project_id") @db.Uuid
+  userId             String    @map("user_id") @db.Uuid
+  minutes            Int       @default(0)
+  /// День работы сотрудника (не момент).
+  date               DateTime  @db.Date
+  /// manual | timer.
+  method             String
+  startedAt          DateTime? @map("started_at") @db.Timestamptz()
+  endedAt            DateTime? @map("ended_at") @db.Timestamptz()
+  /// Момент постановки на паузу (#1049); NULL — тикает или запись ручная/закрыта.
+  pausedAt           DateTime? @map("paused_at") @db.Timestamptz()
+  /// Секунды прошлых рабочих сегментов таймера (#1049).
+  accumulatedSeconds Int       @default(0) @map("accumulated_seconds")
+  comment            String?
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  task Task? @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, createdAt(sort: Desc), id])
+  @@index([userId, date])
+  /// Трудозатраты по проекту (отчёт ступени 3 M4, I14).
+  @@index([projectId, date])
+  @@map("time_entries")
+}
+
+/// Ревизии результата задачи (append-only; текущий — последний).
+model TaskResult {
+  id            String   @id @default(uuid()) @db.Uuid
+  taskId        String   @map("task_id") @db.Uuid
+  text          String
+  messageIds    Json     @default("[]") @map("message_ids")
+  /// Выбранные вложения сообщений результата (#965): пусто — все вложения.
+  attachmentIds Json     @default("[]") @map("attachment_ids")
+  authorId      String   @map("author_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, createdAt(sort: Desc)])
+  @@map("task_results")
+}

@@ -1,0 +1,85 @@
+/// Transactional outbox + event log (I9). Append-only; пишется только через
+/// core EventBus в той же транзакции, что и изменение сущности.
+model Event {
+  id            String    @id @default(uuid()) @db.Uuid
+  /// Имя из каталога событий (api-conventions.md), например `task.created`.
+  type          String
+  /// Глобальный монотонный порядок события (sequence БД); источник seq
+  /// WS-envelope realtime-доставки (#104). Присваивается БД, не клиентом.
+  seq           BigInt    @unique @default(autoincrement())
+  actorId       String?   @map("actor_id") @db.Uuid
+  aggregateType String?   @map("aggregate_type")
+  aggregateId   String?   @map("aggregate_id") @db.Uuid
+  /// Минимальный payload (id + ключевые поля).
+  payload       Json
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  /// NULL = ожидает диспетчеризации поллером outbox.
+  publishedAt   DateTime? @map("published_at") @db.Timestamptz()
+  /// Метка realtime-фанута (#104): NULL = ещё не опубликовано в Redis Stream.
+  /// Ставит RedisStreamPublisher ПОСЛЕ XADD; выборка `fanout_at IS NULL ORDER
+  /// BY seq` не теряет поздно закоммиченное событие, как seq-курсор (аудит
+  /// #123): курсор по seq перепрыгнул бы его навсегда. Парциальный индекс —
+  /// в миграции (Prisma не выражает partial-индексы).
+  fanoutAt      DateTime? @map("fanout_at") @db.Timestamptz()
+
+  /// Историческая выборка по published_at; горячий путь поллера outbox
+  /// (WHERE published_at IS NULL ORDER BY seq) — парциальный индекс
+  /// `events_dispatch_pending_idx` в миграции (растёт только с хвостом).
+  @@index([publishedAt, createdAt])
+  @@index([aggregateType, aggregateId])
+  @@map("events")
+}
+
+/// Дедупликация обработчиков событий (идемпотентность подписчиков, patterns.md).
+model EventDelivery {
+  eventId     String   @map("event_id") @db.Uuid
+  /// Стабильный id обработчика (имя класса).
+  handler     String
+  processedAt DateTime @default(now()) @map("processed_at") @db.Timestamptz()
+
+  @@id([eventId, handler])
+  @@map("event_deliveries")
+}
+
+/// Аудит действий пользователей (I7). Append-only; пишется AuditInterceptor.
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String?  @map("actor_id") @db.Uuid
+  /// Действие в точечной нотации (`task.create`).
+  action     String
+  entityType String?  @map("entity_type")
+  entityId   String?  @map("entity_id") @db.Uuid
+  details    Json?
+  ip         String?
+  userAgent  String?  @map("user_agent")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+  @@map("audit_logs")
+}
+
+/// Фичефлаги (I10): не-ядровые модули отключаемы без пересборки.
+model FeatureFlag {
+  key       String   @id
+  enabled   Boolean  @default(false)
+  /// Область применения (`global`; таргетинг по пользователям — позже).
+  scope     String   @default("global")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@map("feature_flags")
+}
+
+/// Настройки портала (окно «Настройки портала», #52 Р7). Живых настроек нет
+/// (#738: «видимость новых проектов» удалена — новый проект всегда открытый,
+/// если пользователь явно не выбрал иное). С #558 таблица снова читается:
+/// ключ `desktop.fileServers` — список разрешённых файловых серверов
+/// десктоп-оболочки; #871 добавит сюда разделы «Компании».
+model PortalSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@map("portal_settings")
+}
