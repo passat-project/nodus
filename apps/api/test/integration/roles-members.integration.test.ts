@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Redis } from 'ioredis';
-import { ErrorCode, Permission, roleSchema } from '@nodus/contracts';
+import { DIRECTORY_EVENTS, ErrorCode, Permission, roleSchema } from '@nodus/contracts';
 
 import { EventDispatcher } from '../../src/core/events/event-dispatcher.js';
 import { REDIS_CLIENT } from '../../src/core/redis/redis.module.js';
+import { dispatchOwnEvent } from './outbox-test-utils.js';
 import { setupRolesFixture } from './roles-fixtures.js';
 
 /**
@@ -57,12 +58,24 @@ describe('Роли: состав (#379)', () => {
   const membersUrl = (roleId: string, kind: 'users' | 'departments', id: string) =>
     `/directory/roles/${roleId}/members/${kind}/${id}`;
   /**
-   * Прокачивает отложенные события отзыва прав (`directory.role.access_changed`) и снимает
-   * 5-секундный стоп-лист `revoked-before` в Redis (#866, #1278): с поллингом `EventDispatcher`
-   * 250 мс событие из теста 12/14 иначе срабатывает посреди следующего теста на замороженный токен.
+   * Прокачивает отложенное событие отзыва прав (`directory.role.access_changed`)
+   * именно для `roleId` через `dispatchOwnEvent` и снимает 5-секундный стоп-лист
+   * `revoked-before` в Redis (#866, #1278, #1392): одиночный `dispatchPending()`
+   * берёт ≤ 50 событий из общего outbox шарда и мог пропустить своё событие.
    */
-  const clearRevocation = async (...userIds: string[]) => {
-    await f.app.get(EventDispatcher).dispatchPending();
+  const clearRevocation = async (roleId: string, ...userIds: string[]) => {
+    const pending = await f.prisma.event.findFirst({
+      where: {
+        type: DIRECTORY_EVENTS.ROLE_ACCESS_CHANGED,
+        aggregateId: roleId,
+        publishedAt: null,
+      },
+      select: { id: true },
+      orderBy: { seq: 'desc' },
+    });
+    if (pending) {
+      await dispatchOwnEvent(f.app.get(EventDispatcher), f.prisma, pending.id);
+    }
     const redis = f.app.get<Redis>(REDIS_CLIENT);
     await Promise.all(
       userIds.map((id) => redis.del(`nodus:auth:revoked-before:${id.toLowerCase()}`)),
@@ -85,12 +98,13 @@ describe('Роли: состав (#379)', () => {
     );
     expect(added.status).toBe(200);
     expect(roleSchema.parse(await added.json()).memberCount).toBe(1);
+    await clearRevocation(roleId, f.users.limited.id);
     expect(await permissionsOf(f.users.limited)).toContain(Permission.CUSTOM_FIELD_MANAGE);
 
     await f.api(f.users.manager, 'DELETE', membersUrl(roleId, 'users', f.users.limited.id), {
       key: randomUUID(),
     });
-    await clearRevocation(f.users.limited.id);
+    await clearRevocation(roleId, f.users.limited.id);
     expect(await permissionsOf(f.users.limited)).not.toContain(Permission.CUSTOM_FIELD_MANAGE);
   });
 
@@ -146,7 +160,7 @@ describe('Роли: состав (#379)', () => {
         data: saved.map((row) => ({ roleId: f.adminRoleId, userId: row.userId })),
         skipDuplicates: true,
       });
-      await clearRevocation(f.users.limited.id);
+      await clearRevocation(f.adminRoleId, f.users.limited.id, f.users.employee.id);
     }
   });
 
@@ -160,7 +174,7 @@ describe('Роли: состав (#379)', () => {
     expect(roleSchema.parse(await bound.json()).departmentCount).toBe(1);
     // Привязка подразделения шлёт directory.role.access_changed — его отзыв токенов
     // не должен сработать посреди проверок ниже (флак #1392: 401 вместо 200).
-    await clearRevocation(f.users.limited.id, f.users.employee.id);
+    await clearRevocation(roleId, f.users.limited.id, f.users.employee.id);
 
     expect(await permissionsOf(f.users.limited)).toContain(Permission.CUSTOM_FIELD_MANAGE);
     expect(await permissionsOf(f.users.employee)).not.toContain(Permission.CUSTOM_FIELD_MANAGE);

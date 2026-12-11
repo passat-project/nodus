@@ -107,6 +107,20 @@ describe('OfficeCallbackService: гонка сохранений (AUD-015)', () 
     expect(h.mocks.saveVersion).not.toHaveBeenCalled();
   });
 
+  it('параллельный ретрай без lastsave под замком — не создаёт дубль, объект убран (#1451)', async () => {
+    vi.stubGlobal('fetch', mockFetchOk(2));
+    // Оба ретрая пришли до записи v2 (снимок file.version = 1, expectedVersion = 2);
+    // второй вошёл в замок, когда первый уже записал v2 под тем же ключом без lastsave.
+    const h = makeHarness(makeFile(1), []);
+    h.mocks.lockForSave.mockResolvedValue({
+      file: makeFile(2),
+      latest: makeVersionRow(2, `${FILE_ID}.v1`, null),
+    });
+    await h.service.handle(FILE_ID, { status: 2, key: `${FILE_ID}.v1`, url: SAVE_URL });
+    expect(h.mocks.saveVersion).not.toHaveBeenCalled();
+    expect(h.mocks.remove).toHaveBeenCalledWith([h.mocks.put.mock.calls[0]?.[0]]);
+  });
+
   it('устаревший ключ по свежей строке под замком — подтверждение, объект убран', async () => {
     vi.stubGlobal('fetch', mockFetchOk(2));
     // До транзакции файл v1 (ключ совпадает); пока скачивали, сохранение ушло

@@ -123,12 +123,12 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.STORAGE_ACCESS_KEY)(
       );
     }
 
-    function callback(key: string, path: 'a' | 'b', lastsave: string): OfficeCallbackBody {
+    function callback(key: string, path: 'a' | 'b', lastsave?: string): OfficeCallbackBody {
       return {
         status: 2,
         key,
         url: `https://nodus.by/cache/files/data/xxx/${path}?expires=999`,
-        lastsave,
+        ...(lastsave !== undefined ? { lastsave } : {}),
         filetype: 'docx',
       };
     }
@@ -172,6 +172,17 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.STORAGE_ACCESS_KEY)(
 
       await service.handle(fileId, body);
       await service.handle(fileId, body);
+
+      const versions = await repository.findVersions(fileId);
+      expect(versions.map((version) => version.version)).toEqual([2, 1]);
+    }, 60_000);
+
+    it('два параллельных ретрая без lastsave не создают дубль версии (#1451)', async () => {
+      stubDownloads();
+      const fileId = await createFile();
+      const body = callback(`${fileId}.v1`, 'a');
+
+      await Promise.all([service.handle(fileId, body), service.handle(fileId, body)]);
 
       const versions = await repository.findVersions(fileId);
       expect(versions.map((version) => version.version)).toEqual([2, 1]);

@@ -1,8 +1,15 @@
 import { expect } from 'vitest';
-import { Permission, type ProjectDetail, projectDetailSchema } from '@nodus/contracts';
+import {
+  Permission,
+  PROJECT_EVENTS,
+  type ProjectDetail,
+  projectDetailSchema,
+} from '@nodus/contracts';
 
+import { EventDispatcher } from '../../src/core/events/event-dispatcher.js';
 import { TokenService } from '../../src/modules/auth/token.service.js';
 import { setupChatFixture, type ChatTestFixture, type ChatUser } from './chat-fixtures.js';
+import { dispatchOwnEvent, eventIdOf } from './outbox-test-utils.js';
 
 export type SpaceUsers = 'alice' | 'bob' | 'carol' | 'dave';
 
@@ -88,6 +95,19 @@ export async function createSpaceProject(
     });
     expect([200, 201], await addRes.clone().text()).toContain(addRes.status);
   }
+  // Дожидаемся доставки последнего события проекта в outbox (#1443): после #1431
+  // быстрый read-only путь `GET /by-project/:id` от имени alice не пересинхронизирует
+  // состав канала, если фоновый поллер (250 мс) создал беседу до добавления всех
+  // участников — иначе второй участник (`carol`) получал 403/404 при отправке ответа.
+  const lastEventType =
+    (opts.memberIds?.length ?? 0) > 0
+      ? PROJECT_EVENTS.PARTICIPANTS_CHANGED
+      : PROJECT_EVENTS.CREATED;
+  const lastEventId = await eventIdOf(env.fx.prisma, {
+    type: lastEventType,
+    aggregateId: project.id,
+  });
+  await dispatchOwnEvent(env.fx.app.get(EventDispatcher), env.fx.prisma, lastEventId);
   return project;
 }
 

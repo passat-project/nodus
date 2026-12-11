@@ -162,3 +162,24 @@ export function toLastsaveMs(iso: string | undefined): bigint | null {
   const ms = Date.parse(iso);
   return Number.isFinite(ms) ? BigInt(ms) : null;
 }
+
+/**
+ * Причина дедупликации колбэка под замком строки файла (`FOR UPDATE`, AUD-015, #1451):
+ * - `'same_lastsave'` — повторная доставка того же сохранения (тот же ключ + тот же lastsave);
+ * - `'concurrent_no_lastsave'` — параллельный ретрай без lastsave: между чтением снимка
+ *   (`expectedVersion`) и замком под тем же ключом уже записана версия (`file.version + 1 !== expectedVersion`);
+ * - `null` — сохранение новое и должно быть записано.
+ */
+export function officeCallbackDuplicateReason(input: {
+  callbackKey: string;
+  incomingLastsave: bigint | null;
+  currentVersion: number;
+  expectedVersion: number;
+  latest: { sourceKey: string | null; sourceLastsave: bigint | null } | null;
+}): 'same_lastsave' | 'concurrent_no_lastsave' | null {
+  if (input.latest?.sourceKey !== input.callbackKey) return null;
+  if (input.incomingLastsave !== null) {
+    return input.latest.sourceLastsave === input.incomingLastsave ? 'same_lastsave' : null;
+  }
+  return input.currentVersion + 1 !== input.expectedVersion ? 'concurrent_no_lastsave' : null;
+}
