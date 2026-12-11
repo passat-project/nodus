@@ -207,10 +207,14 @@ function applyEvent(
       onTerminal();
       break;
     case 'run.error':
+      // Длительность до сбоя: без неё свёрнутая строка хода вживую была бы
+      // короче, чем после перечитывания истории (#1422).
+      if (parsed.data.workMs != null) live.patchLive({ workMs: parsed.data.workMs });
       live.finishLive('error', { code: parsed.data.code, message: parsed.data.message });
       onTerminal();
       break;
     case 'run.cancelled':
+      if (parsed.data.workMs != null) live.patchLive({ workMs: parsed.data.workMs });
       live.finishLive('cancelled');
       onTerminal();
       break;

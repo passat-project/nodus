@@ -385,8 +385,15 @@ export const assistantRunEventDataSchema = z.discriminatedUnion('type', [
     message: z.string().min(1),
     /** Ошибка провайдера/лимит шагов: повтор осмыслен (кнопка «Повторить»). */
     retryable: z.boolean(),
+    /** Длительность работы до сбоя (#1422): свёрнутая строка хода та же,
+     *  что после перечитывания истории. Старые журналы — без поля. */
+    workMs: z.number().int().nonnegative().nullable().optional(),
   }),
-  z.object({ type: z.literal('run.cancelled') }),
+  z.object({
+    type: z.literal('run.cancelled'),
+    /** Длительность работы до остановки (#1422); старые журналы — без поля. */
+    workMs: z.number().int().nonnegative().nullable().optional(),
+  }),
 ]);
 export type AssistantRunEventData = z.infer<typeof assistantRunEventDataSchema>;
 

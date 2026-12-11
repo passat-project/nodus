@@ -111,6 +111,28 @@ describe('startRunStream: поток прогона (#893)', () => {
     expect((init.headers as Record<string, string>).accept).toBe('text/event-stream');
   });
 
+  it('остановка и сбой несут длительность хода работы (#1422)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sse([
+          frame(1, 'run.started', { messageId: MESSAGE_ID, model: null }),
+          frame(2, 'message.delta', { text: 'Начал отвечать' }),
+          frame(3, 'run.cancelled', { workMs: 4200 }),
+        ]),
+      ),
+    );
+    useAssistantStore.getState().startLive({
+      runId: RUN_ID,
+      sessionId: SESSION_ID,
+      userText: 'вопрос',
+      userMessageId: null,
+    });
+    startRunStream(RUN_ID, SESSION_ID, () => undefined);
+    await waitFor(() => expect(useAssistantStore.getState().live?.status).toBe('cancelled'));
+    expect(useAssistantStore.getState().live?.workMs).toBe(4200);
+  });
+
   it('обрыв без терминального события — переподключение с Last-Event-ID', async () => {
     const fetchMock = vi
       .fn()

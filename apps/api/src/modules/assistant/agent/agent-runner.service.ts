@@ -167,6 +167,8 @@ export class AgentRunnerService {
     /** Реплики перед вызовами шагов — ход работы, не ответ (#1422). */
     const notes: AssistantNote[] = [];
     let reasoning = '';
+    /** Старт прогона для длительности хода работы при сбое/отмене (#1422). */
+    let runStartedAt: Date | null = null;
     let inputTokens: number | null = null;
     let outputTokens: number | null = null;
     let cachedInputTokens: number | null = null;
@@ -188,6 +190,7 @@ export class AgentRunnerService {
 
       const resolved = await this.settings.resolveForRun();
       const startedAt = new Date();
+      runStartedAt = startedAt;
       await this.repo.updateRun(params.runId, {
         status: 'running',
         startedAt,
@@ -492,6 +495,7 @@ export class AgentRunnerService {
         reasoning,
         inputTokens,
         outputTokens,
+        startedAt: runStartedAt,
       });
     } finally {
       clearTimeout(timer);

@@ -69,6 +69,21 @@ describe('assistantRunEventDataSchema: события SSE (#889)', () => {
       args: null,
     });
     expect(started).toMatchObject({ step: 2 });
+    // Остановка и сбой несут длительность работы до неё (#1422); старые журналы — без поля.
+    expect(assistantRunEventDataSchema.parse({ type: 'run.cancelled', workMs: 1200 })).toEqual({
+      type: 'run.cancelled',
+      workMs: 1200,
+    });
+    expect(assistantRunEventDataSchema.parse({ type: 'run.cancelled' }).type).toBe('run.cancelled');
+    expect(
+      assistantRunEventDataSchema.parse({
+        type: 'run.error',
+        code: 'max_steps',
+        message: 'Превышен максимум шагов',
+        retryable: true,
+        workMs: 4200,
+      }),
+    ).toMatchObject({ workMs: 4200 });
     const completed = assistantRunEventDataSchema.parse({
       type: 'message.completed',
       messageId: UUID,
