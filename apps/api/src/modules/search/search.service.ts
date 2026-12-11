@@ -2,9 +2,15 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   SEARCH_LIMITS,
   type AuthUser,
+  type EntityMentionKind,
+  type MentionSuggestionsResponse,
+  type SearchLetterHit,
   type SearchMode,
+  type SearchProjectHit,
+  type SearchProjectNodeHit,
   type SearchRequest,
   type SearchResponse,
+  type SearchTaskHit,
 } from '@nodus/contracts';
 
 import type { AiSearchInteractivePriority } from '../../core/ports/ai-search-priority-gate.port.js';
@@ -37,6 +43,14 @@ import { SearchVisibilityService } from './search-visibility.service.js';
  *  а не «ничего не найдено»; рестарт/бэкфилл подхватываются за минуту. */
 const INDEX_EMPTY_TTL_MS = 60_000;
 
+/** Типы сущностей, возвращаемые в подсказках `++`/`@@` и окна «Ссылка» (#1395). */
+const MENTION_SUGGESTION_KINDS: readonly EntityMentionKind[] = [
+  'task',
+  'letter',
+  'project',
+  'project_node',
+];
+
 /**
  * Поиск по порталу (#952): видимость → три ноги → имена → DTO → аналитика.
  * Никаких чтений чужих таблиц: наборы видимости — порты владельцев,
@@ -67,7 +81,11 @@ export class SearchService {
     const startedAt = Date.now();
     const semanticAvailable = this.semantic?.isAvailable() ?? false;
     const requestedMode: SearchMode = request.mode ?? 'instant';
-    const { enabledTypes, sql: visibilitySql } = await this.visibility.build(actor, {
+    const {
+      enabledTypes,
+      sql: visibilitySql,
+      visibleProjectIds: precomputedVisibleProjectIds,
+    } = await this.visibility.build(actor, {
       spaceIds: request.spaceIds,
       conversationId: request.conversationId,
     });
@@ -94,28 +112,32 @@ export class SearchService {
       });
     }
 
-    // Фильтр по проекту не должен раскрывать привязанные письма или сам факт
-    // существования скрытого секретного проекта (аудит SEC-10).
-    if (request.projectId) {
-      const projectScope = await this.projects.viewScopeFor(actor);
-      if (!projectScope.visibleProjectIds.includes(request.projectId)) {
-        return this.finish(actor, request, startedAt, {
-          items: [],
-          nextCursor: null,
-          total: 0,
-          totalCapped: false,
-          facets: {
-            types: Object.fromEntries(enabledTypes.map((type) => [type, 0])),
-          },
-          hint: null,
-          mode: requestedMode === 'semantic' && semanticAvailable ? 'semantic' : 'instant',
-          semanticAvailable,
-          ...(requestedMode === 'semantic' && !semanticAvailable
-            ? { degradedToInstant: true }
-            : {}),
-        });
-      }
+    // Фильтр по проекту и буст `boostProjectId` проверяются по visibleProjectIds,
+    // чтобы не раскрывать скрытые секретные проекты (аудит SEC-10, #1395).
+    const needProjectScope = Boolean(request.projectId || request.boostProjectId);
+    const visibleProjectIds = needProjectScope
+      ? (precomputedVisibleProjectIds ??
+        (await this.projects.viewScopeFor(actor)).visibleProjectIds)
+      : [];
+    if (request.projectId && !visibleProjectIds.includes(request.projectId)) {
+      return this.finish(actor, request, startedAt, {
+        items: [],
+        nextCursor: null,
+        total: 0,
+        totalCapped: false,
+        facets: {
+          types: Object.fromEntries(enabledTypes.map((type) => [type, 0])),
+        },
+        hint: null,
+        mode: requestedMode === 'semantic' && semanticAvailable ? 'semantic' : 'instant',
+        semanticAvailable,
+        ...(requestedMode === 'semantic' && !semanticAvailable ? { degradedToInstant: true } : {}),
+      });
     }
+    const effectiveBoostProjectId =
+      request.boostProjectId && visibleProjectIds.includes(request.boostProjectId)
+        ? request.boostProjectId
+        : null;
 
     const counterpartyIds = await this.counterparties.searchIds(request.q, 20);
     const baseSqlParams: SearchSqlParams = {
@@ -127,6 +149,7 @@ export class SearchService {
       types,
       visibility: visibilitySql,
       projectId: request.projectId,
+      boostProjectId: effectiveBoostProjectId,
       conversationId: request.conversationId,
       restrictToKbSpaces,
       excludeConfidential: request.excludeConfidential === true,
@@ -219,6 +242,49 @@ export class SearchService {
     });
   }
 
+  /**
+   * Сгруппированные свежие подсказки (≤ 4 на тип) для поповера `++`/`@@` и окна «Ссылка» (#1395).
+   * Невидимый `projectId` молча сбрасывается в `null`, чтобы не создавать оракул существования проекта.
+   */
+  async mentionSuggestions(
+    actor: AuthUser,
+    projectId?: string,
+  ): Promise<MentionSuggestionsResponse> {
+    const groups: MentionSuggestionsResponse['groups'] = {
+      task: [],
+      letter: [],
+      project: [],
+      project_node: [],
+    };
+    const vis = await this.visibility.build(actor);
+    const enabledMentionTypes = MENTION_SUGGESTION_KINDS.filter((kind) =>
+      vis.enabledTypes.includes(kind),
+    );
+    if (enabledMentionTypes.length === 0) return { groups };
+
+    const visibleProjectIds = projectId
+      ? (vis.visibleProjectIds ?? (await this.projects.viewScopeFor(actor)).visibleProjectIds)
+      : [];
+    const effectiveProjectId =
+      projectId && visibleProjectIds.includes(projectId) ? projectId : null;
+
+    const rows = await this.repo.findMentionSuggestions({
+      visibility: vis.sql,
+      enabledTypes: enabledMentionTypes,
+      projectId: effectiveProjectId,
+    });
+    if (rows.length === 0) return { groups };
+
+    const hits = await this.toHits(actor, rows, '');
+    for (const hit of hits) {
+      if (hit.type === 'task') groups.task.push(hit as SearchTaskHit);
+      else if (hit.type === 'letter') groups.letter.push(hit as SearchLetterHit);
+      else if (hit.type === 'project') groups.project.push(hit as SearchProjectHit);
+      else if (hit.type === 'project_node') groups.project_node.push(hit as SearchProjectNodeHit);
+    }
+    return { groups };
+  }
+
   /** Ответ + best-effort аналитика (сбой записи не ломает выдачу, Р13). */
   private finish(
     actor: AuthUser,
@@ -256,7 +322,7 @@ export class SearchService {
     const authorIds = new Set<string>();
     const kbSpaceIds = new Set<string>();
     for (const row of rows) {
-      if (row.source_type === 'task') {
+      if (row.source_type === 'task' || row.source_type === 'project_node') {
         const id = row.payload['projectId'];
         if (typeof id === 'string') projectIds.add(id);
       }

@@ -37,13 +37,13 @@ describe('AppModule: фундамент поиска (#952, P0)', () => {
     expect(module.get(SearchSourceRegistry)).toBeDefined();
   });
 
-  it('реестр источников собран: шесть провайдеров модулей (включая kb_page)', () => {
+  it('реестр источников собран: семь провайдеров модулей (включая project_node и kb_page)', () => {
     expect(
       module
         .get(SearchSourceRegistry)
         .all()
         .map((provider) => provider.searchSourceType),
-    ).toEqual(['task', 'letter', 'message', 'project', 'employee', 'kb_page']);
+    ).toEqual(['task', 'letter', 'message', 'project', 'project_node', 'employee', 'kb_page']);
   });
 
   it('диспетчер событий поднят (реестр обработчиков собран без падений)', () => {

@@ -135,6 +135,11 @@ import { VaultController } from './vault/vault.controller.js';
 import { VaultRepository } from './vault/vault.repository.js';
 import { VaultWriteRepository } from './vault/vault-write.repository.js';
 import { VaultService } from './vault/vault.service.js';
+import { BacklinksController } from './backlinks/backlinks.controller.js';
+import { BacklinksRepository } from './backlinks/backlinks.repository.js';
+import { BacklinksService } from './backlinks/backlinks.service.js';
+import { BacklinksWriteRepository } from './backlinks/backlinks-write.repository.js';
+import { ChatPortsModule } from './chat-ports.module.js';
 import { LinkPreviewRepository } from './link-previews/link-preview.repository.js';
 import { LinkPreviewQueue } from './link-previews/link-preview.queue.js';
 import { LinkPreviewRateLimiter } from './link-previews/link-preview.rate-limiter.js';
@@ -157,7 +162,13 @@ import {
 @Module({
   // Read-порты владельцев (ADR-0012): состав, ссылки и видимость чата задачи
   // (#252) и письма (#55); каталог стадий — цвет чипа блока перехода письма.
-  imports: [TasksPortsModule, CorrespondencePortsModule, WorkflowsPortsModule, ProjectsPortsModule],
+  imports: [
+    ChatPortsModule,
+    TasksPortsModule,
+    CorrespondencePortsModule,
+    WorkflowsPortsModule,
+    ProjectsPortsModule,
+  ],
   // Вложения (#57): порт FILE_STORAGE — @Global FilesModule (как CryptoModule),
   // без межмодульного импорта (I3/I6); здесь chat знает только интерфейс.
   controllers: [
@@ -177,6 +188,7 @@ import {
     FavoritesController,
     UrgentPolicyController,
     VaultController,
+    BacklinksController,
   ],
   providers: [
     // Источник поисковой проекции «сообщение» (#952): маркер searchSourceType.
@@ -258,6 +270,10 @@ import {
     VaultRepository,
     VaultWriteRepository,
     VaultService,
+    // Обратные ссылки на сущности портала (#1395): синхронная запись в транзакциях + чтение с двойным замком.
+    BacklinksRepository,
+    BacklinksWriteRepository,
+    BacklinksService,
     // Превью ссылок (#212, ADR-0018): кэш + очередь + воркер (linkpeek за
     // SSRF-гвардами) + слушатель message_sent/edited (ленивый прогрев).
     LinkPreviewRepository,

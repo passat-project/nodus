@@ -1,0 +1,158 @@
+import { Injectable, Optional } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
+import { SYSTEM_FIELD_IDS, systemFieldValue } from '@nodus/contracts';
+
+import { PrismaService } from '../../../core/database/prisma.service.js';
+import type { Prisma } from '../../../generated/prisma/client.js';
+import type {
+  SearchScanCursor,
+  SearchScanPage,
+  SearchSourceDocument,
+  SearchSourceProvider,
+} from '../../../core/ports/search-source.port.js';
+import {
+  asCustomFieldValues,
+  extractSearchableAttrsViaModuleRef,
+} from '../../custom-fields/ports/custom-field-registry.port.js';
+
+/** Поля папки структуры проекта, нужные для построения поискового документа. */
+const projectNodeSelect = {
+  id: true,
+  projectId: true,
+  name: true,
+  code: true,
+  customFields: true,
+  createdAt: true,
+  updatedAt: true,
+  project: { select: { status: true } },
+  kind: { select: { name: true, icon: true, color: true } },
+} as const;
+
+type ProjectNodeSearchRow = Prisma.ProjectNodeGetPayload<{ select: typeof projectNodeSelect }>;
+
+/**
+ * Провайдер источника «папка структуры проекта» (`project_node`, #1395).
+ *
+ * Индексирует название папки, код (`SYSTEM_FIELD_IDS.nodeCode` с фолбэком на колонку `code`)
+ * и безопасные кастомные атрибуты (белый список не-ссылочных типов).
+ * Видимость совпадает с проектом (`aclKind: 'project'`, `projectId: row.projectId`).
+ * Папки архивных проектов отдаются как tombstone (не засоряют поиск и `++`-упоминания).
+ */
+@Injectable()
+export class ProjectNodeSearchSourceProvider implements SearchSourceProvider {
+  readonly searchSourceType = 'project_node' as const;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly moduleRef?: ModuleRef,
+  ) {}
+
+  async load(ids: string[]): Promise<SearchSourceDocument[]> {
+    const uniqueIds = [...new Set(ids)];
+    if (uniqueIds.length === 0) return [];
+    const rows = await this.prisma.projectNode.findMany({
+      where: { id: { in: uniqueIds } },
+      select: projectNodeSelect,
+    });
+    const docs = await this.toDocuments(rows);
+    const foundIds = new Set(rows.map((row) => row.id));
+    for (const id of uniqueIds) {
+      if (!foundIds.has(id)) {
+        docs.push({ type: 'project_node', id, deleted: true, sourceUpdatedAt: new Date() });
+      }
+    }
+    return docs;
+  }
+
+  /** Переиндексация всех папок проекта при его архивации/разархивации (#1395). */
+  async loadByProject(projectId: string): Promise<SearchSourceDocument[]> {
+    const rows = await this.prisma.projectNode.findMany({
+      where: { projectId },
+      select: projectNodeSelect,
+    });
+    return this.toDocuments(rows);
+  }
+
+  async scan(after: SearchScanCursor | null, limit: number): Promise<SearchScanPage> {
+    const rows = await this.prisma.projectNode.findMany({
+      where: after
+        ? {
+            OR: [
+              { updatedAt: { gt: after.sourceUpdatedAt } },
+              { updatedAt: after.sourceUpdatedAt, id: { gt: after.id } },
+            ],
+          }
+        : {},
+      orderBy: [{ updatedAt: 'asc' }, { id: 'asc' }],
+      take: limit,
+      select: projectNodeSelect,
+    });
+    const last = rows[rows.length - 1];
+    return {
+      rows: await this.toDocuments(rows),
+      next: rows.length === limit && last ? { sourceUpdatedAt: last.updatedAt, id: last.id } : null,
+    };
+  }
+
+  /** Конвертирует строки папок в документы проекции или tombstones с батчевым чтением безопасных атрибутов. */
+  private async toDocuments(
+    rows: readonly ProjectNodeSearchRow[],
+  ): Promise<SearchSourceDocument[]> {
+    if (rows.length === 0) return [];
+    const activeIndices: number[] = [];
+    const activeValues: unknown[] = [];
+    rows.forEach((row, index) => {
+      if (row.project.status !== 'archived') {
+        activeIndices.push(index);
+        activeValues.push(row.customFields);
+      }
+    });
+    const extracted = await extractSearchableAttrsViaModuleRef(this.moduleRef, activeValues);
+    const attrsByIndex = new Map(activeIndices.map((rowIdx, i) => [rowIdx, extracted[i]!]));
+
+    return rows.map((row, index) => {
+      if (row.project.status === 'archived') {
+        return {
+          type: 'project_node',
+          id: row.id,
+          deleted: true,
+          sourceUpdatedAt: row.updatedAt,
+        };
+      }
+      const cf = asCustomFieldValues(row.customFields);
+      const attrCode = systemFieldValue(cf, SYSTEM_FIELD_IDS.nodeCode);
+      const effectiveCode =
+        typeof attrCode === 'string' && attrCode.trim() !== ''
+          ? attrCode.trim()
+          : (row.code ?? null);
+      const extractedAttrs = attrsByIndex.get(index) ?? { keywords: '', attrs: [] };
+      const keywords = [effectiveCode, extractedAttrs.keywords].filter(Boolean).join(' ');
+
+      return {
+        type: 'project_node',
+        id: row.id,
+        title: row.name,
+        body: '',
+        keywords,
+        projectId: row.projectId,
+        conversationId: null,
+        counterpartyId: null,
+        authorId: null,
+        participantIds: [],
+        confidential: false,
+        registered: true,
+        aclKind: 'project',
+        payload: {
+          projectId: row.projectId,
+          code: effectiveCode,
+          kindName: row.kind?.name ?? null,
+          kindIcon: row.kind?.icon ?? null,
+          kindColor: row.kind?.color ?? null,
+          ...(extractedAttrs.attrs.length > 0 ? { attrs: extractedAttrs.attrs } : {}),
+        },
+        sourceCreatedAt: row.createdAt,
+        sourceUpdatedAt: row.updatedAt,
+      };
+    });
+  }
+}

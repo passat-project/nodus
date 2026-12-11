@@ -2,9 +2,13 @@ import { Controller, Get, Headers, Query, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import {
+  mentionSuggestionsQuerySchema,
+  mentionSuggestionsResponseSchema,
   searchRequestSchema,
   searchResponseSchema,
   type AuthUser,
+  type MentionSuggestionsQuery,
+  type MentionSuggestionsResponse,
   type SearchRequest,
   type SearchResponse,
 } from '@nodus/contracts';
@@ -61,5 +65,24 @@ export class SearchController {
     return this.search.search(user, query, controller.signal, priority).finally(() => {
       reply.raw.off('close', onClose);
     });
+  }
+
+  /** Сгруппированные свежие подсказки сущностей для поповера `++`/`@@` и окна «Ссылка» (#1395). */
+  @Get('mention-suggestions')
+  @ApiOperation({
+    summary:
+      'Свежие подсказки сущностей (задачи, письма, проекты, папки) для вставки ссылок в чате',
+  })
+  @ApiOkResponse({ standardSchema: mentionSuggestionsResponseSchema })
+  @ApiErrors(400, 401)
+  mentionSuggestions(
+    @GetUser() user: AuthUser,
+    @Query({
+      schema: mentionSuggestionsQuerySchema,
+      pipes: [new ZodValidationPipe(mentionSuggestionsQuerySchema)],
+    })
+    query: MentionSuggestionsQuery,
+  ): Promise<MentionSuggestionsResponse> {
+    return this.search.mentionSuggestions(user, query.projectId);
   }
 }

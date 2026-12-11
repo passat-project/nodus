@@ -195,6 +195,13 @@ export class SearchIndexService {
     await this.apply(await provider.loadByTask(taskId));
   }
 
+  /** Архивация/разархивация проекта: переиндексировать все его папки (`project_node`, #1395). */
+  async indexNodesByProject(projectId: string): Promise<void> {
+    const provider = this.registry.get('project_node');
+    if (!provider?.loadByProject) return;
+    await this.apply(await provider.loadByProject(projectId));
+  }
+
   /** Немедленно удаляет чанки `search_chunks` для указанных файлов (удаление/конфиденциальность, ADR-0050). */
   async removeByFileIds(fileIds: readonly string[]): Promise<void> {
     await this.chunksRepo?.deleteByFileIds(fileIds);

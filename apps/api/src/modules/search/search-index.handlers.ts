@@ -153,8 +153,33 @@ export class SearchIndexRunner {
       }
 
       case PROJECT_EVENTS.CREATED:
-      case PROJECT_EVENTS.UPDATED:
         return this.one('project', text(payload['projectId']));
+
+      case PROJECT_EVENTS.UPDATED: {
+        const projectId = text(payload['projectId']);
+        if (!projectId) return;
+        await this.index.indexIds('project', [projectId]);
+        const projectFields = stringArray(payload['fields']);
+        // При архивации/разархивации проекта его папки синхронно получают tombstone или возвращаются в индекс (#1395).
+        if (
+          typeof payload['archived'] === 'boolean' ||
+          projectFields.includes('status') ||
+          projectFields.includes('archivedAt')
+        ) {
+          await this.index.indexNodesByProject(projectId);
+        }
+        return;
+      }
+
+      case PROJECT_EVENTS.NODE_CREATED:
+      case PROJECT_EVENTS.NODE_UPDATED:
+        return this.one('project_node', text(payload['nodeId']));
+
+      case PROJECT_EVENTS.NODE_DELETED: {
+        const nodeId = text(payload['nodeId']);
+        if (nodeId) await this.index.removeIds('project_node', [nodeId]);
+        return;
+      }
 
       case DIRECTORY_EVENTS.USER_CREATED:
       case DIRECTORY_EVENTS.USER_UPDATED:
@@ -321,6 +346,9 @@ export const SearchIndexLetterHandler = handlerFor('SearchIndexLetterHandler', [
 export const SearchIndexProjectHandler = handlerFor('SearchIndexProjectHandler', [
   PROJECT_EVENTS.CREATED,
   PROJECT_EVENTS.UPDATED,
+  PROJECT_EVENTS.NODE_CREATED,
+  PROJECT_EVENTS.NODE_UPDATED,
+  PROJECT_EVENTS.NODE_DELETED,
 ]);
 
 export const SearchIndexDirectoryHandler = handlerFor('SearchIndexDirectoryHandler', [

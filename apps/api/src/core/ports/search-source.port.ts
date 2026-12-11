@@ -125,4 +125,6 @@ export interface SearchSourceProvider {
   loadByLetter?(letterId: string): Promise<SearchSourceDocument[]>;
   /** Сообщения беседы задачи `taskId` (переиндексация при смене конфиденциальности/удалении, #1251). */
   loadByTask?(taskId: string): Promise<SearchSourceDocument[]>;
+  /** Все папки проекта `projectId` (переиндексация при архивации/разархивации проекта, #1395). */
+  loadByProject?(projectId: string): Promise<SearchSourceDocument[]>;
 }

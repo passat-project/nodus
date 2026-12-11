@@ -1,4 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { Prisma } from '../../../generated/prisma/client.js';
@@ -16,6 +17,10 @@ import type {
   SearchSourceDocument,
   SearchSourceProvider,
 } from '../../../core/ports/search-source.port.js';
+import {
+  extractSearchableAttrsViaModuleRef,
+  type SearchableCustomAttrsResult,
+} from '../../custom-fields/ports/custom-field-registry.port.js';
 
 const letterSelect = {
   id: true,
@@ -33,6 +38,7 @@ const letterSelect = {
   signedById: true,
   projectId: true,
   confidential: true,
+  customFields: true,
   registeredAt: true,
   receivedAt: true,
   createdAt: true,
@@ -63,6 +69,7 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
     private readonly prisma: PrismaService,
     @Inject(FILE_OBJECT_READER) private readonly files: FileObjectReader,
     @Optional() @Inject(FILE_TEXT_READER) private readonly fileTexts?: FileTextReader,
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
 
   /** Переиндексация писем, к которым прикреплён файл после завершения OCR (#1246). */
@@ -112,7 +119,7 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
     };
   }
 
-  /** Имена и текстовые выжимки файлов — батчами через порты `files` (I3/I6). */
+  /** Имена, текстовые выжимки файлов и безопасные кастомные атрибуты — батчами через порты (I3/I6). */
   private async toDocuments(rows: readonly LetterRow[]): Promise<SearchSourceDocument[]> {
     const fileIds = [...new Set(rows.flatMap((row) => row.attachments.map((a) => a.fileId)))];
     // Конфиденциальные письма не индексируют текст вложений at rest (ADR-0050).
@@ -123,21 +130,32 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
           .flatMap((row) => row.attachments.map((a) => a.fileId)),
       ),
     ];
-    const [refs, excerptRows] = await Promise.all([
+    const activeIndices: number[] = [];
+    const activeValues: unknown[] = [];
+    rows.forEach((row, index) => {
+      if (row.deletedAt === null) {
+        activeIndices.push(index);
+        activeValues.push(row.customFields);
+      }
+    });
+    const [refs, excerptRows, extracted] = await Promise.all([
       this.files.refs(fileIds),
       this.fileTexts && readableFileIds.length > 0
         ? this.fileTexts.excerpts(readableFileIds, 1_500)
         : Promise.resolve([]),
+      extractSearchableAttrsViaModuleRef(this.moduleRef, activeValues),
     ]);
     const names = new Map<string, string>(refs.map((file) => [file.id, file.name]));
     const excerpts = new Map<string, string>(excerptRows.map((e) => [e.fileId, e.excerpt]));
-    return rows.map((row) => this.toDocument(row, names, excerpts));
+    const attrsByIndex = new Map(activeIndices.map((rowIdx, i) => [rowIdx, extracted[i]!]));
+    return rows.map((row, index) => this.toDocument(row, names, excerpts, attrsByIndex.get(index)));
   }
 
   private toDocument(
     row: LetterRow,
     names: ReadonlyMap<string, string>,
     excerpts: ReadonlyMap<string, string>,
+    extractedAttrs?: SearchableCustomAttrsResult,
   ): SearchSourceDocument {
     if (row.deletedAt !== null) {
       return { type: 'letter', id: row.id, deleted: true, sourceUpdatedAt: row.deletedAt };
@@ -173,7 +191,9 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
       // Для чанкера `search_chunks` (#1251) передаём метаданные без OCR-выдержек:
       // страницы вложений векторизуются отдельно по `file_id` без дублирования.
       chunkPrimaryText: metadataBody,
-      keywords: isOutgoing ? 'исходящее' : 'входящее',
+      keywords: [isOutgoing ? 'исходящее' : 'входящее', extractedAttrs?.keywords]
+        .filter(Boolean)
+        .join(' '),
       projectId: row.projectId,
       conversationId: null,
       counterpartyId: row.counterpartyId,
@@ -208,6 +228,9 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
           row.registeredAt === null &&
           row.systemState !== 'backlog' &&
           row.signedById !== null,
+        ...(extractedAttrs && extractedAttrs.attrs.length > 0
+          ? { attrs: extractedAttrs.attrs }
+          : {}),
       },
       sourceCreatedAt: row.receivedAt,
       sourceUpdatedAt: row.updatedAt,

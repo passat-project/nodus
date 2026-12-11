@@ -1,4 +1,5 @@
 import type { InjectionToken } from '@nestjs/common';
+import type { ModuleRef } from '@nestjs/core';
 import type {
   CustomFieldDefinition,
   CustomFieldRef,
@@ -26,6 +27,18 @@ export interface RegistryFieldChange {
   fieldId: string;
   from: CustomFieldValue | null;
   to: CustomFieldValue | null;
+}
+
+/** Безопасная пара «подпись атрибута + значение» для поисковой проекции (#1395). */
+export interface SearchableCustomAttr {
+  label: string;
+  value: string;
+}
+
+/** Извлечённые безопасные кастомные атрибуты для `keywords` и `payload.attrs` поиска (#1395). */
+export interface SearchableCustomAttrsResult {
+  keywords: string;
+  attrs: SearchableCustomAttr[];
 }
 
 /**
@@ -162,4 +175,43 @@ export interface CustomFieldRegistry {
     args: { name: string; target: PlaceTarget; actorId: string },
     tx: TransactionClient,
   ): Promise<CustomFieldDefinition>;
+
+  /**
+   * Извлекает безопасные не-ссылочные кастомные атрибуты пачкой для индексации в поиске (#1395).
+   * Белый список типов: `text`, `counter`, `number`, `money`, `link`, `enum`, `multienum`.
+   * Ссылочные типы (`project`, `task`, `letter`, `user`, `department`, `counterparty`, `node`, `registry_row`)
+   * строго исключаются, чтобы в поисковую проекцию не утекали названия скрытых сущностей.
+   */
+  extractSearchableAttrs?(
+    valuesList: readonly CustomFieldValues[],
+    tx?: TransactionClient,
+  ): Promise<SearchableCustomAttrsResult[]>;
+}
+
+/** Приводит JSONB-поле сущности к безопасному словарю `CustomFieldValues` (#1395). */
+export function asCustomFieldValues(raw: unknown): CustomFieldValues {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  return raw as CustomFieldValues;
+}
+
+/**
+ * Лениво разрешает `CUSTOM_FIELD_REGISTRY` через `ModuleRef` (без циклического DI
+ * между модулями-владельцами и `CustomFieldsPortsModule`) и извлекает безопасные
+ * поисковые атрибуты пачкой (#1395).
+ */
+export async function extractSearchableAttrsViaModuleRef(
+  moduleRef: ModuleRef | undefined,
+  rawValuesList: readonly unknown[],
+): Promise<SearchableCustomAttrsResult[]> {
+  const empty = (): SearchableCustomAttrsResult[] =>
+    rawValuesList.map(() => ({ keywords: '', attrs: [] }));
+  if (!moduleRef || rawValuesList.length === 0) return empty();
+  let registry: CustomFieldRegistry | undefined;
+  try {
+    registry = moduleRef.get<CustomFieldRegistry>(CUSTOM_FIELD_REGISTRY, { strict: false });
+  } catch {
+    return empty();
+  }
+  if (!registry?.extractSearchableAttrs) return empty();
+  return registry.extractSearchableAttrs(rawValuesList.map(asCustomFieldValues));
 }

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import type { ProjectNodePreview } from '@nodus/contracts';
+import { SYSTEM_FIELD_IDS, systemFieldValue, type ProjectNodePreview } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
@@ -85,18 +85,26 @@ export class ProjectNodesRepository {
         projectId: true,
         name: true,
         code: true,
+        customFields: true,
         project: { select: { name: true } },
         kind: { select: { name: true, icon: true, color: true } },
         parent: { select: { name: true } },
       },
     });
     if (!row) return null;
+    const cf =
+      row.customFields && typeof row.customFields === 'object' && !Array.isArray(row.customFields)
+        ? (row.customFields as Record<string, unknown>)
+        : null;
+    const attrCode = systemFieldValue(cf, SYSTEM_FIELD_IDS.nodeCode);
+    const effectiveCode =
+      typeof attrCode === 'string' && attrCode.trim() !== '' ? attrCode.trim() : (row.code ?? null);
     return {
       id: row.id,
       projectId: row.projectId,
       projectName: row.project.name,
       name: row.name,
-      code: row.code ?? null,
+      code: effectiveCode,
       kindName: row.kind?.name ?? null,
       kindIcon: (row.kind?.icon ?? null) as ProjectNodePreview['kindIcon'],
       kindColor: (row.kind?.color ?? null) as ProjectNodePreview['kindColor'],

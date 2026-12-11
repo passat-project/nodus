@@ -166,6 +166,7 @@ model Message {
   voiceListens       MessageVoiceListen[]
   favorites          Favorite[]
   links              MessageLink[]
+  entityMentions     MessageEntityMention[]
   poll               MessagePoll?
 
   @@unique([conversationId, seq])
@@ -412,6 +413,30 @@ model MessageLink {
   @@index([conversationId, threadRootId, position])
   @@index([authorId])
   @@map("message_links")
+}
+
+/// Проекция прямых упоминаний сущностей портала (`portal://<kind>/<id>` и `?cards=...`, #1395):
+/// наполняется синхронно в транзакциях отправки/правки/удаления/пересылки и обслуживает
+/// раздел «Обратные ссылки» в правой панели задач, писем, проектов и папок.
+/// `createdAt` всегда равно `message.createdAt`, чтобы хронология и keyset-курсор не прыгали.
+model MessageEntityMention {
+  id             String   @id @default(uuid()) @db.Uuid
+  messageId      String   @map("message_id") @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  threadRootId   String?  @map("thread_root_id") @db.Uuid
+  authorId       String   @map("author_id") @db.Uuid
+  entityKind     String   @map("entity_kind") @db.VarChar(32)
+  entityId       String   @map("entity_id") @db.Uuid
+  /// Источник ребра: `manual` (ввод/вставка пользователем) или `ai_suggested` (задел И-044).
+  source         String   @default("manual") @db.VarChar(16)
+  createdAt      DateTime @map("created_at") @db.Timestamptz()
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, entityKind, entityId])
+  @@index([entityKind, entityId, createdAt(sort: Desc), messageId(sort: Desc)])
+  @@index([conversationId])
+  @@map("message_entity_mentions")
 }
 
 /// Кэш превью ссылок (#212, ADR-0018): асинхронный конвейер BullMQ —

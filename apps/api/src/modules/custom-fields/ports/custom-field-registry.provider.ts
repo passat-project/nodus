@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import type {
   CustomFieldDefinition,
@@ -10,6 +10,10 @@ import { ErrorCode, isDashOnlyMarker, isEmployeeOnlyCard } from '@nodus/contract
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import {
+  DICTIONARY_READER,
+  type DictionaryReader,
+} from '../../dictionaries/ports/dictionary-reader.port.js';
 import { DefinitionMapper } from '../definitions/definition.mapper.js';
 import { DefinitionsRepository } from '../definitions/definitions.repository.js';
 import { CustomFieldDefaults } from '../values/defaults.js';
@@ -25,6 +29,7 @@ import {
   unboundIssues,
 } from './custom-field-registry.helpers.js';
 export { invalidValues } from './custom-field-registry.helpers.js';
+import { extractSearchableAttrsBatch } from './searchable-attrs.helper.js';
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 import type {
   CustomFieldRegistry,
@@ -35,6 +40,7 @@ import type {
   RegistryQuery,
   RegistryScoping,
   RegistryTarget,
+  SearchableCustomAttrsResult,
 } from './custom-field-registry.port.js';
 
 /**
@@ -55,6 +61,7 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
     private readonly defaults: CustomFieldDefaults,
     private readonly hydrator: CustomFieldRefsHydrator,
     private readonly logger: PinoLogger,
+    @Optional() @Inject(DICTIONARY_READER) private readonly dictionaryReader?: DictionaryReader,
   ) {
     this.logger.setContext(CustomFieldRegistryProvider.name);
   }
@@ -295,6 +302,19 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
     tx: TransactionClient,
   ): Promise<CustomFieldDefinition> {
     return createOrBindUserField(this.repository, this.mapper, args, tx);
+  }
+
+  /** Извлекает безопасные не-ссылочные кастомные атрибуты пачкой для поисковой проекции (#1395). */
+  async extractSearchableAttrs(
+    valuesList: readonly CustomFieldValues[],
+    tx?: TransactionClient,
+  ): Promise<SearchableCustomAttrsResult[]> {
+    if (valuesList.length === 0) return [];
+    if (valuesList.every((values) => Object.keys(values).length === 0)) {
+      return valuesList.map(() => ({ keywords: '', attrs: [] }));
+    }
+    const definitions = await this.allDefinitions(tx);
+    return extractSearchableAttrsBatch(definitions, valuesList, this.dictionaryReader, tx);
   }
 }
 

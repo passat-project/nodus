@@ -64,8 +64,9 @@ const LIST_EXPORT =
 export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   // Чтение (#334)
   'GET /settings/file-servers': FILE_SERVERS,
-  // Поиск по порталу (#952): невидимое отсекается pre-filter в сервисе.
+  // Поиск по порталу (#952, #1395): невидимое отсекается pre-filter в сервисе.
   'GET /search': SEARCH_VISIBILITY,
+  'GET /search/mention-suggestions': SEARCH_VISIBILITY,
   // Списки и виды (#435): права уровней и видимость рамки — в сервисе views.
   'GET /views': SAVED_VIEWS_READ,
   'GET /views/:id': SAVED_VIEWS_READ,
@@ -100,6 +101,10 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'GET /chat/conversations/:id/threads/state': CHAT_MEMBERSHIP,
   'GET /chat/conversations/:id/attachments': CHAT_MEMBERSHIP,
   'GET /chat/conversations/:id/attachments/counts': CHAT_MEMBERSHIP,
+  // Обратные ссылки (#1395): двойной замок в сервисе — видимость цели (404 без оракула) +
+  // SQL pre-filter по readableConversationIds зрителя (личные/закрытые чаты скрыты).
+  'GET /chat/backlinks/count': CHAT_MEMBERSHIP,
+  'GET /chat/backlinks': CHAT_MEMBERSHIP,
   'GET /chat/conversations/by-task/:taskId': TASK_ACCESS,
   // Канал проекта (#52, Р8): доступ проверяет сервис (участие в проекте),
   // не RBAC-право.

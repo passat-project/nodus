@@ -1,4 +1,10 @@
-import { ui, type SearchHit, type SearchReason, type SearchSourceType } from '@nodus/contracts';
+import {
+  ui,
+  type SearchHit,
+  type SearchProjectNodeHit,
+  type SearchReason,
+  type SearchSourceType,
+} from '@nodus/contracts';
 
 import type { KbSpaceSearchMeta } from '../../core/ports/kb-visibility.port.js';
 import type { ChatConversationRef } from '../chat/membership-reader.port.js';
@@ -56,6 +62,41 @@ export function hitSnippet(row: SearchResultRow, query: string): string {
   return snippetAround(row.body, query);
 }
 
+/**
+ * Находит первый совпавший безопасный кастомный атрибут в `row.payload.attrs`,
+ * если запрос не совпал в заголовке сущности (#1395).
+ */
+export function findMatchedAttr(
+  row: Pick<SearchResultRow, 'title' | 'payload'>,
+  query: string,
+): { label: string; value: string } | null {
+  const trimmed = query.trim();
+  if (trimmed.length < 2) return null;
+  const rawAttrs = row.payload['attrs'];
+  if (!Array.isArray(rawAttrs) || rawAttrs.length === 0) return null;
+
+  const qLower = trimmed.toLowerCase();
+  if (row.title.toLowerCase().includes(qLower)) return null;
+
+  const tokens = qLower.split(/\s+/u).filter((token) => token.length >= 2);
+  let fallbackMatch: { label: string; value: string } | null = null;
+
+  for (const item of rawAttrs) {
+    if (!item || typeof item !== 'object') continue;
+    const label = (item as { label?: unknown }).label;
+    const value = (item as { value?: unknown }).value;
+    if (typeof label !== 'string' || typeof value !== 'string') continue;
+    const valLower = value.toLowerCase();
+    if (valLower.includes(qLower)) {
+      return { label, value };
+    }
+    if (!fallbackMatch && tokens.length > 1 && tokens.some((token) => valLower.includes(token))) {
+      fallbackMatch = { label, value };
+    }
+  }
+  return fallbackMatch;
+}
+
 /** Подпись беседы сообщения: «чат задачи ПП-123» / «чат письма Вх-…» / название. */
 function conversationLabel(
   conversation: ChatConversationRef | undefined,
@@ -87,6 +128,7 @@ export function toSearchHit(row: SearchResultRow, ctx: SearchHitContext): Search
     row.match_source !== undefined
       ? { matchSource: row.match_source, matchMeta: row.match_meta }
       : resolveMatchSourceAndMeta(row);
+  const matchedAttr = findMatchedAttr(row, ctx.query);
   const base = {
     id: row.source_id,
     title: row.title,
@@ -95,6 +137,7 @@ export function toSearchHit(row: SearchResultRow, ctx: SearchHitContext): Search
     ...(row.relevance_score !== undefined ? { relevanceScore: row.relevance_score } : {}),
     ...(derived.matchSource ? { matchSource: derived.matchSource } : {}),
     ...(derived.matchMeta ? { matchMeta: derived.matchMeta } : {}),
+    ...(matchedAttr ? { matchedAttr } : {}),
     match:
       row.exact_leg || row.fts_leg || row.relevance_score !== undefined
         ? ('exact' as const)
@@ -110,6 +153,7 @@ export function toSearchHit(row: SearchResultRow, ctx: SearchHitContext): Search
     | 'relevanceScore'
     | 'matchSource'
     | 'matchMeta'
+    | 'matchedAttr'
     | 'match'
     | 'reasons'
     | 'sourceCreatedAt'
@@ -185,6 +229,21 @@ export function toSearchHit(row: SearchResultRow, ctx: SearchHitContext): Search
           status: str(row.payload['status']) ?? 'active',
         },
       };
+    case 'project_node': {
+      const projectId = str(row.payload['projectId']) ?? '';
+      return {
+        ...base,
+        type: 'project_node',
+        meta: {
+          projectId,
+          projectName: projectId ? (ctx.projectNames.get(projectId) ?? null) : null,
+          code: str(row.payload['code']),
+          kindName: str(row.payload['kindName']),
+          kindIcon: str(row.payload['kindIcon']) as SearchProjectNodeHit['meta']['kindIcon'],
+          kindColor: str(row.payload['kindColor']) as SearchProjectNodeHit['meta']['kindColor'],
+        },
+      };
+    }
     case 'employee':
       return {
         ...base,

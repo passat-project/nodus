@@ -1,4 +1,4 @@
-/* eslint-disable nodus-internal/max-lines-warn -- единая сцена поиска (#952): индексация провайдерами, golden-матрица видимости и выдача на общей фикстуре */
+/* eslint-disable max-lines, nodus-internal/max-lines-warn -- единая сцена поиска (#952, #1395): индексация провайдерами, golden-матрица видимости и выдача на общей фикстуре */
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { Test, type TestingModule } from '@nestjs/testing';
@@ -29,6 +29,7 @@ import {
   assertSearchUsesTsvGinIndex,
   runSearchAttachmentsScenario,
 } from './search-attachments.integration.helper.js';
+import { runSearchEntityMentionsScenario } from './search-entity-mentions.integration.helper.js';
 
 /**
  * Интеграционный контур поиска (#952, P2): реальные PostgreSQL и граф
@@ -540,4 +541,20 @@ describe('Поиск по порталу (#952, P2)', () => {
 
   it('вложения чатов (PDF/скриншот), вложения БЗ, spaceIds, изоляция прав и OCR-опечатка (#1250)', () =>
     runSearchAttachmentsScenario({ prisma, index, alice, bob, runTag: RUN, run, idsOf }));
+
+  it('кастомные атрибуты, project_node, boostProjectId и mentionSuggestions (#1395)', () =>
+    runSearchEntityMentionsScenario({
+      prisma,
+      index,
+      search,
+      alice,
+      bob,
+      carol,
+      runTag: RUN,
+      openProjectId: ids.openProject,
+      secretProjectId: ids.secretProject,
+      openTaskId: ids.taskOpen,
+      run,
+      idsOf,
+    }));
 });

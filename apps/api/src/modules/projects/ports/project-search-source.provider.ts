@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { stripRichTextToPlain } from '@nodus/contracts';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
@@ -8,6 +9,7 @@ import type {
   SearchSourceDocument,
   SearchSourceProvider,
 } from '../../../core/ports/search-source.port.js';
+import { extractSearchableAttrsViaModuleRef } from '../../custom-fields/ports/custom-field-registry.port.js';
 import { ProjectReaderProvider } from './project-reader.provider.js';
 
 const projectSelect = {
@@ -15,6 +17,7 @@ const projectSelect = {
   name: true,
   description: true,
   status: true,
+  customFields: true,
   createdAt: true,
   updatedAt: true,
 } as const;
@@ -34,6 +37,7 @@ export class ProjectSearchSourceProvider implements SearchSourceProvider {
   constructor(
     private readonly prisma: PrismaService,
     private readonly reader: ProjectReaderProvider,
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
 
   async load(ids: string[]): Promise<SearchSourceDocument[]> {
@@ -80,34 +84,55 @@ export class ProjectSearchSourceProvider implements SearchSourceProvider {
       name: string;
       description: string;
       status: string;
+      customFields: unknown;
       createdAt: Date;
       updatedAt: Date;
     }>,
   ): Promise<SearchSourceDocument[]> {
-    const codes = new Map(
-      (await this.reader.refs(rows.map((row) => row.id))).map((r) => [r.id, r.code]),
-    );
-    return rows.map((row) =>
-      row.status === 'archived'
-        ? { type: 'project', id: row.id, deleted: true, sourceUpdatedAt: row.updatedAt }
-        : {
-            type: 'project',
-            id: row.id,
-            title: row.name,
-            body: stripRichTextToPlain(row.description),
-            keywords: codes.get(row.id) ?? '',
-            projectId: row.id,
-            conversationId: null,
-            counterpartyId: null,
-            authorId: null,
-            participantIds: [],
-            confidential: false,
-            registered: true,
-            aclKind: 'project',
-            payload: { code: codes.get(row.id) ?? null, status: row.status },
-            sourceCreatedAt: row.createdAt,
-            sourceUpdatedAt: row.updatedAt,
-          },
-    );
+    const activeIndices: number[] = [];
+    const activeValues: unknown[] = [];
+    rows.forEach((row, index) => {
+      if (row.status !== 'archived') {
+        activeIndices.push(index);
+        activeValues.push(row.customFields);
+      }
+    });
+    const [refRows, extracted] = await Promise.all([
+      this.reader.refs(rows.map((row) => row.id)),
+      extractSearchableAttrsViaModuleRef(this.moduleRef, activeValues),
+    ]);
+    const codes = new Map(refRows.map((r) => [r.id, r.code]));
+    const attrsByIndex = new Map(activeIndices.map((rowIdx, i) => [rowIdx, extracted[i]!]));
+
+    return rows.map((row, index) => {
+      if (row.status === 'archived') {
+        return { type: 'project', id: row.id, deleted: true, sourceUpdatedAt: row.updatedAt };
+      }
+      const code = codes.get(row.id) ?? null;
+      const extractedAttrs = attrsByIndex.get(index) ?? { keywords: '', attrs: [] };
+      const keywords = [code, extractedAttrs.keywords].filter(Boolean).join(' ');
+      return {
+        type: 'project',
+        id: row.id,
+        title: row.name,
+        body: stripRichTextToPlain(row.description),
+        keywords,
+        projectId: row.id,
+        conversationId: null,
+        counterpartyId: null,
+        authorId: null,
+        participantIds: [],
+        confidential: false,
+        registered: true,
+        aclKind: 'project',
+        payload: {
+          code,
+          status: row.status,
+          ...(extractedAttrs.attrs.length > 0 ? { attrs: extractedAttrs.attrs } : {}),
+        },
+        sourceCreatedAt: row.createdAt,
+        sourceUpdatedAt: row.updatedAt,
+      };
+    });
   }
 }

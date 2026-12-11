@@ -124,7 +124,7 @@ async function main(): Promise<void> {
     const parsed = searchSourceTypeSchema.safeParse(typeArg);
     if (!parsed.success) {
       throw new Error(
-        `Неизвестный --type=${typeArg}. Допустимы: task|letter|message|project|employee|kb_page`,
+        `Неизвестный --type=${typeArg}. Допустимы: task|letter|message|project|project_node|employee|kb_page`,
       );
     }
     sourceType = parsed.data;

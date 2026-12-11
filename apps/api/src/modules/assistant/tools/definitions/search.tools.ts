@@ -55,6 +55,14 @@ function metaLine(hit: SearchHit): string {
       return [cleanText(hit.meta.code) || 'без кода', cleanText(hit.meta.status)]
         .filter(Boolean)
         .join(' · ');
+    case 'project_node':
+      return [
+        cleanText(hit.meta.kindName),
+        cleanText(hit.meta.code),
+        cleanText(hit.meta.projectName),
+      ]
+        .filter(Boolean)
+        .join(' · ');
     case 'employee':
       return [
         cleanText(hit.meta.positionName),
@@ -80,6 +88,9 @@ function nextStepLine(hit: SearchHit): string {
     const sectionArg = slug ? ` section="${slug}"` : '';
     const headingArg = slug ? ` headingSlug="${slug}"` : '';
     return `прочитать: kb.get_page pageId="${hit.id}"${sectionArg}; ссылка: ui.open_entity kind="kb_page" id="${hit.id}"${headingArg}`;
+  }
+  if (hit.type === 'project_node') {
+    return `ссылка: ui.open_entity kind="project" id="${hit.meta.projectId}" (папка ${hit.id})`;
   }
   return `ссылка: ui.open_entity kind="${hit.type}" id="${hit.id}"`;
 }
@@ -116,7 +127,7 @@ const searchInput = z
   .object({
     query: z.string().trim().min(2).max(200),
     mode: z.enum(['instant', 'semantic']).default('instant'),
-    types: z.array(searchSourceTypeSchema).min(1).max(6).optional(),
+    types: z.array(searchSourceTypeSchema).min(1).max(7).optional(),
     projectId: z.uuid().optional(),
     conversationId: z.uuid().optional(),
     spaceIds: z.array(z.uuid()).min(1).max(50).optional(),

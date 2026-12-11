@@ -48,6 +48,8 @@ export interface SearchSqlParams {
   /** Pre-filter видимости (SearchVisibilityService), алиас `doc`. */
   visibility: Prisma.Sql;
   projectId?: string;
+  /** Мягкий буст ранжирования для сущностей указанного (уже проверенного на видимость) проекта (#1395). */
+  boostProjectId?: string | null;
   /** Поиск внутри одной беседы (#956): фильтр строк проекции по
    *  `conversation_id`; у остальных источников колонка null — они отсекаются. */
   conversationId?: string;
@@ -258,9 +260,14 @@ export function buildPageSql(p: SearchSqlParams): Prisma.Sql {
                * m.base
                * CASE doc.source_type
                    WHEN 'project' THEN 1.10 WHEN 'employee' THEN 1.10
-                   WHEN 'task' THEN 1.05 WHEN 'letter' THEN 1.05 WHEN 'kb_page' THEN 1.05 ELSE 0.95
+                   WHEN 'task' THEN 1.05 WHEN 'letter' THEN 1.05 WHEN 'project_node' THEN 1.05 WHEN 'kb_page' THEN 1.05 ELSE 0.95
                  END
                * CASE WHEN m.exact_leg THEN 1.4 ELSE 1.0 END
+               ${
+                 p.boostProjectId
+                   ? Prisma.sql`* CASE WHEN doc.project_id = ${p.boostProjectId}::uuid THEN 1.35 ELSE 1.0 END`
+                   : Prisma.empty
+               }
                * CASE doc.source_type
                    WHEN 'employee' THEN 1.0
                    WHEN 'kb_page' THEN 1.0

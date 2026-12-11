@@ -117,7 +117,10 @@ previousClientId для crm-проекции, `status` при статусном
 исключение из I7, ≤1000). Порядок среди детей — fractional-ключ `order`
 TEXT COLLATE "C" (канон 20261016180000, ключи — `core/lib/fractional-index.ts`);
 все мутации — под advisory-локом структуры проекта (сериализация проверок
-лимитов/циклов и записи).
+лимитов/циклов и записи). Компактное превью папки для инлайн-ссылок чата и
+`HoverCard` — `GET /projects/nodes/:nodeId` (`ProjectNodePreviewController`,
+регистрируется до `ProjectsController`, секретный проект даёт 404 без оракула, #1395);
+поисковый источник папок — `ProjectNodeSearchSourceProvider` (`project_node`, #1395).
 
 - **Вид папки** (`node_kinds`, #556) — настраиваемый тип: ярлык (значок +
   цвет) и `config` — форма создания (слоты атрибутов в состояниях

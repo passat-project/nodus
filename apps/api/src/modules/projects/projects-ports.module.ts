@@ -29,6 +29,7 @@ import { PROJECT_FIELD_USAGE_READER } from './ports/project-field-usage.port.js'
 import { ProjectReaderProvider } from './ports/project-reader.provider.js';
 import { ProjectChatReaderProvider } from './ports/project-chat-reader.provider.js';
 import { ProjectSearchSourceProvider } from './ports/project-search-source.provider.js';
+import { ProjectNodeSearchSourceProvider } from './ports/project-node-search-source.provider.js';
 import { ProjectNumberHostProvider } from './ports/number-host.provider.js';
 import { PROJECT_CHAT_READER, PROJECT_READER } from './ports/project-reader.port.js';
 import { NodeRefReaderProvider } from './ports/node-ref-reader.provider.js';
@@ -90,6 +91,8 @@ import {
     // Источник поисковой проекции «проект» (#952): маркер searchSourceType,
     // шифр — тот же эффективный путь, что журнал (формулы типа).
     ProjectSearchSourceProvider,
+    // Источник поисковой проекции «папка структуры проекта» (#1395).
+    ProjectNodeSearchSourceProvider,
     // Носители номеров «проект» и «папка» (#630): DiscoveryService.
     ProjectNumberHostProvider,
     ProjectChatReaderProvider,
