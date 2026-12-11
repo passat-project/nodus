@@ -39,16 +39,16 @@ export function LetterCardSkeleton({ dataW }: { dataW: number }) {
       </div>
       <div className="flex min-h-0 flex-1">
         <div
-          className="content-fade flex min-h-0 shrink-0 flex-col border-r border-border"
+          className="@container content-fade flex min-h-0 shrink-0 flex-col border-r border-border"
           style={{ width: dataW }}
         >
           <div className="min-h-0 flex-1 overflow-hidden p-6">
-            <div className="mx-auto mt-5 grid max-w-4xl grid-cols-2 gap-x-12 gap-y-3">
+            <div className="mx-auto mt-5 grid w-full max-w-4xl grid-cols-2 gap-x-12 gap-y-3 @min-[55rem]:max-w-6xl">
               {Array.from({ length: 10 }, (_, i) => (
                 <Skeleton key={i} className="h-7 w-full" />
               ))}
             </div>
-            <div className="mx-auto mt-8 flex max-w-4xl gap-3">
+            <div className="mx-auto mt-8 flex w-full max-w-4xl gap-3 @min-[55rem]:max-w-6xl">
               <Skeleton className="h-12 w-64" />
               <Skeleton className="h-12 w-64" />
             </div>

@@ -197,7 +197,7 @@ export function EntityFields({
   return (
     <div
       className={cn(
-        'mx-auto grid w-full grid-cols-1 gap-x-12 gap-y-0.5 @min-[55rem]:grid-cols-2',
+        'mx-auto grid w-full max-w-6xl grid-cols-1 gap-x-12 gap-y-0.5 @min-[55rem]:grid-cols-2',
         className ?? 'mt-5',
       )}
     >

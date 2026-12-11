@@ -75,6 +75,7 @@ describe('FieldRow — лестница employee-профиля (#814)', () => {
     );
     const grid = container.firstElementChild as HTMLElement;
     expect(grid.className).toContain('w-full');
+    expect(grid.className).toContain('max-w-6xl');
     expect(grid.className).not.toContain('max-w-4xl');
   });
 });
