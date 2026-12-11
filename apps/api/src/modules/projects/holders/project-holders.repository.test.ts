@@ -1,0 +1,69 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { ProjectHoldersRepository } from './project-holders.repository.js';
+
+describe('ProjectHoldersRepository (#1416)', () => {
+  it('replaceHolders идемпотентно добавляет и удаляет только реальный дифф', async () => {
+    const repo = new ProjectHoldersRepository({} as never);
+    const tx = {
+      projectActionHolder: {
+        findMany: vi.fn().mockResolvedValue([{ userId: 'u1' }, { userId: 'u2' }]),
+        deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
+        createMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+    };
+
+    const diff = await repo.replaceHolders(tx as never, 'p1', ['u2', 'u3', 'u3']);
+    expect(diff).toEqual({ added: ['u3'], removed: ['u1'] });
+    expect(tx.projectActionHolder.deleteMany).toHaveBeenCalledWith({
+      where: { projectId: 'p1', userId: { in: ['u1'] } },
+    });
+    expect(tx.projectActionHolder.createMany).toHaveBeenCalledWith({
+      data: [{ projectId: 'p1', userId: 'u3' }],
+      skipDuplicates: true,
+    });
+  });
+
+  it('heldProjectIds, hasAny, liveAllPage, liveByWorkflowPage, projectIdsByUser и markViewed вызывают Prisma', async () => {
+    const prisma = {
+      projectActionHolder: {
+        findMany: vi
+          .fn()
+          .mockResolvedValueOnce([{ projectId: 'p1' }])
+          .mockResolvedValueOnce([{ projectId: 'p2' }]),
+        findFirst: vi.fn().mockResolvedValueOnce({ projectId: 'p1' }).mockResolvedValueOnce(null),
+      },
+      project: {
+        findMany: vi.fn().mockResolvedValue([{ id: 'p1' }]),
+      },
+      projectView: {
+        upsert: vi.fn().mockResolvedValue(undefined),
+      },
+      $queryRaw: vi
+        .fn()
+        .mockResolvedValue([{ action_required: 3, important: 1, normal: 2, quiet: 4 }]),
+    };
+    const repo = new ProjectHoldersRepository(prisma as never);
+
+    expect([...(await repo.heldProjectIds('u1', []))]).toEqual([]);
+    expect([...(await repo.heldProjectIds('u1', ['p1']))]).toEqual(['p1']);
+    expect(await repo.projectIdsByUser('u1')).toEqual(['p2']);
+    expect(await repo.hasAny()).toBe(true);
+    expect(await repo.hasAny()).toBe(false);
+    expect(await repo.liveAllPage(null, 50)).toEqual([{ id: 'p1' }]);
+    expect(await repo.liveByWorkflowPage('w1', 'p0', 50)).toEqual([{ id: 'p1' }]);
+
+    await repo.markViewed('p1', 'u1');
+    expect(prisma.projectView.upsert).toHaveBeenCalledTimes(1);
+
+    const summary = await repo.countSummary('u1', ['p1'], false, new Date('2026-12-10T00:00:00Z'));
+    expect(summary).toEqual({
+      actionRequired: 3,
+      buckets: { urgent: 0, important: 1, normal: 2, quiet: 4 },
+    });
+
+    await repo.countSummary('u1', [], true, new Date('2026-12-10T00:00:00Z'));
+    await repo.countSummary('u1', [], false, new Date('2026-12-10T00:00:00Z'));
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(3);
+  });
+});

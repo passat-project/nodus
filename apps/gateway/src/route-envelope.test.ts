@@ -450,4 +450,30 @@ describe('routeEnvelope', () => {
     );
     for (const call of calls) expect(call.envelope.payload).toMatchObject({ userIds: [USER_B] });
   });
+
+  it('служебные поля roleActionUserIds и awaitingUserIds не утекают в WS-пакет клиентам (#1416)', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    await routeEnvelope(
+      io,
+      store,
+      envelope('task.stage_changed', {
+        taskId: 't1',
+        audience: [USER_A],
+        roleActionUserIds: [USER_B],
+      }),
+    );
+    await routeEnvelope(
+      io,
+      store,
+      envelope('project.stage_changed', {
+        projectId: 'p1',
+        audience: [USER_A],
+        awaitingUserIds: [USER_B],
+      }),
+    );
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.envelope.payload).not.toHaveProperty('roleActionUserIds');
+    expect(calls[1]!.envelope.payload).not.toHaveProperty('awaitingUserIds');
+  });
 });

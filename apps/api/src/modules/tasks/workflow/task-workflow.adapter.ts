@@ -303,8 +303,7 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
   }
 
   /** Люди ролей задачи (#438, ADR-0026): обратная сторона `subject().roles` —
-   *  только действующие сотрудники; на конфиденциальной задаче руководство проекта
-   *  вне состава не получает ожидание. */
+   *  только действующие сотрудники (постановщик, исполнитель и участники задачи). */
   async peopleOfRoles(
     tx: TransactionClient,
     taskId: string,
@@ -318,25 +317,6 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
     if (roleSet.has('assignee')) ids.add(task.assigneeId);
     for (const participant of task.participants) {
       if (roleSet.has(participant.role)) ids.add(participant.userId);
-    }
-    if (roleSet.has('project_manager') && task.projectId && !task.confidential) {
-      const managers = await this.projects.usersWithRoles(
-        task.projectId,
-        ['manager', 'assistant'],
-        tx,
-      );
-      const restricted =
-        this.catalog?.restrictedTaskTypeIds &&
-        (await this.catalog.restrictedTaskTypeIds()).includes(task.typeId);
-      for (const userId of managers) {
-        // Security (#437): для задачи ограниченного типа руководитель проекта
-        // без роли допуска не попадает в task_action_holders и не получает WS-сигнал.
-        if (restricted && this.catalog?.taskVisibilityScope) {
-          const vis = await this.catalog.taskVisibilityScope(userId);
-          if (!vis.allowedRestrictedTypeIds.includes(task.typeId)) continue;
-        }
-        ids.add(userId);
-      }
     }
     if (ids.size === 0) return [];
     return this.profiles.filterActiveUserIds([...ids], tx);

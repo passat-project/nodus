@@ -162,6 +162,8 @@ fn payload_to_json(payload: &PopupPayload, theme: &str) -> serde_json::Value {
         "id": payload.id,
         "conversationId": payload.conversation_id,
         "letterId": payload.letter_id,
+        "taskId": payload.task_id,
+        "projectId": payload.project_id,
         "threadRootId": payload.thread_root_id,
         "title": payload.title,
         "avatarUrl": payload.avatar_url,
@@ -1100,5 +1102,22 @@ mod tests {
         assert_eq!(json["letterId"], "letter-9");
         assert!(json["conversationId"].is_null());
         assert_eq!(json["canReply"], false);
+    }
+
+    #[test]
+    fn payload_задачи_и_проекта_несёт_цели() {
+        let mut t = letter_payload("t1", "ignored");
+        t.letter_id = None;
+        t.task_id = Some("task-42".into());
+        let tj = payload_to_json(&t, "light");
+        assert_eq!(tj["taskId"], "task-42");
+        assert!(tj["projectId"].is_null());
+
+        let mut p = letter_payload("p1", "ignored");
+        p.letter_id = None;
+        p.project_id = Some("proj-7".into());
+        let pj = payload_to_json(&p, "dark");
+        assert_eq!(pj["projectId"], "proj-7");
+        assert!(pj["taskId"].is_null());
     }
 }

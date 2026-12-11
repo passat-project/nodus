@@ -256,6 +256,7 @@ export interface WorkflowEntityAdapter {
     tx: TransactionClient,
     entityId: string,
     actor: WorkflowActor,
+    options?: { awaitingProbe?: boolean },
   ): Promise<WorkflowActorSubject>;
 
   /** Батч-чтение субъектов и фактов для страницы записей без N+1 (PERF-01). */
@@ -309,6 +310,10 @@ export interface WorkflowEntityAdapter {
   /** Роль-держатель по умолчанию для action-кнопок без явных условий «кто видит» (#438):
    *  у задач — `'assignee'`, у писем — не задана (условие роли обязательно). */
   readonly defaultActionRole?: WorkflowActorRole;
+
+  /** Список ролей-держателей по умолчанию для action-кнопок без условий (#1416):
+   *  например, у проектов — `['manager', 'assistant']` (консистентно с `actsWithoutConditions`). */
+  readonly defaultActionRoles?: readonly WorkflowActorRole[];
 
   /** Живые и видящие запись решающие по источникам `decider_in` (#438). */
   decidersOf?(

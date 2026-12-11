@@ -1,13 +1,14 @@
 import { useEffect, useRef } from 'react';
 import { ListTodo, Mail, MessageSquare } from 'lucide-react';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
-import { ui, type UnreadBuckets } from '@nodus/contracts';
+import { addUnreadBuckets, EMPTY_UNREAD_BUCKETS, ui, type UnreadBuckets } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useAssistantStore } from '../../features/assistant/model/assistant-store.js';
 import { useAssistantEnabled } from '../../features/assistant/model/use-assistant-enabled.js';
 import { useLetterCounters } from '../../shared/api/letters-counters.js';
 import { useModuleEnabled } from '../../shared/api/module-available.js';
+import { useProjectCounters } from '../../shared/api/projects-counters.js';
 import { useTaskCounters } from '../../shared/api/tasks-counters.js';
 import { useAuthStore } from '../../shared/auth-store.js';
 import { useChatUnreadSummary } from '../../shared/chat/chat-queries.js';
@@ -76,12 +77,20 @@ export function MobileBottomNav() {
   }, []);
   const user = useAuthStore((s) => s.user);
   const tasksEnabled = useModuleEnabled('tasks', 'tasks');
+  const projectsEnabled = useModuleEnabled('projects', 'projects');
   const lettersEnabled = useModuleEnabled('correspondence', 'letters');
   const chatEnabled = useModuleEnabled('chat', 'chat');
 
   const { data: taskCounters } = useTaskCounters();
+  const { data: projectCounters } = useProjectCounters();
   const { data: letterCounters } = useLetterCounters();
   const { data: chatUnread } = useChatUnreadSummary();
+
+  // На мобильном «Задачи» и «Проекты» живут под одной кнопкой — складываем оба счётчика (#1416).
+  const tasksAndProjectsUnread = addUnreadBuckets(
+    tasksEnabled ? (taskCounters?.buckets ?? EMPTY_UNREAD_BUCKETS) : EMPTY_UNREAD_BUCKETS,
+    projectsEnabled ? (projectCounters?.buckets ?? EMPTY_UNREAD_BUCKETS) : EMPTY_UNREAD_BUCKETS,
+  );
 
   const isSecondaryRoute = SECONDARY_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
@@ -110,8 +119,8 @@ export function MobileBottomNav() {
           pathname.startsWith('/tasks/') ||
           pathname === '/projects' ||
           pathname.startsWith('/projects/')),
-      unread: taskCounters?.buckets,
-      visible: tasksEnabled,
+      unread: tasksAndProjectsUnread,
+      visible: tasksEnabled || projectsEnabled,
     },
     {
       id: 'letters',

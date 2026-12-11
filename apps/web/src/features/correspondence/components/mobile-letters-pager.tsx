@@ -39,15 +39,15 @@ export function MobileLettersPager({
       list.push({
         id: 'new',
         label: ui.letters.tabs.new,
-        badge: counters?.newIncoming ?? 0,
+        unread: counters?.newBuckets,
       });
     }
     list.push(
-      { id: 'incoming', label: ui.letters.tabs.incoming },
-      { id: 'outgoing', label: ui.letters.tabs.outgoing },
+      { id: 'incoming', label: ui.letters.tabs.incoming, unread: counters?.incomingBuckets },
+      { id: 'outgoing', label: ui.letters.tabs.outgoing, unread: counters?.outgoingBuckets },
     );
     return list;
-  }, [canRegister, counters?.newIncoming]);
+  }, [canRegister, counters?.newBuckets, counters?.incomingBuckets, counters?.outgoingBuckets]);
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">

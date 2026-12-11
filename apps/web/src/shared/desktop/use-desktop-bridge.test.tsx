@@ -11,6 +11,9 @@ const h = vi.hoisted(() => ({
           conversationId: string;
           threadRootId?: string | null;
         }) => void;
+        onOpenLetter: (event: { letterId: string }) => void;
+        onOpenTask: (event: { taskId: string }) => void;
+        onOpenProject: (event: { projectId: string }) => void;
         onOpenUrl: (event: { url: string }) => void;
       }
     | undefined,
@@ -72,5 +75,31 @@ describe('useDesktopBridge — адрес портала из nodus://open (#112
   it('префикс вкладки — первый сегмент пути (корень — сам корень)', () => {
     expect(moduleTabPrefix('/projects/abc?tab=1')).toBe('/projects');
     expect(moduleTabPrefix('/')).toBe('/');
+  });
+
+  it('клики по попапам письма, задачи и проекта вызывают колбэки и onOpenCard (#1416)', () => {
+    const client = new QueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client }, children);
+    const onOpenCard = vi.fn();
+    const onOpenLetter = vi.fn();
+    const onOpenTask = vi.fn();
+    const onOpenProject = vi.fn();
+    renderHook(() => useDesktopBridge({ onOpenCard, onOpenLetter, onOpenTask, onOpenProject }), {
+      wrapper,
+    });
+
+    act(() => {
+      h.handlers!.onOpenLetter({ letterId: 'l-1' });
+      h.handlers!.onOpenTask({ taskId: 't-1' });
+      h.handlers!.onOpenProject({ projectId: 'p-1' });
+    });
+
+    expect(onOpenLetter).toHaveBeenCalledWith({ letterId: 'l-1' });
+    expect(onOpenTask).toHaveBeenCalledWith({ taskId: 't-1' });
+    expect(onOpenProject).toHaveBeenCalledWith({ projectId: 'p-1' });
+    expect(onOpenCard).toHaveBeenNthCalledWith(1, { kind: 'letter', id: 'l-1' });
+    expect(onOpenCard).toHaveBeenNthCalledWith(2, { kind: 'task', id: 't-1' });
+    expect(onOpenCard).toHaveBeenNthCalledWith(3, { kind: 'project', id: 'p-1' });
   });
 });

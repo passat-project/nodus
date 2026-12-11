@@ -16,7 +16,12 @@ import {
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { canRegisterLetters, canViewConfidential } from '../access/letter-access.js';
 import { LetterCountersRepository } from './letter-counters.repository.js';
-import { extractJournalStages, requiresMyActionSql, uuidArraySql } from './letter-journal-sql.js';
+import {
+  extractJournalStages,
+  incomingOverdueSql,
+  requiresMyActionSql,
+  uuidArraySql,
+} from './letter-journal-sql.js';
 import { LettersExtRepository } from './letters-ext.repository.js';
 
 /**
@@ -80,13 +85,7 @@ export class LetterCountersService {
       AND l.response_deadline <= ${soonDate}::date
       AND (l.executor_id = ${user.id}::uuid OR l.resolver_id = ${user.id}::uuid)
     `;
-    const incomingOverdueCond = Prisma.sql`
-      (${incomingVisible})
-      AND l.system_state NOT IN ('done', 'closed')
-      AND l.response_deadline IS NOT NULL
-      AND l.response_deadline < ${today}::date
-      AND (l.executor_id = ${user.id}::uuid OR l.resolver_id = ${user.id}::uuid)
-    `;
+    const incomingOverdueCond = Prisma.sql`(${incomingVisible}) AND ${incomingOverdueSql(user.id, today)}`;
     const participantUnseenSql = Prisma.sql`
       l.system_state <> 'closed'
       AND EXISTS (

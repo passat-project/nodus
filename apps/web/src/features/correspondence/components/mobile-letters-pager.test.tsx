@@ -6,7 +6,14 @@ import { ui, type LetterBox } from '@nodus/contracts';
 import { MobileLettersPager } from './mobile-letters-pager.js';
 
 vi.mock('../../../shared/api/letters-counters.js', () => ({
-  useLetterCounters: () => ({ data: { newIncoming: 4 } }),
+  useLetterCounters: () => ({
+    data: {
+      newIncoming: 4,
+      newBuckets: { urgent: 0, important: 4, normal: 0, quiet: 0 },
+      incomingBuckets: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+      outgoingBuckets: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+    },
+  }),
 }));
 
 vi.mock('./letters-table.js', () => ({

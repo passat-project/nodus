@@ -63,8 +63,8 @@ const AWAITING_NOBODY_ID = '00000000-0000-0000-0000-000000000000';
 export class ProjectWorkflowAdapter implements WorkflowEntityAdapter {
   static readonly workflowCategory = 'project';
   readonly category = 'project';
-  /** При пустых условиях «кто видит» ручную кнопку проекта ждёт руководитель (#1416). */
-  readonly defaultActionRole = 'manager' as const;
+  /** При пустых условиях «кто видит» ручную кнопку проекта ждёт руководство (руководитель и помощники, #1416). */
+  readonly defaultActionRoles = ['manager', 'assistant'] as const;
 
   constructor(
     private readonly projects: ProjectsRepository,
@@ -88,6 +88,7 @@ export class ProjectWorkflowAdapter implements WorkflowEntityAdapter {
     tx: TransactionClient,
     projectId: string,
     actor: WorkflowActor,
+    options?: { awaitingProbe?: boolean },
   ): Promise<WorkflowActorSubject> {
     const project = await this.projects.findById(projectId, tx);
     if (!project) throw DomainException.notFound('Project not found');
@@ -95,9 +96,13 @@ export class ProjectWorkflowAdapter implements WorkflowEntityAdapter {
     const projectRoles = rolesOfProjectActor(project, participantRows, actor.id);
     // Секретный проект (#856): не-участнику без `project.view_secret` — 404 без оракула;
     // надзору (`project.view_secret`, не участнику) нажатие кнопок маршрута запрещено (403).
-    // Для внутреннего расчёта держателей (`AWAITING_NOBODY_ID`) проверку секретности
-    // пропускаем — чтение счётчиков и списка проверяет видимость проекта отдельно (#1416).
-    const isAwaitingProbe = actor.id === AWAITING_NOBODY_ID;
+    // Для внутреннего read-only расчёта держателей (`awaitingOf` с явным флагом `awaitingProbe`
+    // и пустыми правами системного субъекта) проверку секретности пропускаем — чтение
+    // счётчиков и списка проверяет видимость проекта отдельно (#1416).
+    const isAwaitingProbe =
+      options?.awaitingProbe === true &&
+      actor.id === AWAITING_NOBODY_ID &&
+      actor.permissions.length === 0;
     if (!isAwaitingProbe && project.visibility === 'secret' && projectRoles.size === 0) {
       if (!actor.permissions.includes(Permission.PROJECT_VIEW_SECRET)) {
         throw DomainException.notFound('Project not found');

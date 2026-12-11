@@ -26,6 +26,15 @@ vi.mock('../../shared/api/tasks-counters.js', () => ({
   }),
 }));
 
+vi.mock('../../shared/api/projects-counters.js', () => ({
+  useProjectCounters: () => ({
+    data: {
+      actionRequired: 1,
+      buckets: { urgent: 0, important: 0, normal: 1, quiet: 0 },
+    },
+  }),
+}));
+
 vi.mock('../../shared/api/letters-counters.js', () => ({
   useLetterCounters: () => ({
     data: {
@@ -89,7 +98,8 @@ describe('MobileBottomNav', () => {
     expect(buttons).toHaveLength(5);
     // Центральная 3-я кнопка — Nodus (ИИ-ассистент).
     expect(buttons[2]?.textContent).toContain(ui.mobile.nav.nodus);
-    expect(screen.getByText('3')).toBeTruthy();
+    // Счётчик объединённой вкладки «Задачи и проекты»: 3 (задачи) + 1 (проекты) = 4 (#1416).
+    expect(screen.getByText('4')).toBeTruthy();
     expect(screen.getByText('99+')).toBeTruthy();
     // Старший приоритет чата — important: 2 (PriorityCountBadge показывает только старший уровень).
     expect(screen.getByText('2')).toBeTruthy();

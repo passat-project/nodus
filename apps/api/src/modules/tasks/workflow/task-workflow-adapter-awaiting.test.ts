@@ -3,38 +3,24 @@ import { describe, expect, it } from 'vitest';
 import { makeAdapter, sampleTask, TASK } from './task-workflow-adapter.fixtures.js';
 
 describe('TaskWorkflowAdapter: ожидающие и держатели (#438)', () => {
-  it('peopleOfRoles фильтрует уволенных и скрывает project_manager на конфиденциальной задаче', async () => {
-    const { adapter, tasks, projects, profiles } = makeAdapter();
+  it('peopleOfRoles возвращает активных сотрудников ролей задачи и отфильтровывает уволенных', async () => {
+    const { adapter, tasks, profiles } = makeAdapter();
     tasks.findWithParticipants.mockResolvedValueOnce({
       ...sampleTask,
       projectId: 'p1',
       confidential: false,
+      participants: [
+        { userId: 'co1', role: 'coexecutor' },
+        { userId: 'co2', role: 'coexecutor' },
+      ],
     } as never);
-    projects.usersWithRoles.mockResolvedValueOnce(['pm1', 'pm2']);
     profiles.filterActiveUserIds.mockImplementationOnce(async (ids: string[]) =>
-      ids.filter((id) => id !== 'pm2'),
+      ids.filter((id) => id !== 'co2'),
     );
 
     await expect(
-      adapter.peopleOfRoles({} as never, TASK, ['creator', 'project_manager']),
-    ).resolves.toEqual(['u1', 'pm1']);
-    expect(projects.usersWithRoles).toHaveBeenCalledWith(
-      'p1',
-      ['manager', 'assistant'],
-      expect.anything(),
-    );
-
-    tasks.findWithParticipants.mockResolvedValueOnce({
-      ...sampleTask,
-      projectId: 'p1',
-      confidential: true,
-    } as never);
-    projects.usersWithRoles.mockClear();
-
-    await expect(
-      adapter.peopleOfRoles({} as never, TASK, ['creator', 'project_manager']),
-    ).resolves.toEqual(['u1']);
-    expect(projects.usersWithRoles).not.toHaveBeenCalled();
+      adapter.peopleOfRoles({} as never, TASK, ['creator', 'coexecutor']),
+    ).resolves.toEqual(['u1', 'co1']);
   });
 
   it('pressWaiting отдаёт всех waiting/returned для parallel и только первого для sequential', async () => {

@@ -118,4 +118,48 @@ describe('notifyDesktopJournal: kinds без живого попапа (#880)', 
     );
     expect(desktopShowPopup).not.toHaveBeenCalled();
   });
+
+  it('уведомления по задаче и проекту (priority !== low) показывают десктопный попап с taskId / projectId (#1416)', () => {
+    const taskSnap: NotificationSnapshot = {
+      ...snap('task.stage_action'),
+      priority: 'medium',
+      sourceType: 'task',
+      sourceId: '55555555-5555-4555-8555-555555555555',
+      conversationId: null,
+      messageId: null,
+      preview: 'Проверить узлы',
+    };
+    notifyDesktopJournal(taskSnap, 0, qc);
+    expect(desktopShowPopup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'n1',
+        taskId: '55555555-5555-4555-8555-555555555555',
+        canReply: false,
+      }),
+    );
+
+    vi.mocked(desktopShowPopup).mockClear();
+    const projectSnap: NotificationSnapshot = {
+      ...snap('project.action_required'),
+      priority: 'medium',
+      sourceType: 'project',
+      sourceId: '66666666-6666-4666-8666-666666666666',
+      conversationId: null,
+      messageId: null,
+      preview: 'Договор 1 · Согласование',
+    };
+    notifyDesktopJournal(projectSnap, 0, qc);
+    expect(desktopShowPopup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'n1',
+        projectId: '66666666-6666-4666-8666-666666666666',
+        canReply: false,
+      }),
+    );
+
+    // Тихое уведомление (priority = low) не показывает попап.
+    vi.mocked(desktopShowPopup).mockClear();
+    notifyDesktopJournal({ ...projectSnap, kind: 'project.stage_changed', priority: 'low' }, 0, qc);
+    expect(desktopShowPopup).not.toHaveBeenCalled();
+  });
 });

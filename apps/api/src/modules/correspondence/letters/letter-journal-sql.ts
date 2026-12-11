@@ -78,6 +78,20 @@ export function requiresMyActionSql(
 }
 
 /**
+ * Единый SQL-предикат просроченных входящих писем по сроку ответа для
+ * исполнителя и расписавшего (#1416): используется 1:1 и в `GET /letters/counters`,
+ * и в пресете `preset=overdue` (кнопка «Просрочено» в шапке журнала).
+ */
+export function incomingOverdueSql(userId: string, today: string): Prisma.Sql {
+  return Prisma.sql`(
+    l.response_deadline IS NOT NULL
+    AND l.response_deadline < ${today}::date
+    AND l.system_state NOT IN ('done', 'closed')
+    AND (l.executor_id = ${userId}::uuid OR l.resolver_id = ${userId}::uuid)
+  )`;
+}
+
+/**
  * Серверный SQL-предикат встроенного пресета журнала (#465).
  * Видимость (конфиденциальность и чужие черновики) уже отсечена в `frameSql`.
  */
@@ -129,11 +143,7 @@ export function presetSql(
         ? Prisma.sql`l.created_by = ${ctx.userId}::uuid`
         : Prisma.sql`l.addressee_id = ${ctx.userId}::uuid`;
     case 'overdue':
-      return Prisma.sql`(
-        l.response_deadline IS NOT NULL
-        AND l.response_deadline < ${ctx.today}::date
-        AND l.system_state NOT IN ('done', 'closed')
-      )`;
+      return incomingOverdueSql(ctx.userId, ctx.today);
     case 'confidential':
       return Prisma.sql`l.confidential = true`;
     case 'closed_unregistered':

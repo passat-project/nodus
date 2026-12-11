@@ -68,6 +68,26 @@ export class ProjectHoldersRepository {
     return new Set(rows.map((row) => row.projectId));
   }
 
+  /** Есть ли хотя бы одна строка в `project_action_holders` (для первичного прогрева после миграции). */
+  async hasAny(): Promise<boolean> {
+    const row = await this.prisma.projectActionHolder.findFirst({ select: { projectId: true } });
+    return row !== null;
+  }
+
+  /** Пачка всех живых (неархивных, не закрытых) проектов для первичного прогрева (keyset по id). */
+  liveAllPage(afterId: string | null, limit: number): Promise<{ id: string }[]> {
+    return this.prisma.project.findMany({
+      where: {
+        archivedAt: null,
+        systemState: { not: 'closed' },
+        ...(afterId ? { id: { gt: afterId } } : {}),
+      },
+      orderBy: { id: 'asc' },
+      take: limit,
+      select: { id: true },
+    });
+  }
+
   /** Все активные проекты маршрута для фонового пересчёта при публикации. */
   liveByWorkflowPage(
     workflowId: string,

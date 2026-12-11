@@ -231,4 +231,29 @@ describe('ProjectWorkflowAdapter (#856, G1)', () => {
       expect.objectContaining({ status: 'archived', stageId: STAGE_FINAL }),
     );
   });
+
+  it('subject: секретный проект пропускает только явный awaitingProbe с пустыми правами и исключает авто-вехи (#1416)', async () => {
+    const secret = makeAdapter(
+      projectRow({
+        visibility: 'secret',
+        schemeJson: {
+          areas: [],
+          cards: [],
+          edges: [],
+          milestones: [{ transitionId: 'tr-auto', autoApply: true }],
+        },
+      }),
+    );
+    const nilActor = { id: '00000000-0000-0000-0000-000000000000', permissions: [] };
+    // Без флага awaitingProbe даже nil-UUID получает 404 на секретном проекте (защита от обхода).
+    await expect(secret.adapter.subject({} as never, PROJECT_ID, nilActor)).rejects.toMatchObject({
+      code: ErrorCode.NOT_FOUND,
+    });
+    // С явным флагом awaitingProbe и пустыми правами — допускается для расчёта держателей.
+    const probed = await secret.adapter.subject({} as never, PROJECT_ID, nilActor, {
+      awaitingProbe: true,
+    });
+    expect(probed.excludeAwaitingTransitionIds).toEqual(new Set(['tr-auto']));
+    expect(secret.adapter.defaultActionRoles).toEqual(['manager', 'assistant']);
+  });
 });

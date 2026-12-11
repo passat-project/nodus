@@ -13,11 +13,12 @@ import { usePortalUpdateStore } from '../../features/portal-update/model/portal-
  */
 
 // Роутер — вне RouterProvider (паттерн right-rail.test.tsx).
+let mockPathname = '/home';
 vi.mock('@tanstack/react-router', () => ({
   useRouterState: (opts?: { select?: (s: unknown) => unknown }) =>
     opts?.select
-      ? opts.select({ location: { pathname: '/home' } })
-      : { location: { pathname: '/home' } },
+      ? opts.select({ location: { pathname: mockPathname, searchStr: '' } })
+      : { location: { pathname: mockPathname, searchStr: '' } },
   Link: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 
@@ -34,11 +35,13 @@ vi.mock('../../features/tasks/components/running-timer-chip.js', () => ({
   RunningTimerChip: () => null,
 }));
 vi.mock('./profile-menu.js', () => ({ ProfileMenu: () => null }));
+let mockChatUnread: unknown = undefined;
+let mockLetterCounters: unknown = undefined;
 vi.mock('../../shared/chat/chat-queries.js', () => ({
-  useChatUnreadSummary: () => ({ data: undefined }),
+  useChatUnreadSummary: () => ({ data: mockChatUnread }),
 }));
 vi.mock('../../shared/api/letters-counters.js', () => ({
-  useLetterCounters: () => ({ data: undefined }),
+  useLetterCounters: () => ({ data: mockLetterCounters }),
 }));
 vi.mock('./download-app-button.js', () => ({
   DownloadAppButton: () => <div data-testid="download-app-button" />,
@@ -48,6 +51,9 @@ import { TopBar } from './top-bar.js';
 
 afterEach(() => {
   cleanup();
+  mockPathname = '/home';
+  mockChatUnread = undefined;
+  mockLetterCounters = undefined;
   delete window.nodusDesktop;
   usePortalUpdateStore.setState({ updateAvailable: false, latestVersion: null });
   window.history.replaceState(null, '', '/');
@@ -102,5 +108,41 @@ describe('Плашка обновления портала в топбаре (#1
     } as unknown as typeof window.nodusDesktop;
     render(<TopBar />);
     expect(screen.queryByText(ui.desktop.updatePlate)).toBeNull();
+  });
+});
+
+describe('Счётчики вкладок топбара для Мессенджера и Корреспонденции (#1416)', () => {
+  it('отображает 4-уровневые счётчики вкладок Мессенджера', () => {
+    mockPathname = '/chat';
+    mockChatUnread = {
+      total: { urgent: 0, important: 1, normal: 2, quiet: 0 },
+      chats: { urgent: 0, important: 1, normal: 0, quiet: 0 },
+      projects: { urgent: 0, important: 0, normal: 2, quiet: 0 },
+      tasks: { urgent: 0, important: 0, normal: 3, quiet: 0 },
+      letters: { urgent: 0, important: 0, normal: 4, quiet: 0 },
+    };
+    render(<TopBar />);
+    expect(screen.getByText('1')).toBeTruthy();
+    expect(screen.getByText('2')).toBeTruthy();
+    expect(screen.getByText('3')).toBeTruthy();
+    expect(screen.getByText('4')).toBeTruthy();
+  });
+
+  it('отображает 4-уровневые счётчики вкладок Корреспонденции (Входящие и Исходящие)', () => {
+    mockPathname = '/letters';
+    mockLetterCounters = {
+      actionRequired: 9,
+      newIncoming: 0,
+      incomingActionRequired: 6,
+      outgoingActionRequired: 3,
+      overdue: 0,
+      buckets: { urgent: 0, important: 6, normal: 3, quiet: 0 },
+      newBuckets: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+      incomingBuckets: { urgent: 0, important: 6, normal: 0, quiet: 0 },
+      outgoingBuckets: { urgent: 0, important: 0, normal: 3, quiet: 0 },
+    };
+    render(<TopBar />);
+    expect(screen.getByText('6')).toBeTruthy();
+    expect(screen.getByText('3')).toBeTruthy();
   });
 });

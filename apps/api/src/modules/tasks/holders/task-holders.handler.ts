@@ -209,7 +209,7 @@ export class TaskHoldersDirectoryHandler {
 
 /**
  * Изменения состава/ролей/видимости проекта (#438): пересчитываем держателей
- * живых задач проекта (затрагивает `project_manager`, `project_role` и секретность).
+ * живых задач проекта (затрагивает `project_role` решающих и секретность).
  */
 @Injectable()
 export class TaskHoldersProjectHandler {
