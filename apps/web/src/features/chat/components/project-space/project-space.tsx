@@ -149,7 +149,12 @@ export function ProjectSpace({
               <ArrowLeft className="size-4" strokeWidth={1.75} />
             </Button>
           ) : null}
-          <ProjectIdentityIcon color={project.color} className="size-8 rounded-lg" />
+          <ProjectIdentityIcon
+            color={project.color}
+            icon={project.icon}
+            className="size-8 rounded-lg"
+            iconClassName="size-4"
+          />
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <h2 className="truncate text-sm font-semibold text-foreground" title={project.name}>

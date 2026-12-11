@@ -199,6 +199,8 @@ export interface ProjectChatUserState {
   name: string;
   code: string | null;
   color: string;
+  /** Значок типа проекта (`ProjectType.icon`, реестр `processTypeIconSchema`). */
+  icon?: string;
   closed: boolean;
   hasFolders: boolean;
 }

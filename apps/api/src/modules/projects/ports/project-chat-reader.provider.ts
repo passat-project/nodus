@@ -79,6 +79,7 @@ export class ProjectChatReaderProvider implements ProjectChatReader {
           status: true,
           systemState: true,
           archivedAt: true,
+          type: { select: { icon: true } },
         },
       }),
       this.base.refs(ids),
@@ -97,6 +98,7 @@ export class ProjectChatReaderProvider implements ProjectChatReader {
       name: row.name,
       code: refMap.get(row.id)?.code ?? null,
       color: row.color,
+      icon: row.type.icon,
       closed: isProjectClosed(row),
       hasFolders: withFolders.has(row.id),
     }));

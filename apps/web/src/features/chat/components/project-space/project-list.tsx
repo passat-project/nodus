@@ -1,4 +1,4 @@
-import { Bell, BellOff, ChevronDown, ChevronUp, Pin, PinOff } from 'lucide-react';
+import { Bell, BellOff, ChevronDown, Pin, PinOff } from 'lucide-react';
 import { Fragment, useRef } from 'react';
 import {
   stripMentionTokens,
@@ -103,7 +103,12 @@ export function ProjectList({
               active && 'bg-accent/60 hover:bg-accent/60',
             )}
           >
-            <ProjectIdentityIcon color={project.color} className="mt-0.5 size-10 rounded-lg" />
+            <ProjectIdentityIcon
+              color={project.color}
+              icon={project.icon}
+              className="mt-0.5 size-10 rounded-lg"
+              iconClassName="size-5"
+            />
             <span className="min-w-0 flex-1">
               <span className="flex items-baseline justify-between gap-2">
                 <span className="flex min-w-0 items-center gap-1.5">
@@ -246,13 +251,12 @@ export function ProjectList({
             variant="ghost"
             size="sm"
             onClick={onToggleIncludeClosed}
-            className="w-full justify-start text-muted-foreground"
+            className="w-full justify-start text-muted-foreground active:translate-y-0"
           >
-            {includeClosed ? (
-              <ChevronUp className="size-4" strokeWidth={1.75} />
-            ) : (
-              <ChevronDown className="size-4" strokeWidth={1.75} />
-            )}
+            <ChevronDown
+              className={cn('size-4 transition-transform', includeClosed && 'rotate-180')}
+              strokeWidth={1.75}
+            />
             {includeClosed ? ui.chat.projectSpace.hideClosed : ui.chat.projectSpace.showClosed}
           </Button>
         </div>

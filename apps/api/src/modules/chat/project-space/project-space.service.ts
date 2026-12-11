@@ -133,6 +133,7 @@ export class ProjectSpaceService {
         name: p.name,
         code: p.code,
         color: p.color as ProjectColor,
+        ...(p.icon ? { icon: p.icon as ProjectMessengerItem['icon'] } : {}),
         closed: p.closed,
         hasFolders: p.hasFolders,
         pinned: agg?.pinned ?? false,

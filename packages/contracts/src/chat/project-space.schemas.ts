@@ -4,6 +4,7 @@ import { userRefSchema } from '../directory/user-ref.schema.js';
 import { cursorQuerySchema } from '../pagination/paginated.schema.js';
 import { nodeKindIconSchema } from '../projects/node-kind.schemas.js';
 import { projectColorSchema } from '../projects/project-primitives.schemas.js';
+import { processTypeIconSchema } from '../workflows/process-type.schemas.js';
 import { unreadBucketsSchema } from './unread-buckets.schemas.js';
 
 /**
@@ -60,6 +61,8 @@ export const projectMessengerItemSchema = z.object({
   name: z.string().min(1),
   code: z.string().nullable(),
   color: projectColorSchema,
+  /** Значок типа проекта из реестра `processTypeIconSchema` (#456). */
+  icon: processTypeIconSchema.optional(),
   /** Проект завершён или в архиве: скрывается при нуле непрочитанных. */
   closed: z.boolean(),
   /** У проекта есть хотя бы одна папка в структуре (скрывает вкладку «Папки» при false). */

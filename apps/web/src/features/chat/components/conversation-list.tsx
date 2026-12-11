@@ -1,4 +1,4 @@
-import { BellOff, ChevronDown, ChevronUp, Clock, EyeOff, Pin } from 'lucide-react';
+import { BellOff, ChevronDown, Clock, EyeOff, Pin } from 'lucide-react';
 import { Fragment, useRef } from 'react';
 import type { ConversationListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -100,13 +100,12 @@ export function ConversationList({
         variant="ghost"
         size="sm"
         onClick={onToggleIncludeClosed}
-        className="w-full justify-start text-muted-foreground"
+        className="w-full justify-start text-muted-foreground active:translate-y-0"
       >
-        {includeClosed ? (
-          <ChevronUp className="size-4" strokeWidth={1.75} />
-        ) : (
-          <ChevronDown className="size-4" strokeWidth={1.75} />
-        )}
+        <ChevronDown
+          className={cn('size-4 transition-transform', includeClosed && 'rotate-180')}
+          strokeWidth={1.75}
+        />
         {includeClosed ? ui.chat.projectSpace.hideClosed : ui.chat.projectSpace.showClosed}
       </Button>
     ) : null;
