@@ -8,6 +8,7 @@ import type {
   ChatReactionPayload,
   MessageReaction,
   Paginated,
+  UserRef,
 } from '@nodus/contracts';
 
 import { useAuthStore } from '../auth-store.js';
