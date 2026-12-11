@@ -7,15 +7,15 @@ import {
   type InfiniteData,
   type QueryClient,
 } from '@tanstack/react-query';
-import type {
-  ChatMessage,
-  ChatUnreadSummary,
-  ConversationListItem,
-  Paginated,
-  ThreadStateList,
-  UrgentPolicy,
+import {
+  PAGINATION_MAX_LIMIT,
+  type ChatMessage,
+  type ChatUnreadSummary,
+  type ConversationListItem,
+  type Paginated,
+  type ThreadStateList,
+  type UrgentPolicy,
 } from '@nodus/contracts';
-import { PAGINATION_MAX_LIMIT } from '@nodus/contracts';
 
 import { api, ApiError } from '../api-client.js';
 import { isDomainMocked } from '../api/api-mock-config.js';
@@ -23,6 +23,7 @@ import { useModuleEnabled } from '../api/module-available.js';
 import { useSocketStatusStore } from '../socket/socket-status-store.js';
 import { chatKeys, type ConversationScope } from './chat-keys.js';
 import { confirmedIds, mergeHistoryPage, type HistoryPage } from './feed-merge.js';
+import { fetchSafeConversationPage } from './ws-apply-conversations.js';
 
 /** Запросы чата (чтение): ленты, треды, списки бесед, состояния трэдов,
  *  политика важных; ключи — единая фабрика chat-keys.ts. */
@@ -93,12 +94,13 @@ export function useConversationMessages(id: string) {
 /** Список бесед мессенджера (переехал в shared, #87: диалог пересылки —
  *  shared-слой; features/chat/api/chat-api.ts реэкспортирует). */
 export function useConversations() {
+  const qc = useQueryClient();
   const socketConnected = useSocketStatusStore((s) => s.connected);
-  const chatEnabled = useModuleEnabled('chat', 'chat');
+  const key = chatKeys.conversations();
   return useQuery({
-    queryKey: chatKeys.conversations(),
-    queryFn: () => api<Paginated<ConversationListItem>>('/chat/conversations'),
-    enabled: chatEnabled,
+    queryKey: key,
+    queryFn: () => fetchSafeConversationPage(qc, key, '/chat/conversations'),
+    enabled: useModuleEnabled('chat', 'chat'),
     refetchInterval: livePoll(LIVE_CHAT_POLL.conversations, socketConnected),
     refetchIntervalInBackground: false,
   });
@@ -125,20 +127,20 @@ export function useChatUnreadSummary() {
  *  (#956): `search` ищет по названию беседы, участникам и названию/номеру
  *  задачи/письма (порты владельцев) — не только по загруженным 50 строкам. */
 export function useScopedConversations(scope: ConversationScope, search?: string) {
+  const qc = useQueryClient();
   const socketConnected = useSocketStatusStore((s) => s.connected);
-  const chatEnabled = useModuleEnabled('chat', 'chat');
   const query = search?.trim() ?? '';
+  const key = chatKeys.scoped(scope, query || undefined);
   return useInfiniteQuery({
-    queryKey: chatKeys.scoped(scope, query || undefined),
-    queryFn: ({ pageParam }) =>
-      api<Paginated<ConversationListItem>>(
-        `/chat/conversations?scope=${scope}${query ? `&search=${encodeURIComponent(query)}&limit=100` : ''}${
-          pageParam ? `&cursor=${pageParam}` : ''
-        }`,
-      ),
+    queryKey: key,
+    queryFn: ({ pageParam }) => {
+      const q = query ? `&search=${encodeURIComponent(query)}&limit=100` : '';
+      const cursor = pageParam ? `&cursor=${pageParam}` : '';
+      return fetchSafeConversationPage(qc, key, `/chat/conversations?scope=${scope}${q}${cursor}`);
+    },
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
-    enabled: chatEnabled,
+    enabled: useModuleEnabled('chat', 'chat'),
     refetchInterval: livePoll(LIVE_CHAT_POLL.conversations, socketConnected),
     refetchIntervalInBackground: false,
     placeholderData: keepPreviousData,

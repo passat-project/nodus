@@ -4,7 +4,11 @@ import type { ChatMessage, ConversationListItem, UserRef } from '@nodus/contract
 
 import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from './chat-keys.js';
-import { applyReadEvent } from './ws-apply.js';
+import { applyReadEvent, applySentMessage } from './ws-apply.js';
+import {
+  mergeStaleConversationPage,
+  patchConversationLastMessage,
+} from './ws-apply-conversations.js';
 
 /** Локальный патч списка бесед после chat.message_read (#799): галка
  *  «прочитано» у СВОЕГО последнего сообщения — без рефетча списка (#123). */
@@ -198,5 +202,119 @@ describe('applyReadEvent — галки в списке бесед (#799)', () =
       readAt: READ_AT,
     });
     expect(listLast(client)?.readAt).toBeNull();
+  });
+
+  it('патчит scoped с поиском, scope=all, search и одиночную строку беседы (#1403)', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const myLast = msg({ author: ME_REF, seq: 5 });
+    client.setQueryData(chatKeys.scoped('chats', 'нодус'), {
+      pages: [{ items: [conversation(myLast)], nextCursor: null }],
+      pageParams: [null],
+    });
+    client.setQueryData(chatKeys.scoped('all'), {
+      pages: [{ items: [conversation(myLast)], nextCursor: null }],
+      pageParams: [null],
+    });
+    client.setQueryData(chatKeys.search('нодус'), {
+      items: [conversation(myLast)],
+      nextCursor: null,
+    });
+    client.setQueryData(chatKeys.conversationLookup(CONV), conversation(myLast));
+    client.setQueryData(chatKeys.messages(CONV), { items: [myLast], nextCursor: null });
+
+    // readerRefFromCache находит участника даже без chatKeys.conversations() (через scoped).
+    const applied = applyReadEvent(client, {
+      conversationId: CONV,
+      userId: READER,
+      upToSeq: 5,
+      readAt: READ_AT,
+    });
+
+    expect(applied).toBe(true);
+    expect(
+      client.getQueryData<{ pages: { items: ConversationListItem[] }[] }>(
+        chatKeys.scoped('chats', 'нодус'),
+      )?.pages[0]?.items[0]?.lastMessage?.readAt,
+    ).toBe(READ_AT);
+    expect(
+      client.getQueryData<{ pages: { items: ConversationListItem[] }[] }>(chatKeys.scoped('all'))
+        ?.pages[0]?.items[0]?.lastMessage?.readAt,
+    ).toBe(READ_AT);
+    expect(
+      client.getQueryData<{ items: ConversationListItem[] }>(chatKeys.search('нодус'))?.items[0]
+        ?.lastMessage?.readAt,
+    ).toBe(READ_AT);
+    expect(
+      client.getQueryData<ConversationListItem>(chatKeys.conversationLookup(CONV))?.lastMessage
+        ?.readAt,
+    ).toBe(READ_AT);
+  });
+
+  it('applySentMessage сразу обновляет lastMessage в списке и не откатывает readAt (#1403)', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const prev = msg({ author: ME_REF, seq: 4, readAt: '2026-11-12T09:50:00Z' });
+    seedList(client, prev);
+    const next = msg({
+      id: 'm2',
+      author: ME_REF,
+      seq: 5,
+      readAt: null,
+      createdAt: '2026-11-12T10:01:00Z',
+    });
+
+    // Лента не открыта, но список бесед синхронно получает новый lastMessage.
+    applySentMessage(client, { conversationId: CONV, threadRootId: null, message: next });
+    expect(listLast(client)?.seq).toBe(5);
+    expect(listLast(client)?.readAt).toBeNull();
+
+    // Приходит квитанция прочтения.
+    applyReadEvent(client, {
+      conversationId: CONV,
+      userId: READER,
+      upToSeq: 5,
+      readAt: READ_AT,
+    });
+    expect(listLast(client)?.readAt).toBe(READ_AT);
+
+    // Повторная доставка того же сообщения (seq=5, readAt=null) не откатывает галочку.
+    patchConversationLastMessage(client, CONV, next);
+    expect(listLast(client)?.readAt).toBe(READ_AT);
+  });
+
+  it('mergeStaleConversationPage защищает от устаревшего рефетча, но пропускает сброс после edit (#1403)', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const cachedMsg = msg({ author: ME_REF, seq: 5, readAt: READ_AT });
+    seedList(client, cachedMsg);
+
+    // Устаревший ответ сервера со старым seq=4 не откатывает lastMessage.
+    const staleOldSeq = mergeStaleConversationPage(client, chatKeys.conversations(), {
+      items: [conversation(msg({ author: ME_REF, seq: 4, readAt: null }))],
+      nextCursor: null,
+    });
+    expect(staleOldSeq.items[0]?.lastMessage?.seq).toBe(5);
+    expect(staleOldSeq.items[0]?.lastMessage?.readAt).toBe(READ_AT);
+
+    // Устаревший ответ с seq=5, но readAt=null (снят до квитанции) сохраняет readAt.
+    const staleNullRead = mergeStaleConversationPage(client, chatKeys.conversations(), {
+      items: [conversation(msg({ author: ME_REF, seq: 5, readAt: null }))],
+      nextCursor: null,
+    });
+    expect(staleNullRead.items[0]?.lastMessage?.readAt).toBe(READ_AT);
+
+    // Если сообщение было отредактировано (editedAt изменился), серверный сброс readAt принимается.
+    const edited = mergeStaleConversationPage(client, chatKeys.conversations(), {
+      items: [
+        conversation(
+          msg({
+            author: ME_REF,
+            seq: 5,
+            readAt: null,
+            editedAt: '2026-11-12T10:10:00Z',
+          }),
+        ),
+      ],
+      nextCursor: null,
+    });
+    expect(edited.items[0]?.lastMessage?.readAt).toBeNull();
   });
 });

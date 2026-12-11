@@ -23,6 +23,7 @@ import { invalidateConversationLists } from './conversation-list-invalidation.js
 import { composerSendErrorCode, useComposerErrors } from './composer-errors.js';
 import { useMentionInviteStore } from './mention-invite-store.js';
 import { enqueueSend } from './send-queue.js';
+import { patchConversationLastMessage } from './ws-apply-conversations.js';
 
 /** Оптимистичная отправка (I4): мгновенно в кэш ленты/треда, откат при
  *  ошибке. Ответ в тред дополнительно инкрементирует счётчик корня в кэше
@@ -265,6 +266,11 @@ export function useSendChatMessage(conversationId: string, draftScope?: string) 
         }
         return { ...old, items };
       });
+      // Синхронно обновляем lastMessage в списке бесед (#1403), чтобы
+      // пришедшая сразу после отправки квитанция chat.message_read нашла актуальный seq.
+      if (server.threadRootId === null) {
+        patchConversationLastMessage(queryClient, conversationId, server);
+      }
       // Подсказка приглашения упомянутых не-участников в наблюдатели (#440).
       if (draftScope && server.mentionInvite && server.mentionInvite.users.length > 0) {
         useMentionInviteStore.getState().set(draftScope, server.mentionInvite);
