@@ -126,6 +126,20 @@ describe('useVoicePlayerStore (#1172)', () => {
     await Promise.resolve();
     expect(useVoicePlayerStore.getState().active?.attachmentId).toBe('att-2');
 
+    // Завершение последнего трека в очереди закрывает мини-плеер и очищает позицию.
+    fakeAudio.emit('ended');
+    await Promise.resolve();
+    expect(useVoicePlayerStore.getState().active).toBeNull();
+    expect(useVoicePlayerStore.getState().queue).toEqual([]);
+    expect(useVoicePlayerStore.getState().playing).toBe(false);
+    expect(useVoicePlayerStore.getState().currentTimeMs).toBe(0);
+    expect(useVoicePlayerStore.getState().durationMs).toBe(0);
+    expect(useVoicePlayerStore.getState().positions['att-2']).toBeUndefined();
+
+    // Повторный запуск очереди для проверки ручного переключения и удаления.
+    useVoicePlayerStore.getState().toggle(TRACK_2, [TRACK_1, TRACK_2]);
+    await Promise.resolve();
+
     // Ручное переключение назад/вперёд по очереди.
     useVoicePlayerStore.getState().playPrev();
     await Promise.resolve();
