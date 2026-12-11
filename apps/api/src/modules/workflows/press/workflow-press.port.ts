@@ -13,11 +13,13 @@ import type { WorkflowActor } from '../../../core/ports/workflow-entity.port.js'
 import type { PressCategory } from '../../../core/ports/workflow-press-host.port.js';
 import type { OpenRoundSummary } from './press-submittable.js';
 
-/** Состояние открытого раунда в батч-чтении для страницы записей (#PERF-01, #1360). */
+/** Состояние открытого раунда в батч-чтении для страницы записей (#PERF-01, #1360, #1441). */
 export interface OpenRoundBatchState {
   hasOpenRound: boolean;
   submittableTransitionIds: Set<string>;
   openRound?: OpenRoundSummary | null;
+  /** Стадия последнего завершённого раунда с участниками — для окна возврата `pressReturn` (#1441). */
+  completedStageId?: string | null;
 }
 
 /**

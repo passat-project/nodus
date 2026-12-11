@@ -1,5 +1,6 @@
 import { toast } from 'sonner';
 import {
+  splitTransitionBlockers,
   ui,
   type ExecuteTransitionResult,
   type TaskDetail,
@@ -143,7 +144,16 @@ export async function runKanbanAction(
     return;
   }
   if (action.blockedBy.length > 0) {
-    toast.error(`${ui.tasks.processBlockedMissing} ${gateReasonsText(action.blockedBy)}`);
+    // Действие без явной формы, но с вводными гейтами открывает окно по effectiveWindowSections (#1441).
+    const detail = await ctx.loadDetail(taskId);
+    const { windowFixable, external } = splitTransitionBlockers(action.blockedBy, detail.access);
+    if (windowFixable.length > 0 && external.length === 0) {
+      ctx.openWindow({ kind: 'action', task: detail, action });
+      return;
+    }
+    toast.error(
+      `${ui.tasks.processBlockedMissing} ${gateReasonsText(external.length > 0 ? external : action.blockedBy)}`,
+    );
     return;
   }
   await api(`/tasks/${taskId}/actions/${action.id}/press`, { method: 'POST', body: {} });

@@ -170,6 +170,9 @@ export async function buildTaskSubjectsBatch(
         : {}),
       ...(stagePressIds.size > 0 ? { pressTransitionIds: stagePressIds } : {}),
       ...(activePress ? { activePress } : {}),
+      ...(pressState.completedStageId
+        ? { completedPressStageId: pressState.completedStageId }
+        : {}),
       pressRoundExists: pressState.hasOpenRound,
       projectRoles,
       facts: {

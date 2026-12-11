@@ -8,7 +8,11 @@ import {
   requiredWindowSections,
   splitTransitionBlockers,
 } from './transition-window.js';
-import { workflowTransitionRulesSchema, type WorkflowValidator } from './workflow.schemas.js';
+import {
+  workflowTransitionRulesSchema,
+  type TransitionBlockReason,
+  type WorkflowValidator,
+} from './workflow.schemas.js';
 
 const form = (sections: TransitionForm['sections']): TransitionForm => ({
   enabled: true,
@@ -94,10 +98,10 @@ describe('gateFixableBy и splitTransitionBlockers (#380, #1441)', () => {
     expect(canFixGateReason({ kind: 'fields_required' }, coexecutor)).toBe(false);
     expect(canFixGateReason({ kind: 'result_present' }, observer)).toBe(false);
 
-    const reasons = [
-      { kind: 'fields_required' as const, fields: ['deadline'] },
-      { kind: 'result_present' as const },
-      { kind: 'no_open_subtasks' as const, count: 2 },
+    const reasons: TransitionBlockReason[] = [
+      { kind: 'fields_required', fields: ['deadline'] },
+      { kind: 'result_present' },
+      { kind: 'no_open_subtasks', count: 2 },
     ];
     expect(splitTransitionBlockers(reasons, full)).toEqual({
       windowFixable: [

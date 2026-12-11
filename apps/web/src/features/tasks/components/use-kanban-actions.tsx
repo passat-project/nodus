@@ -163,9 +163,8 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
       setBusyTaskId(task.id);
       try {
         if (primary.kind === 'transition') {
-          const cached = queryClient.getQueryData<TaskDetail>(tasksKeys.detail(task.id));
-          const mayReturn = Boolean(cached?.press?.completed && cached.press.entries.length > 0);
-          if (!primary.needsForm && !primary.blocked && !mayReturn) {
+          // Сервер выставляет `needsForm: true` в том числе для возврата в завершённый pressReturn (#1441).
+          if (!primary.needsForm && !primary.blocked) {
             await api<ExecuteTransitionResult>(`/tasks/${task.id}/transitions/${primary.id}`, {
               method: 'POST',
               body: {},
@@ -201,7 +200,7 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
         setBusyTaskId(null);
       }
     },
-    [busyTaskId, execCtx, openCard, queryClient, refreshAfterMutation],
+    [busyTaskId, execCtx, openCard, refreshAfterMutation],
   );
 
   /** Нажатие пункта из выпадающего меню split-кнопки на карточке канбана (#438). */

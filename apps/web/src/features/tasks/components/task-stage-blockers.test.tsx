@@ -78,6 +78,7 @@ describe('ProcessButtonSlot и MobileTaskActionBar: единый вид внеш
           primaryItem={blockedItem}
           extraItems={[]}
           pressStatusNode={null}
+          showTime={false}
         />
         <MobileSlotSheetRow item={blockedItem} onClose={vi.fn()} />
       </>,

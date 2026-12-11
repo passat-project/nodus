@@ -98,6 +98,7 @@ export function selectPrimaryAction(
   pressTransitionIds: ReadonlySet<string> = new Set(),
   activePress?: WorkflowActivePress | null,
   windowAccess: TransitionWindowAccess = NO_WINDOW_ACCESS,
+  completedPressStageId?: string | null,
 ): TaskPrimaryAction | null {
   // 1. Активный открытый раунд коллективного нажатия на текущей стадии (#1360):
   //    отдаётся и когда актор может проголосовать сейчас, и когда он уже нажал
@@ -156,10 +157,14 @@ export function selectPrimaryAction(
       bestTransition.blockedBy,
       windowAccess,
     );
+    const isPressReturn = Boolean(
+      completedPressStageId && bestTransition.toStageId === completedPressStageId,
+    );
     const needsForm =
       Boolean(bestTransition.form?.enabled) ||
       (bestTransition.stepInputs?.length ?? 0) > 0 ||
-      windowFixable.length > 0;
+      windowFixable.length > 0 ||
+      isPressReturn;
     return {
       kind: 'transition',
       id: bestTransition.id,
@@ -235,6 +240,7 @@ export class TaskPrimaryActionService {
                 bundle.pressTransitionIds,
                 bundle.activePress,
                 bundle.windowAccess,
+                bundle.completedPressStageId,
               )
             : null,
         };
@@ -261,6 +267,7 @@ export class TaskPrimaryActionService {
                   bundle.pressTransitionIds,
                   bundle.activePress,
                   bundle.windowAccess,
+                  bundle.completedPressStageId,
                 )
               : null,
           );

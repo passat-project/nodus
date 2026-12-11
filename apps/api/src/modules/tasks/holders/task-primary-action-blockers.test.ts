@@ -80,4 +80,23 @@ describe('selectPrimaryAction: разделение ввода в окне и в
     expect(best?.id).toBe(windowOnly.id);
     expect(best?.blocked).toBe(false);
   });
+
+  it('выставляет needsForm: true при возврате в стадию с завершённым коллективным сбором (pressReturn)', () => {
+    const back = transition({
+      id: '11111111-1111-4111-8111-111111111164',
+      name: 'Вернуть в работу',
+      toStageId: '22222222-2222-4222-8222-222222222299',
+      blockedBy: [],
+      form: null,
+    });
+    const picked = selectPrimaryAction(
+      [back],
+      [],
+      new Set(),
+      null,
+      fullAccess,
+      '22222222-2222-4222-8222-222222222299',
+    );
+    expect(picked).toMatchObject({ blocked: false, needsForm: true });
+  });
 });

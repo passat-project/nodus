@@ -113,13 +113,29 @@ export class WorkflowPressProvider implements WorkflowPress {
   ): Promise<Map<string, OpenRoundBatchState>> {
     const result = new Map<string, OpenRoundBatchState>();
     if (recordIds.length === 0) return result;
-    const rounds = await this.repo.findOpenRoundsBatch(tx, category, recordIds);
+    const [rounds, completedStages] = await Promise.all([
+      this.repo.findOpenRoundsBatch(tx, category, recordIds),
+      typeof this.repo.findLatestCompletedStagesBatch === 'function'
+        ? this.repo.findLatestCompletedStagesBatch(tx, category, recordIds)
+        : Promise.resolve(new Map<string, string>()),
+    ]);
     for (const round of rounds) {
       result.set(round.entityId, {
         hasOpenRound: true,
         submittableTransitionIds: submittableIdsOfRound(round, actorId),
         openRound: openRoundSummaryOf(round, actorId),
+        completedStageId: completedStages.get(round.entityId) ?? null,
       });
+    }
+    for (const [entityId, stageId] of completedStages) {
+      if (!result.has(entityId)) {
+        result.set(entityId, {
+          hasOpenRound: false,
+          submittableTransitionIds: new Set<string>(),
+          openRound: null,
+          completedStageId: stageId,
+        });
+      }
     }
     return result;
   }

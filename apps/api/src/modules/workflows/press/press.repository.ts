@@ -41,6 +41,31 @@ export class PressRepository {
     });
   }
 
+  /** Последние завершённые раунды с участниками для пачки записей — определяет `pressReturn` на канбане (#1441). */
+  async findLatestCompletedStagesBatch(
+    tx: TransactionClient | undefined,
+    entityKind: string,
+    entityIds: readonly string[],
+  ): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    if (entityIds.length === 0) return out;
+    const rows = await (tx ?? this.prisma).pressRound.findMany({
+      where: {
+        entityKind,
+        entityId: { in: [...entityIds] },
+        completedAt: { not: null },
+        cancelledAt: null,
+        entries: { some: {} },
+      },
+      orderBy: [{ completedAt: 'desc' }, { id: 'desc' }],
+      select: { entityId: true, stageId: true },
+    });
+    for (const row of rows) {
+      if (!out.has(row.entityId)) out.set(row.entityId, row.stageId);
+    }
+    return out;
+  }
+
   async findOpenRoundId(tx: TransactionClient | undefined, entityKind: string, entityId: string) {
     return (tx ?? this.prisma).pressRound.findFirst({
       where: { entityKind, entityId, completedAt: null, cancelledAt: null },

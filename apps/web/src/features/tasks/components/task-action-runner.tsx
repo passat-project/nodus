@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { TaskDetail, WorkflowAction } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { splitTransitionBlockers, ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 
 import { useTaskConversation } from '../../../shared/chat/chat-queries.js';
@@ -52,10 +52,18 @@ export function useActionRunner(task: TaskDetail) {
       setWindowAction(action);
       return;
     }
-    // Действие без окна нечем «дозаполнить» — причину гейта показываем сразу,
-    // а не молчаливым 409 (у окна причины нарисует диалог).
+    // Действие без явной формы, но с вводными гейтами (поля/итог/время/файлы)
+    // открывает окно ввода, если текущий актор вправе их заполнить (#1441).
     if (action.blockedBy.length > 0) {
-      toast.error(`${ui.tasks.processBlockedMissing} ${gateReasonsText(action.blockedBy)}`);
+      const { windowFixable, external } = splitTransitionBlockers(action.blockedBy, task.access);
+      if (windowFixable.length > 0 && external.length === 0) {
+        press.reset();
+        setWindowAction(action);
+        return;
+      }
+      toast.error(
+        `${ui.tasks.processBlockedMissing} ${gateReasonsText(external.length > 0 ? external : action.blockedBy)}`,
+      );
       return;
     }
     press.mutate({ action, body: {} });

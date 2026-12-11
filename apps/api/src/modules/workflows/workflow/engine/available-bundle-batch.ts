@@ -32,6 +32,8 @@ export interface AvailableBundle {
   activePress?: WorkflowActivePress | null;
   /** Права актора на заполнение разделов окна перехода (#1441). */
   windowAccess?: TransitionWindowAccess;
+  /** Стадия последнего завершённого раунда сбора — возврат открывает окно `pressReturn` (#1441). */
+  completedPressStageId?: string | null;
 }
 
 /** Зависимости расчёта доступных кнопок маршрута (одиночного и батчевого, PERF-01). */
@@ -166,6 +168,9 @@ export async function computeAvailableBundleBatch(
       pressTransitionIds: subject.pressTransitionIds ?? new Set<string>(),
       ...(subject.activePress ? { activePress: subject.activePress } : {}),
       ...(subject.windowAccess ? { windowAccess: subject.windowAccess } : {}),
+      ...(subject.completedPressStageId
+        ? { completedPressStageId: subject.completedPressStageId }
+        : {}),
     });
   }
   return out;

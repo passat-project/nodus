@@ -277,18 +277,8 @@ export const PROCESS_SLOT_MENU_CLASS = `${PROCESS_SPLIT_MENU_CLASS} min-w-44`;
 /** Строка списка слота: высота совпадает с кнопкой панели (h-9 с учётом 2px рамки поповера, #1360). */
 export function ProcessSlotRow({ item }: { item: ProcessSlotItem }) {
   const reasons = item.blocked && item.blockedText ? item.blockedText : null;
-  return (
-    <DropdownMenuItem
-      data-blocked={item.blocked || undefined}
-      data-slot-row-id={item.id}
-      className="h-auto min-h-[calc(2.25rem-2px)] w-full cursor-pointer items-center gap-2 rounded-none px-3 py-1.5 text-sm font-medium transition-colors"
-      title={reasons ?? item.title ?? item.name}
-      onSelect={item.onSelect}
-      onMouseEnter={() => item.onHoverChange?.(true)}
-      onMouseLeave={() => item.onHoverChange?.(false)}
-      onFocus={() => item.onHoverChange?.(true)}
-      onBlur={() => item.onHoverChange?.(false)}
-    >
+  const content = (
+    <div className="flex w-full min-w-0 items-center gap-2">
       {item.running ? (
         <Loader2
           className="size-4 shrink-0 animate-spin text-muted-foreground"
@@ -311,6 +301,32 @@ export function ProcessSlotRow({ item }: { item: ProcessSlotItem }) {
           <span className="truncate text-xs text-muted-foreground">{reasons}</span>
         </span>
       ) : null}
+    </div>
+  );
+  return (
+    <DropdownMenuItem
+      data-blocked={item.blocked || undefined}
+      data-slot-row-id={item.id}
+      className="h-auto min-h-[calc(2.25rem-2px)] w-full cursor-pointer items-center gap-2 rounded-none px-3 py-1.5 text-sm font-medium transition-colors"
+      title={reasons ? undefined : (item.title ?? item.name)}
+      onSelect={item.onSelect}
+      onMouseEnter={() => item.onHoverChange?.(true)}
+      onMouseLeave={() => item.onHoverChange?.(false)}
+      onFocus={() => item.onHoverChange?.(true)}
+      onBlur={() => item.onHoverChange?.(false)}
+    >
+      {reasons ? (
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>{content}</TooltipTrigger>
+            <TooltipContent side="right" sideOffset={10}>
+              {reasons}
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      ) : (
+        content
+      )}
     </DropdownMenuItem>
   );
 }
