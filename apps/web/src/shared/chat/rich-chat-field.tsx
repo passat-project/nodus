@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { suppressShellContextMenu } from '../desktop/shell-context-menu.js';
-import { isTouchOrMobile } from '../lib/use-mobile.js';
 import { RichTextBubbleMenu } from '../rich-text/rich-text-bubble-menu.js';
 import { createRichTextExtensions } from '../rich-text/rich-text-extensions.js';
 import '../rich-text/rich-text.css';
@@ -12,9 +11,13 @@ import {
   MentionAutocompletePanel,
   useMentionAutocomplete,
 } from './composer-mention-autocomplete.js';
-import { registerComposer, unregisterComposer } from './composer-focus.js';
 import { EntityMentionAutocompletePanel } from './entity-mention-autocomplete.js';
 import { buildEntityLinkPasteContent } from './rich-chat-entity-paste.js';
+import {
+  useRichChatEffects,
+  type RichChatFieldHandle,
+  type RichChatFieldProps,
+} from './use-rich-chat-effects.js';
 import { useRichChatEntityMentions } from './use-rich-chat-entity-mentions.js';
 import {
   applyMentionNodeEdit,
@@ -26,16 +29,7 @@ import {
   type MentionEditTarget,
 } from './rich-chat-keydown.js';
 
-export interface RichChatFieldHandle {
-  /** Текущий экземпляр Tiptap-редактора (для внешней панели `Aa`). */
-  editor: Editor | null;
-  /** Вставляет эмодзи или текст в позицию каретки. */
-  insertText: (value: string) => void;
-  /** Передаёт фокус в конец текста редактора. */
-  focus: () => void;
-  /** Скрывает открытую панель автокомплита `@упоминаний` (для Esc в модальном окне). */
-  dismissMention: () => void;
-}
+export type { RichChatFieldHandle };
 
 /**
  * Визуальное поле ввода мессенджера на Tiptap v3 (ADR-0063, #720):
@@ -64,38 +58,7 @@ export function RichChatField({
   registerFocusOwner = true,
   showBubbleMenu = true,
   className,
-}: {
-  focusId: string;
-  conversationId?: string;
-  /** Контекстный проект для буста подсказок `++`/`@@` (#1395). */
-  projectId?: string;
-  typingThreadRootId?: string | null;
-  value: string;
-  onChange: (markdown: string, plainText: string, caretOffset: number) => void;
-  onSubmit: () => void;
-  onPasteFiles?: (files: File[]) => void;
-  onEditLast?: () => void;
-  hasReply?: boolean;
-  hasEdit?: boolean;
-  pendingForward?: boolean;
-  placeholder: string;
-  registerHandle?: (handle: RichChatFieldHandle | null) => void;
-  onEditorReady?: (editor: Editor | null) => void;
-  onGrownChange?: (grown: boolean) => void;
-  onMentionOpenChange?: (open: boolean) => void;
-  stickerSuggest?: {
-    open: boolean;
-    count: number;
-    active: number | null;
-    setActive: (i: number | null) => void;
-    pick: (i: number) => void;
-    dismiss: () => void;
-  };
-  registerFocusOwner?: boolean;
-  /** Показывать плавающую панель на выделении (выключается при раскрытой верхней панели `Aa`). */
-  showBubbleMenu?: boolean;
-  className?: string;
-}) {
+}: RichChatFieldProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const lastEmittedRef = useRef<string>(value);
   const [mentionHit, setMentionHit] = useState<ReturnType<typeof detectEditorMentionQuery>>(null);
@@ -290,63 +253,23 @@ export function RichChatField({
   );
   pickMentionRef.current = pickMention;
 
-  // Сообщаем родителю о состоянии панели автокомплита (люди или сущности) (#1294, #1395).
-  useEffect(() => {
-    callbacksRef.current.onMentionOpenChange?.(mentionOpen || entity.entityOpen);
-  }, [entity.entityOpen, mentionOpen]);
-
-  useEffect(() => {
-    if (!editor || value === lastEmittedRef.current) return;
-    lastEmittedRef.current = value;
-    editor.commands.setContent(value, { contentType: 'markdown', emitUpdate: false });
-    // На телефоне восстановление черновика при входе не должно выкидывать клавиатуру (#1283).
-    if (value.length > 0 && !isTouchOrMobile()) editor.commands.focus('end');
-  }, [editor, value]);
-
-  // Передаём экземпляр редактора и императивный handle родителю только при смене editor (#1294).
-  useEffect(() => {
-    callbacksRef.current.onEditorReady?.(editor);
-    if (!editor) {
-      callbacksRef.current.registerHandle?.(null);
-      return;
-    }
-    callbacksRef.current.registerHandle?.({
-      editor,
-      insertText: (val) => editor.chain().focus().insertContent(val).run(),
-      focus: () => editor.commands.focus('end'),
-      dismissMention: () => {
-        if (mentionRef.current.entityOpen) {
-          mentionRef.current.dismissEntity();
-        } else {
-          setDismissedStart(mentionRef.current.hit?.start ?? null);
-        }
-      },
-    });
-    return () => {
-      callbacksRef.current.registerHandle?.(null);
-      callbacksRef.current.onEditorReady?.(null);
-    };
-  }, [editor]);
-
-  useEffect(() => {
-    if (!editor || !registerFocusOwner) return;
-    const dom = editor.view.dom;
-    registerComposer(focusId, dom);
-    return () => {
-      unregisterComposer(focusId, dom);
-    };
-  }, [editor, focusId, registerFocusOwner]);
-
-  useEffect(() => {
-    if (!onGrownChange || !editor) return;
-    const dom = editor.view.dom;
-    const ro = new ResizeObserver(() => {
-      const base = Number.parseFloat(getComputedStyle(dom).minHeight) || dom.clientHeight;
-      onGrownChange(dom.clientHeight > base + 4);
-    });
-    ro.observe(dom);
-    return () => ro.disconnect();
-  }, [editor, onGrownChange]);
+  useRichChatEffects({
+    editor,
+    focusId,
+    value,
+    lastEmittedRef,
+    registerFocusOwner,
+    onGrownChange,
+    anyMentionOpen: mentionOpen || entity.entityOpen,
+    onDismissMention: () => {
+      if (mentionRef.current.entityOpen) {
+        mentionRef.current.dismissEntity();
+      } else {
+        setDismissedStart(mentionRef.current.hit?.start ?? null);
+      }
+    },
+    callbacksRef,
+  });
 
   const applyMentionRename = () => {
     if (!editor || !editMention) return;
