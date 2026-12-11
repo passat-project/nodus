@@ -45,6 +45,10 @@ import {
   TaskFormulaRecalcHandler,
 } from './events/formula-recalc.handler.js';
 import {
+  TaskFormulaRecalcQueue,
+  TaskFormulaRecalcWorker,
+} from './events/task-formula-recalc.queue.js';
+import {
   TaskFormulaNodeDeletedSourceHandler,
   TaskFormulaNodeSourceHandler,
   TaskFormulaProjectSourceHandler,
@@ -220,7 +224,9 @@ import { TasksDashboardProvider } from './dashboard/tasks-dashboard.provider.js'
     // Уборка значений удалённого атрибута (#431): событие custom_field.definition_changed.
     CustomFieldValuesCleanupHandler,
     TaskFormulaRecalcHandler,
+    TaskFormulaRecalcQueue,
     TaskFormulaDefinitionHandler,
+    TaskFormulaRecalcWorker,
     // Пересчёт формул задач по событиям-источникам чужих модулей (#632):
     // значения и структура проектов/папок — пишутся только ячейки задач (I3).
     TaskFormulaProjectSourceHandler,

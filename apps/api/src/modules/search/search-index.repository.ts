@@ -32,43 +32,46 @@ export class SearchIndexRepository {
     );
     await this.prisma.$transaction(
       async (tx) => {
-        for (const doc of sorted) {
-          await tx.$executeRaw(Prisma.sql`
-            INSERT INTO search_documents (
-              source_type, source_id, title, body, keywords, project_id, space_id, conversation_id,
-              counterparty_id, author_id, participant_ids, attachment_file_ids, confidential, registered, acl_kind,
-              payload, source_created_at, source_updated_at, indexed_at
-            ) VALUES (
-              ${doc.type}, ${doc.id}::uuid, ${doc.title}, ${doc.body}, ${doc.keywords},
-              ${doc.projectId}::uuid, ${doc.spaceId ?? null}::uuid, ${doc.conversationId}::uuid,
-              ${doc.counterpartyId}::uuid,
-              ${doc.authorId}::uuid, ${this.uuidArray(doc.participantIds)},
-              ${this.uuidArray(doc.attachmentFileIds ?? [])},
-              ${doc.confidential}, ${doc.registered}, ${doc.aclKind},
-              ${JSON.stringify(doc.payload)}::jsonb, ${doc.sourceCreatedAt}, ${doc.sourceUpdatedAt},
-              CURRENT_TIMESTAMP
-            )
-            ON CONFLICT (source_type, source_id) DO UPDATE SET
-              title = EXCLUDED.title,
-              body = EXCLUDED.body,
-              keywords = EXCLUDED.keywords,
-              project_id = EXCLUDED.project_id,
-              space_id = EXCLUDED.space_id,
-              conversation_id = EXCLUDED.conversation_id,
-              counterparty_id = EXCLUDED.counterparty_id,
-              author_id = EXCLUDED.author_id,
-              participant_ids = EXCLUDED.participant_ids,
-              attachment_file_ids = EXCLUDED.attachment_file_ids,
-              confidential = EXCLUDED.confidential,
-              registered = EXCLUDED.registered,
-              acl_kind = EXCLUDED.acl_kind,
-              payload = EXCLUDED.payload,
-              source_created_at = EXCLUDED.source_created_at,
-              source_updated_at = EXCLUDED.source_updated_at,
-              indexed_at = CURRENT_TIMESTAMP
-            WHERE EXCLUDED.source_updated_at >= search_documents.source_updated_at
-          `);
-        }
+        // Единый многострочный INSERT с сохранением детерминированного порядка (type ASC, id ASC) (#1431):
+        // заменяет до 100 отдельных round-trip запросов одним оператором без проблем UNNEST с uuid[] разной длины.
+        const values = sorted.map(
+          (doc) => Prisma.sql`(
+            ${doc.type}, ${doc.id}::uuid, ${doc.title}, ${doc.body}, ${doc.keywords},
+            ${doc.projectId}::uuid, ${doc.spaceId ?? null}::uuid, ${doc.conversationId}::uuid,
+            ${doc.counterpartyId}::uuid,
+            ${doc.authorId}::uuid, ${this.uuidArray(doc.participantIds)},
+            ${this.uuidArray(doc.attachmentFileIds ?? [])},
+            ${doc.confidential}, ${doc.registered}, ${doc.aclKind},
+            ${JSON.stringify(doc.payload)}::jsonb, ${doc.sourceCreatedAt}, ${doc.sourceUpdatedAt},
+            CURRENT_TIMESTAMP
+          )`,
+        );
+        await tx.$executeRaw(Prisma.sql`
+          INSERT INTO search_documents (
+            source_type, source_id, title, body, keywords, project_id, space_id, conversation_id,
+            counterparty_id, author_id, participant_ids, attachment_file_ids, confidential, registered, acl_kind,
+            payload, source_created_at, source_updated_at, indexed_at
+          ) VALUES ${Prisma.join(values, ', ')}
+          ON CONFLICT (source_type, source_id) DO UPDATE SET
+            title = EXCLUDED.title,
+            body = EXCLUDED.body,
+            keywords = EXCLUDED.keywords,
+            project_id = EXCLUDED.project_id,
+            space_id = EXCLUDED.space_id,
+            conversation_id = EXCLUDED.conversation_id,
+            counterparty_id = EXCLUDED.counterparty_id,
+            author_id = EXCLUDED.author_id,
+            participant_ids = EXCLUDED.participant_ids,
+            attachment_file_ids = EXCLUDED.attachment_file_ids,
+            confidential = EXCLUDED.confidential,
+            registered = EXCLUDED.registered,
+            acl_kind = EXCLUDED.acl_kind,
+            payload = EXCLUDED.payload,
+            source_created_at = EXCLUDED.source_created_at,
+            source_updated_at = EXCLUDED.source_updated_at,
+            indexed_at = CURRENT_TIMESTAMP
+          WHERE EXCLUDED.source_updated_at >= search_documents.source_updated_at
+        `);
       },
       // Таймаут согласован с `SYNC_TX_TIMEOUT_MS` (30 с) при ожидании снятия `FOR SHARE OF d` (#1269).
       { timeout: 30_000 },

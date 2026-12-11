@@ -6,6 +6,10 @@ import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
 import { RegistryFieldDeletedHandler } from './events/registry-field-deleted.handler.js';
 import { RegistryFormulaRecalcHandler } from './events/registry-formula-recalc.handler.js';
+import {
+  RegistryFormulaRecalcQueue,
+  RegistryFormulaRecalcWorker,
+} from './events/registry-formula-recalc.queue.js';
 import { RegistryNumberHostProvider } from './providers/registry-number-host.provider.js';
 import { RegistriesController } from './registries.controller.js';
 import { RegistriesPortsModule } from './registries-ports.module.js';
@@ -34,7 +38,9 @@ import { RegistryRowsService } from './registry-rows.service.js';
     RegistryRowsService,
     RegistryNumberHostProvider,
     RegistryFieldDeletedHandler,
+    RegistryFormulaRecalcQueue,
     RegistryFormulaRecalcHandler,
+    RegistryFormulaRecalcWorker,
   ],
   exports: [RegistriesPortsModule],
 })

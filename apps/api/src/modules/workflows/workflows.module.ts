@@ -9,6 +9,7 @@ import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { CorrespondencePortsModule } from '../correspondence/correspondence-ports.module.js';
 import { RegistriesPortsModule } from '../registries/registries-ports.module.js';
 import { WorkflowPublishedHandler } from './events/workflow-published.handler.js';
+import { StageFlagsCacheInvalidatorHandler } from './events/stage-flags-cache-invalidator.handler.js';
 import { ProcessTypeCreationCleanupHandler } from './events/process-type-creation-cleanup.handler.js';
 import { ProjectTypeCopiedScopeHandler } from './events/project-type-copied-scope.handler.js';
 import { ProjectTypeCreatedScopeHandler } from './events/project-type-created-scope.handler.js';
@@ -125,6 +126,8 @@ import { ViewsPortsModule } from '../views/views-ports.module.js';
     RegistryRowDeletedRuleHandler,
     // Фоновый перенос сущностей публикации ставится из outbox (at-least-once).
     WorkflowPublishedHandler,
+    // Сброс короткого кэша флагов стадий при изменении каталога процессов (#1431).
+    StageFlagsCacheInvalidatorHandler,
     // Страховка уборки формы создания при удалении атрибута (#646).
     ProcessTypeCreationCleanupHandler,
     // Копия типа проекта наследует исключения «где создаётся» (#857, #665).

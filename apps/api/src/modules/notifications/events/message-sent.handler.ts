@@ -92,9 +92,13 @@ export class MessageSentHandler implements DomainEventHandler<MessageSentPayload
         aggregateId: payload.messageId,
       });
     });
-    // Повторы срочных из пакетного пути ставим после коммита tx, чтобы воркер точно видел строки.
-    for (const notificationId of urgentIds) {
-      await this.repeats?.enqueue(notificationId);
+    // Повторы срочных из пакетного пути ставим после коммита tx одним батчем (#1431).
+    if (urgentIds.length > 0 && this.repeats) {
+      if (typeof this.repeats.enqueueMany === 'function') {
+        await this.repeats.enqueueMany(urgentIds);
+      } else {
+        await Promise.all(urgentIds.map((id) => this.repeats!.enqueue(id)));
+      }
     }
   }
 }

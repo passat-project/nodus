@@ -202,6 +202,10 @@ export class HomeDashboardService {
     };
   }
 
+  /** Короткий per-actor кэш виджетов Главной (30 с + singleflight, #1431). */
+  private readonly widgetCache = new Map<string, { value: WidgetQueryResult; expiresAt: number }>();
+  private readonly widgetInFlight = new Map<string, Promise<WidgetQueryResult>>();
+
   /** Выполнение декларативного BI-запроса виджета от имени `actor` (I8). */
   async queryWidget(query: WidgetQueryBody, actor: AuthUser): Promise<WidgetQueryResult> {
     const sourceKind = resolveQuerySource(query);
@@ -213,7 +217,29 @@ export class HomeDashboardService {
         data: null,
       };
     }
-    return provider.execute(query, actor);
+    const cacheKey = `${actor.id}:${actor.permissions.join(',')}:${JSON.stringify(query)}`;
+    const now = Date.now();
+    const cached = this.widgetCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      return cached.value;
+    }
+    const inflight = this.widgetInFlight.get(cacheKey);
+    if (inflight) return inflight;
+    const request = provider
+      .execute(query, actor)
+      .then((value) => {
+        if (this.widgetCache.size >= 300) {
+          const oldest = this.widgetCache.keys().next().value;
+          if (oldest !== undefined) this.widgetCache.delete(oldest);
+        }
+        this.widgetCache.set(cacheKey, { value, expiresAt: Date.now() + 30_000 });
+        return value;
+      })
+      .finally(() => {
+        this.widgetInFlight.delete(cacheKey);
+      });
+    this.widgetInFlight.set(cacheKey, request);
+    return request;
   }
 
   private toResponse(row: DashboardRow, isDefault: boolean): DashboardResponse {

@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 
 import { Prisma } from '../../../generated/prisma/client.js';
+import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { mergePermissions } from '../permissions.js';
 
@@ -14,6 +15,31 @@ export type ManagedProjectConversationType = 'project_channel' | 'project_chat';
  */
 @Injectable()
 export class ProjectChatRepository {
+  constructor(@Optional() private readonly prisma?: PrismaService) {}
+
+  /**
+   * Read-only проверка (#1431): если `project_channel` и `project_chat` уже созданы
+   * и пользователь состоит в обеих беседах, отдаёт их id без транзакции и `FOR UPDATE`.
+   */
+  async findSyncedForUser(
+    projectId: string,
+    userId: string,
+  ): Promise<{ channelId: string; chatId: string } | null> {
+    if (!this.prisma) return null;
+    const rows = await this.prisma.$queryRaw<{ id: string; type: string }[]>(Prisma.sql`
+      SELECT c.id, c.type
+      FROM conversations c
+      JOIN conversation_members cm
+        ON cm.conversation_id = c.id AND cm.user_id = ${userId}::uuid
+      WHERE c.project_id = ${projectId}::uuid
+        AND c.type IN ('project_channel', 'project_chat')
+    `);
+    const channelId = rows.find((r) => r.type === 'project_channel')?.id;
+    const chatId = rows.find((r) => r.type === 'project_chat')?.id;
+    if (!channelId || !chatId) return null;
+    return { channelId, chatId };
+  }
+
   async findOrCreate(
     tx: TransactionClient,
     projectId: string,

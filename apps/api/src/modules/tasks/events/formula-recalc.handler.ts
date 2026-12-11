@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import {
   CUSTOM_FIELD_EVENTS,
@@ -17,6 +17,7 @@ import {
   recalcTaskHosts,
   taskHosts,
 } from './formula-source.helpers.js';
+import { TaskFormulaRecalcQueue } from './task-formula-recalc.queue.js';
 
 /**
  * Пересчёт формул задач по зависимостям (#632, Р4/Р8). Триггеры:
@@ -117,11 +118,31 @@ export class TaskFormulaDefinitionHandler {
     private readonly formulas: TaskFormulaService,
     @Inject(FORMULA_CELLS) private readonly cells: FormulaCells,
     private readonly logger: PinoLogger,
+    @Optional() private readonly queue?: TaskFormulaRecalcQueue,
   ) {
     this.logger.setContext(TaskFormulaDefinitionHandler.name);
   }
 
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    const parsed = customFieldDefinitionChangedPayloadSchema.safeParse(event.payload);
+    if (!parsed.success) return;
+    const payload = parsed.data;
+    const defaultFormulaChanged = payload.fields?.includes('defaultFormula') === true;
+    const companyChanged = payload.fields?.includes('companyValue') === true;
+    const bindingsChanged = payload.fields?.includes('bindings') === true;
+    const deleted = payload.change === 'deleted';
+    if (!defaultFormulaChanged && !companyChanged && !bindingsChanged && !deleted) return;
+
+    // Выносим массовый цикл пересчёта из EventDispatcher в BullMQ (#1431).
+    if (this.queue?.isReady()) {
+      await this.queue.enqueue(event);
+      return;
+    }
+    await this.processEvent(event);
+  }
+
+  /** Выполняет партионный пересчёт/материализацию формул задач (вызывается воркером BullMQ). */
+  async processEvent(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const parsed = customFieldDefinitionChangedPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
     const payload = parsed.data;

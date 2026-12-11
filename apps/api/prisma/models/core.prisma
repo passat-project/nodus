@@ -22,10 +22,9 @@ model Event {
   /// в миграции (Prisma не выражает partial-индексы).
   fanoutAt      DateTime? @map("fanout_at") @db.Timestamptz()
 
-  /// Историческая выборка по published_at; горячий путь поллера outbox
-  /// (WHERE published_at IS NULL ORDER BY seq) — парциальный индекс
-  /// `events_dispatch_pending_idx` в миграции (растёт только с хвостом).
-  @@index([publishedAt, createdAt])
+  /// Горячий путь поллера outbox (`WHERE published_at IS NULL ORDER BY seq`)
+  /// обслуживает парциальный индекс `events_dispatch_pending_idx` в миграции;
+  /// дублирующий полный индекс `events_published_at_created_at_idx` удалён (#1431).
   @@index([aggregateType, aggregateId])
   @@map("events")
 }

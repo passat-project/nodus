@@ -20,7 +20,12 @@ import {
   type FileObjectReader,
 } from '../../core/ports/file-object-reader.port.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
-import type { KbPageRow, KbRevisionRow, KbTreeNodeRow } from './kb-pages.repository.js';
+import type {
+  KbPageRow,
+  KbRevisionRow,
+  KbRevisionSummaryRow,
+  KbTreeNodeRow,
+} from './kb-pages.repository.js';
 
 /**
  * Сборщик DTO страниц, узлов дерева, вложений и ревизий модуля «База знаний» (#1208).
@@ -116,7 +121,9 @@ export class KbPagesMapper {
   }
 
   /** Преобразует список ревизий в `KbPageRevisionSummary[]` с гидратацией авторов. */
-  async toRevisionSummaries(rows: readonly KbRevisionRow[]): Promise<KbPageRevisionSummary[]> {
+  async toRevisionSummaries(
+    rows: readonly KbRevisionSummaryRow[],
+  ): Promise<KbPageRevisionSummary[]> {
     if (rows.length === 0) return [];
     const authorIds = [...new Set(rows.map((row) => row.authorId))];
     const userRefs = await this.users.findRefs(authorIds);

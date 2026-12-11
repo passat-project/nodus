@@ -199,10 +199,14 @@ export class ProjectChatService {
     const roster = (await this.projects.canView(projectId, user))
       ? await this.projects.roster(projectId)
       : null;
-    const synced =
-      roster && (roster.memberIds.includes(user.id) || roster.managerId === user.id)
-        ? await this.syncAll(projectId, user.id)
-        : null;
+    const isMember =
+      roster !== null && (roster.memberIds.includes(user.id) || roster.managerId === user.id);
+    if (!isMember) throw DomainException.notFound('Project not found');
+    // Быстрый read-only путь (#1431): если обе беседы уже существуют и пользователь
+    // в них состоит, не берём `FOR UPDATE` транзакцией `syncAll` на каждое открытие карточки.
+    const existing = await this.repo.findSyncedForUser?.(projectId, user.id);
+    if (existing) return existing;
+    const synced = await this.syncAll(projectId, user.id);
     if (!synced) throw DomainException.notFound('Project not found');
     return synced;
   }

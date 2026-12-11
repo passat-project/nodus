@@ -5,7 +5,7 @@ import type { Prisma } from '../../../generated/prisma/client.js';
 import { escapeLikePattern } from '../../../core/database/like-pattern.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
-import { taskListInclude, type TaskListRow } from './task-row.js';
+import { taskListSelect, type TaskListRow } from './task-row.js';
 
 /** Просрочка — только у фазы open (сданная работа и итог не краснеют,
  *  ADR-0020 дополнение 2). */
@@ -97,7 +97,7 @@ export class TasksQueryRepository {
     limit: number,
     viewerId: string,
   ): Promise<{ rows: TaskListRow[]; sortKeys: Map<string, string> }> {
-    const include = taskListInclude(viewerId);
+    const select = taskListSelect(viewerId);
     if (order.kind === 'activity') {
       const a = order.after;
       const cutoff = a ? new Date(a.u) : undefined;
@@ -113,7 +113,7 @@ export class TasksQueryRepository {
             : where,
         orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
         take: limit + 1,
-        include,
+        select,
       });
       return { rows, sortKeys: new Map(rows.map((r) => [r.id, r.updatedAt.toISOString()])) };
     }
@@ -130,7 +130,7 @@ export class TasksQueryRepository {
           : where,
         orderBy: [{ stageOrder: 'asc' }, { id: 'asc' }],
         take: limit + 1,
-        include,
+        select,
       });
       return { rows, sortKeys: new Map(rows.map((r) => [r.id, r.stageOrder])) };
     }
@@ -138,7 +138,7 @@ export class TasksQueryRepository {
       where: order.after ? { AND: [where, { number: { lt: order.after.n } }] } : where,
       orderBy: { number: 'desc' },
       take: limit + 1,
-      include,
+      select,
     });
     return { rows, sortKeys: new Map() };
   }
@@ -204,7 +204,7 @@ export class TasksQueryRepository {
       where: { AND: [{ parentId }, visible] },
       orderBy: { number: 'asc' },
       take: limit,
-      include: taskListInclude(viewerId),
+      select: taskListSelect(viewerId),
     });
   }
 

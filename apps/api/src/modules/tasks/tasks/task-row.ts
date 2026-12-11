@@ -1,8 +1,6 @@
 import type { Prisma } from '../../../generated/prisma/client.js';
 
-/** Выборка строки задачи для DTO списка. Одна форма на все чтения — маппер
- *  не гадает о полях. Тип и стадия живут в модуле «Процессы» (ADR-0024):
- *  связи в Prisma сняты, DTO гидратируется read-портом `PROCESS_CATALOG_READER`. */
+/** Полное включение строки задачи для карточки и мутаций (`findById`). */
 export function taskListInclude(_viewerId?: string) {
   void _viewerId;
   return {
@@ -10,4 +8,50 @@ export function taskListInclude(_viewerId?: string) {
   } satisfies Prisma.TaskInclude;
 }
 
-export type TaskListRow = Prisma.TaskGetPayload<{ include: ReturnType<typeof taskListInclude> }>;
+/**
+ * Облегчённая выборка строки задачи для списков/канбана/подзадач (#1431):
+ * исключает тяжёлые поля карточки (`description`, `origin`, `fieldLocks`),
+ * которые не участвуют в `TaskListItem` и `TaskDtoMapper.toListItem`.
+ */
+export function taskListSelect(_viewerId?: string) {
+  void _viewerId;
+  return {
+    id: true,
+    number: true,
+    title: true,
+    typeId: true,
+    workflowId: true,
+    stageId: true,
+    systemState: true,
+    stateChangedAt: true,
+    stageOrder: true,
+    priority: true,
+    deadline: true,
+    plannedMinutes: true,
+    acceptRequired: true,
+    creatorId: true,
+    assigneeId: true,
+    parentId: true,
+    projectId: true,
+    nodeId: true,
+    source: true,
+    sourceId: true,
+    spentMinutes: true,
+    checklistDone: true,
+    checklistTotal: true,
+    commentsCount: true,
+    customFields: true,
+    confidential: true,
+    externalRef: true,
+    completedAt: true,
+    resultIssuedAt: true,
+    overdueNotifiedAt: true,
+    deletedAt: true,
+    createdAt: true,
+    updatedAt: true,
+    participants: { orderBy: { createdAt: 'asc' } },
+  } satisfies Prisma.TaskSelect;
+}
+
+export type TaskListRow = Prisma.TaskGetPayload<{ select: ReturnType<typeof taskListSelect> }>;
+export type TaskDetailRow = Prisma.TaskGetPayload<{ include: ReturnType<typeof taskListInclude> }>;

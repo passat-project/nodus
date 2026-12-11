@@ -103,6 +103,9 @@ model Task {
   @@index([completedAt(sort: Desc)])
   @@index([updatedAt(sort: Desc), id])
   @@index([customFields(ops: JsonbPathOps)], type: Gin, map: "tasks_custom_fields_gin")
+  /// Partial-индекс `tasks_live_updated_id_desc_idx (updated_at DESC, id DESC) WHERE deleted_at IS NULL`
+  /// и триграммный индекс `tasks_title_trgm_idx` (`GIN (title gin_trgm_ops)`) созданы в миграции
+  /// `20261223100000_perf_audit_indexes_and_last_edited` (#1431).
   @@map("tasks")
 }
 

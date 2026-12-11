@@ -37,6 +37,13 @@ export class MessagesLifecycleRepository {
       RETURNING ${MESSAGE_COLS}
     `);
     if (!rows[0]) throw new Error(`updateEditText: message ${messageId} not updatable`);
+    // Фиксируем момент последней правки в шапке беседы (#1431), чтобы
+    // `UNREAD_BUCKETS_LATERAL` отсекал полностью прочитанные беседы без скана `messages`.
+    await tx.$executeRaw(Prisma.sql`
+      UPDATE conversations
+      SET last_edited_at = GREATEST(COALESCE(last_edited_at, '-infinity'::timestamptz), ${rows[0].editedAt})
+      WHERE id = ${conversationId}::uuid
+    `);
     return rows[0];
   }
 

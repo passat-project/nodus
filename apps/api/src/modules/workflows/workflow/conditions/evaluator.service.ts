@@ -74,6 +74,19 @@ type ConditionGate = Extract<WorkflowValidator, { kind: 'records' | 'formula' }>
  * формулы — FORMULA_CELLS.evaluate; стадии с отметками «результат выдан» —
  * репозитории своего модуля.
  */
+/** Общий кэш справочников на один батч карточек (#1431): снимает N+1 загрузки
+ *  определений реестров и стадий в `computeAvailableBundleBatch`. */
+export interface ConditionBatchCache {
+  defs?: Map<string, Awaited<ReturnType<CustomFieldRegistry['definitions']>>[number]>;
+  typeStages: Map<string, Map<string, ConditionStageInfo>>;
+  projectWorkflowByType?: Map<string, string>;
+}
+
+/** Создаёт пустой батч-кэш для повторного использования между карточками одной страницы. */
+export function createConditionBatchCache(): ConditionBatchCache {
+  return { typeStages: new Map() };
+}
+
 @Injectable()
 export class ConditionEvaluator {
   constructor(
@@ -91,12 +104,17 @@ export class ConditionEvaluator {
     tx: TransactionClient,
     host: ConditionHost,
     actor: ProjectActor,
-    opts?: { trustHost?: boolean },
+    opts?: { trustHost?: boolean; sharedCache?: ConditionBatchCache },
   ): Promise<ConditionRuntime> {
-    const defs = new Map(
-      (await this.registry.definitions({}, tx)).map((definition) => [definition.id, definition]),
-    );
-    const typeStages = new Map<string, Map<string, ConditionStageInfo>>();
+    const shared = opts?.sharedCache;
+    let defs = shared?.defs;
+    if (!defs) {
+      defs = new Map(
+        (await this.registry.definitions({}, tx)).map((definition) => [definition.id, definition]),
+      );
+      if (shared) shared.defs = defs;
+    }
+    const typeStages = shared?.typeStages ?? new Map<string, Map<string, ConditionStageInfo>>();
     const stageIndex: ConditionStageIndex = { stages: typeStages };
     const selectionCache = new Map<string, ConditionSelection>();
     const conditionCache = new Map<string, boolean>();
@@ -111,7 +129,7 @@ export class ConditionEvaluator {
       return selection;
     };
 
-    let projectWorkflowByType: Map<string, string> | null = null;
+    let projectWorkflowByType: Map<string, string> | null = shared?.projectWorkflowByType ?? null;
     const ensureStages = async (typeIds: readonly string[]): Promise<void> => {
       for (const typeId of typeIds) {
         if (typeStages.has(typeId)) continue;
@@ -126,6 +144,7 @@ export class ConditionEvaluator {
               if (pt.workflowId) entries.push([pt.id, pt.workflowId]);
             }
             projectWorkflowByType = new Map(entries);
+            if (shared) shared.projectWorkflowByType = projectWorkflowByType;
           }
           workflowId = projectWorkflowByType.get(typeId) ?? null;
         }

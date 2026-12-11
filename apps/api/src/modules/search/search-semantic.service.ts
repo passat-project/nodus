@@ -39,6 +39,7 @@ import {
   collectHydrationRefs,
   resolveHydratedSemanticCandidates,
 } from './search-semantic-helpers.js';
+import { SearchSemanticCache, SemanticSlotLimiter } from './search-semantic-cache.js';
 import type { SemanticDocRawRow } from './search-semantic.sql.js';
 import {
   SearchRepository,
@@ -77,8 +78,11 @@ export type SemanticSearchOutcome =
  */
 @Injectable()
 export class SearchSemanticService {
-  private activeTotal = 0;
-  private readonly activeByUser = new Map<string, number>();
+  private readonly slots = new SemanticSlotLimiter(
+    MAX_CONCURRENT_SEMANTIC,
+    MAX_CONCURRENT_SEMANTIC_PER_USER,
+  );
+  private readonly cache = new SearchSemanticCache();
 
   constructor(
     private readonly repo: SearchRepository,
@@ -106,9 +110,22 @@ export class SearchSemanticService {
     priority: AiSearchInteractivePriority = 'user',
   ): Promise<SemanticSearchOutcome> {
     if (!this.isAvailable() || externalSignal?.aborted) return { degraded: true };
-    if (!this.tryAcquireSlot(params.actorId)) {
+    // Пагинация («Показать ещё», #1431): при живом кэше отранжированной выдачи
+    // этого же пользователя и набора фильтров отдаём следующую страницу без прогона GPU.
+    if (params.cursor) {
+      const cached = this.cache.getRanked(this.embeddings.modelName(), params);
+      if (cached) {
+        return {
+          degraded: false,
+          rows: applySemanticCursor(cached.items, params.cursor, params.sort, params.limit),
+          total: cached.items.length,
+          facetCounts: cached.facetCounts,
+        };
+      }
+    }
+    if (!this.slots.tryAcquire(params.actorId)) {
       this.logger.warn(
-        { stage: 'concurrency', activeTotal: this.activeTotal },
+        { stage: 'concurrency', activeTotal: this.slots.total },
         'Семантический поиск деградировал в instant (превышен лимит параллельных GPU-запросов)',
       );
       return { degraded: true };
@@ -141,32 +158,7 @@ export class SearchSemanticService {
     } finally {
       controller.abort();
       externalSignal?.removeEventListener('abort', onExternalAbort);
-      this.releaseSlot(params.actorId);
-    }
-  }
-
-  /** Захватывает слот параллелизма на GPU (общий и на пользователя). */
-  private tryAcquireSlot(actorId: string): boolean {
-    const userActive = this.activeByUser.get(actorId) ?? 0;
-    if (
-      this.activeTotal >= MAX_CONCURRENT_SEMANTIC ||
-      userActive >= MAX_CONCURRENT_SEMANTIC_PER_USER
-    ) {
-      return false;
-    }
-    this.activeTotal += 1;
-    this.activeByUser.set(actorId, userActive + 1);
-    return true;
-  }
-
-  /** Освобождает ранее захваченный слот параллелизма. */
-  private releaseSlot(actorId: string): void {
-    this.activeTotal = Math.max(0, this.activeTotal - 1);
-    const prev = this.activeByUser.get(actorId) ?? 0;
-    if (prev <= 1) {
-      this.activeByUser.delete(actorId);
-    } else {
-      this.activeByUser.set(actorId, prev - 1);
+      this.slots.release(params.actorId);
     }
   }
 
@@ -292,16 +284,21 @@ export class SearchSemanticService {
 
     const scored = buildScoredSemanticEntries(resolved, rawScores, fileNames, params.q);
     const gatedItems = applyConfidenceGate(scored, params.sort).map((entry) => entry.item);
+    const facetCounts = buildSemanticFacetCounts(
+      params.enabledTypes,
+      params.types,
+      gatedItems,
+      lexCounts,
+    );
+    this.cache.setRanked(this.embeddings.modelName(), params, {
+      items: gatedItems,
+      facetCounts,
+    });
     return {
       degraded: false,
       rows: applySemanticCursor(gatedItems, params.cursor, params.sort, params.limit),
       total: gatedItems.length,
-      facetCounts: buildSemanticFacetCounts(
-        params.enabledTypes,
-        params.types,
-        gatedItems,
-        lexCounts,
-      ),
+      facetCounts,
     };
   }
 
@@ -318,20 +315,25 @@ export class SearchSemanticService {
     };
   }
 
-  /** Считает эмбеддинг запроса (с настраиваемым интерактивным таймаутом) и выполняет HNSW-поиск. */
+  /** Считает эмбеддинг запроса (с кэшем 10 мин и таймаутом) и выполняет HNSW-поиск. */
   private async runVectorLeg(
     params: SearchSqlParams,
     signal: AbortSignal,
     priority: AiSearchInteractivePriority,
   ): Promise<VectorCandidateChunk[]> {
-    const embedQueryTimeoutMs =
-      this.timeouts?.embedQueryTimeoutMs ?? DEFAULT_SEMANTIC_EMBED_QUERY_TIMEOUT_MS;
-    const embedSignal = AbortSignal.any([signal, AbortSignal.timeout(embedQueryTimeoutMs)]);
-    const queryVector = await this.embeddings.embedQuery(params.q, embedSignal, { priority });
-    if (signal.aborted) throw new Error('Semantic search aborted');
+    const model = this.embeddings.modelName();
+    let queryVector = this.cache.getEmbedding(model, params.q);
+    if (!queryVector) {
+      const embedQueryTimeoutMs =
+        this.timeouts?.embedQueryTimeoutMs ?? DEFAULT_SEMANTIC_EMBED_QUERY_TIMEOUT_MS;
+      const embedSignal = AbortSignal.any([signal, AbortSignal.timeout(embedQueryTimeoutMs)]);
+      queryVector = await this.embeddings.embedQuery(params.q, embedSignal, { priority });
+      if (signal.aborted) throw new Error('Semantic search aborted');
+      this.cache.setEmbedding(model, params.q, queryVector);
+    }
     return this.repo.findVectorCandidates(params, {
       queryVector,
-      embeddingModel: this.embeddings.modelName(),
+      embeddingModel: model,
       docLimit: SEMANTIC_VEC_TOP_K,
     });
   }

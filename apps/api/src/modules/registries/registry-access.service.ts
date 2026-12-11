@@ -121,11 +121,11 @@ export class RegistryAccessService {
   /** Фильтр контекстной видимости (с TTL/single-flight кэшем при `!opts.fresh`, PERF-03). */
   async resolveVisibilityFilter(
     actor: ProjectActor,
-    opts: { fresh?: boolean; registryId?: string } = {},
+    opts: { fresh?: boolean; registryId: string },
   ): Promise<RegistryVisibilitySqlFilter> {
     if (opts.fresh) return this.computeVisibilityFilter(actor, opts);
 
-    const cacheKey = `${actor.id}:${opts.registryId ?? '*'}:${[...actor.permissions].sort().join(',')}`;
+    const cacheKey = `${actor.id}:${opts.registryId}:${[...actor.permissions].sort().join(',')}`;
     const now = Date.now();
     const cached = this.visibilityCache.get(cacheKey);
     if (cached && cached.expiresAt > now) return cached.value;
@@ -160,13 +160,13 @@ export class RegistryAccessService {
   /** Вычисляет фильтр видимости реестра без обращения к кэшу. */
   private async computeVisibilityFilter(
     actor: ProjectActor,
-    opts: { fresh?: boolean; registryId?: string },
+    opts: { fresh?: boolean; registryId: string },
   ): Promise<RegistryVisibilitySqlFilter> {
     const projectScopePromise = opts.fresh
       ? this.projects.freshViewScopeFor(actor)
       : this.projects.viewScopeFor(actor);
 
-    if (opts.registryId && this.rowsRepo?.distinctContextIds) {
+    if (this.rowsRepo?.distinctContextIds) {
       const [projectScope, ctxIds] = await Promise.all([
         projectScopePromise,
         this.rowsRepo.distinctContextIds(opts.registryId),
@@ -196,13 +196,10 @@ export class RegistryAccessService {
       };
     }
 
-    const [projectScope, hiddenTaskIds] = await Promise.all([
-      projectScopePromise,
-      this.tasks.hiddenTaskIdsFor ? this.tasks.hiddenTaskIdsFor(actor) : Promise.resolve([]),
-    ]);
+    const projectScope = await projectScopePromise;
     return {
       hiddenProjectIds: projectScope.hiddenProjectIds,
-      hiddenTaskIds,
+      hiddenTaskIds: [],
       hiddenLetterIds: [],
       hiddenNodeIds: [],
     };

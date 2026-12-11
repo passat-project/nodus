@@ -11,7 +11,7 @@ import type { TransactionClient } from '../../../../core/database/transaction-ru
 import { DomainException } from '../../../../core/errors/domain-exception.js';
 import type { WorkflowActor } from '../../../../core/ports/workflow-entity.port.js';
 import type { LoadedWorkflow } from '../workflow.repository.js';
-import type { ConditionEvaluator } from '../conditions/evaluator.service.js';
+import type { ConditionBatchCache, ConditionEvaluator } from '../conditions/evaluator.service.js';
 import { overrideAllowed } from '../conditions/override-policy.js';
 import type { AsyncConditionPass, AsyncValidatorReason } from '../transition-rules.js';
 import type { GateRuntime } from './transition-availability.js';
@@ -43,6 +43,7 @@ export function engineGates(
   category: ProcessCategory,
   actor: WorkflowActor,
   withValidators: boolean,
+  sharedCache?: ConditionBatchCache,
 ): Promise<GateRuntime> {
   return precomputeGates({
     evaluator,
@@ -53,6 +54,7 @@ export function engineGates(
     category,
     actor,
     withValidators,
+    sharedCache,
   });
 }
 
@@ -65,8 +67,19 @@ export async function precomputeGates(args: {
   category: ProcessCategory;
   actor: WorkflowActor;
   withValidators: boolean;
+  sharedCache?: ConditionBatchCache;
 }): Promise<GateRuntime> {
-  const { evaluator, tx, workflow, subject, entityId, category, actor, withValidators } = args;
+  const {
+    evaluator,
+    tx,
+    workflow,
+    subject,
+    entityId,
+    category,
+    actor,
+    withValidators,
+    sharedCache,
+  } = args;
   const owners: readonly { rules: { conditions: unknown[]; validators: unknown[] } }[] = [
     ...workflow.transitions,
     // Старые фикстуры/моки могут приходить без действий — tolerant read.
@@ -81,7 +94,12 @@ export async function precomputeGates(args: {
   const hasValidators =
     withValidators && owners.some((owner) => owner.rules.validators.some(isAsync));
   if (!hasConditions && !hasValidators) return {};
-  const runtime = await evaluator.runtime(tx, { kind: category, id: entityId }, actor);
+  const runtime = await evaluator.runtime(
+    tx,
+    { kind: category, id: entityId },
+    actor,
+    sharedCache ? { sharedCache } : undefined,
+  );
 
   const conditionResults = new Map<string, boolean>();
   if (hasConditions) {

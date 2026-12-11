@@ -2,7 +2,7 @@ import { SYSTEM_FIELD_IDS } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import type { PrismaService } from '../../core/database/prisma.service.js';
-import { projectSelect, type ProjectRow } from './projects.repository.types.js';
+import { projectListSelect, type ProjectListRow } from './projects.repository.types.js';
 
 /**
  * Серверная сортировка журнала проектов по вычисляемым осям (#856):
@@ -22,7 +22,7 @@ export async function findProjectsByRawSort(
   orderedStageIds: readonly string[] | undefined,
   offset: number,
   limit: number,
-): Promise<ProjectRow[]> {
+): Promise<ProjectListRow[]> {
   const matched = await prisma.project.findMany({
     where: base,
     select: { id: true },
@@ -87,9 +87,11 @@ export async function findProjectsByRawSort(
   if (idRows.length === 0) return [];
   const pageIds = idRows.map((row) => row.id);
   const rows = await prisma.project.findMany({
-    select: projectSelect,
+    select: projectListSelect,
     where: { id: { in: pageIds } },
   });
   const byId = new Map(rows.map((row) => [row.id, row]));
-  return pageIds.map((id) => byId.get(id)).filter((row): row is ProjectRow => row !== undefined);
+  return pageIds
+    .map((id) => byId.get(id))
+    .filter((row): row is ProjectListRow => row !== undefined);
 }
