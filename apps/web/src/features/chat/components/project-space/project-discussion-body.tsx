@@ -118,7 +118,7 @@ export function ProjectDiscussionBody({
                 {
                   onError: () => {
                     setFollowing(!next);
-                    toast.error(ui.common.error);
+                    toast.error(ui.common.saveError);
                   },
                 },
               );

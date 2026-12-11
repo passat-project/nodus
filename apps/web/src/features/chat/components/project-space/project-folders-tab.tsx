@@ -50,7 +50,7 @@ function LazyFolderChatPane({ projectId, node }: { projectId: string; node: Proj
           if (!text) return;
           sendFirst.mutate(
             { text, textFormat: payload.textFormat },
-            { onError: () => toast.error(ui.common.error) },
+            { onError: () => toast.error(ui.common.sendError) },
           );
         }}
       />
