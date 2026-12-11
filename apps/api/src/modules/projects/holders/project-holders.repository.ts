@@ -1,5 +1,28 @@
 import { Injectable } from '@nestjs/common';
-import type { ProjectCounters, UnreadBuckets } from '@nodus/contracts';
+import {
+  COUNTER_THRESHOLDS,
+  staleThresholdCutoff,
+  type ProjectCounters,
+  type ProjectListItem,
+  type UnreadBuckets,
+} from '@nodus/contracts';
+
+/** Дополняет строки списка проектов персональными флагами ожидания созревшей вехи (#1416). */
+export function attachProjectActionFlags(
+  items: readonly ProjectListItem[],
+  heldMap: ReadonlyMap<string, Date>,
+  now: Date = new Date(),
+): ProjectListItem[] {
+  const staleAt = staleThresholdCutoff(now, COUNTER_THRESHOLDS.PROJECT_MANUAL_STEP_STALE_HOURS);
+  return items.map((item) => {
+    const heldAt = heldMap.get(item.id);
+    return {
+      ...item,
+      requiresMyAction: heldAt !== undefined,
+      actionOverdue: heldAt !== undefined && heldAt <= staleAt,
+    };
+  });
+}
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';

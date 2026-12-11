@@ -1,9 +1,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import {
-  COUNTER_THRESHOLDS,
   Permission,
-  staleThresholdCutoff,
   type AuthUser,
   type ListProjectsQuery,
   type ProjectDetail,
@@ -29,11 +27,15 @@ import {
   PROJECT_EVENT_KINDS,
   ProjectHistoryRepository,
   reasonOf,
+  stringArrayOf,
   viaOf,
   visibilityOf,
 } from './project-history.repository.js';
 import { ProjectParticipantsRepository } from './project-participants.repository.js';
-import { ProjectHoldersRepository } from './holders/project-holders.repository.js';
+import {
+  attachProjectActionFlags,
+  ProjectHoldersRepository,
+} from './holders/project-holders.repository.js';
 import { ProjectTypesRepository } from './project-types.repository.js';
 import { buildProjectListFilter } from './projects-where.helper.js';
 import { ProjectsRepository, type ProjectListCursor } from './projects.repository.js';
@@ -118,10 +120,6 @@ export class ProjectsQueryService {
       this.holdersRepo?.heldProjectsMap(user.id, pageIds) ??
         Promise.resolve(new Map<string, Date>()),
     ]);
-    const staleAt = staleThresholdCutoff(
-      new Date(),
-      COUNTER_THRESHOLDS.PROJECT_MANUAL_STEP_STALE_HOURS,
-    );
     const mapped = await this.mapper.toListItems(
       page.map((row) => ({
         row,
@@ -129,14 +127,7 @@ export class ProjectsQueryService {
         viewer: user,
       })),
     );
-    const items = mapped.map((item) => {
-      const heldAt = heldMap.get(item.id);
-      return {
-        ...item,
-        requiresMyAction: heldAt !== undefined,
-        actionOverdue: heldAt !== undefined && heldAt <= staleAt,
-      };
-    });
+    const items = attachProjectActionFlags(mapped, heldMap);
     const last = page[page.length - 1];
     let nextCursor: string | null = null;
     if (rows.length > query.limit && last) {
@@ -344,11 +335,4 @@ export class ProjectsQueryService {
     }
     return row;
   }
-}
-
-/** Безопасное чтение списка кодов обойдённых проверок из payload события. */
-function stringArrayOf(raw: unknown): string[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  const items = raw.filter((item): item is string => typeof item === 'string');
-  return items.length > 0 ? items : undefined;
 }
