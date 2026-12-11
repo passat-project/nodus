@@ -54,4 +54,62 @@ describe('DispatchBatchWebPushHandler (групповые и массовые We
     } as never);
     expect(webPushQueue.enqueueBatch).not.toHaveBeenCalled();
   });
+
+  it('#1439: предфильтрует получателей по push_subscriptions одним запросом и не шлёт пустые задачи', async () => {
+    const pushRepo = { findSubscribedUserIds: vi.fn() };
+    const queueWithFlag = {
+      isConfigured: vi.fn().mockReturnValue(true),
+      enqueueBatch: vi.fn().mockResolvedValue(undefined),
+    };
+    const filteredHandler = new DispatchBatchWebPushHandler(
+      featureFlags as never,
+      queueWithFlag as never,
+      pushRepo as never,
+    );
+
+    // 1. Из трёх получателей подписка есть только у u-2 (плюс legacy-запись без userId)
+    pushRepo.findSubscribedUserIds.mockResolvedValueOnce(new Set(['u-2']));
+    await filteredHandler.handle({
+      id: 'ev-4',
+      type: NOTIFICATION_EVENTS.DISPATCH_BATCH,
+      payload: {
+        recipients: [
+          { notificationId: 'n-1', userId: 'u-1', priority: 'high' },
+          { notificationId: 'n-2', userId: 'u-2', priority: 'medium' },
+          { notificationId: 'n-3', userId: 'u-3', priority: 'urgent' },
+          { notificationId: 'n-legacy', priority: 'high' },
+        ],
+      },
+    } as never);
+    expect(pushRepo.findSubscribedUserIds).toHaveBeenCalledWith(['u-1', 'u-2', 'u-3']);
+    expect(queueWithFlag.enqueueBatch).toHaveBeenCalledWith(['n-2', 'n-legacy'], 0);
+
+    // 2. Ни у кого нет подписок → enqueueBatch вообще не вызывается
+    queueWithFlag.enqueueBatch.mockClear();
+    pushRepo.findSubscribedUserIds.mockResolvedValueOnce(new Set());
+    await filteredHandler.handle({
+      id: 'ev-5',
+      type: NOTIFICATION_EVENTS.DISPATCH_BATCH,
+      payload: {
+        recipients: [
+          { notificationId: 'n-10', userId: 'u-10', priority: 'high' },
+          { notificationId: 'n-11', userId: 'u-11', priority: 'medium' },
+        ],
+      },
+    } as never);
+    expect(queueWithFlag.enqueueBatch).not.toHaveBeenCalled();
+
+    // 3. При выключенном Web Push не ходим ни в featureFlags, ни в pushRepo
+    featureFlags.isEnabled.mockClear();
+    pushRepo.findSubscribedUserIds.mockClear();
+    queueWithFlag.isConfigured.mockReturnValueOnce(false);
+    await filteredHandler.handle({
+      id: 'ev-6',
+      type: NOTIFICATION_EVENTS.DISPATCH_BATCH,
+      payload: { recipients: [{ notificationId: 'n-12', userId: 'u-2', priority: 'urgent' }] },
+    } as never);
+    expect(featureFlags.isEnabled).not.toHaveBeenCalled();
+    expect(pushRepo.findSubscribedUserIds).not.toHaveBeenCalled();
+    expect(queueWithFlag.enqueueBatch).not.toHaveBeenCalled();
+  });
 });

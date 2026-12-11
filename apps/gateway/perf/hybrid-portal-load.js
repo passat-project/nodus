@@ -51,6 +51,9 @@ const searchSemanticDegraded = new Counter('search_semantic_degraded');
 
 const world = new SharedArray('world', () => [JSON.parse(open('./run/world.json'))]);
 const TINY_PNG_MULTIPART = buildTinyPngMultipart();
+/** Кэш подписанного URL аватарки на VU (обновляется раз в 60 с через справочник). */
+let cachedAvatarUrl = null;
+let cachedAvatarAt = 0;
 
 export const options = buildHybridOptions({
   durationMs: DURATION_MS,
@@ -158,27 +161,38 @@ export function mediaAndUploadTick() {
   const w = world[0];
   const bot = pickRandom(w.bots);
 
-  if (Math.random() < 0.7 && w.sampleAvatarFileIds?.length > 0) {
-    const fid = pickRandom(w.sampleAvatarFileIds);
-    const r1 = http.get(`${API}/api/v1/files/${fid}/content`, {
-      headers: buildAuthHeaders(bot),
-      tags: { op: 'media_get' },
-    });
-    if (r1.status === 200) {
-      mediaMs.add(r1.timings.duration);
-      const etag = r1.headers.Etag || r1.headers.ETag;
-      if (etag) {
-        const r2 = http.get(`${API}/api/v1/files/${fid}/content`, {
-          headers: buildAuthHeaders(bot, { 'If-None-Match': etag }),
-          tags: { op: 'media_304' },
-        });
-        if (r2.status === 304) media304Count.add(1);
-        else if (r2.status !== 200) mediaFail.add(1);
+  if (Math.random() < 0.7 && w.adminId) {
+    if (cachedAvatarAt === 0 || Date.now() - cachedAvatarAt > 60_000) {
+      const uRes = http.get(`${API}/api/v1/directory/users/${w.adminId}`, {
+        headers: buildAuthHeaders(bot),
+        tags: { op: 'media_user_profile' },
+      });
+      if (uRes.status === 200) {
+        cachedAvatarUrl = uRes.json('avatarUrl') || null;
+        cachedAvatarAt = Date.now();
       }
-    } else if (r1.status !== 404) {
-      mediaFail.add(1);
     }
-    return;
+    if (cachedAvatarUrl) {
+      const r1 = http.get(`${API}${cachedAvatarUrl}`, {
+        headers: buildAuthHeaders(bot),
+        tags: { op: 'media_get' },
+      });
+      if (r1.status === 200) {
+        mediaMs.add(r1.timings.duration);
+        const etag = r1.headers.Etag || r1.headers.ETag;
+        if (etag) {
+          const r2 = http.get(`${API}${cachedAvatarUrl}`, {
+            headers: buildAuthHeaders(bot, { 'If-None-Match': etag }),
+            tags: { op: 'media_304' },
+          });
+          if (r2.status === 304) media304Count.add(1);
+          else if (r2.status !== 200) mediaFail.add(1);
+        }
+      } else {
+        mediaFail.add(1);
+      }
+      return;
+    }
   }
 
   const headers = buildAuthHeaders(bot, {
@@ -194,7 +208,9 @@ export function mediaAndUploadTick() {
     const attId = res.json('id');
     if (attId) {
       http.del(`${API}/api/v1/chat/attachments/${attId}`, null, {
-        headers: buildJsonHeaders(bot),
+        headers: buildAuthHeaders(bot, {
+          'Idempotency-Key': `k6-del-${attId}-${Date.now()}`,
+        }),
         tags: { op: 'attachment_cleanup' },
       });
     }

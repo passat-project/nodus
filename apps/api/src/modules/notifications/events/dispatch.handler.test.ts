@@ -139,4 +139,61 @@ describe('DispatchHandler: повторы важного (#177)', () => {
     await withPush.handle(makeEvent({ priority: 'low' }, 0));
     expect(webPushQueue.enqueue).not.toHaveBeenCalled();
   });
+
+  it('#1439: не ставит задачу в WebPushQueue без активной подписки или при выключенном Web Push', async () => {
+    const webPushQueue = {
+      isConfigured: vi.fn().mockReturnValue(true),
+      enqueue: vi.fn().mockResolvedValue(undefined),
+    };
+    const pushRepo = { findSubscribedUserIds: vi.fn() };
+    const withPrefilter = new DispatchHandler(
+      repo as never,
+      txRunner as never,
+      repeats as never,
+      featureFlags as never,
+      webPushQueue as never,
+      pushRepo as never,
+    );
+
+    // Нет подписки → пропуск
+    pushRepo.findSubscribedUserIds.mockResolvedValueOnce(new Set());
+    repo.findById.mockResolvedValueOnce({
+      id: '99999999-9999-9999-9999-999999999999',
+      priority: 'high',
+      read_at: null,
+      repeats_stopped_at: null,
+    });
+    await withPrefilter.handle(makeEvent({ priority: 'high' }, 0));
+    expect(pushRepo.findSubscribedUserIds).toHaveBeenCalledWith([
+      'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+    ]);
+    expect(webPushQueue.enqueue).not.toHaveBeenCalled();
+
+    // Есть подписка → ставим
+    pushRepo.findSubscribedUserIds.mockResolvedValueOnce(
+      new Set(['aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa']),
+    );
+    repo.findById.mockResolvedValueOnce({
+      id: '99999999-9999-9999-9999-999999999999',
+      priority: 'high',
+      read_at: null,
+      repeats_stopped_at: null,
+    });
+    await withPrefilter.handle(makeEvent({ priority: 'high' }, 0));
+    expect(webPushQueue.enqueue).toHaveBeenCalledWith('99999999-9999-9999-9999-999999999999', 0);
+
+    // Web Push выключен → даже не ходим в pushRepo
+    webPushQueue.enqueue.mockClear();
+    pushRepo.findSubscribedUserIds.mockClear();
+    webPushQueue.isConfigured.mockReturnValueOnce(false);
+    repo.findById.mockResolvedValueOnce({
+      id: '99999999-9999-9999-9999-999999999999',
+      priority: 'high',
+      read_at: null,
+      repeats_stopped_at: null,
+    });
+    await withPrefilter.handle(makeEvent({ priority: 'high' }, 0));
+    expect(pushRepo.findSubscribedUserIds).not.toHaveBeenCalled();
+    expect(webPushQueue.enqueue).not.toHaveBeenCalled();
+  });
 });

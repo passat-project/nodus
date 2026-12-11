@@ -151,7 +151,7 @@ const sampleLetterIds = psql(
   .split(/\r?\n/)
   .filter(Boolean);
 const sampleProjectIds = psql(
-  `SELECT id FROM projects WHERE deleted_at IS NULL AND visibility = 'open' ORDER BY created_at DESC LIMIT 10`,
+  `SELECT id FROM projects WHERE archived_at IS NULL AND visibility = 'open' ORDER BY created_at DESC LIMIT 10`,
 )
   .split(/\r?\n/)
   .filter(Boolean);
@@ -217,8 +217,8 @@ if (EXTRA_CONVS_PER_BOT > 0 && bots.length >= 2) {
     const authorA = bots[startIdx].id;
     const authorB = bots[(startIdx + 1) % bots.length].id;
     extraMessages.push(
-      `('${randomUUID()}', '${convId}', '${authorA}', 1, 'Обсуждение рабочей документации по разделу КЖ [k6-seed-${g}-1]', now() - interval '2 hours', now() - interval '2 hours')`,
-      `('${randomUUID()}', '${convId}', '${authorB}', 2, 'Согласовано, передаём в работу по графику [k6-seed-${g}-2]', now() - interval '30 minutes', now() - interval '30 minutes')`,
+      `('${randomUUID()}', '${convId}', '${authorA}', '${randomUUID()}', 1, 'Обсуждение рабочей документации по разделу КЖ [k6-seed-${g}-1]', now() - interval '2 hours', now() - interval '2 hours')`,
+      `('${randomUUID()}', '${convId}', '${authorB}', '${randomUUID()}', 2, 'Согласовано, передаём в работу по графику [k6-seed-${g}-2]', now() - interval '30 minutes', now() - interval '30 minutes')`,
     );
   }
 }
@@ -260,7 +260,7 @@ sql += [
 ].join(',\n');
 sql += ';\n';
 if (extraMessages.length > 0) {
-  sql += `INSERT INTO messages (id, conversation_id, author_id, seq, text, created_at, updated_at)\nVALUES\n`;
+  sql += `INSERT INTO messages (id, conversation_id, author_id, client_message_id, seq, text, created_at, updated_at)\nVALUES\n`;
   sql += extraMessages.join(',\n');
   sql += ';\n';
 }

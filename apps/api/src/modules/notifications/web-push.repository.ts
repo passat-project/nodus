@@ -107,4 +107,20 @@ export class WebPushRepository {
       orderBy: { updatedAt: 'desc' },
     });
   }
+
+  /**
+   * Возвращает множество `userId` из переданного списка, у которых есть хотя бы одна
+   * активная push-подписка (#1439). Используется для пакетного предфильтра перед постановкой
+   * задач в `WebPushQueue`, чтобы массовые чаты не порождали N+1 холостых BullMQ-джобов.
+   */
+  async findSubscribedUserIds(userIds: readonly string[]): Promise<Set<string>> {
+    const unique = Array.from(new Set(userIds.filter(Boolean)));
+    if (unique.length === 0) return new Set();
+    const rows = await this.prisma.pushSubscription.findMany({
+      where: { userId: { in: unique } },
+      select: { userId: true },
+      distinct: ['userId'],
+    });
+    return new Set(rows.map((row) => row.userId));
+  }
 }

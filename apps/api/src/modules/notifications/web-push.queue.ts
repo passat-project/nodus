@@ -40,6 +40,11 @@ export class WebPushQueue implements OnModuleDestroy {
     });
   }
 
+  /** Возвращает `true`, если Web Push активен и очередь BullMQ инициализирована. */
+  isConfigured(): boolean {
+    return this.queue !== null;
+  }
+
   /** Ставит задачу доставки Web Push в очередь (no-op при выключенном `WEB_PUSH_ENABLED`). */
   async enqueue(notificationId: string, attempt: number): Promise<void> {
     if (!this.queue) return;
