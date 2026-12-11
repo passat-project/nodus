@@ -101,14 +101,28 @@ describe.skipIf(!process.env.DATABASE_URL)('project messenger space (integration
     );
     expect(postRes.status).toBe(201);
     const rootId = ((await postRes.json()) as { id: string }).id;
-    await env.fx.api(env.bob, 'POST', `/chat/conversations/${projectChannelId}/messages`, {
-      body: { text: 'Ответ 1', threadRootId: rootId },
-      key: `it-feed-r1-${env.fx.runId}`,
-    });
-    await env.fx.api(env.carol, 'POST', `/chat/conversations/${projectChannelId}/messages`, {
-      body: { text: 'Ответ 2', threadRootId: rootId },
-      key: `it-feed-r2-${env.fx.runId}`,
-    });
+    // Статусы обоих ответов проверяем: молчаливый отказ второго POST раньше доходил до
+    // превью как «Ответ 1 вместо Ответ 2» (флак #1443) — теперь падение указывает на причину.
+    const reply1 = await env.fx.api(
+      env.bob,
+      'POST',
+      `/chat/conversations/${projectChannelId}/messages`,
+      {
+        body: { text: 'Ответ 1', threadRootId: rootId },
+        key: `it-feed-r1-${env.fx.runId}`,
+      },
+    );
+    expect(reply1.status).toBe(201);
+    const reply2 = await env.fx.api(
+      env.carol,
+      'POST',
+      `/chat/conversations/${projectChannelId}/messages`,
+      {
+        body: { text: 'Ответ 2', threadRootId: rootId },
+        key: `it-feed-r2-${env.fx.runId}`,
+      },
+    );
+    expect(reply2.status).toBe(201);
 
     // Открытая задача Алисы+Кэрол (Боб — участник проекта, но НЕ участник задачи).
     const openTaskRes = await env.fx.api(env.alice, 'POST', '/tasks', {

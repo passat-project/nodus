@@ -158,6 +158,9 @@ describe('Роли: состав (#379)', () => {
     });
     expect(bound.status).toBe(200);
     expect(roleSchema.parse(await bound.json()).departmentCount).toBe(1);
+    // Привязка подразделения шлёт directory.role.access_changed — его отзыв токенов
+    // не должен сработать посреди проверок ниже (флак #1392: 401 вместо 200).
+    await clearRevocation(f.users.limited.id, f.users.employee.id);
 
     expect(await permissionsOf(f.users.limited)).toContain(Permission.CUSTOM_FIELD_MANAGE);
     expect(await permissionsOf(f.users.employee)).not.toContain(Permission.CUSTOM_FIELD_MANAGE);
