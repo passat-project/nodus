@@ -20,6 +20,7 @@ import { OfficeSessionsStore } from './office-sessions.store.js';
 import {
   downloadOfficeSave,
   isFileImmutable,
+  officeCallbackDuplicateReason,
   recordOfficeSaveRejected,
   registeredEditorsCheck,
   toLastsaveMs,
@@ -223,7 +224,14 @@ export class OfficeCallbackService {
     // время скачивания). Непривязанный объект снимается компенсацией.
     let saveResult: { version: number } | { rejected: 'immutable' } | null;
     try {
-      saveResult = await this.saveUnderLock(file.id, body, key, bytes, incomingLastsave);
+      saveResult = await this.saveUnderLock(
+        file.id,
+        body,
+        key,
+        bytes,
+        incomingLastsave,
+        nextVersion,
+      );
     } catch (error) {
       await this.removeAttemptObject(key);
       throw error;
@@ -256,12 +264,12 @@ export class OfficeCallbackService {
   }
 
   /**
-   * Запись версии под замком строки файла (AUD-015, #866): первым шагом
+   * Запись версии под замком строки файла (AUD-015, #866, #1451): первым шагом
    * транзакции — `FOR UPDATE`, по свежей строке — проверка ключа, дедуп
-   * lastsave и номер версии. null — сохранение уже сделано/неактуально:
-   * колбэк подтверждается, объект попытки удаляет вызывающий. Нарушение
-   * unique(fileObjectId, version) (P2002) — та же семантика «уже сохранено»:
-   * гонка проиграна другому сохранению.
+   * lastsave (и параллельного ретрая без lastsave по `expectedVersion`) и номер
+   * версии. null — сохранение уже сделано/неактуально: колбэк подтверждается,
+   * объект попытки удаляет вызывающий. Нарушение unique(fileObjectId, version)
+   * (P2002) — та же семантика «уже сохранено»: гонка проиграна другому сохранению.
    */
   private async saveUnderLock(
     fileId: string,
@@ -269,6 +277,7 @@ export class OfficeCallbackService {
     key: string,
     bytes: number,
     incomingLastsave: bigint | null,
+    expectedVersion: number,
   ): Promise<{ version: number } | { rejected: 'immutable' } | null> {
     try {
       return await this.txRunner.run(async (tx) => {
@@ -302,14 +311,17 @@ export class OfficeCallbackService {
           );
           return null;
         }
-        if (
-          latest?.sourceKey === body.key &&
-          incomingLastsave !== null &&
-          latest.sourceLastsave === incomingLastsave
-        ) {
+        const dupReason = officeCallbackDuplicateReason({
+          callbackKey: body.key,
+          incomingLastsave,
+          currentVersion: file.version,
+          expectedVersion,
+          latest,
+        });
+        if (dupReason) {
           this.logger.info(
-            { fileId, key: body.key },
-            'Office callback deduplicated (same lastsave)',
+            { fileId, key: body.key, reason: dupReason },
+            'Office callback deduplicated under lock',
           );
           return null;
         }
