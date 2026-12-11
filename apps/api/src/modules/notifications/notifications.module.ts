@@ -19,6 +19,7 @@ import {
   TaskAssigneeAccessLostHandler,
   TaskParticipantsAccessLostHandler,
 } from './events/task-access-lost.handler.js';
+import { ProjectStageNotifyHandler } from './events/project-events.handler.js';
 import { MessageEditedHandler } from './events/message-edited.handler.js';
 import { MessageReadHandler } from './events/message-read.handler.js';
 import { MessageSentHandler } from './events/message-sent.handler.js';
@@ -128,6 +129,8 @@ import { WebPushWorker } from './web-push.worker.js';
     TaskPressRequestedNotifyHandler,
     TaskPressReturnedNotifyHandler,
     TaskPressBlockedNotifyHandler,
+    // Проекты (#1416): ручная кнопка руководства и автосмена стадии по схеме.
+    ProjectStageNotifyHandler,
     // Шаг «Уведомить» кнопки или правила (#634): workflow.step_notice →
     // журнал уведомлений по записи (kind='step_notice').
     WorkflowStepNoticeHandler,

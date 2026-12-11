@@ -141,7 +141,7 @@ pub fn is_valid_conversation(s: &str) -> bool {
 }
 
 /// Зеркало contracts `popupPayloadSchema` (desktop-bridge.schema.ts).
-/// Цель попапа — ровно одна: беседа или письмо (#618).
+/// Цель попапа — ровно одна: беседа, письмо (#618), задача или проект (#1416).
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PopupPayload {
@@ -149,6 +149,10 @@ pub struct PopupPayload {
     pub conversation_id: Option<String>,
     /// Письмо («Поступило письмо», #618): клик открывает карточку письма.
     pub letter_id: Option<String>,
+    /// Задача (#1416): клик открывает карточку задачи.
+    pub task_id: Option<String>,
+    /// Проект (#1416): клик открывает карточку проекта.
+    pub project_id: Option<String>,
     /// Корень трэда (попап об ответе в трэде): клик раскрывает окно трэда (#300).
     pub thread_root_id: Option<String>,
     pub title: String,
@@ -166,11 +170,13 @@ pub struct PopupPayload {
 
 impl PopupPayload {
     /// Ключ гашения попапов источника: портал зовёт dismiss по открытии
-    /// беседы/письма (модель Telegram unlinkHistory) — одна строка на цель.
+    /// беседы/письма/задачи/проекта — одна строка на цель.
     pub fn dismiss_key(&self) -> &str {
         self.conversation_id
             .as_deref()
             .or(self.letter_id.as_deref())
+            .or(self.task_id.as_deref())
+            .or(self.project_id.as_deref())
             .unwrap_or("")
     }
 }
@@ -222,14 +228,14 @@ pub async fn notify_popup(app: AppHandle, payload: PopupPayload) -> Result<(), S
 /// Причина отказа контракта попапа — стабильный код (для лога и диагностики
 /// веба). `None` — payload валиден. Текст сообщения не читается.
 fn payload_invalid_reason(payload: &PopupPayload) -> Option<&'static str> {
-    let target_ok = match (
+    let targets = [
         payload.conversation_id.as_deref(),
         payload.letter_id.as_deref(),
-    ) {
-        (Some(c), None) => is_valid_conversation(c),
-        (None, Some(l)) => is_valid_conversation(l),
-        _ => false,
-    };
+        payload.task_id.as_deref(),
+        payload.project_id.as_deref(),
+    ];
+    let present: Vec<&str> = targets.into_iter().flatten().collect();
+    let target_ok = present.len() == 1 && is_valid_conversation(present[0]);
     if payload.id.is_empty() {
         return Some("id_empty");
     }
@@ -578,6 +584,8 @@ mod tests {
             id: "m1".into(),
             conversation_id: Some(CONV.into()),
             letter_id: None,
+            task_id: None,
+            project_id: None,
             thread_root_id: None,
             title: "Иван Петров".into(),
             avatar_url: None,
@@ -613,6 +621,33 @@ mod tests {
     #[test]
     fn valid_payload_has_no_reason() {
         assert_eq!(payload_invalid_reason(&payload()), None);
+    }
+
+    #[test]
+    fn valid_task_and_project_payloads() {
+        let task_p = PopupPayload {
+            conversation_id: None,
+            task_id: Some(CONV.into()),
+            can_reply: false,
+            ..payload()
+        };
+        assert_eq!(payload_invalid_reason(&task_p), None);
+        assert_eq!(task_p.dismiss_key(), CONV);
+
+        let proj_p = PopupPayload {
+            conversation_id: None,
+            project_id: Some(CONV.into()),
+            can_reply: false,
+            ..payload()
+        };
+        assert_eq!(payload_invalid_reason(&proj_p), None);
+        assert_eq!(proj_p.dismiss_key(), CONV);
+
+        let two_targets = PopupPayload {
+            task_id: Some(CONV.into()),
+            ..payload()
+        };
+        assert_eq!(payload_invalid_reason(&two_targets), Some("target"));
     }
 
     #[test]

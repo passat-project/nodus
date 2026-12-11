@@ -129,6 +129,7 @@ export const NAV_MODULES: NavModuleDef[] = [
     to: '/projects',
     label: ui.nav.projects,
     icon: FolderOpen,
+    badge: 'projects',
     enabled: (modules) => isModuleEnabledFor('projects', 'projects', modules),
     tabs: [{ id: 'list', label: ui.tasks.viewList, search: {}, isActive: () => true }],
   },

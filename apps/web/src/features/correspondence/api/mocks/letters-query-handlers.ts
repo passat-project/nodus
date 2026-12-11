@@ -132,17 +132,24 @@ export const lettersQueryHandlers = [
     });
   }),
 
-  /** Счётчики раздела «Корреспонденция» (#465): «требует моего действия» и «Новые». */
+  /** Счётчики раздела «Корреспонденция» (#465, #1416): бакеты и «Новые». */
   http.get('/api/v1/letters/counters', () => {
     const actor = getMockActor();
     const canReg = canRegisterLetters(actor);
     const visible = demoLetters.filter((letter) => canSeeLetter(letter, actor));
     const newIncoming = canReg ? visible.filter((letter) => boxOf(letter) === 'new').length : 0;
+    const empty = { urgent: 0, important: 0, normal: 0, quiet: 0 };
+    const newBuckets = { urgent: 0, important: 0, normal: newIncoming, quiet: 0 };
     return HttpResponse.json({
       actionRequired: newIncoming,
       newIncoming,
       incomingActionRequired: 0,
       outgoingActionRequired: 0,
+      overdue: 0,
+      buckets: newBuckets,
+      newBuckets,
+      incomingBuckets: { ...empty },
+      outgoingBuckets: { ...empty },
     });
   }),
 

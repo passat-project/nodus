@@ -1,5 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { AuthUser, LetterCounters } from '@nodus/contracts';
+import {
+  addUnreadBuckets,
+  companyDate,
+  COUNTER_THRESHOLDS,
+  staleThresholdCutoff,
+  workdayDeadlineCutoff,
+  type AuthUser,
+  type LetterCounters,
+} from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import {
@@ -8,13 +16,14 @@ import {
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { canRegisterLetters, canViewConfidential } from '../access/letter-access.js';
 import { LetterCountersRepository } from './letter-counters.repository.js';
-import { extractJournalStages, requiresMyActionSql } from './letter-journal-sql.js';
+import { extractJournalStages, requiresMyActionSql, uuidArraySql } from './letter-journal-sql.js';
 import { LettersExtRepository } from './letters-ext.repository.js';
 
 /**
- * Единый источник счётчиков раздела «Корреспонденция» (#465):
- * - значок «Корреспонденция» в левой рейке (`actionRequired`);
- * - бейдж вкладки «Новые» у канцелярии (`newIncoming`).
+ * Единый источник счётчиков раздела «Корреспонденция» (#465, #1416):
+ * - 4-уровневый счётчик на левой рейке (`buckets`);
+ * - 4-уровневые счётчики по вкладкам «Новые / Входящие / Исходящие»;
+ * - просроченные входящие по сроку ответа для исполнителя и расписавшего (`overdue`).
  *
  * Переиспользует 1:1 те же предикаты видимости (`LettersExtRepository.frameSql`)
  * и признак «требует моего действия» (`requiresMyActionSql`), что и пресет
@@ -34,7 +43,15 @@ export class LetterCountersService {
     const canRegister = canRegisterLetters(user);
     const viewConf = canViewConfidential(user);
     const stageFlags = await this.catalog.liveStageFlags('letter');
-    const { registrarStageIds } = extractJournalStages(stageFlags);
+    const { registrarStageIds, readyToSendStageIds } = extractJournalStages(stageFlags);
+
+    const now = new Date();
+    const today = companyDate(now);
+    const { dateIso: soonDate } = workdayDeadlineCutoff(
+      now,
+      COUNTER_THRESHOLDS.LETTER_DEADLINE_SOON_HOURS,
+    );
+    const staleCutoff = staleThresholdCutoff(now, COUNTER_THRESHOLDS.LETTER_NEW_STALE_HOURS);
 
     const incomingVisible = Prisma.join(
       this.ext.frameSql({ box: 'incoming' }, user.id, viewConf, canRegister),
@@ -49,18 +66,94 @@ export class LetterCountersService {
     const newCond = canRegister
       ? Prisma.sql`l.deleted_at IS NULL AND l.direction = 'incoming' AND l.registered_at IS NULL AND l.system_state <> 'closed'`
       : Prisma.sql`FALSE`;
+    const newImportantCond = canRegister
+      ? Prisma.sql`(${newCond}) AND l.received_at <= ${staleCutoff}`
+      : Prisma.sql`FALSE`;
 
-    const buckets = await this.countersRepo.countBuckets(
+    const incomingActionCond = Prisma.sql`(${incomingVisible}) AND ${actionSql}`;
+    // Красный по сроку ответа: исполнитель и расписавший (в т.ч. на стадии «В работе»).
+    // Бессрочные письма (`response_deadline IS NULL`) красными не бывают.
+    const incomingImportantCond = Prisma.sql`
+      (${incomingVisible})
+      AND l.system_state NOT IN ('done', 'closed')
+      AND l.response_deadline IS NOT NULL
+      AND l.response_deadline <= ${soonDate}::date
+      AND (l.executor_id = ${user.id}::uuid OR l.resolver_id = ${user.id}::uuid)
+    `;
+    const incomingOverdueCond = Prisma.sql`
+      (${incomingVisible})
+      AND l.system_state NOT IN ('done', 'closed')
+      AND l.response_deadline IS NOT NULL
+      AND l.response_deadline < ${today}::date
+      AND (l.executor_id = ${user.id}::uuid OR l.resolver_id = ${user.id}::uuid)
+    `;
+    const participantUnseenSql = Prisma.sql`
+      l.system_state <> 'closed'
+      AND EXISTS (
+        SELECT 1 FROM letter_participants lp
+        WHERE lp.letter_id = l.id
+          AND lp.user_id = ${user.id}::uuid
+          AND lp.role IN ('participant', 'observer')
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM letter_views lv
+        WHERE lv.letter_id = l.id
+          AND lv.user_id = ${user.id}::uuid
+          AND lv.viewed_at >= l.updated_at
+      )
+    `;
+    const incomingQuietCond = Prisma.sql`
+      (${incomingVisible})
+      AND ${participantUnseenSql}
+      AND NOT (${incomingImportantCond})
+      AND NOT (${incomingActionCond})
+    `;
+
+    const outgoingActionCond = Prisma.sql`(${outgoingVisible}) AND ${actionSql}`;
+    // Очередь канцелярии «Готово к отправке» краснеет через сутки без отправки.
+    const outgoingImportantCond =
+      canRegister && readyToSendStageIds.length > 0
+        ? Prisma.sql`
+            (${outgoingVisible})
+            AND l.stage_id = ANY(${uuidArraySql(readyToSendStageIds)})
+            AND l.state_changed_at <= ${staleCutoff}
+          `
+        : Prisma.sql`FALSE`;
+    const outgoingQuietCond = Prisma.sql`
+      (${outgoingVisible})
+      AND ${participantUnseenSql}
+      AND NOT (${outgoingImportantCond})
+      AND NOT (${outgoingActionCond})
+    `;
+
+    const summary = await this.countersRepo.countSummary({
       newCond,
-      Prisma.sql`(${incomingVisible}) AND ${actionSql}`,
-      Prisma.sql`(${outgoingVisible}) AND ${actionSql}`,
+      newImportantCond,
+      incomingActionCond,
+      incomingImportantCond,
+      incomingQuietCond,
+      incomingOverdueCond,
+      outgoingActionCond,
+      outgoingImportantCond,
+      outgoingQuietCond,
+    });
+
+    const buckets = addUnreadBuckets(
+      addUnreadBuckets(summary.newBuckets, summary.incomingBuckets),
+      summary.outgoingBuckets,
     );
+
     return {
       actionRequired:
-        buckets.newIncoming + buckets.incomingActionRequired + buckets.outgoingActionRequired,
-      newIncoming: buckets.newIncoming,
-      incomingActionRequired: buckets.incomingActionRequired,
-      outgoingActionRequired: buckets.outgoingActionRequired,
+        summary.newIncoming + summary.incomingActionRequired + summary.outgoingActionRequired,
+      newIncoming: summary.newIncoming,
+      incomingActionRequired: summary.incomingActionRequired,
+      outgoingActionRequired: summary.outgoingActionRequired,
+      overdue: summary.overdue,
+      buckets,
+      newBuckets: summary.newBuckets,
+      incomingBuckets: summary.incomingBuckets,
+      outgoingBuckets: summary.outgoingBuckets,
     };
   }
 }

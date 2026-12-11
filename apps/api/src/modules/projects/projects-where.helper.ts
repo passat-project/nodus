@@ -24,6 +24,11 @@ export function buildProjectVisibleWhere(filter: ProjectListFilter): Prisma.Proj
     });
   }
   if (filter.memberId) and.push({ participants: { some: { userId: filter.memberId } } });
+  if (filter.actionRequiredForUserId) {
+    and.push({
+      actionHolders: { some: { userId: filter.actionRequiredForUserId } },
+    });
+  }
   if (filter.visibility) and.push({ visibility: filter.visibility });
   if (filter.status) and.push({ status: filter.status });
   if (filter.typeId) and.push({ typeId: filter.typeId });
@@ -64,4 +69,66 @@ export function buildProjectVisibleWhere(filter: ProjectListFilter): Prisma.Proj
     });
   }
   return and.length > 0 ? { AND: and } : {};
+}
+
+/** Собирает `ProjectListFilter` из query-параметров списка проектов (#52, #856, #1416). */
+export function buildProjectListFilter(params: {
+  userId: string;
+  seeAll: boolean;
+  myProjectIds: string[];
+  query: {
+    scope: 'mine' | 'all';
+    role?: string;
+    search?: string;
+    visibility?: 'open' | 'secret';
+    status?: 'active' | 'completed' | 'archived';
+    typeId?: string;
+    stageId?: string;
+    archived?: 'exclude' | 'only' | 'all';
+    portfolioId?: string;
+    clientId?: string;
+    memberId?: string;
+    actionRequired?: boolean;
+  };
+  sortBy: ProjectListFilter['sortBy'];
+  sortDir: ProjectListFilter['sortDir'];
+  orderedStageIds?: readonly string[];
+  expandedStageIds?: string[];
+}): ProjectListFilter {
+  const {
+    userId,
+    seeAll,
+    myProjectIds,
+    query,
+    sortBy,
+    sortDir,
+    orderedStageIds,
+    expandedStageIds,
+  } = params;
+  const roleSource =
+    query.role === undefined
+      ? null
+      : query.role === 'participant'
+        ? ['task', 'member']
+        : [query.role];
+  return {
+    participantOf: query.scope === 'mine' || query.role !== undefined ? userId : null,
+    roleSource,
+    myProjectIds,
+    seeAll,
+    search: query.search,
+    visibility: query.visibility,
+    status: query.status,
+    typeId: query.typeId,
+    stageId: expandedStageIds ? undefined : query.stageId,
+    stageIds: expandedStageIds,
+    archived: query.status === 'archived' ? 'all' : (query.archived ?? 'exclude'),
+    sortBy,
+    sortDir,
+    orderedStageIds,
+    portfolioId: query.portfolioId,
+    clientId: query.clientId,
+    memberId: query.memberId,
+    actionRequiredForUserId: query.actionRequired ? userId : undefined,
+  };
 }

@@ -149,12 +149,14 @@ export class LettersRepository {
     return { added, removed };
   }
 
-  /** Личный признак «просмотрено» (редизайн #56): вставка идемпотентна —
-   *  повторное открытие не двигает время первого просмотра. */
+  /** Личный признак «просмотрено» (редизайн #56, #1416): обновляет момент
+   *  последнего просмотра, чтобы гасить серую точку после изменений письма. */
   async markViewed(letterId: string, userId: string): Promise<void> {
-    await this.prisma.letterView.createMany({
-      data: [{ letterId, userId }],
-      skipDuplicates: true,
+    const now = new Date();
+    await this.prisma.letterView.upsert({
+      where: { letterId_userId: { letterId, userId } },
+      create: { letterId, userId, viewedAt: now },
+      update: { viewedAt: now },
     });
   }
 

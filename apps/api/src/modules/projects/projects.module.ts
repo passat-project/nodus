@@ -97,6 +97,14 @@ import { NodeStepTarget, ProjectStepTarget } from './ports/project-step-target.p
 import { ProjectTransitionsController } from './workflow/project-transitions.controller.js';
 import { ProjectTransitionsService } from './workflow/project-transitions.service.js';
 import { ProjectWorkflowAdapter } from './workflow/project-workflow.adapter.js';
+import { ProjectCountersService } from './holders/project-counters.service.js';
+import {
+  ProjectHoldersDirectoryHandler,
+  ProjectHoldersHandler,
+  ProjectHoldersPublishedHandler,
+} from './holders/project-holders.handler.js';
+import { ProjectHoldersRepository } from './holders/project-holders.repository.js';
+import { ProjectHoldersService } from './holders/project-holders.service.js';
 import { ProjectRoleResolverService } from './roles/project-role-resolver.service.js';
 import { ProjectTypeRolesController } from './roles/project-type-roles.controller.js';
 import { ProjectTypeRolesService } from './roles/project-type-roles.service.js';
@@ -253,6 +261,13 @@ import {
     // Маршруты проектов (#856): адаптер категории `project` и кнопки переходов/действий.
     ProjectWorkflowAdapter,
     ProjectTransitionsService,
+    // Проекция держателей ручных кнопок, просмотры и счётчики раздела «Проекты» (#1416).
+    ProjectHoldersRepository,
+    ProjectHoldersService,
+    ProjectHoldersHandler,
+    ProjectHoldersPublishedHandler,
+    ProjectHoldersDirectoryHandler,
+    ProjectCountersService,
     // Схема проекта и роли типа проекта (#38, ADR-0065).
     ProjectRoleResolverService,
     ProjectTypeRolesService,

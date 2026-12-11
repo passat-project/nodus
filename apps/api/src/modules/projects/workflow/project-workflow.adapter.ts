@@ -1,12 +1,11 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   isFinalState,
   Permission,
   PROJECT_EVENTS,
+  projectSchemeOf,
   type CustomFieldValue,
-  type StageOutcome,
-  type TaskSystemState,
   type TransitionFormInput,
 } from '@nodus/contracts';
 
@@ -39,16 +38,20 @@ import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/form
 import { projectAudience } from '../project-audience.js';
 import { ProjectFormulaRecalcService } from '../project-formula-recalc.service.js';
 import { ProjectParticipantsRepository } from '../project-participants.repository.js';
+import { ProjectHoldersService } from '../holders/project-holders.service.js';
 import { eventValue } from '../project-structure.values.js';
 import { ProjectsRepository } from '../projects.repository.js';
 import {
   applyProjectWorkflowForm,
   asProjectRecord,
+  buildProjectStageChangedPayload,
   rolesOfProjectActor,
 } from './project-workflow-adapter.helpers.js';
 
 /** Размер пачки фонового переноса проектов при публикации маршрута. */
 const MIGRATION_BATCH = 50;
+/** Системный субъект `awaitingOf` (внутренний расчёт держателей без HTTP-актора, #1416). */
+const AWAITING_NOBODY_ID = '00000000-0000-0000-0000-000000000000';
 
 /**
  * Адаптер проекта для единого движка «Процессы» (#856, ADR-0024):
@@ -60,6 +63,8 @@ const MIGRATION_BATCH = 50;
 export class ProjectWorkflowAdapter implements WorkflowEntityAdapter {
   static readonly workflowCategory = 'project';
   readonly category = 'project';
+  /** При пустых условиях «кто видит» ручную кнопку проекта ждёт руководитель (#1416). */
+  readonly defaultActionRole = 'manager' as const;
 
   constructor(
     private readonly projects: ProjectsRepository,
@@ -70,6 +75,7 @@ export class ProjectWorkflowAdapter implements WorkflowEntityAdapter {
     @Inject(FORMULA_CELLS) private readonly formulaCells: FormulaCells,
     private readonly formulaRecalc: ProjectFormulaRecalcService,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
+    @Optional() private readonly holders?: ProjectHoldersService,
   ) {}
 
   /** Захват строки проекта `FOR UPDATE` для сериализации переходов и действий. */
@@ -89,7 +95,10 @@ export class ProjectWorkflowAdapter implements WorkflowEntityAdapter {
     const projectRoles = rolesOfProjectActor(project, participantRows, actor.id);
     // Секретный проект (#856): не-участнику без `project.view_secret` — 404 без оракула;
     // надзору (`project.view_secret`, не участнику) нажатие кнопок маршрута запрещено (403).
-    if (project.visibility === 'secret' && projectRoles.size === 0) {
+    // Для внутреннего расчёта держателей (`AWAITING_NOBODY_ID`) проверку секретности
+    // пропускаем — чтение счётчиков и списка проверяет видимость проекта отдельно (#1416).
+    const isAwaitingProbe = actor.id === AWAITING_NOBODY_ID;
+    if (!isAwaitingProbe && project.visibility === 'secret' && projectRoles.size === 0) {
       if (!actor.permissions.includes(Permission.PROJECT_VIEW_SECRET)) {
         throw DomainException.notFound('Project not found');
       }
@@ -100,6 +109,12 @@ export class ProjectWorkflowAdapter implements WorkflowEntityAdapter {
     const definitions = await this.customFields.definitions(
       { target: { kind: 'project_type', id: project.typeId } },
       tx,
+    );
+    // Переходы с авто-вехой схемы выполняются автоматически — исключаем их из ожидания (#1416).
+    const autoMilestoneTransitionIds = new Set(
+      projectSchemeOf(project.schemeJson)
+        .milestones.filter((m) => m.autoApply)
+        .map((m) => m.transitionId),
     );
     return {
       workflowId: project.workflowId,
@@ -114,6 +129,8 @@ export class ProjectWorkflowAdapter implements WorkflowEntityAdapter {
       // При пустых условиях кнопки её по умолчанию жмёт руководство проекта.
       actsWithoutConditions: isMgmt,
       projectRoles,
+      excludeAwaitingTransitionIds:
+        autoMilestoneTransitionIds.size > 0 ? autoMilestoneTransitionIds : undefined,
       facts: {
         stageId: project.stageId,
         acceptRequired: false,
@@ -194,38 +211,31 @@ export class ProjectWorkflowAdapter implements WorkflowEntityAdapter {
       stageId: target.id,
       systemState: target.systemState,
       stateChangedAt: now,
+      ...(meta.cause !== 'workflow_migration'
+        ? { lastStageChangeVia: meta.automation ? 'automation' : 'manual' }
+        : {}),
       status: derivedStatus,
       completedAt,
     });
 
-    const overridden = meta.overriddenGates?.length ? meta.overriddenGates : undefined;
-    await this.events.emit(
-      tx,
-      PROJECT_EVENTS.STAGE_CHANGED,
-      {
-        projectId,
-        typeId: next.typeId,
-        workflowId: next.workflowId,
-        fromStageId: project.stageId,
-        ...(meta.fromStageName ? { fromStageName: meta.fromStageName.slice(0, 60) } : {}),
-        toStageId: target.id,
-        toStageName: target.name.slice(0, 60),
-        fromSystemState: project.systemState as TaskSystemState,
-        toSystemState: target.systemState as TaskSystemState,
-        toStageOutcome: (target.outcome ?? null) as StageOutcome | null,
-        transitionId: meta.transitionId,
-        ...(meta.transitionName ? { transitionName: meta.transitionName.slice(0, 60) } : {}),
-        cause: meta.cause,
-        ...(meta.recordId ? { recordId: meta.recordId } : {}),
-        ...(meta.comment ? { comment: meta.comment.slice(0, 2000) } : {}),
-        ...(meta.commentLabel ? { commentLabel: meta.commentLabel.slice(0, 60) } : {}),
-        ...(overridden ? { overriddenGates: overridden } : {}),
-        ...(meta.overrideReason ? { overrideReason: meta.overrideReason.slice(0, 500) } : {}),
-        ...(meta.adminBypass ? { adminBypass: true } : {}),
-        audience: await projectAudience(this.participants, next, tx),
-      },
-      { actorId, aggregateType: 'project', aggregateId: projectId },
-    );
+    const awaitingUserIds =
+      meta.cause !== 'workflow_migration' && this.holders
+        ? (await this.holders.recompute(tx, projectId)).awaiting
+        : undefined;
+    const payload = buildProjectStageChangedPayload({
+      projectId,
+      prev: project,
+      next,
+      target,
+      meta,
+      awaitingUserIds,
+      audience: await projectAudience(this.participants, next, tx),
+    });
+    await this.events.emit(tx, PROJECT_EVENTS.STAGE_CHANGED, payload, {
+      actorId,
+      aggregateType: 'project',
+      aggregateId: projectId,
+    });
   }
 
   /** Активные сотрудники, держащие указанные проектные роли. */

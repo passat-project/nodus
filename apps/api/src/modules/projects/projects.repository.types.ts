@@ -79,6 +79,8 @@ export interface ProjectListFilter {
   portfolioId?: string;
   clientId?: string;
   memberId?: string;
+  /** Только проекты, где указанный сотрудник ждёт ручной кнопки (`project_action_holders`, #1416). */
+  actionRequiredForUserId?: string;
 }
 
 export interface ProjectWriteData {
@@ -109,6 +111,7 @@ export type ProjectFieldsPatch = Partial<Omit<ProjectWriteData, 'creatorId'>> & 
   status?: string;
   completedAt?: Date | null;
   archivedAt?: Date | null;
+  lastStageChangeVia?: string | null;
 };
 
 /** Данные управления (руководитель + помощники) для синка участников. */

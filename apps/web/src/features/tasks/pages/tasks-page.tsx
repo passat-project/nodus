@@ -16,10 +16,12 @@ import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
-import type { ActiveListFilter } from '../../../shared/views/list-filters.js';
+import { JournalCounterToggles } from '../../../shared/views/journal-counter-toggles.js';
+import type { ActiveListFilter, FilterState } from '../../../shared/views/list-filters.js';
 import { useListToolbar } from '../../../shared/views/use-list-toolbar.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { ViewSettings } from '../../../shared/views/view-settings.js';
+import { useTaskCounters } from '../../../shared/api/tasks-counters.js';
 import { useTaskStages } from '../../../shared/api/task-stages.js';
 import { projectsAvailable } from '../../../shared/api/projects-available.js';
 import { useTaskCardFields } from '../../../shared/views/task-card-fields.js';
@@ -139,10 +141,16 @@ function TasksSection({
         filterRole === 'observer'
       ? filterRole
       : undefined;
-  // Серверный охват «Все доступные» и выбранный тип задачи (#438).
+  // Серверный охват «Все доступные» (#438) и «Требует внимания» (#1416).
   const allAvailableActive = toolbar.filters.scope === 'all';
+  const attentionActive = toolbar.filters.scope === 'my_actions';
   const deciderActive = toolbar.filters.role === 'decider';
-  const effectiveMode: TaskListMode = allAvailableActive ? 'all' : mode;
+  const effectiveMode: TaskListMode = allAvailableActive
+    ? 'all'
+    : attentionActive
+      ? 'my_actions'
+      : mode;
+  const { data: taskCounters } = useTaskCounters();
   const filterTypeId =
     typeof toolbar.filters.type === 'string' && toolbar.filters.type.length > 0
       ? toolbar.filters.type
@@ -170,9 +178,9 @@ function TasksSection({
     };
   }, [allTypeStages, filterTypeId]);
 
-  /** Переключение личного режима сбрасывает фильтр-чип «Все доступные». */
+  /** Переключение личного режима сбрасывает фильтр-чип «Все доступные» / «Требует внимания». */
   const handleChangeMode = (next: TaskListMode) => {
-    if (allAvailableActive) toolbar.setFilter('scope', undefined);
+    if (allAvailableActive || attentionActive) toolbar.setFilter('scope', undefined);
     onChangeMode(next);
   };
   // Серверный поиск (#956): журнал и колонки пагинированы — клиентский
@@ -283,32 +291,45 @@ function TasksSection({
       ? { field: ext.sort[0].field, dir: ext.sort[0].dir }
       : null;
 
-  const overdueChip =
-    overdueTotal > 0 ? (
-      <button
-        type="button"
-        onClick={() => toolbar.setFilter('overdue', overdueActive ? undefined : 'yes')}
-        aria-pressed={overdueActive}
-        title={ui.tasks.showOverdue}
-        className={cn(
-          'flex shrink-0 items-center gap-1.5 whitespace-nowrap transition-colors',
-          isMobile
-            ? cn(
-                'h-8 rounded-lg border px-2.5 text-xs font-medium',
-                overdueActive
-                  ? 'border-danger/50 bg-danger/15 text-danger'
-                  : 'border-danger/30 bg-danger/5 text-danger active:bg-danger/15',
-              )
-            : cn(
-                'rounded-md px-2 py-1 text-label-sm font-semibold tracking-wide uppercase',
-                overdueActive ? 'bg-danger/15 text-danger' : 'text-danger/80 hover:bg-danger/10',
-              ),
-        )}
-      >
-        <span className="font-semibold tabular-nums leading-none pt-px">{overdueTotal}</span>
-        <span className="leading-none pt-px">{ui.tasks.summaryOverdue}</span>
-      </button>
-    ) : null;
+  // Взаимоисключающие быстрые переключатели в шапке (#1416, модель Битрикс24):
+  // «Требует внимания» (`my_actions`) и «Просрочено» (`overdue`).
+  const toggleAttention = () => {
+    if (attentionActive) {
+      toolbar.setFilter('scope', undefined);
+    } else {
+      const next: FilterState = { ...toolbar.filters, scope: 'my_actions' };
+      delete next.overdue;
+      toolbar.setFilters(next);
+    }
+  };
+  const toggleOverdue = () => {
+    if (overdueActive) {
+      toolbar.setFilter('overdue', undefined);
+    } else {
+      const next: FilterState = { ...toolbar.filters, overdue: 'yes' };
+      if (next.scope === 'my_actions') delete next.scope;
+      toolbar.setFilters(next);
+    }
+  };
+  const counterToggles = (
+    <JournalCounterToggles
+      attention={{
+        count: taskCounters?.actionRequired ?? 0,
+        active: attentionActive,
+        label: ui.tasks.summaryAttention,
+        tone: (taskCounters?.buckets.important ?? 0) > 0 ? 'danger' : 'muted',
+        onToggle: toggleAttention,
+      }}
+      overdue={{
+        count: overdueTotal,
+        active: overdueActive,
+        label: ui.tasks.summaryOverdue,
+        title: ui.tasks.showOverdue,
+        tone: 'danger',
+        onToggle: toggleOverdue,
+      }}
+    />
+  );
 
   return (
     <>
@@ -393,15 +414,13 @@ function TasksSection({
             }
             right={
               <>
-                {/* Метка просроченных стоит СЛЕВА от переключателя режимов (#438):
-                  когда в одном режиме просроченные есть, а в другом 0 (или идёт
-                  первая загрузка), переключатель и шестерёнка вида остаются
-                  прибиты к правому краю и не прыгают под курсором. */}
-                {overdueChip}
+                {/* Быстрые переключатели «Требует внимания» / «Просрочено» слева от ролей (#1416). */}
+                {counterToggles}
                 {!deciderActive ? (
                   <TaskModeSwitch
                     mode={effectiveMode}
                     role={role}
+                    byRole={taskCounters?.byRole}
                     onChangeMode={handleChangeMode}
                     onChangeRole={onChangeRole}
                   />

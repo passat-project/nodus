@@ -31,7 +31,9 @@ import {
   visibilityOf,
 } from './project-history.repository.js';
 import { ProjectParticipantsRepository } from './project-participants.repository.js';
+import { ProjectHoldersRepository } from './holders/project-holders.repository.js';
 import { ProjectTypesRepository } from './project-types.repository.js';
+import { buildProjectListFilter } from './projects-where.helper.js';
 import { ProjectsRepository, type ProjectListCursor } from './projects.repository.js';
 
 const historyCursorSchema = z.object({ seq: z.string().regex(/^\d+$/) });
@@ -55,6 +57,7 @@ export class ProjectsQueryService {
     @Optional()
     @Inject(PROJECT_WORKFLOW_BRIDGE)
     private readonly workflowBridge?: ProjectWorkflowBridge,
+    @Optional() private readonly holdersRepo?: ProjectHoldersRepository,
   ) {}
 
   async list(
@@ -62,12 +65,6 @@ export class ProjectsQueryService {
     query: ListProjectsQuery,
   ): Promise<{ items: ProjectListItem[]; nextCursor: string | null }> {
     const myProjectIds = await this.repo.participantProjectIds(user.id);
-    const roleSource =
-      query.role === undefined
-        ? null
-        : query.role === 'participant'
-          ? ['task', 'member']
-          : [query.role];
     const sortBy = query.sortBy ?? 'activity';
     const sortDir =
       query.sortDir ?? (sortBy === 'activity' || sortBy === 'createdAt' ? 'desc' : 'asc');
@@ -95,25 +92,16 @@ export class ProjectsQueryService {
         ? await this.workflowBridge.expandStageIdsBySource(requestedStages)
         : requestedStages;
 
-    const filter = {
-      participantOf: query.scope === 'mine' || query.role !== undefined ? user.id : null,
-      roleSource,
-      myProjectIds,
+    const filter = buildProjectListFilter({
+      userId: user.id,
       seeAll: user.permissions.includes(Permission.PROJECT_VIEW_SECRET),
-      search: query.search,
-      visibility: query.visibility,
-      status: query.status,
-      typeId: query.typeId,
-      stageId: expandedStageIds ? undefined : query.stageId,
-      stageIds: expandedStageIds,
-      archived: query.status === 'archived' ? ('all' as const) : (query.archived ?? 'exclude'),
+      myProjectIds,
+      query,
       sortBy,
       sortDir,
       orderedStageIds,
-      portfolioId: query.portfolioId,
-      clientId: query.clientId,
-      memberId: query.memberId,
-    };
+      expandedStageIds,
+    });
 
     const cursor: ProjectListCursor | null = query.cursor
       ? useKeyset
@@ -122,14 +110,24 @@ export class ProjectsQueryService {
       : null;
     const rows = await this.repo.findPage(filter, cursor, query.limit);
     const page = rows.slice(0, query.limit);
-    const participants = await this.participantsRepo.rowsOfProjects(page.map((row) => row.id));
-    const items = await this.mapper.toListItems(
+    const pageIds = page.map((row) => row.id);
+    const [participants, heldIds] = await Promise.all([
+      this.participantsRepo.rowsOfProjects(pageIds),
+      this.holdersRepo
+        ? this.holdersRepo.heldProjectIds(user.id, pageIds)
+        : Promise.resolve(new Set<string>()),
+    ]);
+    const mapped = await this.mapper.toListItems(
       page.map((row) => ({
         row,
         participants: participants.filter((p) => p.projectId === row.id),
         viewer: user,
       })),
     );
+    const items = mapped.map((item) => ({
+      ...item,
+      requiresMyAction: heldIds.has(item.id),
+    }));
     const last = page[page.length - 1];
     let nextCursor: string | null = null;
     if (rows.length > query.limit && last) {

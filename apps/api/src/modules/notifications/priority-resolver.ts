@@ -82,6 +82,12 @@ export const KIND_PRIORITY: Record<NotificationKind, NotificationPriority> = {
   // Автоотключение правила (#448): настройка перестала работать — владельцу
   // нужно действие (журнал → исправить → включить), поэтому high.
   rule_disabled: 'high',
+  // Передача хода по роли на новой стадии задачи (#1416) — рабочий шаг.
+  'task.stage_action': 'medium',
+  // Проект ждёт ручной кнопки руководства (#1416) — рабочий шаг.
+  'project.action_required': 'medium',
+  // Автоматическая смена стадии проекта по вехе схемы (#1416) — тихо к сведению.
+  'project.stage_changed': 'low',
 };
 
 /** Приоритет kind при пересечении правил (urgent > mention > thread > direct > channel/group). */

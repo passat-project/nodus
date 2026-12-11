@@ -30,6 +30,7 @@ export function isTaskOverdue(t: TaskListItem, now: number): boolean {
 /** Встроенные пресеты задач (левая колонка панели, модель Битрикс24):
  *  быстрое применение кликом; «скрепка» — любой пресет по умолчанию. */
 export const taskBuiltinPresets: FilterPreset[] = [
+  { id: 'attention', name: ui.tasks.presetAttention, state: { scope: 'my_actions' } },
   { id: 'all-available', name: ui.tasks.scopeAll, state: { scope: 'all' } },
   {
     id: 'mine-decisions',
@@ -172,12 +173,15 @@ export function useTaskFilterDefs({
         match: (t, v) => v !== 'yes' || isTaskOverdue(t, Date.now()),
       },
       {
-        // Серверный охват «Все доступные» (#438): включается пресетом из строки
-        // поиска (вместо 3-й вкладки переключателя), чип виден и снимается крестиком.
+        // Серверный охват «Все доступные» (#438) и «Требует внимания» (#1416):
+        // включается пресетом или быстрым переключателем в шапке.
         id: 'scope',
         label: ui.tasks.scopeField,
         type: 'select',
-        options: [{ value: 'all', label: ui.tasks.scopeAll }],
+        options: [
+          { value: 'my_actions', label: ui.tasks.presetAttention },
+          { value: 'all', label: ui.tasks.scopeAll },
+        ],
         match: () => true,
       },
       {

@@ -168,9 +168,13 @@ export class PressRoundsService {
       entries,
     });
     const broadcast = isBroadcastPress(transition.press);
-    const notifyIds = seeded
-      ? seeded.filter((entry) => entry.state === 'returned').map((entry) => entry.userId)
-      : entries.map((entry) => entry.userId);
+    // При последовательном сборе (`sequential`) на старте будим только первого
+    // участника в очереди; следующие получат уведомление, когда до них дойдёт ход (#1416).
+    const activeEntries = seeded ? seeded.filter((entry) => entry.state === 'returned') : entries;
+    const notifyIds =
+      transition.press.order === 'sequential'
+        ? activeEntries.slice(0, 1).map((entry) => entry.userId)
+        : activeEntries.map((entry) => entry.userId);
     if (options.notify && !broadcast && notifyIds.length > 0) {
       await host.events.started(tx, record, {
         transitionName: transition.name,

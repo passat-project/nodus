@@ -43,6 +43,7 @@ import { ProjectCardSkeleton } from './project-card-skeleton.js';
 import { PROJECT_TAB_DEFS, ProjectTabsTrailing, projectViewTabDefs } from './project-tab-strip.js';
 import { ProjectViewTab } from './project-view-tab.js';
 import { isProjectParticipant } from './project-chat.js';
+import { useMarkProjectViewed } from '../api/mark-project-viewed.js';
 
 /**
  * Карточка проекта (#52, ADR-0009; раскладка — вердикт владельца 10.11.2026,
@@ -72,6 +73,7 @@ export function ProjectCard({
   const isMobile = useIsMobile();
   const { data: project, isLoading } = useProjectDetail(projectId);
   useReadEntityNotifications('project', projectId);
+  useMarkProjectViewed(projectId);
   const participant = project ? isProjectParticipant(project) : false;
   const { data: conversation } = useProjectConversation(projectId, participant);
   const { data: generalChat } = useProjectChatConversation(projectId, participant);

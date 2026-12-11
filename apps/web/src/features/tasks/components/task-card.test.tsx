@@ -26,6 +26,9 @@ vi.mock('../../../shared/chat/chat-queries.js', () => ({
 vi.mock('../../../shared/api/read-entity-notifications.js', () => ({
   useReadEntityNotifications: () => undefined,
 }));
+vi.mock('../api/mark-task-viewed.js', () => ({
+  useMarkTaskViewed: () => undefined,
+}));
 vi.mock('../../../app/shell/use-card-stack.js', () => ({
   useReplaceTopCard: () => vi.fn(),
 }));

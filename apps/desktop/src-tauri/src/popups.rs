@@ -819,51 +819,62 @@ pub fn popup_open(
     conversation_id: Option<String>,
     thread_root_id: Option<String>,
     letter_id: Option<String>,
+    task_id: Option<String>,
+    project_id: Option<String>,
     message_id: Option<String>,
 ) -> Result<(), String> {
-    // Цель — ровно одна (#618): письмо открывается событием open-letter,
-    // беседа — как раньше (трэд — окно трэда, #300).
+    // Цель — ровно одна: беседа, письмо (#618), задача или проект (#1416).
     let bad_thread = thread_root_id
         .as_deref()
         .is_some_and(|t| !bridge::is_valid_conversation(t));
     // Сообщение-причина клика (#1072): портал прыгает к нему; длина — как
     // у id попапа (у правок префикс «edit:» + uuid).
     let bad_message = message_id.as_deref().is_some_and(|m| m.len() > 200);
-    if bad_message {
+    if bad_message || bad_thread {
         return Err("invalid_payload".into());
     }
-    let letter = match (conversation_id.as_deref(), letter_id.as_deref()) {
-        (Some(c), None) => {
-            if !bridge::is_valid_conversation(c) {
-                return Err("invalid_payload".into());
-            }
-            None
+    enum OpenTarget<'a> {
+        Conversation(&'a str),
+        Letter(&'a str),
+        Task(&'a str),
+        Project(&'a str),
+    }
+    let target = match (
+        conversation_id.as_deref(),
+        letter_id.as_deref(),
+        task_id.as_deref(),
+        project_id.as_deref(),
+    ) {
+        (Some(c), None, None, None) if bridge::is_valid_conversation(c) => {
+            OpenTarget::Conversation(c)
         }
-        (None, Some(l)) => {
-            if !bridge::is_valid_conversation(l) {
-                return Err("invalid_payload".into());
-            }
-            Some(l.to_string())
-        }
-        // Ни цели, или сразу две — отказ (контракт: ровно одна).
-        (None, None) | (Some(_), Some(_)) => return Err("invalid_payload".into()),
+        (None, Some(l), None, None) if bridge::is_valid_conversation(l) => OpenTarget::Letter(l),
+        (None, None, Some(t), None) if bridge::is_valid_conversation(t) => OpenTarget::Task(t),
+        (None, None, None, Some(p)) if bridge::is_valid_conversation(p) => OpenTarget::Project(p),
+        _ => return Err("invalid_payload".into()),
     };
-    if bad_thread {
-        return Err("invalid_payload".into());
-    }
     crate::show_main(&app);
-    if let Some(letter_id) = letter {
-        bridge::push_to_portal(
+    match target {
+        OpenTarget::Letter(id) => bridge::push_to_portal(
             &app,
             "open-letter",
-            &serde_json::json!({ "letterId": letter_id }),
-        );
-    } else {
-        bridge::push_to_portal(
+            &serde_json::json!({ "letterId": id }),
+        ),
+        OpenTarget::Task(id) => bridge::push_to_portal(
+            &app,
+            "open-task",
+            &serde_json::json!({ "taskId": id }),
+        ),
+        OpenTarget::Project(id) => bridge::push_to_portal(
+            &app,
+            "open-project",
+            &serde_json::json!({ "projectId": id }),
+        ),
+        OpenTarget::Conversation(id) => bridge::push_to_portal(
             &app,
             "open-conversation",
-            &serde_json::json!({ "conversationId": conversation_id, "threadRootId": thread_root_id, "messageId": message_id }),
-        );
+            &serde_json::json!({ "conversationId": id, "threadRootId": thread_root_id, "messageId": message_id }),
+        ),
     }
     let _ = window.close();
     Ok(())
@@ -878,6 +889,8 @@ mod tests {
             id: id.into(),
             conversation_id: Some(conversation_id.into()),
             letter_id: None,
+            task_id: None,
+            project_id: None,
             thread_root_id: None,
             title: "Автор".into(),
             avatar_url: None,

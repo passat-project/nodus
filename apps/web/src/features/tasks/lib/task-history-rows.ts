@@ -74,6 +74,24 @@ export function actionHistoryRows(items: readonly TaskHistoryItem[]): ActionHist
         },
       ];
     }
+    // Правка закреплённого поля с причиной (#1416): причина видна в «Истории»,
+    // а не только в поповере замка (где хранится лишь последняя правка).
+    const lockReason =
+      typeof item.payload.lockReason === 'string' ? item.payload.lockReason.trim() : '';
+    if (
+      lockReason &&
+      (item.type === TASK_EVENTS.UPDATED || item.type === TASK_EVENTS.PARTICIPANTS_CHANGED)
+    ) {
+      const actor = item.actor?.displayName ?? '';
+      return [
+        {
+          id: item.id,
+          text: `${ui.tasks.historyLockedChange}: ${lockReason}`,
+          at: item.createdAt,
+          actor,
+        },
+      ];
+    }
     const via = viaHistoryRow(item);
     return via ? [via] : [];
   });

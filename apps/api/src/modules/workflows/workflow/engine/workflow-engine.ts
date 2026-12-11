@@ -1,5 +1,5 @@
 /* eslint-disable nodus-internal/max-lines-warn -- движок перехода и действия: порядок нажатия (окно → гейты → номера → статус → журнал → шаги #634) читается одним файлом */
-import { awaitingOf } from './awaiting-roles.js';
+import { awaitingOf, awaitingTargets } from './awaiting-roles.js';
 import { randomUUID } from 'node:crypto';
 
 import { Inject, Injectable, Optional } from '@nestjs/common';
@@ -355,12 +355,17 @@ export class WorkflowEngine implements WorkflowEnginePort {
       ...pick.reasons.map((r) => r.kind),
       ...(opts.extraOverriddenGates ?? []),
     ];
+    const nextAwaitingRoles = awaitingTargets(workflow, target.id, {
+      defaultActionRole: adapter.defaultActionRole,
+    }).roles;
     await adapter.applyStage(tx, entityId, targetStage, actor.id, {
       transitionId: pick.t.id,
       cause: 'transition',
       overriddenGates: allOverriddenGates,
       overrideReason: allOverriddenGates.length > 0 ? opts.reason?.trim() : undefined,
       ...(adminBypass ? { adminBypass: true } : {}),
+      ...(opts.automation !== undefined ? { automation: true } : {}),
+      ...(nextAwaitingRoles.length > 0 ? { awaitingRoles: nextAwaitingRoles } : {}),
       ...(opts.form?.pressReturnUserIds
         ? { pressReturnUserIds: opts.form.pressReturnUserIds }
         : {}),

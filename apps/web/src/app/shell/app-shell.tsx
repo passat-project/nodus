@@ -1,6 +1,5 @@
 import { Suspense, useCallback, useEffect } from 'react';
 import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
-import type { OpenLetterEvent } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 import { TooltipProvider } from '@nodus/ui/components/tooltip';
@@ -183,15 +182,8 @@ export function AppShell() {
   }, []);
   // (N) Nodus в заголовке вкладки (#124): сигнал фоновой вкладке.
   useUnreadTitle();
-  // Мост десктоп-оболочки (#254): попапы-ответы, deep link, видимость трея.
-  // Открытие письма из попапа (#618) — через стек карточек (app-слой);
-  // колбэк стабилен (useCallback): ре-бинд слушателей моста — только на
-  // монтировании, лишний shellReady/запрос проверки обновлений не летит.
-  const openLetterFromPopup = useCallback(
-    ({ letterId }: OpenLetterEvent) => openCard({ kind: 'letter', id: letterId }),
-    [openCard],
-  );
-  useDesktopBridge({ onOpenLetter: openLetterFromPopup });
+  // Мост десктоп-оболочки (#254, #618, #1416): попапы, deep link, видимость трея.
+  useDesktopBridge({ onOpenCard: openCard });
   // Плашка таймера оболочки (#1049): пуш состояния таймера/настроек/темы и
   // действия из плашки (pause/resume/stop/open-task/update-settings).
   useTimerWidgetBridge();

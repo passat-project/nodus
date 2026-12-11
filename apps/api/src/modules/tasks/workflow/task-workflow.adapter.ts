@@ -260,9 +260,15 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
           })
         ).slice(0, 200)
       : [];
+    // Держатели ролей кнопок нового статуса (#1416): для уведомления `task.stage_action`.
+    const roleActionUserIds =
+      meta.cause !== 'workflow_migration' && meta.awaitingRoles?.length
+        ? (await this.peopleOfRoles(tx, taskId, meta.awaitingRoles)).slice(0, 200)
+        : [];
     await this.mover.apply(tx, task, target, actorId, {
       ...meta,
       ...(deciderIds.length > 0 ? { deciderIds } : {}),
+      ...(roleActionUserIds.length > 0 ? { roleActionUserIds } : {}),
     });
     // Вход в стадию с коллективной кнопкой (#434): раунд и снимок состава
     // стартуют той же транзакцией, что и смена стадии; выход из такой стадии

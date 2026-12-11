@@ -1,8 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { ListTodo, Mail, MessageSquare } from 'lucide-react';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
-import { ui } from '@nodus/contracts';
-import { CountBadge } from '@nodus/ui/components/count-badge';
+import { ui, type UnreadBuckets } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useAssistantStore } from '../../features/assistant/model/assistant-store.js';
@@ -12,6 +11,7 @@ import { useModuleEnabled } from '../../shared/api/module-available.js';
 import { useTaskCounters } from '../../shared/api/tasks-counters.js';
 import { useAuthStore } from '../../shared/auth-store.js';
 import { useChatUnreadSummary } from '../../shared/chat/chat-queries.js';
+import { PriorityCountBadge, hasAnyUnread } from '../../shared/chat/priority-count-badge.js';
 import { BotIcon } from '../../shared/ui/bot-icon.js';
 import { PersonAvatarById } from '../../shared/ui/person-avatar.js';
 
@@ -93,7 +93,7 @@ export function MobileBottomNav() {
     label: string;
     icon: typeof ListTodo;
     active: boolean;
-    badge: number;
+    unread?: UnreadBuckets;
     visible: boolean;
   };
 
@@ -110,7 +110,7 @@ export function MobileBottomNav() {
           pathname.startsWith('/tasks/') ||
           pathname === '/projects' ||
           pathname.startsWith('/projects/')),
-      badge: taskCounters?.actionRequired ?? 0,
+      unread: taskCounters?.buckets,
       visible: tasksEnabled,
     },
     {
@@ -122,7 +122,7 @@ export function MobileBottomNav() {
         !assistantOpen &&
         !menuOpen &&
         (pathname === '/letters' || pathname.startsWith('/letters/')),
-      badge: letterCounters?.actionRequired ?? 0,
+      unread: letterCounters?.buckets,
       visible: lettersEnabled,
     },
   ].filter((item) => item.visible);
@@ -135,7 +135,7 @@ export function MobileBottomNav() {
       icon: MessageSquare,
       active:
         !assistantOpen && !menuOpen && (pathname === '/chat' || pathname.startsWith('/chat/')),
-      badge: (chatUnread?.total.important ?? 0) + (chatUnread?.total.normal ?? 0),
+      unread: chatUnread?.total,
       visible: chatEnabled,
     },
   ].filter((item) => item.visible);
@@ -168,13 +168,10 @@ export function MobileBottomNav() {
       >
         <span className="relative flex size-7 items-center justify-center">
           <Icon aria-hidden className="size-[26px]" strokeWidth={item.active ? 2.1 : 1.8} />
-          {item.badge > 0 ? (
-            <CountBadge
-              count={item.badge}
-              tone="danger"
+          {hasAnyUnread(item.unread) ? (
+            <PriorityCountBadge
+              unread={item.unread}
               size="xs"
-              aria-label={`${item.label}: ${item.badge}`}
-              data-mobile-nav-count=""
               className="absolute top-0 left-full ml-px"
             />
           ) : null}

@@ -124,6 +124,13 @@ const projectSystemFields: DataTableField<ProjectListItem>[] = [
       <>
         <ProjectIdentityIcon color={project.color} />
         <span className="truncate text-sm font-medium">{project.name}</span>
+        {project.requiresMyAction ? (
+          <span
+            className="size-2 shrink-0 rounded-full bg-primary"
+            title={ui.projects.summaryAttention}
+            aria-label={ui.projects.summaryAttention}
+          />
+        ) : null}
         {project.visibility === 'secret' ? (
           <span
             className="flex shrink-0 items-center text-muted-foreground"

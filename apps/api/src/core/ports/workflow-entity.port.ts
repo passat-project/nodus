@@ -117,6 +117,9 @@ export interface WorkflowActorSubject {
   /** Актор — действующий участник открытого раунда сбора текущей стадии
    *  (`waiting | pressed | returned`, #464): для условия `press_participant`. */
   inOpenPress?: boolean;
+  /** Переходы, выполняемые автоматикой (например, авто-вехи схемы проекта, #1416):
+   *  исключаются из расчёта держателей ручных кнопок `awaitingOf`. */
+  excludeAwaitingTransitionIds?: ReadonlySet<string>;
   facts: WorkflowGateFacts;
 }
 
@@ -149,6 +152,10 @@ export interface WorkflowStageChangeMeta {
   wasDeciderOfTransition?: boolean;
   /** Решающие нового статуса (#433): payload `task.stage_changed`. */
   deciderIds?: readonly string[];
+  /** Роли кнопок-«действий» нового статуса (#1416): для уведомления нового держателя шага. */
+  awaitingRoles?: readonly string[];
+  /** Сотрудники ролей нового статуса (#1416): payload `task.stage_changed`. */
+  roleActionUserIds?: readonly string[];
   /** Возврат в статус с коллективной кнопкой (#434, В2): кого вернуть. */
   pressReturnUserIds?: readonly string[];
   /** Строка общего журнала (#380): блок в чате пишется только с ней. */
@@ -177,6 +184,8 @@ export interface WorkflowStageChangeMeta {
   fieldChanges?: Readonly<Record<string, { from: unknown; to: unknown }>>;
   /** Переход выполнен в обход условий «кто» по администраторскому праву (`bypassConditions`, #856). */
   adminBypass?: boolean;
+  /** Переход выполнен автоматикой (авто-веха схемы или правило, #1416), не ручным нажатием. */
+  automation?: boolean;
 }
 
 /** Что применило окно перехода (#380): дифф полей, запись времени, ревизия

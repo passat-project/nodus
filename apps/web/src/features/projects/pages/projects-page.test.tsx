@@ -39,6 +39,11 @@ vi.mock('../api/projects-api.js', () => ({
 vi.mock('../api/portfolio-counts.js', () => ({
   useProjectPortfolioCounts: mocks.counts,
 }));
+vi.mock('../../../shared/api/projects-counters.js', () => ({
+  useProjectCounters: () => ({
+    data: { actionRequired: 2, buckets: { urgent: 0, important: 1, normal: 1, quiet: 0 } },
+  }),
+}));
 vi.mock('../api/project-catalog-mutations.js', () => ({
   useCreateProjectGroup: () => ({ mutate: mocks.createGroup }),
   useRenameProjectGroup: () => ({ mutate: mocks.renameGroup }),
@@ -179,15 +184,13 @@ describe('журнал «Проекты»: кнопка «Портфели» (#5
     await waitFor(() => expect(lastFilters().portfolioId).toBe('none'));
   });
 
-  it('режим «Мои»: счётчики по моему участию и подпись «Мои проекты»', async () => {
+  it('переключателя «Все / Мои» нет в шапке, а кнопка «Требует внимания» включает actionRequired (#1416)', async () => {
     render(<ProjectsPage />);
 
-    fireEvent.click(screen.getByRole('radio', { name: ui.projects.scopeMine }));
+    expect(screen.queryByRole('radio', { name: ui.projects.scopeMine })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Требует внимания/ }));
 
-    await waitFor(() => expect(mocks.counts).toHaveBeenLastCalledWith('mine'));
-    openFolders();
-    expect(screen.getByText(ui.projects.portfolioMyProjects)).toBeTruthy();
-    expect(lastFilters().scope).toBe('mine');
+    await waitFor(() => expect(lastFilters().actionRequired).toBe(true));
   });
 
   it('«Создать» из папки предзаполняет портфель, из «Все проекты» — нет', async () => {

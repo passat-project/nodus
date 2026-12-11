@@ -67,6 +67,9 @@ export const notificationsStrings = {
     'letter.send_failed': 'Исходящее не отправлено',
     step_notice: 'Уведомление по записи',
     rule_disabled: 'Правило отключено',
+    'task.stage_action': 'Ждёт вашего действия',
+    'project.action_required': 'Проект ждёт вашего действия',
+    'project.stage_changed': 'Стадия проекта изменена',
   } satisfies Record<NotificationKind, string>,
   /** Заголовок окна Центра уведомлений (#1199). */
   centerTitle: 'Уведомления',

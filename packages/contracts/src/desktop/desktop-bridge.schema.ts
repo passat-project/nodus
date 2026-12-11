@@ -57,8 +57,8 @@ export const downloadProgressEventSchema = z.object({
 export type DownloadProgressEvent = z.infer<typeof downloadProgressEventSchema>;
 
 /** Запрос оболочке показать попап уведомления (стек право-низ, ADR-0019 п.4).
- *  Цель попапа — ровно ОДНА: беседа (сообщение чата) или письмо (#618:
- *  «Поступило письмо» канцелярии); клик открывает источник в портале. */
+ *  Цель попапа — ровно ОДНА: беседа, письмо (#618), задача или проект (#1416);
+ *  клик открывает источник в портале. */
 export const popupPayloadSchema = z
   .object({
     /** Ключ дедупликации: id сообщения или уведомления журнала. */
@@ -67,6 +67,10 @@ export const popupPayloadSchema = z
     conversationId: z.string().uuid().nullable().optional(),
     /** Письмо («Поступило письмо»): клик открывает карточку письма (#618). */
     letterId: z.string().uuid().nullable().optional(),
+    /** Задача (уведомление по задаче): клик открывает карточку задачи (#1416). */
+    taskId: z.string().uuid().nullable().optional(),
+    /** Проект (уведомление по проекту): клик открывает карточку проекта (#1416). */
+    projectId: z.string().uuid().nullable().optional(),
     /** Попап об ответе в трэде — корень трэда; клик раскрывает окно трэда (#300). */
     threadRootId: z.string().uuid().nullable().optional(),
     /** Заголовок попапа: имя автора или название беседы. */
@@ -85,10 +89,13 @@ export const popupPayloadSchema = z
     /** Разрешён ли быстрый ответ из попапа (только личные/групповые беседы). */
     canReply: z.boolean(),
   })
-  .refine((p) => [p.conversationId, p.letterId].filter(Boolean).length === 1, {
-    message: 'цель попапа ровно одна: conversationId или letterId',
-    path: ['conversationId'],
-  });
+  .refine(
+    (p) => [p.conversationId, p.letterId, p.taskId, p.projectId].filter(Boolean).length === 1,
+    {
+      message: 'цель попапа ровно одна: conversationId, letterId, taskId или projectId',
+      path: ['conversationId'],
+    },
+  );
 export type PopupPayload = z.infer<typeof popupPayloadSchema>;
 
 /** Причины решения гейта попапов (#811) — закрытый список: оболочка пишет их
@@ -229,6 +236,18 @@ export const openLetterEventSchema = z.object({
 });
 export type OpenLetterEvent = z.infer<typeof openLetterEventSchema>;
 
+/** Событие «оболочка → веб»: открыть задачу (клик по попапу задачи, #1416). */
+export const openTaskEventSchema = z.object({
+  taskId: z.string().uuid(),
+});
+export type OpenTaskEvent = z.infer<typeof openTaskEventSchema>;
+
+/** Событие «оболочка → веб»: открыть проект (клик по попапу проекта, #1416). */
+export const openProjectEventSchema = z.object({
+  projectId: z.string().uuid(),
+});
+export type OpenProjectEvent = z.infer<typeof openProjectEventSchema>;
+
 /** Событие «оболочка → веб»: открыть адрес портала — путь с запросом
  *  (`/chat/<id>?message=…`, `/tasks?cards=task:<id>`): deep link
  *  `nodus://open?url=<адрес портала>` из другой программы (#1126). Оболочка
@@ -296,6 +315,8 @@ export const DESKTOP_BRIDGE_EVENTS = {
   popupReply: 'popup-reply',
   openConversation: 'open-conversation',
   openLetter: 'open-letter',
+  openTask: 'open-task',
+  openProject: 'open-project',
   shellVisibility: 'shell-visibility',
   shellFocus: 'shell-focus',
   /** Активность на уровне всего ПК и блокировка экрана (#1316): payload —

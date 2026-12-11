@@ -172,3 +172,61 @@ export function asProjectRecord(raw: unknown): Record<string, unknown> {
     ? (raw as Record<string, unknown>)
     : {};
 }
+
+/** Извлекает UUID помощников из JSONB-поля `assistantIds`. */
+export function asAssistantIds(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string') : [];
+}
+
+/** Собирает payload события `project.stage_changed` (#856, #1416). */
+export function buildProjectStageChangedPayload(params: {
+  projectId: string;
+  prev: Pick<ProjectRow, 'stageId' | 'systemState'>;
+  next: Pick<ProjectRow, 'typeId' | 'workflowId' | 'name' | 'managerId' | 'assistantIds'>;
+  target: { id: string; name: string; systemState: string; outcome?: string | null };
+  meta: {
+    transitionId: string | null;
+    transitionName?: string;
+    fromStageName?: string;
+    cause: string;
+    recordId?: string;
+    comment?: string;
+    commentLabel?: string;
+    overriddenGates?: string[];
+    overrideReason?: string;
+    adminBypass?: boolean;
+    automation?: boolean;
+  };
+  awaitingUserIds?: string[];
+  audience: string[];
+}): Record<string, unknown> {
+  const { projectId, prev, next, target, meta, awaitingUserIds, audience } = params;
+  const overridden = meta.overriddenGates?.length ? meta.overriddenGates : undefined;
+  return {
+    projectId,
+    typeId: next.typeId,
+    workflowId: next.workflowId,
+    projectName: next.name,
+    managerId: next.managerId,
+    assistantIds: asAssistantIds(next.assistantIds),
+    ...(awaitingUserIds !== undefined ? { awaitingUserIds } : {}),
+    ...(meta.automation ? { automation: true } : {}),
+    fromStageId: prev.stageId,
+    ...(meta.fromStageName ? { fromStageName: meta.fromStageName.slice(0, 60) } : {}),
+    toStageId: target.id,
+    toStageName: target.name.slice(0, 60),
+    fromSystemState: prev.systemState,
+    toSystemState: target.systemState,
+    toStageOutcome: target.outcome ?? null,
+    transitionId: meta.transitionId,
+    ...(meta.transitionName ? { transitionName: meta.transitionName.slice(0, 60) } : {}),
+    cause: meta.cause,
+    ...(meta.recordId ? { recordId: meta.recordId } : {}),
+    ...(meta.comment ? { comment: meta.comment.slice(0, 2000) } : {}),
+    ...(meta.commentLabel ? { commentLabel: meta.commentLabel.slice(0, 60) } : {}),
+    ...(overridden ? { overriddenGates: overridden } : {}),
+    ...(meta.overrideReason ? { overrideReason: meta.overrideReason.slice(0, 500) } : {}),
+    ...(meta.adminBypass ? { adminBypass: true } : {}),
+    audience,
+  };
+}

@@ -60,17 +60,21 @@ export function TopBar() {
   // Подписка на список активных модулей: включение/выключение флагов (I10)
   // обновляет состав вкладок топбара (`absences`, `kb`, `registries`, `ai`).
   useAuthStore((s) => s.user?.modules);
-  /** Счётчик вкладки: мессенджер (#456 — по бакетам) и «Новые» корреспонденции (#465). */
-  const tabCount = (moduleId: string | undefined, tabId: string): number => {
-    if (moduleId === 'letters' && tabId === 'new') return letterCounters?.newIncoming ?? 0;
-    return 0;
-  };
+  /** Единый 4-уровневый счётчик вкладки топбара для Мессенджера (#456) и Корреспонденции (#1416). */
   const tabUnread = (moduleId: string | undefined, tabId: string) => {
-    if (moduleId !== 'chat' || !unread) return undefined;
-    if (tabId === 'chats') return unread.chats;
-    if (tabId === 'projects') return unread.projects;
-    if (tabId === 'tasks') return unread.tasks;
-    if (tabId === 'letters') return unread.letters;
+    if (moduleId === 'chat' && unread) {
+      if (tabId === 'chats') return unread.chats;
+      if (tabId === 'projects') return unread.projects;
+      if (tabId === 'tasks') return unread.tasks;
+      if (tabId === 'letters') return unread.letters;
+      return undefined;
+    }
+    if (moduleId === 'letters' && letterCounters) {
+      if (tabId === 'new') return letterCounters.newBuckets;
+      if (tabId === 'incoming') return letterCounters.incomingBuckets;
+      if (tabId === 'outgoing') return letterCounters.outgoingBuckets;
+      return undefined;
+    }
     return undefined;
   };
 
@@ -95,10 +99,12 @@ export function TopBar() {
   const unreadKey = unread
     ? `${unread.chats.urgent}:${unread.chats.important}:${unread.chats.normal}:${unread.chats.quiet}|${unread.projects.urgent}:${unread.projects.important}:${unread.projects.normal}:${unread.projects.quiet}|${unread.tasks.urgent}:${unread.tasks.important}:${unread.tasks.normal}:${unread.tasks.quiet}|${unread.letters.urgent}:${unread.letters.important}:${unread.letters.normal}:${unread.letters.quiet}`
     : '';
-  const newIncomingLetters = letterCounters?.newIncoming ?? 0;
+  const lettersBucketsKey = letterCounters
+    ? `${letterCounters.newBuckets.important}:${letterCounters.newBuckets.normal}|${letterCounters.incomingBuckets.important}:${letterCounters.incomingBuckets.normal}:${letterCounters.incomingBuckets.quiet}|${letterCounters.outgoingBuckets.important}:${letterCounters.outgoingBuckets.normal}:${letterCounters.outgoingBuckets.quiet}`
+    : '';
   useLayoutEffect(() => {
     window.dispatchEvent(new Event(CIRCUIT_REMEASURE));
-  }, [activeTabId, module?.id, unreadKey, newIncomingLetters]);
+  }, [activeTabId, module?.id, unreadKey, lettersBucketsKey]);
 
   // Фон НЕ красим: топбар живёт ВНУТРИ мягкой рамы и наследует её «лист» —
   // собственная заливка bg-background прятала верхнюю ступень рамы
@@ -142,10 +148,7 @@ export function TopBar() {
                 <span data-tab-label className="whitespace-nowrap">
                   {tab.label}
                 </span>
-                <TabUnreadBadge
-                  count={tabCount(module?.id, tab.id)}
-                  unread={tabUnread(module?.id, tab.id)}
-                />
+                <TabUnreadBadge unread={tabUnread(module?.id, tab.id)} />
               </Link>
             );
             // ПКМ по моно-вкладке — пункт «Открыть в новой вкладке»; в

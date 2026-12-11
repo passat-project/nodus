@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
-import { ui, type TaskListMode } from '@nodus/contracts';
+import { ui, type TaskListMode, type TaskRoleBuckets } from '@nodus/contracts';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { PriorityCountBadge, hasAnyUnread } from '../../../shared/chat/priority-count-badge.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { AdaptiveSheet } from '../../../shared/ui/adaptive-sheet.js';
 
@@ -20,11 +21,14 @@ const MY_ROLES: readonly MyTaskRole[] = ['assignee', 'creator', 'coexecutor', 'o
 export function TaskModeSwitch({
   mode,
   role,
+  byRole,
   onChangeMode,
   onChangeRole,
 }: {
   mode: TaskListMode;
   role?: MyTaskRole;
+  /** Раздельные 4-уровневые счётчики по ролям («Делаю» / «Поручил» / «Помогаю» / «Наблюдаю», #1416). */
+  byRole?: TaskRoleBuckets;
   onChangeMode: (next: TaskListMode) => void;
   onChangeRole: (next: MyTaskRole | undefined) => void;
 }) {
@@ -100,6 +104,9 @@ export function TaskModeSwitch({
                   )}
                 >
                   <span className="flex-1">{ui.tasks.myRoles[item]}</span>
+                  {hasAnyUnread(byRole?.[item]) ? (
+                    <PriorityCountBadge unread={byRole?.[item]} size="xs" />
+                  ) : null}
                   {active ? <Check className="size-4 shrink-0 text-primary" /> : null}
                 </button>
               );
@@ -183,6 +190,9 @@ export function TaskModeSwitch({
               )}
             >
               <span className="flex-1 leading-none pt-px">{ui.tasks.myRoles[item]}</span>
+              {hasAnyUnread(byRole?.[item]) ? (
+                <PriorityCountBadge unread={byRole?.[item]} size="xs" />
+              ) : null}
               <span className="flex size-3.5 shrink-0 items-center justify-center">
                 {active ? <Check className="size-3.5 text-primary" /> : null}
               </span>

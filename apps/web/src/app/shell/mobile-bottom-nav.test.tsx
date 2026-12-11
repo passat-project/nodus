@@ -17,11 +17,22 @@ vi.mock('../../shared/api/module-available.js', () => ({
 }));
 
 vi.mock('../../shared/api/tasks-counters.js', () => ({
-  useTaskCounters: () => ({ data: { actionRequired: 3 } }),
+  useTaskCounters: () => ({
+    data: {
+      actionRequired: 3,
+      overdue: 0,
+      buckets: { urgent: 0, important: 0, normal: 3, quiet: 0 },
+    },
+  }),
 }));
 
 vi.mock('../../shared/api/letters-counters.js', () => ({
-  useLetterCounters: () => ({ data: { actionRequired: 120 } }),
+  useLetterCounters: () => ({
+    data: {
+      actionRequired: 120,
+      buckets: { urgent: 0, important: 120, normal: 0, quiet: 0 },
+    },
+  }),
 }));
 
 vi.mock('../../shared/chat/chat-queries.js', () => ({
@@ -80,7 +91,8 @@ describe('MobileBottomNav', () => {
     expect(buttons[2]?.textContent).toContain(ui.mobile.nav.nodus);
     expect(screen.getByText('3')).toBeTruthy();
     expect(screen.getByText('99+')).toBeTruthy();
-    expect(screen.getByText('5')).toBeTruthy();
+    // Старший приоритет чата — important: 2 (PriorityCountBadge показывает только старший уровень).
+    expect(screen.getByText('2')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: ui.mobile.nav.nodus }));
     expect(mockSetAssistantOpen).toHaveBeenCalledWith(true);

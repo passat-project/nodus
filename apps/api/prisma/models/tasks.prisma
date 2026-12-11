@@ -83,6 +83,8 @@ model Task {
   recordOrigin  RecordOrigin?
   /// Держатели «Моих действий» (#438, ADR-0026 п.2): проекция движка «Процессы».
   actionHolders TaskActionHolder[]
+  /// Личные просмотры задачи (#1416): для серой точки наблюдателя.
+  views         TaskView[]
 
   @@index([source, sourceId])
   @@index([stageId, stageOrder, id])
@@ -136,6 +138,20 @@ model TaskActionHolder {
   @@id([taskId, userId])
   @@index([userId, taskId])
   @@map("task_action_holders")
+}
+
+/// Личный признак «просмотрено» у задачи (#1416): нужен для серой точки
+/// наблюдателя — гаснет, когда сотрудник открыл карточку задачи.
+model TaskView {
+  taskId   String   @map("task_id") @db.Uuid
+  userId   String   @map("user_id") @db.Uuid
+  viewedAt DateTime @default(now()) @map("viewed_at") @db.Timestamptz()
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, userId])
+  @@index([userId])
+  @@map("task_views")
 }
 
 /// Происхождение задачи, созданной шагом кнопки или правила (#436, ADR-0037

@@ -1,0 +1,169 @@
+import { Injectable } from '@nestjs/common';
+import type { ProjectCounters, UnreadBuckets } from '@nodus/contracts';
+
+import { PrismaService } from '../../../core/database/prisma.service.js';
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { Prisma } from '../../../generated/prisma/client.js';
+
+interface ProjectCountersRow {
+  action_required: number;
+  important: number;
+  normal: number;
+  quiet: number;
+}
+
+function bucketsOf(important: number, normal: number, quiet: number): UnreadBuckets {
+  return {
+    urgent: 0,
+    important: Number(important ?? 0),
+    normal: Number(normal ?? 0),
+    quiet: Number(quiet ?? 0),
+  };
+}
+
+/**
+ * Проекция держателей ручной кнопки маршрута проекта (`project_action_holders`)
+ * и просмотров (`project_views`) для счётчиков и фильтра «Требует внимания» (#1416).
+ */
+@Injectable()
+export class ProjectHoldersRepository {
+  constructor(private readonly prisma: PrismaService) {}
+
+  /** Идемпотентная замена набора держателей проекта в транзакции. */
+  async replaceHolders(
+    tx: TransactionClient,
+    projectId: string,
+    userIds: readonly string[],
+  ): Promise<{ added: string[]; removed: string[] }> {
+    const desired = [...new Set(userIds)];
+    const desiredSet = new Set(desired);
+    const existing = await tx.projectActionHolder.findMany({
+      where: { projectId },
+      select: { userId: true },
+    });
+    const current = new Set(existing.map((row) => row.userId));
+    const removed = [...current].filter((userId) => !desiredSet.has(userId));
+    const added = desired.filter((userId) => !current.has(userId));
+    if (removed.length > 0) {
+      await tx.projectActionHolder.deleteMany({
+        where: { projectId, userId: { in: removed } },
+      });
+    }
+    if (added.length > 0) {
+      await tx.projectActionHolder.createMany({
+        data: added.map((userId) => ({ projectId, userId })),
+        skipDuplicates: true,
+      });
+    }
+    return { added, removed };
+  }
+
+  /** Какие из переданных проектов сейчас ждут ручной кнопки данного сотрудника. */
+  async heldProjectIds(userId: string, projectIds: readonly string[]): Promise<Set<string>> {
+    if (projectIds.length === 0) return new Set();
+    const rows = await this.prisma.projectActionHolder.findMany({
+      where: { userId, projectId: { in: [...projectIds] } },
+      select: { projectId: true },
+    });
+    return new Set(rows.map((row) => row.projectId));
+  }
+
+  /** Все активные проекты маршрута для фонового пересчёта при публикации. */
+  liveByWorkflowPage(
+    workflowId: string,
+    afterId: string | null,
+    limit: number,
+  ): Promise<{ id: string }[]> {
+    return this.prisma.project.findMany({
+      where: { workflowId, archivedAt: null, ...(afterId ? { id: { gt: afterId } } : {}) },
+      orderBy: { id: 'asc' },
+      take: limit,
+      select: { id: true },
+    });
+  }
+
+  /** Все проекты, где сотрудник числится держателем (для очистки при деактивации). */
+  async projectIdsByUser(userId: string): Promise<string[]> {
+    const rows = await this.prisma.projectActionHolder.findMany({
+      where: { userId },
+      select: { projectId: true },
+    });
+    return rows.map((row) => row.projectId);
+  }
+
+  /**
+   * 4-уровневая сводка счётчиков раздела «Проекты» одним SQL-запросом (#1416):
+   * - `important` (красный): ручная кнопка маршрута ждёт дольше `staleCutoff`;
+   * - `normal` (серый): ручная кнопка маршрута ждёт в срок;
+   * - `quiet` (точка): руководитель/помощник, стадия сменилась автоматически
+   *   (`last_stage_change_via = 'automation'`), проект не открывался после смены.
+   */
+  async countSummary(
+    userId: string,
+    myProjectIds: readonly string[],
+    seeAll: boolean,
+    staleCutoff: Date,
+  ): Promise<ProjectCounters> {
+    const visibilitySql = seeAll
+      ? Prisma.sql`TRUE`
+      : myProjectIds.length > 0
+        ? Prisma.sql`(p.visibility = 'open' OR p.id = ANY(ARRAY[${Prisma.join(
+            myProjectIds.map((id) => Prisma.sql`${id}::uuid`),
+            ', ',
+          )}]::uuid[]))`
+        : Prisma.sql`(p.visibility = 'open')`;
+
+    const rows = await this.prisma.$queryRaw<ProjectCountersRow[]>`
+      WITH scoped AS (
+        SELECT
+          p.id,
+          p.state_changed_at,
+          p.last_stage_change_via,
+          EXISTS (
+            SELECT 1 FROM project_action_holders h
+            WHERE h.project_id = p.id AND h.user_id = ${userId}::uuid
+          ) AS is_holder,
+          (
+            p.manager_id = ${userId}::uuid
+            OR p.assistant_ids @> jsonb_build_array(${userId}::text)
+          ) AS is_mgmt,
+          NOT EXISTS (
+            SELECT 1 FROM project_views pv
+            WHERE pv.project_id = p.id
+              AND pv.user_id = ${userId}::uuid
+              AND pv.viewed_at >= p.state_changed_at
+          ) AS is_unseen
+        FROM projects p
+        WHERE p.archived_at IS NULL
+          AND p.system_state <> 'closed'
+          AND ${visibilitySql}
+      )
+      SELECT
+        COUNT(*) FILTER (WHERE is_holder)::int AS action_required,
+        COUNT(*) FILTER (WHERE is_holder AND state_changed_at <= ${staleCutoff})::int AS important,
+        COUNT(*) FILTER (WHERE is_holder AND state_changed_at > ${staleCutoff})::int AS normal,
+        COUNT(*) FILTER (
+          WHERE NOT is_holder
+            AND is_mgmt
+            AND last_stage_change_via = 'automation'
+            AND is_unseen
+        )::int AS quiet
+      FROM scoped
+    `;
+    const row = rows[0];
+    return {
+      actionRequired: Number(row?.action_required ?? 0),
+      buckets: bucketsOf(row?.important ?? 0, row?.normal ?? 0, row?.quiet ?? 0),
+    };
+  }
+
+  /** Фиксирует время последнего просмотра проекта (гасит серую точку автосмены). */
+  async markViewed(projectId: string, userId: string): Promise<void> {
+    const now = new Date();
+    await this.prisma.projectView.upsert({
+      where: { projectId_userId: { projectId, userId } },
+      create: { projectId, userId, viewedAt: now },
+      update: { viewedAt: now },
+    });
+  }
+}

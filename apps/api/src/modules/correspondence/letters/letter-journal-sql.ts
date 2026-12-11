@@ -7,6 +7,8 @@ import { Prisma } from '../../../generated/prisma/client.js';
 export interface LetterJournalStages {
   /** Стадии очереди канцелярии для исходящих (`on_registration`, `ready_to_send`). */
   registrarStageIds: string[];
+  /** Стадии исходящего «Готово к отправке» (`ready_to_send`) — для порога застоя (#1416). */
+  readyToSendStageIds: string[];
   /** Стадии «Ждёт закрытия» (`awaiting_close`). */
   awaitingCloseStageIds: string[];
   /** Активные рабочие стадии входящего для пресета «Не отвечено» (кроме ознакомления). */
@@ -16,11 +18,15 @@ export interface LetterJournalStages {
 /** Извлекает ключевые множества stage_id из живых стадий писем одним проходом. */
 export function extractJournalStages(flags: readonly CatalogStageFlag[]): LetterJournalStages {
   const registrarStageIds: string[] = [];
+  const readyToSendStageIds: string[] = [];
   const awaitingCloseStageIds: string[] = [];
   const unansweredStageIds: string[] = [];
   for (const stage of flags) {
     if (stage.code === 'on_registration' || stage.code === 'ready_to_send') {
       registrarStageIds.push(stage.id);
+    }
+    if (stage.code === 'ready_to_send') {
+      readyToSendStageIds.push(stage.id);
     }
     if (stage.code === 'awaiting_close') {
       awaitingCloseStageIds.push(stage.id);
@@ -29,7 +35,7 @@ export function extractJournalStages(flags: readonly CatalogStageFlag[]): Letter
       unansweredStageIds.push(stage.id);
     }
   }
-  return { registrarStageIds, awaitingCloseStageIds, unansweredStageIds };
+  return { registrarStageIds, readyToSendStageIds, awaitingCloseStageIds, unansweredStageIds };
 }
 
 /** Преобразует непустой массив UUID в SQL-массив `ARRAY[...]::uuid[]`. */

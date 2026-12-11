@@ -39,6 +39,7 @@ import { TaskCardDataPanel } from './task-card-data-panel.js';
 import { TaskCardSideTabs, useTaskCardSourceTabs } from './task-card-side-tabs.js';
 import { TaskCardSkeleton } from './task-card-skeleton.js';
 import { MobileTaskCard } from './mobile-task-card.js';
+import { useMarkTaskViewed } from '../api/mark-task-viewed.js';
 // Побочный эффект: регистрация превью ссылки на задачу в чате (#645).
 import './task-link-preview.js';
 
@@ -59,6 +60,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
   const { data: task, isLoading, error } = useTaskDetail(taskId);
   const { data: relationsPage } = useTaskRelations(taskId);
   useReadEntityNotifications('task', taskId);
+  useMarkTaskViewed(taskId);
   const { data: conversation } = useTaskConversation(taskId);
   const { tabs, openFile, closeFile, activateTab } = useTaskTabs(taskId);
   const {

@@ -27,6 +27,8 @@ export function useMarkLetterViewed(id: string) {
             mapLetterInPages(data, id, (letter) => ({ ...letter, viewed: true })),
           );
         }
+        // Гасим серую точку на вкладке и рейке «Корреспонденция» (#1416).
+        void queryClient.invalidateQueries({ queryKey: lettersKeys.counters() });
       })
       .catch(() => {});
     return () => {

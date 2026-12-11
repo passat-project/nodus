@@ -166,3 +166,11 @@ INTERNAL_ERROR      # непредвиденное (без деталей нар
 - **Список задач, роль решающего (#433):** `GET /tasks?role=decider` —
   серверный срез «Ждут моего решения» (scope принудительно `all`); остальные
   значения `role` (`assignee`/`creator`/`coexecutor`/`observer`) — как раньше.
+
+### Единые счётчики портала и передачи хода (#1416)
+
+- **Пороги**: `COUNTER_THRESHOLDS` в `@nodus/contracts` (`staleHours: 24`, `deadlineWarningWorkdays: 1` по Пн–Пт в поясе компании).
+- **Задачи**: `GET /tasks/counters` возвращает `{ actionRequired, overdue, byRole, buckets }`; `POST /tasks/:id/view` — идемпотентная отметка личного просмотра задачи (204, для гашения точки наблюдателя `task_views`, без аудита).
+- **Корреспонденция**: `GET /letters/counters` возвращает 4-уровневые бакеты `buckets`, `newBuckets`, `incomingBuckets`, `outgoingBuckets` и `overdue`; `POST /letters/:id/view` — идемпотентный `upsert` в `letter_views`.
+- **Проекты**: `GET /projects/counters` возвращает `{ actionRequired, buckets }`; `POST /projects/:id/view` — идемпотентная отметка личного просмотра (`project_views`, 204); `GET /projects?actionRequired=true` — срез проектов с ожидаемым ручным действием (поле `requiresMyAction` на строке списка).
+- **События проектов**: `project.stage_changed` расширен полями `automation`, `projectName`, `managerId`, `assistantIds`, `awaitingUserIds`; добавлено событие `project.holders_changed` (realtime-инвалидация счётчиков проектов при смене держателей или ручного действия).

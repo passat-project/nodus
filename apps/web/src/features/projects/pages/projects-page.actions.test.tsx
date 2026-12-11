@@ -40,6 +40,9 @@ vi.mock('../api/projects-api.js', () => ({
 vi.mock('../api/portfolio-counts.js', () => ({
   useProjectPortfolioCounts: mocks.counts,
 }));
+vi.mock('../../../shared/api/projects-counters.js', () => ({
+  useProjectCounters: () => ({ data: undefined }),
+}));
 vi.mock('../api/project-catalog-mutations.js', () => ({
   useCreateProjectGroup: () => ({ mutate: mocks.createGroup }),
   useRenameProjectGroup: () => ({ mutate: mocks.renameGroup }),

@@ -74,16 +74,22 @@ export function taskNotices(type: string, p: Payload, actorId: string | null): T
         add(str(p.creatorId), 'task.awaiting_approval');
       }
       if (!isOpenState(from) && isOpenState(to)) add(str(p.assigneeId), 'task.returned');
+      // Держатели кнопок нового статуса по условию `role_in` (#1416):
+      // добавляются последними, чтобы не перебивать более точный kind выше.
+      for (const id of ids(p.roleActionUserIds)) add(id, 'task.stage_action');
       break;
     }
     case 'task.updated': {
-      // Смена срока (#996): только фактическая правка — пустое сохранение
-      // карточки приходит как `fields: ['deadline']` без маркера.
+      // Смена срока (#996, #1416): только фактическая правка — пустое сохранение
+      // карточки приходит как `fields: ['deadline']` без маркера. Если срок
+      // менялся под замком с причиной (`lockReason`), включаем её в превью.
       if (p.deadlineChanged !== true) break;
       const deadline = str(p.deadline);
-      const preview = `${label} · ${
+      const lockReason = str(p.lockReason)?.trim();
+      const basePreview = `${label} · ${
         deadline ? `до ${companyDateTimeRu(new Date(deadline))}` : 'срок снят'
       }`;
+      const preview = lockReason ? `${basePreview} · ${lockReason}` : basePreview;
       add(str(p.assigneeId), 'task.deadline_changed', preview);
       add(str(p.creatorId), 'task.deadline_changed', preview);
       // Наблюдатели — без уведомлений (их канал — чат задачи), поэтому

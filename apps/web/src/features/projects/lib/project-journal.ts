@@ -41,6 +41,8 @@ export interface ProjectJournalFilters {
   memberId?: string;
   /** Проекты заказчика (вкладка «Проекты» карточки контрагента). */
   clientId?: string;
+  /** Только проекты, ожидающие ручной кнопки маршрута от текущего пользователя (#1416). */
+  actionRequired?: boolean;
 }
 
 /** Соответствие id колонки таблицы `projects.list` полю серверной сортировки (#856). */
@@ -81,6 +83,7 @@ export function projectJournalParams(
     portfolioId: filters.portfolioId,
     memberId: filters.memberId,
     clientId: filters.clientId,
+    actionRequired: filters.actionRequired ? 'true' : undefined,
   };
 }
 
@@ -126,5 +129,6 @@ export function matchesProjectFilters(
   const role = primaryProjectRole(project.myMembership);
   if (filters.role && role !== filters.role) return false;
   if (filters.scope === 'mine' && role === null) return false;
+  if (filters.actionRequired && !project.requiresMyAction) return false;
   return true;
 }

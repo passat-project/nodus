@@ -17,6 +17,8 @@ import { api } from '../api-client.js';
  */
 export const projectsKeys = {
   all: ['projects'] as const,
+  /** Счётчики раздела «Проекты» для левой рейки (#1416). */
+  counters: () => [...projectsKeys.all, 'counters'] as const,
   /** Полный видимый справочник для пикеров/фильтров (не журнал). */
   options: () => [...projectsKeys.all, 'options'] as const,
   types: (includeArchived = false) => [...projectsKeys.all, 'types', includeArchived] as const,

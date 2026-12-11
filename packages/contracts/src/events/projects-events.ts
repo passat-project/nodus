@@ -63,6 +63,8 @@ export const PROJECT_EVENTS = {
   COMPOSITION_CREATED: 'project.composition_created',
   /** Сработала связь/веха схемы проекта или исполнитель роли не найден (#38): в историю. */
   SCHEME_TRIGGERED: 'project.scheme_triggered',
+  /** Пересчёт держателей ручной кнопки маршрута проекта (#1416): живые счётчики. */
+  HOLDERS_CHANGED: 'project.holders_changed',
 } as const;
 
 export type ProjectEventType = (typeof PROJECT_EVENTS)[keyof typeof PROJECT_EVENTS];
@@ -97,6 +99,7 @@ export const PROJECT_AUDIENCE_EVENTS = [
   PROJECT_EVENTS.SCHEME_UPDATED,
   PROJECT_EVENTS.COMPOSITION_CREATED,
   PROJECT_EVENTS.SCHEME_TRIGGERED,
+  PROJECT_EVENTS.HOLDERS_CHANGED,
 ] as const;
 
 export type ProjectAudienceEventType = (typeof PROJECT_AUDIENCE_EVENTS)[number];
@@ -161,6 +164,14 @@ export const projectStageChangedPayloadSchema = z.object({
   overrideReason: z.string().max(1000).nullable().optional(),
   overriddenGates: z.array(z.string()).max(10).optional(),
   adminBypass: z.boolean().optional(),
+  /** Смена стадии выполнена автоматикой (авто-веха схемы / правило, #1416). */
+  automation: z.boolean().optional(),
+  /** Название проекта и руководство для модуля уведомлений без кросс-модульного чтения (I3, #1416). */
+  projectName: z.string().optional(),
+  managerId: z.uuid().optional(),
+  assistantIds: z.array(z.uuid()).optional(),
+  /** Сотрудники, от которых на новой стадии ждут ручной кнопки маршрута (#1416). */
+  awaitingUserIds: z.array(z.uuid()).optional(),
   via: automationViaSchema.optional(),
   audience: z.array(z.uuid()).optional(),
 });
@@ -364,3 +375,11 @@ export const projectSchemeTriggeredPayloadSchema = z.object({
   audience: z.array(z.uuid()).optional(),
 });
 export type ProjectSchemeTriggeredPayload = z.infer<typeof projectSchemeTriggeredPayloadSchema>;
+
+/** Пересчёт держателей ручной кнопки маршрута проекта (#1416): обновляет счётчики рейки. */
+export const projectHoldersChangedPayloadSchema = z.object({
+  projectId: z.uuid(),
+  /** Изменённый круг держателей (прежние ∪ новые); gateway снимает поле. */
+  audience: z.array(z.uuid()).optional(),
+});
+export type ProjectHoldersChangedPayload = z.infer<typeof projectHoldersChangedPayloadSchema>;

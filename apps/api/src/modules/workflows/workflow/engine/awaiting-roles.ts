@@ -81,6 +81,7 @@ export function awaitingTargets(
   stageId: string,
   options: {
     pressTransitionIds?: ReadonlySet<string>;
+    excludeTransitionIds?: ReadonlySet<string>;
     defaultActionRole?: WorkflowActorRole;
   } = {},
 ): { roles: WorkflowActorRole[]; deciderSources: DeciderSource[] } {
@@ -97,6 +98,9 @@ export function awaitingTargets(
 
   for (const transition of workflow.transitions) {
     if (!isTransitionApplicable(transition, stageId, currentState, stageStates)) continue;
+    // Переходы, которые выполняет автоматика (например, авто-вехи схемы проекта),
+    // не требуют ручного нажатия и не создают ожидание у руководства (#1416).
+    if (options.excludeTransitionIds?.has(transition.id)) continue;
     // Коллективная кнопка (#434/#463): держателей даёт только `pressWaiting`,
     // а не роли условий — иначе нажавший оставался бы в `*_action_holders`.
     if (transition.intent !== 'action' || transition.press || pressIds.has(transition.id)) {
@@ -110,7 +114,7 @@ export function awaitingTargets(
     );
   }
 
-  for (const action of workflow.actions) {
+  for (const action of workflow.actions ?? []) {
     if ((action.intent ?? 'service') !== 'action') continue;
     if (!isActionApplicable(action, stageId, currentState)) continue;
     collectConditionTargets(
@@ -151,6 +155,7 @@ export async function awaitingOf(
   const workflow = await workflows.load(subject.workflowId, tx);
   const { roles, deciderSources } = awaitingTargets(workflow, subject.stageId, {
     pressTransitionIds: subject.pressTransitionIds,
+    excludeTransitionIds: subject.excludeAwaitingTransitionIds,
     defaultActionRole: adapter.defaultActionRole,
   });
   const people =

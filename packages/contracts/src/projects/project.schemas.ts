@@ -11,6 +11,7 @@ import { customFieldFormulasSchema } from '../custom-fields/formula-api.schemas.
 import { userRefSchema } from '../directory/user-ref.schema.js';
 import { pinnedCardTabsSchema } from '../views/card-tabs.schemas.js';
 import { cursorQuerySchema } from '../pagination/paginated.schema.js';
+import { unreadBucketsSchema } from '../chat/unread-buckets.schemas.js';
 import {
   projectColorSchema,
   projectMembershipKindSchema,
@@ -100,6 +101,8 @@ export const projectListItemSchema = z.object({
   customFields: customFieldValuesSchema.optional(),
   customFieldRefs: z.array(customFieldRefSchema).optional(),
   customFieldFormulas: customFieldFormulasSchema.optional(),
+  /** Признак ожидания ручной кнопки маршрута от текущего пользователя (#1416). */
+  requiresMyAction: z.boolean().optional(),
 });
 
 export type ProjectListItem = z.infer<typeof projectListItemSchema>;
@@ -201,9 +204,25 @@ export const listProjectsQuerySchema = cursorQuerySchema.extend({
   memberId: z.uuid().optional(),
   /** Проекты заказчика (вкладка «Проекты» карточки контрагента, #460). */
   clientId: z.uuid().optional(),
+  /** Только проекты, ожидающие ручной кнопки маршрута от текущего пользователя (#1416). */
+  actionRequired: z
+    .preprocess(
+      (value) => (value === 'true' ? true : value === 'false' ? false : value),
+      z.boolean(),
+    )
+    .optional(),
 });
 
 export type ListProjectsQuery = z.infer<typeof listProjectsQuerySchema>;
+
+/** `GET /projects/counters` (#1416): счётчики раздела «Проекты» для левой рейки. */
+export const projectCountersSchema = z.object({
+  /** Количество проектов, ждущих ручной кнопки руководства от текущего пользователя. */
+  actionRequired: z.number().int().min(0),
+  /** Единый четырёхуровневый счётчик (красный — ждёт > 24ч, серый — ждёт в срок, точка — автосмена стадии). */
+  buckets: unreadBucketsSchema,
+});
+export type ProjectCounters = z.infer<typeof projectCountersSchema>;
 
 /** Создание проекта: простое окно (мастер — #468). Видимость по умолчанию —
  *  настройка портала (Р7); руководитель по умолчанию — создатель. */

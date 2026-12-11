@@ -95,7 +95,10 @@ model Project {
   /// Системная группа текущей стадии (`backlog|active|paused|done|closed`, #856).
   systemState    String    @default("active") @map("system_state")
   /// Момент последней смены стадии маршрута (#856).
-  stateChangedAt DateTime  @default(now()) @map("state_changed_at") @db.Timestamptz()
+  stateChangedAt     DateTime  @default(now()) @map("state_changed_at") @db.Timestamptz()
+  /// Кто инициировал последнюю смену стадии (`automation` | `manual` | null, #1416):
+  /// отличает авто-веху схемы для серой точки и уведомлений руководства.
+  lastStageChangeVia String?   @map("last_stage_change_via")
   completedAt    DateTime? @map("completed_at") @db.Timestamptz()
   archivedAt     DateTime? @map("archived_at") @db.Timestamptz()
   startedAt      DateTime? @map("started_at") @db.Date
@@ -112,8 +115,12 @@ model Project {
 
   type         ProjectType          @relation(fields: [typeId], references: [id], onDelete: Restrict)
   portfolio    ProjectGroup?        @relation(fields: [portfolioId], references: [id], onDelete: SetNull)
-  participants ProjectParticipant[]
-  nodes        ProjectNode[]
+  participants  ProjectParticipant[]
+  nodes         ProjectNode[]
+  /// Личные просмотры проекта (#1416): для серой точки автосмены стадии.
+  views         ProjectView[]
+  /// Держатели ручной кнопки маршрута проекта (#1416): проекция для счётчиков и фильтра.
+  actionHolders ProjectActionHolder[]
 
   /// Журнал: keyset по (updated_at DESC, id) — активность = updatedAt.
   @@index([status, updatedAt(sort: Desc), id])
@@ -157,6 +164,35 @@ model ProjectParticipant {
   @@id([projectId, userId, source])
   @@index([userId])
   @@map("project_participants")
+}
+
+/// Личный признак «просмотрено» у проекта (#1416): нужен для серой точки
+/// руководства при автоматической смене стадии проекта по вехе схемы.
+model ProjectView {
+  projectId String   @map("project_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  viewedAt  DateTime @default(now()) @map("viewed_at") @db.Timestamptz()
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, userId])
+  @@index([userId])
+  @@map("project_views")
+}
+
+/// Держатель ручной кнопки маршрута проекта (#1416): руководитель или помощник,
+/// от которого прямо сейчас ждут ручного нажатия (переходы с авто-вехой схемы
+/// исключены). Пересчитывается по событиям проекта и публикации маршрута.
+model ProjectActionHolder {
+  projectId String   @map("project_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, userId])
+  @@index([userId, projectId])
+  @@map("project_action_holders")
 }
 
 /// Вид папки структуры (#467, #556): настраиваемый тип папки — ярлык
