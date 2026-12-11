@@ -52,6 +52,8 @@ export const DOMAIN_EVENTS = [
   // Расшифровка голосового обновилась (#1241): комната беседы — кнопка текста
   // и расшифровка доезжают в пузырь без рефетча.
   CHAT_EVENTS.VOICE_TRANSCRIBED,
+  // Сигнал живой активности в неконфиденциальной ветке проекта (#456).
+  CHAT_EVENTS.PROJECT_ACTIVITY,
   'notification.dispatch_requested',
   'notification.read',
   ...Object.values(TASK_EVENTS),

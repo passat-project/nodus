@@ -11,8 +11,17 @@ import { attachmentRenameSchema, messageAttachmentSchema } from './chat-attachme
 import { messageMentionInviteSchema } from './mention-invite.schema.js';
 import { pollCreateSchema, pollViewSchema } from './poll.schemas.js';
 import { hasMessageContent, isPollStandaloneRoot } from './message-body-rules.js';
+import { projectNodeChatRefSchema } from './project-space.schemas.js';
+import { unreadBucketsSchema } from './unread-buckets.schemas.js';
 
 export { messageMentionInviteSchema, type MessageMentionInvite } from './mention-invite.schema.js';
+export {
+  unreadBucketsSchema,
+  EMPTY_UNREAD_BUCKETS,
+  totalUnreadBuckets,
+  addUnreadBuckets,
+  type UnreadBuckets,
+} from './unread-buckets.schemas.js';
 
 /** Контракты модуля чата (chat.Conversation/Message). */
 
@@ -20,6 +29,8 @@ export const conversationTypeSchema = z.enum([
   'direct',
   'group',
   'project_channel',
+  'project_chat',
+  'project_node',
   'task',
   'letter',
 ]);
@@ -264,6 +275,8 @@ export const readConversationResultSchema = z.object({
    *  не угадывает: «видел часть» не значит «прочитал всё», а новые сообщения
    *  ниже вьюпорта остаются в счётчике. */
   unreadCount: z.number().int().nonnegative(),
+  /** Раскладка остатка непрочитанного по трём уровням важности (#456). */
+  unread: unreadBucketsSchema,
 });
 export type ReadConversationResult = z.infer<typeof readConversationResultSchema>;
 
@@ -280,9 +293,11 @@ export const conversationListItemSchema = z.object({
   myRole: conversationMemberRoleSchema,
   /** Матрица прав беседы (минимальные роли; дефолты — см. схему матрицы). */
   permissions: conversationPermissionsSchema,
-  /** Читатель без членства (#433): решающий видит чат задачи, но отправка и
-   *  правки ему недоступны — интерфейс прячет композер. */
+  /** Читатель без членства (#433, #456): решающий или участник проекта видит
+   *  чат задачи/письма, но отправка и правки недоступны — интерфейс прячет композер. */
   readOnly: z.boolean().optional(),
+  /** Может ли зритель в режиме `readOnly` самостоятельно присоединиться к обсуждению (#456). */
+  canJoin: z.boolean().optional(),
   /** Черновик текущего пользователя (null — нет): метка «Черновик: …» и
    *  подъём беседы в списке на других устройствах; локальный черновик
    *  клиента первичнее (мгновенный), серверный — догоняет (контракт #91). */
@@ -293,7 +308,9 @@ export const conversationListItemSchema = z.object({
   /** Описание беседы (карточка «О чате», создание чата #91); null — нет. */
   description: z.string().nullable(),
   project: projectRefSchema.nullable(),
-  /** Чат задачи (type=task): привязка к задаче для вкладки «Чаты задач». */
+  /** Папка проекта (type=project_node): привязка к узлу структуры (#456). */
+  node: projectNodeChatRefSchema.nullable().optional(),
+  /** Чат задачи (type=task): привязка к задаче для вкладки «Задачи». */
   task: taskRefSchema.nullable(),
   /** Чат письма (type=letter): привязка к письму; участники — только
    *  внутренние сотрудники (обсуждение наружу не уходит). */
@@ -310,6 +327,12 @@ export const conversationListItemSchema = z.object({
    *  активности не было. Превью остаётся lastMessage. */
   lastActivityAt: z.string().nullable(),
   unreadCount: z.number().int().min(0),
+  /** Раскладка непрочитанного по уровням важности (#456, В1). */
+  unread: unreadBucketsSchema,
+  /** Подписка «Следить» на уведомления и счётчики ветки (для `project_node`, #456). */
+  following: z.boolean().optional(),
+  /** Связанная сущность (задача/письмо/проект) завершена или в архиве (#456). */
+  entityClosed: z.boolean().optional(),
   /** Watermark прочтения ТЕКУЩЕГО пользователя в беседе (см. ниже): якорь
    *  «открыть на первом непрочитанном» (seq > myLastReadSeq, раунд 3). */
   myLastReadSeq: z.number().int().nonnegative(),
@@ -410,28 +433,17 @@ export type CreateConversationBody = z.infer<typeof createConversationBodySchema
 
 export const listConversationsQuerySchema = cursorQuerySchema.extend({
   search: z.string().trim().min(1).max(128).optional(),
-  /** Вкладка мессенджера (#252): chats — люди и каналы, entities — «Чаты
-   *  задач и писем» (своя серверная пагинация); all — всё (пикеры).
-   *  direct — только личные беседы: точечный поиск собеседника (ИИ-ассистент),
-   *  иначе личный чат тонет в общем списке, отсортированном по активности. */
-  scope: z.enum(['all', 'chats', 'entities', 'direct']).default('all'),
+  /** Вкладка мессенджера (#252, #456): chats — личные, группы и общие каналы;
+   *  tasks — чаты задач; letters — чаты писем; all — всё (пикеры);
+   *  direct — только личные беседы (точечный поиск собеседника). */
+  scope: z.enum(['all', 'chats', 'tasks', 'letters', 'direct']).default('all'),
+  /** Показать завершённые сущности даже при нуле непрочитанных (#456). */
+  includeClosed: z.coerce.boolean().optional().default(false),
 });
 
 export type ListConversationsQuery = z.infer<typeof listConversationsQuerySchema>;
 
-/** Сводка непрочитанных по вкладкам мессенджера
- *  (GET /chat/conversations/unread-summary): сумма непрочитанных СООБЩЕНИЙ,
- *  тот же предикат, что `unread_count` списка бесед (включая семантику
- *  тредов канала); скрытые и «посмотреть позже» беседы не входят. Отдельный
- *  агрегат, потому что список пагинирован и сумма по первой странице врёт. */
-export const chatUnreadSummarySchema = z.object({
-  /** Вкладка «Чаты»: люди, группы, каналы. */
-  chats: z.number().int().min(0),
-  /** Вкладка «Чаты задач и писем»: type=task/letter. */
-  entities: z.number().int().min(0),
-  total: z.number().int().min(0),
-});
-export type ChatUnreadSummary = z.infer<typeof chatUnreadSummarySchema>;
+export { chatUnreadSummarySchema, type ChatUnreadSummary } from './unread-buckets.schemas.js';
 
 export const listMessagesQuerySchema = cursorQuerySchema.extend({
   /** Тред канала: корневое сообщение + его ответы (ровно один уровень). */
@@ -520,21 +532,12 @@ export const editMessageBodySchema = z
 
 export type EditMessageBody = z.infer<typeof editMessageBodySchema>;
 
-/** Пакетное удаление (лимит 100 — явный, как у Telegram; превышение —
- *  ошибка валидации, не молчаливое обрезание). */
-export const batchDeleteMessagesBodySchema = z.object({
-  messageIds: z.array(z.uuid()).min(1).max(100),
-});
-
-export type BatchDeleteMessagesBody = z.infer<typeof batchDeleteMessagesBodySchema>;
-
 /** Результат пакетного удаления: какие исчезли бесследно (204-семантика)
  *  и какие стали надгробиями (прочитаны — след остаётся). */
 export const batchDeleteMessagesResultSchema = z.object({
   removed: z.array(z.uuid()),
   tombstones: z.array(messageSchema),
 });
-
 export type BatchDeleteMessagesResult = z.infer<typeof batchDeleteMessagesResultSchema>;
 
 /** Пересылка: серверные копии сообщений в целевую беседу (вложения
@@ -545,42 +548,20 @@ export const forwardMessagesBodySchema = z.object({
   sourceConversationId: z.uuid(),
   messageIds: z.array(z.uuid()).min(1).max(100),
   comment: z.string().trim().max(4000).optional(),
-  /** Формат текста комментария пересылки (#720, ADR-0063). */
   commentFormat: messageTextFormatSchema.optional(),
   threadRootId: z.uuid().nullable().optional(),
 });
-
 export type ForwardMessagesBody = z.infer<typeof forwardMessagesBodySchema>;
 
-/** Состояние трэда для ТЕКУЩЕГО пользователя (раунд 3, «честная видимость
- *  уведомлений»: счётчик трэда и точку «есть новые» видит только наблюдатель).
- *  Наблюдатель = нажал «Следить», писал в трэде, отмечен @ или автор поста. */
-export const threadStateSchema = z.object({
-  threadRootId: z.uuid(),
-  /** Я наблюдатель этого трэда (кнопка «Следить» в шапке окна треда). */
-  watched: z.boolean(),
-  /** Непрочитанные чужие ответы с моего watermark трэда (0 у не-наблюдателей). */
-  unreadCount: z.number().int().min(0),
-});
-export type ThreadState = z.infer<typeof threadStateSchema>;
-
-/** GET /chat/conversations/:id/threads/state — снимок состояний всех трэдов
- *  беседы, где текущий пользователь — наблюдатель (не пагинируется: объём
- *  ограничен числом трэдов беседы у одного пользователя). */
-export const threadStateListSchema = z.object({ items: z.array(threadStateSchema) });
-export type ThreadStateList = z.infer<typeof threadStateListSchema>;
-
-/** POST /chat/conversations/:id/threads/:rootId/watch — toggle наблюдения
- *  (идемпотентный: повтор с тем же Idempotency-Key возвращает первый результат).
- *  Watching=false снимает наблюдение кнопкой (реплай/@ добавят снова). */
-export const threadWatchResultSchema = z.object({ watching: z.boolean() });
-export type ThreadWatchResult = z.infer<typeof threadWatchResultSchema>;
-
-/** POST /chat/conversations/:id/messages/:messageId/listened — отметка о
- *  прослушивании голосового сообщения текущим пользователем (#1172):
- *  идемпотентна, гасит точку «не прослушано» в ленте и других вкладках. */
-export const voiceListenedResultSchema = z.object({
-  messageId: z.uuid(),
-  listened: z.boolean(),
-});
-export type VoiceListenedResult = z.infer<typeof voiceListenedResultSchema>;
+export {
+  batchDeleteMessagesBodySchema,
+  threadStateSchema,
+  threadStateListSchema,
+  threadWatchResultSchema,
+  voiceListenedResultSchema,
+  type BatchDeleteMessagesBody,
+  type ThreadState,
+  type ThreadStateList,
+  type ThreadWatchResult,
+  type VoiceListenedResult,
+} from './thread-state.schemas.js';

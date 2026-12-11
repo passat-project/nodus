@@ -58,6 +58,6 @@ describe('useConversationTab (#1062)', () => {
 
     h.conversation = { id: 'c-letter', type: 'letter' };
     rerender({ conversationId: 'c-letter' });
-    expect(result.current[0]).toBe('tasks');
+    expect(result.current[0]).toBe('letters');
   });
 });

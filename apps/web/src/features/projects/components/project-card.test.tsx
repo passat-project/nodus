@@ -36,6 +36,9 @@ vi.mock('../../../shared/api/read-entity-notifications.js', () => ({
 vi.mock('../../../shared/chat/chat-queries.js', () => ({
   useProjectConversation: () => ({ data: undefined }),
 }));
+vi.mock('../../../shared/chat/project-space-queries.js', () => ({
+  useProjectChatConversation: () => ({ data: undefined }),
+}));
 vi.mock('./project-action-bar.js', () => ({
   ProjectHeaderActions: ({ layout }: { layout?: ReactNode }) => <>{layout}</>,
 }));
@@ -84,7 +87,7 @@ describe('ProjectCard: «О проекте» и системная раскла�
     ).toEqual(['О проекте']);
     expect(
       [...(right?.querySelectorAll('[role="tab"]') ?? [])].map((tab) => tab.textContent?.trim()),
-    ).toEqual(['Структура', 'Задачи', 'Канал', 'Участники', 'История']);
+    ).toEqual(['Структура', 'Задачи', 'Чат', 'Канал', 'Участники', 'История']);
     expect(left?.querySelector('[aria-selected="true"]')?.textContent?.trim()).toBe('О проекте');
     expect(right?.querySelector('[aria-selected="true"]')?.textContent?.trim()).toBe('Структура');
     // Обе области показывают свою активную вкладку (это не статичная панель).

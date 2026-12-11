@@ -54,6 +54,8 @@ export function buildSubtitle(
   if (
     conversation.type === 'group' ||
     conversation.type === 'project_channel' ||
+    conversation.type === 'project_chat' ||
+    conversation.type === 'project_node' ||
     conversation.type === 'task'
   ) {
     const count = conversation.membersCount;

@@ -11,8 +11,10 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
-import { ui } from '@nodus/contracts';
+import { ui, type UnreadBuckets } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
+
+import { PriorityCountBadge, hasAnyUnread } from '../../chat/priority-count-badge.js';
 
 /** Вкладка правой зоны карточки сущности (задача/письмо/проект). */
 export interface CardTabDef {
@@ -21,6 +23,8 @@ export interface CardTabDef {
   icon: ReactNode;
   /** Счётчик непрочитанного/количества — моно у подписи. */
   badge?: number;
+  /** Приоритетный счётчик мессенджера (`UnreadBuckets`, #456). */
+  unread?: UnreadBuckets;
   /** Подсказка полного имени (файловые вкладки). */
   title?: string;
   /** Закрываемая вкладка (вложения); «Чат»/«Письмо»/разделы — постоянные. */
@@ -254,7 +258,13 @@ export function CardTabStrip({
                     {tab.icon}
                   </span>
                   <span className="truncate">{tab.label}</span>
-                  {tab.badge ? (
+                  {tab.unread && hasAnyUnread(tab.unread) ? (
+                    <PriorityCountBadge
+                      unread={tab.unread}
+                      size="xs"
+                      className={cn('ml-0.5', isActive && 'opacity-75')}
+                    />
+                  ) : tab.badge ? (
                     // Активная вкладка счётчик не показывает, но МЕСТО держит:
                     // иначе при переключении подпись и соседи прыгают влево.
                     <span

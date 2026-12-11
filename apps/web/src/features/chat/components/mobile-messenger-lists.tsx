@@ -1,41 +1,55 @@
-import { useMemo } from 'react';
-import { ui, type ConversationListItem } from '@nodus/contracts';
+import { useMemo, useState } from 'react';
+import {
+  totalUnreadBuckets,
+  ui,
+  type ChatUnreadSummary,
+  type ConversationListItem,
+  type ProjectMessengerItem,
+} from '@nodus/contracts';
 
 import { useScopedConversations } from '../../../shared/chat/chat-queries.js';
+import type { MessengerWorkTabId } from '../../../shared/chat/messenger-nav.js';
+import { useMessengerProjects } from '../../../shared/chat/project-space-queries.js';
 import {
   MobileTabPager,
   type MobileTabItem,
 } from '../../../shared/ui/entity-card/mobile-tab-pager.js';
 import { ConversationList } from './conversation-list.js';
+import { ProjectList } from './project-space/project-list.js';
 
 export interface MobileMessengerListsProps {
-  /** Текущая вкладка списка бесед (`chats` — «Все», `tasks` — «Задачи и письма»). */
-  tab: 'chats' | 'tasks';
-  /** Непрочитанные в личных/групповых чатах и каналах. */
-  chatsUnread: number;
-  /** Непрочитанные в обсуждениях задач и писем. */
-  entitiesUnread: number;
+  /** Текущая рабочая вкладка (`chats` | `projects` | `tasks` | `letters`, #456). */
+  tab: MessengerWorkTabId;
+  /** Сводка непрочитанных по всем 4 вкладкам. */
+  unread?: ChatUnreadSummary;
   /** Идентификатор выбранной беседы (для подсветки строки). */
   activeId?: string;
+  /** Идентификатор выбранного проекта (для подсветки строки). */
+  activeProjectId?: string;
   /** Смена активной вкладки. */
-  onTabChange: (tab: 'chats' | 'tasks') => void;
+  onTabChange: (tab: MessengerWorkTabId) => void;
   /** Открытие выбранной беседы. */
   onSelect: (conversation: ConversationListItem) => void;
+  /** Открытие выбранного проекта. */
+  onSelectProject: (project: ProjectMessengerItem) => void;
 }
 
-/** Независимая лента одного скоупа бесед со своими скелетонами и бесконечной прокруткой. */
+/** Независимая мобильная лента одного скоупа бесед со своими скелетонами и пагинацией. */
 function MobileScopeConversationList({
   scope,
   activeId,
   emptyLabel,
+  showClosedToggle,
   onSelect,
 }: {
-  scope: 'all' | 'entities';
+  scope: 'chats' | 'tasks' | 'letters';
   activeId?: string;
   emptyLabel: string;
+  showClosedToggle?: boolean;
   onSelect: (conversation: ConversationListItem) => void;
 }) {
-  const query = useScopedConversations(scope, '');
+  const [includeClosed, setIncludeClosed] = useState(false);
+  const query = useScopedConversations(scope, '', includeClosed);
   const items = useMemo(() => query.data?.pages.flatMap((page) => page.items) ?? [], [query.data]);
   return (
     <ConversationList
@@ -46,35 +60,68 @@ function MobileScopeConversationList({
       onLoadMore={() => void query.fetchNextPage()}
       activeId={activeId}
       emptyLabel={emptyLabel}
+      showClosedToggle={showClosedToggle}
+      includeClosed={includeClosed}
+      onToggleIncludeClosed={() => setIncludeClosed((v) => !v)}
       onSelect={onSelect}
     />
   );
 }
 
+/** Мобильная вкладка «Проекты» внутри `MobileTabPager`. */
+function MobileProjectsTabList({
+  activeProjectId,
+  onSelectProject,
+}: {
+  activeProjectId?: string;
+  onSelectProject: (project: ProjectMessengerItem) => void;
+}) {
+  const [includeClosed, setIncludeClosed] = useState(false);
+  const query = useMessengerProjects('', includeClosed);
+  const projects = useMemo(
+    () => query.data?.pages.flatMap((page) => page.items) ?? [],
+    [query.data],
+  );
+  return (
+    <ProjectList
+      projects={projects}
+      isLoading={query.isLoading}
+      hasNextPage={query.hasNextPage}
+      isFetchingNextPage={query.isFetchingNextPage}
+      onLoadMore={() => void query.fetchNextPage()}
+      activeProjectId={activeProjectId}
+      includeClosed={includeClosed}
+      searching={false}
+      onToggleIncludeClosed={() => setIncludeClosed((v) => !v)}
+      onSelect={onSelectProject}
+    />
+  );
+}
+
 /**
- * Бесшовный мобильный пейджер списков мессенджера (`Все` ↔ `Задачи и письма`, #1283):
- * - использует тот же двухпанельный 60fps `MobileTabPager`, что в карточках задач и проектов;
- * - тихо прогревает соседний скоуп `entities`, чтобы при свайпе соседняя лента выезжала
- *   сразу с беседами (или мягкими скелетонами при медленной сети — без белой вспышки);
- * - FAB создания чата/задачи живёт в `<aside>` снаружи пейджера и не двигается при свайпе.
+ * Бесшовный мобильный пейджер 4 списков мессенджера (`Чаты | Проекты | Задачи | Письма`, #456).
  */
 export function MobileMessengerLists({
   tab,
-  chatsUnread,
-  entitiesUnread,
+  unread,
   activeId,
+  activeProjectId,
   onTabChange,
   onSelect,
+  onSelectProject,
 }: MobileMessengerListsProps) {
-  // Фоновый прогрев соседней вкладки: к моменту свайпа данные уже в кэше TanStack Query.
-  useScopedConversations(tab === 'chats' ? 'entities' : 'all', '');
-
   const tabs = useMemo<MobileTabItem[]>(
     () => [
-      { id: 'chats', label: ui.mobile.chat.all, badge: chatsUnread + entitiesUnread },
-      { id: 'tasks', label: ui.mobile.chat.work, badge: entitiesUnread },
+      { id: 'chats', label: ui.mobile.chat.all, badge: totalUnreadBuckets(unread?.chats) },
+      {
+        id: 'projects',
+        label: ui.mobile.chat.projects,
+        badge: totalUnreadBuckets(unread?.projects),
+      },
+      { id: 'tasks', label: ui.mobile.chat.tasks, badge: totalUnreadBuckets(unread?.tasks) },
+      { id: 'letters', label: ui.mobile.chat.letters, badge: totalUnreadBuckets(unread?.letters) },
     ],
-    [chatsUnread, entitiesUnread],
+    [unread],
   );
 
   return (
@@ -83,16 +130,50 @@ export function MobileMessengerLists({
       tabs={tabs}
       activeId={tab}
       onTabChange={(tabId) => {
-        if (tabId === 'chats' || tabId === 'tasks') onTabChange(tabId);
+        if (tabId === 'chats' || tabId === 'projects' || tabId === 'tasks' || tabId === 'letters') {
+          onTabChange(tabId);
+        }
       }}
-      renderPanel={(tabId) => (
-        <MobileScopeConversationList
-          scope={tabId === 'tasks' ? 'entities' : 'all'}
-          activeId={activeId}
-          emptyLabel={tabId === 'tasks' ? ui.chat.taskChatsEmpty : ui.common.empty}
-          onSelect={onSelect}
-        />
-      )}
+      renderPanel={(tabId) => {
+        if (tabId === 'projects') {
+          return (
+            <MobileProjectsTabList
+              activeProjectId={activeProjectId}
+              onSelectProject={onSelectProject}
+            />
+          );
+        }
+        if (tabId === 'tasks') {
+          return (
+            <MobileScopeConversationList
+              scope="tasks"
+              activeId={activeId}
+              emptyLabel={ui.chat.taskChatsEmpty}
+              showClosedToggle
+              onSelect={onSelect}
+            />
+          );
+        }
+        if (tabId === 'letters') {
+          return (
+            <MobileScopeConversationList
+              scope="letters"
+              activeId={activeId}
+              emptyLabel={ui.chat.projectSpace.lettersChatsEmpty}
+              showClosedToggle
+              onSelect={onSelect}
+            />
+          );
+        }
+        return (
+          <MobileScopeConversationList
+            scope="chats"
+            activeId={activeId}
+            emptyLabel={ui.common.empty}
+            onSelect={onSelect}
+          />
+        );
+      }}
     />
   );
 }

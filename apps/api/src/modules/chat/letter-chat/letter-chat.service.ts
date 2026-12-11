@@ -36,24 +36,48 @@ export class LetterChatService {
    *  история остаётся). Первое чтение состава — ДО транзакции (AUD-022: порт
    *  без tx занял бы второе соединение пула внутри транзакции); повторное
    *  чтение под блокировкой беседы — гейт #252, как у задач. */
-  async sync(letterId: string, actorId: string | null): Promise<string | null> {
-    const preRoster = await this.letters.roster(letterId);
+  async sync(
+    letterId: string,
+    actorId: string | null,
+    opts?: { unmuteUserId?: string },
+  ): Promise<string | null> {
+    const [preRoster, preEntity] = await Promise.all([
+      this.letters.roster(letterId),
+      this.letters.projectIdAndClosed
+        ? this.letters.projectIdAndClosed(letterId)
+        : Promise.resolve(null),
+    ]);
     return this.txRunner.run(async (tx) => {
       let id = await this.repo.find(tx, letterId);
       let created = false;
       if (!id) {
         if (!preRoster) return null;
-        ({ id, created } = await this.repo.findOrCreate(tx, letterId, preRoster.ownerId));
+        ({ id, created } = await this.repo.findOrCreate(
+          tx,
+          letterId,
+          preRoster.ownerId,
+          preEntity?.projectId ?? null,
+          preEntity?.closed ?? false,
+        ));
       }
       await this.repo.lock(tx, id);
       const current = await this.repo.members(tx, id);
       // Порт не принимает tx: чтение идёт своим соединением внутри tx —
       // известное исключение AUD-022 (зафиксировано в отчёте).
-      const roster = await this.letters.roster(letterId);
+      const [roster, entity] = await Promise.all([
+        this.letters.roster(letterId),
+        this.letters.projectIdAndClosed
+          ? this.letters.projectIdAndClosed(letterId)
+          : Promise.resolve(null),
+      ]);
       if (!roster) {
+        await this.repo.syncEntityState(tx, id, entity?.projectId ?? null, true);
         await this.removeMembers(tx, id, current, actorId);
         return null;
       }
+      const entityChanged = entity
+        ? await this.repo.syncEntityState(tx, id, entity.projectId, entity.closed)
+        : false;
       const currentSet = new Set(current);
       const desired = new Set([roster.ownerId, ...roster.members.map((member) => member.userId)]);
       const added = await this.repo.addMembers(
@@ -64,9 +88,15 @@ export class LetterChatService {
           .map((userId) => ({
             userId,
             role: userId === roster.ownerId ? 'owner' : 'member',
-            muted: roster.members.find((member) => member.userId === userId)?.muted ?? false,
+            muted:
+              opts?.unmuteUserId === userId
+                ? false
+                : (roster.members.find((member) => member.userId === userId)?.muted ?? false),
           })),
       );
+      if (opts?.unmuteUserId && desired.has(opts.unmuteUserId)) {
+        await this.repo.unmuteMember(tx, id, opts.unmuteUserId);
+      }
       const meta = { actorId, aggregateType: 'conversation', aggregateId: id };
       if (created) {
         await this.eventBus.emit(
@@ -89,6 +119,14 @@ export class LetterChatService {
           meta,
         );
       }
+      if (!created && entityChanged) {
+        await this.eventBus.emit(
+          tx,
+          CHAT_EVENTS.CONVERSATION_UPDATED,
+          { conversationId: id, letterChanged: true },
+          meta,
+        );
+      }
       await this.removeMembers(
         tx,
         id,
@@ -96,6 +134,31 @@ export class LetterChatService {
         actorId,
       );
       return id;
+    });
+  }
+
+  /** Обновляет `project_id` и `entity_closed` существующей беседы письма (#456). */
+  async syncEntityState(letterId: string, actorId: string | null): Promise<void> {
+    const entity = this.letters.projectIdAndClosed
+      ? await this.letters.projectIdAndClosed(letterId)
+      : null;
+    await this.txRunner.run(async (tx) => {
+      const id = await this.repo.find(tx, letterId);
+      if (!id) return;
+      const changed = await this.repo.syncEntityState(
+        tx,
+        id,
+        entity?.projectId ?? null,
+        entity ? entity.closed : true,
+      );
+      if (changed) {
+        await this.eventBus.emit(
+          tx,
+          CHAT_EVENTS.CONVERSATION_UPDATED,
+          { conversationId: id, letterChanged: true },
+          { actorId, aggregateType: 'conversation', aggregateId: id },
+        );
+      }
     });
   }
 

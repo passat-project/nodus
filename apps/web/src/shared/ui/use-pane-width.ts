@@ -7,15 +7,17 @@ export function clampPaneWidth(width: number, minW: number, maxW: number): numbe
 }
 
 /**
- * Ширина вталкиваемой панели с перегородкой, тянущейся мышью, и памятью
- * localStorage (канон use-chat-width: drag ИМПЕРАТИВНЫЙ — el.style.width в
- * rAF, React не рендерит дерево во время тяги; коммит state + память на
- * pointerup). От use-chat-width отличается отсутствием shrink/floor панели
- * «О задаче» и собственным ключом памяти: окно треда канала помнит свою
- * ширину отдельно от колонки чата карточек.
+ * Ширина панели с перегородкой, тянущейся мышью, и памятью localStorage
+ * (канон use-chat-width: drag ИМПЕРАТИВНЫЙ — el.style.width в rAF, React не
+ * рендерит дерево во время тяги; коммит state + память на pointerup).
+ * От use-chat-width отличается отсутствием shrink/floor панели «О задаче» и
+ * собственным ключом памяти: окно треда и дерево папок помнят свою ширину
+ * отдельно от колонки чата карточек.
  *
  * @param paneRef — панель, которой drag выставляет ширину напрямую;
- * @param maxW — живой верхний предел (сузился контейнер — сузился предел).
+ * @param maxW — живой верхний предел (сузился контейнер — сузился предел);
+ * @param edge — с какой стороны панели стоит перегородка: `'left'` для правой
+ *   выдвижной панели (влево — шире) или `'right'` для левой колонки (вправо — шире).
  */
 export function usePaneWidth({
   storeKey,
@@ -23,12 +25,14 @@ export function usePaneWidth({
   minW,
   maxW,
   paneRef,
+  edge = 'left',
 }: {
   storeKey: string;
   defaultW: number;
   minW: number;
   maxW: number;
   paneRef: RefObject<HTMLDivElement | null>;
+  edge?: 'left' | 'right';
 }) {
   const [width, setWidth] = useState(() => {
     const stored = Number(localStorage.getItem(storeKey));
@@ -57,9 +61,9 @@ export function usePaneWidth({
       let raf = 0;
       setDragging(true);
       const onMove = (ev: globalThis.PointerEvent) => {
-        // Перегородка СЛЕВА от панели: влево — шире (та же ориентация, что
-        // у колонки чата карточки).
-        latest = clampPaneWidth(startW + (startX - ev.clientX), minW, maxRef.current);
+        // Для правой панели перегородка слева (влево — шире), для левой — справа (вправо — шире).
+        const delta = edge === 'right' ? ev.clientX - startX : startX - ev.clientX;
+        latest = clampPaneWidth(startW + delta, minW, maxRef.current);
         // Не чаще одного кадра (pointermove идёт плотнее refresh rate).
         if (raf) return;
         raf = requestAnimationFrame(() => {
@@ -84,7 +88,7 @@ export function usePaneWidth({
       // устаревшую ширину (вердикт валидатора #42).
       window.addEventListener('pointercancel', onUp);
     },
-    [minW, paneRef, storeKey],
+    [edge, minW, paneRef, storeKey],
   );
 
   return { width, onDividerDown, dragging };

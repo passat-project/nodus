@@ -59,6 +59,14 @@ export function conversationTitle(
     const subject = conversation.letter.subject ?? ui.letters.noSubject;
     return ref ? `${ref} · ${subject}` : subject;
   }
+  if (conversation.type === 'project_node' && conversation.node) {
+    return conversation.node.code
+      ? `${conversation.node.code} · ${conversation.node.name}`
+      : conversation.node.name;
+  }
+  if (conversation.type === 'project_chat' && conversation.project) {
+    return conversation.title ?? conversation.project.name;
+  }
   if (isNotesConversation(conversation, meId)) return ui.chat.notes;
   return conversation.title ?? withoutPatronymic(conversation.membersPreview[0]?.displayName ?? '');
 }
@@ -101,6 +109,12 @@ export function conversationSubtitle(conversation: ConversationListItem): string
     // Канал без привязки к проекту (новости компании) — просто «Канал».
     return conversation.project ? ui.chat.channelOfProject : ui.chat.channelGeneric;
   }
+  if (conversation.type === 'project_chat') {
+    return ui.chat.projectSpace.projectChat;
+  }
+  if (conversation.type === 'project_node') {
+    return ui.chat.projectSpace.projectNodeChat;
+  }
   if (conversation.type === 'task') {
     return ui.chat.taskChat;
   }
@@ -137,11 +151,14 @@ export function canChangeInfo(conversation: ConversationListItem): boolean {
 /** Состав чатов задач и писем ведёт сущность (#252): вручную — никому. */
 const ENTITY_MANAGED = new Set(['task', 'letter']);
 
-/** Канал, привязанный к проекту: составом ведёт проект (AUD-003), ручное
- *  добавление/исключение скрыто. Канал БЕЗ проекта («Новости компании») —
- *  по матрице прав «Добавление участников», как при создании канала. */
+/** Беседы, управляемые проектом (`project_channel` с проектом, `project_chat`,
+ *  `project_node`): состав и название ведёт проект, ручные правки скрыты (#456). */
 function isProjectManaged(conversation: ConversationListItem): boolean {
-  return conversation.type === 'project_channel' && conversation.project != null;
+  return (
+    conversation.type === 'project_chat' ||
+    conversation.type === 'project_node' ||
+    (conversation.type === 'project_channel' && conversation.project != null)
+  );
 }
 
 export function canAddMembers(conversation: ConversationListItem): boolean {
@@ -158,8 +175,9 @@ export function canManageSettings(conversation: ConversationListItem): boolean {
   return ROLE_RANK[conversation.myRole] >= ROLE_RANK[conversation.permissions.manageSettings];
 }
 
-/** Название беседы редактируется кликом только у групп/каналов (у
- *  direct/task/letter оно производное от сущности). */
+/** Название беседы редактируется кликом только у ручных групп и общих каналов
+ *  (у проектных бесед и сущностей оно производное). */
 export function isRenamableConversation(conversation: ConversationListItem): boolean {
+  if (isProjectManaged(conversation)) return false;
   return conversation.type === 'group' || conversation.type === 'project_channel';
 }

@@ -2,8 +2,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ConversationListItem } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { EMPTY_UNREAD_BUCKETS, ui, type ConversationListItem } from '@nodus/contracts';
 
 vi.mock('../api-client.js', () => ({
   api: vi.fn(async () => ({ items: [], nextCursor: null, lastSeq: 0 })),
@@ -53,6 +52,7 @@ const group = (myRole: 'admin' | 'member'): ConversationListItem =>
     lastMessage: null,
     lastActivityAt: null,
     unreadCount: 0,
+    unread: EMPTY_UNREAD_BUCKETS,
     myLastReadSeq: 0,
     pinned: false,
     muted: false,

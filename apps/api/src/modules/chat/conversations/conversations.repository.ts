@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client.js';
+import { totalUnreadBuckets, type ChatUnreadSummary, type UnreadBuckets } from '@nodus/contracts';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import {
@@ -7,10 +8,10 @@ import {
   buildConversationSearchSql,
   LIST_SELECT,
   LIST_SELECT_AS_READER,
-  UNREAD_COUNT_EXPR,
   type ConversationListCursor,
   type ConversationListRow,
 } from './conversations-list.select.js';
+import { queryUnreadBucketsFor, queryUnreadSummaryForUser } from './conversations-unread.helper.js';
 
 export interface MemberRow {
   conversationId: string;
@@ -27,14 +28,11 @@ export interface MemberRow {
   muted: boolean;
   snoozed: boolean;
   hidden: boolean;
+  following?: boolean;
 }
 
 /** Сумма непрочитанных по вкладкам (unread-summary): не пагинирована. */
-export interface UnreadSummaryRow {
-  chats: number;
-  entities: number;
-  total: number;
-}
+export type UnreadSummaryRow = ChatUnreadSummary;
 
 interface ListOpts {
   limit: number;
@@ -45,10 +43,10 @@ interface ListOpts {
    *  задач/писем `title` в БД null, поэтому поиск идёт по `task_id`/`letter_id`. */
   searchTaskIds?: string[];
   searchLetterIds?: string[];
-  /** Вкладка мессенджера (#252): chats — люди и каналы, entities — чаты
-   *  задач и писем; all — без фильтра (пикеры, пересылка); direct — только
-   *  личные (точечный поиск собеседника, не тонет в списке по активности). */
-  scope?: 'all' | 'chats' | 'entities' | 'direct';
+  /** Вкладка мессенджера (#252, #456): chats — личные, группы и непроектные каналы,
+   *  tasks — задачи, letters — письма; all — без фильтра; direct — только личные. */
+  scope?: 'all' | 'chats' | 'tasks' | 'letters' | 'direct';
+  includeClosed?: boolean;
 }
 
 /**
@@ -91,14 +89,27 @@ export class ConversationsRepository {
       searchRankExpr = searchSql.rankExpr;
       searchExtraSelect = searchSql.extraSelect;
     }
-    if (opts.scope === 'entities') {
-      conditions.push(Prisma.sql`c.type IN ('task', 'letter')`);
+    if (opts.scope === 'tasks') {
+      conditions.push(Prisma.sql`c.type = 'task'`);
+    } else if (opts.scope === 'letters') {
+      conditions.push(Prisma.sql`c.type = 'letter'`);
     } else if (opts.scope === 'chats') {
-      conditions.push(Prisma.sql`c.type NOT IN ('task', 'letter')`);
+      // F3 (#456): каналы проектов живут во вкладке «Проекты», ручные каналы — в «Чатах».
+      conditions.push(
+        Prisma.sql`(c.type IN ('direct', 'group') OR (c.type = 'project_channel' AND c.project_id IS NULL))`,
+      );
     } else if (opts.scope === 'direct') {
-      // Точечный поиск собеседника: без фильтра личный чат стоит по
-      // активности и на большом аккаунте уходит за первую страницу.
       conditions.push(Prisma.sql`c.type = 'direct'`);
+    }
+    // Автоскрытие завершённых задач/писем при 0 непрочитанных (#456, Р5).
+    if (
+      (opts.scope === 'tasks' || opts.scope === 'letters') &&
+      !opts.includeClosed &&
+      opts.searchTitle === undefined
+    ) {
+      conditions.push(
+        Prisma.sql`(c.entity_closed = false OR (ub.unread_urgent + ub.unread_important + ub.unread_normal + ub.unread_quiet) > 0)`,
+      );
     }
     // Ось сортировки = выдаваемая last_activity_at (#215: «Избранное» живёт
     // и звёздами) — порядок/курсор совпадают с порядком клиента.
@@ -137,28 +148,9 @@ export class ConversationsRepository {
     return rows;
   }
 
-  /**
-   * Сводка непрочитанных по вкладкам мессенджера: сумма `unread_count` по
-   * ВСЕМ беседам пользователя (список пагинирован — сумма первой страницы
-   * врёт). Предикат непрочитанного — общий с LIST_SELECT (UNREAD_COUNT_EXPR),
-   * поэтому треды каналов и правленные сообщения считаются одинаково.
-   * Скрытые и «посмотреть позже» беседы не входят: счётчик по ним скрыт и в
-   * списке (строка сообщает о новом сообщении только после снятия snooze).
-   */
-  async unreadSummaryForUser(userId: string): Promise<UnreadSummaryRow> {
-    const rows = await this.prisma.$queryRaw<UnreadSummaryRow[]>(Prisma.sql`
-      SELECT
-        COALESCE(SUM(u.unread) FILTER (WHERE c.type NOT IN ('task', 'letter')), 0)::int AS chats,
-        COALESCE(SUM(u.unread) FILTER (WHERE c.type IN ('task', 'letter')), 0)::int AS entities,
-        COALESCE(SUM(u.unread), 0)::int AS total
-      FROM conversation_members cm
-      JOIN conversations c ON c.id = cm.conversation_id
-      CROSS JOIN LATERAL (SELECT ${UNREAD_COUNT_EXPR(userId)} AS unread) u
-      WHERE cm.user_id = ${userId}::uuid
-        AND cm.hidden = false
-        AND cm.snoozed = false
-    `);
-    return rows[0] ?? { chats: 0, entities: 0, total: 0 };
+  /** Сводка непрочитанных по 4 вкладкам и дедуплицированный `total` рейки (#456, В1/Р4). */
+  unreadSummaryForUser(userId: string): Promise<UnreadSummaryRow> {
+    return queryUnreadSummaryForUser(this.prisma, userId);
   }
 
   /** Одна беседа в форме строки списка (ответ PATCH/создания; null — не член). */
@@ -266,22 +258,22 @@ export class ConversationsRepository {
     return rows[0]?.last_seq ?? null;
   }
 
-  /** Остаток непрочитанного одной беседы — ЕДИНЫЙ предикат списка и сводки
-   *  (UNREAD_COUNT_EXPR). tx — чтение в транзакции квитанции просмотров, после
-   *  её курсоров: число отвечает ровно тому, что квитанция зафиксировала (#1127). */
+  /** Остаток непрочитанного одной беседы по 4 бакетам (`UNREAD_BUCKETS_LATERAL`, #456). */
+  unreadBucketsFor(
+    conversationId: string,
+    userId: string,
+    tx?: TransactionClient,
+  ): Promise<UnreadBuckets> {
+    return queryUnreadBucketsFor(this.client(tx), conversationId, userId);
+  }
+
+  /** Суммарный остаток непрочитанного одной беседы — через `unreadBucketsFor`. */
   async unreadCountFor(
     conversationId: string,
     userId: string,
     tx?: TransactionClient,
   ): Promise<number> {
-    const rows = await this.client(tx).$queryRaw<{ unread: number }[]>(Prisma.sql`
-      SELECT ${UNREAD_COUNT_EXPR(userId)} AS unread
-      FROM conversation_members cm
-      JOIN conversations c ON c.id = cm.conversation_id
-      WHERE cm.user_id = ${userId}::uuid AND c.id = ${conversationId}::uuid
-      LIMIT 1
-    `);
-    return rows[0]?.unread ?? 0;
+    return totalUnreadBuckets(await this.unreadBucketsFor(conversationId, userId, tx));
   }
 
   /** Участие пользователя (null — не член/беседы нет: одинаково, чтобы не палить). */
@@ -295,7 +287,7 @@ export class ConversationsRepository {
       SELECT conversation_id AS "conversationId", user_id AS "userId", role,
              last_read_seq AS "lastReadSeq", last_read_at as "lastReadAt",
              last_feed_read_seq AS "lastFeedReadSeq", last_feed_read_at as "lastFeedReadAt",
-             joined_at as "joinedAt", pinned, muted, snoozed, hidden
+             joined_at as "joinedAt", pinned, muted, snoozed, hidden, following
       FROM conversation_members
       WHERE conversation_id = ${conversationId}::uuid AND user_id = ${userId}::uuid
       LIMIT 1

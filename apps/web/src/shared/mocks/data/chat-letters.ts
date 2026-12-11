@@ -1,17 +1,17 @@
 // I5-обоснование: плоский мок-набор чатов писем (данные, не god-object) —
 // одна ответственность «демо-обсуждения корреспонденции»; вынесен из chat.ts
 // (лимит строк), стор ленты общий (demoMessages = каналы + письма).
-import type { ChatMessage, ConversationListItem } from '@nodus/contracts';
+import type { ChatMessage, ConversationListItem, UnreadBuckets } from '@nodus/contracts';
 
 import { cid, mid } from './chat-ids.js';
 import { isoAgo } from './dates.js';
 import { letterStages } from './letter-catalog.js';
 import { MISTAKE_REASON } from './letter-history-seed.js';
 import { lid } from './letter-ids.js';
+import { projectRefs } from './task-item-factory.js';
 import { userIds, userRef } from './users.js';
 
-// draft/visibility/description доливаются map-ом в chat.ts (контракт #91):
-// демо-литералы писем о них не знают.
+// draft/visibility/description/unread доливаются map-ом в chat.ts (#91, #456).
 type RawConversation = Omit<
   ConversationListItem,
   | 'pinned'
@@ -25,7 +25,10 @@ type RawConversation = Omit<
   | 'myLastReadSeq'
   | 'membersCount'
   | 'lastActivityAt'
->;
+  | 'unread'
+> & {
+  unread?: UnreadBuckets;
+};
 
 /** Чаты писем (type=letter, #55 Р10): беседа есть только у
  *  зарегистрированных писем с обсуждением; состав — адресат и
@@ -37,7 +40,7 @@ export const rawLetterConversations: RawConversation[] = [
     type: 'letter',
     title: null,
     avatarUrl: null,
-    project: null,
+    project: projectRefs.p4,
     task: null,
     letter: {
       id: lid(3),
@@ -83,6 +86,7 @@ export const rawLetterConversations: RawConversation[] = [
     membersPreview: [userRef(userIds.klimovich)],
     lastMessage: null,
     unreadCount: 0,
+    entityClosed: true,
   },
 ];
 

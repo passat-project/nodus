@@ -243,10 +243,14 @@ TEXT COLLATE "C" (канон 20261016180000, ключи — `core/lib/fractional
   `nodeKindOf(projectId, nodeId)` (вид папки задачи, #665).
   Выключенный флаг — нейтрален.
 - `PROJECT_CHAT_READER` (потребитель: chat): `roster`/`canView`/`canPost`/
-  `refs` — канал проекта. `roster(projectId, tx?)` принимает соединение
-  транзакции: перечитывание состава под `FOR UPDATE` беседы идёт тем же
-  соединением, второе соединение пула не занимается (AUD-022, #866).
-  Выключенный флаг — `roster` → null, `canView` → false.
+  `refs`, а также расширение #456 (`userProjectStates`, `nodeInfo`, `nodeRefs`,
+  `projectStatus`, `lockNodeStructureForChat`) для вкладки «Проекты», общей
+  «Ленты» и ленивых чатов папок `project_node`. `roster(projectId, tx?)`
+  принимает соединение транзакции (AUD-022, #866). Выключенный флаг — нейтрален.
+- `CHAT_NODE_READER` (живёт в изолированном `ChatNodePortsModule` без циклов DI,
+  #456): `hasLiveMessages(nodeId, tx)` — используется в `ProjectStructureService.remove`
+  под `lockStructure`, чтобы вернуть `409 PROJECT_NODE_NOT_EMPTY` для папки с
+  живыми сообщениями чата.
 - `TASK_PROJECT_READER` (живёт в tasks, потребители — проекция Р2 и
   структура #467): `membersOf(projectId)` (без наблюдателей задач),
   `projectIdOf(taskId)`, `nodeRollups(projectId)` (агрегаты прямых задач

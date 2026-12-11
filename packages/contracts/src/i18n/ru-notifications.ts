@@ -41,6 +41,7 @@ export const notificationsStrings = {
   kindTitles: {
     'urgent.message': 'Важное сообщение',
     'chat.direct_message': 'Личное сообщение',
+    'chat.group_message': 'Сообщение в беседе',
     'chat.mention': 'Упоминание',
     'chat.thread_reply': 'Ответ в обсуждении',
     'chat.channel_post': 'Запись в канале',

@@ -270,6 +270,11 @@ export async function routeEnvelope(
 
   const conversationId = typeof payload.conversationId === 'string' ? payload.conversationId : null;
 
+  if (envelope.type === CHAT_EVENTS.PROJECT_ACTIVITY) {
+    // #456: адресное обновление вкладки «Проекты» и общей «Ленты» — только участникам проекта.
+    emitToUsers(io, envelope, memberIdsOf(payload.audience));
+    return;
+  }
   if (envelope.type === 'chat.conversation_created') {
     emitToUsers(io, envelope, memberIdsOf(payload.memberIds));
     return;
@@ -312,6 +317,7 @@ export async function routeEnvelope(
       // чтобы он получил событие ровно один раз — из user-комнаты с unreadCount.
       const sharedPayload = { ...payload };
       delete sharedPayload.unreadCount;
+      delete sharedPayload.unread;
       const target = readerRoom
         ? io.to(convRoom(conversationId)).except(readerRoom)
         : io.to(convRoom(conversationId));

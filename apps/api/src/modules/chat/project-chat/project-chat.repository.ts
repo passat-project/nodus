@@ -5,12 +5,12 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { mergePermissions } from '../permissions.js';
 
+export type ManagedProjectConversationType = 'project_channel' | 'project_chat';
+
 /**
- * Канал проекта (#52, Р8): беседа `type='project_channel'` c привязкой
- * project_id (частичный unique — арбитр гонки обработчика события и GET
- * by-project) и составом-проекцией участников проекта. Таблицы чата —
- * только здесь (I3/I6). Пост в канале — ограничен сервисом (canPost),
- * треды открыты всем участникам (модель канала новостей).
+ * Беседы проекта (#52, #456): `project_channel`, `project_chat` и `project_node`
+ * с привязкой `project_id` (частичные unique-индексы защищают гонки) и
+ * составом-проекцией участников проекта. Таблицы чата — только здесь (I3/I6).
  */
 @Injectable()
 export class ProjectChatRepository {
@@ -19,31 +19,85 @@ export class ProjectChatRepository {
     projectId: string,
     title: string,
     createdBy: string,
+    type: ManagedProjectConversationType = 'project_channel',
+    entityClosed = false,
   ): Promise<{ id: string; created: boolean }> {
-    const existing = await this.find(tx, projectId);
+    const existing = await this.find(tx, projectId, type);
     if (existing) return { id: existing, created: false };
-    const inserted = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
-      INSERT INTO conversations (id, type, project_id, title, visibility, permissions, created_by, updated_at)
-      VALUES (${randomUUID()}::uuid, 'project_channel', ${projectId}::uuid, ${title}, 'closed',
-              ${JSON.stringify(mergePermissions())}::jsonb, ${createdBy}::uuid, now())
-      ON CONFLICT (project_id) WHERE type = 'project_channel' AND project_id IS NOT NULL DO NOTHING
-      RETURNING id
-    `);
+    const perms = JSON.stringify(mergePermissions());
+    const inserted =
+      type === 'project_channel'
+        ? await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+            INSERT INTO conversations (id, type, project_id, title, visibility, permissions, entity_closed, created_by, updated_at)
+            VALUES (${randomUUID()}::uuid, 'project_channel', ${projectId}::uuid, ${title}, 'closed',
+                    ${perms}::jsonb, ${entityClosed}, ${createdBy}::uuid, now())
+            ON CONFLICT (project_id) WHERE type = 'project_channel' AND project_id IS NOT NULL DO NOTHING
+            RETURNING id
+          `)
+        : await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+            INSERT INTO conversations (id, type, project_id, title, visibility, permissions, entity_closed, created_by, updated_at)
+            VALUES (${randomUUID()}::uuid, 'project_chat', ${projectId}::uuid, ${title}, 'closed',
+                    ${perms}::jsonb, ${entityClosed}, ${createdBy}::uuid, now())
+            ON CONFLICT (project_id) WHERE type = 'project_chat' AND project_id IS NOT NULL DO NOTHING
+            RETURNING id
+          `);
     if (inserted[0]) return { id: inserted[0].id, created: true };
-    const raced = await this.find(tx, projectId);
-    if (!raced) throw new Error('project channel: find-or-create race lost twice');
+    const raced = await this.find(tx, projectId, type);
+    if (!raced) throw new Error(`${type}: find-or-create race lost twice`);
     return { id: raced, created: false };
   }
 
-  async find(tx: TransactionClient, projectId: string): Promise<string | null> {
+  async find(
+    tx: TransactionClient,
+    projectId: string,
+    type: ManagedProjectConversationType = 'project_channel',
+  ): Promise<string | null> {
     const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
       SELECT id FROM conversations
-      WHERE type = 'project_channel' AND project_id = ${projectId}::uuid LIMIT 1
+      WHERE type = ${type} AND project_id = ${projectId}::uuid LIMIT 1
     `);
     return rows[0]?.id ?? null;
   }
 
-  /** Переименование проекта → заголовок канала «Проект: <имя>» (Р8). */
+  /** Все беседы папок `project_node` проекта в детерминированном порядке `id ASC` (защита от ABBA). */
+  async listNodeConversationIds(tx: TransactionClient, projectId: string): Promise<string[]> {
+    const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+      SELECT id FROM conversations
+      WHERE type = 'project_node' AND project_id = ${projectId}::uuid
+      ORDER BY id ASC
+    `);
+    return rows.map((r) => r.id);
+  }
+
+  /** Обновляет `entity_closed` у всех бесед проекта (`project_channel`/`project_chat`/`project_node`). */
+  async setProjectClosed(
+    tx: TransactionClient,
+    projectId: string,
+    closed: boolean,
+  ): Promise<string[]> {
+    const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+      UPDATE conversations
+      SET entity_closed = ${closed}, updated_at = now()
+      WHERE project_id = ${projectId}::uuid
+        AND type IN ('project_channel', 'project_chat', 'project_node')
+        AND entity_closed IS DISTINCT FROM ${closed}
+      RETURNING id
+    `);
+    return rows.map((r) => r.id);
+  }
+
+  /** Событие `project.node_deleted`: закрывает пустую беседу удалённой папки и отвязывает `node_id` (I3). */
+  async closeDeletedNode(tx: TransactionClient, nodeId: string): Promise<string | null> {
+    const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+      UPDATE conversations
+      SET entity_closed = true, node_id = NULL, updated_at = now()
+      WHERE type = 'project_node' AND node_id = ${nodeId}::uuid
+      RETURNING id
+    `);
+    return rows[0]?.id ?? null;
+  }
+
+  /** Переименование проекта → заголовок канала/чата (Р8, #456). */
   async rename(tx: TransactionClient, conversationId: string, title: string): Promise<void> {
     await tx.$executeRaw(Prisma.sql`
       UPDATE conversations SET title = ${title}, updated_at = now()
@@ -86,16 +140,18 @@ export class ProjectChatRepository {
     tx: TransactionClient,
     conversationId: string,
     members: { userId: string; role: string }[],
+    following = true,
   ): Promise<string[]> {
     if (members.length === 0) return [];
     const values = Prisma.join(
       members.map(
-        (m) => Prisma.sql`(${conversationId}::uuid, ${m.userId}::uuid, ${m.role}, false, now())`,
+        (m) =>
+          Prisma.sql`(${conversationId}::uuid, ${m.userId}::uuid, ${m.role}, false, ${following}, now())`,
       ),
       ',',
     );
     const rows = await tx.$queryRaw<{ user_id: string }[]>(Prisma.sql`
-      INSERT INTO conversation_members (conversation_id, user_id, role, muted, updated_at)
+      INSERT INTO conversation_members (conversation_id, user_id, role, muted, following, updated_at)
       VALUES ${values}
       ON CONFLICT (conversation_id, user_id) DO NOTHING
       RETURNING user_id

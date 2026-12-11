@@ -59,7 +59,11 @@ type FilterId = 'all' | 'chats' | 'tasks' | 'letters' | 'channels';
 
 const FILTERS: { id: FilterId; label: string; types: ConversationType[] | null }[] = [
   { id: 'all', label: ui.chat.filterAll, types: null },
-  { id: 'chats', label: ui.chat.filterChats, types: ['direct', 'group'] },
+  {
+    id: 'chats',
+    label: ui.chat.filterChats,
+    types: ['direct', 'group', 'project_chat', 'project_node'],
+  },
   { id: 'tasks', label: ui.chat.filterTasks, types: ['task'] },
   { id: 'letters', label: ui.chat.filterLetters, types: ['letter'] },
   { id: 'channels', label: ui.chat.filterChannels, types: ['project_channel'] },
@@ -152,9 +156,9 @@ function ForwardBody({ request, onDone }: { request: ForwardRequest; onDone: () 
         return;
       }
       if (route === 'navigate-chat') {
-        // Вкладка — по типу получателя (#1062): пересылка в чат задачи ведёт
-        // на «Чаты задач и писем», в личный — на «Чаты» (параметр снимается).
-        const tabSearch = messengerTabSearch(conversation.type);
+        // Вкладка — по типу получателя и привязке к проекту (#1062, #456): проектные каналы
+        // живут в «Проектах», ручные каналы и личка — в «Чатах», задачи/письма — в своих вкладках.
+        const tabSearch = messengerTabSearch(conversation.type, Boolean(conversation.project));
         void navigate({
           to: '/chat/$conversationId',
           params: { conversationId: conversation.id },

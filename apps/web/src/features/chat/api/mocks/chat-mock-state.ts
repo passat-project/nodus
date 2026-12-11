@@ -1,15 +1,10 @@
-import { extractMentionIds } from '@nodus/contracts';
-import type {
-  ChatMessage,
-  ConversationListItem,
-  MessageAttachment,
-  MessagePin,
-  ReplyPreview,
-} from '@nodus/contracts';
+import { extractMentionIds, totalUnreadBuckets } from '@nodus/contracts';
+import type { ChatMessage, MessageAttachment, MessagePin, ReplyPreview } from '@nodus/contracts';
 
 import { demoConversations, demoMessages, demoPins } from '../../../../shared/mocks/data/chat.js';
 import { actorUserRef, getMockActor } from '../../../../shared/mocks/mock-actor.js';
 import { favoriteMocks } from './favorite-handlers.js';
+import { computeMockConversationUnread } from './project-space-mock-feed.js';
 
 /**
  * Состояние мок-домена чата для мутаций линии A (#87): загруженные вложения,
@@ -184,32 +179,6 @@ export function revealHiddenConversation(conversationId: string): void {
   hiddenConversations.delete(conversationId);
 }
 
-/**
- * Остаток непрочитанного беседы после чтения до readSeq (#1127; мок-модель
- * серверного UNREAD_COUNT_EXPR): чужие неудалённые сообщения новее границы
- * чтения — ниже вьюпорта не прочитано; в канале — корни и ответы тредов под
- * наблюдением. Прежде мок, как и клиент, ставил слепой ноль.
- */
-function unreadAfter(conversation: ConversationListItem, meId: string, readSeq: number): number {
-  const channel = conversation.type === 'project_channel';
-  return demoMessages.filter((m) => {
-    if (m.conversationId !== conversation.id || m.deletedAt || m.author.id === meId) return false;
-    if (m.seq <= readSeq) return false;
-    if (!channel || m.threadRootId === null) return true;
-    const watchedUpTo = threadWatchers.get(m.threadRootId)?.get(meId);
-    return watchedUpTo !== undefined && m.seq > watchedUpTo;
-  }).length;
-}
-
-/**
- * Квитанция просмотров (#102 раунд 2): просмотр = видимость в вьюпорте.
- * Мок-модель: unread беседы — точный остаток новее границы чтения; собеседник «просматривает» то же видимое
- * (минимальная симуляция по квитанции клиента — живого пира в моках нет):
- * СВОИ сообщения с seq ≤ upToSeq получают readAt + первого не-автора в
- * readBy (модель первого прочитавшего); после правки (readAt сброшен)
- * повторный просмотр восстанавливает. Клиент делает отложенную инвалидацию
- * после квитанции (use-viewport-read) — галочки переключаются без polling.
- */
 /** Следующий seq беседы (мок-эквивалент allocateSeqs: 1..n по порядку). */
 export function nextMessageSeq(conversationId: string): number {
   return (
@@ -227,7 +196,13 @@ export function applyReadReceipt(
 ): number {
   const conversation = demoConversations.find((c) => c.id === conversationId);
   if (!conversation) return -1;
-  conversation.unreadCount = unreadAfter(conversation, getMockActor().id, upToSeq);
+  conversation.myLastReadSeq = Math.max(conversation.myLastReadSeq, upToSeq);
+  conversation.unread = computeMockConversationUnread(
+    conversation,
+    getMockActor().id,
+    conversation.myLastReadSeq,
+  );
+  conversation.unreadCount = totalUnreadBuckets(conversation.unread);
   const now = new Date().toISOString();
   for (const m of demoMessages) {
     if (m.conversationId !== conversationId || m.deletedAt || m.seq > upToSeq) continue;

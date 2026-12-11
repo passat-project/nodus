@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { QueryClient } from '@tanstack/react-query';
-import type { ChatMessage, ConversationListItem, UserRef } from '@nodus/contracts';
+import {
+  EMPTY_UNREAD_BUCKETS,
+  type ChatMessage,
+  type ConversationListItem,
+  type UserRef,
+} from '@nodus/contracts';
 
 import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from './chat-keys.js';
@@ -72,6 +77,7 @@ function conversation(lastMessage: ChatMessage | null): ConversationListItem {
     lastMessage,
     lastActivityAt: lastMessage?.createdAt ?? null,
     unreadCount: 0,
+    unread: EMPTY_UNREAD_BUCKETS,
     myLastReadSeq: 0,
     pinned: false,
     muted: false,

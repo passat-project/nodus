@@ -78,7 +78,7 @@ export class MessagesController {
   @ApiOkResponse({ standardSchema: paginatedSchema(messageSchema) })
   @ApiErrors(400, 401, 404)
   list(
-    @GetUser() user: { id: string },
+    @GetUser() user: AuthUser,
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
     @Query({
       schema: listMessagesQuerySchema,
@@ -86,7 +86,7 @@ export class MessagesController {
     })
     query: ListMessagesQuery,
   ): Promise<Paginated<ChatMessage>> {
-    return this.messages.list(user.id, conversationId, query);
+    return this.messages.list(user, conversationId, query);
   }
 
   @Get('lookup')

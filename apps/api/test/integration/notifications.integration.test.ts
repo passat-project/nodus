@@ -84,7 +84,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
       return ((await res.json()) as { id: string }).id;
     }
 
-    it('A2/B2: упоминание — high упомянутому, low — остальным; оба в стриме', async () => {
+    it('A2/B2: упоминание — high упомянутому, medium — остальным; оба в стриме', async () => {
       const res = await fx.api(alice, 'POST', '/chat/conversations', {
         body: { type: 'group', title: `Notif ${fx.runId}`, memberIds: [bob.id, carol.id] },
       });
@@ -106,10 +106,11 @@ describe.skipIf(!process.env.DATABASE_URL)(
       expect(mention?.priority).toBe('high');
       expect(mention?.kind).toBe('chat.mention');
 
-      const carolList = (await (await listNotifications(carol, '?filter=low')).json()) as {
+      const carolList = (await (await listNotifications(carol, '?filter=unread')).json()) as {
         items: Array<{ priority: string; conversationId: string }>;
       };
-      expect(carolList.items.some((i) => i.conversationId === conversationId)).toBe(true);
+      const carolHit = carolList.items.find((i) => i.conversationId === conversationId);
+      expect(carolHit?.priority).toBe('medium');
 
       const envelope = await findNotificationEnvelope('notification.dispatch_requested', bob.id);
       expect(envelope).not.toBeNull();
@@ -374,7 +375,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
       expect(((await res.json()) as { code: string }).code).toBe('VALIDATION_FAILED');
     });
 
-    it('негатив: упоминание несуществующего имени — уведомление только низкого приоритета', async () => {
+    it('негатив: упоминание несуществующего имени — уведомление только среднего приоритета (не high)', async () => {
       const res = await fx.api(alice, 'POST', '/chat/conversations', {
         body: { type: 'group', title: `Neg ${fx.runId}`, memberIds: [bob.id] },
       });
@@ -388,8 +389,8 @@ describe.skipIf(!process.env.DATABASE_URL)(
         items: Array<{ priority: string; kind: string; conversationId: string }>;
       };
       const hit = bobList.items.find((i) => i.conversationId === conversationId);
-      expect(hit?.priority).toBe('low');
-      expect(hit?.kind).toBe('chat.channel_post');
+      expect(hit?.priority).toBe('medium');
+      expect(hit?.kind).toBe('chat.group_message');
     });
 
     it('E3: read-one — открытие обычного гасит строку, журнал хранит', async () => {

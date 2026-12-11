@@ -1,9 +1,10 @@
-import type { ConversationListItem } from '@nodus/contracts';
 import {
+  EMPTY_UNREAD_BUCKETS,
   conversationInfoBodySchema,
   conversationUpdateBodySchema,
   createConversationBodySchema,
   ErrorCode,
+  type ConversationListItem,
 } from '@nodus/contracts';
 
 import { http, HttpResponse } from 'msw';
@@ -17,7 +18,13 @@ import { hiddenConversations, mockMemberRole, setMockMemberRole } from './chat-m
  *  Мутации — только группы и каналы: зеркало API-гварда restrictTypes
  *  (переименование/аватар #186, участники #195). */
 function notGroupChannel(conversation: ConversationListItem | undefined) {
-  return conversation && conversation.type !== 'group' && conversation.type !== 'project_channel'
+  const projectManaged =
+    conversation !== undefined &&
+    (conversation.type === 'project_chat' ||
+      conversation.type === 'project_node' ||
+      (conversation.type === 'project_channel' && conversation.project !== null));
+  return conversation &&
+    (projectManaged || (conversation.type !== 'group' && conversation.type !== 'project_channel'))
     ? HttpResponse.json(
         {
           code: ErrorCode.VALIDATION_FAILED,
@@ -201,6 +208,7 @@ export const conversationMutationHandlers = [
       lastMessage: null,
       lastActivityAt: null,
       unreadCount: 0,
+      unread: { ...EMPTY_UNREAD_BUCKETS },
       myLastReadSeq: 0,
       pinned: false,
       muted: false,

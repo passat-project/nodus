@@ -115,7 +115,7 @@ describe('ChatPage — вкладка по типу беседы (#1062)', () =>
       call.search({ cards: 'messenger:c-next', thread: 'old', tab: 'chats', message: 'm-1' }),
     ).toEqual({
       cards: 'messenger:c-next',
-      tab: 'tasks',
+      tab: 'letters',
     });
 
     act(() => h.bodyProps.onSelectConversation('c-direct', 'direct'));
@@ -156,7 +156,7 @@ describe('ChatPage — вкладка по типу беседы (#1062)', () =>
     };
     expect(call.search({ cards: 'messenger:x', tab: 'chats', message: 'm-1' })).toEqual({
       cards: 'messenger:x',
-      tab: 'tasks',
+      tab: 'letters',
       thread: 'root-1',
     });
 

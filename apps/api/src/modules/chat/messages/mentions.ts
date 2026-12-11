@@ -87,6 +87,29 @@ export async function resolveMentionTargets(
   return ids.filter((id) => active.has(id));
 }
 
+/**
+ * Резолв @упоминаний по готовому списку участников (`roster` проекта) ДО создания
+ * ленивой беседы `project_node` (#456): та же логика, что `resolveMentionTargets`,
+ * но без запроса в `conversation_members`.
+ */
+export async function resolveMentionTargetsFromRoster(
+  userProfiles: Pick<UserProfileReader, 'filterActiveUserIds'>,
+  rosterUserIds: readonly string[],
+  text: string,
+  authorId: string,
+): Promise<string[]> {
+  const ids = extractMentionIds(text).filter((id) => id !== authorId);
+  if (ids.length === 0) return [];
+  const memberSet = new Set(rosterUserIds.filter((id) => id !== authorId));
+  if (memberSet.size === 0) return [];
+  const candidates = ids.includes(MENTION_ALL_ID)
+    ? [...memberSet]
+    : ids.filter((id) => memberSet.has(id));
+  if (candidates.length === 0) return [];
+  const active = new Set(await userProfiles.filterActiveUserIds(candidates));
+  return candidates.filter((id) => active.has(id));
+}
+
 /** Токены упоминаний для `everMentionedUserIds` (#239, #440): сохраняем
  *  сентинел «Все» (если был в тексте) и только тех личных адресатов, кто
  *  действительно получил уведомление (`mentionMatches`). Упомянутый

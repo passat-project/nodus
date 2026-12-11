@@ -2,7 +2,12 @@
 // ответам треда и наоборот. Вынесено из `ws-apply.test.ts` (I5, ≤ 500 строк).
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { QueryClient } from '@tanstack/react-query';
-import type { ChatMessage, ConversationListItem, UserRef } from '@nodus/contracts';
+import {
+  EMPTY_UNREAD_BUCKETS,
+  type ChatMessage,
+  type ConversationListItem,
+  type UserRef,
+} from '@nodus/contracts';
 
 import { chatKeys } from './chat-keys.js';
 import { useAuthStore } from '../auth-store.js';
@@ -65,6 +70,7 @@ const conversation = (): ConversationListItem => ({
   lastMessage: null,
   lastActivityAt: null,
   unreadCount: 0,
+  unread: EMPTY_UNREAD_BUCKETS,
   myLastReadSeq: 0,
   pinned: false,
   muted: false,

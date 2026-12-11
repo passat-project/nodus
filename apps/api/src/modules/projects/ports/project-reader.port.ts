@@ -1,4 +1,4 @@
-import type { ProjectRef, ProjectRole } from '@nodus/contracts';
+import type { ProjectNodeChatRef, ProjectRef, ProjectRole } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 
@@ -193,9 +193,21 @@ export interface ProjectReader {
   isProjectTypeActive?(typeId: string): Promise<boolean>;
 }
 
+/** Краткое состояние проекта-участия для вкладки «Проекты» мессенджера (#456). */
+export interface ProjectChatUserState {
+  id: string;
+  name: string;
+  code: string | null;
+  color: string;
+  /** Значок типа проекта (`ProjectType.icon`, реестр `processTypeIconSchema`). */
+  icon?: string;
+  closed: boolean;
+  hasFolders: boolean;
+}
+
 /**
- * Read-порт проектов для чата (Р8): канал проекта `type='project_channel'` —
- * состав = участники проекта, публикация — руководство + project.channel.post.
+ * Read-порт проектов для чата (Р8, #456): канал проекта `type='project_channel'`,
+ * общий чат `project_chat`, ленивые чаты папок `project_node` и вкладка «Проекты».
  */
 export const PROJECT_CHAT_READER = Symbol('PROJECT_CHAT_READER');
 
@@ -218,4 +230,29 @@ export interface ProjectChatReader {
   /** Ссылки проектов для строк списка бесед (видимость гарантирует
    *  членство в беседе — здесь проверка не нужна). */
   refs(ids: readonly string[]): Promise<ProjectRef[]>;
+
+  /** Проекты, в которых пользователь является участником (для вкладки «Проекты», #456). */
+  userProjectStates?(userId: string): Promise<ProjectChatUserState[]>;
+
+  /** Сведения о папке структуры проекта для ленивого чата `project_node` (#456). */
+  nodeInfo?(
+    projectId: string,
+    nodeId: string,
+    tx?: TransactionClient,
+  ): Promise<ProjectNodeChatRef | null>;
+
+  /** Батч-чтение сведений о папках структуры по id (для `ConversationItemMapper` и «Ленты», #456). */
+  nodeRefs?(nodeIds: readonly string[]): Promise<ProjectNodeChatRef[]>;
+
+  /** Признаки закрытия и архивности проекта (для `entity_closed` и гвардов записи, #456). */
+  projectStatus?(
+    projectId: string,
+    tx?: TransactionClient,
+  ): Promise<{ closed: boolean; archived: boolean } | null>;
+
+  /** Единый замок `projects FOR UPDATE` → `pg_advisory_xact_lock('nodus:project_nodes:' || projectId)` (#456, Р9). */
+  lockNodeStructureForChat?(
+    projectId: string,
+    tx: TransactionClient,
+  ): Promise<{ status: string; archived: boolean } | null>;
 }

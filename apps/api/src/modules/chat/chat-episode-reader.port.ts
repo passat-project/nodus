@@ -30,7 +30,8 @@ export function isChatEpisodeBoundary(
 
 /** Метаданные беседы после fail-closed проверки ADR-0050. */
 export interface ChatConversationMeta {
-  type: 'direct' | 'group' | 'project_channel' | 'task' | 'letter';
+  type:
+    'direct' | 'group' | 'project_channel' | 'project_chat' | 'project_node' | 'task' | 'letter';
   label: string;
   confidential: boolean;
   deleted: boolean;

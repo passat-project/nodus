@@ -23,6 +23,7 @@ export function invalidateConversationLists(queryClient: QueryClient): void {
   void invalidateNow(queryClient, [...base, 'scope']);
   void invalidateNow(queryClient, [...base, 'search']);
   void invalidateNow(queryClient, chatKeys.unreadSummary());
+  void invalidateNow(queryClient, [...chatKeys.all, 'projects']);
 }
 
 /** Ключ куста бесед (им инвалидируют батчеры и мутации) — провести точечно. */

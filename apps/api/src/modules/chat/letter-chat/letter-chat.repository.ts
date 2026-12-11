@@ -17,12 +17,14 @@ export class LetterChatRepository {
     tx: TransactionClient,
     letterId: string,
     createdBy: string,
+    projectId: string | null = null,
+    entityClosed = false,
   ): Promise<{ id: string; created: boolean }> {
     const existing = await this.find(tx, letterId);
     if (existing) return { id: existing, created: false };
     const inserted = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
-      INSERT INTO conversations (id, type, letter_id, permissions, created_by, updated_at)
-      VALUES (${randomUUID()}::uuid, 'letter', ${letterId}::uuid,
+      INSERT INTO conversations (id, type, letter_id, project_id, entity_closed, permissions, created_by, updated_at)
+      VALUES (${randomUUID()}::uuid, 'letter', ${letterId}::uuid, ${projectId}::uuid, ${entityClosed},
               ${JSON.stringify(mergePermissions())}::jsonb, ${createdBy}::uuid, now())
       ON CONFLICT (letter_id) WHERE type = 'letter' AND letter_id IS NOT NULL DO NOTHING
       RETURNING id
@@ -31,6 +33,31 @@ export class LetterChatRepository {
     const raced = await this.find(tx, letterId);
     if (!raced) throw new Error('letter chat: find-or-create race lost twice');
     return { id: raced, created: false };
+  }
+
+  /** Обновляет `project_id` и `entity_closed` беседы письма (#456). Возвращает true, если строка изменилась. */
+  async syncEntityState(
+    tx: TransactionClient,
+    conversationId: string,
+    projectId: string | null,
+    entityClosed: boolean,
+  ): Promise<boolean> {
+    const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+      UPDATE conversations
+      SET project_id = ${projectId}::uuid, entity_closed = ${entityClosed}, updated_at = now()
+      WHERE id = ${conversationId}::uuid
+        AND (project_id IS DISTINCT FROM ${projectId}::uuid OR entity_closed IS DISTINCT FROM ${entityClosed})
+      RETURNING id
+    `);
+    return rows.length > 0;
+  }
+
+  /** Снимает `muted = false` при явном присоединении к обсуждению письма (`POST /join`, #456). */
+  async unmuteMember(tx: TransactionClient, conversationId: string, userId: string): Promise<void> {
+    await tx.$executeRaw(Prisma.sql`
+      UPDATE conversation_members SET muted = false, updated_at = now()
+      WHERE conversation_id = ${conversationId}::uuid AND user_id = ${userId}::uuid
+    `);
   }
 
   async find(tx: TransactionClient, letterId: string): Promise<string | null> {

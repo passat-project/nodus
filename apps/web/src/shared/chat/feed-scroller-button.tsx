@@ -99,7 +99,7 @@ export function FeedScrollerButton({
         data-active="true"
         title={ui.chat.scrollToUnreadThread}
         onClick={threadUnread.onNavigate}
-        className="absolute bottom-4 inset-s-1/2 -translate-x-1/2 border-border bg-background text-foreground transition-[translate,scale,opacity] duration-200 hover:bg-muted hover:text-foreground rtl:translate-x-1/2"
+        className="absolute bottom-4 inset-e-4 border-border bg-background text-foreground transition-[translate,scale,opacity] duration-200 hover:bg-muted hover:text-foreground"
       >
         {threadUnread.direction === 'up' ? <ArrowUpIcon /> : <ArrowDownIcon />}
         <span className="sr-only">{ui.chat.scrollToUnreadThread}</span>

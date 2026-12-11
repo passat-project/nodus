@@ -61,6 +61,7 @@ import {
   LetterParticipantsChatHandler,
   LetterRegisteredChatHandler,
   LetterRoleAccessChatHandler,
+  LetterStageChangedChatHandler,
   LetterUpdatedChatHandler,
 } from './letter-chat/letter-chat.handlers.js';
 import { LetterChatRepository } from './letter-chat/letter-chat.repository.js';
@@ -70,20 +71,32 @@ import { LetterTransitionBlockService } from './letter-chat/letter-transition-bl
 import { ProjectChatController } from './project-chat/project-chat.controller.js';
 import {
   ProjectCreatedChatHandler,
+  ProjectNodeDeletedChatHandler,
   ProjectParticipantsChatHandler,
   ProjectRosterSyncedChatHandler,
+  ProjectStageChangedChatHandler,
   ProjectUpdatedChatHandler,
   ProjectChatHandlerRunner,
 } from './project-chat/project-chat.handlers.js';
 import { ProjectChatRepository } from './project-chat/project-chat.repository.js';
 import { ProjectChatHandlers, ProjectChatService } from './project-chat/project-chat.service.js';
+import { ProjectNodeChatController } from './project-node-chat/project-node-chat.controller.js';
+import { ProjectNodeChatRepository } from './project-node-chat/project-node-chat.repository.js';
+import { ProjectNodeChatService } from './project-node-chat/project-node-chat.service.js';
+import { ProjectFeedRepository } from './project-space/project-feed.repository.js';
+import { ProjectSpaceController } from './project-space/project-space.controller.js';
+import { ProjectSpaceRepository } from './project-space/project-space.repository.js';
+import { ProjectSpaceService } from './project-space/project-space.service.js';
 import { TaskChatController } from './task-chat/task-chat.controller.js';
 import {
   TaskAssignedChatHandler,
   TaskChatSyncRunner,
+  TaskCompletedChatHandler,
   TaskCreatedChatHandler,
   TaskDeletedChatHandler,
   TaskParticipantsChatHandler,
+  TaskStageChangedChatHandler,
+  TaskStatusChangedChatHandler,
   TaskUpdatedChatHandler,
 } from './task-chat/task-chat.handlers.js';
 import { TaskChatRepository } from './task-chat/task-chat.repository.js';
@@ -148,6 +161,12 @@ import {
   // Вложения (#57): порт FILE_STORAGE — @Global FilesModule (как CryptoModule),
   // без межмодульного импорта (I3/I6); здесь chat знает только интерфейс.
   controllers: [
+    // Специфичные маршруты `/by-task`, `/by-letter`, `/by-project` объявлены до `GET :id`.
+    TaskChatController,
+    LetterChatController,
+    ProjectChatController,
+    ProjectNodeChatController,
+    ProjectSpaceController,
     ConversationsController,
     ConversationMembersController,
     MessagesController,
@@ -158,9 +177,6 @@ import {
     FavoritesController,
     UrgentPolicyController,
     VaultController,
-    TaskChatController,
-    LetterChatController,
-    ProjectChatController,
   ],
   providers: [
     // Источник поисковой проекции «сообщение» (#952): маркер searchSourceType.
@@ -278,6 +294,9 @@ import {
     TaskAssignedChatHandler,
     TaskParticipantsChatHandler,
     TaskDeletedChatHandler,
+    TaskStageChangedChatHandler,
+    TaskStatusChangedChatHandler,
+    TaskCompletedChatHandler,
     TaskUpdatedChatHandler,
     // Канал проекта (#52, Р8): беседа type=project_channel, состав =
     // участники проекта, пост — руководство + project.channel.post.
@@ -289,6 +308,14 @@ import {
     ProjectParticipantsChatHandler,
     ProjectRosterSyncedChatHandler,
     ProjectUpdatedChatHandler,
+    ProjectStageChangedChatHandler,
+    ProjectNodeDeletedChatHandler,
+    // Пространство проекта и ленивые чаты папок (#456).
+    ProjectSpaceRepository,
+    ProjectFeedRepository,
+    ProjectSpaceService,
+    ProjectNodeChatRepository,
+    ProjectNodeChatService,
     // Чат письма (#55, Р10): беседа type=letter, состав = адресат + участники.
     LetterChatRepository,
     LetterChatService,
@@ -299,6 +326,7 @@ import {
     LetterRegisteredChatHandler,
     LetterParticipantsChatHandler,
     LetterDeletedChatHandler,
+    LetterStageChangedChatHandler,
     LetterUpdatedChatHandler,
     LetterRoleAccessChatHandler,
   ],

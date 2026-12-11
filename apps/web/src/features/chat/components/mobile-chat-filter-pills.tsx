@@ -1,23 +1,28 @@
-import { ui } from '@nodus/contracts';
+import { ui, type ChatUnreadSummary } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import type { MessengerTabId, MessengerWorkTabId } from '../../../shared/chat/messenger-nav.js';
 import { TabUnreadBadge } from '../../../shared/chat/tab-unread-badge.js';
 
-/** Виды меняют ленту; поиск портала открывается единственной лупой в шапке. */
+/** Мобильные вкладки-пилюли мессенджера (`Чаты | Проекты | Задачи | Письма`, #456). */
 export function MobileChatFilterPills({
   tab,
-  chatsUnread,
-  entitiesUnread,
+  unread,
   onTabChange,
 }: {
-  tab: 'chats' | 'tasks' | 'settings';
-  chatsUnread: number;
-  entitiesUnread: number;
-  onTabChange: (tab: 'chats' | 'tasks') => void;
+  tab: MessengerTabId;
+  unread?: ChatUnreadSummary;
+  onTabChange: (tab: MessengerWorkTabId) => void;
 }) {
-  const tabs = [
-    { id: 'chats' as const, label: ui.mobile.chat.all, count: chatsUnread + entitiesUnread },
-    { id: 'tasks' as const, label: ui.mobile.chat.work, count: entitiesUnread },
+  const tabs: Array<{
+    id: MessengerWorkTabId;
+    label: string;
+    buckets?: ChatUnreadSummary['chats'];
+  }> = [
+    { id: 'chats', label: ui.mobile.chat.all, buckets: unread?.chats },
+    { id: 'projects', label: ui.mobile.chat.projects, buckets: unread?.projects },
+    { id: 'tasks', label: ui.mobile.chat.tasks, buckets: unread?.tasks },
+    { id: 'letters', label: ui.mobile.chat.letters, buckets: unread?.letters },
   ];
 
   return (
@@ -26,7 +31,7 @@ export function MobileChatFilterPills({
         role="tablist"
         aria-label={ui.nav.chat}
         data-no-scrollbar
-        className="flex h-12 items-center gap-1 border-b border-border/60 px-3"
+        className="flex h-12 items-center gap-1 overflow-x-auto border-b border-border/60 px-3"
       >
         {tabs.map((item) => {
           const selected = tab === item.id;
@@ -45,7 +50,7 @@ export function MobileChatFilterPills({
               )}
             >
               <span>{item.label}</span>
-              <TabUnreadBadge count={item.count} />
+              <TabUnreadBadge unread={item.buckets} />
             </button>
           );
         })}

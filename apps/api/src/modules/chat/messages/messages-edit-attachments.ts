@@ -205,6 +205,34 @@ export async function emitMessageSentEvent(
 }
 
 /**
+ * Публикует `chat.project_activity` в транзакции отправки (#456, Р7): адресное
+ * событие для участников проекта, чтобы общая «Лента» и вкладка «Проекты»
+ * обновлялись в реальном времени без утечки конфиденциальных сущностей.
+ */
+export async function emitProjectActivityEvent(
+  eventBus: Pick<EventBus, 'emit'>,
+  tx: TransactionClient,
+  input: {
+    projectId: string;
+    conversationId: string;
+    actorId: string;
+    audience: readonly string[];
+  },
+): Promise<void> {
+  if (input.audience.length === 0) return;
+  await eventBus.emit(
+    tx,
+    CHAT_EVENTS.PROJECT_ACTIVITY,
+    {
+      projectId: input.projectId,
+      conversationId: input.conversationId,
+      audience: [...new Set(input.audience)],
+    },
+    { actorId: input.actorId, aggregateType: 'project', aggregateId: input.projectId },
+  );
+}
+
+/**
  * Публикует доменное событие `chat.message_edited` в транзакции правки (#188, #239, #974):
  * несёт итоговый текст, якорь треда и дифф упоминаний для notifications.
  */

@@ -12,6 +12,7 @@ import type {
 interface MemberStateRow {
   user_id: string;
   muted: boolean;
+  following: boolean;
   last_read_seq: bigint;
   last_read_at: Date | null;
 }
@@ -36,7 +37,7 @@ export class MembershipReaderProvider implements ChatMembershipReader {
     `);
     if (conversation.length === 0) return null;
     const members = await this.prisma.$queryRaw<MemberStateRow[]>(Prisma.sql`
-      SELECT user_id, muted, last_read_seq, last_read_at FROM conversation_members
+      SELECT user_id, muted, following, last_read_seq, last_read_at FROM conversation_members
       WHERE conversation_id = ${conversationId}::uuid AND hidden = false
     `);
     return {
@@ -45,6 +46,7 @@ export class MembershipReaderProvider implements ChatMembershipReader {
       members: members.map((m) => ({
         userId: m.user_id,
         muted: m.muted,
+        following: m.following,
         lastReadSeq: Number(m.last_read_seq),
         lastReadAt: m.last_read_at?.toISOString() ?? null,
       })),

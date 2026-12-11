@@ -60,13 +60,18 @@ export function TopBar() {
   // Подписка на список активных модулей: включение/выключение флагов (I10)
   // обновляет состав вкладок топбара (`absences`, `kb`, `registries`, `ai`).
   useAuthStore((s) => s.user?.modules);
-  /** Счётчик вкладки: мессенджер (#409) и «Новые» корреспонденции (#465). */
+  /** Счётчик вкладки: мессенджер (#456 — по бакетам) и «Новые» корреспонденции (#465). */
   const tabCount = (moduleId: string | undefined, tabId: string): number => {
     if (moduleId === 'letters' && tabId === 'new') return letterCounters?.newIncoming ?? 0;
-    if (moduleId !== 'chat') return 0;
-    if (tabId === 'chats') return unread?.chats ?? 0;
-    if (tabId === 'tasks') return unread?.entities ?? 0;
     return 0;
+  };
+  const tabUnread = (moduleId: string | undefined, tabId: string) => {
+    if (moduleId !== 'chat' || !unread) return undefined;
+    if (tabId === 'chats') return unread.chats;
+    if (tabId === 'projects') return unread.projects;
+    if (tabId === 'tasks') return unread.tasks;
+    if (tabId === 'letters') return unread.letters;
+    return undefined;
   };
 
   const search = new URLSearchParams(searchStr);
@@ -87,12 +92,13 @@ export function TopBar() {
   // Шлём перемер ПОСЛЕ коммита нового data-active (грамматика MessengerTabs),
   // иначе точка фокуса и вспышка застревают на прежнем подмодуле (баг #91).
   const activeTabId = tabs.find((t) => t.isActive(search, permissions, pathname))?.id ?? null;
-  const unreadChats = unread?.chats ?? 0;
-  const unreadEntities = unread?.entities ?? 0;
+  const unreadKey = unread
+    ? `${unread.chats.urgent}:${unread.chats.important}:${unread.chats.normal}:${unread.chats.quiet}|${unread.projects.urgent}:${unread.projects.important}:${unread.projects.normal}:${unread.projects.quiet}|${unread.tasks.urgent}:${unread.tasks.important}:${unread.tasks.normal}:${unread.tasks.quiet}|${unread.letters.urgent}:${unread.letters.important}:${unread.letters.normal}:${unread.letters.quiet}`
+    : '';
   const newIncomingLetters = letterCounters?.newIncoming ?? 0;
   useLayoutEffect(() => {
     window.dispatchEvent(new Event(CIRCUIT_REMEASURE));
-  }, [activeTabId, module?.id, unreadChats, unreadEntities, newIncomingLetters]);
+  }, [activeTabId, module?.id, unreadKey, newIncomingLetters]);
 
   // Фон НЕ красим: топбар живёт ВНУТРИ мягкой рамы и наследует её «лист» —
   // собственная заливка bg-background прятала верхнюю ступень рамы
@@ -136,7 +142,10 @@ export function TopBar() {
                 <span data-tab-label className="whitespace-nowrap">
                   {tab.label}
                 </span>
-                <TabUnreadBadge count={tabCount(module?.id, tab.id)} />
+                <TabUnreadBadge
+                  count={tabCount(module?.id, tab.id)}
+                  unread={tabUnread(module?.id, tab.id)}
+                />
               </Link>
             );
             // ПКМ по моно-вкладке — пункт «Открыть в новой вкладке»; в

@@ -22,6 +22,17 @@ export interface LetterViewer {
   permissions: readonly string[];
 }
 
+/** Метаданные письма для карточки общей «Ленты» проекта (#456). */
+export interface LetterFeedMeta {
+  id: string;
+  regNumber: string | null;
+  subject: string | null;
+  statusName: string | null;
+  closed: boolean;
+  confidential: boolean;
+  registered: boolean;
+}
+
 export interface LetterChatReader {
   /** Состав по письму; null — письма нет либо беседы ещё не существует:
    *  незарегистрированное без участников (обсуждение не начали — Р10,
@@ -64,4 +75,28 @@ export interface LetterChatReader {
    * живого конфиденциального (строка в индексе без OCR-выдержек и векторов).
    */
   deletedLetterIds?(ids: readonly string[]): Promise<Set<string>>;
+
+  /** `projectId` и признак завершения/удаления письма для синхронизации `conversations` (#456). */
+  projectIdAndClosed?(
+    letterId: string,
+  ): Promise<{ projectId: string | null; closed: boolean } | null>;
+
+  /** Видимые актору живые письма в проекте (для общей «Ленты» проекта, I8, #456). */
+  visibleLetterIdsInProject?(viewer: LetterViewer, projectId: string): Promise<string[]>;
+
+  /** Батч метаданных писем для карточек «Ленты» проекта (#456). */
+  letterFeedMeta?(letterIds: readonly string[]): Promise<LetterFeedMeta[]>;
+
+  /**
+   * Возвращает `true`, только если письмо живо, не конфиденциально и уже
+   * зарегистрировано: незарегистрированные письма не рассылают `chat.project_activity`
+   * всему составу проекта (#456).
+   */
+  isPublicToProject?(letterId: string): Promise<boolean>;
+
+  /** Добавляет участника проекта в обсуждение неконфиденциального зарегистрированного письма (#456). */
+  joinAsObserver?(
+    letterId: string,
+    viewer: LetterViewer,
+  ): Promise<'joined' | 'already_member' | 'forbidden'>;
 }

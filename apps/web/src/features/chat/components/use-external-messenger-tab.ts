@@ -17,8 +17,8 @@ import {
  * которая реально станет верхней.
  */
 export function useExternalMessengerTab(
-  active: { id: string; type: string } | null | undefined,
-  onTabChange: ((tab: 'chats' | 'tasks') => void) | undefined,
+  active: { id: string; type: string; project?: { id: string } | null } | null | undefined,
+  onTabChange: ((tab: 'chats' | 'projects' | 'tasks' | 'letters') => void) | undefined,
 ): void {
   const [tick, setTick] = useState(0);
   // Подписка — случай «карточка этой беседы уже открыта»: openCard на той же
@@ -26,9 +26,10 @@ export function useExternalMessengerTab(
   useEffect(() => subscribeMessengerConversation(() => setTick((n) => n + 1)), []);
   const activeId = active?.id;
   const activeType = active?.type;
+  const hasProject = active?.project != null;
   useEffect(() => {
     if (!onTabChange || !activeId || !activeType) return;
     if (!takeMessengerConversation(activeId)) return;
-    onTabChange(messengerTabForType(activeType));
-  }, [onTabChange, activeId, activeType, tick]);
+    onTabChange(messengerTabForType(activeType, hasProject));
+  }, [onTabChange, activeId, activeType, hasProject, tick]);
 }

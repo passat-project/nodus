@@ -35,15 +35,36 @@ function envelope(type: string, payload: Record<string, unknown>): RealtimeEnvel
 }
 
 describe('routeEnvelope: личные статусы чтения и прослушивания (#771, #1172)', () => {
-  it('message_read: комната беседы без unreadCount (кроме читателя) + user-комната читателя с остатком', async () => {
+  it('message_read: комната беседы без unreadCount и unread (кроме читателя) + user-комната читателя с остатком', async () => {
     const { io, calls } = fakeIo();
     const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
-    const payload = { conversationId: CONV, userId: USER_A, upToSeq: 4, unreadCount: 3 };
+    const unread = { urgent: 0, important: 1, normal: 2, quiet: 0 };
+    const payload = { conversationId: CONV, userId: USER_A, upToSeq: 4, unreadCount: 3, unread };
     await routeEnvelope(io, store, envelope('chat.message_read', payload));
     expect(calls.map((c) => c.room)).toEqual([`conv:${CONV}`, `user:${USER_A}`]);
     expect(calls[0]!.except).toBe(`user:${USER_A}`);
     expect(calls[0]!.envelope.payload).not.toHaveProperty('unreadCount');
-    expect(calls[1]!.envelope.payload).toMatchObject({ upToSeq: 4, unreadCount: 3 });
+    expect(calls[0]!.envelope.payload).not.toHaveProperty('unread');
+    expect(calls[1]!.envelope.payload).toMatchObject({ upToSeq: 4, unreadCount: 3, unread });
+  });
+
+  it('chat.project_activity (#456): только user-комнаты audience и без служебного поля audience в payload', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    const USER_B = '00000000-0000-4000-8000-0000000000a2';
+    const PROJECT = '00000000-0000-4000-8000-0000000000p1';
+    await routeEnvelope(
+      io,
+      store,
+      envelope('chat.project_activity', {
+        projectId: PROJECT,
+        conversationId: CONV,
+        audience: [USER_A, USER_B],
+      }),
+    );
+    expect(calls.map((c) => c.room)).toEqual([`user:${USER_A}`, `user:${USER_B}`]);
+    expect(calls[0]!.envelope.payload).toEqual({ projectId: PROJECT, conversationId: CONV });
+    expect(calls[0]!.envelope.payload).not.toHaveProperty('audience');
   });
 
   it('voice_listened: только user-комната прослушавшего (личное состояние)', async () => {

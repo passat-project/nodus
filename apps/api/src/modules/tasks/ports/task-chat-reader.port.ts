@@ -22,6 +22,16 @@ export interface TaskChatRoster {
   members: TaskChatMember[];
 }
 
+/** Метаданные задачи для карточки общей «Ленты» проекта (#456). */
+export interface TaskFeedMeta {
+  id: string;
+  number: number;
+  title: string;
+  statusName: string | null;
+  closed: boolean;
+  confidential: boolean;
+}
+
 export interface TaskChatReader {
   /** Состав чата задачи (постановщик, ответственный, соисполнители,
    *  наблюдатели); null — задачи нет или она удалена. */
@@ -61,4 +71,31 @@ export interface TaskChatReader {
   /** Идентификаторы мягко удалённых или отсутствующих задач из пачки (#1264):
    *  сообщения их бесед отдаются в поисковый индекс как tombstone (`deleted: true`). */
   deletedTaskIds?(taskIds: readonly string[]): Promise<Set<string>>;
+
+  /** `projectId` и признак завершения/удаления задачи для синхронизации `conversations` (#456). */
+  projectIdAndClosed?(
+    taskId: string,
+  ): Promise<{ projectId: string | null; closed: boolean } | null>;
+
+  /** Видимые актору живые задачи в проекте (для общей «Ленты» проекта, I8, #456). */
+  visibleTaskIdsInProject?(
+    actor: { id: string; permissions: readonly string[] },
+    projectId: string,
+  ): Promise<string[]>;
+
+  /** Батч метаданных задач для карточек «Ленты» проекта (#456). */
+  taskFeedMeta?(taskIds: readonly string[]): Promise<TaskFeedMeta[]>;
+
+  /**
+   * Возвращает `true`, только если задача жива, не конфиденциальна и её тип не
+   * ограничен (`restricted`): безопасно ли рассылать `chat.project_activity` всему
+   * составу проекта (#456).
+   */
+  isPublicToProject?(taskId: string): Promise<boolean>;
+
+  /** Добавляет участника проекта наблюдателем открытой неконфиденциальной задачи (`POST /join`, #456). */
+  joinAsObserver?(
+    taskId: string,
+    actor: { id: string; permissions: readonly string[] },
+  ): Promise<'joined' | 'already_member' | 'forbidden'>;
 }

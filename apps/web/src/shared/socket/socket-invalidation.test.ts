@@ -225,12 +225,13 @@ describe('createRealtimeInvalidator (коалесцинг, раунд 3)', () =>
     const invalidator = createRealtimeInvalidator(client as never);
     invalidator.handle(envelope('chat.conversation_created', { memberIds: [] }));
     flushWindows();
-    // Список, вкладки, пикеры поиска и сводка непрочитанных — без куста целиком (#1051).
+    // Список, вкладки, пикеры поиска, сводка непрочитанных и список проектов (#1051, #456).
     const keys = invalidateQueries.mock.calls.map((c) =>
       JSON.stringify((c[0] as { queryKey: unknown[] }).queryKey),
     );
     expect(keys).toContain('["chat","conversations"]');
-    expect(keys).toHaveLength(4);
+    expect(keys).toContain('["chat","projects"]');
+    expect(keys).toHaveLength(5);
     invalidator.dispose();
     vi.useRealTimers();
   });

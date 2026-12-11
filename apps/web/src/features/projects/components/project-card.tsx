@@ -12,6 +12,7 @@ import { CardSourceTabBody } from '../../../shared/card-tabs/card-source-tab-bod
 import type { CardTabHostContext } from '../../../shared/card-tabs/card-tabs-model.js';
 import { useCardSourceTabs } from '../../../shared/card-tabs/use-card-source-tabs.js';
 import { useProjectConversation } from '../../../shared/chat/chat-queries.js';
+import { useProjectChatConversation } from '../../../shared/chat/project-space-queries.js';
 import { ChatSidePanel, ChatPanelToggle } from '../../../shared/chat/chat-side-panel.js';
 import { useProjectSavedViews } from '../../../shared/views/list-ext/saved-views-api.js';
 import { CardLayoutButton } from '../../../shared/ui/entity-card/card-layout-button.js';
@@ -73,6 +74,7 @@ export function ProjectCard({
   useReadEntityNotifications('project', projectId);
   const participant = project ? isProjectParticipant(project) : false;
   const { data: conversation } = useProjectConversation(projectId, participant);
+  const { data: generalChat } = useProjectChatConversation(projectId, participant);
   const savedViews = useProjectSavedViews(projectId);
   // Окно «Новый список» открыто из «+» этой области (#1076): созданный
   // список встаёт в неё, а не всегда в первую.
@@ -127,24 +129,33 @@ export function ProjectCard({
   const tabDefs: CardTabDef[] = [
     ...PROJECT_TAB_DEFS.filter(
       (tab) => availableTabIds.includes(tab.id as ProjectTabId) && visible.has(tab.id),
-    ).map((tab) =>
-      tab.id === 'channel' && conversation?.unreadCount
-        ? { ...tab, badge: conversation.unreadCount }
-        : tab,
-    ),
+    ).map((tab) => {
+      if (tab.id === 'channel' && conversation?.unread) {
+        return { ...tab, unread: conversation.unread };
+      }
+      if (tab.id === 'chat' && generalChat?.unread) {
+        return { ...tab, unread: generalChat.unread };
+      }
+      return tab;
+    }),
     ...projectViewTabDefs(viewTabs).filter((tab) => visible.has(tab.id)),
     ...sourceTabs.tabDefs.filter((tab) => visible.has(tab.id)),
   ];
 
+  const chatActive = state.groups.some((group) => group.active === 'chat');
   const channelActive = state.groups.some((group) => group.active === 'channel');
-  const panelRequested = cardTabs.panelOpen && channelActive && Boolean(conversation);
+  // Сплит-правило Р7: если в областях открыты и «Чат», и «Канал», панель следует за
+  // активной вкладкой с приоритетом «Чат» (иначе за той, что открыта).
+  const activePanelConversation =
+    chatActive && generalChat ? generalChat : channelActive && conversation ? conversation : null;
+  const panelRequested = cardTabs.panelOpen && Boolean(activePanelConversation);
   const solved = useMemo(
     () =>
       solveCardWidths({
         rowWidth,
         groups: state.groups.map((group, index) => ({
           id: group.id,
-          isChat: group.tabs.includes('channel'),
+          isChat: group.tabs.includes('channel') || group.tabs.includes('chat'),
           prefW: cardTabs.widths.groups?.[index],
         })),
         panelOpen: panelRequested,
@@ -158,6 +169,7 @@ export function ProjectCard({
   }
 
   const conversationId = conversation?.id ?? null;
+  const chatConversationId = generalChat?.id ?? null;
 
   const panel = (tabId: string): ReactNode => {
     const sourceEntry = sourceTabs.byRuntimeId.get(tabId);
@@ -175,6 +187,7 @@ export function ProjectCard({
         tabId={tabId as ProjectTabId}
         project={project}
         conversationId={conversationId}
+        chatConversationId={chatConversationId}
         renderKbTab={renderKbTab}
       />
     );
@@ -208,7 +221,11 @@ export function ProjectCard({
             collapsedGroupId={solved.collapsedGroupId}
             onGroupWidthsChange={cardTabs.setGroupWidths}
             groupMin={(group) =>
-              group.tabs.includes('channel') ? (solved.panelRendered ? 280 : 420) : 280
+              group.tabs.includes('channel') || group.tabs.includes('chat')
+                ? solved.panelRendered
+                  ? 280
+                  : 420
+                : 280
             }
             onCloseTab={(tabId) => {
               if (isPersonalTabId(tabId)) cardTabs.removeCustomTab(tabId);
@@ -234,7 +251,8 @@ export function ProjectCard({
               />
             )}
             actions={(group, active) =>
-              active?.id === 'channel' && conversationId ? (
+              (active?.id === 'channel' && conversationId) ||
+              (active?.id === 'chat' && chatConversationId) ? (
                 <ChatPanelToggle
                   open={cardTabs.panelOpen}
                   onToggle={() => cardTabs.setPanelOpen(!cardTabs.panelOpen)}
@@ -260,10 +278,10 @@ export function ProjectCard({
           />
         </div>
 
-        {conversation ? (
+        {activePanelConversation ? (
           <ChatSidePanel
-            conversationId={conversation.id}
-            conversation={conversation}
+            conversationId={activePanelConversation.id}
+            conversation={activePanelConversation}
             open={isMobile ? panelRequested : solved.panelRendered}
             onClose={() => cardTabs.setPanelOpen(false)}
             title={ui.chat.aboutProject}

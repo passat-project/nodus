@@ -3,7 +3,7 @@ import { cleanup, render, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ChatMessage, ConversationListItem } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { EMPTY_UNREAD_BUCKETS, ui } from '@nodus/contracts';
 import { createElement, type ReactNode } from 'react';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
@@ -41,6 +41,7 @@ function conv(id: string, pinned = false): ConversationListItem {
     lastMessage: null,
     lastActivityAt: null,
     unreadCount: 0,
+    unread: EMPTY_UNREAD_BUCKETS,
     myLastReadSeq: 0,
     pinned,
     muted: false,

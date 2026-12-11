@@ -7,7 +7,7 @@ import {
 } from '@tanstack/react-query';
 import { createElement, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ConversationListItem, Paginated } from '@nodus/contracts';
+import { EMPTY_UNREAD_BUCKETS, type ConversationListItem, type Paginated } from '@nodus/contracts';
 
 import { chatKeys } from './chat-keys.js';
 import { useRenameConversation } from './manage-api.js';
@@ -55,6 +55,7 @@ const item = (title: string): ConversationListItem => ({
   lastMessage: null,
   lastActivityAt: null,
   unreadCount: 0,
+  unread: EMPTY_UNREAD_BUCKETS,
   myLastReadSeq: 0,
   pinned: false,
   muted: false,

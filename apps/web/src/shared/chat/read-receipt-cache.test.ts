@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
-import type { ConversationListItem, Paginated } from '@nodus/contracts';
+import type {
+  ChatUnreadSummary,
+  ConversationListItem,
+  Paginated,
+  ReadConversationResult,
+  UnreadBuckets,
+} from '@nodus/contracts';
 import { describe, expect, it, vi } from 'vitest';
 
 import { chatKeys } from './chat-keys.js';
@@ -16,23 +22,38 @@ const OTHER = '00000000-0000-4000-8000-0000000000c2';
 
 type RowOverrides = Partial<Omit<ConversationListItem, 'lastMessage'>> & { lastSeq?: number };
 
+const b = (normal: number): UnreadBuckets => ({ urgent: 0, important: 0, normal, quiet: 0 });
+
+const summary = (chats = 0, tasks = 0, letters = 0, projects = 0): ChatUnreadSummary => ({
+  chats: b(chats),
+  projects: b(projects),
+  tasks: b(tasks),
+  letters: b(letters),
+  total: b(chats + projects + tasks + letters),
+});
+
 /** Строка списка бесед; lastSeq — seq последнего сообщения (остальное DTO не важно). */
-const row = (id: string, extra: RowOverrides = {}): ConversationListItem =>
-  ({
+const row = (id: string, extra: RowOverrides = {}): ConversationListItem => {
+  const unreadCount = extra.unreadCount ?? 8;
+  return {
     id,
     type: 'direct',
-    unreadCount: 8,
+    project: null,
+    unreadCount,
+    unread: extra.unread ?? b(unreadCount),
     myLastReadSeq: 10,
     snoozed: false,
     lastMessage: { seq: 20 },
     ...extra,
     ...(extra.lastSeq !== undefined ? { lastMessage: { seq: extra.lastSeq } } : {}),
-  }) as ConversationListItem;
+  } as ConversationListItem;
+};
 
-const receipt = (unreadCount: number, upToSeq: number, lastSeq = 20) => ({
+const receipt = (unreadCount: number, upToSeq: number, lastSeq = 20): ReadConversationResult => ({
   upToSeq,
   lastSeq,
   unreadCount,
+  unread: b(unreadCount),
 });
 
 const listRows = (client: QueryClient): ConversationListItem[] =>
@@ -50,31 +71,23 @@ function clientWithList(...items: ConversationListItem[]) {
 describe('applyReadReceipt — число непрочитанного из ответа сервера (#1127)', () => {
   it('видел часть истории — остаток из ответа, а не слепой ноль; сводка — точной разницей', async () => {
     const client = clientWithList(row(CONV), row(OTHER));
-    client.setQueryData(chatKeys.unreadSummary(), { chats: 16, entities: 0, total: 16 });
+    client.setQueryData(chatKeys.unreadSummary(), summary(16));
 
     await applyReadReceipt(client, CONV, receipt(4, 16));
 
     expect(listRow(client)).toMatchObject({ unreadCount: 4, myLastReadSeq: 16 });
     expect(listRow(client, OTHER)).toMatchObject({ unreadCount: 8, myLastReadSeq: 10 });
-    expect(client.getQueryData(chatKeys.unreadSummary())).toEqual({
-      chats: 12,
-      entities: 0,
-      total: 12,
-    });
+    expect(client.getQueryData(chatKeys.unreadSummary())).toEqual(summary(12));
   });
 
   it('докрутил до конца — ноль', async () => {
     const client = clientWithList(row(CONV));
-    client.setQueryData(chatKeys.unreadSummary(), { chats: 8, entities: 0, total: 8 });
+    client.setQueryData(chatKeys.unreadSummary(), summary(8));
 
     await applyReadReceipt(client, CONV, receipt(0, 20));
 
     expect(listRow(client)).toMatchObject({ unreadCount: 0, myLastReadSeq: 20 });
-    expect(client.getQueryData(chatKeys.unreadSummary())).toEqual({
-      chats: 0,
-      entities: 0,
-      total: 0,
-    });
+    expect(client.getQueryData(chatKeys.unreadSummary())).toEqual(summary(0));
   });
 
   it('новые сообщения ниже вьюпорта остаются в счётчике (число больше нуля при неполной прокрутке)', async () => {
@@ -95,16 +108,12 @@ describe('applyReadReceipt — число непрочитанного из от
 
   it('отставшая квитанция (в кэше более поздняя отметка) не применяется', async () => {
     const client = clientWithList(row(CONV, { unreadCount: 2, myLastReadSeq: 18 }));
-    client.setQueryData(chatKeys.unreadSummary(), { chats: 2, entities: 0, total: 2 });
+    client.setQueryData(chatKeys.unreadSummary(), summary(2));
 
     await applyReadReceipt(client, CONV, receipt(0, 16));
 
     expect(listRow(client)).toMatchObject({ unreadCount: 2, myLastReadSeq: 18 });
-    expect(client.getQueryData(chatKeys.unreadSummary())).toEqual({
-      chats: 2,
-      entities: 0,
-      total: 2,
-    });
+    expect(client.getQueryData(chatKeys.unreadSummary())).toEqual(summary(2));
   });
 
   it('правятся все копии строки: список, вкладка, одиночная строка карточки', async () => {
@@ -127,24 +136,16 @@ describe('applyReadReceipt — число непрочитанного из от
     expect(client.getQueryData(chatKeys.byTask('t-1'))).toMatchObject(expected);
   });
 
-  it('сущность (беседа задачи) вычитается из entities, snoozed-беседа сводку не трогает', async () => {
+  it('сущность (беседа задачи) вычитается из tasks, snoozed-беседа сводку не трогает', async () => {
     const task = clientWithList(row(OTHER, { type: 'task' }));
-    task.setQueryData(chatKeys.unreadSummary(), { chats: 0, entities: 8, total: 8 });
+    task.setQueryData(chatKeys.unreadSummary(), summary(0, 8));
     await applyReadReceipt(task, OTHER, receipt(2, 16));
-    expect(task.getQueryData(chatKeys.unreadSummary())).toEqual({
-      chats: 0,
-      entities: 2,
-      total: 2,
-    });
+    expect(task.getQueryData(chatKeys.unreadSummary())).toEqual(summary(0, 2));
 
     const snoozed = clientWithList(row(CONV, { snoozed: true }));
-    snoozed.setQueryData(chatKeys.unreadSummary(), { chats: 0, entities: 0, total: 0 });
+    snoozed.setQueryData(chatKeys.unreadSummary(), summary(0));
     await applyReadReceipt(snoozed, CONV, receipt(0, 20));
-    expect(snoozed.getQueryData(chatKeys.unreadSummary())).toEqual({
-      chats: 0,
-      entities: 0,
-      total: 0,
-    });
+    expect(snoozed.getQueryData(chatKeys.unreadSummary())).toEqual(summary(0));
   });
 
   it('строки нет в кэше — сводка переспрашивается, списки — нет', async () => {
@@ -172,31 +173,29 @@ describe('applyReadReceipt — число непрочитанного из от
 describe('applyOwnReadEvent — прочтение на другом устройстве (#771)', () => {
   it('дочитал до конца: бейдж/сводка гасятся точной разницей', () => {
     const client = clientWithList(row(CONV), row(OTHER));
-    client.setQueryData(chatKeys.unreadSummary(), { chats: 16, entities: 0, total: 16 });
+    client.setQueryData(chatKeys.unreadSummary(), summary(16));
 
-    applyOwnReadEvent(client, { conversationId: CONV, upToSeq: 20, unreadCount: 0 });
+    applyOwnReadEvent(client, { conversationId: CONV, upToSeq: 20, unreadCount: 0, unread: b(0) });
 
     expect(listRow(client)).toMatchObject({ unreadCount: 0, myLastReadSeq: 20 });
     expect(listRow(client, OTHER)).toMatchObject({ unreadCount: 8, myLastReadSeq: 10 });
-    expect(client.getQueryData(chatKeys.unreadSummary())).toEqual({
-      chats: 8,
-      entities: 0,
-      total: 8,
-    });
+    expect(client.getQueryData(chatKeys.unreadSummary())).toEqual(summary(8));
   });
 
   it('частичное прочтение (upToSeq < lastSeq): применяет остаток, если кэш не знает новее lastSeq', () => {
     const client = clientWithList(row(CONV, { unreadCount: 8, lastSeq: 20 }), row(OTHER));
-    client.setQueryData(chatKeys.unreadSummary(), { chats: 16, entities: 0, total: 16 });
+    client.setQueryData(chatKeys.unreadSummary(), summary(16));
 
-    applyOwnReadEvent(client, { conversationId: CONV, upToSeq: 16, lastSeq: 20, unreadCount: 4 });
+    applyOwnReadEvent(client, {
+      conversationId: CONV,
+      upToSeq: 16,
+      lastSeq: 20,
+      unreadCount: 4,
+      unread: b(4),
+    });
 
     expect(listRow(client)).toMatchObject({ unreadCount: 4, myLastReadSeq: 16 });
-    expect(client.getQueryData(chatKeys.unreadSummary())).toEqual({
-      chats: 12,
-      entities: 0,
-      total: 12,
-    });
+    expect(client.getQueryData(chatKeys.unreadSummary())).toEqual(summary(12));
   });
 
   it('в кэше есть сообщения новее lastSeq — счётчик не гасим, отметка двигается, список переспрашивается', () => {
@@ -235,7 +234,7 @@ describe('applyOwnReadEvent — прочтение на другом устро�
     const observer = new QueryObserver(client, { queryKey: chatKeys.conversations(), queryFn });
     const unsubscribe = observer.subscribe(() => undefined);
 
-    applyOwnReadEvent(client, { conversationId: CONV, upToSeq: 20, unreadCount: 0 });
+    applyOwnReadEvent(client, { conversationId: CONV, upToSeq: 20, unreadCount: 0, unread: b(0) });
     queryFn.mockImplementation(() => Promise.resolve(fresh));
     await vi.waitFor(() => expect(queryFn).toHaveBeenCalledTimes(2));
 

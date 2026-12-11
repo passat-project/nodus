@@ -30,7 +30,14 @@ function setup(opts: {
   let rosterReads = 0;
   const repo = {
     find: vi.fn(async () => (opts.existing === false ? null : CONV)),
-    findOrCreate: vi.fn(async () => ({ id: CONV, created: true })),
+    findOrCreate: vi.fn(
+      async (_tx: unknown, _p: string, _t: string, _c: string, type = 'project_channel') => ({
+        id: type === 'project_chat' ? '00000000-0000-4000-8000-000000000103' : CONV,
+        created: opts.existing === false,
+      }),
+    ),
+    listNodeConversationIds: vi.fn(async () => []),
+    setProjectClosed: vi.fn(async () => []),
     lock: vi.fn(async () => void 0),
     members: vi.fn(async () => opts.current ?? []),
     roles: vi.fn(async () =>
@@ -126,9 +133,12 @@ describe('ProjectChatService.sync (#52 Р8, AUD-022)', () => {
       roles: [ROSTER.managerId, stranger],
     });
     await service.sync(PROJECT, 'actor-1');
-    expect(repo.addMembers).toHaveBeenCalledWith(TX, CONV, [
-      { userId: ROSTER.memberIds[0], role: 'member' },
-    ]);
+    expect(repo.addMembers).toHaveBeenCalledWith(
+      TX,
+      CONV,
+      [{ userId: ROSTER.memberIds[0], role: 'member' }],
+      true,
+    );
     expect(repo.removeMembers).toHaveBeenCalledWith(TX, CONV, [stranger]);
     expect(eventBus.emit).toHaveBeenCalledWith(
       TX,
@@ -141,7 +151,14 @@ describe('ProjectChatService.sync (#52 Р8, AUD-022)', () => {
   it('новая беседа: findOrCreate получает название проекта и руководителя', async () => {
     const { service, repo, eventBus } = setup({ existing: false });
     await expect(service.sync(PROJECT, 'actor-1')).resolves.toBe(CONV);
-    expect(repo.findOrCreate).toHaveBeenCalledWith(TX, PROJECT, 'Проект: Проект', ROSTER.managerId);
+    expect(repo.findOrCreate).toHaveBeenCalledWith(
+      TX,
+      PROJECT,
+      'Проект: Проект',
+      ROSTER.managerId,
+      'project_channel',
+      false,
+    );
     expect(eventBus.emit).toHaveBeenCalledWith(
       TX,
       'chat.conversation_created',

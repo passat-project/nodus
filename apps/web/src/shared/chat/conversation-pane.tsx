@@ -8,6 +8,7 @@ import {
   MessageScrollerViewport,
 } from '@nodus/ui/components/message-scroller';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
+import { toast } from 'sonner';
 import { MessageGroup } from '@nodus/ui/components/message';
 import type { ConversationListItem } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -15,6 +16,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { ApiError } from '../api-client.js';
 import { useAuthStore } from '../auth-store.js';
 import { useConversationMessages, useConversations } from './chat-queries.js';
+import { useConversationById, useJoinConversation } from './project-space-queries.js';
 import { ChatComposer } from './chat-composer.js';
 import { addFiles } from './composer-files.js';
 import { ConversationOpen, FeedSkeleton, feedPositionScope } from './conversation-open.js';
@@ -131,8 +133,9 @@ function ConversationBody({
   composerClassName?: string;
 }) {
   const listQuery = useConversations();
-  const conversation =
-    listQuery.data?.items.find((c) => c.id === conversationId) ?? fallback ?? null;
+  const fromList = listQuery.data?.items.find((c) => c.id === conversationId) ?? null;
+  const byIdQuery = useConversationById(conversationId, !fallback && !fromList);
+  const conversation = fromList ?? fallback ?? byIdQuery.data ?? null;
 
   // Гейт открытия (раунд 4): решение об якоре требует myLastReadSeq — до
   // разрешения списка лента стоит на скелетоне и НЕ открывается в низ.
@@ -271,6 +274,18 @@ function ConversationFeed({
     flushSync(() => syncToLive());
   }, [syncToLive]);
 
+  // Автоподключение наблюдателем/участником при первом сообщении в чужой задаче/письме (#456).
+  const joinMutation = useJoinConversation(conversation?.project?.id);
+  const canAutoJoin = Boolean(conversation?.readOnly && conversation.canJoin);
+  const beforeSendAutoJoin = useCallback(async () => {
+    try {
+      await joinMutation.mutateAsync(conversationId);
+    } catch (err) {
+      toast.error(ui.chat.projectSpace.joinDiscussionError);
+      throw err;
+    }
+  }, [conversationId, joinMutation]);
+
   // Протокол хоста ленты: отправка/правка, submit окна вложений, ↑-правка
   // последнего своего — use-feed-submit.ts.
   const { handleSubmit, handleEditLast } = useFeedSubmit({
@@ -278,6 +293,7 @@ function ConversationFeed({
     scope,
     items,
     meId: me?.id,
+    beforeSend: canAutoJoin ? beforeSendAutoJoin : undefined,
   });
 
   const hasMore = (data?.nextCursor ?? null) !== null;
@@ -326,6 +342,7 @@ function ConversationFeed({
   useFeedViewportRead(conversationId, viewportRef, items, {
     onSeen: markSeen,
     observeKey: `${feedWindow.range.start}:${feedWindow.range.end}`,
+    enabled: !conversation?.readOnly,
   });
   // Место чтения (#1135): пишется, когда ленту не ведёт якорь открытия.
   useFeedPositionMemory({
@@ -456,6 +473,13 @@ function ConversationFeed({
       </FeedDropzone>
       {/* key по conversationId: автофокус композера при входе/смене беседы
         (черновик при этом живёт в stores — не теряется, #87). */}
+      {canAutoJoin ? (
+        <div className="shrink-0 border-t border-border/60 bg-muted/35 px-3 py-1.5 text-center text-xs text-muted-foreground">
+          {conversation?.type === 'task'
+            ? ui.chat.projectSpace.readOnlyTaskAutoJoinHint
+            : ui.chat.projectSpace.readOnlyLetterAutoJoinHint}
+        </div>
+      ) : null}
       <ChatComposer
         key={conversationId}
         placeholder={composerPlaceholder}
@@ -464,7 +488,7 @@ function ConversationFeed({
         attachmentsEnabled
         onEditLast={handleEditLast}
         selection={selectionComposerProps(conversationId, selection)}
-        disabledPlaceholder={conversation?.readOnly ? ui.chat.readOnlyChat : null}
+        disabledPlaceholder={conversation?.readOnly && !canAutoJoin ? ui.chat.readOnlyChat : null}
         onSubmit={handleSubmit}
         className={composerClassName}
       />

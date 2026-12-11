@@ -87,7 +87,8 @@ export function ConversationBar({
   const title = conversationTitle(conversation, meId);
   const canEditInfo = canChangeInfo(conversation) && isRenamableConversation(conversation);
   const showMembersControls =
-    conversation.type === 'group' || conversation.type === 'project_channel';
+    conversation.type === 'group' ||
+    (conversation.type === 'project_channel' && conversation.project === null);
 
   const setAvatar = useSetConversationAvatar();
   const removeAvatar = useRemoveConversationAvatar(conversation.id);

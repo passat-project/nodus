@@ -6,6 +6,7 @@ import {
   type FormulaMovePreviewResponse,
 } from '@nodus/contracts';
 
+import { demoConversations, demoMessages } from '../../../../shared/mocks/data/chat.js';
 import {
   childNodeRows,
   demoNodeRows,
@@ -93,7 +94,13 @@ export const structureNodeMoveHandlers = [
     const node = findDemoNodeRow(String(params.nodeId));
     if (!node || node.projectId !== guard.row.id) return nodeNotFound();
     const hasChildren = demoNodeRows.some((row) => row.parentId === node.id);
-    if (hasChildren || directTasksOf(node.id).length > 0) {
+    const nodeChat = demoConversations.find(
+      (c) => c.type === 'project_node' && c.node?.id === node.id,
+    );
+    const hasChatMessages =
+      nodeChat !== undefined &&
+      demoMessages.some((m) => m.conversationId === nodeChat.id && !m.deletedAt);
+    if (hasChildren || directTasksOf(node.id).length > 0 || hasChatMessages) {
       return conflict(ErrorCode.PROJECT_NODE_NOT_EMPTY, 'Node is not empty');
     }
     demoNodeRows.splice(demoNodeRows.indexOf(node), 1);

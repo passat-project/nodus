@@ -61,8 +61,11 @@ export const mobileStrings = {
   },
   /** Мобильный мессенджер (камера, шторки действий, навигация). */
   chat: {
-    all: 'Все',
-    work: 'Задачи и письма',
+    all: 'Чаты',
+    projects: 'Проекты',
+    tasks: 'Задачи',
+    letters: 'Письма',
+    work: 'Задачи',
     backToList: 'К списку бесед',
     composerPlaceholder: 'Сообщение',
     takePhoto: 'Сделать фото',

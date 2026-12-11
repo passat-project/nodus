@@ -1,5 +1,6 @@
 /** UI-строки мессенджера: секция вынесена из ru.ts (лимит 500 строк, #91). */
 import { pollStrings } from './ru-chat-poll.js';
+import { projectSpaceChatStrings } from './ru-chat-project.js';
 import { voiceTranscriptStrings } from './ru-chat-voice.js';
 
 export const chatStrings = {
@@ -136,7 +137,10 @@ export const chatStrings = {
   membersCountFew: 'участника',
   membersCountMany: 'участников',
   tabChats: 'Чаты',
-  tabTaskChats: 'Чаты задач и писем',
+  tabProjects: projectSpaceChatStrings.tabProjects,
+  tabTasks: projectSpaceChatStrings.tabTasks,
+  tabLetters: projectSpaceChatStrings.tabLetters,
+  tabTaskChats: 'Задачи',
   taskChat: 'Чат задачи',
   readOnlyChat: 'Чат доступен только для чтения — вы решающий по шагу',
   letterChat: 'Чат письма',
@@ -510,4 +514,6 @@ export const chatStrings = {
   poll: pollStrings,
   /** Транскрибация голосовых сообщений (#1241): раскрытие, статусы, копирование, повтор. */
   voiceTranscript: voiceTranscriptStrings,
+  /** Пространство проекта в мессенджере (#456): вкладки, «Лента», «Папки», завершённые. */
+  projectSpace: projectSpaceChatStrings,
 } as const;

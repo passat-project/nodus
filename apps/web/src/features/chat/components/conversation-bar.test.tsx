@@ -3,7 +3,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ui } from '@nodus/contracts';
+import { EMPTY_UNREAD_BUCKETS, ui } from '@nodus/contracts';
 import type { ConversationListItem } from '@nodus/contracts';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
@@ -49,6 +49,7 @@ function conversation(overrides: Partial<ConversationListItem>): ConversationLis
     lastMessage: null,
     lastActivityAt: null,
     unreadCount: 0,
+    unread: EMPTY_UNREAD_BUCKETS,
     myLastReadSeq: 0,
     pinned: false,
     muted: false,

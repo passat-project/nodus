@@ -10,6 +10,8 @@ export interface ChatMemberState {
   userId: string;
   /** Звук выключен: ярус понижается до background (ADR-0016 §3). */
   muted: boolean;
+  /** Подписка на уведомления и счётчики папки (`project_node`, #456); по умолчанию true. */
+  following?: boolean;
   /** Курсор беседы (бейдж непрочитанного, #771): уведомление о сообщении
    *  с `seq <= lastReadSeq` не создаётся — прочтено на любом устройстве.
    *  Нет поля (старые реализации порта/фикстуры) — считаем непрочитанным. */
@@ -20,7 +22,8 @@ export interface ChatMemberState {
 }
 
 export interface ChatConversationState {
-  type: 'direct' | 'group' | 'project_channel' | 'task' | 'letter';
+  type:
+    'direct' | 'group' | 'project_channel' | 'project_chat' | 'project_node' | 'task' | 'letter';
   title: string | null;
   members: ChatMemberState[];
 }

@@ -20,7 +20,9 @@ interface TabState {
  */
 export function useConversationTab(conversationId: string): [ChatTab, (tab: ChatTab) => void] {
   const conversation = useConversationById(conversationId);
-  const typeTab = conversation ? messengerTabForType(conversation.type) : undefined;
+  const typeTab = conversation
+    ? messengerTabForType(conversation.type, conversation.project !== null)
+    : undefined;
   const [state, setState] = useState<TabState>(() => ({
     conversationId,
     tab: typeTab ?? 'chats',

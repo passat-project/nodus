@@ -22,6 +22,7 @@ import { ui } from '@nodus/contracts';
 function selectSearch(
   prev: Record<string, unknown>,
   type: string | undefined,
+  hasProject?: boolean,
 ): Record<string, unknown> {
   const next: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(prev)) {
@@ -29,7 +30,7 @@ function selectSearch(
     if (key === 'tab' && type) continue;
     next[key] = value;
   }
-  if (type) Object.assign(next, messengerTabSearch(type));
+  if (type) Object.assign(next, messengerTabSearch(type, hasProject));
   return next;
 }
 
@@ -39,13 +40,14 @@ function selectSearch(
 function targetSearch(
   prev: Record<string, unknown>,
   type: string | undefined,
+  hasProject?: boolean,
 ): Record<string, unknown> {
   const next: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(prev)) {
     if (key === 'thread' || key === 'tab' || key === 'message') continue;
     next[key] = value;
   }
-  if (type) Object.assign(next, messengerTabSearch(type));
+  if (type) Object.assign(next, messengerTabSearch(type, hasProject));
   return next;
 }
 
@@ -69,20 +71,24 @@ export function ChatPage() {
     message?: string;
   };
   const conversation = useConversationById(conversationId);
-  const tab: ChatTab = resolveChatTab(search.tab, conversation?.type);
+  const tab: ChatTab = resolveChatTab(
+    search.tab,
+    conversation?.type,
+    conversation?.project !== null,
+  );
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   // Нормализация адреса deep-link: `?tab=` не передан — вкладка следует типу
-  // беседы, для чата задачи/письма адрес получает `?tab=tasks` (replace, без
-  // новой записи истории). Явный/ручной `?tab=` не перебивается.
+  // беседы (`tasks` / `letters` / `projects`), ручной `?tab=` не перебивается.
   useEffect(() => {
     if (!conversationId || search.tab !== undefined || !conversation) return;
-    if (messengerTabForType(conversation.type) !== 'tasks') return;
+    const expected = messengerTabForType(conversation.type, conversation.project !== null);
+    if (expected === 'chats') return;
     void navigate({
       to: '/chat/$conversationId',
       params: { conversationId },
-      search: (prev) => ({ ...prev, tab: 'tasks' }),
+      search: (prev) => ({ ...prev, tab: expected }),
       replace: true,
     });
   }, [conversation, conversationId, navigate, search.tab]);
@@ -124,25 +130,29 @@ export function ChatPage() {
       tab={tab}
       conversationId={conversationId}
       onSelectConversation={(id, type) => {
-        const resolved = type ?? cachedConversation(queryClient, id)?.type;
+        const cached = cachedConversation(queryClient, id);
+        const resolved = type ?? cached?.type;
+        const hasProject = cached ? cached.project !== null : undefined;
         void navigate({
           to: '/chat/$conversationId',
           params: { conversationId: id },
-          search: (prev) => selectSearch(prev as Record<string, unknown>, resolved),
+          search: (prev) => selectSearch(prev as Record<string, unknown>, resolved, hasProject),
         });
       }}
       // Внутренняя навигация мессенджера (вердикт 25.09): переход к беседе
       // источника пересылки с тредом — ОДИН navigate (последовательность
       // onSelect+openThread писала в params устаревший conversationId).
-      // Вкладка целевой беседы (#1062): тип из кэша, иначе её выведет эффект
-      // нормализации страницы после разрешения.
+      // Вкладка целевой беседы (#1062, #456): тип и привязка к проекту из кэша,
+      // иначе их выведет эффект нормализации страницы после разрешения.
       onOpenConversation={(id, threadRootId) => {
-        const type = cachedConversation(queryClient, id)?.type;
+        const cached = cachedConversation(queryClient, id);
+        const type = cached?.type;
+        const hasProject = cached ? cached.project !== null : undefined;
         void navigate({
           to: '/chat/$conversationId',
           params: { conversationId: id },
           search: (prev) => ({
-            ...targetSearch(prev as Record<string, unknown>, type),
+            ...targetSearch(prev as Record<string, unknown>, type, hasProject),
             thread: threadRootId ?? undefined,
           }),
         });

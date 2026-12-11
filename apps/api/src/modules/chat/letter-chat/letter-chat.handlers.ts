@@ -54,6 +54,22 @@ export class LetterParticipantsChatHandler extends handlerFor(
 @Injectable()
 export class LetterDeletedChatHandler extends handlerFor(CORRESPONDENCE_EVENTS.LETTER_DELETED) {}
 
+/** Смена стадии письма (#456): обновляет `entity_closed` и `project_id`. */
+@Injectable()
+export class LetterStageChangedChatHandler {
+  static readonly eventType = CORRESPONDENCE_EVENTS.LETTER_STAGE_CHANGED;
+  constructor(
+    private readonly chat: LetterChatService,
+    private readonly featureFlags: FeatureFlagService,
+  ) {}
+
+  async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    if (!(await this.featureFlags.isEnabled('chat'))) return;
+    const letterId = event.payload.letterId;
+    if (typeof letterId === 'string') await this.chat.syncEntityState(letterId, event.actorId);
+  }
+}
+
 /** Поля письма, изменение которых меняет состав участников беседы (SEC-05). */
 const ROSTER_FIELDS = new Set([
   'addresseeId',
@@ -63,7 +79,7 @@ const ROSTER_FIELDS = new Set([
   'confidential',
 ]);
 
-/** Правка темы и ролей письма (#55, SEC-05).
+/** Правка темы, проекта и ролей письма (#55, SEC-05, #456).
  *  Очистка кэша OCR вложений при конфиденциальности/удалении живёт в `ChatConfidentialFilesHandler`. */
 @Injectable()
 export class LetterUpdatedChatHandler {
@@ -78,6 +94,9 @@ export class LetterUpdatedChatHandler {
     const payload = event.payload as unknown as LetterUpdatedPayload;
     if (payload.changes?.some((change) => ROSTER_FIELDS.has(change.field))) {
       await this.chat.sync(payload.letterId, event.actorId);
+    }
+    if (payload.changes?.some((change) => change.field === 'projectId')) {
+      await this.chat.syncEntityState(payload.letterId, event.actorId);
     }
     if (payload.changes?.some((change) => change.field === 'subject')) {
       await this.chat.touch(payload.letterId, event.actorId);

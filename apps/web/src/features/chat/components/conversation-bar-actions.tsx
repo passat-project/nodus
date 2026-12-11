@@ -8,7 +8,10 @@ import { OpenCardButton } from './open-card-button.js';
 export function conversationLinkedCard(c: ConversationListItem) {
   if (c.type === 'task' && c.task)
     return { label: ui.chat.openTask, ref: { kind: 'task' as const, id: c.task.id } };
-  if (c.type === 'project_channel' && c.project)
+  if (
+    (c.type === 'project_channel' || c.type === 'project_chat' || c.type === 'project_node') &&
+    c.project
+  )
     return { label: ui.chat.openProject, ref: { kind: 'project' as const, id: c.project.id } };
   if (c.type === 'letter' && c.letter)
     return { label: ui.chat.openLetter, ref: { kind: 'letter' as const, id: c.letter.id } };

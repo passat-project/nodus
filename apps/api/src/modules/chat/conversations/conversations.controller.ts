@@ -28,16 +28,21 @@ import {
   conversationInfoBodySchema,
   conversationListItemSchema,
   createConversationBodySchema,
+  followConversationBodySchema,
+  followConversationResultSchema,
   listConversationsQuerySchema,
   paginatedSchema,
   saveConversationDraftBodySchema,
   conversationUpdateBodySchema,
+  type AuthUser,
   type ChatUnreadSummary,
   type ConversationDraft,
   type ConversationInfoBody,
   type ConversationListItem,
   type ConversationUpdateBody,
   type CreateConversationBody,
+  type FollowConversationBody,
+  type FollowConversationResult,
   type ListConversationsQuery,
   type Paginated,
   type SaveConversationDraftBody,
@@ -92,6 +97,51 @@ export class ConversationsController {
   @ApiErrors(401)
   unreadSummary(@GetUser() user: { id: string }): Promise<ChatUnreadSummary> {
     return this.conversations.unreadSummary(user.id);
+  }
+
+  /** Карточка одной беседы (участник, решающий задачи или участник проекта из «Ленты», #456). */
+  @Get(':id')
+  @ApiOperation({ summary: 'Одна беседа по идентификатору (участник или read-only зритель)' })
+  @ApiOkResponse({ standardSchema: conversationListItemSchema })
+  @ApiErrors(400, 401, 404)
+  getById(
+    @GetUser() user: AuthUser,
+    @Param('id', new ZodValidationPipe(uuidSchema)) id: string,
+  ): Promise<ConversationListItem> {
+    return this.conversations.item(id, user);
+  }
+
+  @Post(':id/follow')
+  @HttpCode(200)
+  @Audit({ action: 'chat.conversation_follow', entity: 'conversation' })
+  @ApiOperation({ summary: 'Включить или выключить «Следить» для чата папки проекта' })
+  @ApiOkResponse({ standardSchema: followConversationResultSchema })
+  @ApiErrors(400, 401, 404)
+  @ApiIdempotencyKey()
+  follow(
+    @GetUser() user: { id: string },
+    @Param('id', new ZodValidationPipe(uuidSchema)) id: string,
+    @Body({
+      schema: followConversationBodySchema,
+      pipes: [new ZodValidationPipe(followConversationBodySchema)],
+    })
+    dto: FollowConversationBody,
+  ): Promise<FollowConversationResult> {
+    return this.conversations.setFollowing(user.id, id, dto.following);
+  }
+
+  @Post(':id/join')
+  @HttpCode(200)
+  @Audit({ action: 'chat.conversation_join', entity: 'conversation' })
+  @ApiOperation({ summary: 'Присоединиться к обсуждению задачи или письма из «Ленты» проекта' })
+  @ApiOkResponse({ standardSchema: conversationListItemSchema })
+  @ApiErrors(400, 401, 403, 404)
+  @ApiIdempotencyKey()
+  join(
+    @GetUser() user: AuthUser,
+    @Param('id', new ZodValidationPipe(uuidSchema)) id: string,
+  ): Promise<ConversationListItem> {
+    return this.conversations.join(user, id);
   }
 
   @Post()

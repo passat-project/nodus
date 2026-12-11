@@ -54,6 +54,7 @@ export function useFeedSubmit({
   threadRootId = null,
   items,
   meId,
+  beforeSend,
 }: {
   conversationId: string;
   /** draftKey композера хоста (`conversation:<id>` / `feed:<id>` / `thread:<rootId>`). */
@@ -62,9 +63,13 @@ export function useFeedSubmit({
   /** Лента ↑-правки (у канала — корни постов); без неё ↑-правки нет. */
   items?: readonly ChatMessage[];
   meId?: string;
+  /** Асинхронный пре-шаг перед отправкой нового сообщения (например, автоподключение наблюдателем в readOnly-задаче #456). */
+  beforeSend?: () => Promise<void>;
 }) {
   const send = useSendChatMessage(conversationId, scope);
   const edit = useEditMessage(conversationId, scope);
+  const beforeSendRef = useRef(beforeSend);
+  beforeSendRef.current = beforeSend;
 
   function sendVars(submit: ComposerSubmit): SendChatVars {
     return feedSendVars(submit, threadRootId, scope);
@@ -76,7 +81,15 @@ export function useFeedSubmit({
       if (vars) edit.mutate(vars);
       return;
     }
-    send.mutate(sendVars(submit));
+    const vars = sendVars(submit);
+    if (beforeSendRef.current) {
+      void beforeSendRef.current().then(
+        () => sendRef.current.mutate(vars),
+        () => undefined,
+      );
+      return;
+    }
+    send.mutate(vars);
   }
 
   // Окно отправки вложений (#144): глобальный диалог шлёт через хук хоста —
@@ -91,11 +104,12 @@ export function useFeedSubmit({
   editRef.current = edit;
   useEffect(
     () =>
-      registerScopeSubmit(scope, (submit) => {
+      registerScopeSubmit(scope, async (submit) => {
         if (submit.edit) {
           const vars = toEditVars(submit);
           return vars ? editRef.current.mutateAsync(vars) : Promise.resolve();
         }
+        if (beforeSendRef.current) await beforeSendRef.current();
         const vars = toSendVars(submit);
         return sendRef.current.mutateAsync(threadRootId ? { ...vars, threadRootId } : vars);
       }),

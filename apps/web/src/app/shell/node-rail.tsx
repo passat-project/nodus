@@ -8,7 +8,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
-import { Permission, ui } from '@nodus/contracts';
+import { Permission, totalUnreadBuckets, ui, type UnreadBuckets } from '@nodus/contracts';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -118,12 +118,15 @@ export function NodeRail() {
       return n || undefined;
     }
     if (m.badge === 'chat') {
-      // Точная сумма по всем беседам (#409), не по первой странице списка.
-      const n = unreadSummary?.total ?? 0;
+      // Дедуплицированный итог по всем беседам (#409, #456) для режима настройки рейки.
+      const n = totalUnreadBuckets(unreadSummary?.total);
       return n || undefined;
     }
     return undefined;
   };
+  /** Приоритетный счётчик `UnreadBuckets` на левой рейке для модуля «Мессенджер» (#456). */
+  const unreadOf = (m: NavModuleDef): UnreadBuckets | undefined =>
+    m.badge === 'chat' ? unreadSummary?.total : undefined;
 
   const isActive = (m: NavModuleDef) => (m.exact ? pathname === m.to : pathname.startsWith(m.to));
   const remeasure = () => window.dispatchEvent(new Event(CIRCUIT_REMEASURE));
@@ -212,6 +215,7 @@ export function NodeRail() {
                 collapsed={collapsed}
                 active={isActive(m)}
                 badge={badges(m)}
+                unread={unreadOf(m)}
               />
             ))}
             {!collapsed &&
@@ -233,6 +237,7 @@ export function NodeRail() {
                         collapsed={collapsed}
                         active={isActive(m)}
                         badge={badges(m)}
+                        unread={unreadOf(m)}
                       />
                     ))}
                   </>

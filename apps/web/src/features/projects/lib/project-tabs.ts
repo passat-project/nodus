@@ -11,14 +11,15 @@ import type { CardTabsState } from '../../../shared/ui/entity-card/card-tabs-typ
  *  `view:<savedViewId>`), идут после «Задач».
  *  #1208: «База знаний» (`kb`) — после «О проекте», видна при включённом модуле `kb`. */
 export type ProjectTabId =
-  'structure' | 'tasks' | 'about' | 'kb' | 'channel' | 'members' | 'history';
+  'structure' | 'tasks' | 'about' | 'kb' | 'chat' | 'channel' | 'members' | 'history';
 
-/** Системный порядок вкладок; «О проекте» — после «Задач», далее «База знаний» (#1208). */
+/** Системный порядок вкладок; «Чат» и «Канал» проекта идут парой (#456, ADR-0041). */
 export const PROJECT_TAB_IDS: readonly ProjectTabId[] = [
   'structure',
   'tasks',
   'about',
   'kb',
+  'chat',
   'channel',
   'members',
   'history',

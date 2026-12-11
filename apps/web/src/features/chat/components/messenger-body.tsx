@@ -1,11 +1,7 @@
-import { Plus, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ui, type ConversationListItem, type UserListItem } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
-import { Input } from '@nodus/ui/components/input';
-import { cn } from '@nodus/ui/lib/utils';
 
 import { api } from '../../../shared/api-client.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
@@ -14,7 +10,6 @@ import { invalidateConversationLists } from '../../../shared/chat/conversation-l
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { DesktopOnlyPlaceholder } from '../../../shared/ui/desktop-only-placeholder.js';
-import { MobileFab } from '../../../shared/ui/mobile-fab.js';
 import {
   useActiveConversation,
   useChatUnreadSummary,
@@ -22,35 +17,25 @@ import {
 } from '../../../shared/chat/chat-queries.js';
 import { ChatHostNavigationContext } from '../../../shared/chat/chat-host.js';
 import { ConversationOpenResponder } from '../../../shared/chat/conversation-open-responder.js';
+import type { MessengerTabId, MessengerWorkTabId } from '../../../shared/chat/messenger-nav.js';
+import { useMessengerProjects } from '../../../shared/chat/project-space-queries.js';
 import { prefetchStickerPacks } from '../../../shared/chat/sticker-api.js';
-import { openTaskCreate } from '../../../shared/tasks/task-create-store.js';
+import { VoiceMessengerExitGuard } from '../../../shared/chat/voice/voice-mini-player.js';
 import { useConversations } from '../api/chat-api.js';
-import { ChatCreateDialog, type CreateConversationKind } from './chat-create-dialog.js';
-import { ChatCreateTrigger } from './chat-create-trigger.js';
-import { MessengerPeopleMatches } from './messenger-people-matches.js';
+import type { CreateConversationKind } from './chat-create-dialog.js';
 import { ChatSettings } from './chat-settings.js';
 import { ChatWorkspace } from './chat-workspace.js';
-import { MobileMessengerLists } from './mobile-messenger-lists.js';
-import { ConversationList } from './conversation-list.js';
-import { VoiceMessengerExitGuard } from '../../../shared/chat/voice/voice-mini-player.js';
+import { MessengerSidebar } from './messenger-sidebar.js';
+import { ProjectSpace } from './project-space/project-space.js';
 import { useExternalMessengerTab } from './use-external-messenger-tab.js';
 
-export type ChatTab = 'chats' | 'tasks' | 'settings';
+export type ChatTab = MessengerTabId;
 
 /**
- * ТЕЛО мессенджера — ЕДИНЫЙ код для страницы `/chat` И полноэкранной карточки
- * `messenger:<id>` (стек ADR-0009, план `docs/mvp/archive/messenger-fullscreen-plan.md`,
- * урок «чаты в задачах»: один код — ноль дублей, всё меняется одним проходом).
- *
- * Состав: список бесед с локальным поиском (модель Битрикс24 «Найти сотрудника
- * или чат») + рабочая область активной беседы; вкладка «Настройка» — отдельная
- * страница без списка. Кнопка справа от поиска — СВОЯ у вкладки (#96):
- * «Чаты» — создание группового чата/канала, «Чаты задач и писем» — создание
- * задачи. Вкладки (Чаты / Чаты задач / Настройка) рендерит ХОСТ:
- * страница — в топбаре шелла (search `?tab=`), карточка — в своём хроме
- * (`MessengerTabs`, порты для контура). Хост владеет и выбором беседы/треда:
- * страница — через маршрут (deep-link), карточка — локальным состоянием.
- * Данные — те же query-ключи TanStack: страница и карточка читают ОДИН кэш.
+ * ЕДИНОЕ тело мессенджера для `/chat` и полноэкранной карточки `messenger:<id>` (#456):
+ * 4 рабочие вкладки (`Чаты | Проекты | Задачи | Письма`) + `Настройка`,
+ * кнопка `+` строго на «Чатах» и «Задачах» (В4), автоскрытие завершённых и
+ * полное пространство проекта (`ProjectList` + `ProjectSpace`).
  */
 export function MessengerBody({
   tab,
@@ -65,64 +50,50 @@ export function MessengerBody({
 }: {
   tab: ChatTab;
   conversationId?: string;
-  /** Тип беседы передаётся, когда он известен (строка списка, find-or-create):
-   *  хост выставляет вкладку по нему (#1062). */
   onSelectConversation: (conversationId: string, type?: string) => void;
-  /** Внутренняя навигация к беседе С ТРЕДОМ ОДНИМ действием (вердикт 25.09:
-   *  переход по пересланному внутри мессенджера). Хост владеет способом:
-   *  страница — один navigate, карточка — локальное состояние; по умолчанию —
-   *  композиция onSelectConversation + onOpenThread (два шага). */
   onOpenConversation?: (conversationId: string, threadRootId: string | null) => void;
-  /** Возврат к списку бесед на мобильном (< 768px, #1283). */
   onBackToList?: () => void;
   threadRootId: string | null;
   onOpenThread: (rootId: string) => void;
   onCloseThread: () => void;
-  /** Внешнее открытие беседы (уведомление): вкладка выбирается по типу
-   *  беседы (#719). Не передан — хост владеет вкладкой сам (страница `?tab=`). */
   onTabChange?: (tab: ChatTab) => void;
 }) {
   const isMobile = useIsMobile();
   const { data: unread } = useChatUnreadSummary();
-  // Локальный поиск людей + серверный поиск бесед (модель Битрикс24:
-  // «Найти сотрудника или чат»). Debounce 250 мс: сервер ищет по ВСЕЙ базе
-  // бесед (название, участники, название задачи/письма), а не по загруженным
-  // 50 строкам (#956).
   const [query, setQuery] = useState('');
+  const [includeClosed, setIncludeClosed] = useState(false);
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [prevTab, setPrevTab] = useState<ChatTab>(tab);
+  if (prevTab !== tab) {
+    setPrevTab(tab);
+    setIncludeClosed(false);
+    setQuery('');
+  }
+
   const search = useDebouncedValue(isMobile ? '' : query.trim(), 250);
-  // Общий список (scope=all) — для поиска активной беседы, открытой ссылкой
-  // из другой вкладки; строки вкладки — свой серверный фильтр (#252).
   const { data, isError } = useConversations();
-  const tabQuery = useScopedConversations(
-    tab === 'tasks' ? 'entities' : isMobile ? 'all' : 'chats',
-    search,
-  );
+  const scope = tab === 'tasks' ? 'tasks' : tab === 'letters' ? 'letters' : 'chats';
+  const tabQuery = useScopedConversations(scope, search, includeClosed);
   const tabItems = useMemo(
     () => tabQuery.data?.pages.flatMap((p) => p.items) ?? [],
     [tabQuery.data],
   );
+  const projectsQuery = useMessengerProjects(tab === 'projects' ? search : '', includeClosed);
+  const projectItems = useMemo(
+    () => projectsQuery.data?.pages.flatMap((p) => p.items) ?? [],
+    [projectsQuery.data],
+  );
+
   const meId = useAuthStore((s) => s.user?.id);
-  // Создание группового чата/канала (#91, реф Битрикс24: кнопка СПРАВА от
-  // поиска с попапом команд; команда открывает окно настройки чата).
   const [createKind, setCreateKind] = useState<CreateConversationKind | null>(null);
-  // Создание задачи — кнопка СВОЕЙ вкладки (#96, вердикт владельца 24.09.2026):
-  // на «Чатах задач и писем» попапа чата/канала нет, там рождается ЗАДАЧА
-  // (чаты задач и писем — обсуждения сущностей: появляются вместе с сущностью,
-  // а не из попапа мессенджера) — экспресс-форма TaskQuickCreate.
-
   const q = isMobile ? '' : query.trim().toLowerCase();
-
-  // Поиск как в Битриксе (вердикт владельца 24.09.2026): помимо бесед ищем
-  // ЛЮДЕЙ — клик по сотруднику открывает личный чат (find-or-create direct,
-  // бэкенд создаёт беседу при первом обращении). Кто уже есть в списке
-  // (личная беседа существует) — не дублируем строкой.
   const { data: usersData } = useActiveUsersList();
   const queryClient = useQueryClient();
-  // Прогрев стикер-паков и локального медиа-кэша сразу при входе в мессенджер
-  // (#1198, модель Telegram): к моменту клика по стикерам файлы уже в памяти.
+
   useEffect(() => {
     prefetchStickerPacks(queryClient);
   }, [queryClient]);
+
   const directPeerIds = useMemo(() => {
     const ids = new Set<string>();
     for (const c of tabItems) {
@@ -132,26 +103,23 @@ export function MessengerBody({
     }
     return ids;
   }, [tabItems]);
+
   const peopleMatches = useMemo(() => {
-    if (q.length < 2 || tab === 'tasks') return [];
+    if (q.length < 2 || tab !== 'chats') return [];
     return (usersData?.items ?? []).filter(
       (u: UserListItem) =>
-        // Новую личку — только с действующим (#343); с уволенным беседа,
-        // если была, уже в списке бесед.
         u.status === 'active' &&
         u.id !== meId &&
         u.displayName.toLowerCase().includes(q) &&
         !directPeerIds.has(u.id),
     );
   }, [q, tab, usersData, directPeerIds, meId]);
+
   async function openDirectChat(userId: string): Promise<void> {
     try {
       const conversation = await api<ConversationListItem>(`/chat/conversations/direct/${userId}`, {
         method: 'POST',
       });
-      // Беседа могла быть скрыта (архив): открытие из поиска людей возвращает
-      // её в список ДО перехода (#103) — иначе рабочий экран не найдёт её
-      // в кэше списка (docs/gotchas/msw-query.md: find-or-create + navigate).
       await api(`/chat/conversations/${conversation.id}`, {
         method: 'PATCH',
         body: { hidden: false },
@@ -164,9 +132,6 @@ export function MessengerBody({
     }
   }
 
-  // Скрытая беседа из поиска (#1092): открытие возвращает её в список ДО
-  // перехода — как поиск людей для лички (#103); иначе рабочий экран не
-  // найдёт её в кэше списка.
   async function revealAndOpen(conversation: ConversationListItem): Promise<void> {
     try {
       await api(`/chat/conversations/${conversation.id}`, {
@@ -180,27 +145,26 @@ export function MessengerBody({
     }
   }
 
-  // Вкладка «Чаты задач и писем» — обсуждения сущностей (задачи + письма);
-  // основная вкладка — люди и каналы (модель v2 корреспонденции, #69).
-  // Фильтр типа — серверный (scope, #252), поиск — тоже серверный (#956):
-  // клиентская подстрока теряла беседы за загруженной страницей.
-  const items = tabItems;
-  // Deep-link на беседу за пределами загруженных страниц (#225): ищем по
-  // страницам списка, а не показываем «Выберите беседу».
   const active = useActiveConversation(
     conversationId,
     tabItems,
     data?.items,
     data !== undefined || isError,
   );
-
-  // Внешнее открытие беседы (уведомление): вкладка по типу беседы (#719).
   useExternalMessengerTab(active, onTabChange);
 
-  // Внутренняя навигация мессенджера (вердикт 25.09): переход по пересланному
-  // ведёт беседу ВНУТРИ хозяина — слайдер из мессенджера не вызывается.
-  // Значение стабильно между внутренними перерисовками (поиск, выбор треда):
-  // иначе контекст перемонтировал бы memo-сообщения на каждый ввод символа.
+  const activeProject = useMemo(() => {
+    if (selectedProjectId) {
+      const found = projectItems.find((p) => p.id === selectedProjectId);
+      if (found) return found;
+    }
+    if (active?.project) {
+      const byConv = projectItems.find((p) => p.id === active.project?.id);
+      if (byConv) return byConv;
+    }
+    return isMobile ? null : (projectItems[0] ?? null);
+  }, [active?.project, isMobile, projectItems, selectedProjectId]);
+
   const hostNavigation = useMemo(
     () => ({
       openConversation:
@@ -213,8 +177,6 @@ export function MessengerBody({
     [onOpenConversation, onSelectConversation, onOpenThread],
   );
 
-  // Подмодуль «Настройка» (вердикт владельца 14.09.2026, модель Битрикс24):
-  // отдельная страница мессенджера без списка бесед.
   if (tab === 'settings') {
     if (isMobile) return <DesktopOnlyPlaceholder sectionTitle={ui.chat.tabSettings} />;
     return (
@@ -224,128 +186,68 @@ export function MessengerBody({
     );
   }
 
-  // На мобильном master-detail: если открыта беседа — скрываем список бесед;
-  // если беседа не выбрана — показываем список бесед на 100% ширины (#1283).
-  const showList = !isMobile || !active;
-  const showWorkspace = !isMobile || Boolean(active);
+  const isProjectsTab = tab === 'projects';
+  const showList = !isMobile || (isProjectsTab ? !activeProject : !active);
+  const showWorkspace = !isMobile || (isProjectsTab ? Boolean(activeProject) : Boolean(active));
+  const workTab: MessengerWorkTabId =
+    tab === 'projects' || tab === 'tasks' || tab === 'letters' ? tab : 'chats';
 
   return (
     <ChatHostNavigationContext.Provider value={hostNavigation}>
-      {/* Глобальные запросы «открыть беседу» (цитата с карточки избранного,
-          #306) исполняются навигацией этого хоста. */}
       <ConversationOpenResponder />
       <VoiceMessengerExitGuard />
       <div className="relative flex h-full">
         {showList ? (
-          <aside
-            className={cn(
-              'relative flex flex-col bg-card',
-              isMobile ? 'min-w-0 flex-1' : 'w-80 shrink-0 border-r border-border',
-            )}
-          >
-            {isMobile && onTabChange ? (
-              <MobileMessengerLists
-                tab={tab === 'tasks' ? 'tasks' : 'chats'}
-                chatsUnread={unread?.chats ?? 0}
-                entitiesUnread={unread?.entities ?? 0}
-                activeId={conversationId}
-                onTabChange={onTabChange}
-                onSelect={(conversation) =>
-                  conversation.hidden
-                    ? void revealAndOpen(conversation)
-                    : onSelectConversation(conversation.id, conversation.type)
-                }
-              />
-            ) : null}
-            {/* Десктопная шапка списка бесед (на мобильном вкладки и списки живут
-                в бесшовном MobileMessengerLists, а FAB создания закреплён поверх него, #1283). */}
-            {!isMobile ? (
-              <div className="flex h-14 shrink-0 items-center border-b border-border px-2">
-                <div className="relative min-w-0 flex-1">
-                  <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder={ui.common.searchPlaceholder}
-                    aria-label={ui.common.search}
-                    className="h-8 pr-7 pl-8 text-sm"
-                  />
-                  {query ? (
-                    <button
-                      type="button"
-                      onClick={() => setQuery('')}
-                      aria-label={ui.filters.reset}
-                      className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
-                    >
-                      <X className="size-3.5" strokeWidth={1.75} />
-                    </button>
-                  ) : null}
-                </div>
-                {tab === 'chats' ? (
-                  <ChatCreateTrigger onSelectKind={setCreateKind} />
-                ) : (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="ml-1.5 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
-                    aria-label={ui.tasks.createTask}
-                    title={ui.tasks.createTask}
-                    onClick={() => openTaskCreate()}
-                  >
-                    <Plus className="size-4" strokeWidth={1.75} />
-                  </Button>
-                )}
-              </div>
-            ) : null}
-            {createKind ? (
-              <ChatCreateDialog
-                kind={createKind}
-                onCreated={(conversationId) => {
-                  setCreateKind(null);
-                  onSelectConversation(conversationId);
-                }}
-                onClose={() => setCreateKind(null)}
-              />
-            ) : null}
-            {!(isMobile && onTabChange) ? (
-              <>
-                {/* Экспресс-форма задачи (#96) — общий компонент shared/tasks: создаёт
-                задачу, тостом подтверждает и закрывается; её чат задачи появится
-                во вкладке вместе с сущностью (обсуждения — от сущностей, не от
-                мессенджера). */}
-                <MessengerPeopleMatches
-                  people={peopleMatches}
-                  onPick={(userId) => void openDirectChat(userId)}
-                />
-                <ConversationList
-                  conversations={items}
-                  isLoading={tabQuery.isLoading}
-                  hasNextPage={tabQuery.hasNextPage}
-                  isFetchingNextPage={tabQuery.isFetchingNextPage}
-                  onLoadMore={() => void tabQuery.fetchNextPage()}
-                  activeId={conversationId}
-                  emptyLabel={tab === 'tasks' ? ui.chat.taskChatsEmpty : ui.common.empty}
-                  onSelect={(conversation) =>
-                    conversation.hidden
-                      ? void revealAndOpen(conversation)
-                      : onSelectConversation(conversation.id, conversation.type)
-                  }
-                />
-              </>
-            ) : null}
-            {isMobile ? (
-              tab === 'chats' ? (
-                <ChatCreateTrigger variant="fab" onSelectKind={setCreateKind} />
-              ) : (
-                <MobileFab label={ui.tasks.createTask} onClick={() => openTaskCreate()} />
-              )
-            ) : null}
-          </aside>
+          <MessengerSidebar
+            tab={tab}
+            workTab={workTab}
+            isMobile={isMobile}
+            unread={unread}
+            query={query}
+            search={search}
+            includeClosed={includeClosed}
+            conversationId={conversationId}
+            activeProjectId={activeProject?.id}
+            projectItems={projectItems}
+            projectsLoading={projectsQuery.isLoading}
+            tabItems={tabItems}
+            tabLoading={tabQuery.isLoading}
+            hasNextPage={isProjectsTab ? projectsQuery.hasNextPage : tabQuery.hasNextPage}
+            isFetchingNextPage={
+              isProjectsTab ? projectsQuery.isFetchingNextPage : tabQuery.isFetchingNextPage
+            }
+            peopleMatches={peopleMatches}
+            createKind={createKind}
+            onQueryChange={setQuery}
+            onToggleIncludeClosed={() => setIncludeClosed((v) => !v)}
+            onTabChange={onTabChange}
+            onSelectConversation={onSelectConversation}
+            onRevealAndOpen={(conv) => void revealAndOpen(conv)}
+            onOpenDirectChat={(uid) => void openDirectChat(uid)}
+            onSelectProject={(project) => setSelectedProjectId(project.id)}
+            onLoadMore={() =>
+              void (isProjectsTab ? projectsQuery.fetchNextPage() : tabQuery.fetchNextPage())
+            }
+            onCreateKindChange={setCreateKind}
+          />
         ) : null}
 
         {showWorkspace ? (
-          active ? (
+          isProjectsTab ? (
+            activeProject ? (
+              <ProjectSpace
+                key={activeProject.id}
+                project={activeProject}
+                onBackToList={isMobile ? () => setSelectedProjectId(null) : undefined}
+              />
+            ) : (
+              <div className="flex flex-1 items-center justify-center">
+                <Empty>
+                  <EmptyTitle>{ui.chat.projectSpace.selectProject}</EmptyTitle>
+                </Empty>
+              </div>
+            )
+          ) : active ? (
             <ChatWorkspace
               conversation={active}
               threadRootId={threadRootId}
