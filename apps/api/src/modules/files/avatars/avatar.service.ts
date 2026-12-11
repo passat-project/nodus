@@ -4,7 +4,10 @@ import sharp from 'sharp';
 import { ErrorCode } from '@nodus/contracts';
 import { PinoLogger } from 'nestjs-pino';
 
-import { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
+import {
+  IMMUTABLE_MEDIA_BUCKET_SECONDS,
+  SignedUrlService,
+} from '../../../core/crypto/signed-url.service.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { runWithSharpSlot } from '../../../core/media/sharp-limiter.js';
 import { FILE_STORAGE, type FileStorage } from '../../../core/ports/file-storage.port.js';
@@ -188,7 +191,9 @@ export class AvatarService {
 
   /** Подписанный URL отдачи аватара для DTO (сущность хранит fileId). */
   contentUrl(fileId: string): string {
-    return this.signedUrls.fileContentUrl(fileId);
+    return this.signedUrls.fileContentUrl(fileId, {
+      bucketSeconds: IMMUTABLE_MEDIA_BUCKET_SECONDS,
+    });
   }
 
   private async readAll(stream: Readable, declaredSize: number): Promise<Buffer> {

@@ -1,12 +1,10 @@
 import { Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
-import { Queue, Worker } from 'bullmq';
+import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
 import type { DomainEvent } from '@nodus/contracts';
 
-import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
-import { TaskFormulaDefinitionHandler } from './formula-recalc.handler.js';
 
 /** Очередь фонового массового пересчёта формул задач (#1431; без двоеточий, урок #150). */
 export const TASK_FORMULA_RECALC_QUEUE = 'task-formula-recalc';
@@ -81,54 +79,6 @@ export class TaskFormulaRecalcQueue implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     await this.queue?.close();
-    this.connection?.disconnect();
-  }
-}
-
-/**
- * Фоновый воркер массового пересчёта формул задач (#1431):
- * `concurrency: 1` защищает пул БД от параллельных тяжёлых волн пересчёта.
- */
-@Injectable()
-export class TaskFormulaRecalcWorker implements OnModuleInit, OnModuleDestroy {
-  private connection?: Redis;
-  private worker?: Worker<TaskFormulaRecalcJobData>;
-
-  constructor(
-    private readonly handler: TaskFormulaDefinitionHandler,
-    private readonly logger: PinoLogger,
-  ) {
-    this.logger.setContext(TaskFormulaRecalcWorker.name);
-  }
-
-  onModuleInit(): void {
-    if (isWorkersDisabled()) return;
-    const url = process.env.REDIS_URL;
-    if (!url) return;
-    this.connection = createRedisClient(
-      url,
-      'api:bull:task-formula-recalc:worker',
-      { maxRetriesPerRequest: null },
-      { heartbeat: false },
-    );
-    this.worker = new Worker<TaskFormulaRecalcJobData>(
-      TASK_FORMULA_RECALC_QUEUE,
-      async (job) => this.handler.processEvent(job.data.event),
-      { connection: this.connection, prefix: TASK_FORMULA_RECALC_PREFIX, concurrency: 1 },
-    );
-    this.worker.on('failed', (job, error) => {
-      this.logger.warn(
-        { jobId: job?.id, err: error },
-        'Фоновый массовый пересчёт формул задач завершился с ошибкой',
-      );
-    });
-    this.worker.on('error', (error) => {
-      this.logger.warn({ err: error }, 'Ошибка воркера массового пересчёта формул задач');
-    });
-  }
-
-  async onModuleDestroy(): Promise<void> {
-    await this.worker?.close();
     this.connection?.disconnect();
   }
 }

@@ -8,6 +8,7 @@ import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module.js';
 import { validateEnv } from './core/config/env.schema.js';
 import { registerCoreFastifyPlugins } from './core/http/register-fastify-plugins.js';
+import { buildRateLimitKey } from './core/http/rate-limit-key.js';
 import { registerUnhandledRejectionHandler } from './core/logging/unhandled-rejection.js';
 import { setupOpenApi } from './core/openapi/openapi.setup.js';
 import { TokenService } from './modules/auth/token.service.js';
@@ -51,20 +52,9 @@ async function bootstrap(): Promise<void> {
       global: true,
       max: env.RATE_LIMIT_MAX,
       timeWindow: '1 minute',
-      // Считаем rate-limit по верифицированному userId для авторизованных сотрудников (#1431),
-      // чтобы 170 человек за одним офисным NAT не делили общий лимит IP; невалидный/анонимный — по IP.
-      keyGenerator: async (request) => {
-        const auth = request.headers.authorization;
-        if (typeof auth === 'string' && auth.startsWith('Bearer ')) {
-          try {
-            const payload = await tokenService.verifyAccessToken(auth.slice(7).trim());
-            if (payload?.sub) return `user:${payload.sub}`;
-          } catch {
-            // Невалидный/истёкший токен падает в IP-бакет — подделать sub невозможно.
-          }
-        }
-        return `ip:${request.ip}`;
-      },
+      // Считаем rate-limit по верифицированному userId (кроме /api/v1/auth/*, где всегда IP, #1431).
+      keyGenerator: (request) =>
+        buildRateLimitKey(request, (token) => tokenService.verifyAccessToken(token)),
       errorResponseBuilder: (request, context) => ({
         // Обязателен числовой statusCode: DomainExceptionFilter.isFastifyError
         // маппит ошибку в 429 RATE_LIMITED только по нему, без него уходит 500.

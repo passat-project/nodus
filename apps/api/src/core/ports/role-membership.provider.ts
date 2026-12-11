@@ -49,7 +49,11 @@ export class RoleMembershipProvider implements RoleMembershipReader {
     );
   }
 
-  async effectivePermissions(userId: string, tx?: TransactionClient): Promise<Permission[]> {
+  async effectivePermissions(
+    userId: string,
+    tx?: TransactionClient,
+    opts?: { fresh?: boolean },
+  ): Promise<Permission[]> {
     const load = async (): Promise<Permission[]> => {
       const rows = await this.db(tx).$queryRaw<{ permission: string }[]>(
         Prisma.sql`
@@ -64,7 +68,7 @@ export class RoleMembershipProvider implements RoleMembershipReader {
         .map((row) => row.permission)
         .filter((permission): permission is Permission => known.has(permission));
     };
-    if (tx) return load();
+    if (tx || opts?.fresh) return load();
     return getOrLoadOrgRoleCache(this.prisma, `role:perms:${userId}`, load, (perms) => [...perms]);
   }
 

@@ -1,11 +1,9 @@
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
-import { Queue, Worker } from 'bullmq';
+import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
 import type { DomainEvent } from '@nodus/contracts';
 
-import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
-import { RegistryFormulaRecalcHandler } from './registry-formula-recalc.handler.js';
 
 /** Очередь фонового массового пересчёта формул реестров (#1431; без двоеточий, урок #150). */
 export const REGISTRY_FORMULA_RECALC_QUEUE = 'registry-formula-recalc';
@@ -75,55 +73,6 @@ export class RegistryFormulaRecalcQueue implements OnModuleInit, OnModuleDestroy
 
   async onModuleDestroy(): Promise<void> {
     await this.queue?.close();
-    this.connection?.disconnect();
-  }
-}
-
-/**
- * Фоновый воркер массового пересчёта формул реестров (#1431):
- * `concurrency: 1` исключает перегрузку пула БД и блокировки строк при каскадах ВПР.
- */
-@Injectable()
-export class RegistryFormulaRecalcWorker implements OnModuleInit, OnModuleDestroy {
-  private readonly log = new Logger(RegistryFormulaRecalcWorker.name);
-  private connection?: Redis;
-  private worker?: Worker<RegistryFormulaRecalcJobData>;
-
-  constructor(private readonly handler: RegistryFormulaRecalcHandler) {}
-
-  onModuleInit(): void {
-    if (isWorkersDisabled()) return;
-    const url = process.env.REDIS_URL;
-    if (!url) return;
-    this.connection = createRedisClient(
-      url,
-      'api:bull:registry-formula-recalc:worker',
-      { maxRetriesPerRequest: null },
-      { heartbeat: false },
-    );
-    this.worker = new Worker<RegistryFormulaRecalcJobData>(
-      REGISTRY_FORMULA_RECALC_QUEUE,
-      async (job) => this.handler.processRecalc(job.data.event),
-      { connection: this.connection, prefix: REGISTRY_FORMULA_RECALC_PREFIX, concurrency: 1 },
-    );
-    this.worker.on('failed', (job, error) => {
-      this.log.warn(
-        `Фоновый пересчёт формул реестра (${job?.id ?? 'unknown'}) упал: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
-    });
-    this.worker.on('error', (error) => {
-      this.log.warn(
-        `Ошибка воркера пересчёта формул реестров: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
-    });
-  }
-
-  async onModuleDestroy(): Promise<void> {
-    await this.worker?.close();
     this.connection?.disconnect();
   }
 }

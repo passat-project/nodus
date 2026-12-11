@@ -30,5 +30,17 @@ describe('HomeDashboardService.queryWidget кэш и singleflight (#1431)', () =
     // Другой актор — свой ключ кэша, отдельный расчёт.
     await svc.queryWidget(query, actor2);
     expect(execute).toHaveBeenCalledTimes(2);
+
+    // Другой порядок тех же прав — тот же ключ кэша.
+    const actorPermOrderA = { id: 'u3', permissions: ['b', 'a'] } as never;
+    const actorPermOrderB = { id: 'u3', permissions: ['a', 'b'] } as never;
+    await svc.queryWidget(query, actorPermOrderA);
+    await svc.queryWidget(query, actorPermOrderB);
+    expect(execute).toHaveBeenCalledTimes(3);
+
+    // Инвалидация кэша сбрасывает кэш немедленно.
+    svc.invalidateWidgetCache();
+    await svc.queryWidget(query, actor1);
+    expect(execute).toHaveBeenCalledTimes(4);
   });
 });

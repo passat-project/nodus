@@ -27,6 +27,9 @@ export interface UserStatusReader {
 }
 
 const USER_REF_TTL_MS = 5 * 60_000;
+/** Потолок кэшей gateway для предсказуемого потребления памяти (#1431). */
+const USER_REF_CACHE_MAX = 5_000;
+const MEMBER_IDS_CACHE_MAX = 5_000;
 /** Короткий TTL кэша участников беседы (#1431): снимает нагрузку PG на LIST_EVENTS/typing;
  *  инвалидируется мгновенно по событиям chat.member_added/member_removed. */
 const MEMBER_IDS_TTL_MS = 30_000;
@@ -48,8 +51,10 @@ export class PgMembershipStore implements MembershipStore, UserStatusReader {
   private readonly refInFlight = new Map<string, Promise<UserRef | null>>();
   /** Кэш состава участников бесед (короткий TTL + явная инвалидация по событиям). */
   private readonly membersCache = new Map<string, { ids: string[]; expiresAt: number }>();
-  /** Singleflight для memberIds: параллельные события беседы делят один SQL. */
+  /** Singleflight для memberIds с ключом `${conversationId}:${epoch}` (защита от отравления кэша). */
   private readonly membersInFlight = new Map<string, Promise<string[]>>();
+  /** Поколения инвалидации по беседам: растут в `invalidateConversation` (#1431). */
+  private readonly memberEpochs = new Map<string, number>();
 
   constructor(databaseUrl: string) {
     this.pool = new Pool({
@@ -79,7 +84,9 @@ export class PgMembershipStore implements MembershipStore, UserStatusReader {
     if (cached && cached.expiresAt > now) {
       return cached.ids;
     }
-    const inflight = this.membersInFlight.get(conversationId);
+    const epochAtStart = this.memberEpochs.get(conversationId) ?? 0;
+    const inflightKey = `${conversationId}:${epochAtStart}`;
+    const inflight = this.membersInFlight.get(inflightKey);
     if (inflight) {
       return inflight;
     }
@@ -90,17 +97,25 @@ export class PgMembershipStore implements MembershipStore, UserStatusReader {
       )
       .then(({ rows }) => {
         const ids = rows.map((row) => row.user_id);
-        this.membersCache.set(conversationId, { ids, expiresAt: Date.now() + MEMBER_IDS_TTL_MS });
+        // Не кладём устаревший снимок в кэш, если за время SQL пришла инвалидация участника.
+        if ((this.memberEpochs.get(conversationId) ?? 0) === epochAtStart) {
+          if (this.membersCache.size >= MEMBER_IDS_CACHE_MAX) {
+            const oldest = this.membersCache.keys().next().value;
+            if (oldest !== undefined) this.membersCache.delete(oldest);
+          }
+          this.membersCache.set(conversationId, { ids, expiresAt: Date.now() + MEMBER_IDS_TTL_MS });
+        }
         return ids;
       })
       .finally(() => {
-        this.membersInFlight.delete(conversationId);
+        this.membersInFlight.delete(inflightKey);
       });
-    this.membersInFlight.set(conversationId, request);
+    this.membersInFlight.set(inflightKey, request);
     return request;
   }
 
   invalidateConversation(conversationId: string): void {
+    this.memberEpochs.set(conversationId, (this.memberEpochs.get(conversationId) ?? 0) + 1);
     this.membersCache.delete(conversationId);
   }
 
@@ -128,6 +143,10 @@ export class PgMembershipStore implements MembershipStore, UserStatusReader {
         const ref = row
           ? { id: row.id, displayName: row.display_name, avatarUrl: row.avatar_url }
           : null;
+        if (this.refCache.size >= USER_REF_CACHE_MAX) {
+          const oldest = this.refCache.keys().next().value;
+          if (oldest !== undefined) this.refCache.delete(oldest);
+        }
         this.refCache.set(userId, { ref, expiresAt: Date.now() + USER_REF_TTL_MS });
         return ref;
       })

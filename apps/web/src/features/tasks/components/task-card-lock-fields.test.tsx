@@ -1,12 +1,17 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { TaskDetail, TaskFieldLock, UserRef } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 /** Замок записи в карточке (#496, Р10): название, описание, участники и
  *  атрибуты правятся через окно причины; без правила — только чтение. */
+
+// Прогреваем ленивый чанк RichTextEditor до тестов, чтобы под v8-coverage не ловить таймаут 1000 мс (#1431).
+beforeAll(async () => {
+  await import('../../../shared/rich-text/rich-text-editor-impl.js');
+});
 
 const l = ui.forms.locks;
 const FIELD_ID = 'c0000000-0000-4000-8000-0000000000e1';

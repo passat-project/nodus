@@ -44,10 +44,8 @@ import {
   TaskFormulaDefinitionHandler,
   TaskFormulaRecalcHandler,
 } from './events/formula-recalc.handler.js';
-import {
-  TaskFormulaRecalcQueue,
-  TaskFormulaRecalcWorker,
-} from './events/task-formula-recalc.queue.js';
+import { TaskFormulaRecalcQueue } from './events/task-formula-recalc.queue.js';
+import { TaskFormulaRecalcWorker } from './events/task-formula-recalc.worker.js';
 import {
   TaskFormulaNodeDeletedSourceHandler,
   TaskFormulaNodeSourceHandler,

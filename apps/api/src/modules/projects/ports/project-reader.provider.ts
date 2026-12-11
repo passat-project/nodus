@@ -131,10 +131,14 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
   /** Singleflight-кэш построения области видимости (#1431): параллельные запросы
    *  колонок канбана или виджетов Главной не дублируют 3 SQL-запроса. */
   private readonly scopeInFlight = new Map<string, Promise<ProjectViewScope>>();
+  /** Поколение кэша видимости: растёт при `invalidateScopeCache()` — отсекает гонку inFlight. */
+  private scopeEpoch = 0;
 
   /** Сброс кэша множеств (события project.* меняют состав видимости). */
   invalidateScopeCache(): void {
+    this.scopeEpoch += 1;
     this.scopeCache.clear();
+    this.scopeInFlight.clear();
   }
 
   async viewScopeFor(actor: ProjectActor): Promise<ProjectViewScope> {
@@ -146,17 +150,22 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     const cached = this.scopeCache.get(cacheKey);
     const now = Date.now();
     if (cached && cached.expiresAt > now) return cached.scope;
-    const inflight = this.scopeInFlight.get(cacheKey);
+    const epochAtStart = this.scopeEpoch;
+    const inflightKey = `${epochAtStart}:${cacheKey}`;
+    const inflight = this.scopeInFlight.get(inflightKey);
     if (inflight) return inflight;
     const request = this.buildScope(actor)
       .then((scope) => {
-        this.scopeCache.set(cacheKey, { scope, expiresAt: Date.now() + SCOPE_TTL_MS });
+        // Если за время SQL пришла инвалидация секретного проекта, не сохраняем устаревший снимок.
+        if (this.scopeEpoch === epochAtStart) {
+          this.scopeCache.set(cacheKey, { scope, expiresAt: Date.now() + SCOPE_TTL_MS });
+        }
         return scope;
       })
       .finally(() => {
-        this.scopeInFlight.delete(cacheKey);
+        this.scopeInFlight.delete(inflightKey);
       });
-    this.scopeInFlight.set(cacheKey, request);
+    this.scopeInFlight.set(inflightKey, request);
     return request;
   }
 

@@ -10,6 +10,7 @@ import {
   type SearchProjectNodeHit,
   type SearchRequest,
   type SearchResponse,
+  type SearchSourceType,
   type SearchTaskHit,
 } from '@nodus/contracts';
 
@@ -84,35 +85,35 @@ export class SearchService {
     const semanticAvailable = this.semantic?.isAvailable() ?? false;
     const requestedMode: SearchMode = request.mode ?? 'instant';
     const needProjectScope = Boolean(request.projectId || request.boostProjectId);
-    // Сужение типов до `kb_page` при явных `spaceIds` считаем ДО visibility.build (#1431).
     const restrictToKbSpaces = Boolean(
-      request.spaceIds &&
-      request.spaceIds.length > 0 &&
-      (!request.types || request.types.every((type) => type === 'kb_page')),
+      request.spaceIds?.length && (!request.types || request.types.every((t) => t === 'kb_page')),
     );
-    const requestedTypes = restrictToKbSpaces ? (['kb_page'] as const) : request.types;
+    // Сужение доменов ACL допустимо только при контекстном сужении (`spaceIds`/`conversationId`),
+    // чтобы не обнулять `facets.types` остальных вкладок в `mode=instant` (#1431).
+    const visTypes: readonly SearchSourceType[] | undefined = restrictToKbSpaces
+      ? ['kb_page']
+      : request.conversationId
+        ? ['message']
+        : undefined;
     const [visibility, indexEmpty] = await Promise.all([
       this.visibility.build(actor, {
-        types: requestedTypes,
+        types: visTypes,
         needProjectScope,
         spaceIds: request.spaceIds,
         conversationId: request.conversationId,
       }),
       this.isIndexEmpty(),
     ]);
-    const {
-      enabledTypes,
-      sql: visibilitySql,
-      visibleProjectIds: precomputedVisibleProjectIds,
-    } = visibility;
+    const { enabledTypes, sql: visibilitySql, visibleProjectIds: precomputedProjects } = visibility;
     const types = (request.types ?? enabledTypes).filter((type) => enabledTypes.includes(type));
+    const effectiveMode =
+      requestedMode === 'semantic' && semanticAvailable ? 'semantic' : 'instant';
     const emptyBase = {
       items: [],
       nextCursor: null,
       total: 0,
       totalCapped: false,
-      mode: (requestedMode === 'semantic' && semanticAvailable ? 'semantic' : 'instant') as
-        'semantic' | 'instant',
+      mode: effectiveMode as 'semantic' | 'instant',
       semanticAvailable,
       ...(requestedMode === 'semantic' && !semanticAvailable ? { degradedToInstant: true } : {}),
     };
@@ -123,12 +124,9 @@ export class SearchService {
         hint: indexEmpty ? 'index_empty' : null,
       });
     }
-
-    // Фильтр по проекту и буст `boostProjectId` проверяются по visibleProjectIds,
-    // чтобы не раскрывать скрытые секретные проекты (аудит SEC-10, #1395).
+    // Фильтр по проекту и буст `boostProjectId` проверяются по visibleProjectIds (SEC-10, #1395).
     const visibleProjectIds = needProjectScope
-      ? (precomputedVisibleProjectIds ??
-        (await this.projects.viewScopeFor(actor)).visibleProjectIds)
+      ? (precomputedProjects ?? (await this.projects.viewScopeFor(actor)).visibleProjectIds)
       : [];
     if (request.projectId && !visibleProjectIds.includes(request.projectId)) {
       return this.finish(actor, request, startedAt, {
@@ -141,9 +139,11 @@ export class SearchService {
       request.boostProjectId && visibleProjectIds.includes(request.boostProjectId)
         ? request.boostProjectId
         : null;
-
-    // Контрагенты релевантны только для писем и проектов (#1431); в mode=instant параллелим с hasSearchTerms.
-    const needCounterparties = types.includes('letter') || types.includes('project');
+    // Контрагенты нужны и для фасетов писем/проектов — пропускаем только при сужении к БЗ/беседе (#1431).
+    const needCounterparties =
+      !restrictToKbSpaces &&
+      !request.conversationId &&
+      (enabledTypes.includes('letter') || enabledTypes.includes('project'));
     const [counterpartyIds, instantHasTerms] = await Promise.all([
       needCounterparties ? this.counterparties.searchIds(request.q, 20) : Promise.resolve([]),
       requestedMode === 'instant' ? this.repo.hasSearchTerms(request.q) : Promise.resolve(null),
@@ -305,12 +305,7 @@ export class SearchService {
     response: Omit<SearchResponse, 'tookMs'>,
   ): SearchResponse {
     const result: SearchResponse = { ...response, tookMs: Date.now() - startedAt };
-    this.analytics.record(actor, request, {
-      total: result.total,
-      tookMs: result.tookMs,
-      hint: result.hint,
-      mode: result.mode,
-    });
+    this.analytics.record(actor, request, result);
     return result;
   }
 

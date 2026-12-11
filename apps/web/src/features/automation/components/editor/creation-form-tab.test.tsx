@@ -1,12 +1,17 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CreationForm, FormulaNode, ProcessType } from '@nodus/contracts';
 import { customFieldKey, ui } from '@nodus/contracts';
 
 /** Вкладка «Форма создания» типа задачи (#496; #857, единая модель
  *  «Процессов»): редактор окна целиком во вкладке, правки — прямо в черновик
  *  маршрута, одна правка — один коммит стора; без «Готово» и «Отмена». */
+
+// Прогреваем ленивый чанк RichTextEditor до тестов, чтобы под v8-coverage не ловить таймаут 1000 мс (#1431).
+beforeAll(async () => {
+  await import('../../../../shared/rich-text/rich-text-editor-impl.js');
+});
 
 const b = ui.forms.builder;
 const c = ui.automation.creation;

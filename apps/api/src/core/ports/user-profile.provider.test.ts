@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { IMMUTABLE_MEDIA_BUCKET_SECONDS } from '../crypto/signed-url.service.js';
 import { UserProfileProvider } from './user-profile.provider.js';
 
 describe('UserProfileProvider.listActiveIds (#434)', () => {
@@ -55,6 +56,8 @@ describe('UserProfileProvider.findRefs: TTL аватара (#1325)', () => {
     expect(fileContentUrl).toHaveBeenCalledWith('file-1', { ttlSeconds: 1_800 });
 
     await provider.findRefs(['u1']);
-    expect(fileContentUrl).toHaveBeenLastCalledWith('file-1', undefined);
+    expect(fileContentUrl).toHaveBeenLastCalledWith('file-1', {
+      bucketSeconds: IMMUTABLE_MEDIA_BUCKET_SECONDS,
+    });
   });
 });

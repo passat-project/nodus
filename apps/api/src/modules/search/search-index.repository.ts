@@ -25,7 +25,17 @@ export class SearchIndexRepository {
    */
   async apply(documents: readonly SearchSourceRow[]): Promise<void> {
     if (documents.length === 0) return;
-    const sorted = [...documents].sort(
+    // Дедупликация по (type, id) обязательна для multi-row INSERT ... ON CONFLICT DO UPDATE:
+    // повтор одного ключа в одном операторе вызывает в PostgreSQL ошибку 21000 (#1431).
+    const deduped = new Map<string, SearchSourceRow>();
+    for (const doc of documents) {
+      const key = `${doc.type}:${doc.id}`;
+      const existing = deduped.get(key);
+      if (!existing || doc.sourceUpdatedAt.getTime() >= existing.sourceUpdatedAt.getTime()) {
+        deduped.set(key, doc);
+      }
+    }
+    const sorted = [...deduped.values()].sort(
       (a, b) =>
         (a.type < b.type ? -1 : a.type > b.type ? 1 : 0) ||
         (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),

@@ -109,8 +109,14 @@ export class FilesRepository {
       this.metaCache.delete(id);
     }
     const row = await this.prisma.fileObject.findFirst({ where: { id, deletedAt: null } });
-    // Заражённые файлы не кэшируем (карантин всегда проверяется напрямую).
-    if (row && row.scanStatus !== 'infected') {
+    // Кэшируем только проверенные (`clean`) файлы либо неизменяемые серверные
+    // WebP-дериваты (аватарки/миниатюры с `derivedFrom !== null` и не `infected`):
+    // непроверенные (`pending`) оригиналы всегда читаются напрямую из БД, чтобы
+    // карантин (`infected`) или удаление срабатывали без 60-секундной задержки (#1431).
+    const cacheable =
+      row !== null &&
+      (row.scanStatus === 'clean' || (row.scanStatus !== 'infected' && row.derivedFrom !== null));
+    if (cacheable) {
       if (this.metaCache.size >= FILE_META_CACHE_MAX) {
         const oldest = this.metaCache.keys().next().value;
         if (oldest !== undefined) this.metaCache.delete(oldest);

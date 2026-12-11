@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { Prisma } from '../../generated/prisma/client.js';
 
 import type { SearchSqlParams } from './search-query.sql.js';
-import { SearchSemanticCache } from './search-semantic-cache.js';
+import {
+  hydrateCachedSemanticRows,
+  SearchSemanticCache,
+  toRankedSemanticCacheItems,
+} from './search-semantic-cache.js';
 
 function baseParams(overrides: Partial<SearchSqlParams> = {}): SearchSqlParams {
   return {
@@ -34,7 +38,7 @@ describe('SearchSemanticCache (#1431)', () => {
   it('изолирует отранжированную выдачу по actorId и pre-filter видимости', () => {
     const cache = new SearchSemanticCache();
     const p1 = baseParams();
-    const entry = { items: [], facetCounts: { task: 1 } };
+    const entry = { items: [], lexCounts: [{ source_type: 'task' as const, cnt: 1, fts_cnt: 1 }] };
 
     cache.setRanked('bge-m3', p1, entry);
     expect(cache.getRanked('bge-m3', baseParams())).toMatchObject(entry);
@@ -47,5 +51,79 @@ describe('SearchSemanticCache (#1431)', () => {
         baseParams({ visibility: Prisma.sql`doc.author_id = ${'u1-new'}::uuid` }),
       ),
     ).toBeNull();
+  });
+
+  it('не кэширует контент документов и при гидратации отсекает удалённые/ставшие приватными строки', () => {
+    const cachedItems = toRankedSemanticCacheItems([
+      {
+        source_type: 'task',
+        source_id: 't1',
+        title: 'Секрет 1',
+        body: 'Конфиденциально',
+        payload: { secret: true },
+        source_created_at: new Date('2026-01-01T00:00:00Z'),
+        author_id: 'u1',
+        participant_ids: ['u1'],
+        score_int: 90_000,
+        exact_leg: true,
+        fts_leg: true,
+        trgm_leg: false,
+        cp_leg: false,
+        title_hit: true,
+        body_hit: false,
+        number_hit: false,
+        recent_hit: true,
+        body_headline: 'Секрет',
+        relevance_score: 0.9,
+      },
+      {
+        source_type: 'task',
+        source_id: 't2',
+        title: 'Открытая',
+        body: 'Договор поставки кирпича',
+        payload: {},
+        source_created_at: new Date('2026-01-02T00:00:00Z'),
+        author_id: 'u1',
+        participant_ids: ['u1'],
+        score_int: 80_000,
+        exact_leg: false,
+        fts_leg: true,
+        trgm_leg: false,
+        cp_leg: false,
+        title_hit: false,
+        body_hit: true,
+        number_hit: false,
+        recent_hit: false,
+        body_headline: '',
+        relevance_score: 0.8,
+      },
+    ]);
+    // В кэше нет текста/заголовка/payload.
+    expect('title' in cachedItems[0]!).toBe(false);
+    expect('body' in cachedItems[0]!).toBe(false);
+    expect('payload' in cachedItems[0]!).toBe(false);
+
+    // БД вернула только t2 (t1 стала confidential или удалена).
+    const hydrated = hydrateCachedSemanticRows(
+      cachedItems,
+      [
+        {
+          source_type: 'task',
+          source_id: 't2',
+          title: 'Открытая (свежая)',
+          body: 'Договор поставки кирпича',
+          payload: { number: 2 },
+          source_created_at: new Date('2026-01-02T00:00:00Z'),
+          author_id: 'u1',
+          participant_ids: ['u1'],
+          recent_hit: false,
+        },
+      ],
+      'договор',
+    );
+    expect(hydrated).toHaveLength(1);
+    expect(hydrated[0]?.source_id).toBe('t2');
+    expect(hydrated[0]?.title).toBe('Открытая (свежая)');
+    expect(hydrated[0]?.score_int).toBe(80_000);
   });
 });

@@ -12,7 +12,10 @@ import { AuthRepository, type SessionRow } from './auth.repository.js';
 import { IdentityLoader } from './identity.loader.js';
 import { LoginThrottleService } from './login-throttle.service.js';
 import { PasswordService } from '../../core/crypto/password.service.js';
-import { SignedUrlService } from '../../core/crypto/signed-url.service.js';
+import {
+  IMMUTABLE_MEDIA_BUCKET_SECONDS as AVATAR_BUCKET,
+  SignedUrlService,
+} from '../../core/crypto/signed-url.service.js';
 import { RevokedUsersStore } from './revoked-users.store.js';
 import { TokenService } from './token.service.js';
 
@@ -309,15 +312,10 @@ export class AuthService {
     const credentials = profile
       ? await this.authRepository.findCredentialsByEmail(profile.email)
       : null;
-    if (!credentials) {
+    if (!credentials || credentials.passwordHash === null) {
       throw new DomainException(ErrorCode.AUTH_INVALID_CREDENTIALS, 'Invalid password');
     }
-    if (credentials.passwordHash === null) {
-      // Приглашённый без пароля: менять нечего, вход — через ссылку.
-      throw new DomainException(ErrorCode.AUTH_INVALID_CREDENTIALS, 'Invalid password');
-    }
-    const valid = await this.passwordService.verify(credentials.passwordHash, oldPassword);
-    if (!valid) {
+    if (!(await this.passwordService.verify(credentials.passwordHash, oldPassword))) {
       throw new DomainException(ErrorCode.AUTH_INVALID_CREDENTIALS, 'Invalid password');
     }
     const hash = await this.passwordService.hash(newPassword);
@@ -345,17 +343,16 @@ export class AuthService {
    *  (Р14 #52) + подписанный URL своего аватара (#1299). */
   async getMe(userId: string): Promise<AuthUser> {
     const identity = await this.identityLoader.load(userId);
-    if (!identity || identity.status !== 'active') {
-      throw DomainException.unauthenticated();
-    }
+    if (!identity || identity.status !== 'active') throw DomainException.unauthenticated();
+    const avatarUrl = identity.avatarFileId
+      ? this.signedUrls.fileContentUrl(identity.avatarFileId, { bucketSeconds: AVATAR_BUCKET })
+      : null;
     return {
       ...toAuthUser(identity),
       modules: await this.featureFlags.enabledModules(),
       companyTimezone: companyTimeZone(),
       departmentId: identity.departmentId ?? null,
-      avatarUrl: identity.avatarFileId
-        ? this.signedUrls.fileContentUrl(identity.avatarFileId)
-        : null,
+      avatarUrl,
     };
   }
 

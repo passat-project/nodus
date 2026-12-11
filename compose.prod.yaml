@@ -87,6 +87,10 @@ services:
         '-c',
         'log_min_duration_statement=${NODUS_POSTGRES_LOG_MIN_DURATION_MS:-500}',
         '-c',
+        'log_parameter_max_length=0',
+        '-c',
+        'log_parameter_max_length_on_error=0',
+        '-c',
         'random_page_cost=${NODUS_POSTGRES_RANDOM_PAGE_COST:-1.1}',
       ]
     deploy:

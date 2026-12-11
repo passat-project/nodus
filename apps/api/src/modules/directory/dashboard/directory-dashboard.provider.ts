@@ -10,7 +10,10 @@ import {
   type WidgetQueryResult,
 } from '@nodus/contracts';
 
-import { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
+import {
+  IMMUTABLE_MEDIA_BUCKET_SECONDS,
+  SignedUrlService,
+} from '../../../core/crypto/signed-url.service.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import { companyTodayIso } from '../../../core/ports/dashboard-period.js';
 import type { DashboardSourceProvider } from '../../../core/ports/dashboard-source.port.js';
@@ -179,7 +182,11 @@ export class DirectoryDashboardProvider implements DashboardSourceProvider {
           user: {
             id: user.id,
             displayName: user.displayName,
-            avatarUrl: user.avatarFileId ? this.signedUrls.fileContentUrl(user.avatarFileId) : null,
+            avatarUrl: user.avatarFileId
+              ? this.signedUrls.fileContentUrl(user.avatarFileId, {
+                  bucketSeconds: IMMUTABLE_MEDIA_BUCKET_SECONDS,
+                })
+              : null,
           },
           date: anniversary,
           isToday: diffDays === 0,

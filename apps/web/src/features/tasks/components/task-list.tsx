@@ -171,22 +171,26 @@ export function TaskList({
     [layoutFields, maxDepth],
   );
 
+  const collapsedRef = useRef(collapsed);
+  collapsedRef.current = collapsed;
+
   /** Раскрытие/сворачивание ветки (стабильная ссылка без зависимости от collapsed, #1431 —
-   *  не пробивает React.memo(TaskListRow) для всех строк списка). */
+   *  не пробивает React.memo(TaskListRow) и не вызывает побочный setState внутри updater). */
   const toggleBranch = useCallback((taskId: string) => {
+    const isCollapsed = collapsedRef.current.has(taskId);
     setCollapsed((prev) => {
       const next = new Set(prev);
-      if (next.has(taskId)) {
-        next.delete(taskId);
-        // Диапазон анимации граф вычисляет по id: перерисовывается только ствол
-        // этой ветки и её новые дети (#1018).
-        setReveal((r) => ({ taskId, key: (r?.key ?? 0) + 1 }));
-      } else {
-        next.add(taskId);
-        setReveal(null);
-      }
+      if (next.has(taskId)) next.delete(taskId);
+      else next.add(taskId);
       return next;
     });
+    // Диапазон анимации граф вычисляет по id: перерисовывается только ствол
+    // этой ветки и её новые дети (#1018).
+    if (isCollapsed) {
+      setReveal((r) => ({ taskId, key: (r?.key ?? 0) + 1 }));
+    } else {
+      setReveal(null);
+    }
   }, []);
 
   /** Автоподбор ширины (двойной клик на ручке): shared-хук, сдвиг на

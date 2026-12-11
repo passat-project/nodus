@@ -24,6 +24,10 @@ export class IdentityLoader {
   async load(userId: string, tx?: TransactionClient): Promise<AuthIdentity | null> {
     const profile = await this.authRepository.findProfileById(userId, tx);
     if (!profile) return null;
-    return { ...profile, permissions: await this.membership.effectivePermissions(userId, tx) };
+    // Выпуск access-JWT и /auth/refresh обязаны читать свежие права в обход 30с кэша (AUD-002 / #1431).
+    return {
+      ...profile,
+      permissions: await this.membership.effectivePermissions(userId, tx, { fresh: true }),
+    };
   }
 }

@@ -56,4 +56,32 @@ describe('org-role-cache (#1431)', () => {
     expect(loaderA).toHaveBeenCalledTimes(3);
     expect(loaderB).toHaveBeenCalledTimes(2);
   });
+
+  it('не прилипает к старому inFlight-промису и не отравляет кэш после invalidateAllOrgRoleCaches', async () => {
+    const prisma = {};
+    let resolveStale!: (val: string[]) => void;
+    const staleLoader = vi.fn(
+      () =>
+        new Promise<string[]>((resolve) => {
+          resolveStale = resolve;
+        }),
+    );
+    const freshLoader = vi.fn(async () => ['fresh-perm']);
+
+    const stalePromise = getOrLoadOrgRoleCache(prisma, 'role:perms:u1', staleLoader);
+    // Инвалидация во время полёта старого SQL.
+    invalidateAllOrgRoleCaches();
+    // Новый запрос новой эпохи НЕ должен прилипнуть к stalePromise.
+    const freshResult = await getOrLoadOrgRoleCache(prisma, 'role:perms:u1', freshLoader);
+    expect(freshResult).toEqual(['fresh-perm']);
+    expect(freshLoader).toHaveBeenCalledTimes(1);
+
+    // Завершившийся следом старый SQL не должен перезаписать свежий кэш.
+    resolveStale(['revoked-perm']);
+    expect(await stalePromise).toEqual(['revoked-perm']);
+    expect(await getOrLoadOrgRoleCache(prisma, 'role:perms:u1', freshLoader)).toEqual([
+      'fresh-perm',
+    ]);
+    expect(freshLoader).toHaveBeenCalledTimes(1);
+  });
 });

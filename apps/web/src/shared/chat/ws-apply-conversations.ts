@@ -100,9 +100,36 @@ export function patchConversationReadAt(
   });
 }
 
+/**
+ * Определяет бакет непрочитанного для корневого чужого сообщения строго по
+ * правилам серверного `UNREAD_BUCKETS_LATERAL` (#456, #1431).
+ * Возвращает `null`, если автор цитаты неизвестен (`replyToId !== null`, но
+ * `reply.author === null`) — в таком случае нужен рефетч списка бесед.
+ */
+export function classifyUnreadBucket(
+  conversation: Pick<ConversationListItem, 'type' | 'muted' | 'following'>,
+  message: Pick<ChatMessage, 'urgent' | 'kind' | 'mentionedUserIds' | 'replyToId' | 'reply'>,
+  meId: string,
+): 'urgent' | 'important' | 'normal' | 'quiet' | 'none' | null {
+  if (message.urgent) return 'urgent';
+  if (message.replyToId !== null && !message.reply?.author) return null;
+  const mentions = message.mentionedUserIds ?? [];
+  const isImportant =
+    conversation.type === 'direct' ||
+    mentions.includes(meId) ||
+    mentions.includes('all') ||
+    (message.replyToId !== null && message.reply?.author?.id === meId);
+  if (!conversation.muted && isImportant) return 'important';
+  if (conversation.following === false) return 'none';
+  const isRegularKind =
+    message.kind === undefined || message.kind === 'text' || message.kind === 'poll';
+  if (!conversation.muted && isRegularKind) return 'normal';
+  return 'quiet';
+}
+
 /** Синхронный патч lastMessage и счётчика непрочитанных в кэшах списка бесед (#1403, #1431):
  *  устраняет массовый рефетч GET /chat/conversations на каждое сообщение в общий чат.
- *  Возвращает true, если беседа найдена в кэше (для новых бесед нужен рефетч списка). */
+ *  Возвращает true, если беседа найдена в кэше и классификация бакета однозначна. */
 export function patchConversationLastMessage(
   queryClient: QueryClient,
   conversationId: string,
@@ -110,7 +137,8 @@ export function patchConversationLastMessage(
   meId: string | null = null,
 ): boolean {
   if (message.threadRootId !== null) return false;
-  return updateConversationCaches(queryClient, conversationId, (conversation) => {
+  let exactBucket = true;
+  const found = updateConversationCaches(queryClient, conversationId, (conversation) => {
     const last = conversation.lastMessage;
     if (last !== null && last.seq > message.seq) return conversation;
     if (last !== null && last.seq === message.seq) {
@@ -134,29 +162,25 @@ export function patchConversationLastMessage(
     if (!isForeignNew) {
       return { ...conversation, lastMessage: message, lastActivityAt };
     }
-    const baseUnread = conversation.unread ?? { urgent: 0, important: 0, normal: 0, quiet: 0 };
-    const nextUnread = { ...baseUnread };
-    if (message.urgent) {
-      nextUnread.urgent += 1;
-    } else if (conversation.muted) {
-      nextUnread.quiet += 1;
-    } else if (conversation.following !== false) {
-      nextUnread.normal += 1;
+    const bucket = classifyUnreadBucket(conversation, message, meId);
+    if (bucket === null) {
+      exactBucket = false;
+      return { ...conversation, lastMessage: message, lastActivityAt };
     }
-    const delta =
-      nextUnread.urgent +
-      nextUnread.important +
-      nextUnread.normal +
-      nextUnread.quiet -
-      (baseUnread.urgent + baseUnread.important + baseUnread.normal + baseUnread.quiet);
+    if (bucket === 'none') {
+      return { ...conversation, lastMessage: message, lastActivityAt };
+    }
+    const baseUnread = conversation.unread ?? { urgent: 0, important: 0, normal: 0, quiet: 0 };
+    const nextUnread = { ...baseUnread, [bucket]: baseUnread[bucket] + 1 };
     return {
       ...conversation,
       lastMessage: message,
       lastActivityAt,
-      unreadCount: conversation.unreadCount + delta,
+      unreadCount: conversation.unreadCount + 1,
       unread: nextUnread,
     };
   });
+  return found && exactBucket;
 }
 
 /** Защита от перезатирания более свежего lastMessage / readAt устаревшим

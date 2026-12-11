@@ -4,7 +4,10 @@ import { Readable } from 'node:stream';
 import { CHAT_EVENTS } from '@nodus/contracts';
 import { PinoLogger } from 'nestjs-pino';
 
-import { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
+import {
+  IMMUTABLE_MEDIA_BUCKET_SECONDS,
+  SignedUrlService,
+} from '../../../core/crypto/signed-url.service.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { runWithSharpSlot } from '../../../core/media/sharp-limiter.js';
@@ -224,7 +227,9 @@ export class ThumbnailService {
     try {
       const conversationId = await this.repository.findConversationIdOf(attachmentId);
       if (!conversationId) return;
-      const thumbnailUrl = this.signedUrls.fileContentUrl(thumbFileId);
+      const thumbnailUrl = this.signedUrls.fileContentUrl(thumbFileId, {
+        bucketSeconds: IMMUTABLE_MEDIA_BUCKET_SECONDS,
+      });
       await this.txRunner.run((tx) =>
         this.eventBus.emit(tx, CHAT_EVENTS.ATTACHMENT_PREVIEW_READY, {
           conversationId,

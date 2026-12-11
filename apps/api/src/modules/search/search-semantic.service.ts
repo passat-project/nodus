@@ -39,7 +39,12 @@ import {
   collectHydrationRefs,
   resolveHydratedSemanticCandidates,
 } from './search-semantic-helpers.js';
-import { SearchSemanticCache, SemanticSlotLimiter } from './search-semantic-cache.js';
+import {
+  buildCachedSemanticOutcome,
+  SearchSemanticCache,
+  SemanticSlotLimiter,
+  toRankedSemanticCacheItems,
+} from './search-semantic-cache.js';
 import type { SemanticDocRawRow } from './search-semantic.sql.js';
 import {
   SearchRepository,
@@ -110,18 +115,12 @@ export class SearchSemanticService {
     priority: AiSearchInteractivePriority = 'user',
   ): Promise<SemanticSearchOutcome> {
     if (!this.isAvailable() || externalSignal?.aborted) return { degraded: true };
-    // Пагинация («Показать ещё», #1431): при живом кэше отранжированной выдачи
-    // этого же пользователя и набора фильтров отдаём следующую страницу без прогона GPU.
+    // Пагинация («Показать ещё», #1431): при живом кэше отранжированных ключей
+    // дочитываем актуальные строки из БД с живым `baseFilter` и `confidential = false` —
+    // без прогона GPU/HNSW/кросс-энкодера и без риска утечки удалённых/ставших приватными строк.
     if (params.cursor) {
       const cached = this.cache.getRanked(this.embeddings.modelName(), params);
-      if (cached) {
-        return {
-          degraded: false,
-          rows: applySemanticCursor(cached.items, params.cursor, params.sort, params.limit),
-          total: cached.items.length,
-          facetCounts: cached.facetCounts,
-        };
-      }
+      if (cached) return buildCachedSemanticOutcome(this.repo, params, cached);
     }
     if (!this.slots.tryAcquire(params.actorId)) {
       this.logger.warn(
@@ -291,8 +290,8 @@ export class SearchSemanticService {
       lexCounts,
     );
     this.cache.setRanked(this.embeddings.modelName(), params, {
-      items: gatedItems,
-      facetCounts,
+      items: toRankedSemanticCacheItems(gatedItems),
+      lexCounts,
     });
     return {
       degraded: false,

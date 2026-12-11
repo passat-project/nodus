@@ -98,6 +98,17 @@ describe('SearchSemanticService (#1252)', () => {
       ]),
       findSemanticDocsByKeys: vi.fn(async () => [
         {
+          source_type: 'task' as const,
+          source_id: TASK_ID,
+          title: 'Расчёт свайного фундамента',
+          body: 'Подготовить расчёт',
+          payload: { number: 12 },
+          source_created_at: NOW,
+          author_id: null,
+          participant_ids: [],
+          recent_hit: false,
+        },
+        {
           source_type: 'kb_page' as const,
           source_id: KB_ID,
           title: 'Регламент по сваям',

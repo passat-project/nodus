@@ -58,7 +58,10 @@ export async function getOrLoadOrgRoleCache<T>(
     return clone(cached.value as T);
   }
 
-  const pending = bucket.inFlight.get(key) as Promise<T> | undefined;
+  // Индексируем inFlight по эпохе, чтобы после invalidateAllOrgRoleCaches()
+  // новый запрос не прицепился к устаревшему параллельному SQL (#1431).
+  const inFlightKey = `${epochAtStart}:${key}`;
+  const pending = bucket.inFlight.get(inFlightKey) as Promise<T> | undefined;
   if (pending) {
     return clone(await pending);
   }
@@ -79,10 +82,10 @@ export async function getOrLoadOrgRoleCache<T>(
     }
     return loaded;
   })().finally(() => {
-    bucket.inFlight.delete(key);
+    bucket.inFlight.delete(inFlightKey);
   });
 
-  bucket.inFlight.set(key, request);
+  bucket.inFlight.set(inFlightKey, request);
   return clone(await request);
 }
 

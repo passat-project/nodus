@@ -153,11 +153,16 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           if (!own) pushRows(batcher, conversationId);
           // Витрина #211 (PERF-14): инвалидируем точечно по беседе.
           pushVault(batcher, conversationId);
-          // #1431: если корневое сообщение с DTO уже пропатчило известную беседу в кэше,
-          // не устраиваем шторм GET /chat/conversations на 170 человек — для чужих обновляем
-          // только лёгкую сводку непрочитанных; для новых бесед или без DTO — полный рефетч списка.
+          // #1431: если корневое сообщение с DTO однозначно классифицировано и пропатчило
+          // известную беседу в кэше, не устраиваем шторм GET /chat/conversations на 170 человек —
+          // для чужих обновляем только лёгкую сводку непрочитанных; для новых бесед, без DTO или
+          // при цитате с неизвестным автором (`replyToId` без `reply.author`) — полный рефетч списка.
+          const msgDto = payload.message as
+            { replyToId?: string | null; reply?: { author?: unknown } | null } | undefined;
+          const isAmbiguousReply = Boolean(msgDto?.replyToId && !msgDto.reply?.author);
           const isRootWithDto =
-            Boolean(payload.message) &&
+            Boolean(msgDto) &&
+            !isAmbiguousReply &&
             (payload.threadRootId === null || payload.threadRootId === undefined);
           const knownInCache =
             conversationId !== null &&

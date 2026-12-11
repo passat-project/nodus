@@ -80,7 +80,7 @@ export class RegistryAccessService {
     @Inject(TASK_REF_READER) private readonly tasks: TaskRefReader,
     @Optional() @Inject(LETTER_REF_READER) private readonly letters?: LetterRefReader,
     @Optional() @Inject(NODE_REF_READER) private readonly nodes?: NodeRefReader,
-    @Optional() private readonly rowsRepo?: RegistryRowsRepository,
+    private readonly rowsRepo?: RegistryRowsRepository,
   ) {}
 
   /** Сбрасывает кэш видимости (по конкретному реестру или целиком при смене контекста). */
@@ -157,51 +157,44 @@ export class RegistryAccessService {
     return promise;
   }
 
-  /** Вычисляет фильтр видимости реестра без обращения к кэшу. */
+  /** Вычисляет фильтр видимости реестра без обращения к кэшу (fail-closed: `rowsRepo` обязателен). */
   private async computeVisibilityFilter(
     actor: ProjectActor,
     opts: { fresh?: boolean; registryId: string },
   ): Promise<RegistryVisibilitySqlFilter> {
+    if (!this.rowsRepo) {
+      throw new Error('RegistryRowsRepository обязателен для вычисления видимости реестра');
+    }
     const projectScopePromise = opts.fresh
       ? this.projects.freshViewScopeFor(actor)
       : this.projects.viewScopeFor(actor);
 
-    if (this.rowsRepo?.distinctContextIds) {
-      const [projectScope, ctxIds] = await Promise.all([
-        projectScopePromise,
-        this.rowsRepo.distinctContextIds(opts.registryId),
-      ]);
-      const [visibleTasks, visibleLetters, visibleNodes] = await Promise.all([
-        ctxIds.taskIds.length > 0
-          ? chunkedVisibleIds(ctxIds.taskIds, (c) => this.tasks.visibleForMany(c, actor))
-          : Promise.resolve(new Set<string>()),
-        ctxIds.letterIds.length > 0 && this.letters
-          ? chunkedVisibleIds(ctxIds.letterIds, (c) => this.letters!.visibleForMany(c, actor))
-          : Promise.resolve(new Set<string>()),
-        ctxIds.orphanNodeIds.length > 0 && this.nodes
-          ? chunkedVisibleIds(ctxIds.orphanNodeIds, (c) =>
-              this.nodes!.visibleForMany(c, actor, { fresh: opts.fresh }),
-            )
-          : Promise.resolve(new Set<string>()),
-      ]);
-      return {
-        hiddenProjectIds: projectScope.hiddenProjectIds,
-        hiddenTaskIds: ctxIds.taskIds.filter((id) => !visibleTasks.has(id)),
-        hiddenLetterIds: this.letters
-          ? ctxIds.letterIds.filter((id) => !visibleLetters.has(id))
-          : ctxIds.letterIds,
-        hiddenNodeIds: this.nodes
-          ? ctxIds.orphanNodeIds.filter((id) => !visibleNodes.has(id))
-          : ctxIds.orphanNodeIds,
-      };
-    }
-
-    const projectScope = await projectScopePromise;
+    const [projectScope, ctxIds] = await Promise.all([
+      projectScopePromise,
+      this.rowsRepo.distinctContextIds(opts.registryId),
+    ]);
+    const [visibleTasks, visibleLetters, visibleNodes] = await Promise.all([
+      ctxIds.taskIds.length > 0
+        ? chunkedVisibleIds(ctxIds.taskIds, (c) => this.tasks.visibleForMany(c, actor))
+        : Promise.resolve(new Set<string>()),
+      ctxIds.letterIds.length > 0 && this.letters
+        ? chunkedVisibleIds(ctxIds.letterIds, (c) => this.letters!.visibleForMany(c, actor))
+        : Promise.resolve(new Set<string>()),
+      ctxIds.orphanNodeIds.length > 0 && this.nodes
+        ? chunkedVisibleIds(ctxIds.orphanNodeIds, (c) =>
+            this.nodes!.visibleForMany(c, actor, { fresh: opts.fresh }),
+          )
+        : Promise.resolve(new Set<string>()),
+    ]);
     return {
       hiddenProjectIds: projectScope.hiddenProjectIds,
-      hiddenTaskIds: [],
-      hiddenLetterIds: [],
-      hiddenNodeIds: [],
+      hiddenTaskIds: ctxIds.taskIds.filter((id) => !visibleTasks.has(id)),
+      hiddenLetterIds: this.letters
+        ? ctxIds.letterIds.filter((id) => !visibleLetters.has(id))
+        : ctxIds.letterIds,
+      hiddenNodeIds: this.nodes
+        ? ctxIds.orphanNodeIds.filter((id) => !visibleNodes.has(id))
+        : ctxIds.orphanNodeIds,
     };
   }
 

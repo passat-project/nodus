@@ -45,10 +45,12 @@ import { TokenService } from './token.service.js';
     IdentityLoader,
     TokenService,
     JwtAuthGuard,
+    // Инвалидация кэша прав регистрируется ПЕРВОЙ — до отзыва токенов в Redis,
+    // чтобы немедленный /auth/refresh после 401 уже видел чистую эпоху (#1431).
+    OrgRoleCacheInvalidatorHandler,
     UserDeactivatedHandler,
     UserRolesChangedHandler,
     RoleAccessChangedHandler,
-    OrgRoleCacheInvalidatorHandler,
     PasswordCredentialEventsHandler,
     LoginThrottleService,
     RevokedUsersStore,

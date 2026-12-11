@@ -5,7 +5,10 @@ import {
   type UserRef,
 } from '@nodus/contracts';
 
-import { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
+import {
+  IMMUTABLE_MEDIA_BUCKET_SECONDS,
+  SignedUrlService,
+} from '../../../core/crypto/signed-url.service.js';
 import type { MessageRow } from './message-row.js';
 
 /**
@@ -74,7 +77,9 @@ export function buildReplyPreview(
     // снапшот хранит только fileId (протухающие ссылки замораживать нельзя).
     stickerUrl:
       !deleted && snapshot?.stickerFileId
-        ? signedUrls.fileContentUrl(snapshot.stickerFileId)
+        ? signedUrls.fileContentUrl(snapshot.stickerFileId, {
+            bucketSeconds: IMMUTABLE_MEDIA_BUCKET_SECONDS,
+          })
         : null,
     stickerEmoji: deleted ? null : (snapshot?.stickerEmoji ?? null),
     stickerMime: deleted ? null : (snapshot?.stickerMime ?? null),
