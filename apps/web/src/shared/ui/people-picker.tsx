@@ -64,7 +64,8 @@ export function PeoplePicker({
   const desktopSearch = useUsersSearch(search, { enabled: !isMobile && open });
   const selected = new Set(selectedIds);
   const excluded = new Set(excludeIds);
-  const q = search.trim().toLocaleLowerCase();
+  // Локальная фильтрация на телефоне работает мгновенно без задержки debounce (#1431).
+  const q = text.trim().toLocaleLowerCase();
   const people = isMobile
     ? (activeUsers.data?.items ?? []).filter(
         (u) =>

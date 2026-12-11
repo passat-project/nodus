@@ -83,8 +83,8 @@ function description(): string {
   return (screen.getByLabelText('Описание').textContent ?? '').trim();
 }
 
-function setDescription(next: string): void {
-  const element = screen.getByLabelText('Описание');
+async function setDescription(next: string): Promise<void> {
+  const element = await screen.findByLabelText('Описание');
   fireEvent.keyDown(element, { key: 'a', ctrlKey: true });
   fireEvent.paste(element, {
     clipboardData: { getData: (type: string) => (type === 'text/plain' ? next : '') },
@@ -103,11 +103,11 @@ describe('TaskCreateHost — acceptance переоткрытия (#1279)', () =>
     closeTaskCreate();
   });
 
-  it('данные закрытого окна не попадают в следующее открытие', () => {
+  it('данные закрытого окна не попадают в следующее открытие', async () => {
     renderHost();
     act(() => openTaskCreate());
     fireEvent.change(titleInput(), { target: { value: 'Задача из прошлого открытия' } });
-    setDescription('Описание из прошлого открытия');
+    await setDescription('Описание из прошлого открытия');
     expect(titleInput().value).toBe('Задача из прошлого открытия');
 
     act(() => closeTaskCreate());
@@ -117,14 +117,14 @@ describe('TaskCreateHost — acceptance переоткрытия (#1279)', () =>
     expect(description()).toBe('');
   });
 
-  it('данные созданной задачи не попадают в следующее открытие', () => {
+  it('данные созданной задачи не попадают в следующее открытие', async () => {
     h.create.mutate.mockImplementation((_body, options) => {
       options?.onSuccess?.({ id: 'task-1', number: 1, title: 'Созданная задача' });
     });
     renderHost();
     act(() => openTaskCreate());
     fireEvent.change(titleInput(), { target: { value: 'Созданная задача' } });
-    setDescription('Описание созданной задачи');
+    await setDescription('Описание созданной задачи');
     fireEvent.click(screen.getByRole('button', { name: ui.common.create }));
 
     act(() => openTaskCreate());

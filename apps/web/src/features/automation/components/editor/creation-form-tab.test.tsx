@@ -226,13 +226,13 @@ describe('вкладка «Форма создания»: правки идут 
     });
   });
 
-  it('скрытое значение: включение, ввод текста и снятая обязательность — каждый шаг своим коммитом', () => {
+  it('скрытое значение: включение, ввод текста и снятая обязательность — каждый шаг своим коммитом', async () => {
     openTab(FORM);
     openSettings('Описание');
     fireEvent.click(screen.getByRole('switch', { name: new RegExp(c.hideTitle) }));
     expect(commits()).toHaveLength(1);
-    // Описание теперь рендерится визуальным RichTextEditor (#720) — вставляем текст через paste.
-    const presetEditor = screen.getByLabelText(c.preset);
+    // Описание теперь рендерится ленивым визуальным RichTextEditor (#720, #1431) — ждём и вставляем через paste.
+    const presetEditor = await screen.findByLabelText(c.preset);
     fireEvent.paste(presetEditor, {
       clipboardData: {
         getData: (type: string) => (type === 'text/plain' ? 'По умолчанию' : ''),

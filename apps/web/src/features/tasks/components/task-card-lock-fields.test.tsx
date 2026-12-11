@@ -171,11 +171,11 @@ describe('TaskTitle: закреплённое название (#496)', () => {
 });
 
 describe('TaskDescription: закреплённое описание (#496)', () => {
-  it('пустое описание приглашает добавить; Ctrl+Enter сохраняет', () => {
+  it('пустое описание приглашает добавить; Ctrl+Enter сохраняет', async () => {
     render(<TaskDescription task={task()} />);
 
     fireEvent.click(screen.getByRole('button', { name: new RegExp(ui.tasks.addDescription) }));
-    const area = screen.getByRole('textbox', { name: ui.tasks.description });
+    const area = await screen.findByRole('textbox', { name: ui.tasks.description });
     fireEvent.paste(area, {
       clipboardData: {
         getData: (type: string) => (type === 'text/plain' ? '  Сначала грунт ' : ''),
@@ -185,11 +185,11 @@ describe('TaskDescription: закреплённое описание (#496)', ()
     expect(spies.update).toHaveBeenCalledWith({ description: 'Сначала грунт' });
   });
 
-  it('существующее описание правится по клику; Esc отменяет', () => {
+  it('существующее описание правится по клику; Esc отменяет', async () => {
     render(<TaskDescription task={task({ description: 'Старый текст' })} />);
 
     fireEvent.click(screen.getByTitle(ui.tasks.descriptionEdit));
-    fireEvent.keyDown(screen.getByRole('textbox', { name: ui.tasks.description }), {
+    fireEvent.keyDown(await screen.findByRole('textbox', { name: ui.tasks.description }), {
       key: 'Escape',
     });
     expect(spies.update).not.toHaveBeenCalled();
@@ -212,7 +212,7 @@ describe('TaskDescription: закреплённое описание (#496)', ()
     expect(screen.getByRole('button', { name: l.badge })).toBeTruthy();
   });
 
-  it('закреплённое с canEdit — окно причины перед сохранением', () => {
+  it('закреплённое с canEdit — окно причины перед сохранением', async () => {
     render(
       <TaskDescription
         task={task({ description: 'Текст', fieldLocks: [lock('description', true)] })}
@@ -220,7 +220,7 @@ describe('TaskDescription: закреплённое описание (#496)', ()
     );
 
     fireEvent.click(screen.getByTitle(ui.tasks.descriptionEdit));
-    const area = screen.getByRole('textbox', { name: ui.tasks.description });
+    const area = await screen.findByRole('textbox', { name: ui.tasks.description });
     fireEvent.keyDown(area, { key: 'a', ctrlKey: true });
     fireEvent.paste(area, {
       clipboardData: { getData: (type: string) => (type === 'text/plain' ? 'Новый текст' : '') },
