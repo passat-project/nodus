@@ -4,7 +4,7 @@ import { statesOfPhase } from '@nodus/contracts';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
-import { keyBetween } from '../../../core/lib/fractional-index.js';
+import { computeStageKeyAt } from './task-stage-order.helper.js';
 import {
   findLiveTaskDescendants,
   lockTasksMany,
@@ -270,29 +270,14 @@ export class TasksRepository {
     await tx.task.update({ where: { id }, data: { overdueNotifiedAt: at } });
   }
 
-  /** Ключ порядка для позиции index в колонке глобальной оси (без самой задачи). */
-  async stageKeyAt(
+  /** Ключ порядка для позиции index в колонке глобальной оси (без самой задачи, #1448). */
+  stageKeyAt(
     tx: TransactionClient,
     stageId: string,
     index: number | undefined,
     exceptId?: string,
-  ) {
-    const where = { stageId, ...(exceptId ? { id: { not: exceptId } } : {}) };
-    if (index === undefined || index === 0) {
-      const first = await tx.task.findFirst({
-        where,
-        orderBy: [{ stageOrder: 'asc' }, { id: 'asc' }],
-      });
-      return keyBetween(null, first?.stageOrder ?? null);
-    }
-    const near = await tx.task.findMany({
-      where,
-      orderBy: [{ stageOrder: 'asc' }, { id: 'asc' }],
-      skip: index - 1,
-      take: 2,
-      select: { stageOrder: true },
-    });
-    return keyBetween(near[0]?.stageOrder ?? null, near[1]?.stageOrder ?? null);
+  ): Promise<string> {
+    return computeStageKeyAt(tx, stageId, index, exceptId);
   }
 
   /** Глобальная очередь смен родителя (pg_advisory_xact_lock до конца tx). */

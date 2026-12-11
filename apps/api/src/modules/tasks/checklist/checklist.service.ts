@@ -40,6 +40,8 @@ export class ChecklistService {
     const { row, access } = await this.access(user, taskId);
     if (!access.canEdit) throw DomainException.forbidden('Checklist edit not allowed');
     return this.txRunner.run(async (tx) => {
+      // Блокируем задачу до чтения последнего ключа и пересчёта счётчиков (#1448).
+      await this.repo.lockTask(tx, taskId);
       const item = await this.repo.append(tx, taskId, body.text);
       await this.recount(tx, user.id, row);
       return { id: item.id, text: item.text, done: item.done };
@@ -58,6 +60,7 @@ export class ChecklistService {
       throw DomainException.forbidden('Checklist change not allowed');
     }
     return this.txRunner.run(async (tx) => {
+      await this.repo.lockTask(tx, taskId);
       const found = await this.repo.findInTask(tx, taskId, itemId);
       if (!found) throw DomainException.notFound('Checklist item not found');
       const sortOrder =
@@ -84,6 +87,7 @@ export class ChecklistService {
     const { row, access } = await this.access(user, taskId);
     if (!access.canEdit) throw DomainException.forbidden('Checklist edit not allowed');
     await this.txRunner.run(async (tx) => {
+      await this.repo.lockTask(tx, taskId);
       const count = await this.repo.removeFromTask(tx, taskId, itemId);
       if (count === 0) throw DomainException.notFound('Checklist item not found');
       await this.recount(tx, user.id, row);
