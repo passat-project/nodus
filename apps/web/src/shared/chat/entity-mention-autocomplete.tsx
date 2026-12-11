@@ -91,9 +91,9 @@ export function EntityMentionAutocompletePanel({
   onPick: (index: number) => void;
   anchorRef: RefObject<HTMLElement | null>;
 }) {
-  // Стабильная просторная ширина по полю чата (до 560px): длинные названия читаются целиком,
-  // а при наборе символов ширина панели не прыгает (Δw = 0).
-  const { listRef, style } = useMentionPanelFit(anchorRef, { maxWidth: 560 });
+  // Стабильная просторная ширина по полю чата (360..560px): в узких сплитах/тредах панель
+  // не сжимается до ширины текста между кнопками, сдвигаясь по кромке экрана, а при наборе Δw = 0.
+  const { listRef, style } = useMentionPanelFit(anchorRef, { minWidth: 360, maxWidth: 560 });
 
   useEffect(() => {
     scrollActiveMentionIntoView(listRef.current, active);
