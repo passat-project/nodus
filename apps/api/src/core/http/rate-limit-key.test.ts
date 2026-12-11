@@ -3,17 +3,19 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildRateLimitKey } from './rate-limit-key.js';
 
 describe('buildRateLimitKey (#1431)', () => {
-  it('всегда использует IP для маршрутов /api/v1/auth/* даже при наличии валидного JWT', async () => {
+  it('всегда использует IP для /api/v1/auth/*, /api/v1/invitations/* и /api/v1/password-resets/* даже с валидным JWT', async () => {
     const verify = vi.fn(async () => ({ sub: 'user-1' }));
-    const key = await buildRateLimitKey(
-      {
-        url: '/api/v1/auth/refresh?foo=1',
-        headers: { authorization: 'Bearer valid-token' },
-        ip: '10.0.0.5',
-      },
-      verify,
-    );
-    expect(key).toBe('ip:10.0.0.5');
+    for (const url of [
+      '/api/v1/auth/refresh?foo=1',
+      '/api/v1/invitations/tok-123/accept',
+      '/api/v1/password-resets/tok-456',
+    ]) {
+      const key = await buildRateLimitKey(
+        { url, headers: { authorization: 'Bearer valid-token' }, ip: '10.0.0.5' },
+        verify,
+      );
+      expect(key).toBe('ip:10.0.0.5');
+    }
     expect(verify).not.toHaveBeenCalled();
   });
 

@@ -93,14 +93,21 @@ fileAccessContext` (`chat`, `letter`), DiscoveryService находит его с
   учётки). При сбое `put` отменяет незавершённую загрузку
   (`removeIncompleteUpload`) — иначе брошенные части не убирает никто.
 - **Отдача**: `GET /api/v1/files/:id/content?exp&sig[&v=N]` — `@Public`,
-  HMAC-подпись (`SignedUrlService`, `STORAGE_URL_SECRET`, TTL 24 ч,
-  константное сравнение); ресурс подписи включает версию (`{id}:v{N}`) и
+  HMAC-подпись (`SignedUrlService`, `STORAGE_URL_SECRET`, TTL 24 ч с 1-часовым бакетом
+  по умолчанию, 5-мин бакет для коротких документных ссылок SEC-07 и явный opt-in 24-часовой
+  бакет `IMMUTABLE_MEDIA_BUCKET_SECONDS` строго для неизменяемых аватарок, стикеров и миниатюр
+  с зажимом `<= ttl`, #1431; константное сравнение); ресурс подписи включает версию (`{id}:v{N}`) и
   флаг нормализации `office=1` (`{id}:office`), поэтому к обычной ссылке
   флаг не добавить (#1007) — ссылкой на v2 не открыть v3. URL выпускает
-  потребитель в DTO (`fileContentUrl` / `fileVersionUrl`). Нормализация
+  потребитель в DTO (`fileContentUrl` / `fileVersionUrl`). `FilesRepository.findById`
+  держит 60-секундный LRU-кэш метаданных (макс. 2 000, только для `clean` или серверных
+  дериватов `derivedFrom !== null` и не `infected`, со сбросом в `saveVersion`/`deleteMany`, #1431);
+  обработка изображений (`AvatarService`, `ThumbnailService`) идёт через FIFO-семафор
+  `runWithSharpSlot` (`core/media/sharp-limiter.ts`, 2 слота, `sharp.concurrency(2)`). Нормализация
   читает не больше 5 МиБ (независимо от `size` в БД) и не больше четырёх
   параллельно на процесс — сверх лимита 429 `RATE_LIMITED`. ETag `{id}-v{N}` → 304 (только для
-  запросов без `Range`); Content-Disposition inline (изображения и
+  запросов без `Range`; для `GET /files/:id/derivative/:kind` также проверяется `If-None-Match` → 304
+  после всех проверок подписи и карантина); Content-Disposition inline (изображения и
   видео-контейнеры) / attachment; `scan_status=infected` → 410
   `FILE_QUARANTINED` (сканер — фаза 2/M14, до него pending отдаётся).
   **Range/206 (#1005)**: браузер запрашивает байтовые диапазоны — срез

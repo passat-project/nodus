@@ -13,19 +13,20 @@ const MAX_CONCURRENT_SHARP_JOBS = 2;
 let activeSlots = 0;
 const waiters: Array<() => void> = [];
 
-/** Захватывает слот `sharp` (FIFO-очередь) и выполняет переданную операцию. */
+/** Захватывает слот `sharp` (строгая FIFO-очередь с атомарной передачей слота). */
 export async function runWithSharpSlot<T>(task: () => Promise<T>): Promise<T> {
-  if (activeSlots >= MAX_CONCURRENT_SHARP_JOBS) {
+  if (activeSlots < MAX_CONCURRENT_SHARP_JOBS && waiters.length === 0) {
+    activeSlots += 1;
+  } else {
     await new Promise<void>((resolve) => {
       waiters.push(resolve);
     });
   }
-  activeSlots += 1;
   try {
     return await task();
   } finally {
-    activeSlots -= 1;
     const next = waiters.shift();
     if (next) next();
+    else activeSlots -= 1;
   }
 }
