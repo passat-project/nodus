@@ -99,7 +99,12 @@ describe.skipIf(!process.env.DATABASE_URL)(
 
     it('квитанция видимой части (upToSeq=7): прочитано только видимое, ответ — остаток 13', async () => {
       const partial = await receipt(bob, 7, `vp-${fx.runId}-r1`);
-      expect(partial).toEqual({ upToSeq: 7, lastSeq: 20, unreadCount: 13 });
+      expect(partial).toMatchObject({
+        upToSeq: 7,
+        lastSeq: 20,
+        unreadCount: 13,
+        unread: { urgent: 0, important: 0, normal: 13, quiet: 0 },
+      });
       expect(await unreadOf(bob)).toBe(partial.unreadCount); // число квитанции = числу списка
 
       const feed = await feedAs(alice);
@@ -112,7 +117,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
     });
 
     it('докрутил до низа (upToSeq=20) → дочиталось; повтор и отставшая квитанция — тихие', async () => {
-      expect(await receipt(bob, 20, `vp-${fx.runId}-r2`)).toEqual({
+      expect(await receipt(bob, 20, `vp-${fx.runId}-r2`)).toMatchObject({
         upToSeq: 20,
         lastSeq: 20,
         unreadCount: 0,
@@ -183,7 +188,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
       for (let i = 1; i <= 5; i += 1) await send(i);
 
       // Видела первые три строки — ниже остались две.
-      expect(await receipt(carol, 3, `rem-${fx.runId}-r1`, target)).toEqual({
+      expect(await receipt(carol, 3, `rem-${fx.runId}-r1`, target)).toMatchObject({
         upToSeq: 3,
         lastSeq: 5,
         unreadCount: 2,
@@ -194,7 +199,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
       await send(6);
       await send(7);
       const again = await receipt(carol, 3, `rem-${fx.runId}-r2`, target);
-      expect(again).toEqual({ upToSeq: 3, lastSeq: 7, unreadCount: 4 });
+      expect(again).toMatchObject({ upToSeq: 3, lastSeq: 7, unreadCount: 4 });
       expect(await unreadIn(carol, target)).toBe(again.unreadCount);
     });
   },
