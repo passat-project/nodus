@@ -56,6 +56,8 @@ const IDEMPOTENCY_EXCLUDED_PREFIXES = [
   // идемпотентности 24 часа; accept одноразовый по CAS самого токена.
   '/api/v1/invitations/',
   '/api/v1/password-resets/',
+  // Телеметрия RUM (#1432): fire-and-forget метрики не должны плодить 24ч ключи в Redis.
+  '/api/v1/observability/',
 ];
 
 /**

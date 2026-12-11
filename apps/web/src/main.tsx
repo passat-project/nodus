@@ -9,6 +9,7 @@ import { getApiMockConfig } from './shared/api/api-mock-config.js';
 import { isDesktopShell } from './shared/desktop/desktop-bridge.js';
 import { initPwaInstallListeners } from './shared/lib/pwa-install.js';
 import { registerPwaServiceWorker } from './shared/lib/pwa-service-worker.js';
+import { startRumReporter } from './shared/lib/rum-reporter.js';
 
 // Старая вкладка сломалась после пересборки (#1038 — расширение guard'а
 // роутера #88 на ВСЕ dynamic import'ы): Vite эмитит `vite:preloadError`
@@ -55,6 +56,8 @@ async function enableMocking(): Promise<void> {
     // Прошлые мок-сборки могли оставить MSW на этом origin — снимаем только его.
     void unregisterMockWorkerOnly();
     registerPwaServiceWorker();
+    // Self-hosted RUM (INP / LCP / LoAF → /api/v1/observability/rum, #1432, zero cloud).
+    startRumReporter();
     return;
   }
   const { worker } = await import('./app/msw-browser.js');
