@@ -1,5 +1,16 @@
 import { useRef, useState } from 'react';
-import { Loader2, MoreHorizontal, Trash2, UserPlus, Zap, type LucideIcon } from 'lucide-react';
+import {
+  ArrowRight,
+  Check,
+  Loader2,
+  MoreHorizontal,
+  Trash2,
+  UserPlus,
+  Stamp,
+  X,
+  Zap,
+  type LucideIcon,
+} from 'lucide-react';
 import type {
   ExecuteTransitionBody,
   LetterDetail,
@@ -7,7 +18,12 @@ import type {
   WorkflowAction,
   WorkflowTransition,
 } from '@nodus/contracts';
-import { effectiveWindowSections, PRESS_WINDOW_SECTION_KINDS, ui } from '@nodus/contracts';
+import {
+  effectiveWindowSections,
+  isFinalState,
+  PRESS_WINDOW_SECTION_KINDS,
+  ui,
+} from '@nodus/contracts';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -26,6 +42,24 @@ import { ConfirmActorSection } from '../outgoing/confirm-actor-section.js';
 import { OutgoingLetterDialog } from '../outgoing/outgoing-letter-dialog.js';
 import { MobileLetterMoreSheet } from './mobile-letter-more-sheet.js';
 
+/** Проверяет, является ли переход регистрацией письма. */
+export const isLetterRegistration = (t: WorkflowTransition): boolean =>
+  t.form?.sections.some((section) => section.kind === 'registration') ?? false;
+
+/** Иконка кнопки письма: регистрация — штамп, в закрытие — крестик/галка, дальше по маршруту — стрелка. */
+export function letterTransitionIcon(t: WorkflowTransition): LucideIcon {
+  if (isLetterRegistration(t)) return Stamp;
+  if (isFinalState(t.toStageState)) return t.toStageOutcome === 'success' ? Check : X;
+  return ArrowRight;
+}
+
+/** Кнопка тусклая, только если её не разблокирует её же окно (#463): «не
+ *  заполнены поля» окно дозаполняет — такие кнопки выглядят обычными. */
+export function isLetterTransitionDimmed(t: WorkflowTransition): boolean {
+  if (t.blockedBy.length === 0) return false;
+  const windowFixes = t.form !== null && t.blockedBy.every((r) => r.kind === 'fields_required');
+  return !windowFixes;
+}
 /** Кнопка коллективного сбора отметок (#463/#464) с кольцом прогресса «n/m». */
 export function LetterPressButton({
   transition,

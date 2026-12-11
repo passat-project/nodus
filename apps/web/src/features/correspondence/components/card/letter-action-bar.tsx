@@ -1,4 +1,4 @@
-import { ArrowRight, Check, Loader2, Reply, Stamp, X, Zap, type LucideIcon } from 'lucide-react';
+import { Check, Loader2, Reply, X, Zap } from 'lucide-react';
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { LetterDetail, WorkflowTransition } from '@nodus/contracts';
@@ -33,6 +33,9 @@ import { letterRegistrationInput } from '../../lib/registration-draft.js';
 import { useLetterActionRunner } from '../letter-action-runner.js';
 import { useLetterTransitionRunner } from '../letter-transition-runner.js';
 import {
+  isLetterRegistration as isRegistration,
+  isLetterTransitionDimmed as dimmed,
+  letterTransitionIcon as transitionIcon,
   LetterActionModals,
   LetterActionMoreMenu,
   LetterPressButton,
@@ -42,17 +45,6 @@ import {
  * заливкой: главная одна, видимые по порядку, «Ещё ⋯» — меню. */
 const btn =
   'inline-flex h-8 shrink-0 items-center gap-2 rounded-md px-3 text-sm font-medium transition-colors disabled:opacity-40';
-
-const isRegistration = (t: WorkflowTransition) =>
-  t.form?.sections.some((section) => section.kind === 'registration') ?? false;
-
-/** Иконка кнопки письма: регистрация — штамп, в закрытие — крестик/галка,
- *  дальше по маршруту — стрелка. */
-function transitionIcon(t: WorkflowTransition): LucideIcon {
-  if (isRegistration(t)) return Stamp;
-  if (isFinalState(t.toStageState)) return t.toStageOutcome === 'success' ? Check : X;
-  return ArrowRight;
-}
 
 /** 422 прямой регистрации — молча уходим в окно: оно и есть контроль
  * пропусков, сырую ошибку не показываем. */
@@ -333,13 +325,4 @@ export function LetterActionBar({
       />
     </div>
   );
-}
-
-/** Кнопка тусклая, только если её не разблокирует её же окно (#463): «не
- *  заполнены поля» окно дозаполняет — такие кнопки выглядят обычными
- *  (вердикт владельца 07.12: тусклые кнопки читались как «не нажимать»). */
-function dimmed(t: WorkflowTransition): boolean {
-  if (t.blockedBy.length === 0) return false;
-  const windowFixes = t.form !== null && t.blockedBy.every((r) => r.kind === 'fields_required');
-  return !windowFixes;
 }
