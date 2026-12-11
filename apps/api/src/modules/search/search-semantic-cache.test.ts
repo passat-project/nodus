@@ -33,6 +33,8 @@ describe('SearchSemanticCache (#1431)', () => {
     cache.setEmbedding('bge-m3', '  Договор  ', [0.1, 0.2]);
     expect(cache.getEmbedding('bge-m3', 'договор')).toEqual([0.1, 0.2]);
     expect(cache.getEmbedding('other-model', 'договор')).toBeNull();
+    cache.clear();
+    expect(cache.getEmbedding('bge-m3', 'договор')).toBeNull();
   });
 
   it('изолирует отранжированную выдачу по actorId и pre-filter видимости', () => {

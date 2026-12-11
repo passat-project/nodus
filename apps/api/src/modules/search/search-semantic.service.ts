@@ -103,6 +103,11 @@ export class SearchSemanticService {
     this.logger.setContext(SearchSemanticService.name);
   }
 
+  /** Сбрасывает in-memory кэши эмбеддингов и пагинации (используется в интеграционных тестах). */
+  clearCache(): void {
+    this.cache.clear();
+  }
+
   /** Включён ли локальный стек умного поиска (оба провайдера активны). */
   isAvailable(): boolean {
     return this.embeddings.isAvailable() && this.reranker.isAvailable();

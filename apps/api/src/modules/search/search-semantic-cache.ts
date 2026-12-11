@@ -164,6 +164,12 @@ export class SearchSemanticCache {
     RankedSemanticCacheEntry & { expiresAt: number }
   >();
 
+  /** Полностью очищает кэши эмбеддингов и отранжированных ключей (используется в тестах). */
+  clear(): void {
+    this.embedCache.clear();
+    this.rankedCache.clear();
+  }
+
   /** Возвращает закэшированный вектор запроса или `null`, если записи нет / TTL истёк. */
   getEmbedding(model: string, query: string): number[] | null {
     const key = `${model}:${query.trim().toLowerCase()}`;

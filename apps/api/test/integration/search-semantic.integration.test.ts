@@ -16,6 +16,7 @@ import {
   type RerankerProvider,
 } from '../../src/core/ports/reranker-provider.port.js';
 import { SearchChunksRepository } from '../../src/modules/search/chunks/search-chunks.repository.js';
+import { SearchSemanticService } from '../../src/modules/search/search-semantic.service.js';
 import { SearchService } from '../../src/modules/search/search.service.js';
 import {
   cleanupSemanticFixture,
@@ -173,6 +174,8 @@ describe('Двухрежимный гибридный поиск mode=instant|se
     expect(synonymRes.items[0]?.relevanceScore).toBeGreaterThanOrEqual(0.35);
     expect(synonymRes.items[0]?.relevanceScore).toBeLessThan(0.8);
 
+    // Сбрасываем кэш эмбеддингов перед проверкой сбоя провайдера, чтобы `embedQuery` вызвался реально (#1431).
+    module.get(SearchSemanticService).clearCache();
     failEmbed = true;
     const degradedEmbed = await search.search(
       ctx.alice,
