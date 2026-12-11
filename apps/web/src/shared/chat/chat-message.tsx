@@ -136,7 +136,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   // (#633) и отметки сбора (#434): запись журнала, не пузырь — компактный
   // блок во всех хостах (карточки и «Чаты задач и писем»).
   if (message.kind === 'task_press' && message.block) {
-    return <PressBlock message={message} mine={mine} showName={showName} avatarSlot={avatarSlot} />;
+    return <PressBlock message={message} mine={mine} avatarSlot={avatarSlot} />;
   }
   if (
     (message.kind === 'task_transition' ||
@@ -145,9 +145,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
       message.kind === 'step_message') &&
     message.block
   ) {
-    return (
-      <TransitionBlock message={message} mine={mine} showName={showName} avatarSlot={avatarSlot} />
-    );
+    return <TransitionBlock message={message} mine={mine} avatarSlot={avatarSlot} />;
   }
 
   // Стикер (#143): без пузыря — крупный глиф + метка; клик — поповер пака

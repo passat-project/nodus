@@ -1,6 +1,6 @@
 import { Check, ChevronDown } from 'lucide-react';
 import { useState } from 'react';
-import type { StageColor, TaskDetail, TaskPriority } from '@nodus/contracts';
+import type { TaskDetail, TaskPriority } from '@nodus/contracts';
 import { isOpenState, taskPrioritySchema, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -14,7 +14,6 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@nodus/ui/components/dropdown-menu';
 import { cn } from '@nodus/ui/lib/utils';
@@ -28,6 +27,7 @@ import { DateTimePicker } from '../../../shared/ui/date-time-picker.js';
 import { DeadlineChip } from '../../../shared/ui/deadline-chip.js';
 import { DurationInput } from '../../../shared/ui/duration-input.js';
 import { useShiftSubtaskDeadlines, useUpdateTask } from '../api/task-edit-api.js';
+import { priorityStageColor, TaskPriorityMenuItems } from './task-priority-menu-items.js';
 import type { TaskFieldLock } from '@nodus/contracts';
 
 /** Кликабельное значение поля: та же строка, ховер-подложка (без рамок —
@@ -38,14 +38,6 @@ const valueButton =
 /** Единый крупный чип в рамочке для полей-перечислений карточки (как у «Статуса»). */
 const valueChip =
   'inline-flex h-6 max-w-full items-center gap-1.5 rounded border px-1.5 font-mono text-label font-medium tracking-[0.08em] transition-colors';
-
-/** Цвет приоритета в общей палитре чипов/точек `stageTone`. */
-const priorityStageColor: Record<TaskPriority, StageColor> = {
-  low: 'neutral',
-  normal: 'info',
-  high: 'warning',
-  urgent: 'danger',
-};
 
 /** Срок: чип — триггер календаря (DateTimePicker). Сдвиг срока родителя
  *  предлагает сдвинуть сроки открытых подзадач на тот же интервал (каскад
@@ -209,18 +201,7 @@ export function TaskPriorityField({ task, lock }: { task: TaskDetail; lock?: Tas
           <ChevronDown className="size-3 shrink-0 opacity-70" strokeWidth={1.75} />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-44">
-          {taskPrioritySchema.options.map((p: TaskPriority) => {
-            const pTone = stageTone[priorityStageColor[p]];
-            return (
-              <DropdownMenuItem key={p} onSelect={() => pickPriority(p)}>
-                <span aria-hidden className={cn('size-2 shrink-0 rounded-full', pTone.dot)} />
-                <span className="truncate">{ui.tasks.priority[p]}</span>
-                {p === task.priority ? (
-                  <Check className="ml-auto size-3.5 shrink-0 text-port" strokeWidth={2} />
-                ) : null}
-              </DropdownMenuItem>
-            );
-          })}
+          <TaskPriorityMenuItems value={task.priority} onPick={pickPriority} />
         </DropdownMenuContent>
       </DropdownMenu>
     </>
