@@ -13,14 +13,9 @@ import {
   useMentionAutocomplete,
 } from './composer-mention-autocomplete.js';
 import { registerComposer, unregisterComposer } from './composer-focus.js';
-import {
-  registerComposerInsert,
-  unregisterComposerInsert,
-  type EntityLinkInsertPayload,
-} from './composer-insert-registry.js';
 import { EntityMentionAutocompletePanel } from './entity-mention-autocomplete.js';
-import { entityMentionChipLabel, useEntityMentionSearch } from './entity-mentions-api.js';
 import { buildEntityLinkPasteContent } from './rich-chat-entity-paste.js';
+import { useRichChatEntityMentions } from './use-rich-chat-entity-mentions.js';
 import {
   applyMentionNodeEdit,
   detectEditorEntityMentionQuery,
@@ -103,15 +98,13 @@ export function RichChatField({
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const lastEmittedRef = useRef<string>(value);
-  const savedSelectionRef = useRef<{ from: number; to: number } | null>(null);
   const [mentionHit, setMentionHit] = useState<ReturnType<typeof detectEditorMentionQuery>>(null);
   const [dismissedStart, setDismissedStart] = useState<number | null>(null);
-  const [entityHit, setEntityHit] =
-    useState<ReturnType<typeof detectEditorEntityMentionQuery>>(null);
-  const [dismissedEntityStart, setDismissedEntityStart] = useState<number | null>(null);
-  const [entityActive, setEntityActive] = useState(0);
   const [editMention, setEditMention] = useState<MentionEditTarget | null>(null);
   const [editLabel, setEditLabel] = useState('');
+  const setEntityHitRef = useRef<(hit: ReturnType<typeof detectEditorEntityMentionQuery>) => void>(
+    () => {},
+  );
 
   const liveCallbacks = {
     onChange,
@@ -132,37 +125,32 @@ export function RichChatField({
   const callbacksRef = useRef(liveCallbacks);
   callbacksRef.current = liveCallbacks;
 
-  const entityOpen = entityHit !== null && entityHit.start !== dismissedEntityStart;
-  const entitySearch = useEntityMentionSearch({
-    query: entityHit?.query ?? '',
-    projectId,
-    maxPerGroup: 4,
-    enabled: entityOpen,
-  });
-  useEffect(() => {
-    setEntityActive(0);
-  }, [entityHit?.query]);
-
-  // Приоритет: если активна панель `++`/`@@` (сущности), панель `@`/`+` (люди) закрыта (Р3 #1395).
-  const syntheticText = !entityOpen && mentionHit ? `@${mentionHit.query}` : '';
-  const autocomplete = useMentionAutocomplete(conversationId, syntheticText, syntheticText.length);
-  const mentionOpen = !entityOpen && mentionHit !== null && mentionHit.start !== dismissedStart;
   const pickMentionRef = useRef<(index: number) => void>(() => {});
-  const pickEntityRef = useRef<(index: number) => void>(() => {});
-  const liveMention = {
-    open: mentionOpen,
-    hit: mentionHit,
-    candidates: autocomplete.candidates,
-    active: autocomplete.active,
-    setActive: autocomplete.setActive,
-    entityOpen,
-    entityHit,
-    entityFlat: entitySearch.flat,
-    entityActive,
-    setEntityActive,
-  };
-  const mentionRef = useRef(liveMention);
-  mentionRef.current = liveMention;
+  const mentionRef = useRef<{
+    open: boolean;
+    hit: ReturnType<typeof detectEditorMentionQuery>;
+    candidates: ReturnType<typeof useMentionAutocomplete>['candidates'];
+    active: number;
+    setActive: (i: number) => void;
+    entityOpen: boolean;
+    entityCount: number;
+    entityActive: number;
+    setEntityActive: (i: number) => void;
+    pickEntity: (i: number) => void;
+    dismissEntity: () => void;
+  }>({
+    open: false,
+    hit: null,
+    candidates: [],
+    active: 0,
+    setActive: () => {},
+    entityOpen: false,
+    entityCount: 0,
+    entityActive: 0,
+    setEntityActive: () => {},
+    pickEntity: () => {},
+    dismissEntity: () => {},
+  });
 
   const extensions = useMemo(
     () => createRichTextExtensions({ profile: 'chat', placeholder }),
@@ -220,11 +208,11 @@ export function RichChatField({
           mention: m.entityOpen
             ? {
                 open: true,
-                count: m.entityFlat.length,
+                count: m.entityCount,
                 active: m.entityActive,
                 setActive: m.setEntityActive,
-                pick: (idx) => pickEntityRef.current(idx),
-                dismiss: () => setDismissedEntityStart(m.entityHit?.start ?? null),
+                pick: m.pickEntity,
+                dismiss: m.dismissEntity,
               }
             : {
                 open: m.open,
@@ -246,7 +234,7 @@ export function RichChatField({
         : -1;
       lastEmittedRef.current = md;
       const nextEntityHit = detectEditorEntityMentionQuery(current);
-      setEntityHit(nextEntityHit);
+      setEntityHitRef.current(nextEntityHit);
       setMentionHit(nextEntityHit ? null : detectEditorMentionQuery(current));
       callbacksRef.current.onChange(md, plain, caret);
       if (callbacksRef.current.conversationId && md.length > 0) {
@@ -255,12 +243,34 @@ export function RichChatField({
     },
     onSelectionUpdate: ({ editor: current }) => {
       const nextEntityHit = detectEditorEntityMentionQuery(current);
-      setEntityHit(nextEntityHit);
+      setEntityHitRef.current(nextEntityHit);
       setMentionHit(nextEntityHit ? null : detectEditorMentionQuery(current));
     },
   });
   const editorRef = useRef<Editor | null>(null);
   editorRef.current = editor;
+
+  const entity = useRichChatEntityMentions({ editor, focusId, projectId });
+  setEntityHitRef.current = entity.setEntityHit;
+
+  // Приоритет: если активна панель `++`/`@@` (сущности), панель `@`/`+` (люди) закрыта (Р3 #1395).
+  const syntheticText = !entity.entityOpen && mentionHit ? `@${mentionHit.query}` : '';
+  const autocomplete = useMentionAutocomplete(conversationId, syntheticText, syntheticText.length);
+  const mentionOpen =
+    !entity.entityOpen && mentionHit !== null && mentionHit.start !== dismissedStart;
+  mentionRef.current = {
+    open: mentionOpen,
+    hit: mentionHit,
+    candidates: autocomplete.candidates,
+    active: autocomplete.active,
+    setActive: autocomplete.setActive,
+    entityOpen: entity.entityOpen,
+    entityCount: entity.entitySearch.flat.length,
+    entityActive: entity.entityActive,
+    setEntityActive: entity.setEntityActive,
+    pickEntity: entity.pickEntity,
+    dismissEntity: entity.dismissEntity,
+  };
 
   const pickMention = useCallback(
     (index: number) => {
@@ -280,32 +290,10 @@ export function RichChatField({
   );
   pickMentionRef.current = pickMention;
 
-  const pickEntity = useCallback(
-    (index: number) => {
-      const hit = mentionRef.current.entityHit;
-      const candidate = mentionRef.current.entityFlat[index];
-      if (!editor || !hit || !candidate) return;
-      editor
-        .chain()
-        .focus()
-        .deleteRange({ from: hit.from, to: hit.to })
-        .insertEntityLink({
-          kind: candidate.type,
-          id: candidate.id,
-          label: entityMentionChipLabel(candidate),
-        })
-        .run();
-      setEntityHit(null);
-      setDismissedEntityStart(null);
-    },
-    [editor],
-  );
-  pickEntityRef.current = pickEntity;
-
   // Сообщаем родителю о состоянии панели автокомплита (люди или сущности) (#1294, #1395).
   useEffect(() => {
-    callbacksRef.current.onMentionOpenChange?.(mentionOpen || entityOpen);
-  }, [entityOpen, mentionOpen]);
+    callbacksRef.current.onMentionOpenChange?.(mentionOpen || entity.entityOpen);
+  }, [entity.entityOpen, mentionOpen]);
 
   useEffect(() => {
     if (!editor || value === lastEmittedRef.current) return;
@@ -328,7 +316,7 @@ export function RichChatField({
       focus: () => editor.commands.focus('end'),
       dismissMention: () => {
         if (mentionRef.current.entityOpen) {
-          setDismissedEntityStart(mentionRef.current.entityHit?.start ?? null);
+          mentionRef.current.dismissEntity();
         } else {
           setDismissedStart(mentionRef.current.hit?.start ?? null);
         }
@@ -339,40 +327,6 @@ export function RichChatField({
       callbacksRef.current.onEditorReady?.(null);
     };
   }, [editor]);
-
-  // Регистрация «вечного курсора» зависит строго от editor/focusId/registerFocusOwner (#1294):
-  // нестабильные колбэки родителя при наборе текста не должны вызывать unregisterComposer
-  // и перебрасывать фокус в соседний композер (канал ↔ обсуждение).
-  // Регистрация в реестре вставки для большого окна «Скрепка → Ссылка» (Р4 #1395):
-  // сохраняем позицию курсора до открытия диалога и вставляем живой чип ровно туда.
-  useEffect(() => {
-    if (!editor) return;
-    const target = {
-      captureSelection: () => {
-        const { from, to } = editor.state.selection;
-        savedSelectionRef.current = { from, to };
-      },
-      insertEntityLink: (payload: EntityLinkInsertPayload) => {
-        const range = savedSelectionRef.current;
-        savedSelectionRef.current = null;
-        const docSize = editor.state.doc.content.size;
-        const content = [
-          {
-            type: 'nodusEntityLink',
-            attrs: { kind: payload.kind, id: payload.id.toLowerCase(), label: payload.label },
-          },
-          { type: 'text', text: ' ' },
-        ];
-        if (range && range.from >= 0 && range.to <= docSize) {
-          editor.chain().focus().insertContentAt(range, content).run();
-        } else {
-          editor.chain().focus().insertContent(content).run();
-        }
-      },
-    };
-    registerComposerInsert(focusId, target);
-    return () => unregisterComposerInsert(focusId, target);
-  }, [editor, focusId]);
 
   useEffect(() => {
     if (!editor || !registerFocusOwner) return;
@@ -412,14 +366,14 @@ export function RichChatField({
       onContextMenu={suppressShellContextMenu}
       className="relative flex min-w-0 flex-1 flex-col"
     >
-      {entityOpen ? (
+      {entity.entityOpen ? (
         <EntityMentionAutocompletePanel
-          groups={entitySearch.groups}
-          active={entityActive}
-          isLoading={entitySearch.isLoading}
-          isError={entitySearch.isError}
-          onHover={setEntityActive}
-          onPick={pickEntity}
+          groups={entity.entitySearch.groups}
+          active={entity.entityActive}
+          isLoading={entity.entitySearch.isLoading}
+          isError={entity.entitySearch.isError}
+          onHover={entity.setEntityActive}
+          onPick={entity.pickEntity}
           anchorRef={containerRef as never}
         />
       ) : mentionOpen ? (

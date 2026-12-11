@@ -295,85 +295,12 @@ function stringArray(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === 'string' && item !== '');
 }
 
-/** Один класс-подписчик на группу типов событий (диспетчер читает
- *  `eventTypes`). Имя класса уникально (#556): диспетчер различает
- *  обработчиков по `constructor.name` в журнале доставок и в error-логах. */
-const handlerFor = (name: string, eventTypes: readonly string[]) => {
-  @Injectable()
-  class Handler {
-    static readonly eventTypes = eventTypes;
-    constructor(readonly runner: SearchIndexRunner) {}
-    handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
-      return this.runner.run(event);
-    }
-  }
-  Object.defineProperty(Handler, 'name', { value: name });
-  return Handler;
-};
-
-export const SearchIndexTaskHandler = handlerFor('SearchIndexTaskHandler', [
-  TASK_EVENTS.CREATED,
-  TASK_EVENTS.UPDATED,
-  TASK_EVENTS.ASSIGNED,
-  TASK_EVENTS.PARTICIPANTS_CHANGED,
-  TASK_EVENTS.TYPE_CHANGED,
-  TASK_EVENTS.DELETED,
-]);
-
-export const SearchIndexMessageHandler = handlerFor('SearchIndexMessageHandler', [
-  CHAT_EVENTS.MESSAGE_SENT,
-  CHAT_EVENTS.MESSAGE_EDITED,
-  CHAT_EVENTS.MESSAGE_DELETED,
-  CHAT_EVENTS.POLL_EDITED,
-  CHAT_EVENTS.VOICE_TRANSCRIBED,
-]);
-
-export const SearchIndexLetterHandler = handlerFor('SearchIndexLetterHandler', [
-  CORRESPONDENCE_EVENTS.LETTER_RECEIVED,
-  CORRESPONDENCE_EVENTS.LETTER_REGISTERED,
-  CORRESPONDENCE_EVENTS.LETTER_STAGE_CHANGED,
-  CORRESPONDENCE_EVENTS.LETTER_SENT,
-  CORRESPONDENCE_EVENTS.LETTER_UPDATED,
-  CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
-  // Номера приложенных писем лежат в body (провайдер) — смена связей
-  // обязана переиндексировать источник (code-reviewer #952).
-  CORRESPONDENCE_EVENTS.LETTER_RELATIONS_CHANGED,
-  CORRESPONDENCE_EVENTS.LETTER_DELETED,
-  FILE_EVENTS.TEXT_EXTRACTED,
-  FILE_EVENTS.TEXT_PURGED,
-]);
-
-export const SearchIndexProjectHandler = handlerFor('SearchIndexProjectHandler', [
-  PROJECT_EVENTS.CREATED,
-  PROJECT_EVENTS.UPDATED,
-  PROJECT_EVENTS.NODE_CREATED,
-  PROJECT_EVENTS.NODE_UPDATED,
-  PROJECT_EVENTS.NODE_DELETED,
-]);
-
-export const SearchIndexDirectoryHandler = handlerFor('SearchIndexDirectoryHandler', [
-  DIRECTORY_EVENTS.USER_CREATED,
-  DIRECTORY_EVENTS.USER_UPDATED,
-  DIRECTORY_EVENTS.USER_DEACTIVATED,
-  DIRECTORY_EVENTS.USER_ACTIVATED,
-  DIRECTORY_EVENTS.USER_DELETED,
-  DIRECTORY_EVENTS.DEPARTMENT_UPDATED,
-  DIRECTORY_EVENTS.DEPARTMENT_ARCHIVED,
-  DIRECTORY_EVENTS.DEPARTMENT_DELETED,
-  DIRECTORY_EVENTS.POSITION_UPDATED,
-  DIRECTORY_EVENTS.POSITION_DELETED,
-]);
-
-/** Подписчик событий модуля «База знаний» для актуализации поисковой проекции (#1208). */
-export const SearchIndexKbHandler = handlerFor('SearchIndexKbHandler', [
-  KB_EVENTS.PAGE_CREATED,
-  KB_EVENTS.PAGE_UPDATED,
-  KB_EVENTS.PAGE_PUBLISHED,
-  KB_EVENTS.PAGE_MOVED,
-  KB_EVENTS.PAGE_ARCHIVED,
-  KB_EVENTS.PAGE_RESTORED,
-  KB_EVENTS.PAGE_DELETED,
-  KB_EVENTS.SPACE_ARCHIVED,
-  KB_EVENTS.SPACE_RESTORED,
-  KB_EVENTS.SPACE_UPDATED,
-]);
+/** Реэкспорт подписчиков outbox для `SearchModule` и тестов (вынесено по I5). */
+export {
+  SearchIndexDirectoryHandler,
+  SearchIndexKbHandler,
+  SearchIndexLetterHandler,
+  SearchIndexMessageHandler,
+  SearchIndexProjectHandler,
+  SearchIndexTaskHandler,
+} from './search-index.subscribers.js';

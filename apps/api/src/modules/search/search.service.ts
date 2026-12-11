@@ -21,7 +21,6 @@ import {
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import {
   CHAT_MEMBERSHIP_READER,
-  type ChatConversationRef,
   type ChatMembershipReader,
 } from '../chat/membership-reader.port.js';
 import {
@@ -31,7 +30,11 @@ import {
 import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
 import { SearchAnalyticsRepository } from './search-analytics.repository.js';
 import { decodeSearchCursor, encodeSearchCursor } from './search-cursor.js';
-import { toSearchHit, type SearchHitContext } from './search-hit.mapper.js';
+import {
+  hydrateSearchHits,
+  parseSearchFrom,
+  parseSearchToExclusive,
+} from './search-hits-hydrator.helper.js';
 import type { SearchResultRow } from './search.repository.js';
 import { SearchRepository } from './search.repository.js';
 import { SearchSemanticService } from './search-semantic.service.js';
@@ -311,89 +314,23 @@ export class SearchService {
   }
 
   /** Имена/подписи — при выдаче, из индекса только id (Р9). */
-  private async toHits(
+  private toHits(
     actor: AuthUser,
     rows: readonly SearchResultRow[],
     query: string,
   ): Promise<SearchResponse['items']> {
-    const projectIds = new Set<string>();
-    const counterpartyIds = new Set<string>();
-    const conversationIds = new Set<string>();
-    const authorIds = new Set<string>();
-    const kbSpaceIds = new Set<string>();
-    for (const row of rows) {
-      if (row.source_type === 'task' || row.source_type === 'project_node') {
-        const id = row.payload['projectId'];
-        if (typeof id === 'string') projectIds.add(id);
-      }
-      if (row.source_type === 'letter') {
-        const id = row.payload['counterpartyId'];
-        if (typeof id === 'string') counterpartyIds.add(id);
-      }
-      if (row.source_type === 'message') {
-        const id = row.payload['conversationId'];
-        if (typeof id === 'string') conversationIds.add(id);
-        if (row.author_id) authorIds.add(row.author_id);
-      }
-      if (row.source_type === 'kb_page') {
-        const id = row.payload['spaceId'];
-        if (typeof id === 'string') kbSpaceIds.add(id);
-      }
-    }
-
-    const [projectRefs, counterpartyRefs, authorRefs, conversations, kbSpaces] = await Promise.all([
-      this.projects.refsFor(actor, [...projectIds]),
-      this.counterparties.refs([...counterpartyIds]),
-      this.users.findRefs([...authorIds]),
-      this.chat.conversationRefs([...conversationIds]),
-      this.kb.spaceMeta([...kbSpaceIds]),
-    ]);
-    const conversationMap = new Map<string, ChatConversationRef>(
-      conversations.map((ref) => [ref.id, ref]),
-    );
-    const taskIds = conversations.flatMap((ref) => (ref.taskId ? [ref.taskId] : []));
-    const letterIds = conversations.flatMap((ref) => (ref.letterId ? [ref.letterId] : []));
-    const [taskRows, letterRows] = await Promise.all([
-      this.repo.sourceRefs('task', taskIds),
-      this.repo.sourceRefs('letter', letterIds),
-    ]);
-
-    const context: SearchHitContext = {
-      actorId: actor.id,
+    return hydrateSearchHits(
+      {
+        repo: this.repo,
+        projects: this.projects,
+        counterparties: this.counterparties,
+        users: this.users,
+        chat: this.chat,
+        kb: this.kb,
+      },
+      actor,
+      rows,
       query,
-      projectNames: new Map(projectRefs.map((ref) => [ref.id, ref.name])),
-      counterpartyNames: new Map(counterpartyRefs.map((ref) => [ref.id, ref.name])),
-      authorNames: new Map(authorRefs.map((ref) => [ref.id, ref.displayName])),
-      conversations: conversationMap,
-      taskNumbers: new Map(
-        taskRows.flatMap((row) =>
-          typeof row.payload['number'] === 'number'
-            ? [[row.source_id, row.payload['number'] as number] as const]
-            : [],
-        ),
-      ),
-      letterNumbers: new Map(
-        letterRows.flatMap((row) =>
-          typeof row.payload['regNumber'] === 'string'
-            ? [[row.source_id, row.payload['regNumber']] as const]
-            : [],
-        ),
-      ),
-      kbSpaces,
-    };
-    return rows.map((row) => toSearchHit(row, context));
+    );
   }
-}
-
-/** Разбирает границу `from`: точный ISO-момент или начало UTC-дня `YYYY-MM-DD` (#1264). */
-function parseSearchFrom(raw: string): Date {
-  return raw.includes('T') ? new Date(raw) : new Date(`${raw}T00:00:00.000Z`);
-}
-
-/** Разбирает верхнюю границу `to`: точный ISO-момент или конец UTC-дня `YYYY-MM-DD` включительно (#1264). */
-function parseSearchToExclusive(raw: string): Date {
-  if (raw.includes('T')) return new Date(raw);
-  const date = new Date(`${raw}T00:00:00.000Z`);
-  date.setUTCDate(date.getUTCDate() + 1);
-  return date;
 }

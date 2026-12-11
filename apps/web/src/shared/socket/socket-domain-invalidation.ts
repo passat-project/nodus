@@ -1,7 +1,12 @@
 import type { QueryClient } from '@tanstack/react-query';
-import type { RealtimeEnvelope } from '@nodus/contracts';
+import {
+  CHAT_EVENTS,
+  chatBacklinksChangedPayloadSchema,
+  type RealtimeEnvelope,
+} from '@nodus/contracts';
 
 import { useAuthStore } from '../auth-store.js';
+import { backlinksKeys } from '../chat/backlinks-api.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { useVoicePlayerStore } from '../chat/voice/voice-player-store.js';
 import { pushAbsenceKeys } from './absences-invalidation.js';
@@ -58,6 +63,16 @@ export function dispatchDomainInvalidation(
   envelope: RealtimeEnvelope,
   payload: Record<string, unknown>,
 ): void {
+  if (envelope.type === CHAT_EVENTS.BACKLINKS_CHANGED) {
+    // Обратные ссылки сущностей обновились (#1395): инвалидируем кэш затронутых целей без F5.
+    const parsed = chatBacklinksChangedPayloadSchema.safeParse(payload);
+    if (parsed.success) {
+      for (const target of parsed.data.targets) {
+        batcher.push(backlinksKeys.target(target.entityKind, target.entityId), 'feed');
+      }
+    }
+    return;
+  }
   if (envelope.type.startsWith('task.')) {
     pushTaskKeys(batcher, queryClient, envelope.type, payload);
   } else if (pushLetterKeys(batcher, queryClient, envelope)) {

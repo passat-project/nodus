@@ -1,16 +1,10 @@
 import type { QueryClient } from '@tanstack/react-query';
-import {
-  CHAT_EVENTS,
-  chatBacklinksChangedPayloadSchema,
-  chatVoiceTranscribedPayloadSchema,
-  type RealtimeEnvelope,
-} from '@nodus/contracts';
+import { chatVoiceTranscribedPayloadSchema, type RealtimeEnvelope } from '@nodus/contracts';
 
 import { useAuthStore } from '../auth-store.js';
 import { lettersKeys } from '../api/letters-keys.js';
 import { notificationsKeys } from '../notifications-keys.js';
 import { wasInvalidatedRecently } from '../api/task-invalidate.js';
-import { backlinksKeys } from '../chat/backlinks-api.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { conversationRowKeys } from '../chat/conversation-rows.js';
 import { cachedConversation } from '../chat/chat-queries.js';
@@ -329,16 +323,6 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           push(batcher, conversationId, 'messages');
           if (typeof payload.fileId === 'string') {
             batcher.push(['files', payload.fileId], 'feed');
-          }
-          return;
-        }
-        case CHAT_EVENTS.BACKLINKS_CHANGED: {
-          // Обратные ссылки сущностей обновились (#1395): инвалидируем кэш затронутых целей без F5.
-          const parsed = chatBacklinksChangedPayloadSchema.safeParse(payload);
-          if (parsed.success) {
-            for (const target of parsed.data.targets) {
-              batcher.push(backlinksKeys.target(target.entityKind, target.entityId), 'feed');
-            }
           }
           return;
         }

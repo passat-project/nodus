@@ -1,0 +1,111 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Editor } from '@tiptap/react';
+
+import {
+  registerComposerInsert,
+  unregisterComposerInsert,
+  type EntityLinkInsertPayload,
+} from './composer-insert-registry.js';
+import { entityMentionChipLabel, useEntityMentionSearch } from './entity-mentions-api.js';
+import { detectEditorEntityMentionQuery } from './rich-chat-keydown.js';
+
+/**
+ * Хук управления автокомплитом сущностей (`++`/`@@`) и реестром вставки из окна «Скрепка → Ссылка» (#1395).
+ * Вынесен из `rich-chat-field.tsx` по правилу I5 (≤ 300 строк).
+ */
+export function useRichChatEntityMentions({
+  editor,
+  focusId,
+  projectId,
+}: {
+  editor: Editor | null;
+  focusId: string;
+  projectId?: string;
+}) {
+  const savedSelectionRef = useRef<{ from: number; to: number } | null>(null);
+  const [entityHit, setEntityHit] =
+    useState<ReturnType<typeof detectEditorEntityMentionQuery>>(null);
+  const [dismissedEntityStart, setDismissedEntityStart] = useState<number | null>(null);
+  const [entityActive, setEntityActive] = useState(0);
+
+  const entityOpen = entityHit !== null && entityHit.start !== dismissedEntityStart;
+  const entitySearch = useEntityMentionSearch({
+    query: entityHit?.query ?? '',
+    projectId,
+    maxPerGroup: 4,
+    enabled: entityOpen,
+  });
+
+  useEffect(() => {
+    setEntityActive(0);
+  }, [entityHit?.query]);
+
+  const liveRef = useRef({ entityHit, entityFlat: entitySearch.flat });
+  liveRef.current = { entityHit, entityFlat: entitySearch.flat };
+
+  const pickEntity = useCallback(
+    (index: number) => {
+      const hit = liveRef.current.entityHit;
+      const candidate = liveRef.current.entityFlat[index];
+      if (!editor || !hit || !candidate) return;
+      editor
+        .chain()
+        .focus()
+        .deleteRange({ from: hit.from, to: hit.to })
+        .insertEntityLink({
+          kind: candidate.type,
+          id: candidate.id,
+          label: entityMentionChipLabel(candidate),
+        })
+        .run();
+      setEntityHit(null);
+      setDismissedEntityStart(null);
+    },
+    [editor],
+  );
+
+  // Регистрация в реестре вставки для большого окна «Скрепка → Ссылка» (Р4 #1395).
+  useEffect(() => {
+    if (!editor) return;
+    const target = {
+      captureSelection: () => {
+        const { from, to } = editor.state.selection;
+        savedSelectionRef.current = { from, to };
+      },
+      insertEntityLink: (payload: EntityLinkInsertPayload) => {
+        const range = savedSelectionRef.current;
+        savedSelectionRef.current = null;
+        const docSize = editor.state.doc.content.size;
+        const content = [
+          {
+            type: 'nodusEntityLink',
+            attrs: { kind: payload.kind, id: payload.id.toLowerCase(), label: payload.label },
+          },
+          { type: 'text', text: ' ' },
+        ];
+        if (range && range.from >= 0 && range.to <= docSize) {
+          editor.chain().focus().insertContentAt(range, content).run();
+        } else {
+          editor.chain().focus().insertContent(content).run();
+        }
+      },
+    };
+    registerComposerInsert(focusId, target);
+    return () => unregisterComposerInsert(focusId, target);
+  }, [editor, focusId]);
+
+  const dismissEntity = useCallback(() => {
+    setDismissedEntityStart(liveRef.current.entityHit?.start ?? null);
+  }, []);
+
+  return {
+    entityHit,
+    setEntityHit,
+    entityOpen,
+    entitySearch,
+    entityActive,
+    setEntityActive,
+    pickEntity,
+    dismissEntity,
+  };
+}

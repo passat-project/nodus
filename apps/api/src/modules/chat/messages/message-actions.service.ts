@@ -242,9 +242,7 @@ export class MessageActionsService {
           }
           return raced;
         }
-        if (draft.sourceId) {
-          await this.writes.copyAttachments(draft.sourceId, row.id, tx);
-        }
+        if (draft.sourceId) await this.writes.copyAttachments(draft.sourceId, row.id, tx);
         vaultCopies.push({
           message: row,
           text: draft.text,
@@ -252,12 +250,8 @@ export class MessageActionsService {
         });
         created.push(row);
       }
-      // Витрина #211: копии несут текст (ссылки — в проекцию) и вложения
-      // источников (Δ счётчиков) — весь механизм в репозитории витрины.
       await this.vault.applyForwardCopies(tx, targetConversationId, vaultCopies);
-      if (this.backlinks) {
-        await this.backlinks.applyForwardCopies(tx, targetConversationId, vaultCopies, userId);
-      }
+      await this.backlinks?.applyForwardCopies(tx, targetConversationId, vaultCopies, userId);
 
       if (threadRootId !== null) {
         const root = await this.messages.findByIdInConversation(
