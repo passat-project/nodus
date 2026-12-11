@@ -8,6 +8,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { isDomainMocked } from '../../../shared/api/api-mock-config.js';
 import { useClientProjects } from '../../../shared/api/counterparty-relations.js';
 import { useSplitWidth } from '../../../shared/ui/use-split-width.js';
+import { useActionBarWidth } from '../../../shared/ui/entity-card/use-action-bar-width.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { usePanelExpanded } from '../../../shared/lib/panel-expanded.js';
 import { DRAWER_WIDTH_TRANSITION } from '../../../shared/ui/panel/drawer-motion.js';
@@ -70,10 +71,12 @@ export function CounterpartyCard({ counterpartyId }: { counterpartyId: string })
   // выдвижных поверхностей — разделитель всегда тянется, вердикт 25.10.2026).
   const dataRef = useRef<HTMLDivElement>(null);
   const panelExpanded = usePanelExpanded();
+  const { ref: actionBarRef, requiredWidth: requiredActionW } = useActionBarWidth(!isMobile);
   const split = useSplitWidth(dataRef, {
     storeKey: 'nodus-card-counterparty-split-v1',
     min: 360,
-    minOther: 420,
+    minAuto: requiredActionW ? Math.max(360, requiredActionW) : undefined,
+    minOther: 280,
   });
 
   if (isLoading) return <CardSkeleton />;
@@ -149,7 +152,10 @@ export function CounterpartyCard({ counterpartyId }: { counterpartyId: string })
         {/* Нижний бар — только когда есть действия (или пояснение в
             архиве): пустая полоса у сотрудника без прав — мусор. */}
         {canManage || archived ? (
-          <div className="flex h-16 shrink-0 items-center gap-2 border-t border-border px-5">
+          <div
+            ref={actionBarRef}
+            className="flex h-16 min-w-0 shrink-0 items-center gap-2 overflow-hidden border-t border-border px-5"
+          >
             <CounterpartyBottomBar counterpartyId={card.id} archived={archived} />
           </div>
         ) : null}

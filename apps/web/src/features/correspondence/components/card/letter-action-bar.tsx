@@ -1,4 +1,4 @@
-import { ArrowRight, Check, Loader2, Reply, Stamp, X, Zap, type LucideIcon } from 'lucide-react';
+import { Check, Loader2, Reply, X, Zap } from 'lucide-react';
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { LetterDetail, WorkflowTransition } from '@nodus/contracts';
@@ -33,6 +33,9 @@ import { letterRegistrationInput } from '../../lib/registration-draft.js';
 import { useLetterActionRunner } from '../letter-action-runner.js';
 import { useLetterTransitionRunner } from '../letter-transition-runner.js';
 import {
+  isLetterRegistration as isRegistration,
+  isLetterTransitionDimmed as dimmed,
+  letterTransitionIcon as transitionIcon,
   LetterActionModals,
   LetterActionMoreMenu,
   LetterPressButton,
@@ -42,17 +45,6 @@ import {
  * заливкой: главная одна, видимые по порядку, «Ещё ⋯» — меню. */
 const btn =
   'inline-flex h-8 shrink-0 items-center gap-2 rounded-md px-3 text-sm font-medium transition-colors disabled:opacity-40';
-
-const isRegistration = (t: WorkflowTransition) =>
-  t.form?.sections.some((section) => section.kind === 'registration') ?? false;
-
-/** Иконка кнопки письма: регистрация — штамп, в закрытие — крестик/галка,
- *  дальше по маршруту — стрелка. */
-function transitionIcon(t: WorkflowTransition): LucideIcon {
-  if (isRegistration(t)) return Stamp;
-  if (isFinalState(t.toStageState)) return t.toStageOutcome === 'success' ? Check : X;
-  return ArrowRight;
-}
 
 /** 422 прямой регистрации — молча уходим в окно: оно и есть контроль
  * пропусков, сырую ошибку не показываем. */
@@ -74,10 +66,13 @@ export function LetterActionBar({
   letter,
   onInvite,
   onDeleteSpam,
+  autoFitWidth = false,
 }: {
   letter: LetterDetail;
   onInvite: () => void;
   onDeleteSpam: () => void;
+  /** Когда true (ширина не задана пользователем вручную), все кнопки видны для автоподбора ширины панели. */
+  autoFitWidth?: boolean;
 }) {
   const isMobile = useIsMobile();
   const { data: transitions } = useLetterTransitions(letter.id);
@@ -222,7 +217,10 @@ export function LetterActionBar({
                 'min-w-0 bg-primary text-primary-foreground hover:bg-primary-hover',
                 isMobile && 'h-11 flex-1 justify-center rounded-xl',
               )
-            : 'min-w-0 shrink text-muted-foreground hover:bg-accent hover:text-foreground @max-[580px]:hidden',
+            : cn(
+                'min-w-0 shrink text-muted-foreground hover:bg-accent hover:text-foreground',
+                !autoFitWidth && '@max-[580px]:hidden',
+              ),
           dimmed(t) && 'opacity-50',
         )}
       >
@@ -265,7 +263,7 @@ export function LetterActionBar({
         <ProcessButtonSlot items={[actionItem(mainAction)]} main slotLabel={mainAction.name} />
       ) : null}
       {slotActions.length > 0 ? (
-        <span className="inline-flex shrink-0 @max-[580px]:hidden">
+        <span className={cn('inline-flex shrink-0', !autoFitWidth && '@max-[580px]:hidden')}>
           <ProcessButtonSlot
             items={slotActions.map(actionItem)}
             slotLabel={processSlotLabels.actions}
@@ -278,6 +276,7 @@ export function LetterActionBar({
         menu={menu}
         canInvite={canInvite}
         canDeleteSpam={letter.access.canDeleteSpam}
+        autoFitWidth={autoFitWidth}
         baseClassName={btn}
         iconOf={transitionIcon}
         onSelectTransition={selectTransition}
@@ -285,7 +284,7 @@ export function LetterActionBar({
         onInvite={onInvite}
         onDeleteSpam={onDeleteSpam}
       />
-      {!isMobile ? <span className="ml-auto" /> : null}
+      {!isMobile ? <span data-bar-spacer="" className="ml-auto" /> : null}
       {letter.access.canReply ? (
         <button
           type="button"
@@ -295,12 +294,17 @@ export function LetterActionBar({
             btn,
             isMobile
               ? 'size-11 justify-center rounded-xl border border-border px-0 text-foreground active:bg-accent'
-              : 'border border-border text-foreground hover:bg-accent @max-[580px]:px-2',
+              : cn(
+                  'border border-border text-foreground hover:bg-accent',
+                  !autoFitWidth && '@max-[580px]:px-2',
+                ),
           )}
         >
           <Reply className="size-4 shrink-0" strokeWidth={1.75} />
           {!isMobile ? (
-            <span className="@max-[640px]:hidden">{ui.letters.outgoing.replyButton}</span>
+            <span className={!autoFitWidth ? '@max-[640px]:hidden' : undefined}>
+              {ui.letters.outgoing.replyButton}
+            </span>
           ) : null}
         </button>
       ) : null}
@@ -321,13 +325,4 @@ export function LetterActionBar({
       />
     </div>
   );
-}
-
-/** Кнопка тусклая, только если её не разблокирует её же окно (#463): «не
- *  заполнены поля» окно дозаполняет — такие кнопки выглядят обычными
- *  (вердикт владельца 07.12: тусклые кнопки читались как «не нажимать»). */
-function dimmed(t: WorkflowTransition): boolean {
-  if (t.blockedBy.length === 0) return false;
-  const windowFixes = t.form !== null && t.blockedBy.every((r) => r.kind === 'fields_required');
-  return !windowFixes;
 }

@@ -1,11 +1,12 @@
 import { Info, MessageSquare } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import {
   isPersonalTabId,
   ui,
   type ConversationListItem,
   type PinnedCardTab,
   type TaskDetail,
+  type TaskRelation,
 } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -15,7 +16,10 @@ import type {
   CardTabHostContext,
   CardTabRelatedTask,
 } from '../../../shared/card-tabs/card-tabs-model.js';
-import type { CardSourceTabsBundle } from '../../../shared/card-tabs/use-card-source-tabs.js';
+import {
+  useCardSourceTabs,
+  type CardSourceTabsBundle,
+} from '../../../shared/card-tabs/use-card-source-tabs.js';
 import { FileViewerBody } from '../../../shared/files/file-viewer-body.js';
 import { FileTypeIcon } from '../../../shared/files/file-type-icon.js';
 import { useViewerStore } from '../../../shared/files/viewer-store.js';
@@ -192,4 +196,49 @@ export function TaskCardSideTabs({
       />
     </div>
   );
+}
+
+/** Стабильные вкладки задачи: «Чат» — постоянная; вложения динамические. */
+const TASK_STABLE_TABS = ['chat'] as const;
+
+/** Собирает контекст вкладок-источников и полный список стабильных вкладок задачи. */
+export function useTaskCardSourceTabs({
+  taskId,
+  task,
+  relations,
+}: {
+  taskId: string;
+  task: TaskDetail | undefined;
+  relations: readonly TaskRelation[] | undefined;
+}) {
+  const relatedTasks: CardTabRelatedTask[] | undefined = useMemo(
+    () =>
+      relations?.map((rel) => ({
+        id: rel.task.id,
+        number: rel.task.number,
+        title: rel.task.title,
+        relationKind: rel.kind,
+        direction: rel.direction === 'out' ? 'outgoing' : 'incoming',
+      })),
+    [relations],
+  );
+  const tabHost: CardTabHostContext = useMemo(
+    () => ({
+      hostKind: 'task',
+      recordId: taskId,
+      projectId: task?.project?.id ?? null,
+      nodeId: task?.nodeId ?? null,
+    }),
+    [task?.nodeId, task?.project?.id, taskId],
+  );
+  const sourceTabs = useCardSourceTabs({
+    host: tabHost,
+    defaultTabs: task?.layout?.defaultTabs,
+    relatedTasks,
+  });
+  const stableTabs = useMemo(
+    () => [...TASK_STABLE_TABS, ...sourceTabs.runtimeIds],
+    [sourceTabs.runtimeIds],
+  );
+  return { relatedTasks, tabHost, sourceTabs, stableTabs };
 }

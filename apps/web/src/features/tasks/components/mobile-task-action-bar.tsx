@@ -71,7 +71,7 @@ export function DesktopTaskActionBar({
         <ProcessButtonSlot items={actionItems} slotLabel={processSlotLabels.actions} />
       ) : null}
       {pressStatusNode}
-      <span className="ml-auto" />
+      <span data-bar-spacer="" className="ml-auto" />
       {showTime ? <TaskTimerButton task={task} /> : null}
     </>
   );
