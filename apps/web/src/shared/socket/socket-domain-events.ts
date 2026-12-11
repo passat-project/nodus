@@ -54,6 +54,8 @@ export const DOMAIN_EVENTS = [
   CHAT_EVENTS.VOICE_TRANSCRIBED,
   // Сигнал живой активности в неконфиденциальной ветке проекта (#456).
   CHAT_EVENTS.PROJECT_ACTIVITY,
+  // Обновление обратных ссылок сущностей (#1395): инвалидация кэша без F5.
+  CHAT_EVENTS.BACKLINKS_CHANGED,
   'notification.dispatch_requested',
   'notification.read',
   ...Object.values(TASK_EVENTS),
