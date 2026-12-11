@@ -40,6 +40,9 @@ model AssistantMessage {
   text      String   @default("")
   /// Размышления модели (reasoning): показываются под шевроном, свёрнуты.
   reasoning String?
+  /// Промежуточные реплики агента перед вызовами шага (#1422): `[{ step, text }]`.
+  /// Не ответ — живут в ходе работы рядом с вызовами; ответ — `text`.
+  notes     Json     @default("[]")
   /// Ответ оборван ошибкой прогона: лента рисует пометку и «Повторить».
   errorCode String?  @map("error_code")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
@@ -182,7 +185,9 @@ model AssistantToolCall {
   runId         String   @map("run_id") @db.Uuid
   /// Сообщение ассистента, в чей ход попал вызов.
   messageId     String?  @map("message_id") @db.Uuid
-  /// Порядок вызова внутри прогона.
+  /// Шаг прогона, на котором модель попросила вызов (#1422): порядок хода работы.
+  step          Int      @default(0)
+  /// Порядок вызова внутри шага.
   seq           Int      @default(0)
   toolId        String   @map("tool_id")
   title         String   @default("")

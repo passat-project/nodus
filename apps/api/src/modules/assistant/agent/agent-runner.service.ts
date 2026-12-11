@@ -1,7 +1,7 @@
 /* eslint-disable nodus-internal/max-lines-warn -- агентный цикл (#893): провайдер → вызовы инструментов → терминальное событие — одна связная машина состояний; разрез по фазам потерял бы порядок и отмену */
 import { Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
-import { ASSISTANT_LIMITS } from '@nodus/contracts';
+import { ASSISTANT_LIMITS, type AssistantNote } from '@nodus/contracts';
 
 import { AssistantActionsService } from '../assistant-actions.service.js';
 import { AssistantMemoryService } from '../assistant-memory.service.js';
@@ -31,6 +31,7 @@ import { AssistantCompactionService } from './compaction.service.js';
 import { clearOldToolResults, estimateMessagesTokens } from './context-budget.js';
 import { PROVIDER_RETRY_DELAYS_MS, addTokens, describeCause } from './agent-runner.utils.js';
 import { RunCompletionNotifier } from './run-completion.js';
+import { finalNotes, isNavigationOnlyStep } from './run-notes.js';
 import { continuationPrompt, fixedCoreTools } from './run-routing.js';
 import { abortReason, AssistantRunError, failRun, type ActiveRun } from './run-failure.js';
 import { buildSystemPrompt, companyToday } from './system-prompt.js';
@@ -162,6 +163,9 @@ export class AgentRunnerService {
      * проверки 17.11.2026). Склейка всех шагов давала дубли ответов.
      */
     let bestText = '';
+    let bestStep = 0;
+    /** Реплики перед вызовами шагов — ход работы, не ответ (#1422). */
+    const notes: AssistantNote[] = [];
     let reasoning = '';
     let inputTokens: number | null = null;
     let outputTokens: number | null = null;
@@ -183,9 +187,10 @@ export class AgentRunnerService {
       messageId = message.id;
 
       const resolved = await this.settings.resolveForRun();
+      const startedAt = new Date();
       await this.repo.updateRun(params.runId, {
         status: 'running',
-        startedAt: new Date(),
+        startedAt,
         providerId: resolved.providerId,
         modelId: resolved.modelId,
         continuationOfMessageId: params.continuation?.ofMessageId ?? null,
@@ -380,8 +385,22 @@ export class AgentRunnerService {
           );
         }
 
-        if (stepText.trim().length > bestText.trim().length) bestText = stepText;
+        if (stepText.trim().length > bestText.trim().length) {
+          bestText = stepText;
+          bestStep = step;
+        }
         if (calls.length === 0) break;
+
+        // Шаг закончился вызовами: его текст — реплика хода работы, а не ответ
+        // (#1422). Событие уходит ДО строк вызовов — лента переносит напечатанное
+        // из пузыря в ход работы, и вызовы встают под репликой, а не над ней.
+        const noteText = stepText.trim();
+        if (noteText && !isNavigationOnlyStep(calls, toolsAll, fixedToolIds, discoveredToolIds)) {
+          const note: AssistantNote = { step, text: noteText };
+          notes.push(note);
+          await this.repo.saveMessageNotes(message.id, notes);
+          await this.bus.publish(params.runId, 'message.note', { ...note });
+        }
 
         // Модель попросила действия: её сообщение с tool_calls — в историю.
         messages.push({
@@ -392,6 +411,7 @@ export class AgentRunnerService {
         await this.runToolCalls(
           params,
           message.id,
+          step,
           calls,
           toolsAll,
           fixedToolIds,
@@ -407,7 +427,10 @@ export class AgentRunnerService {
         }
       }
 
-      const finalText = text.trim().length >= bestText.trim().length ? text : bestText;
+      const lastStepWins = text.trim().length >= bestText.trim().length;
+      const finalText = lastStepWins ? text : bestText;
+      const answerNotes = finalNotes(notes, lastStepWins ? executedSteps : bestStep);
+      const finishedAt = new Date();
       const contextTokens = lastInputTokens ?? estimateMessagesTokens(messages);
       const cacheHitPct =
         inputTokens && inputTokens > 0 && cachedInputTokens !== null
@@ -431,10 +454,11 @@ export class AgentRunnerService {
         text: finalText,
         reasoning: reasoning || null,
         errorCode: null,
+        notes: answerNotes,
       });
       await this.repo.updateRun(params.runId, {
         status: 'completed',
-        finishedAt: new Date(),
+        finishedAt,
         inputTokens,
         outputTokens,
         cachedInputTokens,
@@ -444,6 +468,8 @@ export class AgentRunnerService {
         messageId: message.id,
         text: finalText,
         reasoning: reasoning || null,
+        notes: answerNotes,
+        workMs: finishedAt.getTime() - startedAt.getTime(),
       });
       await this.bus.publish(params.runId, 'run.completed', {
         inputTokens,
@@ -526,6 +552,7 @@ export class AgentRunnerService {
   private async runToolCalls(
     params: RunParams,
     messageId: string,
+    step: number,
     calls: readonly LlmToolCall[],
     catalog: readonly AssistantToolDefinition[],
     fixedToolIds: ReadonlySet<string>,
@@ -540,6 +567,7 @@ export class AgentRunnerService {
       authorization: params.authorization,
       autoExecute: params.autoExecute,
       messageId,
+      step,
       calls,
       catalog,
       fixedToolIds,
