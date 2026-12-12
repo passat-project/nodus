@@ -3,17 +3,16 @@ import type { ChatMessage } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { formatDateTime, formatTime, shortPersonName } from '../lib/format.js';
-import { personTone } from '../ui/person-tone.js';
 import { MessageAuthorAvatar } from './message-avatar.js';
 
 /**
  * Каркас «служебной строки» ленты чата (#1446): запись журнала (переход,
- * действие, отметка сбора), а не реплика. Тонкая рамка без вертикального
- * воздуха: заголовок события и подпись «кто · во сколько» лежат в ОДНОЙ
- * строке (подпись прижата вправо, при нехватке ширины переносится целиком,
- * не обрезаясь), отдельных строк имени над блоком и подписи под ним нет —
- * активная переписка не теряет высоту. Дата в подписи не нужна: день уже
- * назван разделителем ленты, полная дата — в подсказке времени.
+ * действие, отметка сбора, сообщение шага), а не реплика. Имя автора текстом
+ * не пишется (кто совершил действие, видно по аватару слева и в подсказке
+ * времени), поэтому заголовок события свободно переносится в узком чате и не
+ * обрезается. Время — как в пузырях, мелким моно-кеглем справа внизу (если
+ * тела нет — в той же строке справа, если тело короткое — на уровне его
+ * строки, если длинное — в правом нижнем углу).
  */
 export function JournalBlockFrame({
   message,
@@ -32,6 +31,16 @@ export function JournalBlockFrame({
   /** Дополнительные строки под заголовком (текст причины и т. п.). */
   children?: ReactNode;
 }) {
+  const timeNode = (
+    <time
+      dateTime={message.createdAt}
+      title={`${shortPersonName(message.author.displayName)} · ${formatDateTime(message.createdAt)}`}
+      className="ml-auto shrink-0 font-mono text-[11px] leading-none text-muted-foreground tabular-nums"
+    >
+      {formatTime(message.createdAt)}
+    </time>
+  );
+
   return (
     <div className={cn('flex w-full min-w-0 gap-2 py-0.5', mine && 'flex-row-reverse')}>
       {avatarSlot === 'avatar' ? (
@@ -42,24 +51,25 @@ export function JournalBlockFrame({
           avatarClassName="size-8"
         />
       ) : null}
-      <div className="flex min-w-0 flex-1 flex-col rounded-md border border-border bg-muted/30 px-2.5 py-1">
-        <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
-          {header}
-          <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-2 text-[11px]">
-            <span className={cn('font-medium', personTone(message.author.id))}>
-              {shortPersonName(message.author.displayName)}
+      <div className="flex min-w-0 flex-1 flex-col gap-1 rounded-md border border-border bg-muted/30 px-2.5 py-1">
+        {children ? (
+          <>
+            <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
+              {header}
+            </p>
+            <div className="flex min-w-0 flex-wrap items-end justify-between gap-x-2 gap-y-1">
+              <div className="min-w-0 flex-1 basis-auto">{children}</div>
+              {timeNode}
+            </div>
+          </>
+        ) : (
+          <p className="flex min-w-0 flex-wrap items-end justify-between gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+            <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              {header}
             </span>
-            <span aria-hidden>·</span>
-            <time
-              dateTime={message.createdAt}
-              title={formatDateTime(message.createdAt)}
-              className="tabular-nums"
-            >
-              {formatTime(message.createdAt)}
-            </time>
-          </span>
-        </p>
-        {children}
+            {timeNode}
+          </p>
+        )}
       </div>
     </div>
   );

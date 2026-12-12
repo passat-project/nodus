@@ -26,6 +26,7 @@ import { FeedDropzone } from './feed-dropzone.js';
 import { FeedScrollerButton } from './feed-scroller-button.js';
 import { FeedPositionAnchor, useFeedPositionMemory } from './feed-position.js';
 import { buildMessageRuns } from './message-groups.js';
+import { useSystemLogCollapse } from './system-log-collapse.js';
 import type { OpenAnchorDecision } from './open-anchor.js';
 import { PinBar } from './pin-bar.js';
 import { ScrollEndResponder } from './scroll-end-responder.js';
@@ -318,9 +319,19 @@ function ConversationFeed({
     selectionActive: selection.selectionActive,
   });
 
+  // Сворачивание пачек прочитанных системных логов в текущей беседе.
+  const { segments, toggleSystemPack } = useSystemLogCollapse({
+    conversationId,
+    items,
+    meId: me?.id,
+    firstUnreadId,
+  });
+
   // Окно ленты (#1134): серии — блоки (conversation-blocks.tsx).
   const blocks = useConversationBlocks({
     runs,
+    segments,
+    onToggleSystemPack: toggleSystemPack,
     showAuthor,
     firstUnreadId,
     selection,

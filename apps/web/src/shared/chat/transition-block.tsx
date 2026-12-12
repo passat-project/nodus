@@ -2,13 +2,10 @@ import { CornerDownRight, Workflow, Zap } from 'lucide-react';
 import type { ChatMessage, StepMessageBlock } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { NodeChip } from '@nodus/ui/components/node-chip';
-import { cn } from '@nodus/ui/lib/utils';
 
 import { openCardViaBridge } from '../lib/card-bridge.js';
-import { formatDateTime } from '../lib/format.js';
 import { StageChip } from '../ui/stage-chip.js';
 import { JournalBlockFrame } from './journal-block-frame.js';
-import { MessageAuthorAvatar } from './message-avatar.js';
 import { LinkifiedText } from './message-text.js';
 
 /** Склонение по числу (файл/файла/файлов, сообщение/…). */
@@ -41,37 +38,32 @@ export function TransitionBlock({
   const block = message.block;
   if (!block || block.kind === 'task_press' || block.kind === 'poll') return null;
   if (block.kind === 'step_message') {
-    // Сообщение шага «Написать в чат» (#634): автор — нажавший, подпись —
-    // кнопка, от которой оно пришло; текст — само сообщение.
+    // Сообщение шага «Написать в чат» (#634): единый компактный каркас
+    // `JournalBlockFrame` — заголовок переносится без обрезки, время внизу
+    // справа, ниже текст шага и опциональный итог задачи-источника.
     return (
-      <div className={cn('flex w-full min-w-0 gap-2 py-0.5', mine && 'flex-row-reverse')}>
-        {avatarSlot === 'avatar' ? (
-          <MessageAuthorAvatar
-            author={message.author}
-            mine={mine}
-            className="mt-auto shrink-0"
-            avatarClassName="size-8"
-          />
-        ) : null}
-        <div className="flex min-w-0 flex-1 flex-col gap-1 rounded-lg border border-border bg-muted/30 px-3 py-2">
-          <p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+      <JournalBlockFrame
+        message={message}
+        mine={mine}
+        avatarSlot={avatarSlot}
+        header={
+          <>
             <Workflow className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-            <span className="truncate">
-              {`${ui.automation.steps.history.viaStep} «${block.buttonName}»`}
-            </span>
-            <span aria-hidden>·</span>
-            <span className="shrink-0">{formatDateTime(message.createdAt)}</span>
-          </p>
-          <p className="text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap">
+            <span>{`${ui.automation.steps.history.viaStep} «${block.buttonName}»`}</span>
+          </>
+        }
+      >
+        <div className="flex min-w-0 flex-col gap-1">
+          <p className="text-sm leading-snug wrap-anywhere whitespace-pre-wrap">
             <LinkifiedText text={block.text} />
           </p>
           {block.eventResult ? <StepEventResult result={block.eventResult} /> : null}
         </div>
-      </div>
+      </JournalBlockFrame>
     );
   }
-  // Служебная строка (#1446): событие, детали и подпись «кто · во сколько» — в
-  // одной строке каркаса; причина (если есть) — одна строка под ней.
+  // Служебная строка (#1446): заголовок события свободно переносится в узком
+  // чате и не обрезается; время — справа внизу, как в пузырях.
   return (
     <JournalBlockFrame
       message={message}

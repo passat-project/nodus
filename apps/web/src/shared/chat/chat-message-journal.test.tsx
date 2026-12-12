@@ -42,9 +42,9 @@ const base: ChatMessage = {
   createdAt: '2026-09-24T09:00:00Z',
 };
 
-/** Служебные строки журнала (#1446) выбираются по виду сообщения и несут подпись «кто · время». */
-describe('ChatMessageItem — служебные строки журнала (#1446)', () => {
-  it('блок перехода задачи рисуется тонкой строкой с подписью автора', () => {
+/** Служебные строки журнала (#1446, #1458) выбираются по виду сообщения, без текстового имени в шапке и со временем справа внизу. */
+describe('ChatMessageItem — служебные строки журнала (#1446, #1458)', () => {
+  it('блок перехода задачи рисуется тонкой строкой со временем и автором в подсказке', () => {
     renderMessage(
       <ChatMessageItem
         message={{
@@ -66,11 +66,13 @@ describe('ChatMessageItem — служебные строки журнала (#1
       />,
     );
     const row = screen.getByText('Завершить').closest('p');
-    expect(row?.textContent).toContain('Иван Петров');
-    expect(row?.querySelector('time')).toBeTruthy();
+    expect(row?.textContent).not.toContain('Иван Петров');
+    const time = row?.querySelector('time');
+    expect(time).toBeTruthy();
+    expect(time?.getAttribute('title')).toContain('Иван Петров');
   });
 
-  it('блок отметки сбора рисуется тонкой строкой с подписью автора', () => {
+  it('блок отметки сбора рисуется тонкой строкой со временем и автором в подсказке', () => {
     renderMessage(
       <ChatMessageItem
         message={{
@@ -90,7 +92,9 @@ describe('ChatMessageItem — служебные строки журнала (#1
       />,
     );
     const row = screen.getByText('Завершить').closest('p');
-    expect(row?.textContent).toContain('Иван Петров');
-    expect(row?.querySelector('time')).toBeTruthy();
+    expect(row?.textContent).not.toContain('Иван Петров');
+    const time = row?.querySelector('time');
+    expect(time).toBeTruthy();
+    expect(time?.getAttribute('title')).toContain('Иван Петров');
   });
 });
