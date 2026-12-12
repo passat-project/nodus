@@ -344,7 +344,7 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
                     {topSentinel}
                     {/* Окно ленты (#1134): серии у экрана, геометрию держит одна
                         компенсация (#1133). */}
-                    <StaticMessagesGalleryProvider messages={items}>
+                    <StaticMessagesGalleryProvider entries={entries}>
                       <FeedWindowBlocks window={feedWindow} blocks={blocks} />
                     </StaticMessagesGalleryProvider>
                   </MessageGroup>

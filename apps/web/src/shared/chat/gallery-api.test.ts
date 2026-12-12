@@ -4,8 +4,8 @@ import type { ChatMessage, FavoriteCard, MessageAttachment, VaultItem } from '@n
 import {
   fetchConversationGallery,
   galleryItemFromVault,
-  galleryItemsFromFavorites,
   galleryItemsFromMessage,
+  galleryItemsFromNotesEntries,
   isGalleryMediaAttachment,
   mediaKindOfAttachment,
 } from './gallery-api.js';
@@ -134,25 +134,23 @@ describe('gallery-api и mergeUniqueGalleryItems (#1465)', () => {
     const newerCard = {
       messageId: 'm-new',
       conversationId: 'c1',
-      threadRootId: null,
+      threadRootId: 'root-42',
       author: { id: 'u1', displayName: 'Иван', avatarUrl: null },
       createdAt: '2026-12-12T12:00:00.000Z',
       text: 'Новое',
       textFormat: 'plain',
       attachments: [makeAttachment({ id: 'fav-new' })],
     } as unknown as FavoriteCard;
-    const olderCard = {
-      ...newerCard,
-      messageId: 'm-old',
-      createdAt: '2026-12-12T08:00:00.000Z',
-      text: 'Старое',
-      attachments: [makeAttachment({ id: 'fav-old' })],
-    } as unknown as FavoriteCard;
 
-    // FavoriteCard идут свежими сверху → galleryItemsFromFavorites разворачивает в ASC.
-    expect(galleryItemsFromFavorites([newerCard, olderCard]).map((i) => i.id)).toEqual([
-      'fav-old',
-      'fav-new',
+    // Избранное сохраняет threadRootId закладки из треда и порядок единого потока.
+    const fromEntries = galleryItemsFromNotesEntries([
+      { kind: 'note', message: msg },
+      { kind: 'favorite', card: newerCard },
+    ]);
+    expect(fromEntries.map((i) => [i.id, i.threadRootId])).toEqual([
+      ['a1', null],
+      ['a3', null],
+      ['fav-new', 'root-42'],
     ]);
   });
 

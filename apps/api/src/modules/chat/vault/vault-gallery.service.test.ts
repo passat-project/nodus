@@ -209,4 +209,20 @@ describe('VaultGalleryService (#1465)', () => {
     });
     expect(page.items[0]?.mediaKind).toBe('video');
   });
+
+  it('отклоняет курсор с переполнением int4 (o > 2147483647) как 400 VALIDATION_FAILED', async () => {
+    const overflowCursor = Buffer.from(JSON.stringify({ s: 1, o: 2_147_483_648 }), 'utf8').toString(
+      'base64url',
+    );
+    await expect(
+      service.list(userId, convId, {
+        kind: 'media',
+        scope: 'all',
+        cursor: overflowCursor,
+        direction: 'older',
+        limit: 30,
+      }),
+    ).rejects.toBeInstanceOf(DomainException);
+    expect(repo.listSlice).not.toHaveBeenCalled();
+  });
 });

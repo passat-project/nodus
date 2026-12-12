@@ -37,6 +37,7 @@ export function LightboxVideoFrame({
   controlsVisible,
   onSpeedOpenChange,
   onPoke,
+  onPinHover,
 }: {
   attachment: MessageAttachment;
   /** Видимость панели управления (синхронизирована с движением мыши в лайтбоксе). */
@@ -45,6 +46,8 @@ export function LightboxVideoFrame({
   onSpeedOpenChange: (open: boolean) => void;
   /** Будит хром при действиях пользователя с плеером. */
   onPoke: () => void;
+  /** Фиксирует видимость хрома, пока курсор удерживается над панелью управления. */
+  onPinHover: (pinned: boolean) => void;
 }) {
   const url = attachment.url ?? '';
   const playerRef = useRef<HTMLVideoElement>(null);
@@ -62,6 +65,9 @@ export function LightboxVideoFrame({
   useEffect(() => {
     if (failed) errorLinkRef.current?.focus({ preventScroll: true });
   }, [failed]);
+
+  // Снимаем hover-фиксацию при размонтировании видеокадра (например, при переходе на фото).
+  useEffect(() => () => onPinHover(false), [onPinHover]);
 
   // Глобальные медиа-клавиши активного видеокадра (кроме ArrowLeft/ArrowRight — они листают).
   useEffect(() => {
@@ -150,7 +156,11 @@ export function LightboxVideoFrame({
             )}
             onFocusCapture={onPoke}
           >
-            <div className={cn('w-full max-w-[24rem]', showBar && 'pointer-events-auto')}>
+            <div
+              className={cn('w-full max-w-[24rem]', showBar && 'pointer-events-auto')}
+              onMouseEnter={() => onPinHover(true)}
+              onMouseLeave={() => onPinHover(false)}
+            >
               <VideoControlBar
                 player={player}
                 onSpeedOpenChange={(open) => {

@@ -133,6 +133,28 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.STORAGE_ACCESS_KEY)(
       const threadPage = conversationGalleryPageSchema.parse(await threadRes.json());
       expect(threadPage.items.map((item) => item.id)).toEqual([p1, pThread]);
 
+      // Редактирование сообщения с добавлением нового фото: syncMessageAttachments
+      // обязан заполнить conversation_id/message_seq, чтобы кадр появился в галерее.
+      const pEdited = await uploadOne('edited.png', 'image/png', IMAGE_BYTES);
+      const editRes = await fx.api(
+        alice,
+        'PATCH',
+        `/chat/conversations/${conv}/messages/${rootMsgId}`,
+        {
+          body: { text: 'Кадр 1 (обновлён)', attachmentIds: [p1, pEdited] },
+        },
+      );
+      expect(editRes.status).toBe(200);
+
+      const editedGalleryRes = await fx.api(
+        alice,
+        'GET',
+        `/chat/conversations/${conv}/attachments/gallery?kind=media&scope=root&aroundAttachmentId=${pEdited}&limit=10`,
+      );
+      expect(editedGalleryRes.status).toBe(200);
+      const editedPage = conversationGalleryPageSchema.parse(await editedGalleryRes.json());
+      expect(editedPage.items.map((item) => item.id)).toEqual([p1, pEdited, v1, p3]);
+
       // Посторонний получает 404 без оракула.
       const denied = await fx.api(
         carol,

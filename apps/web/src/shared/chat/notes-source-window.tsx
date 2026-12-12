@@ -14,6 +14,7 @@ import {
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useAuthStore } from '../auth-store.js';
+import { StaticMessagesGalleryProvider } from './chat-media-lightbox-host.js';
 import { useConversationMessages, useConversations } from './chat-queries.js';
 import { DayChip } from './day-chip.js';
 import { toFavoriteMessage } from './favorite-message.js';
@@ -195,54 +196,56 @@ export function NotesSourceWindow({
                         </Empty>
                       </div>
                     ) : (
-                      <MessageGroup className="gap-3">
-                        {runs.map((run, runIndex) => {
-                          const prevRun = runIndex === 0 ? undefined : runs[runIndex - 1];
-                          return (
-                            <Fragment key={run.first.id}>
-                              {startsNewDay(prevRun?.last, run.first) ? (
-                                <MessageScrollerItem>
-                                  <DayChip label={formatDayLabel(run.first.createdAt)} />
-                                </MessageScrollerItem>
-                              ) : null}
-                              <MessageRunView
-                                run={run}
-                                showName={!run.mine}
-                                renderItem={(message, attrs) => (
-                                  <FavoriteRunMessage
-                                    message={message}
-                                    card={cardById.get(message.id) ?? null}
-                                    labelTarget={
-                                      // Канон витрины (#215): локальная метка
-                                      // первична до сходимости кэша.
-                                      optimisticLabels.has(message.id)
-                                        ? {
-                                            messageId: message.id,
-                                            labels: optimisticLabels.get(message.id)!,
-                                          }
-                                        : (cardById.get(message.id) ?? {
-                                            messageId: message.id,
-                                            labels: [],
-                                          })
-                                    }
-                                    mine={run.mine}
-                                    showName={attrs.showName}
-                                    tail={attrs.tail}
-                                    style={attrs.style}
-                                    conversationId={conversationId}
-                                    scope={scope}
-                                    selectionActive={selection.selectionActive}
-                                    selectedSet={selection.selectedSet}
-                                    onToggle={selection.toggle}
-                                    messagesOfSelection={selection.getSelectedMessages}
-                                    variant="source-window"
-                                  />
-                                )}
-                              />
-                            </Fragment>
-                          );
-                        })}
-                      </MessageGroup>
+                      <StaticMessagesGalleryProvider entries={filtered}>
+                        <MessageGroup className="gap-3">
+                          {runs.map((run, runIndex) => {
+                            const prevRun = runIndex === 0 ? undefined : runs[runIndex - 1];
+                            return (
+                              <Fragment key={run.first.id}>
+                                {startsNewDay(prevRun?.last, run.first) ? (
+                                  <MessageScrollerItem>
+                                    <DayChip label={formatDayLabel(run.first.createdAt)} />
+                                  </MessageScrollerItem>
+                                ) : null}
+                                <MessageRunView
+                                  run={run}
+                                  showName={!run.mine}
+                                  renderItem={(message, attrs) => (
+                                    <FavoriteRunMessage
+                                      message={message}
+                                      card={cardById.get(message.id) ?? null}
+                                      labelTarget={
+                                        // Канон витрины (#215): локальная метка
+                                        // первична до сходимости кэша.
+                                        optimisticLabels.has(message.id)
+                                          ? {
+                                              messageId: message.id,
+                                              labels: optimisticLabels.get(message.id)!,
+                                            }
+                                          : (cardById.get(message.id) ?? {
+                                              messageId: message.id,
+                                              labels: [],
+                                            })
+                                      }
+                                      mine={run.mine}
+                                      showName={attrs.showName}
+                                      tail={attrs.tail}
+                                      style={attrs.style}
+                                      conversationId={conversationId}
+                                      scope={scope}
+                                      selectionActive={selection.selectionActive}
+                                      selectedSet={selection.selectedSet}
+                                      onToggle={selection.toggle}
+                                      messagesOfSelection={selection.getSelectedMessages}
+                                      variant="source-window"
+                                    />
+                                  )}
+                                />
+                              </Fragment>
+                            );
+                          })}
+                        </MessageGroup>
+                      </StaticMessagesGalleryProvider>
                     )}
                   </MessageScrollerContent>
                 </MessageScrollerViewport>

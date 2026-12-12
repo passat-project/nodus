@@ -21,7 +21,7 @@ M13): ДОМЕННЫЕ события (все модули, #100) публику
 — `GET /chat/conversations/:id/attachments?type=…` (курсорная пагинация ≤100,
 keyset `(seq DESC, sort_order|position ASC)`), двунаправленная сквозная галерея
 фото и видео `GET /chat/conversations/:id/attachments/gallery?kind=media|image|video&scope=all|root|thread&aroundAttachmentId=…|cursor=…&direction=older|newer`
-(хронология `ASC` по денормализованному partial-индексу `message_attachments(conversation_id, message_seq, sort_order)`, заполняемому атомарно в `claimAttachments`/`copyAttachments`; доступ выровнен с `MessagesService.list` — участник, решающий задачи #433 или читатель «Ленты» проекта #456, нечленам 404; флаг `canForward` отражает членство)
+(хронология `ASC` по денормализованному partial-индексу `message_attachments(conversation_id, message_seq, sort_order)`, заполняемому атомарно в `claimAttachments`/`copyAttachments`/`syncMessageAttachments`; доступ выровнен с `MessagesService.list` — участник, решающий задачи #433 или читатель «Ленты» проекта #456, нечленам 404; флаг `canForward` отражает членство)
 и счётчики категорий `GET …/attachments/counts` (O(1) из stats; в списке
 счётчики тоже едут в каждом ответе). Классификация — `vaultKindOf`:
 kind='image' → image, файлы — по mime (video/_|audio/_), остальное —

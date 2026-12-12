@@ -1,10 +1,11 @@
 import { useMemo, type ReactNode } from 'react';
-import type { ChatMessage, GalleryMediaItem } from '@nodus/contracts';
+import type { GalleryMediaItem } from '@nodus/contracts';
 
 import { useForwardDialog } from './dialog-stores.js';
-import { galleryItemsFromMessage } from './gallery-api.js';
+import { galleryItemsFromNotesEntries } from './gallery-api.js';
 import { ImageLightbox } from './image-lightbox.js';
 import { useJumpStore } from './jump-store.js';
+import type { NotesEntry } from './notes-flow.js';
 import {
   ChatGalleryScopeContext,
   useMediaLightboxStore,
@@ -13,17 +14,17 @@ import {
 } from './media-lightbox-store.js';
 import { useChatGallery } from './use-chat-gallery.js';
 
-/** Провайдер статической медиа-галереи для витрины «Избранного» (#1465). */
+/** Провайдер статической медиа-галереи для витрины и окон-источников «Избранного» (#1465). */
 export function StaticMessagesGalleryProvider({
-  messages,
+  entries,
   children,
 }: {
-  messages: readonly ChatMessage[];
+  entries: readonly NotesEntry[];
   children: ReactNode;
 }) {
   const value = useMemo<ChatGalleryScopeConfig>(
-    () => ({ mode: 'static', items: messages.flatMap(galleryItemsFromMessage), canForward: true }),
-    [messages],
+    () => ({ mode: 'static', items: galleryItemsFromNotesEntries(entries), canForward: true }),
+    [entries],
   );
   return (
     <ChatGalleryScopeContext.Provider value={value}>{children}</ChatGalleryScopeContext.Provider>

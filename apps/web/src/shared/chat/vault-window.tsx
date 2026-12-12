@@ -6,7 +6,7 @@ import { Button } from '@nodus/ui/components/button';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { consumeEscape, isEscapePassthrough } from '../lib/overlay-layers.js';
+import { consumeEscape, hasOpenPopperLayer, isEscapePassthrough } from '../lib/overlay-layers.js';
 import { localIsoDay } from '../lib/local-day.js';
 import { useInfiniteSentinel } from '../views/use-infinite-sentinel.js';
 import { DRAWER_WIDTH_TRANSITION } from '../ui/panel/drawer-motion.js';
@@ -71,7 +71,13 @@ export function VaultWindow({
     if (!isOpen) return;
     function onKey(event: KeyboardEvent) {
       if (event.key !== 'Escape' || (event.defaultPrevented && !isEscapePassthrough(event))) return;
-      if (useViewerStore.getState().target) return;
+      if (
+        useViewerStore.getState().target ||
+        useMediaLightboxStore.getState().request ||
+        hasOpenPopperLayer()
+      ) {
+        return;
+      }
       consumeEscape(event);
       event.preventDefault();
       onClose();

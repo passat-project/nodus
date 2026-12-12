@@ -192,6 +192,7 @@ export function ImageLightbox({
           controlsVisible={chrome.bottomVisible}
           onSpeedOpenChange={chrome.setSpeedOpen}
           onPoke={chrome.pokeBottom}
+          onPinHover={chrome.pinHover}
         />
       ) : (
         <LightboxFrame image={attachment} zoom={zoom} />

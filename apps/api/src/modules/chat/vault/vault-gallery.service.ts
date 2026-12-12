@@ -28,10 +28,13 @@ import { toAttachmentDto } from '../messages/message-attachment.dto.js';
 import { VaultGalleryRepository, type GalleryAttachmentRow } from './vault-gallery.repository.js';
 import { resolveVaultReadAccess } from './vault-read-access.helper.js';
 
+/** Верхняя граница PostgreSQL int4 (для защиты `::int` от переполнения P2010). */
+const MAX_INT4 = 2_147_483_647;
+
 /** Курсор сквозной медиа-галереи: порядковый номер сообщения и sort_order вложения. */
 const galleryCursorSchema = z.object({
   s: z.number().int().positive(),
-  o: z.number().int().min(0),
+  o: z.number().int().min(0).max(MAX_INT4),
 });
 
 /**

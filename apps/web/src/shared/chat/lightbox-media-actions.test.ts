@@ -48,6 +48,12 @@ describe('lightbox-media-actions (#1465)', () => {
 
     await copyMediaImageToClipboard('/img.png');
     expect(write).toHaveBeenCalledTimes(1);
+    await expect(copyMediaImageToClipboard('https://evil.example/a.png')).rejects.toThrow(
+      'Unsafe media URL',
+    );
+    await expect(copyMediaImageToClipboard('//evil.example/a.png')).rejects.toThrow(
+      'Unsafe media URL',
+    );
 
     vi.unstubAllGlobals();
   });

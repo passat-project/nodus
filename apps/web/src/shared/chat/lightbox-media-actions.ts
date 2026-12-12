@@ -21,8 +21,14 @@ export function formatMediaTimestamp(iso: string): string {
   return `${datePart}, ${timePart}`;
 }
 
+/** Проверяет, что URL относится к текущему origin или локальному blob (защита от утечек). */
+export function isSafeMediaUrl(url: string): boolean {
+  return (url.startsWith('/') && !url.startsWith('//')) || url.startsWith('blob:');
+}
+
 /** Скачивает файл по подписанному URL с оригинальным именем. */
 export function triggerMediaDownload(url: string, fileName: string): void {
+  if (!isSafeMediaUrl(url)) return;
   const link = document.createElement('a');
   link.href = url;
   link.download = fileName;
@@ -63,7 +69,10 @@ export async function copyMediaImageToClipboard(url: string): Promise<void> {
   ) {
     throw new Error('Clipboard image API unavailable');
   }
-  const response = await fetch(url, { credentials: 'include' });
+  if (!isSafeMediaUrl(url)) {
+    throw new Error('Unsafe media URL');
+  }
+  const response = await fetch(url, { credentials: 'same-origin' });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const pngBlob = await blobToPng(await response.blob());
   await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);

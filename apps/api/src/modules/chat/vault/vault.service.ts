@@ -33,7 +33,10 @@ import { VaultRepository } from './vault.repository.js';
 
 /** Курсор витрины: seq сообщения + положение внутри него (sort_order
  *  вложения или position ссылки) — keyset (seq DESC, position ASC). */
-const vaultCursorSchema = z.object({ s: z.number().int().positive(), o: z.number().int().min(0) });
+const vaultCursorSchema = z.object({
+  s: z.number().int().positive(),
+  o: z.number().int().min(0).max(2_147_483_647),
+});
 
 /**
  * Витрина беседы (#211): серверные списки вложений/ссылок панели «О чате».

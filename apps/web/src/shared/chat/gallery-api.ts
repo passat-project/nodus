@@ -1,7 +1,6 @@
 import type {
   ChatMessage,
   ConversationGalleryPage,
-  FavoriteCard,
   GalleryDirection,
   GalleryKind,
   GalleryMediaItem,
@@ -11,6 +10,7 @@ import type {
 } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
+import type { NotesEntry } from './notes-flow.js';
 
 /**
  * Клиент и мапперы сквозной медиа-галереи чата (#1465): запрос двунаправленного
@@ -67,7 +67,7 @@ export function fetchConversationGallery(
     qs.set('direction', params.direction);
   }
   return api<ConversationGalleryPage>(
-    `/chat/conversations/${params.conversationId}/attachments/gallery?${qs.toString()}`,
+    `/chat/conversations/${encodeURIComponent(params.conversationId)}/attachments/gallery?${qs.toString()}`,
   );
 }
 
@@ -118,15 +118,19 @@ export function galleryItemFromVault(item: VaultItem, fallbackOrder = 0): Galler
 }
 
 /**
- * Собирает сквозной хронологический список медиакарточек «Избранного»
- * (старее → новее), чтобы стрелки листали по всем сохранённым фото и видео.
+ * Собирает хронологические медиакадры из единого потока «Избранного»
+ * (`NotesEntry[]`: свои записи + закладки-карточки) с сохранением `threadRootId`
+ * исходного треда у каждой закладки (#1465).
  */
-export function galleryItemsFromFavorites(cards: readonly FavoriteCard[]): GalleryMediaItem[] {
+export function galleryItemsFromNotesEntries(entries: readonly NotesEntry[]): GalleryMediaItem[] {
   const items: GalleryMediaItem[] = [];
-  // Карточки «Избранного» приходят свежими сверху — разворачиваем в хронологию ASC.
-  const chronological = [...cards].reverse();
-  for (let cardIndex = 0; cardIndex < chronological.length; cardIndex += 1) {
-    const card = chronological[cardIndex]!;
+  for (let idx = 0; idx < entries.length; idx += 1) {
+    const entry = entries[idx]!;
+    if (entry.kind === 'note') {
+      items.push(...galleryItemsFromMessage(entry.message));
+      continue;
+    }
+    const card = entry.card;
     for (let i = 0; i < card.attachments.length; i += 1) {
       const attachment = card.attachments[i]!;
       if (!isGalleryMediaAttachment(attachment)) continue;
@@ -136,7 +140,7 @@ export function galleryItemsFromFavorites(cards: readonly FavoriteCard[]): Galle
         messageId: card.messageId,
         conversationId: card.conversationId,
         threadRootId: card.threadRootId ?? null,
-        seq: cardIndex + 1,
+        seq: idx + 1,
         sortOrder: i,
         author: card.author,
         createdAt: card.createdAt,
