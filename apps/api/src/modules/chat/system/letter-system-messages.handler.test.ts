@@ -86,6 +86,15 @@ describe('LetterSystemMessagesHandler (#733)', () => {
         toStageName: 'Отменено',
       }),
     );
+    for (const code of ['registered', 'sent', 'not_registered']) {
+      await handler.handle(
+        makeEvent(CORRESPONDENCE_EVENTS.LETTER_STAGE_CHANGED, {
+          cause: 'transition',
+          toStageCode: code,
+          toStageName: 'Стадия',
+        }),
+      );
+    }
     expect(systemMessages.post).not.toHaveBeenCalled();
 
     await handler.handle(

@@ -121,7 +121,8 @@ function formatSafeCustomValue(
 ): string | null {
   if (raw === null || raw === undefined) return null;
   const fieldType = def?.type;
-  if (fieldType && !SAFE_VALUE_FIELD_TYPES.has(fieldType)) return null;
+  // Fail-closed: без подтверждённого безопасного типа значения не раскрываем (ADR-0050).
+  if (!fieldType || !SAFE_VALUE_FIELD_TYPES.has(fieldType)) return null;
   if (typeof raw === 'boolean') return raw ? 'Да' : 'Нет';
   if (typeof raw === 'number') {
     if (fieldType === 'duration') {
@@ -189,7 +190,8 @@ export async function buildCustomFieldChangeItems(
   for (const change of changes) {
     const def = defs.get(change.fieldId);
     const label = def?.name ?? 'Атрибут';
-    const isSafeValue = !def || SAFE_VALUE_FIELD_TYPES.has(def.type);
+    // Fail-closed: если определение атрибута недоступно или тип ссылочный/enum, выводим только название.
+    const isSafeValue = def !== undefined && SAFE_VALUE_FIELD_TYPES.has(def.type);
     if (!isSafeValue) {
       items.push({ label, source: 'custom_field' });
       continue;

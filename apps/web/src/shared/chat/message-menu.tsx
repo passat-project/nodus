@@ -166,13 +166,13 @@ export function MessageMenu({
   // а тред канала обходит тип через `inThread` (#968).
   const ownerConversation = cachedConversation(queryClient, conversationId);
   const selectedList = messagesOfSelection?.() ?? [];
-  const noPollsSelected = selectedList.every((item) => item.kind !== 'poll');
+  const canBulk = selectedList.every((item) => item.kind !== 'poll' && item.kind !== 'system');
   const selection = selectionActive
     ? {
         items: buildSelectionItems({
           hideFavorite,
-          favoriteable: noPollsSelected,
-          forwardable: noPollsSelected,
+          favoriteable: canBulk,
+          forwardable: canBulk,
           selectionPending,
           onFavoriteSelected: () => {
             // Порядок цепочки = порядок выделения → поток «Избранного» (#171).

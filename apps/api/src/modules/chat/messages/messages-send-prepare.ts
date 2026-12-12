@@ -7,6 +7,7 @@
 
 import {
   CHAT_EVENTS,
+  CHAT_SYSTEM_AUTHOR_ID,
   detectOcrFileKind,
   ErrorCode,
   FILE_EVENTS,
@@ -130,8 +131,12 @@ export async function applyThreadReplyEffects(
   tx: TransactionClient,
 ): Promise<void> {
   const { userId, conversationId, threadRootId, threadRoot, inserted } = input;
-  // Автор корня — участник треда с момента первого ответа (уведомления).
-  if (threadRoot && threadRoot.authorId !== userId) {
+  // Автор корня — участник треда с момента первого ответа (уведомления); системного актора пропускаем.
+  if (
+    threadRoot &&
+    threadRoot.authorId !== userId &&
+    threadRoot.authorId !== CHAT_SYSTEM_AUTHOR_ID
+  ) {
     await deps.threadParticipants.upsert(threadRootId, threadRoot.authorId, 'author', tx);
   }
   await deps.threadParticipants.upsert(threadRootId, userId, 'replier', tx);

@@ -75,5 +75,12 @@ describe('system-field-labels.helper (#733)', () => {
       registry: registry as never,
     });
     expect(letterCf).toEqual({ label: 'Шифр', from: 'Вх-1', to: 'Вх-2', source: 'custom_field' });
+
+    // Fail-closed: при отсутствии определения атрибута значения не раскрываются.
+    const unknownCf = await buildCustomFieldChangeItems(
+      [{ fieldId: 'f-deleted', from: 'Секрет-1', to: 'Секрет-2' }],
+      { registry: registry as never },
+    );
+    expect(unknownCf).toEqual([{ label: 'Атрибут', source: 'custom_field' }]);
   });
 });

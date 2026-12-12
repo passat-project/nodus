@@ -205,9 +205,11 @@ export class GroupSystemMessagesHandler {
       conversationId,
       event.payload.messageId,
     );
-    const rawText = target?.text ?? '';
+    // Удалённое или бесследно уничтоженное сообщение не цитируем в системной строке (#733).
+    if (!target || target.deletedAt || target.obliterated) return;
+    const rawText = target.text ?? '';
     const cleaned =
-      target?.textFormat === 'markdown'
+      target.textFormat === 'markdown'
         ? stripRichTextToPlain(rawText)
         : stripMentionTokens(rawText);
     const plain = cleaned ? truncateInline(cleaned, 80) : '';

@@ -6,7 +6,9 @@ import { MessageActionsService } from '../messages/message-actions.service.js';
 import { MessagePinsService } from '../messages/message-pins.service.js';
 import { MessageReactionsService } from '../messages/message-reactions.service.js';
 import { MessagesDeleteService } from '../messages/messages-delete.service.js';
+import { loadValidatedThreadRoot } from '../messages/messages-send-guards.js';
 import { loadReplyQuote } from '../messages/messages-send-prepare.js';
+import { ThreadWatchService } from '../messages/thread-watch.service.js';
 import { mapMessageRowToSearchDocuments } from '../search/message-search-source.helpers.js';
 
 const systemRow = {
@@ -101,6 +103,20 @@ describe('Серверные гварды, уведомления и ИИ-пои
       ),
     ).rejects.toThrow('Cannot reply to system messages');
 
+    await expect(
+      loadValidatedThreadRoot(messagesRepo as never, 'c1', 'm-sys', tx as never),
+    ).rejects.toThrow('Cannot start a thread on system messages');
+
+    const threadWatchSvc = new ThreadWatchService(
+      messagesRepo as never,
+      conversations as never,
+      txRunner as never,
+      {} as never,
+    );
+    await expect(threadWatchSvc.watchThread('u1', 'c1', 'm-sys')).rejects.toThrow(
+      'Cannot watch a thread on system messages',
+    );
+
     const favRepo = {
       findExisting: vi.fn().mockResolvedValue(new Set()),
       create: vi.fn(),
@@ -141,6 +157,15 @@ describe('Серверные гварды, уведомления и ИИ-пои
         'idem-1',
       ),
     ).rejects.toThrow('System messages cannot be forwarded');
+
+    await expect(
+      fwdSvc.forward(
+        { id: 'u1', permissions: [] },
+        'c1',
+        { sourceConversationId: 'c1', messageIds: ['m-live'], threadRootId: 'm-sys' },
+        'idem-2',
+      ),
+    ).rejects.toThrow('Cannot start a thread on system messages');
   });
 
   it('исключает kind=system из векторных эпизодов ИИ и поисковой проекции', () => {

@@ -1,6 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { CHAT_EVENTS, type ForwardMessagesBody } from '@nodus/contracts';
+import { CHAT_EVENTS, CHAT_SYSTEM_AUTHOR_ID, type ForwardMessagesBody } from '@nodus/contracts';
 
 import { EventBus } from '../../../core/events/event-bus.js';
 import {
@@ -27,6 +27,7 @@ import {
   type LetterChatReader,
 } from '../../correspondence/ports/letter-chat-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
+import { loadValidatedThreadRoot } from './messages-send-guards.js';
 import {
   assertForwardSourcesAllowed,
   buildForwardDrafts,
@@ -169,15 +170,8 @@ export class MessageActionsService {
           throw DomainException.forbidden('Posting in this conversation requires permission');
         }
       } else {
-        // Цель в треде: корень обязан быть этой беседы и корнем (мок forward).
-        const root = await this.messages.findByIdInConversation(
-          targetConversationId,
-          threadRootId,
-          tx,
-        );
-        if (!root || root.threadRootId !== null) {
-          throw DomainException.notFound('Thread root not found');
-        }
+        // Цель в треде: корень обязан быть этой беседы, корнем и не системной строкой (#733).
+        await loadValidatedThreadRoot(this.messages, targetConversationId, threadRootId, tx);
       }
 
       const sources = await this.messages.findForwardSources(
@@ -258,7 +252,7 @@ export class MessageActionsService {
           threadRootId,
           tx,
         );
-        if (root) {
+        if (root && root.authorId !== CHAT_SYSTEM_AUTHOR_ID) {
           await this.threadParticipants.upsert(threadRootId, root.authorId, 'author', tx);
         }
         await this.threadParticipants.upsert(threadRootId, userId, 'replier', tx);

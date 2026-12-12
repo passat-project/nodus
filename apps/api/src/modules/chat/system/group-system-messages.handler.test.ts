@@ -27,6 +27,8 @@ function setup(conv: { type: string; permissions: unknown; projectId: string | n
       id: 'm-pin',
       text: 'Согласовали с ГИПом @[Анна](user:00000000-0000-4000-8000-000000000002)',
       textFormat: 'plain',
+      deletedAt: null,
+      obliterated: false,
     }),
   };
   const userProfiles = {
@@ -41,7 +43,7 @@ function setup(conv: { type: string; permissions: unknown; projectId: string | n
     messages as never,
     userProfiles as never,
   );
-  return { handler, systemMessages };
+  return { handler, systemMessages, messages };
 }
 
 describe('GroupSystemMessagesHandler (#313, #733)', () => {
@@ -178,5 +180,42 @@ describe('GroupSystemMessagesHandler (#313, #733)', () => {
       );
       expect(systemMessages.post).not.toHaveBeenCalled();
     }
+  });
+
+  it('не цитирует удалённое или бесследно уничтоженное сообщение при закреплении', async () => {
+    const { handler, systemMessages, messages } = setup({
+      type: 'group',
+      permissions: {},
+      projectId: null,
+    });
+    messages.findByIdInConversation.mockResolvedValueOnce({
+      id: 'm-del',
+      text: 'Секрет',
+      textFormat: 'plain',
+      deletedAt: new Date(),
+      obliterated: false,
+    });
+    await handler.handle(
+      makeEvent(CHAT_EVENTS.MESSAGE_PINNED, {
+        conversationId: 'conv-1',
+        messageId: 'm-del',
+        pinnedBy: 'u-actor',
+      }),
+    );
+    messages.findByIdInConversation.mockResolvedValueOnce({
+      id: 'm-oblit',
+      text: 'Секрет 2',
+      textFormat: 'plain',
+      deletedAt: null,
+      obliterated: true,
+    });
+    await handler.handle(
+      makeEvent(CHAT_EVENTS.MESSAGE_PINNED, {
+        conversationId: 'conv-1',
+        messageId: 'm-oblit',
+        pinnedBy: 'u-actor',
+      }),
+    );
+    expect(systemMessages.post).not.toHaveBeenCalled();
   });
 });

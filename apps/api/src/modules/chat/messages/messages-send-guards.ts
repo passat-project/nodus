@@ -52,6 +52,9 @@ export async function loadValidatedThreadRoot(
   if (!threadRoot || threadRoot.threadRootId !== null) {
     throw DomainException.notFound('Thread root not found');
   }
+  if (threadRoot.kind === 'system') {
+    throw DomainException.forbidden('Cannot start a thread on system messages');
+  }
   return threadRoot;
 }
 

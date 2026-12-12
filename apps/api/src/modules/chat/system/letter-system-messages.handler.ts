@@ -156,6 +156,16 @@ export class LetterSystemMessagesHandler {
     if (p.cause === 'migration') return;
     // Переходы с причиной уже пишет `LetterTransitionBlockService` как `letter_transition`.
     if (p.recordId && event.actorId && p.comment) return;
+    // Переходы, для которых `LetterStageMover` в той же транзакции эмитит профильное
+    // событие жизненного цикла (`LETTER_REGISTERED`, `LETTER_SENT`, `LETTER_CLOSED_UNREGISTERED`),
+    // не дублируем второй системной строкой смены этапа (#733).
+    if (
+      p.toStageCode === 'registered' ||
+      p.toStageCode === 'sent' ||
+      p.toStageCode === 'not_registered'
+    ) {
+      return;
+    }
     const conversationId = await this.letterChat.sync(letterId, event.actorId);
     if (!conversationId) return;
     const automatic = !event.actorId;

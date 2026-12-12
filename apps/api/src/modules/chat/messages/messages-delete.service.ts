@@ -183,6 +183,9 @@ export class MessagesDeleteService {
       const obliterated = !hasReplies;
       const tombstone = await this.lifecycle.tombstone(conversationId, messageId, obliterated, tx);
       await this.lifecycle.deletePinByMessage(messageId, tx);
+      if (typeof this.lifecycle.redactSystemPinExcerpts === 'function') {
+        await this.lifecycle.redactSystemPinExcerpts(conversationId, messageId, tx);
+      }
       await this.lifecycle.markRepliesDeleted(messageId, tx);
       // Витрина #211: сообщение уходит из выдач (надгробие/бесследно) — его
       // вложения и ссылки гаснут: чистка строк ссылок + Δ счётчиков (та же tx).

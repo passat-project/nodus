@@ -147,4 +147,28 @@ describe('SystemMessageService (#733)', () => {
       }),
     ).toBe(false);
   });
+
+  it('обрезает длинные пользовательские поля SystemBlock под лимиты схемы', async () => {
+    const { service, writes } = setup();
+    const ok = await service.post({
+      conversationId: 'conv-1',
+      eventId: 'evt-long',
+      actorId: 'user-1',
+      block: {
+        kind: 'system',
+        event: 'action_pressed',
+        entity: 'letter',
+        actionName: 'А'.repeat(120),
+        stageName: 'Б'.repeat(120),
+        comment: 'В'.repeat(800),
+        lockReason: 'Г'.repeat(800),
+      },
+    });
+    expect(ok).toBe(true);
+    const payload = writes.insertMessage.mock.calls[0]?.[0]?.payload;
+    expect(payload.actionName.length).toBeLessThanOrEqual(60);
+    expect(payload.stageName.length).toBeLessThanOrEqual(60);
+    expect(payload.comment.length).toBeLessThanOrEqual(500);
+    expect(payload.lockReason.length).toBeLessThanOrEqual(500);
+  });
 });

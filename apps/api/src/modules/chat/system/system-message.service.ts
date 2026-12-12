@@ -17,6 +17,7 @@ import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.ser
 import { ConversationsRepository } from '../conversations/conversations.repository.js';
 import { MessageDtoMapper } from '../messages/message-dto.mapper.js';
 import { MessagesWriteRepository } from '../messages/messages-write.repository.js';
+import { sanitizeSystemBlock } from './system-block-sanitize.helper.js';
 
 /** Параметры записи системного сообщения `kind = 'system'` в беседу. */
 export interface PostSystemMessageInput {
@@ -67,10 +68,10 @@ export class SystemMessageService {
   /** Записывает одну системную строку в беседу; тихо выходит при выключенном чате или дубле. */
   async post(input: PostSystemMessageInput): Promise<boolean> {
     if (!(await this.featureFlags.isEnabled('chat'))) return false;
-    const text = formatSystemBlockText(input.block, input.fallbackText ?? '').trim();
+    const block = sanitizeSystemBlock(input.block);
+    const text = formatSystemBlockText(block, input.fallbackText ?? '').trim();
     if (!text) return false;
-    const authorId =
-      input.block.systemActor || !input.actorId ? CHAT_SYSTEM_AUTHOR_ID : input.actorId;
+    const authorId = block.systemActor || !input.actorId ? CHAT_SYSTEM_AUTHOR_ID : input.actorId;
     const clientMessageId = input.suffix
       ? `sys:${input.eventId}:${input.suffix}`
       : `sys:${input.eventId}`;
@@ -81,7 +82,7 @@ export class SystemMessageService {
         authorId,
         clientMessageId,
         text,
-        block: input.block,
+        block,
         createdAt: input.createdAt ?? new Date(),
       }),
     );
