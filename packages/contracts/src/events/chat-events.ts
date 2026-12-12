@@ -143,6 +143,8 @@ export const chatMemberAddedPayloadSchema = z.object({
   conversationId: z.uuid(),
   userIds: z.array(z.uuid()),
   role: z.enum(['owner', 'admin', 'member']),
+  /** true — начальный состав при создании новой беседы (не писать асинхронную системную строку поверх первых сообщений, #733). */
+  initial: z.boolean().optional(),
 });
 export type ChatMemberAddedPayload = z.infer<typeof chatMemberAddedPayloadSchema>;
 

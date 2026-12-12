@@ -138,7 +138,9 @@ export class GroupSystemMessagesHandler {
     conversationId: string,
     event: DomainEvent<ChatMemberAddedPayload>,
   ): Promise<void> {
-    if (!event.actorId) return;
+    // Начальный состав при создании новой группы не дублируем системной строкой
+    // (иначе асинхронный outbox вклинивается в середину первых сообщений, #733).
+    if (!event.actorId || event.payload.initial) return;
     const addedIds = event.payload.userIds.filter((id) => id !== event.actorId);
     if (addedIds.length === 0) return;
     const { userNames, extraCount } = await resolveInlineUserNames(this.userProfiles, addedIds);

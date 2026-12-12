@@ -218,4 +218,17 @@ describe('GroupSystemMessagesHandler (#313, #733)', () => {
     );
     expect(systemMessages.post).not.toHaveBeenCalled();
   });
+
+  it('не пишет chat_members_added для начального состава новой группы (initial: true)', async () => {
+    const { handler, systemMessages } = setup({ type: 'group', permissions: {}, projectId: null });
+    await handler.handle(
+      makeEvent(CHAT_EVENTS.MEMBER_ADDED, {
+        conversationId: 'conv-1',
+        userIds: ['u2', 'u3'],
+        role: 'member',
+        initial: true,
+      }),
+    );
+    expect(systemMessages.post).not.toHaveBeenCalled();
+  });
 });

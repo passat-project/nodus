@@ -176,6 +176,9 @@ jobs:
         run: pnpm typecheck
 
       - name: Build
+        env:
+          # tsc для apps/api вплотную к 4 ГБ V8 — тот же запас 6 ГБ, что в Typecheck.
+          NODE_OPTIONS: --max-old-space-size=6144
         run: pnpm build
 
       - name: Страж размера стартового бандла web (#1432)
@@ -776,6 +779,8 @@ jobs:
           turbo-cache-prefix: turbo-build-v2
 
       - name: Сборка (contracts → api + web)
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
         run: pnpm build
 
       # При cache hit @nodus/api#build turbo распаковывает только dist/**, а seed.ts
@@ -911,6 +916,8 @@ jobs:
           turbo-cache-prefix: turbo-build-v2
 
       - name: Сборка (contracts → api + web)
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
         run: pnpm build
 
       # При cache hit @nodus/api#build turbo распаковывает только dist/**, а seed.ts
