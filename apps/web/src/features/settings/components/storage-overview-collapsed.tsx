@@ -28,16 +28,16 @@ export function StorageOverviewCollapsedBar({
 
   return (
     <div className="shrink-0 px-6 pb-3">
-      <div className="flex max-w-[1680px] flex-wrap items-center gap-4 rounded-xl border border-border/70 bg-card px-4 py-2.5 text-sm">
-        <div className="flex min-w-52 flex-1 items-center gap-3">
+      <div className="flex w-full flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border border-border/70 bg-card px-4 py-2 text-sm">
+        <div className="flex items-center gap-2.5">
           <HardDrive className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
           {data.disk.available ? (
             <>
-              <span className="font-mono font-medium text-foreground tabular-nums">
+              <span className="whitespace-nowrap font-mono font-medium text-foreground tabular-nums">
                 {formatStorageBytes(data.disk.usedBytes)} /{' '}
                 {formatStorageBytes(data.disk.totalBytes)}
               </span>
-              <div className="h-2 max-w-44 flex-1 overflow-hidden rounded-full bg-muted">
+              <div className="h-1.5 w-28 overflow-hidden rounded-full bg-muted">
                 <div
                   className={cn('h-full rounded-full', diskToneClass(data.disk.usedPercent))}
                   style={{ width: `${Math.min(100, data.disk.usedPercent)}%` }}
@@ -51,13 +51,14 @@ export function StorageOverviewCollapsedBar({
             <span className="text-xs text-muted-foreground">{strings.kpi.diskUnavailable}</span>
           )}
         </div>
-        <span className="font-mono text-xs text-muted-foreground tabular-nums">
+        <span className="h-3.5 w-px bg-border/70" aria-hidden />
+        <span className="whitespace-nowrap font-mono text-xs text-muted-foreground tabular-nums">
           {strings.kpi.siloTitle}:{' '}
           <strong className="font-medium text-foreground">
             {formatStorageBytes(data.silo.totalBytes)}
           </strong>
         </span>
-        <span className="font-mono text-xs text-muted-foreground tabular-nums">
+        <span className="whitespace-nowrap font-mono text-xs text-muted-foreground tabular-nums">
           {strings.kpi.dbTitle}:{' '}
           <strong className="font-medium text-foreground">
             {formatStorageBytes(data.database.totalBytes)}
@@ -66,7 +67,7 @@ export function StorageOverviewCollapsedBar({
         <button
           type="button"
           onClick={onOpenTrash}
-          className="font-mono text-xs text-primary underline-offset-2 hover:underline tabular-nums"
+          className="whitespace-nowrap font-mono text-xs text-primary underline-offset-2 hover:underline tabular-nums"
         >
           {strings.kpi.trashTitle}: {formatStorageBytes(reclaimableBytes)}
         </button>
