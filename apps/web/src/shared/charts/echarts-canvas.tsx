@@ -1,0 +1,184 @@
+import { useEffect, useRef, useState } from 'react';
+import type { ECharts } from 'echarts/core';
+import type { ECBasicOption } from 'echarts/types/dist/shared';
+
+type EChartsCoreModule = typeof import('echarts/core');
+
+let echartsModulePromise: Promise<EChartsCoreModule> | null = null;
+
+/**
+ * Ленивая однократная загрузка tree-shaken `Apache ECharts 6.1` (ADR-0058, #1238):
+ * выносит графический движок в отдельный чанк `echarts-runtime`, общий для
+ * дашборда Главной и аналитики «Хранилище» (I6).
+ */
+function loadEcharts(): Promise<EChartsCoreModule> {
+  echartsModulePromise ??= import('./echarts-runtime.js').then((mod) => mod.echarts);
+  return echartsModulePromise;
+}
+
+/** Палитра и семантические цвета темы «Инструмент», прочитанные из CSS-переменных. */
+export interface EChartsThemePalette {
+  readonly charts: readonly [string, string, string, string, string, string];
+  readonly foreground: string;
+  readonly mutedForeground: string;
+  readonly border: string;
+  readonly popover: string;
+  readonly popoverForeground: string;
+  readonly card: string;
+  readonly fontFamily: string;
+}
+
+const FALLBACK_PALETTE: EChartsThemePalette = {
+  charts: ['#4b57c8', '#2a8f6f', '#c98520', '#7e4eb3', '#2383a8', '#c65d3b'],
+  foreground: '#16233a',
+  mutedForeground: '#6b7280',
+  border: '#e5e7eb',
+  popover: '#fbfaf8',
+  popoverForeground: '#16233a',
+  card: '#fbfaf8',
+  fontFamily: "'Onest Variable', system-ui, sans-serif",
+};
+
+/** Читает актуальные вычисленные значения CSS-токенов для текущей темы (light/dark). */
+function readThemePalette(): EChartsThemePalette {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return FALLBACK_PALETTE;
+  }
+  const style = window.getComputedStyle(document.documentElement);
+  const pick = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
+  return {
+    charts: [
+      pick('--chart-1', FALLBACK_PALETTE.charts[0]),
+      pick('--chart-2', FALLBACK_PALETTE.charts[1]),
+      pick('--chart-3', FALLBACK_PALETTE.charts[2]),
+      pick('--chart-4', FALLBACK_PALETTE.charts[3]),
+      pick('--chart-5', FALLBACK_PALETTE.charts[4]),
+      pick('--chart-6', FALLBACK_PALETTE.charts[5]),
+    ],
+    foreground: pick('--foreground', FALLBACK_PALETTE.foreground),
+    mutedForeground: pick('--muted-foreground', FALLBACK_PALETTE.mutedForeground),
+    border: pick('--border', FALLBACK_PALETTE.border),
+    popover: pick('--popover', FALLBACK_PALETTE.popover),
+    popoverForeground: pick('--popover-foreground', FALLBACK_PALETTE.popoverForeground),
+    card: pick('--card', FALLBACK_PALETTE.card),
+    fontFamily: pick('--font-sans', FALLBACK_PALETTE.fontFamily),
+  };
+}
+
+/**
+ * Подписывается на переключение темы портала (`data-theme` на `<html>`) и
+ * возвращает актуальную палитру вычисленных цветов темы «Инструмент».
+ */
+export function useEChartsThemePalette(): EChartsThemePalette {
+  const [palette, setPalette] = useState<EChartsThemePalette>(() => readThemePalette());
+
+  useEffect(() => {
+    setPalette(readThemePalette());
+    if (typeof MutationObserver === 'undefined') return;
+    const observer = new MutationObserver(() => {
+      setPalette(readThemePalette());
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'class'],
+    });
+    return () => observer.disconnect();
+  }, []);
+
+  return palette;
+}
+
+interface EChartsCanvasProps {
+  option: ECBasicOption;
+  /** Интерактивный клик по сектору/столбцу/точке серии (`multiSelect = Ctrl/Cmd`). */
+  onItemClick?: (dataIndex: number, multiSelect: boolean) => void;
+  /** Доступная подпись графика для скринридеров и тестов. */
+  ariaLabel: string;
+}
+
+/**
+ * Тонкая React 19-обёртка над `Apache ECharts 6.1` (`echarts/core`, CanvasRenderer):
+ * - автоматически ресайзит канвас через `ResizeObserver` при изменении сетки;
+ * - не показывает браузерных прямоугольных focus-рамок (`outline-none`);
+ * - устойчива к jsdom-среде без 2D-контекста canvas (тесты не падают).
+ */
+export function EChartsCanvas({ option, onItemClick, ariaLabel }: EChartsCanvasProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const chartRef = useRef<ECharts | null>(null);
+  const optionRef = useRef(option);
+  optionRef.current = option;
+  const clickHandlerRef = useRef(onItemClick);
+  clickHandlerRef.current = onItemClick;
+
+  // Инициализация экземпляра ECharts после ленивой загрузки чанка и подписка на ресайз.
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    // В jsdom-тестах у HTMLCanvasElement нет 2D-контекста — мягко пропускаем init.
+    try {
+      if (!document.createElement('canvas').getContext?.('2d')) return;
+    } catch {
+      return;
+    }
+
+    let disposed = false;
+    let instance: ECharts | null = null;
+    let resizeObserver: ResizeObserver | null = null;
+
+    void loadEcharts().then((echarts) => {
+      if (disposed || !containerRef.current) return;
+      try {
+        instance = echarts.init(containerRef.current, undefined, { renderer: 'canvas' });
+      } catch {
+        return;
+      }
+      chartRef.current = instance;
+
+      instance.on('click', (params) => {
+        if (typeof params.dataIndex === 'number') {
+          const nativeEv = params.event?.event;
+          const multiSelect = Boolean(
+            nativeEv && 'ctrlKey' in nativeEv && (nativeEv.ctrlKey || nativeEv.metaKey),
+          );
+          clickHandlerRef.current?.(params.dataIndex, multiSelect);
+        }
+      });
+
+      // Сразу применяем актуальную конфигурацию (она могла обновиться пока грузился чанк).
+      instance.setOption(optionRef.current, { notMerge: true });
+
+      resizeObserver =
+        typeof ResizeObserver !== 'undefined'
+          ? new ResizeObserver(() => {
+              instance?.resize();
+            })
+          : null;
+      resizeObserver?.observe(containerRef.current);
+    });
+
+    return () => {
+      disposed = true;
+      resizeObserver?.disconnect();
+      instance?.dispose();
+      chartRef.current = null;
+    };
+  }, []);
+
+  // Плавное обновление конфигурации при изменении данных, темы или активного фильтра (без мерцания).
+  useEffect(() => {
+    const instance = chartRef.current;
+    if (!instance) return;
+    instance.dispatchAction({ type: 'downplay' });
+    instance.setOption(option, { replaceMerge: ['series'] });
+  }, [option]);
+
+  return (
+    <div
+      ref={containerRef}
+      role="img"
+      aria-label={ariaLabel}
+      className="h-full w-full min-h-[140px] outline-none select-none [&_canvas]:outline-none"
+    />
+  );
+}

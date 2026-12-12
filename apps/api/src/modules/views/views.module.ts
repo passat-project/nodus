@@ -12,6 +12,7 @@ import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
 import { WorkflowsPortsModule } from '../workflows/workflows-ports.module.js';
 import { ListExportsRepository } from './list-exports.repository.js';
 import { ListExportService } from './list-export.service.js';
+import { ViewsStorageUsageContributor } from './storage-usage.provider.js';
 import {
   FOLDER_LIST_EXPORT_SOURCE,
   LETTER_LIST_EXPORT_SOURCE,
@@ -51,6 +52,8 @@ import { ViewsPortsModule } from './views-ports.module.js';
     ViewsExportQueue,
     ViewsExportWorker,
     ListExportService,
+    // Контрибьютор принадлежности CSV-выгрузок для «Хранилища» (#1238).
+    ViewsStorageUsageContributor,
     // Источники строк выгрузки по сущностям (Nest не мержит один токен из
     // нескольких модулей — собираем массив фабрикой).
     {

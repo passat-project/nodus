@@ -88,6 +88,8 @@ export const KIND_PRIORITY: Record<NotificationKind, NotificationPriority> = {
   'project.action_required': 'medium',
   // Автоматическая смена стадии проекта по вехе схемы (#1416) — тихо к сведению.
   'project.stage_changed': 'low',
+  // Мягкое уведомление администратора об объёме файлов сотрудника (#1238) — без срочности.
+  'file.storage_notice': 'medium',
 };
 
 /** Приоритет kind при пересечении правил (urgent > mention > thread > direct > channel/group). */

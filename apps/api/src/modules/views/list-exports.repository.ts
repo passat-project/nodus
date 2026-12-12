@@ -36,6 +36,37 @@ export class ListExportsRepository {
     });
   }
 
+  /** Регистрация синхронной выгрузки ≤ 1000 строк в `list_exports` (#1238 F3),
+   *  чтобы файл попадал под TTL-уборку и отображался в «Хранилище → Уборка». */
+  createSyncDone(data: {
+    id: string;
+    entity: string;
+    scope: object;
+    filter: unknown[];
+    sort: unknown[];
+    columns: unknown[];
+    actor: string[];
+    requestedBy: string;
+    fileId: string;
+    rowCount: number;
+  }) {
+    return this.prisma.listExport.create({
+      data: {
+        id: data.id,
+        entity: data.entity,
+        scopeJson: data.scope,
+        filterJson: data.filter as never[],
+        sortJson: data.sort as never[],
+        columnsJson: data.columns as never[],
+        actorJson: data.actor as never[],
+        requestedBy: data.requestedBy,
+        status: 'done',
+        fileId: data.fileId,
+        rowCount: data.rowCount,
+      },
+    });
+  }
+
   findById(id: string) {
     return this.prisma.listExport.findUnique({ where: { id } });
   }

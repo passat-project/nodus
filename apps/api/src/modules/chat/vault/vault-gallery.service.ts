@@ -10,6 +10,10 @@ import {
 import { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
 import {
+  FILE_OBJECT_READER,
+  type FileObjectReader,
+} from '../../../core/ports/file-object-reader.port.js';
+import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
@@ -52,6 +56,8 @@ export class VaultGalleryService {
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
     @Optional() @Inject(PROJECT_CHAT_READER) private readonly projectChat?: ProjectChatReader,
     @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
+    // #1238: скрываем в сквозной медиа-галерее вложения, перенесённые в корзину/удалённые.
+    @Optional() @Inject(FILE_OBJECT_READER) private readonly fileReader?: FileObjectReader,
   ) {}
 
   /** Возвращает окно сквозной галереи вокруг вложения или страницу от курсора. */
@@ -138,8 +144,13 @@ export class VaultGalleryService {
     hasNewer: boolean,
     canForward: boolean,
   ): Promise<ConversationGalleryPage> {
-    const authors = await this.authorRefs(new Set(rows.map((row) => row.authorId)));
-    const items: GalleryMediaItem[] = rows.map((row) => ({
+    const aliveIds =
+      this.fileReader && rows.length > 0
+        ? new Set((await this.fileReader.refs(rows.map((r) => r.fileId))).map((ref) => ref.id))
+        : null;
+    const visibleRows = aliveIds ? rows.filter((row) => aliveIds.has(row.fileId)) : rows;
+    const authors = await this.authorRefs(new Set(visibleRows.map((row) => row.authorId)));
+    const items: GalleryMediaItem[] = visibleRows.map((row) => ({
       id: row.id,
       mediaKind: row.kind === 'image' ? 'image' : 'video',
       messageId: row.messageId,

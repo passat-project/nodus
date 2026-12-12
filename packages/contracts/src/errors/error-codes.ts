@@ -445,6 +445,12 @@ export const ErrorCode = {
   TASK_CLOSED_TYPE_CHANGE: 'TASK_CLOSED_TYPE_CHANGE',
   /** Поле закрыто от редактирования на текущем статусе маршрута (422; #557). */
   STAGE_FIELD_READ_ONLY: 'STAGE_FIELD_READ_ONLY',
+  /** Файл официального зарегистрированного письма защищён от удаления из «Хранилища» (409; #1238). */
+  STORAGE_FILE_PROTECTED: 'STORAGE_FILE_PROTECTED',
+  /** Пересборка индекса или сверка хранилища уже выполняется (409; #1238). */
+  STORAGE_REINDEX_IN_PROGRESS: 'STORAGE_REINDEX_IN_PROGRESS',
+  /** Повторное уведомление тому же сотруднику об объёме файлов чаще раза в сутки (429; #1238). */
+  STORAGE_NOTIFY_RATE_LIMITED: 'STORAGE_NOTIFY_RATE_LIMITED',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

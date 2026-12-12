@@ -9,6 +9,7 @@ import { homeHandlers } from '../features/home/api/mocks/home-handlers.js';
 import { notificationsHandlers } from '../features/notifications/api/mocks/notifications-handlers.js';
 import { assistantHandlers } from '../features/assistant/api/mocks/assistant-handlers.js';
 import { fileServersHandlers } from '../features/settings/api/mocks/file-servers-handlers.js';
+import { storageHandlers } from '../features/settings/api/mocks/storage-handlers.js';
 import { absencesHandlers } from '../shared/absences/mocks/absences-handlers.js';
 import { filesHandlers } from '../shared/files/mocks/files-handlers.js';
 import { crmReadHandlers } from '../shared/counterparties/mocks/crm-read-handlers.js';
@@ -46,7 +47,7 @@ const domainHandlers: Record<ApiMockDomain, HttpHandler[]> = {
   dictionaries: dictionariesHandlers,
   crm: [...crmReadHandlers, ...crmWriteHandlers],
   roles: rolesHandlers,
-  settings: fileServersHandlers,
+  settings: [...fileServersHandlers, ...storageHandlers],
   // ИИ-ассистент (#889): окно диалога и настройки провайдеров.
   assistant: assistantHandlers,
   // Единый поиск (#952): выдача по демо-миру, контракт как у сервера.

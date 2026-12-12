@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { Readable } from 'node:stream';
 import {
   DIRECTORY_EVENTS,
@@ -20,6 +20,7 @@ import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
 import { AVATAR_PROCESSOR, type AvatarProcessor } from '../../core/ports/avatar-processor.port.js';
+import { FILE_STORAGE, type FileStorage } from '../../core/ports/file-storage.port.js';
 import {
   ORG_STRUCTURE_READER,
   type OrgStructureReader,
@@ -71,6 +72,8 @@ export class UsersService {
     @Inject(AVATAR_PROCESSOR) private readonly avatars: AvatarProcessor,
     @Inject(ORG_STRUCTURE_READER) private readonly org: OrgStructureReader,
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly fields: CustomFieldRegistry,
+    // #1238 (F2): отправка заменённого аватара в 30-дневную корзину.
+    @Optional() @Inject(FILE_STORAGE) private readonly storage?: FileStorage,
   ) {}
 
   /** Аватар — файл-дериват (#186): подписная ссылка отдачи; null — инициалы.
@@ -78,7 +81,7 @@ export class UsersService {
   private readonly avatarUrlOf = (fileId: string | null): string | null =>
     signAvatarUrl(this.signedUrls, fileId);
 
-  /** Зависимости конвейера аватара (#186): вынесено в users-avatars.ts. */
+  /** Зависимости конвейера аватара (#186, #1238): вынесено в users-avatars.ts. */
   private avatarDeps(): AvatarDeps {
     return {
       users: this.users,
@@ -86,6 +89,7 @@ export class UsersService {
       eventBus: this.eventBus,
       avatars: this.avatars,
       avatarUrlOf: this.avatarUrlOf,
+      storage: this.storage,
     };
   }
 

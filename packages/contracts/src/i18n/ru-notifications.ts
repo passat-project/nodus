@@ -70,6 +70,7 @@ export const notificationsStrings = {
     'task.stage_action': 'Ждёт вашего действия',
     'project.action_required': 'Проект ждёт вашего действия',
     'project.stage_changed': 'Стадия проекта изменена',
+    'file.storage_notice': 'Большой объём файлов в хранилище',
   } satisfies Record<NotificationKind, string>,
   /** Заголовок окна Центра уведомлений (#1199). */
   centerTitle: 'Уведомления',

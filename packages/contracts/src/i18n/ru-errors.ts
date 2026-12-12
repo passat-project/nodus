@@ -227,4 +227,10 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.TASK_PARENT_CLOSED]: 'Нельзя добавить подзадачу к закрытой задаче',
   [ErrorCode.TASK_CLOSED_TYPE_CHANGE]: 'Нельзя изменить тип закрытой задачи',
   [ErrorCode.STAGE_FIELD_READ_ONLY]: 'Поле закрыто от редактирования на текущем статусе',
+  [ErrorCode.STORAGE_FILE_PROTECTED]:
+    'Файлы официальных зарегистрированных писем защищены от удаления',
+  [ErrorCode.STORAGE_REINDEX_IN_PROGRESS]:
+    'Обновление индекса хранилища уже выполняется — подождите немного',
+  [ErrorCode.STORAGE_NOTIFY_RATE_LIMITED]:
+    'Уведомление этому сотруднику уже отправлялось в последние 24 часа',
 };

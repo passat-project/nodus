@@ -235,4 +235,19 @@ export class AttachmentsRepository {
     const activeSet = new Set(active.map((row) => row.file_id));
     return unique.filter((id) => !activeSet.has(id));
   }
+
+  /** Пары `(conversationId, fileId)` живых сообщений чата, ссылающихся на `fileIds` (#1238). */
+  async findConversationsByFileIds(
+    fileIds: readonly string[],
+  ): Promise<Array<{ conversationId: string; fileId: string }>> {
+    const unique = [...new Set(fileIds)];
+    if (unique.length === 0) return [];
+    return this.prisma.$queryRaw<Array<{ conversationId: string; fileId: string }>>(Prisma.sql`
+      SELECT DISTINCT m.conversation_id AS "conversationId", ma.file_id AS "fileId"
+      FROM message_attachments ma
+      INNER JOIN messages m ON m.id = ma.message_id
+      WHERE ma.file_id = ANY(${unique}::uuid[])
+        AND m.deleted_at IS NULL
+    `);
+  }
 }

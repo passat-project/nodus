@@ -24,6 +24,13 @@ export interface IncompleteUploadInfo {
   bytes: number;
 }
 
+/** Метаданные физического объекта в бакете SILO для сверки сирот (#1238). */
+export interface BucketObjectInfo {
+  key: string;
+  size: number;
+  lastModified: Date | null;
+}
+
 /**
  * Драйвер MinIO (S3 API) — реализация транспортной части хранилища ADR-0013.
  * Живёт внутри модуля files: бакеты/ключи наружу не выходят (наружу — порт
@@ -153,5 +160,24 @@ export class MinioStorageDriver implements OnModuleInit {
   async remove(keys: string[]): Promise<void> {
     if (keys.length === 0) return;
     await this.client.removeObjects(this.config.bucket, keys);
+  }
+
+  /**
+   * Потоковое перечисление физических объектов бакета SILO (#1238) для сверки
+   * сирот (объектов на диске, которых нет в `file_objects`/`file_versions`/
+   * `file_derivatives`). Читает через `listObjectsV2` без буферизации тела.
+   */
+  async *listObjects(prefix = ''): AsyncGenerator<BucketObjectInfo> {
+    const stream = this.client.listObjectsV2(this.config.bucket, prefix, true);
+    for await (const item of stream) {
+      const raw = item as { name?: string; size?: number; lastModified?: Date };
+      if (!raw.name) continue;
+      const lm = raw.lastModified instanceof Date ? raw.lastModified : null;
+      yield {
+        key: raw.name,
+        size: typeof raw.size === 'number' && Number.isFinite(raw.size) ? raw.size : 0,
+        lastModified: lm && !Number.isNaN(lm.getTime()) ? lm : null,
+      };
+    }
   }
 }

@@ -9,6 +9,10 @@ import {
 } from '@nodus/contracts';
 
 import {
+  FILE_OBJECT_READER,
+  type FileObjectReader,
+} from '../../../core/ports/file-object-reader.port.js';
+import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
@@ -54,6 +58,8 @@ export class VaultService {
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
     @Optional() @Inject(PROJECT_CHAT_READER) private readonly projectChat?: ProjectChatReader,
     @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
+    // #1238: скрываем в витрине «О чате» вложения, перенесённые в корзину/удалённые.
+    @Optional() @Inject(FILE_OBJECT_READER) private readonly fileReader?: FileObjectReader,
   ) {}
 
   /** Страница секции витрины + счётчики всех типов (сводка панели). */
@@ -112,8 +118,13 @@ export class VaultService {
       { kind, limit: query.limit, threadRootId: query.threadRootId ?? null },
       cursor,
     );
-    const authors = await this.authorRefs(new Set(rows.map((row) => row.authorId)));
-    const items: VaultItem[] = rows.map((row) => ({
+    const aliveIds =
+      this.fileReader && rows.length > 0
+        ? new Set((await this.fileReader.refs(rows.map((r) => r.fileId))).map((ref) => ref.id))
+        : null;
+    const visibleRows = aliveIds ? rows.filter((row) => aliveIds.has(row.fileId)) : rows;
+    const authors = await this.authorRefs(new Set(visibleRows.map((row) => row.authorId)));
+    const items: VaultItem[] = visibleRows.map((row) => ({
       type: kind,
       messageId: row.messageId,
       conversationId,

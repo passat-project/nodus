@@ -19,8 +19,9 @@ import type { NotesEntry } from './notes-flow.js';
  * просмотрщик открывался за 0 мс до ответа сети.
  */
 
-/** Является ли вложение медиакадром просмотрщика (фото или видео). */
+/** Является ли вложение медиакадром просмотрщика (фото или видео, не удалённое администратором). */
 export function isGalleryMediaAttachment(attachment: MessageAttachment): boolean {
+  if (attachment.purged) return false;
   return (
     attachment.kind === 'image' ||
     attachment.kind === 'video' ||

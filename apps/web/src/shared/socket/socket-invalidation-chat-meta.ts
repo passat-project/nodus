@@ -1,7 +1,10 @@
+import { CHAT_EVENTS } from '@nodus/contracts';
+
 import { lettersKeys } from '../api/letters-keys.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { favoriteKeys } from '../chat/favorites-api.js';
 import { stickerKeys } from '../chat/sticker-api.js';
+import { vaultKeys } from '../chat/vault-api.js';
 import { notificationsKeys } from '../notifications-keys.js';
 import type { EchoAwareBatcher } from './echo-batcher.js';
 
@@ -51,6 +54,24 @@ export function dispatchChatMetaInvalidation(
     case 'notification.read':
       batcher.push(notificationsKeys.all, 'feed');
       return true;
+    case CHAT_EVENTS.ATTACHMENTS_PURGED: {
+      // Файл удалён администратором хранилища (#1238): лента, витрина и избранное
+      // беседы перечитываются, чтобы показать заглушку «Файл удалён администратором».
+      const conversationId =
+        typeof payload.conversationId === 'string' ? payload.conversationId : null;
+      if (conversationId) {
+        batcher.push(chatKeys.messages(conversationId), 'feed');
+        batcher.push(vaultKeys.counts(conversationId), 'feed');
+        batcher.push([...vaultKeys.all, 'list', conversationId], 'feed');
+      }
+      batcher.push(favoriteKeys.all, 'feed');
+      if (Array.isArray(payload.fileIds)) {
+        for (const id of payload.fileIds) {
+          if (typeof id === 'string') batcher.push(['files', id], 'feed');
+        }
+      }
+      return true;
+    }
     default:
       return false;
   }

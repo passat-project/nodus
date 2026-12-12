@@ -1,4 +1,4 @@
-import { Download } from 'lucide-react';
+import { Download, FileX2 } from 'lucide-react';
 import type { MessageAttachment } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import {
@@ -48,6 +48,29 @@ export function AttachmentCard({
 }) {
   const surface = messageSurface(mine);
   const viewer = useViewerHost();
+  if (attachment.purged) {
+    // Файл перемещён в корзину или удалён администратором (#1238):
+    // некликабельная заглушка без 404 и без кнопки скачивания.
+    return (
+      <Attachment
+        surface="flat"
+        className="w-full cursor-default items-center gap-2 opacity-75"
+        aria-label={attachment.name}
+      >
+        <AttachmentMedia className="w-6 text-muted-foreground">
+          <FileX2 className="size-5" strokeWidth={1.75} aria-hidden />
+        </AttachmentMedia>
+        <AttachmentContent>
+          <AttachmentTitle title={attachment.name} className="line-through opacity-80">
+            {attachment.name}
+          </AttachmentTitle>
+          <AttachmentDescription className={`tabular-nums ${surface.stripText}`}>
+            {`${ui.chat.systemMessage.attachmentPurgedByAdmin} · ${formatBytes(attachment.size)}`}
+          </AttachmentDescription>
+        </AttachmentContent>
+      </Attachment>
+    );
+  }
   const isImage = attachment.kind === 'image';
   const isVideo =
     attachment.kind === 'video' ||

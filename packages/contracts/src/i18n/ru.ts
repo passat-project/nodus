@@ -127,6 +127,8 @@ export const ui = {
     sizeB: 'Б',
     sizeKb: 'КБ',
     sizeMb: 'МБ',
+    sizeGb: 'ГБ',
+    sizeTb: 'ТБ',
     errorTitle: 'Что-то пошло не так',
     errorDescription:
       'Попробуйте обновить страницу. Если ошибка повторяется — сообщите администратору.',

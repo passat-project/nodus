@@ -55,15 +55,7 @@ import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
 import { CorrespondencePortsModule } from '../correspondence/correspondence-ports.module.js';
 import { WorkflowsPortsModule } from '../workflows/workflows-ports.module.js';
 import { LetterChatController } from './letter-chat/letter-chat.controller.js';
-import {
-  LetterChatSyncRunner,
-  LetterDeletedChatHandler,
-  LetterParticipantsChatHandler,
-  LetterRegisteredChatHandler,
-  LetterRoleAccessChatHandler,
-  LetterStageChangedChatHandler,
-  LetterUpdatedChatHandler,
-} from './letter-chat/letter-chat.handlers.js';
+import { LETTER_CHAT_HANDLERS } from './letter-chat/letter-chat.handlers.js';
 import { LetterChatRepository } from './letter-chat/letter-chat.repository.js';
 import { LetterChatService } from './letter-chat/letter-chat.service.js';
 import { LetterTransitionBlockHandler } from './letter-chat/letter-transition-block.handler.js';
@@ -147,6 +139,8 @@ import {
   MessageLinksPreviewHandler,
 } from './link-previews/message-links.handler.js';
 import { SYSTEM_MESSAGE_PROVIDERS } from './system/index.js';
+import { STORAGE_CHAT_PROVIDERS } from './events/storage-vault-sync.handler.js';
+import { ChatStorageUsageContributor } from './storage-usage.provider.js';
 
 /**
  * Модуль chat (M6, #58): беседы (direct/group/каналы), сообщения, треды,
@@ -330,18 +324,15 @@ import { SYSTEM_MESSAGE_PROVIDERS } from './system/index.js';
     // Чат письма (#55, Р10): беседа type=letter, состав = адресат + участники.
     LetterChatRepository,
     LetterChatService,
-    LetterChatSyncRunner,
     // Блок перехода письма в ленте: kind='letter_transition'.
     LetterTransitionBlockService,
     LetterTransitionBlockHandler,
-    LetterRegisteredChatHandler,
-    LetterParticipantsChatHandler,
-    LetterDeletedChatHandler,
-    LetterStageChangedChatHandler,
-    LetterUpdatedChatHandler,
-    LetterRoleAccessChatHandler,
+    ...LETTER_CHAT_HANDLERS,
     // Единые системные сообщения kind='system' во всех беседах (#733, #313).
     ...SYSTEM_MESSAGE_PROVIDERS,
+    // «Хранилище» (#1238): классификация вложений/стикеров/превью + синхронизация чатов при удалении/восстановлении.
+    ChatStorageUsageContributor,
+    ...STORAGE_CHAT_PROVIDERS,
   ],
 })
 export class ChatModule {}

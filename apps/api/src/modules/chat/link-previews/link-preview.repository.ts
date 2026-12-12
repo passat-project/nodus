@@ -71,7 +71,9 @@ export class LinkPreviewRepository {
     `);
   }
 
-  /** Фиксация готового превью (или заглушки self-domain без картинки). */
+  /** Фиксация готового превью (или заглушки self-domain без картинки).
+   *  Возвращает предыдущий `image_file_id` (если заменился), чтобы сервис
+   *  отправил старую картинку в корзину (#1238 F4). */
   async upsertReady(
     normalizedUrl: string,
     data: {
@@ -80,7 +82,13 @@ export class LinkPreviewRepository {
       siteName: string | null;
       imageFileId: string | null;
     },
-  ): Promise<void> {
+  ): Promise<string | null> {
+    const prev = await this.prisma.$queryRaw<Array<{ imageFileId: string | null }>>(Prisma.sql`
+      SELECT image_file_id AS "imageFileId" FROM link_previews
+      WHERE normalized_url = ${normalizedUrl}
+      LIMIT 1
+    `);
+    const previousImageFileId = prev[0]?.imageFileId ?? null;
     await this.prisma.$executeRaw(Prisma.sql`
       INSERT INTO link_previews
         (id, normalized_url, status, title, description, site_name,
@@ -94,6 +102,40 @@ export class LinkPreviewRepository {
         fetched_at = now(), expires_at = now() + interval '24 hours',
         updated_at = now()
     `);
+    return previousImageFileId && previousImageFileId !== data.imageFileId
+      ? previousImageFileId
+      : null;
+  }
+
+  /** Просроченные записи кэша превью ссылок с картинками (для уборки #1238 F4). */
+  async findExpiredImageFileIds(): Promise<string[]> {
+    const rows = await this.prisma.$queryRaw<Array<{ imageFileId: string }>>(Prisma.sql`
+      SELECT DISTINCT image_file_id AS "imageFileId" FROM link_previews
+      WHERE image_file_id IS NOT NULL
+        AND expires_at IS NOT NULL
+        AND expires_at < now()
+    `);
+    return rows.map((r) => r.imageFileId);
+  }
+
+  /** Сбрасывает `image_file_id` у просроченных записей кэша и возвращает их старые `fileId` (#1238 F4). */
+  async clearExpiredImageFileIds(): Promise<string[]> {
+    const rows = await this.prisma.$queryRaw<Array<{ imageFileId: string }>>(Prisma.sql`
+      WITH expired AS (
+        SELECT id, image_file_id
+        FROM link_previews
+        WHERE image_file_id IS NOT NULL
+          AND expires_at IS NOT NULL
+          AND expires_at < now()
+        FOR UPDATE
+      )
+      UPDATE link_previews lp
+      SET image_file_id = NULL, updated_at = now()
+      FROM expired
+      WHERE lp.id = expired.id
+      RETURNING expired.image_file_id AS "imageFileId"
+    `);
+    return [...new Set(rows.map((r) => r.imageFileId))];
   }
 
   /** Отрицательный кэш (сетевая ошибка/бот-блокировка/таймаут — час). */
