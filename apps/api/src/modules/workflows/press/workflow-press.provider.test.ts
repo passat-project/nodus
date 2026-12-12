@@ -9,27 +9,34 @@ import type { PressRoundsService } from './press-rounds.service.js';
 import type { PressService } from './press.service.js';
 import { WorkflowPressProvider } from './workflow-press.provider.js';
 
-describe('PressRepository.findLatestCompletedStagesBatch и WorkflowPressProvider.openRoundStatesBatch (#1441)', () => {
-  it('возвращает последний завершённый этап для каждой записи и пустую карту на пустом входе', async () => {
+describe('PressRepository.findLatestCompletedStagesBatch и WorkflowPressProvider.openRoundStatesBatch (#1441, #1440)', () => {
+  it('возвращает последний завершённый этап и флаг участия актора для каждой записи', async () => {
     const findMany = vi.fn().mockResolvedValue([
-      { entityId: 'task-1', stageId: 'st-latest' },
-      { entityId: 'task-1', stageId: 'st-older' },
-      { entityId: 'task-2', stageId: 'st-2' },
+      { entityId: 'task-1', stageId: 'st-latest', entries: [{ id: 'e-1' }] },
+      { entityId: 'task-1', stageId: 'st-older', entries: [] },
+      { entityId: 'task-2', stageId: 'st-2', entries: [] },
     ]);
     const prisma = { pressRound: { findMany } } as unknown as PrismaService;
     const repo = new PressRepository(prisma);
 
-    expect(await repo.findLatestCompletedStagesBatch(undefined, 'task', [])).toEqual(new Map());
+    expect(await repo.findLatestCompletedStagesBatch(undefined, 'task', [], 'u-1')).toEqual(
+      new Map(),
+    );
     expect(findMany).not.toHaveBeenCalled();
 
-    const map = await repo.findLatestCompletedStagesBatch(undefined, 'task', ['task-1', 'task-2']);
+    const map = await repo.findLatestCompletedStagesBatch(
+      undefined,
+      'task',
+      ['task-1', 'task-2'],
+      'u-1',
+    );
     expect(findMany).toHaveBeenCalledTimes(1);
-    expect(map.get('task-1')).toBe('st-latest');
-    expect(map.get('task-2')).toBe('st-2');
+    expect(map.get('task-1')).toEqual({ stageId: 'st-latest', actorParticipant: true });
+    expect(map.get('task-2')).toEqual({ stageId: 'st-2', actorParticipant: false });
     expect(map.size).toBe(2);
   });
 
-  it('включает completedStageId и для открытых раундов, и для задач только с завершённым раундом', async () => {
+  it('включает completedStageId и inOpenPress для открытых и завершённых раундов', async () => {
     const openRound = {
       id: 'round-1',
       entityKind: 'task',
@@ -57,8 +64,8 @@ describe('PressRepository.findLatestCompletedStagesBatch и WorkflowPressProvide
       findOpenRoundsBatch: vi.fn().mockResolvedValue([openRound]),
       findLatestCompletedStagesBatch: vi.fn().mockResolvedValue(
         new Map([
-          ['task-open', 'st-prev'],
-          ['task-completed-only', 'st-review'],
+          ['task-open', { stageId: 'st-prev', actorParticipant: false }],
+          ['task-completed-only', { stageId: 'st-review', actorParticipant: true }],
         ]),
       ),
     } as unknown as PressRepository;
@@ -80,12 +87,15 @@ describe('PressRepository.findLatestCompletedStagesBatch и WorkflowPressProvide
     );
 
     expect(states.get('task-open')?.hasOpenRound).toBe(true);
+    expect(states.get('task-open')?.inOpenPress).toBe(true);
     expect(states.get('task-open')?.completedStageId).toBe('st-prev');
     expect(states.get('task-open')?.submittableTransitionIds.has('tr-press')).toBe(true);
 
     const completedOnly = states.get('task-completed-only');
     expect(completedOnly?.hasOpenRound).toBe(false);
     expect(completedOnly?.openRound).toBeNull();
+    expect(completedOnly?.inOpenPress).toBe(false);
     expect(completedOnly?.completedStageId).toBe('st-review');
+    expect(completedOnly?.completedStageActorParticipant).toBe(true);
   });
 });

@@ -3,6 +3,7 @@ import type { LoadedWorkflow } from '../workflow.repository.js';
 import {
   evaluateValidators,
   passesConditions,
+  type AsyncConditionPass,
   type AsyncValidatorReason,
   type TargetContext,
 } from '../transition-rules.js';
@@ -17,14 +18,17 @@ type Subject = WorkflowActorSubject & { permissions: readonly string[] };
  * условие «кто видит» непустое и у кнопки нет обязательных разделов окна
  * (иначе пропуск потерял бы обязательный комментарий/файл). Служебная/
  * несколько/без условий — не утверждающий (консервативно; публикация даст
- * warning `approver_rule_unresolvable`). `validatorReason` (#635) — живые
- * причины проверок records/formula: непройденная проверка целевой кнопки
- * не делает актора утверждающим; без причин матрица прежняя (чистые вызовы).
+ * warning `approver_rule_unresolvable`). `validatorReason` и `conditionsPass`
+ * (#635, #1440) — живые ответы асинхронных правил `records`/`formula`:
+ * непройденная проверка целевой кнопки не делает актора утверждающим, а
+ * истинное условие `records`/`formula` на кнопке утверждения учитывается так же,
+ * как в `available`.
  */
 export function approverContext(
   workflow: LoadedWorkflow,
   subject: Subject,
   validatorReason?: AsyncValidatorReason,
+  conditionsPass?: AsyncConditionPass,
 ): TargetContext {
   return {
     isActorApprover: (stageId) => {
@@ -37,10 +41,14 @@ export function approverContext(
       if (primary.rules.conditions.length === 0) return false;
       if (windowOf(primary.form, primary.rules).required.length > 0) return false;
       if (
-        !passesConditions(primary.rules, {
-          ...subject,
-          bypassConditions: false,
-        })
+        !passesConditions(
+          primary.rules,
+          {
+            ...subject,
+            bypassConditions: false,
+          },
+          conditionsPass,
+        )
       ) {
         return false;
       }

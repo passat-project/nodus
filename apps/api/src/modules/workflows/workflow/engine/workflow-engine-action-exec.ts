@@ -21,7 +21,7 @@ import { evaluateValidators, type TransitionDef } from '../transition-rules.js';
 import type { LoadedWorkflow, StageRow, WorkflowRepository } from '../workflow.repository.js';
 import type { WorkflowEntityRegistry } from './entity-adapter.registry.js';
 import { assertGateOverride, engineGates } from './gate-runtime.js';
-import { canShow, conditionsWithoutBypass } from './transition-availability.js';
+import { canShow, conditionsWithoutBypass, vacancyReasons } from './transition-availability.js';
 import * as exec from './transition-execution-helpers.js';
 import { runButtonSteps } from '../steps/run-button-steps.js';
 import type { WorkflowEngine } from './workflow-engine.js';
@@ -119,8 +119,6 @@ export async function executeWorkflowAction(
   exec.assertFormAllowed(asTransition, opts.form, false, extraAllowedStepIds);
   const applied = await exec.applyWindowForm(
     adapter,
-    deps.subjectWithPermissions,
-    category,
     tx,
     entityId,
     actor,
@@ -128,7 +126,10 @@ export async function executeWorkflowAction(
     opts.form,
     subject.facts,
   );
-  const subjectAfter = await deps.subjectWithPermissions(tx, entityId, category, actor);
+  // Перечитываем субъект только если окно реально внесло изменения (#1440).
+  const subjectAfter = exec.hasApplied(applied)
+    ? await deps.subjectWithPermissions(tx, entityId, category, actor)
+    : subject;
   const liveGates = await engineGates(
     deps.conditions,
     tx,
@@ -139,11 +140,11 @@ export async function executeWorkflowAction(
     actor,
     true,
   );
-  const gateReasons = evaluateValidators(
-    action.rules,
-    subjectAfter.facts,
-    liveGates.validatorReason,
-  );
+  // Вакансия решающего проверяется на действиях так же, как на переходах (#1440).
+  const gateReasons = [
+    ...evaluateValidators(action.rules, subjectAfter.facts, liveGates.validatorReason),
+    ...vacancyReasons(action, subject, conditionGates.conditionsPass),
+  ];
   if (gateReasons.length > 0) {
     assertGateOverride(
       gateReasons,

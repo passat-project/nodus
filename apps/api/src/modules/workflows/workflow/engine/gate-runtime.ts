@@ -138,8 +138,15 @@ export async function precomputeGates(args: {
     ...(conditionsPass ? { conditionsPass } : {}),
     ...(validatorReason ? { validatorReason } : {}),
     canOverrideOf: (validators, blockedBy) =>
-      overrideAllowed(blockedBy, failedValidatorsOf(validators, validatorReason), subject, actor.id)
-        .allowed,
+      // При пустом blockedBy политику проверок не спрашиваем: возвращаем базовое право обхода (#1440).
+      blockedBy.length === 0
+        ? subject.canOverrideGates
+        : overrideAllowed(
+            blockedBy,
+            failedValidatorsOf(validators, validatorReason),
+            subject,
+            actor.id,
+          ).allowed,
   };
 }
 

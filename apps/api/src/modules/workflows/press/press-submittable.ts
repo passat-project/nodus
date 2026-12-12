@@ -22,6 +22,22 @@ export interface OpenRoundSummary {
 }
 
 /**
+ * Проверяет, является ли актор действующим участником раунда сбора
+ * (`waiting | pressed | returned`) для условия `press_participant` (#464, #1440).
+ */
+export function isActivePressParticipant(
+  round: Pick<OpenRoundLike, 'entries'> | null | undefined,
+  actorId: string,
+): boolean {
+  if (!round) return false;
+  return round.entries.some(
+    (entry) =>
+      entry.userId === actorId &&
+      (entry.state === 'waiting' || entry.state === 'pressed' || entry.state === 'returned'),
+  );
+}
+
+/**
  * Вычисляет множество id коллективных кнопок, которые актор вправе нажать прямо
  * сейчас в указанном открытом раунде (учитывает `order === 'sequential'`, #434/#PERF-01).
  */

@@ -162,11 +162,12 @@ export class WorkflowEngine implements WorkflowEnginePort {
     await adapter.lock(tx, entityId);
     const subject0 = await this.subjectWithPermissions(tx, entityId, category, actor);
     const workflow = await this.workflows.load(subject0.workflowId, tx);
-    // Матрица «актор — утверждающий» в execute без живых причин проверок
-    // (#635): до окна они не вычислены — сознательно не подаём (как было).
-    const targetCtx = approverContext(workflow, subject0);
     // Условия records/formula (#635) — ДО окна, по состоянию до него (как
-    // условия «кто»): кнопку с ложным условием актор даже не выбирает.
+    // условия «кто»). Если в маршруте есть `route_if: approver_is_actor`, сразу
+    // вычисляем и валидаторы, чтобы `approverContext` совпадал с `available` (#1440).
+    const hasApproverRoute = workflow.transitions.some((t) =>
+      t.rules.steps.some((step) => step.kind === 'route_if' && step.when === 'approver_is_actor'),
+    );
     const conditionGates = await engineGates(
       this.conditions,
       tx,
@@ -175,7 +176,13 @@ export class WorkflowEngine implements WorkflowEnginePort {
       entityId,
       category,
       actor,
-      false,
+      hasApproverRoute,
+    );
+    const targetCtx = approverContext(
+      workflow,
+      subject0,
+      conditionGates.validatorReason,
+      conditionGates.conditionsPass,
     );
     const candidates = outgoingTransitions(
       workflow.transitions,
@@ -238,8 +245,6 @@ export class WorkflowEngine implements WorkflowEnginePort {
     if ('transitionId' in choice) exec.assertCollectivePress(picked, subject0, opts);
     const applied = await exec.applyWindowForm(
       adapter,
-      this.subjectWithPermissions.bind(this),
-      category,
       tx,
       entityId,
       actor,
@@ -250,41 +255,51 @@ export class WorkflowEngine implements WorkflowEnginePort {
       // Перевод шагом/правилом (#634): окно пишется от имени системы.
       opts.automation !== undefined,
     );
-    // Гейты видят факты после окна; условия «кто» — по состоянию до окна.
+    // Гейты видят факты после окна; условия «кто» и вакансии — по состоянию до окна (#1440).
     const subject1 = exec.hasApplied(applied)
       ? await this.subjectWithPermissions(tx, entityId, category, actor)
       : subject0;
-    // Роли/права — до окна (окно не делает актора утверждающим), факты — после.
-    const targetCtx1 = approverContext(workflow, {
-      ...subject1,
-      roles: subject0.roles,
-      permissions: subject0.permissions,
-      // Решающие (#433): состояние ДО окна — окно не делает актора решающим
-      // и не снимает вакансию.
-      deciderFacts: subject0.deciderFacts,
-      vacantDeciderTransitionIds: subject0.vacantDeciderTransitionIds,
-    });
+    // Причины records/formula (#635) — ПОСЛЕ окна по живым данным: окно могло
+    // закрыть условие (итог, время, поля). Если окно ничего не меняло и
+    // валидаторы уже были посчитаны до окна — переиспользуем `conditionGates`.
+    const liveGates =
+      exec.hasApplied(applied) || !hasApproverRoute
+        ? await engineGates(
+            this.conditions,
+            tx,
+            workflow,
+            subject1,
+            entityId,
+            category,
+            actor,
+            true,
+          )
+        : conditionGates;
+    // Роли/права — до окна (окно не делает актора утверждающим), факты и живые
+    // валидаторы — после, чтобы `execute` совпадал с `available` (#1440).
+    const targetCtx1 = approverContext(
+      workflow,
+      {
+        ...subject1,
+        roles: subject0.roles,
+        permissions: subject0.permissions,
+        // Решающие (#433): состояние ДО окна — окно не делает актора решающим
+        // и не снимает вакансию.
+        deciderFacts: subject0.deciderFacts,
+        vacantDeciderTransitionIds: subject0.vacantDeciderTransitionIds,
+      },
+      liveGates.validatorReason,
+      conditionGates.conditionsPass,
+    );
     // Выбранная кнопка — первой: DnD предпочёл кандидата без обязательного
     // окна, и гейты не должны «переиграть» выбор на другую кнопку.
     const ordered = [picked, ...candidates.filter((t) => t.id !== picked.id)];
-    // Причины records/formula (#635) — ПОСЛЕ окна по живым данным: окно могло
-    // закрыть условие (итог, время, поля). Свежий рантайм — кэш выбора
-    // рантайма до окна протух после записи окна.
-    const liveGates = await engineGates(
-      this.conditions,
-      tx,
-      workflow,
-      subject1,
-      entityId,
-      category,
-      actor,
-      true,
-    );
     const scored = ordered.map((t) => ({
       t,
       reasons: [
         ...evaluateValidators(t.rules, subject1.facts, liveGates.validatorReason),
-        ...vacancyReasons(t, subject1, conditionGates.conditionsPass),
+        // Вакансия решающего оценивается по состоянию ДО окна (`subject0`, #1440).
+        ...vacancyReasons(t, subject0, conditionGates.conditionsPass),
       ],
     }));
     const pick = scored.find((s) => s.reasons.length === 0) ?? scored[0]!;
