@@ -4,8 +4,11 @@ import type { NotificationSnapshot } from '@nodus/contracts';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { isUserActive } from '../../../shared/attention/attention-store.js';
 import { isModalLayerOpen } from '../../../shared/attention/modal-layers.js';
-import { getOpenConversation } from '../../../shared/chat/open-conversation.js';
-import { getOpenThread } from '../../../shared/chat/open-thread.js';
+import {
+  getOpenConversation,
+  isOpenConversationAtBottom,
+} from '../../../shared/chat/open-conversation.js';
+import { getOpenThread, isOpenThreadAtBottom } from '../../../shared/chat/open-thread.js';
 
 /**
  * Тост-контур уведомлений (#100, вердикты 30.09): стак личного (каждое
@@ -97,8 +100,12 @@ export function shouldToast(
   ctx: {
     viewerId: string | null;
     openConversationId: string | null;
+    /** Находится ли открытая беседа в зоне автодогона у низа (#1460; дефолт true). */
+    openConversationAtBottom?: boolean;
     /** Открытое окно треда (#1072): область тишины ответа в треде. */
     openThread: { conversationId: string; threadRootId: string } | null;
+    /** Находится ли открытый тред у низа ленты (#1460; дефолт true). */
+    openThreadAtBottom?: boolean;
     muted: ReadonlySet<string>;
     snoozed: ReadonlySet<string>;
     dnd: { enabled: boolean; start: string; end: string };
@@ -132,8 +139,10 @@ export function shouldToast(
       snapshot.threadRootId !== null
         ? ctx.openThread !== null &&
           ctx.openThread.conversationId === snapshot.conversationId &&
-          ctx.openThread.threadRootId === snapshot.threadRootId
-        : ctx.openConversationId === snapshot.conversationId;
+          ctx.openThread.threadRootId === snapshot.threadRootId &&
+          (ctx.openThreadAtBottom ?? true)
+        : ctx.openConversationId === snapshot.conversationId &&
+          (ctx.openConversationAtBottom ?? true);
     if (looking) return null;
   }
   return snapshot.priority === 'medium' ? 'actions' : 'personal';
@@ -148,16 +157,25 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
 
   push: (snapshot, attempt) => {
     const state = get();
+    const openConversationId = getOpenConversation();
+    const openThread = getOpenThread();
+    const userActive = isUserActive() && !isModalLayerOpen();
+    const openConversationAtBottom = openConversationId
+      ? isOpenConversationAtBottom(openConversationId)
+      : true;
+    const openThreadAtBottom = openThread ? isOpenThreadAtBottom(openThread) : true;
     const lane = shouldToast(snapshot, attempt, {
       viewerId: useAuthStore.getState().user?.id ?? null,
-      openConversationId: getOpenConversation(),
-      openThread: getOpenThread(),
+      openConversationId,
+      openConversationAtBottom,
+      openThread,
+      openThreadAtBottom,
       muted: state.mutedConversations,
       snoozed: state.snoozedConversations,
       dnd: state.dnd,
       // Модальный слой (#809): пользователь в окне/просмотрщике — чат под ним
       // не «активно просматриваемый», тост обязан прийти.
-      userActive: isUserActive() && !isModalLayerOpen(),
+      userActive,
       now: new Date(),
     });
     if (lane === null) return;
@@ -165,12 +183,22 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
       set({ actions: { count: state.actions.count + 1, latest: snapshot } });
       return;
     }
-    // B7: тот же автор в том же чате ≤60 с — «+1», новый тост не плодится.
+    // B7 + #1460: тот же чат ≤60 с ИЛИ пользователь активно в этом же чате наверху —
+    // «+1», новый тост не плодится.
+    const inActiveChat =
+      userActive &&
+      snapshot.conversationId !== null &&
+      (snapshot.threadRootId !== null
+        ? openThread !== null &&
+          openThread.conversationId === snapshot.conversationId &&
+          openThread.threadRootId === snapshot.threadRootId &&
+          !openThreadAtBottom
+        : openConversationId === snapshot.conversationId && !openConversationAtBottom);
     const key = `${snapshot.conversationId ?? snapshot.sourceId}:${snapshot.priority === 'urgent' ? snapshot.messageId : (snapshot.preview ?? '')}:${(snapshot as { kind?: string }).kind ?? ''}:${attempt}`;
     const stackKey = `${snapshot.conversationId ?? snapshot.sourceId}:${snapshot.priority === 'urgent' ? 'urgent' : 'personal'}`;
     const now = Date.now();
     const existing = state.personal.find(
-      (t) => stackKeyOf(t) === stackKey && now - t.addedAt < STACK_WINDOW_MS,
+      (t) => stackKeyOf(t) === stackKey && (inActiveChat || now - t.addedAt < STACK_WINDOW_MS),
     );
     if (existing && snapshot.priority !== 'urgent') {
       // #1032: «+1» сохраняет первый текст только для НОВЫХ сообщений чата

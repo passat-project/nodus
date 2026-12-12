@@ -11,13 +11,19 @@
 interface OpenThread {
   conversationId: string;
   threadRootId: string;
+  /** Прокручена ли лента окна треда до самого низа (зона автодогона, #1460). */
+  isAtBottom?: () => boolean;
 }
 
 const openThreadHosts: OpenThread[] = [];
 
 /** Заявить окно треда открытым (ThreadPane); возвращает release на анмаунт. */
-export function acquireOpenThread(conversationId: string, threadRootId: string): () => void {
-  const host: OpenThread = { conversationId, threadRootId };
+export function acquireOpenThread(
+  conversationId: string,
+  threadRootId: string,
+  options?: { isAtBottom?: () => boolean },
+): () => void {
+  const host: OpenThread = { conversationId, threadRootId, isAtBottom: options?.isAtBottom };
   openThreadHosts.push(host);
   return () => {
     const i = openThreadHosts.indexOf(host);
@@ -43,6 +49,29 @@ export function isOpenThreadMatch(input: {
     open.conversationId === input.conversationId &&
     open.threadRootId === input.threadRootId
   );
+}
+
+/**
+ * Открыто ли окно треда прямо у самого низа его ленты (#1460): если
+ * пользователь открутил обсуждение вверх — возвращаем `false`, чтобы
+ * приходили всплывающие уведомления о новых ответах.
+ */
+export function isOpenThreadAtBottom(input: {
+  conversationId: string;
+  threadRootId: string | null;
+}): boolean {
+  if (!isOpenThreadMatch(input)) return false;
+  for (const host of openThreadHosts) {
+    if (
+      host.conversationId === input.conversationId &&
+      host.threadRootId === input.threadRootId &&
+      host.isAtBottom &&
+      !host.isAtBottom()
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Сброс реестра (только тесты): детерминированное «ничего не открыто». */

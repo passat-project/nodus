@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   acquireOpenThread,
   getOpenThread,
+  isOpenThreadAtBottom,
   isOpenThreadMatch,
   resetOpenThreadRegistry,
 } from './open-thread.js';
@@ -39,5 +40,17 @@ describe('open-thread registry (#1072)', () => {
     expect(getOpenThread()).toMatchObject({ conversationId: CONV, threadRootId: ROOT_A });
     releaseA();
     expect(getOpenThread()).toBeNull();
+  });
+
+  it('isOpenThreadAtBottom отражает позицию скролла окна треда (#1460)', () => {
+    let atBottom = true;
+    const release = acquireOpenThread(CONV, ROOT_A, { isAtBottom: () => atBottom });
+    expect(isOpenThreadAtBottom({ conversationId: CONV, threadRootId: ROOT_A })).toBe(true);
+
+    atBottom = false;
+    expect(isOpenThreadMatch({ conversationId: CONV, threadRootId: ROOT_A })).toBe(true);
+    expect(isOpenThreadAtBottom({ conversationId: CONV, threadRootId: ROOT_A })).toBe(false);
+    expect(isOpenThreadAtBottom({ conversationId: CONV, threadRootId: ROOT_B })).toBe(false);
+    release();
   });
 });

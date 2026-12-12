@@ -135,6 +135,20 @@ export function PopupView() {
     );
   }, [data, measured]);
 
+  // Обновление попапа in-place от Rust-стека (#1460): схлопывание потока
+  // сообщений одного чата обновляет превью и бейдж `+N` без пересоздания окна.
+  useEffect(() => {
+    const win = window as { __popupUpdate?: (next: PopupData) => void };
+    win.__popupUpdate = (next: PopupData) => {
+      if (next.theme === 'dark') document.documentElement.dataset.theme = 'dark';
+      else delete document.documentElement.dataset.theme;
+      setData(next);
+    };
+    return () => {
+      delete win.__popupUpdate;
+    };
+  }, []);
+
   // Rust-арбитр угасания сигналит напрямую (мост портала сюда не инъектируется).
   // Отложенный сброс в idle ОБЯЗАН очищаться при приходе новой фазы (#880):
   // иначе 'reset' → быстрый 'start' (курсор ушёл, угасание заново) оставлял
@@ -268,8 +282,13 @@ export function PopupView() {
             <span className="flex items-center gap-1.5 pr-6">
               <span className="truncate text-[13px] leading-4 font-semibold">{data.title}</span>
               {data.urgent ? (
-                <span className="bg-warning-soft text-warning rounded px-1 py-px text-[10px] leading-3 font-medium">
+                <span className="bg-warning-soft text-warning shrink-0 rounded px-1 py-px text-[10px] leading-3 font-medium">
                   {t.urgentLabel}
+                </span>
+              ) : null}
+              {(data.count ?? 1) > 1 ? (
+                <span className="text-muted-foreground shrink-0 font-mono text-[10px] tabular-nums">
+                  +{(data.count ?? 1) - 1}
                 </span>
               ) : null}
             </span>

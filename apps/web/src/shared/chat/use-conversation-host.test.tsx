@@ -9,7 +9,9 @@ const joinConversation = vi.fn();
 const leaveConversation = vi.fn();
 vi.mock('../socket/socket-client.js', () => ({ joinConversation, leaveConversation }));
 const release = vi.fn();
-const acquireOpenConversation = vi.fn(() => release);
+const acquireOpenConversation = vi.fn<
+  (conversationId: string, options?: { isAtBottom?: () => boolean }) => () => void
+>(() => release);
 vi.mock('./open-conversation.js', () => ({ acquireOpenConversation }));
 
 const { useConversationHost } = await import('./use-conversation-host.js');
@@ -57,5 +59,20 @@ describe('useConversationHost', () => {
     visible = true;
     rerender();
     expect(acquireOpenConversation).toHaveBeenCalledTimes(2);
+  });
+
+  it('передача viewportRef прокидывает колбэк isAtBottom в реестр (#1460)', () => {
+    const viewport = document.createElement('div');
+    Object.defineProperties(viewport, {
+      scrollHeight: { value: 2000, configurable: true },
+      scrollTop: { value: 100, configurable: true },
+      clientHeight: { value: 600, configurable: true },
+    });
+    renderHook(() => useConversationHost('c1', { current: viewport }));
+    const opts = acquireOpenConversation.mock.calls[0]?.[1] as
+      { isAtBottom?: () => boolean } | undefined;
+    expect(opts?.isAtBottom?.()).toBe(false);
+    Object.defineProperty(viewport, 'scrollTop', { value: 1400, configurable: true });
+    expect(opts?.isAtBottom?.()).toBe(true);
   });
 });

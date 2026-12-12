@@ -1,14 +1,17 @@
-//! Детектор активности пользователя (фидбек владельца 08.10, модель Telegram
-//! Desktop `checkLastInput`): попапы гаснут, только если пользователь за ПК
-//! — кликнул или нажал клавишу. Движение мыши активностью НЕ считается.
+//! Детектор активности пользователя (фидбек владельца 08.10, #1460, модель
+//! Telegram Desktop `checkLastInput`): попапы гаснут, только если пользователь
+//! за ПК — кликнул, нажал клавишу или прокрутил колёсико мыши. Простое движение
+//! курсора активностью НЕ считается.
 //!
-//! Реализация: low-level хуки `WH_KEYBOARD_LL` / `WH_MOUSE_LL` — клики
-//! фильтруются по коду сообщения (`WM_*BUTTONDOWN`; движение и пассивные
-//! события отброшены). LL-хуки не требуют DLL и живут в своём потоке с
-//! message loop. Колбэк только ставит метку времени — ввод не логируется.
+//! Реализация: low-level хуки `WH_KEYBOARD_LL` / `WH_MOUSE_LL` — клики и
+//! колёсико фильтруются по коду сообщения (`WM_*BUTTONDOWN`, `WM_MOUSEWHEEL`,
+//! `WM_MOUSEHWHEEL`; движение и пассивные события отброшены). LL-хуки не
+//! требуют DLL и живут в своём потоке с message loop. Колбэк только ставит
+//! метку времени — ввод не логируется.
 //!
 //! Коды сообщений — числами (winuser.h): 0x0100 WM_KEYDOWN, 0x0104
-//! WM_SYSKEYDOWN, 0x0201/0204/0207/020B — L/R/M/X button down.
+//! WM_SYSKEYDOWN, 0x0201/0204/0207/020B — L/R/M/X button down,
+//! 0x020A WM_MOUSEWHEEL, 0x020E WM_MOUSEHWHEEL.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
@@ -55,13 +58,20 @@ fn run_hook_thread() {
     const WM_LBUTTONDOWN: usize = 0x0201;
     const WM_RBUTTONDOWN: usize = 0x0204;
     const WM_MBUTTONDOWN: usize = 0x0207;
+    const WM_MOUSEWHEEL: usize = 0x020A;
     const WM_XBUTTONDOWN: usize = 0x020B;
+    const WM_MOUSEHWHEEL: usize = 0x020E;
 
     unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-        // Только нажатия кнопок: движение (0x0200) и hover-события не считаются.
+        // Клики и колёсико мыши (#1460): движение (0x0200) и hover-события не считаются.
         if matches!(
             wparam.0,
-            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
+            WM_LBUTTONDOWN
+                | WM_RBUTTONDOWN
+                | WM_MBUTTONDOWN
+                | WM_XBUTTONDOWN
+                | WM_MOUSEWHEEL
+                | WM_MOUSEHWHEEL
         ) {
             note_input();
         }

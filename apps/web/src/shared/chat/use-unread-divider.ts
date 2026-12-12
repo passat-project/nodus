@@ -1,22 +1,65 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { ChatMessage } from '@nodus/contracts';
 
 import { effectiveReadSeq, findFirstUnreadId } from './unread-divider.js';
+import { isAtBottom } from './use-incoming-follow.js';
+
+/** Допуск нижней кромки вьюпорта (px) при проверке «сообщение ниже видимой области». */
+const BELOW_VIEWPORT_TOLERANCE_PX = 4;
 
 /**
- * Плашка «Непрочитанные сообщения» (#845).
+ * Находится ли строка `messageId` ниже видимой области вьюпорта (аналог
+ * Telegram Desktop `HistoryWidget::createUnreadBarIfBelowVisibleArea`, #1460):
+ * - пользователь обязан быть НЕ у низа ленты (`!isAtBottom`);
+ * - если строка смонтирована в DOM — её верхняя грань не выше нижней кромки
+ *   вьюпорта (вставка плашки над ней не сдвигает видимые сообщения ни на 1 px);
+ * - если строки нет в DOM (виртуализированный хвост за пределами окна) —
+ *   проверяем, что в DOM сейчас показаны только более старые сообщения.
+ */
+export function isMessageBelowViewport(
+  viewport: HTMLElement,
+  messageId: string,
+  items: readonly ChatMessage[],
+): boolean {
+  if (isAtBottom(viewport)) return false;
+  const vpBottom = viewport.getBoundingClientRect().bottom;
+  const row = viewport.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
+  if (row) {
+    return row.getBoundingClientRect().top >= vpBottom - BELOW_VIEWPORT_TOLERANCE_PX;
+  }
+  // Строка вне DOM (окно ленты #1134): убеждаемся, что она действительно
+  // новее самого нового смонтированного в DOM ряда, а не выше экрана.
+  const target = items.find((m) => m.id === messageId);
+  if (!target || target.seq <= 0) return false;
+  const mounted = viewport.querySelectorAll<HTMLElement>('[data-message-id]');
+  if (mounted.length === 0) return false;
+  const seqById = new Map(items.map((m) => [m.id, m.seq]));
+  let maxMountedSeq = 0;
+  for (const el of mounted) {
+    const id = el.dataset.messageId;
+    const seq = id ? seqById.get(id) : undefined;
+    if (seq !== undefined && seq > maxMountedSeq) maxMountedSeq = seq;
+  }
+  return maxMountedSeq > 0 && target.seq > maxMountedSeq;
+}
+
+/**
+ * Плашка «Непрочитанные сообщения» (#845, #1460).
  *
  * В ПОКОЕ плашка статична: она не двигается от прочтения, входящих и своей
  * отправки — поэтому лента не дёргается. Живая граница (первый непрочитанный
- * по максимуму серверного и локального знаков) считается постоянно, но
- * переставляется плашка ТОЛЬКО в замаскированный момент — при навигации
- * кнопкой «вниз», когда лента плавно едет и вставка/удаление строки
- * незаметны (`syncToLive`, вызывает `conversation-pane` через `flushSync`).
- * К концу анимации плашка уже стоит на новом месте, и раскладка не меняется.
+ * по максимуму серверного и локального знаков) считается постоянно, а
+ * переставляется плашка в двух безопасных случаях без скачков:
+ *  1) При навигации кнопкой «вниз» (`syncToLive`, через `flushSync`), когда
+ *     движение маскируется плавной анимацией прокрутки.
+ *  2) Заблаговременно за кадром (`createUnreadBarIfBelowVisibleArea`, #1460):
+ *     если плашки ещё нет (`dividerId === null`), пользователь прокрутил
+ *     историю вверх и новые сообщения пришли ниже видимого экрана — плашка
+ *     тихо встаёт над первым новым (0 px сдвига видимой области).
  *
  * На открытии диалога граница снимается по серверному знаку на момент маунта
  * (та же точка, что у якоря ленты): если читать нечего — плашки нет.
- * Модель-эталон: Telegram `UnreadBar` (флаг `freezed`) и его кнопка «вниз».
+ * Модель-эталон: Telegram Desktop `UnreadBar` + `createUnreadBarIfBelowVisibleArea`.
  */
 export function useUnreadDivider({
   items,
@@ -24,6 +67,8 @@ export function useUnreadDivider({
   serverReadSeq,
   localReadSeq,
   meId,
+  viewportRef,
+  enabled = true,
 }: {
   items: readonly ChatMessage[];
   /** `unreadCount` беседы: сервер — судья «есть ли что читать». */
@@ -34,6 +79,10 @@ export function useUnreadDivider({
   localReadSeq: number | null;
   /** Автор своих сообщений: они границей не бывают. */
   meId?: string;
+  /** Вьюпорт ленты для заблаговременной постановки плашки за нижним краем (#1460). */
+  viewportRef?: RefObject<HTMLElement | null>;
+  /** Выключено во время фазы якоря открытия, чтобы не мешать начальной позиции. */
+  enabled?: boolean;
 }): {
   /** id сообщения, над которым стоит плашка; null — плашки нет. */
   dividerId: string | null;
@@ -63,13 +112,28 @@ export function useUnreadDivider({
   }, [dividerId, openLiveId]);
 
   // Живая граница: обновляется постоянно, но в DOM попадает только по
-  // syncToLive — в момент, когда её перестановку скрывает анимация.
+  // syncToLive либо за нижним краем экрана, когда плашки ещё нет.
   const liveId = useMemo(() => {
     if (unreadCount <= 0) return null;
     return findFirstUnreadId(items, effectiveReadSeq(serverReadSeq, localReadSeq), meId);
   }, [items, unreadCount, serverReadSeq, localReadSeq, meId]);
   const liveRef = useRef(liveId);
   liveRef.current = liveId;
+
+  // Заблаговременная постановка плашки за нижним краем (Telegram
+  // `createUnreadBarIfBelowVisibleArea`, #1460): пока пользователь читает
+  // историю наверху и плашки нет, первое пришедшее внизу непрочитанное сразу
+  // получает плашку — без сдвига экрана (оно ниже видимой области).
+  useLayoutEffect(() => {
+    if (!enabled || dividerId !== null || liveId === null) return;
+    const viewport = viewportRef?.current;
+    if (!viewport) return;
+    if (isMessageBelowViewport(viewport, liveId, items)) {
+      seededRef.current = true;
+      setDividerId(liveId);
+    }
+  }, [enabled, dividerId, liveId, viewportRef, items]);
+
   const syncToLive = useCallback((): string | null => {
     const target = liveRef.current;
     setDividerId(target);

@@ -11,6 +11,7 @@ mod fade;
 mod fade_policy;
 mod focus;
 mod layout;
+mod popup_stack;
 mod popups;
 mod portal;
 mod reanchor;

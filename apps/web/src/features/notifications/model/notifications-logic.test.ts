@@ -135,12 +135,16 @@ describe('shouldToast (подавления B-кейсов)', () => {
     expect(shouldToast(snapshot(), 0, day)).toBe('personal');
   });
 
-  it('B6: открытый активный чат — только счётчики', () => {
+  it('B6: открытый активный чат — только счётчики; при прокрутке вверх тост приходит (#1460)', () => {
     const ctx = { ...NO_FLAGS, openConversationId: CONV };
     expect(shouldToast(snapshot(), 0, ctx)).toBeNull();
     expect(shouldToast(snapshot({ conversationId: CONV2 }), 0, ctx)).toBe('personal');
     // пользователь отошёл (нет ввода/фокуса) — тост возвращается (#770)
     expect(shouldToast(snapshot(), 0, { ...ctx, userActive: false })).toBe('personal');
+    // пользователь открутил ленту вверх — тост приходит (#1460)
+    expect(shouldToast(snapshot(), 0, { ...ctx, openConversationAtBottom: false })).toBe(
+      'personal',
+    );
   });
 
   it('B6-тред (#1072): ответ в треде гасится только открытым окном ЭТОГО треда', () => {

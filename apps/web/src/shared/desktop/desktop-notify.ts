@@ -12,8 +12,8 @@ import { isModalLayerOpen } from '../attention/modal-layers.js';
 import { withoutPatronymic } from '../lib/format.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { cachedConversation } from '../chat/chat-queries.js';
-import { getOpenConversation } from '../chat/open-conversation.js';
-import { isOpenThreadMatch } from '../chat/open-thread.js';
+import { getOpenConversation, isOpenConversationAtBottom } from '../chat/open-conversation.js';
+import { isOpenThreadAtBottom, isOpenThreadMatch } from '../chat/open-thread.js';
 import { threadNotifyAllowed } from '../chat/thread-notify-gate.js';
 import {
   desktopFlashTaskbar,
@@ -73,18 +73,27 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
     return;
   }
 
-  // Модель Telegram (фидбек 08.10) + вердикт 15.10 + модель внимания (#770):
-  // тишина, только когда пользователь ДЕЙСТВИТЕЛЬНО смотрит в эту беседу —
-  // окно на виду, в фокусе, был ввод за 30 с и беседа открыта на видимой
-  // поверхности (карточка не под другой). Отошёл/свернул — сообщение не
-  // видно, попап нужен. Попапы копятся до реакции (очередь в оболочке),
-  // бейдж считает непрочитанное.
+  // Модель Telegram (фидбек 08.10) + вердикт 15.10 + модель внимания (#770) +
+  // прокрутка вверх (#1460): тишина, только когда пользователь ДЕЙСТВИТЕЛЬНО
+  // смотрит в самый низ этой беседы/треда (зона автодогона — новое сообщение
+  // сразу на экране). Если прокрутил вверх выше зоны автодогона — попап
+  // приходит с флагом `inActiveChat: true` (оболочка схлопывает его в одно окно).
   const active = isUserActive();
-  if (active && !isModalLayerOpen() && isLookingAtMessage(conversationId, incoming.threadRootId)) {
+  const modalOpen = isModalLayerOpen();
+  const lookingAtChat = isLookingAtMessage(conversationId, incoming.threadRootId);
+  const lookingAtBottom = isLookingAtMessageBottom(conversationId, incoming.threadRootId);
+  if (active && !modalOpen && lookingAtBottom) {
     record(ids, 'looking');
     return;
   }
-  const passDetail = !active ? 'inactive' : isModalLayerOpen() ? 'overlay' : 'other_conversation';
+  const inActiveChat = active && !modalOpen && lookingAtChat && !lookingAtBottom;
+  const passDetail = !active
+    ? 'inactive'
+    : modalOpen
+      ? 'overlay'
+      : inActiveChat
+        ? 'scrolled_up'
+        : 'other_conversation';
 
   if (!urgent) {
     const flags = conversationFlags(queryClient, conversationId);
@@ -165,6 +174,7 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
       messageSeq: incoming.seq,
       urgent,
       canReply: true,
+      ...(inActiveChat ? { inActiveChat: true } : {}),
     })
       .then((delivery) => {
         record(ids, delivery === 'sent' ? 'sent' : 'rejected', delivery);
@@ -195,6 +205,15 @@ function isLookingAtMessage(conversationId: string, threadRootId: string | null)
     return isOpenThreadMatch({ conversationId, threadRootId });
   }
   return getOpenConversation() === conversationId;
+}
+
+/** Находится ли читатель у самого низа открытой беседы/треда (#1460):
+ *  только у низа автодогон показывает новое сообщение и даёт тишину. */
+function isLookingAtMessageBottom(conversationId: string, threadRootId: string | null): boolean {
+  if (threadRootId !== null) {
+    return isOpenThreadAtBottom({ conversationId, threadRootId });
+  }
+  return isOpenConversationAtBottom(conversationId);
 }
 
 function record(

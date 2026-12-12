@@ -4,6 +4,7 @@ import { act, renderHook } from '@testing-library/react';
 import type { ChatMessage } from '@nodus/contracts';
 
 import { useUnreadDivider } from './use-unread-divider.js';
+import type { RefObject } from 'react';
 
 /**
  * Плашка «Непрочитанные сообщения» (#845): в покое статична (прочтение,
@@ -150,5 +151,117 @@ describe('useUnreadDivider', () => {
     });
     expect(result.current.openReadSeq).toBe(1);
     expect(result.current.dividerId).toBe('m-2'); // плашка ещё не двигалась
+  });
+
+  it('заблаговременная постановка плашки за нижним краем при прокрутке вверх (#1460)', () => {
+    const viewport = document.createElement('div');
+    // Прокручено вверх: scrollHeight=2000, scrollTop=400, clientHeight=600 (до низа 1000px > 32px).
+    Object.defineProperties(viewport, {
+      scrollHeight: { value: 2000, configurable: true },
+      scrollTop: { value: 400, configurable: true },
+      clientHeight: { value: 600, configurable: true },
+    });
+    viewport.getBoundingClientRect = () =>
+      ({ top: 0, bottom: 600, left: 0, right: 400, width: 400, height: 600 }) as DOMRect;
+    const row2 = document.createElement('div');
+    row2.dataset.messageId = 'm-2';
+    // Строка ниже нижней кромки вьюпорта (top 650 >= bottom 600).
+    row2.getBoundingClientRect = () =>
+      ({ top: 650, bottom: 700, left: 0, right: 400, width: 400, height: 50 }) as DOMRect;
+    viewport.appendChild(row2);
+    const viewportRef: RefObject<HTMLElement | null> = { current: viewport };
+
+    const { result, rerender } = renderHook(
+      (props: Props) => useUnreadDivider({ ...props, meId: ME, viewportRef }),
+      {
+        initialProps: {
+          items: [msg(1)],
+          unreadCount: 0,
+          serverReadSeq: 1,
+          localReadSeq: null,
+        },
+      },
+    );
+    expect(result.current.dividerId).toBeNull();
+
+    // Пришло новое сообщение ниже видимой области — плашка сразу ставится на него.
+    rerender({
+      items: [msg(1), msg(2)],
+      unreadCount: 1,
+      serverReadSeq: 1,
+      localReadSeq: null,
+    });
+    expect(result.current.dividerId).toBe('m-2');
+  });
+
+  it('виртуализированный хвост вне DOM тоже получает плашку при прокрутке вверх (#1460)', () => {
+    const viewport = document.createElement('div');
+    Object.defineProperties(viewport, {
+      scrollHeight: { value: 3000, configurable: true },
+      scrollTop: { value: 100, configurable: true },
+      clientHeight: { value: 600, configurable: true },
+    });
+    viewport.getBoundingClientRect = () =>
+      ({ top: 0, bottom: 600, left: 0, right: 400, width: 400, height: 600 }) as DOMRect;
+    // В DOM смонтирован только старый ряд m-1 (m-2 за пределами окна ленты ниже).
+    const row1 = document.createElement('div');
+    row1.dataset.messageId = 'm-1';
+    viewport.appendChild(row1);
+    const viewportRef: RefObject<HTMLElement | null> = { current: viewport };
+
+    const { result, rerender } = renderHook(
+      (props: Props) => useUnreadDivider({ ...props, meId: ME, viewportRef }),
+      {
+        initialProps: {
+          items: [msg(1)],
+          unreadCount: 0,
+          serverReadSeq: 1,
+          localReadSeq: null,
+        },
+      },
+    );
+    rerender({
+      items: [msg(1), msg(2)],
+      unreadCount: 1,
+      serverReadSeq: 1,
+      localReadSeq: null,
+    });
+    expect(result.current.dividerId).toBe('m-2');
+  });
+
+  it('если пользователь у низа или строка видна — плашка не появляется в покое (#845/#1460)', () => {
+    const viewport = document.createElement('div');
+    Object.defineProperties(viewport, {
+      scrollHeight: { value: 600, configurable: true },
+      scrollTop: { value: 0, configurable: true },
+      clientHeight: { value: 600, configurable: true },
+    });
+    viewport.getBoundingClientRect = () =>
+      ({ top: 0, bottom: 600, left: 0, right: 400, width: 400, height: 600 }) as DOMRect;
+    const row2 = document.createElement('div');
+    row2.dataset.messageId = 'm-2';
+    row2.getBoundingClientRect = () =>
+      ({ top: 500, bottom: 550, left: 0, right: 400, width: 400, height: 50 }) as DOMRect;
+    viewport.appendChild(row2);
+    const viewportRef: RefObject<HTMLElement | null> = { current: viewport };
+
+    const { result, rerender } = renderHook(
+      (props: Props) => useUnreadDivider({ ...props, meId: ME, viewportRef }),
+      {
+        initialProps: {
+          items: [msg(1)],
+          unreadCount: 0,
+          serverReadSeq: 1,
+          localReadSeq: null,
+        },
+      },
+    );
+    rerender({
+      items: [msg(1), msg(2)],
+      unreadCount: 1,
+      serverReadSeq: 1,
+      localReadSeq: null,
+    });
+    expect(result.current.dividerId).toBeNull();
   });
 });

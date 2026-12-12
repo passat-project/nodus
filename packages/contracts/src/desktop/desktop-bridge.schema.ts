@@ -88,6 +88,9 @@ export const popupPayloadSchema = z
     urgent: z.boolean(),
     /** Разрешён ли быстрый ответ из попапа (только личные/групповые беседы). */
     canReply: z.boolean(),
+    /** Пользователь активно находится в этой же беседе (открутил ленту вверх):
+     *  оболочка всегда схлопывает повторные сообщения беседы в один попап (#1460). */
+    inActiveChat: z.boolean().optional(),
   })
   .refine(
     (p) => [p.conversationId, p.letterId, p.taskId, p.projectId].filter(Boolean).length === 1,

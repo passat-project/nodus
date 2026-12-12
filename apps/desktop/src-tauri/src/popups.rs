@@ -54,7 +54,7 @@ pub(crate) struct ActivePopup {
     pub(crate) counter: u64,
     /// Ключ гашения источника: conversationId беседы ИЛИ letterId письма
     /// (#618) — портал гасит попапы по открытии источника (Telegram).
-    dismiss_key: String,
+    pub(crate) dismiss_key: String,
     /// Срочное (#867, ADR-0019 «urgent — до реакции»): не угасает по таймеру
     /// активности и не вытесняется обычными попапами — висит до реакции.
     pub(crate) urgent: bool,
@@ -63,6 +63,11 @@ pub(crate) struct ActivePopup {
     pub(crate) popup_id: String,
     /// seq сообщения-причины (#771): гашение по watermark прочтения.
     pub(crate) message_seq: Option<u64>,
+    /// Сколько сообщений схлопнулось в этот попап (#1460; в UI — бейдж `+N`).
+    pub(crate) count: u32,
+    /// Момент последнего сообщения в этом попапе (мс, `activity::monotonic_ms`)
+    /// — база окна схлопывания одного потока (`COLLAPSE_WINDOW_MS`, #1460).
+    pub(crate) last_message_ms: u64,
     /// Фактическая высота окна (логические px): мини-UI измерил контент и
     /// прислал `popup_set_height`. Стек раскладывается по ЭТИМ высотам —
     /// никаких захардкоженных «88/124», которые разъезжаются с ui-scale.
@@ -86,7 +91,7 @@ pub(crate) struct ActivePopup {
     pub(crate) hwnd: isize,
     /// Payload для pull-модели: окно забирает данные само после загрузки
     /// (push-событие проигрывало бы гонку со скоростью монтирования React).
-    payload: serde_json::Value,
+    pub(crate) payload: serde_json::Value,
 }
 
 /// Стек попапов: слоты 0..3 от право-низа вверх + очередь переполнения.
@@ -116,12 +121,12 @@ pub(crate) struct PopupStack {
 }
 
 impl PopupStack {
-    fn free_slot(&self) -> Option<u32> {
+    pub(crate) fn free_slot(&self) -> Option<u32> {
         (0..MAX_STACK).find(|k| !self.active.iter().any(|p| p.slot == *k))
     }
     /// Старейший попап без hover/поля ответа — кандидат на вытеснение.
     /// Срочные не вытесняются (#880): висят до реакции, обычные их не сдвигают.
-    fn eviction_victim(&self) -> Option<String> {
+    pub(crate) fn eviction_victim(&self) -> Option<String> {
         self.active
             .iter()
             .filter(|p| !p.hover && !p.replying && !p.urgent)
@@ -130,7 +135,7 @@ impl PopupStack {
     }
     /// Дедуп повторов (#880): попап с этим id уже висит или в очереди —
     /// второе окно не создаём (повтор срочного лишь мигает таскбаром).
-    fn contains_id(&self, id: &str) -> bool {
+    pub(crate) fn contains_id(&self, id: &str) -> bool {
         self.active.iter().any(|p| p.popup_id == id) || self.pending.iter().any(|p| p.id == id)
     }
     /// Первый показ этого label? Помечает показ, true — окно надо показать
@@ -156,8 +161,12 @@ impl PopupStack {
 
 /// Payload попапа в JSON для pull-модели: тема прикладывается здесь же —
 /// мини-UI применяет её ДО рендера карточки, видимые кадры всегда в теме
-/// портала (#305).
-fn payload_to_json(payload: &PopupPayload, theme: &str) -> serde_json::Value {
+/// портала (#305). `count` — число схлопнутых сообщений (#1460).
+pub(crate) fn payload_to_json(
+    payload: &PopupPayload,
+    theme: &str,
+    count: u32,
+) -> serde_json::Value {
     serde_json::json!({
         "id": payload.id,
         "conversationId": payload.conversation_id,
@@ -172,11 +181,31 @@ fn payload_to_json(payload: &PopupPayload, theme: &str) -> serde_json::Value {
         "messageSeq": payload.message_seq,
         "urgent": payload.urgent,
         "canReply": payload.can_reply,
+        "count": count,
         // Длительность таяния — из того же конфига, что и таймер закрытия
         // Rust (#998): CSS мини-UI не держит вторую константу.
         "fadeMs": crate::fade::fade_ms(),
         "theme": theme,
     })
+}
+
+/// Обновляет уже существующее окно попапа in-place без пересоздания WebView2 (#1460).
+/// Если окно ещё не смонтировано, оно всё равно получит свежий `payload` из pull-модели
+/// (`popup_get_data`), поэтому потерь при гонке с маунтом нет.
+fn push_in_place_update(app: &AppHandle, update: &crate::popup_stack::PopupInPlaceUpdate) {
+    let Some(win) = app.get_webview_window(&update.label) else {
+        return;
+    };
+    if let Ok(raw) = serde_json::to_string(&update.payload_json) {
+        let json = raw
+            .replace('\u{2028}', "\\u2028")
+            .replace('\u{2029}', "\\u2029");
+        let js = format!("window.__popupUpdate&&window.__popupUpdate({json})");
+        let _ = win.eval(js.as_str());
+    }
+    if update.reset_fade {
+        let _ = win.eval("window.__popupFade&&window.__popupFade('reset')");
+    }
 }
 
 pub(crate) fn stack(app: &AppHandle) -> std::sync::MutexGuard<'_, PopupStack> {
@@ -189,69 +218,57 @@ pub(crate) fn show(app: &AppHandle, payload: crate::bridge::PopupPayload) {
     // Диагностика (#811): каждый шаг жизни попапа — в лог оболочки
     // (%LOCALAPPDATA%\by.nodus.desktop\logs\nodus-desktop.log). Только метки
     // окон/слоты/очередь — без текста сообщения и имени автора.
-    let payload_json = payload_to_json(&payload, bridge::ui_theme());
     let dismiss_key = payload.dismiss_key().to_string();
-    let urgent = payload.urgent;
-    let popup_id = payload.id.clone();
-    let message_seq = payload.message_seq;
     log::info!(
         "popups::show: id={} dismissKey={} urgent={}",
         payload.id,
         dismiss_key,
         payload.urgent
     );
-    let (label, slot) = {
+    let placement = {
         let mut s = stack(app);
-        // Дедуп повторов (#880): попап с тем же id уже висит или в очереди —
-        // второе окно не создаём. Повтор срочного лишь мигает таскбаром (веб
-        // зовёт flash отдельно); закрытый без реакции попап повтор вернёт.
-        if s.contains_id(&popup_id) {
-            log::info!("popups::show: id={popup_id} уже в стеке/очереди — дедуп, без дубля");
+        crate::popup_stack::place_popup(
+            &mut s,
+            payload,
+            bridge::ui_theme(),
+            activity::monotonic_ms(),
+        )
+    };
+    let (label, slot) = match placement {
+        crate::popup_stack::StackPlacement::Duplicate => {
+            log::info!("popups::show: id уже в стеке/очереди — дедуп, без дубля");
             return;
         }
-        // Полный стек: новое вытесняет старейший спокойный (очередь-сдвиг);
-        // сплошь hover/печать — уходим в очередь, докат при закрытии.
-        if s.free_slot().is_none() {
-            match s.eviction_victim() {
-                Some(victim) => {
-                    log::info!("popups::show: вытеснение {} (стек полон)", victim);
-                    if let Some(w) = app.get_webview_window(&victim) {
-                        let _ = w.close();
-                    }
-                    s.active.retain(|p| p.label != victim);
-                }
-                None => {
-                    s.pending.push_back(payload);
-                    log::info!(
-                        "popups::show: стек занят активным пользователем — попап в очереди (pending={})",
-                        s.pending.len()
-                    );
-                    return;
+        crate::popup_stack::StackPlacement::UpdatedInPlace(update) => {
+            log::info!(
+                "popups::show: схлопнут in-place в {} (reset_fade={})",
+                update.label,
+                update.reset_fade
+            );
+            push_in_place_update(app, &update);
+            return;
+        }
+        crate::popup_stack::StackPlacement::Queued => {
+            log::info!("popups::show: стек занят активным пользователем — попап в очереди");
+            return;
+        }
+        crate::popup_stack::StackPlacement::CreateNew {
+            label,
+            slot,
+            close_label,
+            absorbed_update,
+        } => {
+            if let Some(victim) = close_label {
+                log::info!("popups::show: освобождение слота, закрываем {}", victim);
+                if let Some(w) = app.get_webview_window(&victim) {
+                    let _ = w.close();
                 }
             }
+            if let Some(update) = absorbed_update {
+                push_in_place_update(app, &update);
+            }
+            (label, slot)
         }
-        let slot = s.free_slot().expect("освободили слот выше");
-        s.counter += 1;
-        let counter = s.counter;
-        let label = format!("popup-{counter}");
-        s.active.push(ActivePopup {
-            label: label.clone(),
-            slot,
-            counter,
-            dismiss_key,
-            urgent,
-            popup_id,
-            message_seq,
-            fade: FadePolicy::new(activity::monotonic_ms()),
-            height: POPUP_H,
-            hover: false,
-            replying: false,
-            shown: false,
-            activated_from: None,
-            hwnd: 0,
-            payload: payload_json,
-        });
-        (label, slot)
     };
     // Окно рождается сразу в правом нижнем углу (позиция билдера) — системный
     // каскад в левом верхнем углу не показывается даже при неудачной
@@ -901,6 +918,7 @@ mod tests {
             urgent: false,
             can_reply: true,
             message_seq: None,
+            in_active_chat: None,
         }
     }
 
@@ -926,6 +944,8 @@ mod tests {
                 urgent: false,
                 popup_id: format!("m-{k}"),
                 message_seq: None,
+                count: 1,
+                last_message_ms: 0,
                 fade: FadePolicy::new(0),
                 height: POPUP_H,
                 hover: false,
@@ -1090,15 +1110,16 @@ mod tests {
 
     #[test]
     fn payload_несёт_тему() {
-        let json = payload_to_json(&payload("m1", "conv-1"), "light");
+        let json = payload_to_json(&payload("m1", "conv-1"), "light", 1);
         assert_eq!(json["theme"], "light");
         assert_eq!(json["conversationId"], "conv-1");
+        assert_eq!(json["count"], 1);
         assert!(json["letterId"].is_null());
     }
 
     #[test]
     fn payload_письма_несёт_цель() {
-        let json = payload_to_json(&letter_payload("l1", "letter-9"), "dark");
+        let json = payload_to_json(&letter_payload("l1", "letter-9"), "dark", 1);
         assert_eq!(json["letterId"], "letter-9");
         assert!(json["conversationId"].is_null());
         assert_eq!(json["canReply"], false);
@@ -1109,14 +1130,14 @@ mod tests {
         let mut t = letter_payload("t1", "ignored");
         t.letter_id = None;
         t.task_id = Some("task-42".into());
-        let tj = payload_to_json(&t, "light");
+        let tj = payload_to_json(&t, "light", 1);
         assert_eq!(tj["taskId"], "task-42");
         assert!(tj["projectId"].is_null());
 
         let mut p = letter_payload("p1", "ignored");
         p.letter_id = None;
         p.project_id = Some("proj-7".into());
-        let pj = payload_to_json(&p, "dark");
+        let pj = payload_to_json(&p, "dark", 1);
         assert_eq!(pj["projectId"], "proj-7");
         assert!(pj["taskId"].is_null());
     }

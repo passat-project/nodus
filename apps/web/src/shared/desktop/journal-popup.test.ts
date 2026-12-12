@@ -8,7 +8,7 @@ import { desktopFlashTaskbar, desktopShowPopup } from './desktop-bridge.js';
 import { notifyDesktopJournal } from './journal-popup.js';
 import { notifyDesktopLetter } from './letter-popup.js';
 import { isUserActive } from '../attention/attention-store.js';
-import { getOpenConversation } from '../chat/open-conversation.js';
+import { isOpenConversationAtBottom } from '../chat/open-conversation.js';
 
 vi.mock('./desktop-bridge.js', () => ({
   isDesktopShell: () => true,
@@ -24,7 +24,10 @@ vi.mock('../auth-store.js', () => ({
 }));
 vi.mock('../attention/attention-store.js', () => ({ isUserActive: vi.fn(() => false) }));
 vi.mock('../attention/modal-layers.js', () => ({ isModalLayerOpen: () => false }));
-vi.mock('../chat/open-conversation.js', () => ({ getOpenConversation: vi.fn(() => null) }));
+vi.mock('../chat/open-conversation.js', () => ({
+  getOpenConversation: vi.fn(() => null),
+  isOpenConversationAtBottom: vi.fn(() => false),
+}));
 
 const ME = '22222222-2222-4222-8222-222222222222';
 const CONV = '33333333-3333-4333-8333-333333333333';
@@ -51,7 +54,7 @@ const qc = new QueryClient();
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(isUserActive).mockReturnValue(false);
-  vi.mocked(getOpenConversation).mockReturnValue(null);
+  vi.mocked(isOpenConversationAtBottom).mockReturnValue(false);
 });
 
 describe('notifyDesktopJournal: kinds без живого попапа (#880)', () => {
@@ -70,9 +73,9 @@ describe('notifyDesktopJournal: kinds без живого попапа (#880)', 
     expect(desktopFlashTaskbar).toHaveBeenCalledWith(false);
   });
 
-  it('правка в открытой активной беседе — тишина (смотрю в чат)', () => {
+  it('правка в открытой активной беседе у низа — тишина (смотрю в чат)', () => {
     vi.mocked(isUserActive).mockReturnValue(true);
-    vi.mocked(getOpenConversation).mockReturnValue(CONV);
+    vi.mocked(isOpenConversationAtBottom).mockReturnValue(true);
     notifyDesktopJournal(snap('chat.message_edited'), 0, qc);
     expect(desktopShowPopup).not.toHaveBeenCalled();
   });
@@ -86,12 +89,20 @@ describe('notifyDesktopJournal: kinds без живого попапа (#880)', 
     expect(desktopFlashTaskbar).toHaveBeenCalledWith(true);
   });
 
-  it('повтор срочного в открытой активной беседе — тишина (#300, включая Важное)', () => {
+  it('повтор срочного в открытой активной беседе у низа — тишина (#300, включая Важное)', () => {
     vi.mocked(isUserActive).mockReturnValue(true);
-    vi.mocked(getOpenConversation).mockReturnValue(CONV);
+    vi.mocked(isOpenConversationAtBottom).mockReturnValue(true);
     notifyDesktopJournal(snap('urgent.message'), 2, qc);
     expect(desktopShowPopup).not.toHaveBeenCalled();
     expect(desktopFlashTaskbar).not.toHaveBeenCalled();
+  });
+
+  it('повтор срочного в открытой беседе при прокрутке вверх — попап приходит (#1460)', () => {
+    vi.mocked(isUserActive).mockReturnValue(true);
+    vi.mocked(isOpenConversationAtBottom).mockReturnValue(false);
+    notifyDesktopJournal(snap('urgent.message'), 2, qc);
+    expect(desktopShowPopup).toHaveBeenCalledTimes(1);
+    expect(desktopFlashTaskbar).toHaveBeenCalledWith(true);
   });
 
   it('первичное срочное (attempt=0) не дублирует живой путь', () => {

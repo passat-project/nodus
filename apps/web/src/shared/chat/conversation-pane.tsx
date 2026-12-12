@@ -134,15 +134,18 @@ function ConversationBody({
 }) {
   const listQuery = useConversations();
   const fromList = listQuery.data?.items.find((c) => c.id === conversationId) ?? null;
-  const byIdQuery = useConversationById(conversationId, !fallback && !fromList);
+  const needsById = !fallback && !fromList;
+  const byIdQuery = useConversationById(conversationId, needsById);
   const conversation = fromList ?? fallback ?? byIdQuery.data ?? null;
 
-  // Гейт открытия (раунд 4): решение об якоре требует myLastReadSeq — до
-  // разрешения списка лента стоит на скелетоне и НЕ открывается в низ.
+  // Гейт открытия (раунд 4, #1460): решение об якоре и стартовой плашке требует
+  // myLastReadSeq и unreadCount — ждём и список бесед, и догрузку отдельной
+  // беседы (`byIdQuery`), если она не попала на первую страницу списка.
   // Строка от хоста (fallback) уже несёт myLastReadSeq — гейт не нужен.
   const [gateTimedOut, setGateTimedOut] = useState(false);
-  const gatePending =
-    !fallback && listQuery.data === undefined && !listQuery.isError && !gateTimedOut;
+  const listPending = listQuery.data === undefined && !listQuery.isError;
+  const byIdPending = needsById && byIdQuery.data === undefined && !byIdQuery.isError;
+  const gatePending = !fallback && (listPending || byIdPending) && !gateTimedOut;
   useEffect(() => {
     if (!gatePending) return;
     const t = window.setTimeout(() => setGateTimedOut(true), LIST_GATE_TIMEOUT_MS);
@@ -199,9 +202,12 @@ function ConversationFeed({
     return true;
   });
 
-  // Открытая беседа для гейта уведомлений (#124/#300): реестр хостов —
+  // Viewport ленты — цель прыжка (scroll-jump) и датчик «у низа» для
+  // гейта уведомлений (#1460: при прокрутке вверх попапы приходят).
+  const viewportRef = useRef<HTMLDivElement>(null);
+  // Открытая беседа для гейта уведомлений (#124/#300/#1460): реестр хостов —
   // анмаунт одного хоста не гасит признак, пока жив другой (лента+тред).
-  useConversationHost(conversationId);
+  useConversationHost(conversationId, viewportRef);
   const { data, isLoading, isFetching, error } = useConversationMessages(conversationId);
   const me = useAuthStore((s) => s.user);
 
@@ -210,9 +216,6 @@ function ConversationFeed({
   const rawItems = data?.items;
   const items = useMemo(() => rawItems ?? [], [rawItems]);
   const selection = useFeedSelection(scope, items, me?.id);
-  // Viewport ленты — цель прыжка (scroll-jump): «видно/не видно» и скролл
-  // ВНУТРИ контейнера без отрыва низа (вердикт 25.09).
-  const viewportRef = useRef<HTMLDivElement>(null);
   // Якорь открытия: пока не встал — авто-догон выключен (иначе примитив
   // дёрнул бы ленту в конец на первых данных). Снимается двойным rAF после
   // якоря — после MutationObserver-прохода примитива; дальше модальный
@@ -264,6 +267,8 @@ function ConversationFeed({
     serverReadSeq: conversation?.myLastReadSeq ?? null,
     localReadSeq,
     meId: me?.id,
+    viewportRef,
+    enabled: !anchoring,
   });
   // Перед навигацией стрелкой: переставить плашку на живую границу ДО старта
   // анимации (flushSync — DOM уже в новом состоянии). Плавный скролл

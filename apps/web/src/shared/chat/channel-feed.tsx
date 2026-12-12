@@ -96,9 +96,11 @@ export function ChannelFeed({
 }) {
   const scope = channelFeedScope(conversationId);
 
-  // Открытая беседа для гейта уведомлений (#124/#300): реестр хостов —
-  // анмаунт одного хоста не гасит признак, пока жив другой (лента+тред).
-  useConversationHost(conversationId);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  // Открытая беседа для гейта уведомлений (#124/#300/#1460): реестр хостов —
+  // анмаунт одного хоста не гасит признак, пока жив другой (лента+тред);
+  // viewportRef даёт гейту «у низа» для показа попапов при прокрутке вверх.
+  useConversationHost(conversationId, viewportRef);
   const { data, isLoading } = useConversationMessages(conversationId);
   // Право публикации в ленту (I8 на клиенте — только UX; сервер проверяет
   // матрицу сам): без post композер ленты гасится, обсуждение — в тредах.
@@ -114,7 +116,6 @@ export function ChannelFeed({
   // «По обе стороны» (#151): свои посты каналов прижимаются вправо, как
   // пузыри чата; посты-карточки уважают ту же настройку, что и сообщения.
   const align = useChatAlignment();
-  const viewportRef = useRef<HTMLDivElement>(null);
 
   const rawItems = data?.items;
   const items = useMemo(() => rawItems ?? [], [rawItems]);

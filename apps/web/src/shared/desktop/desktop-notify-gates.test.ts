@@ -8,6 +8,7 @@ import {
   acquireOpenConversation,
   resetOpenConversationRegistry,
 } from '../chat/open-conversation.js';
+import { acquireOpenThread, resetOpenThreadRegistry } from '../chat/open-thread.js';
 import { notifyDesktopMessage } from './desktop-notify.js';
 import {
   CONV,
@@ -28,6 +29,7 @@ import { getPopupDecisions, resetPopupDecisionsForTests } from './popup-diagnost
 beforeEach(() => {
   installBridge();
   resetOpenConversationRegistry();
+  resetOpenThreadRegistry();
   resetModalLayersForTests();
   resetPopupDecisionsForTests();
   resetAttentionForTests();
@@ -101,5 +103,33 @@ describe('notifyDesktopMessage: модальный слой и диагност�
 
     notifyDesktopMessage(messagePayload(), queryClientWith({ muted: true }));
     expect(getPopupDecisions()).toContainEqual(expect.objectContaining({ reason: 'muted' }));
+  });
+
+  it('открытая беседа прокручена вверх — попап приходит с inActiveChat и detail=scrolled_up (#1460)', () => {
+    const release = acquireOpenConversation(CONV, { isAtBottom: () => false });
+    notifyDesktopMessage(messagePayload(), queryClientWith({}));
+    expect(window.nodusDesktop?.showPopup).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: CONV, inActiveChat: true }),
+    );
+    expect(getPopupDecisions()).toContainEqual(
+      expect.objectContaining({ reason: 'not_active', detail: 'scrolled_up' }),
+    );
+    release();
+  });
+
+  it('открытый тред прокручен вверх — попап ответа приходит с inActiveChat (#1460)', async () => {
+    const ROOT = '00000000-0000-4000-8000-000000000077';
+    const release = acquireOpenThread(CONV, ROOT, { isAtBottom: () => false });
+    const base = messagePayload({ mentionedUserIds: [ME] });
+    const payload = { ...base, message: { ...base.message, threadRootId: ROOT } };
+    notifyDesktopMessage(payload, queryClientWith({}));
+    await flush();
+    expect(window.nodusDesktop?.showPopup).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: CONV, threadRootId: ROOT, inActiveChat: true }),
+    );
+    expect(getPopupDecisions()).toContainEqual(
+      expect.objectContaining({ reason: 'not_active', detail: 'scrolled_up' }),
+    );
+    release();
   });
 });
