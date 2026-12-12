@@ -334,7 +334,7 @@ export function ReportTreePane({
       className="relative flex h-full shrink-0 flex-col border-r border-border bg-card print:hidden"
     >
       {/* Шапка дерева `h-14` по эталону `KbTree` / `RegistriesTab`: поиск с фильтром внутри и один `+` */}
-      <div className="flex h-14 shrink-0 items-center gap-1.5 border-b border-border px-2.5">
+      <div className="flex h-14 shrink-0 items-center gap-1 border-b border-border pr-2 pl-2.5">
         <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -371,7 +371,7 @@ export function ReportTreePane({
                 size="icon"
                 title={ui.reports.tree.createReport}
                 aria-label={ui.reports.tree.createReport}
-                className="size-8 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
+                className="size-[1.6rem] shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
               >
                 <Plus className="size-4" />
               </Button>

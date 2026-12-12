@@ -60,7 +60,7 @@ function KpiSparkline({ values, color }: { values: readonly number[]; color: str
   return (
     <svg
       viewBox={`0 0 ${width} ${height}`}
-      className="h-6 w-24 shrink-0 overflow-visible"
+      className="h-5 w-12 shrink-0 overflow-visible @min-[240px]:h-6 @min-[240px]:w-24"
       aria-hidden="true"
     >
       <path d={areaPath} fill={color} fillOpacity={0.14} />
@@ -127,7 +127,7 @@ export function KpiWidget({ widget, data, isEditing }: KpiWidgetProps) {
       }}
       className={cn(
         '@container flex h-full flex-col',
-        isCompact ? 'justify-center' : 'justify-between gap-2',
+        isCompact ? 'justify-center' : 'justify-between gap-1.5 @min-[230px]:gap-2',
         clickable && 'cursor-pointer focus:outline-none',
       )}
     >
@@ -138,7 +138,7 @@ export function KpiWidget({ widget, data, isEditing }: KpiWidgetProps) {
           <div className="flex items-baseline gap-1">
             <span
               className={cn(
-                'font-mono text-2xl leading-none font-semibold tabular-nums @min-[210px]:text-stat',
+                'font-mono text-[22px] leading-none font-semibold tabular-nums @min-[215px]:text-2xl @min-[250px]:text-stat',
                 thresholdTone === 'success' && 'text-success',
                 thresholdTone === 'warning' && 'text-warning',
                 thresholdTone === 'danger' && 'text-danger',
@@ -148,7 +148,7 @@ export function KpiWidget({ widget, data, isEditing }: KpiWidgetProps) {
               {numberFormatter.format(data.value)}
             </span>
             {data.unit ? (
-              <span className="font-mono text-xs font-medium text-muted-foreground @min-[210px]:text-sm">
+              <span className="font-mono text-xs font-medium text-muted-foreground @min-[215px]:text-sm">
                 {data.unit}
               </span>
             ) : null}
@@ -175,12 +175,12 @@ export function KpiWidget({ widget, data, isEditing }: KpiWidgetProps) {
         <span
           className={cn(
             'flex shrink-0 items-center justify-center rounded-lg border border-border bg-muted/60',
-            isCompact ? 'size-7' : 'size-8',
+            isCompact ? 'size-7' : 'size-6 @min-[215px]:size-8',
           )}
           style={{ color: accentColor }}
           aria-hidden="true"
         >
-          <Icon className="size-4" strokeWidth={1.75} />
+          <Icon className="size-3.5 @min-[215px]:size-4" strokeWidth={1.75} />
         </span>
       </div>
 
@@ -221,7 +221,7 @@ export function KpiWidget({ widget, data, isEditing }: KpiWidgetProps) {
               ) : null}
               <span className="shrink-0">{deltaPositive ? `+${delta}%` : `${delta}%`}</span>
               {!(widget.showSparkline && data.sparkline && data.sparkline.length >= 2) ? (
-                <span className="ml-1 font-sans font-normal text-muted-foreground">
+                <span className="ml-1 hidden font-sans font-normal text-muted-foreground @min-[240px]:inline">
                   {ui.home.dashboard.vsPreviousPeriod}
                 </span>
               ) : null}

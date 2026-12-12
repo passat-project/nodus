@@ -48,10 +48,19 @@ export interface DashboardHeaderActions {
   isEditing: boolean;
   /** Разрешено ли редактирование на текущем устройстве. */
   canEdit: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  saving: boolean;
+  hasRemoteUpdate: boolean;
   widthMode: DashboardWidthMode;
   showWidthToggle: boolean;
   onWidthModeChange: (next: DashboardWidthMode) => void;
   onEnterEdit: () => void;
+  onAddWidget: () => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onCancel: () => void;
+  onSave: () => void;
   onExportExcel?: () => void;
   onPrint: () => void;
 }
@@ -248,10 +257,19 @@ export function DashboardCanvas({
   const headerNode = renderHeader?.({
     isEditing: !isMobile && editor.isEditing,
     canEdit: effectiveCanEdit,
+    canUndo: editor.canUndo,
+    canRedo: editor.canRedo,
+    saving,
+    hasRemoteUpdate: editor.hasRemoteUpdate,
     widthMode: effectiveWidthMode,
     showWidthToggle,
     onWidthModeChange: handleWidthModeChange,
     onEnterEdit: handleEnterEdit,
+    onAddWidget: () => setCatalogOpen(true),
+    onUndo: editor.undo,
+    onRedo: editor.redo,
+    onCancel: editor.cancelEdit,
+    onSave: () => void handleSave(),
     onExportExcel: runtime.exportXlsx ? () => void runtime.exportXlsx?.() : undefined,
     onPrint: () => window.print(),
   });

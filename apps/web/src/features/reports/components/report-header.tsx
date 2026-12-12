@@ -6,10 +6,15 @@ import {
   Minimize2,
   MoreHorizontal,
   Pencil,
+  Plus,
   Printer,
+  Redo2,
+  Save,
   Share2,
   Star,
   Trash2,
+  Undo2,
+  X,
 } from 'lucide-react';
 import { ui, type DashboardWidthMode, type ReportDetail } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -33,11 +38,19 @@ interface ReportHeaderProps {
   report: ReportDetail;
   /** Активен ли сейчас режим редактирования полотна. */
   isEditing: boolean;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  saving?: boolean;
   /** Текущий режим ширины и флаг показа переключения на широких мониторах. */
   widthMode?: DashboardWidthMode;
   showWidthToggle?: boolean;
   onWidthModeChange?: (next: DashboardWidthMode) => void;
   onEnterEdit?: () => void;
+  onAddWidget?: () => void;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  onCancelEdit?: () => void;
+  onSaveEdit?: () => void;
   onToggleFavorite: () => void;
   onShare: () => void;
   onDuplicate: () => void;
@@ -51,17 +64,25 @@ interface ReportHeaderProps {
 
 /**
  * Единая чистая шапка открытого отчёта (`h-14` на одной горизонтальной линии с шапкой дерева, #1466):
- * - без лишних технических бейджей («Системный», «Компания») и без primary-кнопок справа;
- * - главные действия («Настроить», «Поделиться», «Использовать») с адаптивными подписями через `@container`;
- * - второстепенные действия («Скопировать в Мои отчёты», «Excel», «Печать», «Ширина») в меню `...`.
+ * - в просмотре — звёздочка, адаптивные «Поделиться» и «Настроить», второстепенное в `...`;
+ * - в редактировании — кнопки редактора (`+ Добавить виджет`, ширина, Undo/Redo, Отмена, Сохранить)
+ *   занимают ТО ЖЕ МЕСТО в шапке `h-14`, чтобы интерфейс под ней не прыгал вниз/вверх (`Δy = 0px`).
  */
 export function ReportHeader({
   report,
   isEditing,
+  canUndo = false,
+  canRedo = false,
+  saving = false,
   widthMode = 'standard',
   showWidthToggle = false,
   onWidthModeChange,
   onEnterEdit,
+  onAddWidget,
+  onUndo,
+  onRedo,
+  onCancelEdit,
+  onSaveEdit,
   onToggleFavorite,
   onShare,
   onDuplicate,
@@ -95,7 +116,107 @@ export function ReportHeader({
         </div>
       </div>
 
-      {!isEditing ? (
+      {isEditing ? (
+        <div className="flex shrink-0 items-center gap-1 print:hidden">
+          {onAddWidget ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              title={ui.home.dashboard.addWidget}
+              aria-label={ui.home.dashboard.addWidget}
+              onClick={onAddWidget}
+              className="gap-1.5"
+            >
+              <Plus className="size-4 shrink-0" />
+              <span className="optical-center hidden @min-[700px]:inline">
+                {ui.home.dashboard.addWidget}
+              </span>
+            </Button>
+          ) : null}
+
+          {showWidthToggle && onWidthModeChange ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              title={
+                widthMode === 'full' ? ui.reports.header.widthStandard : ui.reports.header.widthFull
+              }
+              aria-label={
+                widthMode === 'full' ? ui.reports.header.widthStandard : ui.reports.header.widthFull
+              }
+              onClick={() => onWidthModeChange(widthMode === 'full' ? 'standard' : 'full')}
+            >
+              {widthMode === 'full' ? (
+                <Minimize2 className="size-4" />
+              ) : (
+                <Maximize2 className="size-4" />
+              )}
+            </Button>
+          ) : null}
+
+          {onUndo ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              disabled={!canUndo}
+              title={ui.home.dashboard.undo}
+              aria-label={ui.home.dashboard.undo}
+              onClick={onUndo}
+            >
+              <Undo2 className="size-4" />
+            </Button>
+          ) : null}
+
+          {onRedo ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              disabled={!canRedo}
+              title={ui.home.dashboard.redo}
+              aria-label={ui.home.dashboard.redo}
+              onClick={onRedo}
+            >
+              <Redo2 className="size-4" />
+            </Button>
+          ) : null}
+
+          {onCancelEdit ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              title={ui.home.dashboard.cancel}
+              aria-label={ui.home.dashboard.cancel}
+              onClick={onCancelEdit}
+              className="gap-1.5"
+            >
+              <X className="size-4 shrink-0" />
+              <span className="optical-center hidden @min-[620px]:inline">
+                {ui.home.dashboard.cancel}
+              </span>
+            </Button>
+          ) : null}
+
+          {onSaveEdit ? (
+            <Button
+              type="button"
+              size="sm"
+              disabled={saving}
+              onClick={onSaveEdit}
+              className="gap-1.5"
+            >
+              <Save className="size-4 shrink-0" />
+              <span className="optical-center">
+                {saving ? ui.home.dashboard.saving : ui.home.dashboard.save}
+              </span>
+            </Button>
+          ) : null}
+        </div>
+      ) : (
         <div className="flex shrink-0 items-center gap-1 print:hidden">
           <Button
             type="button"
@@ -234,7 +355,7 @@ export function ReportHeader({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-      ) : null}
+      )}
     </header>
   );
 }

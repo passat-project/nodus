@@ -277,11 +277,11 @@ export const WidgetFrame = memo(function WidgetFrame({
         if (isEditing) onSelect(widget.id);
       }}
       className={cn(
-        'group node-panel relative flex h-full flex-col overflow-hidden transition-colors',
+        '@container group node-panel relative flex h-full flex-col overflow-hidden transition-colors',
         isCompactKpi
-          ? 'px-4 py-2.5'
+          ? 'px-3 py-2'
           : widget.kind === 'kpi'
-            ? 'px-4 py-3'
+            ? 'px-3 py-2.5 @min-[230px]:px-4 @min-[230px]:py-3'
             : isMediaWidget
               ? 'p-3'
               : 'p-4',
@@ -349,14 +349,24 @@ export const WidgetFrame = memo(function WidgetFrame({
         <div className="min-w-0 flex-1">
           <h2
             title={widget.title}
-            className="line-clamp-2 text-label leading-snug font-semibold tracking-[0.04em] uppercase text-foreground"
+            className={cn(
+              'leading-snug font-semibold tracking-[0.04em] uppercase text-foreground',
+              widget.kind === 'kpi'
+                ? 'line-clamp-1 text-[11px] @min-[230px]:text-label'
+                : 'line-clamp-2 text-label',
+            )}
           >
             {widget.title}
           </h2>
           {widget.subtitle && !isCompactKpi ? (
             <p
               title={widget.subtitle}
-              className="mt-0.5 line-clamp-2 text-xs leading-snug text-muted-foreground"
+              className={cn(
+                'mt-0.5 leading-snug text-muted-foreground',
+                widget.kind === 'kpi'
+                  ? 'line-clamp-1 text-[11px] @min-[230px]:text-xs'
+                  : 'line-clamp-2 text-xs',
+              )}
             >
               {widget.subtitle}
             </p>

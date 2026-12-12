@@ -173,83 +173,13 @@ export function DashboardToolbar({
       )}
     >
       {isEditing ? (
-        <div className="flex w-full flex-col gap-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Button type="button" variant="ghost" size="sm" onClick={onAddWidget}>
-                <Plus className="mr-1.5 size-4" />
-                {ui.home.dashboard.addWidget}
-              </Button>
-              {showWidthToggle ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  title={
-                    widthMode === 'full'
-                      ? ui.reports.header.widthStandard
-                      : ui.reports.header.widthFull
-                  }
-                  onClick={() => onWidthModeChange(widthMode === 'full' ? 'standard' : 'full')}
-                >
-                  {widthMode === 'full' ? (
-                    <Minimize2 className="mr-1.5 size-4" />
-                  ) : (
-                    <Maximize2 className="mr-1.5 size-4" />
-                  )}
-                  <span className="optical-center">
-                    {widthMode === 'full'
-                      ? ui.reports.header.widthFull
-                      : ui.reports.header.widthStandard}
-                  </span>
-                </Button>
-              ) : null}
-              {hasRemoteUpdate ? (
-                <NodeChip tone="warning">{ui.home.dashboard.remoteUpdatedNotice}</NodeChip>
-              ) : null}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                disabled={!canUndo}
-                title={ui.home.dashboard.undo}
-                aria-label={ui.home.dashboard.undo}
-                onClick={onUndo}
-              >
-                <Undo2 className="size-4" />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                disabled={!canRedo}
-                title={ui.home.dashboard.redo}
-                aria-label={ui.home.dashboard.redo}
-                onClick={onRedo}
-              >
-                <Redo2 className="size-4" />
-              </Button>
-              {onReset ? (
-                <Button type="button" variant="ghost" size="sm" onClick={onReset}>
-                  <RotateCcw className="mr-1.5 size-4" />
-                  {ui.home.dashboard.reset}
-                </Button>
-              ) : null}
-              <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
-                <X className="mr-1.5 size-4" />
-                {ui.home.dashboard.cancel}
-              </Button>
-              <Button type="button" size="sm" disabled={saving} onClick={onSave}>
-                <Save className="mr-1.5 size-4" />
-                {saving ? ui.home.dashboard.saving : ui.home.dashboard.save}
-              </Button>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
+        hideViewActions ? (
+          /* В разделе «Отчёты» кнопки редактора живут в шапке `ReportHeader` (`h-14`),
+             поэтому под шапкой остаётся ровно ОДНА строка `h-7` с чипами фильтров — Δy = 0px! */
+          <div className="flex min-h-7 w-full flex-wrap items-center gap-1.5">
+            {hasRemoteUpdate ? (
+              <NodeChip tone="warning">{ui.home.dashboard.remoteUpdatedNotice}</NodeChip>
+            ) : null}
             <span className="text-xs text-muted-foreground">
               {ui.reports.filters.globalFiltersTitle}:
             </span>
@@ -296,7 +226,83 @@ export function DashboardToolbar({
               </DropdownMenu>
             ) : null}
           </div>
-        </div>
+        ) : (
+          /* На Главной (`/home`), где нет внешней шапки, держим ОДНУ строку — Δy = 0px. */
+          <div className="flex min-h-8 w-full flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button type="button" variant="ghost" size="sm" onClick={onAddWidget}>
+                <Plus className="mr-1.5 size-4" />
+                {ui.home.dashboard.addWidget}
+              </Button>
+              {hasRemoteUpdate ? (
+                <NodeChip tone="warning">{ui.home.dashboard.remoteUpdatedNotice}</NodeChip>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1">
+              {showWidthToggle ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  title={
+                    widthMode === 'full'
+                      ? ui.reports.header.widthStandard
+                      : ui.reports.header.widthFull
+                  }
+                  aria-label={
+                    widthMode === 'full'
+                      ? ui.reports.header.widthStandard
+                      : ui.reports.header.widthFull
+                  }
+                  onClick={() => onWidthModeChange(widthMode === 'full' ? 'standard' : 'full')}
+                >
+                  {widthMode === 'full' ? (
+                    <Minimize2 className="size-4" />
+                  ) : (
+                    <Maximize2 className="size-4" />
+                  )}
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                disabled={!canUndo}
+                title={ui.home.dashboard.undo}
+                aria-label={ui.home.dashboard.undo}
+                onClick={onUndo}
+              >
+                <Undo2 className="size-4" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                disabled={!canRedo}
+                title={ui.home.dashboard.redo}
+                aria-label={ui.home.dashboard.redo}
+                onClick={onRedo}
+              >
+                <Redo2 className="size-4" />
+              </Button>
+              {onReset ? (
+                <Button type="button" variant="ghost" size="sm" onClick={onReset}>
+                  <RotateCcw className="mr-1.5 size-4" />
+                  {ui.home.dashboard.reset}
+                </Button>
+              ) : null}
+              <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
+                <X className="mr-1.5 size-4" />
+                {ui.home.dashboard.cancel}
+              </Button>
+              <Button type="button" size="sm" disabled={saving} onClick={onSave}>
+                <Save className="mr-1.5 size-4" />
+                {saving ? ui.home.dashboard.saving : ui.home.dashboard.save}
+              </Button>
+            </div>
+          </div>
+        )
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2">

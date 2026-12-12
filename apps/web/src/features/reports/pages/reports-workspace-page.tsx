@@ -358,10 +358,18 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
               <ReportHeader
                 report={report}
                 isEditing={actions.isEditing}
+                canUndo={actions.canUndo}
+                canRedo={actions.canRedo}
+                saving={actions.saving}
                 widthMode={actions.widthMode}
                 showWidthToggle={actions.showWidthToggle}
                 onWidthModeChange={actions.onWidthModeChange}
                 onEnterEdit={actions.canEdit ? actions.onEnterEdit : undefined}
+                onAddWidget={actions.onAddWidget}
+                onUndo={actions.onUndo}
+                onRedo={actions.onRedo}
+                onCancelEdit={actions.onCancel}
+                onSaveEdit={actions.onSave}
                 onToggleFavorite={() =>
                   void favoriteMut.mutateAsync({ id: report.id, isFavorite: !report.isFavorite })
                 }
