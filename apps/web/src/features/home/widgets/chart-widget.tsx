@@ -106,7 +106,11 @@ export function ChartWidget({
 
   return (
     <div className="h-full w-full min-h-[140px]">
+      {/* Перемонтируем канвас при смене типа графика или видимости легенды:
+          EChartsCanvas использует replaceMerge:['series'] для плавного обновления
+          данных без мерцания, поэтому удалённые оси/легенду нужно сбросить ключом */}
       <EChartsCanvas
+        key={`${widget.chartType}:${String(widget.showLegend)}`}
         option={option!}
         onItemClick={canCrossFilter ? handleItemClick : undefined}
         ariaLabel={widget.title}
