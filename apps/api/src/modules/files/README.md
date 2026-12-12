@@ -79,6 +79,7 @@ fileAccessContext` (`chat`, `letter`), DiscoveryService находит его с
   (`events/letter-received.handler.ts`) ставит офисные вложения в очередь
   PDF-копий — тяжёлая работа вне HTTP-запроса.
 - `file_objects`/`file_versions` — только через `FilesRepository`.
+- **Админ-модуль «Хранилище» (`admin/`, #1238):** 16 маршрутов `/api/v1/admin/storage/*` под `portal.settings.manage` (без фичефлага, ядро). Проекция `file_usage_index` строится через `StorageUsageRegistry` (`core/ports/storage-usage.registry.ts`, 5 контрибьюторов: `chat`, `correspondence`, `kb`, `directory`, `views`). Единая 30-дневная корзина (`FilesTrashRepository`, `FilesTrashPurgeJob`/`Sweeper`), сжатие версий ONLYOFFICE (`FilesVersionsPruneRepository`), 2-шаговая сверка сирот бакета SILO (`StorageS3OrphansService`), метрики диска/PostgreSQL/бэкапа (`StorageSystemMetricsService`). Официальные письма защищены (`409 STORAGE_FILE_PROTECTED`), конфиденциальные скрыты без `correspondence.view_confidential`, ссылки контента в админ-API отсутствуют.
 
 ## Механика
 
