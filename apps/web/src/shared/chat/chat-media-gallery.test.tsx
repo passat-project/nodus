@@ -131,6 +131,16 @@ describe('ChatMediaLightboxHost — сквозная медиа-галерея �
     fireEvent.keyDown(window, { key: 'j', code: 'KeyJ' });
     expect(videoEl.currentTime).toBe(20);
 
+    // K / Space, M, ↑/↓ и клик по видеокадру управляют плеером, а ошибка показывает alert.
+    fireEvent.keyDown(window, { key: 'ArrowUp' });
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    fireEvent.keyDown(window, { key: 'k', code: 'KeyK' });
+    fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+    fireEvent.keyDown(window, { key: 'm', code: 'KeyM' });
+    fireEvent.click(videoEl);
+    fireEvent.error(videoEl);
+    expect(screen.getByRole('alert')).toBeTruthy();
+
     // Стрелка влево — возврат к предыдущему фото.
     fireEvent.keyDown(window, { key: 'ArrowLeft' });
     await waitFor(() => expect(screen.getByText('Второе фото')).toBeTruthy());

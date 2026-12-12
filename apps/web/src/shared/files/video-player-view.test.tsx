@@ -73,14 +73,13 @@ describe('VideoPlayerView — кинозал видео (#787)', () => {
 
     const video = document.querySelector('video')!;
     const bar = screen.getByRole('toolbar', { name: ui.files.videoControls });
-    const barBox = bar.parentElement!;
-    const barLayer = barBox.parentElement!;
+    const barLayer = bar.parentElement!;
     // Панель привязана к нижней кромке экрана, а не к высоте кадра (не прыгает из центра).
     expect(bar.contains(video)).toBe(false);
     expect(barLayer.className).toContain('fixed');
     expect(barLayer.className).toContain('bottom-4');
     expect(barLayer.className).toContain('justify-center');
-    expect(barBox.className).toContain('max-w-[24rem]');
+    expect(bar.className).toContain('max-w-[24rem]');
     expect(bar.className).toContain('rounded-xl');
     expect(bar.className).toContain('bg-black/75');
   });
@@ -90,10 +89,10 @@ describe('VideoPlayerView — кинозал видео (#787)', () => {
     render(<VideoPlayerView url="/files/roll.mp4" name="ролик.mp4" onClose={vi.fn()} />);
 
     const video = document.querySelector('video')!;
-    const barBox = screen.getByRole('toolbar', { name: ui.files.videoControls }).parentElement!;
-    const barLayer = barBox.parentElement!;
+    const bar = screen.getByRole('toolbar', { name: ui.files.videoControls });
+    const barLayer = bar.parentElement!;
     expect(barLayer.className).toContain('opacity-100');
-    expect(barBox.className).toContain('pointer-events-auto');
+    expect(bar.className).toContain('pointer-events-auto');
 
     act(() => {
       video.dispatchEvent(new Event('play'));
@@ -102,7 +101,7 @@ describe('VideoPlayerView — кинозал видео (#787)', () => {
       vi.advanceTimersByTime(2600);
     });
     expect(barLayer.className).toContain('opacity-0');
-    expect(barBox.className).not.toContain('pointer-events-auto');
+    expect(bar.className).not.toContain('pointer-events-auto');
 
     act(() => {
       fireEvent.mouseMove(screen.getByRole('dialog'));

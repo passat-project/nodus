@@ -284,9 +284,11 @@ export function VideoPlayerView({
               )}
               onFocusCapture={poke}
             >
-              <div className={cn('w-full max-w-[24rem]', controlsVisible && 'pointer-events-auto')}>
-                <VideoControlBar player={player} onSpeedOpenChange={setSpeedOpen} />
-              </div>
+              <VideoControlBar
+                player={player}
+                onSpeedOpenChange={setSpeedOpen}
+                className={cn('max-w-[24rem]', controlsVisible && 'pointer-events-auto')}
+              />
             </div>
           </>
         )}
