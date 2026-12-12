@@ -11,6 +11,7 @@ import {
 import { widgetQueryBodySchema } from './dashboard-query.schemas.js';
 import { DASHBOARD_METRIC_CATALOG, defaultHomeDashboardDocument } from './default-dashboard.js';
 import { SYSTEM_REPORT_TEMPLATES } from '../reports/default-report-templates.js';
+import { createReportBodySchema, updateReportSharesBodySchema } from '../reports/report.schemas.js';
 
 /**
  * Юнит-тесты контрактов корпоративного дашборда Главной (#1201):
@@ -181,5 +182,56 @@ describe('dashboard.schemas (#1201)', () => {
   it('DASHBOARD_METRIC_CATALOG не содержит дубликатов метрик', () => {
     const metrics = DASHBOARD_METRIC_CATALOG.map((m) => m.metric);
     expect(new Set(metrics).size).toBe(metrics.length);
+  });
+
+  it('createReportBodySchema и updateReportSharesBodySchema валидируют связки section/projectId и subjectKind/subjectId', () => {
+    const projId = '00000000-0000-4000-8000-00000000a010';
+    expect(
+      createReportBodySchema.safeParse({ section: 'project', scopeKind: 'project', title: 'X' })
+        .success,
+    ).toBe(false);
+    expect(
+      createReportBodySchema.safeParse({
+        section: 'project',
+        scopeKind: 'company',
+        projectId: projId,
+        title: 'X',
+      }).success,
+    ).toBe(false);
+    expect(
+      createReportBodySchema.safeParse({
+        section: 'shared',
+        scopeKind: 'company',
+        projectId: projId,
+        title: 'X',
+      }).success,
+    ).toBe(false);
+    expect(
+      createReportBodySchema.safeParse({
+        section: 'project',
+        scopeKind: 'project',
+        projectId: projId,
+        title: 'Отчёт объекта',
+      }).success,
+    ).toBe(true);
+
+    expect(
+      updateReportSharesBodySchema.safeParse({
+        rules: [{ subjectKind: 'all', subjectId: projId, level: 'view' }],
+      }).success,
+    ).toBe(false);
+    expect(
+      updateReportSharesBodySchema.safeParse({
+        rules: [{ subjectKind: 'user', subjectId: null, level: 'view' }],
+      }).success,
+    ).toBe(false);
+    expect(
+      updateReportSharesBodySchema.safeParse({
+        rules: [
+          { subjectKind: 'all', subjectId: null, level: 'view' },
+          { subjectKind: 'user', subjectId: projId, level: 'edit' },
+        ],
+      }).success,
+    ).toBe(true);
   });
 });
