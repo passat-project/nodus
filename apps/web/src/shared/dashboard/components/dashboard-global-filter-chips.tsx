@@ -18,6 +18,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { useDepartmentsList } from '../../api/departments-list.js';
 import { useProjectGroups, useProjectsList } from '../../api/projects-list.js';
 import { useActiveUsersList } from '../../api/users-list.js';
+import { useDashboardRuntime } from '../model/dashboard-runtime.js';
 
 interface FilterOption {
   readonly value: string;
@@ -72,7 +73,18 @@ export function GlobalFilterViewChips({
   values,
   onChange,
 }: GlobalFilterViewChipsProps) {
-  const dims = useMemo(() => new Set(globalFilters.map((f) => f.dimension)), [globalFilters]);
+  const { scopeContext } = useDashboardRuntime();
+  // Исключаем дубль чипа, если это же измерение уже задано внешней рамкой/пикером полотна.
+  const visibleFilters = useMemo(
+    () =>
+      globalFilters.filter(
+        (gf) =>
+          !(gf.dimension === 'portfolioId' && scopeContext?.kind === 'portfolio') &&
+          !(gf.dimension === 'projectId' && scopeContext?.kind === 'project'),
+      ),
+    [globalFilters, scopeContext?.kind],
+  );
+  const dims = useMemo(() => new Set(visibleFilters.map((f) => f.dimension)), [visibleFilters]);
   const departments = useDepartmentsList({ enabled: dims.has('departmentId') });
   const projectsQuery = useProjectsList({ enabled: dims.has('projectId') });
   const portfoliosQuery = useProjectGroups({ enabled: dims.has('portfolioId') });
@@ -81,7 +93,7 @@ export function GlobalFilterViewChips({
   const portfolios = Array.isArray(portfoliosQuery.data) ? portfoliosQuery.data : [];
   const users = usersQuery.data?.items ?? [];
 
-  if (globalFilters.length === 0) return null;
+  if (visibleFilters.length === 0) return null;
 
   const optionsFor = (dim: DashboardGlobalFilterConfig['dimension']): readonly FilterOption[] => {
     if (dim === 'departmentId') {
@@ -101,7 +113,7 @@ export function GlobalFilterViewChips({
 
   return (
     <>
-      {globalFilters.map((gf) => {
+      {visibleFilters.map((gf) => {
         const currentValue = (values as Record<string, string | undefined>)[gf.dimension];
         const options = optionsFor(gf.dimension);
         const activeOption = currentValue
