@@ -54,6 +54,7 @@ Apply when:
 - `client-event-listeners` - Deduplicate global event listeners (shared window listener helper)
 - `client-passive-event-listeners` - Use passive listeners for scroll
 - `client-localstorage-schema` - Version and minimize localStorage data
+- `client-keep-previous-data` - Always pass `placeholderData: keepPreviousData` (TanStack Query v5) to list/table `useQuery`/`useInfiniteQuery` keyed by sort/filter/search/page, and render skeletons only on cold load (`isPending && rows.length === 0`) so sorting/filtering never flashes skeletons or resets counters to 0 (owner verdict 12.12.2026)
 
 ### 4. Re-render Optimization (MEDIUM)
 

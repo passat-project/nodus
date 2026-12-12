@@ -23,10 +23,10 @@ import {
   accessTab,
   companyTab,
   isSplitWindowPathIn,
-} from './nav-registry-helpers.js';
+} from './nav-registry.helpers.js';
 import type { NavModuleDef } from './nav-registry.types.js';
 
-export { isCompanyKbPath } from './nav-registry-helpers.js';
+export { isCompanyKbPath } from './nav-registry.helpers.js';
 export { visibleNavTabs, type NavModuleDef, type NavTabDef } from './nav-registry.types.js';
 
 /**
@@ -279,6 +279,14 @@ export const NAV_MODULES: NavModuleDef[] = [
         isActive: (s) => (s.get('tab') ?? 'file-servers') === 'file-servers',
       },
       {
+        // «Хранилище» (#1238): диск сервера, SILO, БД, корзина 30 дн. и очистка.
+        id: 'storage',
+        label: ui.portalSettings.sections.storage,
+        search: { tab: 'storage' },
+        permission: Permission.PORTAL_SETTINGS_MANAGE,
+        isActive: (s) => s.get('tab') === 'storage',
+      },
+      {
         // ИИ-агент (#894): провайдеры моделей, ключи, дефолт и правила.
         // Флаг модуля (I10) скрывает вкладку, когда ассистент выключен.
         id: 'ai',
@@ -293,7 +301,8 @@ export const NAV_MODULES: NavModuleDef[] = [
   },
 ];
 
-/** Модули левой рейки: технические страницы (`rail: false`) в порядке и «Скрытом» не участвуют. */
+/** Модули левой рейки: технические страницы (`rail: false`) в порядке и
+ *  «Скрытом» не участвуют — их вкладки живут только в топбаре. */
 export const RAIL_MODULES: NavModuleDef[] = NAV_MODULES.filter((m) => m.rail !== false);
 
 /** Модуль по pathname (префикс маршрута; Главная — точное совпадение). */

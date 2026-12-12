@@ -12,7 +12,7 @@
 
 ## TypeScript и ESLint
 
-- **`tsc --noEmit` по `apps/api`/`apps/web` падает `JavaScript heap out of memory` без увеличенного лимита кучи:** V8 по умолчанию держит кучу ~4 ГБ, а typecheck этих пакетов на неё не помещается — и на main тоже. В CI лимит задан (`NODE_OPTIONS: --max-old-space-size=8192` в `.github/workflows/ci.yml`), локально запускай `NODE_OPTIONS=--max-old-space-size=8192 pnpm turbo typecheck`; ошибка выглядит как поломка кода, но это лимит.
+- **Ручной запуск `tsc --noEmit` мимо скриптов `typecheck` падает `JavaScript heap out of memory`:** V8 по умолчанию держит кучу ~4 ГБ, чего не хватает на полный граф `apps/api`/`apps/web`. В штатные скрипты `typecheck` и `*coverage` (`apps/web/package.json`, `apps/api/package.json`, `.github/workflows/ci.yml`) лимит `8192`/`6144` МБ уже вшит, но при прямом `pnpm exec tsc` задавай `NODE_OPTIONS=--max-old-space-size=8192`.
 
 - **Стрелочная функция в `const` с возвратом `: never` без аннотации переменной не сужает control flow в TypeScript:** при `const fail = (r: string): never => { throw ... }` компилятор считает тип выведенным и после `if (!x) fail(...)` всё равно выдаёт `TS18047` («possibly null»). Пиши `function fail(...): never` или явно типизируй переменную: `const fail: (r: string) => never = ...` (TypeScript CFA rules, TS 5.9).
 - **Type-aware правила ESLint (`projectService: true`) падают фатально на файлах вне `tsconfig.json`:** при ошибке парсинга остальные правила (включая `boundaries`) на таком файле молча не запускаются. Новые `.ts`/`.tsx` под путями из `promiseSafetyConfig` (`packages/config/eslint/index.mjs`) должны входить в ближайший `tsconfig.json` (docs `typescript-eslint` `projectService`).

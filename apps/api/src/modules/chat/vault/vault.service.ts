@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import {
   type ConversationVaultPage,
@@ -9,26 +9,43 @@ import {
 } from '@nodus/contracts';
 
 import {
+  FILE_OBJECT_READER,
+  type FileObjectReader,
+} from '../../../core/ports/file-object-reader.port.js';
+import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
 import { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
-import { DomainException } from '../../../core/errors/domain-exception.js';
+import {
+  LETTER_CHAT_READER,
+  type LetterChatReader,
+} from '../../correspondence/ports/letter-chat-reader.port.js';
+import {
+  PROJECT_CHAT_READER,
+  type ProjectChatReader,
+} from '../../projects/ports/project-reader.port.js';
+import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { ConversationsRepository } from '../conversations/conversations.repository.js';
+import type { ProjectFeedViewerActor } from '../conversations/project-feed-access.helper.js';
 import { toAttachmentDto } from '../messages/message-attachment.dto.js';
 import { LinkPreviewService } from '../link-previews/link-preview.service.js';
 import { normalizeUrl } from '../link-previews/url-normalize.js';
+import { resolveVaultReadAccess } from './vault-read-access.helper.js';
 import { VaultRepository } from './vault.repository.js';
 
 /** Курсор витрины: seq сообщения + положение внутри него (sort_order
  *  вложения или position ссылки) — keyset (seq DESC, position ASC). */
-const vaultCursorSchema = z.object({ s: z.number().int().positive(), o: z.number().int().min(0) });
+const vaultCursorSchema = z.object({
+  s: z.number().int().positive(),
+  o: z.number().int().min(0).max(2_147_483_647),
+});
 
 /**
  * Витрина беседы (#211): серверные списки вложений/ссылок панели «О чате».
- * Доступ — только участник беседы (I8): не-участник и несуществующая беседа
- * одинаково 404 (канон модуля «не палить наличие»).
+ * Доступ выровнен с `MessagesService.list` (I8, #1465): участник беседы,
+ * решающий задачи или читатель «Ленты» проекта; остальным 404 без оракула.
  */
 @Injectable()
 export class VaultService {
@@ -38,17 +55,29 @@ export class VaultService {
     @Inject(USER_PROFILE_READER) private readonly userProfiles: UserProfileReader,
     private readonly signedUrls: SignedUrlService,
     private readonly linkPreviews: LinkPreviewService,
+    @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
+    @Optional() @Inject(PROJECT_CHAT_READER) private readonly projectChat?: ProjectChatReader,
+    @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
+    // #1238: скрываем в витрине «О чате» вложения, перенесённые в корзину/удалённые.
+    @Optional() @Inject(FILE_OBJECT_READER) private readonly fileReader?: FileObjectReader,
   ) {}
 
   /** Страница секции витрины + счётчики всех типов (сводка панели). */
   async list(
-    userId: string,
+    actorOrUserId: string | ProjectFeedViewerActor,
     conversationId: string,
     query: ListConversationVaultQuery,
   ): Promise<ConversationVaultPage> {
-    if (!(await this.conversations.findMembership(conversationId, userId))) {
-      throw DomainException.notFound('Conversation not found');
-    }
+    await resolveVaultReadAccess(
+      {
+        conversations: this.conversations,
+        taskChat: this.taskChat,
+        projectChat: this.projectChat,
+        letterChat: this.letterChat,
+      },
+      actorOrUserId,
+      conversationId,
+    );
     const cursor = query.cursor
       ? (() => {
           const decoded = decodeCursor(query.cursor, vaultCursorSchema);
@@ -89,8 +118,13 @@ export class VaultService {
       { kind, limit: query.limit, threadRootId: query.threadRootId ?? null },
       cursor,
     );
-    const authors = await this.authorRefs(new Set(rows.map((row) => row.authorId)));
-    const items: VaultItem[] = rows.map((row) => ({
+    const aliveIds =
+      this.fileReader && rows.length > 0
+        ? new Set((await this.fileReader.refs(rows.map((r) => r.fileId))).map((ref) => ref.id))
+        : null;
+    const visibleRows = aliveIds ? rows.filter((row) => aliveIds.has(row.fileId)) : rows;
+    const authors = await this.authorRefs(new Set(visibleRows.map((row) => row.authorId)));
+    const items: VaultItem[] = visibleRows.map((row) => ({
       type: kind,
       messageId: row.messageId,
       conversationId,
@@ -109,13 +143,20 @@ export class VaultService {
   /** Счётчики категорий витрины (панель-профиль, реф Telegram): без скоупа —
    *  O(1) из stats, с тредом — на лету. */
   async counts(
-    userId: string,
+    actorOrUserId: string | ProjectFeedViewerActor,
     conversationId: string,
     threadRootId: string | null,
   ): Promise<VaultCounts> {
-    if (!(await this.conversations.findMembership(conversationId, userId))) {
-      throw DomainException.notFound('Conversation not found');
-    }
+    await resolveVaultReadAccess(
+      {
+        conversations: this.conversations,
+        taskChat: this.taskChat,
+        projectChat: this.projectChat,
+        letterChat: this.letterChat,
+      },
+      actorOrUserId,
+      conversationId,
+    );
     return this.countsInternal(conversationId, threadRootId);
   }
 

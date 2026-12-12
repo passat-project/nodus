@@ -70,6 +70,9 @@ export const CHAT_EVENTS = {
   // gateway рассылает только в user-комнаты участников `conversationId` (`LIST_EVENTS`),
   // клиенты инвалидируют кэш «Обратные ссылки» затронутых целей без F5.
   BACKLINKS_CHANGED: 'chat.backlinks_changed',
+  // Администратор переместил в корзину, восстановил или удалил вложение беседы (#1238):
+  // открытый чат обновляет вложение на заглушку (или оживляет при восстановлении) без F5.
+  ATTACHMENTS_PURGED: 'chat.attachments_purged',
 } as const;
 
 export const chatConversationCreatedPayloadSchema = z.object({
@@ -408,3 +411,10 @@ export const chatBacklinksChangedPayloadSchema = z.object({
   ),
 });
 export type ChatBacklinksChangedPayload = z.infer<typeof chatBacklinksChangedPayloadSchema>;
+
+/** Вложения беседы перемещены в корзину, восстановлены или удалены физически (#1238). */
+export const chatAttachmentsPurgedPayloadSchema = z.object({
+  conversationId: z.uuid(),
+  fileIds: z.array(z.uuid()).min(1),
+});
+export type ChatAttachmentsPurgedPayload = z.infer<typeof chatAttachmentsPurgedPayloadSchema>;

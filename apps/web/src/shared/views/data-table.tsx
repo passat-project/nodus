@@ -42,6 +42,8 @@ interface DataTableRowProps<T> {
   isSelected: boolean;
   /** Журнал с массовыми действиями; без них выбор строк не предлагаем. */
   selectable: boolean;
+  /** Можно ли выбрать конкретную строку (например, незаблокированные файлы #1238). */
+  rowSelectable: boolean;
   fields: readonly ViewField<DataTableField<T>>[];
   gridTemplateColumns: string;
   onOpenRow: (row: T, rowEl: HTMLElement) => void;
@@ -64,6 +66,7 @@ function DataTableRowInner<T>({
   rowKey,
   isSelected,
   selectable,
+  rowSelectable,
   fields,
   gridTemplateColumns,
   onOpenRow,
@@ -104,11 +107,15 @@ function DataTableRowInner<T>({
         }}
       >
         {selectable ? (
-          <Checkbox
-            checked={isSelected}
-            onCheckedChange={() => onToggle(rowKey)}
-            aria-label={ui.common.selectRow}
-          />
+          rowSelectable ? (
+            <Checkbox
+              checked={isSelected}
+              onCheckedChange={() => onToggle(rowKey)}
+              aria-label={ui.common.selectRow}
+            />
+          ) : (
+            <span aria-hidden className="inline-block w-4 shrink-0" />
+          )
         ) : null}
         <RowMenu items={rowMenu?.(row) ?? []} />
       </span>
@@ -215,6 +222,7 @@ export function DataTable<T>({
   emptyDescription,
   label,
   selectable = true,
+  isRowSelectable,
   selection: externalSelection,
   ext,
 }: {
@@ -247,6 +255,9 @@ export function DataTable<T>({
    *  `false` — массовых операций нет, выбор не предлагаем (иначе интерфейс
    *  обещает действие, которого нет, #962). */
   selectable?: boolean;
+  /** Построчный запрет выбора (например, защищённые официальные письма #1238):
+   *  чекбокс скрыт ровным спейсером, «выбрать все» пропускает такие строки. */
+  isRowSelectable?: (row: T) => boolean;
   /** Внешнее управление выбором (островок массовых действий модуля): если не
    *  передан — таблица держит выбор сама. Один механизм во всех реестрах. */
   selection?: RowSelection;
@@ -276,7 +287,11 @@ export function DataTable<T>({
     [serverSorted, rows, sort, defs, rowKey],
   );
 
-  const rowKeys = useMemo(() => sortedRows.map(rowKey), [sortedRows, rowKey]);
+  const rowKeys = useMemo(
+    () =>
+      (isRowSelectable ? sortedRows.filter((row) => isRowSelectable(row)) : sortedRows).map(rowKey),
+    [sortedRows, rowKey, isRowSelectable],
+  );
   const internalSelection = useRowSelection(rowKeys);
   const { selected, toggle, toggleAll, headerChecked } = externalSelection ?? internalSelection;
 
@@ -369,6 +384,7 @@ export function DataTable<T>({
         rowKey={key}
         isSelected={selected.has(key)}
         selectable={selectable}
+        rowSelectable={isRowSelectable ? isRowSelectable(row) : true}
         fields={layoutFields}
         gridTemplateColumns={gridTemplateColumns}
         onOpenRow={onOpenRow}

@@ -13,6 +13,7 @@ import { UrgentRepeatWorker } from '../../src/modules/notifications/urgent-repea
 import { PrismaService } from '../../src/core/database/prisma.service.js';
 import { setupChatFixture, type ChatTestFixture, type ChatUser } from './chat-fixtures.js';
 import { findNotificationEnvelopeInStream } from './helpers/notifications-stream.js';
+import { quiesceOutbox } from './outbox-test-utils.js';
 
 /**
  * Конвейер уведомлений #100 на живом стеке (Ф2-гейт): REST-отправка →
@@ -43,6 +44,9 @@ describe.skipIf(!process.env.DATABASE_URL)(
       publisher = fx.app.get(RedisStreamPublisher);
       urgentWorker = fx.app.get(UrgentRepeatWorker);
       prisma = fx.app.get(PrismaService);
+      // Все тесты набора крутят конвейер явно через `runPipeline()`: гасим фоновый
+      // тикер outbox, чтобы он не разобрал `message_sent` до `POST /read` в #771.
+      await quiesceOutbox(dispatcher);
     }, 120_000);
 
     afterAll(async () => {

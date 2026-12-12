@@ -469,6 +469,12 @@ export const ErrorCode = {
   REPORT_MEDIA_TOO_LARGE: 'REPORT_MEDIA_TOO_LARGE',
   /** Достигнут предел изображений в одном дашборде/отчёте (100; 409; #1466). */
   REPORT_MEDIA_LIMIT: 'REPORT_MEDIA_LIMIT',
+  /** Файл официального зарегистрированного письма защищён от удаления из «Хранилища» (409; #1238). */
+  STORAGE_FILE_PROTECTED: 'STORAGE_FILE_PROTECTED',
+  /** Пересборка индекса или сверка хранилища уже выполняется (409; #1238). */
+  STORAGE_REINDEX_IN_PROGRESS: 'STORAGE_REINDEX_IN_PROGRESS',
+  /** Повторное уведомление тому же сотруднику об объёме файлов чаще раза в сутки (429; #1238). */
+  STORAGE_NOTIFY_RATE_LIMITED: 'STORAGE_NOTIFY_RATE_LIMITED',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

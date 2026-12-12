@@ -2,11 +2,16 @@ import { Controller, Get, Param, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import {
+  conversationGalleryPageSchema,
   conversationVaultPageSchema,
+  listConversationGalleryQuerySchema,
   listConversationVaultQuerySchema,
   vaultCountsQuerySchema,
   vaultCountsSchema,
+  type AuthUser,
+  type ConversationGalleryPage,
   type ConversationVaultPage,
+  type ListConversationGalleryQuery,
   type ListConversationVaultQuery,
   type VaultCounts,
   type VaultCountsQuery,
@@ -16,19 +21,24 @@ import { GetUser } from '../../../core/decorators/get-user.decorator.js';
 import { RequireFeature } from '../../../core/decorators/require-feature.decorator.js';
 import { ApiErrors } from '../../../core/openapi/api-errors.decorator.js';
 import { ZodValidationPipe } from '../../../core/pipes/zod-validation.pipe.js';
+import { VaultGalleryService } from './vault-gallery.service.js';
 import { VaultService } from './vault.service.js';
 
 /**
- * Витрина беседы (#211): серверные списки вложений/ссылок правой панели
- * «О чате» — вложения ЗА пределами загруженного окна ленты видны. Чтение —
- * только участник (не-участник: 404, канон «не палить наличие»).
+ * Витрина беседы (#211) и сквозная медиа-галерея (#1465): серверные списки
+ * вложений/ссылок панели «О чате» и двунаправленное окно фото+видео для
+ * просмотрщика. Чтение — участник, решающий задачи или читатель «Ленты» проекта
+ * (I8; не-участник без доступа: 404, канон «не палить наличие»).
  */
 @ApiTags('chat')
 @ApiBearerAuth()
 @RequireFeature('chat')
 @Controller('chat/conversations/:id')
 export class VaultController {
-  constructor(private readonly vault: VaultService) {}
+  constructor(
+    private readonly vault: VaultService,
+    private readonly galleryService: VaultGalleryService,
+  ) {}
 
   /** Счётчики категорий (панель-профиль Telegram-стиля) — O(1) из stats. */
   @Get('attachments/counts')
@@ -39,7 +49,7 @@ export class VaultController {
   @ApiOkResponse({ standardSchema: vaultCountsSchema })
   @ApiErrors(400, 401, 404)
   counts(
-    @GetUser() user: { id: string },
+    @GetUser() user: AuthUser,
     @Param('id', new ZodValidationPipe(z.uuid())) conversationId: string,
     @Query({
       schema: vaultCountsQuerySchema,
@@ -47,7 +57,27 @@ export class VaultController {
     })
     query: VaultCountsQuery,
   ): Promise<VaultCounts> {
-    return this.vault.counts(user.id, conversationId, query.threadRootId ?? null);
+    return this.vault.counts(user, conversationId, query.threadRootId ?? null);
+  }
+
+  /** Двунаправленная сквозная медиа-галерея (фото + видео, модель Telegram, #1465). */
+  @Get('attachments/gallery')
+  @ApiOperation({
+    summary:
+      'Сквозная медиа-галерея беседы (фото/видео) с двунаправленной выборкой вокруг вложения или от курсора',
+  })
+  @ApiOkResponse({ standardSchema: conversationGalleryPageSchema })
+  @ApiErrors(400, 401, 404)
+  gallery(
+    @GetUser() user: AuthUser,
+    @Param('id', new ZodValidationPipe(z.uuid())) conversationId: string,
+    @Query({
+      schema: listConversationGalleryQuerySchema,
+      pipes: [new ZodValidationPipe(listConversationGalleryQuerySchema)],
+    })
+    query: ListConversationGalleryQuery,
+  ): Promise<ConversationGalleryPage> {
+    return this.galleryService.list(user, conversationId, query);
   }
 
   @Get('attachments')
@@ -58,7 +88,7 @@ export class VaultController {
   @ApiOkResponse({ standardSchema: conversationVaultPageSchema })
   @ApiErrors(400, 401, 404)
   list(
-    @GetUser() user: { id: string },
+    @GetUser() user: AuthUser,
     @Param('id', new ZodValidationPipe(z.uuid())) conversationId: string,
     @Query({
       schema: listConversationVaultQuerySchema,
@@ -66,6 +96,6 @@ export class VaultController {
     })
     query: ListConversationVaultQuery,
   ): Promise<ConversationVaultPage> {
-    return this.vault.list(user.id, conversationId, query);
+    return this.vault.list(user, conversationId, query);
   }
 }

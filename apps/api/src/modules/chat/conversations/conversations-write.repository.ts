@@ -155,6 +155,16 @@ export class ConversationsWriteRepository {
     return count > 0;
   }
 
+  /** Текущий `avatar_file_id` беседы для отправки в корзину при смене/удалении (#1238 F2). */
+  async findAvatarFileId(conversationId: string): Promise<string | null> {
+    const rows = await this.prisma.$queryRaw<Array<{ avatarFileId: string | null }>>(Prisma.sql`
+      SELECT avatar_file_id AS "avatarFileId" FROM conversations
+      WHERE id = ${conversationId}::uuid
+      LIMIT 1
+    `);
+    return rows[0]?.avatarFileId ?? null;
+  }
+
   /** Аватар беседы: fileId деривата или null («убрать», #186). */
   async updateAvatar(
     conversationId: string,

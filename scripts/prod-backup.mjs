@@ -21,6 +21,7 @@ import {
   renameSync,
   statSync,
   unlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -84,6 +85,7 @@ async function main({
 
   const backupRoot = resolve(String(dest ?? join(prod, 'backup')));
   const checksumPath = join(prod, 'backup', '.checksums.json');
+  const statusPath = join(prod, 'backup', 'status.json');
 
   if (mode === 'verify') {
     await verifyLatestBackup({
@@ -93,6 +95,12 @@ async function main({
       dryRun: dryRun === true,
       allowUnverified: allowUnverifiedHash === true,
     });
+    if (!dryRun) {
+      updateBackupStatus(statusPath, {
+        lastVerifyAt: new Date().toISOString(),
+        lastVerifyOk: true,
+      });
+    }
     return;
   }
   if (mode !== 'daily' && mode !== 'pre-release') {
@@ -121,6 +129,14 @@ async function main({
   mkdirSync(targetDir, { recursive: true, mode: 0o700 });
   const sha256 = await dumpPostgresStream({ pgUser, pgPass, pgDb, outPath });
   updateChecksums(checksumPath, { add: { [filename]: sha256 } });
+  if (mode === 'daily') {
+    const sizeBytes = statSync(outPath).size;
+    updateBackupStatus(statusPath, {
+      lastDailyAt: new Date().toISOString(),
+      lastDailyOk: true,
+      lastSizeBytes: sizeBytes,
+    });
+  }
 
   const files = readdirSync(targetDir);
   const plan = mode === 'daily' ? planDailyRetention(files) : planPreReleaseRetention(files);
@@ -305,6 +321,28 @@ function resolveVerifyPgImage() {
   });
   const image = res.status === 0 ? res.stdout.trim() : '';
   return image && !image.startsWith('-') && !/\s/.test(image) ? image : FALLBACK_PG_IMAGE;
+}
+
+/** Атомарно обновляет лёгкий `backup/status.json` для вкладки «Хранилище» (#1238). */
+function updateBackupStatus(statusPath, patch) {
+  try {
+    let current = {
+      lastDailyAt: null,
+      lastDailyOk: false,
+      lastVerifyAt: null,
+      lastVerifyOk: false,
+      lastSizeBytes: null,
+    };
+    if (existsSync(statusPath)) {
+      current = { ...current, ...JSON.parse(readFileSync(statusPath, 'utf8')) };
+    }
+    const next = { ...current, ...patch };
+    const tmp = `${statusPath}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o644 });
+    renameSync(tmp, statusPath);
+  } catch {
+    // Сбой записи метаданных статуса не должен ломать сам бэкап.
+  }
 }
 
 function fail(message) {

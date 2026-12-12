@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 
 import { focusComposerWhenFree, focusConversationComposerWhenFree } from './composer-focus.js';
 import { AttachSendDialogHost } from './attach-send-dialog.js';
+import { ChatMediaLightboxHost } from './chat-media-lightbox-host.js';
 import { DeleteDialogHost } from './delete-dialog.js';
 import {
   useAttachSendDialog,
@@ -35,6 +36,7 @@ export function ChatDialogHosts() {
       <AttachSendDialogHost />
       <PollCreateDialogHost />
       <EntityLinkPickerDialogHost />
+      <ChatMediaLightboxHost />
       <SelectionQuoteBubble />
     </>
   );

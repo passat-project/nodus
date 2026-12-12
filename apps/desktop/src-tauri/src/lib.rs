@@ -139,6 +139,7 @@ pub fn run() {
             // Реестр загрузок (#1038, раздел 5): помнит последние 100 между
             // запусками; битый файл = пустой реестр (лог, не паника).
             download_registry::load_registry(&handle);
+            tray_menu::ensure_default_autostart(&handle);
             tray_menu::setup(&handle)?;
             deep_link::setup(&handle)?;
             // Активность пользователя (клик/клавиша, без движения мыши) —

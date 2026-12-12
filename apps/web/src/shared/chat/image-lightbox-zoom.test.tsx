@@ -111,9 +111,19 @@ describe('ImageLightbox: масштаб', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it('счётчик галереи остаётся в верхней полосе', () => {
+  it('счётчик «N / M» не показывается — чистый экран как в Telegram (#1465)', () => {
     renderLightbox();
-    expect(screen.getByText('1 / 2')).toBeTruthy();
+    expect(screen.queryByText('1 / 2')).toBeNull();
+  });
+
+  it('стрелки по бокам скрыты в покое, проявляются по движению мыши и прячутся от клавиш', () => {
+    renderLightbox();
+    const nextBtn = button(ui.chat.photoNext);
+    expect(nextBtn.className).toContain('opacity-0');
+    fireEvent.mouseMove(screen.getByRole('dialog'), { clientX: 200, clientY: 200 });
+    expect(nextBtn.className).toContain('opacity-100');
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(nextBtn.className).toContain('opacity-0');
   });
 
   it('хром и кнопки — отдельный слой над кадром при увеличении', () => {

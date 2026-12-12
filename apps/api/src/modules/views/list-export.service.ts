@@ -120,8 +120,28 @@ export class ListExportService {
       );
     }
     if (count <= LIST_VIEW_LIMITS.csvSyncRows) {
-      const { buffer } = await this.build(user, query, body.columns);
+      const { buffer, rowCount } = await this.build(user, query, body.columns);
       const fileId = await this.saveFile(user.id, buffer, body.entity);
+      // #1238 (F3): синхронная выгрузка регистрируется в list_exports, чтобы
+      // попадать под TTL-уборку и классификацию «Выгрузки» в «Хранилище».
+      if (typeof this.repo.createSyncDone === 'function') {
+        await this.repo
+          .createSyncDone({
+            id: randomUUID(),
+            entity: body.entity,
+            scope: body.letterJournal
+              ? { ...body.scope, __letterJournal: body.letterJournal }
+              : (body.scope as object),
+            filter: body.filter as unknown[],
+            sort: body.sort as unknown[],
+            columns: body.columns as unknown[],
+            actor: [...user.permissions],
+            requestedBy: user.id,
+            fileId,
+            rowCount,
+          })
+          .catch(() => undefined);
+      }
       return {
         status: 'done',
         fileId,

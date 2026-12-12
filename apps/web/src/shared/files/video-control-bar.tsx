@@ -8,10 +8,10 @@ import { VideoSpeedMenu } from './video-speed-menu.js';
 import type { VideoPlayer } from './use-video-player.js';
 
 /**
- * Нижняя панель кинозала (#1054; Telegram-вид, 26.11.2026): серая панель
- * сразу под кадром, появляется по движению мыши/фокусу и прячется во время
- * игры (видимостью управляет `VideoPlayerView`). Верхний ряд — звук,
- * пуск/пауза, шестерёнка скорости; нижний — время, перемотка, остаток.
+ * Нижняя панель видеоплеера (#1054, #1465; Telegram-вид): чёрная
+ * полупрозрачная панель (в едином цвете с подписью и меню действий),
+ * появляется по движению мыши/фокусу и прячется во время игры. Верхний ряд —
+ * звук, пуск/пауза, шестерёнка скорости; нижний — время, перемотка, остаток.
  * Своя панель вместо браузерной: Chromium рисовал нативной полосой
  * тёмный градиент над кадром (`docs/gotchas/frontend.md`).
  *
@@ -56,9 +56,9 @@ const KNOB_CLASS =
   'pointer-events-none absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white';
 
 /**
- * Хром зала ВСЕГДА на тёмно-сером (обе темы) — фокус-кольцо темы (`--ring`
- * индиго) на сером даёт ~1.3:1 и не читается: кнопки зала рисуют фокус
- * белым. Экспортируется в шапку: правила у панели и шапки одни.
+ * Хром видеоплеера ВСЕГДА на тёмном фоне (обе темы) — фокус-кольцо темы
+ * (`--ring` индиго) на тёмном не читается: кнопки рисуют фокус белым.
+ * Экспортируется в шапку: правила у панели и шапки одни.
  */
 export const HALL_CONTROL_CLASS = 'focus-visible:border-white/60 focus-visible:ring-white/40';
 
@@ -97,7 +97,7 @@ export function VideoControlBar({
       role="toolbar"
       aria-label={ui.files.videoControls}
       className={cn(
-        'flex w-full flex-col gap-0.5 rounded-xl border border-white/10 bg-neutral-700/95 px-2.5 py-1.5 text-neutral-200 backdrop-blur-md',
+        'flex w-full flex-col gap-0.5 rounded-xl border border-white/10 bg-black/75 px-2.5 py-1.5 text-neutral-200 backdrop-blur-md',
         className,
       )}
       // Клик по панели — не «мимо плеера»: кинозал не закрывается.

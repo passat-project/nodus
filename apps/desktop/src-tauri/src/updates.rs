@@ -1,4 +1,5 @@
 use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::AppHandle;
 use tauri_plugin_updater::Update;
@@ -69,12 +70,23 @@ fn push_state(app: &AppHandle) {
     bridge::push_to_portal(app, "update-state", &snapshot_state());
 }
 
+/// Признак, что стартовая автоустановка уже запускалась в этом процессе:
+/// повторные `on_portal_ready` (например, после `location.reload()`) не должны
+/// прерывать работу внезапным перезапуском.
+static STARTUP_CHECK_CLAIMED: AtomicBool = AtomicBool::new(false);
+
+/// Идёт стартовая проверка/установка: не запускаем параллельный `check_and_prepare`.
+static STARTUP_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+
 /// Реакция на готовность портала (shell_ready): события state могли прилететь
 /// eval'ом ДО монтирования веб-слушателя и потеряться (push без очереди — та
 /// же гонка, что с deep link'ами) — доставить снапшот повторно. Если проверка
 /// ещё ничего не нашла — повторить её: портал мог быть подключён раньше, чем
 /// новую версию выложили в раздачу (фидбек 09.10: точка требовала Ctrl+Shift+R).
 pub fn on_portal_ready(app: &AppHandle) {
+    if STARTUP_IN_PROGRESS.load(Ordering::SeqCst) {
+        return;
+    }
     let busy = matches!(
         &*PREPARED.lock().unwrap(),
         Prepared::Downloading { .. } | Prepared::Ready { .. }
@@ -90,7 +102,7 @@ pub fn on_portal_ready(app: &AppHandle) {
 /// прод-манифестом: обновлятор иначе предложил бы установить продукционную
 /// оболочку поверх побочной beta-личности. Канал читается из конфига, а не
 /// из имени продукта — «Beta» в названии остаётся только подписью для человека.
-fn beta_channel(app: &AppHandle) -> bool {
+pub(crate) fn beta_channel(app: &AppHandle) -> bool {
     app.config()
         .plugins
         .0
@@ -232,10 +244,32 @@ pub async fn run_updater(app: AppHandle) -> Result<UpdateOutcome, String> {
     check_and_install(&app).await
 }
 
-/// Тихая проверка после подключения к порталу (фоновая, результат не
-/// блокирует вход): скачивает и ЖДЁТ решения пользователя (#263).
+/// Проверка при старте после подключения к порталу: при первом холодном
+/// запуске release-сборки сразу ставит найденное обновление (`passive`), чтобы
+/// сотрудники получали свежую версию после перезагрузки ПК без клика по точке.
+/// Повторные вызовы (перезагрузка портала) и debug-сборка используют тихий
+/// поток: скачивают и ждут решения пользователя (#263, #1475).
 pub fn spawn_startup_check(app: AppHandle) {
     if beta_channel(&app) {
+        return;
+    }
+    let is_first_startup =
+        !cfg!(debug_assertions) && !STARTUP_CHECK_CLAIMED.swap(true, Ordering::SeqCst);
+    if is_first_startup {
+        STARTUP_IN_PROGRESS.store(true, Ordering::SeqCst);
+        tauri::async_runtime::spawn(async move {
+            match check_and_install(&app).await {
+                Ok(UpdateOutcome::Installing) => {
+                    log::info!("стартовое обновление: запуск установщика");
+                }
+                Ok(UpdateOutcome::UpToDate | UpdateOutcome::Unavailable) => {}
+                Err(e) => log::warn!("стартовая автоустановка обновления: {e}"),
+            }
+            STARTUP_IN_PROGRESS.store(false, Ordering::SeqCst);
+        });
+        return;
+    }
+    if STARTUP_IN_PROGRESS.load(Ordering::SeqCst) {
         return;
     }
     tauri::async_runtime::spawn(async move {

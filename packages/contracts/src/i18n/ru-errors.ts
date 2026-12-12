@@ -239,7 +239,13 @@ export const errorMessages: Record<ErrorCode, string> = {
     'Выбранное поле недоступно для этого источника данных отчёта',
   [ErrorCode.REPORT_QUERY_TIMEOUT]: 'Превышено время расчёта виджета — сузьте период или фильтры',
   [ErrorCode.REPORT_MEDIA_INVALID_TYPE]:
-    'Поддерживаются только изображения PNG, JPEG, WebP, GIF или AVIF',
+    'Поддерживаются только изображения PNG, JPEG, WebP или GIF',
   [ErrorCode.REPORT_MEDIA_TOO_LARGE]: 'Изображение больше 15 МБ — выберите файл меньшего размера',
   [ErrorCode.REPORT_MEDIA_LIMIT]: 'Достигнут предел изображений в одном отчёте (100 файлов)',
+  [ErrorCode.STORAGE_FILE_PROTECTED]:
+    'Файлы официальных зарегистрированных писем защищены от удаления',
+  [ErrorCode.STORAGE_REINDEX_IN_PROGRESS]:
+    'Обновление индекса хранилища уже выполняется — подождите немного',
+  [ErrorCode.STORAGE_NOTIFY_RATE_LIMITED]:
+    'Уведомление этому сотруднику уже отправлялось в последние 24 часа',
 };

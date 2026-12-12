@@ -1,9 +1,14 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
-import { ErrorCode } from '@nodus/contracts';
+import { ErrorCode, FILE_EVENTS, type StorageDeleteReason } from '@nodus/contracts';
 
+import {
+  TransactionRunner,
+  type TransactionClient,
+} from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
+import { EventBus } from '../../core/events/event-bus.js';
 import type {
   FileStorage,
   FileStorageContent,
@@ -14,6 +19,7 @@ import { DerivativesRepository } from './derivatives/derivatives.repository.js';
 import { FilesRepository } from './files.repository.js';
 import { safeContentType } from './safe-content-type.js';
 import { safeFileName } from '../../core/http/safe-file-name.js';
+import { FilesTrashRepository } from './storage/files-trash.repository.js';
 import { MinioStorageDriver } from './storage/minio-storage.driver.js';
 
 /** Заменяет расширение имени файла на `.pdf` для отдачи PDF-производной. */
@@ -37,6 +43,9 @@ export class FileStorageProvider implements FileStorage {
     private readonly repository: FilesRepository,
     private readonly derivatives: DerivativesRepository,
     @Inject(FILES_CONFIG) private readonly config: FilesConfig,
+    @Optional() private readonly trashRepo?: FilesTrashRepository,
+    @Optional() private readonly txRunner?: TransactionRunner,
+    @Optional() private readonly eventBus?: EventBus,
   ) {}
 
   async save(input: FileStorageSaveInput, content: Readable): Promise<{ fileId: string }> {
@@ -132,5 +141,143 @@ export class FileStorageProvider implements FileStorage {
     } finally {
       await this.repository.deleteMany(ids);
     }
+  }
+
+  /** Переносит файлы (вместе с дочерними дериватами) в 30-дневную корзину (#1238). */
+  async trash(
+    fileIds: string[],
+    opts: {
+      deletedBy: string | null;
+      reason: StorageDeleteReason;
+      beforeMutate?: (tx: TransactionClient, lockedIds: string[]) => Promise<void>;
+    },
+  ): Promise<{ affectedCount: number; freedBytes: number; affectedIds: string[] }> {
+    if (!this.trashRepo || !this.txRunner) {
+      throw new Error('FilesTrashRepository/TransactionRunner are required for trash()');
+    }
+    const result = await this.txRunner.run(async (tx) => {
+      const res = await this.trashRepo!.trashFiles(tx, fileIds, {
+        deletedBy: opts.deletedBy,
+        reason: opts.reason,
+        beforeMutate: opts.beforeMutate
+          ? (lockedIds) => opts.beforeMutate!(tx, lockedIds)
+          : undefined,
+      });
+      if (res.affectedIds.length > 0 && this.eventBus) {
+        await this.eventBus.emit(
+          tx,
+          FILE_EVENTS.TRASHED,
+          { fileIds: res.affectedIds, reason: opts.reason, deletedBy: opts.deletedBy },
+          { actorId: opts.deletedBy, aggregateType: 'file', aggregateId: res.affectedIds[0] },
+        );
+        // ADR-0050: синхронно сносим векторные и текстовые чанки в модуле search.
+        await this.eventBus.emit(
+          tx,
+          FILE_EVENTS.TEXT_PURGED,
+          { fileIds: res.allIds },
+          { actorId: opts.deletedBy, aggregateType: 'file', aggregateId: res.affectedIds[0] },
+        );
+      }
+      return res;
+    });
+    return {
+      affectedCount: result.affectedIds.length,
+      freedBytes: result.freedBytes,
+      affectedIds: result.affectedIds,
+    };
+  }
+
+  /** Восстанавливает файлы (и дочерние дериваты) из 30-дневной корзины (#1238). */
+  async restore(
+    fileIds: string[],
+    actorId: string | null = null,
+    opts?: { beforeMutate?: (tx: TransactionClient, lockedIds: string[]) => Promise<void> },
+  ): Promise<{ affectedCount: number; restoredBytes: number; affectedIds: string[] }> {
+    if (!this.trashRepo || !this.txRunner) {
+      throw new Error('FilesTrashRepository/TransactionRunner are required for restore()');
+    }
+    const result = await this.txRunner.run(async (tx) => {
+      const res = await this.trashRepo!.restoreFiles(tx, fileIds, {
+        beforeMutate: opts?.beforeMutate
+          ? (lockedIds) => opts.beforeMutate!(tx, lockedIds)
+          : undefined,
+      });
+      if (res.affectedIds.length > 0 && this.eventBus) {
+        await this.eventBus.emit(
+          tx,
+          FILE_EVENTS.RESTORED,
+          { fileIds: res.affectedIds, restoredBy: actorId },
+          { actorId, aggregateType: 'file', aggregateId: res.affectedIds[0] },
+        );
+      }
+      return res;
+    });
+    return {
+      affectedCount: result.affectedIds.length,
+      restoredBytes: result.restoredBytes,
+      affectedIds: result.affectedIds,
+    };
+  }
+
+  /** Физически удаляет файлы (SILO + БД) и публикует `file.purged` + `file.text_purged` (#1238). */
+  async purgePermanently(
+    fileIds: string[],
+    actorId: string | null = null,
+    opts?: {
+      onlyTrashed?: boolean;
+      beforeMutate?: (tx: TransactionClient, lockedIds: string[]) => Promise<string[]>;
+    },
+  ): Promise<{ affectedCount: number; freedBytes: number; affectedIds: string[] }> {
+    if (!this.trashRepo || !this.txRunner) {
+      throw new Error('FilesTrashRepository/TransactionRunner are required for purgePermanently()');
+    }
+    const res = await this.txRunner.run(async (tx) => {
+      const collected = await this.trashRepo!.collectAndDeleteInTx(tx, fileIds, {
+        onlyTrashed: opts?.onlyTrashed,
+        onlyRoots: true,
+        beforeMutate: opts?.beforeMutate
+          ? (lockedIds) => opts.beforeMutate!(tx, lockedIds)
+          : undefined,
+      });
+      if (collected.deletedIds.length > 0 && this.eventBus) {
+        await this.eventBus.emit(
+          tx,
+          FILE_EVENTS.PURGED,
+          { fileIds: collected.deletedIds, purgedBy: actorId },
+          { actorId, aggregateType: 'file', aggregateId: collected.deletedIds[0] },
+        );
+        await this.eventBus.emit(
+          tx,
+          FILE_EVENTS.TEXT_PURGED,
+          { fileIds: collected.allDeletedIds },
+          { actorId, aggregateType: 'file', aggregateId: collected.deletedIds[0] },
+        );
+      }
+      return collected;
+    });
+    if (res.keys.length > 0) {
+      // Физическое удаление объектов из SILO после коммита БД; при временном сбое
+      // MinIO объекты подберёт 2-шаговая сверка сирот бакета (`s3-scan`).
+      await this.driver.remove(res.keys).catch(() => undefined);
+    }
+    return {
+      affectedCount: res.deletedIds.length,
+      freedBytes: res.freedBytes,
+      affectedIds: res.deletedIds,
+    };
+  }
+
+  /** Мягко отправляет в корзину старую аватарку (оригинал + WebP-дериват) (#1238). */
+  async trashAvatar(avatarFileId: string, deletedBy: string | null): Promise<void> {
+    if (!this.trashRepo || !this.txRunner) return;
+    const rootId = await this.trashRepo.resolveAvatarRootId(avatarFileId);
+    if (!rootId) return;
+    await this.trash([rootId], { deletedBy, reason: 'avatar_replaced' });
+  }
+
+  /** Удаление физических ключей в SILO после коммита транзакции БД (fail-soft). */
+  async removeKeysBestEffort(keys: readonly string[]): Promise<void> {
+    if (keys.length === 0) return;
+    await this.driver.remove([...keys]).catch(() => undefined);
   }
 }

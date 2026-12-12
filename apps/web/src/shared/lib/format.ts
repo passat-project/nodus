@@ -13,6 +13,19 @@ export function formatBytes(bytes: number): string {
   return `${(kb / 1024).toFixed(1).replace('.', ',')} ${ui.common.sizeMb}`;
 }
 
+/** Объём хранилища человеком (Б / КБ / МБ / ГБ / ТБ, #1238): для дашборда и таблиц диска. */
+export function formatStorageBytes(bytes: number): string {
+  const safe = Math.max(0, bytes);
+  if (safe < 1024) return `${Math.round(safe)} ${ui.common.sizeB}`;
+  const kb = safe / 1024;
+  if (kb < 1024) return `${Math.round(kb)} ${ui.common.sizeKb}`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb.toFixed(1).replace('.', ',')} ${ui.common.sizeMb}`;
+  const gb = mb / 1024;
+  if (gb < 1024) return `${gb.toFixed(gb >= 100 ? 0 : 1).replace('.', ',')} ${ui.common.sizeGb}`;
+  return `${(gb / 1024).toFixed(2).replace('.', ',')} ${ui.common.sizeTb}`;
+}
+
 /** Длительность ролика человеком: M:SS (у роликов от часа — H:MM:SS).
  *  Один формат на весь продукт: бейдж плитки чата и время в полосе
  *  управления кинозала (#1054). */

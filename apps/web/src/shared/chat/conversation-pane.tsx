@@ -42,6 +42,7 @@ import { selectionComposerProps, useFeedSelection } from './use-feed-selection.j
 import { useBoxSelection } from './use-box-selection.js';
 import { reconcileServerDraft } from './draft-sync.js';
 import { JumpResponder } from './use-jump-responder.js';
+import { ChatGalleryScopeContext, type ChatGalleryScopeConfig } from './media-lightbox-store.js';
 import { useFeedSubmit } from './use-feed-submit.js';
 import { useConversationHost } from './use-conversation-host.js';
 // >300 строк — обоснование (I5): лента беседы — якорь открытия (раунд 4),
@@ -94,20 +95,33 @@ export function ConversationPane({
    *  непрочитанных и черновик, когда беседы нет в первой странице списка. */
   conversation?: ConversationListItem;
 }) {
+  const galleryScope = useMemo<ChatGalleryScopeConfig>(
+    () => ({
+      mode: 'conversation',
+      conversationId,
+      kind: 'media',
+      scope: 'all',
+      canForward: !conversation?.readOnly,
+    }),
+    [conversation?.readOnly, conversationId],
+  );
+
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col chat-wallpaper bg-chat-zone">
       {/* Пин-бар остаётся НА МЕСТЕ и в селекте: батч-команды живёт в узком
           островке композера (вердикт 24.09 — верх ленты не двигается). */}
       <PinBar conversationId={conversationId} />
-      <ConversationBody
-        key={conversationId}
-        conversationId={conversationId}
-        showAuthor={showAuthor}
-        composerPlaceholder={composerPlaceholder}
-        emptyLabel={emptyLabel}
-        fallback={conversation}
-        composerClassName={composerClassName}
-      />
+      <ChatGalleryScopeContext.Provider value={galleryScope}>
+        <ConversationBody
+          key={conversationId}
+          conversationId={conversationId}
+          showAuthor={showAuthor}
+          composerPlaceholder={composerPlaceholder}
+          emptyLabel={emptyLabel}
+          fallback={conversation}
+          composerClassName={composerClassName}
+        />
+      </ChatGalleryScopeContext.Provider>
     </div>
   );
 }

@@ -17,6 +17,7 @@ import {
   AVATAR_PROCESSOR,
   type AvatarProcessor,
 } from '../../../core/ports/avatar-processor.port.js';
+import { FILE_STORAGE, type FileStorage } from '../../../core/ports/file-storage.port.js';
 import {
   USER_PROFILE_READER,
   type UserProfileReader,
@@ -73,6 +74,8 @@ export class ConversationsService {
     @Optional() @Inject(PROJECT_CHAT_READER) private readonly projects?: ProjectChatReader,
     @Optional() private readonly taskChatService?: TaskChatService,
     @Optional() private readonly letterChatService?: LetterChatService,
+    // #1238 (F2): отправка заменённого аватара беседы в 30-дневную корзину.
+    @Optional() @Inject(FILE_STORAGE) private readonly storage?: FileStorage,
   ) {}
 
   list(
@@ -189,7 +192,7 @@ export class ConversationsService {
     );
   }
 
-  /** Установка/смена аватара беседы (#186): обработка sharp ДО tx, фиксация + outbox в tx. */
+  /** Установка/смена аватара беседы (#186, #1238 F2): обработка sharp ДО tx, фиксация + outbox в tx. */
   async setAvatar(
     userId: string,
     conversationId: string,
@@ -200,27 +203,37 @@ export class ConversationsService {
       'group',
       'project_channel',
     ]);
+    const prevAvatarFileId = await this.writes.findAvatarFileId?.(conversationId);
     const { fileId } = await this.avatars.process(
       { ownerId: userId, name: input.name, size: input.size },
       content,
     );
-    return this.mutateInfo(
+    const updated = await this.mutateInfo(
       userId,
       conversationId,
       (tx) => this.writes.updateAvatar(conversationId, fileId, tx),
       { avatarChanged: true, avatarAction: 'set' },
       true,
     );
+    if (prevAvatarFileId && prevAvatarFileId !== fileId) {
+      await this.storage?.trashAvatar?.(prevAvatarFileId, userId).catch(() => undefined);
+    }
+    return updated;
   }
 
-  /** Убрать аватар беседы (заглушка из инициалов, #186). */
-  removeAvatar(userId: string, conversationId: string): Promise<ConversationListItem> {
-    return this.mutateInfo(
+  /** Убрать аватар беседы (заглушка из инициалов, #186, #1238 F2). */
+  async removeAvatar(userId: string, conversationId: string): Promise<ConversationListItem> {
+    const prevAvatarFileId = await this.writes.findAvatarFileId?.(conversationId);
+    const updated = await this.mutateInfo(
       userId,
       conversationId,
       (tx) => this.writes.updateAvatar(conversationId, null, tx),
       { avatarChanged: true, avatarAction: 'removed' },
     );
+    if (prevAvatarFileId) {
+      await this.storage?.trashAvatar?.(prevAvatarFileId, userId).catch(() => undefined);
+    }
+    return updated;
   }
 
   private async mutateInfo(

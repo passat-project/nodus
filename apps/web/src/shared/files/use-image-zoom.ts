@@ -77,13 +77,31 @@ export interface ImageZoomOptions {
   resetKey?: string | number;
 }
 
+/** Начальное состояние геометрии кадра до загрузки натуральных размеров. */
+const INITIAL_FRAME = { natural: ZERO, zoom: null as number | null, pan: CENTER };
+
 export function useImageZoom({ fit, fitFactor = 1, resetKey }: ImageZoomOptions = {}) {
   const areaRef = useRef<HTMLDivElement | null>(null);
-  const [natural, setNatural] = useState<Size>(ZERO);
-  const [viewport, setViewport] = useState<Size>({ width: 0, height: 0 });
-  const [zoom, setZoomState] = useState<number | null>(null);
-  const [pan, setPan] = useState<Offset>(CENTER);
+  const resetKeyRef = useRef(resetKey);
+  resetKeyRef.current = resetKey;
+  // Состояние кадра привязано к `resetKey`: при перелистывании сброс идёт синхронно
+  // на первом же рендере (без 1-кадровой вспышки в размерах прошлого фото).
+  const [frameState, setFrameState] = useState({ key: resetKey, ...INITIAL_FRAME });
+  const [viewport, setViewport] = useState<Size>(ZERO);
   const [dragging, setDragging] = useState(false);
+
+  const { natural, zoom, pan } = frameState.key === resetKey ? frameState : INITIAL_FRAME;
+
+  const updateFrame = useCallback(
+    (patch: (cur: typeof INITIAL_FRAME) => Partial<typeof INITIAL_FRAME>) => {
+      setFrameState((prev) => {
+        const key = resetKeyRef.current;
+        const cur = prev.key === key ? prev : INITIAL_FRAME;
+        return { key, natural: cur.natural, zoom: cur.zoom, pan: cur.pan, ...patch(cur) };
+      });
+    },
+    [],
+  );
 
   const base = useMemo(
     () =>
@@ -105,23 +123,23 @@ export function useImageZoom({ fit, fitFactor = 1, resetKey }: ImageZoomOptions 
   live.current = { current, base, natural, viewport, bounds, pan, canPan };
 
   /** Единая точка смены масштаба: панорама пересчитывается вокруг точки. */
-  const applyZoom = useCallback((raw: number, point: Offset = CENTER) => {
-    const state = live.current;
-    const next = clampZoom(raw);
-    if (Math.abs(next - state.current) < 0.0001) return;
-    setZoomState(next);
-    setPan((prev) =>
-      clampPan(
-        zoomAtPoint(prev, point, state.current, next),
-        panBounds(state.natural, next, state.viewport),
-      ),
-    );
-  }, []);
+  const applyZoom = useCallback(
+    (raw: number, point: Offset = CENTER) => {
+      const state = live.current;
+      const next = clampZoom(raw);
+      if (Math.abs(next - state.current) < 0.0001) return;
+      updateFrame((cur) => ({
+        zoom: next,
+        pan: clampPan(
+          zoomAtPoint(cur.pan, point, state.current, next),
+          panBounds(state.natural, next, state.viewport),
+        ),
+      }));
+    },
+    [updateFrame],
+  );
 
-  const reset = useCallback(() => {
-    setZoomState(null);
-    setPan(CENTER);
-  }, []);
+  const reset = useCallback(() => updateFrame(() => ({ zoom: null, pan: CENTER })), [updateFrame]);
   const zoomIn = useCallback(() => applyZoom(nextZoom(live.current.current)), [applyZoom]);
   const zoomOut = useCallback(() => applyZoom(prevZoom(live.current.current)), [applyZoom]);
   const toggle = useCallback(
@@ -129,9 +147,9 @@ export function useImageZoom({ fit, fitFactor = 1, resetKey }: ImageZoomOptions 
     [applyZoom],
   );
 
-  // Размер области просмотра: вписывание и клампы живут в CSS-пикселях окна.
-  // Layout-эффект — чтобы первый кадр не показывал «100%» до замера.
+  // Размер области просмотра + сброс drag при смене `resetKey` (включая переход видео → фото).
   useLayoutEffect(() => {
+    setDragging(false);
     const area = areaRef.current;
     if (!area) return;
     const measure = () => setViewport({ width: area.clientWidth, height: area.clientHeight });
@@ -141,28 +159,20 @@ export function useImageZoom({ fit, fitFactor = 1, resetKey }: ImageZoomOptions 
     const observer = new ResizeObserver(measure);
     observer.observe(area);
     return () => observer.disconnect();
-  }, []);
-
-  // Новая картинка — новый кадр: натуральный размер прошлой не должен
-  // масштабировать её до загрузки (и листание не наследует зум).
-  useEffect(() => {
-    setNatural(ZERO);
-    setZoomState(null);
-    setPan(CENTER);
-    setDragging(false);
   }, [resetKey]);
 
   // Смена масштаба/окна/картинки может сделать текущий сдвиг недопустимым.
   useEffect(() => {
-    setPan((prev) => {
-      const next = clampPan(prev, bounds);
-      return next.x === prev.x && next.y === prev.y ? prev : next;
+    updateFrame((cur) => {
+      const next = clampPan(cur.pan, bounds);
+      return next.x === cur.pan.x && next.y === cur.pan.y ? {} : { pan: next };
     });
-  }, [bounds]);
+  }, [bounds, updateFrame]);
 
   // Колесо и пинч тачпада. Слушатель НАТИВНЫЙ non-passive: React вешает
   // onWheel пассивно, `preventDefault` в нём не работает — браузер зумит
-  // страницу вместо картинки (gotcha frontend).
+  // страницу вместо картинки (gotcha frontend). `resetKey` переподписывает
+  // слушатель после перемонтирования `areaRef` (переход видео → фото).
   useEffect(() => {
     const area = areaRef.current;
     if (!area) return;
@@ -176,13 +186,13 @@ export function useImageZoom({ fit, fitFactor = 1, resetKey }: ImageZoomOptions 
         );
         return;
       }
-      setPan((prev) =>
-        clampPan({ x: prev.x - event.deltaX, y: prev.y - event.deltaY }, state.bounds),
-      );
+      updateFrame((cur) => ({
+        pan: clampPan({ x: cur.pan.x - event.deltaX, y: cur.pan.y - event.deltaY }, state.bounds),
+      }));
     };
     area.addEventListener('wheel', onWheel, { passive: false });
     return () => area.removeEventListener('wheel', onWheel);
-  }, [applyZoom]);
+  }, [applyZoom, resetKey, updateFrame]);
 
   const pointers = useRef(new Map<number, Offset>());
   const drag = useRef<{ start: Offset; pan: Offset } | null>(null);
@@ -216,41 +226,44 @@ export function useImageZoom({ fit, fitFactor = 1, resetKey }: ImageZoomOptions 
     }
   }, []);
 
-  const onPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    const id = event.pointerId ?? 1;
-    if (!pointers.current.has(id)) return;
-    pointers.current.set(id, { x: event.clientX, y: event.clientY });
-    const state = live.current;
+  const onPointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      const id = event.pointerId ?? 1;
+      if (!pointers.current.has(id)) return;
+      pointers.current.set(id, { x: event.clientX, y: event.clientY });
+      const state = live.current;
 
-    const pair = firstTwo(pointers.current);
-    if (pair && pinch.current) {
-      const [a, b] = pair;
-      const started = pinch.current;
-      const next = clampZoom((started.zoom * distance(a, b)) / started.start);
-      const center = pointIn(event.currentTarget, (a.x + b.x) / 2, (a.y + b.y) / 2);
-      setZoomState(next);
-      setPan(
-        clampPan(
-          zoomAtPoint(started.pan, center, started.zoom, next),
-          panBounds(state.natural, next, state.viewport),
+      const pair = firstTwo(pointers.current);
+      if (pair && pinch.current) {
+        const [a, b] = pair;
+        const started = pinch.current;
+        const next = clampZoom((started.zoom * distance(a, b)) / started.start);
+        const center = pointIn(event.currentTarget, (a.x + b.x) / 2, (a.y + b.y) / 2);
+        updateFrame(() => ({
+          zoom: next,
+          pan: clampPan(
+            zoomAtPoint(started.pan, center, started.zoom, next),
+            panBounds(state.natural, next, state.viewport),
+          ),
+        }));
+        if (!state.canPan) setDragging(false);
+        return;
+      }
+
+      const started = drag.current;
+      if (!started) return;
+      updateFrame(() => ({
+        pan: clampPan(
+          {
+            x: started.pan.x + event.clientX - started.start.x,
+            y: started.pan.y + event.clientY - started.start.y,
+          },
+          state.bounds,
         ),
-      );
-      if (!state.canPan) setDragging(false);
-      return;
-    }
-
-    const started = drag.current;
-    if (!started) return;
-    setPan(
-      clampPan(
-        {
-          x: started.pan.x + event.clientX - started.start.x,
-          y: started.pan.y + event.clientY - started.start.y,
-        },
-        state.bounds,
-      ),
-    );
-  }, []);
+      }));
+    },
+    [updateFrame],
+  );
 
   const onPointerUp = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const id = event.pointerId ?? 1;
@@ -276,51 +289,36 @@ export function useImageZoom({ fit, fitFactor = 1, resetKey }: ImageZoomOptions 
   const onKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
       const state = live.current;
-      const panBy = (dx: number, dy: number) => {
-        setPan((prev) => clampPan({ x: prev.x + dx, y: prev.y + dy }, state.bounds));
+      const panBy = (dx: number, dy: number) =>
+        updateFrame((cur) => ({
+          pan: clampPan({ x: cur.pan.x + dx, y: cur.pan.y + dy }, state.bounds),
+        }));
+      const actions: Record<string, () => void> = {
+        '+': () => applyZoom(nextZoom(state.current)),
+        '=': () => applyZoom(nextZoom(state.current)),
+        '-': () => applyZoom(prevZoom(state.current)),
+        _: () => applyZoom(prevZoom(state.current)),
+        '0': reset,
+        ArrowLeft: () => panBy(KEY_PAN_STEP, 0),
+        ArrowRight: () => panBy(-KEY_PAN_STEP, 0),
+        ArrowUp: () => panBy(0, KEY_PAN_STEP),
+        ArrowDown: () => panBy(0, -KEY_PAN_STEP),
       };
-      switch (event.key) {
-        case '+':
-        case '=':
-          event.preventDefault();
-          applyZoom(nextZoom(state.current));
-          break;
-        case '-':
-        case '_':
-          event.preventDefault();
-          applyZoom(prevZoom(state.current));
-          break;
-        case '0':
-          event.preventDefault();
-          reset();
-          break;
-        case 'ArrowLeft':
-          event.preventDefault();
-          panBy(KEY_PAN_STEP, 0);
-          break;
-        case 'ArrowRight':
-          event.preventDefault();
-          panBy(-KEY_PAN_STEP, 0);
-          break;
-        case 'ArrowUp':
-          event.preventDefault();
-          panBy(0, KEY_PAN_STEP);
-          break;
-        case 'ArrowDown':
-          event.preventDefault();
-          panBy(0, -KEY_PAN_STEP);
-          break;
-        default:
-          break;
-      }
+      const action = actions[event.key];
+      if (!action) return;
+      event.preventDefault();
+      action();
     },
-    [applyZoom, reset],
+    [applyZoom, reset, updateFrame],
   );
   const onDoubleClick = useCallback(() => toggle(), [toggle]);
-  const onImageLoad = useCallback((event: { currentTarget: HTMLImageElement }) => {
-    const image = event.currentTarget;
-    setNatural({ width: image.naturalWidth, height: image.naturalHeight });
-  }, []);
+  const onImageLoad = useCallback(
+    (event: { currentTarget: HTMLImageElement }) => {
+      const image = event.currentTarget;
+      updateFrame(() => ({ natural: { width: image.naturalWidth, height: image.naturalHeight } }));
+    },
+    [updateFrame],
+  );
 
   const imageStyle: CSSProperties = ready
     ? {

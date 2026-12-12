@@ -306,6 +306,11 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.REPORT_MEDIA_INVALID_TYPE]: HttpStatus.UNPROCESSABLE_ENTITY,
   [ErrorCode.REPORT_MEDIA_TOO_LARGE]: HttpStatus.PAYLOAD_TOO_LARGE,
   [ErrorCode.REPORT_MEDIA_LIMIT]: HttpStatus.CONFLICT,
+  // Управление хранилищем (#1238): официальное письмо защищено — 409,
+  // повторная переиндексация — 409, троттлинг уведомлений сотрудника — 429.
+  [ErrorCode.STORAGE_FILE_PROTECTED]: HttpStatus.CONFLICT,
+  [ErrorCode.STORAGE_REINDEX_IN_PROGRESS]: HttpStatus.CONFLICT,
+  [ErrorCode.STORAGE_NOTIFY_RATE_LIMITED]: HttpStatus.TOO_MANY_REQUESTS,
 };
 
 /** Код для HTTP-исключений Nest/Fastify (400 у нас — всегда валидация входа). */

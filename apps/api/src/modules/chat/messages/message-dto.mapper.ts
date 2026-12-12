@@ -9,6 +9,10 @@ import {
 } from '@nodus/contracts';
 
 import {
+  FILE_OBJECT_READER,
+  type FileObjectReader,
+} from '../../../core/ports/file-object-reader.port.js';
+import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
@@ -96,6 +100,9 @@ export class MessageDtoMapper {
     private readonly linkPreviews: LinkPreviewService,
     @Optional() private readonly voiceListens?: VoiceListenRepository,
     @Optional() private readonly polls?: PollsRepository,
+    // #1238: проверка живых файлов вложений, чтобы удалённые администратором
+    // рендерились как заглушка `purged: true` без 404.
+    @Optional() @Inject(FILE_OBJECT_READER) private readonly fileReader?: FileObjectReader,
   ) {}
 
   async toDtos(rows: MessageRow[], ctx: MessageDtoContext): Promise<ChatMessage[]> {
@@ -138,6 +145,14 @@ export class MessageDtoMapper {
 
     const reactionsByMessage = groupBy(reactions, (r) => r.messageId);
     const attachmentsByMessage = groupBy(attachments, (a) => a.messageId);
+    // #1238: батч-проверка существования файлов вложений (стикеры пропускаем).
+    const checkableFileIds = [
+      ...new Set(attachments.filter((a) => a.kind !== 'sticker').map((a) => a.fileId)),
+    ];
+    const aliveFileIds =
+      this.fileReader && checkableFileIds.length > 0
+        ? new Set((await this.fileReader.refs(checkableFileIds)).map((r) => r.id))
+        : null;
     // Личный статус голосовых (#1172): батч только при чужих голосовых.
     const incomingVoiceMessageIds = rows
       .filter(
@@ -186,6 +201,8 @@ export class MessageDtoMapper {
           : (attachmentsByMessage.get(row.id) ?? []).map((a): MessageAttachment =>
               toAttachmentDto(a, this.signedUrls, {
                 listened: row.authorId === ctx.viewerId || listenedVoiceIds.has(row.id),
+                purged:
+                  aliveFileIds !== null && a.kind !== 'sticker' && !aliveFileIds.has(a.fileId),
               }),
             ),
         editedAt: row.editedAt?.toISOString() ?? null,

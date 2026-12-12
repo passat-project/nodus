@@ -50,6 +50,9 @@ export const messageAttachmentSchema = z.object({
   /** Задел под будущую транскрибацию (I13, #1172): статус и текст расшифровки. */
   transcriptStatus: voiceTranscriptStatusSchema.optional(),
   transcriptText: z.string().nullable().optional(),
+  /** Файл перемещён в корзину или физически удалён администратором (#1238):
+   *  лента рендерит спокойную заглушку вместо битого превью/404. */
+  purged: z.boolean().optional(),
 });
 
 export type MessageAttachment = z.infer<typeof messageAttachmentSchema>;

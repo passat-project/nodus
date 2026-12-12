@@ -337,6 +337,11 @@ model ThreadRead {
 model MessageAttachment {
   id               String   @id @default(uuid()) @db.Uuid
   messageId        String?  @map("message_id") @db.Uuid
+  /// Денормализованный id беседы из родительского сообщения (#1465):
+  /// заполняется при привязке к сообщению для O(log N) выборки медиа-галереи.
+  conversationId   String?  @map("conversation_id") @db.Uuid
+  /// Денормализованный seq родительского сообщения (#1465): неизменяем после отправки.
+  messageSeq       BigInt?  @map("message_seq")
   fileId           String   @map("file_id") @db.Uuid
   /// Кто загрузил (валидация одноразовой привязки).
   ownerId          String   @map("owner_id") @db.Uuid
@@ -371,6 +376,10 @@ model MessageAttachment {
   @@index([ownerId])
   /// Гейт доступа к файлу (`WHERE file_id = ?` на каждую отдачу вложения).
   @@index([fileId])
+  /// Partial-индекс (DDL в миграции #1465):
+  /// - `message_attachments_conv_media_seq_order_idx` (conversation_id, message_seq, sort_order)
+  ///   WHERE message_id IS NOT NULL AND conversation_id IS NOT NULL AND message_seq IS NOT NULL
+  ///   AND (kind = 'image' OR kind = 'video' OR (kind = 'file' AND mime LIKE 'video/%')).
   @@map("message_attachments")
 }
 

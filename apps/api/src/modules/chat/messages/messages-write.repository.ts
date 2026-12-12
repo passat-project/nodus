@@ -169,11 +169,20 @@ export class MessagesWriteRepository {
     renames: ReadonlyArray<{ id: string; name: string }> = [],
   ): Promise<ClaimedAttachmentRow[]> {
     if (attachmentIds.length === 0) return [];
+    // Атомарно проставляем conversation_id и message_seq из строки messages (#1465)
+    // для O(log N) выборки сквозной медиа-галереи по составному partial-индексу.
     await tx.$executeRaw(Prisma.sql`
       UPDATE message_attachments ma
-      SET message_id = ${messageId}::uuid, sort_order = ord.ordinal - 1
-      FROM unnest(${attachmentIds}::uuid[]) WITH ORDINALITY AS ord(id, ordinal)
-      WHERE ma.id = ord.id AND ma.owner_id = ${ownerId}::uuid AND ma.message_id IS NULL
+      SET message_id = m.id,
+          conversation_id = m.conversation_id,
+          message_seq = m.seq,
+          sort_order = ord.ordinal - 1
+      FROM messages m,
+           unnest(${attachmentIds}::uuid[]) WITH ORDINALITY AS ord(id, ordinal)
+      WHERE m.id = ${messageId}::uuid
+        AND ma.id = ord.id
+        AND ma.owner_id = ${ownerId}::uuid
+        AND ma.message_id IS NULL
     `);
     if (renames.length > 0) {
       await tx.$executeRaw(Prisma.sql`
@@ -210,16 +219,20 @@ export class MessagesWriteRepository {
     targetMessageId: string,
     tx: TransactionClient,
   ): Promise<void> {
+    // Копируем метаданные вложений в новую беседу/сообщение с её conversation_id и seq (#1465).
     await tx.$executeRaw(Prisma.sql`
       INSERT INTO message_attachments (
-        id, message_id, file_id, owner_id, name, size, mime, kind, width, height,
-        duration_ms, waveform, transcript_status, transcript_text,
+        id, message_id, conversation_id, message_seq, file_id, owner_id, name, size, mime, kind,
+        width, height, duration_ms, waveform, transcript_status, transcript_text,
         thumb_file_id, sort_order, sticker_meta
       )
-      SELECT gen_random_uuid(), ${targetMessageId}::uuid, file_id, owner_id, name, size,
-             mime, kind, width, height, duration_ms, waveform, transcript_status,
-             transcript_text, thumb_file_id, sort_order, sticker_meta
-      FROM message_attachments WHERE message_id = ${sourceMessageId}::uuid
+      SELECT gen_random_uuid(), tm.id, tm.conversation_id, tm.seq, ma.file_id, ma.owner_id,
+             ma.name, ma.size, ma.mime, ma.kind, ma.width, ma.height, ma.duration_ms,
+             ma.waveform, ma.transcript_status, ma.transcript_text, ma.thumb_file_id,
+             ma.sort_order, ma.sticker_meta
+      FROM message_attachments ma
+      JOIN messages tm ON tm.id = ${targetMessageId}::uuid
+      WHERE ma.message_id = ${sourceMessageId}::uuid
     `);
   }
 

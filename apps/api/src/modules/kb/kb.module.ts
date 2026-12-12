@@ -16,6 +16,7 @@ import { KbPagesTreeService } from './kb-pages-tree.service.js';
 import { KbPagesService } from './kb-pages.service.js';
 import { KbProjectLinksService } from './kb-project-links.service.js';
 import { KbSearchSourceProvider } from './kb-search-source.provider.js';
+import { KbStorageUsageContributor } from './storage-usage.provider.js';
 import { KbSpacesController } from './kb-spaces.controller.js';
 import { KbSpacesMapper } from './kb-spaces.mapper.js';
 import { KbSpacesRepository } from './kb-spaces.repository.js';
@@ -49,6 +50,8 @@ import { KbSpacesService } from './kb-spaces.service.js';
     // Источник поисковой проекции «статья БЗ» (находится SearchSourceRegistry через DiscoveryService).
     KbSearchSourceProvider,
     KbDashboardProvider,
+    // Контрибьютор принадлежности файлов БЗ для «Хранилища» (#1238).
+    KbStorageUsageContributor,
   ],
 })
 export class KbModule {}

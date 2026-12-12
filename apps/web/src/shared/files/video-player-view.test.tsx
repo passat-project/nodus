@@ -68,19 +68,20 @@ describe('VideoPlayerView — кинозал видео (#787)', () => {
     expect(screen.queryByRole('button', { name: ui.files.fullscreen })).toBeNull();
   });
 
-  it('панель — сразу под кадром, по центру, а не на кромке экрана', () => {
+  it('панель закреплена у нижней кромки по центру — не прыгает при загрузке видео', () => {
     render(<VideoPlayerView url="/files/roll.mp4" name="ролик.mp4" onClose={vi.fn()} />);
 
     const video = document.querySelector('video')!;
     const bar = screen.getByRole('toolbar', { name: ui.files.videoControls });
     const barLayer = bar.parentElement!;
-    // Кадр и панель — один блок: панель сразу под кадром, по центру.
+    // Панель привязана к нижней кромке экрана, а не к высоте кадра (не прыгает из центра).
     expect(bar.contains(video)).toBe(false);
-    expect(video.nextElementSibling).toBe(barLayer);
+    expect(barLayer.className).toContain('fixed');
+    expect(barLayer.className).toContain('bottom-4');
     expect(barLayer.className).toContain('justify-center');
-    expect(bar.className).toContain('rounded-xl');
-    expect(bar.className).toContain('bg-neutral-700/95');
     expect(bar.className).toContain('max-w-[24rem]');
+    expect(bar.className).toContain('rounded-xl');
+    expect(bar.className).toContain('bg-black/75');
   });
 
   it('Telegram: полоса прячется через 2,5 с игры, возвращается на движение/паузу/конец', () => {
@@ -88,8 +89,10 @@ describe('VideoPlayerView — кинозал видео (#787)', () => {
     render(<VideoPlayerView url="/files/roll.mp4" name="ролик.mp4" onClose={vi.fn()} />);
 
     const video = document.querySelector('video')!;
-    const barLayer = screen.getByRole('toolbar', { name: ui.files.videoControls }).parentElement!;
+    const bar = screen.getByRole('toolbar', { name: ui.files.videoControls });
+    const barLayer = bar.parentElement!;
     expect(barLayer.className).toContain('opacity-100');
+    expect(bar.className).toContain('pointer-events-auto');
 
     act(() => {
       video.dispatchEvent(new Event('play'));
@@ -98,7 +101,7 @@ describe('VideoPlayerView — кинозал видео (#787)', () => {
       vi.advanceTimersByTime(2600);
     });
     expect(barLayer.className).toContain('opacity-0');
-    expect(barLayer.className).toContain('pointer-events-none');
+    expect(bar.className).not.toContain('pointer-events-auto');
 
     act(() => {
       fireEvent.mouseMove(screen.getByRole('dialog'));

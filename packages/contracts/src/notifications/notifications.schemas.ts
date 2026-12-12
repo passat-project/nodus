@@ -82,6 +82,8 @@ export const notificationKindSchema = z.enum([
   'project.action_required',
   /** Стадия проекта сменилась автоматически по схеме (#1416, низкий приоритет). */
   'project.stage_changed',
+  /** Уведомление администратора о большом объёме вложений сотрудника (#1238). */
+  'file.storage_notice',
 ]);
 export type NotificationKind = z.infer<typeof notificationKindSchema>;
 
@@ -94,6 +96,8 @@ export const notificationSourceSchema = z.enum([
   'workflow',
   /** Ящик приёма почты (#56): клика нет — источник «почта молчит». */
   'mail',
+  /** Хранилище файлов (#1238): клика нет — информационное уведомление об объёме. */
+  'storage',
 ]);
 export type NotificationSource = z.infer<typeof notificationSourceSchema>;
 

@@ -5,10 +5,12 @@ import { EventBus } from '../../../core/events/event-bus.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { AuditRepository } from '../../../core/audit/audit.repository.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { FILE_STORAGE, type FileStorage } from '../../../core/ports/file-storage.port.js';
 import {
   FILE_TEXT_PURGER,
   type FileTextPurger,
 } from '../../../core/ports/file-text-purger.port.js';
+import { StorageUsageRegistry } from '../../../core/ports/storage-usage.registry.js';
 import {
   ConversationsRepository,
   type MemberRow,
@@ -55,6 +57,9 @@ export class MessagesDeleteService {
     @Optional() @Inject(FILE_TEXT_PURGER) private readonly fileTextPurger?: FileTextPurger,
     // #1395: синхронное удаление рёбер `message_entity_mentions` в транзакции удаления.
     @Optional() private readonly backlinks?: BacklinksWriteRepository,
+    // #1238 (F1): отправка осиротевших вложений удалённых сообщений в 30-дневную корзину.
+    @Optional() @Inject(FILE_STORAGE) private readonly storage?: FileStorage,
+    @Optional() private readonly usageRegistry?: StorageUsageRegistry,
   ) {}
 
   /**
@@ -81,7 +86,7 @@ export class MessagesDeleteService {
     );
     // Аудит модерации (I7) пишется строго до best-effort очистки вложений (#1264).
     await this.auditModeratedDelete(userId, conversationId, result);
-    await this.purgeOrphanAttachmentTexts(attachmentFileIds);
+    await this.purgeOrphanAttachmentTexts(attachmentFileIds, userId);
     return result;
   }
 
@@ -125,7 +130,7 @@ export class MessagesDeleteService {
           members: await this.conversations.listMembers([conversationId]),
         });
     }
-    await this.purgeOrphanAttachmentTexts(candidateFileIds);
+    await this.purgeOrphanAttachmentTexts(candidateFileIds, userId);
     return { removed, tombstones };
   }
 
@@ -144,7 +149,8 @@ export class MessagesDeleteService {
         throw DomainException.forbidden('System messages cannot be deleted');
       }
       const attachmentRows =
-        this.fileTextPurger && typeof this.repo.attachmentsFor === 'function'
+        (this.fileTextPurger || this.storage?.trash) &&
+        typeof this.repo.attachmentsFor === 'function'
           ? await this.repo.attachmentsFor([messageId], tx)
           : [];
       const attachmentFileIds = [...new Set(attachmentRows.map((a) => a.fileId))];
@@ -226,13 +232,17 @@ export class MessagesDeleteService {
   }
 
   /**
-   * Удаляет OCR-кэш и постраничный индекс вложений, на которые после удаления сообщения
-   * больше не ссылается ни одно живое сообщение чата (#1264, ADR-0050).
+   * Освобождает вложения, на которые после удаления сообщения больше не ссылается
+   * ни одно живое сообщение чата и ни одна сущность других модулей (#1238 F1, #1264):
+   * отправляет их в единую 30-дневную корзину (со стиранием OCR-кэша), а при
+   * отсутствии `storage.trash` в юнит-тестах — fallback на `fileTextPurger`.
    */
-  private async purgeOrphanAttachmentTexts(fileIds: readonly string[]): Promise<void> {
+  private async purgeOrphanAttachmentTexts(
+    fileIds: readonly string[],
+    deletedBy: string | null = null,
+  ): Promise<void> {
     if (
       fileIds.length === 0 ||
-      !this.fileTextPurger ||
       !this.attachmentsRepo ||
       typeof this.attachmentsRepo.findUnusedFileIds !== 'function'
     ) {
@@ -240,13 +250,27 @@ export class MessagesDeleteService {
     }
     try {
       const orphanFileIds = await this.attachmentsRepo.findUnusedFileIds(fileIds);
-      if (orphanFileIds.length > 0) {
+      if (orphanFileIds.length === 0) return;
+
+      if (this.storage?.trash) {
+        // Must-be-fresh сверка по всем модулям: не трогаем файл, если на него
+        // ссылается письмо, БЗ, стикер или аватар (#1238).
+        const usages = this.usageRegistry
+          ? await this.usageRegistry.inspectFileIds(orphanFileIds)
+          : new Map();
+        const safeToTrash = orphanFileIds.filter((id) => !usages.has(id));
+        if (safeToTrash.length > 0) {
+          await this.storage.trash(safeToTrash, { deletedBy, reason: 'chat_message_deleted' });
+        }
+        return;
+      }
+      if (this.fileTextPurger) {
         await this.fileTextPurger.purgeByFileIds(orphanFileIds);
       }
     } catch (error) {
       // Пост-коммит очистка best-effort: сбой не должен превращать уже выполненное удаление в 500 (#1264).
       this.logger.warn(
-        `Не удалось очистить OCR-кэш удалённых вложений (${fileIds.length}): ${String(error)}`,
+        `Не удалось освободить вложения удалённого сообщения (${fileIds.length}): ${String(error)}`,
       );
     }
   }

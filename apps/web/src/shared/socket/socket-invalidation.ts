@@ -16,6 +16,7 @@ import {
   isConversationListsKey,
 } from '../chat/conversation-list-invalidation.js';
 import { favoriteKeys } from '../chat/favorites-api.js';
+import { notifyGalleryMessageDeleted } from '../chat/media-lightbox-store.js';
 import { vaultKeys } from '../chat/vault-api.js';
 import {
   applyAttachmentPreviewEvent,
@@ -244,6 +245,7 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
             bumpTaskComments(payload, 'deleted', -1);
             if (typeof payload.messageId === 'string') {
               useVoicePlayerStore.getState().stopIfMessage(payload.messageId);
+              notifyGalleryMessageDeleted(payload.messageId);
             }
           }
           push(batcher, conversationId, 'messages');

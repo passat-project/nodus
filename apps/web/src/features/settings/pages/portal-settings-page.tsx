@@ -8,6 +8,7 @@ import { DesktopOnlyPlaceholder } from '../../../shared/ui/desktop-only-placehol
 import { ModuleAccessMatrix } from '../../../shared/access/module-access-matrix.js';
 import { AiSettingsSection } from '../components/ai-settings-section.js';
 import { FileServersSection } from '../components/file-servers-section.js';
+import { StorageSection } from '../components/storage-section.js';
 
 /**
  * «Настройки портала» (#558, эпик #869): техническая страница из меню
@@ -44,6 +45,8 @@ export function PortalSettingsPage() {
   }
 
   if (search.tab === 'access') return <ModuleAccessMatrix module="settings" />;
+  // «Хранилище» (#1238): диск, SILO, БД, корзина 30 дн. и очистка файлов.
+  if (search.tab === 'storage') return <StorageSection />;
   // ИИ-агент (#894): провайдеры моделей и правила ассистента.
   if (search.tab === 'ai') return <AiSettingsSection />;
   return <FileServersSection />;

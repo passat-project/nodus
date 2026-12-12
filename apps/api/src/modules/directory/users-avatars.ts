@@ -5,6 +5,7 @@ import type { TransactionRunner } from '../../core/database/transaction-runner.j
 import { DomainException } from '../../core/errors/domain-exception.js';
 import type { EventBus } from '../../core/events/event-bus.js';
 import type { AvatarProcessor } from '../../core/ports/avatar-processor.port.js';
+import type { FileStorage } from '../../core/ports/file-storage.port.js';
 import { toUserCard } from './user-dto.js';
 import type { UsersRepository } from './users.repository.js';
 
@@ -21,6 +22,8 @@ export interface AvatarDeps {
   eventBus: EventBus;
   avatars: AvatarProcessor;
   avatarUrlOf: (fileId: string | null) => string | null;
+  /** Порт хранилища для отправки заменённого аватара в 30-дневную корзину (#1238 F2). */
+  storage?: FileStorage;
 }
 
 export async function setMyAvatarOf(
@@ -31,8 +34,9 @@ export async function setMyAvatarOf(
 ): Promise<UserCard> {
   const before = await deps.users.findCardById(userId);
   if (!before) throw DomainException.notFound('User not found');
+  const prevAvatarFileId = before.avatarFileId;
   const { fileId } = await deps.avatars.process({ ownerId: userId, ...input }, content);
-  return deps.tx.run(async (tx) => {
+  const card = await deps.tx.run(async (tx) => {
     await deps.users.update(userId, { avatarFileId: fileId }, tx);
     await deps.eventBus.emit(
       tx,
@@ -42,13 +46,18 @@ export async function setMyAvatarOf(
     );
     return toUserCard((await deps.users.findCardById(userId, tx))!, deps.avatarUrlOf);
   });
+  if (prevAvatarFileId && prevAvatarFileId !== fileId) {
+    await deps.storage?.trashAvatar?.(prevAvatarFileId, userId).catch(() => undefined);
+  }
+  return card;
 }
 
 /** Убрать свой аватар (вернутся инициалы, #186). */
 export async function removeMyAvatarOf(userId: string, deps: AvatarDeps): Promise<UserCard> {
   const before = await deps.users.findCardById(userId);
   if (!before) throw DomainException.notFound('User not found');
-  return deps.tx.run(async (tx) => {
+  const prevAvatarFileId = before.avatarFileId;
+  const card = await deps.tx.run(async (tx) => {
     await deps.users.update(userId, { avatarFileId: null }, tx);
     await deps.eventBus.emit(
       tx,
@@ -58,4 +67,8 @@ export async function removeMyAvatarOf(userId: string, deps: AvatarDeps): Promis
     );
     return toUserCard((await deps.users.findCardById(userId, tx))!, deps.avatarUrlOf);
   });
+  if (prevAvatarFileId) {
+    await deps.storage?.trashAvatar?.(prevAvatarFileId, userId).catch(() => undefined);
+  }
+  return card;
 }

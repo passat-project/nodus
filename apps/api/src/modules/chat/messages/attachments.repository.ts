@@ -188,9 +188,13 @@ export class AttachmentsRepository {
     if (attachmentIds.length === 0) return;
     await tx.$executeRaw(Prisma.sql`
       UPDATE message_attachments ma
-      SET message_id = ${messageId}::uuid, sort_order = ord.ordinal - 1
-      FROM unnest(${attachmentIds}::uuid[]) WITH ORDINALITY AS ord(id, ordinal)
-      WHERE ma.id = ord.id AND ma.owner_id = ${ownerId}::uuid
+      SET message_id = m.id,
+          conversation_id = m.conversation_id,
+          message_seq = m.seq,
+          sort_order = ord.ordinal - 1
+      FROM messages m, unnest(${attachmentIds}::uuid[]) WITH ORDINALITY AS ord(id, ordinal)
+      WHERE m.id = ${messageId}::uuid
+        AND ma.id = ord.id AND ma.owner_id = ${ownerId}::uuid
         AND (ma.message_id IS NULL OR ma.message_id = ${messageId}::uuid)
     `);
   }
@@ -230,5 +234,20 @@ export class AttachmentsRepository {
     `);
     const activeSet = new Set(active.map((row) => row.file_id));
     return unique.filter((id) => !activeSet.has(id));
+  }
+
+  /** Пары `(conversationId, fileId)` живых сообщений чата, ссылающихся на `fileIds` (#1238). */
+  async findConversationsByFileIds(
+    fileIds: readonly string[],
+  ): Promise<Array<{ conversationId: string; fileId: string }>> {
+    const unique = [...new Set(fileIds)];
+    if (unique.length === 0) return [];
+    return this.prisma.$queryRaw<Array<{ conversationId: string; fileId: string }>>(Prisma.sql`
+      SELECT DISTINCT m.conversation_id AS "conversationId", ma.file_id AS "fileId"
+      FROM message_attachments ma
+      INNER JOIN messages m ON m.id = ma.message_id
+      WHERE ma.file_id = ANY(${unique}::uuid[])
+        AND m.deleted_at IS NULL
+    `);
   }
 }

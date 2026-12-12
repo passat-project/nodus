@@ -65,7 +65,7 @@ export function VideoSpeedMenu({
         side="top"
         align="end"
         sideOffset={10}
-        className="z-[90] w-56 rounded-xl border border-neutral-700 bg-neutral-800 p-0 text-neutral-200 shadow-none ring-0"
+        className="z-[90]! w-56 rounded-xl border border-white/10 bg-neutral-950/95 p-0 text-neutral-200 shadow-xl ring-0 backdrop-blur-md"
       >
         <div className="p-3">
           <div className="flex items-center gap-3">

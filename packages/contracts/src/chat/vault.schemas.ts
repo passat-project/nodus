@@ -110,6 +110,79 @@ export const conversationVaultPageSchema = z.object({
 });
 export type ConversationVaultPage = z.infer<typeof conversationVaultPageSchema>;
 
+// ===================== сквозная медиа-галерея чата (#1465) =====================
+
+/** Вид медиа в сквозной галерее просмотрщика: единая лента фото+видео либо
+ *  одна категория (при открытии из вкладки «Фото» или «Видео» панели «О чате»). */
+export const galleryKindSchema = z.enum(['media', 'image', 'video']);
+export type GalleryKind = z.infer<typeof galleryKindSchema>;
+
+/** Область сквозной галереи: вся беседа, только корневые посты канала или
+ *  конкретное обсуждение (корень поста + его ответы). */
+export const galleryScopeSchema = z.enum(['all', 'root', 'thread']);
+export type GalleryScope = z.infer<typeof galleryScopeSchema>;
+
+/** Направление подгрузки относительно курсора сквозной галереи. */
+export const galleryDirectionSchema = z.enum(['older', 'newer']);
+export type GalleryDirection = z.infer<typeof galleryDirectionSchema>;
+
+/** Параметры запроса окна сквозной медиа-галереи беседы. */
+export const listConversationGalleryQuerySchema = z
+  .object({
+    kind: galleryKindSchema.default('media'),
+    scope: galleryScopeSchema.default('all'),
+    /** Корневой пост треда (обязателен при scope = 'thread'). */
+    threadRootId: z.uuid().optional(),
+    /** Якорное вложение: сервер вернёт окно до limit старее + якорь + до limit новее. */
+    aroundAttachmentId: z.uuid().optional(),
+    /** Курсор края для догрузки older/newer. */
+    cursor: z.string().min(1).optional(),
+    /** Направление догрузки от курсора (older — вверх в историю, newer — вниз к свежим). */
+    direction: galleryDirectionSchema.optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(30),
+  })
+  .refine((query) => query.scope !== 'thread' || Boolean(query.threadRootId), {
+    message: 'threadRootId is required when scope is thread',
+    path: ['threadRootId'],
+  });
+export type ListConversationGalleryQuery = z.infer<typeof listConversationGalleryQuerySchema>;
+
+/** Элемент сквозной медиа-галереи (фото или видео) с контекстом сообщения-хоста. */
+export const galleryMediaItemSchema = z.object({
+  /** Уникальный ID вложения (MessageAttachment.id). */
+  id: z.uuid(),
+  /** Режим отображения кадра в просмотрщике: изображение или видеоролик. */
+  mediaKind: z.enum(['image', 'video']),
+  messageId: z.uuid(),
+  conversationId: z.uuid(),
+  /** Корень треда (null для сообщений основной ленты и корневых постов канала). */
+  threadRootId: z.uuid().nullable(),
+  /** Порядковый номер сообщения в беседе — основная ось хронологии. */
+  seq: z.number().int().positive(),
+  /** Порядок вложения внутри сообщения — вторая координата сортировки. */
+  sortOrder: z.number().int().min(0),
+  author: userRefSchema,
+  createdAt: z.iso.datetime(),
+  /** Текст-подпись сообщения-источника (пустая строка, если подписи нет). */
+  caption: z.string(),
+  /** Формат текста подписи (plain | markdown). */
+  textFormat: z.enum(['plain', 'markdown']),
+  attachment: messageAttachmentSchema,
+});
+export type GalleryMediaItem = z.infer<typeof galleryMediaItemSchema>;
+
+/** Страница сквозной медиа-галереи в строгом хронологическом порядке (старее → новее). */
+export const conversationGalleryPageSchema = z.object({
+  items: z.array(galleryMediaItemSchema),
+  hasOlder: z.boolean(),
+  hasNewer: z.boolean(),
+  olderCursor: z.string().min(1).nullable(),
+  newerCursor: z.string().min(1).nullable(),
+  /** Может ли текущий пользователь переслать сообщение из этой беседы (false в readOnly-режиме). */
+  canForward: z.boolean(),
+});
+export type ConversationGalleryPage = z.infer<typeof conversationGalleryPageSchema>;
+
 /** Источники «Избранного» (Ф3, реф Telegram Saved): чаты, откуда прилетали
  *  звёзды. «Записи» — псевдоисточник (свои сообщения чата «Избранное»),
  *  отдельным полем. Счётчики категорий считают ЗВЁЗДЫ (вложения/ссылки

@@ -220,7 +220,7 @@ export function ConversationList({
                   </span>
                 ) : null}
                 {/* Собеседника нет на месте (#1097): значок причины справа от
-                      имени — пальма, аптечка, самолёт; подсказка — по какое число. */}
+                      имени — пальма, больница, самолёт; подсказка — по какое число. */}
                 {conversation.type === 'direct' ? (
                   <AbsenceBadge userId={directPeer(conversation, meId)?.id} />
                 ) : null}

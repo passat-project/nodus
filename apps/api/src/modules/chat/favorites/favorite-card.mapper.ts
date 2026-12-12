@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   favoriteLabelEmoji,
   type FavoriteCard,
@@ -6,6 +6,10 @@ import {
   type UserRef,
 } from '@nodus/contracts';
 
+import {
+  FILE_OBJECT_READER,
+  type FileObjectReader,
+} from '../../../core/ports/file-object-reader.port.js';
 import {
   USER_PROFILE_READER,
   type UserProfileReader,
@@ -58,6 +62,8 @@ export class FavoriteCardMapper {
     private readonly conversations: ConversationsRepository,
     private readonly signedUrls: SignedUrlService,
     @Inject(USER_PROFILE_READER) private readonly userProfiles: UserProfileReader,
+    // #1238: проверка живых файлов вложений для заглушки `purged: true`.
+    @Optional() @Inject(FILE_OBJECT_READER) private readonly fileReader?: FileObjectReader,
   ) {}
 
   async toDtos(rows: FavoriteRow[], viewerId: string): Promise<FavoriteCard[]> {
@@ -69,6 +75,13 @@ export class FavoriteCardMapper {
       this.loadDirectMembers(rows),
     ]);
     const attachmentsByMessage = groupBy(attachments, (a) => a.messageId);
+    const checkableFileIds = [
+      ...new Set(attachments.filter((a) => a.kind !== 'sticker').map((a) => a.fileId)),
+    ];
+    const aliveFileIds =
+      this.fileReader && checkableFileIds.length > 0
+        ? new Set((await this.fileReader.refs(checkableFileIds)).map((r) => r.id))
+        : null;
 
     // Профили: авторы оригиналов + собеседники direct-бесед (подпись «из …»).
     const refIds = new Set<string>(rows.map((r) => r.message.authorId));
@@ -102,7 +115,10 @@ export class FavoriteCardMapper {
         attachments: tombstone
           ? []
           : (attachmentsByMessage.get(row.messageId) ?? []).map((a): MessageAttachment =>
-              toAttachmentDto(a, this.signedUrls),
+              toAttachmentDto(a, this.signedUrls, {
+                purged:
+                  aliveFileIds !== null && a.kind !== 'sticker' && !aliveFileIds.has(a.fileId),
+              }),
             ),
         editedAt: message.editedAt?.toISOString() ?? null,
         deletedAt: message.deletedAt?.toISOString() ?? null,

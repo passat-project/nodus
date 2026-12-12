@@ -1,4 +1,4 @@
-import { Download } from 'lucide-react';
+import { Download, FileX2 } from 'lucide-react';
 import type { MessageAttachment } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import {
@@ -36,20 +36,52 @@ export function AttachmentCard({
   attachment,
   mine = false,
   onOpenImage,
+  onOpenVideo,
 }: {
   attachment: MessageAttachment;
   /** Чья поверхность сообщения (пузырь/пост) — тон вторичного текста. */
   mine?: boolean;
-  /** Клик по карточке-изображению — открыть лайтбокс на этом вложении. */
+  /** Клик по карточке-изображению — открыть просмотрщик на этом вложении. */
   onOpenImage?: () => void;
+  /** Клик по карточке-видео в чате — открыть сквозную медиа-галерею (#1465). */
+  onOpenVideo?: () => void;
 }) {
   const surface = messageSurface(mine);
   const viewer = useViewerHost();
+  if (attachment.purged) {
+    // Файл перемещён в корзину или удалён администратором (#1238):
+    // некликабельная заглушка без 404 и без кнопки скачивания.
+    return (
+      <Attachment
+        surface="flat"
+        className="w-full cursor-default items-center gap-2 opacity-75"
+        aria-label={attachment.name}
+      >
+        <AttachmentMedia className="w-6 text-muted-foreground">
+          <FileX2 className="size-5" strokeWidth={1.75} aria-hidden />
+        </AttachmentMedia>
+        <AttachmentContent>
+          <AttachmentTitle title={attachment.name} className="line-through opacity-80">
+            {attachment.name}
+          </AttachmentTitle>
+          <AttachmentDescription className={`tabular-nums ${surface.stripText}`}>
+            {`${ui.chat.systemMessage.attachmentPurgedByAdmin} · ${formatBytes(attachment.size)}`}
+          </AttachmentDescription>
+        </AttachmentContent>
+      </Attachment>
+    );
+  }
   const isImage = attachment.kind === 'image';
-  const isVideo = attachment.kind === 'video';
+  const isVideo =
+    attachment.kind === 'video' ||
+    (attachment.kind === 'file' && attachment.mime.startsWith('video/'));
   const open = () => {
     if (isImage) {
       onOpenImage?.();
+      return;
+    }
+    if (isVideo && onOpenVideo) {
+      onOpenVideo();
       return;
     }
     viewer.open({

@@ -51,6 +51,7 @@ import {
   TaskStageNotifyHandler,
   TaskUpdatedNotifyHandler,
 } from './events/task-events.handler.js';
+import { FileStorageNoticeHandler } from './events/file-storage-notice.handler.js';
 import { WorkflowStepNoticeHandler } from './events/workflow-step-notice.handler.js';
 import { WorkflowRuleDisabledHandler } from './events/workflow-rule-disabled.handler.js';
 import { NotificationsController } from './notifications.controller.js';
@@ -146,6 +147,8 @@ import { WebPushWorker } from './web-push.worker.js';
     // Автоотключение правила (#448): workflow.rule_disabled → уведомление
     // владельцу правила (kind='rule_disabled', источник — маршрут).
     WorkflowRuleDisabledHandler,
+    // Уведомление от администратора хранилища (#1238): file.storage_notice.
+    FileStorageNoticeHandler,
     // Снят с задачи — её уведомления уходят (#311; состав — read-порт задач).
     TaskAccessLostWriter,
     TaskParticipantsAccessLostHandler,

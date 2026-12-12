@@ -165,10 +165,10 @@ describe('реестр навигации: «Настройки портала»
   const settings = NAV_MODULES.find((module) => module.id === 'settings')!;
   const manager = [Permission.PORTAL_SETTINGS_MANAGE];
 
-  it('страница — вне рейки, вкладки — «Файловые серверы», «ИИ-агент» и «Права доступа»', () => {
+  it('страница — вне рейки, вкладки — «Файловые серверы», «Хранилище», «ИИ-агент» и «Права доступа»', () => {
     expect(settings.rail).toBe(false);
     expect(settings.to).toBe('/settings');
-    expect(settings.tabs.map((tab) => tab.id)).toEqual(['file-servers', 'ai', 'access']);
+    expect(settings.tabs.map((tab) => tab.id)).toEqual(['file-servers', 'storage', 'ai', 'access']);
     expect(RAIL_MODULES.map((module) => module.id)).not.toContain('settings');
   });
 
@@ -185,6 +185,6 @@ describe('реестр навигации: «Настройки портала»
     expect(visibleNavTabs(settings, [])).toEqual([]);
     // «ИИ-агент» дополнительно требует флаг модуля и право assistant.use —
     // в голом реестре (без состояния) вкладка скрыта.
-    expect(visibleNavTabs(settings, manager)).toHaveLength(2);
+    expect(visibleNavTabs(settings, manager)).toHaveLength(3);
   });
 });

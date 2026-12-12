@@ -181,7 +181,11 @@ export function ChartWidget({
     <div className="flex h-full w-full flex-col">
       {warningBanner}
       <div className="min-h-[140px] flex-1">
+        {/* Перемонтируем канвас при смене типа графика или видимости легенды:
+            EChartsCanvas использует replaceMerge:['series'] для плавного обновления
+            данных без мерцания, поэтому удалённые оси/легенду сбрасываем ключом (#1238). */}
         <EChartsCanvas
+          key={`${widget.chartType}:${String(widget.showLegend)}`}
           option={option!}
           onItemClick={canCrossFilter ? handleItemClick : undefined}
           onItemDoubleClick={!isEditing && onDrilldownPoint ? handleItemDoubleClick : undefined}

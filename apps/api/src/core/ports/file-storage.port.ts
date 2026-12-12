@@ -1,5 +1,6 @@
 import type { InjectionToken } from '@nestjs/common';
 import type { Readable } from 'node:stream';
+import type { StorageDeleteReason } from '@nodus/contracts';
 
 /**
  * Порт файлового хранилища (I3/I13, ADR-0013): модули-потребители (chat —
@@ -47,6 +48,31 @@ export interface FileStorage {
    *  привязан к сообщению) принадлежит модулю-потребителю — файлы не знают
    *  про чужие сущности. Best-effort: отсутствующий объект не ошибка. */
   remove(fileIds: string[]): Promise<void>;
+
+  /** Переводит файлы (и их дочерние дериваты `derivedFrom`) в 30-дневную корзину
+   *  (#1238): выставляет `deleted_at`/`deleted_by`/`deleted_reason`, стирает кэш
+   *  текста/OCR и публикует событие `file.trashed` в outbox. */
+  trash?(
+    fileIds: string[],
+    opts: { deletedBy: string | null; reason: StorageDeleteReason },
+  ): Promise<{ affectedCount: number; freedBytes: number; affectedIds: string[] }>;
+
+  /** Восстанавливает файлы (и их дочерние дериваты `derivedFrom`) из 30-дневной
+   *  корзины (#1238), публикует `file.restored`. */
+  restore?(
+    fileIds: string[],
+  ): Promise<{ affectedCount: number; restoredBytes: number; affectedIds: string[] }>;
+
+  /** Физически удаляет файлы (объекты в SILO + строки в БД) из корзины или при
+   *  уборке (#1238), публикует `file.purged`. */
+  purgePermanently?(
+    fileIds: string[],
+    actorId?: string | null,
+  ): Promise<{ affectedCount: number; freedBytes: number; affectedIds: string[] }>;
+
+  /** Мягко отправляет в корзину старую аватарку (и её оригинал, если `avatarFileId`
+   *  — WebP-дериват с `derivedFrom`), чтобы не оставались сироты (#1238). */
+  trashAvatar?(avatarFileId: string, deletedBy: string | null): Promise<void>;
 }
 
 export const FILE_STORAGE: InjectionToken = 'FILE_STORAGE';

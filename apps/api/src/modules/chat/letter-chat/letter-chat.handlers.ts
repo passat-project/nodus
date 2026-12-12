@@ -121,3 +121,14 @@ export class LetterRoleAccessChatHandler {
     }
   }
 }
+
+/** Все провайдеры-подписчики синхронизации чата писем (#55, #456, SEC-18). */
+export const LETTER_CHAT_HANDLERS = [
+  LetterChatSyncRunner,
+  LetterRegisteredChatHandler,
+  LetterParticipantsChatHandler,
+  LetterDeletedChatHandler,
+  LetterStageChangedChatHandler,
+  LetterUpdatedChatHandler,
+  LetterRoleAccessChatHandler,
+] as const;

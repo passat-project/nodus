@@ -15,7 +15,9 @@ import {
 } from '@nodus/contracts';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
+import type { FileStorage } from '../../../core/ports/file-storage.port.js';
 import type { FileTextPurger } from '../../../core/ports/file-text-purger.port.js';
+import type { StorageUsageRegistry } from '../../../core/ports/storage-usage.registry.js';
 import type {
   StickersRepository,
   StickerAttachmentRow,
@@ -91,30 +93,46 @@ export async function syncEditAttachments(
 const orphanPurgeLogger = new Logger('MessagesEditAttachments');
 
 /**
- * Удаляет кэш и постраничный OCR-индекс у отвязанных при правке вложений,
- * на которые в чате больше не ссылается ни одно живое сообщение (#1264, ADR-0050).
- * Ошибки пост-коммит очистки логируются без срыва уже сохранённой правки.
+ * Освобождает отвязанные при правке вложения, на которые больше не ссылается ни
+ * одно живое сообщение чата и ни один другой модуль (#1238 F1, #1264): переносит
+ * в 30-дневную корзину (со стиранием OCR-кэша) или fallback на `fileTextPurger`.
  */
 export async function purgeOrphanAttachmentsAfterEdit(
   attachmentsRepo: Partial<Pick<AttachmentsRepository, 'findUnusedFileIds'>>,
   fileTextPurger: FileTextPurger | undefined,
   removedFileIds: readonly string[],
+  opts?: {
+    storage?: FileStorage;
+    usageRegistry?: StorageUsageRegistry;
+    actorId?: string | null;
+  },
 ): Promise<void> {
-  if (
-    removedFileIds.length === 0 ||
-    !fileTextPurger ||
-    typeof attachmentsRepo.findUnusedFileIds !== 'function'
-  ) {
+  if (removedFileIds.length === 0 || typeof attachmentsRepo.findUnusedFileIds !== 'function') {
     return;
   }
   try {
     const orphanFileIds = await attachmentsRepo.findUnusedFileIds(removedFileIds);
-    if (orphanFileIds.length > 0) {
+    if (orphanFileIds.length === 0) return;
+
+    if (opts?.storage?.trash) {
+      const usages = opts.usageRegistry
+        ? await opts.usageRegistry.inspectFileIds(orphanFileIds)
+        : new Map();
+      const safeToTrash = orphanFileIds.filter((id) => !usages.has(id));
+      if (safeToTrash.length > 0) {
+        await opts.storage.trash(safeToTrash, {
+          deletedBy: opts.actorId ?? null,
+          reason: 'attachment_detached',
+        });
+      }
+      return;
+    }
+    if (fileTextPurger) {
       await fileTextPurger.purgeByFileIds(orphanFileIds);
     }
   } catch (error) {
     orphanPurgeLogger.warn(
-      `Не удалось очистить OCR-кэш отвязанных вложений (${removedFileIds.length}): ${String(error)}`,
+      `Не удалось освободить отвязанные вложения (${removedFileIds.length}): ${String(error)}`,
     );
   }
 }
