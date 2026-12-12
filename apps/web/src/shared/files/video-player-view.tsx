@@ -7,7 +7,7 @@ import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { VideoControlBar, HALL_CONTROL_CLASS } from './video-control-bar.js';
-import { handleVideoSeekKey, seekVideoByKey } from './video-seek-keys.js';
+import { handleVideoSeekKey, seekVideoByJLKey, seekVideoByKey } from './video-seek-keys.js';
 import { useVideoPlayer, type VideoPlayer } from './use-video-player.js';
 
 /** Через сколько полоса управления прячется во время игры (модель Telegram). */
@@ -30,12 +30,12 @@ const VOLUME_STEP = 0.05;
  *
  * Кадр не притемняется нативным градиентом (#1054): браузерная полоса
  * Chromium рисовала тёмный скрим ПОВЕРХ низа ролика. Здесь `<video>` без
- * `controls`, а внизу — своя ПЛАВАЮЩАЯ СЕРАЯ панель `VideoControlBar`
- * в духе Telegram (уточнение владельца 26.11.2026): звук, пуск/пауза,
- * шестерёнка скорости (0.5–2×) и ползунок; появляется по движению мыши
- * и на фокусе, через 2,5 с игры прячется, на паузе и конце видна всегда.
- * Медиа-хром зала — фиксированная серая шкала в обеих темах; тема его не
- * перекрашивает.
+ * `controls`, а у нижней кромки экрана (`fixed bottom-4`) закреплена чёрная
+ * панель `VideoControlBar` (решение владельца 12.12.2026): звук, пуск/пауза,
+ * шестерёнка скорости (0.5–2×) и ползунок; появляется по движению мыши и на
+ * фокусе, через 2,5 с игры прячется, на паузе и конце видна всегда. Фиксация
+ * у нижней кромки убирает «прыжок» панели из центра экрана вниз при загрузке
+ * метаданных видео и при разных разрешениях.
  *
  * Если кодек не поддержан — вместо кадра табличка «Не удалось
  * воспроизвести — Скачать»: в плитке ленты остаётся постер, результат
@@ -66,7 +66,7 @@ function handlePlayerKey(event: KeyboardEvent<HTMLVideoElement>, player: VideoPl
     player.nudgeVolume(event.key === 'ArrowUp' ? VOLUME_STEP : -VOLUME_STEP);
     return;
   }
-  if (event.key === ' ') {
+  if (event.key === ' ' || event.code === 'KeyK') {
     event.preventDefault();
     player.togglePlay();
     return;
@@ -106,7 +106,7 @@ function handleHallKey(
   if (event.defaultPrevented) return;
   if (event.altKey || event.ctrlKey || event.metaKey) return;
   if (video && !arrowsBelongToControl(event.target)) {
-    if (seekVideoByKey(video, event.key)) {
+    if (seekVideoByKey(video, event.key) || seekVideoByJLKey(video, event.code)) {
       event.preventDefault();
       return;
     }
@@ -116,8 +116,8 @@ function handleHallKey(
       return;
     }
   }
-  if (event.key === ' ') {
-    if (!spaceBelongsToTarget(event.target)) return;
+  if (event.key === ' ' || event.code === 'KeyK') {
+    if (event.key === ' ' && !spaceBelongsToTarget(event.target)) return;
     event.preventDefault();
     player.togglePlay();
     return;
@@ -234,67 +234,64 @@ export function VideoPlayerView({
         </Button>
       </header>
 
-      <div className="flex min-h-0 flex-1 items-center justify-center p-3">
-        {/* Кадр и панель — ОДИН блок: панель сразу под кадром, по центру,
-            как в Telegram (уточнение владельца 26.11.2026). */}
-        <div className="flex max-h-full min-h-0 max-w-full flex-col items-center gap-2">
-          {failed ? (
-            <div
-              role="alert"
-              className="max-w-md rounded-xl border border-neutral-600 bg-neutral-800/95 px-5 py-4 text-center text-sm leading-relaxed text-neutral-100"
-              onClick={(event) => event.stopPropagation()}
+      <div className="relative flex min-h-0 flex-1 items-center justify-center px-6 pt-3 pb-24">
+        {failed ? (
+          <div
+            role="alert"
+            className="max-w-md rounded-xl border border-white/10 bg-neutral-950/95 px-5 py-4 text-center text-sm leading-relaxed text-neutral-100 backdrop-blur-md"
+            onClick={(event) => event.stopPropagation()}
+          >
+            {ui.chat.videoUnsupported}{' '}
+            <a
+              ref={errorLinkRef}
+              href={url}
+              download={name}
+              className="font-medium underline underline-offset-2 hover:no-underline"
             >
-              {ui.chat.videoUnsupported}{' '}
-              <a
-                ref={errorLinkRef}
-                href={url}
-                download={name}
-                className="font-medium underline underline-offset-2 hover:no-underline"
-              >
-                {ui.files.download}
-              </a>
-            </div>
-          ) : (
-            <>
-              <video
-                ref={playerRef}
-                key={url}
-                src={url}
-                autoPlay
-                preload="auto"
-                tabIndex={0}
-                playsInline
-                // Кадр — единственное «большое» действие зала (клик = пуск/пауза):
-                // курсор говорит о нажимаемости, фокус-рамка рисуется ВНЕ кадра
-                // (offset), а не поверх изображения — контент не перекрывается.
-                className="min-h-0 max-h-full max-w-full cursor-pointer object-contain focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/60"
-                aria-label={name}
-                onKeyDown={(event) => handlePlayerKey(event, player)}
-                onClick={(event) => {
-                  // Клик по кадру — пуск/пауза, а не закрытие зала.
-                  event.stopPropagation();
-                  poke();
-                  player.togglePlay();
-                }}
-                onError={() => setFailed(true)}
+              {ui.files.download}
+            </a>
+          </div>
+        ) : (
+          <>
+            <video
+              ref={playerRef}
+              key={url}
+              src={url}
+              autoPlay
+              preload="auto"
+              tabIndex={0}
+              playsInline
+              // Кадр — единственное «большое» действие зала (клик = пуск/пауза):
+              // курсор говорит о нажимаемости, фокус-рамка рисуется ВНЕ кадра.
+              className="min-h-0 max-h-full max-w-full cursor-pointer object-contain focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/60"
+              aria-label={name}
+              onKeyDown={(event) => handlePlayerKey(event, player)}
+              onClick={(event) => {
+                // Клик по кадру — пуск/пауза, а не закрытие зала.
+                event.stopPropagation();
+                poke();
+                player.togglePlay();
+              }}
+              onError={() => setFailed(true)}
+            />
+            {/* Панель закреплена у нижней кромки экрана (`fixed bottom-4`): не прыгает
+                из центра вниз при загрузке метаданных ролика (решение 12.12.2026). */}
+            <div
+              ref={barRef}
+              className={cn(
+                'pointer-events-none fixed inset-x-0 bottom-4 z-20 flex justify-center px-6 transition-opacity duration-200',
+                controlsVisible ? 'opacity-100' : 'opacity-0',
+              )}
+              onFocusCapture={poke}
+            >
+              <VideoControlBar
+                player={player}
+                onSpeedOpenChange={setSpeedOpen}
+                className={cn('max-w-[24rem]', controlsVisible && 'pointer-events-auto')}
               />
-              <div
-                ref={barRef}
-                className={cn(
-                  'flex w-full justify-center transition-opacity duration-200',
-                  controlsVisible ? 'opacity-100' : 'pointer-events-none opacity-0',
-                )}
-                onFocusCapture={poke}
-              >
-                <VideoControlBar
-                  player={player}
-                  onSpeedOpenChange={setSpeedOpen}
-                  className="max-w-[24rem]"
-                />
-              </div>
-            </>
-          )}
-        </div>
+            </div>
+          </>
+        )}
       </div>
     </div>,
     document.body,

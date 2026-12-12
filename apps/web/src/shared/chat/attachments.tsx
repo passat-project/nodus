@@ -3,7 +3,10 @@ import type { ChatMessage, MessageAttachment } from '@nodus/contracts';
 
 import { AttachmentCard } from './attachment-card.js';
 import { AttachmentGallery, fitSingleBox, MEDIA_MAX_W } from './attachment-gallery.js';
+import { useChatHostNavigation } from './chat-host.js';
+import { galleryItemsFromMessage, isGalleryMediaAttachment } from './gallery-api.js';
 import { ImageLightbox } from './image-lightbox.js';
+import { useChatGalleryScope, useMediaLightboxStore } from './media-lightbox-store.js';
 import { VoiceMessageBubble } from './voice/voice-message-bubble.js';
 import { uiPx } from '../ui/ui-scale.js';
 
@@ -104,11 +107,27 @@ function AttachmentBlock({
   attachments: MessageAttachment[];
   mine?: boolean;
 }) {
+  const galleryScope = useChatGalleryScope();
+  const nav = useChatHostNavigation();
   const [openImageId, setOpenImageId] = useState<string | null>(null);
   if (attachments.length === 0) return null;
   const layout = attachmentsLayout(attachments);
   const listImages = layout.mode === 'list' ? layout.items.filter((a) => a.kind === 'image') : [];
   const openIndex = openImageId ? listImages.findIndex((a) => a.id === openImageId) : -1;
+
+  const openMediaItem = (item: MessageAttachment) => {
+    if (galleryScope && isGalleryMediaAttachment(item)) {
+      useMediaLightboxStore.getState().open({
+        initialAttachmentId: item.id,
+        initialItems: galleryItemsFromMessage(message),
+        context: galleryScope,
+        onNavigate: nav ? (cid, tid) => nav.openConversation(cid, tid) : undefined,
+      });
+      return;
+    }
+    if (item.kind === 'image') setOpenImageId(item.id);
+  };
+
   return (
     <>
       {layout.mode === 'list' ? (
@@ -121,15 +140,22 @@ function AttachmentBlock({
                 key={item.id}
                 attachment={item}
                 mine={mine}
-                onOpenImage={item.kind === 'image' ? () => setOpenImageId(item.id) : undefined}
+                onOpenImage={item.kind === 'image' ? () => openMediaItem(item) : undefined}
+                onOpenVideo={
+                  galleryScope &&
+                  (item.kind === 'video' ||
+                    (item.kind === 'file' && item.mime.startsWith('video/')))
+                    ? () => openMediaItem(item)
+                    : undefined
+                }
               />
             ),
           )}
         </span>
       ) : layout.mode === 'single' ? (
-        <AttachmentGallery media={[layout.media]} />
+        <AttachmentGallery media={[layout.media]} message={message} />
       ) : (
-        <AttachmentGallery media={layout.media} />
+        <AttachmentGallery media={layout.media} message={message} />
       )}
       {openIndex >= 0 ? (
         <ImageLightbox

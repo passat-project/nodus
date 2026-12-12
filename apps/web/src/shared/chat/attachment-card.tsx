@@ -36,20 +36,29 @@ export function AttachmentCard({
   attachment,
   mine = false,
   onOpenImage,
+  onOpenVideo,
 }: {
   attachment: MessageAttachment;
   /** Чья поверхность сообщения (пузырь/пост) — тон вторичного текста. */
   mine?: boolean;
-  /** Клик по карточке-изображению — открыть лайтбокс на этом вложении. */
+  /** Клик по карточке-изображению — открыть просмотрщик на этом вложении. */
   onOpenImage?: () => void;
+  /** Клик по карточке-видео в чате — открыть сквозную медиа-галерею (#1465). */
+  onOpenVideo?: () => void;
 }) {
   const surface = messageSurface(mine);
   const viewer = useViewerHost();
   const isImage = attachment.kind === 'image';
-  const isVideo = attachment.kind === 'video';
+  const isVideo =
+    attachment.kind === 'video' ||
+    (attachment.kind === 'file' && attachment.mime.startsWith('video/'));
   const open = () => {
     if (isImage) {
       onOpenImage?.();
+      return;
+    }
+    if (isVideo && onOpenVideo) {
+      onOpenVideo();
       return;
     }
     viewer.open({

@@ -46,9 +46,9 @@ export function resolveLightboxSources(image: Pick<MessageAttachment, 'url' | 't
 }
 
 /** Кадр показа из габаритов оригинала: явный aspect-бокс шириной
- *  min(85vw, 85vh·ratio, natural) — крупное вписывается в экран, мелкое
- *  остаётся 1:1. Без габаритов (старые строки) — null, потоковый фолбэк.
- *  Чистая — unit-тест. */
+ *  min(85%, 85vh·ratio, natural) — совпадает с `fitZoom` по `area.clientWidth`
+ *  пиксель в пиксель (без ~13px сдвига от скроллбара Windows при `85vw`);
+ *  крупное вписывается в экран, мелкое остаётся 1:1. Без габаритов — null. */
 export function lightboxFrameStyle(
   width?: number | null,
   height?: number | null,
@@ -56,7 +56,7 @@ export function lightboxFrameStyle(
   if (!width || width <= 0 || !height || height <= 0) return null;
   const ratio = width / height;
   return {
-    width: `min(85vw, calc(85vh * ${ratio}), ${Math.round(width)}px)`,
+    width: `min(85%, calc(85vh * ${ratio}), ${Math.round(width)}px)`,
     aspectRatio: `${width} / ${height}`,
   };
 }
@@ -78,11 +78,18 @@ export function LightboxFrame({ image, zoom }: { image: MessageAttachment; zoom:
     onImage: boolean;
   } | null>(null);
 
-  // Листание галереи: новый кадр начинает загрузку заново (до кадра, без
-  // вспышки прошлого состояния — layout-эффект).
+  // Листание галереи: новый кадр начинает загрузку заново; если оригинал уже
+  // прогрет в кэше браузера (`complete`), сразу помечаем готовым без мигания.
   useLayoutEffect(() => {
-    setPhase('loading');
     setAttempt(0);
+    const img = fullRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      zoom.onImageLoad({ currentTarget: img });
+      setPhase('ready');
+      return;
+    }
+    setPhase('loading');
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- перезапуск строго на смене кадра
   }, [image.id]);
 
   const showFull = () => {
@@ -144,6 +151,7 @@ export function LightboxFrame({ image, zoom }: { image: MessageAttachment; zoom:
     <>
       {thumbSrc ? (
         <img
+          key={`thumb-${image.id}`}
           src={thumbSrc}
           alt={image.name}
           draggable={false}
@@ -152,7 +160,7 @@ export function LightboxFrame({ image, zoom }: { image: MessageAttachment; zoom:
         />
       ) : null}
       <img
-        key={attempt}
+        key={`${image.id}-${attempt}`}
         ref={fullRef}
         src={fullSrc}
         alt={image.name}
@@ -234,6 +242,7 @@ export function LightboxFrame({ image, zoom }: { image: MessageAttachment; zoom:
         <span className="relative inline-flex max-h-[85vh] min-h-48 min-w-72 max-w-[85vw]">
           {thumbSrc ? (
             <img
+              key={`thumb-${image.id}`}
               src={thumbSrc}
               alt={image.name}
               draggable={false}
@@ -242,7 +251,7 @@ export function LightboxFrame({ image, zoom }: { image: MessageAttachment; zoom:
             />
           ) : null}
           <img
-            key={attempt}
+            key={`${image.id}-${attempt}`}
             ref={fullRef}
             src={fullSrc}
             alt={image.name}

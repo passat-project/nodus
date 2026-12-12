@@ -1,12 +1,15 @@
 import { useState } from 'react';
-import type { MessageAttachment } from '@nodus/contracts';
+import type { ChatMessage, MessageAttachment } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useViewerHost } from '../files/viewer-host.js';
 import { formatVideoDuration } from '../lib/format.js';
 import { LetterboxedImage } from './attachment-letterbox.js';
+import { useChatHostNavigation } from './chat-host.js';
+import { galleryItemsFromMessage } from './gallery-api.js';
 import { ImageLightbox } from './image-lightbox.js';
+import { useChatGalleryScope, useMediaLightboxStore } from './media-lightbox-store.js';
 import { VideoPlayGlyph } from './video-play-glyph.js';
 import { uiPx } from '../ui/ui-scale.js';
 
@@ -238,12 +241,33 @@ function VideoGalleryTile({
  * ведут туда, в ленте видео не играет (#250, модель Telegram).
  * Геометрия — явные px из width/height: бокс обязателен до первого байта медиа.
  */
-export function AttachmentGallery({ media }: { media: MessageAttachment[] }) {
+export function AttachmentGallery({
+  media,
+  message,
+}: {
+  media: MessageAttachment[];
+  /** Сообщение-источник для открытия сквозной медиа-галереи чата (#1465). */
+  message?: ChatMessage;
+}) {
   const viewer = useViewerHost();
+  const galleryScope = useChatGalleryScope();
+  const nav = useChatHostNavigation();
   const [openImageId, setOpenImageId] = useState<string | null>(null);
   const images = media.filter((item) => item.kind === 'image');
   const rows = galleryRows(media);
   const openIndex = openImageId ? images.findIndex((image) => image.id === openImageId) : -1;
+
+  const openInChatGallery = (item: MessageAttachment): boolean => {
+    if (!galleryScope || !message) return false;
+    useMediaLightboxStore.getState().open({
+      initialAttachmentId: item.id,
+      initialItems: galleryItemsFromMessage(message),
+      context: galleryScope,
+      onNavigate: nav ? (cid, tid) => nav.openConversation(cid, tid) : undefined,
+    });
+    return true;
+  };
+
   return (
     <span
       className="flex min-w-0 max-w-full flex-col gap-0.5"
@@ -259,7 +283,8 @@ export function AttachmentGallery({ media }: { media: MessageAttachment[] }) {
                   key={item.id}
                   video={item}
                   single={single}
-                  onOpen={() =>
+                  onOpen={() => {
+                    if (openInChatGallery(item)) return;
                     viewer.open({
                       fileId: item.fileId,
                       name: item.name,
@@ -268,15 +293,18 @@ export function AttachmentGallery({ media }: { media: MessageAttachment[] }) {
                       url: item.url,
                       previewKind: item.previewKind,
                       pdfUrl: item.pdfUrl,
-                    })
-                  }
+                    });
+                  }}
                 />
               ) : (
                 <GalleryTile
                   key={item.id}
                   image={item}
                   single={single}
-                  onOpen={() => setOpenImageId(item.id)}
+                  onOpen={() => {
+                    if (openInChatGallery(item)) return;
+                    setOpenImageId(item.id);
+                  }}
                 />
               );
             })}

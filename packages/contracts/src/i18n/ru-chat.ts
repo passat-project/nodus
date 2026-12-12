@@ -84,6 +84,15 @@ export const chatStrings = {
   convHiddenUndo: 'Отменить',
   photoPrev: 'Предыдущее фото',
   photoNext: 'Следующее фото',
+  /** Сквозная медиа-галерея чата (#1465): стрелки и меню действий (модель Telegram). */
+  mediaPrev: 'Предыдущее медиа',
+  mediaNext: 'Следующее медиа',
+  mediaActions: 'Действия с медиа',
+  mediaGoToMessage: 'Перейти к сообщению',
+  mediaSaveAs: 'Сохранить как',
+  mediaCopyImage: 'Копировать картинку',
+  mediaCopyImageDone: 'Картинка скопирована',
+  mediaCopyImageFailed: 'Не удалось скопировать картинку',
   /** Лайтбокс (#221): индикация загрузки оригинала поверх миниатюры. */
   lightboxLoading: 'Загружается оригинал',
   lightboxLoadError: 'Не удалось загрузить оригинал',
