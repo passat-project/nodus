@@ -103,6 +103,7 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'GET /chat/conversations/:id/threads/state': CHAT_MEMBERSHIP,
   'GET /chat/conversations/:id/attachments': CHAT_MEMBERSHIP,
   'GET /chat/conversations/:id/attachments/counts': CHAT_MEMBERSHIP,
+  'GET /chat/conversations/:id/attachments/gallery': CHAT_MEMBERSHIP,
   // Обратные ссылки (#1395): двойной замок в сервисе — видимость цели (404 без оракула) +
   // SQL pre-filter по readableConversationIds зрителя (личные/закрытые чаты скрыты).
   'GET /chat/backlinks/count': CHAT_MEMBERSHIP,

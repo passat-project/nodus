@@ -30,6 +30,7 @@ import { ConversationViewsLine } from './views-line.js';
 import { ScrollEndResponder } from './scroll-end-responder.js';
 import { useHistoryLoader } from './use-history-loader.js';
 import { JumpResponder } from './use-jump-responder.js';
+import { ChatGalleryScopeContext, type ChatGalleryScopeConfig } from './media-lightbox-store.js';
 import { useFeedSubmit } from './use-feed-submit.js';
 import { useConversationHost } from './use-conversation-host.js';
 import { useThreadHost } from './use-thread-host.js';
@@ -185,6 +186,17 @@ export const ThreadPane = memo(function ThreadPane({
     observeKey: `${feedWindow.range.start}:${feedWindow.range.end}`,
   });
 
+  const galleryScope = useMemo<ChatGalleryScopeConfig>(
+    () => ({
+      mode: 'conversation',
+      conversationId,
+      kind: 'media',
+      scope: 'thread',
+      threadRootId,
+    }),
+    [conversationId, threadRootId],
+  );
+
   // Обои чата — ТОЛЬКО НИЖЕ бара (канон «зона чата темнее только НИЖЕ бара»,
   // репорт владельца 24.11.2026 #1021): корень — тон рамы, как у колонки
   // ленты (ConversationBar вне ThreadFeed), обои накрывают ленту + композер.
@@ -230,7 +242,9 @@ export const ThreadPane = memo(function ThreadPane({
                       {topSentinel}
                       {/* Окно ленты (#1134): корень и серии ответов у экрана;
                           геометрию держит одна компенсация (#1133). */}
-                      <FeedWindowBlocks window={feedWindow} blocks={blocks} />
+                      <ChatGalleryScopeContext.Provider value={galleryScope}>
+                        <FeedWindowBlocks window={feedWindow} blocks={blocks} />
+                      </ChatGalleryScopeContext.Provider>
                       <ConversationViewsLine
                         conversationId={conversationId}
                         messages={items}

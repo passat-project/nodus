@@ -30,6 +30,7 @@ import {
   reconcileOptimisticLabels,
 } from './optimistic-favorite-labels.js';
 import { JumpResponder } from './use-jump-responder.js';
+import { StaticMessagesGalleryProvider } from './chat-media-lightbox-host.js';
 import { ScrollEndResponder } from './scroll-end-responder.js';
 import { useHistoryLoader } from './use-history-loader.js';
 import { useIncomingFollow } from './use-incoming-follow.js';
@@ -74,7 +75,6 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
   // Реконсилейшн серверного черновика — синхронно до рендера композера (#132).
   useState(() => {
     reconcileServerDraft(scope, conversation);
-    return true;
   });
   useConversationHost(conversationId);
 
@@ -94,9 +94,7 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
   // Кэш списка догнал оптимистичную метку (карточка с теми же метками) —
   // снять локальную (#215 приёмка: чип не должен мигать между ответом
   // сервера и рефетчем списка).
-  useEffect(() => {
-    reconcileOptimisticLabels(cards);
-  }, [cards]);
+  useEffect(() => reconcileOptimisticLabels(cards), [cards]);
   // Дедуп (#171 р.5): сообщение-запись с тэг-строкой рендерится ОДНОЙ
   // строкой (записью с тэгами) — карточку того же messageId в поток не
   // пускаем. Личные тэги — ЕДИНЫЙ слой реакций всей витрины (публичных
@@ -107,10 +105,7 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
   );
   const entries = useMemo(() => mergeNotesFlow(messages, feedCards), [messages, feedCards]);
   const items = useMemo(
-    () =>
-      entries.map((entry) =>
-        entry.kind === 'note' ? entry.message : toFavoriteMessage(entry.card),
-      ),
+    () => entries.map((e) => (e.kind === 'note' ? e.message : toFavoriteMessage(e.card))),
     [entries],
   );
   const feedCardIds = useMemo(() => new Set(feedCards.map((card) => card.messageId)), [feedCards]);
@@ -128,8 +123,8 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
   // объекта результата (новый на каждый рендер), deps по полям линтер не
   // признаёт; fetchNextPage TanStack привязан к наблюдателю и стабилен.
   const { hasNextPage: favoritesHasNext, fetchNextPage: fetchFavoritesPage } = favoritesQuery;
-  const fetchFavoritesNext = useCallback(() => {
-    if (!favoritesHasNext) return Promise.resolve(false);
+  const fetchFavoritesNext = useCallback(async () => {
+    if (!favoritesHasNext) return false;
     return fetchFavoritesPage()
       .then(() => true)
       .catch(() => false);
@@ -198,9 +193,7 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
           favoritesEnabled: false,
           forwardable: noteIds.length > 0,
           onForward: () => useForwardDialog.getState().open(conversationId, noteIds),
-          onDelete: () => {
-            if (ids.length > 0) useDeleteDialog.getState().ask(conversationId, ids);
-          },
+          onDelete: () => ids.length > 0 && useDeleteDialog.getState().ask(conversationId, ids),
           onCopy: () => copyMessagesAsText(selection.getSelectedMessages()),
           onClear: () => useSelectionStore.getState().exit(),
         };
@@ -351,7 +344,9 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
                     {topSentinel}
                     {/* Окно ленты (#1134): серии у экрана, геометрию держит одна
                         компенсация (#1133). */}
-                    <FeedWindowBlocks window={feedWindow} blocks={blocks} />
+                    <StaticMessagesGalleryProvider messages={items}>
+                      <FeedWindowBlocks window={feedWindow} blocks={blocks} />
+                    </StaticMessagesGalleryProvider>
                   </MessageGroup>
                 )}
               </MessageScrollerContent>

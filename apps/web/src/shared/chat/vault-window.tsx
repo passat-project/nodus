@@ -1,6 +1,6 @@
 import { ArrowLeft } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import type { FavoriteCard, VaultItem, VaultItemType } from '@nodus/contracts';
+import { useEffect, useMemo, useRef, type RefObject } from 'react';
+import type { FavoriteCard, GalleryMediaItem, VaultItem, VaultItemType } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
@@ -24,8 +24,10 @@ import {
   vaultRowIcon,
   vaultRowMeta,
 } from './vault-list.js';
+import { useChatHostNavigation } from './chat-host.js';
+import { galleryItemFromVault } from './gallery-api.js';
+import { useMediaLightboxStore } from './media-lightbox-store.js';
 import { useConversationVault, vaultItems } from './vault-api.js';
-import { ImageLightbox } from './image-lightbox.js';
 import { useViewerHost } from '../files/viewer-host.js';
 import { useViewerStore, type ViewerTarget } from '../files/viewer-store.js';
 import { useVaultJump, withThreadMark } from './use-vault-jump.js';
@@ -122,6 +124,8 @@ export function VaultWindow({
               </span>
             </div>
             <VaultWindowBody
+              conversationId={conversationId}
+              cardMode={cardMode}
               type={opened}
               items={cardItems ?? vaultItems(query)}
               isLoading={cardMode ? false : query.isLoading}
@@ -146,6 +150,8 @@ export function VaultWindow({
  * догрузки у дна.
  */
 function VaultWindowBody({
+  conversationId,
+  cardMode,
   type,
   items,
   isLoading,
@@ -153,6 +159,8 @@ function VaultWindowBody({
   sentinelRef,
   onOpenFile,
 }: {
+  conversationId: string;
+  cardMode: boolean;
   type: VaultItemType;
   items: VaultItem[];
   isLoading: boolean;
@@ -161,14 +169,33 @@ function VaultWindowBody({
   onOpenFile: (target: ViewerTarget) => void;
 }) {
   const jump = useVaultJump();
-  const [lightbox, setLightbox] = useState<number | null>(null);
+  const nav = useChatHostNavigation();
   const groups = useMemo(() => groupByDay(items), [items]);
-  const imageItems = useMemo(
-    () =>
-      items.filter((item): item is Extract<VaultItem, { type: 'image' }> => item.type === 'image'),
-    [items],
-  );
-  const images = imageItems.map((item) => item.attachment);
+  // Элементы витрины приходят свежими сверху — разворачиваем в хронологию ASC для
+  // единой оси стрелок просмотрщика (← старее, → новее, #1465).
+  const mediaGalleryItems = useMemo<GalleryMediaItem[]>(() => {
+    const out: GalleryMediaItem[] = [];
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const mapped = galleryItemFromVault(items[i]!, items.length - 1 - i);
+      if (mapped) out.push(mapped);
+    }
+    return out;
+  }, [items]);
+
+  const openVaultMedia = (attachmentId: string, mediaKind: 'image' | 'video') => {
+    useMediaLightboxStore.getState().open({
+      initialAttachmentId: attachmentId,
+      initialItems: mediaGalleryItems,
+      context: cardMode
+        ? { mode: 'static', items: mediaGalleryItems, canForward: true }
+        : { mode: 'conversation', conversationId, kind: mediaKind, scope: 'all' },
+      onNavigate: nav
+        ? (cid, tid) => {
+            if (cardMode || tid) nav.openConversation(cid, tid);
+          }
+        : undefined,
+    });
+  };
 
   return (
     <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto p-4">
@@ -195,12 +222,11 @@ function VaultWindowBody({
                           item.threadRootId,
                         )}
                         src={item.attachment.thumbnailUrl ?? undefined}
-                        onOpen={() => setLightbox(images.indexOf(item.attachment))}
+                        onOpen={() => openVaultMedia(item.attachment.id, 'image')}
                         onJump={() => jump(item.conversationId, item.messageId, item.threadRootId)}
                       />
                     ) : item.type === 'video' ? (
-                      // Видео в витрине — плиткой с постером (#250): play и
-                      // длительность, клик открывает большой плеер.
+                      // Видео в витрине открывает единую сквозную медиа-галерею (#1465).
                       <MediaTile
                         key={item.attachment.id}
                         name={item.attachment.name}
@@ -211,7 +237,7 @@ function VaultWindowBody({
                         src={item.attachment.thumbnailUrl ?? undefined}
                         isVideo
                         durationMs={item.attachment.durationMs ?? null}
-                        onOpen={() => onOpenFile(toViewerTarget(item.attachment))}
+                        onOpen={() => openVaultMedia(item.attachment.id, 'video')}
                         onJump={() => jump(item.conversationId, item.messageId, item.threadRootId)}
                       />
                     ) : null,
@@ -256,14 +282,6 @@ function VaultWindowBody({
         </div>
       )}
       <div ref={sentinelRef} aria-hidden className="h-px" />
-      {lightbox !== null && images.length > 0 ? (
-        <ImageLightbox
-          images={images}
-          index={Math.min(lightbox, images.length - 1)}
-          onIndex={setLightbox}
-          onClose={() => setLightbox(null)}
-        />
-      ) : null}
     </div>
   );
 }

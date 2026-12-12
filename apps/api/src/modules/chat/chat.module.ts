@@ -131,10 +131,7 @@ import { StickersController } from './stickers/stickers.controller.js';
 import { StickerPackEvents } from './stickers/sticker-pack-events.js';
 import { StickersRepository } from './stickers/stickers.repository.js';
 import { StickersService } from './stickers/stickers.service.js';
-import { VaultController } from './vault/vault.controller.js';
-import { VaultRepository } from './vault/vault.repository.js';
-import { VaultWriteRepository } from './vault/vault-write.repository.js';
-import { VaultService } from './vault/vault.service.js';
+import { VAULT_PROVIDERS, VaultController } from './vault/index.js';
 import { BacklinksController } from './backlinks/backlinks.controller.js';
 import { BacklinksRepository } from './backlinks/backlinks.repository.js';
 import { BacklinksService } from './backlinks/backlinks.service.js';
@@ -266,11 +263,8 @@ import { SYSTEM_MESSAGE_PROVIDERS } from './system/index.js';
     FavoriteSourcesRepository,
     FavoriteCardMapper,
     FavoritesService,
-    // Витрина беседы (#211): серверные списки вложений/ссылок панели
-    // «О чате» + денормализованные счётчики (Δ в транзакциях состава).
-    VaultRepository,
-    VaultWriteRepository,
-    VaultService,
+    // Витрина беседы (#211) и сквозная медиа-галерея (#1465).
+    ...VAULT_PROVIDERS,
     // Обратные ссылки на сущности портала (#1395): синхронная запись в транзакциях + чтение с двойным замком.
     BacklinksRepository,
     BacklinksWriteRepository,

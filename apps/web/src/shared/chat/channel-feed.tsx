@@ -30,6 +30,7 @@ import { FeedPositionAnchor, useFeedPositionMemory } from './feed-position.js';
 import type { FeedPosition } from './feed-position-store.js';
 import { useIncomingFollow } from './use-incoming-follow.js';
 import { useJumpResponder } from './use-jump-responder.js';
+import { ChatGalleryScopeContext, type ChatGalleryScopeConfig } from './media-lightbox-store.js';
 import { useFeedViewportRead } from './use-viewport-read.js';
 import { selectionComposerProps, useFeedSelection } from './use-feed-selection.js';
 import { useBoxSelection } from './use-box-selection.js';
@@ -239,6 +240,11 @@ export function ChannelFeed({
     meId: me?.id,
   });
 
+  const galleryScope = useMemo<ChatGalleryScopeConfig>(
+    () => ({ mode: 'conversation', conversationId, kind: 'media', scope: 'root' }),
+    [conversationId],
+  );
+
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col chat-wallpaper bg-chat-zone">
       {/* Пин-бар НА МЕСТЕ и в селекте: батч-команды — узкий островок
@@ -294,7 +300,9 @@ export function ChannelFeed({
                         контентом не бывает): якорение низа — канон
                         MessageScrollerContent (h-max min-h-full justify-end),
                         pill «Просмотрено» всегда у нижней кромки статично. */}
-                    <FeedWindowBlocks window={feedWindow} blocks={blocks} />
+                    <ChatGalleryScopeContext.Provider value={galleryScope}>
+                      <FeedWindowBlocks window={feedWindow} blocks={blocks} />
+                    </ChatGalleryScopeContext.Provider>
                     {/* Метка просмотров — ВСЕГДА последний элемент ленты постов
                         (модель Битрикс24); текст фильтруется от автора нижнего
                         поста (views-line); зазор сверху = 1.5× нижнего (#132 р.2). */}
