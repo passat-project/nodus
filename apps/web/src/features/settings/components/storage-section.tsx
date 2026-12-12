@@ -192,7 +192,7 @@ export function StorageSection() {
           className={cn(
             'order-2 min-w-0 shrink-0',
             !s.chartsCollapsed &&
-              '@[1900px]/storage:w-[500px] @[1900px]/storage:min-h-0 @[1900px]/storage:overflow-y-auto @[1900px]/storage:border-l @[1900px]/storage:border-border/70',
+              '@[1900px]/storage:w-[500px] @[2500px]/storage:w-[880px] @[1900px]/storage:min-h-0 @[1900px]/storage:overflow-y-auto @[1900px]/storage:border-l @[1900px]/storage:border-border/70',
           )}
         >
           <StorageOverviewPanel

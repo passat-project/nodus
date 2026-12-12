@@ -79,7 +79,7 @@ export function StorageOverviewPanel({
           ))}
         </div>
         {!collapsed ? (
-          <div className="grid grid-cols-3 gap-3 @[1900px]/storage:grid-cols-1">
+          <div className="grid grid-cols-3 gap-3 @[1900px]/storage:grid-cols-1 @[2500px]/storage:grid-cols-2">
             {[0, 1, 2].map((i) => (
               <Skeleton key={i} className="h-[188px] w-full rounded-xl" />
             ))}
@@ -101,7 +101,7 @@ export function StorageOverviewPanel({
     <div className="shrink-0 space-y-3 px-6 pb-3 @[1900px]/storage:px-4 @[1900px]/storage:py-3.5">
       {/* Полоса 4 KPI-карточек (на широких экранах ≥1900px — сетка 2×2 в правой панели). */}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4 @[1900px]/storage:grid-cols-2">
-        <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border/70 bg-card px-4 py-2.5 @[1900px]/storage:px-3">
+        <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border/70 bg-card px-4 py-2.5 @[1900px]/storage:px-3 @[2500px]/storage:px-4">
           <div className="flex items-center justify-between gap-2">
             <NodeLabel label={strings.kpi.diskTitle} />
             <HardDrive
@@ -155,7 +155,7 @@ export function StorageOverviewPanel({
           )}
         </div>
 
-        <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border/70 bg-card px-4 py-2.5 @[1900px]/storage:px-3">
+        <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border/70 bg-card px-4 py-2.5 @[1900px]/storage:px-3 @[2500px]/storage:px-4">
           <div className="flex items-center justify-between gap-2">
             <NodeLabel label={strings.kpi.siloTitle} />
             <FolderArchive
@@ -185,7 +185,7 @@ export function StorageOverviewPanel({
         <button
           type="button"
           onClick={onOpenCleanup}
-          className="flex flex-col justify-between gap-1.5 rounded-xl border border-border/70 bg-card px-4 py-2.5 text-left transition-colors hover:bg-accent/30 @[1900px]/storage:px-3"
+          className="flex flex-col justify-between gap-1.5 rounded-xl border border-border/70 bg-card px-4 py-2.5 text-left transition-colors hover:bg-accent/30 @[1900px]/storage:px-3 @[2500px]/storage:px-4"
         >
           <div className="flex items-center justify-between gap-2">
             <NodeLabel label={strings.kpi.dbTitle} />
@@ -216,7 +216,7 @@ export function StorageOverviewPanel({
         <button
           type="button"
           onClick={onOpenTrash}
-          className="flex flex-col justify-between gap-1.5 rounded-xl border border-border/70 bg-card px-4 py-2.5 text-left transition-colors hover:bg-accent/30 @[1900px]/storage:px-3"
+          className="flex flex-col justify-between gap-1.5 rounded-xl border border-border/70 bg-card px-4 py-2.5 text-left transition-colors hover:bg-accent/30 @[1900px]/storage:px-3 @[2500px]/storage:px-4"
         >
           <div className="flex items-center justify-between gap-2">
             <NodeLabel label={strings.kpi.trashTitle} />
@@ -245,8 +245,8 @@ export function StorageOverviewPanel({
         </button>
       </div>
 
-      {/* Полоса 3 графиков ECharts 6 (на ≥1900px — вертикально в правой панели). */}
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-3 @[1900px]/storage:grid-cols-1">
+      {/* Полоса 3 графиков ECharts 6 (≥1900px — столбиком, ≥2500px — 2 сверху + широкий рост снизу). */}
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-3 @[1900px]/storage:grid-cols-1 @[2500px]/storage:grid-cols-2">
         <div className="rounded-xl border border-border/70 bg-card px-4 py-2.5">
           <div className="mb-1 flex items-center justify-between gap-2">
             <NodeLabel label={strings.charts.bySourceTitle} className="whitespace-nowrap" />
@@ -285,11 +285,11 @@ export function StorageOverviewPanel({
           </div>
         </div>
 
-        <div className="rounded-xl border border-border/70 bg-card px-4 py-2.5">
+        <div className="rounded-xl border border-border/70 bg-card px-4 py-2.5 @[2500px]/storage:col-span-2">
           <div className="mb-1 flex items-center justify-between gap-2">
             <NodeLabel label={strings.charts.monthlyGrowthTitle} className="whitespace-nowrap" />
           </div>
-          <div className="h-[144px] @[1900px]/storage:h-[156px]">
+          <div className="h-[144px] @[1900px]/storage:h-[156px] @[2500px]/storage:h-[184px]">
             <EChartsCanvas option={growthOption} ariaLabel={strings.charts.monthlyGrowthTitle} />
           </div>
         </div>
