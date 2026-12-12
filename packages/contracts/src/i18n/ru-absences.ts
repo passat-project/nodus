@@ -25,7 +25,9 @@ const types: Record<AbsenceType, string> = {
   study: 'Учебный отпуск',
   social: 'Социальный отпуск',
   day_off: 'Отгул',
+  parental_day: 'День матери и отца',
   duty: 'Гособязанности, сборы, донорский день',
+  medical_checkup: 'Диспансеризация',
   absenteeism: 'Прогул',
   other: 'Другое',
 };
@@ -39,7 +41,9 @@ const typesShort: Record<AbsenceType, string> = {
   study: 'Учёба',
   social: 'Соц. отпуск',
   day_off: 'Отгул',
+  parental_day: 'День матери / отца',
   duty: 'Гособязанности',
+  medical_checkup: 'Диспансеризация',
   absenteeism: 'Прогул',
   other: 'Отсутствие',
 };
@@ -53,7 +57,9 @@ const phrases: Record<AbsenceType, string> = {
   study: 'В учебном отпуске',
   social: 'В социальном отпуске',
   day_off: 'В отгуле',
+  parental_day: 'День матери и отца',
   duty: 'Исполняет гособязанности',
+  medical_checkup: 'На диспансеризации',
   absenteeism: 'Отсутствует',
   other: 'Отсутствует',
 };
@@ -68,7 +74,9 @@ const upcoming: Record<AbsenceType, string> = {
   study: 'Учебный отпуск',
   social: 'Социальный отпуск',
   day_off: 'Отгул',
+  parental_day: 'День матери и отца',
   duty: 'Гособязанности',
+  medical_checkup: 'Диспансеризация',
   absenteeism: 'Отсутствие',
   other: 'Отсутствие',
 };

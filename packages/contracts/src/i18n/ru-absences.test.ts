@@ -31,7 +31,7 @@ describe('строки отсутствий (#1097)', () => {
   });
 
   it('подписи причин и статусов на месте', () => {
-    expect(Object.keys(ui.absences.types)).toHaveLength(11);
+    expect(Object.keys(ui.absences.types)).toHaveLength(13);
     expect(ui.absences.planned).toBe('По графику');
     expect(ui.absences.confirmed).toBe('Оформлен');
   });
