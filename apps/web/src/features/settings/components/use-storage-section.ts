@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import {
   ui,
+  type StorageDeleteReason,
   type StorageFileCategory,
   type StorageFilesSort,
   type StorageSource,
@@ -10,6 +11,7 @@ import {
 import { toast } from 'sonner';
 
 import { safeLocalGet, safeLocalSet } from '../../../shared/lib/safe-storage.js';
+import type { FilterState } from '../../../shared/views/list-filters.js';
 import { useListToolbar, type ListToolbarState } from '../../../shared/views/use-list-toolbar.js';
 import {
   useNotifyStorageUser,
@@ -20,7 +22,7 @@ import {
   useStorageTrashQuery,
   useStorageUsersQuery,
 } from '../api/storage.js';
-import type { StorageFilterValues } from './storage-header.js';
+import { buildStorageFilterDefs, storagePresetsForSection } from './storage-filters.js';
 import { parseStorageSection, type StorageSectionId } from './storage-section-switcher.js';
 
 const strings = ui.portalSettings.storage;
@@ -38,13 +40,38 @@ export interface StorageSearchParams {
   minBytes?: number;
   olderDays?: number;
   duplicates?: boolean;
+  reason?: StorageDeleteReason;
   sort?: StorageFilesSort;
+}
+
+/** Преобразует состояние фильтров `ListToolbar` в патч URL-параметров раздела. */
+function filterStateToSearchPatch(
+  section: StorageSectionId,
+  state: FilterState,
+): Partial<StorageSearchParams> {
+  if (section === 'trash') {
+    const reason = typeof state.reason === 'string' && state.reason ? state.reason : undefined;
+    return { reason: reason as StorageDeleteReason | undefined };
+  }
+  const str = (k: string) => (typeof state[k] === 'string' && state[k] ? state[k] : undefined);
+  const num = (k: string) => {
+    const v = str(k);
+    return v ? Number(v) : undefined;
+  };
+  return {
+    ownerId: str('ownerId'),
+    source: section === 'files' ? (str('source') as StorageSource | undefined) : undefined,
+    category: str('category') as StorageFileCategory | undefined,
+    minBytes: num('minBytes'),
+    olderDays: num('olderDays'),
+    duplicates: str('duplicates') === '1' ? true : undefined,
+  };
 }
 
 /**
  * Хук состояния и запросов раздела «Настройки портала → Хранилище» (#1238):
- * синхронизирует фильтры и активный раздел с URL, управляет сворачиванием
- * верхних графиков и действиями пересчёта / уведомления сотрудника.
+ * синхронизирует фильтры и пресеты `ListToolbar` с URL, управляет сворачиванием
+ * аналитики и действиями пересчёта / уведомления сотрудника.
  */
 export function useStorageSectionState() {
   const search = useSearch({ strict: false }) as StorageSearchParams;
@@ -78,6 +105,7 @@ export function useStorageSectionState() {
       patchSearch({
         section: next,
         q: undefined,
+        reason: undefined,
         ...(next !== 'files' && next !== 'direct'
           ? {
               ownerId: undefined,
@@ -112,7 +140,10 @@ export function useStorageSectionState() {
     section === 'files' || section === 'direct',
   );
   const usersQuery = useStorageUsersQuery({ q: search.q }, section === 'users');
-  const trashQuery = useStorageTrashQuery({ q: search.q }, section === 'trash');
+  const trashQuery = useStorageTrashQuery(
+    { q: search.q, reason: search.reason },
+    section === 'trash',
+  );
   const cleanupQuery = useStorageCleanupSummaryQuery(section === 'cleanup');
   const reindexMutation = useReindexStorage();
   const notifyMutation = useNotifyStorageUser();
@@ -152,18 +183,58 @@ export function useStorageSectionState() {
     );
   }, [search.ownerId, ownerLabel, userRows, overviewQuery.data]);
 
-  const baseToolbar = useListToolbar(STORAGE_FILES_VIEW_KEY);
+  const builtinPresets = useMemo(() => storagePresetsForSection(section), [section]);
+  const filterDefs = useMemo(
+    () => buildStorageFilterDefs(section, { id: search.ownerId, name: resolvedOwnerName }),
+    [section, search.ownerId, resolvedOwnerName],
+  );
+
+  const urlFilters = useMemo<FilterState>(() => {
+    if (section === 'trash') {
+      return search.reason ? { reason: search.reason } : {};
+    }
+    if (section !== 'files' && section !== 'direct') return {};
+    const f: FilterState = {};
+    if (section === 'files' && search.source) f.source = search.source;
+    if (search.category) f.category = search.category;
+    if (search.minBytes) f.minBytes = String(search.minBytes);
+    if (search.olderDays) f.olderDays = String(search.olderDays);
+    if (search.duplicates) f.duplicates = '1';
+    if (search.ownerId) f.ownerId = search.ownerId;
+    return f;
+  }, [section, search]);
+
+  const baseToolbar = useListToolbar(`${STORAGE_FILES_VIEW_KEY}.${section}`, builtinPresets);
   const currentQuery = search.q ?? '';
+
+  const applyFilterState = useCallback(
+    (next: FilterState) => {
+      if (!next.ownerId) setOwnerLabel(undefined);
+      baseToolbar.setFilters(next);
+      patchSearch(filterStateToSearchPatch(section, next));
+    },
+    [baseToolbar, patchSearch, section],
+  );
+
   const toolbarState = useMemo<ListToolbarState>(
     () => ({
       ...baseToolbar,
       query: currentQuery,
+      filters: urlFilters,
       setQuery: (next) => {
         const value = typeof next === 'function' ? next(currentQuery) : next;
         patchSearch({ q: value || undefined });
       },
+      setFilter: (id, value) => {
+        const next = { ...urlFilters };
+        if (value === undefined || value === '') delete next[id];
+        else next[id] = value;
+        applyFilterState(next);
+      },
+      setFilters: applyFilterState,
+      resetAll: () => applyFilterState({}),
     }),
-    [baseToolbar, currentQuery, patchSearch],
+    [baseToolbar, currentQuery, urlFilters, patchSearch, applyFilterState],
   );
 
   const handleToggleCharts = () => {
@@ -189,31 +260,6 @@ export function useStorageSectionState() {
     patchSearch({ sort: `${fieldId}:${nextDir}` as StorageFilesSort });
   };
 
-  const handleChangeFilters = (patch: Partial<StorageFilterValues>) => {
-    if ('ownerName' in patch) setOwnerLabel(patch.ownerName);
-    patchSearch({
-      ...('ownerId' in patch ? { ownerId: patch.ownerId } : {}),
-      ...('source' in patch ? { source: patch.source } : {}),
-      ...('category' in patch ? { category: patch.category } : {}),
-      ...('minBytes' in patch ? { minBytes: patch.minBytes } : {}),
-      ...('olderDays' in patch ? { olderDays: patch.olderDays } : {}),
-      ...('duplicatesOnly' in patch ? { duplicates: patch.duplicatesOnly || undefined } : {}),
-    });
-  };
-
-  const handleResetFilters = () => {
-    setOwnerLabel(undefined);
-    patchSearch({
-      ownerId: undefined,
-      source: undefined,
-      category: undefined,
-      minBytes: undefined,
-      olderDays: undefined,
-      duplicates: undefined,
-      q: undefined,
-    });
-  };
-
   return {
     search,
     section,
@@ -236,13 +282,12 @@ export function useStorageSectionState() {
     fileRows,
     userRows,
     trashRows,
-    resolvedOwnerName,
+    filterDefs,
+    builtinPresets,
     toolbarState,
     handleOpenUserFiles,
     handleToggleCharts,
     handleRefresh,
     handleCycleFileSort,
-    handleChangeFilters,
-    handleResetFilters,
   };
 }

@@ -102,6 +102,8 @@ export function StorageSection() {
               trashCount={trashTotalCount}
               onSection={s.onSection}
               toolbar={s.toolbarState}
+              filterDefs={s.filterDefs}
+              builtinPresets={s.builtinPresets}
               searchPlaceholder={searchPlaceholder}
               viewKey={headerViewKey}
               defs={headerDefs as never}
@@ -109,17 +111,6 @@ export function StorageSection() {
               onToggleCharts={s.handleToggleCharts}
               onRefresh={() => void s.handleRefresh()}
               isRefreshing={s.reindexMutation.isPending || s.overviewQuery.isFetching}
-              filters={{
-                ownerId: s.search.ownerId,
-                ownerName: s.resolvedOwnerName,
-                source: s.effectiveSource,
-                category: s.search.category,
-                minBytes: s.search.minBytes,
-                olderDays: s.search.olderDays,
-                duplicatesOnly: s.search.duplicates,
-              }}
-              onChangeFilters={s.handleChangeFilters}
-              onResetFilters={s.handleResetFilters}
               extraRight={
                 s.section === 'trash' && trashTotalCount > 0 ? (
                   <Button
