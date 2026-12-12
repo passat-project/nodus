@@ -6,6 +6,7 @@ import { ui } from '@nodus/contracts';
 import { plural } from '../lib/format.js';
 import { localDayNumber } from '../lib/local-day.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
+import { useJumpStore } from './jump-store.js';
 import { buildMessageRuns, type MessageRun } from './message-groups.js';
 
 /** Системные виды сообщений, которые могут сворачиваться в пачку при прочтении. */
@@ -17,10 +18,16 @@ const SYSTEM_LOG_KINDS = new Set([
   'step_message',
 ]);
 
+/** Проверяет, относится ли сообщение по виду к системным логам (независимо от
+ *  флагов удаления/закрепления — для отделения от обычных сообщений автора). */
+export function isSystemLogKind(message: ChatMessage): boolean {
+  return message.kind !== undefined && SYSTEM_LOG_KINDS.has(message.kind);
+}
+
 /** Проверяет, является ли сообщение сворачиваемым системным логом. */
 export function isSystemLogMessage(message: ChatMessage): boolean {
   if (message.deletedAt || message.pinned) return false;
-  return message.kind !== undefined && SYSTEM_LOG_KINDS.has(message.kind);
+  return isSystemLogKind(message);
 }
 
 export type FeedRunSegment =
@@ -53,15 +60,20 @@ export function buildSystemLogSegments(
     firstUnreadId: string | null;
     expandedIds: ReadonlySet<string>;
     collapsedIds: ReadonlySet<string>;
+    /** Цель активного прыжка (`useJumpStore`): если лежит внутри пачки, пачка
+     *  раскрывается синхронно в том же рендере, чтобы `JumpResponder` нашёл строку. */
+    jumpMessageId?: string | null;
   },
 ): FeedRunSegment[] {
-  const { meId, firstUnreadId, expandedIds, collapsedIds } = opts;
+  const { meId, firstUnreadId, expandedIds, collapsedIds, jumpMessageId = null } = opts;
 
   let lastMyIndex: number | null = null;
   if (meId) {
     for (let idx = 0; idx < items.length; idx += 1) {
       const m = items[idx]!;
-      if (m.author.id === meId && !isSystemLogMessage(m)) {
+      // Учитываем только живые обычные сообщения пользователя: закреплённый или
+      // удалённый системный лог от `meId` не считается написанной им репликой.
+      if (m.author.id === meId && !m.deletedAt && !isSystemLogKind(m)) {
         lastMyIndex = idx;
       }
     }
@@ -113,7 +125,9 @@ export function buildSystemLogSegments(
 
     flushNormal();
 
-    const collapsed = !expandedIds.has(packId) && (autoCollapsed || collapsedIds.has(packId));
+    const hasJumpTarget = jumpMessageId !== null && pack.some((m) => m.id === jumpMessageId);
+    const collapsed =
+      !hasJumpTarget && !expandedIds.has(packId) && (autoCollapsed || collapsedIds.has(packId));
     const seenAuthors = new Set<string>();
     const authors: UserRef[] = [];
     for (const m of pack) {
@@ -131,7 +145,7 @@ export function buildSystemLogSegments(
       authors,
       collapsed,
       runs: collapsed ? [] : buildMessageRuns(pack, meId),
-      showCollapseButton: autoCollapsed || expandedIds.has(packId),
+      showCollapseButton: autoCollapsed || expandedIds.has(packId) || hasJumpTarget,
     });
 
     i = j;
@@ -155,6 +169,13 @@ export function useSystemLogCollapse({
 }) {
   const [expandedPacks, setExpandedPacks] = useState<Set<string>>(() => new Set());
   const [collapsedPacks, setCollapsedPacks] = useState<Set<string>>(() => new Set());
+  const jumpTarget = useJumpStore((s) => s.target);
+  const jumpMessageId =
+    jumpTarget &&
+    jumpTarget.conversationId === conversationId &&
+    (jumpTarget.threadRootId ?? null) === null
+      ? jumpTarget.messageId
+      : null;
 
   useEffect(() => {
     setExpandedPacks(new Set());
@@ -168,9 +189,29 @@ export function useSystemLogCollapse({
         firstUnreadId,
         expandedIds: expandedPacks,
         collapsedIds: collapsedPacks,
+        jumpMessageId,
       }),
-    [items, meId, firstUnreadId, expandedPacks, collapsedPacks],
+    [items, meId, firstUnreadId, expandedPacks, collapsedPacks, jumpMessageId],
   );
+
+  // Закрепляем раскрытие пачки в `expandedPacks`, когда к сообщению внутри неё
+  // выполняется прыжок (`useJumpStore`): после `consume()` пачка остаётся открытой.
+  useEffect(() => {
+    if (!jumpMessageId) return;
+    const hitPack = segments.find(
+      (s) =>
+        s.kind === 'system_pack' && s.runs.some((r) => r.items.some((m) => m.id === jumpMessageId)),
+    );
+    if (!hitPack || hitPack.kind !== 'system_pack') return;
+    const packId = hitPack.packId;
+    setExpandedPacks((prev) => (prev.has(packId) ? prev : new Set(prev).add(packId)));
+    setCollapsedPacks((prev) => {
+      if (!prev.has(packId)) return prev;
+      const next = new Set(prev);
+      next.delete(packId);
+      return next;
+    });
+  }, [jumpMessageId, segments]);
 
   const toggleSystemPack = useCallback(
     (packId: string) => {

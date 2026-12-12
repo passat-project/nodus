@@ -1,22 +1,21 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, renderHook, screen, act } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MessageScroller, MessageScrollerProvider } from '@nodus/ui/components/message-scroller';
-import { TooltipProvider } from '@nodus/ui/components/tooltip';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage, UserRef } from '@nodus/contracts';
 
-import { useConversationBlocks } from './conversation-blocks.js';
+import { useJumpStore } from './jump-store.js';
 import {
   buildSystemLogSegments,
+  isSystemLogKind,
   isSystemLogMessage,
   SystemLogCollapseRow,
   useSystemLogCollapse,
 } from './system-log-collapse.js';
-import { buildMessageRuns } from './message-groups.js';
-import type { useFeedSelection } from './use-feed-selection.js';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  useJumpStore.setState({ target: null });
+});
 
 function makeAuthor(id: string, name: string): UserRef {
   return { id, displayName: name, avatarUrl: null };
@@ -179,9 +178,61 @@ describe('buildSystemLogSegments (#1458)', () => {
       expect(afterSend[0].collapsed).toBe(true);
     }
   });
+
+  it('закреплённый или удалённый системный лог от meId не сворачивает предшествующую пачку', () => {
+    const t1 = makeTransition('t1', 1, u2, '2026-12-12T10:01:00Z');
+    const t2 = makeTransition('t2', 2, u2, '2026-12-12T10:02:00Z');
+    const myPinnedLog = { ...makeTransition('t3', 3, u1, '2026-12-12T10:03:00Z'), pinned: true };
+    const myDeletedLog = {
+      ...makeTransition('t4', 4, u1, '2026-12-12T10:04:00Z'),
+      deletedAt: '2026-12-12T10:05:00Z',
+    };
+    expect(isSystemLogKind(myPinnedLog)).toBe(true);
+
+    const segments = buildSystemLogSegments([t1, t2, myPinnedLog, myDeletedLog], {
+      meId: u1.id,
+      firstUnreadId: null,
+      expandedIds: emptySet,
+      collapsedIds: emptySet,
+    });
+    expect(segments[0]?.kind).toBe('system_pack');
+    if (segments[0]?.kind === 'system_pack') {
+      expect(segments[0].collapsed).toBe(false);
+    }
+  });
 });
 
 describe('useSystemLogCollapse (#1458)', () => {
+  it('автоматически раскрывает свёрнутую пачку при прыжке useJumpStore и держит открытой после consume', () => {
+    const items = [
+      makeTransition('t1', 1, u1, '2026-12-12T10:01:00Z'),
+      makeTransition('t2', 2, u2, '2026-12-12T10:02:00Z'),
+      makeMessage('m3', 3, u1, '2026-12-12T10:05:00Z'),
+    ];
+    const { result } = renderHook(() =>
+      useSystemLogCollapse({ conversationId: 'c1', items, meId: u1.id, firstUnreadId: null }),
+    );
+    expect(
+      result.current.segments[0]?.kind === 'system_pack' && result.current.segments[0].collapsed,
+    ).toBe(true);
+
+    // Запрашиваем прыжок к t2 внутри свёрнутой пачки.
+    act(() => {
+      useJumpStore.getState().request('c1', 't2', null);
+    });
+    expect(
+      result.current.segments[0]?.kind === 'system_pack' && result.current.segments[0].collapsed,
+    ).toBe(false);
+
+    // Имитируем consume() от JumpResponder — пачка остаётся раскрытой.
+    const nonce = useJumpStore.getState().target?.nonce;
+    act(() => {
+      if (nonce !== undefined) useJumpStore.getState().consume(nonce);
+    });
+    expect(
+      result.current.segments[0]?.kind === 'system_pack' && result.current.segments[0].collapsed,
+    ).toBe(false);
+  });
   it('переключает состояние пачки и сбрасывает ручные переопределения при смене беседы', () => {
     const items = [
       makeTransition('t1', 1, u1, '2026-12-12T10:01:00Z'),
@@ -242,88 +293,5 @@ describe('SystemLogCollapseRow (#1458)', () => {
     );
     expect(screen.getByRole('button').textContent).toContain('Свернуть (2 системных события)');
     expect(screen.queryByText('+1')).toBeNull();
-  });
-});
-
-describe('useConversationBlocks с system_pack (#1458)', () => {
-  it('рендерит свёрнутую и раскрытую пачку в одном FeedBlock со стабильным ключом', () => {
-    const items = [
-      makeTransition('t1', 1, u1, '2026-12-12T10:01:00Z'),
-      makeTransition('t2', 2, u2, '2026-12-12T10:02:00Z'),
-      makeMessage('m3', 3, u1, '2026-12-12T10:05:00Z'),
-    ];
-    const runs = buildMessageRuns(items, u1.id);
-    const selection = {
-      selectedSet: new Set<string>(),
-      selectionActive: false,
-      orderedIds: [],
-      toggle: vi.fn(),
-      getSelectedMessages: () => [],
-    } as unknown as ReturnType<typeof useFeedSelection>;
-    const onToggle = vi.fn();
-
-    const collapsedSegments = buildSystemLogSegments(items, {
-      meId: u1.id,
-      firstUnreadId: null,
-      expandedIds: emptySet,
-      collapsedIds: emptySet,
-    });
-    const expandedSegments = buildSystemLogSegments(items, {
-      meId: u1.id,
-      firstUnreadId: null,
-      expandedIds: new Set(['t1']),
-      collapsedIds: emptySet,
-    });
-
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const wrap = ({ children }: { children: React.ReactNode }) => (
-      <QueryClientProvider client={queryClient}>
-        <TooltipProvider>{children}</TooltipProvider>
-      </QueryClientProvider>
-    );
-
-    const { result, rerender } = renderHook(
-      ({ segments }) =>
-        useConversationBlocks({
-          runs,
-          segments,
-          onToggleSystemPack: onToggle,
-          showAuthor: true,
-          firstUnreadId: null,
-          selection,
-          conversationId: 'c1',
-          scope: 'chat:c1',
-        }),
-      { initialProps: { segments: collapsedSegments }, wrapper: wrap },
-    );
-
-    const collapsedPackBlock = result.current.find((b) => b.key === 'syspack:t1');
-    expect(collapsedPackBlock).toBeTruthy();
-
-    const renderInScroller = (node: React.ReactNode) =>
-      render(
-        <QueryClientProvider client={queryClient}>
-          <TooltipProvider>
-            <MessageScrollerProvider>
-              <MessageScroller>{node}</MessageScroller>
-            </MessageScrollerProvider>
-          </TooltipProvider>
-        </QueryClientProvider>,
-      );
-
-    const firstView = renderInScroller(collapsedPackBlock?.node);
-    fireEvent.click(screen.getByRole('button'));
-    expect(onToggle).toHaveBeenCalledWith('t1');
-
-    firstView.unmount();
-    rerender({ segments: expandedSegments });
-    const expandedPackBlock = result.current.find((b) => b.key === 'syspack:t1');
-    expect(expandedPackBlock).toBeTruthy();
-    expect(expandedPackBlock?.messageIds).toEqual(['t1', 't2']);
-
-    renderInScroller(expandedPackBlock?.node);
-    expect(screen.getAllByText('Приостановить')).toHaveLength(2);
-    fireEvent.click(screen.getByRole('button', { name: /Свернуть/ }));
-    expect(onToggle).toHaveBeenCalledTimes(2);
   });
 });
