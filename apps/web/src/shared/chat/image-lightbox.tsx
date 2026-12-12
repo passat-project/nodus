@@ -108,29 +108,51 @@ export function ImageLightbox({
     };
   }, []);
 
+  // Храним актуальное состояние навигации в ref и подписываемся один раз при
+  // монтировании (паттерн event-handler-ref): исключает переподписки при каждом
+  // движении мыши и гонку, когда стрелка нажата в том же кадре после догрузки
+  // окна галереи (до выполнения пассивного useEffect).
+  const keyStateRef = useRef({
+    chrome,
+    index,
+    isVideo,
+    onClose,
+    onIndex,
+    total,
+    zoom,
+  });
+  keyStateRef.current = { chrome, index, isVideo, onClose, onIndex, total, zoom };
+
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
+      const state = keyStateRef.current;
       if (event.key === 'Escape') {
         // При открытом выпадающем меню Esc закрывает сначала его, а не весь лайтбокс.
-        if (chrome.menuOpen || chrome.speedOpen) return;
+        if (state.chrome.menuOpen || state.chrome.speedOpen) return;
         event.stopPropagation();
         event.preventDefault();
-        onClose();
+        state.onClose();
         return;
       }
       if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
-      if (chrome.menuOpen || chrome.speedOpen) return;
+      if (state.chrome.menuOpen || state.chrome.speedOpen) return;
       // При увеличении картинки и фокусе в области стрелки отдаём панорамированию (#721).
-      if (!isVideo && zoom.canPan && zoom.areaRef.current === document.activeElement) return;
+      if (
+        !state.isVideo &&
+        state.zoom.canPan &&
+        state.zoom.areaRef.current === document.activeElement
+      ) {
+        return;
+      }
       // При листании с клавиатуры боковые шевроны не показываются (решение 12.12.2026).
-      chrome.hideArrows();
+      state.chrome.hideArrows();
       event.preventDefault();
-      if (event.key === 'ArrowRight') onIndex(Math.min(index + 1, total - 1));
-      else onIndex(Math.max(index - 1, 0));
+      if (event.key === 'ArrowRight') state.onIndex(Math.min(state.index + 1, state.total - 1));
+      else state.onIndex(Math.max(state.index - 1, 0));
     }
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [chrome, index, isVideo, onClose, onIndex, total, zoom.areaRef, zoom.canPan]);
+  }, []);
 
   if (!attachment) return null;
 
