@@ -1,3 +1,6 @@
+use std::fs;
+use std::path::Path;
+
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -10,6 +13,54 @@ use crate::updates;
 /// (items ref-counted), чтобы переименовать в «Перезапустить (версия)» (#263).
 static UPDATE_ITEM: std::sync::Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>> =
     std::sync::Mutex::new(None);
+
+/// Имя файла-маркера однократного включения автозапуска по умолчанию (#1475).
+const AUTOSTART_DEFAULT_FLAG: &str = "autostart-default.flag";
+
+/// Включает автозапуск при входе в Windows один раз при первом старте (#1475),
+/// если это не debug- и не beta-сборка. Повторно не включает: если пользователь
+/// снял галочку в трее, маркер сохраняет его выбор.
+pub fn ensure_default_autostart(app: &AppHandle) {
+    if cfg!(debug_assertions) || updates::beta_channel(app) {
+        return;
+    }
+    let Ok(config_dir) = app.path().app_config_dir() else {
+        return;
+    };
+    let marker_path = config_dir.join(AUTOSTART_DEFAULT_FLAG);
+    let autolaunch = app.autolaunch();
+    apply_default_autostart_with_marker(
+        &marker_path,
+        || autolaunch.is_enabled().unwrap_or(false),
+        || autolaunch.enable().map_err(|e| e.to_string()),
+    );
+}
+
+/// Чистая логика однократного включения автозапуска по маркеру (для unit-тестов).
+fn apply_default_autostart_with_marker<FCheck, FEnable>(
+    marker_path: &Path,
+    is_enabled: FCheck,
+    enable: FEnable,
+) where
+    FCheck: FnOnce() -> bool,
+    FEnable: FnOnce() -> Result<(), String>,
+{
+    if marker_path.exists() {
+        return;
+    }
+    if !is_enabled() {
+        if let Err(e) = enable() {
+            log::warn!("включение автозапуска по умолчанию не удалось: {e}");
+            return;
+        }
+    }
+    if let Some(dir) = marker_path.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    if let Err(e) = fs::write(marker_path, b"1") {
+        log::warn!("не удалось сохранить маркер автозапуска: {e}");
+    }
+}
 
 /// Трей: «Открыть Nodus», «Запускать при входе в Windows» (чекбокс),
 /// «Проверить обновления», «Сменить сервер…», «Выход». ЛКМ по значку —
@@ -125,4 +176,61 @@ pub fn mark_update_ready(app: &AppHandle) {
         }
     }
     set_tray_tooltip(app, &format!("Nodus — {version} доступна"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::apply_default_autostart_with_marker;
+    use std::cell::Cell;
+    use std::fs;
+
+    #[test]
+    fn enables_autostart_once_and_writes_marker() {
+        let dir = std::env::temp_dir().join(format!("nodus-autostart-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let marker = dir.join("autostart-default.flag");
+
+        let enabled = Cell::new(false);
+        apply_default_autostart_with_marker(
+            &marker,
+            || enabled.get(),
+            || {
+                enabled.set(true);
+                Ok(())
+            },
+        );
+        assert!(enabled.get());
+        assert!(marker.exists());
+
+        // Повторный запуск после ручного отключения не должен включать автозапуск снова.
+        let enabled_second = Cell::new(false);
+        apply_default_autostart_with_marker(
+            &marker,
+            || enabled_second.get(),
+            || {
+                enabled_second.set(true);
+                Ok(())
+            },
+        );
+        assert!(!enabled_second.get());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn skips_marker_when_enable_fails() {
+        let dir =
+            std::env::temp_dir().join(format!("nodus-autostart-fail-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let marker = dir.join("autostart-default.flag");
+
+        apply_default_autostart_with_marker(
+            &marker,
+            || false,
+            || Err("registry error".to_string()),
+        );
+        assert!(!marker.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
