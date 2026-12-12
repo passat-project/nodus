@@ -4,8 +4,13 @@ import { toast } from 'sonner';
 import { Permission, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
+import { reportsAvailableForModules } from '../../../shared/api/reports-available.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
-import { DashboardCanvas } from '../../../shared/dashboard/index.js';
+import {
+  DashboardCanvas,
+  openDashboardEntityCard,
+  useSignedMediaUrls,
+} from '../../../shared/dashboard/index.js';
 import {
   drilldownHomeWidget,
   exportHomeXlsx,
@@ -28,8 +33,9 @@ import {
  */
 export function HomeDashboardPage() {
   const navigate = useNavigate();
-  const canEdit =
-    useAuthStore((s) => s.user?.permissions)?.includes(Permission.HOME_MANAGE) ?? false;
+  const user = useAuthStore((s) => s.user);
+  const canEdit = user?.permissions?.includes(Permission.HOME_MANAGE) ?? false;
+  const reportsEnabled = reportsAvailableForModules(user?.modules);
 
   const dashboardQuery = useHomeDashboard();
   const sourcesQuery = useHomeSources(canEdit);
@@ -37,13 +43,19 @@ export function HomeDashboardPage() {
   const saveMutation = useSaveHomeDashboard();
   const resetMutation = useResetHomeDashboard();
   const copyMutation = useCopyHomeToMyReports();
+  const media = useSignedMediaUrls(
+    dashboardQuery.data?.mediaUrls,
+    canEdit ? uploadHomeMedia : undefined,
+  );
 
   const runtime = useMemo(
     () => ({
       queryPrefix: 'home',
       queryWidget: queryHomeWidget,
       drilldownWidget: drilldownHomeWidget,
-      uploadMedia: canEdit ? uploadHomeMedia : undefined,
+      uploadMedia: media.uploadMedia,
+      resolveFileUrl: media.resolveFileUrl,
+      onOpenEntityCard: openDashboardEntityCard,
       exportXlsx: async (widgetId?: string) => {
         try {
           toast.message(ui.reports.header.exportingToast);
@@ -58,7 +70,7 @@ export function HomeDashboardPage() {
       scopeContext: { kind: 'company' as const },
       allowCompanyWidgets: true,
     }),
-    [builderSchemaQuery.data, canEdit, sourcesQuery.data],
+    [builderSchemaQuery.data, media.resolveFileUrl, media.uploadMedia, sourcesQuery.data],
   );
 
   if (dashboardQuery.isPending) {
@@ -114,7 +126,7 @@ export function HomeDashboardPage() {
       onSaveDocument={(body) => saveMutation.mutateAsync(body)}
       onResetDocument={() => resetMutation.mutateAsync()}
       onReloadDocument={() => void dashboardQuery.refetch()}
-      onCopyToMyReports={() => void handleCopyToMy()}
+      onCopyToMyReports={reportsEnabled ? () => void handleCopyToMy() : undefined}
       copyPending={copyMutation.isPending}
     />
   );

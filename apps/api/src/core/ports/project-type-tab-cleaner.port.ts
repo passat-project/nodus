@@ -20,8 +20,12 @@ export interface ProjectTypeTabCleaner {
 
   /**
    * Удаляет все вкладки `source.kind === 'report' && source.reportId === reportId` из
-   * `project_types.default_tabs_json` в рамках переданной транзакции под `FOR UPDATE`.
-   * Возвращает список ID затронутых типов проектов (для публикации событий).
+   * `project_types.default_tabs_json` в рамках переданной транзакции под `FOR UPDATE`
+   * и публикует `PROJECT_EVENTS.TYPE_CHANGED` из модуля-владельца `projects`.
    */
-  removeReportFromProjectTypes(reportId: string, tx: TransactionClient): Promise<string[]>;
+  removeReportFromProjectTypes(
+    reportId: string,
+    tx: TransactionClient,
+    actorId?: string,
+  ): Promise<string[]>;
 }

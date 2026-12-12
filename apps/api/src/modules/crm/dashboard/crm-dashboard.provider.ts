@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
+  type AuthUser,
   type BiBuilderEntitySchemaMeta,
   type ChartPoint,
   type DashboardSourceKind,
@@ -19,6 +20,11 @@ import {
 } from '../../../core/lists/bi-query-executor.js';
 import { buildBiEntitySchema, type BiEntitySqlSpec } from '../../../core/lists/bi-query-sql.js';
 import type { DashboardSourceProvider } from '../../../core/ports/dashboard-source.port.js';
+import {
+  LETTER_VISIBILITY_READER,
+  type LetterVisibilityReader,
+} from '../../correspondence/ports/letter-visibility.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 
 const CRM_BI_SPEC: BiEntitySqlSpec = {
   entity: 'counterparties',
@@ -66,8 +72,9 @@ const CRM_BI_SPEC: BiEntitySqlSpec = {
 };
 
 /**
- * BI-провайдер модуля `crm` (#1466, ADR-0058): топ контрагентов по числу связей
+ * BI-провайдер модуля `crm` (#1466, ADR-0058): топ контрагентов по числу видимых связей
  * (`crm_top_counterparties`) и No-Code конструктор по справочнику контрагентов.
+ * Скрытые конфиденциальные письма и секретные проекты исключаются (SEC-20, I8).
  */
 @Injectable()
 export class CrmDashboardProvider implements DashboardSourceProvider {
@@ -76,13 +83,15 @@ export class CrmDashboardProvider implements DashboardSourceProvider {
   constructor(
     private readonly prisma: PrismaService,
     private readonly flags: FeatureFlagService,
+    @Optional() @Inject(LETTER_VISIBILITY_READER) private readonly letters?: LetterVisibilityReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   async isAvailable(): Promise<boolean> {
     return this.flags.isEnabled('crm');
   }
 
-  async execute(query: WidgetQueryBody): Promise<WidgetQueryResult> {
+  async execute(query: WidgetQueryBody, actor: AuthUser): Promise<WidgetQueryResult> {
     const generatedAt = new Date().toISOString();
     if (!(await this.isAvailable())) {
       return { status: 'module_disabled', generatedAt, data: null };
@@ -99,15 +108,7 @@ export class CrmDashboardProvider implements DashboardSourceProvider {
       query.metric === 'crm_top_counterparties'
     ) {
       const limit = query.kind === 'leaderboard' ? query.limit : 10;
-      const rows = await this.prisma.$queryRaw<{ id: string; name: string; cnt: number }[]>`
-        SELECT cp."id"::text AS id, cp."short_name" AS name, COUNT(u."source_id")::int AS cnt
-        FROM "counterparties" cp
-        INNER JOIN "counterparty_usages" u ON u."counterparty_id" = cp."id"
-        WHERE cp."archived_at" IS NULL
-        GROUP BY cp."id", cp."short_name"
-        ORDER BY cnt DESC, cp."short_name" ASC
-        LIMIT ${limit}
-      `;
+      const rows = await this.computeVisibleTopCounterparties(actor, limit);
       if (rows.length === 0) return { status: 'empty', generatedAt, data: null };
       if (query.kind === 'leaderboard') {
         const lb: LeaderboardRow[] = rows.map((r) => ({
@@ -126,6 +127,56 @@ export class CrmDashboardProvider implements DashboardSourceProvider {
       };
     }
     return { status: 'empty', generatedAt, data: null };
+  }
+
+  /** Считает топ контрагентов только по видимым актёру письмам и проектам (SEC-20, I8). */
+  private async computeVisibleTopCounterparties(
+    actor: AuthUser,
+    limit: number,
+  ): Promise<{ id: string; name: string; cnt: number }[]> {
+    const usages = await this.prisma.$queryRaw<
+      { cp_id: string; cp_name: string; source_type: string; source_id: string }[]
+    >`
+      SELECT
+        cp."id"::text AS cp_id,
+        cp."short_name" AS cp_name,
+        u."source_type" AS source_type,
+        u."source_id"::text AS source_id
+      FROM "counterparties" cp
+      INNER JOIN "counterparty_usages" u ON u."counterparty_id" = cp."id"
+      WHERE cp."archived_at" IS NULL
+    `;
+    if (usages.length === 0) return [];
+
+    const letterIds = usages.filter((u) => u.source_type === 'letter').map((u) => u.source_id);
+    const hasProjects = usages.some((u) => u.source_type === 'project');
+
+    const [visibleLetters, projectScope] = await Promise.all([
+      letterIds.length > 0 && this.letters
+        ? this.letters.visibleLetterIds(letterIds, actor)
+        : Promise.resolve<Set<string> | null>(null),
+      hasProjects && this.projects
+        ? this.projects.viewScopeFor({ id: actor.id, permissions: actor.permissions })
+        : Promise.resolve(null),
+    ]);
+    const hiddenProjects = new Set(projectScope?.hiddenProjectIds ?? []);
+
+    const counts = new Map<string, { id: string; name: string; cnt: number }>();
+    for (const u of usages) {
+      if (u.source_type === 'letter') {
+        // Fail-closed: без read-порта видимости писем или для скрытого письма не считаем связь.
+        if (!visibleLetters || !visibleLetters.has(u.source_id)) continue;
+      } else if (u.source_type === 'project') {
+        if (!projectScope || hiddenProjects.has(u.source_id)) continue;
+      }
+      const prev = counts.get(u.cp_id);
+      if (prev) prev.cnt += 1;
+      else counts.set(u.cp_id, { id: u.cp_id, name: u.cp_name, cnt: 1 });
+    }
+
+    return [...counts.values()]
+      .sort((a, b) => b.cnt - a.cnt || a.name.localeCompare(b.name, 'ru'))
+      .slice(0, limit);
   }
 
   async executeBuilderQuery(query: WidgetQueryBody): Promise<WidgetQueryResult> {

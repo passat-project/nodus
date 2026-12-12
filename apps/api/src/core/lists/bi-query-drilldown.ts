@@ -22,10 +22,13 @@ import {
 
 export const BI_EMPTY_LABEL = 'Не указано';
 
-/** Соединяет список SQL-условий через `AND` (при пустом списке — `true`). */
+/** Соединяет список SQL-условий через `AND`, оборачивая каждое условие в скобки (при пустом списке — `true`). */
 export function joinWhereSql(parts: readonly Prisma.Sql[]): Prisma.Sql {
   if (parts.length === 0) return Prisma.sql`true`;
-  return Prisma.join(parts, ' AND ');
+  return Prisma.join(
+    parts.map((p) => Prisma.sql`(${p})`),
+    ' AND ',
+  );
 }
 
 /** Строит SQL-выражение оси группировки (с бакетом даты или `LATERAL` для `multienum`). */
@@ -156,10 +159,12 @@ export async function executeBiDrilldown(
         : undefined;
 
   const clauses: Prisma.Sql[] = [...rbacWhere, ...extraBucketClauses];
+  const unnestFields: ResolvedBiField[] = [];
   if (bq) {
     clauses.push(...buildBiFilterClausesSql(bq.where, spec));
     if (body.bucketKey && bq.groupBy) {
       const f = resolveBiField(bq.groupBy.field, spec);
+      unnestFields.push(f);
       const dim = buildDimSql(f, bq.groupBy.dateBucket);
       clauses.push(
         Prisma.sql`(COALESCE(NULLIF(btrim((${dim.keyExpr})::text), ''), '__empty__') = ${body.bucketKey} OR COALESCE(NULLIF(btrim((${dim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) = ${body.bucketKey})`,
@@ -167,12 +172,14 @@ export async function executeBiDrilldown(
     }
     if (body.seriesKey && bq.seriesBy) {
       const f = resolveBiField(bq.seriesBy.field, spec);
+      unnestFields.push(f);
       const dim = buildDimSql(f, bq.seriesBy.dateBucket);
       clauses.push(
         Prisma.sql`COALESCE(NULLIF(btrim((${dim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) = ${body.seriesKey}`,
       );
     }
   }
+  const lateralSql = buildUnnestSql(unnestFields);
   if (periodBounds?.from && spec.dateExpr) {
     clauses.push(
       Prisma.sql`${spec.dateExpr} >= ${periodBounds.from} AND ${spec.dateExpr} <= ${periodBounds.to}`,
@@ -185,20 +192,26 @@ export async function executeBiDrilldown(
   const orderSql = spec.dateExpr ?? spec.idExpr;
 
   return runWithBiTimeout(prisma, async (tx) => {
+    // Подзапрос с `DISTINCT ON (id)` и внешней сортировкой по `ord DESC` исключает PG 42P10.
     const [countRows, rows] = await Promise.all([
       tx.$queryRaw<{ cnt: number }[]>`
         SELECT COUNT(DISTINCT ${spec.idExpr})::int AS cnt
-        FROM ${spec.fromSql}
+        FROM ${spec.fromSql} ${lateralSql}
         WHERE ${whereSql}
       `,
       tx.$queryRaw<{ id: string; title: string | null; subtitle: string | null }[]>`
-        SELECT DISTINCT ON (${spec.idExpr}, ${orderSql})
-          (${spec.idExpr})::text AS id,
-          (${spec.titleExpr})::text AS title,
-          ${subSql} AS subtitle
-        FROM ${spec.fromSql}
-        WHERE ${whereSql}
-        ORDER BY ${orderSql} DESC NULLS LAST, ${spec.idExpr} ASC
+        SELECT sub.id, sub.title, sub.subtitle
+        FROM (
+          SELECT DISTINCT ON (${spec.idExpr})
+            (${spec.idExpr})::text AS id,
+            (${spec.titleExpr})::text AS title,
+            ${subSql} AS subtitle,
+            ${orderSql} AS ord
+          FROM ${spec.fromSql} ${lateralSql}
+          WHERE ${whereSql}
+          ORDER BY ${spec.idExpr} ASC, ${orderSql} DESC NULLS LAST
+        ) sub
+        ORDER BY sub.ord DESC NULLS LAST, sub.id ASC
         LIMIT ${limit}
       `,
     ]);

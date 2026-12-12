@@ -244,5 +244,9 @@ export const reportsStrings = {
     mediaInvalidUrl: 'Введите корректную ссылку http(s):// или путь /...',
     mediaUploadError: 'Не удалось загрузить изображение',
     mediaFilePrefix: 'Файл',
+    copySuccessToast: 'Копия отчёта создана',
+    shareSelectRole: 'Выберите роль',
+    shareSelectDepartment: 'Выберите подразделение',
+    shareSelectUser: 'Выберите сотрудника',
   },
 } as const;

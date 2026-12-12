@@ -217,10 +217,14 @@ export async function runWithBiTimeout<T>(
   fn: (tx: TransactionClient) => Promise<T>,
 ): Promise<T> {
   try {
-    return await prisma.$transaction(async (tx) => {
-      await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = '${BI_QUERY_TIMEOUT_MS}'`);
-      return fn(tx);
-    });
+    return await prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = '${BI_QUERY_TIMEOUT_MS}'`);
+        return fn(tx);
+      },
+      // Интерактивный таймаут Prisma выше PG `statement_timeout`, чтобы PG 57014 всегда срабатывал первым.
+      { timeout: BI_QUERY_TIMEOUT_MS + 2000 },
+    );
   } catch (error) {
     if (isPgTimeoutError(error)) {
       throw new DomainException(

@@ -84,6 +84,8 @@ export type ReportSummary = z.infer<typeof reportSummarySchema>;
 export const reportDetailSchema = reportSummarySchema.extend({
   revision: z.number().int().min(0),
   document: dashboardDocumentV2Schema,
+  /** Карта подписанных URL (`fileId → /api/v1/files/:id/content?exp=...&sig=...`) для медиа-виджетов. */
+  mediaUrls: z.record(z.string(), z.string()).optional(),
 });
 export type ReportDetail = z.infer<typeof reportDetailSchema>;
 

@@ -108,6 +108,20 @@ export class ReportsRepository {
     });
   }
 
+  /** Возвращает только те `fileId`, которые реально привязаны к `(ownerScope, ownerId)` в `report_files` (I8). */
+  async findBoundMediaFileIds(
+    ownerScope: 'home' | 'report',
+    ownerId: string,
+    fileIds: readonly string[],
+  ): Promise<string[]> {
+    if (fileIds.length === 0) return [];
+    const rows = await this.prisma.reportFile.findMany({
+      where: { ownerScope, ownerId, fileId: { in: [...fileIds] } },
+      select: { fileId: true },
+    });
+    return rows.map((r) => r.fileId);
+  }
+
   listReports(where: Prisma.ReportWhereInput, tx?: TransactionClient): Promise<ReportRecord[]> {
     return (tx ?? this.prisma).report.findMany({
       where,

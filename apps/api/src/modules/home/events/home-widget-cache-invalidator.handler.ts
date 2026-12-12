@@ -2,7 +2,9 @@ import { Injectable } from '@nestjs/common';
 import {
   ABSENCE_EVENTS,
   DIRECTORY_EVENTS,
+  KB_EVENTS,
   PROJECT_EVENTS,
+  REGISTRY_EVENTS,
   REPORT_EVENTS,
   type DomainEventHandler,
 } from '@nodus/contracts';
@@ -37,6 +39,11 @@ export class HomeWidgetCacheInvalidatorHandler implements DomainEventHandler {
     REPORT_EVENTS.UPDATED,
     REPORT_EVENTS.DELETED,
     REPORT_EVENTS.ACCESS_CHANGED,
+    KB_EVENTS.SPACE_ACCESS_CHANGED,
+    KB_EVENTS.SPACE_ARCHIVED,
+    KB_EVENTS.SPACE_RESTORED,
+    REGISTRY_EVENTS.UPDATED,
+    REGISTRY_EVENTS.ARCHIVED,
   ] as const;
 
   constructor(private readonly engine: DashboardQueryEngineService) {}

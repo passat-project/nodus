@@ -1,9 +1,10 @@
-import { Injectable } from '@nestjs/common';
-import { parsePinnedCardTabs } from '@nodus/contracts';
+import { Injectable, Optional } from '@nestjs/common';
+import { PROJECT_EVENTS, parsePinnedCardTabs } from '@nodus/contracts';
 
 import type { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { EventBus } from '../../../core/events/event-bus.js';
 import type {
   ProjectTypeReportUsage,
   ProjectTypeTabCleaner,
@@ -17,7 +18,10 @@ import type {
  */
 @Injectable()
 export class ProjectTypeTabCleanerProvider implements ProjectTypeTabCleaner {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly eventBus?: EventBus,
+  ) {}
 
   async findTypesUsingReport(reportId: string): Promise<ProjectTypeReportUsage[]> {
     const types = await this.prisma.projectType.findMany({
@@ -34,7 +38,11 @@ export class ProjectTypeTabCleanerProvider implements ProjectTypeTabCleaner {
     return used;
   }
 
-  async removeReportFromProjectTypes(reportId: string, tx: TransactionClient): Promise<string[]> {
+  async removeReportFromProjectTypes(
+    reportId: string,
+    tx: TransactionClient,
+    actorId?: string,
+  ): Promise<string[]> {
     const lockedRows = await tx.$queryRaw<
       { id: string; default_tabs_json: unknown }[]
     >`SELECT "id", "default_tabs_json" FROM "project_types" FOR UPDATE`;
@@ -51,6 +59,14 @@ export class ProjectTypeTabCleanerProvider implements ProjectTypeTabCleaner {
         data: { defaultTabsJson: next as unknown as Prisma.InputJsonValue },
       });
       affectedIds.push(row.id);
+      if (this.eventBus) {
+        await this.eventBus.emit(
+          tx,
+          PROJECT_EVENTS.TYPE_CHANGED,
+          { typeId: row.id, change: 'updated', fields: ['defaultTabs'] },
+          { actorId, aggregateType: 'project_type', aggregateId: row.id },
+        );
+      }
     }
     return affectedIds;
   }

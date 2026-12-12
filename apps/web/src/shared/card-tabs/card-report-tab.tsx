@@ -21,7 +21,11 @@ import { api, apiBlob, apiUpload } from '../api-client.js';
 import { homeKeys } from '../api/home-keys.js';
 import { reportsAvailable } from '../api/reports-available.js';
 import { reportKeys } from '../api/reports-keys.js';
-import { DashboardCanvas } from '../dashboard/index.js';
+import {
+  DashboardCanvas,
+  openDashboardEntityCard,
+  useSignedMediaUrls,
+} from '../dashboard/index.js';
 
 /** Загружает доступные проектные отчёты и шаблоны для пикера вкладок (#1466). */
 export function useProjectReportOptions(enabled = true) {
@@ -86,6 +90,20 @@ export function CardReportTabBody({
 
   const scopeContext = useMemo(() => ({ kind: 'project' as const, projectId }), [projectId]);
 
+  const rawUploadMedia = useMemo(
+    () =>
+      canEditOwnProjectReport
+        ? async (file: File) => {
+            const form = new FormData();
+            form.append('size', String(file.size));
+            form.append('file', file);
+            return apiUpload<{ fileId: string; url: string }>(`/reports/${reportId}/media`, form);
+          }
+        : undefined,
+    [canEditOwnProjectReport, reportId],
+  );
+  const media = useSignedMediaUrls(report?.mediaUrls, rawUploadMedia);
+
   const runtime = useMemo(
     () => ({
       queryPrefix: `project-report:${projectId}:${reportId}`,
@@ -101,14 +119,9 @@ export function CardReportTabBody({
           body,
           signal,
         }),
-      uploadMedia: canEditOwnProjectReport
-        ? async (file: File) => {
-            const form = new FormData();
-            form.append('size', String(file.size));
-            form.append('file', file);
-            return apiUpload<{ fileId: string; url: string }>(`/reports/${reportId}/media`, form);
-          }
-        : undefined,
+      uploadMedia: media.uploadMedia,
+      resolveFileUrl: media.resolveFileUrl,
+      onOpenEntityCard: openDashboardEntityCard,
       exportXlsx: async (widgetId?: string) => {
         try {
           toast.message(ui.reports.header.exportingToast);
@@ -134,7 +147,8 @@ export function CardReportTabBody({
     }),
     [
       builderSchemaQuery.data,
-      canEditOwnProjectReport,
+      media.resolveFileUrl,
+      media.uploadMedia,
       projectId,
       reportId,
       scopeContext,

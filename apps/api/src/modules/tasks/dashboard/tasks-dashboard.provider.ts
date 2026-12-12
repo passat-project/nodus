@@ -25,7 +25,7 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
-import { ViewerResolver, visibleTasksWhere } from '../access/task-visibility.js';
+import { ViewerResolver, visibleTasksWhere, type Viewer } from '../access/task-visibility.js';
 import {
   describeTasksSchemas,
   executeTasksBuilder,
@@ -71,6 +71,8 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
   /** Единый фильтр видимости задач с учётом закрытых типов (В2/I8). */
   private async visibleWhere(actor: AuthUser): Promise<{
     where: Prisma.TaskWhereInput;
+    viewer: Viewer;
+    visibleTypeIds: string[] | null;
     typeNames: Map<string, string>;
   }> {
     const [viewer, stages] = await Promise.all([
@@ -81,7 +83,7 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
     for (const s of stages) typeNames.set(s.typeId, s.typeName);
     const base = visibleTasksWhere(viewer, 'all');
     if (actor.permissions.includes(Permission.WORKFLOW_MANAGE)) {
-      return { where: base, typeNames };
+      return { where: base, viewer, visibleTypeIds: null, typeNames };
     }
     const visibleTypeIds = [...typeNames.keys()];
     const typeGate: Prisma.TaskWhereInput = {
@@ -92,7 +94,7 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
         { participants: { some: { userId: actor.id } } },
       ],
     };
-    return { where: { AND: [base, typeGate] }, typeNames };
+    return { where: { AND: [base, typeGate] }, viewer, visibleTypeIds, typeNames };
   }
 
   async execute(query: WidgetQueryBody, actor: AuthUser): Promise<WidgetQueryResult> {
@@ -281,19 +283,19 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
     if (!(await this.isAvailable())) {
       return { status: 'module_disabled', generatedAt: new Date().toISOString(), data: null };
     }
-    const { where } = await this.visibleWhere(actor);
+    const { viewer, visibleTypeIds } = await this.visibleWhere(actor);
     const scopeContext = 'scopeContext' in query ? query.scopeContext : undefined;
     const scopeProjectIds = await resolveScopeProjectIds(scopeContext, actor, this.projectReader);
-    return executeTasksBuilder(this.prisma, query, actor, where, scopeProjectIds);
+    return executeTasksBuilder(this.prisma, query, viewer, visibleTypeIds, scopeProjectIds);
   }
 
   /** Drill-down («Показать записи») по задачам строго поверх RLS актёра. */
   async drillDown(body: DrilldownQueryBody, actor: AuthUser): Promise<DrilldownResponse> {
     if (!(await this.isAvailable())) return { title: 'Задачи', items: [], total: 0 };
-    const { where } = await this.visibleWhere(actor);
+    const { viewer, visibleTypeIds } = await this.visibleWhere(actor);
     const scopeContext = 'scopeContext' in body.query ? body.query.scopeContext : undefined;
     const scopeProjectIds = await resolveScopeProjectIds(scopeContext, actor, this.projectReader);
-    return executeTasksDrilldown(this.prisma, body, actor, where, scopeProjectIds);
+    return executeTasksDrilldown(this.prisma, body, viewer, visibleTypeIds, scopeProjectIds);
   }
 
   /** Схема сущностей `tasks` и `time_entries` для BI-конструктора. */

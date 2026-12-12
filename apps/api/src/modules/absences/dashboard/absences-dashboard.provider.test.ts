@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Permission, type AuthUser } from '@nodus/contracts';
+import { Permission, type AuthUser, type WidgetQueryBody } from '@nodus/contracts';
 
+import { Prisma } from '../../../generated/prisma/client.js';
+import type { PrismaService } from '../../../core/database/prisma.service.js';
 import type { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
 import type { AbsencesQueryService } from '../absences-query.service.js';
@@ -13,6 +15,13 @@ const viewer: AuthUser = {
   permissions: [Permission.DIRECTORY_READ],
 };
 
+const managerViewer: AuthUser = {
+  id: '00000000-0000-4000-8000-000000000003',
+  email: 'hr@nodus.local',
+  displayName: 'Руководитель HR',
+  permissions: [Permission.DIRECTORY_READ, Permission.ABSENCE_MANAGE],
+};
+
 const restrictedViewer: AuthUser = {
   id: '00000000-0000-4000-8000-000000000002',
   email: 'guest@nodus.local',
@@ -20,8 +29,32 @@ const restrictedViewer: AuthUser = {
   permissions: [],
 };
 
-/** Фабрика BI-провайдера отсутствий с моками флага, сервиса чтения и профилей. */
-function makeProvider(options?: { enabled?: boolean; items?: unknown[] }) {
+/** Разворачивает аргументы `$queryRaw` в плоскую пару `{ sql, values }`. */
+function captureRaw(first: unknown, ...rest: unknown[]) {
+  const q = Array.isArray(first)
+    ? Prisma.sql(first as unknown as TemplateStringsArray, ...rest)
+    : (first as Prisma.Sql);
+  return { sql: q.sql, values: [...q.values] };
+}
+
+/** Создаёт мок Prisma с перехватом SQL внутри `$transaction` BI-движка. */
+function makePrismaSpy(rows: unknown[] = []) {
+  const queries: { sql: string; values: unknown[] }[] = [];
+  const tx = {
+    $executeRawUnsafe: vi.fn().mockResolvedValue(0),
+    $queryRaw: vi.fn().mockImplementation((first: unknown, ...rest: unknown[]) => {
+      queries.push(captureRaw(first, ...rest));
+      return Promise.resolve(rows);
+    }),
+  };
+  const prisma = {
+    $transaction: vi.fn().mockImplementation((fn: (t: typeof tx) => unknown) => fn(tx)),
+  } as unknown as PrismaService;
+  return { prisma, queries };
+}
+
+/** Фабрика BI-провайдера отсутствий с моками флага, сервиса чтения, профилей и Prisma. */
+function makeProvider(options?: { enabled?: boolean; items?: unknown[]; prisma?: PrismaService }) {
   const flags = {
     isEnabled: vi.fn().mockResolvedValue(options?.enabled ?? true),
   } as unknown as FeatureFlagService;
@@ -34,7 +67,10 @@ function makeProvider(options?: { enabled?: boolean; items?: unknown[] }) {
       { id: 'u2', displayName: 'Мария Сидорова', avatarUrl: null },
     ]),
   } as unknown as UserProfileReader;
-  return { provider: new AbsencesDashboardProvider(flags, queryService, profiles), queryService };
+  return {
+    provider: new AbsencesDashboardProvider(flags, queryService, profiles, options?.prisma),
+    queryService,
+  };
 }
 
 /** Юнит-тесты BI-провайдера `absences` (#1201): счётчик, причины, «кого нет сегодня» и выключенный флаг. */
@@ -141,5 +177,75 @@ describe('AbsencesDashboardProvider (#1201)', () => {
       todayCount: 1,
       items: [{ user: { id: 'u1' }, isCurrent: true }],
     });
+  });
+
+  it('executeBuilderQuery и drillDown фильтруют confirmed и маскируют restricted-причины для обычного сотрудника', async () => {
+    const { prisma, queries } = makePrismaSpy([{ g_key: 'other', g_label: 'other', m_0: 2 }]);
+    const { provider } = makeProvider({ prisma });
+    const query: WidgetQueryBody = {
+      kind: 'chart',
+      source: 'absences',
+      metric: 'absences_by_type',
+      period: '30d',
+      builderQuery: {
+        entity: 'absences',
+        measures: [{ fn: 'count' }],
+        groupBy: { field: 'type' },
+        where: [],
+        sortBy: 'value_desc',
+        limit: 10,
+      },
+    };
+
+    const builderRes = await provider.executeBuilderQuery(query, viewer);
+    expect(builderRes.status).toBe('ok');
+    expect(queries[0]?.sql).toContain(`a."status" = 'confirmed'`);
+    expect(queries[0]?.sql).toContain(`THEN 'other'`);
+    expect(JSON.stringify(queries[0]?.values)).toContain('absenteeism');
+
+    queries.length = 0;
+    await provider.drillDown(
+      { query, dimension: 'absenceType', bucketKey: 'other', limit: 20 },
+      viewer,
+    );
+    expect(queries.length).toBeGreaterThanOrEqual(2);
+    expect(queries[0]?.sql).toContain(`a."status" = 'confirmed'`);
+    expect(queries[0]?.sql).toContain(`THEN 'other'`);
+  });
+
+  it('executeBuilderQuery и drillDown с правом ABSENCE_MANAGE не маскируют причины, а без DIRECTORY_READ блокируют', async () => {
+    const { prisma, queries } = makePrismaSpy([
+      { g_key: 'absenteeism', g_label: 'absenteeism', m_0: 1 },
+    ]);
+    const { provider } = makeProvider({ prisma });
+    const query: WidgetQueryBody = {
+      kind: 'chart',
+      source: 'absences',
+      metric: 'absences_by_type',
+      period: '30d',
+      builderQuery: {
+        entity: 'absences',
+        measures: [{ fn: 'count' }],
+        groupBy: { field: 'type' },
+        where: [],
+        sortBy: 'value_desc',
+        limit: 10,
+      },
+    };
+
+    await provider.executeBuilderQuery(query, managerViewer);
+    expect(queries[0]?.sql).toContain(`a."status" = 'confirmed'`);
+    expect(queries[0]?.sql).not.toContain(`THEN 'other'`);
+
+    queries.length = 0;
+    await provider.drillDown(
+      { query, dimension: 'absenceType', bucketKey: 'absenteeism', limit: 20 },
+      managerViewer,
+    );
+    expect(queries[0]?.sql).toContain(`a."status" = 'confirmed'`);
+    expect(queries[0]?.sql).not.toContain(`THEN 'other'`);
+
+    const denied = await provider.executeBuilderQuery(query, restrictedViewer);
+    expect(denied.status).toBe('no_access');
   });
 });

@@ -25,6 +25,7 @@ import { resolvePeriodBounds } from '../../../core/ports/dashboard-period.js';
 import type { DashboardSourceProvider } from '../../../core/ports/dashboard-source.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { RegistriesService } from '../registries.service.js';
+import { RegistryAccessService } from '../registry-access.service.js';
 
 /**
  * BI-провайдер модуля `registries` (#1466, ADR-0058):
@@ -38,6 +39,7 @@ export class RegistriesDashboardProvider implements DashboardSourceProvider {
   constructor(
     private readonly prisma: PrismaService,
     private readonly registries: RegistriesService,
+    private readonly access: RegistryAccessService,
     @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
   ) {}
 
@@ -140,21 +142,54 @@ export class RegistriesDashboardProvider implements DashboardSourceProvider {
       if (!visibleIds.includes(bq.registryId)) return [Prisma.sql`false`];
       parts.push(Prisma.sql`rr."registry_id" = ${bq.registryId}::uuid`);
     }
+
+    // Контекстный RLS строк реестра (секретные проекты, скрытые задачи/письма/папки, I8).
+    const targetRegIds = bq?.registryId ? [bq.registryId] : [...visibleIds];
+    const visFilters = await Promise.all(
+      targetRegIds.map((registryId) => this.access.resolveVisibilityFilter(actor, { registryId })),
+    );
+    const hiddenProjects = [...new Set(visFilters.flatMap((f) => f.hiddenProjectIds))];
+    const hiddenTasks = [...new Set(visFilters.flatMap((f) => f.hiddenTaskIds))];
+    const hiddenLetters = [...new Set(visFilters.flatMap((f) => f.hiddenLetterIds ?? []))];
+    const hiddenNodes = [...new Set(visFilters.flatMap((f) => f.hiddenNodeIds ?? []))];
+    if (hiddenProjects.length > 0) {
+      parts.push(
+        Prisma.sql`(rr."project_id" IS NULL OR NOT (rr."project_id" = ANY(${hiddenProjects}::uuid[])))`,
+      );
+    }
+    if (hiddenTasks.length > 0) {
+      parts.push(
+        Prisma.sql`(rr."task_id" IS NULL OR NOT (rr."task_id" = ANY(${hiddenTasks}::uuid[])))`,
+      );
+    }
+    if (hiddenLetters.length > 0) {
+      parts.push(
+        Prisma.sql`(rr."letter_id" IS NULL OR NOT (rr."letter_id" = ANY(${hiddenLetters}::uuid[])))`,
+      );
+    }
+    if (hiddenNodes.length > 0) {
+      parts.push(
+        Prisma.sql`(rr."node_id" IS NULL OR NOT (rr."node_id" = ANY(${hiddenNodes}::uuid[])))`,
+      );
+    }
+
     const scope = 'scopeContext' in query ? query.scopeContext : undefined;
-    if (scope?.kind === 'project' && this.projectReader) {
-      const refs = scope.projectId
-        ? await this.projectReader.refsFor(actor, [scope.projectId])
-        : [];
-      if (refs.length === 0) return [Prisma.sql`false`];
-      parts.push(Prisma.sql`rr."project_id" = ${refs[0]!.id}::uuid`);
-    } else if (
-      scope?.kind === 'portfolio' &&
-      scope.portfolioId &&
-      this.projectReader?.visibleProjectIdsInPortfolio
-    ) {
-      const ids = await this.projectReader.visibleProjectIdsInPortfolio(actor, scope.portfolioId);
-      if (ids.length === 0) return [Prisma.sql`false`];
-      parts.push(Prisma.sql`rr."project_id" = ANY(${ids}::uuid[])`);
+    if (scope && scope.kind !== 'company') {
+      if (!this.projectReader) return [Prisma.sql`false`];
+      if (scope.kind === 'project') {
+        const refs = scope.projectId
+          ? await this.projectReader.refsFor(actor, [scope.projectId])
+          : [];
+        if (refs.length === 0) return [Prisma.sql`false`];
+        parts.push(Prisma.sql`rr."project_id" = ${refs[0]!.id}::uuid`);
+      } else if (scope.kind === 'portfolio') {
+        if (!scope.portfolioId || !this.projectReader.visibleProjectIdsInPortfolio) {
+          return [Prisma.sql`false`];
+        }
+        const ids = await this.projectReader.visibleProjectIdsInPortfolio(actor, scope.portfolioId);
+        if (ids.length === 0) return [Prisma.sql`false`];
+        parts.push(Prisma.sql`rr."project_id" = ANY(${ids}::uuid[])`);
+      }
     }
     return parts;
   }

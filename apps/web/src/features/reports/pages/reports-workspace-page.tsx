@@ -12,11 +12,7 @@ import {
 import { DashboardCanvas } from '../../../shared/dashboard/index.js';
 import { ReportHeader } from '../components/report-header.js';
 import { ReportTreePane } from '../components/report-tree-pane.js';
-import {
-  DEMO_PREVIEW_PORTFOLIOS,
-  DEMO_PREVIEW_PROJECTS,
-  ReportWorkspaceDialogs,
-} from './report-workspace-dialogs.js';
+import { ReportWorkspaceDialogs } from './report-workspace-dialogs.js';
 import { useReportWorkspaceActions } from './use-report-workspace-actions.js';
 
 interface ReportsWorkspacePageProps {
@@ -164,15 +160,15 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
                       </span>
                       <span className="max-w-[260px] truncate leading-normal">
                         {(report.scopeKind === 'project'
-                          ? DEMO_PREVIEW_PROJECTS
-                          : DEMO_PREVIEW_PORTFOLIOS
+                          ? ws.previewProjects
+                          : ws.previewPortfolios
                         ).find(
                           (opt) =>
                             opt.id ===
                             (report.scopeKind === 'project'
                               ? ws.previewProjectId
                               : ws.previewPortfolioId),
-                        )?.name ?? ''}
+                        )?.name ?? ui.reports.header.selectProjectPlaceholder}
                       </span>
                       <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
                     </button>
@@ -189,8 +185,8 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
                       }
                     >
                       {(report.scopeKind === 'project'
-                        ? DEMO_PREVIEW_PROJECTS
-                        : DEMO_PREVIEW_PORTFOLIOS
+                        ? ws.previewProjects
+                        : ws.previewPortfolios
                       ).map((opt) => (
                         <DropdownMenuRadioItem key={opt.id} value={opt.id}>
                           {opt.name}

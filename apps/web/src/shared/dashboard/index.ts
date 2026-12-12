@@ -59,6 +59,7 @@ export {
   type DashboardLayoutMode,
 } from './model/responsive-layout.js';
 export { useDashboardEditor } from './model/use-dashboard-editor.js';
+export { openDashboardEntityCard, useSignedMediaUrls } from './model/use-signed-media-urls.js';
 export { useWidthPreference } from './model/use-width-preference.js';
 export {
   isBiWidget,

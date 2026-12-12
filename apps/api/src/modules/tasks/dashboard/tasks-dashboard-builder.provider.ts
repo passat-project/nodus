@@ -1,6 +1,5 @@
 import {
   Permission,
-  type AuthUser,
   type BiBuilderEntitySchemaMeta,
   type DrilldownQueryBody,
   type DrilldownResponse,
@@ -14,189 +13,46 @@ import {
   executeBiBuilderQuery,
   executeBiDrilldown,
 } from '../../../core/lists/bi-query-executor.js';
-import {
-  buildBiEntitySchema,
-  type BiCfDef,
-  type BiEntitySqlSpec,
-} from '../../../core/lists/bi-query-sql.js';
+import { buildBiEntitySchema } from '../../../core/lists/bi-query-sql.js';
 import { resolvePeriodBounds } from '../../../core/ports/dashboard-period.js';
+import { visibleTasksSql, type Viewer } from '../access/task-visibility.js';
+import {
+  buildTasksSqlSpec,
+  buildTimeEntriesSqlSpec,
+  loadTaskCfDefs,
+} from './tasks-dashboard-specs.provider.js';
 
-/** Загружает определения кастомных полей области `task` (для `cf.*` в конструкторе). */
-export async function loadTaskCfDefs(prisma: PrismaService): Promise<Map<string, BiCfDef>> {
-  const rows = await prisma.fieldDefinition.findMany({
-    select: { id: true, name: true, type: true },
-    take: 200,
-  });
-  return new Map(
-    rows.map((r) => [r.id, { id: r.id, name: r.name, type: r.type as BiCfDef['type'] }]),
-  );
-}
+export {
+  buildTasksSqlSpec,
+  buildTimeEntriesSqlSpec,
+  loadTaskCfDefs,
+} from './tasks-dashboard-specs.provider.js';
 
-/** SQL-спецификация сущности `tasks` для No-Code BI-конструктора и Drill-down. */
-export function buildTasksSqlSpec(cfDefs: ReadonlyMap<string, BiCfDef>): BiEntitySqlSpec {
-  return {
-    entity: 'tasks',
-    label: 'Задачи',
-    fromSql: Prisma.sql`"tasks" t LEFT JOIN "users" u_ass ON u_ass."id" = t."assignee_id"`,
-    idExpr: Prisma.sql`t."id"`,
-    titleExpr: Prisma.sql`t."title"`,
-    subtitleExpr: Prisma.sql`COALESCE(u_ass."display_name", '')`,
-    dateExpr: Prisma.sql`t."created_at"`,
-    drilldownEntityKind: 'task',
-    columns: {
-      title: {
-        key: 'title',
-        label: 'Название',
-        type: 'text',
-        expr: Prisma.sql`t."title"`,
-        groupable: false,
-        aggregatable: false,
-      },
-      status: {
-        key: 'status',
-        label: 'Статус',
-        type: 'enum',
-        expr: Prisma.sql`t."system_state"`,
-        groupable: true,
-        aggregatable: false,
-      },
-      priority: {
-        key: 'priority',
-        label: 'Приоритет',
-        type: 'enum',
-        expr: Prisma.sql`t."priority"`,
-        groupable: true,
-        aggregatable: false,
-      },
-      assignee: {
-        key: 'assignee',
-        label: 'Исполнитель',
-        type: 'user',
-        expr: Prisma.sql`t."assignee_id"`,
-        labelExpr: Prisma.sql`COALESCE(u_ass."display_name", 'Не назначен')`,
-        groupable: true,
-        aggregatable: false,
-      },
-      projectId: {
-        key: 'projectId',
-        label: 'Проект',
-        type: 'project',
-        expr: Prisma.sql`t."project_id"`,
-        groupable: true,
-        aggregatable: false,
-      },
-      plannedHours: {
-        key: 'plannedHours',
-        label: 'План (ч)',
-        type: 'number',
-        expr: Prisma.sql`COALESCE(t."planned_minutes", 0)`,
-        groupable: false,
-        aggregatable: true,
-        scaleDivisor: 60,
-      },
-      spentHours: {
-        key: 'spentHours',
-        label: 'Факт (ч)',
-        type: 'number',
-        expr: Prisma.sql`COALESCE(t."spent_minutes", 0)`,
-        groupable: false,
-        aggregatable: true,
-        scaleDivisor: 60,
-      },
-      deadline: {
-        key: 'deadline',
-        label: 'Срок',
-        type: 'date',
-        expr: Prisma.sql`t."deadline"`,
-        groupable: true,
-        aggregatable: false,
-      },
-      createdAt: {
-        key: 'createdAt',
-        label: 'Дата создания',
-        type: 'date',
-        expr: Prisma.sql`t."created_at"`,
-        groupable: true,
-        aggregatable: false,
-      },
-    },
-    cfColumn: Prisma.sql`t."custom_fields"`,
-    cfDefs,
-  };
-}
-
-/** SQL-спецификация сущности `time_entries` для No-Code BI-конструктора и Pivot. */
-export function buildTimeEntriesSqlSpec(): BiEntitySqlSpec {
-  return {
-    entity: 'time_entries',
-    label: 'Трудозатраты',
-    fromSql: Prisma.sql`
-      "time_entries" te
-      LEFT JOIN "tasks" t ON t."id" = te."task_id"
-      LEFT JOIN "users" u ON u."id" = te."user_id"
-      LEFT JOIN "departments" d ON d."id" = u."department_id"
-    `,
-    idExpr: Prisma.sql`te."id"`,
-    titleExpr: Prisma.sql`COALESCE(t."title", 'Списание времени')`,
-    subtitleExpr: Prisma.sql`COALESCE(u."display_name", '')`,
-    dateExpr: Prisma.sql`te."date"`,
-    drilldownEntityKind: 'task',
-    columns: {
-      userId: {
-        key: 'userId',
-        label: 'Сотрудник',
-        type: 'user',
-        expr: Prisma.sql`te."user_id"`,
-        labelExpr: Prisma.sql`COALESCE(u."display_name", 'Сотрудник')`,
-        groupable: true,
-        aggregatable: false,
-      },
-      departmentId: {
-        key: 'departmentId',
-        label: 'Подразделение',
-        type: 'department',
-        expr: Prisma.sql`u."department_id"`,
-        labelExpr: Prisma.sql`COALESCE(d."name", 'Без подразделения')`,
-        groupable: true,
-        aggregatable: false,
-      },
-      projectId: {
-        key: 'projectId',
-        label: 'Проект',
-        type: 'project',
-        expr: Prisma.sql`COALESCE(te."project_id", t."project_id")`,
-        groupable: true,
-        aggregatable: false,
-      },
-      date: {
-        key: 'date',
-        label: 'Дата',
-        type: 'date',
-        expr: Prisma.sql`te."date"`,
-        groupable: true,
-        aggregatable: false,
-      },
-      minutes: {
-        key: 'minutes',
-        label: 'Часы',
-        type: 'number',
-        expr: Prisma.sql`te."minutes"`,
-        groupable: false,
-        aggregatable: true,
-        scaleDivisor: 60,
-      },
-    },
-  };
-}
-
-/** Строит SQL-предикат видимости задач для актёра поверх `tasks` с алиасом `t` (I8). */
-export async function buildTasksRbacSql(
-  prisma: PrismaService,
-  actor: AuthUser,
-  visibleTaskWhere: Prisma.TaskWhereInput,
+/**
+ * Строит канонический SQL-предикат видимости задач (`visibleTasksSql(viewer, 'all', 't')` +
+ * гейт закрытых типов `visibleTypeIds` + рамка `scopeProjectIds`, I8).
+ */
+export function buildTasksRbacSql(
+  viewer: Viewer,
+  visibleTypeIds: readonly string[] | null,
   scopeProjectIds: string[] | null,
-): Promise<Prisma.Sql[]> {
-  const parts: Prisma.Sql[] = [Prisma.sql`t."deleted_at" IS NULL`];
+): Prisma.Sql[] {
+  const parts: Prisma.Sql[] = [visibleTasksSql(viewer, 'all', 't')];
+  if (visibleTypeIds !== null) {
+    // Совпадает с `typeGate` в `TasksDashboardProvider.visibleWhere` (без `workflow.manage`).
+    const typeMatch =
+      visibleTypeIds.length > 0
+        ? Prisma.sql`t."type_id" = ANY(${[...visibleTypeIds]}::uuid[]) OR `
+        : Prisma.empty;
+    parts.push(Prisma.sql`(
+      ${typeMatch}t."creator_id" = ${viewer.id}::uuid
+      OR t."assignee_id" = ${viewer.id}::uuid
+      OR EXISTS (
+        SELECT 1 FROM "task_participants" tp
+        WHERE tp."task_id" = t."id" AND tp."user_id" = ${viewer.id}::uuid
+      )
+    )`);
+  }
   if (scopeProjectIds !== null) {
     if (scopeProjectIds.length === 0) {
       parts.push(Prisma.sql`false`);
@@ -204,31 +60,45 @@ export async function buildTasksRbacSql(
     }
     parts.push(Prisma.sql`t."project_id" = ANY(${scopeProjectIds}::uuid[])`);
   }
-  // Для пользователя без `task.view_all` — строгий набор видимых задач через Prisma-оракул видимости.
-  if (!actor.permissions.includes(Permission.TASK_VIEW_ALL)) {
-    const visibleIds = await prisma.task.findMany({
-      where: visibleTaskWhere,
-      select: { id: true },
-      take: 5000,
-    });
-    if (visibleIds.length === 0) {
-      parts.push(Prisma.sql`false`);
-    } else {
-      const ids = visibleIds.map((r) => r.id);
-      parts.push(Prisma.sql`t."id" = ANY(${ids}::uuid[])`);
-    }
-  } else {
-    // Даже при `task.view_all` конфиденциальные задачи видны ТОЛЬКО участникам (Р5 #461).
-    parts.push(Prisma.sql`(
-      t."confidential" = false
-      OR t."creator_id" = ${actor.id}::uuid
-      OR t."assignee_id" = ${actor.id}::uuid
-      OR EXISTS (
-        SELECT 1 FROM "task_participants" tp
-        WHERE tp."task_id" = t."id" AND tp."user_id" = ${actor.id}::uuid
-      )
-    )`);
+  return parts;
+}
+
+/** Строит SQL-предикат видимости `time_entries` (`te`), включая записи без `task_id` (I8). */
+export function buildTimeEntriesRbacSql(
+  viewer: Viewer,
+  tasksRbac: readonly Prisma.Sql[],
+  scopeProjectIds: string[] | null,
+): Prisma.Sql[] {
+  const parts: Prisma.Sql[] = [Prisma.sql`(te."method" = 'manual' OR te."ended_at" IS NOT NULL)`];
+  if (scopeProjectIds !== null) {
+    parts.push(
+      scopeProjectIds.length === 0
+        ? Prisma.sql`false`
+        : Prisma.sql`COALESCE(te."project_id", t."project_id") = ANY(${scopeProjectIds}::uuid[])`,
+    );
   }
+  // Для записей, привязанных к задаче, задача обязана проходить полный RLS `tasksRbac`.
+  const taskAllowed =
+    tasksRbac.length > 0
+      ? Prisma.sql`(te."task_id" IS NOT NULL AND (${Prisma.join(tasksRbac, ' AND ')}))`
+      : Prisma.sql`false`;
+  // Для списаний без `task_id` — строгая проверка скрытых проектов + владение/подчинённые/видимые проекты.
+  const noTaskParts: Prisma.Sql[] = [Prisma.sql`te."task_id" IS NULL`];
+  if (viewer.hiddenProjectIds.length > 0) {
+    const hidden = [...viewer.hiddenProjectIds];
+    noTaskParts.push(
+      Prisma.sql`(te."project_id" IS NULL OR NOT (te."project_id" = ANY(${hidden}::uuid[])))`,
+    );
+  }
+  if (!viewer.permissions.includes(Permission.TASK_VIEW_ALL)) {
+    const userIds = [viewer.id, ...viewer.subordinateIds];
+    const visProjects =
+      viewer.visibleProjectIds.length > 0
+        ? Prisma.sql` OR (te."project_id" IS NOT NULL AND te."project_id" = ANY(${[...viewer.visibleProjectIds]}::uuid[]))`
+        : Prisma.empty;
+    noTaskParts.push(Prisma.sql`(te."user_id" = ANY(${userIds}::uuid[])${visProjects})`);
+  }
+  parts.push(Prisma.sql`(${taskAllowed} OR (${Prisma.join(noTaskParts, ' AND ')}))`);
   return parts;
 }
 
@@ -236,8 +106,8 @@ export async function buildTasksRbacSql(
 export async function executeTasksBuilder(
   prisma: PrismaService,
   query: WidgetQueryBody,
-  actor: AuthUser,
-  visibleTaskWhere: Prisma.TaskWhereInput,
+  viewer: Viewer,
+  visibleTypeIds: readonly string[] | null,
   scopeProjectIds: string[] | null,
 ): Promise<WidgetQueryResult> {
   const bq =
@@ -249,21 +119,11 @@ export async function executeTasksBuilder(
   const period = 'period' in query ? query.period : '30d';
   const customRange = 'customRange' in query ? query.customRange : undefined;
   const bounds = resolvePeriodBounds(period, new Date(), customRange);
-  const rbacSql = await buildTasksRbacSql(prisma, actor, visibleTaskWhere, scopeProjectIds);
+  const rbacSql = buildTasksRbacSql(viewer, visibleTypeIds, scopeProjectIds);
 
   if (bq?.entity === 'time_entries') {
     const spec = buildTimeEntriesSqlSpec();
-    const teRbac = [
-      Prisma.sql`(te."method" = 'manual' OR te."ended_at" IS NOT NULL)`,
-      ...(scopeProjectIds !== null
-        ? scopeProjectIds.length === 0
-          ? [Prisma.sql`false`]
-          : [
-              Prisma.sql`COALESCE(te."project_id", t."project_id") = ANY(${scopeProjectIds}::uuid[])`,
-            ]
-        : []),
-      ...rbacSql.map((cond) => Prisma.sql`(te."task_id" IS NULL OR (${cond}))`),
-    ];
+    const teRbac = buildTimeEntriesRbacSql(viewer, rbacSql, scopeProjectIds);
     return executeBiBuilderQuery(prisma, query, spec, teRbac, bounds);
   }
 
@@ -276,13 +136,13 @@ export async function executeTasksBuilder(
 export async function executeTasksDrilldown(
   prisma: PrismaService,
   body: DrilldownQueryBody,
-  actor: AuthUser,
-  visibleTaskWhere: Prisma.TaskWhereInput,
+  viewer: Viewer,
+  visibleTypeIds: readonly string[] | null,
   scopeProjectIds: string[] | null,
 ): Promise<DrilldownResponse> {
   const cfDefs = await loadTaskCfDefs(prisma);
   const spec = buildTasksSqlSpec(cfDefs);
-  const rbacSql = await buildTasksRbacSql(prisma, actor, visibleTaskWhere, scopeProjectIds);
+  const rbacSql = buildTasksRbacSql(viewer, visibleTypeIds, scopeProjectIds);
   const period = 'period' in body.query ? body.query.period : '30d';
   const customRange = 'customRange' in body.query ? body.query.customRange : undefined;
   const bounds = resolvePeriodBounds(period, new Date(), customRange);

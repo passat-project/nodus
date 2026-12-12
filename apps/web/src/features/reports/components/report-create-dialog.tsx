@@ -180,7 +180,7 @@ export function ReportCreateDialog({
               </label>
               <Input
                 value={description}
-                maxLength={500}
+                maxLength={400}
                 onChange={(e) => setDescription(e.target.value)}
               />
             </div>

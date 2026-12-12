@@ -1,7 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
-  PROJECT_EVENTS,
   REPORT_EVENTS,
   normalizeDashboardDocument,
   type AuthUser,
@@ -91,6 +90,9 @@ export class ReportsService {
         updatedBy: actor.id,
       });
       if (cloneSource) {
+        if (cloneSource.scope === 'report') {
+          await this.repo.lockReport(tx, cloneSource.ownerId);
+        }
         await cloneReportFileBindings(
           tx,
           cloneSource.scope,
@@ -106,7 +108,7 @@ export class ReportsService {
         ]);
         finalRecord = { ...record, shares };
       }
-      const routing = this.media.buildRealtimeRouting(finalRecord, actor.id);
+      const routing = await this.media.buildRealtimeRouting(finalRecord, actor.id);
       await this.eventBus.emit(
         tx,
         REPORT_EVENTS.UPDATED,
@@ -133,6 +135,18 @@ export class ReportsService {
 
     const updated = await this.txRunner.run(async (tx) => {
       await this.repo.lockReport(tx, id);
+      if (
+        record.section === 'personal' &&
+        body.folderId !== undefined &&
+        record.ownerId !== actor.id
+      ) {
+        throw new DomainException(
+          ErrorCode.REPORT_FORBIDDEN,
+          'Перемещать личный отчёт по папкам может только его владелец',
+          undefined,
+          403,
+        );
+      }
       if (body.folderId !== undefined && body.folderId !== null) {
         await this.media.assertFolderCompatible(
           body.folderId,
@@ -154,7 +168,7 @@ export class ReportsService {
         },
         tx,
       );
-      const routing = this.media.buildRealtimeRouting(next, actor.id);
+      const routing = await this.media.buildRealtimeRouting(next, actor.id);
       await this.eventBus.emit(
         tx,
         REPORT_EVENTS.UPDATED,
@@ -208,7 +222,7 @@ export class ReportsService {
         extractDashboardMediaFileIds(normalized),
       );
       const touched = await this.repo.updateReport(id, { updatedAt: new Date() }, tx);
-      const routing = this.media.buildRealtimeRouting(record, actor.id);
+      const routing = await this.media.buildRealtimeRouting(record, actor.id);
       await this.eventBus.emit(
         tx,
         REPORT_EVENTS.UPDATED,
@@ -240,26 +254,19 @@ export class ReportsService {
     await this.txRunner.run(async (tx) => {
       const locked = await this.repo.lockReport(tx, id);
       if (!locked) return;
-      orphanFileIds = await pruneOrphanedReportFiles(tx, 'report', id, new Set());
-      const affectedTypeIds = this.tabCleaner
-        ? await this.tabCleaner.removeReportFromProjectTypes(id, tx)
-        : [];
+      // При полном удалении отчёта очищаем все его медиа-привязки немедленно (`graceWindowMs = 0`).
+      orphanFileIds = await pruneOrphanedReportFiles(tx, 'report', id, new Set(), 0);
+      if (this.tabCleaner) {
+        await this.tabCleaner.removeReportFromProjectTypes(id, tx, actor.id);
+      }
       await this.repo.deleteReport(tx, id);
-      const routing = this.media.buildRealtimeRouting(record, actor.id);
+      const routing = await this.media.buildRealtimeRouting(record, actor.id);
       await this.eventBus.emit(
         tx,
         REPORT_EVENTS.DELETED,
         { reportId: id, section: record.section, projectId: record.projectId, ...routing },
         { actorId: actor.id, aggregateType: 'report', aggregateId: id },
       );
-      for (const typeId of affectedTypeIds) {
-        await this.eventBus.emit(
-          tx,
-          PROJECT_EVENTS.TYPE_CHANGED,
-          { typeId, change: 'updated', fields: ['defaultTabs'] },
-          { actorId: actor.id, aggregateType: 'project_type', aggregateId: typeId },
-        );
-      }
     });
 
     if (orphanFileIds.length > 0 && this.storage) {
@@ -286,7 +293,9 @@ export class ReportsService {
     const prevUserIds = record.shares
       .filter((s) => s.subjectKind === 'user' && s.subjectId)
       .map((s) => s.subjectId!);
-    const prevWasBroadcast = record.shares.some((s) => s.subjectKind !== 'user');
+    // Для личных отчётов broadcast запрещён (I8); старая аудитория всегда собирается адресно.
+    const prevWasBroadcast =
+      record.section !== 'personal' && record.shares.some((s) => s.subjectKind !== 'user');
 
     const normalizedRules = body.rules.map((r) => ({
       subjectKind: r.subjectKind,
@@ -300,7 +309,7 @@ export class ReportsService {
       const updatedRecord: ReportRecord = { ...record, shares: saved };
       const routing = prevWasBroadcast
         ? { realtimeBroadcast: true as const }
-        : this.media.buildRealtimeRouting(updatedRecord, actor.id, prevUserIds);
+        : await this.media.buildRealtimeRouting(updatedRecord, actor.id, prevUserIds);
       await this.eventBus.emit(
         tx,
         REPORT_EVENTS.ACCESS_CHANGED,

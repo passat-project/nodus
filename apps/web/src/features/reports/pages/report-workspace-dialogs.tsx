@@ -9,24 +9,8 @@ import {
 import { ReportCreateDialog } from '../components/report-create-dialog.js';
 import { DeleteFolderDialog, DeleteReportDialog } from '../components/report-delete-dialog.js';
 import { ReportNameDialog } from '../components/report-folder-dialog.js';
-import type { PreviewOption } from '../components/report-header.js';
 import { ReportShareDialog } from '../components/report-share-dialog.js';
 import type { NameDialogState } from './use-report-workspace-actions.js';
-
-/** Демо-проекты для предпросмотра контекста проектного шаблона отчёта. */
-export const DEMO_PREVIEW_PROJECTS: readonly PreviewOption[] = [
-  { id: '00000000-0000-4000-8000-000000000101', name: 'ЖК «Северный берег», корпус 4' },
-  { id: '00000000-0000-4000-8000-000000000102', name: 'Бизнес-центр на пр. Победителей' },
-  { id: '00000000-0000-4000-8000-000000000103', name: 'Школа на 1020 мест, мкр. Лошица' },
-];
-
-/** Демо-портфели для предпросмотра контекста портфельного шаблона отчёта. */
-export const DEMO_PREVIEW_PORTFOLIOS: readonly PreviewOption[] = [
-  { id: 'all', name: ui.reports.header.selectPortfolioPlaceholder },
-  { id: '00000000-0000-4000-8000-000000000201', name: 'Жилое строительство' },
-  { id: '00000000-0000-4000-8000-000000000202', name: 'Общественные здания' },
-  { id: '00000000-0000-4000-8000-000000000203', name: 'Промышленные объекты' },
-];
 
 export interface ReportWorkspaceDialogsProps {
   folders: ReportFolder[];

@@ -27,8 +27,12 @@ export class ReportReaderProvider implements ReportReader {
   ) {}
 
   async existsProjectReport(reportId: string): Promise<boolean> {
+    if (!(await this.featureFlags.isEnabled('reports'))) {
+      return false;
+    }
     const report = await this.repo.findReportById(reportId);
-    return report !== null && report.scopeKind === 'project';
+    // В тип проекта допускается закреплять только шаблоны проектной рамки (без оракула личных/чужих отчётов).
+    return report !== null && report.section === 'templates' && report.scopeKind === 'project';
   }
 
   async filterVisibleReportIds(

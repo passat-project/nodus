@@ -227,14 +227,20 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
             data: { kind: 'kpi', value: 0, previousValue: null, deltaPercent: null },
           };
         }
-        // Очередь новых писем к регистрации: только открытые входящие без номера —
-        // черновики чужих исходящих (включая конфиденциальные) и закрытые сюда не входят (SEC-17).
+        // Очередь новых писем к регистрации: только видимые актёру открытые входящие без номера
+        // с учётом конфиденциальности и рамки проекта/портфеля (SEC-17, I8).
         const value = await this.prisma.letter.count({
           where: {
-            deletedAt: null,
-            direction: 'incoming',
-            registeredAt: null,
-            systemState: { not: 'closed' },
+            AND: [
+              {
+                deletedAt: null,
+                direction: 'incoming',
+                registeredAt: null,
+                systemState: { not: 'closed' },
+              },
+              this.confidentialityWhere(actor),
+              ...(scopeProjectIds !== null ? [{ projectId: { in: scopeProjectIds } }] : []),
+            ],
           },
         });
         return {

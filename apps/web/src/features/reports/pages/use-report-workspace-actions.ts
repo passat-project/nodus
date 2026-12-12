@@ -12,7 +12,10 @@ import {
   type SaveDashboardBody,
 } from '@nodus/contracts';
 
+import { useProjectGroups, useProjectsList } from '../../../shared/api/projects-list.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { openDashboardEntityCard, useSignedMediaUrls } from '../../../shared/dashboard/index.js';
+import type { PreviewOption } from '../components/report-header.js';
 import {
   drilldownReportWidget,
   exportReportXlsx,
@@ -34,7 +37,6 @@ import {
   useUpdateReportFolder,
   useUpdateReportMeta,
 } from '../api/reports-queries.js';
-import { DEMO_PREVIEW_PROJECTS } from './report-workspace-dialogs.js';
 
 const SECTION_PATH: Record<'shared' | 'personal' | 'templates', string> = {
   shared: '/reports/shared',
@@ -89,28 +91,45 @@ export function useReportWorkspaceActions(
   const [deleteReportTarget, setDeleteReportTarget] = useState<ReportSummary | null>(null);
   const [deleteFolderTarget, setDeleteFolderTarget] = useState<ReportFolder | null>(null);
   const [nameDialog, setNameDialog] = useState<NameDialogState>(null);
-  const [previewProjectId, setPreviewProjectId] = useState(DEMO_PREVIEW_PROJECTS[0]!.id);
+  const [previewProjectId, setPreviewProjectId] = useState<string>('');
   const [previewPortfolioId, setPreviewPortfolioId] = useState('all');
-
   const navigateToReport = (targetSection: 'shared' | 'personal' | 'templates', id?: string) => {
     const base = SECTION_PATH[targetSection];
     void navigate({ to: (id ? `${base}/${id}` : base) as never });
   };
-
-  // Автовыбор первого видимого отчёта, если открыт корень вкладки без ID.
   useEffect(() => {
-    if (!selectedReportId && visibleReports[0]) {
-      navigateToReport(section, visibleReports[0].id);
-    }
+    if (!selectedReportId && visibleReports[0]) navigateToReport(section, visibleReports[0].id);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- редирект только при смене вкладки/появлении первого отчёта
   }, [section, selectedReportId, visibleReports[0]?.id]);
 
   const report = detailQuery.data;
+  const projectsQuery = useProjectsList({ enabled: report?.scopeKind === 'project' });
+  const groupsQuery = useProjectGroups({ enabled: report?.scopeKind === 'portfolio' });
+  const previewProjects = useMemo<readonly PreviewOption[]>(
+    () => (projectsQuery.data?.items ?? []).map((p) => ({ id: p.id, name: p.name })),
+    [projectsQuery.data?.items],
+  );
+  const previewPortfolios = useMemo<readonly PreviewOption[]>(
+    () => [
+      { id: 'all', name: ui.reports.header.selectPortfolioPlaceholder },
+      ...(Array.isArray(groupsQuery.data) ? groupsQuery.data : []).map((g) => ({
+        id: g.id,
+        name: g.name,
+      })),
+    ],
+    [groupsQuery.data],
+  );
+
+  const effectivePreviewProjectId =
+    previewProjectId && previewProjects.some((p) => p.id === previewProjectId)
+      ? previewProjectId
+      : (previewProjects[0]?.id ?? '');
 
   const scopeContext = useMemo<DashboardScopeContext>(() => {
     if (!report) return { kind: 'company' };
     if (report.scopeKind === 'project') {
-      return { kind: 'project', projectId: report.projectId ?? previewProjectId };
+      const pid = report.projectId ?? (effectivePreviewProjectId || undefined);
+      return pid ? { kind: 'project', projectId: pid } : { kind: 'company' };
     }
     if (report.scopeKind === 'portfolio') {
       const pid =
@@ -118,7 +137,13 @@ export function useReportWorkspaceActions(
       return { kind: 'portfolio', ...(pid ? { portfolioId: pid } : {}) };
     }
     return { kind: 'company' };
-  }, [previewPortfolioId, previewProjectId, report]);
+  }, [effectivePreviewProjectId, previewPortfolioId, report]);
+
+  const rawUploadMedia = useMemo(
+    () => (report?.canEdit ? (file: File) => uploadReportMedia(report.id, file) : undefined),
+    [report?.canEdit, report?.id],
+  );
+  const media = useSignedMediaUrls(report?.mediaUrls, rawUploadMedia);
 
   const runtime = useMemo(
     () => ({
@@ -127,7 +152,9 @@ export function useReportWorkspaceActions(
         queryReportWidget(report!.id, body, signal),
       drilldownWidget: (body: Parameters<typeof drilldownReportWidget>[1], signal?: AbortSignal) =>
         drilldownReportWidget(report!.id, body, signal),
-      uploadMedia: report?.canEdit ? (file: File) => uploadReportMedia(report.id, file) : undefined,
+      uploadMedia: media.uploadMedia,
+      resolveFileUrl: media.resolveFileUrl,
+      onOpenEntityCard: openDashboardEntityCard,
       exportXlsx: report
         ? async (widgetId?: string) => {
             try {
@@ -147,7 +174,14 @@ export function useReportWorkspaceActions(
       scopeContext,
       allowCompanyWidgets: report?.scopeKind !== 'project',
     }),
-    [builderSchemaQuery.data, report, scopeContext, sourcesQuery.data],
+    [
+      builderSchemaQuery.data,
+      media.resolveFileUrl,
+      media.uploadMedia,
+      report,
+      scopeContext,
+      sourcesQuery.data,
+    ],
   );
 
   const handleCreateReport = async (body: CreateReportBody) => {
@@ -180,7 +214,9 @@ export function useReportWorkspaceActions(
         visibleToAll: targetSec === 'shared',
       });
       toast.success(
-        targetSec === 'personal' ? ui.reports.tree.copiedToMyToast : 'Копия отчёта создана',
+        targetSec === 'personal'
+          ? ui.reports.tree.copiedToMyToast
+          : ui.reports.labels.copySuccessToast,
       );
       navigateToReport(targetSec, created.id);
     } catch {
@@ -243,7 +279,9 @@ export function useReportWorkspaceActions(
     report,
     freshCreatedId,
     runtime,
-    previewProjectId,
+    previewProjects,
+    previewPortfolios,
+    previewProjectId: effectivePreviewProjectId,
     setPreviewProjectId,
     previewPortfolioId,
     setPreviewPortfolioId,

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -24,6 +24,9 @@ import {
   SelectValue,
 } from '@nodus/ui/components/select';
 
+import { useDepartmentsList } from '../../../shared/api/departments-list.js';
+import { useRoles } from '../../../shared/api/roles.js';
+import { useActiveUsersList } from '../../../shared/api/users-list.js';
 import { useReportShares, useUpdateReportShares } from '../api/reports-queries.js';
 
 interface ReportShareDialogProps {
@@ -34,16 +37,34 @@ interface ReportShareDialogProps {
 
 /**
  * Диалог управления доступом к отчёту (`report_shares`, #1466):
- * правила (Вся компания / Роль / Подразделение / Сотрудник + Просмотр / Редактирование)
- * с явным напоминанием о Viewer-Scoped RLS данных.
+ * выбор конкретного субъекта (Вся компания / Роль / Подразделение / Сотрудник)
+ * и уровня (`view`/`edit`) с напоминанием о Viewer-Scoped RLS.
+ * Справочники ролей/отделов/сотрудников запрашиваются лениво — только при открытии окна.
  */
 export function ReportShareDialog({ reportId, reportTitle, onClose }: ReportShareDialogProps) {
-  const open = reportId !== null;
+  if (reportId === null) return null;
+  return <ReportShareDialogInner reportId={reportId} reportTitle={reportTitle} onClose={onClose} />;
+}
+
+function ReportShareDialogInner({
+  reportId,
+  reportTitle,
+  onClose,
+}: {
+  reportId: string;
+  reportTitle: string;
+  onClose: () => void;
+}) {
+  const open = true;
   const sharesQuery = useReportShares(reportId);
-  const saveMutation = useUpdateReportShares(reportId ?? '');
+  const saveMutation = useUpdateReportShares(reportId);
+  const rolesQuery = useRoles();
+  const departments = useDepartmentsList();
+  const usersQuery = useActiveUsersList({ enabled: open });
 
   const [rules, setRules] = useState<ReportShareRule[]>([]);
   const [subjectKind, setSubjectKind] = useState<ReportShareSubjectKind>('all');
+  const [subjectId, setSubjectId] = useState<string>('');
   const [level, setLevel] = useState<ReportShareLevel>('view');
 
   useEffect(() => {
@@ -53,24 +74,79 @@ export function ReportShareDialog({ reportId, reportTitle, onClose }: ReportShar
           subjectKind: r.subjectKind,
           subjectId: r.subjectId,
           level: r.level,
+          ...(r.subjectLabel ? { subjectLabel: r.subjectLabel } : {}),
         })),
       );
     }
   }, [sharesQuery.data]);
 
-  const handleAddRule = () => {
-    const exists = rules.some((r) => r.subjectKind === subjectKind && r.subjectId === null);
-    if (exists && subjectKind === 'all') {
-      setRules((prev) => prev.map((r) => (r.subjectKind === 'all' ? { ...r, level } : r)));
-      return;
+  const subjectOptions = useMemo<{ id: string; label: string }[]>(() => {
+    if (subjectKind === 'role') {
+      return (rolesQuery.data ?? []).map((r) => ({ id: r.id, label: r.name }));
     }
-    setRules((prev) => [...prev, { subjectKind, subjectId: null, level }]);
+    if (subjectKind === 'department') {
+      return departments
+        .filter((d) => d.isActive)
+        .map((d) => ({ id: d.id, label: `${'\u00A0\u00A0'.repeat(d.depth)}${d.name}` }));
+    }
+    if (subjectKind === 'user') {
+      return (usersQuery.data?.items ?? []).map((u) => ({ id: u.id, label: u.displayName }));
+    }
+    return [];
+  }, [departments, rolesQuery.data, subjectKind, usersQuery.data?.items]);
+
+  const labelLookup = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of rolesQuery.data ?? []) map.set(`role:${r.id}`, r.name);
+    for (const d of departments) map.set(`department:${d.id}`, d.name);
+    for (const u of usersQuery.data?.items ?? []) map.set(`user:${u.id}`, u.displayName);
+    return map;
+  }, [departments, rolesQuery.data, usersQuery.data?.items]);
+
+  const canAdd = subjectKind === 'all' || subjectId.length > 0;
+
+  const handleKindChange = (next: ReportShareSubjectKind) => {
+    setSubjectKind(next);
+    setSubjectId('');
+  };
+
+  const handleAddRule = () => {
+    if (!canAdd) return;
+    const nextSubjectId = subjectKind === 'all' ? null : subjectId;
+    const pickedLabel =
+      subjectKind === 'all'
+        ? ui.reports.dialogs.shareSubjectAll
+        : labelLookup.get(`${subjectKind}:${subjectId}`);
+    setRules((prev) => {
+      const idx = prev.findIndex(
+        (r) => r.subjectKind === subjectKind && r.subjectId === nextSubjectId,
+      );
+      if (idx >= 0) {
+        return prev.map((r, i) => (i === idx ? { ...r, level } : r));
+      }
+      return [
+        ...prev,
+        {
+          subjectKind,
+          subjectId: nextSubjectId,
+          level,
+          ...(pickedLabel ? { subjectLabel: pickedLabel } : {}),
+        },
+      ];
+    });
+    if (subjectKind !== 'all') setSubjectId('');
   };
 
   const handleSave = async () => {
     if (!reportId) return;
     try {
-      await saveMutation.mutateAsync({ rules });
+      await saveMutation.mutateAsync({
+        rules: rules.map(({ subjectKind: sk, subjectId: sid, level: lv }) => ({
+          subjectKind: sk,
+          subjectId: sid,
+          level: lv,
+        })),
+      });
       toast.success(ui.reports.dialogs.shareSavedToast);
       onClose();
     } catch {
@@ -78,7 +154,7 @@ export function ReportShareDialog({ reportId, reportTitle, onClose }: ReportShar
     }
   };
 
-  const subjectLabel = (kind: ReportShareSubjectKind) => {
+  const kindPrefix = (kind: ReportShareSubjectKind) => {
     switch (kind) {
       case 'all':
         return ui.reports.dialogs.shareSubjectAll;
@@ -90,6 +166,21 @@ export function ReportShareDialog({ reportId, reportTitle, onClose }: ReportShar
         return ui.reports.dialogs.shareSubjectUser;
     }
   };
+
+  const formatRuleLabel = (rule: ReportShareRule) => {
+    if (rule.subjectKind === 'all') return ui.reports.dialogs.shareSubjectAll;
+    const resolved =
+      rule.subjectLabel ??
+      (rule.subjectId ? labelLookup.get(`${rule.subjectKind}:${rule.subjectId}`) : undefined);
+    return resolved ? `${kindPrefix(rule.subjectKind)}: ${resolved}` : kindPrefix(rule.subjectKind);
+  };
+
+  const subjectPlaceholder =
+    subjectKind === 'role'
+      ? ui.reports.labels.shareSelectRole
+      : subjectKind === 'department'
+        ? ui.reports.labels.shareSelectDepartment
+        : ui.reports.labels.shareSelectUser;
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
@@ -107,41 +198,59 @@ export function ReportShareDialog({ reportId, reportTitle, onClose }: ReportShar
             <span>{ui.reports.dialogs.rlsNotice}</span>
           </div>
 
-          <div className="flex items-center gap-2">
-            <Select
-              value={subjectKind}
-              onValueChange={(v) => setSubjectKind(v as ReportShareSubjectKind)}
-            >
-              <SelectTrigger className="flex-1">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                <SelectItem value="all">{ui.reports.dialogs.shareSubjectAll}</SelectItem>
-                <SelectItem value="role">{ui.reports.dialogs.shareSubjectRole}</SelectItem>
-                <SelectItem value="department">
-                  {ui.reports.dialogs.shareSubjectDepartment}
-                </SelectItem>
-                <SelectItem value="user">{ui.reports.dialogs.shareSubjectUser}</SelectItem>
-              </SelectContent>
-            </Select>
-            <Select value={level} onValueChange={(v) => setLevel(v as ReportShareLevel)}>
-              <SelectTrigger className="w-40">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                <SelectItem value="view">{ui.reports.dialogs.shareLevelView}</SelectItem>
-                <SelectItem value="edit">{ui.reports.dialogs.shareLevelEdit}</SelectItem>
-              </SelectContent>
-            </Select>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label={ui.reports.dialogs.shareAddRule}
-              onClick={handleAddRule}
-            >
-              <Plus className="size-4" />
-            </Button>
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <Select
+                value={subjectKind}
+                onValueChange={(v) => handleKindChange(v as ReportShareSubjectKind)}
+              >
+                <SelectTrigger className="flex-1">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectItem value="all">{ui.reports.dialogs.shareSubjectAll}</SelectItem>
+                  <SelectItem value="role">{ui.reports.dialogs.shareSubjectRole}</SelectItem>
+                  <SelectItem value="department">
+                    {ui.reports.dialogs.shareSubjectDepartment}
+                  </SelectItem>
+                  <SelectItem value="user">{ui.reports.dialogs.shareSubjectUser}</SelectItem>
+                </SelectContent>
+              </Select>
+              <Select value={level} onValueChange={(v) => setLevel(v as ReportShareLevel)}>
+                <SelectTrigger className="w-40">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectItem value="view">{ui.reports.dialogs.shareLevelView}</SelectItem>
+                  <SelectItem value="edit">{ui.reports.dialogs.shareLevelEdit}</SelectItem>
+                </SelectContent>
+              </Select>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                disabled={!canAdd}
+                aria-label={ui.reports.dialogs.shareAddRule}
+                onClick={handleAddRule}
+              >
+                <Plus className="size-4" />
+              </Button>
+            </div>
+
+            {subjectKind !== 'all' ? (
+              <Select value={subjectId} onValueChange={setSubjectId}>
+                <SelectTrigger className="w-full">
+                  <SelectValue placeholder={subjectPlaceholder} />
+                </SelectTrigger>
+                <SelectContent position="popper" className="max-h-60">
+                  {subjectOptions.map((opt) => (
+                    <SelectItem key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : null}
           </div>
 
           {rules.length === 0 ? (
@@ -155,10 +264,10 @@ export function ReportShareDialog({ reportId, reportTitle, onClose }: ReportShar
                   key={`${rule.subjectKind}-${rule.subjectId ?? idx}`}
                   className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs"
                 >
-                  <span className="font-medium text-foreground">
-                    {subjectLabel(rule.subjectKind)}
+                  <span className="min-w-0 truncate font-medium text-foreground">
+                    {formatRuleLabel(rule)}
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-2">
                     <Select
                       value={rule.level}
                       onValueChange={(v) =>

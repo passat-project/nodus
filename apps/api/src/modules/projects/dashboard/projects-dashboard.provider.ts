@@ -97,7 +97,7 @@ export class ProjectsDashboardProvider implements DashboardSourceProvider {
         ? []
         : await this.projectsRepo.participantProjectIds(actor.id);
       const rbacSql = buildProjectsRbacSql(actor, myIds, query.scopeContext);
-      return executeFoldersIssuedRatio(this.prisma, rbacSql, generatedAt);
+      return executeFoldersIssuedRatio(this.prisma, rbacSql, actor.id, generatedAt);
     }
 
     if (query.kind === 'kpi') {

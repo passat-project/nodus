@@ -170,13 +170,16 @@ async function executeBiChartOrLeaderboard(
   const limit = Math.max(1, Math.min(MAX_BUCKETS, bq.limit ?? 15));
   const grpField = resolveBiField(bq.groupBy.field, spec);
   const grpDim = buildDimSql(grpField, bq.groupBy.dateBucket);
+  // Для временных бакетов `label_asc`/`label_desc` сортирует по `g_key` (`YYYY-MM-DD`), сохраняя хронологию.
+  const isDateBucket = grpField.type === 'date' && Boolean(bq.groupBy.dateBucket);
+  const labelColIdx = isDateBucket ? Prisma.raw('1') : Prisma.raw('2');
   const orderSql =
     bq.sortBy === 'value_asc'
       ? Prisma.sql`3 ASC`
       : bq.sortBy === 'label_asc'
-        ? Prisma.sql`2 ASC`
+        ? Prisma.sql`${labelColIdx} ASC`
         : bq.sortBy === 'label_desc'
-          ? Prisma.sql`2 DESC`
+          ? Prisma.sql`${labelColIdx} DESC`
           : Prisma.sql`3 DESC`;
 
   if (kind === 'chart' && bq.seriesBy) {
@@ -200,7 +203,26 @@ async function executeBiChartOrLeaderboard(
       LIMIT 600
     `;
     if (rows.length === 0) return { status: 'empty', generatedAt, data: null };
-    const categories = [...new Set(rows.map((r) => r.g_label))].slice(0, limit);
+    // Группируем категории с учётом `bq.sortBy` и хронологии `g_key` для дат.
+    const catStats = new Map<string, { key: string; label: string; total: number }>();
+    for (const r of rows) {
+      const prev = catStats.get(r.g_label);
+      if (prev) prev.total += Number(r.val || 0);
+      else catStats.set(r.g_label, { key: r.g_key, label: r.g_label, total: Number(r.val || 0) });
+    }
+    const sortedCats = [...catStats.values()]
+      .sort((a, b) => {
+        if (bq.sortBy === 'value_asc') return a.total - b.total;
+        if (bq.sortBy === 'label_asc') {
+          return isDateBucket ? a.key.localeCompare(b.key) : a.label.localeCompare(b.label, 'ru');
+        }
+        if (bq.sortBy === 'label_desc') {
+          return isDateBucket ? b.key.localeCompare(a.key) : b.label.localeCompare(a.label, 'ru');
+        }
+        return b.total - a.total;
+      })
+      .slice(0, limit);
+    const categories = sortedCats.map((c) => c.label);
     const seriesNames = [...new Set(rows.map((r) => r.s_label))].slice(0, MAX_SERIES);
     const map = new Map(rows.map((r) => [`${r.g_label}\u0000${r.s_label}`, roundBi2(r.val)]));
     const series = seriesNames.map((label) => ({
@@ -208,9 +230,9 @@ async function executeBiChartOrLeaderboard(
       label,
       values: categories.map((cat) => map.get(`${cat}\u0000${label}`) ?? 0),
     }));
-    const points = categories.map((cat, idx) => ({
-      key: cat,
-      label: cat,
+    const points = sortedCats.map((cat, idx) => ({
+      key: cat.key,
+      label: cat.label,
       value: roundBi2(series.reduce((sum, s) => sum + (s.values[idx] ?? 0), 0)),
     }));
     return { status: 'ok', generatedAt, data: { kind: 'chart', points, categories, series } };

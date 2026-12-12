@@ -117,15 +117,15 @@ export class ReportsAccessService {
     }
 
     // 4. Общий отчёт (`shared`) — fail-closed при пустом `report_shares`.
+    // `reports.manage_shared` даёт право создавать общие отчёты, но НЕ редактировать/шарить/удалять чужие.
     const shareLevel = matchShareLevel(report.shares, subjects);
-    const canAdminShared = hasManageAll || (hasManageShared && (isOwner || shareLevel !== null));
     const canView = isOwner || hasManageAll || shareLevel !== null;
     if (!canView) {
       return { canView: false, canEdit: false, canShare: false, canDelete: false };
     }
-    const canEdit = isOwner || canAdminShared || shareLevel === 'edit';
-    const canShare = isOwner || hasManageAll || hasManageShared;
-    const canDelete = (isOwner || hasManageAll || hasManageShared) && !report.isSystem;
+    const canEdit = isOwner || hasManageAll || shareLevel === 'edit';
+    const canShare = isOwner || hasManageAll;
+    const canDelete = (isOwner || hasManageAll) && !report.isSystem;
     return { canView, canEdit, canShare, canDelete };
   }
 

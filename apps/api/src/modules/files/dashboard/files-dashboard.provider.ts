@@ -98,14 +98,21 @@ export class FilesDashboardProvider implements DashboardSourceProvider {
     return true;
   }
 
-  private rbacSql(actor: AuthUser): Prisma.Sql[] {
+  /**
+   * SQL-RLS для `file_objects` (I8):
+   * - `allowGlobalAggregate = true`: обезличенные метрики объёма хранилища для `portal_settings.manage` / `role.manage`;
+   * - `allowGlobalAggregate = false` (конструктор и drill-down): ВСЕГДА только собственные файлы `owner_id = actor.id`,
+   *   чтобы даже администратор не мог видеть имена и метаданные чужих личных/конфиденциальных вложений.
+   */
+  private rbacSql(actor: AuthUser, allowGlobalAggregate: boolean): Prisma.Sql[] {
     const base: Prisma.Sql[] = [
       Prisma.sql`f."deleted_at" IS NULL`,
       Prisma.sql`f."derived_from" IS NULL`,
     ];
     const isAdmin =
-      actor.permissions.includes(Permission.PORTAL_SETTINGS_MANAGE) ||
-      actor.permissions.includes(Permission.ROLE_MANAGE);
+      allowGlobalAggregate &&
+      (actor.permissions.includes(Permission.PORTAL_SETTINGS_MANAGE) ||
+        actor.permissions.includes(Permission.ROLE_MANAGE));
     if (!isAdmin) {
       base.push(Prisma.sql`f."owner_id" = ${actor.id}::uuid`);
     }
@@ -125,7 +132,7 @@ export class FilesDashboardProvider implements DashboardSourceProvider {
       return { status: 'empty', generatedAt, data: null };
     }
 
-    const whereSql = Prisma.join(this.rbacSql(actor), ' AND ');
+    const whereSql = Prisma.join(this.rbacSql(actor, true), ' AND ');
 
     if (query.kind === 'kpi' && query.metric === 'files_storage_bytes_total') {
       const rows = await this.prisma.$queryRaw<{ bytes: number }[]>`
@@ -177,11 +184,17 @@ export class FilesDashboardProvider implements DashboardSourceProvider {
     const period = 'period' in query ? query.period : 'all';
     const customRange = 'customRange' in query ? query.customRange : undefined;
     const bounds = resolvePeriodBounds(period, new Date(), customRange);
-    return executeBiBuilderQuery(this.prisma, query, FILES_BI_SPEC, this.rbacSql(actor), bounds);
+    return executeBiBuilderQuery(
+      this.prisma,
+      query,
+      FILES_BI_SPEC,
+      this.rbacSql(actor, false),
+      bounds,
+    );
   }
 
   async drillDown(body: DrilldownQueryBody, actor: AuthUser): Promise<DrilldownResponse> {
-    return executeBiDrilldown(this.prisma, body, FILES_BI_SPEC, this.rbacSql(actor), null);
+    return executeBiDrilldown(this.prisma, body, FILES_BI_SPEC, this.rbacSql(actor, false), null);
   }
 
   async describeSchema(): Promise<BiBuilderEntitySchemaMeta[]> {

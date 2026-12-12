@@ -1,6 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
-  Permission,
   type AuthUser,
   type BiBuilderEntitySchemaMeta,
   type ChartPoint,
@@ -13,6 +12,7 @@ import {
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
+import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import {
   executeBiBuilderQuery,
   executeBiDrilldown,
@@ -20,6 +20,12 @@ import {
 import { buildBiEntitySchema, type BiEntitySqlSpec } from '../../../core/lists/bi-query-sql.js';
 import { resolvePeriodBounds } from '../../../core/ports/dashboard-period.js';
 import type { DashboardSourceProvider } from '../../../core/ports/dashboard-source.port.js';
+import {
+  LETTER_REF_READER,
+  type LetterRefReader,
+} from '../../correspondence/ports/letter-ref-reader.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import { TASK_REF_READER, type TaskRefReader } from '../../tasks/ports/task-ref-reader.port.js';
 
 const TRANSITIONS_BI_SPEC: BiEntitySqlSpec = {
   entity: 'transitions',
@@ -30,7 +36,8 @@ const TRANSITIONS_BI_SPEC: BiEntitySqlSpec = {
     LEFT JOIN "workflow_stages" ts ON ts."id" = tr."to_stage_id"
     LEFT JOIN "users" u ON u."id" = tr."actor_id"
   `,
-  idExpr: Prisma.sql`tr."id"`,
+  // Идентификатор записи в drill-down — сама сущность (`entity_id`), а не UUID строки перехода.
+  idExpr: Prisma.sql`tr."entity_id"`,
   titleExpr: Prisma.sql`COALESCE(fs."name", 'Старт') || ' → ' || COALESCE(ts."name", 'Стадия')`,
   subtitleExpr: Prisma.sql`COALESCE(u."display_name", 'Система')`,
   dateExpr: Prisma.sql`tr."created_at"`,
@@ -90,31 +97,108 @@ const TRANSITIONS_BI_SPEC: BiEntitySqlSpec = {
   },
 };
 
+/** Чанкованный батч видимости по 5000 UUID без переполнения лимита bind-параметров PG. */
+async function chunkedVisible(
+  ids: readonly string[],
+  fn: (chunk: readonly string[]) => Promise<ReadonlySet<string>>,
+): Promise<string[]> {
+  const out: string[] = [];
+  for (let i = 0; i < ids.length; i += 5000) {
+    const visible = await fn(ids.slice(i, i + 5000));
+    for (const id of visible) out.push(id);
+  }
+  return out;
+}
+
 /**
  * BI-провайдер модуля `workflows` (#1466, ADR-0058): SLA прохождения стадий
  * (`tasks_avg_stage_hours`), количество возвратов на доработку (`tasks_return_count`)
  * и No-Code конструктор по `transition_records`.
- * RLS: общие агрегаты переходов видны при `task.view_all` / `workflow.manage`, иначе
- * только переходы, совершённые самим актёром или с его участием (I8).
+ * Строгий RLS через read-порты модулей-владельцев (I3, I8, I10): конфиденциальные задачи/письма,
+ * секретные проекты и выключенные фичефлагом модули полностью исключаются.
  */
 @Injectable()
 export class WorkflowsDashboardProvider implements DashboardSourceProvider {
   readonly dashboardSourceKind: DashboardSourceKind = 'workflows';
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly flags: FeatureFlagService,
+    @Optional() @Inject(TASK_REF_READER) private readonly taskRefs?: TaskRefReader,
+    @Optional() @Inject(LETTER_REF_READER) private readonly letterRefs?: LetterRefReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
+  ) {}
 
   async isAvailable(): Promise<boolean> {
     return true;
   }
 
-  private rbacSql(actor: AuthUser): Prisma.Sql[] {
-    const canSeeAll =
-      actor.permissions.includes(Permission.TASK_VIEW_ALL) ||
-      actor.permissions.includes(Permission.WORKFLOW_MANAGE);
-    if (canSeeAll) return [];
-    return [
-      Prisma.sql`(tr."actor_id" = ${actor.id}::uuid OR tr."participant_id" = ${actor.id}::uuid)`,
-    ];
+  /** Строит fail-closed SQL-фильтр видимых переходов по правам каждого модуля-владельца (I3/I8/I10). */
+  private async buildRbacSql(
+    actor: AuthUser,
+    onlyKind?: 'task',
+    from?: Date | null,
+    to?: Date,
+  ): Promise<Prisma.Sql[]> {
+    const [tasksOn, lettersOn, projectsOn] = await Promise.all([
+      this.flags.isEnabled('tasks'),
+      onlyKind ? Promise.resolve(false) : this.flags.isEnabled('correspondence'),
+      onlyKind ? Promise.resolve(false) : this.flags.isEnabled('projects'),
+    ]);
+    const allowedKinds: string[] = [];
+    if (tasksOn && this.taskRefs) allowedKinds.push('task');
+    if (lettersOn && this.letterRefs) allowedKinds.push('letter');
+    if (projectsOn && this.projectReader) allowedKinds.push('project');
+    if (allowedKinds.length === 0) return [Prisma.sql`false`];
+
+    const whereParts: Prisma.Sql[] = [Prisma.sql`tr."entity_kind" = ANY(${allowedKinds}::text[])`];
+    if (from && to) {
+      whereParts.push(Prisma.sql`tr."created_at" >= ${from} AND tr."created_at" <= ${to}`);
+    }
+    const distinctRows = await this.prisma.$queryRaw<{ entity_kind: string; entity_id: string }[]>`
+      SELECT DISTINCT tr."entity_kind", tr."entity_id"::text AS entity_id
+      FROM "transition_records" tr
+      WHERE ${Prisma.join(whereParts, ' AND ')}
+    `;
+    const taskIds: string[] = [];
+    const letterIds: string[] = [];
+    const projectIds: string[] = [];
+    for (const r of distinctRows) {
+      if (r.entity_kind === 'task') taskIds.push(r.entity_id);
+      else if (r.entity_kind === 'letter') letterIds.push(r.entity_id);
+      else if (r.entity_kind === 'project') projectIds.push(r.entity_id);
+    }
+
+    const [visTasks, visLetters, visProjects] = await Promise.all([
+      taskIds.length > 0 && this.taskRefs
+        ? chunkedVisible(taskIds, (c) => this.taskRefs!.visibleForMany(c, actor))
+        : Promise.resolve<string[]>([]),
+      letterIds.length > 0 && this.letterRefs
+        ? chunkedVisible(letterIds, (c) => this.letterRefs!.visibleForMany(c, actor))
+        : Promise.resolve<string[]>([]),
+      projectIds.length > 0 && this.projectReader
+        ? this.projectReader.refsFor(actor, projectIds).then((refs) => refs.map((r) => r.id))
+        : Promise.resolve<string[]>([]),
+    ]);
+
+    const branches: Prisma.Sql[] = [];
+    if (visTasks.length > 0) {
+      branches.push(
+        Prisma.sql`(tr."entity_kind" = 'task' AND tr."entity_id" = ANY(${visTasks}::uuid[]))`,
+      );
+    }
+    if (visLetters.length > 0) {
+      branches.push(
+        Prisma.sql`(tr."entity_kind" = 'letter' AND tr."entity_id" = ANY(${visLetters}::uuid[]))`,
+      );
+    }
+    if (visProjects.length > 0) {
+      branches.push(
+        Prisma.sql`(tr."entity_kind" = 'project' AND tr."entity_id" = ANY(${visProjects}::uuid[]))`,
+      );
+    }
+    if (branches.length === 0) return [Prisma.sql`false`];
+    return [Prisma.sql`(${Prisma.join(branches, ' OR ')})`];
   }
 
   async execute(query: WidgetQueryBody, actor: AuthUser): Promise<WidgetQueryResult> {
@@ -131,7 +215,7 @@ export class WorkflowsDashboardProvider implements DashboardSourceProvider {
     }
 
     const bounds = resolvePeriodBounds(query.period, new Date(), query.customRange);
-    const rbac = this.rbacSql(actor);
+    const rbac = await this.buildRbacSql(actor, 'task', bounds.from, bounds.to);
     const clauses: Prisma.Sql[] = [
       ...rbac,
       Prisma.sql`tr."entity_kind" = 'task'`,
@@ -186,11 +270,7 @@ export class WorkflowsDashboardProvider implements DashboardSourceProvider {
         label: r.stage_name,
         value: Number(r.avg_hours ?? 0),
       }));
-      return {
-        status: 'ok',
-        generatedAt,
-        data: { kind: 'chart', unit: 'ч', points },
-      };
+      return { status: 'ok', generatedAt, data: { kind: 'chart', unit: 'ч', points } };
     }
 
     return { status: 'empty', generatedAt, data: null };
@@ -200,20 +280,16 @@ export class WorkflowsDashboardProvider implements DashboardSourceProvider {
     const period = 'period' in query ? query.period : '30d';
     const customRange = 'customRange' in query ? query.customRange : undefined;
     const bounds = resolvePeriodBounds(period, new Date(), customRange);
-    return executeBiBuilderQuery(
-      this.prisma,
-      query,
-      TRANSITIONS_BI_SPEC,
-      this.rbacSql(actor),
-      bounds,
-    );
+    const rbac = await this.buildRbacSql(actor, undefined, bounds.from, bounds.to);
+    return executeBiBuilderQuery(this.prisma, query, TRANSITIONS_BI_SPEC, rbac, bounds);
   }
 
   async drillDown(body: DrilldownQueryBody, actor: AuthUser): Promise<DrilldownResponse> {
     const period = 'period' in body.query ? body.query.period : '30d';
     const customRange = 'customRange' in body.query ? body.query.customRange : undefined;
     const bounds = resolvePeriodBounds(period, new Date(), customRange);
-    return executeBiDrilldown(this.prisma, body, TRANSITIONS_BI_SPEC, this.rbacSql(actor), bounds);
+    const rbac = await this.buildRbacSql(actor, undefined, bounds.from, bounds.to);
+    return executeBiDrilldown(this.prisma, body, TRANSITIONS_BI_SPEC, rbac, bounds);
   }
 
   async describeSchema(): Promise<BiBuilderEntitySchemaMeta[]> {

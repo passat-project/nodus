@@ -116,24 +116,24 @@ export function buildLettersSqlSpec(cfDefs: ReadonlyMap<string, BiCfDef>): BiEnt
   };
 }
 
-/** Разрешает видимые ID проектов для `scopeContext` писем без утечки секретных проектов (I8). */
+/** Разрешает видимые ID проектов для `scopeContext` писем без утечки секретных проектов (I8, fail-closed). */
 export async function resolveLetterScopeProjectIds(
   scopeContext: DashboardScopeContext | undefined,
   actor: AuthUser,
   projectReader?: ProjectReader,
 ): Promise<string[] | null> {
-  if (!scopeContext || scopeContext.kind === 'company' || !projectReader) return null;
+  if (!scopeContext || scopeContext.kind === 'company') return null;
+  if (!projectReader) return [];
   if (scopeContext.kind === 'project') {
     if (!scopeContext.projectId) return [];
     const refs = await projectReader.refsFor(actor, [scopeContext.projectId]);
     return refs.map((r) => r.id);
   }
-  if (scopeContext.kind === 'portfolio' && scopeContext.portfolioId) {
-    return projectReader.visibleProjectIdsInPortfolio
-      ? projectReader.visibleProjectIdsInPortfolio(actor, scopeContext.portfolioId)
-      : null;
+  if (scopeContext.kind === 'portfolio') {
+    if (!scopeContext.portfolioId || !projectReader.visibleProjectIdsInPortfolio) return [];
+    return projectReader.visibleProjectIdsInPortfolio(actor, scopeContext.portfolioId);
   }
-  return null;
+  return [];
 }
 
 /** SQL-предикат конфиденциальности и рамки писем (зеркало `LettersQueryService`, I8). */
@@ -181,11 +181,12 @@ export async function executeLetterExtendedMetric(
   if (from) clauses.push(Prisma.sql`l."registered_at" >= ${from} AND l."registered_at" <= ${to}`);
   const whereSql = Prisma.join(clauses, ' AND ');
 
+  // Обе метрики читают собственные проекции `letters` (I3, без JOIN к чужой таблице `tasks`).
   if (metric === 'letters_assignments_completion') {
     const rows = await prisma.$queryRaw<{ total: number; closed: number }[]>`
       SELECT
-        COUNT(l."id")::int AS total,
-        COUNT(l."id") FILTER (WHERE l."system_state" = 'closed')::int AS closed
+        COALESCE(SUM(l."assignments_total"), 0)::int AS total,
+        COALESCE(SUM(l."assignments_closed"), 0)::int AS closed
       FROM "letters" l
       WHERE ${whereSql}
     `;
@@ -201,16 +202,15 @@ export async function executeLetterExtendedMetric(
         unit: '%',
         previousValue: null,
         deltaPercent: null,
-        hint: total > 0 ? `Закрыто ${closed} из ${total}` : undefined,
+        hint: total > 0 ? `Выполнено ${closed} из ${total}` : undefined,
       },
     };
   }
 
-  // `letters_spent_hours` — суммарные часы поручений, созданных из видимых писем.
+  // `letters_spent_hours` — суммарные часы поручений из проекции видимых писем.
   const rows = await prisma.$queryRaw<{ minutes: number }[]>`
-    SELECT COALESCE(SUM(t."spent_minutes"), 0)::int AS minutes
+    SELECT COALESCE(SUM(l."assignments_spent_minutes"), 0)::int AS minutes
     FROM "letters" l
-    INNER JOIN "tasks" t ON t."source" = 'letter' AND t."source_id" = l."id" AND t."deleted_at" IS NULL
     WHERE ${whereSql}
   `;
   const hours = Math.round(((rows[0]?.minutes ?? 0) / 60) * 10) / 10;

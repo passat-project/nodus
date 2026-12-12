@@ -122,7 +122,7 @@ function invalidField(field: string, reason: string): never {
  * в параметризованный `Prisma.Sql` строго по allowlist `spec` (ноль SQL-инъекций).
  */
 export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBiField {
-  const sys = spec.columns[field];
+  const sys = Object.hasOwn(spec.columns, field) ? spec.columns[field] : undefined;
   if (sys) {
     const isNum = sys.type === 'number' || sys.type === 'money';
     const numericExpr = isNum
@@ -213,7 +213,9 @@ export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBi
     if (!spec.indicatorColumn) invalidField(field, 'indicator_not_supported');
     const def = spec.indicatorDefs?.get(indId);
     if (!def) invalidField(field, 'unknown_indicator');
-    const textVal = Prisma.sql`(${spec.indicatorColumn} ->> ${def.id})`;
+    // Материализованный показатель папки хранится как `{ "<id>": { kind, v, ... } }` (#865).
+    const rawV = Prisma.sql`(${spec.indicatorColumn} -> ${def.id} -> 'v')`;
+    const textVal = Prisma.sql`(${rawV} #>> '{}')`;
     const isNum = def.kind === 'number';
     const num = isNum
       ? Prisma.sql`(CASE WHEN ${textVal} ~ ${NUMERIC_RE} THEN (${textVal})::numeric ELSE NULL END)`
@@ -233,13 +235,14 @@ export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBi
     if (!spec.ancestorColumn) invalidField(field, 'ancestor_not_supported');
     const def = spec.ancestorDefs?.get(ancId);
     if (!def) invalidField(field, 'unknown_ancestor_kind');
-    const titleVal = Prisma.sql`(${spec.ancestorColumn} -> ${def.kindId} ->> 'title')`;
+    // Карта предков из CTE `tree` хранит `{ id, name, sortKey }` (#469).
+    const nameVal = Prisma.sql`(${spec.ancestorColumn} -> ${def.kindId} ->> 'name')`;
     return {
       key: field,
       label: def.name,
       type: 'text',
-      expr: titleVal,
-      labelExpr: titleVal,
+      expr: nameVal,
+      labelExpr: nameVal,
       numericExpr: null,
     };
   }

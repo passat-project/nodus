@@ -24,10 +24,10 @@ import { Prisma } from '../../generated/prisma/client.js';
 import { SignedUrlService } from '../../core/crypto/signed-url.service.js';
 import { DashboardExportXlsxService } from '../../core/dashboard/dashboard-export-xlsx.service.js';
 import {
-  assertDashboardMediaInput,
   DASHBOARD_MEDIA_MAX_FILES_PER_DOC,
   extractDashboardMediaFileIds,
   pruneOrphanedReportFiles,
+  sanitizeDashboardImage,
 } from '../../core/dashboard/dashboard-media.helper.js';
 import { DashboardQueryEngineService } from '../../core/dashboard/dashboard-query-engine.service.js';
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
@@ -178,7 +178,7 @@ export class HomeDashboardService {
               tx,
             );
         if (tx.reportFile) {
-          orphanFileIds = await pruneOrphanedReportFiles(tx, 'home', HOME_SCOPE_ID, new Set());
+          orphanFileIds = await pruneOrphanedReportFiles(tx, 'home', HOME_SCOPE_ID, new Set(), 0);
         }
         await this.eventBus.emit(
           tx,
@@ -214,13 +214,17 @@ export class HomeDashboardService {
     if (!this.storage || !this.signedUrls) {
       throw new DomainException(ErrorCode.INTERNAL_ERROR, 'File storage is not configured');
     }
-    assertDashboardMediaInput(input.mime, input.size);
+    const clean = await sanitizeDashboardImage(content, input);
     const saved = await this.storage.save(
-      { ownerId: actor.id, name: input.name, mime: input.mime, size: input.size },
-      content,
+      { ownerId: actor.id, name: input.name, mime: clean.mime, size: clean.size },
+      clean.stream,
     );
     try {
       await this.txRunner.run(async (tx) => {
+        if (this.repo.lockHomeMedia) {
+          await this.repo.lockHomeMedia(HOME_SCOPE_ID, tx);
+        }
+        await this.repo.lockRow(HOME_SCOPE, HOME_SCOPE_ID, tx);
         const count = await tx.reportFile.count({
           where: { ownerScope: 'home', ownerId: HOME_SCOPE_ID },
         });
@@ -243,8 +247,8 @@ export class HomeDashboardService {
         fileId: saved.fileId,
         url: this.signedUrls.fileContentUrl(saved.fileId),
         name: input.name,
-        mime: input.mime,
-        size: input.size,
+        mime: clean.mime,
+        size: clean.size,
       };
     } catch (error) {
       await this.storage.remove([saved.fileId]).catch(() => undefined);
@@ -295,17 +299,28 @@ export class HomeDashboardService {
     });
   }
 
-  private toResponse(row: DashboardRow, isDefault: boolean): DashboardResponse {
+  private async toResponse(row: DashboardRow, isDefault: boolean): Promise<DashboardResponse> {
     const parsed = dashboardDocumentSchema.safeParse(row.document);
+    const document = parsed.success
+      ? normalizeDashboardDocument(parsed.data)
+      : defaultHomeDashboardDocument();
+    let mediaUrls: Record<string, string> | undefined;
+    if (this.signedUrls && this.repo.findBoundMediaFileIds) {
+      const ids = [...extractDashboardMediaFileIds(document)];
+      const bound = ids.length > 0 ? await this.repo.findBoundMediaFileIds(row.scopeId, ids) : [];
+      if (bound.length > 0) {
+        mediaUrls = {};
+        for (const fileId of bound) mediaUrls[fileId] = this.signedUrls.fileContentUrl(fileId);
+      }
+    }
     return {
       scope: HOME_SCOPE,
       scopeId: row.scopeId,
       revision: row.revision,
       isDefault: isDefault || !parsed.success,
       updatedAt: row.updatedAt.toISOString(),
-      document: parsed.success
-        ? normalizeDashboardDocument(parsed.data)
-        : defaultHomeDashboardDocument(),
+      document,
+      ...(mediaUrls ? { mediaUrls } : {}),
     };
   }
 }

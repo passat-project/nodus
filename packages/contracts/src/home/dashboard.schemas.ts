@@ -116,6 +116,8 @@ export const dashboardResponseSchema = z.object({
   isDefault: z.boolean(),
   updatedAt: z.string().nullable(),
   document: dashboardDocumentSchema,
+  /** Карта подписанных URL (`fileId → /api/v1/files/:id/content?exp=...&sig=...`) для медиа-виджетов. */
+  mediaUrls: z.record(z.string(), z.string()).optional(),
 });
 export type DashboardResponse = z.infer<typeof dashboardResponseSchema>;
 
