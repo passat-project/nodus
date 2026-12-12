@@ -66,6 +66,8 @@ export const CORRESPONDENCE_EVENTS = {
   /** Изменился список держателей «требует моего действия» (#465): адресное
    *  обновление счётчика на иконке «Корреспонденция» и журналов. */
   LETTER_HOLDERS_CHANGED: 'correspondence.letter_holders_changed',
+  /** Пересчитаны счётчики и часы поручений письма (#1454): обновляет журнал и карточку без F5. */
+  LETTER_ASSIGNMENTS_UPDATED: 'correspondence.letter_assignments_updated',
 } as const;
 
 export type CorrespondenceEventType =

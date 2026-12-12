@@ -57,6 +57,7 @@ import { TaskCreatePolicy } from './task-create.policy.js';
 import { NUMBER_ISSUE, type NumberIssue } from '../../custom-fields/ports/number-issue.port.js';
 import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js';
 import { DuplicateTaskSourceError, TasksRepository } from './tasks.repository.js';
+import { emitDeleteSideEffectEvents } from './task-tree-audience.helper.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { TaskCreationScope } from './task-creation-scope.service.js';
 import { TaskHoldersService } from '../holders/task-holders.service.js';
@@ -274,26 +275,22 @@ export class TasksService {
         heir && children.length > 0 && typeof this.repo.parentAudienceIds === 'function'
           ? await this.repo.parentAudienceIds(tx, heir)
           : [];
-      await this.repo.softDelete(tx, id, new Date());
+      const deletedAt = new Date();
+      await this.repo.softDelete(tx, id, deletedAt);
+      const stoppedTimers =
+        typeof this.repo.stopRunningTimersForTask === 'function'
+          ? await this.repo.stopRunningTimersForTask(tx, id, deletedAt)
+          : [];
       await this.repo.reparentChildren(tx, id, heir);
-      // Перепривязанные дети получают `task.updated`, чтобы их карточки и новый
-      // родитель обновились без F5 и корректно пересчитали счётчики (#1452).
-      for (const child of children) {
-        await this.eventBus.emit(
-          tx,
-          TASK_EVENTS.UPDATED,
-          {
-            taskId: child.id,
-            number: child.number,
-            audience: audienceIds(child),
-            fields: ['parentId'],
-            parentId: heir,
-            previousParentId: id,
-            ...(heirAudience.length > 0 ? { parentAudience: heirAudience } : {}),
-          },
-          { actorId: user.id, aggregateType: 'task', aggregateId: child.id },
-        );
-      }
+      await emitDeleteSideEffectEvents(this.eventBus, tx, {
+        actorId: user.id,
+        taskId: id,
+        taskNumber: row.number,
+        heirId: heir,
+        heirAudience,
+        stoppedTimers,
+        children,
+      });
       // Удалённая задача не держит открытый раунд сбора (#434): иначе он
       // навсегда блокировал бы публикацию своей кнопки.
       await this.press.cancelForRecord(tx, 'task', id);

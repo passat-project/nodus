@@ -296,6 +296,9 @@ export class ProjectCompositionService {
         createdNodes.push(node);
         tempIdToNodeId.set(item.tempId, node.id);
 
+        const nodeAudience = [
+          ...new Set([...(await projectAudience(this.participants, project.id, tx)), actor.id]),
+        ];
         await this.eventBus.emit(
           tx,
           PROJECT_EVENTS.NODE_CREATED,
@@ -305,6 +308,7 @@ export class ProjectCompositionService {
             parentId: node.parentId,
             kindId: node.kindId,
             name: node.name,
+            audience: nodeAudience,
           },
           { actorId: actor.id, aggregateType: 'project_node', aggregateId: node.id },
         );

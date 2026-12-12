@@ -1,4 +1,9 @@
+import { TASK_EVENTS } from '@nodus/contracts';
+
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { EventBus } from '../../../core/events/event-bus.js';
+import { audienceIds } from '../access/task-access.js';
+import { timerMinutesOf } from '../time/timer-math.js';
 
 /** Живые прямые подзадачи с участниками — для эмиссии `task.updated` при удалении родителя (#1452). */
 export function queryChildrenWithParticipants(tx: TransactionClient, parentId: string) {
@@ -32,4 +37,97 @@ export async function queryParentAudienceIds(
   return [
     ...new Set([parent.creatorId, parent.assigneeId, ...parent.participants.map((p) => p.userId)]),
   ];
+}
+
+/** Переносит `time_entries.project_id` вслед за задачей при смене проекта (#1454). */
+export async function syncTaskTimeEntriesProject(
+  tx: TransactionClient,
+  taskId: string,
+  projectId: string | null,
+): Promise<void> {
+  await tx.timeEntry.updateMany({ where: { taskId }, data: { projectId } });
+}
+
+/** Останавливает все открытые таймеры мягко удалённой задачи (#1454), чтобы они не
+ *  продолжали тикать невидимо и не дописывали фантомные часы при следующем старте. */
+export async function stopTaskRunningTimers(
+  tx: TransactionClient,
+  taskId: string,
+  now: Date,
+): Promise<{ id: string; userId: string }[]> {
+  const running = await tx.timeEntry.findMany({
+    where: { taskId, method: 'timer', endedAt: null },
+    select: { id: true, userId: true, startedAt: true, pausedAt: true, accumulatedSeconds: true },
+  });
+  const stopped: { id: string; userId: string }[] = [];
+  for (const entry of running) {
+    const minutes = entry.startedAt
+      ? timerMinutesOf(
+          {
+            startedAt: entry.startedAt,
+            pausedAt: entry.pausedAt,
+            accumulatedSeconds: entry.accumulatedSeconds,
+          },
+          now,
+        )
+      : 0;
+    await tx.timeEntry.update({
+      where: { id: entry.id },
+      data: { endedAt: now, pausedAt: null, minutes },
+    });
+    stopped.push({ id: entry.id, userId: entry.userId });
+  }
+  return stopped;
+}
+
+/** Эмитит события остановки таймеров и перепривязки детей при мягком удалении задачи (#1452, #1454). */
+export async function emitDeleteSideEffectEvents(
+  eventBus: EventBus,
+  tx: TransactionClient,
+  args: {
+    actorId: string;
+    taskId: string;
+    taskNumber: number;
+    heirId: string | null;
+    heirAudience: readonly string[];
+    stoppedTimers: readonly { id: string; userId: string }[];
+    children: readonly {
+      id: string;
+      number: number;
+      creatorId: string;
+      assigneeId: string;
+      participants: readonly { userId: string }[];
+    }[];
+  },
+): Promise<void> {
+  for (const timer of args.stoppedTimers) {
+    await eventBus.emit(
+      tx,
+      TASK_EVENTS.TIMER_STOPPED,
+      {
+        taskId: args.taskId,
+        number: args.taskNumber,
+        audience: [timer.userId],
+        entryId: timer.id,
+        userId: timer.userId,
+      },
+      { actorId: args.actorId, aggregateType: 'task', aggregateId: args.taskId },
+    );
+  }
+  for (const child of args.children) {
+    await eventBus.emit(
+      tx,
+      TASK_EVENTS.UPDATED,
+      {
+        taskId: child.id,
+        number: child.number,
+        audience: audienceIds(child),
+        fields: ['parentId'],
+        parentId: args.heirId,
+        previousParentId: args.taskId,
+        ...(args.heirAudience.length > 0 ? { parentAudience: [...args.heirAudience] } : {}),
+      },
+      { actorId: args.actorId, aggregateType: 'task', aggregateId: child.id },
+    );
+  }
 }

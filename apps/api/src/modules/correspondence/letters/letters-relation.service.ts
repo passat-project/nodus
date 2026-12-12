@@ -141,6 +141,28 @@ export class LettersRelationService {
         { letterId, relatedLetterId: target.id, kind: body.kind, action, ...routing },
         { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },
       );
+      // Обновляем в реальном времени и вторую сторону связи (а при замене — и прежнюю, #1454).
+      const counterpartIds = new Set<string>([target.id]);
+      if (existing && existing.relatedLetterId !== target.id) {
+        counterpartIds.add(existing.relatedLetterId);
+      }
+      for (const otherId of counterpartIds) {
+        const other = await this.repo.findDetailById(otherId, tx);
+        if (!other || other.deletedAt !== null) continue;
+        const otherRouting = this.audience ? await this.audience.routingFor(other, tx) : {};
+        await this.eventBus.emit(
+          tx,
+          CORRESPONDENCE_EVENTS.LETTER_RELATIONS_CHANGED,
+          {
+            letterId: otherId,
+            relatedLetterId: letterId,
+            kind: body.kind,
+            action: otherId === target.id ? action : 'unlinked',
+            ...otherRouting,
+          },
+          { actorId: user.id, aggregateType: 'letter', aggregateId: otherId },
+        );
+      }
     });
     return this.query.detail(user, letterId);
   }
@@ -186,6 +208,22 @@ export class LettersRelationService {
         },
         { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },
       );
+      const other = await this.repo.findDetailById(link.relatedLetterId, tx);
+      if (other && other.deletedAt === null) {
+        const otherRouting = this.audience ? await this.audience.routingFor(other, tx) : {};
+        await this.eventBus.emit(
+          tx,
+          CORRESPONDENCE_EVENTS.LETTER_RELATIONS_CHANGED,
+          {
+            letterId: link.relatedLetterId,
+            relatedLetterId: letterId,
+            kind: link.kind as LetterRelationKind,
+            action: 'unlinked',
+            ...otherRouting,
+          },
+          { actorId: user.id, aggregateType: 'letter', aggregateId: link.relatedLetterId },
+        );
+      }
     });
   }
 

@@ -269,6 +269,10 @@ export class TaskFieldsWriter {
     // пересчёта по кругу (шторм событий без роста глубины).
     if (opts.formulaWrite && fieldChanges.length === 0) return { customFieldChanges: [] };
     await this.repo.updateFields(tx, row.id, data);
+    // При переносе задачи в другой проект переносим `time_entries.project_id`, чтобы дашборд не врал (#1454).
+    if (projectChanged && typeof this.repo.syncTimeEntriesProject === 'function') {
+      await this.repo.syncTimeEntriesProject(tx, row.id, data.projectId ?? null);
+    }
     const after = await this.repo.findWithParticipants(row.id, tx);
     // deadlineChanged посчитан ДО записи (флаг #1031, комментарий выше).
     // Актёр правки — в аудитории СВОЕЙ записи (#632); для секретного проекта

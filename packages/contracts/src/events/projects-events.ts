@@ -93,7 +93,10 @@ export const PROJECT_AUDIENCE_EVENTS = [
   PROJECT_EVENTS.ACTION_PRESSED,
   PROJECT_EVENTS.PARTICIPANTS_CHANGED,
   PROJECT_EVENTS.ROSTER_SYNCED,
+  PROJECT_EVENTS.NODE_CREATED,
   PROJECT_EVENTS.NODE_UPDATED,
+  PROJECT_EVENTS.NODE_MOVED,
+  PROJECT_EVENTS.NODE_DELETED,
   PROJECT_EVENTS.NODE_INDICATORS_UPDATED,
   PROJECT_EVENTS.NODE_ACTION_EXECUTED,
   PROJECT_EVENTS.SCHEME_UPDATED,
@@ -248,6 +251,7 @@ export const projectNodeCreatedPayloadSchema = z.object({
   parentId: z.uuid().nullable(),
   kindId: z.uuid(),
   name: z.string(),
+  audience: z.array(z.uuid()).optional(),
 });
 export type ProjectNodeCreatedPayload = z.infer<typeof projectNodeCreatedPayloadSchema>;
 
@@ -272,6 +276,7 @@ export const projectNodeMovedPayloadSchema = z.object({
   nodeId: z.uuid(),
   parentId: z.uuid().nullable(),
   previousParentId: z.uuid().nullable(),
+  audience: z.array(z.uuid()).optional(),
 });
 export type ProjectNodeMovedPayload = z.infer<typeof projectNodeMovedPayloadSchema>;
 
@@ -280,6 +285,7 @@ export const projectNodeDeletedPayloadSchema = z.object({
   projectId: z.uuid(),
   nodeId: z.uuid(),
   parentId: z.uuid().nullable(),
+  audience: z.array(z.uuid()).optional(),
 });
 export type ProjectNodeDeletedPayload = z.infer<typeof projectNodeDeletedPayloadSchema>;
 

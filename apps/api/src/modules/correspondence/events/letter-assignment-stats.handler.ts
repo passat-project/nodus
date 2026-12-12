@@ -16,21 +16,29 @@ import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workfl
 import { LettersRepository } from '../letters/letters.repository.js';
 import { LetterAudienceService } from './letter-audience.service.js';
 
-const taskEventSchema = z.object({ taskId: z.uuid() });
+const taskEventSchema = z.object({
+  taskId: z.uuid(),
+  fields: z.array(z.string()).optional(),
+  parentId: z.uuid().nullable().optional(),
+  previousParentId: z.uuid().nullable().optional(),
+});
 
 /**
- * Проекция колонок «Поручения» и «Часы» письма (#465) + возврат письма на
+ * Проекция колонок «Поручения» и «Часы» письма (#465, #1454) + возврат письма на
  * рассмотрение при удалении единственного поручения (S4A-17, решение A2):
- * при создании, смене стадии, удалении поручения или списании времени (включая
- * подзадачи поручения) пересчитывает `assignments_total`, `assignments_closed`
- * и `assignments_spent_minutes` на строке письма через read-порт `TASK_ORIGIN_READER`
- * (I3: модуль писем не трогает таблицы задач).
+ * при создании, смене стадии/группы, перепривязке подзадачи, удалении поручения
+ * или списании времени (включая подзадачи поручения) пересчитывает
+ * `assignments_total`, `assignments_closed` и `assignments_spent_minutes` на
+ * строке письма через read-порт `TASK_ORIGIN_READER` и шлёт WS-сигнал
+ * `correspondence.letter_assignments_updated` (I3: модуль писем не трогает таблицы задач).
  */
 @Injectable()
 export class LetterAssignmentStatsHandler {
   static readonly eventTypes = [
     TASK_EVENTS.CREATED,
+    TASK_EVENTS.UPDATED,
     TASK_EVENTS.STAGE_CHANGED,
+    TASK_EVENTS.STATUS_CHANGED,
     TASK_EVENTS.DELETED,
     TASK_EVENTS.TIME_LOGGED,
     TASK_EVENTS.TIME_UPDATED,
@@ -51,9 +59,36 @@ export class LetterAssignmentStatsHandler {
     if (!this.origins.rootLetterOriginOf || !this.origins.statsForSource) return;
     const parsed = taskEventSchema.safeParse(event.payload);
     if (!parsed.success) return;
-    const letterId = await this.origins.rootLetterOriginOf(parsed.data.taskId);
-    if (!letterId) return;
+    // Для `task.updated` пересчитываем статистику только при смене родителя (перенос подзадачи, #1454).
+    if (event.type === TASK_EVENTS.UPDATED) {
+      const parentTouched =
+        parsed.data.fields?.includes('parentId') === true ||
+        parsed.data.parentId !== undefined ||
+        parsed.data.previousParentId !== undefined;
+      if (!parentTouched) return;
+    }
+    const probeIds = [
+      parsed.data.taskId,
+      ...(parsed.data.previousParentId ? [parsed.data.previousParentId] : []),
+    ];
+    const letterIds = new Set<string>();
+    for (const id of probeIds) {
+      const found = await this.origins.rootLetterOriginOf(id);
+      if (found) letterIds.add(found);
+    }
+    if (letterIds.size === 0) return;
 
+    for (const letterId of letterIds) {
+      await this.recomputeForLetter(event, parsed.data.taskId, letterId);
+    }
+  }
+
+  /** Пересчёт агрегатов поручений одного письма и публикация WS-обновления (#465, #1454). */
+  private async recomputeForLetter(
+    event: DomainEvent<Record<string, unknown>>,
+    taskId: string,
+    letterId: string,
+  ): Promise<void> {
     await this.txRunner.run(async (tx) => {
       await this.letters.lock(tx, letterId);
       const letter = await this.letters.findDetailById(letterId, tx);
@@ -73,7 +108,7 @@ export class LetterAssignmentStatsHandler {
         letter.resolvedAt !== null &&
         this.catalog
       ) {
-        const directOrigin = await this.origins.originOf(parsed.data.taskId, tx);
+        const directOrigin = await this.origins.originOf(taskId, tx);
         if (directOrigin?.kind === 'letter' && directOrigin.id === letterId) {
           const stages = await this.catalog.liveStages(letter.workflowId);
           const onResolution = stages.find((s) => s.code === 'on_resolution');
@@ -135,6 +170,22 @@ export class LetterAssignmentStatsHandler {
             },
           );
         }
+        return;
+      }
+
+      // Сообщаем клиентам письма об обновлении счётчиков/часов поручений без F5 (#1454).
+      if (statsChanged && this.eventBus) {
+        const routing = this.audience ? await this.audience.routingFor(letter, tx) : {};
+        await this.eventBus.emit(
+          tx,
+          CORRESPONDENCE_EVENTS.LETTER_ASSIGNMENTS_UPDATED,
+          { letterId, ...routing },
+          {
+            actorId: event.actorId ?? undefined,
+            aggregateType: 'letter',
+            aggregateId: letterId,
+          },
+        );
       }
     });
   }

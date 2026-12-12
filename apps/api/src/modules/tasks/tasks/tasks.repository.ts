@@ -8,6 +8,8 @@ import { computeStageKeyAt } from './task-stage-order.helper.js';
 import {
   queryChildrenWithParticipants,
   queryParentAudienceIds,
+  stopTaskRunningTimers,
+  syncTaskTimeEntriesProject,
 } from './task-tree-audience.helper.js';
 import {
   findLiveTaskDescendants,
@@ -158,20 +160,20 @@ export class TasksRepository {
     return row.number;
   }
 
-  /** Задачи стадии пачкой keyset (перенос публикации, идемпотентный повтор). */
+  /** Живые задачи стадии пачкой keyset (перенос публикации, идемпотентный повтор, #1454). */
   idsByStage(stageId: string, take: number) {
     return this.prisma.task.findMany({
-      where: { stageId },
+      where: { stageId, deletedAt: null },
       orderBy: { id: 'asc' },
       take,
       select: { id: true },
     });
   }
 
-  /** Задачи стадии с чужим системным состоянием (смена группы, пачка). */
+  /** Живые задачи стадии с чужим системным состоянием (смена группы, пачка, #1454). */
   idsToRestate(stageId: string, systemState: string, take: number) {
     return this.prisma.task.findMany({
-      where: { stageId, systemState: { not: systemState } },
+      where: { stageId, systemState: { not: systemState }, deletedAt: null },
       orderBy: { id: 'asc' },
       take,
       select: { id: true },
@@ -246,6 +248,24 @@ export class TasksRepository {
   /** Участники живой родительской задачи для обезличенного WS-сигнала родителя (#1452). */
   parentAudienceIds(tx: TransactionClient, parentId: string | null | undefined): Promise<string[]> {
     return queryParentAudienceIds(tx, parentId);
+  }
+
+  /** Переносит `time_entries.project_id` вслед за задачей (#1454). */
+  syncTimeEntriesProject(
+    tx: TransactionClient,
+    taskId: string,
+    projectId: string | null,
+  ): Promise<void> {
+    return syncTaskTimeEntriesProject(tx, taskId, projectId);
+  }
+
+  /** Останавливает открытые таймеры на удаляемой задаче (#1454). */
+  stopRunningTimersForTask(
+    tx: TransactionClient,
+    taskId: string,
+    now: Date,
+  ): Promise<{ id: string; userId: string }[]> {
+    return stopTaskRunningTimers(tx, taskId, now);
   }
 
   /** Ближайший ЖИВОЙ предок задачи (мягко удалённые звенья пропускаются);
