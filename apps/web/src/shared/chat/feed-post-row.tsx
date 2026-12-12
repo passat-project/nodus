@@ -6,6 +6,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { MessageMenu } from './message-menu.js';
 import { MessageRow } from './message-row.js';
 import { PostCard } from './post-card.js';
+import { SystemMessageRow } from './system-message-row.js';
 
 /**
  * Строка поста ленты канала — анатомия одного поста вне потока ленты (I5,
@@ -53,6 +54,13 @@ export const FeedPostRow = memo(function FeedPostRow({
   getSelectedMessages: () => ChatMessage[];
   style?: React.CSSProperties;
 }) {
+  if (message.kind === 'system') {
+    return (
+      <MessageScrollerItem messageId={message.id} style={style}>
+        <SystemMessageRow message={message} />
+      </MessageScrollerItem>
+    );
+  }
   const repliesCount = message.threadRepliesCount || replies.length;
   const participants = [...new Map(replies.map((r) => [r.author.id, r.author])).values()];
   const last = replies[replies.length - 1];

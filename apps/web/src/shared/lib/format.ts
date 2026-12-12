@@ -136,11 +136,20 @@ export function formatTime(iso: string): string {
     : timeFormat().format(date);
 }
 
-/** Компактная дата/время для тесных карточек (превью ссылки): «12.11, 14:00». */
+/** Компактная дата/время для тесных карточек (превью ссылки, многодневный лог): «12.11, 14:00». */
 export function formatDateTimeCompact(iso: string): string {
   return formatWith(iso, dateTimeCompactFormat, (d) =>
     d.toLocaleString('ru-RU', DATE_TIME_COMPACT_OPTIONS),
   );
+}
+
+/** Короткая дата «ДД.ММ» (или «ДД.ММ.ГГГГ» для другого года) для диапазона дат в пачке логов. */
+export function formatDayShort(iso: string, now: Date = new Date()): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.getFullYear() === now.getFullYear()
+    ? listDayMonthFormat().format(date)
+    : listDayMonthYearFormat().format(date);
 }
 
 /** Метка времени в СПИСКАХ (беседы, уведомления; модель Битрикс24, вердикт

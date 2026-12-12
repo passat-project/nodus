@@ -43,7 +43,7 @@ const base: ChatMessage = {
 
 describe('блок отметки сбора в ленте (#434)', () => {
   it('сдача: кнопка, «сдал результат», текст и число файлов', () => {
-    render(<PressBlock message={base} mine={false} avatarSlot="avatar" />);
+    render(<PressBlock message={base} />);
     expect(screen.getByText('Завершить')).toBeTruthy();
     expect(screen.getByText('сдал результат')).toBeTruthy();
     expect(screen.getByText(/Раздел ОВ1 согласован/)).toBeTruthy();
@@ -63,7 +63,7 @@ describe('блок отметки сбора в ленте (#434)', () => {
         returnCount: 2,
       },
     };
-    render(<PressBlock message={returned} mine={false} avatarSlot="avatar" />);
+    render(<PressBlock message={returned} />);
     expect(screen.getByText('вернул на доработку')).toBeTruthy();
     expect(screen.getByText('2 сотрудника')).toBeTruthy();
     expect(screen.getByText('Причина:')).toBeTruthy();
@@ -85,7 +85,7 @@ describe('блок отметки сбора в ленте (#434)', () => {
         result: null,
       },
     };
-    const { container } = render(<PressBlock message={foreign} mine={false} avatarSlot="avatar" />);
+    const { container } = render(<PressBlock message={foreign} />);
     expect(container.innerHTML).toBe('');
   });
 });

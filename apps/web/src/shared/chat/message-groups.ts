@@ -1,8 +1,17 @@
-import type { ChatMessage } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { isSystemActorMessage, ui, type ChatMessage } from '@nodus/contracts';
 
 import { zonedFormatterFactory } from '../lib/format.js';
 import { localDayDiff, localDayNumber } from '../lib/local-day.js';
+
+/** Системные и служебные виды, которые не склеиваются в одну серию с обычными пузырями. */
+const RUN_BREAK_SYSTEM_KINDS = new Set([
+  'system',
+  'task_transition',
+  'letter_transition',
+  'task_action',
+  'task_press',
+  'step_message',
+]);
 
 /**
  * Группировка ленты на серии (план docs/mvp/archive/chat-messages-plan.md, вердикт
@@ -33,12 +42,20 @@ export function buildMessageRuns(messages: ChatMessage[], meId?: string): Messag
   const runs: MessageRun[] = [];
   for (const message of messages) {
     const run = runs[runs.length - 1];
-    // Опрос (#1121) — самостоятельная карточка: серию не продолжает и не
-    // начинает «хвостом» предыдущего пузыря (имя/аватар — свои).
+    // Опрос (#1121) — самостоятельная карточка; системные логи (#733) не
+    // склеиваются с обычными пузырями и не делят серию с человеческими авторами.
     const pollBreak = run?.last.kind === 'poll' || message.kind === 'poll';
+    const curSys = Boolean(message.kind && RUN_BREAK_SYSTEM_KINDS.has(message.kind));
+    const prevSys = Boolean(run?.last.kind && RUN_BREAK_SYSTEM_KINDS.has(run.last.kind));
+    const curSysActor = isSystemActorMessage(message.kind, message.block, message.author.id);
+    const prevSysActor = run
+      ? isSystemActorMessage(run.last.kind, run.last.block, run.last.author.id)
+      : false;
+    const systemBreak = curSys !== prevSys || curSysActor !== prevSysActor;
     if (
       run &&
       !pollBreak &&
+      !systemBreak &&
       run.authorId === message.author.id &&
       dayNumber(run.last.createdAt) === dayNumber(message.createdAt)
     ) {
@@ -48,7 +65,7 @@ export function buildMessageRuns(messages: ChatMessage[], meId?: string): Messag
     }
     runs.push({
       authorId: message.author.id,
-      mine: message.author.id === meId,
+      mine: !curSysActor && message.author.id === meId,
       first: message,
       last: message,
       items: [message],

@@ -1,7 +1,8 @@
-import { useMemo, useRef, type CSSProperties } from 'react';
+import { Fragment, useMemo, useRef } from 'react';
 import { ui } from '@nodus/contracts';
 import { MessageScrollerItem } from '@nodus/ui/components/message-scroller';
 
+import { formatDayShort } from '../lib/format.js';
 import { ChatMessageItem } from './chat-message.js';
 import { useChatAlignment } from './chat-layout.js';
 import { DayChip } from './day-chip.js';
@@ -12,7 +13,11 @@ import { MessageMenu } from './message-menu.js';
 import { MessageRow } from './message-row.js';
 import { splitRun } from './message-run-parts.js';
 import { MessageRunView } from './message-run.js';
-import { SystemLogCollapseRow, type FeedRunSegment } from './system-log-collapse.js';
+import {
+  isSystemLogKind,
+  SystemLogCollapseRow,
+  type FeedRunSegment,
+} from './system-log-collapse.js';
 import type { FeedBlock } from './use-feed-window.js';
 import type { useFeedSelection } from './use-feed-selection.js';
 
@@ -72,9 +77,13 @@ export function useConversationBlocks({
     );
     return segments.flatMap((seg, segIndex) => {
       const prevSeg = segIndex === 0 ? undefined : segments[segIndex - 1];
+      // Внутри системной пачки дата-чипы не рисуются (даты показаны прямо в
+      // строках многодневной пачки), поэтому для следующего сегмента всегда
+      // сравниваем с `prevSeg.first` — чип следующего дня никогда не прыгает
+      // при раскрытии и сворачивании пачки (#733).
       const prevLast = prevSeg
         ? prevSeg.kind === 'system_pack'
-          ? prevSeg.last
+          ? prevSeg.first
           : prevSeg.run.last
         : undefined;
       const first = seg.kind === 'system_pack' ? seg.first : seg.run.first;
@@ -99,18 +108,21 @@ export function useConversationBlocks({
           ),
         });
       }
-      if (seg.kind === 'system_pack') {
-        const renderRunItem = (
-          run: MessageRun,
-          message: MessageRun['items'][number],
-          attrs: { showName: boolean; tail: boolean; style: CSSProperties },
-        ) => (
-          <MessageScrollerItem messageId={message.id} style={attrs.style}>
+
+      /** Рендер одной системной строки на всю ширину ленты (без колонки аватара). */
+      const renderSystemRow = (
+        run: MessageRun,
+        message: MessageRun['items'][number],
+        showDate: boolean,
+      ) => (
+        <Fragment key={message.id}>
+          {message.id === firstUnreadId ? unreadDivider : null}
+          <MessageScrollerItem messageId={message.id}>
             <MessageRow
               messageId={message.id}
               selectionKey={message.clientMessageId}
-              selectable={selectionActive && !message.deletedAt}
-              selected={selectedSet.has(message.clientMessageId)}
+              selectable={false}
+              selected={false}
               onToggle={(shift) => selectionRef.current.toggle(message.clientMessageId, shift)}
             >
               <MessageMenu
@@ -123,16 +135,22 @@ export function useConversationBlocks({
                 <ChatMessageItem
                   message={message}
                   mine={run.mine}
-                  showName={attrs.showName}
+                  showName={false}
                   avatarSlot="none"
-                  tail={attrs.tail}
+                  tail={false}
                   reactionsHidden={selectionActive}
+                  showDate={showDate}
                 />
               </MessageMenu>
             </MessageRow>
           </MessageScrollerItem>
-        );
+        </Fragment>
+      );
 
+      if (seg.kind === 'system_pack') {
+        const dateRange = seg.spansMultipleDays
+          ? `${formatDayShort(seg.first.createdAt)}–${formatDayShort(seg.last.createdAt)}`
+          : undefined;
         out.push({
           key: `syspack:${seg.packId}`,
           day: dayLabel,
@@ -143,28 +161,24 @@ export function useConversationBlocks({
               <SystemLogCollapseRow
                 count={seg.count}
                 authors={seg.authors}
+                dateRange={dateRange}
                 collapsed
                 onToggle={() => onToggleSystemPack?.(seg.packId)}
               />
             </MessageScrollerItem>
           ) : (
             <div className="flex min-w-0 flex-col gap-0.5">
-              {seg.runs.map((packRun) => (
-                <MessageRunView
-                  key={packRun.first.id}
-                  run={packRun}
-                  align={align}
-                  showName={showAuthor && !packRun.mine}
-                  dividerBeforeId={firstUnreadId}
-                  divider={unreadDivider}
-                  renderItem={(message, attrs) => renderRunItem(packRun, message, attrs)}
-                />
-              ))}
+              {seg.runs.flatMap((packRun) =>
+                packRun.items.map((message) =>
+                  renderSystemRow(packRun, message, seg.spansMultipleDays),
+                ),
+              )}
               {seg.showCollapseButton ? (
                 <MessageScrollerItem>
                   <SystemLogCollapseRow
                     count={seg.count}
                     authors={seg.authors}
+                    dateRange={dateRange}
                     collapsed={false}
                     onToggle={() => onToggleSystemPack?.(seg.packId)}
                   />
@@ -177,6 +191,23 @@ export function useConversationBlocks({
       }
 
       const { run } = seg;
+      // Одиночные системные строки (или несклеенные из-за закрепа/границы непрочитанных)
+      // рисуются во всю ширину ленты без колонки аватара, как и раскрытые пачки.
+      if (isSystemLogKind(run.first) && !run.first.deletedAt) {
+        out.push({
+          key: first.id,
+          day: dayLabel,
+          messageIds: run.items.map((message) => message.id),
+          spacingBefore: newDay ? undefined : 'series',
+          node: (
+            <div className="flex min-w-0 flex-col gap-0.5">
+              {run.items.map((message) => renderSystemRow(run, message, false))}
+            </div>
+          ),
+        });
+        return out;
+      }
+
       const atEnd = run.mine && align === 'both';
       const series = {
         key: first.id,
@@ -204,7 +235,7 @@ export function useConversationBlocks({
                   <MessageRow
                     messageId={message.id}
                     selectionKey={message.clientMessageId}
-                    selectable={selectionActive && !message.deletedAt}
+                    selectable={selectionActive && !message.deletedAt && !isSystemLogKind(message)}
                     selected={selectedSet.has(message.clientMessageId)}
                     onToggle={(shift) =>
                       selectionRef.current.toggle(message.clientMessageId, shift)

@@ -1,6 +1,8 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
+  CHAT_SYSTEM_AUTHOR_ID,
   chatMessageBlockSchema,
+  ui,
   type ChatMessage,
   type ChatMessageBlock,
   type MessageAttachment,
@@ -154,7 +156,9 @@ export class MessageDtoMapper {
     const originalById = new Map(replyOriginals.map((o) => [o.id, o]));
 
     const firstUrls = rows.map((row) =>
-      row.kind === 'poll' ? null : (extractMessageUrls(row.text)[0] ?? null),
+      row.kind === 'poll' || row.kind === 'system'
+        ? null
+        : (extractMessageUrls(row.text)[0] ?? null),
     );
     const previews = await this.linkPreviews.previewsForUrls(
       firstUrls.filter((url): url is string => url !== null),
@@ -168,7 +172,7 @@ export class MessageDtoMapper {
         conversationId: row.conversationId,
         seq: Number(row.seq),
         clientMessageId: row.clientMessageId,
-        author: refs.get(row.authorId) ?? fallbackRef(row.authorId),
+        author: authorRefOf(row.authorId, refs),
         text: tombstone ? '' : row.text,
         textFormat: tombstone ? 'plain' : row.textFormat === 'markdown' ? 'markdown' : 'plain',
         replyToId: row.replyToId,
@@ -254,7 +258,7 @@ export class MessageDtoMapper {
       conversationId: row.conversationId,
       seq: Number(row.seq),
       clientMessageId: row.clientMessageId,
-      author: refs.get(row.authorId) ?? fallbackRef(row.authorId),
+      author: authorRefOf(row.authorId, refs),
       text: row.text,
       textFormat: row.textFormat === 'markdown' ? 'markdown' : 'plain',
       replyToId: row.replyToId,
@@ -310,14 +314,30 @@ export class MessageDtoMapper {
   ): Promise<Map<string, UserRef>> {
     const ids = new Set<string>([...readerIds, ...extraIds]);
     for (const row of rows) {
-      ids.add(row.authorId);
+      if (row.authorId !== CHAT_SYSTEM_AUTHOR_ID) ids.add(row.authorId);
       const snapshot = (row.replySnapshot ?? null) as ReplySnapshotValue | null;
-      if (snapshot?.authorId) ids.add(snapshot.authorId);
-      if (row.fwdAuthorId) ids.add(row.fwdAuthorId);
+      if (snapshot?.authorId && snapshot.authorId !== CHAT_SYSTEM_AUTHOR_ID) {
+        ids.add(snapshot.authorId);
+      }
+      if (row.fwdAuthorId && row.fwdAuthorId !== CHAT_SYSTEM_AUTHOR_ID) {
+        ids.add(row.fwdAuthorId);
+      }
     }
     const loaded = await this.userProfiles.findRefs([...ids], tx);
     return new Map(loaded.map((ref) => [ref.id, ref]));
   }
+}
+
+/** Возвращает UserRef автора: для системного сентинела — стабильная заглушка «Система». */
+function authorRefOf(authorId: string, refs: ReadonlyMap<string, UserRef>): UserRef {
+  if (authorId === CHAT_SYSTEM_AUTHOR_ID) {
+    return {
+      id: CHAT_SYSTEM_AUTHOR_ID,
+      displayName: ui.chat.systemMessage.systemAuthorName,
+      avatarUrl: null,
+    };
+  }
+  return refs.get(authorId) ?? fallbackRef(authorId);
 }
 
 function groupBy<T>(items: T[], key: (item: T) => string): Map<string, T[]> {

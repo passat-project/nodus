@@ -23,6 +23,7 @@ import { linkCardVisible, MessageLinkPreview } from './link-preview-card.js';
 import { ReactionPicker } from './reaction-picker.js';
 import { stickerAttachmentOf, StickerMessageView } from './sticker-message.js';
 import { TombstoneBubble } from './tombstone.js';
+import { SystemMessageRow } from './system-message-row.js';
 import { TransitionBlock } from './transition-block.js';
 import { MessageAuthorAvatar } from './message-avatar.js';
 import { PressBlock } from './press-block.js';
@@ -73,6 +74,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   reactionPicker,
   textSlot,
   align: alignProp,
+  showDate = false,
 }: {
   message: ChatMessage;
   mine: boolean;
@@ -103,6 +105,9 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   /** Замена текста сообщения (ИИ-ассистент: markdown-рендер ответа, #897).
    *  Мессенджер не передаёт слот — его текст остаётся простым (канон #48). */
   textSlot?: ReactNode;
+  /** Показывать короткую дату рядом со временем в служебных строках (для
+   *  многодневных пачек системных логов, #733). */
+  showDate?: boolean;
 }) {
   const { avatarSlot, atEnd } = useMessagePlacement(mine, requestedSlot, alignProp);
   // Хозяин чата (вердикт 25.09): мессенджер навигирует внутренне, у чатов
@@ -132,20 +137,20 @@ export const ChatMessageItem = memo(function ChatMessageItem({
     );
   }
 
-  // Блок перехода задачи (#380), письма (#55), действия без смены статуса
-  // (#633) и отметки сбора (#434): запись журнала, не пузырь — компактный
-  // блок во всех хостах (карточки и «Чаты задач и писем»).
+  // Системная строка (`kind: 'system'`, #733, #313) и служебные блоки журнала
+  // (#380, #55, #633, #434): запись журнала на всю ширину без пузыря.
+  if (message.kind === 'system') return <SystemMessageRow message={message} showDate={showDate} />;
   if (message.kind === 'task_press' && message.block) {
-    return <PressBlock message={message} mine={mine} avatarSlot={avatarSlot} />;
+    return <PressBlock message={message} showDate={showDate} />;
   }
   if (
+    message.block &&
     (message.kind === 'task_transition' ||
       message.kind === 'letter_transition' ||
       message.kind === 'task_action' ||
-      message.kind === 'step_message') &&
-    message.block
+      message.kind === 'step_message')
   ) {
-    return <TransitionBlock message={message} mine={mine} avatarSlot={avatarSlot} />;
+    return <TransitionBlock message={message} showDate={showDate} />;
   }
 
   // Стикер (#143): без пузыря — крупный глиф + метка; клик — поповер пака

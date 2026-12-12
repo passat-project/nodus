@@ -8,6 +8,7 @@ import { Skeleton } from '@nodus/ui/components/skeleton';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { PriorityCountBadge, hasAnyUnread } from '../../../shared/chat/priority-count-badge.js';
+import { isSystemLogKind } from '../../../shared/chat/system-log-collapse.js';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
@@ -152,6 +153,7 @@ export function ConversationList({
     const showTicks =
       last !== null &&
       meId !== undefined &&
+      !isSystemLogKind(last) &&
       last.author.id === meId &&
       last.deletedAt === null &&
       !conversation.draft?.text &&

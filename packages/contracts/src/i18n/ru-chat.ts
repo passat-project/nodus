@@ -2,6 +2,7 @@
 import { entityMentionsChatStrings } from './ru-chat-mentions.js';
 import { pollStrings } from './ru-chat-poll.js';
 import { projectSpaceChatStrings } from './ru-chat-project.js';
+import { systemMessageStrings } from './ru-chat-system.js';
 import { voiceTranscriptStrings } from './ru-chat-voice.js';
 
 export const chatStrings = {
@@ -524,4 +525,6 @@ export const chatStrings = {
   projectSpace: projectSpaceChatStrings,
   /** Прямые упоминания сущностей (`++`/`@@`, окно «Ссылка`) и «Обратные ссылки» (#1395). */
   entityMentions: entityMentionsChatStrings,
+  /** Системные строки чатов (`kind: 'system'`, #733, #313). */
+  systemMessage: systemMessageStrings,
 } as const;
