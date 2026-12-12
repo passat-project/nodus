@@ -26,6 +26,10 @@ vi.mock('../../../shared/api-client.js', async (importOriginal) => {
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mockNavigate,
+  useRouterState: (opts?: { select?: (s: { location: { pathname: string } }) => unknown }) => {
+    const state = { location: { pathname: '/reports/shared' } };
+    return opts?.select ? opts.select(state) : state;
+  },
 }));
 
 class ResizeObserverStub {

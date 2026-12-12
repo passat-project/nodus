@@ -174,7 +174,7 @@ export function ReportTreePane(props: ReportTreePaneProps) {
                 <Plus className="size-4" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-48">
+            <DropdownMenuContent align="start" className="w-auto min-w-48">
               {canCreateReport ? (
                 <DropdownMenuItem onSelect={() => onCreateReport(null)}>
                   <Plus className="mr-2 size-4" />

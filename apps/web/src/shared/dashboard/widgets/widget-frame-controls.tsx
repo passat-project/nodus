@@ -168,7 +168,7 @@ export function WidgetFrameHeader({
                   <MoreHorizontal className="size-4" />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
+              <DropdownMenuContent align="end" className="w-auto min-w-48">
                 {supportsDrilldown ? (
                   <DropdownMenuItem onSelect={onDrilldown}>
                     <ListFilter className="mr-2 size-4" />
@@ -211,10 +211,14 @@ export function renderWidgetStatusFallback({
   onRetry: () => void;
 }) {
   if (isPending) {
+    // Тихий плейсхолдер без резкой вспышки скелетона при быстрых (<250 мс) ответах.
     return (
-      <div className="flex h-full flex-col justify-center gap-2.5">
-        <div className="h-6 w-28 animate-pulse rounded bg-muted" />
-        <div className="h-16 w-full animate-pulse rounded bg-muted/70" />
+      <div
+        className="flex h-full flex-col justify-center gap-2.5 opacity-0 transition-opacity duration-200"
+        style={{ transitionDelay: '250ms' }}
+      >
+        <div className="h-5 w-24 rounded bg-muted/60" />
+        <div className="h-12 w-full rounded bg-muted/40" />
       </div>
     );
   }

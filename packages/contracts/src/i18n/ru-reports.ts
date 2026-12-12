@@ -59,6 +59,8 @@ export const reportsStrings = {
   dialogs: {
     createTitle: 'Новый отчёт',
     createFromTemplate: 'На основе шаблона',
+    templateSearchPlaceholder: 'Поиск шаблона',
+    templateSearchEmpty: 'Шаблоны не найдены',
     blankReport: 'Пустой отчёт',
     blankReportHint: 'Чистое полотно — добавите нужные виджеты самостоятельно',
     fieldTitle: 'Название',

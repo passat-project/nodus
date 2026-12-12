@@ -18,6 +18,7 @@ import { isModuleEnabledFor } from '../shared/api/module-available.js';
 import { useAuthStore } from '../shared/auth-store.js';
 import { useRemoveBootSplash } from './boot-splash.js';
 import { prefetchTasksBoard } from '../features/tasks/api/tasks-board-prefetch.js';
+import { prefetchReportsWorkspace } from '../features/reports/api/reports-prefetch.js';
 import { queryClient } from '../shared/lib/query-client.js';
 import { browserAllowsWarmup } from './shell/module-warmup.js';
 
@@ -238,9 +239,16 @@ const companyKbPageRoute = createRoute({
 
 // Единый родительский маршрут `/reports` (#1466): сплит-окно для Общих/Личных/Шаблонов
 // и полноширинная матрица прав на `/reports/access` (`isSplitWindowPath`).
+// Loader прогревает деревья вкладок и первые отчёты заранее при наведении (`defaultPreload: 'intent'`).
 const reportsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/reports',
+  loader: () => {
+    const activeModules = useAuthStore.getState().user?.modules;
+    if (browserAllowsWarmup() && isModuleEnabledFor('reports', 'reports', activeModules)) {
+      void prefetchReportsWorkspace(queryClient).catch(() => undefined);
+    }
+  },
   component: ReportsPage,
 });
 const reportsIndexRoute = createRoute({

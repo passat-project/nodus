@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { FilePlus2, Sparkles } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { FilePlus2, Search, Sparkles } from 'lucide-react';
 import {
   ui,
   type CreateReportBody,
@@ -43,8 +43,10 @@ interface ReportCreateDialogProps {
 
 /**
  * Диалог создания отчёта / шаблона (#1466):
- * выбор пустого полотна или готового шаблона из галереи, название, папка,
- * рамка данных (`company` / `portfolio` / `project`) и видимость для `shared`.
+ * - статичный габарит окна (`Δh = 0px`): при загрузке шаблонов и при 20+ шаблонах форма
+ *   (название, описание, рамка, папка) и футер всегда остаются на месте без скачков высоты;
+ * - «Пустой отчёт» закреплён сверху, а галерея шаблонов живёт в выделенной прокручиваемой
+ *   области фиксированной высоты с быстрым поиском по названию и описанию.
  */
 export function ReportCreateDialog({
   open,
@@ -59,6 +61,7 @@ export function ReportCreateDialog({
 }: ReportCreateDialogProps) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [templateSearch, setTemplateSearch] = useState('');
   const [sourceTemplateId, setSourceTemplateId] = useState<string | null>(initialTemplateId);
   const [scopeKind, setScopeKind] = useState<ReportScopeKind>('company');
   const [folderId, setFolderId] = useState<string | null>(initialFolderId);
@@ -71,6 +74,7 @@ export function ReportCreateDialog({
     wasOpenRef.current = open;
     if (!justOpened) return;
     titleDirtyRef.current = false;
+    setTemplateSearch('');
     setFolderId(initialFolderId);
     setSourceTemplateId(initialTemplateId);
     const tpl = initialTemplateId ? templates.find((t) => t.id === initialTemplateId) : null;
@@ -90,11 +94,23 @@ export function ReportCreateDialog({
     setScopeKind(tpl.scopeKind);
   }, [initialTemplateId, open, templates]);
 
+  const filteredTemplates = useMemo(() => {
+    const q = templateSearch.trim().toLowerCase();
+    if (!q) return templates;
+    return templates.filter(
+      (tpl) =>
+        tpl.title.toLowerCase().includes(q) || (tpl.description ?? '').toLowerCase().includes(q),
+    );
+  }, [templateSearch, templates]);
+
   const trimmedTitle = title.trim();
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[85vh] flex-col gap-4 sm:max-w-2xl">
+      <DialogContent
+        onInteractOutside={(e) => e.preventDefault()}
+        className="flex max-h-[85vh] flex-col gap-4 sm:max-w-2xl"
+      >
         <DialogHeader>
           <DialogTitle>{ui.reports.dialogs.createTitle}</DialogTitle>
         </DialogHeader>
@@ -116,67 +132,89 @@ export function ReportCreateDialog({
           }}
           className="flex min-h-0 flex-1 flex-col gap-4"
         >
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
-            {/* Выбор основы: пустой или шаблон */}
-            <div className="space-y-2">
+          {/* Выбор основы: фиксированный по высоте блок с поиском и скроллом, рассчитанный на 20+ шаблонов */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
               <div className="text-label font-semibold tracking-[0.06em] uppercase text-muted-foreground">
                 {ui.reports.dialogs.createFromTemplate}
               </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSourceTemplateId(null);
-                  }}
-                  className={cn(
-                    'flex items-start gap-2.5 rounded-xl border p-3 text-left transition-colors',
-                    sourceTemplateId === null
-                      ? 'border-primary bg-primary/8'
-                      : 'border-border bg-muted/30 hover:bg-accent/50',
-                  )}
-                >
-                  <FilePlus2 className="mt-0.5 size-4 shrink-0 text-primary" />
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-foreground">
-                      {ui.reports.dialogs.blankReport}
-                    </div>
-                    <div className="text-xs text-muted-foreground">
-                      {ui.reports.dialogs.blankReportHint}
-                    </div>
-                  </div>
-                </button>
-                {templates.map((tpl) => (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    onClick={() => {
-                      setSourceTemplateId(tpl.id);
-                      if (!title.trim()) setTitle(tpl.title);
-                      setScopeKind(tpl.scopeKind);
-                    }}
-                    className={cn(
-                      'flex items-start gap-2.5 rounded-xl border p-3 text-left transition-colors',
-                      sourceTemplateId === tpl.id
-                        ? 'border-primary bg-primary/8'
-                        : 'border-border bg-muted/30 hover:bg-accent/50',
-                    )}
-                  >
-                    <Sparkles className="mt-0.5 size-4 shrink-0 text-primary" />
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-medium text-foreground">
-                        {tpl.title}
-                      </div>
-                      {tpl.description ? (
-                        <div className="line-clamp-2 text-xs text-muted-foreground">
-                          {tpl.description}
-                        </div>
-                      ) : null}
-                    </div>
-                  </button>
-                ))}
-              </div>
+              {templates.length > 4 ? (
+                <div className="relative w-52">
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={templateSearch}
+                    onChange={(e) => setTemplateSearch(e.target.value)}
+                    placeholder={ui.reports.dialogs.templateSearchPlaceholder}
+                    className="h-7 pl-8 text-xs"
+                  />
+                </div>
+              ) : null}
             </div>
 
+            <button
+              type="button"
+              onClick={() => setSourceTemplateId(null)}
+              className={cn(
+                'flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors',
+                sourceTemplateId === null
+                  ? 'border-primary bg-primary/8'
+                  : 'border-border bg-muted/25 hover:bg-accent/50',
+              )}
+            >
+              <FilePlus2 className="size-4 shrink-0 text-primary" />
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-medium text-foreground">
+                  {ui.reports.dialogs.blankReport}
+                </div>
+                <div className="truncate text-xs text-muted-foreground">
+                  {ui.reports.dialogs.blankReportHint}
+                </div>
+              </div>
+            </button>
+
+            {/* Фиксированная высота контейнера исключает прыжок диалога при загрузке и вмещает 20+ шаблонов */}
+            <div className="h-40 overflow-y-auto rounded-xl border border-border/80 bg-muted/20 p-2">
+              {filteredTemplates.length === 0 ? (
+                <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+                  {ui.reports.dialogs.templateSearchEmpty}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {filteredTemplates.map((tpl) => (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => {
+                        setSourceTemplateId(tpl.id);
+                        if (!title.trim()) setTitle(tpl.title);
+                        setScopeKind(tpl.scopeKind);
+                      }}
+                      className={cn(
+                        'flex items-start gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors',
+                        sourceTemplateId === tpl.id
+                          ? 'border-primary bg-primary/8'
+                          : 'border-border/80 bg-card hover:bg-accent/50',
+                      )}
+                    >
+                      <Sparkles className="mt-0.5 size-4 shrink-0 text-primary" />
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium text-foreground">
+                          {tpl.title}
+                        </div>
+                        {tpl.description ? (
+                          <div className="line-clamp-2 text-xs text-muted-foreground">
+                            {tpl.description}
+                          </div>
+                        ) : null}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="space-y-3">
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-muted-foreground">
                 {ui.reports.dialogs.fieldTitle}
@@ -246,7 +284,7 @@ export function ReportCreateDialog({
             </div>
 
             {section === 'shared' ? (
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2.5">
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2">
                 <span className="text-xs font-medium text-foreground">
                   {ui.reports.dialogs.fieldVisibleToAll}
                 </span>

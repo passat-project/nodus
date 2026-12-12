@@ -1,4 +1,4 @@
-import { useLocation } from '@tanstack/react-router';
+import { useRouterState } from '@tanstack/react-router';
 
 import { ReportsAccessPage } from '../features/reports/pages/reports-access-page.js';
 import { ReportsWorkspacePage } from '../features/reports/pages/reports-workspace-page.js';
@@ -11,13 +11,22 @@ import { NotFoundScreen } from './shell/system-screens.js';
  * проверяет фичефлаг `reports` (I10 → `NotFoundScreen` при выключенном модуле) и
  * маршрутизирует вкладки `Общие`, `Мои отчёты`, `Шаблоны` и `Права доступа` без
  * размонтирования рабочего дерева при переключении отчётов.
+ *
+ * КРИТИЧНО: при асинхронном уходе на другой раздел портала (`/projects`, `/tasks`, `/automation`)
+ * TanStack Router обновляет `location.pathname` ДО размонтирования уходящего роута — поэтому
+ * любой путь вне `/reports/*` обязан возвращать `null`, не запуская автовыбор отчёта.
  */
 export function ReportsRoute() {
-  const pathname = useLocation({ select: (l) => l.pathname });
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
   const modules = useAuthStore((s) => s.user?.modules);
 
   if (!reportsAvailableForModules(modules)) {
     return <NotFoundScreen />;
+  }
+
+  // Жёсткий guard префикса: при уходе в другой модуль не парсим чужой путь как `/reports/shared`.
+  if (pathname !== '/reports' && !pathname.startsWith('/reports/')) {
+    return null;
   }
 
   if (pathname === '/reports/access' || pathname.startsWith('/reports/access/')) {
@@ -34,5 +43,9 @@ export function ReportsRoute() {
   if (sub === 'templates') {
     return <ReportsWorkspacePage section="templates" selectedReportId={reportId} />;
   }
-  return <ReportsWorkspacePage section="shared" selectedReportId={reportId} />;
+  if (sub === 'shared') {
+    return <ReportsWorkspacePage section="shared" selectedReportId={reportId} />;
+  }
+  // Корень `/reports` редиректится в `reportsIndexRoute.beforeLoad` на `/reports/shared`.
+  return null;
 }

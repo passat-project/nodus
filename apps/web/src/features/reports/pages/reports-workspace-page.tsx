@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { BarChart3, Building2, ChevronDown, Folder, Plus } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -28,16 +29,29 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
   const ws = useReportWorkspaceActions(section, selectedReportId);
   const { report, dialogs } = ws;
 
+  // Скелетон только на холодном старте при задержке > 280 мс (без вспышки на быстрых переходах, nodus-ui-style).
+  const isColdLoading = Boolean(ws.effectiveReportId) && !report && ws.detailQuery.isPending;
+  const [showColdSkeleton, setShowColdSkeleton] = useState(false);
+  useEffect(() => {
+    if (!isColdLoading) {
+      setShowColdSkeleton(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowColdSkeleton(true), 280);
+    return () => clearTimeout(timer);
+  }, [isColdLoading]);
+
   return (
     <div className="flex h-full min-h-0 w-full flex-1 overflow-hidden">
       <ReportTreePane
         section={section}
         tree={ws.treeQuery.data}
-        loading={ws.treeQuery.isPending}
+        loading={ws.treeQuery.isPending && !ws.treeQuery.data}
         selectedReportId={ws.effectiveReportId}
         canCreateReport={ws.canCreateReport}
         canCreateFolder={ws.canCreateFolder}
         onSelectReport={(id) => ws.navigateToReport(section, id)}
+        onPrefetchReport={ws.prefetchReport}
         onCreateReport={(folderId) => ws.openCreateModal(folderId ?? null, null)}
         onCreateFolder={(parentId) =>
           dialogs.setNameDialog({ kind: 'create_folder', parentId: parentId ?? null })
@@ -53,7 +67,7 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
       />
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
-        {!ws.effectiveReportId ? (
+        {!ws.effectiveReportId && !ws.treeQuery.isPending && !ws.treeQuery.isPlaceholderData ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
             <span className="flex size-12 items-center justify-center rounded-xl border border-border bg-card text-primary">
               <BarChart3 className="size-6" />
@@ -73,15 +87,20 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
               </Button>
             ) : null}
           </div>
-        ) : ws.detailQuery.isPending ? (
-          <div className="flex-1 space-y-4 p-6">
-            <div className="h-10 w-64 animate-pulse rounded-lg bg-muted" />
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
-              {[0, 1, 2, 3].map((i) => (
-                <div key={i} className="node-panel h-28 animate-pulse bg-muted/50" />
-              ))}
+        ) : !report &&
+          (ws.detailQuery.isPending || ws.treeQuery.isPending || ws.treeQuery.isPlaceholderData) ? (
+          showColdSkeleton ? (
+            <div className="flex-1 space-y-4 p-6">
+              <div className="h-10 w-64 animate-pulse rounded-lg bg-muted" />
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="node-panel h-28 animate-pulse bg-muted/50" />
+                ))}
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="flex-1" />
+          )
         ) : ws.detailQuery.isError || !report ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
             <p className="text-sm text-muted-foreground">{ui.reports.labels.notFoundOrDenied}</p>

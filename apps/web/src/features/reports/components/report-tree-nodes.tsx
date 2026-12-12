@@ -37,6 +37,7 @@ export interface ReportTreeNodeActions {
   canCreateReport: boolean;
   canCreateFolder: boolean;
   onSelectReport: (id: string) => void;
+  onPrefetchReport?: (id: string) => void;
   onToggleFavorite: (report: ReportSummary) => void;
   onDuplicateReport: (report: ReportSummary) => void;
   onRenameReport: (report: ReportSummary) => void;
@@ -83,6 +84,8 @@ export function ReportTreeRow({
       <button
         type="button"
         onClick={() => actions.onSelectReport(report.id)}
+        onMouseEnter={() => actions.onPrefetchReport?.(report.id)}
+        onFocus={() => actions.onPrefetchReport?.(report.id)}
         title={report.title}
         className="flex min-w-0 flex-1 items-center gap-2 text-left"
       >
@@ -105,7 +108,7 @@ export function ReportTreeRow({
               <MoreHorizontal className="size-4" />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
+          <DropdownMenuContent align="end" className="w-auto min-w-48">
             <DropdownMenuItem onSelect={() => actions.onToggleFavorite(report)}>
               <Star className="mr-2 size-4" />
               {report.isFavorite ? ui.reports.tree.removeFavorite : ui.reports.tree.addFavorite}
@@ -221,7 +224,7 @@ export function ReportTreeFolderBranch({
                       <MoreHorizontal className="size-4" />
                     </button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
+                  <DropdownMenuContent align="end" className="w-auto min-w-48">
                     {actions.canCreateReport ? (
                       <DropdownMenuItem onSelect={() => actions.onCreateReport(folder.id)}>
                         <Plus className="mr-2 size-4" />

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   CreateReportBody,
   CreateReportFolderBody,
@@ -33,12 +33,13 @@ import {
   updateReportShares,
 } from './reports-api.js';
 
-/** Дерево папок и отчётов для вкладки (`shared` | `personal` | `templates`). */
+/** Дерево папок и отчётов для вкладки (`shared` | `personal` | `templates`); `keepPreviousData` исключает мерцание при смене вкладок. */
 export function useReportTree(section: ReportSection, enabled = true) {
   return useQuery({
     queryKey: reportKeys.tree(section),
     queryFn: ({ signal }) => fetchReportTree(section, signal),
     enabled,
+    placeholderData: keepPreviousData,
     staleTime: 30_000,
   });
 }
@@ -52,16 +53,18 @@ export function useReportsList(
     queryKey: reportKeys.list(params),
     queryFn: ({ signal }) => fetchReportsList(params, signal),
     enabled,
+    placeholderData: keepPreviousData,
     staleTime: 30_000,
   });
 }
 
-/** Детальный отчёт с документом полотна и вычисленными правами. */
+/** Детальный отчёт с документом полотна и вычисленными правами; `keepPreviousData` удерживает экран плавным без скелетона при переключении отчётов. */
 export function useReportDetail(id: string | undefined) {
   return useQuery({
     queryKey: reportKeys.detail(id ?? ''),
     queryFn: ({ signal }) => fetchReportDetail(id!, signal),
     enabled: Boolean(id),
+    placeholderData: keepPreviousData,
     staleTime: 30_000,
   });
 }

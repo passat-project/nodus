@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from '@tanstack/react-router';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import {
   Permission,
@@ -27,6 +28,7 @@ import {
   useUpdateReportFolder,
   useUpdateReportMeta,
 } from '../api/reports-queries.js';
+import { prefetchReportDetail } from '../api/reports-prefetch.js';
 import { useReportCanvasRuntime, useReportPreviewScope } from './use-report-preview-scope.js';
 
 const SECTION_PATH: Record<'shared' | 'personal' | 'templates', string> = {
@@ -47,6 +49,8 @@ export function useReportWorkspaceActions(
   selectedReportId: string | undefined,
 ) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const currentPathname = useRouterState({ select: (s) => s.location.pathname });
   const permissions = useAuthStore((s) => s.user?.permissions);
   const canManageShared =
     (permissions?.includes(Permission.REPORTS_MANAGE_SHARED) ?? false) ||
@@ -84,12 +88,20 @@ export function useReportWorkspaceActions(
     }
     return [...map.values()];
   }, [treeQuery.data]);
-  const effectiveReportId = selectedReportId ?? allTreeReports[0]?.id;
+  const effectiveReportId =
+    selectedReportId ?? (!treeQuery.isPlaceholderData ? allTreeReports[0]?.id : undefined);
 
   const detailQuery = useReportDetail(effectiveReportId);
   const report = detailQuery.data;
   const sourcesQuery = useReportSources(Boolean(report?.canEdit));
   const builderSchemaQuery = useBuilderSchema(Boolean(report?.canEdit));
+
+  const prefetchReport = useCallback(
+    (id: string) => {
+      void prefetchReportDetail(queryClient, id);
+    },
+    [queryClient],
+  );
 
   const createReportMut = useCreateReport();
   const updateReportMut = useUpdateReportMeta();
@@ -100,20 +112,29 @@ export function useReportWorkspaceActions(
   const deleteFolderMut = useDeleteReportFolder();
   const favoriteMut = useToggleReportFavorite();
 
-  const navigateToReport = (
-    targetSection: 'shared' | 'personal' | 'templates',
-    id?: string,
-    replace = false,
-  ) => {
-    const base = SECTION_PATH[targetSection];
-    void navigate({ to: (id ? `${base}/${id}` : base) as never, replace });
-  };
+  const firstReportId = allTreeReports[0]?.id;
+  const navigateToReport = useCallback(
+    (targetSection: 'shared' | 'personal' | 'templates', id?: string, replace = false) => {
+      const base = SECTION_PATH[targetSection];
+      void navigate({ to: (id ? `${base}/${id}` : base) as never, replace });
+    },
+    [navigate],
+  );
   useEffect(() => {
-    if (!selectedReportId && allTreeReports[0]) {
-      navigateToReport(section, allTreeReports[0].id, true);
+    // Авторедирект срабатывает ТОЛЬКО на точном корне текущей вкладки и на свежих данных секции —
+    // исключает перехват ухода пользователя на другой раздел портала (урок #1466).
+    const onSectionRoot = currentPathname === SECTION_PATH[section];
+    if (onSectionRoot && !selectedReportId && !treeQuery.isPlaceholderData && firstReportId) {
+      navigateToReport(section, firstReportId, true);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- авторедирект на первый отчёт вкладки (с replace, без ловушки «Назад»)
-  }, [section, selectedReportId, allTreeReports[0]?.id]);
+  }, [
+    currentPathname,
+    firstReportId,
+    navigateToReport,
+    section,
+    selectedReportId,
+    treeQuery.isPlaceholderData,
+  ]);
 
   const {
     needsProjectPicker,
@@ -245,6 +266,7 @@ export function useReportWorkspaceActions(
     previewPortfolioId,
     setPreviewPortfolioId,
     createFolders,
+    prefetchReport,
     navigateToReport,
     saveDocument: (id: string, body: SaveDashboardBody) => saveDocMut.mutateAsync({ id, body }),
     toggleFavorite: async (id: string, isFavorite: boolean) => {
