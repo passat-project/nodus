@@ -6,6 +6,7 @@ import type {
   StorageFileUsageRecord,
   StorageUsageContributor,
 } from '../../core/ports/storage-usage.port.js';
+import { mergeStorageUsage } from '../../core/ports/storage-usage.registry.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
 
@@ -56,9 +57,12 @@ export class ReportsStorageUsageContributor implements StorageUsageContributor {
       WHERE rf.file_id = ANY(${fileIds}::uuid[])
     `);
 
-    const secretProjects = await this.resolveSecretProjectIds(rows);
+    const secretProjects = await this.resolveSecretProjectIds(rows, tx);
     for (const row of rows) {
-      map.set(row.fileId, this.toUsageRecord(row, secretProjects));
+      const rec = this.toUsageRecord(row, secretProjects);
+      // При привязке одного файла к нескольким отчётам (например personal + shared)
+      // сводим детерминированно с сохранением `confidential: true` по OR.
+      map.set(rec.fileId, mergeStorageUsage(map.get(rec.fileId), rec));
     }
     return map;
   }
@@ -81,8 +85,11 @@ export class ReportsStorageUsageContributor implements StorageUsageContributor {
     return rows.map((row) => this.toUsageRecord(row, secretProjects));
   }
 
-  /** Определяет, какие `projectId` из выборки являются секретными (fail-closed без `projectReader`). */
-  private async resolveSecretProjectIds(rows: readonly ReportFileUsageRow[]): Promise<Set<string>> {
+  /** Определяет, какие `projectId` из выборки являются секретными (fail-closed, без расчёта формул и с пробросом `tx`). */
+  private async resolveSecretProjectIds(
+    rows: readonly ReportFileUsageRow[],
+    tx?: TransactionClient,
+  ): Promise<Set<string>> {
     const projectIds = [
       ...new Set(
         rows
@@ -95,13 +102,9 @@ export class ReportsStorageUsageContributor implements StorageUsageContributor {
       // Fail-closed: без read-порта проектов считаем все проектные отчёты секретными.
       return new Set(projectIds);
     }
-    // Проверяем открытость проектов от имени обезличенного субъекта без `project.view_secret`.
-    const openRefs = await this.projectReader.refsFor(
-      { id: '00000000-0000-0000-0000-000000000000', permissions: [] },
-      projectIds,
-    );
-    const openSet = new Set(openRefs.map((p) => p.id));
-    return new Set(projectIds.filter((id) => !openSet.has(id)));
+    // Лёгкий батчевый запрос видимости проектов внутри текущей транзакции (без `refsFor` и формул).
+    const states = await this.projectReader.knowledgeStates(projectIds, tx);
+    return new Set(projectIds.filter((id) => states.get(id)?.visibility !== 'open'));
   }
 
   /** Преобразует строку `report_files` в запись принадлежности «Хранилища» с учётом приватности. */

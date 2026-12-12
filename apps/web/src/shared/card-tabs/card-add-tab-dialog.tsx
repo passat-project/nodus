@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Plus, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -18,6 +19,7 @@ import {
 } from '@nodus/ui/components/dialog';
 
 import { api } from '../api-client.js';
+import { reportKeys } from '../api/reports-keys.js';
 import { useRegistries } from '../registries/api/registries-api.js';
 import { useCatalogSavedViews } from '../views/list-ext/saved-views-api.js';
 import { CardTabSourceFields, useCardTabDraft } from './card-tab-source-fields.js';
@@ -49,6 +51,7 @@ export function CardAddTabDialog({
   canCreateProjectReport?: boolean;
   onAdd: (tab: PinnedCardTab) => void;
 }) {
+  const queryClient = useQueryClient();
   const [creatingOwn, setCreatingOwn] = useState(false);
   const projectId = host.hostKind === 'project' ? host.recordId : undefined;
   const isReportOnly = onlySources?.length === 1 && onlySources[0] === 'report';
@@ -98,6 +101,9 @@ export function CardAddTabDialog({
           ...(selectedTemplate ? { sourceReportId: selectedTemplate.id } : {}),
         },
       });
+      // Синхронно прогреваем кэш нового проектного отчёта и обновляем списки вкладок без F5.
+      queryClient.setQueryData(reportKeys.detail(created.id), created);
+      void queryClient.invalidateQueries({ queryKey: reportKeys.lists() });
       onAdd({
         id: `my-${crypto.randomUUID()}`,
         title: created.title,

@@ -183,10 +183,12 @@ export interface ProjectReader {
   /** Видимые актору проекты указанного портфеля (#465: фильтр журнала писем по портфелю). */
   visibleProjectIdsInPortfolio?(actor: ProjectActor, portfolioId: string): Promise<string[]>;
 
-  /** Состояние проектов для модуля «База знаний» без row lock (#1208):
-   *  видимость, статус (заморозка архива) и название. Пустая Map при выключенном `projects`. */
+  /** Состояние проектов для модулей «База знаний» и «Отчёты» без row lock (#1208, #1466):
+   *  видимость, статус (заморозка архива) и название. Поддерживает `tx` для вызовов
+   *  внутри интерактивных транзакций. Пустая Map при выключенном `projects`. */
   knowledgeStates(
     projectIds: readonly string[],
+    tx?: TransactionClient,
   ): Promise<Map<string, { status: string; visibility: 'open' | 'secret'; name: string }>>;
 
   /** Активен ли тип проекта с указанным id (для проверки доступа к `type_default` спискам типа проекта, #638/#469). */

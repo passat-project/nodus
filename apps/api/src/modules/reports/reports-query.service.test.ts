@@ -146,6 +146,7 @@ describe('ReportsQueryService: дерево, списки, scopeContext, drilldo
     const projectReader = {
       refsFor: vi.fn().mockResolvedValue([{ id: PROJECT_ID, name: 'Проект' }]),
       projectTaskRights: vi.fn().mockResolvedValue({ supervisor: true }),
+      rolesIn: vi.fn().mockResolvedValue({ [PROJECT_ID]: ['manager'] }),
     };
     const access = new ReportsAccessService(roles as never, org as never, projectReader as never);
     const media = new ReportsMediaService(
@@ -210,6 +211,9 @@ describe('ReportsQueryService: дерево, списки, scopeContext, drilldo
 
     const listed = await q.list({ section: 'project' }, OWNER);
     expect(listed.items).toHaveLength(1);
+    expect(listed.items[0]?.canEdit).toBe(true);
+    // preloadProjectAccess должен использовать батчевый rolesIn вместо N+1 projectTaskRights.
+    expect(projectReader.rolesIn).toHaveBeenCalledWith(OWNER.id, [PROJECT_ID]);
     expect(await q.getDetail(REPORT_ID, OWNER)).toMatchObject({ id: REPORT_ID, revision: 2 });
   });
 });

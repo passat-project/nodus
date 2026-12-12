@@ -203,4 +203,34 @@ describe('RegistriesDashboardProvider (#1466)', () => {
     expect(regs[0]?.id).toBe(REG_A);
     expect(regs[0]?.name).toBe('Реестр замечаний');
   });
+
+  it('при >20 видимых реестрах без registryId ограничивает и SQL-выборку, и контекстный RLS одним множеством targetRegIds (I8)', async () => {
+    const manyRegs = Array.from({ length: 25 }, (_, i) => ({
+      id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
+      name: `Реестр ${i + 1}`,
+    }));
+    const { provider, txQueries, access } = makeProvider({ visibleRegs: manyRegs });
+    const q: WidgetQueryBody = {
+      kind: 'kpi',
+      source: 'registries',
+      metric: 'tasks_overdue',
+      period: '30d',
+      builderQuery: {
+        entity: 'registry_rows',
+        measures: [{ fn: 'count' }],
+        where: [],
+        sortBy: 'value_desc',
+        limit: 10,
+      },
+    };
+    const res = await provider.executeBuilderQuery(q, REG_USER);
+    expect(res.status).toBe('ok');
+    expect(access.resolveVisibilityFilter).toHaveBeenCalledTimes(20);
+    const serializedValues = JSON.stringify(txQueries[0]?.values ?? []);
+    // Первые 20 реестров попадают в SQL, а 21..25 не могут утечь в обход контекстного RLS.
+    expect(serializedValues).toContain(manyRegs[0]!.id);
+    expect(serializedValues).toContain(manyRegs[19]!.id);
+    expect(serializedValues).not.toContain(manyRegs[20]!.id);
+    expect(serializedValues).not.toContain(manyRegs[24]!.id);
+  });
 });

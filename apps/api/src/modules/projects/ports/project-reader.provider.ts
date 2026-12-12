@@ -457,14 +457,16 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
   }
 
   /**
-   * Состояние проектов для модуля «База знаний» (#1208): статус, видимость и название
-   * без row lock. При выключенном флаге `projects` возвращает пустую Map (I10).
+   * Состояние проектов для модулей «База знаний» и «Отчёты» (#1208, #1466): статус,
+   * видимость и название без row lock; поддерживает `tx`. При выключенном флаге `projects`
+   * возвращает пустую Map (I10).
    */
   async knowledgeStates(
     projectIds: readonly string[],
+    tx?: TransactionClient,
   ): Promise<Map<string, { status: string; visibility: 'open' | 'secret'; name: string }>> {
     if (projectIds.length === 0 || !(await this.enabled())) return new Map();
-    const rows = await this.projects.knowledgeStatesByIds(projectIds);
+    const rows = await this.projects.knowledgeStatesByIds(projectIds, tx);
     return new Map(
       rows.map((row) => [
         row.id,

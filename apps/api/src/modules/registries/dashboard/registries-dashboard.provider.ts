@@ -128,25 +128,27 @@ export class RegistriesDashboardProvider implements DashboardSourceProvider {
     query: WidgetQueryBody,
   ): Promise<Prisma.Sql[]> {
     if (visibleIds.length === 0) return [Prisma.sql`false`];
-    const parts: Prisma.Sql[] = [
-      Prisma.sql`r."archived_at" IS NULL`,
-      Prisma.sql`rr."registry_id" = ANY(${[...visibleIds]}::uuid[])`,
-    ];
     const bq =
       query.kind === 'pivot' || query.kind === 'table'
         ? query.builderQuery
         : 'builderQuery' in query
           ? query.builderQuery
           : undefined;
-    if (bq?.registryId) {
-      if (!visibleIds.includes(bq.registryId)) return [Prisma.sql`false`];
-      parts.push(Prisma.sql`rr."registry_id" = ${bq.registryId}::uuid`);
+    if (bq?.registryId && !visibleIds.includes(bq.registryId)) {
+      return [Prisma.sql`false`];
     }
 
-    // Контекстный RLS строк реестра (секретные проекты, скрытые задачи/письма/папки, I8).
-    // Для сводки без registryId ограничиваем проход первыми 20 видимыми реестрами батчами по 5,
-    // и всегда берём fresh: true против stale-кэша видимости после отзыва прав.
+    // Единое множество реестров для SQL-фильтра и контекстного RLS (I8):
+    // для сводки без registryId ограничиваем и выборку, и проверку первыми 20 видимыми
+    // реестрами, чтобы ни одна строка из 21..N не прошла без контекстной фильтрации.
     const targetRegIds = bq?.registryId ? [bq.registryId] : visibleIds.slice(0, 20);
+    const parts: Prisma.Sql[] = [
+      Prisma.sql`r."archived_at" IS NULL`,
+      Prisma.sql`rr."registry_id" = ANY(${targetRegIds}::uuid[])`,
+    ];
+
+    // Контекстный RLS строк реестра (секретные проекты, скрытые задачи/письма/папки, I8):
+    // проверяем батчами по 5 с fresh: true против stale-кэша видимости после отзыва прав.
     const visFilters = [];
     for (let i = 0; i < targetRegIds.length; i += 5) {
       const batch = targetRegIds.slice(i, i + 5);

@@ -92,4 +92,79 @@ describe('ReportsStorageUsageContributor', () => {
     expect(all).toHaveLength(4);
     expect(all[1]?.source).toBe('report');
   });
+
+  it('пробрасывает tx в knowledgeStates, различает open/secret проекты и объединяет confidential через mergeStorageUsage', async () => {
+    const sharedFileId = '99999999-9999-4999-8999-999999999999';
+    const openProjId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
+    const secretProjId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2';
+    const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([
+        {
+          fileId: sharedFileId,
+          ownerScope: 'report',
+          ownerId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1',
+          title: 'Личный дубликат',
+          section: 'personal',
+          projectId: null,
+        },
+        {
+          fileId: sharedFileId,
+          ownerScope: 'report',
+          ownerId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2',
+          title: 'Общий дубликат',
+          section: 'shared',
+          projectId: null,
+        },
+        {
+          fileId: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1',
+          ownerScope: 'report',
+          ownerId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3',
+          title: 'Отчёт открытого проекта',
+          section: 'project',
+          projectId: openProjId,
+        },
+        {
+          fileId: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc2',
+          ownerScope: 'report',
+          ownerId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4',
+          title: 'Отчёт секретного проекта',
+          section: 'project',
+          projectId: secretProjId,
+        },
+      ]),
+    };
+    const knowledgeStates = vi.fn().mockResolvedValue(
+      new Map([
+        [openProjId, { status: 'active', visibility: 'open', name: 'Открытый' }],
+        [secretProjId, { status: 'active', visibility: 'secret', name: 'Секретный' }],
+      ]),
+    );
+    const contributor = new ReportsStorageUsageContributor(
+      { $queryRaw: vi.fn() } as never,
+      { knowledgeStates } as never,
+    );
+
+    const inspected = await contributor.inspectFileIds(
+      [
+        sharedFileId,
+        'cccccccc-cccc-4ccc-8ccc-ccccccccccc1',
+        'cccccccc-cccc-4ccc-8ccc-ccccccccccc2',
+      ],
+      tx as never,
+    );
+
+    expect(knowledgeStates).toHaveBeenCalledWith([openProjId, secretProjId], tx);
+    // При привязке файла одновременно к personal и shared флаг confidential обязан остаться true.
+    expect(inspected.get(sharedFileId)?.confidential).toBe(true);
+    expect(inspected.get('cccccccc-cccc-4ccc-8ccc-ccccccccccc1')).toMatchObject({
+      contextId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3',
+      contextLabel: 'Отчёт открытого проекта',
+      confidential: false,
+    });
+    expect(inspected.get('cccccccc-cccc-4ccc-8ccc-ccccccccccc2')).toMatchObject({
+      contextId: null,
+      contextLabel: 'Проектный отчёт',
+      confidential: true,
+    });
+  });
 });

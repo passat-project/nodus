@@ -105,12 +105,15 @@ export class ReportsAccessService {
     const visibleProjectIds = new Set(refs.map((r) => r.id));
     const supervisorProjectIds = new Set<string>();
     if (!subjects.permissions.includes(Permission.PROJECT_MANAGE) && visibleProjectIds.size > 0) {
-      await Promise.all(
-        [...visibleProjectIds].map(async (pid) => {
-          const rights = await this.projectReader!.projectTaskRights(subjects.userId, pid);
-          if (rights.supervisor) supervisorProjectIds.add(pid);
-        }),
-      );
+      // Один батчевый запрос вместо N+1 `projectTaskRights` по каждому проекту.
+      const rolesByProject = await this.projectReader.rolesIn(subjects.userId, [
+        ...visibleProjectIds,
+      ]);
+      for (const [pid, roleList] of Object.entries(rolesByProject)) {
+        if (roleList.includes('manager') || roleList.includes('assistant')) {
+          supervisorProjectIds.add(pid);
+        }
+      }
     }
     return { visibleProjectIds, supervisorProjectIds };
   }

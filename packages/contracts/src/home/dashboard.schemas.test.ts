@@ -177,6 +177,28 @@ describe('dashboard.schemas (#1201)', () => {
         filters: { taskStatus: 'hacked' },
       }).success,
     ).toBe(false);
+
+    // customFilters ограничен 16 ключами (защита от раздувания payload/SQL).
+    const okCustom = Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`k${i}`, 'v']));
+    const tooManyCustom = Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`k${i}`, 'v']));
+    expect(
+      widgetQueryBodySchema.safeParse({
+        kind: 'kpi',
+        source: 'tasks',
+        metric: 'tasks_active',
+        period: '30d',
+        filters: { customFilters: okCustom },
+      }).success,
+    ).toBe(true);
+    expect(
+      widgetQueryBodySchema.safeParse({
+        kind: 'kpi',
+        source: 'tasks',
+        metric: 'tasks_active',
+        period: '30d',
+        filters: { customFilters: tooManyCustom },
+      }).success,
+    ).toBe(false);
   });
 
   it('DASHBOARD_METRIC_CATALOG не содержит дубликатов метрик', () => {

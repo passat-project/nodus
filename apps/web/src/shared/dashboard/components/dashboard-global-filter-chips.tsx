@@ -25,28 +25,29 @@ interface FilterOption {
   readonly label: string;
 }
 
+/** Статические списки вариантов глобальных фильтров из централизованного i18n-словаря (I15). */
 const STATIC_OPTIONS: Partial<Record<string, readonly FilterOption[]>> = {
   projectStatus: [
-    { value: 'active', label: 'В работе' },
-    { value: 'completed', label: 'Завершены' },
-    { value: 'archived', label: 'В архиве' },
+    { value: 'active', label: ui.projects.status.active },
+    { value: 'completed', label: ui.projects.status.completed },
+    { value: 'archived', label: ui.projects.status.archived },
   ],
   taskStatus: [
-    { value: 'backlog', label: 'Ожидает' },
-    { value: 'active', label: 'В работе' },
-    { value: 'paused', label: 'На паузе' },
-    { value: 'done', label: 'Готово' },
-    { value: 'closed', label: 'Закрыто' },
+    { value: 'backlog', label: ui.tasks.stageStates.backlog },
+    { value: 'active', label: ui.tasks.stageStates.active },
+    { value: 'paused', label: ui.tasks.stageStates.paused },
+    { value: 'done', label: ui.tasks.stageStates.done },
+    { value: 'closed', label: ui.tasks.stageStates.closed },
   ],
   taskPriority: [
-    { value: 'low', label: 'Низкий' },
-    { value: 'normal', label: 'Обычный' },
-    { value: 'high', label: 'Высокий' },
-    { value: 'urgent', label: 'Срочный' },
+    { value: 'low', label: ui.tasks.priority.low },
+    { value: 'normal', label: ui.tasks.priority.normal },
+    { value: 'high', label: ui.tasks.priority.high },
+    { value: 'urgent', label: ui.tasks.priority.urgent },
   ],
   letterDirection: [
-    { value: 'incoming', label: 'Входящие' },
-    { value: 'outgoing', label: 'Исходящие' },
+    { value: 'incoming', label: ui.letters.tabs.incoming },
+    { value: 'outgoing', label: ui.letters.tabs.outgoing },
   ],
   absenceType: Object.keys(ABSENCE_TYPES).map((key) => ({
     value: key,
