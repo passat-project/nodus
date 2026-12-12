@@ -25,7 +25,7 @@ import { DayBubble } from './day-bubble.js';
 import { FeedDropzone } from './feed-dropzone.js';
 import { FeedScrollerButton } from './feed-scroller-button.js';
 import { FeedPositionAnchor, useFeedPositionMemory } from './feed-position.js';
-import { buildMessageRuns } from './message-groups.js';
+import { useSystemLogCollapse } from './system-log-collapse.js';
 import type { OpenAnchorDecision } from './open-anchor.js';
 import { PinBar } from './pin-bar.js';
 import { ScrollEndResponder } from './scroll-end-responder.js';
@@ -209,7 +209,6 @@ function ConversationFeed({
   // не фильтруется, выдача и прыжки — в панели (#171 ревизия 04.10, раунд 3).
   const rawItems = data?.items;
   const items = useMemo(() => rawItems ?? [], [rawItems]);
-  const runs = useMemo(() => buildMessageRuns(items, me?.id), [items, me?.id]);
   const selection = useFeedSelection(scope, items, me?.id);
   // Viewport ленты — цель прыжка (scroll-jump): «видно/не видно» и скролл
   // ВНУТРИ контейнера без отрыва низа (вердикт 25.09).
@@ -318,9 +317,18 @@ function ConversationFeed({
     selectionActive: selection.selectionActive,
   });
 
+  // Сворачивание пачек прочитанных системных логов в текущей беседе.
+  const { segments, toggleSystemPack } = useSystemLogCollapse({
+    conversationId,
+    items,
+    meId: me?.id,
+    firstUnreadId,
+  });
+
   // Окно ленты (#1134): серии — блоки (conversation-blocks.tsx).
   const blocks = useConversationBlocks({
-    runs,
+    segments,
+    onToggleSystemPack: toggleSystemPack,
     showAuthor,
     firstUnreadId,
     selection,

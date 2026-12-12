@@ -125,7 +125,7 @@ export const TaskFields = memo(function TaskFields({
     icon: <CalendarPlus className="size-3.5" />,
     label: ui.tasks.created,
     render: () => (
-      <span className="font-mono text-label-sm tabular-nums">{formatDateTime(task.createdAt)}</span>
+      <span className="font-mono text-sm tabular-nums">{formatDateTime(task.createdAt)}</span>
     ),
   };
   // Проекты (#52) ещё без бэкенда: в живом режиме поле скрыто, его слот в

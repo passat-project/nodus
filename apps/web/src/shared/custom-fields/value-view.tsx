@@ -168,6 +168,10 @@ export function CustomFieldValueView({
   }
 
   const line = cn('min-w-0', compact && 'truncate');
+  // В карточке (compact=false) моно-значения наследуют единый text-sm от
+  // EntityFields, как текстовые и системные поля; в таблицах (compact=true)
+  // используется плотный кегль 13px.
+  const mono = cn(line, 'font-mono tabular-nums', compact && 'text-[13px]');
 
   switch (definition.type) {
     case 'text':
@@ -184,37 +188,21 @@ export function CustomFieldValueView({
       );
     case 'number':
       return (
-        <span className={cn(line, 'font-mono text-[13px] tabular-nums')}>
+        <span className={mono}>
           {formatNumber(Number(value), definition.settings.precision ?? 0)}
         </span>
       );
     case 'money': {
       const money = value as { amount: number; currencyId: string };
       const currency = refs.get(money.currencyId);
-      return (
-        <span className={cn(line, 'font-mono text-[13px] tabular-nums')}>
-          {formatMoney(money, currency?.name ?? null)}
-        </span>
-      );
+      return <span className={mono}>{formatMoney(money, currency?.name ?? null)}</span>;
     }
     case 'date':
-      return (
-        <span className={cn(line, 'font-mono text-[13px] tabular-nums')}>
-          {formatIsoDate(String(value))}
-        </span>
-      );
+      return <span className={mono}>{formatIsoDate(String(value))}</span>;
     case 'datetime':
-      return (
-        <span className={cn(line, 'font-mono text-[13px] tabular-nums')}>
-          {formatIsoDateTime(String(value))}
-        </span>
-      );
+      return <span className={mono}>{formatIsoDateTime(String(value))}</span>;
     case 'duration':
-      return (
-        <span className={cn(line, 'font-mono text-[13px] tabular-nums')}>
-          {formatDuration(Number(value))}
-        </span>
-      );
+      return <span className={mono}>{formatDuration(Number(value))}</span>;
     case 'bool':
       return <span className={line}>{ui.customFields.value.yes}</span>;
     case 'enum': {
@@ -272,9 +260,7 @@ export function CustomFieldValueView({
     }
     case 'counter':
       // Выданный номер — моно-строка, как формульные значения (#630, Р6).
-      return (
-        <span className={cn(line, 'font-mono text-[13px] tabular-nums')}>{String(value)}</span>
-      );
+      return <span className={mono}>{String(value)}</span>;
     case 'link': {
       const text = String(value);
       const kind = linkKindOf(text);
@@ -297,7 +283,7 @@ export function CustomFieldValueView({
       }
       return (
         <span className="inline-flex min-w-0 items-center gap-1">
-          <span className="truncate font-mono text-[13px]">{text}</span>
+          <span className={cn('truncate font-mono', compact && 'text-[13px]')}>{text}</span>
         </span>
       );
     }

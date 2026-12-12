@@ -60,7 +60,9 @@ export function TaskDeadlineField({
   const [cascade, setCascade] = useState<{ id: string; deadline: string }[] | null>(null);
 
   if (!task.access.canEdit || !editable) {
-    return <DeadlineChip deadline={task.deadline} state={task.stage.systemState} />;
+    return (
+      <DeadlineChip deadline={task.deadline} state={task.stage.systemState} className="text-sm" />
+    );
   }
 
   function onChange(next: Date | null) {
@@ -91,7 +93,11 @@ export function TaskDeadlineField({
         clearLabel={required ? undefined : ui.tasks.removeDeadline}
       >
         <button type="button" className={valueButton}>
-          <DeadlineChip deadline={task.deadline} state={task.stage.systemState} />
+          <DeadlineChip
+            deadline={task.deadline}
+            state={task.stage.systemState}
+            className="text-sm"
+          />
         </button>
       </DateTimePicker>
       <Dialog open={cascade !== null} onOpenChange={(open) => !open && setCascade(null)}>
@@ -217,7 +223,7 @@ export function TaskPlannedField({ task, lock }: { task: TaskDetail; lock?: Task
     task.plannedMinutes !== null
       ? formatDuration(task.plannedMinutes, ui.tasks.hoursShort, ui.tasks.minutesShort)
       : ui.common.notSet;
-  const text = <span className="font-mono text-label-sm tabular-nums">{shown}</span>;
+  const text = <span className="font-mono text-sm tabular-nums">{shown}</span>;
   if (!task.access.canEdit || !editable) return text;
 
   /** Сохранение нового значения с учётом замка поля и выход из режима правки. */
@@ -241,7 +247,7 @@ export function TaskPlannedField({ task, lock }: { task: TaskDetail; lock?: Task
           ariaLabel={ui.tasks.plannedTime}
           placeholder={ui.tasks.plannedPlaceholder}
           errorPlacement="floating"
-          className="-mx-1 h-6 w-36 rounded-md bg-accent/50 px-1 text-label-sm shadow-none"
+          className="-mx-1 h-6 w-36 rounded-md bg-accent/50 px-1 text-sm shadow-none"
         />
       ) : (
         <button type="button" className={valueButton} onClick={() => setEditing(true)}>
