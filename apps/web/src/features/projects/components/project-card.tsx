@@ -4,6 +4,7 @@ import { isPersonalTabId, isPinnedTabId, ui } from '@nodus/contracts';
 import { MobileProjectCard } from './mobile-project-card.js';
 import { CardHeaderActionsPortal } from '../../../app/shell/card-header-actions.js';
 import { kbAvailableForModules } from '../../../shared/api/kb-available.js';
+import { reportsAvailableForModules } from '../../../shared/api/reports-available.js';
 import { useReadEntityNotifications } from '../../../shared/api/read-entity-notifications.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
@@ -82,9 +83,11 @@ export function ProjectCard({
   // список встаёт в неё, а не всегда в первую.
   const [addListGroup, setAddListGroup] = useState<string | null>(null);
   const [addRegistryGroup, setAddRegistryGroup] = useState<string | null>(null);
+  const [addReportGroup, setAddReportGroup] = useState<string | null>(null);
   const [placement, setPlacement] = useState<{ groupId: string; tabId: string } | null>(null);
   const activeModules = useAuthStore((s) => s.user?.modules);
   const showKbTab = kbAvailableForModules(activeModules) && Boolean(renderKbTab);
+  const showReportsTab = reportsAvailableForModules(activeModules);
   const availableTabIds = useMemo(
     () => (showKbTab ? PROJECT_TAB_IDS : PROJECT_TAB_IDS.filter((id) => id !== 'kb')),
     [showKbTab],
@@ -250,6 +253,7 @@ export function ProjectCard({
                 onToggle={(tabId) => cardTabs.toggleInGroup(group.id, tabId)}
                 onAddList={() => setAddListGroup(group.id)}
                 onAddRegistry={() => setAddRegistryGroup(group.id)}
+                onAddReport={showReportsTab ? () => setAddReportGroup(group.id) : undefined}
               />
             )}
             actions={(group, active) =>
@@ -314,6 +318,18 @@ export function ProjectCard({
           currentCount={sourceTabs.customCount}
           onlySources={['registry']}
           onAdd={(tab) => cardTabs.addCustomTab(tab, addRegistryGroup)}
+        />
+      ) : null}
+
+      {addReportGroup ? (
+        <CardAddTabDialog
+          open
+          onOpenChange={(open) => !open && setAddReportGroup(null)}
+          host={tabHost}
+          currentCount={sourceTabs.customCount}
+          onlySources={['report']}
+          title={ui.cardSourceTabs.addReportTab}
+          onAdd={(tab) => cardTabs.addCustomTab(tab, addReportGroup)}
         />
       ) : null}
 

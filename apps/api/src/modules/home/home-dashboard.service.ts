@@ -5,7 +5,9 @@ import {
   HOME_EVENTS,
   dashboardDocumentSchema,
   defaultHomeDashboardDocument,
+  normalizeDashboardDocument,
   type AuthUser,
+  type BiEntity,
   type DashboardResponse,
   type DashboardScope,
   type DashboardSourceKind,
@@ -73,12 +75,13 @@ export class HomeDashboardService {
             { currentRevision },
           );
         }
-        const docJson = body.document as unknown as Prisma.InputJsonValue;
+        const normalizedDoc = normalizeDashboardDocument(body.document);
+        const docJson = normalizedDoc as unknown as Prisma.InputJsonValue;
         const row = locked
           ? await this.repo.update(
               locked.id,
               {
-                schemaVersion: body.document.schemaVersion,
+                schemaVersion: normalizedDoc.schemaVersion,
                 revision: locked.revision + 1,
                 document: docJson,
                 updatedBy: actor.id,
@@ -89,7 +92,7 @@ export class HomeDashboardService {
               {
                 scope: HOME_SCOPE,
                 scopeId: HOME_SCOPE_ID,
-                schemaVersion: body.document.schemaVersion,
+                schemaVersion: normalizedDoc.schemaVersion,
                 document: docJson,
                 updatedBy: actor.id,
               },
@@ -266,8 +269,38 @@ export class HomeDashboardService {
       revision: row.revision,
       isDefault: isDefault || !parsed.success,
       updatedAt: row.updatedAt.toISOString(),
-      document: parsed.success ? parsed.data : defaultHomeDashboardDocument(),
+      document: parsed.success
+        ? normalizeDashboardDocument(parsed.data)
+        : defaultHomeDashboardDocument(),
     };
+  }
+}
+
+/** Маппинг сущности BI-конструктора в домен-источник провайдера. */
+export function entityToSourceKind(entity: BiEntity): DashboardSourceKind {
+  switch (entity) {
+    case 'tasks':
+    case 'time_entries':
+      return 'tasks';
+    case 'projects':
+    case 'folders':
+      return 'projects';
+    case 'registry_rows':
+      return 'registries';
+    case 'letters':
+      return 'correspondence';
+    case 'transitions':
+      return 'workflows';
+    case 'users':
+      return 'directory';
+    case 'absences':
+      return 'absences';
+    case 'counterparties':
+      return 'crm';
+    case 'files':
+      return 'files';
+    case 'kb_pages':
+      return 'kb';
   }
 }
 
@@ -280,9 +313,12 @@ function resolveQuerySource(query: WidgetQueryBody): DashboardSourceKind {
       return 'absences';
     case 'birthdays':
       return 'directory';
+    case 'pivot':
+    case 'table':
+      return entityToSourceKind(query.builderQuery.entity);
     case 'kpi':
     case 'chart':
     case 'leaderboard':
-      return query.source;
+      return query.builderQuery ? entityToSourceKind(query.builderQuery.entity) : query.source;
   }
 }

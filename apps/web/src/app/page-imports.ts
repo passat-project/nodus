@@ -32,6 +32,7 @@ export const PAGE_IMPORTS = {
   projects: () => import('./tasks-route.js').then((m) => ({ default: m.ProjectsRoute })),
   chat: () => import('../features/chat/pages/chat-page.js').then((m) => ({ default: m.ChatPage })),
   company: () => import('./company-route.js').then((m) => ({ default: m.CompanyRoute })),
+  reports: () => import('./reports-route.js').then((m) => ({ default: m.ReportsRoute })),
   automation: () => import('./automation-route.js').then((m) => ({ default: m.AutomationRoute })),
   settings: () =>
     import('../features/settings/pages/portal-settings-page.js').then((m) => ({
@@ -55,6 +56,7 @@ const PAGE_BY_SEGMENT: Record<string, PageImportKey> = {
   '/projects': 'projects',
   '/chat': 'chat',
   '/company': 'company',
+  '/reports': 'reports',
   '/automation': 'automation',
   '/settings': 'settings',
 };

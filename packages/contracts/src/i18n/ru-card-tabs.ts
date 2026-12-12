@@ -7,6 +7,7 @@ export const cardTabsStrings = {
   addTab: 'Добавить вкладку',
   openTab: 'Открыть вкладку',
   addRegistryTab: 'Добавить реестр',
+  addReportTab: 'Добавить отчёт',
   addButtonAria: 'Добавить вкладку',
   titleLabel: 'Название вкладки',
   titlePlaceholder: 'Например: Выдачи или Чат задания',
@@ -30,6 +31,7 @@ export const cardTabsStrings = {
     saved_view: 'Сохранённый список',
     related_chat: 'Чат связанной задачи',
     related_records: 'Связанные записи',
+    report: 'Отчёт',
   },
   scopes: {
     task: {
@@ -73,4 +75,8 @@ export const cardTabsStrings = {
   },
   savedViewUnavailable: 'Список недоступен или был удалён',
   registryUnavailable: 'Реестр недоступен или был удалён',
+  reportLabel: 'Шаблон отчёта',
+  reportPlaceholder: 'Выберите шаблон отчёта',
+  noReports: 'Нет доступных шаблонов отчётов',
+  reportUnavailable: 'Отчёт недоступен или был удалён',
 } as const;

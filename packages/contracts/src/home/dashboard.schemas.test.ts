@@ -3,11 +3,14 @@ import { describe, expect, it } from 'vitest';
 import {
   dashboardDocumentSchema,
   dashboardWidgetSchema,
+  getDashboardWidgets,
+  normalizeDashboardDocument,
   safeLinkUrlSchema,
   saveDashboardBodySchema,
 } from './dashboard.schemas.js';
 import { widgetQueryBodySchema } from './dashboard-query.schemas.js';
 import { DASHBOARD_METRIC_CATALOG, defaultHomeDashboardDocument } from './default-dashboard.js';
+import { SYSTEM_REPORT_TEMPLATES } from '../reports/default-report-templates.js';
 
 /**
  * Юнит-тесты контрактов корпоративного дашборда Главной (#1201):
@@ -15,13 +18,73 @@ import { DASHBOARD_METRIC_CATALOG, defaultHomeDashboardDocument } from './defaul
  * и полнота каталога метрик.
  */
 describe('dashboard.schemas (#1201)', () => {
-  it('системный пресет defaultHomeDashboardDocument проходит строгую zod-валидацию', () => {
+  it('системный пресет defaultHomeDashboardDocument проходит строгую zod-валидацию v2', () => {
     const doc = defaultHomeDashboardDocument();
     const parsed = dashboardDocumentSchema.parse(doc);
-    expect(parsed.schemaVersion).toBe(1);
-    expect(parsed.widgets.length).toBeGreaterThanOrEqual(8);
-    const ids = parsed.widgets.map((w) => w.id);
+    expect(parsed.schemaVersion).toBe(2);
+    const widgets = getDashboardWidgets(parsed);
+    expect(widgets.length).toBeGreaterThanOrEqual(8);
+    const ids = widgets.map((w) => w.id);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('normalizeDashboardDocument прозрачно переводит старый v1 документ в v2', () => {
+    const v1 = dashboardDocumentSchema.parse({
+      schemaVersion: 1,
+      defaults: { period: '30d' },
+      widgets: [
+        {
+          id: 'w1',
+          kind: 'banner',
+          title: 'Объявление',
+          body: 'Привет',
+          tone: 'chart-1',
+          layout: { x: 0, y: 0, w: 6, h: 2 },
+        },
+      ],
+    });
+    const v2 = normalizeDashboardDocument(v1);
+    expect(v2.schemaVersion).toBe(2);
+    expect(v2.layoutSettings.widthMode).toBe('standard');
+    expect(v2.pages).toHaveLength(1);
+    expect(v2.pages[0]?.widgets).toHaveLength(1);
+  });
+
+  it('валидирует медиа-виджет (адвент-календарь URL и файл) и все 4 системных шаблона', () => {
+    const mediaOk = dashboardWidgetSchema.safeParse({
+      id: 'media-advent',
+      kind: 'media',
+      title: 'Адвент-календарь',
+      layout: { x: 0, y: 0, w: 6, h: 6 },
+      displayMode: 'single',
+      fit: 'contain',
+      autoPlaySeconds: 0,
+      items: [
+        {
+          id: 'img-1',
+          source: 'url',
+          url: 'https://advent.example.com/today.png',
+          cacheBustDaily: true,
+          caption: 'День 12',
+        },
+      ],
+    });
+    expect(mediaOk.success).toBe(true);
+
+    const mediaBadUrl = dashboardWidgetSchema.safeParse({
+      id: 'media-xss',
+      kind: 'media',
+      title: 'XSS',
+      layout: { x: 0, y: 0, w: 6, h: 6 },
+      items: [{ id: 'x', source: 'url', url: 'javascript:alert(1)', cacheBustDaily: false }],
+    });
+    expect(mediaBadUrl.success).toBe(false);
+
+    for (const tpl of SYSTEM_REPORT_TEMPLATES) {
+      const parsed = dashboardDocumentSchema.parse(tpl.document());
+      expect(parsed.schemaVersion).toBe(2);
+      expect(getDashboardWidgets(parsed).length).toBeGreaterThanOrEqual(4);
+    }
   });
 
   it('safeLinkUrlSchema пропускает внутренние пути и http(s), режет javascript:/data:/protocol-relative', () => {

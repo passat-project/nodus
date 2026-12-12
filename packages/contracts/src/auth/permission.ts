@@ -99,6 +99,10 @@ export const Permission = {
   /** Администрировать все корпоративные и открытые проектные базы знаний (#1208):
    *  доступ к секретным проектам НЕ расширяет (инвариант ADR-0030). */
   KB_MANAGE_ALL: 'kb.manage_all',
+  /** Создавать и публиковать общие отчёты, папки и шаблоны отчётов (#1466). */
+  REPORTS_MANAGE_SHARED: 'reports.manage_shared',
+  /** Управлять всеми общими отчётами, папками и шаблонами (кроме чужих личных и секретных проектов, #1466). */
+  REPORTS_MANAGE_ALL: 'reports.manage_all',
 } as const;
 
 export type Permission = (typeof Permission)[keyof typeof Permission];

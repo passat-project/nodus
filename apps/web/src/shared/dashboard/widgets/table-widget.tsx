@@ -1,0 +1,98 @@
+import { ArrowUpRight } from 'lucide-react';
+import { useNavigate } from '@tanstack/react-router';
+import { ui, type WidgetQueryPayload, type WidgetTableRow } from '@nodus/contracts';
+import { cn } from '@nodus/ui/lib/utils';
+
+import { useDashboardRuntime } from '../model/dashboard-runtime.js';
+import { isInternalPortalPath } from './widget-icons.js';
+
+type TablePayload = Extract<WidgetQueryPayload, { kind: 'table' }>;
+
+interface TableWidgetProps {
+  data: TablePayload;
+  isEditing: boolean;
+}
+
+/**
+ * Мини-таблица записей BI-виджета (`kind: 'table'`, #1466):
+ * отображает до 50 строк с колонками конструктора и открывает карточку сущности по клику.
+ */
+export function TableWidget({ data, isEditing }: TableWidgetProps) {
+  const navigate = useNavigate();
+  const runtime = useDashboardRuntime();
+
+  const handleOpenRow = (row: WidgetTableRow) => {
+    if (isEditing) return;
+    if (runtime.onOpenEntityCard) {
+      runtime.onOpenEntityCard(row.entityKind, row.id, row.route);
+      return;
+    }
+    if (row.route && isInternalPortalPath(row.route)) {
+      void navigate({ href: row.route });
+    }
+  };
+
+  return (
+    <div className="flex h-full flex-col overflow-hidden">
+      <div className="min-h-0 flex-1 overflow-auto border-t border-border/70 pt-1">
+        <table className="w-full border-collapse text-xs">
+          <thead>
+            <tr className="border-b border-border text-muted-foreground">
+              {data.columns.map((col) => (
+                <th
+                  key={col.key}
+                  className="sticky top-0 bg-card px-2 py-1.5 text-left font-medium whitespace-nowrap"
+                >
+                  {col.label}
+                </th>
+              ))}
+              {!isEditing ? <th className="sticky top-0 w-6 bg-card" /> : null}
+            </tr>
+          </thead>
+          <tbody>
+            {data.rows.map((row) => {
+              const clickable = !isEditing && Boolean(runtime.onOpenEntityCard || row.route);
+              return (
+                <tr
+                  key={row.id}
+                  onClick={clickable ? () => handleOpenRow(row) : undefined}
+                  className={cn(
+                    'group/row border-b border-border/50 last:border-b-0 transition-colors',
+                    clickable && 'cursor-pointer hover:bg-accent/50',
+                  )}
+                >
+                  {data.columns.map((col, idx) => {
+                    const raw = row.cells[col.key];
+                    return (
+                      <td
+                        key={col.key}
+                        className={cn(
+                          'max-w-[220px] truncate px-2 py-1.5',
+                          idx === 0 ? 'font-medium text-foreground' : 'text-muted-foreground',
+                          typeof raw === 'number' && 'font-mono tabular-nums',
+                        )}
+                      >
+                        {raw === null || raw === undefined || raw === '' ? '—' : String(raw)}
+                      </td>
+                    );
+                  })}
+                  {!isEditing ? (
+                    <td className="px-1 py-1.5 text-right text-muted-foreground">
+                      <ArrowUpRight className="inline size-4 opacity-0 transition-opacity group-hover/row:opacity-100" />
+                    </td>
+                  ) : null}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {data.total > data.rows.length ? (
+        <div className="shrink-0 pt-1.5 text-right font-mono text-[11px] text-muted-foreground tabular-nums">
+          {ui.reports.labels.tableShownPrefix} {data.rows.length} {ui.reports.labels.tableShownOf}{' '}
+          {data.total}
+        </div>
+      ) : null}
+    </div>
+  );
+}

@@ -1,5 +1,5 @@
 import { createElement } from 'react';
-import { BookMarked, Link2, MessagesSquare, Table2 } from 'lucide-react';
+import { BarChart3, BookMarked, Link2, MessagesSquare, Table2 } from 'lucide-react';
 import {
   isCardTabAllowedForHost,
   personalTabId,
@@ -12,6 +12,7 @@ import {
   type RegistryRowScopeKind,
 } from '@nodus/contracts';
 
+import { reportsAvailable } from '../api/reports-available.js';
 import type { CardTabDef } from '../ui/entity-card/card-tab-strip.js';
 
 /** Контекст карточки-хоста для вычисления рамок и контекста вкладок (#637). */
@@ -38,9 +39,11 @@ export interface ResolvedSourceTab {
   origin: 'pinned' | 'personal';
 }
 
-/** Виды источников, допустимые в указанном виде карточки (#637). */
+/** Виды источников, допустимые в указанном виде карточки (#637, #1466). */
 export function allowedSourcesFor(hostKind: CardTabHostKind): readonly CardTabSource['kind'][] {
-  if (hostKind === 'project') return ['registry', 'saved_view'];
+  if (hostKind === 'project') {
+    return reportsAvailable() ? ['registry', 'saved_view', 'report'] : ['registry', 'saved_view'];
+  }
   if (hostKind === 'letter') return ['registry', 'saved_view', 'related_records'];
   return ['registry', 'saved_view', 'related_chat', 'related_records'];
 }
@@ -146,6 +149,9 @@ export function resolveVisibleSourceTabs(
       }
       return true;
     }
+    if (source.kind === 'report') {
+      return reportsAvailable() && host.hostKind === 'project';
+    }
     if (source.kind === 'related_chat') {
       if (relatedTasks === undefined) return origin === 'pinned';
       return relatedTasks.some((item) => item.relationKind === source.relationKind);
@@ -176,6 +182,7 @@ export function sourceTabIcon(kind: CardTabSource['kind']) {
   };
   if (kind === 'registry') return createElement(Table2, props);
   if (kind === 'saved_view') return createElement(BookMarked, props);
+  if (kind === 'report') return createElement(BarChart3, props);
   if (kind === 'related_chat') return createElement(MessagesSquare, props);
   return createElement(Link2, props);
 }

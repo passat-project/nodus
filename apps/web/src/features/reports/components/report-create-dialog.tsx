@@ -1,0 +1,252 @@
+import { useEffect, useState } from 'react';
+import { FilePlus2, Sparkles } from 'lucide-react';
+import {
+  ui,
+  type CreateReportBody,
+  type ReportFolder,
+  type ReportScopeKind,
+  type ReportSection,
+  type ReportSummary,
+} from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@nodus/ui/components/dialog';
+import { Input } from '@nodus/ui/components/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@nodus/ui/components/select';
+import { Switch } from '@nodus/ui/components/switch';
+import { cn } from '@nodus/ui/lib/utils';
+
+const NO_FOLDER = '__root__';
+
+interface ReportCreateDialogProps {
+  open: boolean;
+  section: ReportSection;
+  folders: readonly ReportFolder[];
+  templates: readonly ReportSummary[];
+  initialFolderId?: string | null;
+  initialTemplateId?: string | null;
+  pending: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSubmit: (body: CreateReportBody) => void;
+}
+
+/**
+ * Диалог создания отчёта / шаблона (#1466):
+ * выбор пустого полотна или готового шаблона из галереи, название, папка,
+ * рамка данных (`company` / `portfolio` / `project`) и видимость для `shared`.
+ */
+export function ReportCreateDialog({
+  open,
+  section,
+  folders,
+  templates,
+  initialFolderId = null,
+  initialTemplateId = null,
+  pending,
+  onOpenChange,
+  onSubmit,
+}: ReportCreateDialogProps) {
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [sourceTemplateId, setSourceTemplateId] = useState<string | null>(initialTemplateId);
+  const [scopeKind, setScopeKind] = useState<ReportScopeKind>('company');
+  const [folderId, setFolderId] = useState<string | null>(initialFolderId);
+  const [visibleToAll, setVisibleToAll] = useState(true);
+
+  useEffect(() => {
+    if (!open) return;
+    setFolderId(initialFolderId);
+    setSourceTemplateId(initialTemplateId);
+    const tpl = initialTemplateId ? templates.find((t) => t.id === initialTemplateId) : null;
+    setTitle(tpl ? `${tpl.title} (копия)` : '');
+    setDescription(tpl?.description ?? '');
+    setScopeKind(tpl?.scopeKind ?? 'company');
+    setVisibleToAll(true);
+  }, [initialFolderId, initialTemplateId, open, templates]);
+
+  const trimmedTitle = title.trim();
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[85vh] flex-col gap-4 sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{ui.reports.dialogs.createTitle}</DialogTitle>
+        </DialogHeader>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!trimmedTitle) return;
+            onSubmit({
+              title: trimmedTitle,
+              description: description.trim() || undefined,
+              section,
+              scopeKind,
+              icon: 'chart',
+              folderId,
+              sourceReportId: sourceTemplateId ?? undefined,
+              visibleToAll: section === 'shared' ? visibleToAll : false,
+            });
+          }}
+          className="flex min-h-0 flex-1 flex-col gap-4"
+        >
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+            {/* Выбор основы: пустой или шаблон */}
+            <div className="space-y-2">
+              <div className="text-label font-semibold tracking-[0.06em] uppercase text-muted-foreground">
+                {ui.reports.dialogs.createFromTemplate}
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSourceTemplateId(null);
+                  }}
+                  className={cn(
+                    'flex items-start gap-2.5 rounded-xl border p-3 text-left transition-colors',
+                    sourceTemplateId === null
+                      ? 'border-primary bg-primary/8'
+                      : 'border-border bg-muted/30 hover:bg-accent/50',
+                  )}
+                >
+                  <FilePlus2 className="mt-0.5 size-4 shrink-0 text-primary" />
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-foreground">
+                      {ui.reports.dialogs.blankReport}
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      {ui.reports.dialogs.blankReportHint}
+                    </div>
+                  </div>
+                </button>
+                {templates.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => {
+                      setSourceTemplateId(tpl.id);
+                      if (!title.trim()) setTitle(tpl.title);
+                      setScopeKind(tpl.scopeKind);
+                    }}
+                    className={cn(
+                      'flex items-start gap-2.5 rounded-xl border p-3 text-left transition-colors',
+                      sourceTemplateId === tpl.id
+                        ? 'border-primary bg-primary/8'
+                        : 'border-border bg-muted/30 hover:bg-accent/50',
+                    )}
+                  >
+                    <Sparkles className="mt-0.5 size-4 shrink-0 text-primary" />
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-medium text-foreground">
+                        {tpl.title}
+                      </div>
+                      {tpl.description ? (
+                        <div className="line-clamp-2 text-xs text-muted-foreground">
+                          {tpl.description}
+                        </div>
+                      ) : null}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">
+                {ui.reports.dialogs.fieldTitle}
+              </label>
+              <Input
+                value={title}
+                maxLength={120}
+                autoFocus
+                onChange={(e) => setTitle(e.target.value)}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">
+                {ui.reports.dialogs.fieldDescription}
+              </label>
+              <Input
+                value={description}
+                maxLength={500}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground">
+                  {ui.reports.dialogs.fieldScopeKind}
+                </label>
+                <Select value={scopeKind} onValueChange={(v) => setScopeKind(v as ReportScopeKind)}>
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    <SelectItem value="company">{ui.reports.tree.scopeBadges.company}</SelectItem>
+                    <SelectItem value="portfolio">
+                      {ui.reports.tree.scopeBadges.portfolio}
+                    </SelectItem>
+                    <SelectItem value="project">{ui.reports.tree.scopeBadges.project}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground">
+                  {ui.reports.dialogs.fieldFolder}
+                </label>
+                <Select
+                  value={folderId ?? NO_FOLDER}
+                  onValueChange={(v) => setFolderId(v === NO_FOLDER ? null : v)}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    <SelectItem value={NO_FOLDER}>{ui.reports.dialogs.noFolder}</SelectItem>
+                    {folders.map((f) => (
+                      <SelectItem key={f.id} value={f.id}>
+                        {f.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            {section === 'shared' ? (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2.5">
+                <span className="text-xs font-medium text-foreground">
+                  {ui.reports.dialogs.fieldVisibleToAll}
+                </span>
+                <Switch checked={visibleToAll} onCheckedChange={setVisibleToAll} />
+              </div>
+            ) : null}
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+              {ui.home.dashboard.cancel}
+            </Button>
+            <Button type="submit" disabled={!trimmedTitle || pending}>
+              {ui.reports.tree.createReport}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

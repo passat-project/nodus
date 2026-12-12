@@ -11,6 +11,7 @@ import {
 
 import { useRegistries } from '../registries/api/registries-api.js';
 import { useCatalogSavedViews } from '../views/list-ext/saved-views-api.js';
+import { useProjectReportOptions } from './card-report-tab.js';
 import { CardTabSourceFields, useCardTabDraft } from './card-tab-source-fields.js';
 import type { CardTabHostContext } from './card-tabs-model.js';
 
@@ -37,12 +38,16 @@ export function CardAddTabDialog({
 }) {
   const { data: registries = [] } = useRegistries({ enabled: open });
   const { data: savedViews = [] } = useCatalogSavedViews(undefined, open);
+  const { data: projectReports = [] } = useProjectReportOptions(
+    open && host.hostKind === 'project',
+  );
   const draft = useCardTabDraft({
     hostKind: host.hostKind,
     hostContext: host,
     onlySources,
     registries,
     savedViews,
+    reports: projectReports,
   });
 
   const canSubmit = currentCount < CARD_TAB_LIMITS.personal && draft.canBuild;

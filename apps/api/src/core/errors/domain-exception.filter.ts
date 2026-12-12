@@ -291,6 +291,21 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.TASK_PARENT_CLOSED]: HttpStatus.CONFLICT,
   [ErrorCode.TASK_CLOSED_TYPE_CHANGE]: HttpStatus.CONFLICT,
   [ErrorCode.STAGE_FIELD_READ_ONLY]: HttpStatus.UNPROCESSABLE_ENTITY,
+  // Отчёты и BI-конструктор (#1466): отсутствие/нет доступа — 404 без оракула;
+  // дубль папки/ревизия/лимит медиа — 409; невалидные поля/цикл/глубина/MIME — 422;
+  // таймаут BI-запроса — 504.
+  [ErrorCode.REPORT_NOT_FOUND]: HttpStatus.NOT_FOUND,
+  [ErrorCode.REPORT_FOLDER_NOT_FOUND]: HttpStatus.NOT_FOUND,
+  [ErrorCode.REPORT_FOLDER_NAME_TAKEN]: HttpStatus.CONFLICT,
+  [ErrorCode.REPORT_FOLDER_CYCLE]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.REPORT_FOLDER_DEPTH_LIMIT]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.REPORT_FORBIDDEN]: HttpStatus.FORBIDDEN,
+  [ErrorCode.REPORT_REVISION_CONFLICT]: HttpStatus.CONFLICT,
+  [ErrorCode.REPORT_QUERY_FIELD_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.REPORT_QUERY_TIMEOUT]: HttpStatus.GATEWAY_TIMEOUT,
+  [ErrorCode.REPORT_MEDIA_INVALID_TYPE]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.REPORT_MEDIA_TOO_LARGE]: HttpStatus.PAYLOAD_TOO_LARGE,
+  [ErrorCode.REPORT_MEDIA_LIMIT]: HttpStatus.CONFLICT,
 };
 
 /** Код для HTTP-исключений Nest/Fastify (400 у нас — всегда валидация входа). */

@@ -108,7 +108,7 @@ describe('HomeDashboardPage (#1201)', () => {
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByText(ui.home.dashboard.periods['30d'])).toBeTruthy();
+      expect(screen.getAllByText(ui.home.dashboard.periods['30d']).length).toBeGreaterThan(0);
     });
     expect(screen.queryByRole('button', { name: ui.home.dashboard.editButton })).toBeNull();
   });
@@ -170,8 +170,8 @@ describe('HomeDashboardPage (#1201)', () => {
     });
   });
 
-  it('адаптирует полотно под ультраширокий монитор (dual ↔ single) и узкий сплит-скрин (stack)', async () => {
-    window.localStorage.removeItem('nodus-home-wide-layout-v1');
+  it('адаптирует полотно под широкий экран (Стандартная ↔ Во всю ширину), ноутбук (compact) и узкое окно (stack)', async () => {
+    window.localStorage.removeItem('nodus-dashboard-width-override-v1');
     const desc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
     let mockedWidth = 2600;
     Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
@@ -185,16 +185,15 @@ describe('HomeDashboardPage (#1201)', () => {
       setupMockApi();
       const { container, unmount } = renderPage();
 
-      // На 2600px по умолчанию включаются 2 крыла и виден переключатель вида.
+      // На 2600px единая 12-колоночная сетка (режим dual удалён) и доступна кнопка ширины.
       await waitFor(() => {
-        expect(container.querySelector('[data-dashboard-layout="dual"]')).toBeTruthy();
+        expect(container.querySelector('[data-dashboard-layout="grid"]')).toBeTruthy();
       });
-      fireEvent.click(screen.getByRole('button', { name: ui.home.dashboard.layoutSingle }));
-      expect(container.querySelector('[data-dashboard-layout="single"]')).toBeTruthy();
-      expect(window.localStorage.getItem('nodus-home-wide-layout-v1')).toBe('single');
+      fireEvent.click(screen.getByRole('button', { name: ui.reports.header.widthFull }));
+      expect(window.localStorage.getItem('nodus-dashboard-width-override-v1')).toBe('full');
 
-      fireEvent.click(screen.getByRole('button', { name: ui.home.dashboard.layoutDual }));
-      expect(container.querySelector('[data-dashboard-layout="dual"]')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: ui.reports.header.widthStandard }));
+      expect(window.localStorage.getItem('nodus-dashboard-width-override-v1')).toBe('standard');
       unmount();
 
       // На ноутбуке (1000px) включается компактный режим (4 KPI → 2×2).
@@ -211,9 +210,9 @@ describe('HomeDashboardPage (#1201)', () => {
       await waitFor(() => {
         expect(narrow.container.querySelector('[data-dashboard-layout="stack"]')).toBeTruthy();
       });
-      expect(screen.queryByRole('button', { name: ui.home.dashboard.layoutDual })).toBeNull();
+      expect(screen.queryByRole('button', { name: ui.reports.header.widthFull })).toBeNull();
     } finally {
-      window.localStorage.removeItem('nodus-home-wide-layout-v1');
+      window.localStorage.removeItem('nodus-dashboard-width-override-v1');
       if (desc) Object.defineProperty(HTMLElement.prototype, 'clientWidth', desc);
       else delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
     }

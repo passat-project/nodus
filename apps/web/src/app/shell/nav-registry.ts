@@ -1,4 +1,5 @@
 import {
+  BarChart3,
   BriefcaseBusiness,
   Building2,
   FolderOpen,
@@ -21,6 +22,7 @@ import { assistantAvailable } from '../../shared/api/assistant-available.js';
 import { kbAvailable } from '../../shared/api/kb-available.js';
 import { isModuleEnabledFor } from '../../shared/api/module-available.js';
 import { registriesAvailable } from '../../shared/api/registries-available.js';
+import { reportsAvailableForModules } from '../../shared/api/reports-available.js';
 import type { NavModuleDef, NavTabDef } from './nav-registry.types.js';
 
 export { visibleNavTabs, type NavModuleDef, type NavTabDef } from './nav-registry.types.js';
@@ -217,6 +219,55 @@ export const NAV_MODULES: NavModuleDef[] = [
         isActive: (s, _p, pathname) => companyTab(s, pathname) === 'kb',
       },
       ...accessTab('company'),
+    ],
+  },
+  {
+    id: 'reports',
+    page: 'reports',
+    to: '/reports',
+    label: ui.reports.title,
+    icon: BarChart3,
+    enabled: reportsAvailableForModules,
+    tabs: [
+      {
+        id: 'shared',
+        label: ui.reports.tabs.shared,
+        to: '/reports/shared',
+        search: {},
+        splitWindow: true,
+        isActive: (_s, _p, pathname) =>
+          pathname === '/reports' ||
+          pathname === '/reports/shared' ||
+          (pathname?.startsWith('/reports/shared/') ?? false),
+      },
+      {
+        id: 'personal',
+        label: ui.reports.tabs.personal,
+        to: '/reports/my',
+        search: {},
+        splitWindow: true,
+        isActive: (_s, _p, pathname) =>
+          pathname === '/reports/my' || (pathname?.startsWith('/reports/my/') ?? false),
+      },
+      {
+        id: 'templates',
+        label: ui.reports.tabs.templates,
+        to: '/reports/templates',
+        search: {},
+        splitWindow: true,
+        isActive: (_s, _p, pathname) =>
+          pathname === '/reports/templates' ||
+          (pathname?.startsWith('/reports/templates/') ?? false),
+      },
+      {
+        id: 'access',
+        label: ui.reports.tabs.access,
+        to: '/reports/access',
+        search: {},
+        splitWindow: false,
+        isActive: (_s, _p, pathname) =>
+          pathname === '/reports/access' || (pathname?.startsWith('/reports/access/') ?? false),
+      },
     ],
   },
   {

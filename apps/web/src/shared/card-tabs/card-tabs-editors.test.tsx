@@ -14,6 +14,9 @@ vi.mock('../registries/api/registries-api.js', () => ({
 vi.mock('../views/list-ext/saved-views-api.js', () => ({
   useCatalogSavedViews: vi.fn(() => ({ data: mocks.savedViews, isSuccess: true })),
 }));
+vi.mock('./card-report-tab.js', () => ({
+  useProjectReportOptions: vi.fn(() => ({ data: [], isSuccess: true })),
+}));
 
 import { CardAddTabDialog } from './card-add-tab-dialog.js';
 import { CardAddTabPopover } from './card-add-tab-popover.js';

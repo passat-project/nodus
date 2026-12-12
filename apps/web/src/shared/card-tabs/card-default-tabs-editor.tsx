@@ -7,6 +7,7 @@ import {
   type CardTabSource,
   type PinnedCardTab,
   type Registry,
+  type ReportSummary,
   type SavedView,
 } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -14,6 +15,7 @@ import { NodeLabel } from '@nodus/ui/components/node-label';
 
 import { useRegistries } from '../registries/api/registries-api.js';
 import { useCatalogSavedViews } from '../views/list-ext/saved-views-api.js';
+import { useProjectReportOptions } from './card-report-tab.js';
 import { CardTabSourceFields, useCardTabDraft } from './card-tab-source-fields.js';
 import { sourceTabIcon } from './card-tabs-model.js';
 
@@ -39,13 +41,19 @@ export function CardDefaultTabsEditor({
 }: CardDefaultTabsEditorProps) {
   const { data: registries = [] } = useRegistries();
   const { data: rawSavedViews = [] } = useCatalogSavedViews();
+  const { data: projectReports = [] } = useProjectReportOptions(hostKind === 'project');
   // В настройках типа закрепляем только общие списки: личные виды других
   // сотрудников сервер скроет по `ownerId !== actor.id` (#637).
   const sharedSavedViews = useMemo(
     () => rawSavedViews.filter((view) => view.level !== 'personal'),
     [rawSavedViews],
   );
-  const draft = useCardTabDraft({ hostKind, registries, savedViews: sharedSavedViews });
+  const draft = useCardTabDraft({
+    hostKind,
+    registries,
+    savedViews: sharedSavedViews,
+    reports: projectReports,
+  });
 
   const handleAdd = () => {
     if (readOnly || tabs.length >= CARD_TAB_LIMITS.pinned) return;
@@ -87,7 +95,13 @@ export function CardDefaultTabsEditor({
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-medium text-foreground">{tab.title}</div>
                   <div className="truncate text-xs text-muted-foreground">
-                    {describeTabSource(tab.source, hostKind, draft.activeRegistries, rawSavedViews)}
+                    {describeTabSource(
+                      tab.source,
+                      hostKind,
+                      draft.activeRegistries,
+                      rawSavedViews,
+                      projectReports,
+                    )}
                   </div>
                 </div>
                 {!readOnly ? (
@@ -163,6 +177,7 @@ function describeTabSource(
   hostKind: CardTabHostKind,
   registries: readonly Registry[],
   views: readonly SavedView[],
+  reports: readonly ReportSummary[],
 ): string {
   if (source.kind === 'registry') {
     const name =
@@ -174,6 +189,11 @@ function describeTabSource(
     const name =
       views.find((v) => v.id === source.viewId)?.name ?? ui.cardSourceTabs.sources.saved_view;
     return `${ui.cardSourceTabs.sources.saved_view}: ${name} · ${ui.cardSourceTabs.scopes[hostKind][source.scope]}`;
+  }
+  if (source.kind === 'report') {
+    const name =
+      reports.find((r) => r.id === source.reportId)?.title ?? ui.cardSourceTabs.sources.report;
+    return `${ui.cardSourceTabs.sources.report}: ${name}`;
   }
   if (source.kind === 'related_chat') {
     return `${ui.cardSourceTabs.sources.related_chat} · ${ui.cardSourceTabs.relationKinds[source.relationKind]}`;

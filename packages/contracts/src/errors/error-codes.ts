@@ -445,6 +445,30 @@ export const ErrorCode = {
   TASK_CLOSED_TYPE_CHANGE: 'TASK_CLOSED_TYPE_CHANGE',
   /** Поле закрыто от редактирования на текущем статусе маршрута (422; #557). */
   STAGE_FIELD_READ_ONLY: 'STAGE_FIELD_READ_ONLY',
+  /** Отчёт не найден или недоступен пользователю (404 без оракула; #1466). */
+  REPORT_NOT_FOUND: 'REPORT_NOT_FOUND',
+  /** Папка отчётов не найдена (404; #1466). */
+  REPORT_FOLDER_NOT_FOUND: 'REPORT_FOLDER_NOT_FOUND',
+  /** Папка отчётов с таким названием уже существует на этом уровне (409; #1466). */
+  REPORT_FOLDER_NAME_TAKEN: 'REPORT_FOLDER_NAME_TAKEN',
+  /** Попытка перенести папку отчётов в саму себя или своего потомка (422; #1466). */
+  REPORT_FOLDER_CYCLE: 'REPORT_FOLDER_CYCLE',
+  /** Превышена максимальная глубина вложенности папок отчётов (5 уровней; 422; #1466). */
+  REPORT_FOLDER_DEPTH_LIMIT: 'REPORT_FOLDER_DEPTH_LIMIT',
+  /** Недостаточно прав для действия с отчётом или папкой (403; #1466). */
+  REPORT_FORBIDDEN: 'REPORT_FORBIDDEN',
+  /** Конфликт одновременного редактирования отчёта (409; #1466). */
+  REPORT_REVISION_CONFLICT: 'REPORT_REVISION_CONFLICT',
+  /** Недопустимое поле или сущность в конструкторе BI-запроса (422; #1466). */
+  REPORT_QUERY_FIELD_INVALID: 'REPORT_QUERY_FIELD_INVALID',
+  /** Превышено время расчёта BI-запроса (504; #1466). */
+  REPORT_QUERY_TIMEOUT: 'REPORT_QUERY_TIMEOUT',
+  /** Неподдерживаемый тип изображения для медиа-виджета (422; #1466). */
+  REPORT_MEDIA_INVALID_TYPE: 'REPORT_MEDIA_INVALID_TYPE',
+  /** Изображение медиа-виджета превышает лимит 15 МБ (413; #1466). */
+  REPORT_MEDIA_TOO_LARGE: 'REPORT_MEDIA_TOO_LARGE',
+  /** Достигнут предел изображений в одном дашборде/отчёте (100; 409; #1466). */
+  REPORT_MEDIA_LIMIT: 'REPORT_MEDIA_LIMIT',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

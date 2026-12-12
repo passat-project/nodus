@@ -80,6 +80,7 @@ export function ProjectTabsTrailing({
   onToggle,
   onAddList,
   onAddRegistry,
+  onAddReport,
 }: {
   /** Вкладки ЭТОЙ области — у них галочка. */
   groupTabs: readonly string[];
@@ -93,6 +94,8 @@ export function ProjectTabsTrailing({
   onAddList: () => void;
   /** Добавить личную вкладку-реестр в рамке проекта (#637). */
   onAddRegistry?: () => void;
+  /** Подключить шаблон отчёта в рамке проекта (#1466). */
+  onAddReport?: () => void;
 }) {
   return (
     <DropdownMenu>
@@ -113,6 +116,11 @@ export function ProjectTabsTrailing({
         {onAddRegistry ? (
           <DropdownMenuItem onSelect={onAddRegistry}>
             {ui.cardSourceTabs.addRegistryTab}
+          </DropdownMenuItem>
+        ) : null}
+        {onAddReport ? (
+          <DropdownMenuItem onSelect={onAddReport}>
+            {ui.cardSourceTabs.addReportTab}
           </DropdownMenuItem>
         ) : null}
         {viewTabs.length > 0 ? (

@@ -16,6 +16,7 @@ import { useRegistries, useRegistry } from '../registries/api/registries-api.js'
 import { RegistryTableView } from '../registries/components/registry-table-view.js';
 import { CardRelatedChatTab } from './card-related-chat-tab.js';
 import { CardRelatedRecordsTab } from './card-related-records-tab.js';
+import { CardReportTabBody } from './card-report-tab.js';
 import { CardSavedViewTab } from './card-saved-view-tab.js';
 import {
   resolveRegistryDefaultContext,
@@ -67,6 +68,11 @@ export function CardSourceTabBody({
         nodeId={host.nodeId}
       />
     );
+  }
+  if (source.kind === 'report') {
+    const projectId = host.hostKind === 'project' ? host.recordId : host.projectId;
+    if (!projectId) return null;
+    return <CardReportTabBody reportId={source.reportId} projectId={projectId} />;
   }
   if (source.kind === 'related_chat') {
     const matching = relatedTasks.filter((item) => item.relationKind === source.relationKind);

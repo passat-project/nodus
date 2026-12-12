@@ -293,6 +293,9 @@ export const currentAuthUser: AuthUser = {
     Permission.ABSENCE_MANAGE,
     // Главная (#1201): право настройки корпоративного дашборда.
     Permission.HOME_MANAGE,
+    // Отчёты (#1466): права управления общими отчётами и шаблонами.
+    Permission.REPORTS_MANAGE_SHARED,
+    Permission.REPORTS_MANAGE_ALL,
   ],
 };
 
