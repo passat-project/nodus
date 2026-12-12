@@ -128,7 +128,7 @@
 | Задачи и проекты к декабрю | `docs/mvp/archive/tasks-projects-december-vision.md` |
 | Три слоя проекта, пять координат, порядок работ | north-star §3–4; ADR-0030; архив инкубатора И-027; #38 |
 | ИИ-агент в центре | `docs/product/incubator/i-017-ai-agent.md` |
-| Ядро прав доступа | `docs/product/incubator/i-022-access-scope.md`; issue #379 |
+| Ядро прав доступа | ADR-0034; issue #379 |
 | Маршруты задач: модель | `docs/adr/0008-workflow-schemes-two-scopes.md`, `docs/adr/0020-workflow-engine-types-transitions.md` |
 | Автоматизация процессов задач | эпик #377 и дочерние issues |
 | Голос заказчиков | `docs/product/interviews/` (локально у владельца, вне репо) |
