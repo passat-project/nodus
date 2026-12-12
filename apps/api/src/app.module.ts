@@ -3,6 +3,7 @@ import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { AiSearchModule } from './core/ai-search/ai-search.module.js';
 import { AuditModule } from './core/audit/audit.module.js';
 import { CryptoModule } from './core/crypto/crypto.module.js';
+import { DashboardEngineModule } from './core/dashboard/dashboard-engine.module.js';
 import { DatabaseModule } from './core/database/database.module.js';
 import { DomainExceptionFilter } from './core/errors/domain-exception.filter.js';
 import { EventsModule } from './core/events/events.module.js';
@@ -36,6 +37,8 @@ import { PreferencesModule } from './modules/preferences/preferences.module.js';
 import { PortalSettingsModule } from './modules/portal-settings/portal-settings.module.js';
 import { ProjectsModule } from './modules/projects/projects.module.js';
 import { RegistriesModule } from './modules/registries/registries.module.js';
+import { ReportsFileAccessModule } from './modules/reports/reports-file-access.module.js';
+import { ReportsModule } from './modules/reports/reports.module.js';
 import { SearchModule } from './modules/search/search.module.js';
 import { DesktopModule } from './modules/desktop/desktop.module.js';
 import { ViewsModule } from './modules/views/views.module.js';
@@ -55,6 +58,7 @@ import { WorkflowsModule } from './modules/workflows/workflows.module.js';
     CryptoModule,
     EventsModule,
     FeatureFlagsModule,
+    DashboardEngineModule,
     AuditModule,
     HealthModule,
     AuthModule,
@@ -87,6 +91,9 @@ import { WorkflowsModule } from './modules/workflows/workflows.module.js';
     // Настройки портала (#558, эпик #869): файловые серверы; ядро без флага.
     PortalSettingsModule,
     HomeModule,
+    // Отчёты и корпоративная BI-платформа (#1466, эпик #40, ADR-0058): за флагом `reports`.
+    ReportsModule,
+    ReportsFileAccessModule,
     // Проекты (#52, ADR-0030): проект-договор и «темы», двухрежимное
     // участие, типы, портфели, настройки портала; за флагом `projects`.
     ProjectsModule,

@@ -2,23 +2,14 @@ import { X } from 'lucide-react';
 import {
   DASHBOARD_METRIC_CATALOG,
   ui,
-  widgetPeriodSchema,
   type BiBuilderQuery,
   type BiBuilderSchemaResponse,
   type DashboardSourcesResponse,
   type DashboardWidget,
   type WidgetDataMode,
-  type WidgetPeriod,
 } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@nodus/ui/components/select';
 import { Switch } from '@nodus/ui/components/switch';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -26,11 +17,10 @@ import { DRAWER_WIDTH_OPACITY_TRANSITION, usePresenceValue } from '../../ui/pane
 import { SEGMENTED_ACTIVE_TONAL, SegmentedControl } from '../../ui/segmented-control.js';
 import type { WidgetSizePreset } from '../model/use-dashboard-editor.js';
 import { WidgetInspectorBuilder } from './widget-inspector-builder.js';
-import { BiMetricInspectorFields, TonePickerField } from './widget-inspector-fields.js';
+import { BiMetricInspectorFields } from './widget-inspector-fields.js';
 import { WidgetInspectorMedia } from './widget-inspector-media.js';
+import { WidgetInspectorKindSections } from './widget-inspector-sections.js';
 import { WidgetInspectorSize } from './widget-inspector-size.js';
-
-const AUTO_CHANNEL_VALUE = '__auto__';
 
 const DATA_MODE_OPTIONS: readonly { value: WidgetDataMode; label: string }[] = [
   { value: 'preset', label: ui.reports.builder.modePreset },
@@ -168,183 +158,8 @@ export function WidgetInspectorPanel({
               </>
             ) : null}
 
-            {shownWidget.kind === 'pivot' ? (
-              <>
-                <WidgetInspectorBuilder
-                  query={shownWidget.builderQuery}
-                  schema={builderSchema}
-                  showSeriesBy
-                  onChange={(builderQuery) => onChange({ ...shownWidget, builderQuery })}
-                />
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground">
-                    {ui.home.dashboard.inspector.fieldPeriod}
-                  </label>
-                  <Select
-                    value={shownWidget.period}
-                    onValueChange={(v) => onChange({ ...shownWidget, period: v as WidgetPeriod })}
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent position="popper">
-                      {widgetPeriodSchema.options.map((p) => (
-                        <SelectItem key={p} value={p}>
-                          {ui.home.dashboard.periods[p]}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <TonePickerField
-                  value={shownWidget.tone}
-                  onPick={(tone) => onChange({ ...shownWidget, tone })}
-                />
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    {ui.reports.labels.showTotals}
-                  </span>
-                  <Switch
-                    checked={shownWidget.showTotals}
-                    onCheckedChange={(checked) => onChange({ ...shownWidget, showTotals: checked })}
-                  />
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    {ui.reports.labels.heatmapCells}
-                  </span>
-                  <Switch
-                    checked={shownWidget.heatmapCells}
-                    onCheckedChange={(checked) =>
-                      onChange({ ...shownWidget, heatmapCells: checked })
-                    }
-                  />
-                </div>
-              </>
-            ) : null}
-
-            {shownWidget.kind === 'table' ? (
-              <>
-                <WidgetInspectorBuilder
-                  query={shownWidget.builderQuery}
-                  schema={builderSchema}
-                  showSeriesBy={false}
-                  showColumns
-                  onChange={(builderQuery) => onChange({ ...shownWidget, builderQuery })}
-                />
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground">
-                    {ui.home.dashboard.inspector.fieldLimit}
-                  </label>
-                  <Input
-                    type="number"
-                    min={5}
-                    max={50}
-                    value={shownWidget.limit}
-                    onChange={(e) =>
-                      onChange({
-                        ...shownWidget,
-                        limit: Math.max(5, Math.min(50, Number(e.target.value) || 10)),
-                      })
-                    }
-                  />
-                </div>
-              </>
-            ) : null}
-
-            {shownWidget.kind === 'markdown' ? (
-              <>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground">
-                    {ui.reports.labels.markdownStyle}
-                  </label>
-                  <Select
-                    value={shownWidget.variant}
-                    onValueChange={(v) =>
-                      onChange({ ...shownWidget, variant: v as 'note' | 'section_header' })
-                    }
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent position="popper">
-                      <SelectItem value="note">{ui.reports.labels.markdownNote}</SelectItem>
-                      <SelectItem value="section_header">
-                        {ui.reports.labels.markdownSectionHeader}
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground">
-                    {ui.reports.labels.markdownBody}
-                  </label>
-                  <textarea
-                    rows={6}
-                    maxLength={4000}
-                    value={shownWidget.body}
-                    onChange={(e) => onChange({ ...shownWidget, body: e.target.value })}
-                    className="w-full rounded-lg border border-input bg-card p-2.5 text-sm text-foreground focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring/30"
-                  />
-                </div>
-              </>
-            ) : null}
-
             {shownWidget.kind === 'media' ? (
               <WidgetInspectorMedia widget={shownWidget} onChange={onChange} />
-            ) : null}
-
-            {shownWidget.kind === 'news_feed' ? (
-              <>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground">
-                    {ui.home.dashboard.inspector.fieldChannel}
-                  </label>
-                  <Select
-                    value={shownWidget.channelId ?? AUTO_CHANNEL_VALUE}
-                    onValueChange={(value) =>
-                      onChange({
-                        ...shownWidget,
-                        channelId: value === AUTO_CHANNEL_VALUE ? null : value,
-                      })
-                    }
-                  >
-                    <SelectTrigger
-                      className="w-full"
-                      aria-label={ui.home.dashboard.inspector.fieldChannel}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent position="popper">
-                      <SelectItem value={AUTO_CHANNEL_VALUE}>
-                        {ui.home.dashboard.inspector.fieldChannelAuto}
-                      </SelectItem>
-                      {openChannels.map((ch) => (
-                        <SelectItem key={ch.id} value={ch.id}>
-                          {ch.title}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground">
-                    {ui.home.dashboard.inspector.fieldLimit}
-                  </label>
-                  <Input
-                    type="number"
-                    min={3}
-                    max={15}
-                    value={shownWidget.limit}
-                    onChange={(e) =>
-                      onChange({
-                        ...shownWidget,
-                        limit: Math.max(3, Math.min(15, Number(e.target.value) || 5)),
-                      })
-                    }
-                  />
-                </div>
-              </>
             ) : null}
 
             {shownWidget.kind === 'absences_today' ? (
@@ -379,50 +194,12 @@ export function WidgetInspectorPanel({
               </div>
             ) : null}
 
-            {shownWidget.kind === 'banner' ? (
-              <>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground">
-                    {ui.home.dashboard.inspector.fieldBannerBody}
-                  </label>
-                  <textarea
-                    rows={4}
-                    maxLength={1000}
-                    value={shownWidget.body}
-                    onChange={(e) => onChange({ ...shownWidget, body: e.target.value })}
-                    className="w-full rounded-lg border border-input bg-card p-2.5 text-sm text-foreground focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring/30"
-                  />
-                </div>
-                <TonePickerField
-                  value={shownWidget.tone}
-                  onPick={(tone) => onChange({ ...shownWidget, tone })}
-                />
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground">
-                    {ui.home.dashboard.inspector.fieldActionLabel}
-                  </label>
-                  <Input
-                    value={shownWidget.actionLabel ?? ''}
-                    maxLength={48}
-                    onChange={(e) =>
-                      onChange({ ...shownWidget, actionLabel: e.target.value || undefined })
-                    }
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground">
-                    {ui.home.dashboard.inspector.fieldActionUrl}
-                  </label>
-                  <Input
-                    value={shownWidget.actionUrl ?? ''}
-                    placeholder="/projects"
-                    onChange={(e) =>
-                      onChange({ ...shownWidget, actionUrl: e.target.value || undefined })
-                    }
-                  />
-                </div>
-              </>
-            ) : null}
+            <WidgetInspectorKindSections
+              widget={shownWidget}
+              builderSchema={builderSchema}
+              openChannels={openChannels}
+              onChange={onChange}
+            />
 
             <WidgetInspectorSize
               widget={shownWidget}

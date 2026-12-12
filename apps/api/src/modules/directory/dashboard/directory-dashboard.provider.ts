@@ -2,21 +2,90 @@ import { Injectable } from '@nestjs/common';
 import {
   Permission,
   type AuthUser,
+  type BiBuilderEntitySchemaMeta,
   type BirthdayEntry,
   type ChartPoint,
   type DashboardSourceKind,
+  type DrilldownQueryBody,
+  type DrilldownResponse,
   type LeaderboardRow,
   type WidgetQueryBody,
   type WidgetQueryResult,
 } from '@nodus/contracts';
 
+import { Prisma } from '../../../generated/prisma/client.js';
 import {
   IMMUTABLE_MEDIA_BUCKET_SECONDS,
   SignedUrlService,
 } from '../../../core/crypto/signed-url.service.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
+import {
+  executeBiBuilderQuery,
+  executeBiDrilldown,
+} from '../../../core/lists/bi-query-executor.js';
+import { buildBiEntitySchema, type BiEntitySqlSpec } from '../../../core/lists/bi-query-sql.js';
 import { companyTodayIso } from '../../../core/ports/dashboard-period.js';
 import type { DashboardSourceProvider } from '../../../core/ports/dashboard-source.port.js';
+
+/** SQL-спецификация сущности `users` для BI-конструктора (без `birth_date` и секретов). */
+const USERS_BI_SPEC: BiEntitySqlSpec = {
+  entity: 'users',
+  label: 'Сотрудники',
+  fromSql: Prisma.sql`
+    "users" u
+    LEFT JOIN "departments" d ON d."id" = u."department_id"
+    LEFT JOIN "positions" p ON p."id" = u."position_id"
+  `,
+  idExpr: Prisma.sql`u."id"`,
+  titleExpr: Prisma.sql`u."display_name"`,
+  subtitleExpr: Prisma.sql`COALESCE(p."name", d."name", '')`,
+  drilldownEntityKind: 'user',
+  columns: {
+    displayName: {
+      key: 'displayName',
+      label: 'Сотрудник',
+      type: 'text',
+      expr: Prisma.sql`u."display_name"`,
+      groupable: false,
+      aggregatable: false,
+    },
+    departmentId: {
+      key: 'departmentId',
+      label: 'Подразделение',
+      type: 'department',
+      expr: Prisma.sql`u."department_id"`,
+      labelExpr: Prisma.sql`COALESCE(d."name", 'Без подразделения')`,
+      groupable: true,
+      aggregatable: false,
+    },
+    positionId: {
+      key: 'positionId',
+      label: 'Должность',
+      type: 'text',
+      expr: Prisma.sql`u."position_id"`,
+      labelExpr: Prisma.sql`COALESCE(p."name", 'Без должности')`,
+      groupable: true,
+      aggregatable: false,
+    },
+    isRemote: {
+      key: 'isRemote',
+      label: 'Удалённый формат',
+      type: 'boolean',
+      expr: Prisma.sql`u."is_remote"`,
+      labelExpr: Prisma.sql`CASE WHEN u."is_remote" THEN 'Удалённо' ELSE 'В офисе' END`,
+      groupable: true,
+      aggregatable: false,
+    },
+    workRate: {
+      key: 'workRate',
+      label: 'Ставка',
+      type: 'number',
+      expr: Prisma.sql`u."work_rate"`,
+      groupable: false,
+      aggregatable: true,
+    },
+  },
+};
 
 /**
  * BI-провайдер модуля `directory` (#1201, ADR-0058): активный штат, удалённые
@@ -42,6 +111,13 @@ export class DirectoryDashboardProvider implements DashboardSourceProvider {
     // оргструктуре и дням рождения требует `directory.read`, как в контроллерах справочника.
     if (!actor.permissions.includes(Permission.DIRECTORY_READ)) {
       return { status: 'no_access', generatedAt, data: null };
+    }
+    if (
+      query.kind === 'pivot' ||
+      query.kind === 'table' ||
+      ('builderQuery' in query && query.builderQuery)
+    ) {
+      return this.executeBuilderQuery(query, actor);
     }
     if (query.kind === 'birthdays') {
       return this.queryBirthdays(query.daysAhead, query.limit, generatedAt);
@@ -202,5 +278,48 @@ export class DirectoryDashboardProvider implements DashboardSourceProvider {
     if (items.length === 0)
       return { status: 'empty', generatedAt, data: { kind: 'birthdays', items: [] } };
     return { status: 'ok', generatedAt, data: { kind: 'birthdays', items } };
+  }
+
+  /** Выполнение No-Code BI-конструктора (`users`) под `directory.read`. */
+  async executeBuilderQuery(query: WidgetQueryBody, actor: AuthUser): Promise<WidgetQueryResult> {
+    if (!actor.permissions.includes(Permission.DIRECTORY_READ)) {
+      return { status: 'no_access', generatedAt: new Date().toISOString(), data: null };
+    }
+    return executeBiBuilderQuery(
+      this.prisma,
+      query,
+      USERS_BI_SPEC,
+      [Prisma.sql`u."status" = 'active'`],
+      null,
+    );
+  }
+
+  /** Drill-down («Показать записи») по сотрудникам. */
+  async drillDown(body: DrilldownQueryBody, actor: AuthUser): Promise<DrilldownResponse> {
+    if (!actor.permissions.includes(Permission.DIRECTORY_READ)) {
+      return { title: 'Сотрудники', items: [], total: 0 };
+    }
+    const extra: Prisma.Sql[] = [];
+    if (body.dimension === 'departmentId' && body.bucketKey) {
+      extra.push(
+        body.bucketKey === 'no-department'
+          ? Prisma.sql`u."department_id" IS NULL`
+          : Prisma.sql`u."department_id"::text = ${body.bucketKey}`,
+      );
+    }
+    return executeBiDrilldown(
+      this.prisma,
+      body,
+      USERS_BI_SPEC,
+      [Prisma.sql`u."status" = 'active'`],
+      null,
+      extra,
+    );
+  }
+
+  /** Схема сущности `users` для конструктора. */
+  async describeSchema(actor: AuthUser): Promise<BiBuilderEntitySchemaMeta[]> {
+    if (!actor.permissions.includes(Permission.DIRECTORY_READ)) return [];
+    return [buildBiEntitySchema(USERS_BI_SPEC)];
   }
 }

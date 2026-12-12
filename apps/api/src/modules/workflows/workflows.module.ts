@@ -48,6 +48,7 @@ import { WorkflowPublishRepository } from './workflow/editor/publish.repository.
 import { WorkflowStageNamesController } from './workflow/editor/stage-names.controller.js';
 import { WorkflowStageNamesService } from './workflow/editor/stage-names.service.js';
 import { WorkflowSyncJob } from './workflow/editor/workflow-sync.job.js';
+import { WorkflowsDashboardProvider } from './dashboard/workflows-dashboard.provider.js';
 import { WorkflowsPortsModule } from './workflows-ports.module.js';
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
 import { DictionariesPortsModule } from '../dictionaries/dictionaries-ports.module.js';
@@ -139,6 +140,7 @@ import { ViewsPortsModule } from '../views/views-ports.module.js';
     // категории записи/раунда (задачные детали — в хосте задач).
     WorkflowPublishedPressHandler,
     UserDeactivatedPressHandler,
+    WorkflowsDashboardProvider,
   ],
 })
 export class WorkflowsModule {}

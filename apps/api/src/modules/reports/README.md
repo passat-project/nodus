@@ -1,0 +1,20 @@
+# Модуль `reports` (API)
+
+Корпоративная BI-платформа отчётов и дашбордов Nodus (#1466, эпик #40, Дополнение ADR-0058).
+Защищена фичефлагом `reports` (I10); ядровой движок BI (`core/dashboard/`) и медиа-доступ Главной (`HomeMediaFileAccessContributor`) продолжают работать независимо от флага.
+
+## Структура
+
+- `reports.repository.ts` — единственная точка доступа к таблицам `report_folders`, `reports`, `report_shares`, `report_favorites`, `report_files` и `dashboards(scope='report')`.
+- `reports-access.service.ts` — расчёт прав (`canView`, `canEdit`, `canShare`, `canDelete`), fail-closed для `shared`, запрет утечки чужих `personal` и секретных `project` даже для `reports.manage_all`.
+- `report-folders.service.ts` / `report-folders.controller.ts` — дерево папок (≤ 5 уровней, `pg_advisory_xact_lock` против циклов A↔B, перенос детей вверх при удалении).
+- `reports-query.service.ts` / `reports.service.ts` / `reports.controller.ts` — дерево, каталог, CRUD, копирование из шаблона/Главной, оптимистичная блокировка ревизии, шаринг, избранное, BI-запросы, Drill-down и экспорт `.xlsx`.
+- `reports-media.service.ts` — загрузка изображений в `FILE_STORAGE` (PNG/JPEG/WebP/GIF, ≤ 15 МБ, ≤ 100 на документ), гидратация подписей правил доступа и маршрутизация realtime-аудитории.
+- `reports-file-access.provider.ts` / `reports-file-access.module.ts` — `@Global()`-контрибьютор `ReportsFileAccessContributor` (`fileAccessContext = 'report_media'`).
+- `reports-ports.module.ts` — реализация порта `REPORT_READER` для модуля `projects`.
+- `reports-catalog.seeder.ts` — идемпотентный посев системных шаблонов и стартовых общих отчётов («засев один раз», ADR-0021).
+
+## События (`REPORT_EVENTS`)
+
+- `report.updated`, `report.deleted`, `report.folder_changed`, `report.access_changed`.
+- В `apps/gateway` общедоступные события с `realtimeBroadcast: true` уходят в `presence` с суженным payload; личные и проектные — строго адресно по `audience`.

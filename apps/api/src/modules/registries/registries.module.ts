@@ -9,6 +9,7 @@ import { RegistryFormulaRecalcHandler } from './events/registry-formula-recalc.h
 import { RegistryFormulaRecalcQueue } from './events/registry-formula-recalc.queue.js';
 import { RegistryFormulaRecalcWorker } from './events/registry-formula-recalc.worker.js';
 import { RegistryNumberHostProvider } from './providers/registry-number-host.provider.js';
+import { RegistriesDashboardProvider } from './dashboard/registries-dashboard.provider.js';
 import { RegistriesController } from './registries.controller.js';
 import { RegistriesPortsModule } from './registries-ports.module.js';
 import { RegistriesService } from './registries.service.js';
@@ -39,6 +40,7 @@ import { RegistryRowsService } from './registry-rows.service.js';
     RegistryFormulaRecalcQueue,
     RegistryFormulaRecalcHandler,
     RegistryFormulaRecalcWorker,
+    RegistriesDashboardProvider,
   ],
   exports: [RegistriesPortsModule],
 })

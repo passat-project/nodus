@@ -2,8 +2,11 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   Permission,
   type AuthUser,
+  type BiBuilderEntitySchemaMeta,
   type ChartPoint,
   type DashboardSourceKind,
+  type DrilldownQueryBody,
+  type DrilldownResponse,
   type WidgetQueryBody,
   type WidgetQueryResult,
 } from '@nodus/contracts';
@@ -16,7 +19,6 @@ import {
   computeDeltaPercent,
   resolvePeriodBounds,
   resolveWeekBounds,
-  weekBucketStart,
 } from '../../../core/ports/dashboard-period.js';
 import type { DashboardSourceProvider } from '../../../core/ports/dashboard-source.port.js';
 import {
@@ -28,6 +30,16 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
+import {
+  buildLettersRbacSql,
+  computeLettersByDirection,
+  computeLettersTrend,
+  describeLettersSchemas,
+  executeLetterExtendedMetric,
+  executeLettersBuilder,
+  executeLettersDrilldown,
+  resolveLetterScopeProjectIds,
+} from './correspondence-dashboard-builder.provider.js';
 
 /**
  * BI-провайдер модуля `correspondence` (#1201, ADR-0058): входящие, исходящие,
@@ -99,7 +111,30 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
     if (!(await this.isAvailable())) {
       return { status: 'module_disabled', generatedAt, data: null };
     }
+    if (
+      query.kind === 'pivot' ||
+      query.kind === 'table' ||
+      ('builderQuery' in query && query.builderQuery)
+    ) {
+      return this.executeBuilderQuery(query, actor);
+    }
     if (query.kind !== 'kpi' && query.kind !== 'chart') {
+      return { status: 'empty', generatedAt, data: null };
+    }
+
+    const scopeProjectIds = await resolveLetterScopeProjectIds(
+      query.scopeContext,
+      actor,
+      this.projectReader,
+    );
+    if (scopeProjectIds !== null && scopeProjectIds.length === 0) {
+      if (query.kind === 'kpi') {
+        return {
+          status: 'ok',
+          generatedAt,
+          data: { kind: 'kpi', value: 0, previousValue: null, deltaPercent: null },
+        };
+      }
       return { status: 'empty', generatedAt, data: null };
     }
 
@@ -122,14 +157,32 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
 
     const bounds = query.filters?.weekStart
       ? resolveWeekBounds(query.filters.weekStart)
-      : resolvePeriodBounds(query.period);
+      : resolvePeriodBounds(query.period, new Date(), query.customRange);
+
+    if (query.kind === 'kpi') {
+      const rbacSql = buildLettersRbacSql(actor, scopeProjectIds);
+      const ext = await executeLetterExtendedMetric(
+        this.prisma,
+        query.metric,
+        rbacSql,
+        bounds.from,
+        bounds.to,
+        generatedAt,
+      );
+      if (ext) return ext;
+    }
+
     const deptUserIds =
       query.filters?.departmentId && this.profiles?.findIdsByDepartment
         ? await this.profiles.findIdsByDepartment(
             query.filters.departmentId === 'no-department' ? null : query.filters.departmentId,
           )
         : undefined;
-    const base = this.registeredWhere(actor, query.filters, deptUserIds);
+    const rawBase = this.registeredWhere(actor, query.filters, deptUserIds);
+    const base: Prisma.LetterWhereInput =
+      scopeProjectIds !== null
+        ? { AND: [rawBase, { projectId: { in: scopeProjectIds } }] }
+        : rawBase;
 
     if (query.kind === 'kpi') {
       if (query.metric === 'letters_incoming' || query.metric === 'letters_outgoing') {
@@ -208,27 +261,7 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
 
     if (query.kind === 'chart') {
       if (query.metric === 'letters_by_direction') {
-        const grouped = await this.prisma.letter.groupBy({
-          by: ['direction'],
-          where: {
-            AND: [
-              base,
-              ...(bounds.from ? [{ registeredAt: { gte: bounds.from, lte: bounds.to } }] : []),
-            ],
-          },
-          _count: { _all: true },
-        });
-        if (grouped.length === 0) return { status: 'empty', generatedAt, data: null };
-        const points: ChartPoint[] = grouped.map((r) => ({
-          key: r.direction,
-          label: r.direction === 'incoming' ? 'Входящие' : 'Исходящие',
-          value: r._count._all,
-        }));
-        return {
-          status: 'ok',
-          generatedAt,
-          data: { kind: 'chart', points, total: points.reduce((a, b) => a + b.value, 0) },
-        };
+        return computeLettersByDirection(this.prisma, base, bounds.from, bounds.to, generatedAt);
       }
 
       if (query.metric === 'letters_by_stage') {
@@ -261,38 +294,30 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
       }
 
       if (query.metric === 'letters_trend') {
-        // Ограничиваем объём сырой выгрузки при period='all' (защита от OOM DoS).
-        const rows = await this.prisma.letter.findMany({
-          where: {
-            AND: [
-              base,
-              ...(bounds.from ? [{ registeredAt: { gte: bounds.from, lte: bounds.to } }] : []),
-            ],
-          },
-          select: { registeredAt: true },
-          orderBy: { registeredAt: 'desc' },
-          take: 10_000,
-        });
-        if (rows.length === 0) return { status: 'empty', generatedAt, data: null };
-        const buckets = new Map<string, { label: string; value: number }>();
-        for (const row of rows) {
-          if (!row.registeredAt) continue;
-          const b = weekBucketStart(row.registeredAt);
-          const existing = buckets.get(b.key);
-          if (existing) existing.value += 1;
-          else buckets.set(b.key, { label: b.label, value: 1 });
-        }
-        const points: ChartPoint[] = [...buckets.entries()]
-          .sort(([a], [b]) => a.localeCompare(b))
-          .map(([key, item]) => ({ key, label: item.label, value: item.value }));
-        return {
-          status: 'ok',
-          generatedAt,
-          data: { kind: 'chart', points, total: rows.length },
-        };
+        return computeLettersTrend(this.prisma, base, bounds.from, bounds.to, generatedAt);
       }
     }
 
     return { status: 'empty', generatedAt, data: null };
+  }
+
+  /** Выполнение No-Code BI-конструктора (`letters`) поверх RLS конфиденциальности. */
+  async executeBuilderQuery(query: WidgetQueryBody, actor: AuthUser): Promise<WidgetQueryResult> {
+    if (!(await this.isAvailable())) {
+      return { status: 'module_disabled', generatedAt: new Date().toISOString(), data: null };
+    }
+    return executeLettersBuilder(this.prisma, query, actor, this.projectReader);
+  }
+
+  /** Drill-down («Показать записи») по письмам строго поверх RLS. */
+  async drillDown(body: DrilldownQueryBody, actor: AuthUser): Promise<DrilldownResponse> {
+    if (!(await this.isAvailable())) return { title: 'Корреспонденция', items: [], total: 0 };
+    return executeLettersDrilldown(this.prisma, body, actor, this.projectReader);
+  }
+
+  /** Схема сущности `letters` для конструктора. */
+  async describeSchema(): Promise<BiBuilderEntitySchemaMeta[]> {
+    if (!(await this.isAvailable())) return [];
+    return describeLettersSchemas(this.prisma);
   }
 }

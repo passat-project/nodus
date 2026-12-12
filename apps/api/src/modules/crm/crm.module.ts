@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { CorrespondencePortsModule } from '../correspondence/correspondence-ports.module.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
+import { CrmDashboardProvider } from './dashboard/crm-dashboard.provider.js';
 import { ContactsController } from './contacts/contacts.controller.js';
 import { ContactsRepository } from './contacts/contacts.repository.js';
 import { ContactsService } from './contacts/contacts.service.js';
@@ -48,6 +49,7 @@ import {
     ProjectUpdatedUsageHandler,
     // Уборка значений удалённого атрибута (#646): custom_fields контрагентов.
     CounterpartyFieldValuesCleanupHandler,
+    CrmDashboardProvider,
   ],
 })
 export class CrmModule {}

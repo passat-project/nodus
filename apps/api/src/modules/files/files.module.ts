@@ -4,6 +4,7 @@ import { AVATAR_PROCESSOR } from '../../core/ports/avatar-processor.port.js';
 import { FILE_STORAGE } from '../../core/ports/file-storage.port.js';
 import { FileStorageProvider } from './file-storage.provider.js';
 import { FILES_CONFIG, getFilesConfig } from './files.config.js';
+import { FilesDashboardProvider } from './dashboard/files-dashboard.provider.js';
 import { FilesController } from './files.controller.js';
 import { DiscoveryModule } from '@nestjs/core';
 import { FILE_OBJECT_READER } from '../../core/ports/file-object-reader.port.js';
@@ -135,6 +136,7 @@ import { FileTextService } from './text/file-text.service.js';
     // Аватарки (#186): порт для chat/directory (I3 — модули не импортируют
     // друг друга), реализация — AvatarService (см. avatars/).
     { provide: AVATAR_PROCESSOR, useExisting: AvatarService },
+    FilesDashboardProvider,
   ],
   exports: [
     FILE_STORAGE,

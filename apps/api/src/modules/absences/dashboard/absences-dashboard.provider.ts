@@ -1,17 +1,80 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   Permission,
   ui,
   type AuthUser,
+  type BiBuilderEntitySchemaMeta,
   type ChartPoint,
   type DashboardAbsenceItem,
   type DashboardSourceKind,
+  type DrilldownQueryBody,
+  type DrilldownResponse,
   type WidgetQueryBody,
   type WidgetQueryResult,
 } from '@nodus/contracts';
 
+import { Prisma } from '../../../generated/prisma/client.js';
+import { PrismaService } from '../../../core/database/prisma.service.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
+import {
+  executeBiBuilderQuery,
+  executeBiDrilldown,
+} from '../../../core/lists/bi-query-executor.js';
+import { buildBiEntitySchema, type BiEntitySqlSpec } from '../../../core/lists/bi-query-sql.js';
+import { resolvePeriodBounds } from '../../../core/ports/dashboard-period.js';
 import type { DashboardSourceProvider } from '../../../core/ports/dashboard-source.port.js';
+
+/** SQL-спецификация сущности `absences` (без раскрытия скрытых личных комментариев). */
+const ABSENCES_BI_SPEC: BiEntitySqlSpec = {
+  entity: 'absences',
+  label: 'Отсутствия',
+  fromSql: Prisma.sql`
+    "absences" a
+    LEFT JOIN "users" u ON u."id" = a."user_id"
+    LEFT JOIN "departments" d ON d."id" = u."department_id"
+  `,
+  idExpr: Prisma.sql`a."id"`,
+  titleExpr: Prisma.sql`COALESCE(u."display_name", 'Сотрудник')`,
+  subtitleExpr: Prisma.sql`a."type"`,
+  dateExpr: Prisma.sql`a."start_date"`,
+  drilldownEntityKind: 'user',
+  columns: {
+    type: {
+      key: 'type',
+      label: 'Причина',
+      type: 'enum',
+      expr: Prisma.sql`a."type"`,
+      groupable: true,
+      aggregatable: false,
+    },
+    userId: {
+      key: 'userId',
+      label: 'Сотрудник',
+      type: 'user',
+      expr: Prisma.sql`a."user_id"`,
+      labelExpr: Prisma.sql`COALESCE(u."display_name", 'Сотрудник')`,
+      groupable: true,
+      aggregatable: false,
+    },
+    departmentId: {
+      key: 'departmentId',
+      label: 'Подразделение',
+      type: 'department',
+      expr: Prisma.sql`u."department_id"`,
+      labelExpr: Prisma.sql`COALESCE(d."name", 'Без подразделения')`,
+      groupable: true,
+      aggregatable: false,
+    },
+    startDate: {
+      key: 'startDate',
+      label: 'Дата начала',
+      type: 'date',
+      expr: Prisma.sql`a."start_date"`,
+      groupable: true,
+      aggregatable: false,
+    },
+  },
+};
 import {
   USER_PROFILE_READER,
   type UserProfileReader,
@@ -31,6 +94,7 @@ export class AbsencesDashboardProvider implements DashboardSourceProvider {
     private readonly flags: FeatureFlagService,
     private readonly queryService: AbsencesQueryService,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
+    @Optional() private readonly prisma?: PrismaService,
   ) {}
 
   async isAvailable(): Promise<boolean> {
@@ -45,6 +109,13 @@ export class AbsencesDashboardProvider implements DashboardSourceProvider {
     // Совпадает с `@RequirePermissions(Permission.DIRECTORY_READ)` в AbsencesController (S1A-10).
     if (!actor.permissions.includes(Permission.DIRECTORY_READ)) {
       return { status: 'no_access', generatedAt, data: null };
+    }
+    if (
+      query.kind === 'pivot' ||
+      query.kind === 'table' ||
+      ('builderQuery' in query && query.builderQuery)
+    ) {
+      return this.executeBuilderQuery(query, actor);
     }
     const current = await this.queryService.current(actor);
     const filters = query.kind === 'kpi' || query.kind === 'chart' ? query.filters : undefined;
@@ -137,5 +208,55 @@ export class AbsencesDashboardProvider implements DashboardSourceProvider {
     }
 
     return { status: 'empty', generatedAt, data: null };
+  }
+
+  /** Выполнение No-Code BI-конструктора (`absences`) под `directory.read`. */
+  async executeBuilderQuery(query: WidgetQueryBody, actor: AuthUser): Promise<WidgetQueryResult> {
+    const generatedAt = new Date().toISOString();
+    if (!(await this.isAvailable()) || !this.prisma) {
+      return { status: 'module_disabled', generatedAt, data: null };
+    }
+    if (!actor.permissions.includes(Permission.DIRECTORY_READ)) {
+      return { status: 'no_access', generatedAt, data: null };
+    }
+    const period = 'period' in query ? query.period : '30d';
+    const customRange = 'customRange' in query ? query.customRange : undefined;
+    const bounds = resolvePeriodBounds(period, new Date(), customRange);
+    return executeBiBuilderQuery(
+      this.prisma,
+      query,
+      ABSENCES_BI_SPEC,
+      [Prisma.sql`a."deleted_at" IS NULL`],
+      bounds,
+    );
+  }
+
+  /** Drill-down («Показать записи») по отсутствиям. */
+  async drillDown(body: DrilldownQueryBody, actor: AuthUser): Promise<DrilldownResponse> {
+    if (!(await this.isAvailable()) || !this.prisma)
+      return { title: 'Отсутствия', items: [], total: 0 };
+    if (!actor.permissions.includes(Permission.DIRECTORY_READ)) {
+      return { title: 'Отсутствия', items: [], total: 0 };
+    }
+    const extra: Prisma.Sql[] = [];
+    if (body.dimension === 'absenceType' && body.bucketKey) {
+      extra.push(Prisma.sql`a."type" = ${body.bucketKey}`);
+    }
+    return executeBiDrilldown(
+      this.prisma,
+      body,
+      ABSENCES_BI_SPEC,
+      [Prisma.sql`a."deleted_at" IS NULL`],
+      null,
+      extra,
+    );
+  }
+
+  /** Схема сущности `absences` для конструктора. */
+  async describeSchema(actor: AuthUser): Promise<BiBuilderEntitySchemaMeta[]> {
+    if (!(await this.isAvailable()) || !actor.permissions.includes(Permission.DIRECTORY_READ)) {
+      return [];
+    }
+    return [buildBiEntitySchema(ABSENCES_BI_SPEC)];
   }
 }

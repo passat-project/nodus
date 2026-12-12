@@ -14,7 +14,11 @@ import {
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import type { EventBus } from '../../core/events/event-bus.js';
-import { assertDefaultTabsForHost } from '../../core/lists/card-default-tabs.helper.js';
+import {
+  assertDefaultTabsForHost,
+  assertPinnedReportTabsExist,
+} from '../../core/lists/card-default-tabs.helper.js';
+import type { ReportReader } from '../../core/ports/report-reader.port.js';
 import type { CustomFieldRegistry } from '../custom-fields/ports/custom-field-registry.port.js';
 import type { DictionaryReader } from '../dictionaries/ports/dictionary-reader.port.js';
 import type { RegistryReader } from '../registries/ports/registry-reader.port.js';
@@ -213,6 +217,7 @@ export async function updateProjectType(
     workflowBridge?: ProjectWorkflowBridge;
     catalog?: ProcessCatalogReader;
     dictionaries?: DictionaryReader;
+    reports?: ReportReader;
   },
   tx: TransactionClient,
   id: string,
@@ -249,6 +254,10 @@ export async function updateProjectType(
   }
   if (dto.defaultTabs !== undefined) {
     assertDefaultTabsForHost(dto.defaultTabs, 'project');
+    await assertPinnedReportTabsExist(
+      dto.defaultTabs,
+      deps.reports ? (rid) => deps.reports!.existsProjectReport(rid) : undefined,
+    );
   }
   let effectivePatch: ProjectTypeUpdateBody = dto;
   // Проверка дерева папок (#468 п.1–2): валидность узлов/видов/полей-списков и авто-синхронизация kindIds.

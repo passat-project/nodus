@@ -5,6 +5,22 @@ import {
   dashboardCustomRangeSchema,
   dashboardGlobalFilterConfigSchema,
 } from './dashboard-builder.schemas.js';
+import {
+  bannerWidgetFields,
+  chartToneSchema,
+  kpiThresholdsSchema,
+  markdownWidgetFields,
+  mediaWidgetFields,
+  mediaWidgetItemSchema,
+  pivotWidgetFields,
+  safeLinkUrlSchema,
+  tableWidgetFields,
+  widgetPeriodSchema,
+  type ChartTone,
+  type KpiThresholds,
+  type MediaWidgetItem,
+  type WidgetPeriod,
+} from './dashboard-widgets-extra.schemas.js';
 
 /**
  * Базовые словари, геометрия и схемы виджетов BI-дашбордов и отчётов
@@ -28,19 +44,6 @@ export const dashboardPeriodSchema = z.enum([
 ]);
 export type DashboardPeriod = z.infer<typeof dashboardPeriodSchema>;
 
-/** Период конкретного виджета: наследовать глобальный или переопределить. */
-export const widgetPeriodSchema = z.enum([
-  'inherit',
-  '7d',
-  '30d',
-  'this_month',
-  'prev_month',
-  '90d',
-  '365d',
-  'all',
-]);
-export type WidgetPeriod = z.infer<typeof widgetPeriodSchema>;
-
 /** Домен-источник данных в кросс-модульном реестре BI-провайдеров (11 доменов). */
 export const dashboardSourceKindSchema = z.enum([
   'tasks',
@@ -56,17 +59,6 @@ export const dashboardSourceKindSchema = z.enum([
   'kb',
 ]);
 export type DashboardSourceKind = z.infer<typeof dashboardSourceKindSchema>;
-
-/** Цветовой слот из colorblind-safe палитры `--chart-1..6`. */
-export const chartToneSchema = z.enum([
-  'chart-1',
-  'chart-2',
-  'chart-3',
-  'chart-4',
-  'chart-5',
-  'chart-6',
-]);
-export type ChartTone = z.infer<typeof chartToneSchema>;
 
 /** Вид визуализации для BI-графиков Apache ECharts (15 типов). */
 export const chartTypeSchema = z.enum([
@@ -167,34 +159,6 @@ export type WidgetIcon = z.infer<typeof widgetIconSchema>;
 export const dashboardWidthModeSchema = z.enum(['standard', 'full']);
 export type DashboardWidthMode = z.infer<typeof dashboardWidthModeSchema>;
 
-/** Безопасный URL для ссылок, баннеров и внешних картинок (anti-XSS). */
-export const safeLinkUrlSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(500)
-  .refine(
-    (value) => {
-      // eslint-disable-next-line no-control-regex -- защита от управляющих символов в URL
-      if (/[\u0000-\u001f\u007f]/.test(value)) return false;
-      if (value.startsWith('/')) {
-        if (value.startsWith('//') || value.includes('\\')) return false;
-        try {
-          return new URL(value, 'https://portal.invalid').origin === 'https://portal.invalid';
-        } catch {
-          return false;
-        }
-      }
-      try {
-        const parsed = new URL(value);
-        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-      } catch {
-        return false;
-      }
-    },
-    { message: 'Допустимы только внутренние пути (/...) или ссылки http(s)://' },
-  );
-
 /** Геометрия виджета на 12-колоночной адаптивной сетке. */
 export const widgetLayoutSchema = z.object({
   x: z.number().int().min(0).max(11),
@@ -203,35 +167,6 @@ export const widgetLayoutSchema = z.object({
   h: z.number().int().min(2).max(20),
 });
 export type WidgetLayout = z.infer<typeof widgetLayoutSchema>;
-
-/** Пороги-светофоры для KPI 2.0. */
-export const kpiThresholdsSchema = z.object({
-  good: z.number(),
-  warn: z.number(),
-  direction: z.enum(['higher_better', 'lower_better']).default('higher_better'),
-});
-export type KpiThresholds = z.infer<typeof kpiThresholdsSchema>;
-
-/** Один элемент медиа-виджета (внешняя ссылка для адвент-календаря или файл из хранилища). */
-export const mediaWidgetItemSchema = z.discriminatedUnion('source', [
-  z.object({
-    id: z.string().min(1).max(64),
-    source: z.literal('url'),
-    url: safeLinkUrlSchema,
-    /** Добавлять ежедневный `_d=YYYY-MM-DD` (кейс адвент-календаря). */
-    cacheBustDaily: z.boolean().default(false),
-    caption: z.string().trim().max(200).optional(),
-    linkTo: safeLinkUrlSchema.optional(),
-  }),
-  z.object({
-    id: z.string().min(1).max(64),
-    source: z.literal('file'),
-    fileId: z.uuid(),
-    caption: z.string().trim().max(200).optional(),
-    linkTo: safeLinkUrlSchema.optional(),
-  }),
-]);
-export type MediaWidgetItem = z.infer<typeof mediaWidgetItemSchema>;
 
 /** Режим источника данных BI-виджета: готовый пресет или свободный конструктор. */
 export const widgetDataModeSchema = z.enum(['preset', 'builder']);
@@ -288,36 +223,10 @@ export const dashboardWidgetSchema = z.discriminatedUnion('kind', [
     limit: z.number().int().min(3).max(15),
     tone: chartToneSchema,
   }),
-  z.object({
-    ...baseWidgetFields,
-    kind: z.literal('pivot'),
-    builderQuery: biBuilderQuerySchema,
-    period: widgetPeriodSchema,
-    tone: chartToneSchema,
-    showTotals: z.boolean().default(true),
-    heatmapCells: z.boolean().default(true),
-  }),
-  z.object({
-    ...baseWidgetFields,
-    kind: z.literal('table'),
-    builderQuery: biBuilderQuerySchema,
-    period: widgetPeriodSchema,
-    limit: z.number().int().min(5).max(50).default(10),
-  }),
-  z.object({
-    ...baseWidgetFields,
-    kind: z.literal('markdown'),
-    body: z.string().trim().max(4000),
-    variant: z.enum(['note', 'section_header']).default('note'),
-  }),
-  z.object({
-    ...baseWidgetFields,
-    kind: z.literal('media'),
-    displayMode: z.enum(['single', 'carousel', 'grid']).default('single'),
-    fit: z.enum(['cover', 'contain']).default('cover'),
-    autoPlaySeconds: z.number().int().min(0).max(30).default(0),
-    items: z.array(mediaWidgetItemSchema).max(24).default([]),
-  }),
+  z.object({ ...baseWidgetFields, ...pivotWidgetFields }),
+  z.object({ ...baseWidgetFields, ...tableWidgetFields }),
+  z.object({ ...baseWidgetFields, ...markdownWidgetFields }),
+  z.object({ ...baseWidgetFields, ...mediaWidgetFields }),
   z.object({
     ...baseWidgetFields,
     kind: z.literal('news_feed'),
@@ -336,16 +245,21 @@ export const dashboardWidgetSchema = z.discriminatedUnion('kind', [
     daysAhead: z.number().int().min(7).max(31),
     limit: z.number().int().min(3).max(20),
   }),
-  z.object({
-    ...baseWidgetFields,
-    kind: z.literal('banner'),
-    body: z.string().trim().max(1000),
-    tone: chartToneSchema,
-    actionLabel: z.string().trim().max(48).optional(),
-    actionUrl: safeLinkUrlSchema.optional(),
-  }),
+  z.object({ ...baseWidgetFields, ...bannerWidgetFields }),
 ]);
 export type DashboardWidget = z.infer<typeof dashboardWidgetSchema>;
 export type DashboardWidgetKind = DashboardWidget['kind'];
 
-export { dashboardCustomRangeSchema, dashboardGlobalFilterConfigSchema };
+export {
+  chartToneSchema,
+  dashboardCustomRangeSchema,
+  dashboardGlobalFilterConfigSchema,
+  kpiThresholdsSchema,
+  mediaWidgetItemSchema,
+  safeLinkUrlSchema,
+  widgetPeriodSchema,
+  type ChartTone,
+  type KpiThresholds,
+  type MediaWidgetItem,
+  type WidgetPeriod,
+};

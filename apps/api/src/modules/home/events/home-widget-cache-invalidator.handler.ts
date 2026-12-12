@@ -3,16 +3,16 @@ import {
   ABSENCE_EVENTS,
   DIRECTORY_EVENTS,
   PROJECT_EVENTS,
+  REPORT_EVENTS,
   type DomainEventHandler,
 } from '@nodus/contracts';
 
-import { HomeDashboardService } from '../home-dashboard.service.js';
+import { DashboardQueryEngineService } from '../../../core/dashboard/dashboard-query-engine.service.js';
 
 /**
- * Подписчик событий изменения прав, состава проектов и отсутствий (#1431):
- * мгновенно сбрасывает 10-секундный кэш BI-виджетов Главной (`HomeDashboardService`),
- * чтобы после исключения из секретного проекта или снятия прав руководителя
- * агрегаты не удерживались до истечения TTL.
+ * Подписчик событий изменения прав, состава проектов, отсутствий и отчётов (#1431, #1466):
+ * мгновенно сбрасывает 10-секундный кэш BI-виджетов (`DashboardQueryEngineService`),
+ * чтобы после исключения из секретного проекта или смены прав агрегаты не удерживались.
  */
 @Injectable()
 export class HomeWidgetCacheInvalidatorHandler implements DomainEventHandler {
@@ -34,11 +34,14 @@ export class HomeWidgetCacheInvalidatorHandler implements DomainEventHandler {
     ABSENCE_EVENTS.CREATED,
     ABSENCE_EVENTS.UPDATED,
     ABSENCE_EVENTS.DELETED,
+    REPORT_EVENTS.UPDATED,
+    REPORT_EVENTS.DELETED,
+    REPORT_EVENTS.ACCESS_CHANGED,
   ] as const;
 
-  constructor(private readonly dashboard: HomeDashboardService) {}
+  constructor(private readonly engine: DashboardQueryEngineService) {}
 
   async handle(): Promise<void> {
-    this.dashboard.invalidateWidgetCache();
+    this.engine.invalidateWidgetCache();
   }
 }

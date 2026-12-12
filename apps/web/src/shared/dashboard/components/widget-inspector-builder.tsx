@@ -1,18 +1,12 @@
-import { Plus, Trash2 } from 'lucide-react';
 import {
-  biAggregationFnSchema,
-  biDateBucketSchema,
   biEntitySchema,
   biSortBySchema,
   ui,
-  type BiAggregationFn,
   type BiBuilderQuery,
   type BiBuilderSchemaResponse,
-  type BiDateBucket,
   type BiEntity,
   type BiSortBy,
 } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 import {
   Select,
@@ -22,7 +16,12 @@ import {
   SelectValue,
 } from '@nodus/ui/components/select';
 
-const NONE_VALUE = '__none__';
+import {
+  BUILDER_NONE_VALUE,
+  BuilderColumnsSection,
+  BuilderGroupingField,
+  BuilderMeasuresSection,
+} from './widget-inspector-builder-parts.js';
 
 interface WidgetInspectorBuilderProps {
   query: BiBuilderQuery;
@@ -73,11 +72,6 @@ export function WidgetInspectorBuilder({
     });
   };
 
-  const updateMeasure = (idx: number, patch: Partial<BiBuilderQuery['measures'][number]>) => {
-    const next = query.measures.map((m, i) => (i === idx ? { ...m, ...patch } : m));
-    onChange({ ...query, measures: next });
-  };
-
   return (
     <div className="space-y-3 border-t border-border pt-3">
       <div className="space-y-1.5">
@@ -104,9 +98,9 @@ export function WidgetInspectorBuilder({
             {ui.reports.builder.registryLabel}
           </label>
           <Select
-            value={query.registryId ?? NONE_VALUE}
+            value={query.registryId ?? BUILDER_NONE_VALUE}
             onValueChange={(v) =>
-              onChange({ ...query, registryId: v === NONE_VALUE ? undefined : v })
+              onChange({ ...query, registryId: v === BUILDER_NONE_VALUE ? undefined : v })
             }
           >
             <SelectTrigger className="w-full" aria-label={ui.reports.builder.registryLabel}>
@@ -123,190 +117,32 @@ export function WidgetInspectorBuilder({
         </div>
       ) : null}
 
-      {/* Меры (1..3 показателя) */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-medium text-muted-foreground">
-            {ui.reports.builder.measuresLabel}
-          </span>
-          {query.measures.length < 3 ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-6 px-1.5 text-xs"
-              onClick={() => onChange({ ...query, measures: [...query.measures, { fn: 'count' }] })}
-            >
-              <Plus className="mr-1 size-3" />
-              {ui.reports.builder.addMeasure}
-            </Button>
-          ) : null}
-        </div>
-        {query.measures.map((measure, idx) => (
-          <div key={idx} className="space-y-1.5 rounded-lg border border-border bg-muted/30 p-2">
-            <div className="flex items-center gap-1.5">
-              <Select
-                value={measure.fn}
-                onValueChange={(v) => updateMeasure(idx, { fn: v as BiAggregationFn })}
-              >
-                <SelectTrigger className="h-8 flex-1 text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent position="popper">
-                  {biAggregationFnSchema.options.map((fn) => (
-                    <SelectItem key={fn} value={fn}>
-                      {ui.reports.builder.aggregations[fn]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {query.measures.length > 1 ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label={ui.reports.aria.removeMeasure}
-                  onClick={() =>
-                    onChange({ ...query, measures: query.measures.filter((_, i) => i !== idx) })
-                  }
-                >
-                  <Trash2 className="size-4" />
-                </Button>
-              ) : null}
-            </div>
-            {measure.fn !== 'count' ? (
-              <Select
-                value={measure.field ?? NONE_VALUE}
-                onValueChange={(v) =>
-                  updateMeasure(idx, { field: v === NONE_VALUE ? undefined : v })
-                }
-              >
-                <SelectTrigger className="h-8 w-full text-xs">
-                  <SelectValue placeholder={ui.reports.builder.measureFieldLabel} />
-                </SelectTrigger>
-                <SelectContent position="popper">
-                  <SelectItem value={NONE_VALUE}>—</SelectItem>
-                  {aggregatableFields.map((f) => (
-                    <SelectItem key={f.key} value={f.key}>
-                      {f.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            ) : null}
-            <Input
-              value={measure.label ?? ''}
-              placeholder={ui.reports.builder.measureLabelPlaceholder}
-              onChange={(e) => updateMeasure(idx, { label: e.target.value || undefined })}
-              className="h-8 text-xs"
-            />
-          </div>
-        ))}
-      </div>
+      <BuilderMeasuresSection
+        measures={query.measures}
+        aggregatableFields={aggregatableFields}
+        onChangeMeasures={(measures) => onChange({ ...query, measures })}
+      />
 
-      {/* Ось группировки (`groupBy`) */}
-      <div className="space-y-1.5">
-        <label className="text-xs font-medium text-muted-foreground">
-          {ui.reports.builder.groupByLabel}
-        </label>
-        <Select
-          value={query.groupBy?.field ?? NONE_VALUE}
-          onValueChange={(v) =>
-            onChange({
-              ...query,
-              groupBy: v === NONE_VALUE ? undefined : { field: v },
-            })
-          }
-        >
-          <SelectTrigger className="w-full" aria-label={ui.reports.builder.groupByLabel}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent position="popper">
-            <SelectItem value={NONE_VALUE}>{ui.reports.builder.noGroup}</SelectItem>
-            {groupableFields.map((f) => (
-              <SelectItem key={f.key} value={f.key}>
-                {f.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {groupFieldMeta?.valueKind === 'date' && query.groupBy ? (
-          <Select
-            value={query.groupBy.dateBucket ?? 'month'}
-            onValueChange={(v) =>
-              onChange({
-                ...query,
-                groupBy: { ...query.groupBy!, dateBucket: v as BiDateBucket },
-              })
-            }
-          >
-            <SelectTrigger className="h-8 w-full text-xs">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent position="popper">
-              {biDateBucketSchema.options.map((b) => (
-                <SelectItem key={b} value={b}>
-                  {ui.reports.builder.dateBuckets[b]}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        ) : null}
-      </div>
+      <BuilderGroupingField
+        label={ui.reports.builder.groupByLabel}
+        noneLabel={ui.reports.builder.noGroup}
+        value={query.groupBy}
+        fields={groupableFields}
+        selectedFieldMeta={groupFieldMeta}
+        onChange={(groupBy) => onChange({ ...query, groupBy })}
+      />
 
-      {/* Второй разрез (`seriesBy`) */}
       {showSeriesBy ? (
-        <div className="space-y-1.5">
-          <label className="text-xs font-medium text-muted-foreground">
-            {ui.reports.builder.seriesByLabel}
-          </label>
-          <Select
-            value={query.seriesBy?.field ?? NONE_VALUE}
-            onValueChange={(v) =>
-              onChange({
-                ...query,
-                seriesBy: v === NONE_VALUE ? undefined : { field: v },
-              })
-            }
-          >
-            <SelectTrigger className="w-full" aria-label={ui.reports.builder.seriesByLabel}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent position="popper">
-              <SelectItem value={NONE_VALUE}>{ui.reports.builder.noSeries}</SelectItem>
-              {groupableFields.map((f) => (
-                <SelectItem key={f.key} value={f.key}>
-                  {f.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {seriesFieldMeta?.valueKind === 'date' && query.seriesBy ? (
-            <Select
-              value={query.seriesBy.dateBucket ?? 'month'}
-              onValueChange={(v) =>
-                onChange({
-                  ...query,
-                  seriesBy: { ...query.seriesBy!, dateBucket: v as BiDateBucket },
-                })
-              }
-            >
-              <SelectTrigger className="h-8 w-full text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                {biDateBucketSchema.options.map((b) => (
-                  <SelectItem key={b} value={b}>
-                    {ui.reports.builder.dateBuckets[b]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : null}
-        </div>
+        <BuilderGroupingField
+          label={ui.reports.builder.seriesByLabel}
+          noneLabel={ui.reports.builder.noSeries}
+          value={query.seriesBy}
+          fields={groupableFields}
+          selectedFieldMeta={seriesFieldMeta}
+          onChange={(seriesBy) => onChange({ ...query, seriesBy })}
+        />
       ) : null}
 
-      {/* Сортировка и лимит */}
       <div className="grid grid-cols-2 gap-2">
         <div className="space-y-1">
           <label className="text-xs text-muted-foreground">{ui.reports.builder.sortByLabel}</label>
@@ -344,36 +180,11 @@ export function WidgetInspectorBuilder({
       </div>
 
       {showColumns && fields.length > 0 ? (
-        <div className="space-y-1.5">
-          <label className="text-xs font-medium text-muted-foreground">
-            {ui.reports.builder.columnsLabel}
-          </label>
-          <div className="flex flex-wrap gap-1">
-            {fields.slice(0, 12).map((f) => {
-              const selected = (query.columns ?? []).includes(f.key);
-              return (
-                <button
-                  key={f.key}
-                  type="button"
-                  onClick={() => {
-                    const current = query.columns ?? [];
-                    const next = selected
-                      ? current.filter((c) => c !== f.key)
-                      : [...current, f.key].slice(0, 10);
-                    onChange({ ...query, columns: next });
-                  }}
-                  className={
-                    selected
-                      ? 'rounded-md border border-primary bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary'
-                      : 'rounded-md border border-border bg-muted/40 px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground'
-                  }
-                >
-                  {f.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        <BuilderColumnsSection
+          fields={fields}
+          selectedColumns={query.columns ?? []}
+          onChangeColumns={(columns) => onChange({ ...query, columns })}
+        />
       ) : null}
     </div>
   );

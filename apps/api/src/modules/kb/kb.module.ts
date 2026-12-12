@@ -4,6 +4,7 @@ import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { KbAccessCoreModule } from './kb-access-core.module.js';
+import { KbDashboardProvider } from './dashboard/kb-dashboard.provider.js';
 import { KbFilesController } from './kb-files.controller.js';
 import { KbFilesService } from './kb-files.service.js';
 import { KbGuideSyncRepository } from './kb-guide-sync.repository.js';
@@ -47,6 +48,7 @@ import { KbSpacesService } from './kb-spaces.service.js';
     KbGuideSyncService,
     // Источник поисковой проекции «статья БЗ» (находится SearchSourceRegistry через DiscoveryService).
     KbSearchSourceProvider,
+    KbDashboardProvider,
   ],
 })
 export class KbModule {}

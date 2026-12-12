@@ -1,0 +1,116 @@
+// ===== Модуль «Отчёты и BI-дашборды» (reports, #1466, эпик #40, ADR-0058) =====
+// Папки и отчёты (Общие, Мои отчёты, Шаблоны, Проектные), гранулярные правила
+// доступа (`report_shares`), избранное и привязки медиа-файлов с подсчётом ссылок
+// (`report_files`). Изоляция модулей (I3): ссылки на `users`, `projects`,
+// `portfolios`, `roles`, `departments` и `file_objects` — plain UUID без FK.
+
+/// Папка дерева отчётов (до 5 уровней вложенности).
+/// Уникальность имени внутри родителя и раздела (`lower(btrim(name))`) и CHECK
+/// на привязку `owner_id` заданы в миграции `20261226100000_reports_bi_platform`.
+model ReportFolder {
+  id        String   @id @default(uuid()) @db.Uuid
+  /// shared | personal | templates
+  section   String
+  /// Plain UUID владельца для `personal`; NULL для `shared` и `templates`.
+  ownerId   String?  @map("owner_id") @db.Uuid
+  parentId  String?  @map("parent_id") @db.Uuid
+  name      String
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  parent   ReportFolder?  @relation("ReportFolderTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children ReportFolder[] @relation("ReportFolderTree")
+  reports  Report[]
+
+  @@index([section, ownerId, parentId, sortOrder])
+  @@index([parentId])
+  @@map("report_folders")
+}
+
+/// Карточка отчёта или шаблона; само полотно хранится в `dashboards(scope='report', scope_id=id)`.
+model Report {
+  id          String   @id @default(uuid()) @db.Uuid
+  /// shared | personal | templates | project
+  section     String
+  /// company | project | portfolio
+  scopeKind   String   @map("scope_kind")
+  /// Plain UUID проекта (I3) для `section = 'project'`; NULL иначе.
+  projectId   String?  @map("project_id") @db.Uuid
+  /// Plain UUID портфеля (I3) для закреплённого портфельного отчёта.
+  portfolioId String?  @map("portfolio_id") @db.Uuid
+  folderId    String?  @map("folder_id") @db.Uuid
+  /// Plain UUID автора/владельца (I3); NULL для системных шаблонов.
+  ownerId     String?  @map("owner_id") @db.Uuid
+  title       String
+  description String   @default("")
+  icon        String   @default("chart")
+  isSystem    Boolean  @default(false) @map("is_system")
+  /// Код системного шаблона для идемпотентного посева «засев один раз» (ADR-0021).
+  systemCode  String?  @unique @map("system_code")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  folder    ReportFolder?    @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  shares    ReportShare[]
+  favorites ReportFavorite[]
+
+  @@index([section, folderId])
+  @@index([ownerId, section])
+  @@index([projectId])
+  @@index([scopeKind])
+  @@index([folderId])
+  @@map("reports")
+}
+
+/// Правило доступа к отчёту (вся компания, роль, подразделение или конкретный сотрудник).
+/// Уникальность `(report_id, subject_kind, subject_id) NULLS NOT DISTINCT` задана в миграции.
+model ReportShare {
+  id          String   @id @default(uuid()) @db.Uuid
+  reportId    String   @map("report_id") @db.Uuid
+  /// all | role | department | user
+  subjectKind String   @map("subject_kind")
+  /// Plain UUID роли, подразделения или пользователя; NULL при `subjectKind = 'all'`.
+  subjectId   String?  @map("subject_id") @db.Uuid
+  /// view | edit
+  level       String
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  report Report @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@index([reportId])
+  @@index([subjectKind, subjectId])
+  @@map("report_shares")
+}
+
+/// Персональная отметка «Избранное» для быстрого доступа в дереве отчётов.
+model ReportFavorite {
+  userId    String   @map("user_id") @db.Uuid
+  reportId  String   @map("report_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  report Report @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@id([userId, reportId])
+  @@index([reportId])
+  @@map("report_favorites")
+}
+
+/// Привязка медиа-файла к Главной (`home/default`) или отчёту (`report/<id>`).
+/// Композитный ключ `(owner_scope, owner_id, file_id)` обеспечивает безопасный
+/// reference counting при копировании отчётов и шаблонов (C7, C10).
+model ReportFile {
+  /// home | report
+  ownerScope   String   @map("owner_scope")
+  /// 'default' для Главной или UUID отчёта.
+  ownerId      String   @map("owner_id")
+  /// Plain UUID файла в `file_objects` (I3).
+  fileId       String   @map("file_id") @db.Uuid
+  uploadedById String   @map("uploaded_by_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  @@id([ownerScope, ownerId, fileId])
+  @@index([fileId])
+  @@index([uploadedById])
+  @@map("report_files")
+}

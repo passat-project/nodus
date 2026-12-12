@@ -149,6 +149,7 @@ export function excelSafeText(value: string): string {
 /** Заголовок листа отчёта или опроса. */
 export function xlsxTitleCell(value: string): Cell {
   return {
+    type: String,
     value: excelSafeText(value),
     format: '@',
     fontWeight: 'bold',
@@ -160,6 +161,7 @@ export function xlsxTitleCell(value: string): Cell {
 /** Метка реквизита в шапке листа. */
 export function xlsxLabelCell(value: string): Cell {
   return {
+    type: String,
     value: excelSafeText(value),
     format: '@',
     fontWeight: 'bold',
@@ -170,6 +172,7 @@ export function xlsxLabelCell(value: string): Cell {
 /** Значение реквизита в шапке листа. */
 export function xlsxValueCell(value: string, emphasis = false): Cell {
   return {
+    type: String,
     value: excelSafeText(value),
     format: '@',
     textColor: emphasis ? XLSX_TONE.primary : XLSX_TONE.foreground,
@@ -181,6 +184,7 @@ export function xlsxValueCell(value: string, emphasis = false): Cell {
 /** Шапка столбца таблицы в фирменном цвете `--primary`. */
 export function xlsxHeaderCell(value: string): Cell {
   return {
+    type: String,
     value: excelSafeText(value),
     format: '@',
     fontWeight: 'bold',
@@ -201,6 +205,7 @@ export function xlsxTextCell(
   options: { color?: string; italic?: boolean; columnSpan?: number } = {},
 ): Cell {
   return {
+    type: String,
     value: excelSafeText(value),
     format: '@',
     wrap: true,
