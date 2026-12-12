@@ -131,7 +131,7 @@ describe('useFolderActionRunner и folder-actions-api (#865)', () => {
     );
   });
 
-  it('открывает TransitionWindow для действия с формой и блокирует тостом при blockedBy без override', async () => {
+  it('открывает TransitionWindow для формы и для вводных полей без формы, а на внешний блокер — BlockedTransitionDialog (#1453)', async () => {
     apiMock.mockImplementation(async (url: string) => {
       if (url.endsWith('/actions')) return { actions: [FORM_ACTION] };
       return { node: NODE, createdTaskIds: [] };
@@ -153,6 +153,23 @@ describe('useFolderActionRunner и folder-actions-api (#865)', () => {
       ),
     );
 
+    // Действие без формы, но только с fields_required открывает TransitionWindow (#1453).
+    const fieldsOnlyAction: FolderAvailableAction = {
+      ...SIMPLE_ACTION,
+      id: 'a-fields',
+      name: 'Заполнить поля',
+      blockedBy: [{ kind: 'fields_required', fields: ['cf.code'] }],
+    };
+    rerender(
+      <QueryClientProvider client={client}>
+        <Harness action={fieldsOnlyAction} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByText('run-action'));
+    expect(screen.getByTestId('tw-mock')).toBeTruthy();
+    fireEvent.click(screen.getByText('tw-cancel'));
+
+    // Внешний блокер открывает диалог причин, а не TransitionWindow.
     rerender(
       <QueryClientProvider client={client}>
         <Harness action={BLOCKED_ACTION} />
@@ -160,5 +177,7 @@ describe('useFolderActionRunner и folder-actions-api (#865)', () => {
     );
     fireEvent.click(screen.getByText('run-action'));
     expect(screen.queryByTestId('tw-mock')).toBeNull();
+    expect(screen.getByText(new RegExp(BLOCKED_ACTION.name))).toBeTruthy();
+    expect(screen.getByText('Не заполнено')).toBeTruthy();
   });
 });

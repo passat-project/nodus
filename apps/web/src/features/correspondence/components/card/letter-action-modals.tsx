@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Check,
   Loader2,
+  Lock,
   MoreHorizontal,
   Trash2,
   UserPlus,
@@ -40,6 +41,7 @@ import { TransitionWindow } from '../../../../shared/workflow/transition-window/
 import { letterWindowContextOf } from '../letter-transition-runner.js';
 import { ConfirmActorSection } from '../outgoing/confirm-actor-section.js';
 import { OutgoingLetterDialog } from '../outgoing/outgoing-letter-dialog.js';
+import { letterExternalBlockers } from './letter-transition-button.js';
 import { MobileLetterMoreSheet } from './mobile-letter-more-sheet.js';
 
 /** Проверяет, является ли переход регистрацией письма. */
@@ -53,13 +55,9 @@ export function letterTransitionIcon(t: WorkflowTransition): LucideIcon {
   return ArrowRight;
 }
 
-/** Кнопка тусклая, только если её не разблокирует её же окно (#463): «не
- *  заполнены поля» окно дозаполняет — такие кнопки выглядят обычными. */
-export function isLetterTransitionDimmed(t: WorkflowTransition): boolean {
-  if (t.blockedBy.length === 0) return false;
-  const windowFixes = t.form !== null && t.blockedBy.every((r) => r.kind === 'fields_required');
-  return !windowFixes;
-}
+/** Признак внешнего блокера на переходе письма (#1453). */
+export const isLetterTransitionDimmed = (t: WorkflowTransition): boolean =>
+  letterExternalBlockers(t.blockedBy).length > 0;
 /** Кнопка коллективного сбора отметок (#463/#464) с кольцом прогресса «n/m». */
 export function LetterPressButton({
   transition,
@@ -260,7 +258,8 @@ export function LetterActionMoreMenu({
       <DropdownMenuContent align="start" side="top" className="w-max min-w-44">
         {showOverflow
           ? visible.map((t) => {
-              const Icon = iconOf(t);
+              const external = letterExternalBlockers(t.blockedBy);
+              const Icon = external.length > 0 ? Lock : iconOf(t);
               return (
                 <DropdownMenuItem
                   key={`narrow-${t.id}`}
@@ -274,23 +273,35 @@ export function LetterActionMoreMenu({
             })
           : null}
         {showOverflow
-          ? slotActions.map((action) => (
-              <DropdownMenuItem
-                key={`narrow-action-${action.id}`}
-                title={action.name}
-                onSelect={() => onSelectAction(action)}
-              >
-                <Zap className="size-3.5" />
-                {action.name}
-              </DropdownMenuItem>
-            ))
+          ? slotActions.map((action) => {
+              const external = letterExternalBlockers(action.blockedBy);
+              const Icon = external.length > 0 ? Lock : Zap;
+              return (
+                <DropdownMenuItem
+                  key={`narrow-action-${action.id}`}
+                  title={action.name}
+                  onSelect={() => onSelectAction(action)}
+                >
+                  <Icon className="size-3.5" />
+                  {action.name}
+                </DropdownMenuItem>
+              );
+            })
           : null}
         {showOverflow && hasAlwaysMenu ? <DropdownMenuSeparator /> : null}
-        {menu.map((t) => (
-          <DropdownMenuItem key={t.id} title={t.toStageName} onSelect={() => onSelectTransition(t)}>
-            {t.name}
-          </DropdownMenuItem>
-        ))}
+        {menu.map((t) => {
+          const blocked = letterExternalBlockers(t.blockedBy).length > 0;
+          return (
+            <DropdownMenuItem
+              key={t.id}
+              title={t.toStageName}
+              onSelect={() => onSelectTransition(t)}
+            >
+              {blocked ? <Lock className="size-3.5 text-muted-foreground" /> : null}
+              {t.name}
+            </DropdownMenuItem>
+          );
+        })}
         {canInvite ? (
           <>
             {menu.length > 0 ? <DropdownMenuSeparator /> : null}

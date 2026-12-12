@@ -1,28 +1,16 @@
-import { Lock, Workflow, X, Zap } from 'lucide-react';
+import { Workflow, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import type { ProjectDetail, WorkflowAction, WorkflowTransition } from '@nodus/contracts';
-import { Permission, ui } from '@nodus/contracts';
+import { Permission, splitTransitionBlockers, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@nodus/ui/components/dialog';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuTrigger,
-} from '@nodus/ui/components/dropdown-menu';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
-import { gateReasonsText } from '../../../shared/tasks/transition-error.js';
 import { stageTone } from '../../../shared/ui/board/stage-tone.js';
 import { groupProcessButtons } from '../../../shared/workflow/process-buttons.js';
-import {
-  PROCESS_SLOT_MENU_CLASS,
-  ProcessButtonSlot,
-  ProcessSlotRow,
-  processSlotLabels,
-} from '../../../shared/workflow/process-button-slot.js';
 import { useWorkflowDetail } from '../../../shared/workflow/workflow-api.js';
 import {
   autoRuleNamesForTransition,
@@ -31,7 +19,11 @@ import {
 import { MobileProjectRouteSheet } from './mobile-project-route-sheet.js';
 import { ProjectRouteGraph } from './project-route-graph.js';
 import { ProjectRouteMilestones } from './project-route-milestones.js';
-import { buildProjectActionSlot, buildProjectTransitionSlot } from './project-route-slots.js';
+import {
+  buildProjectActionSlot,
+  buildProjectTransitionSlot,
+  ProjectRouteToolbar,
+} from './project-route-slots.js';
 
 /** Короткая пауза для завершения визуального импульса при мгновенном переходе (мс). */
 const FIRE_CLOSE_DELAY_MS = 380;
@@ -105,11 +97,15 @@ export function ProjectRouteDialog({
       permissions.includes(Permission.WORKFLOW_MANAGE));
 
   const active = project.archivedAt === null;
+  const projectAccess = useMemo(
+    () => ({ canEdit: active, canLogTime: false, canCheck: false }),
+    [active],
+  );
   const visibleTransitions = useMemo(() => (active ? transitions : []), [active, transitions]);
   const visibleActions = useMemo(() => (active ? actions : []), [active, actions]);
   const geo = useMemo(
-    () => buildLocalRouteGeometry(project.stage, visibleTransitions),
-    [project.stage, visibleTransitions],
+    () => buildLocalRouteGeometry(project.stage, visibleTransitions, projectAccess),
+    [project.stage, visibleTransitions, projectAccess],
   );
 
   const { primary, visible, menu } = groupProcessButtons([...visibleTransitions]);
@@ -119,7 +115,9 @@ export function ProjectRouteDialog({
   const activeTransition = activeTransitionId
     ? (visibleTransitions.find((t) => t.id === activeTransitionId) ?? null)
     : null;
-  const activeBlocked = Boolean(activeTransition && activeTransition.blockedBy.length > 0);
+  const activeExternal = activeTransition
+    ? splitTransitionBlockers(activeTransition.blockedBy, projectAccess).external
+    : [];
   const activeAutoRules = activeTransition
     ? autoRuleNamesForTransition(workflow.data?.document.rules, activeTransition.id)
     : [];
@@ -163,6 +161,7 @@ export function ProjectRouteDialog({
   const toSlotItem = (transition: WorkflowTransition) =>
     buildProjectTransitionSlot({
       transition,
+      canEdit: active,
       running: runningId === transition.id || firingId === transition.id,
       onHoverChange: (hovered) => {
         if (firingId) return;
@@ -174,6 +173,7 @@ export function ProjectRouteDialog({
   const toActionSlotItem = (action: WorkflowAction) =>
     buildProjectActionSlot({
       action,
+      canEdit: active,
       running: actionRunningId === action.id,
       onSelect: () => onSelectAction?.(action, { onDialogOpened: onClose }),
     });
@@ -181,7 +181,6 @@ export function ProjectRouteDialog({
   const s = ui.projects.route;
   const currentTone = stageTone[project.stage.color];
   const heading = project.type?.name ? `${s.title} «${project.type.name}»` : s.title;
-  const hasControls = Boolean(primary) || secondary.length > 0 || visibleActions.length > 0;
 
   if (isMobile) {
     return (
@@ -218,7 +217,9 @@ export function ProjectRouteDialog({
               )}
             >
               <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', currentTone.dot)} />
-              <span className="pt-px leading-none whitespace-nowrap">{project.stage.name}</span>
+              <span className="optical-center leading-none whitespace-nowrap">
+                {project.stage.name}
+              </span>
             </span>
           </div>
           <span className="flex shrink-0 items-center gap-1">
@@ -262,73 +263,17 @@ export function ProjectRouteDialog({
 
         <ProjectRouteMilestones transitions={visibleTransitions} onCloseDialog={onClose} />
 
-        {/* Родная нижняя полоса кнопок переходов Nodus + компактная молния действий. */}
-        <div
-          role="toolbar"
-          aria-label={ui.projects.processBarAria}
-          className="flex h-16 shrink-0 flex-nowrap items-center gap-2 border-t border-border bg-card px-5"
-        >
-          {!active ? (
-            <span className="text-sm text-muted-foreground">{s.archivedHint}</span>
-          ) : !hasControls ? (
-            <span className="text-sm text-muted-foreground">{s.noTransitions}</span>
-          ) : (
-            <>
-              <div className="flex shrink-0 items-center gap-1.5">
-                {primary ? (
-                  <ProcessButtonSlot items={[toSlotItem(primary)]} main slotLabel={primary.name} />
-                ) : null}
-                {secondary.length > 0 ? (
-                  <ProcessButtonSlot
-                    items={secondary.map(toSlotItem)}
-                    slotLabel={processSlotLabels.secondary}
-                  />
-                ) : null}
-                {visibleActions.length > 0 && onSelectAction ? (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <button
-                        type="button"
-                        aria-label={s.actionsTrigger}
-                        title={s.actionsTrigger}
-                        className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-md text-primary transition-colors hover:bg-accent data-[state=open]:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-                      >
-                        <Zap className="size-4" strokeWidth={1.75} aria-hidden />
-                      </button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent
-                      side="top"
-                      align="start"
-                      className={PROCESS_SLOT_MENU_CLASS}
-                    >
-                      {visibleActions.map((action) => (
-                        <ProcessSlotRow key={action.id} item={toActionSlotItem(action)} />
-                      ))}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                ) : null}
-              </div>
-
-              {/* Справа в полосе — только контекстная деталь при наведении (блокировка или автоправило). */}
-              {activeTransition && activeBlocked ? (
-                <span className="ml-auto flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                  <Lock className="size-3.5 shrink-0 text-warning" strokeWidth={1.75} />
-                  <span className="truncate">
-                    {`${ui.tasks.processBlockedMissing} ${gateReasonsText(activeTransition.blockedBy)}`}
-                  </span>
-                </span>
-              ) : activeTransition && activeAutoRules.length > 0 ? (
-                <span
-                  title={activeAutoRules.join(', ')}
-                  className="ml-auto inline-flex min-w-0 items-center gap-1 rounded border border-border bg-muted/50 px-2 py-0.5 font-mono text-label-sm text-muted-foreground"
-                >
-                  <Zap className="size-3 shrink-0 text-primary" strokeWidth={2} />
-                  <span className="truncate">{`${s.autoBadge}: ${activeAutoRules[0]}`}</span>
-                </span>
-              ) : null}
-            </>
-          )}
-        </div>
+        <ProjectRouteToolbar
+          active={active}
+          primary={primary}
+          secondary={secondary}
+          visibleActions={visibleActions}
+          hasActionHandler={Boolean(onSelectAction)}
+          activeExternal={activeExternal}
+          activeAutoRules={activeAutoRules}
+          toSlotItem={toSlotItem}
+          toActionSlotItem={toActionSlotItem}
+        />
       </DialogContent>
     </Dialog>
   );

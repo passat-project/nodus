@@ -1,5 +1,19 @@
-import type { ProjectDetail, StageColor, WorkflowRule, WorkflowTransition } from '@nodus/contracts';
+import type {
+  ProjectDetail,
+  StageColor,
+  TransitionWindowAccess,
+  WorkflowRule,
+  WorkflowTransition,
+} from '@nodus/contracts';
+import { splitTransitionBlockers } from '@nodus/contracts';
 import { orthPath, pathLength, snapPx, type NodeEdgePoint } from '@nodus/ui/components/node-edge';
+
+/** Права окна по умолчанию для локальной схемы маршрута активного проекта (#1453). */
+const DEFAULT_PROJECT_WINDOW_ACCESS: TransitionWindowAccess = {
+  canEdit: true,
+  canLogTime: false,
+  canCheck: false,
+};
 
 /** Размеры и отступы локальной центрированной схемы маршрута (#856).
  *  Ширина каждой колонки подстраивается под длину названий её этапов (до 250 px),
@@ -102,11 +116,14 @@ function columnHeightOf(heights: readonly number[]): number {
 export function buildLocalRouteGeometry(
   current: ProjectDetail['stage'],
   transitions: readonly WorkflowTransition[],
+  access: TransitionWindowAccess = DEFAULT_PROJECT_WINDOW_ACCESS,
 ): RouteGraphGeometry {
   const targetMap = new Map<string, TargetGroup>();
   for (const tr of transitions) {
     if (tr.toStageId === current.id) continue;
-    const blocked = tr.blockedBy.length > 0;
+    // Вводные гейты (поля), которые актор может дозаполнить в окне, не ставят
+    // замок и пунктир на узле маршрута (#1453).
+    const blocked = splitTransitionBlockers(tr.blockedBy, access).external.length > 0;
     const side: 'left' | 'right' = tr.toStageOrder < current.order ? 'left' : 'right';
     const existing = targetMap.get(tr.toStageId);
     if (existing) {

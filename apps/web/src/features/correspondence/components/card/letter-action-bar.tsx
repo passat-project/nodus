@@ -1,4 +1,4 @@
-import { Check, Loader2, Reply, X, Zap } from 'lucide-react';
+import { Check, Reply, X, Zap } from 'lucide-react';
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { LetterDetail, WorkflowTransition } from '@nodus/contracts';
@@ -34,12 +34,12 @@ import { useLetterActionRunner } from '../letter-action-runner.js';
 import { useLetterTransitionRunner } from '../letter-transition-runner.js';
 import {
   isLetterRegistration as isRegistration,
-  isLetterTransitionDimmed as dimmed,
   letterTransitionIcon as transitionIcon,
   LetterActionModals,
   LetterActionMoreMenu,
   LetterPressButton,
 } from './letter-action-modals.js';
+import { letterExternalBlockers, LetterTransitionButton } from './letter-transition-button.js';
 
 /* Кнопки бара — одной высоты h-8 (канон панели процесса задачи); важность —
  * заливкой: главная одна, видимые по порядку, «Ещё ⋯» — меню. */
@@ -100,14 +100,15 @@ export function LetterActionBar({
     ? orderedActions.filter((action) => action.id !== mainAction.id)
     : orderedActions;
   const actionItem = (action: (typeof orderedActions)[number]): ProcessSlotItem => {
-    const blocked = action.blockedBy.length > 0;
+    const external = letterExternalBlockers(action.blockedBy);
+    const blocked = external.length > 0;
     return {
       id: action.id,
       name: action.name,
       icon: <Zap className="size-4 shrink-0" strokeWidth={1.75} />,
       blocked,
       ...(blocked
-        ? { blockedText: `${ui.tasks.processBlockedMissing} ${gateReasonsText(action.blockedBy)}` }
+        ? { blockedText: `${ui.tasks.processBlockedMissing} ${gateReasonsText(external)}` }
         : {}),
       running: actionRunner.runningId === action.id,
       title: action.name,
@@ -201,35 +202,17 @@ export function LetterActionBar({
       );
     }
     const running = runner.runningId === t.id || directId === t.id;
-    const Icon = running ? Loader2 : transitionIcon(t);
     return (
-      <button
+      <LetterTransitionButton
         key={t.id}
-        type="button"
-        aria-busy={running || undefined}
-        aria-label={t.name}
-        title={`${t.name}: ${t.toStageName}`}
+        transition={t}
+        main={main}
+        running={running}
+        isMobile={isMobile}
+        autoFitWidth={autoFitWidth}
+        baseClassName={btn}
         onClick={() => (isRegistration(t) ? runRegistration(t) : runner.run(t))}
-        className={cn(
-          btn,
-          main
-            ? cn(
-                'min-w-0 bg-primary text-primary-foreground hover:bg-primary-hover',
-                isMobile && 'h-11 flex-1 justify-center rounded-xl',
-              )
-            : cn(
-                'min-w-0 shrink text-muted-foreground hover:bg-accent hover:text-foreground',
-                !autoFitWidth && '@max-[580px]:hidden',
-              ),
-          dimmed(t) && 'opacity-50',
-        )}
-      >
-        <Icon className={cn('size-4 shrink-0', running && 'animate-spin')} strokeWidth={1.75} />
-        {/* max-w-56: «Закрыть без регистрации» (самая длинная подпись маршрута)
-            влезает целиком; при узкой левой зоне (@max-[580px]) вторичные кнопки
-            переезжают в меню «⋯» с полными названиями вместо безымянных стрелок. */}
-        <span className={cn('min-w-0 truncate', !isMobile && 'max-w-56')}>{t.name}</span>
-      </button>
+      />
     );
   };
 

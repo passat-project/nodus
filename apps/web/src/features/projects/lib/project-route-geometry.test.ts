@@ -32,7 +32,7 @@ function makeTransition(
     display: 'button',
     intent: 'action',
     form: null,
-    blockedBy: blocked ? [{ kind: 'fields_required', fields: ['endDate'] }] : [],
+    blockedBy: blocked ? [{ kind: 'formula', title: 'Не выполнены условия комплектов' }] : [],
     validators: [],
     canOverride: false,
   };
@@ -97,6 +97,24 @@ describe('project-route-geometry — локальная центрированн
     expect(medium.h).toBe(40);
     expect(veryLong.w).toBe(250);
     expect(veryLong.h).toBe(56);
+  });
+
+  it('не считает узел заблокированным на графе, если не хватает только заполняемых в окне полей (#1453)', () => {
+    const fieldsOnly: WorkflowTransition = {
+      ...makeTransition('t-fields', 'st-3', 'Завершён', 3, false),
+      blockedBy: [{ kind: 'fields_required', fields: ['endDate'] }],
+    };
+    const geoEditable = buildLocalRouteGeometry(CURRENT, [fieldsOnly]);
+    expect(geoEditable.edges[0]?.allBlocked).toBe(false);
+    expect(geoEditable.nodes.find((n) => n.id === 'st-3')?.allBlocked).toBe(false);
+
+    // В архиве (`canEdit: false`) поля уже нельзя дозаполнить — блокер становится внешним.
+    const geoReadOnly = buildLocalRouteGeometry(CURRENT, [fieldsOnly], {
+      canEdit: false,
+      canLogTime: false,
+      canCheck: false,
+    });
+    expect(geoReadOnly.edges[0]?.allBlocked).toBe(true);
   });
 
   it('возвращает названия только включённых автоправил для данного перехода', () => {

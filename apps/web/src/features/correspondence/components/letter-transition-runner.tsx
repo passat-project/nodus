@@ -8,7 +8,12 @@ import type {
   TransitionBlockReason,
   WorkflowTransition,
 } from '@nodus/contracts';
-import { ErrorCode, OUTGOING_FIELD_IDS, errorMessages } from '@nodus/contracts';
+import {
+  ErrorCode,
+  OUTGOING_FIELD_IDS,
+  errorMessages,
+  splitTransitionBlockers,
+} from '@nodus/contracts';
 import { toast } from 'sonner';
 
 import { ApiError } from '../../../shared/api-client.js';
@@ -162,12 +167,19 @@ export function useLetterTransitionRunner(
   function run(transition: WorkflowTransition) {
     if (!letter || execute.isPending) return;
     execute.reset();
-    if (transition.form) {
+    if (transition.form || (transition.stepInputs?.length ?? 0) > 0) {
       setOpen(transition);
       return;
     }
     if (transition.blockedBy.length > 0) {
-      setBlocked(transition);
+      const { windowFixable, external } = splitTransitionBlockers(transition.blockedBy, {
+        canEdit: true,
+        canLogTime: false,
+        canCheck: false,
+      });
+      // Вводные гейты (поля) без внешних блокеров открывают окно ввода даже без формы (#1453).
+      if (windowFixable.length > 0 && external.length === 0) setOpen(transition);
+      else setBlocked(transition);
       return;
     }
     execute.mutate(

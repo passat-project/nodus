@@ -6,7 +6,7 @@ import type {
   WorkflowAction,
   WorkflowTransition,
 } from '@nodus/contracts';
-import { ErrorCode, ui } from '@nodus/contracts';
+import { ErrorCode, splitTransitionBlockers, ui } from '@nodus/contracts';
 
 import { ApiError } from '../../../shared/api-client.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
@@ -87,7 +87,7 @@ function actionWindowSourceOf(action: WorkflowAction): WindowSource {
     ...(action.stepInputs ? { stepInputs: action.stepInputs } : {}),
     validators: action.validators,
     blockedBy: action.blockedBy,
-    canOverride: false,
+    canOverride: action.canOverride ?? false,
   };
 }
 
@@ -135,8 +135,15 @@ export function useProjectTransitionRunner(project: ProjectDetail) {
       return;
     }
     if (transition.blockedBy.length > 0) {
+      const { windowFixable, external } = splitTransitionBlockers(transition.blockedBy, {
+        canEdit: project.archivedAt === null,
+        canLogTime: false,
+        canCheck: false,
+      });
       opts?.onDialogOpened?.();
-      setBlocked(transition);
+      // Если все причины закрываются вводом в окне — открываем TransitionWindow (#1453).
+      if (windowFixable.length > 0 && external.length === 0) setOpen(transition);
+      else setBlocked(transition);
       return;
     }
     execute.mutate(
@@ -214,8 +221,15 @@ export function useProjectActionRunner(project: ProjectDetail) {
       return;
     }
     if (action.blockedBy.length > 0) {
+      const { windowFixable, external } = splitTransitionBlockers(action.blockedBy, {
+        canEdit: project.archivedAt === null,
+        canLogTime: false,
+        canCheck: false,
+      });
       opts?.onDialogOpened?.();
-      setBlocked(action);
+      // Вводные гейты (поля) без внешних блокеров открывают окно ввода даже при form === null (#1453).
+      if (windowFixable.length > 0 && external.length === 0) setOpen(action);
+      else setBlocked(action);
       return;
     }
     press.mutate({ action, body: {} });
@@ -237,17 +251,23 @@ export function useProjectActionRunner(project: ProjectDetail) {
             : { submitLabel: ui.common.save })}
           error={toProjectWindowError(press.error)}
           onCancel={close}
-          onSubmit={(body) => press.mutate({ action: open, body }, { onSuccess: close })}
+          onSubmit={(body, override) => {
+            const payload = override ? { ...body, ...override } : body;
+            press.mutate({ action: open, body: payload }, { onSuccess: close });
+          }}
         />
       ) : null}
       <BlockedTransitionDialog
         title={blocked?.name ?? null}
         reasons={blocked?.blockedBy ?? []}
-        canOverride={false}
-        submitting={false}
+        canOverride={blocked?.canOverride ?? false}
+        submitting={press.isPending}
         gate={gate}
         onClose={close}
-        onOverride={() => undefined}
+        onOverride={(reason) => {
+          if (!blocked) return;
+          press.mutate({ action: blocked, body: { override: true, reason } }, { onSuccess: close });
+        }}
       />
     </>
   );

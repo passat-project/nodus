@@ -6,7 +6,7 @@ import type {
   WorkflowRule,
   WorkflowTransition,
 } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { splitTransitionBlockers, ui } from '@nodus/contracts';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -17,25 +17,32 @@ import { groupProcessButtons } from '../../../shared/workflow/process-buttons.js
 import { transitionIconFor } from '../../../shared/workflow/transition-icon.js';
 import { autoRuleNamesForTransition } from '../lib/project-route-geometry.js';
 
-/** Строка одного перехода в мобильной шторке: действие + целевой статус + причина блокировки. */
+/** Строка одного перехода в мобильной шторке: действие + целевой статус + внешний блокер (#1453). */
 function MobileTransitionItem({
   transition,
+  canEdit,
   primary,
   running,
   autoRules,
   onSelect,
 }: {
   transition: WorkflowTransition;
+  canEdit: boolean;
   primary: boolean;
   running: boolean;
   autoRules: readonly string[];
   onSelect: () => void;
 }) {
-  const blocked = transition.blockedBy.length > 0;
+  const { external } = splitTransitionBlockers(transition.blockedBy, {
+    canEdit,
+    canLogTime: false,
+    canCheck: false,
+  });
+  const blocked = external.length > 0;
   const Icon = transitionIconFor(transition.toStageState, transition.toStageOutcome);
   const targetTone = stageTone[transition.toStageColor];
   const blockedText = blocked
-    ? `${ui.tasks.processBlockedMissing} ${gateReasonsText(transition.blockedBy)}`
+    ? `${ui.tasks.processBlockedMissing} ${gateReasonsText(external)}`
     : null;
 
   return (
@@ -47,20 +54,27 @@ function MobileTransitionItem({
       onClick={onSelect}
       className={cn(
         'flex min-h-14 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left transition-colors',
-        primary
-          ? 'bg-primary text-primary-foreground active:bg-primary-hover'
-          : 'border border-border/60 bg-card text-foreground active:bg-accent',
-        blocked && (primary ? 'opacity-65' : 'opacity-70'),
+        blocked
+          ? 'border border-border/80 bg-muted/40 text-foreground active:bg-muted/70'
+          : primary
+            ? 'bg-primary text-primary-foreground active:bg-primary-hover'
+            : 'border border-border/60 bg-card text-foreground active:bg-accent',
       )}
     >
       <span
         className={cn(
           'flex size-9 shrink-0 items-center justify-center rounded-lg',
-          primary ? 'bg-primary-foreground/15 text-primary-foreground' : 'bg-muted text-foreground',
+          blocked
+            ? 'bg-muted text-muted-foreground'
+            : primary
+              ? 'bg-primary-foreground/15 text-primary-foreground'
+              : 'bg-muted text-foreground',
         )}
       >
         {running ? (
           <Loader2 className="size-4 animate-spin" strokeWidth={1.75} />
+        ) : blocked ? (
+          <Lock data-slot-lock="" className="size-4" strokeWidth={1.75} />
         ) : (
           <Icon className="size-4" strokeWidth={1.75} />
         )}
@@ -71,7 +85,7 @@ function MobileTransitionItem({
         <span
           className={cn(
             'flex items-center gap-1.5 text-xs leading-snug',
-            primary ? 'text-primary-foreground/85' : 'text-muted-foreground',
+            primary && !blocked ? 'text-primary-foreground/85' : 'text-muted-foreground',
           )}
         >
           <ArrowRight className="size-3 shrink-0 opacity-75" strokeWidth={2} aria-hidden />
@@ -79,21 +93,15 @@ function MobileTransitionItem({
             aria-hidden
             className={cn(
               'size-1.5 shrink-0 rounded-full',
-              primary ? 'bg-primary-foreground' : targetTone.dot,
+              primary && !blocked ? 'bg-primary-foreground' : targetTone.dot,
             )}
           />
           <span className="truncate">{transition.toStageName}</span>
         </span>
 
         {blockedText ? (
-          <span
-            className={cn(
-              'mt-0.5 flex items-center gap-1 text-xs leading-snug',
-              primary ? 'text-primary-foreground/85' : 'text-warning',
-            )}
-          >
-            <Lock className="size-3 shrink-0" strokeWidth={1.75} aria-hidden />
-            <span className="truncate">{blockedText}</span>
+          <span className="mt-0.5 truncate text-xs leading-snug text-muted-foreground">
+            {blockedText}
           </span>
         ) : autoRules.length > 0 ? (
           <span
@@ -112,39 +120,38 @@ function MobileTransitionItem({
         ) : null}
       </span>
 
-      {blocked ? (
-        <Lock
-          className={cn('size-4 shrink-0', primary ? 'text-primary-foreground/80' : 'text-warning')}
-          strokeWidth={1.75}
-          aria-hidden
-        />
-      ) : (
-        <ChevronRight
-          className={cn(
-            'size-4 shrink-0',
-            primary ? 'text-primary-foreground/80' : 'text-muted-foreground',
-          )}
-          strokeWidth={1.75}
-          aria-hidden
-        />
-      )}
+      <ChevronRight
+        className={cn(
+          'size-4 shrink-0',
+          primary && !blocked ? 'text-primary-foreground/80' : 'text-muted-foreground',
+        )}
+        strokeWidth={1.75}
+        aria-hidden
+      />
     </button>
   );
 }
 
-/** Строка действия без смены статуса в мобильной шторке проекта. */
+/** Строка действия без смены статуса в мобильной шторке проекта (#1453). */
 function MobileActionItem({
   action,
+  canEdit,
   running,
   onSelect,
 }: {
   action: WorkflowAction;
+  canEdit: boolean;
   running: boolean;
   onSelect: () => void;
 }) {
-  const blocked = action.blockedBy.length > 0;
+  const { external } = splitTransitionBlockers(action.blockedBy, {
+    canEdit,
+    canLogTime: false,
+    canCheck: false,
+  });
+  const blocked = external.length > 0;
   const blockedText = blocked
-    ? `${ui.tasks.processBlockedMissing} ${gateReasonsText(action.blockedBy)}`
+    ? `${ui.tasks.processBlockedMissing} ${gateReasonsText(external)}`
     : null;
 
   return (
@@ -155,13 +162,22 @@ function MobileActionItem({
       aria-busy={running || undefined}
       onClick={onSelect}
       className={cn(
-        'flex min-h-12 w-full items-center gap-3 rounded-xl border border-border/60 bg-card px-3.5 py-2.5 text-left text-foreground transition-colors active:bg-accent',
-        blocked && 'opacity-70',
+        'flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-foreground transition-colors',
+        blocked
+          ? 'border border-border/80 bg-muted/40 active:bg-muted/70'
+          : 'border border-border/60 bg-card active:bg-accent',
       )}
     >
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+      <span
+        className={cn(
+          'flex size-8 shrink-0 items-center justify-center rounded-lg',
+          blocked ? 'bg-muted text-muted-foreground' : 'bg-primary/10 text-primary',
+        )}
+      >
         {running ? (
           <Loader2 className="size-4 animate-spin" strokeWidth={1.75} />
+        ) : blocked ? (
+          <Lock data-slot-lock="" className="size-4" strokeWidth={1.75} />
         ) : (
           <Zap className="size-4" strokeWidth={1.75} />
         )}
@@ -169,21 +185,14 @@ function MobileActionItem({
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate text-sm font-medium leading-snug">{action.name}</span>
         {blockedText ? (
-          <span className="flex items-center gap-1 text-xs text-warning">
-            <Lock className="size-3 shrink-0" strokeWidth={1.75} aria-hidden />
-            <span className="truncate">{blockedText}</span>
-          </span>
+          <span className="truncate text-xs text-muted-foreground">{blockedText}</span>
         ) : null}
       </span>
-      {blocked ? (
-        <Lock className="size-4 shrink-0 text-warning" strokeWidth={1.75} aria-hidden />
-      ) : (
-        <ChevronRight
-          className="size-4 shrink-0 text-muted-foreground"
-          strokeWidth={1.75}
-          aria-hidden
-        />
-      )}
+      <ChevronRight
+        className="size-4 shrink-0 text-muted-foreground"
+        strokeWidth={1.75}
+        aria-hidden
+      />
     </button>
   );
 }
@@ -254,6 +263,7 @@ export function MobileProjectRouteSheet({
             {primary ? (
               <MobileTransitionItem
                 transition={primary}
+                canEdit={active}
                 primary
                 running={runningId === primary.id}
                 autoRules={autoRuleNamesForTransition(rules, primary.id)}
@@ -270,6 +280,7 @@ export function MobileProjectRouteSheet({
                     ) : null}
                     <MobileTransitionItem
                       transition={transition}
+                      canEdit={active}
                       primary={false}
                       running={runningId === transition.id}
                       autoRules={autoRuleNamesForTransition(rules, transition.id)}
@@ -289,6 +300,7 @@ export function MobileProjectRouteSheet({
                   <MobileActionItem
                     key={action.id}
                     action={action}
+                    canEdit={active}
                     running={actionRunningId === action.id}
                     onSelect={() => onSelectAction(action)}
                   />
