@@ -12,6 +12,7 @@ import {
   parseLiveStackRunning,
   validateGateStamp,
 } from './lib/gate-verify.mjs';
+import { resolveLintHeapLimitMb } from './lint-monorepo.mjs';
 
 /**
  * Единый быстрый локальный гейт Nodus (`pnpm gate:verify`).
@@ -73,16 +74,17 @@ const DIRECT_NODE_BINS = {
 };
 
 /** Запускает один шаг плана синхронно без `shell: true` (защита от DEP0190 и экранирования на Windows). */
-function runStep(step) {
-  const startedAt = Date.now();
-  let execCmd = step.cmd;
-  let execArgs = step.args;
+function runCommand(cmd, args) {
+  let execCmd = cmd;
+  let execArgs = args;
 
-  if (step.cmd === 'pnpm' && step.args[0] === 'exec' && DIRECT_NODE_BINS[step.args[1]]) {
-    const binPath = path.resolve(DIRECT_NODE_BINS[step.args[1]]);
+  if (cmd === 'pnpm' && args[0] === 'exec' && DIRECT_NODE_BINS[args[1]]) {
+    const binPath = path.resolve(DIRECT_NODE_BINS[args[1]]);
     if (fs.existsSync(binPath)) {
+      const heapLimitMb = args[1] === 'eslint' ? resolveLintHeapLimitMb() : null;
+      const heapArgs = heapLimitMb === null ? [] : [`--max-old-space-size=${heapLimitMb}`];
       execCmd = process.execPath;
-      execArgs = [binPath, ...step.args.slice(2)];
+      execArgs = [...heapArgs, binPath, ...args.slice(2)];
     }
   }
   if (execCmd === 'pnpm' && IS_WIN) {
@@ -94,15 +96,41 @@ function runStep(step) {
     stdio: 'inherit',
     shell: false,
   });
+  return res.status ?? 1;
+}
+
+/** Выполняет шаг плана; для точечного ESLint при предупреждении в легаси-файле допроверяет общий храповик `pnpm lint`. */
+function runStep(step) {
+  const startedAt = Date.now();
+  let exitCode = runCommand(step.cmd, step.args);
+  let note = exitCode === 0 ? 'OK' : `exit ${exitCode}`;
+
+  if (exitCode !== 0 && step.escalateWarningsToFullLint) {
+    // Проверяем: это реальная error или только warning в легаси-файле >300 строк?
+    const noCapArgs = step.args.filter(
+      (a, idx, arr) => a !== '--max-warnings' && arr[idx - 1] !== '--max-warnings',
+    );
+    const errorOnlyExit = runCommand(step.cmd, noCapArgs);
+    if (errorOnlyExit === 0) {
+      console.log(
+        '⚠️  Точечный eslint нашёл warning — проверяем общий храповик I5 через `pnpm lint`...',
+      );
+      exitCode = runCommand('pnpm', ['lint']);
+      note =
+        exitCode === 0
+          ? 'OK (храповик I5 подтверждён pnpm lint)'
+          : `exit ${exitCode} (нарушен храповик I5)`;
+    }
+  }
+
   const durationSec = (Date.now() - startedAt) / 1000;
-  const exitCode = res.status ?? 1;
   return {
     id: step.id,
     label: step.label,
     status: exitCode === 0 ? 'pass' : 'fail',
     exitCode,
     durationSec,
-    note: exitCode === 0 ? 'OK' : `exit ${exitCode}`,
+    note,
   };
 }
 

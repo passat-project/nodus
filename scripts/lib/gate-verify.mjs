@@ -33,21 +33,23 @@ export function parseLiveStackRunning(stdout) {
 
 /** Определяет фильтры Turborepo по флагам `classifyCiChanges` и списку файлов. */
 function resolveTurboFilters(flags, changedFiles) {
-  const filters = [];
+  const filters = new Set();
   if (flags.packages) {
-    filters.push(
-      '--filter=@nodus/contracts',
-      '--filter=@nodus/formula-engine',
-      '--filter=@nodus/ui',
-    );
+    filters.add('--filter=@nodus/contracts');
+    filters.add('--filter=@nodus/formula-engine');
+    filters.add('--filter=@nodus/ui');
+    filters.add('--filter=@nodus/tests-lint');
   }
-  if (flags.api) filters.push('--filter=@nodus/api');
-  if (flags.gateway) filters.push('--filter=@nodus/gateway');
-  if (flags.web) filters.push('--filter=@nodus/web');
+  if (changedFiles.some((f) => f.startsWith('packages/ui/'))) {
+    filters.add('--filter=@nodus/ui');
+  }
+  if (flags.api) filters.add('--filter=@nodus/api');
+  if (flags.gateway) filters.add('--filter=@nodus/gateway');
+  if (flags.web) filters.add('--filter=@nodus/web');
   if (changedFiles.some((f) => f.startsWith('apps/desktop/'))) {
-    filters.push('--filter=@nodus/desktop');
+    filters.add('--filter=@nodus/desktop');
   }
-  return filters;
+  return [...filters];
 }
 
 /**
@@ -98,7 +100,8 @@ export function buildGatePlan(
     });
   }
 
-  // 2. ESLint: полный при правке конфигов/full, иначе точечно по изменённым файлам.
+  // 2. ESLint: полный при правке конфигов/full, иначе быстрый точечный с `--max-warnings 0`
+  // и авто-эскалацией в полный `pnpm lint` (храповик I5), если в затронутом файле есть warning.
   if (needFullLint) {
     steps.push({ id: 'lint', label: 'pnpm lint (full)', cmd: 'pnpm', args: ['lint'] });
   } else if (lintFiles.length > 0) {
@@ -106,7 +109,8 @@ export function buildGatePlan(
       id: 'lint',
       label: `eslint (${lintFiles.length} изменённых ф.)`,
       cmd: 'pnpm',
-      args: ['exec', 'eslint', ...lintFiles],
+      args: ['exec', 'eslint', '--max-warnings', '0', ...lintFiles],
+      escalateWarningsToFullLint: true,
     });
   }
 
@@ -257,6 +261,9 @@ export function validateGateStamp(stamp, { headSha, treeSha, isClean, expectedPl
   if (stamp.baseRef !== expectedPlan.base) {
     errors.push(`Штамп собран для базы "${stamp.baseRef}", ожидается "${expectedPlan.base}".`);
   }
+  if (expectedPlan.mode === 'full' && stamp.mode !== 'full') {
+    errors.push(`Ожидается полный штамп ("full"), но записан "${stamp.mode}".`);
+  }
   if (!stamp.allPassed) {
     errors.push('В штампе зафиксированы проваленные проверки (`allPassed !== true`).');
   }
@@ -271,6 +278,10 @@ export function validateGateStamp(stamp, { headSha, treeSha, isClean, expectedPl
       !(check.status === 'skip' && check.skipReason === 'live-stack-active')
     ) {
       errors.push(`Проверка ${step.id} в штампе имеет статус "${check.status}".`);
+    } else if (stamp.mode !== 'full' && check.label !== step.label) {
+      errors.push(
+        `Охват проверки ${step.id} в штампе ("${check.label}") не совпадает с текущим планом ("${step.label}").`,
+      );
     }
   }
 

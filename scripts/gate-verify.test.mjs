@@ -154,3 +154,60 @@ test('validateGateStamp принимает валидный штамп и отк
   assert.match(md, /Штамп `pnpm gate:verify` валиден/);
   assert.match(md, /Не прогнано: ничего/);
 });
+
+test('packages/ui и tests/lint включают свои фильтры @nodus/ui и @nodus/tests-lint без дублей', () => {
+  const uiPlan = buildGatePlan(['packages/ui/src/button.tsx']);
+  const uiTc = uiPlan.steps.find((s) => s.id === 'typecheck');
+  assert.ok(uiTc.args.includes('--filter=@nodus/ui'));
+  assert.ok(uiTc.args.includes('--filter=@nodus/web'));
+
+  const lintPkgPlan = buildGatePlan(['tests/lint/boundaries.test.ts']);
+  const lintPkgTc = lintPkgPlan.steps.find((s) => s.id === 'typecheck');
+  assert.ok(lintPkgTc.args.includes('--filter=@nodus/tests-lint'));
+  assert.equal(lintPkgTc.args.filter((a) => a === '--filter=@nodus/ui').length, 1);
+});
+
+test('validateGateStamp отклоняет scoped-штамп при проверке --full и при расхождении охвата шага', () => {
+  const scopedPlan = buildGatePlan(['apps/web/src/features/tasks/task-card.tsx']);
+  const fullPlan = buildGatePlan(['apps/web/src/features/tasks/task-card.tsx'], { full: true });
+  const widerPlan = buildGatePlan([
+    'apps/web/src/features/tasks/task-card.tsx',
+    'apps/api/src/modules/tasks/tasks.service.ts',
+  ]);
+  const scopedStamp = {
+    version: GATE_STAMP_VERSION,
+    commitSha: 'aaaa1111bbbb2222',
+    treeSha: 'tttt111122223333',
+    baseRef: 'main',
+    mode: 'scoped',
+    createdAt: '2026-12-13T00:00:00.000Z',
+    allPassed: true,
+    checks: scopedPlan.steps.map((s) => ({
+      id: s.id,
+      label: s.label,
+      status: 'pass',
+      durationSec: 1.0,
+      note: 'OK',
+    })),
+  };
+
+  assert.equal(
+    validateGateStamp(scopedStamp, {
+      headSha: 'aaaa1111bbbb2222',
+      treeSha: 'tttt111122223333',
+      isClean: true,
+      expectedPlan: fullPlan,
+    }).valid,
+    false,
+  );
+
+  assert.equal(
+    validateGateStamp(scopedStamp, {
+      headSha: 'aaaa1111bbbb2222',
+      treeSha: 'tttt111122223333',
+      isClean: true,
+      expectedPlan: widerPlan,
+    }).valid,
+    false,
+  );
+});
