@@ -147,6 +147,13 @@ import {
   MessageLinksPreviewHandler,
 } from './link-previews/message-links.handler.js';
 import { SYSTEM_MESSAGE_PROVIDERS } from './system/index.js';
+import {
+  StorageChatSyncService,
+  StorageFilePurgedChatHandler,
+  StorageFileRestoredChatHandler,
+  StorageFileTrashedChatHandler,
+} from './events/storage-vault-sync.handler.js';
+import { ChatStorageUsageContributor } from './storage-usage.provider.js';
 
 /**
  * Модуль chat (M6, #58): беседы (direct/group/каналы), сообщения, треды,
@@ -342,6 +349,12 @@ import { SYSTEM_MESSAGE_PROVIDERS } from './system/index.js';
     LetterRoleAccessChatHandler,
     // Единые системные сообщения kind='system' во всех беседах (#733, #313).
     ...SYSTEM_MESSAGE_PROVIDERS,
+    // «Хранилище» (#1238): классификация вложений/стикеров/превью + синхронизация чатов при удалении/восстановлении.
+    ChatStorageUsageContributor,
+    StorageChatSyncService,
+    StorageFileTrashedChatHandler,
+    StorageFileRestoredChatHandler,
+    StorageFilePurgedChatHandler,
   ],
 })
 export class ChatModule {}

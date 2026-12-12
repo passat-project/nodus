@@ -23,10 +23,12 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
+import { FILE_STORAGE, type FileStorage } from '../../../core/ports/file-storage.port.js';
 import {
   FILE_TEXT_PURGER,
   type FileTextPurger,
 } from '../../../core/ports/file-text-purger.port.js';
+import { StorageUsageRegistry } from '../../../core/ports/storage-usage.registry.js';
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
 import {
   ConversationsRepository,
@@ -136,6 +138,9 @@ export class MessagesService {
     @Optional() @Inject(FILE_TEXT_PURGER) private readonly fileTextPurger?: FileTextPurger,
     // #1395: синхронное обновление обратных ссылок `message_entity_mentions` в транзакциях отправки/правки.
     @Optional() private readonly backlinks?: BacklinksWriteRepository,
+    // #1238 (F1): отправка отвязанных вложений в 30-дневную корзину.
+    @Optional() @Inject(FILE_STORAGE) private readonly storage?: FileStorage,
+    @Optional() private readonly usageRegistry?: StorageUsageRegistry,
   ) {}
 
   // ===== Чтение =====
@@ -500,11 +505,12 @@ export class MessagesService {
         members: await this.conversations.listMembers([conversationId], tx),
       };
     });
-    // #1264 (ADR-0050): отвязанные при правке осиротевшие вложения очищают OCR-кэш ПОСЛЕ коммита tx.
+    // #1238 (F1), #1264: отвязанные при правке осиротевшие вложения уходят в корзину ПОСЛЕ коммита tx.
     await purgeOrphanAttachmentsAfterEdit(
       this.attachmentsRepo,
       this.fileTextPurger,
       removedFileIds,
+      { storage: this.storage, usageRegistry: this.usageRegistry, actorId: userId },
     );
     return result;
   }

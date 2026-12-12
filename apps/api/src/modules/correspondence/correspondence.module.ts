@@ -107,6 +107,7 @@ import { LetterStageMover } from './workflow/letter-stage.mover.js';
 import { LetterStepTarget } from './workflow/letter-step-target.js';
 import { LetterTransitionsService } from './workflow/letter-transitions.service.js';
 import { LetterWorkflowAdapter } from './workflow/letter-workflow.adapter.js';
+import { CorrespondenceStorageUsageContributor } from './storage-usage.provider.js';
 
 /**
  * Модуль корреспонденции (#55, ADR-0027): письма на движке «Процессы»
@@ -263,6 +264,8 @@ import { LetterWorkflowAdapter } from './workflow/letter-workflow.adapter.js';
     LetterBodyPdfQueue,
     LetterBodyPdfService,
     LetterBodyPdfWorker,
+    // Контрибьютор принадлежности файлов писем (защита официальных документов, #1238).
+    CorrespondenceStorageUsageContributor,
   ],
 })
 export class CorrespondenceModule {}

@@ -46,12 +46,15 @@ function readWaveform(raw: unknown): number[] | null {
   return peaks.length > 0 ? peaks : null;
 }
 
-/** Сборка DTO вложения: подписанный url, вид по kind, снапшот стикера и голосовые поля. */
+/** Сборка DTO вложения: подписанный url, вид по kind, снапшот стикера и голосовые поля.
+ *  Если `opts.purged === true` (#1238), файл удалён администратором хранилища —
+ *  ссылки обнуляются (никаких 404), клиент рисует заглушку «Файл удалён администратором». */
 export function toAttachmentDto(
   a: AttachmentDtoRow,
   signedUrls: SignedUrlService,
-  opts?: { listened?: boolean },
+  opts?: { listened?: boolean; purged?: boolean },
 ): MessageAttachment {
+  const purged = opts?.purged === true;
   const stickerMeta = (a.stickerMeta as StickerMeta | null | undefined) ?? null;
   const previewKind = attachmentPreviewKind(a.name, a.mime);
   const voiceFields =
@@ -74,26 +77,29 @@ export function toAttachmentDto(
     // SEC-07: для документов (`kind === 'file'`) — короткий TTL (30 мин),
     // для неизменяемых стикеров — суточный бакет 24 ч (#1431), для приватных
     // фото/видео/голосовых — штатный 1-часовой бакет (ADR-0013).
-    url: signedUrls.fileContentUrl(
-      a.fileId,
-      a.kind === 'file'
-        ? { ttlSeconds: DOCUMENT_URL_TTL_SECONDS }
-        : a.kind === 'sticker'
-          ? { bucketSeconds: IMMUTABLE_MEDIA_BUCKET_SECONDS }
-          : undefined,
-    ),
+    url: purged
+      ? ''
+      : signedUrls.fileContentUrl(
+          a.fileId,
+          a.kind === 'file'
+            ? { ttlSeconds: DOCUMENT_URL_TTL_SECONDS }
+            : a.kind === 'sticker'
+              ? { bucketSeconds: IMMUTABLE_MEDIA_BUCKET_SECONDS }
+              : undefined,
+        ),
     // Серверное превью-дериват (#150): неизменяемый WebP, суточный бакет (#1431).
-    thumbnailUrl: a.thumbFileId
-      ? signedUrls.fileContentUrl(a.thumbFileId, {
-          bucketSeconds: IMMUTABLE_MEDIA_BUCKET_SECONDS,
-        })
-      : null,
+    thumbnailUrl:
+      !purged && a.thumbFileId
+        ? signedUrls.fileContentUrl(a.thumbFileId, {
+            bucketSeconds: IMMUTABLE_MEDIA_BUCKET_SECONDS,
+          })
+        : null,
     // Маршрут просмотрщика и fallback-ссылка (#139): подпись детерминирована
     // от fileId — pdfUrl выдаётся КОНВЕРТИРУЕМЫМ офисным без похода в БД
     // (таблицы не конвертятся — спека), неготовая производная отвечает 404.
     previewKind,
     pdfUrl:
-      previewKind === 'office' && isPdfDerivativeCandidate(a.name)
+      !purged && previewKind === 'office' && isPdfDerivativeCandidate(a.name)
         ? signedUrls.fileDerivativeUrl(a.fileId, 'pdf')
         : null,
     width: a.width,
@@ -101,5 +107,6 @@ export function toAttachmentDto(
     durationMs: a.durationMs,
     ...voiceFields,
     ...(a.kind === 'sticker' && stickerMeta ? { sticker: stickerMeta } : {}),
+    ...(purged ? { purged: true } : {}),
   };
 }

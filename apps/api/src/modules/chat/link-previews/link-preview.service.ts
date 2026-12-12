@@ -158,12 +158,17 @@ export class LinkPreviewService {
       const imageFileId = result.image
         ? await this.saveImageDerivative(result.image, job.authorId, urlDomain(job.rawUrl))
         : null;
-      await this.repo.upsertReady(job.normalizedUrl, {
+      const prevImageFileId = await this.repo.upsertReady(job.normalizedUrl, {
         title: clampField(result.title, FIELD_LIMITS.title),
         description: clampField(result.description, FIELD_LIMITS.description),
         siteName: clampField(result.siteName, FIELD_LIMITS.siteName) ?? urlDomain(job.rawUrl),
         imageFileId,
       });
+      if (prevImageFileId && prevImageFileId !== imageFileId) {
+        await this.storage
+          .trash?.([prevImageFileId], { deletedBy: null, reason: 'link_preview_expired' })
+          .catch(() => undefined);
+      }
       await this.emitReady(job, 'ready');
     } catch (error) {
       // Блок нашего pinned-DNS агента приходит ОБЁРНУТЫМ (undici TypeError

@@ -25,16 +25,60 @@ model FileObject {
   /// выборок «файлов пользователя» и живут вместе с оригиналом (plain UUID,
   /// между модулями без FK, I3).
   derivedFrom String?   @map("derived_from") @db.Uuid
-  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz()
-  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz()
+  /// Кто отправил файл в 30-дневную корзину (#1238); null — системная уборка.
+  deletedBy     String?   @map("deleted_by") @db.Uuid
+  /// Причина удаления в корзину (#1238): admin_cleanup | chat_message_deleted |
+  /// attachment_detached | avatar_replaced | export_expired | link_preview_expired.
+  deletedReason String?   @map("deleted_reason")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz()
 
   versions    FileVersion[]
   derivatives FileDerivative[]
   textExtract FileTextExtract?
   textPages   FileTextPage[]
+  usageIndex  FileUsageIndex?
 
   @@index([ownerId])
+  @@index([deletedAt], map: "file_objects_deleted_at_idx")
+  @@index([derivedFrom], map: "file_objects_derived_from_idx")
   @@map("file_objects")
+}
+
+/// Проекция принадлежности и агрегированного веса файла для вкладки
+/// «Настройки портала → Хранилище» (#1238). Строится через StorageUsageRegistry
+/// по данным модулей-владельцев (I3 — без межмодульных FK) для мгновенных
+/// SQL-выборок на 200+ тыс. файлов; перед любым удалением выполняется
+/// must-be-fresh проверка актуальных ссылок.
+model FileUsageIndex {
+  fileId           String   @id @map("file_id") @db.Uuid
+  ownerId          String   @map("owner_id") @db.Uuid
+  /// direct_chat | group_chat | task | project | letter | letter_chat | kb |
+  /// avatar | sticker | link_preview | export | orphan
+  source           String
+  /// video | pdf_cad | image | office | audio | archive | other
+  category         String
+  contextId        String?  @map("context_id") @db.Uuid
+  contextLabel     String?  @map("context_label")
+  /// true для официальных зарегистрированных писем (LetterAttachment) —
+  /// полностью заблокированы от удаления с экрана «Хранилище».
+  locked           Boolean  @default(false)
+  /// true для конфиденциальных писем/сущностей — скрыты в списках без
+  /// права correspondence.view_confidential (но учтены в суммарном объёме).
+  confidential     Boolean  @default(false)
+  versionsBytes    BigInt   @default(0) @map("versions_bytes")
+  derivativesBytes BigInt   @default(0) @map("derivatives_bytes")
+  totalBytes       BigInt   @default(0) @map("total_bytes")
+  versionCount     Int      @default(1) @map("version_count")
+  indexedAt        DateTime @default(now()) @map("indexed_at") @db.Timestamptz()
+
+  file FileObject @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@index([source, confidential], map: "file_usage_index_source_confidential_idx")
+  @@index([ownerId], map: "file_usage_index_owner_id_idx")
+  @@index([totalBytes], map: "file_usage_index_total_bytes_idx")
+  @@index([category], map: "file_usage_index_category_idx")
+  @@map("file_usage_index")
 }
 
 /// Кэш текста вложения для ИИ-агента (#922): PDF (текстовый слой) и DOCX,
