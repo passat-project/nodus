@@ -182,6 +182,10 @@ export function buildMonthlyGrowthOption(
   palette: EChartsThemePalette,
 ): ECBasicOption {
   const accent = palette.charts[0];
+  const maxBytes = points.reduce((m, p) => Math.max(m, p.addedBytes), 0);
+  const useMb = maxBytes < GB;
+  const divisor = useMb ? 1024 * 1024 : GB;
+  const unitLabel = useMb ? ui.common.sizeMb : ui.common.sizeGb;
   return {
     animationDuration: 240,
     animationEasing: 'cubicOut',
@@ -218,7 +222,7 @@ export function buildMonthlyGrowthOption(
         color: palette.mutedForeground,
         fontFamily: palette.fontFamily,
         fontSize: 11,
-        formatter: (v: number) => `${v} ${ui.common.sizeGb}`,
+        formatter: (v: number) => `${v} ${unitLabel}`,
       },
     },
     series: [
@@ -231,7 +235,7 @@ export function buildMonthlyGrowthOption(
         itemStyle: { color: accent },
         areaStyle: { color: accent, opacity: 0.14 },
         data: points.map((p) => ({
-          value: Number((p.addedBytes / GB).toFixed(1)),
+          value: Number((p.addedBytes / divisor).toFixed(1)),
           rawBytes: p.addedBytes,
           filesCount: p.filesCount,
         })),
