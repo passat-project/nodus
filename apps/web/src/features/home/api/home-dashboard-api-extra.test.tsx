@@ -1,0 +1,63 @@
+// @vitest-environment jsdom
+import type { ReactNode } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { renderHook } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const apiMocks = vi.hoisted(() => ({
+  api: vi.fn(),
+  apiBlob: vi.fn(),
+  apiUpload: vi.fn(),
+}));
+
+vi.mock('../../../shared/api-client.js', () => ({
+  api: apiMocks.api,
+  apiBlob: apiMocks.apiBlob,
+  apiUpload: apiMocks.apiUpload,
+}));
+
+import {
+  drilldownHomeWidget,
+  exportHomeXlsx,
+  uploadHomeMedia,
+  useCopyHomeToMyReports,
+} from './home-dashboard-api.js';
+
+/** Создаёт QueryClientProvider для тестирования мутаций Главной. */
+function makeWrapper() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const invalidateSpy = vi.spyOn(qc, 'invalidateQueries');
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+  );
+  return { wrapper, invalidateSpy };
+}
+
+describe('home-dashboard-api (v2: drilldown, media, xlsx, copy)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('выполняет drilldownHomeWidget, uploadHomeMedia, exportHomeXlsx и useCopyHomeToMyReports', async () => {
+    apiMocks.api.mockResolvedValue({ id: 'r-home' });
+    apiMocks.apiUpload.mockResolvedValue({ fileId: 'f-1', url: '/signed' });
+    apiMocks.apiBlob.mockResolvedValue({ blob: new Blob(['xlsx']), fileName: 'home.xlsx' });
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock');
+    const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    await drilldownHomeWidget({ entity: 'tasks' } as never);
+    const uploaded = await uploadHomeMedia(new File(['img'], 'a.png', { type: 'image/png' }));
+    await exportHomeXlsx('w1');
+
+    const { wrapper, invalidateSpy } = makeWrapper();
+    const copyHook = renderHook(() => useCopyHomeToMyReports(), { wrapper });
+    await copyHook.result.current.mutateAsync();
+
+    expect(uploaded.fileId).toBe('f-1');
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(createUrl).toHaveBeenCalled();
+    expect(revokeUrl).toHaveBeenCalledWith('blob:mock');
+    expect(invalidateSpy).toHaveBeenCalled();
+  });
+});

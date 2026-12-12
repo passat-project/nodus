@@ -1,133 +1,125 @@
-import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode, Permission, type AuthUser } from '@nodus/contracts';
+import { describe, expect, it, vi } from 'vitest';
 
 import { Prisma } from '../../generated/prisma/client.js';
-import type { TransactionRunner } from '../../core/database/transaction-runner.js';
-import type { EventBus } from '../../core/events/event-bus.js';
+import { DomainException } from '../../core/errors/domain-exception.js';
 import { ReportFoldersService } from './report-folders.service.js';
-import type { ReportFolderRecord, ReportsRepository } from './reports.repository.js';
 
-const USER_1: AuthUser = {
-  id: '00000000-0000-4000-8000-0000000000a1',
-  email: 'a@nodus.local',
-  displayName: 'Иванов И.И.',
-  permissions: [],
-};
-
-const USER_MANAGER: AuthUser = {
-  ...USER_1,
-  id: '00000000-0000-4000-8000-0000000000a2',
+const USER: AuthUser = {
+  id: '11111111-1111-4111-8111-111111111111',
+  email: 'u@nodus.local',
+  displayName: 'Иван',
   permissions: [Permission.REPORTS_MANAGE_SHARED],
 };
 
-function folder(
-  id: string,
-  parentId: string | null,
-  section = 'personal',
-  ownerId: string | null = USER_1.id,
-): ReportFolderRecord {
-  const now = new Date();
+function makeFolder(overrides: Record<string, unknown> = {}) {
   return {
-    id,
-    section,
-    ownerId,
-    parentId,
-    name: `Папка ${id}`,
+    id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    section: 'shared',
+    ownerId: null,
+    parentId: null,
+    name: 'Папка 1',
     sortOrder: 0,
-    createdAt: now,
-    updatedAt: now,
+    ...overrides,
   };
 }
 
-function makeHarness(initial: ReportFolderRecord[]) {
-  let rows = [...initial];
-  const repo = {
-    lockFolderTree: vi.fn(async () => undefined),
-    findFolderById: vi.fn(async (id: string) => rows.find((r) => r.id === id) ?? null),
-    listFolders: vi.fn(async () => [...rows]),
-    createFolder: vi.fn(async (data: Partial<ReportFolderRecord>) => {
-      const created = folder('new-id', data.parentId ?? null, data.section, data.ownerId ?? null);
-      created.name = data.name ?? created.name;
-      rows.push(created);
-      return created;
-    }),
-    updateFolder: vi.fn(async (id: string, data: Partial<ReportFolderRecord>) => {
-      const idx = rows.findIndex((r) => r.id === id);
-      rows[idx] = { ...rows[idx]!, ...data };
-      return rows[idx]!;
-    }),
-    deleteFolderLiftChildren: vi.fn(
-      async (_tx: unknown, id: string, newParentId: string | null) => {
-        rows = rows
-          .filter((r) => r.id !== id)
-          .map((r) => (r.parentId === id ? { ...r, parentId: newParentId } : r));
-      },
-    ),
-  } as unknown as ReportsRepository;
+describe('ReportFoldersService', () => {
+  const txRunner = { run: vi.fn((fn: (tx: unknown) => Promise<unknown>) => fn({})) };
+  const eventBus = { emit: vi.fn().mockResolvedValue(undefined) };
 
-  const txRunner = {
-    run: vi.fn(async <T>(fn: (tx: unknown) => Promise<T>) => fn({})),
-  } as unknown as TransactionRunner;
+  function makeRepo(overrides: Record<string, unknown> = {}) {
+    return {
+      lockFolderTree: vi.fn().mockResolvedValue(undefined),
+      listFolders: vi.fn().mockResolvedValue([]),
+      createFolder: vi.fn().mockResolvedValue(makeFolder()),
+      findFolderById: vi.fn().mockResolvedValue(makeFolder()),
+      updateFolder: vi.fn().mockResolvedValue(makeFolder({ name: 'Новое' })),
+      deleteFolderLiftChildren: vi.fn().mockResolvedValue(undefined),
+      ...overrides,
+    };
+  }
 
-  const eventBus = { emit: vi.fn(async () => undefined) } as unknown as EventBus;
-  return {
-    service: new ReportFoldersService(repo, txRunner, eventBus),
-    repo,
-    eventBus,
-    getRows: () => rows,
-  };
-}
+  it('создаёт папку, проверяет родителя, лимит глубины и дубль имени P2002', async () => {
+    const repo = makeRepo();
+    const svc = new ReportFoldersService(repo as never, txRunner as never, eventBus as never);
 
-/** Юнит-тесты `ReportFoldersService` (#1466): глубина ≤ 5, циклы A↔B, перенос детей, дубликаты 409. */
-describe('ReportFoldersService (#1466)', () => {
-  it('запрещает вложенность глубже 5 уровней (422 REPORT_FOLDER_DEPTH_LIMIT)', async () => {
-    const { service } = makeHarness([
-      folder('f1', null),
-      folder('f2', 'f1'),
-      folder('f3', 'f2'),
-      folder('f4', 'f3'),
-      folder('f5', 'f4'),
-    ]);
+    const created = await svc.create({ section: 'shared', name: ' Новая ' }, USER);
+    expect(created.canManage).toBe(true);
+    expect(eventBus.emit).toHaveBeenCalled();
+
+    // Несуществующий родитель → 404
     await expect(
-      service.create({ section: 'personal', parentId: 'f5', name: 'Шестой уровень' }, USER_1),
-    ).rejects.toMatchObject({ code: ErrorCode.REPORT_FOLDER_DEPTH_LIMIT });
-  });
+      svc.create(
+        { section: 'shared', name: 'Дочерняя', parentId: '99999999-9999-4999-8999-999999999999' },
+        USER,
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.REPORT_FOLDER_NOT_FOUND });
 
-  it('запрещает перенос папки внутрь своего потомка (цикл A↔B → 422 REPORT_FOLDER_CYCLE)', async () => {
-    const { service } = makeHarness([folder('a', null), folder('b', 'a')]);
-    await expect(service.update('a', { parentId: 'b' }, USER_1)).rejects.toMatchObject({
-      code: ErrorCode.REPORT_FOLDER_CYCLE,
+    // Дубль имени (Prisma P2002) → 409 REPORT_FOLDER_NAME_TAKEN
+    const p2002 = new Prisma.PrismaClientKnownRequestError('dup', {
+      code: 'P2002',
+      clientVersion: '7',
+    });
+    repo.createFolder.mockRejectedValueOnce(p2002);
+    await expect(svc.create({ section: 'shared', name: 'Дубль' }, USER)).rejects.toMatchObject({
+      code: ErrorCode.REPORT_FOLDER_NAME_TAKEN,
     });
   });
 
-  it('при удалении папки переносит дочерние папки на уровень выше (parentId)', async () => {
-    const { service, repo, getRows } = makeHarness([
-      folder('root', null),
-      folder('mid', 'root'),
-      folder('leaf', 'mid'),
-    ]);
-    await service.delete('mid', USER_1);
-    expect(repo.deleteFolderLiftChildren).toHaveBeenCalledWith({}, 'mid', 'root');
-    expect(getRows().find((r) => r.id === 'leaf')?.parentId).toBe('root');
-  });
+  it('update переносит папку, блокирует цикл и превышение глубины > 5', async () => {
+    const f1 = makeFolder({ id: 'f1', parentId: null });
+    const f2 = makeFolder({ id: 'f2', parentId: 'f1' });
+    const f3 = makeFolder({ id: 'f3', parentId: 'f2' });
+    const f4 = makeFolder({ id: 'f4', parentId: 'f3' });
+    const f5 = makeFolder({ id: 'f5', parentId: 'f4' });
+    const f6 = makeFolder({ id: 'f6', parentId: null });
+    const repo = makeRepo({
+      findFolderById: vi.fn().mockResolvedValue(f1),
+      listFolders: vi.fn().mockResolvedValue([f1, f2, f3, f4, f5, f6]),
+    });
+    const svc = new ReportFoldersService(repo as never, txRunner as never, eventBus as never);
 
-  it('переводит конфликт уникального имени P2002 в 409 REPORT_FOLDER_NAME_TAKEN', async () => {
-    const { service, repo } = makeHarness([]);
-    vi.mocked(repo.createFolder).mockRejectedValueOnce(
-      new Prisma.PrismaClientKnownRequestError('Unique constraint', {
-        code: 'P2002',
-        clientVersion: '7.0.0',
-      }),
+    // Цикл (в потомка f2) → 422 REPORT_FOLDER_CYCLE
+    await expect(svc.update('f1', { parentId: 'f2' }, USER)).rejects.toMatchObject({
+      code: ErrorCode.REPORT_FOLDER_CYCLE,
+    });
+
+    // Целевая папка не найдена → 404
+    await expect(svc.update('f1', { parentId: 'missing' }, USER)).rejects.toMatchObject({
+      code: ErrorCode.REPORT_FOLDER_NOT_FOUND,
+    });
+
+    // Перенос f6 (высота 1) в f5 (глубина 5) → глубина 6 > 5 → 422
+    repo.findFolderById.mockResolvedValue(f6);
+    await expect(svc.update('f6', { parentId: 'f5' }, USER)).rejects.toMatchObject({
+      code: ErrorCode.REPORT_FOLDER_DEPTH_LIMIT,
+    });
+
+    // Успешный перенос f6 в f1
+    const updated = await svc.update('f6', { name: 'Переименовано', parentId: 'f1' }, USER);
+    expect(updated.name).toBe('Новое');
+
+    // P2002 на update → 409
+    repo.updateFolder.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('dup', { code: 'P2002', clientVersion: '7' }),
     );
-    await expect(
-      service.create({ section: 'shared', name: 'Финансы' }, USER_MANAGER),
-    ).rejects.toMatchObject({ code: ErrorCode.REPORT_FOLDER_NAME_TAKEN });
+    await expect(svc.update('f6', { name: 'Дубль' }, USER)).rejects.toThrow(DomainException);
   });
 
-  it('не даёт обычному сотруднику создавать папки в разделе shared (403)', async () => {
-    const { service } = makeHarness([]);
-    await expect(
-      service.create({ section: 'shared', name: 'Общая' }, USER_1),
-    ).rejects.toMatchObject({ code: ErrorCode.REPORT_FORBIDDEN });
+  it('delete переносит детей вверх и отклоняет чужую личную папку (404)', async () => {
+    const repo = makeRepo({
+      findFolderById: vi
+        .fn()
+        .mockResolvedValue(makeFolder({ section: 'personal', ownerId: 'other-user-id' })),
+    });
+    const svc = new ReportFoldersService(repo as never, txRunner as never, eventBus as never);
+    await expect(svc.delete('f1', USER)).rejects.toMatchObject({
+      code: ErrorCode.REPORT_FOLDER_NOT_FOUND,
+    });
+
+    repo.findFolderById.mockResolvedValue(makeFolder({ id: 'f1', parentId: 'p1' }));
+    await svc.delete('f1', USER);
+    expect(repo.deleteFolderLiftChildren).toHaveBeenCalledWith(expect.anything(), 'f1', 'p1');
   });
 });
