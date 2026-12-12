@@ -289,6 +289,7 @@ export class TasksService {
         heirId: heir,
         heirAudience,
         stoppedTimers,
+        projects: this.projects,
         children,
       });
       // Удалённая задача не держит открытый раунд сбора (#434): иначе он

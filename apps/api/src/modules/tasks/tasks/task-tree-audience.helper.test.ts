@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  emitDeleteSideEffectEvents,
   queryChildrenWithParticipants,
   queryParentAudienceIds,
   stopTaskRunningTimers,
@@ -64,5 +65,49 @@ describe('task-tree-audience.helper (#1452, #1454)', () => {
       where: { id: 'te-1' },
       data: { endedAt: now, pausedAt: null, minutes: 15 },
     });
+  });
+
+  it('секретный проект: отсекает внешних участников из queryParentAudienceIds и emitDeleteSideEffectEvents', async () => {
+    const projects = {
+      visibilityOf: vi.fn(async () => 'secret' as const),
+      usersWithRoles: vi.fn(async () => ['member-1']),
+    };
+    const findFirst = vi.fn().mockResolvedValue({
+      projectId: 'proj-secret',
+      creatorId: 'member-1',
+      assigneeId: 'outsider-1',
+      participants: [{ userId: 'outsider-2' }],
+    });
+    const tx = { task: { findFirst } } as never;
+
+    const parentIds = await queryParentAudienceIds(tx, 'parent-1', projects as never);
+    expect(parentIds).toEqual(['member-1']);
+
+    const emit = vi.fn(async () => void 0);
+    await emitDeleteSideEffectEvents({ emit } as never, tx, {
+      actorId: 'member-1',
+      taskId: 'parent-1',
+      taskNumber: 10,
+      heirId: null,
+      heirAudience: [],
+      stoppedTimers: [],
+      projects: projects as never,
+      children: [
+        {
+          id: 'child-1',
+          number: 11,
+          projectId: 'proj-secret',
+          creatorId: 'member-1',
+          assigneeId: 'outsider-1',
+          participants: [{ userId: 'outsider-2' }],
+        },
+      ],
+    });
+    expect(emit).toHaveBeenCalledWith(
+      tx,
+      'task.updated',
+      expect.objectContaining({ taskId: 'child-1', audience: ['member-1'] }),
+      expect.anything(),
+    );
   });
 });

@@ -17,7 +17,10 @@ import {
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { canManageRelations, canRegisterLetters, canViewLetter } from '../access/letter-access.js';
-import { LetterAudienceService } from '../events/letter-audience.service.js';
+import {
+  LetterAudienceService,
+  type LetterEventRouting,
+} from '../events/letter-audience.service.js';
 import { LetterRelationsRepository } from './letter-relations.repository.js';
 import { LettersQueryService } from './letters-query.service.js';
 import { LettersRepository } from './letters.repository.js';
@@ -31,6 +34,24 @@ function relationFail(reason: LetterRelationReason): never {
     field: 'relatedLetterId',
     reason,
   });
+}
+
+/**
+ * Ограничивает маршрутизацию зеркального WS-события второй стороны видимостью
+ * исходного письма (#1454, security): конфиденциальное письмо и черновик исходящего
+ * не шлют broadcast в PRESENCE_ROOM, даже если вторая сторона открыта всем.
+ */
+function scopeCounterpartRouting(
+  sourceRouting: LetterEventRouting,
+  otherRouting: LetterEventRouting,
+): LetterEventRouting | null {
+  if (sourceRouting.realtimeBroadcast) return otherRouting;
+  const sourceIds = sourceRouting.audience ?? [];
+  if (sourceIds.length === 0) return null;
+  if (otherRouting.realtimeBroadcast) return { audience: [...sourceIds] };
+  const otherSet = new Set(otherRouting.audience ?? []);
+  const intersection = sourceIds.filter((id) => otherSet.has(id));
+  return intersection.length > 0 ? { audience: intersection } : null;
 }
 
 /**
@@ -142,6 +163,8 @@ export class LettersRelationService {
         { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },
       );
       // Обновляем в реальном времени и вторую сторону связи (а при замене — и прежнюю, #1454).
+      // Помечаем `counterpart: true`, чтобы история цели не инвертировала направление связи,
+      // и сужаем маршрутизацию видимостью исходного письма (без утечки конфиденциальных/черновиков).
       const counterpartIds = new Set<string>([target.id]);
       if (existing && existing.relatedLetterId !== target.id) {
         counterpartIds.add(existing.relatedLetterId);
@@ -149,7 +172,10 @@ export class LettersRelationService {
       for (const otherId of counterpartIds) {
         const other = await this.repo.findDetailById(otherId, tx);
         if (!other || other.deletedAt !== null) continue;
-        const otherRouting = this.audience ? await this.audience.routingFor(other, tx) : {};
+        const otherRouting = this.audience
+          ? scopeCounterpartRouting(routing, await this.audience.routingFor(other, tx))
+          : {};
+        if (!otherRouting) continue;
         await this.eventBus.emit(
           tx,
           CORRESPONDENCE_EVENTS.LETTER_RELATIONS_CHANGED,
@@ -158,6 +184,7 @@ export class LettersRelationService {
             relatedLetterId: letterId,
             kind: body.kind,
             action: otherId === target.id ? action : 'unlinked',
+            counterpart: true,
             ...otherRouting,
           },
           { actorId: user.id, aggregateType: 'letter', aggregateId: otherId },
@@ -210,19 +237,24 @@ export class LettersRelationService {
       );
       const other = await this.repo.findDetailById(link.relatedLetterId, tx);
       if (other && other.deletedAt === null) {
-        const otherRouting = this.audience ? await this.audience.routingFor(other, tx) : {};
-        await this.eventBus.emit(
-          tx,
-          CORRESPONDENCE_EVENTS.LETTER_RELATIONS_CHANGED,
-          {
-            letterId: link.relatedLetterId,
-            relatedLetterId: letterId,
-            kind: link.kind as LetterRelationKind,
-            action: 'unlinked',
-            ...otherRouting,
-          },
-          { actorId: user.id, aggregateType: 'letter', aggregateId: link.relatedLetterId },
-        );
+        const otherRouting = this.audience
+          ? scopeCounterpartRouting(routing, await this.audience.routingFor(other, tx))
+          : {};
+        if (otherRouting) {
+          await this.eventBus.emit(
+            tx,
+            CORRESPONDENCE_EVENTS.LETTER_RELATIONS_CHANGED,
+            {
+              letterId: link.relatedLetterId,
+              relatedLetterId: letterId,
+              kind: link.kind as LetterRelationKind,
+              action: 'unlinked',
+              counterpart: true,
+              ...otherRouting,
+            },
+            { actorId: user.id, aggregateType: 'letter', aggregateId: link.relatedLetterId },
+          );
+        }
       }
     });
   }

@@ -1,9 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { statesOfPhase } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { computeStageKeyAt } from './task-stage-order.helper.js';
 import {
   queryChildrenWithParticipants,
@@ -39,7 +40,10 @@ export class DuplicateTaskSourceError extends Error {
  */
 @Injectable()
 export class TasksRepository {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+  ) {}
 
   findOne(where: Prisma.TaskWhereInput, viewerId: string, tx?: TransactionClient) {
     return (tx ?? this.prisma).task.findFirst({ where, include: taskListInclude(viewerId) });
@@ -247,24 +251,16 @@ export class TasksRepository {
 
   /** Участники живой родительской задачи для обезличенного WS-сигнала родителя (#1452). */
   parentAudienceIds(tx: TransactionClient, parentId: string | null | undefined): Promise<string[]> {
-    return queryParentAudienceIds(tx, parentId);
+    return queryParentAudienceIds(tx, parentId, this.projects);
   }
 
   /** Переносит `time_entries.project_id` вслед за задачей (#1454). */
-  syncTimeEntriesProject(
-    tx: TransactionClient,
-    taskId: string,
-    projectId: string | null,
-  ): Promise<void> {
+  syncTimeEntriesProject(tx: TransactionClient, taskId: string, projectId: string | null) {
     return syncTaskTimeEntriesProject(tx, taskId, projectId);
   }
 
   /** Останавливает открытые таймеры на удаляемой задаче (#1454). */
-  stopRunningTimersForTask(
-    tx: TransactionClient,
-    taskId: string,
-    now: Date,
-  ): Promise<{ id: string; userId: string }[]> {
+  stopRunningTimersForTask(tx: TransactionClient, taskId: string, now: Date) {
     return stopTaskRunningTimers(tx, taskId, now);
   }
 

@@ -25,15 +25,15 @@ export function routeTaskEvent(
     if (typeof parentId !== 'string') return;
     const parentOnly = memberIdsOf(rawParentAudience).filter((id) => !primaryRecipients.has(id));
     if (parentOnly.length === 0) return;
-    emitToUsers(
-      io,
-      {
-        ...envelope,
-        type: TASK_EVENTS.UPDATED,
-        payload: { taskId: parentId, fields: ['subtasks'] },
-      },
-      parentOnly,
-    );
+    // Формируем обезличенный пакет явно без `actorId`, чтобы участник родителя
+    // не видел UUID инициатора изменений в недоступной ему подзадаче (#1452).
+    const parentSignal: RealtimeEnvelope = {
+      type: TASK_EVENTS.UPDATED,
+      payload: { taskId: parentId, fields: ['subtasks'] },
+      seq: envelope.seq,
+      ts: envelope.ts,
+    };
+    emitToUsers(io, parentSignal, parentOnly);
   };
   emitParentSignal(payload.parentId, payload.parentAudience);
   emitParentSignal(payload.previousParentId, payload.previousParentAudience);

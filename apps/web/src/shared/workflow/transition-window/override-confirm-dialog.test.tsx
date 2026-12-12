@@ -17,21 +17,28 @@ describe('OverrideConfirmDialog и помощники списка невыпо�
 
   it('unmetConditionLabels и unmetReasonLabels форматируют все виды валидаторов и внешних блокеров', () => {
     const lines: WindowConditionLine[] = [
-      { validator: { kind: 'time_logged' }, ok: true },
+      { validator: { kind: 'time_logged' }, ok: true, fixable: true },
       {
         validator: { kind: 'fields_required', fields: ['deadline'] },
         ok: false,
+        fixable: true,
         missingFields: ['deadline'],
       },
-      { validator: { kind: 'fields_required', fields: [] }, ok: false, missingFields: [] },
-      { validator: { kind: 'result_files', min: 2 }, ok: false, attachmentCount: 1 },
+      {
+        validator: { kind: 'fields_required', fields: [] },
+        ok: false,
+        fixable: true,
+        missingFields: [],
+      },
+      { validator: { kind: 'result_files', min: 2 }, ok: false, fixable: true, attachmentCount: 1 },
       {
         validator: { kind: 'records', title: 'Все подзадачи приняты' } as never,
         ok: false,
+        fixable: false,
         reason: { kind: 'records', title: 'Все подзадачи приняты' },
       },
-      { validator: { kind: 'formula', title: 'Формула' } as never, ok: false },
-      { validator: { kind: 'no_open_subtasks' }, ok: false },
+      { validator: { kind: 'formula', title: 'Формула' } as never, ok: false, fixable: false },
+      { validator: { kind: 'no_open_subtasks' }, ok: false, fixable: false },
     ];
     const extras = extraUnvalidatedBlockers([
       { kind: 'decider_vacant' },

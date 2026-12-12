@@ -10,6 +10,7 @@ import { toast } from 'sonner';
 import { api } from '../../../shared/api-client.js';
 import type { PendingWindowState } from '../components/kanban-action-overlays.js';
 import {
+  runKanbanAction,
   runKanbanPrimaryAction,
   submitKanbanWindowRequest,
   type KanbanExecContext,
@@ -57,15 +58,34 @@ describe('kanban-action-exec — submitKanbanWindowRequest и runKanbanPrimaryAc
       kind: 'action',
       task: DETAIL_STUB,
       action: { id: 'act-1', name: 'Отметить' } as WorkflowAction,
-      conversationId: null,
     };
 
-    await submitKanbanWindowRequest(windowState, { comment: 'Ок' });
+    await submitKanbanWindowRequest(windowState, { form: { comment: 'Ок' } });
     expect(apiMock).toHaveBeenCalledWith(
       '/tasks/task-1/actions/act-1/press',
-      expect.objectContaining({ method: 'POST', body: { comment: 'Ок' } }),
+      expect.objectContaining({ method: 'POST', body: { form: { comment: 'Ок' } } }),
     );
     expect(toast.success).toHaveBeenCalledTimes(1);
+  });
+
+  it('runKanbanAction открывает TransitionWindow на действии без формы с внешним блокером для админа (#1449)', async () => {
+    const ctx = makeCtx();
+    const blockedOverrideAction = {
+      id: 'act-override',
+      name: 'Завершить принудительно',
+      form: null,
+      blockedBy: [{ kind: 'no_open_subtasks', count: 2 }],
+      validators: [],
+      canOverride: true,
+    } as unknown as WorkflowAction;
+
+    await runKanbanAction('task-1', blockedOverrideAction, ctx);
+    expect(ctx.openWindow).toHaveBeenCalledWith({
+      kind: 'action',
+      task: DETAIL_STUB,
+      action: blockedOverrideAction,
+    });
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it('runKanbanPrimaryAction: переход с формой и отсутствующий переход делают refresh с parentId', async () => {

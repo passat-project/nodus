@@ -147,10 +147,11 @@ export async function runKanbanAction(
     return;
   }
   if (action.blockedBy.length > 0) {
-    // Действие без явной формы, но с вводными гейтами открывает окно по effectiveWindowSections (#1441).
+    // Действие без явной формы, но с вводными гейтами открывает окно по effectiveWindowSections (#1441),
+    // а при праве обхода администратора — окно подтверждения с причиной (#1449).
     const detail = await ctx.loadDetail(taskId);
     const { windowFixable, external } = splitTransitionBlockers(action.blockedBy, detail.access);
-    if (windowFixable.length > 0 && external.length === 0) {
+    if ((windowFixable.length > 0 && external.length === 0) || action.canOverride) {
       ctx.openWindow({ kind: 'action', task: detail, action });
       return;
     }

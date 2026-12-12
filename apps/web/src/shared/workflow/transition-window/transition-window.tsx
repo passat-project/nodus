@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import type { ExecuteTransitionBody } from '@nodus/contracts';
 import { effectiveWindowSections, PRESS_WINDOW_SECTION_KINDS, ui } from '@nodus/contracts';
 import { Dialog, DialogContent } from '@nodus/ui/components/dialog';
 import { cn } from '@nodus/ui/lib/utils';

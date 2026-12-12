@@ -49,10 +49,10 @@ describe('Realtime-инвалидация задач, правил автома�
     stampRecentInvalidation(tasksKeys.actions(taskId));
 
     invalidator.handle({
-      id: 'ev-1',
       type: TASK_EVENTS.STAGE_CHANGED,
       actorId: 'user-me',
-      occurredAt: new Date().toISOString(),
+      seq: 1,
+      ts: new Date().toISOString(),
       payload: {
         taskId,
         number: 42,
@@ -79,10 +79,10 @@ describe('Realtime-инвалидация задач, правил автома�
     const invalidator = createRealtimeInvalidator(qc);
 
     invalidator.handle({
-      id: 'ev-2',
       type: WORKFLOW_EVENTS.PUBLISHED,
       actorId: 'user-other',
-      occurredAt: new Date().toISOString(),
+      seq: 2,
+      ts: new Date().toISOString(),
       payload: { workflowId: 'wf-1' },
     });
     invalidator.flush();
@@ -97,10 +97,10 @@ describe('Realtime-инвалидация задач, правил автома�
     const invalidator = createRealtimeInvalidator(qc);
 
     invalidator.handle({
-      id: 'ev-3',
       type: TASK_EVENTS.UPDATED,
       actorId: 'user-other',
-      occurredAt: new Date().toISOString(),
+      seq: 3,
+      ts: new Date().toISOString(),
       payload: { taskId: 'task-2', number: 2, fields: ['stageOrder'] },
     });
     invalidator.flush();
@@ -116,10 +116,10 @@ describe('Realtime-инвалидация задач, правил автома�
     const invalidator = createRealtimeInvalidator(qc);
 
     invalidator.handle({
-      id: 'ev-4',
       type: TASK_EVENTS.TYPE_CHANGED,
       actorId: 'user-other',
-      occurredAt: new Date().toISOString(),
+      seq: 4,
+      ts: new Date().toISOString(),
       payload: { taskId: 'task-3', number: 3, projectId: 'proj-1' },
     });
     invalidator.flush();

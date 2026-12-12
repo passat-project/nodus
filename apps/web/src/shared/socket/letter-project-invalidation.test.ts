@@ -42,10 +42,10 @@ describe('Realtime-инвалидация писем и узлов проект�
     ]) {
       invalidated.length = 0;
       invalidator.handle({
-        id: `ev-${type}`,
         type,
         actorId: 'u-other',
-        occurredAt: new Date().toISOString(),
+        seq: 1,
+        ts: new Date().toISOString(),
         payload: { letterId: 'letter-1' },
       });
       invalidator.flush();
@@ -68,10 +68,10 @@ describe('Realtime-инвалидация писем и узлов проект�
     ]) {
       invalidated.length = 0;
       invalidator.handle({
-        id: `ev-${type}`,
         type,
         actorId: 'u-other',
-        occurredAt: new Date().toISOString(),
+        seq: 2,
+        ts: new Date().toISOString(),
         payload: { projectId: 'proj-1', nodeId: 'node-1' },
       });
       invalidator.flush();

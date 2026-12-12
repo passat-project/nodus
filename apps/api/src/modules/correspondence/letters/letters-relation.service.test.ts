@@ -31,6 +31,7 @@ function setup(
     existing?: { id: string; relatedLetterId: string } | null;
     parents?: Record<string, string[]>;
     rows?: Record<string, LetterDetailRow>;
+    audience?: { routingFor: ReturnType<typeof vi.fn> };
   } = {},
 ) {
   const repo = {
@@ -71,6 +72,7 @@ function setup(
     {} as never,
     { run: (fn: (tx: unknown) => unknown) => fn({}) } as never,
     eventBus as never,
+    options.audience as never,
   );
   return { service, repo, relations, query, eventBus };
 }
@@ -191,5 +193,53 @@ describe('связи писем (#461, Р1/Р1а)', () => {
     await second.service.unlink(REGISTRAR, LETTER, 'r-x');
     expect(second.relations.unlinkRelation).not.toHaveBeenCalled();
     expect(second.eventBus.emit).not.toHaveBeenCalled();
+  });
+
+  it('конфиденциальное письмо/черновик не шлёт broadcast в PRESENCE_ROOM для открытой цели и помечает counterpart: true (#1454)', async () => {
+    const routingFor = vi.fn(async (letter: { id: string }) =>
+      letter.id === LETTER ? { audience: ['u-author'] } : { realtimeBroadcast: true },
+    );
+    const { service, relations, eventBus } = setup({
+      rows: {
+        [LETTER]: row(LETTER, { confidential: true, registeredAt: null }),
+        [TARGET]: row(TARGET, { confidential: false }),
+      },
+      audience: { routingFor },
+    });
+
+    await service.link(REGISTRAR, LETTER, body('reply_to'));
+    const linkPayloads = eventBus.emit.mock.calls.map(
+      (call) => (call as unknown[])[2] as Record<string, unknown>,
+    );
+    const mirrorLink = linkPayloads.find((p) => p.letterId === TARGET);
+    expect(mirrorLink).toEqual({
+      letterId: TARGET,
+      relatedLetterId: LETTER,
+      kind: 'reply_to',
+      action: 'linked',
+      counterpart: true,
+      audience: ['u-author'],
+    });
+    expect(mirrorLink).not.toHaveProperty('realtimeBroadcast');
+
+    eventBus.emit.mockClear();
+    relations.relationById.mockResolvedValue({
+      id: 'r1',
+      relatedLetterId: TARGET,
+      kind: 'reply_to',
+    });
+    await service.unlink(REGISTRAR, LETTER, 'r1');
+    const unlinkPayloads = eventBus.emit.mock.calls.map(
+      (call) => (call as unknown[])[2] as Record<string, unknown>,
+    );
+    const mirrorUnlink = unlinkPayloads.find((p) => p.letterId === TARGET);
+    expect(mirrorUnlink).toEqual({
+      letterId: TARGET,
+      relatedLetterId: LETTER,
+      kind: 'reply_to',
+      action: 'unlinked',
+      counterpart: true,
+      audience: ['u-author'],
+    });
   });
 });

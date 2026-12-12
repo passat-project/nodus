@@ -2,15 +2,18 @@ import { TASK_EVENTS } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
+import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { timerMinutesOf } from '../time/timer-math.js';
+import { filterSecretProjectAudience } from './task-project-move.guard.js';
 
-/** Живые прямые подзадачи с участниками — для эмиссии `task.updated` при удалении родителя (#1452). */
+/** Живые прямые подзадачи с участниками и `projectId` — для эмиссии `task.updated` при удалении родителя (#1452). */
 export function queryChildrenWithParticipants(tx: TransactionClient, parentId: string) {
   return tx.task.findMany({
     where: { parentId, deletedAt: null },
     select: {
       id: true,
       number: true,
+      projectId: true,
       creatorId: true,
       assigneeId: true,
       participants: { select: { userId: true } },
@@ -18,24 +21,28 @@ export function queryChildrenWithParticipants(tx: TransactionClient, parentId: s
   });
 }
 
-/** Участники живой родительской задачи для обезличенного WS-сигнала родителя (#1452). */
+/** Участники живой родительской задачи для обезличенного WS-сигнала родителя (#1452),
+ *  отфильтрованные по членству в секретном проекте (без утечки внешним участникам). */
 export async function queryParentAudienceIds(
   tx: TransactionClient,
   parentId: string | null | undefined,
+  projects?: ProjectReader,
 ): Promise<string[]> {
   if (!parentId) return [];
   const parent = await tx.task.findFirst({
     where: { id: parentId, deletedAt: null },
     select: {
+      projectId: true,
       creatorId: true,
       assigneeId: true,
       participants: { select: { userId: true } },
     },
   });
   if (!parent) return [];
-  return [
+  const raw = [
     ...new Set([parent.creatorId, parent.assigneeId, ...parent.participants.map((p) => p.userId)]),
   ];
+  return projects ? filterSecretProjectAudience(projects, parent.projectId, raw, tx) : raw;
 }
 
 /** Переносит `time_entries.project_id` вслед за задачей при смене проекта (#1454). */
@@ -90,9 +97,11 @@ export async function emitDeleteSideEffectEvents(
     heirId: string | null;
     heirAudience: readonly string[];
     stoppedTimers: readonly { id: string; userId: string }[];
+    projects?: ProjectReader;
     children: readonly {
       id: string;
       number: number;
+      projectId?: string | null;
       creatorId: string;
       assigneeId: string;
       participants: readonly { userId: string }[];
@@ -114,9 +123,12 @@ export async function emitDeleteSideEffectEvents(
     );
   }
   for (const child of args.children) {
-    const childAudience = [
+    const rawChildAudience = [
       ...new Set([child.creatorId, child.assigneeId, ...child.participants.map((p) => p.userId)]),
     ];
+    const childAudience = args.projects
+      ? await filterSecretProjectAudience(args.projects, child.projectId, rawChildAudience, tx)
+      : rawChildAudience;
     await eventBus.emit(
       tx,
       TASK_EVENTS.UPDATED,
