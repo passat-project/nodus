@@ -1,0 +1,300 @@
+import { classifyCiChanges } from './ci-changes.mjs';
+
+/**
+ * Чистая логика быстрого локального гейта Nodus (`pnpm gate:verify`).
+ *
+ * По списку изменённых файлов вычисляет минимально достаточный, но полный
+ * по требованиям DoD/CI набор проверок (только затронутые слои и пакеты),
+ * а также проверяет валидность локального штампа прогона для `code-reviewer`.
+ */
+
+/** Версия схемы штампа `nodus-gate-stamp.json`. */
+export const GATE_STAMP_VERSION = 1;
+
+/** Конфиги, правка которых требует полного `pnpm lint` по всему монорепо. */
+const FULL_LINT_PATTERNS = [/^eslint\.config\./, /^packages\/config\//, /^pnpm-lock\.yaml$/];
+
+/** Расширения файлов, проверяемых ESLint. */
+const LINTABLE_EXT_RE = /\.(?:[cm]?[jt]sx?)$/;
+
+/** Расширения файлов, которые может форматировать Prettier. */
+const PRETTIER_EXT_RE = /\.(?:[cm]?[jt]sx?|json|md|ya?ml|css|scss|html)$/;
+
+/** Паттерн файлов с автотестом каталога ИИ-ассистента. */
+const ASSISTANT_CATALOG_RE = /^apps\/api\/src\/modules\/assistant\/tools\/definitions\//;
+
+/** Строки сервисов песочницы в выводе `pnpm live-stack status` (строка `dev-owner` игнорируется). */
+const LIVE_STACK_SERVICE_RUNNING_RE = /^(?:api|gateway|web)\s+:\d+\s+running\b/m;
+
+/** Проверяет по выводу `pnpm live-stack status`, запущена ли песочница текущего дерева. */
+export function parseLiveStackRunning(stdout) {
+  return LIVE_STACK_SERVICE_RUNNING_RE.test(String(stdout ?? ''));
+}
+
+/** Определяет фильтры Turborepo по флагам `classifyCiChanges` и списку файлов. */
+function resolveTurboFilters(flags, changedFiles) {
+  const filters = [];
+  if (flags.packages) {
+    filters.push(
+      '--filter=@nodus/contracts',
+      '--filter=@nodus/formula-engine',
+      '--filter=@nodus/ui',
+    );
+  }
+  if (flags.api) filters.push('--filter=@nodus/api');
+  if (flags.gateway) filters.push('--filter=@nodus/gateway');
+  if (flags.web) filters.push('--filter=@nodus/web');
+  if (changedFiles.some((f) => f.startsWith('apps/desktop/'))) {
+    filters.push('--filter=@nodus/desktop');
+  }
+  return filters;
+}
+
+/**
+ * Строит оптимальный план проверок для ветки (быстрый scoped-режим по умолчанию,
+ * либо полный прогон при `--full` или правке глобальных конфигов/зависимостей).
+ */
+export function buildGatePlan(
+  changedFiles,
+  { base = 'main', full = false, existingFiles = null } = {},
+) {
+  const files = [...new Set(changedFiles.filter(Boolean))].sort();
+  const exists = (f) => (existingFiles ? existingFiles.has(f) : true);
+
+  // Корневой `package.json` без правки `pnpm-lock.yaml` и без кода `apps/`/`packages/`
+  // (например, добавление npm-скрипта) не должен запускать 13 000 тестов приложений локально.
+  const onlyScriptsOrDocsWithRootPkg =
+    !full &&
+    files.includes('package.json') &&
+    files.every(
+      (f) => f === 'package.json' || /^scripts\//.test(f) || /^docs\//.test(f) || /\.md$/.test(f),
+    );
+  const filesForCi = onlyScriptsOrDocsWithRootPkg
+    ? files.filter((f) => f !== 'package.json')
+    : files;
+  const flags = classifyCiChanges(filesForCi, { eventName: full ? 'push' : 'pull_request' });
+
+  const prettierFiles = files.filter((f) => PRETTIER_EXT_RE.test(f) && exists(f));
+  const lintFiles = files.filter((f) => LINTABLE_EXT_RE.test(f) && exists(f));
+  const needFullLint = full || files.some((f) => FULL_LINT_PATTERNS.some((re) => re.test(f)));
+  const turboFilters = resolveTurboFilters(flags, files);
+
+  const steps = [];
+
+  // 1. Форматирование: полное при правке конфигов/full, иначе точечное (~0.5 сек).
+  if (flags.prettier_full || full) {
+    steps.push({
+      id: 'format:check',
+      label: 'pnpm format:check (full)',
+      cmd: 'pnpm',
+      args: ['format:check'],
+    });
+  } else if (prettierFiles.length > 0) {
+    steps.push({
+      id: 'format:check',
+      label: `prettier --check (${prettierFiles.length} изменённых ф.)`,
+      cmd: 'pnpm',
+      args: ['exec', 'prettier', '--check', ...prettierFiles],
+    });
+  }
+
+  // 2. ESLint: полный при правке конфигов/full, иначе точечно по изменённым файлам.
+  if (needFullLint) {
+    steps.push({ id: 'lint', label: 'pnpm lint (full)', cmd: 'pnpm', args: ['lint'] });
+  } else if (lintFiles.length > 0) {
+    steps.push({
+      id: 'lint',
+      label: `eslint (${lintFiles.length} изменённых ф.)`,
+      cmd: 'pnpm',
+      args: ['exec', 'eslint', ...lintFiles],
+    });
+  }
+
+  // 3. Typecheck: только по затронутым пакетам (или целиком при --full).
+  if (full) {
+    steps.push({
+      id: 'typecheck',
+      label: 'pnpm typecheck (full)',
+      cmd: 'pnpm',
+      args: ['typecheck'],
+    });
+  } else if (turboFilters.length > 0) {
+    steps.push({
+      id: 'typecheck',
+      label: `turbo typecheck (${turboFilters.map((f) => f.replace('--filter=', '')).join(', ')})`,
+      cmd: 'pnpm',
+      args: ['exec', 'turbo', 'typecheck', ...turboFilters],
+    });
+  }
+
+  // 4. Юнит-тесты скриптов (`scripts/*.mjs`).
+  if (flags.scripts || full) {
+    steps.push({
+      id: 'test:scripts',
+      label: 'pnpm test:scripts',
+      cmd: 'pnpm',
+      args: ['test:scripts'],
+    });
+  }
+
+  // 5. Тесты с покрытием по затронутым пакетам + обязательный `diff-coverage` (≥ 80%).
+  const coverageFilters = turboFilters.filter((f) => f !== '--filter=@nodus/desktop');
+  const hasTsSourceDiff = files.some((f) => /^(?:apps|packages)\/.*\.tsx?$/.test(f));
+  if (full) {
+    steps.push({
+      id: 'test:coverage',
+      label: 'pnpm test:coverage (full)',
+      cmd: 'pnpm',
+      args: ['test:coverage'],
+    });
+    if (hasTsSourceDiff) {
+      steps.push({
+        id: 'diff-coverage',
+        label: `diff-coverage (--base ${base})`,
+        cmd: 'node',
+        args: ['scripts/diff-coverage.mjs', '--base', base, '--threshold', '80'],
+      });
+    }
+  } else if (flags.has_coverage && coverageFilters.length > 0) {
+    steps.push({
+      id: 'test:coverage',
+      label: `turbo test:coverage (${coverageFilters.map((f) => f.replace('--filter=', '')).join(', ')})`,
+      cmd: 'pnpm',
+      args: ['exec', 'turbo', 'test:coverage', ...coverageFilters],
+    });
+    if (hasTsSourceDiff) {
+      steps.push({
+        id: 'diff-coverage',
+        label: `diff-coverage (--base ${base})`,
+        cmd: 'node',
+        args: ['scripts/diff-coverage.mjs', '--base', base, '--threshold', '80'],
+      });
+    }
+  }
+
+  // 6. Сборка только затронутых пакетов (учитывает живую песочницу в раннере).
+  if (full) {
+    steps.push({
+      id: 'build',
+      label: 'pnpm build (full)',
+      cmd: 'pnpm',
+      args: ['build'],
+      affectsDist: true,
+    });
+  } else if (turboFilters.length > 0) {
+    steps.push({
+      id: 'build',
+      label: `turbo build (${turboFilters.map((f) => f.replace('--filter=', '')).join(', ')})`,
+      cmd: 'pnpm',
+      args: ['exec', 'turbo', 'build', ...turboFilters],
+      affectsDist: true,
+    });
+  }
+
+  // 7. Профильные быстрые стражи репозитория.
+  if (flags.compose) {
+    steps.push({
+      id: 'compose:check',
+      label: 'pnpm compose:check',
+      cmd: 'pnpm',
+      args: ['compose:check'],
+    });
+  }
+  if (files.some((f) => f.startsWith('docs/gotchas/'))) {
+    steps.push({
+      id: 'gotchas:check',
+      label: 'pnpm gotchas:check',
+      cmd: 'pnpm',
+      args: ['gotchas:check'],
+    });
+  }
+  if (files.some((f) => f.startsWith('docs/product/incubator'))) {
+    steps.push({
+      id: 'incubator:check',
+      label: 'pnpm incubator:check',
+      cmd: 'pnpm',
+      args: ['incubator:check'],
+    });
+  }
+  if (files.some((f) => ASSISTANT_CATALOG_RE.test(f))) {
+    steps.push({
+      id: 'assistant:catalog',
+      label: 'pnpm assistant:catalog',
+      cmd: 'pnpm',
+      args: ['assistant:catalog'],
+    });
+  }
+
+  return {
+    mode: full ? 'full' : 'scoped',
+    base,
+    flags,
+    fileCount: files.length,
+    steps,
+  };
+}
+
+/** Проверяет, валиден ли сохранённый штамп для текущего коммита, базы и плана проверок. */
+export function validateGateStamp(stamp, { headSha, treeSha, isClean, expectedPlan }) {
+  const errors = [];
+  if (!stamp || typeof stamp !== 'object') {
+    return {
+      valid: false,
+      errors: ['Штамп проверок не найден — выполни `pnpm gate:verify` после коммита.'],
+    };
+  }
+  if (stamp.version !== GATE_STAMP_VERSION) {
+    errors.push(`Устаревшая версия штампа (${stamp.version}), ожидается ${GATE_STAMP_VERSION}.`);
+  }
+  if (!isClean) {
+    errors.push('В рабочем дереве есть незакоммиченные изменения поверх проверенного коммита.');
+  }
+  if (stamp.commitSha !== headSha || stamp.treeSha !== treeSha) {
+    errors.push(
+      `Штамп относится к другому коммиту (${String(stamp.commitSha).slice(0, 9)}), текущий HEAD: ${String(headSha).slice(0, 9)}.`,
+    );
+  }
+  if (stamp.baseRef !== expectedPlan.base) {
+    errors.push(`Штамп собран для базы "${stamp.baseRef}", ожидается "${expectedPlan.base}".`);
+  }
+  if (!stamp.allPassed) {
+    errors.push('В штампе зафиксированы проваленные проверки (`allPassed !== true`).');
+  }
+
+  const stampChecks = new Map((stamp.checks ?? []).map((c) => [c.id, c]));
+  for (const step of expectedPlan.steps) {
+    const check = stampChecks.get(step.id);
+    if (!check) {
+      errors.push(`В штампе отсутствует обязательная проверка: ${step.id}.`);
+    } else if (
+      check.status !== 'pass' &&
+      !(check.status === 'skip' && check.skipReason === 'live-stack-active')
+    ) {
+      errors.push(`Проверка ${step.id} в штампе имеет статус "${check.status}".`);
+    }
+  }
+
+  return { valid: errors.length === 0, errors };
+}
+
+/** Форматирует валидный штамп в готовую Markdown-таблицу для вердикта `code-reviewer`. */
+export function formatStampMarkdown(stamp) {
+  const lines = [
+    `Штамп \`pnpm gate:verify\` валиден: commit \`${String(stamp.commitSha).slice(0, 9)}\` (${stamp.mode}, ${stamp.createdAt})`,
+    '',
+    '| Проверка | Статус | Время | Комментарий |',
+    '|---|---|---|---|',
+  ];
+  const skipped = [];
+  for (const c of stamp.checks ?? []) {
+    const statusLabel = c.status === 'pass' ? 'PASS' : c.status === 'skip' ? 'SKIP' : 'FAIL';
+    const sec = typeof c.durationSec === 'number' ? `${c.durationSec.toFixed(1)}s` : '—';
+    lines.push(`| \`${c.label}\` | ${statusLabel} | ${sec} | ${c.note || ''} |`);
+    if (c.status === 'skip') skipped.push(`${c.id} (${c.note || c.skipReason})`);
+  }
+  lines.push(
+    '',
+    skipped.length > 0 ? `Не прогнано: ${skipped.join('; ')}.` : 'Не прогнано: ничего.',
+  );
+  return lines.join('\n');
+}

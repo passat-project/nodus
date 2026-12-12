@@ -217,6 +217,16 @@ test('критичные пути репозитория (Dockerfile, raw SQL, C
   assert.ok(sqlNames.includes('security-appsec-reviewer'));
   assert.ok(sqlNames.includes('data-db-reviewer'));
 
+  const sqlContextOnly = buildReviewPlan([
+    {
+      path: 'apps/api/src/modules/correspondence/letters/letter-list-sql-context.ts',
+      additions: 8,
+      deletions: 1,
+      isBinary: false,
+    },
+  ]);
+  assert.ok(sqlContextOnly.reviewers.some((r) => r.name === 'security-access-reviewer'));
+
   const corePlan = buildReviewPlan([
     {
       path: 'apps/api/src/core/openapi/docs-auth.middleware.ts',

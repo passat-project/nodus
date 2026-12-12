@@ -30,7 +30,7 @@ const I18N_ONLY_RE = /^packages\/contracts\/src\/i18n\//;
 const RUNTIME_CODE_RE = /^apps\/(?:api|web|gateway|desktop)\/src\//;
 const FRONTEND_LOGIC_RE = /^apps\/(?:web|desktop)\/src\/.*\.[cm]?[jt]sx?$/;
 const ACCESS_SURFACE_RE =
-  /^apps\/gateway\/src\/|^apps\/api\/src\/core\/guards\/|^apps\/api\/src\/(?:rbac|feature-flag)-inventory\.test\.ts$|^apps\/api\/src\/.*(?:middleware|(?:\.|-)sql|tools)\.ts$|^apps\/api\/src\/modules\/[^/]+\/.*(?:controller|guard|service|handler|listener|processor|worker|provider|helper|policy|access|permission|role|visibility|audience|share).*\.ts$/;
+  /^apps\/gateway\/src\/|^apps\/api\/src\/core\/guards\/|^apps\/api\/src\/(?:rbac|feature-flag)-inventory\.test\.ts$|^apps\/api\/src\/.*(?:(?:\.|-)sql(?:[.-][^/]+)?|(?:middleware|tools))\.ts$|^apps\/api\/src\/modules\/[^/]+\/.*(?:controller|guard|service|handler|listener|processor|worker|provider|helper|policy|access|permission|role|visibility|audience|share).*\.ts$/;
 const APPSEC_SURFACE_RE =
   /^pnpm-lock\.yaml$|^pnpm-workspace\.yaml$|^infra\/|(?:^|\/)Dockerfile(?:\.|$)|^docker-compose|^compose.*\.ya?ml$|^\.env\.example$|^\.github\/workflows\/|^packages\/formula-engine\/src\/|^apps\/api\/src\/core\/(?:auth|crypto|http|media|storage)\/|^apps\/api\/src\/modules\/(?:auth|files)\/|^apps\/api\/src\/.*(?:middleware|(?:\.|-)sql|csv|xlsx|excel|controller|dto|schema|link-preview|signed-url|export|upload|mail|imap|smtp|webhook|onlyoffice|gotenberg|ocr|stt|mcp).*\.ts$|^packages\/contracts\/src\/(?!i18n\/)|^apps\/web\/src\/.*(?:rich-text|markdown|sanitiz|echarts|chart|upload|media|preview|embed|formula|export|csv|xlsx).*\.[jt]sx?$/;
 const DATA_DB_SURFACE_RE =
