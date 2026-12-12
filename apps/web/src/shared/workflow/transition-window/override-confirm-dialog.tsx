@@ -130,7 +130,7 @@ export function OverrideConfirmDialog({
       }}
     >
       <DialogContent
-        className="sm:max-w-[440px]"
+        className="sm:max-w-[520px]"
         showCloseButton={false}
         onInteractOutside={(event) => event.preventDefault()}
         onKeyDown={(event) => {
