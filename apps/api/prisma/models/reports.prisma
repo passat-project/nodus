@@ -6,7 +6,7 @@
 
 /// Папка дерева отчётов (до 5 уровней вложенности).
 /// Уникальность имени внутри родителя и раздела (`lower(btrim(name))`) и CHECK
-/// на привязку `owner_id` заданы в миграции `20261226100000_reports_bi_platform`.
+/// на привязку `owner_id` заданы в миграции `20261227100000_reports_bi_platform`.
 model ReportFolder {
   id        String   @id @default(uuid()) @db.Uuid
   /// shared | personal | templates

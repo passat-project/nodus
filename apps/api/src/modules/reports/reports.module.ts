@@ -10,6 +10,7 @@ import { ReportsPortsModule } from './reports-ports.module.js';
 import { ReportsQueryController } from './reports-query.controller.js';
 import { ReportsQueryService } from './reports-query.service.js';
 import { ReportsService } from './reports.service.js';
+import { ReportsStorageUsageContributor } from './storage-usage.provider.js';
 
 /**
  * Модуль корпоративной BI-платформы «Отчёты» (#1466, эпик #40, ADR-0058):
@@ -25,6 +26,8 @@ import { ReportsService } from './reports.service.js';
     ReportsQueryService,
     ReportsService,
     ReportsCatalogSeeder,
+    // Контрибьютор принадлежности медиа-файлов отчётов и Главной для «Хранилища» (#1238, #1466).
+    ReportsStorageUsageContributor,
   ],
   exports: [ReportsPortsModule],
 })

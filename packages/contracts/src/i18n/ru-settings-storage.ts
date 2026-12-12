@@ -70,6 +70,7 @@ export const portalStorageStrings = {
     letter: 'Письма',
     letter_chat: 'Чаты писем',
     kb: 'База знаний',
+    report: 'Отчёты и Главная',
     avatar: 'Аватары',
     sticker: 'Стикеры',
     link_preview: 'Превью ссылок',

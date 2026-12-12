@@ -293,9 +293,8 @@ export class AbsencesDashboardProvider implements DashboardSourceProvider {
 
   /** Схема сущности `absences` для конструктора. */
   async describeSchema(actor: AuthUser): Promise<BiBuilderEntitySchemaMeta[]> {
-    if (!(await this.isAvailable()) || !actor.permissions.includes(Permission.DIRECTORY_READ)) {
+    if (!(await this.isAvailable()) || !actor.permissions.includes(Permission.DIRECTORY_READ))
       return [];
-    }
     return [buildBiEntitySchema(buildAbsencesBiSpec())];
   }
 }
