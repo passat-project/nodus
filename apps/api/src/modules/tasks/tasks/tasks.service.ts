@@ -266,12 +266,42 @@ export class TasksService {
       // не перекрещиваются.
       await this.repo.lockTree(tx);
       const heir = await this.repo.liveAncestorId(tx, id);
+      const children =
+        typeof this.repo.findChildrenWithParticipants === 'function'
+          ? await this.repo.findChildrenWithParticipants(tx, id)
+          : [];
+      const heirAudience =
+        heir && children.length > 0 && typeof this.repo.parentAudienceIds === 'function'
+          ? await this.repo.parentAudienceIds(tx, heir)
+          : [];
       await this.repo.softDelete(tx, id, new Date());
       await this.repo.reparentChildren(tx, id, heir);
+      // Перепривязанные дети получают `task.updated`, чтобы их карточки и новый
+      // родитель обновились без F5 и корректно пересчитали счётчики (#1452).
+      for (const child of children) {
+        await this.eventBus.emit(
+          tx,
+          TASK_EVENTS.UPDATED,
+          {
+            taskId: child.id,
+            number: child.number,
+            audience: audienceIds(child),
+            fields: ['parentId'],
+            parentId: heir,
+            previousParentId: id,
+            ...(heirAudience.length > 0 ? { parentAudience: heirAudience } : {}),
+          },
+          { actorId: user.id, aggregateType: 'task', aggregateId: child.id },
+        );
+      }
       // Удалённая задача не держит открытый раунд сбора (#434): иначе он
       // навсегда блокировал бы публикацию своей кнопки.
       await this.press.cancelForRecord(tx, 'task', id);
       if (this.holders) await this.holders.recompute(tx, id);
+      const parentAudience =
+        row.parentId && typeof this.repo.parentAudienceIds === 'function'
+          ? await this.repo.parentAudienceIds(tx, row.parentId)
+          : [];
       await this.eventBus.emit(
         tx,
         TASK_EVENTS.DELETED,
@@ -285,6 +315,7 @@ export class TasksService {
           projectId: row.projectId,
           nodeId: row.nodeId,
           parentId: row.parentId,
+          ...(parentAudience.length > 0 ? { parentAudience } : {}),
         },
         { actorId: user.id, aggregateType: 'task', aggregateId: id },
       );

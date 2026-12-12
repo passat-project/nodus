@@ -16,6 +16,11 @@ import {
 
 import type { MembershipStore } from './membership.ts';
 import { routeNotificationDispatchBatch } from './route-notification-batch.ts';
+import {
+  emitToUserRooms as emitToUsers,
+  routeTaskEvent,
+  stripServiceAudience as withoutAudience,
+} from './route-task-event.ts';
 import { convRoom, PRESENCE_ROOM, revokeConvRoom, userRoom } from './rooms.ts';
 
 /** Деактивация сотрудника (directory, payload `{ userId }`) — каталог contracts. */
@@ -194,14 +199,9 @@ export async function routeEnvelope(
     return;
   }
 
-  // Задачи (#37): адресаты — payload.audience (участники задачи, при снятии —
-  // и снятый) + решающие нового статуса (#433), user-комнаты; клиент
-  // инвалидирует кэш задач.
+  // Задачи (#37, #1452): адресаты + обезличенный сигнал родительской задаче.
   if (envelope.type.startsWith('task.')) {
-    const deciderIds = Array.isArray(payload.deciderIds)
-      ? payload.deciderIds.filter((id): id is string => typeof id === 'string')
-      : [];
-    emitToUsers(io, envelope, [...new Set([...memberIdsOf(payload.audience), ...deciderIds])]);
+    routeTaskEvent(io, envelope, payload, emitToUsers, memberIdsOf);
     return;
   }
 
@@ -380,46 +380,6 @@ function routeStickerEvent(
   }
   // Личный пак: только видящие его; без scope/audience (старый формат) — никому.
   emitToUsers(io, envelope, memberIdsOf(payload.audience));
-}
-
-/**
- * `audience`, `deciderIds`, `participantIds`, `roleActionUserIds`, `awaitingUserIds`
- * — служебные поля адресации событий (`task.*`, `project.*`): клиенту не нужны и
- * могут раскрывать лишнее (кто ещё установил чужой личный пак, текущий состав задачи,
- * кто ещё ждёт решения или ручной кнопки — #433, #1416). Доменные составы
- * (`memberIds`/`userIds` событий беседы) — данные события, их видят и так.
- */
-function withoutAudience(
-  envelope: RealtimeEnvelope,
-  payload: Record<string, unknown>,
-): RealtimeEnvelope {
-  if (
-    !('audience' in payload) &&
-    !('deciderIds' in payload) &&
-    !('participantIds' in payload) &&
-    !('realtimeBroadcast' in payload) &&
-    !('roleActionUserIds' in payload) &&
-    !('awaitingUserIds' in payload)
-  ) {
-    return envelope;
-  }
-  const visible = { ...payload };
-  delete visible.audience;
-  delete visible.deciderIds;
-  // #434: адресный список участников сбора — тот же служебный класс.
-  delete visible.participantIds;
-  // #465: служебный флаг широковещательной рассылки корреспонденции.
-  delete visible.realtimeBroadcast;
-  // #1416: списки получателей уведомлений о передаче хода — не утекают в WS клиентам.
-  delete visible.roleActionUserIds;
-  delete visible.awaitingUserIds;
-  return { ...envelope, payload: visible };
-}
-
-function emitToUsers(io: Server, envelope: RealtimeEnvelope, userIds: string[]): void {
-  const rooms = [...new Set(userIds)].map(userRoom);
-  if (rooms.length === 0) return;
-  io.to(rooms.length === 1 ? rooms[0]! : rooms).emit(envelope.type, envelope);
 }
 
 function memberIdsOf(value: unknown): string[] {

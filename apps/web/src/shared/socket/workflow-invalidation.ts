@@ -43,6 +43,9 @@ export function pushWorkflowKeys(
     batcher.push([tasksKeys.all[0], 'transitions'], 'list');
     batcher.push([tasksKeys.all[0], 'actions'], 'list');
     batcher.push(tasksKeys.listPages(), 'list');
+    // Публикация маршрута или правка типа меняют кнопки и замочки на открытом канбане (#1452).
+    batcher.push(tasksKeys.kanbanAll(), 'list');
+    queryClient.removeQueries?.({ queryKey: ['tasks', 'card-more-actions'] });
     // CTR-07: обновление типов/маршрутов также меняет кнопки, действия и типы писем.
     batcher.push(lettersKeys.types(), 'list');
     batcher.push([lettersKeys.all[0], 'transitions'], 'list');

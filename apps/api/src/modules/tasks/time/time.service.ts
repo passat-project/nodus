@@ -511,6 +511,7 @@ export class TimeService {
         userId: actorId,
         minutes: delta,
         spentMinutes: task.spentMinutes,
+        ...(task.parentId ? { parentId: task.parentId } : {}),
         ...meta,
       },
       { actorId, aggregateType: 'task', aggregateId: taskId },

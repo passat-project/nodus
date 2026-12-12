@@ -8,8 +8,6 @@ import {
   type ExecuteTransitionResult,
   type TaskDetail,
   type TaskListItem,
-  type WorkflowAction,
-  type WorkflowTransition,
 } from '@nodus/contracts';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
@@ -21,17 +19,22 @@ import {
   invalidateParentTaskGates,
 } from '../../../shared/api/task-invalidate.js';
 import { tasksKeys } from '../../../shared/api/tasks-keys.js';
+import { isNumberConfirmCancelled } from '../../../shared/custom-fields/number-confirm.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
 import {
   targetStagesForTask,
   type MergedKanbanColumn,
 } from '../../../shared/lib/board/merged-columns.js';
+import { transitionErrorText } from '../../../shared/tasks/transition-error.js';
+import { toastStepFailure } from '../../../shared/workflow/step-failure.js';
 import { type TransitionWindowError } from '../../../shared/workflow/transition-window/transition-window.js';
 import { transitionWindowError } from '../api/transitions-api.js';
 import {
   runKanbanAction,
+  runKanbanPrimaryAction,
   runKanbanStageMove,
   runKanbanTransition,
+  submitKanbanWindowRequest,
 } from '../lib/kanban-action-exec.js';
 import {
   KanbanActionOverlays,
@@ -66,8 +69,9 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
   const [targetPicker, setTargetPicker] = useState<TargetPickerState | null>(null);
 
   const refreshAfterMutation = useCallback(
-    (taskId: string) => {
-      const parentId = queryClient.getQueryData<TaskDetail>(tasksKeys.detail(taskId))?.parentId;
+    (taskId: string, knownParentId?: string | null) => {
+      const parentId =
+        knownParentId ?? queryClient.getQueryData<TaskDetail>(tasksKeys.detail(taskId))?.parentId;
       invalidateAfterTaskMutation(queryClient, taskId);
       invalidateParentTaskGates(queryClient, parentId);
       void invalidateNow(queryClient, tasksKeys.stages());
@@ -167,45 +171,16 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
       }
       setBusyTaskId(task.id);
       try {
-        if (primary.kind === 'transition') {
-          // Сервер выставляет `needsForm: true` в том числе для возврата в завершённый pressReturn (#1441).
-          if (!primary.needsForm && !primary.blocked) {
-            await api<ExecuteTransitionResult>(`/tasks/${task.id}/transitions/${primary.id}`, {
-              method: 'POST',
-              body: {},
-            });
-            refreshAfterMutation(task.id);
-            return;
-          }
-          const transitions = await api<WorkflowTransition[]>(`/tasks/${task.id}/transitions`);
-          const transition = transitions.find((t) => t.id === primary.id);
-          if (!transition) {
-            refreshAfterMutation(task.id);
-            return;
-          }
-          await runKanbanTransition(task.id, transition, execCtx);
-          return;
-        }
-        if (!primary.needsForm && !primary.blocked) {
-          await api(`/tasks/${task.id}/actions/${primary.id}/press`, { method: 'POST', body: {} });
-          toast.success(ui.tasks.actionDone);
-          refreshAfterMutation(task.id);
-          return;
-        }
-        const actions = await api<WorkflowAction[]>(`/tasks/${task.id}/actions`);
-        const action = actions.find((a) => a.id === primary.id);
-        if (!action) {
-          refreshAfterMutation(task.id);
-          return;
-        }
-        await runKanbanAction(task.id, action, execCtx);
+        await runKanbanPrimaryAction(task, execCtx);
       } catch (error) {
-        toastApiError(error);
+        if (!isNumberConfirmCancelled(error) && !toastStepFailure(error)) {
+          toastApiError(error);
+        }
       } finally {
         setBusyTaskId(null);
       }
     },
-    [busyTaskId, execCtx, openCard, refreshAfterMutation],
+    [busyTaskId, execCtx, openCard],
   );
 
   /** Нажатие пункта из выпадающего меню split-кнопки на карточке канбана (#438). */
@@ -242,23 +217,18 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
     setWindowSubmitting(true);
     setWindowError(null);
     try {
-      if (windowState.kind === 'transition') {
-        await api<ExecuteTransitionResult>(
-          `/tasks/${windowState.task.id}/transitions/${windowState.transition.id}`,
-          { method: 'POST', body },
-        );
-        windowState.dnd?.onSettled();
-      } else {
-        await api(`/tasks/${windowState.task.id}/actions/${windowState.action.id}/press`, {
-          method: 'POST',
-          body,
-        });
-        toast.success(ui.tasks.actionDone);
-      }
-      refreshAfterMutation(windowState.task.id);
+      await submitKanbanWindowRequest(windowState, body);
+      refreshAfterMutation(windowState.task.id, windowState.task.parentId);
       setWindowState(null);
     } catch (error) {
-      setWindowError(transitionWindowError(error));
+      // «Вернуться и заполнить» при пустом сегменте номера — без тоста (#1452).
+      if (isNumberConfirmCancelled(error)) return;
+      const winErr = transitionWindowError(error);
+      if (winErr) {
+        setWindowError(winErr);
+      } else if (!toastStepFailure(error)) {
+        toast.error(transitionErrorText(error));
+      }
     } finally {
       setWindowSubmitting(false);
     }
@@ -281,7 +251,7 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
         { method: 'POST', body: vars },
       );
       blockedDialog.dnd?.onSettled();
-      refreshAfterMutation(blockedDialog.task.id);
+      refreshAfterMutation(blockedDialog.task.id, blockedDialog.task.parentId);
       setBlockedDialog(null);
     } catch (error) {
       toastApiError(error);

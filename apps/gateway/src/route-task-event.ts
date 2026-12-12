@@ -1,0 +1,80 @@
+import type { Server } from 'socket.io';
+import { TASK_EVENTS, type RealtimeEnvelope } from '@nodus/contracts';
+
+import { userRoom } from './rooms.ts';
+
+/**
+ * Доставляет `task.*` событие основной аудитории (участники + решающие), а для
+ * участников родительской задачи, не входящих в подзадачу (#1452), отправляет
+ * обезличенный сигнал по id родителя без раскрытия данных подзадачи.
+ */
+export function routeTaskEvent(
+  io: Server,
+  envelope: RealtimeEnvelope,
+  payload: Record<string, unknown>,
+  emitToUsers: (io: Server, envelope: RealtimeEnvelope, userIds: string[]) => void,
+  memberIdsOf: (value: unknown) => string[],
+): void {
+  const deciderIds = Array.isArray(payload.deciderIds)
+    ? payload.deciderIds.filter((id): id is string => typeof id === 'string')
+    : [];
+  const primaryRecipients = new Set([...memberIdsOf(payload.audience), ...deciderIds]);
+  emitToUsers(io, envelope, [...primaryRecipients]);
+
+  const emitParentSignal = (parentId: unknown, rawParentAudience: unknown) => {
+    if (typeof parentId !== 'string') return;
+    const parentOnly = memberIdsOf(rawParentAudience).filter((id) => !primaryRecipients.has(id));
+    if (parentOnly.length === 0) return;
+    emitToUsers(
+      io,
+      {
+        ...envelope,
+        type: TASK_EVENTS.UPDATED,
+        payload: { taskId: parentId, fields: ['subtasks'] },
+      },
+      parentOnly,
+    );
+  };
+  emitParentSignal(payload.parentId, payload.parentAudience);
+  emitParentSignal(payload.previousParentId, payload.previousParentAudience);
+}
+
+/**
+ * Вырезает служебные поля адресации (`audience`, `parentAudience`,
+ * `previousParentAudience`, `deciderIds`, `participantIds`, `realtimeBroadcast`,
+ * `roleActionUserIds`, `awaitingUserIds`), чтобы они не утекали в WS клиентам.
+ */
+export function stripServiceAudience(
+  envelope: RealtimeEnvelope,
+  payload: Record<string, unknown>,
+): RealtimeEnvelope {
+  if (
+    !('audience' in payload) &&
+    !('parentAudience' in payload) &&
+    !('previousParentAudience' in payload) &&
+    !('deciderIds' in payload) &&
+    !('participantIds' in payload) &&
+    !('realtimeBroadcast' in payload) &&
+    !('roleActionUserIds' in payload) &&
+    !('awaitingUserIds' in payload)
+  ) {
+    return envelope;
+  }
+  const visible = { ...payload };
+  delete visible.audience;
+  delete visible.parentAudience;
+  delete visible.previousParentAudience;
+  delete visible.deciderIds;
+  delete visible.participantIds;
+  delete visible.realtimeBroadcast;
+  delete visible.roleActionUserIds;
+  delete visible.awaitingUserIds;
+  return { ...envelope, payload: visible };
+}
+
+/** Утилита отправки пакета в user-комнаты уникального списка получателей. */
+export function emitToUserRooms(io: Server, envelope: RealtimeEnvelope, userIds: string[]): void {
+  const rooms = [...new Set(userIds)].map(userRoom);
+  if (rooms.length === 0) return;
+  io.to(rooms.length === 1 ? rooms[0]! : rooms).emit(envelope.type, envelope);
+}

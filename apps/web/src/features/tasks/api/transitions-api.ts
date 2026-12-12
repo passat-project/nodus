@@ -19,7 +19,9 @@ import { markFreshFromMutation } from '../../../shared/api/fresh-from-mutation.j
 import { projectsKeys } from '../../../shared/api/projects-list.js';
 import {
   invalidateKanbanColumnsHolding,
+  invalidateNow,
   invalidateParentTaskGates,
+  stampRecentInvalidation,
 } from '../../../shared/api/task-invalidate.js';
 import { mapTaskInPages, tasksKeys } from '../../../shared/api/tasks-keys.js';
 import {
@@ -177,6 +179,7 @@ export function useSubmitTransitionWindow(taskId: string) {
       // Действия зависят от статуса (аудит Б1): после перехода панель обязана
       // показать кнопки нового статуса, а не старого до истечения staleTime.
       void queryClient.invalidateQueries({ queryKey: tasksKeys.actions(taskId) });
+      void queryClient.invalidateQueries({ queryKey: tasksKeys.history(taskId) });
       void queryClient.invalidateQueries({ queryKey: tasksKeys.detail(taskId) });
       void queryClient.invalidateQueries({ queryKey: tasksKeys.timeEntries(taskId) });
       void queryClient.invalidateQueries({ queryKey: tasksKeys.transitions(taskId) });
@@ -225,18 +228,22 @@ export function useExecuteTransition(taskId: string) {
         }),
       ),
     onMutate: async ({ transition }) => {
-      // Свежесть — с момента отправки: WS-эхо события может обогнать HTTP-ответ
-      // (замер при 150 мс сети: эхо раньше ответа → лишний GET детали и кнопок).
-      markFreshFromMutation(taskId);
+      // Переходы ставим свежими до ответа, а `detail` перечитаем после ответа (#1452),
+      // чтобы подтянуть stageReadOnlyKeys, fieldLocks, press, subtasks и access новой стадии.
+      stampRecentInvalidation(tasksKeys.transitions(taskId));
       await queryClient.cancelQueries({ queryKey: tasksKeys.detail(taskId) });
       const previous = queryClient.getQueryData<TaskDetail>(tasksKeys.detail(taskId));
       if (previous) patchTask(queryClient, taskId, { stage: stageOf(transition, previous.stage) });
       return { previous };
     },
     onSuccess: (result) => {
-      markFreshFromMutation(taskId);
+      stampRecentInvalidation(tasksKeys.transitions(taskId));
       patchTask(queryClient, taskId, result.task);
       queryClient.setQueryData(tasksKeys.transitions(taskId), result.transitions);
+      // Перечитываем деталь и историю сразу (с меткой recently, чтобы WS-эхо не дублировало):
+      // `result.task` — TaskListItem, не несёт fieldLocks/press/subtasks/result (#1452).
+      void invalidateNow(queryClient, tasksKeys.detail(taskId));
+      void invalidateNow(queryClient, tasksKeys.history(taskId));
       // Действия нового статуса (аудит Б1): кэш старого статуса сбрасывается
       // сразу — иначе в панели остаются кнопки, которых уже нет.
       void queryClient.invalidateQueries({ queryKey: tasksKeys.actions(taskId) });

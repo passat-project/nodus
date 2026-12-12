@@ -116,6 +116,7 @@ export class TimeEntryEditService {
           minutes: diff.nextMinutes - current.minutes,
           spentMinutes: task.spentMinutes,
           changes: diff.changes,
+          ...(task.parentId ? { parentId: task.parentId } : {}),
         },
         { actorId: user.id, aggregateType: 'task', aggregateId: taskId },
       );

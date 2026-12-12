@@ -297,14 +297,21 @@ export async function createTaskInTx(
   // Синхронное наполнение проекции «Мои действия» (#438): следующий GET
   // счётчика и доски сразу видит созданную задачу без гонки с outbox.
   if (deps.holders) await deps.holders.recompute(tx, task.id);
+  const parentAudience =
+    task.parentId && typeof deps.repo.parentAudienceIds === 'function'
+      ? await deps.repo.parentAudienceIds(tx, task.parentId)
+      : [];
   await deps.events.emit(
     tx,
     TASK_EVENTS.CREATED,
-    taskCreatedPayload(task, {
-      creatorId: plan.authorId,
-      assigneeId: plan.assigneeId,
-      participants: plan.participants,
-    }),
+    {
+      ...taskCreatedPayload(task, {
+        creatorId: plan.authorId,
+        assigneeId: plan.assigneeId,
+        participants: plan.participants,
+      }),
+      ...(parentAudience.length > 0 ? { parentAudience } : {}),
+    },
     { actorId: plan.authorId, aggregateType: 'task', aggregateId: task.id },
   );
   return task;

@@ -6,6 +6,10 @@ import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { computeStageKeyAt } from './task-stage-order.helper.js';
 import {
+  queryChildrenWithParticipants,
+  queryParentAudienceIds,
+} from './task-tree-audience.helper.js';
+import {
   findLiveTaskDescendants,
   lockTasksMany,
   type LiveTaskDescendantRow,
@@ -232,6 +236,16 @@ export class TasksRepository {
     newParentId: string | null,
   ): Promise<void> {
     await tx.task.updateMany({ where: { parentId }, data: { parentId: newParentId } });
+  }
+
+  /** Живые прямые подзадачи с участниками — для эмиссии `task.updated` при удалении родителя (#1452). */
+  findChildrenWithParticipants(tx: TransactionClient, parentId: string) {
+    return queryChildrenWithParticipants(tx, parentId);
+  }
+
+  /** Участники живой родительской задачи для обезличенного WS-сигнала родителя (#1452). */
+  parentAudienceIds(tx: TransactionClient, parentId: string | null | undefined): Promise<string[]> {
+    return queryParentAudienceIds(tx, parentId);
   }
 
   /** Ближайший ЖИВОЙ предок задачи (мягко удалённые звенья пропускаются);

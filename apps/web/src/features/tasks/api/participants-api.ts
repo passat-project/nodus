@@ -19,6 +19,11 @@ function useSettle(taskId: string) {
   return (detail?: TaskDetail | null) => {
     if (detail) queryClient.setQueryData(tasksKeys.detail(taskId), detail);
     void queryClient.invalidateQueries({ queryKey: tasksKeys.detail(taskId) });
+    // Смена участников/ответственного меняет условия кнопок переходов, действий и историю (#1452).
+    void queryClient.invalidateQueries({ queryKey: tasksKeys.transitions(taskId) });
+    void queryClient.invalidateQueries({ queryKey: tasksKeys.actions(taskId) });
+    void queryClient.invalidateQueries({ queryKey: tasksKeys.history(taskId) });
+    queryClient.removeQueries({ queryKey: ['tasks', 'card-more-actions', taskId] });
     void queryClient.invalidateQueries({ queryKey: tasksKeys.listPages() });
     void queryClient.invalidateQueries({ queryKey: tasksKeys.kanbanAll() });
     void queryClient.invalidateQueries({ queryKey: chatKeys.byTask(taskId) });

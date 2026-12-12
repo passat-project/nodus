@@ -169,6 +169,10 @@ export class TaskTypeChangeService {
         typeId: nextType.id,
         actor: user,
       });
+      const parentAudience =
+        task.parentId && typeof this.tasks.parentAudienceIds === 'function'
+          ? await this.tasks.parentAudienceIds(tx, task.parentId)
+          : [];
       await this.eventBus.emit(
         tx,
         TASK_EVENTS.TYPE_CHANGED,
@@ -183,6 +187,9 @@ export class TaskTypeChangeService {
           workflowId,
           stageId: freshTarget.id,
           stageName: freshTarget.name,
+          parentId: task.parentId,
+          projectId: task.projectId,
+          ...(parentAudience.length > 0 ? { parentAudience } : {}),
         },
         { actorId: user.id, aggregateType: 'task', aggregateId: task.id },
       );
