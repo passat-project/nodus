@@ -23,19 +23,34 @@ const TEST_FILE_RE =
 const GUARD_TEST_RE = /(?:rbac-inventory|feature-flag-inventory|guard)\.test\.ts$/;
 const DOCS_ONLY_RE = /^(?:docs\/|README\.md$|CHANGELOG\.md$)|\.md$/;
 const PROCESS_CANON_RE =
-  /^(?:AGENTS\.md|CONTRIBUTING\.md|docs\/process\/|\.agents\/(?:agents|skills)\/|\.zcode\/agents\/)/;
+  /^(?:AGENTS\.md|CONTRIBUTING\.md|docs\/process\/|\.agents\/(?:agents|skills)\/|\.zcode\/(?:agents|skills|commands)\/)/;
 const STYLE_OR_ASSET_RE = /\.(?:css|scss|svg|png|jpe?g|webp|ico|woff2?|ttf)$|^docs\/pr-assets\//;
+const UI_VISUAL_RE = /^(?:apps\/web\/src|packages\/ui\/src)\/.*\.(?:[jt]sx?|css|scss|svg)$/;
 const I18N_ONLY_RE = /^packages\/contracts\/src\/i18n\//;
 const RUNTIME_CODE_RE = /^apps\/(?:api|web|gateway|desktop)\/src\//;
 const FRONTEND_LOGIC_RE = /^apps\/(?:web|desktop)\/src\/.*\.[cm]?[jt]sx?$/;
 const ACCESS_SURFACE_RE =
-  /^apps\/gateway\/src\/|^apps\/api\/src\/core\/guards\/|^apps\/api\/src\/(?:rbac|feature-flag)-inventory\.test\.ts$|^apps\/api\/src\/modules\/[^/]+\/.*(?:controller|guard|service|handler|listener|processor|worker|provider|helper|policy|access|permission|role|visibility|audience|share).*\.ts$/;
+  /^apps\/gateway\/src\/|^apps\/api\/src\/core\/guards\/|^apps\/api\/src\/(?:rbac|feature-flag)-inventory\.test\.ts$|^apps\/api\/src\/.*(?:middleware|(?:\.|-)sql|tools)\.ts$|^apps\/api\/src\/modules\/[^/]+\/.*(?:controller|guard|service|handler|listener|processor|worker|provider|helper|policy|access|permission|role|visibility|audience|share).*\.ts$/;
 const APPSEC_SURFACE_RE =
-  /^pnpm-lock\.yaml$|^pnpm-workspace\.yaml$|^infra\/|^Dockerfile|^docker-compose|^compose.*\.ya?ml$|^\.env\.example$|^\.github\/workflows\/|^packages\/formula-engine\/src\/|^apps\/api\/src\/core\/(?:auth|crypto|http|media|storage)\/|^apps\/api\/src\/modules\/(?:auth|files)\/|(?:controller|dto|schema|link-preview|signed-url|export|upload|mail|imap|smtp|webhook|onlyoffice|gotenberg|ocr|stt|mcp).*\.ts$|^packages\/contracts\/src\/(?!i18n\/)|^apps\/web\/src\/.*(?:rich-text|markdown|sanitiz|echarts|chart|upload|media|preview|embed|formula|export).*\.[jt]sx?$/;
+  /^pnpm-lock\.yaml$|^pnpm-workspace\.yaml$|^infra\/|(?:^|\/)Dockerfile(?:\.|$)|^docker-compose|^compose.*\.ya?ml$|^\.env\.example$|^\.github\/workflows\/|^packages\/formula-engine\/src\/|^apps\/api\/src\/core\/(?:auth|crypto|http|media|storage)\/|^apps\/api\/src\/modules\/(?:auth|files)\/|^apps\/api\/src\/.*(?:middleware|(?:\.|-)sql|csv|xlsx|excel|controller|dto|schema|link-preview|signed-url|export|upload|mail|imap|smtp|webhook|onlyoffice|gotenberg|ocr|stt|mcp).*\.ts$|^packages\/contracts\/src\/(?!i18n\/)|^apps\/web\/src\/.*(?:rich-text|markdown|sanitiz|echarts|chart|upload|media|preview|embed|formula|export|csv|xlsx).*\.[jt]sx?$/;
 const DATA_DB_SURFACE_RE =
-  /^apps\/api\/prisma\/|^apps\/api\/src\/core\/(?:database|events|redis)\/|^apps\/api\/src\/.*(?:repository|service|processor|worker|handler|cache|outbox).*\.ts$/;
+  /^apps\/api\/prisma\/|^apps\/api\/src\/core\/(?:database|events|redis)\/|^apps\/api\/src\/.*(?:repository|service|processor|worker|handler|cache|outbox|idempotency|audit|(?:\.|-)sql|(?:\.|-)queue|(?:\.|-)job).*\.ts$/;
 const PERF_SURFACE_RE =
-  /^apps\/gateway\/src\/|^apps\/api\/src\/core\/(?:redis|media|events|storage)\/|^apps\/api\/src\/.*(?:processor|worker|cache|stream|export|files).*\.ts$|^apps\/web\/src\/.*(?:ws|socket|invalidation|notification-sink|echarts|chart|table|kanban|virtual|media|upload|export|lazy).*\.[jt]sx?$|^apps\/web\/package\.json$|^apps\/web\/vite\.config\./;
+  /^apps\/gateway\/src\/|^apps\/api\/src\/core\/(?:redis|media|events|storage)\/|^apps\/api\/src\/.*(?:processor|worker|cache|stream|export|files|(?:\.|-)queue|(?:\.|-)job).*\.ts$|^apps\/web\/src\/.*(?:ws|socket|invalidation|notification-sink|echarts|chart|table|kanban|virtual|media|upload|export|lazy).*\.[jt]sx?$|^apps\/web\/package\.json$|^apps\/web\/vite\.config\./;
+
+/** Нормализует путь из вывода `git diff --numstat` (снимает кавычки и разворачивает rename-синтаксис к целевому пути). */
+function normalizeGitPath(rawPath) {
+  let clean = rawPath.trim().replaceAll('\\', '/');
+  if (clean.startsWith('"') && clean.endsWith('"')) {
+    clean = clean.slice(1, -1);
+  }
+  if (clean.includes(' => ')) {
+    clean = clean.includes('{')
+      ? clean.replace(/\{[^{}]*? => ([^{}]*?)\}/g, '$1').replaceAll('//', '/')
+      : clean.split(' => ').pop().trim();
+  }
+  return clean;
+}
 
 /** Разбирает вывод `git diff --numstat` в массив записей `{ path, additions, deletions, isBinary }`. */
 export function parseNumstat(rawOutput) {
@@ -47,7 +62,7 @@ export function parseNumstat(rawOutput) {
     const [addRaw, delRaw, ...pathParts] = parts;
     const isBinary = addRaw === '-' || delRaw === '-';
     entries.push({
-      path: pathParts.join('\t').replaceAll('\\', '/'),
+      path: normalizeGitPath(pathParts.join('\t')),
       additions: isBinary ? 0 : Number.parseInt(addRaw, 10) || 0,
       deletions: isBinary ? 0 : Number.parseInt(delRaw, 10) || 0,
       isBinary,
@@ -184,6 +199,7 @@ export function buildReviewPlan(entries) {
   const userFacingTouched = paths.some(
     (p) => !isTestOnlyFile(p) && /^apps\/(?:web\/src\/features|desktop\/src)\//.test(p),
   );
+  const uiSnapshotsRequired = paths.some((p) => !isTestOnlyFile(p) && UI_VISUAL_RE.test(p));
 
   return {
     summary: {
@@ -199,7 +215,7 @@ export function buildReviewPlan(entries) {
     reviewers,
     skipped,
     reminders: {
-      uiSnapshotsRequired: frontendHits.some((p) => p.startsWith('apps/web/src/')),
+      uiSnapshotsRequired,
       guideCheckRequired: userFacingTouched && !guideUpdated,
       lockfileTouched: paths.some((p) => p === 'pnpm-lock.yaml' || p === 'pnpm-workspace.yaml'),
       touchedModules: collectTouchedModules(paths),
@@ -237,9 +253,8 @@ export function formatReviewPlanText(plan, meta) {
     for (const s of skipped) lines.push(`  - ${s.name} — ${s.reason}`);
   }
   const notes = [];
-  if (reminders.uiSnapshotsRequired) {
+  if (reminders.uiSnapshotsRequired)
     notes.push('UI веба затронут → приложи эталонные кадры light+dark в issue.');
-  }
   if (reminders.guideCheckRequired) {
     notes.push(
       'docs/guide/ не обновлён → проверь, изменилось ли видимое поведение (пропуск = блокер).',
@@ -281,14 +296,15 @@ function parseArgs(argv) {
   return opts;
 }
 
-/** Точка входа CLI: снимает `git diff --numstat` и печатает детерминированный план валидации. */
+/** Точка входа CLI: снимает `git diff --numstat --no-renames` и печатает детерминированный план валидации. */
 function main() {
   const opts = parseArgs(process.argv.slice(2));
+  const diffBase = ['-c', 'core.quotepath=false', 'diff', '--no-renames', '--numstat'];
   const gitArgs = opts.staged
-    ? ['diff', '--cached', '--numstat']
+    ? [...diffBase, '--cached']
     : opts.working
-      ? ['diff', '--numstat', opts.base]
-      : ['diff', '--numstat', `${opts.base}...${opts.head}`];
+      ? [...diffBase, opts.base]
+      : [...diffBase, `${opts.base}...${opts.head}`];
   const raw = execFileSync('git', gitArgs, { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 });
   const plan = buildReviewPlan(parseNumstat(raw));
   const rangeLabel = opts.staged

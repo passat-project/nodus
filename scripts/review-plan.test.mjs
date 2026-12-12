@@ -175,3 +175,96 @@ test('изменение pnpm-lock.yaml включает security-appsec-reviewe
   assert.match(text, /pnpm audit --prod/);
   assert.match(text, /send_message в старую сессию запрещён/);
 });
+
+test('parseNumstat разворачивает синтаксис переименования git и снимает кавычки', () => {
+  const raw = [
+    '5\t2\tdocs/old.md => apps/api/src/modules/tasks/tasks.service.ts',
+    '3\t1\tapps/api/src/modules/{old => new}/tasks.service.ts',
+    '1\t0\t"apps/web/src/styles/theme.css"',
+  ].join('\n');
+
+  const parsed = parseNumstat(raw);
+  assert.equal(parsed[0].path, 'apps/api/src/modules/tasks/tasks.service.ts');
+  assert.equal(parsed[1].path, 'apps/api/src/modules/new/tasks.service.ts');
+  assert.equal(parsed[2].path, 'apps/web/src/styles/theme.css');
+
+  const plan = buildReviewPlan(parsed);
+  assert.ok(plan.reviewers.some((r) => r.name === 'security-access-reviewer'));
+  assert.ok(plan.reviewers.some((r) => r.name === 'data-db-reviewer'));
+  assert.equal(
+    plan.reminders.touchedModules.some((m) => m.dir.includes('{')),
+    false,
+  );
+});
+
+test('критичные пути репозитория (Dockerfile, raw SQL, CSV, middleware, interceptors, queue/job, tools) назначают профильных валидаторов', () => {
+  const dockerfilePlan = buildReviewPlan([
+    { path: 'apps/api/Dockerfile', additions: 4, deletions: 1, isBinary: false },
+  ]);
+  assert.ok(dockerfilePlan.reviewers.some((r) => r.name === 'security-appsec-reviewer'));
+
+  const sqlPlan = buildReviewPlan([
+    {
+      path: 'apps/api/src/modules/search/search-query.sql.ts',
+      additions: 10,
+      deletions: 2,
+      isBinary: false,
+    },
+    { path: 'apps/api/src/core/lists/list-csv.ts', additions: 6, deletions: 1, isBinary: false },
+  ]);
+  const sqlNames = sqlPlan.reviewers.map((r) => r.name);
+  assert.ok(sqlNames.includes('security-access-reviewer'));
+  assert.ok(sqlNames.includes('security-appsec-reviewer'));
+  assert.ok(sqlNames.includes('data-db-reviewer'));
+
+  const corePlan = buildReviewPlan([
+    {
+      path: 'apps/api/src/core/openapi/docs-auth.middleware.ts',
+      additions: 5,
+      deletions: 1,
+      isBinary: false,
+    },
+    {
+      path: 'apps/api/src/core/interceptors/idempotency.interceptor.ts',
+      additions: 5,
+      deletions: 1,
+      isBinary: false,
+    },
+    {
+      path: 'apps/api/src/modules/files/files-cleanup.queue.ts',
+      additions: 5,
+      deletions: 1,
+      isBinary: false,
+    },
+    {
+      path: 'apps/api/src/modules/assistant/tools/definitions/tasks.tools.ts',
+      additions: 5,
+      deletions: 1,
+      isBinary: false,
+    },
+  ]);
+  const coreNames = corePlan.reviewers.map((r) => r.name);
+  assert.ok(coreNames.includes('security-access-reviewer'));
+  assert.ok(coreNames.includes('security-appsec-reviewer'));
+  assert.ok(coreNames.includes('data-db-reviewer'));
+  assert.ok(coreNames.includes('perf-reliability-reviewer'));
+});
+
+test('правки .zcode/skills|commands требуют code-reviewer, а CSS-правки веба включают uiSnapshotsRequired без frontend-state-reviewer', () => {
+  const zcodePlan = buildReviewPlan([
+    { path: '.zcode/commands/merge-approved-prs.md', additions: 8, deletions: 2, isBinary: false },
+  ]);
+  assert.deepEqual(
+    zcodePlan.reviewers.map((r) => r.name),
+    ['code-reviewer'],
+  );
+
+  const cssPlan = buildReviewPlan([
+    { path: 'apps/web/src/styles/tokens.css', additions: 10, deletions: 4, isBinary: false },
+  ]);
+  assert.equal(cssPlan.reminders.uiSnapshotsRequired, true);
+  assert.equal(
+    cssPlan.reviewers.some((r) => r.name === 'frontend-state-reviewer'),
+    false,
+  );
+});
