@@ -7,6 +7,7 @@ import { isUserActive, subscribeAttention } from '../attention/attention-store.j
 import { useModalLayerCovered } from '../attention/modal-layers.js';
 import { useSurfaceVisible } from '../lib/surface-visibility.js';
 import { isDomainMocked } from '../api/api-mock-config.js';
+import { syncOwnRead } from '../socket/read-sync.js';
 import { wsDebugLog } from '../socket/ws-debug.js';
 import { cachedConversation } from './chat-queries.js';
 import { chatKeys } from './chat-keys.js';
@@ -83,8 +84,13 @@ function useReadReceiptScheduler(
           body: { upToSeq, ...(threadRootId ? { threadRootId } : {}) },
         })
           // Число непрочитанного — из ответа сервера, в кэш — до подтверждения:
-          // планировщик запоминает остаток для догона правок.
-          .then((receipt) => applyReadReceipt(queryClient, conversationId, receipt))
+          // планировщик запоминает остаток для догона правок. Также гасим
+          // висящие попапы/тосты до прочитанного seq (#1460: если пользователь
+          // прокрутил открытый чат вниз и дочитал сообщения, пришедшие пока он был наверху).
+          .then((receipt) => {
+            syncOwnRead(conversationId, receipt.upToSeq);
+            return applyReadReceipt(queryClient, conversationId, receipt);
+          })
           .then(() => {
             if (threadRootId) {
               // Точка «есть новые» на посте гасится квитанцией трэда.

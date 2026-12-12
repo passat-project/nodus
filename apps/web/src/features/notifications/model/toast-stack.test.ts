@@ -31,6 +31,7 @@ vi.mock('../../../shared/auth-store.js', () => ({
 }));
 vi.mock('../../../shared/chat/open-conversation.js', () => ({
   getOpenConversation: () => null,
+  isOpenConversationAtBottom: () => false,
 }));
 
 describe('toast-store push', () => {

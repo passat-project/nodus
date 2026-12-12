@@ -30,6 +30,7 @@ vi.mock('../../../shared/auth-store.js', () => ({
 }));
 vi.mock('../../../shared/chat/open-conversation.js', () => ({
   getOpenConversation: () => null,
+  isOpenConversationAtBottom: () => false,
 }));
 
 const ME = '22222222-2222-4222-8222-222222222222';

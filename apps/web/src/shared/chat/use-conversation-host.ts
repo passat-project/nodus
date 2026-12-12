@@ -1,9 +1,10 @@
-import { useEffect } from 'react';
+import { useEffect, type RefObject } from 'react';
 
 import { useModalLayerCovered } from '../attention/modal-layers.js';
 import { useSurfaceVisible } from '../lib/surface-visibility.js';
 import { useConvRoom } from '../socket/use-conv-room.js';
 import { acquireOpenConversation } from './open-conversation.js';
+import { isAtBottom } from './use-incoming-follow.js';
 
 /**
  * Хост ленты беседы (лента, тред, заметки, «Новости» — в мессенджере,
@@ -21,16 +22,26 @@ import { acquireOpenConversation } from './open-conversation.js';
  * Модальный слой (#809) — вторая ось накрытия: пока поверх чата открыт
  * просмотрщик/кинозал/окно Radix, беседа не «открыта» (попап приходит), а
  * закрытие слоя возвращает её на вид и штатно гасит попапы.
+ *
+ * Позиция скролла (#1460): если передан `viewportRef`, гейт уведомлений
+ * проверяет, находится ли читатель у самого низа (`isAtBottom`). При
+ * прокрутке вверх выше зоны автодогона уведомления приходят (модель Telegram).
  */
-export function useConversationHost(conversationId: string | null | undefined): void {
+export function useConversationHost(
+  conversationId: string | null | undefined,
+  viewportRef?: RefObject<HTMLElement | null>,
+): void {
   const surfaceVisible = useSurfaceVisible();
   const covered = useModalLayerCovered();
-  useEffect(
-    () =>
-      conversationId && surfaceVisible && !covered
-        ? acquireOpenConversation(conversationId)
-        : undefined,
-    [conversationId, surfaceVisible, covered],
-  );
+  useEffect(() => {
+    if (!conversationId || !surfaceVisible || covered) return undefined;
+    if (!viewportRef) return acquireOpenConversation(conversationId);
+    return acquireOpenConversation(conversationId, {
+      isAtBottom: () => {
+        const viewport = viewportRef.current;
+        return viewport ? isAtBottom(viewport) : true;
+      },
+    });
+  }, [conversationId, surfaceVisible, covered, viewportRef]);
   useConvRoom(conversationId);
 }

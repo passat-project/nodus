@@ -73,12 +73,15 @@ export const ThreadPane = memo(function ThreadPane({
 }) {
   const scope = `thread:${threadRootId}`;
 
+  // Viewport окна треда — цель прыжка (scroll-jump, вердикт 25.09) и датчик
+  // «у низа» для гейта уведомлений (#1460: при прокрутке треда вверх попапы приходят).
+  const viewportRef = useRef<HTMLDivElement>(null);
   // Открытая беседа для гейта уведомлений (#124/#300): реестр хостов —
   // закрытие окна треда не гасит признак, пока жива лента беседы.
   useConversationHost(conversationId);
-  // Открытое окно ИМЕННО этого треда (#1072): область тишины для ответов
-  // в нём — при скрытой панели уведомления приходят (в ленте их не видно).
-  useThreadHost(conversationId, threadRootId);
+  // Открытое окно ИМЕННО этого треда (#1072/#1460): область тишины для ответов
+  // в нём (только у самого низа) — при скрытой панели или прокрутке вверх уведомления приходят.
+  useThreadHost(conversationId, threadRootId, viewportRef);
   // Курсор — в композере треда (#1072): маунт-фокус registerComposer мог
   // перетереться поздними фокусами смены беседы (пуш-открытие треда поверх
   // уже открытого канала оставлял каретку в ленте); возвращаем после
@@ -104,8 +107,6 @@ export const ThreadPane = memo(function ThreadPane({
   const runs = useMemo(() => buildMessageRuns(replies, me?.id), [replies, me?.id]);
   const rootMine = root ? root.author.id === me?.id : false;
   const selection = useFeedSelection(scope, items, me?.id);
-  // Viewport окна треда — цель прыжка (scroll-jump, вердикт 25.09).
-  const viewportRef = useRef<HTMLDivElement>(null);
   // Рамочное выделение (#132 р.6, модель Telegram webk — правило одного
   // прохода: окно треда — тот же хост ленты, что беседа и посты канала).
   const box = useBoxSelection({

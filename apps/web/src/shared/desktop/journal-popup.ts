@@ -6,8 +6,8 @@ import { useAuthStore } from '../auth-store.js';
 import { isUserActive } from '../attention/attention-store.js';
 import { isModalLayerOpen } from '../attention/modal-layers.js';
 import { chatKeys } from '../chat/chat-keys.js';
-import { getOpenConversation } from '../chat/open-conversation.js';
-import { isOpenThreadMatch } from '../chat/open-thread.js';
+import { isOpenConversationAtBottom } from '../chat/open-conversation.js';
+import { isOpenThreadAtBottom } from '../chat/open-thread.js';
 import { desktopFlashTaskbar, desktopShowPopup, isDesktopShell } from './desktop-bridge.js';
 import { showEditPopup } from './edit-popup.js';
 import { notifyDesktopLetter, notifyDesktopLetterNotice } from './letter-popup.js';
@@ -93,8 +93,8 @@ function gateEditPopup(snapshot: NotificationSnapshot, queryClient: QueryClient)
     isUserActive() &&
     !isModalLayerOpen() &&
     (snapshot.threadRootId !== null
-      ? isOpenThreadMatch({ conversationId, threadRootId: snapshot.threadRootId })
-      : getOpenConversation() === conversationId)
+      ? isOpenThreadAtBottom({ conversationId, threadRootId: snapshot.threadRootId })
+      : isOpenConversationAtBottom(conversationId))
   ) {
     return;
   }
@@ -107,14 +107,14 @@ function gateEditPopup(snapshot: NotificationSnapshot, queryClient: QueryClient)
  * Дедуп по messageId — в стеке оболочки: висящий не дублируется. */
 function showUrgentRepeat(snapshot: NotificationSnapshot, queryClient: QueryClient): void {
   const conversationId = snapshot.conversationId;
-  // Полная тишина при активном просмотре беседы (#300, включая «Важное») —
-  // как у живого пути: повтор не всплывает поверх читаемой беседы (#880,
-  // замечание валидатора). Mute/snooze срочное пробивает (канон живого пути).
+  // Полная тишина при активном просмотре низа беседы (#300/#1460, включая «Важное») —
+  // как у живого пути: повтор не всплывает поверх читаемого низа ленты, но при
+  // прокрутке вверх пробивается. Mute/snooze срочное пробивает (канон живого пути).
   if (
     conversationId &&
     isUserActive() &&
     !isModalLayerOpen() &&
-    getOpenConversation() === conversationId
+    isOpenConversationAtBottom(conversationId)
   ) {
     return;
   }

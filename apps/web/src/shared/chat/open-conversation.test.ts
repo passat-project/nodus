@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   acquireOpenConversation,
   getOpenConversation,
+  isOpenConversationAtBottom,
   resetOpenConversationRegistry,
 } from './open-conversation.js';
 import { registerModalLayer, resetModalLayersForTests } from '../attention/modal-layers.js';
@@ -81,5 +82,25 @@ describe('реестр открытой беседы (#300)', () => {
     releaseLayer();
     expect(getOpenConversation()).toBe(CONV);
     releaseConv();
+  });
+
+  it('isOpenConversationAtBottom различает чтение у низа и прокрутку вверх (#1460)', () => {
+    let atBottom = true;
+    const feed = acquireOpenConversation(CONV, { isAtBottom: () => atBottom });
+    // Параллельный хост без viewport (например, окно треда) не перебивает статус ленты.
+    const companion = acquireOpenConversation(CONV);
+    expect(isOpenConversationAtBottom(CONV)).toBe(true);
+
+    atBottom = false;
+    expect(getOpenConversation()).toBe(CONV);
+    expect(isOpenConversationAtBottom(CONV)).toBe(false);
+
+    atBottom = true;
+    expect(isOpenConversationAtBottom(CONV)).toBe(true);
+    expect(isOpenConversationAtBottom('00000000-0000-4000-8000-0000000000ff')).toBe(false);
+
+    companion();
+    feed();
+    expect(isOpenConversationAtBottom(CONV)).toBe(false);
   });
 });

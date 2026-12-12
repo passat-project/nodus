@@ -166,6 +166,10 @@ pub struct PopupPayload {
     /// другом устройстве — только `seq <= upToSeq`, более новые остаются.
     /// Нет у писем и попапов без сообщения.
     pub message_seq: Option<u64>,
+    /// Пользователь активно находится в этой же беседе, но открутил вверх (#1460):
+    /// стек всегда схлопывает повторные сообщения этой беседы в один попап.
+    #[serde(default)]
+    pub in_active_chat: Option<bool>,
 }
 
 impl PopupPayload {
@@ -594,6 +598,7 @@ mod tests {
             message_seq: None,
             urgent: false,
             can_reply: true,
+            in_active_chat: None,
         }
     }
 
