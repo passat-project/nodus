@@ -125,6 +125,8 @@ export * from './chat/project-space.schemas.js';
 export * from './chat/project-node-chat.schemas.js';
 export * from './chat/chat-attachment.schemas.js';
 export * from './chat/chat-block.schemas.js';
+export * from './chat/system-block.schemas.js';
+export * from './chat/system-block-format.js';
 export * from './chat/poll.schemas.js';
 export * from './chat/mention-tokens.js';
 export * from './chat/favorite.schemas.js';

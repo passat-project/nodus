@@ -5,6 +5,7 @@ import type { ComposerSelection } from './selection-island.js';
 import { useDeleteDialog, useForwardDialog } from './dialog-stores.js';
 import { confirmedIdsOf, hasPendingMessages } from './selection-confirmed.js';
 import { useSelectionActive, useSelectedIds, useSelectionStore } from './selection-store.js';
+import { isSystemLogKind } from './system-log-collapse.js';
 import { copyMessagesAsText, useSelectionKeys } from './use-selection-keys.js';
 
 /**
@@ -32,7 +33,10 @@ export function useFeedSelection(
   const selectionActive = useSelectionActive(scope);
   const selectedIds = useSelectedIds(scope);
   const orderedIds = useMemo(
-    () => items.filter((m) => m.deletedAt === null).map((m) => m.clientMessageId),
+    () =>
+      items
+        .filter((m) => m.deletedAt === null && !isSystemLogKind(m))
+        .map((m) => m.clientMessageId),
     [items],
   );
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
@@ -57,7 +61,7 @@ export function useFeedSelection(
     const store = useSelectionStore.getState();
     for (const id of selectedIds) {
       const message = items.find((m) => m.clientMessageId === id);
-      if (!message || message.deletedAt) store.remove(id);
+      if (!message || message.deletedAt || isSystemLogKind(message)) store.remove(id);
     }
   }, [items, selectionActive, selectedIds]);
 
@@ -94,8 +98,11 @@ export function selectionComposerProps(
     allMine: selection.allMine,
     deletable,
     favoritesEnabled:
-      favoritesEnabled && selectedMessages.every((message) => message.kind !== 'poll'),
-    forwardable: selectedMessages.every((message) => message.kind !== 'poll'),
+      favoritesEnabled &&
+      selectedMessages.every((message) => message.kind !== 'poll' && !isSystemLogKind(message)),
+    forwardable: selectedMessages.every(
+      (message) => message.kind !== 'poll' && !isSystemLogKind(message),
+    ),
     onForward: () => useForwardDialog.getState().open(conversationId, ids),
     onDelete: () => {
       if (ids.length > 0) useDeleteDialog.getState().ask(conversationId, ids);

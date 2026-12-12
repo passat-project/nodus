@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { ui } from '@nodus/contracts';
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { MESSAGE_COLS, type MessageRow } from './message-row.js';
@@ -133,6 +134,28 @@ export class MessagesLifecycleRepository {
       SET reply_snapshot = jsonb_set(reply_snapshot, '{deleted}', 'true'::jsonb),
           updated_at = now()
       WHERE reply_to_id = ${messageId}::uuid AND reply_snapshot IS NOT NULL
+    `);
+  }
+
+  /**
+   * «Удаление сильнее заморозки» (#733): при удалении сообщения стирает его
+   * сохранённый `excerpt` из системных строк `chat_message_pinned` этой беседы,
+   * чтобы текст удалённого или модерированного сообщения не оставался в ленте.
+   */
+  async redactSystemPinExcerpts(
+    conversationId: string,
+    messageId: string,
+    tx: TransactionClient,
+  ): Promise<void> {
+    await tx.$executeRaw(Prisma.sql`
+      UPDATE messages
+      SET payload = payload - 'excerpt',
+          text = ${ui.chat.systemMessage.chat.messagePinned},
+          updated_at = now()
+      WHERE conversation_id = ${conversationId}::uuid
+        AND kind = 'system'
+        AND payload->>'event' = 'chat_message_pinned'
+        AND payload->>'targetMessageId' = ${messageId}
     `);
   }
 }

@@ -150,4 +150,63 @@ describe('useConversationBlocks с system_pack (#1458)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Свернуть/ }));
     expect(onToggle).toHaveBeenCalledTimes(2);
   });
+
+  it('многодневная пачка не вставляет DayChip внутри и не сдвигает DayChip следующего сообщения при раскрытии', () => {
+    const items = [
+      makeTransition('t1', 1, u1, '2026-12-09T10:00:00Z'),
+      makeTransition('t2', 2, u2, '2026-12-11T10:00:00Z'),
+      makeMsg('m3', 3, u1, '2026-12-11T18:00:00Z'),
+    ];
+    const runs = buildMessageRuns(items, u1.id);
+    const selection = {
+      selectedSet: new Set<string>(),
+      selectionActive: false,
+      orderedIds: [],
+      toggle: vi.fn(),
+      getSelectedMessages: () => [],
+    } as unknown as ReturnType<typeof useFeedSelection>;
+    const emptySet = new Set<string>();
+    const collapsedSegments = buildSystemLogSegments(items, {
+      meId: u1.id,
+      firstUnreadId: null,
+      expandedIds: emptySet,
+      collapsedIds: emptySet,
+    });
+    const expandedSegments = buildSystemLogSegments(items, {
+      meId: u1.id,
+      firstUnreadId: null,
+      expandedIds: new Set(['t1']),
+      collapsedIds: emptySet,
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrap = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>{children}</TooltipProvider>
+      </QueryClientProvider>
+    );
+
+    const { result, rerender } = renderHook(
+      ({ segments }) =>
+        useConversationBlocks({
+          runs,
+          segments,
+          showAuthor: true,
+          firstUnreadId: null,
+          selection,
+          conversationId: 'c1',
+          scope: 'chat:c1',
+        }),
+      { initialProps: { segments: collapsedSegments }, wrapper: wrap },
+    );
+    const dayKeysCollapsed = result.current
+      .filter((b) => b.key.startsWith('day:'))
+      .map((b) => b.key);
+    expect(dayKeysCollapsed).toEqual(['day:t1', 'day:m3']);
+
+    rerender({ segments: expandedSegments });
+    const dayKeysExpanded = result.current
+      .filter((b) => b.key.startsWith('day:'))
+      .map((b) => b.key);
+    expect(dayKeysExpanded).toEqual(['day:t1', 'day:m3']);
+  });
 });

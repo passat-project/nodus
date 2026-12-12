@@ -15,38 +15,36 @@ function plural(n: number, forms: readonly [string, string, string]): string {
 }
 
 /**
- * Блок отметки сбора в ленте чата (#434): «↪ Завершить · сдал результат» с
- * текстом результата или «↩ Завершить · вернул на доработку · 2 сотрудника»
- * с причиной. Запись журнала, не пузырь; пишется только для адресных
- * раундов — «Все сотрудники» блоков не создаёт (анти-спам). Использует тонкий
- * каркас `JournalBlockFrame` (#1446, #1458) без текстового имени в шапке и со
- * временем справа внизу, как у блока перехода.
+ * Блок отметки сбора в ленте чата (#434, #733): «↪ Имя Фамилия · Завершить ·
+ * сдал результат» с текстом результата или «↩ Имя Фамилия · Завершить · вернул
+ * на доработку · 2 сотрудника» с причиной. Запись журнала, не пузырь; рисуется
+ * без аватара на всю ширину ленты в `JournalBlockFrame` со временем справа.
  */
 export function PressBlock({
   message,
-  mine,
-  avatarSlot,
+  showDate = false,
 }: {
   message: ChatMessage;
-  mine: boolean;
-  avatarSlot: 'avatar' | 'none';
+  /** Показывать короткую дату рядом со временем (внутри многодневной пачки). */
+  showDate?: boolean;
 }) {
   const block = message.block;
   if (!block || block.kind !== 'task_press') return null;
   return (
     <JournalBlockFrame
       message={message}
-      mine={mine}
-      avatarSlot={avatarSlot}
+      icon={
+        block.state === 'returned' ? (
+          <Undo2 className="size-[0.7rem] shrink-0" strokeWidth={1.75} aria-hidden />
+        ) : (
+          <CornerDownRight className="size-[0.7rem] shrink-0" strokeWidth={1.75} aria-hidden />
+        )
+      }
+      showDate={showDate}
       header={
         <>
-          {block.state === 'returned' ? (
-            <Undo2 className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-          ) : (
-            <CornerDownRight className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-          )}
           <span className="font-medium text-foreground">{block.transitionName}</span>
-          <span aria-hidden>·</span>
+          <span aria-hidden> · </span>
           <span>
             {block.state === 'returned'
               ? ui.chat.pressBlock.returned
@@ -54,7 +52,7 @@ export function PressBlock({
           </span>
           {block.state === 'returned' && block.returnCount ? (
             <>
-              <span aria-hidden>·</span>
+              <span aria-hidden> · </span>
               <span>
                 {block.returnCount} {plural(block.returnCount, ui.chat.pressBlock.returnedPeople)}
               </span>
@@ -62,7 +60,7 @@ export function PressBlock({
           ) : null}
           {block.state === 'pressed' && block.fileCount ? (
             <>
-              <span aria-hidden>·</span>
+              <span aria-hidden> · </span>
               <span>
                 {block.fileCount} {plural(block.fileCount, ui.chat.transitionBlock.files)}
               </span>

@@ -41,6 +41,9 @@ export class MessageReactionsService {
       }
       const message = await this.messages.findByIdInConversation(conversationId, messageId, tx);
       if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
+      if (message.kind === 'system') {
+        throw DomainException.forbidden('System messages cannot have reactions');
+      }
       const changed = body.remove
         ? await this.reactionsRepo.removeReaction(messageId, userId, body.emoji, tx)
         : await this.reactionsRepo.addReaction(messageId, userId, body.emoji, tx);

@@ -1,5 +1,10 @@
-import type { ConversationListItem } from '@nodus/contracts';
-import { stripMentionTokens, stripRichTextToPlain, ui } from '@nodus/contracts';
+import type { ChatMessage, ConversationListItem } from '@nodus/contracts';
+import {
+  formatSystemBlockText,
+  stripMentionTokens,
+  stripRichTextToPlain,
+  ui,
+} from '@nodus/contracts';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { InlineEntityText } from '../../../shared/chat/message-text.js';
@@ -14,10 +19,34 @@ const ATTACH_PREVIEW: Record<string, string> = {
   sticker: ui.chat.stickerPreview,
 };
 
+/** Текстовое превью служебного блока, если `message.text` пустой (переход, действие, системная строка). */
+function blockPreviewFallback(message: ChatMessage): string {
+  const block = message.block;
+  if (message.kind === 'system') {
+    return formatSystemBlockText(block?.kind === 'system' ? block : null, message.text);
+  }
+  if (!block) return '';
+  if (block.kind === 'task_transition' || block.kind === 'letter_transition') {
+    return `${block.transitionName} · ${block.fromStageName} ${ui.chat.transitionBlock.arrow} ${block.toStageName}`;
+  }
+  if (block.kind === 'task_action') {
+    return `${ui.chat.transitionBlock.action}: ${block.actionName}`;
+  }
+  if (block.kind === 'task_press') {
+    return `${block.transitionName} · ${
+      block.state === 'returned' ? ui.chat.pressBlock.returned : ui.chat.pressBlock.submitted
+    }`;
+  }
+  if (block.kind === 'step_message') {
+    return block.text;
+  }
+  return '';
+}
+
 /**
  * Превью последней строки беседы в списке чатов.
  * Приоритет отображения: «печатает…» → серверный черновик («Черновик: …») →
- * удалённое сообщение / текст последнего сообщения / тип вложения.
+ * удалённое сообщение / текст последнего сообщения / превью блока / тип вложения.
  * На мобильной ширине и десктопе текст занимает до 2 строк (канон Bitrix24 / Telegram, #456).
  */
 export function ConversationRowPreview({ conversation }: { conversation: ConversationListItem }) {
@@ -52,9 +81,13 @@ export function ConversationRowPreview({ conversation }: { conversation: Convers
     ? ''
     : last.deletedAt
       ? ui.chat.deletedPlaceholder
-      : (last.textFormat === 'markdown'
-          ? stripRichTextToPlain(last.text)
-          : stripMentionTokens(last.text)) || attachFallback;
+      : last.kind === 'system'
+        ? blockPreviewFallback(last)
+        : (last.textFormat === 'markdown'
+            ? stripRichTextToPlain(last.text)
+            : stripMentionTokens(last.text)) ||
+          blockPreviewFallback(last) ||
+          attachFallback;
   return (
     <span className="line-clamp-2 h-[2.7em] break-words text-[13px] leading-[1.35] text-muted-foreground md:h-[2.8em] md:text-xs md:leading-[1.4]">
       <InlineEntityText text={text} passive />

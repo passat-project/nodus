@@ -1,10 +1,10 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
+  CHAT_SYSTEM_AUTHOR_ID,
   chatMessageBlockSchema,
   type ChatMessage,
   type ChatMessageBlock,
   type MessageAttachment,
-  type MessageReaction,
   type UserRef,
 } from '@nodus/contracts';
 
@@ -17,7 +17,8 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 import type { MemberRow } from '../conversations/conversations.repository.js';
 import type { MessageRow } from './message-row.js';
 import { MessagesRepository } from './messages.repository.js';
-import { MessagesReactionsRepository, type ReactionRow } from './messages-reactions.repository.js';
+import { MessagesReactionsRepository } from './messages-reactions.repository.js';
+import { authorRefOf, groupBy, groupReactions } from './message-dto.helpers.js';
 import { MessagePinsRepository } from './message-pins.repository.js';
 import { extractMessageUrls } from './link-extractor.js';
 import { LinkPreviewService } from '../link-previews/link-preview.service.js';
@@ -154,7 +155,9 @@ export class MessageDtoMapper {
     const originalById = new Map(replyOriginals.map((o) => [o.id, o]));
 
     const firstUrls = rows.map((row) =>
-      row.kind === 'poll' ? null : (extractMessageUrls(row.text)[0] ?? null),
+      row.kind === 'poll' || row.kind === 'system'
+        ? null
+        : (extractMessageUrls(row.text)[0] ?? null),
     );
     const previews = await this.linkPreviews.previewsForUrls(
       firstUrls.filter((url): url is string => url !== null),
@@ -168,7 +171,7 @@ export class MessageDtoMapper {
         conversationId: row.conversationId,
         seq: Number(row.seq),
         clientMessageId: row.clientMessageId,
-        author: refs.get(row.authorId) ?? fallbackRef(row.authorId),
+        author: authorRefOf(row.authorId, refs),
         text: tombstone ? '' : row.text,
         textFormat: tombstone ? 'plain' : row.textFormat === 'markdown' ? 'markdown' : 'plain',
         replyToId: row.replyToId,
@@ -254,7 +257,7 @@ export class MessageDtoMapper {
       conversationId: row.conversationId,
       seq: Number(row.seq),
       clientMessageId: row.clientMessageId,
-      author: refs.get(row.authorId) ?? fallbackRef(row.authorId),
+      author: authorRefOf(row.authorId, refs),
       text: row.text,
       textFormat: row.textFormat === 'markdown' ? 'markdown' : 'plain',
       replyToId: row.replyToId,
@@ -310,39 +313,16 @@ export class MessageDtoMapper {
   ): Promise<Map<string, UserRef>> {
     const ids = new Set<string>([...readerIds, ...extraIds]);
     for (const row of rows) {
-      ids.add(row.authorId);
+      if (row.authorId !== CHAT_SYSTEM_AUTHOR_ID) ids.add(row.authorId);
       const snapshot = (row.replySnapshot ?? null) as ReplySnapshotValue | null;
-      if (snapshot?.authorId) ids.add(snapshot.authorId);
-      if (row.fwdAuthorId) ids.add(row.fwdAuthorId);
+      if (snapshot?.authorId && snapshot.authorId !== CHAT_SYSTEM_AUTHOR_ID) {
+        ids.add(snapshot.authorId);
+      }
+      if (row.fwdAuthorId && row.fwdAuthorId !== CHAT_SYSTEM_AUTHOR_ID) {
+        ids.add(row.fwdAuthorId);
+      }
     }
     const loaded = await this.userProfiles.findRefs([...ids], tx);
     return new Map(loaded.map((ref) => [ref.id, ref]));
   }
-}
-
-function groupBy<T>(items: T[], key: (item: T) => string): Map<string, T[]> {
-  const map = new Map<string, T[]>();
-  for (const item of items) {
-    const list = map.get(key(item)) ?? [];
-    list.push(item);
-    map.set(key(item), list);
-  }
-  return map;
-}
-
-function groupReactions(
-  rows: ReactionRow[],
-  viewerId: string,
-  refs: Map<string, UserRef>,
-): MessageReaction[] {
-  const byEmoji = new Map<string, { users: UserRef[]; mine: boolean }>();
-  for (const { emoji, userId } of rows) {
-    const agg = byEmoji.get(emoji) ?? { users: [], mine: false };
-    agg.users.push(refs.get(userId) ?? fallbackRef(userId));
-    agg.mine = agg.mine || userId === viewerId;
-    byEmoji.set(emoji, agg);
-  }
-  return [...byEmoji.entries()]
-    .map(([emoji, { users, mine }]) => ({ emoji, count: users.length, mine, users }))
-    .sort((a, b) => b.count - a.count || a.emoji.localeCompare(b.emoji));
 }

@@ -295,10 +295,12 @@ export function buildMessageItems(input: MessageMenuInput): {
     mine &&
     forwardOwnText &&
     !isSticker &&
+    message.kind !== 'system' &&
     message.kind !== 'task_transition' &&
     message.kind !== 'letter_transition' &&
     message.kind !== 'task_action' &&
     message.kind !== 'task_press' &&
+    message.kind !== 'step_message' &&
     message.kind !== 'poll' &&
     variant !== 'source-window';
   return {

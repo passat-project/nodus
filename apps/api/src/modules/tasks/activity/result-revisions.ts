@@ -37,6 +37,7 @@ export class ResultRevisions {
     task: ResultTask,
     data: { text: string; messageIds: string[]; attachmentIds: string[] },
     snaps: readonly ChatMessageSnapshot[],
+    opts?: { fromTransition?: boolean },
   ): Promise<{ result: Awaited<ReturnType<ResultsRepository['create']>>; fileCount: number }> {
     const result = await this.repo.create(tx, {
       taskId: task.id,
@@ -45,10 +46,19 @@ export class ResultRevisions {
       attachmentIds: data.attachmentIds,
       authorId: actorId,
     });
+    const trimmed = data.text.trim();
+    const excerpt = trimmed.length > 0 ? trimmed.slice(0, 140) : undefined;
     await this.eventBus.emit(
       tx,
       TASK_EVENTS.RESULT_SET,
-      { taskId: task.id, number: task.number, audience: audienceIds(task), resultId: result.id },
+      {
+        taskId: task.id,
+        number: task.number,
+        audience: audienceIds(task),
+        resultId: result.id,
+        ...(opts?.fromTransition ? { fromTransition: true } : {}),
+        ...(excerpt ? { excerpt } : {}),
+      },
       { actorId, aggregateType: 'task', aggregateId: task.id },
     );
     // Файлы итога (#965): выбранные вложения уточняют набор **внутри

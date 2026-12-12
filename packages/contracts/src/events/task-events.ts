@@ -99,7 +99,14 @@ export type TaskCreatedPayload = z.infer<typeof taskCreatedPayloadSchema>;
 export const taskUpdatedPayloadSchema = taskEventBaseSchema.extend({
   fields: z.array(z.string()),
   title: z.string().optional(),
+  /** Прежнее название задачи при переименовании (для системных логов чата, #733). */
+  previousTitle: z.string().optional(),
   deadline: z.iso.datetime().nullable().optional(),
+  /** Прежний крайний срок при смене срока (для «было → стало» в чате, #733). */
+  previousDeadline: z.iso.datetime().nullable().optional(),
+  /** Приоритет задачи при смене приоритета (для системных логов чата, #733). */
+  priority: z.string().optional(),
+  previousPriority: z.string().optional(),
   projectId: z.uuid().nullable().optional(),
   previousProjectId: z.uuid().nullable().optional(),
   nodeId: z.uuid().nullable().optional(),

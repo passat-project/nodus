@@ -31,6 +31,7 @@ import { usePinToggle } from './pin-mutations.js';
 import { usePollWithdraw } from './poll-mutations.js';
 import { quoteIntoThreadScope } from './quote-thread.js';
 import { selectionFragmentIn } from './selection-fragment.js';
+import { isSystemLogKind } from './system-log-collapse.js';
 import { useSelectionStore } from './selection-store.js';
 import { useCanModerateMessages } from './use-can-moderate.js';
 import { copyMessagesAsText } from './use-selection-keys.js';
@@ -165,13 +166,13 @@ export function MessageMenu({
   // а тред канала обходит тип через `inThread` (#968).
   const ownerConversation = cachedConversation(queryClient, conversationId);
   const selectedList = messagesOfSelection?.() ?? [];
-  const noPollsSelected = selectedList.every((item) => item.kind !== 'poll');
+  const canBulk = selectedList.every((item) => item.kind !== 'poll' && item.kind !== 'system');
   const selection = selectionActive
     ? {
         items: buildSelectionItems({
           hideFavorite,
-          favoriteable: noPollsSelected,
-          forwardable: noPollsSelected,
+          favoriteable: canBulk,
+          forwardable: canBulk,
           selectionPending,
           onFavoriteSelected: () => {
             // Порядок цепочки = порядок выделения → поток «Избранного» (#171).
@@ -320,7 +321,8 @@ export function MessageMenu({
    *  интерактивам и в режиме селекта/каналов — не срабатывает. */
   function replyOnDoubleClick(event: React.MouseEvent) {
     const target = event.target as HTMLElement | null;
-    if (replyMode === 'thread' || selectionActive || !target?.closest) return;
+    if (replyMode === 'thread' || selectionActive || isSystemLogKind(message) || !target?.closest)
+      return;
     if (
       target.closest(
         '[data-slot="message-text"], button, a, input, textarea, [contenteditable="true"]',

@@ -319,7 +319,7 @@ describe('ConversationsService', () => {
         2,
         TX,
         CHAT_EVENTS.MEMBER_ADDED,
-        { conversationId: 'conv-new', userIds: ['u-1'], role: 'member' },
+        { conversationId: 'conv-new', userIds: ['u-1'], role: 'member', initial: true },
         expect.anything(),
       );
     });

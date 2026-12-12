@@ -208,7 +208,7 @@ export class ConversationsService {
       userId,
       conversationId,
       (tx) => this.writes.updateAvatar(conversationId, fileId, tx),
-      { avatarChanged: true },
+      { avatarChanged: true, avatarAction: 'set' },
       true,
     );
   }
@@ -219,7 +219,7 @@ export class ConversationsService {
       userId,
       conversationId,
       (tx) => this.writes.updateAvatar(conversationId, null, tx),
-      { avatarChanged: true },
+      { avatarChanged: true, avatarAction: 'removed' },
     );
   }
 
@@ -227,7 +227,7 @@ export class ConversationsService {
     userId: string,
     conversationId: string,
     apply: (tx: Parameters<Parameters<TransactionRunner['run']>[0]>[0]) => Promise<boolean>,
-    changes: { title?: string; avatarChanged?: boolean },
+    changes: { title?: string; avatarChanged?: boolean; avatarAction?: 'set' | 'removed' },
     checked = false,
   ): Promise<ConversationListItem> {
     if (!checked) {
@@ -316,7 +316,7 @@ export class ConversationsService {
     tx: Parameters<Parameters<TransactionRunner['run']>[0]>[0],
     conversationId: string,
     actorId: string,
-    changes: { title?: string; avatarChanged?: boolean },
+    changes: { title?: string; avatarChanged?: boolean; avatarAction?: 'set' | 'removed' },
   ): Promise<void> {
     await this.eventBus.emit(
       tx,

@@ -7,6 +7,7 @@
 
 import {
   CHAT_EVENTS,
+  CHAT_SYSTEM_AUTHOR_ID,
   detectOcrFileKind,
   ErrorCode,
   FILE_EVENTS,
@@ -67,6 +68,9 @@ export async function loadReplyQuote(
   if (!body.replyToId) return { replySnapshot: null, replyOriginalRow: null };
   const replyOriginalRow = await repo.findByIdInConversation(conversationId, body.replyToId, tx);
   if (!replyOriginalRow) throw DomainException.notFound('Reply target not found');
+  if (replyOriginalRow.kind === 'system') {
+    throw DomainException.forbidden('Cannot reply to system messages');
+  }
   const originalAttachments = replyOriginalRow.deletedAt
     ? []
     : await repo.attachmentsFor([replyOriginalRow.id], tx);
@@ -127,8 +131,12 @@ export async function applyThreadReplyEffects(
   tx: TransactionClient,
 ): Promise<void> {
   const { userId, conversationId, threadRootId, threadRoot, inserted } = input;
-  // Автор корня — участник треда с момента первого ответа (уведомления).
-  if (threadRoot && threadRoot.authorId !== userId) {
+  // Автор корня — участник треда с момента первого ответа (уведомления); системного актора пропускаем.
+  if (
+    threadRoot &&
+    threadRoot.authorId !== userId &&
+    threadRoot.authorId !== CHAT_SYSTEM_AUTHOR_ID
+  ) {
     await deps.threadParticipants.upsert(threadRootId, threadRoot.authorId, 'author', tx);
   }
   await deps.threadParticipants.upsert(threadRootId, userId, 'replier', tx);
@@ -200,6 +208,19 @@ export interface ForwardMessageDraft {
     threadRootId: string | null;
   } | null;
   sourceId: string | null;
+}
+
+/** Проверяет, что среди пересылаемых источников нет опросов и системных сообщений (#1121, #733). */
+export function assertForwardSourcesAllowed(sources: readonly Pick<MessageRow, 'kind'>[]): void {
+  if (sources.some((s) => s.kind === 'poll')) {
+    throw new DomainException(
+      ErrorCode.CHAT_POLL_FORWARD_FORBIDDEN,
+      'Poll messages cannot be forwarded',
+    );
+  }
+  if (sources.some((s) => s.kind === 'system')) {
+    throw DomainException.forbidden('System messages cannot be forwarded');
+  }
 }
 
 /** Собирает упорядоченный список черновиков пересылки: сопроводительный комментарий + копии источников. */

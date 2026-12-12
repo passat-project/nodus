@@ -1,0 +1,182 @@
+import { describe, expect, it } from 'vitest';
+
+import { formatSystemBlockText } from './system-block-format.js';
+import type { SystemBlock } from './system-block.schemas.js';
+
+/** Сокращённый вызов `formatSystemBlockText` без повторения `kind: 'system'`. */
+const fmt = (block: Omit<SystemBlock, 'kind'>, fallback?: string) =>
+  formatSystemBlockText({ kind: 'system', ...block } as SystemBlock, fallback);
+
+describe('formatSystemBlockText (#733)', () => {
+  it('возвращает обрезанный fallbackText для null и legacy', () => {
+    expect(formatSystemBlockText(null, '  Старая строка  ')).toBe('Старая строка');
+    expect(fmt({ event: 'legacy' }, '  Лог  ')).toBe('Лог');
+  });
+
+  it('форматирует события групповых чатов', () => {
+    expect(fmt({ event: 'chat_members_added', userNames: ['Иван'] })).toBe(
+      'Добавил участника: Иван',
+    );
+    expect(fmt({ event: 'chat_members_added', userNames: ['Иван', 'Ольга'], extraCount: 3 })).toBe(
+      'Добавил участников: Иван, Ольга и ещё 3',
+    );
+    expect(fmt({ event: 'chat_members_added', userNames: [] }, 'Фолбэк')).toBe('Фолбэк');
+    expect(fmt({ event: 'chat_member_removed', userName: 'Пётр' })).toBe('Исключил из чата: Пётр');
+    expect(fmt({ event: 'chat_member_removed' })).toBe('Исключил из чата');
+    expect(fmt({ event: 'chat_member_role_changed', userName: 'Анна', role: 'admin' })).toBe(
+      'Назначил модератором: Анна',
+    );
+    expect(fmt({ event: 'chat_member_role_changed', role: 'member' })).toBe('Снял роль модератора');
+    expect(fmt({ event: 'chat_renamed', title: 'Объект 42' })).toBe(
+      'Изменил название чата на «Объект 42»',
+    );
+    expect(fmt({ event: 'chat_renamed' })).toBe('Изменил название чата на');
+    expect(fmt({ event: 'chat_avatar_changed', action: 'set' })).toBe('Обновил фото чата');
+    expect(fmt({ event: 'chat_avatar_changed', action: 'removed' })).toBe('Удалил фото чата');
+    expect(fmt({ event: 'chat_message_pinned', excerpt: 'Важное' })).toBe(
+      'Закрепил сообщение: «Важное»',
+    );
+    expect(fmt({ event: 'chat_message_pinned' })).toBe('Закрепил сообщение');
+  });
+
+  it('форматирует смену этапа, действия и изменения полей', () => {
+    expect(
+      fmt({
+        event: 'stage_changed',
+        entity: 'task',
+        transitionName: 'Взять в работу',
+        fromStageName: 'Новая',
+        toStageName: 'В работе',
+      }),
+    ).toBe('Взять в работу · Новая → В работе');
+    expect(
+      fmt({ event: 'stage_changed', entity: 'project', automatic: true, toStageName: 'Завершён' }),
+    ).toBe('Автоматически · Завершён');
+    expect(fmt({ event: 'stage_changed', entity: 'letter' })).toBe('Статус');
+    expect(
+      fmt({ event: 'action_pressed', entity: 'task', actionName: 'Согласовать', stageName: 'Пр.' }),
+    ).toBe('Действие: Согласовать · Пр.');
+    expect(fmt({ event: 'action_pressed', entity: 'letter', actionName: 'Напомнить' })).toBe(
+      'Действие: Напомнить',
+    );
+
+    expect(fmt({ event: 'fields_changed', entity: 'task', items: [] }, 'Запасной')).toBe(
+      'Запасной',
+    );
+    expect(
+      fmt({
+        event: 'fields_changed',
+        entity: 'task',
+        items: [{ label: 'Шифр', from: 'АР', to: 'КР', source: 'custom_field' }],
+      }),
+    ).toBe('«Шифр»: АР → КР');
+    expect(
+      fmt({
+        event: 'fields_changed',
+        entity: 'task',
+        items: [{ label: 'Крайний срок', to: '20.12', source: 'field' }],
+      }),
+    ).toBe('Указал Крайний срок: 20.12');
+    expect(
+      fmt({
+        event: 'fields_changed',
+        entity: 'task',
+        items: [{ label: 'Крайний срок', to: null, source: 'field' }],
+      }),
+    ).toBe('Снял Крайний срок');
+    expect(
+      fmt({
+        event: 'fields_changed',
+        entity: 'task',
+        items: [{ label: 'Описание', source: 'field' }],
+      }),
+    ).toBe('Изменил описание');
+    expect(
+      fmt({
+        event: 'fields_changed',
+        entity: 'project',
+        items: [
+          { label: 'Название', from: 'А', to: 'Б', source: 'field' },
+          { label: 'Приоритет', to: 'Высокий', source: 'field' },
+          { label: 'Срок', to: null, source: 'field' },
+          { label: 'Договор', source: 'custom_field' },
+        ],
+      }),
+    ).toBe('Изменил поля: «Название» (А → Б), «Приоритет» (Высокий), «Срок» (снято), «Договор»');
+  });
+
+  it('форматирует участников, просрочку, результат, письма и архив проекта', () => {
+    expect(fmt({ event: 'assignee_changed', fromName: 'Иван', toName: 'Ольга' })).toBe(
+      'Ответственный: Иван → Ольга',
+    );
+    expect(fmt({ event: 'assignee_changed', toName: 'Ольга' })).toBe('Ответственный: Ольга');
+    expect(
+      fmt({ event: 'participants_changed', entity: 'project', action: 'joined', userNames: ['И'] }),
+    ).toBe('И · Вступил в проект');
+    expect(
+      fmt({ event: 'participants_changed', entity: 'project', action: 'left', userNames: ['И'] }),
+    ).toBe('И · Покинул проект');
+    expect(
+      fmt({
+        event: 'participants_changed',
+        entity: 'project',
+        action: 'role_changed',
+        userNames: ['И'],
+        roleLabel: 'ГИП',
+      }),
+    ).toBe('Изменил роль: И (ГИП)');
+    expect(
+      fmt({
+        event: 'participants_changed',
+        entity: 'task',
+        action: 'added',
+        userNames: ['Полина'],
+        roleLabel: 'наблюдатель',
+      }),
+    ).toBe('Добавил: Полина (наблюдатель)');
+    expect(
+      fmt({
+        event: 'participants_changed',
+        entity: 'task',
+        action: 'removed',
+        userNames: ['Полина'],
+      }),
+    ).toBe('Убрал: Полина');
+
+    expect(fmt({ event: 'task_overdue' })).toBe('Задача просрочена');
+    expect(fmt({ event: 'task_overdue', deadline: '2026-12-12T15:00:00Z' })).toBe(
+      'Задача просрочена · срок 12.12 18:00',
+    );
+    expect(fmt({ event: 'task_overdue', deadline: 'bad-date' })).toBe(
+      'Задача просрочена · срок bad-date',
+    );
+    expect(fmt({ event: 'task_result_set', excerpt: 'Чертежи' })).toBe(
+      'Отметил результат задачи: «Чертежи»',
+    );
+    expect(fmt({ event: 'task_result_set' })).toBe('Отметил результат задачи');
+
+    expect(fmt({ event: 'letter_lifecycle', action: 'registered', regNumber: 'ВХ-102' })).toBe(
+      'Письмо зарегистрировано · ВХ-102',
+    );
+    expect(fmt({ event: 'letter_lifecycle', action: 'registered' })).toBe(
+      'Письмо зарегистрировано',
+    );
+    expect(fmt({ event: 'letter_lifecycle', action: 'sent', regNumber: 'ИСХ-44' })).toBe(
+      'Письмо отправлено · ИСХ-44',
+    );
+    expect(fmt({ event: 'letter_lifecycle', action: 'sent' })).toBe('Письмо отправлено');
+    expect(fmt({ event: 'letter_lifecycle', action: 'closed_unregistered' })).toBe(
+      'Письмо закрыто без регистрации',
+    );
+    expect(
+      fmt({ event: 'letter_press', transitionName: 'Согласовать', pressState: 'submitted' }),
+    ).toBe('Согласовать · сдал отметку');
+    expect(
+      fmt({ event: 'letter_press', transitionName: 'Согласовать', pressState: 'returned' }),
+    ).toBe('Согласовать · вернул на доработку');
+    expect(fmt({ event: 'project_archived', archived: true })).toBe('Проект перенесён в архив');
+    expect(fmt({ event: 'project_archived', archived: false })).toBe(
+      'Проект восстановлен из архива',
+    );
+  });
+});

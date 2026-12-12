@@ -17,6 +17,7 @@ export const EPISODE_MESSAGE_SELECT = {
   conversationId: true,
   seq: true,
   authorId: true,
+  kind: true,
   text: true,
   textFormat: true,
   threadRootId: true,
@@ -43,6 +44,8 @@ function extractPlainEpisodeText(
 
 /** Проверяет, имеет ли строка сообщения индексируемый контент (ДО расчёта временных границ, #1269). */
 export function isIndexableRawMessage(row: RawEpisodeMessage): boolean {
+  // Системные логи (`kind='system'`) не индексируются в векторных эпизодах ИИ (#733).
+  if (row.kind === 'system') return false;
   if (extractPlainEpisodeText(row).trim().length > 0) return true;
   for (const attachment of row.attachments) {
     if (

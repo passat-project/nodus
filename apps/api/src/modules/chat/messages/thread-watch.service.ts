@@ -55,6 +55,9 @@ export class ThreadWatchService {
       if (!root || root.threadRootId !== null) {
         throw DomainException.notFound('Thread root not found');
       }
+      if (root.kind === 'system') {
+        throw DomainException.forbidden('Cannot watch a thread on system messages');
+      }
       const watching = await this.threadParticipants.findLastRead(threadRootId, userId, tx);
       if (watching === null) {
         await this.threadParticipants.upsert(threadRootId, userId, 'watcher', tx);

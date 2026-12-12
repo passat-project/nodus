@@ -135,7 +135,7 @@ describe('buildSystemLogSegments (#1458)', () => {
     }
   });
 
-  it('не склеивает логи разных дней и не сворачивает одиночный лог', () => {
+  it('склеивает логи разных дней в одну пачку и не сворачивает одиночный лог', () => {
     const items = [
       makeTransition('t1', 1, u1, '2026-12-11T10:01:00Z'),
       makeTransition('t2', 2, u2, '2026-12-12T10:02:00Z'),
@@ -147,7 +147,19 @@ describe('buildSystemLogSegments (#1458)', () => {
       expandedIds: emptySet,
       collapsedIds: emptySet,
     });
-    expect(segments.every((s) => s.kind === 'run')).toBe(true);
+    expect(segments[0]?.kind).toBe('system_pack');
+    if (segments[0]?.kind === 'system_pack') {
+      expect(segments[0].collapsed).toBe(true);
+      expect(segments[0].count).toBe(2);
+      expect(segments[0].spansMultipleDays).toBe(true);
+    }
+
+    // Одиночный лог не сворачивается.
+    const single = buildSystemLogSegments(
+      [makeTransition('t1', 1, u1, '2026-12-11T10:01:00Z'), items[2]!],
+      { meId: u1.id, firstUnreadId: null, expandedIds: emptySet, collapsedIds: emptySet },
+    );
+    expect(single.every((s) => s.kind === 'run')).toBe(true);
   });
 
   it('сохраняет непрочитанную пачку развёрнутой, но сворачивает её после отправки своего сообщения', () => {

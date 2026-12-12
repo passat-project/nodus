@@ -149,6 +149,7 @@ import {
   MessageEditedPreviewHandler,
   MessageLinksPreviewHandler,
 } from './link-previews/message-links.handler.js';
+import { SYSTEM_MESSAGE_PROVIDERS } from './system/index.js';
 
 /**
  * Модуль chat (M6, #58): беседы (direct/group/каналы), сообщения, треды,
@@ -345,6 +346,8 @@ import {
     LetterStageChangedChatHandler,
     LetterUpdatedChatHandler,
     LetterRoleAccessChatHandler,
+    // Единые системные сообщения kind='system' во всех беседах (#733, #313).
+    ...SYSTEM_MESSAGE_PROVIDERS,
   ],
 })
 export class ChatModule {}

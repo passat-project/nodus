@@ -140,7 +140,7 @@ export async function executeCreateGroupConversation(
       await deps.eventBus.emit(
         tx,
         CHAT_EVENTS.MEMBER_ADDED,
-        { conversationId: id, userIds: memberIds, role: 'member' },
+        { conversationId: id, userIds: memberIds, role: 'member', initial: true },
         { actorId: userId, aggregateType: 'conversation', aggregateId: id },
       );
     }

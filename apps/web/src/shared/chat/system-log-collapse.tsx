@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
-import type { ChatMessage, UserRef } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { isSystemActorMessage, type ChatMessage, type UserRef } from '@nodus/contracts';
 
-import { plural } from '../lib/format.js';
 import { localDayNumber } from '../lib/local-day.js';
-import { PersonAvatar } from '../ui/person-avatar.js';
 import { useJumpStore } from './jump-store.js';
 import { buildMessageRuns, type MessageRun } from './message-groups.js';
 
+export { SystemLogCollapseRow } from './system-log-collapse-row.js';
+
 /** Системные виды сообщений, которые могут сворачиваться в пачку при прочтении. */
 const SYSTEM_LOG_KINDS = new Set([
+  'system',
   'task_transition',
   'letter_transition',
   'task_action',
@@ -40,16 +39,22 @@ export type FeedRunSegment =
       count: number;
       /** Уникальные авторы событий пачки в порядке появления — для стека аватарок в спойлере. */
       authors: UserRef[];
+      /** Пачка охватывает несколько календарных дней (в свёрнутой строке показываем
+       *  диапазон дат, а в раскрытых строках — компактную дату рядом со временем). */
+      spansMultipleDays: boolean;
       collapsed: boolean;
       runs: MessageRun[];
       showCollapseButton: boolean;
     };
 
 /**
- * Разбивает ленту на серии и пачки системных логов:
- * если подряд идёт ≥ 2 системных логов одного дня и после них текущий
- * пользователь уже написал своё сообщение — пачка сворачивается по умолчанию
- * в одну компактную кнопку-спойлер (персонально для текущего пользователя).
+ * Разбивает ленту на серии и пачки системных логов (#1458, #733):
+ * подряд идущие системные логи (`≥ 2`, в том числе через границы календарных дней)
+ * сворачиваются в одну компактную кнопку-спойлер, если:
+ * - текущий пользователь (`meId`) уже написал своё обычное сообщение после пачки
+ *   (персонально для него; для остальных пачка остаётся видимой до их реплики);
+ * - либо вся пачка состоит из перенесённых исторических строк Bitrix24 (`legacy`)
+ *   без границы непрочитанных внутри.
  * Стабильный ключ `syspack:${packId}` сохраняется в обоих состояниях, чтобы
  * окно ленты не перестраивало соседние блоки при раскрытии.
  */
@@ -99,12 +104,10 @@ export function buildSystemLogSegments(
       continue;
     }
 
-    const day = localDayNumber(new Date(cur.createdAt));
+    // Склеиваем подряд идущие системные логи даже через границы календарных дней (#733):
+    // иначе серии переносов срока по 1 разу в день не сжимались бы в спойлер.
     let j = i + 1;
-    while (j < items.length) {
-      const next = items[j]!;
-      if (!isSystemLogMessage(next)) break;
-      if (localDayNumber(new Date(next.createdAt)) !== day) break;
+    while (j < items.length && isSystemLogMessage(items[j]!)) {
       j += 1;
     }
 
@@ -112,8 +115,14 @@ export function buildSystemLogSegments(
     const first = pack[0]!;
     const last = pack[pack.length - 1]!;
     const packId = first.id;
-    const autoCollapsed = lastMyIndex !== null && j - 1 < lastMyIndex;
+    const isMigratedPack = pack.every(
+      (m) =>
+        m.kind === 'system' &&
+        (!m.block || (m.block.kind === 'system' && m.block.event === 'legacy')),
+    );
     const hasUnreadDivider = firstUnreadId !== null && pack.some((m) => m.id === firstUnreadId);
+    const autoCollapsed =
+      (lastMyIndex !== null && j - 1 < lastMyIndex) || (isMigratedPack && !hasUnreadDivider);
 
     // Если в пачке есть граница непрочитанных, а пользователь ещё не писал
     // после неё — оставляем обычным блоком (чтобы не прятать непрочитанное).
@@ -131,11 +140,16 @@ export function buildSystemLogSegments(
     const seenAuthors = new Set<string>();
     const authors: UserRef[] = [];
     for (const m of pack) {
+      // Чисто системные события (просрочка, Bitrix24 «Система Nodus») не попадают
+      // в стек аватарок, чтобы не рисовать кружок «СН» на кнопке спойлера.
+      if (isSystemActorMessage(m.kind, m.block, m.author.id)) continue;
       if (!seenAuthors.has(m.author.id)) {
         seenAuthors.add(m.author.id);
         authors.push(m.author);
       }
     }
+    const spansMultipleDays =
+      localDayNumber(new Date(first.createdAt)) !== localDayNumber(new Date(last.createdAt));
     segments.push({
       kind: 'system_pack',
       packId,
@@ -143,6 +157,7 @@ export function buildSystemLogSegments(
       last,
       count: pack.length,
       authors,
+      spansMultipleDays,
       collapsed,
       runs: collapsed ? [] : buildMessageRuns(pack, meId),
       showCollapseButton: autoCollapsed || expandedIds.has(packId) || hasJumpTarget,
@@ -240,62 +255,4 @@ export function useSystemLogCollapse({
   );
 
   return { segments, toggleSystemPack };
-}
-
-const MAX_STACK_AVATARS = 4;
-
-/** Компактная кнопка-спойлер для пачки прочитанных системных логов: стоит
- *  всегда под пачкой и раскрывает историю вверх, чтобы курсор оставался на месте. */
-export function SystemLogCollapseRow({
-  count,
-  authors,
-  collapsed,
-  onToggle,
-}: {
-  count: number;
-  authors: readonly UserRef[];
-  collapsed: boolean;
-  onToggle: () => void;
-}) {
-  const eventsWord = plural(count, ui.chat.transitionBlock.systemCollapse.events);
-  const label = collapsed
-    ? `${count} ${eventsWord}`
-    : `${ui.chat.transitionBlock.systemCollapse.collapse} (${count} ${eventsWord})`;
-
-  return (
-    <div className="flex w-full min-w-0 py-0.5 pl-10">
-      <button
-        type="button"
-        onClick={onToggle}
-        className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/25 px-2.5 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/45 hover:text-foreground"
-      >
-        <span className="flex min-w-0 items-center gap-1.5">
-          {collapsed ? (
-            <ChevronRight className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-          ) : (
-            <ChevronDown className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-          )}
-          <span className="font-medium">{label}</span>
-        </span>
-        {collapsed && authors.length > 0 ? (
-          <span className="flex shrink-0 items-center -space-x-1.5">
-            {authors.slice(0, MAX_STACK_AVATARS).map((author) => (
-              <PersonAvatar
-                key={author.id}
-                name={author.displayName}
-                avatarUrl={author.avatarUrl}
-                className="size-4 ring-1 ring-card"
-                fallbackClass="text-[9px]"
-              />
-            ))}
-            {authors.length > MAX_STACK_AVATARS ? (
-              <span className="ml-2 font-mono text-[10px] text-muted-foreground tabular-nums">
-                +{authors.length - MAX_STACK_AVATARS}
-              </span>
-            ) : null}
-          </span>
-        ) : null}
-      </button>
-    </div>
-  );
 }

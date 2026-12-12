@@ -13,6 +13,7 @@ import {
   type UserRef,
 } from '@nodus/contracts';
 
+import { isSystemLogKind } from '../../../../shared/chat/system-log-collapse.js';
 import { demoConversations, demoMessages } from '../../../../shared/mocks/data/chat.js';
 import {
   demoNodeKinds,
@@ -23,19 +24,9 @@ import { findDemoProjectRow } from '../../../../shared/mocks/data/projects.js';
 import { demoTasks } from '../../../../shared/mocks/data/tasks.js';
 import { hiddenConversations, threadWatchers } from './chat-mock-state.js';
 
-/** Системные виды сообщений, которые не образуют карточку в «Ленте» и идут в `quiet`. */
-const SYSTEM_MESSAGE_KINDS = new Set([
-  'task_transition',
-  'task_action',
-  'task_press',
-  'letter_transition',
-  'step_message',
-]);
-
 /** Проверяет, является ли сообщение живым пользовательским (`text`/`poll`, не удалено). */
 export function isLiveUserMessage(message: ChatMessage): boolean {
-  if (message.deletedAt) return false;
-  return !message.kind || !SYSTEM_MESSAGE_KINDS.has(message.kind);
+  return !message.deletedAt && !isSystemLogKind(message);
 }
 
 /**
@@ -58,31 +49,28 @@ export function computeMockConversationUnread(
 
   for (const m of demoMessages) {
     if (m.conversationId !== conversation.id || m.deletedAt || m.author.id === meId) continue;
-    if (m.seq <= readSeq) continue;
+    if (m.kind === 'system' || m.seq <= readSeq) continue;
     const isThreadReply = m.threadRootId !== null;
     if (isChannel && isThreadReply) {
       const watchedUpTo = threadWatchers.get(m.threadRootId!)?.get(meId);
       if (watchedUpTo === undefined || m.seq <= watchedUpTo) continue;
     }
-
     if (m.urgent) {
       urgent += 1;
       continue;
     }
-    const isMentioned = m.mentionedUserIds.includes(meId);
-    const isDirect = conversation.type === 'direct';
-    const isReplyToMe = m.reply?.author?.id === meId;
     const isImportant =
       !conversation.muted &&
-      (isDirect || isMentioned || isReplyToMe || (isChannel && isThreadReply));
-
+      (conversation.type === 'direct' ||
+        m.mentionedUserIds.includes(meId) ||
+        m.reply?.author?.id === meId ||
+        (isChannel && isThreadReply));
     if (isImportant) {
       important += 1;
       continue;
     }
     if (!following) continue;
-    const isSystem = m.kind !== undefined && SYSTEM_MESSAGE_KINDS.has(m.kind);
-    if (!conversation.muted && !isSystem) {
+    if (!conversation.muted && !isSystemLogKind(m)) {
       normal += 1;
     } else {
       quiet += 1;

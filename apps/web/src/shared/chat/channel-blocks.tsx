@@ -11,6 +11,7 @@ import { formatDayLabel, startsNewDay } from './message-groups.js';
 import type { MessageRun } from './message-groups.js';
 import { splitRun } from './message-run-parts.js';
 import { MessageRunView } from './message-run.js';
+import { SystemMessageRow } from './system-message-row.js';
 import type { FeedBlock } from './use-feed-window.js';
 import type { useFeedSelection } from './use-feed-selection.js';
 
@@ -60,17 +61,8 @@ export function useChannelBlocks({
     () =>
       runs.flatMap((run, runIndex) => {
         const prevRun = runIndex === 0 ? undefined : runs[runIndex - 1];
-        // «По обе стороны» (#151): своя серия прижимается вправо,
-        // аватар зеркалится справа (MessageRunView), карточки — у
-        // правого края; ширина карточки (max-w-2xl) сохраняется.
-        const atEnd = run.mine && align === 'both';
         const dayLabel = formatDayLabel(run.first.createdAt);
         const newDay = runIndex === 0 ? !hasMore : startsNewDay(prevRun?.last, run.first);
-        const series = {
-          key: run.first.id,
-          atEnd,
-          renderAvatar: () => <MessageAuthorAvatar author={run.last.author} mine={run.mine} />,
-        };
         const out: FeedBlock[] = [];
         // Дата-чип при смене дня — отдельным блоком НАД серией; первый чип
         // ленты без `pt-3`, чтобы совпадать по высоте с `top-2` плавающей даты.
@@ -85,6 +77,35 @@ export function useChannelBlocks({
             ),
           });
         }
+        // Системные строки канала («Изменил название канала», «Обновил фото»)
+        // рисуются во всю ширину ленты без колонки аватара (#733).
+        if (run.first.kind === 'system') {
+          out.push({
+            key: run.first.id,
+            day: dayLabel,
+            messageIds: run.items.map((message) => message.id),
+            spacingBefore: newDay ? undefined : 'series',
+            node: (
+              <div className="flex min-w-0 flex-col gap-0.5">
+                {run.items.map((message) => (
+                  <MessageScrollerItem key={message.id} messageId={message.id}>
+                    <SystemMessageRow message={message} />
+                  </MessageScrollerItem>
+                ))}
+              </div>
+            ),
+          });
+          return out;
+        }
+        // «По обе стороны» (#151): своя серия прижимается вправо,
+        // аватар зеркалится справа (MessageRunView), карточки — у
+        // правого края; ширина карточки (max-w-2xl) сохраняется.
+        const atEnd = run.mine && align === 'both';
+        const series = {
+          key: run.first.id,
+          atEnd,
+          renderAvatar: () => <MessageAuthorAvatar author={run.last.author} mine={run.mine} />,
+        };
         for (const [partIndex, part] of splitRun(run).entries()) {
           out.push({
             key: part.first.id,

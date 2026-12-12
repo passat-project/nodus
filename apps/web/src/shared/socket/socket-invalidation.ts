@@ -144,7 +144,16 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           // Локальное применение по seq; дыра/нет DTO — коалесцированный рефеч.
           const applied = applySentMessage(queryClient, payload as never);
           if (!applied) push(batcher, conversationId, 'messages');
-          bumpTaskComments(payload, 'sent', 1);
+          const msgDto = payload.message as
+            | { kind?: string; replyToId?: string | null; reply?: { author?: unknown } | null }
+            | undefined;
+          const isSystemKind = msgDto?.kind === 'system';
+          const isRegularMessage =
+            !msgDto?.kind || msgDto.kind === 'text' || msgDto.kind === 'poll';
+          if (isRegularMessage) bumpTaskComments(payload, 'sent', 1);
+          // Системные логи (`kind='system'`) не влияют на непрочитанные, витрину и
+          // бейджи списка — ограничиваемся локальной вставкой в открытую ленту (#733).
+          if (isSystemKind) return;
           // Точка «есть новые»/счётчик трэда и превью списка — по окнам. Строку
           // беседы в карточке перечитывает чужое сообщение (моё непрочитанным
           // не считается).
@@ -157,8 +166,6 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           // известную беседу в кэше, не устраиваем шторм GET /chat/conversations на 170 человек —
           // для чужих обновляем только лёгкую сводку непрочитанных; для новых бесед, без DTO или
           // при цитате с неизвестным автором (`replyToId` без `reply.author`) — полный рефетч списка.
-          const msgDto = payload.message as
-            { replyToId?: string | null; reply?: { author?: unknown } | null } | undefined;
           const isAmbiguousReply = Boolean(msgDto?.replyToId && !msgDto.reply?.author);
           const isRootWithDto =
             Boolean(msgDto) &&

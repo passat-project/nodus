@@ -6,6 +6,7 @@ import { useEditMessage } from './edit-message-mutation.js';
 import { startMessageEdit, toEditVars } from './message-edit.js';
 import { useSendChatMessage, type SendChatVars } from './send-message.js';
 import { registerScopeSubmit } from './submit-registry.js';
+import { isSystemLogKind } from './system-log-collapse.js';
 
 /** Последнее своё сообщение для ↑-правки: живое, подтверждённое сервером
  *  (летящий темп seq=0 серверных команд не принимает, #243); пересланная
@@ -22,6 +23,7 @@ export function findLastMine(
         m.author.id === meId &&
         !m.deletedAt &&
         m.kind !== 'poll' &&
+        !isSystemLogKind(m) &&
         (!m.forwardedFrom || m.forwardedFrom.author.id === m.author.id) &&
         m.seq > 0,
     );

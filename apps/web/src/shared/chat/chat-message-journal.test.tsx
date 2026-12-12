@@ -42,10 +42,11 @@ const base: ChatMessage = {
   createdAt: '2026-09-24T09:00:00Z',
 };
 
-/** Служебные строки журнала (#1446, #1458) выбираются по виду сообщения, без текстового имени в шапке и со временем справа внизу. */
-describe('ChatMessageItem — служебные строки журнала (#1446, #1458)', () => {
-  it('блок перехода задачи рисуется тонкой строкой со временем и автором в подсказке', () => {
-    renderMessage(
+/** Служебные строки журнала (#1446, #1458, #733) рисуются без аватара на всю
+ *  ширину ленты с инлайн-именем автора в начале строки и временем справа. */
+describe('ChatMessageItem — служебные строки журнала (#1446, #1458, #733)', () => {
+  it('блок перехода задачи рисуется тонкой строкой с инлайн-именем автора и временем', () => {
+    const { container } = renderMessage(
       <ChatMessageItem
         message={{
           ...base,
@@ -66,14 +67,15 @@ describe('ChatMessageItem — служебные строки журнала (#1
       />,
     );
     const row = screen.getByText('Завершить').closest('p');
-    expect(row?.textContent).not.toContain('Иван Петров');
+    expect(row?.textContent).toContain('Иван Петров');
+    expect(container.querySelector('button')).toBeNull();
     const time = row?.querySelector('time');
     expect(time).toBeTruthy();
     expect(time?.getAttribute('title')).toContain('Иван Петров');
   });
 
-  it('блок отметки сбора рисуется тонкой строкой со временем и автором в подсказке', () => {
-    renderMessage(
+  it('блок отметки сбора рисуется тонкой строкой с инлайн-именем автора и временем', () => {
+    const { container } = renderMessage(
       <ChatMessageItem
         message={{
           ...base,
@@ -92,7 +94,8 @@ describe('ChatMessageItem — служебные строки журнала (#1
       />,
     );
     const row = screen.getByText('Завершить').closest('p');
-    expect(row?.textContent).not.toContain('Иван Петров');
+    expect(row?.textContent).toContain('Иван Петров');
+    expect(container.querySelector('button')).toBeNull();
     const time = row?.querySelector('time');
     expect(time).toBeTruthy();
     expect(time?.getAttribute('title')).toContain('Иван Петров');

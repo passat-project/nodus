@@ -29,6 +29,7 @@ const messageSelect = {
   conversationId: true,
   seq: true,
   authorId: true,
+  kind: true,
   text: true,
   textFormat: true,
   threadRootId: true,

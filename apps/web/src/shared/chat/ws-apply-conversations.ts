@@ -111,6 +111,8 @@ export function classifyUnreadBucket(
   message: Pick<ChatMessage, 'urgent' | 'kind' | 'mentionedUserIds' | 'replyToId' | 'reply'>,
   meId: string,
 ): 'urgent' | 'important' | 'normal' | 'quiet' | 'none' | null {
+  // Системные логи (`kind='system'`) никогда не дают непрочитанных (даже серой точки, #733).
+  if (message.kind === 'system') return 'none';
   if (message.urgent) return 'urgent';
   if (message.replyToId !== null && !message.reply?.author) return null;
   const mentions = message.mentionedUserIds ?? [];
@@ -149,10 +151,14 @@ export function patchConversationLastMessage(
       if (last.readAt === message.readAt && last.editedAt === message.editedAt) return conversation;
       return { ...conversation, lastMessage: message };
     }
+    // Системные логи (`kind='system'`) не поднимают чат вверх списка — `lastActivityAt`
+    // остаётся прежним синхронно с сервером (без `touchLastMessageAt`, #733).
     const lastActivityAt =
-      conversation.lastActivityAt === null || message.createdAt > conversation.lastActivityAt
-        ? message.createdAt
-        : conversation.lastActivityAt;
+      message.kind === 'system'
+        ? conversation.lastActivityAt
+        : conversation.lastActivityAt === null || message.createdAt > conversation.lastActivityAt
+          ? message.createdAt
+          : conversation.lastActivityAt;
     const isForeignNew =
       meId !== null &&
       message.author.id !== meId &&

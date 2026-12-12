@@ -4,6 +4,7 @@ import { Checkbox } from '@nodus/ui/components/checkbox';
 import { Input } from '@nodus/ui/components/input';
 
 import { useConversationMessages } from '../../chat/chat-queries.js';
+import { isSystemLogKind } from '../../chat/system-log-collapse.js';
 import { withoutPatronymic } from '../../lib/format.js';
 
 /**
@@ -29,11 +30,7 @@ export function ChatMessagePicker({
       .filter(
         (m) =>
           !m.deletedAt &&
-          m.kind !== 'task_transition' &&
-          m.kind !== 'letter_transition' &&
-          m.kind !== 'task_action' &&
-          m.kind !== 'task_press' &&
-          m.kind !== 'step_message' &&
+          !isSystemLogKind(m) &&
           // Файлы/изображения выбираются в соседнем разделе; не дублируем
           // их пустыми строками «—» в списке сообщений (#965).
           m.attachments.length === 0,

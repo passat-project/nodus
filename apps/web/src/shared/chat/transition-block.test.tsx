@@ -53,7 +53,7 @@ const message: ChatMessage = {
 
 describe('блок перехода в ленте (#380)', () => {
   it('показывает кнопку, переход, подпись и текст причины, строку итога', () => {
-    render(<TransitionBlock message={message} mine={false} avatarSlot="avatar" />);
+    render(<TransitionBlock message={message} />);
     expect(screen.getByText('Приостановить')).toBeTruthy();
     expect(screen.getByText(/В работе → Приостановлена/)).toBeTruthy();
     expect(screen.getByText('Причина приостановки:')).toBeTruthy();
@@ -61,12 +61,10 @@ describe('блок перехода в ленте (#380)', () => {
     expect(screen.getByText(/Итог обновлён · 2 файла · 1 сообщение/)).toBeTruthy();
   });
 
-  it('тонкая строка (#1446): без текстового имени автора (автор в аватаре и title времени), время справа', () => {
-    const { container } = render(
-      <TransitionBlock message={message} mine={false} avatarSlot="none" />,
-    );
-    // Имя автора текстом в блоке не дублируется — оно не крадёт ширину у заголовка.
-    expect(screen.queryByText(message.author.displayName)).toBeNull();
+  it('тонкая строка (#1446, #733): инлайн-имя автора без аватара, время справа', () => {
+    const { container } = render(<TransitionBlock message={message} />);
+    expect(screen.getByText(message.author.displayName)).toBeTruthy();
+    expect(container.querySelector('button')).toBeNull();
     const time = container.querySelector('time');
     expect(time).toBeTruthy();
     // Только время суток: день ленты назван разделителем, полная дата и автор — в подсказке.
@@ -90,7 +88,7 @@ describe('блок перехода в ленте (#380)', () => {
         commentLabel: 'Причина',
       },
     };
-    render(<TransitionBlock message={letterMessage} mine={false} avatarSlot="avatar" />);
+    render(<TransitionBlock message={letterMessage} />);
     expect(screen.getByText('Отменить регистрацию')).toBeTruthy();
     expect(
       screen.getByText('Ошибочно зарегистрировано').closest('span[class*="text-danger"]'),
@@ -120,7 +118,7 @@ describe('блок перехода в ленте (#380)', () => {
         },
       },
     };
-    render(<TransitionBlock message={stepMessage} mine={false} avatarSlot="avatar" />);
+    render(<TransitionBlock message={stepMessage} />);
 
     const link = screen.getByRole('button', { name: ui.chat.openTask });
     expect(link.textContent).toBe('Задача №42 «Подготовить ответ заказчику»');
@@ -147,7 +145,7 @@ describe('блок перехода в ленте (#380)', () => {
         sourceId: '00000000-0000-4000-8000-000000000007',
       },
     };
-    render(<TransitionBlock message={stepMessage} mine={false} avatarSlot="avatar" />);
+    render(<TransitionBlock message={stepMessage} />);
 
     expect(screen.getByText('Просто сообщение шага')).toBeTruthy();
     expect(screen.queryByRole('button', { name: ui.chat.openTask })).toBeNull();

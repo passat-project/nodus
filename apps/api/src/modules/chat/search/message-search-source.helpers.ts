@@ -22,6 +22,7 @@ export interface MessageSearchRow {
   conversationId: string;
   seq: bigint;
   authorId: string;
+  kind?: string;
   text: string;
   textFormat?: string;
   threadRootId: string | null;
@@ -84,7 +85,7 @@ export function mapMessageRowToSearchDocuments(
   excerpts: ReadonlyMap<string, string>,
   parents: ParentPrivacySets,
 ): SearchSourceDocument[] {
-  if (row.deletedAt !== null || row.obliterated) {
+  if (row.deletedAt !== null || row.obliterated || row.kind === 'system') {
     const at = row.deletedAt ?? row.editedAt ?? row.createdAt;
     return [{ type: 'message', id: row.id, deleted: true, sourceUpdatedAt: at }];
   }

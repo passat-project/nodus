@@ -103,6 +103,25 @@ payload `chat.message_sent` отдаёт оба поля модулю notificati
 `UrgentPolicy`: remaining/limit/resetAt — скользящие сутки, старейшая
 отправка + 24ч — и groupMax).
 
+**Системные сообщения (`system/`, #733, #313):** единый вид `kind = 'system'` со
+структурированным JSONB `payload` (`SystemBlock` в `@nodus/contracts`, 17 событий +
+исторический режим `legacy` при `payload = null` для перенесённых записей Bitrix24)
+и централизованной записью через `SystemMessageService`. Обслуживаются 4
+профильных обработчика outbox (`GroupSystemMessagesHandler`,
+`TaskSystemMessagesHandler`, `LetterSystemMessagesHandler`,
+`ProjectSystemMessagesHandler`): групповые чаты и каналы без проекта, задачи,
+письма, общий чат проекта (`project_chat`, без записи в `project_channel`) и
+уже существующие ленивые чаты папок (`project_node` без создания пустых бесед).
+Для чисто системных акторов используется сентинел `CHAT_SYSTEM_AUTHOR_ID`.
+Инварианты: идемпотентность `client_message_id = 'sys:<eventId>[:suffix]'`,
+**0 уведомлений** в колокольчике/Web Push (`MessageSentHandler`), **0 непрочитанных**
+в `UNREAD_BUCKETS_LATERAL` и `ProjectFeedRepository` (без `touchLastMessageAt`,
+без `revealHidden`, без `vault`), исключение из `tasks.comments_count`
+(`MessageAccessProvider.taskDiscussion`), векторных эпизодов ИИ
+(`chat-episode-reader.helpers`) и полнотекстового поиска (`message-search-source`),
+а также серверные гварды 403/пропуска на правку, удаление, пересылку, закрепление,
+реакции, избранное и ответ.
+
 #720 (ADR-0063): форматированный текст сообщений — колонка `messages.text_format`
 (`'plain'` по умолчанию в БД для обратной совместимости со старыми инженерными
 сообщениями, `'markdown'` для новых сообщений из визуального композера и ответов
@@ -528,7 +547,7 @@ SILO (без хотлинков); кэш `link_previews` (нормализова
 
 ## Вид сообщения и блок перехода (#380)
 
-`messages.kind` (`text | task_transition | task_press | letter_transition | poll`; #313 добавит `system`) + `payload JSONB`. Обработчик `task.stage_changed` с `recordId` и непустой причиной/итогом пишет в беседу задачи сообщение `kind='task_transition'`: автор — нажавший, `text` — причина (поиск/цитаты/превью уведомлений работают по тексту), `payload` — `TaskTransitionBlock` (кнопка, статусы, подпись, счётчики файлов/сообщений). Идемпотентность — `client_message_id = task-transition:<event.id>` в существующем unique `(author_id, client_message_id)`; повтор доставки outbox блок не дублирует. Правка блока — 403 (журнал и чат не расходятся), удаление — по общим правилам. Пишет только участник беседы задачи: актор вне состава (держатель права обхода условий, #741) — warning и пропуск блока. Исключение: если сам переход сменил ответственного, а нажавший был прежним — блок пишется, хотя `sync` уже снял его с беседы: признак «был участником в момент нажатия» несёт `previousAssigneeId` события (читается из события, а не из текущего состава — событие `task.assigned` приходит раньше и успевает синхронизировать беседу). Журнал перехода остаётся в обоих случаях.
+`messages.kind` (`text | poll | system | task_transition | task_action | task_press | letter_transition | step_message`) + `payload JSONB` (единая подсистема `system/` описана ниже; одноразовый скрипт перевода исторических строк Bitrix24 `b24:%` — `apps/api/prisma/scripts/migrate-bitrix-system-messages.sql`). Обработчик `task.stage_changed` с `recordId` и непустой причиной/итогом пишет в беседу задачи сообщение `kind='task_transition'`: автор — нажавший, `text` — причина (поиск/цитаты/превью уведомлений работают по тексту), `payload` — `TaskTransitionBlock` (кнопка, статусы, подпись, счётчики файлов/сообщений). Идемпотентность — `client_message_id = task-transition:<event.id>` в существующем unique `(author_id, client_message_id)`; повтор доставки outbox блок не дублирует. Правка блока — 403 (журнал и чат не расходятся), удаление — по общим правилам. Пишет только участник беседы задачи: актор вне состава (держатель права обхода условий, #741) — warning и пропуск блока. Исключение: если сам переход сменил ответственного, а нажавший был прежним — блок пишется, хотя `sync` уже снял его с беседы: признак «был участником в момент нажатия» несёт `previousAssigneeId` события (читается из события, а не из текущего состава — событие `task.assigned` приходит раньше и успевает синхронизировать беседу). Журнал перехода остаётся в обоих случаях.
 
 Блоки отметок сбора (#434): `task.press_submitted` → `kind='task_press'` («Иванов сдал результат», текст результата, число файлов), `task.press_returned` → тот же вид с состоянием `returned` (причина и число возвращённых). `client_message_id = task-press:<event.id>`; для раундов «Все сотрудники» (`broadcast=true`) блоки не пишутся — анти-спам на весь штат.
 

@@ -18,41 +18,35 @@ function plural(n: number, forms: readonly [string, string, string]): string {
 }
 
 /**
- * Блок перехода в ленте чата (#380): «↪ Приостановить · В работе →
- * Приостановлена · Итог обновлён · N файлов» в тонком каркасе
- * `JournalBlockFrame` (#1446, #1458) без текстового имени автора в шапке
- * (автор виден по аватару слева и в подсказке времени), со временем справа
- * внизу и текстом причины с зазором `gap-1`. Без пузыря: это запись журнала,
- * а не реплика (задел #313 — системные строки). Виден во всех хостах единого
- * движка. Оба вида: задача (итог, #380) и письмо (#55 Р10 — цель чипом цвета
- * стадии: «Ошибочно зарегистрировано» видно издалека).
+ * Блок перехода в ленте чата (#380, #733): «↪ Имя Фамилия · Приостановить ·
+ * В работе → Приостановлена · Итог обновлён · N файлов» в тонком каркасе
+ * `JournalBlockFrame` без аватара на всю ширину ленты, со временем справа
+ * и текстом причины с зазором `gap-1`. Без пузыря: это запись журнала,
+ * а не реплика. Виден во всех хостах единого движка. Оба вида: задача
+ * (итог, #380) и письмо (#55 Р10 — цель чипом цвета стадии).
  */
 export function TransitionBlock({
   message,
-  mine,
-  avatarSlot,
+  showDate = false,
 }: {
   message: ChatMessage;
-  mine: boolean;
-  avatarSlot: 'avatar' | 'none';
+  /** Показывать короткую дату рядом со временем (внутри многодневной пачки). */
+  showDate?: boolean;
 }) {
   const block = message.block;
-  if (!block || block.kind === 'task_press' || block.kind === 'poll') return null;
+  if (!block || block.kind === 'task_press' || block.kind === 'poll' || block.kind === 'system') {
+    return null;
+  }
   if (block.kind === 'step_message') {
     // Сообщение шага «Написать в чат» (#634): единый компактный каркас
-    // `JournalBlockFrame` — заголовок переносится без обрезки, время внизу
+    // `JournalBlockFrame` без аватара — заголовок течёт inline, время внизу
     // справа, ниже текст шага и опциональный итог задачи-источника.
     return (
       <JournalBlockFrame
         message={message}
-        mine={mine}
-        avatarSlot={avatarSlot}
-        header={
-          <>
-            <Workflow className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-            <span>{`${ui.automation.steps.history.viaStep} «${block.buttonName}»`}</span>
-          </>
-        }
+        icon={<Workflow className="size-[0.7rem] shrink-0" strokeWidth={1.75} aria-hidden />}
+        showDate={showDate}
+        header={<span>{`${ui.automation.steps.history.viaStep} «${block.buttonName}»`}</span>}
       >
         <div className="flex min-w-0 flex-col gap-1">
           <p className="text-sm leading-snug wrap-anywhere whitespace-pre-wrap">
@@ -63,33 +57,34 @@ export function TransitionBlock({
       </JournalBlockFrame>
     );
   }
-  // Служебная строка (#1446): заголовок события свободно переносится в узком
-  // чате и не обрезается; время — справа внизу, как в пузырях.
+  // Служебная строка (#1446, #733): заголовок течёт единым inline-потоком и
+  // компактно переносится в узком чате; время — справа внизу, как в пузырях.
   return (
     <JournalBlockFrame
       message={message}
-      mine={mine}
-      avatarSlot={avatarSlot}
+      icon={
+        block.kind === 'task_action' ? (
+          <Zap className="size-[0.7rem] shrink-0" strokeWidth={1.75} aria-hidden />
+        ) : (
+          <CornerDownRight className="size-[0.7rem] shrink-0" strokeWidth={1.75} aria-hidden />
+        )
+      }
+      showDate={showDate}
       header={
         <>
-          {block.kind === 'task_action' ? (
-            <Zap className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-          ) : (
-            <CornerDownRight className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-          )}
           <span className="font-medium text-foreground">
             {block.kind === 'task_action'
               ? `${ui.chat.transitionBlock.action}: ${block.actionName}`
               : block.transitionName}
           </span>
-          <span aria-hidden>·</span>
+          <span aria-hidden> · </span>
           <span>
             {block.kind === 'task_action' ? (
               block.stageName
             ) : (
               <>
                 {block.fromStageName} {ui.chat.transitionBlock.arrow}
-                {block.kind === 'task_transition' ? ` ${block.toStageName}` : null}
+                {block.kind === 'task_transition' ? ` ${block.toStageName}` : ' '}
               </>
             )}
           </span>
@@ -158,7 +153,7 @@ function ResultLine({ result }: { result: { fileCount: number; messageCount: num
   // Встраивается в заголовочную строку блока: отдельной строки под итог нет.
   return (
     <>
-      <span aria-hidden>·</span>
+      <span aria-hidden> · </span>
       <span>
         {ui.chat.transitionBlock.resultUpdated} · {parts.join(' · ')}
       </span>
