@@ -7,9 +7,9 @@
     "build": "prisma generate && tsc -p tsconfig.build.json",
     "dev": "nest start --watch",
     "start": "node dist/main.js",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "node --max-old-space-size=8192 ./node_modules/typescript/bin/tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage",
+    "test:coverage": "node --max-old-space-size=6144 ./node_modules/vitest/vitest.mjs run --coverage",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
@@ -18,7 +18,7 @@
     "backlinks:backfill": "node dist/modules/chat/cli/backlinks-backfill.js",
     "search:embed-backfill": "tsx src/modules/search/cli/embed-backfill.ts",
     "test:integration": "vitest run --config vitest.integration.config.ts",
-    "test:integration:coverage": "vitest run --config vitest.integration.config.ts --coverage"
+    "test:integration:coverage": "node --max-old-space-size=6144 ./node_modules/vitest/vitest.mjs run --config vitest.integration.config.ts --coverage"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",
