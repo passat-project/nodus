@@ -1,4 +1,10 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import type {
   StorageCleanupSummary,
   StorageFilesQuery,
@@ -46,7 +52,7 @@ export function useStorageOverviewQuery(enabled = true) {
   });
 }
 
-/** Рейтинг сотрудников по объёму вложений (курсорная подгрузка). */
+/** Рейтинг сотрудников по объёму вложений (курсорная подгрузка без мигания при сортировке/поиске). */
 export function useStorageUsersQuery(
   params: Omit<Partial<StorageUsersQuery>, 'cursor'>,
   enabled = true,
@@ -59,11 +65,13 @@ export function useStorageUsersQuery(
         `/admin/storage/users${buildSearch({ ...params, cursor: pageParam })}`,
       ),
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    placeholderData: keepPreviousData,
+    staleTime: 15_000,
     enabled,
   });
 }
 
-/** Реестр активных файлов (курсорная подгрузка; без ссылок на контент). */
+/** Реестр активных файлов (курсорная подгрузка; `keepPreviousData` исключает мерцание при сортировке/фильтрах). */
 export function useStorageFilesQuery(
   params: Omit<Partial<StorageFilesQuery>, 'cursor'>,
   enabled = true,
@@ -76,11 +84,13 @@ export function useStorageFilesQuery(
         `/admin/storage/files${buildSearch({ ...params, cursor: pageParam })}`,
       ),
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    placeholderData: keepPreviousData,
+    staleTime: 15_000,
     enabled,
   });
 }
 
-/** Единая 30-дневная корзина файлов (курсорная подгрузка). */
+/** Единая 30-дневная корзина файлов (курсорная подгрузка без мигания при поиске/фильтрах). */
 export function useStorageTrashQuery(
   params: Omit<Partial<StorageTrashQuery>, 'cursor'>,
   enabled = true,
@@ -93,6 +103,8 @@ export function useStorageTrashQuery(
         `/admin/storage/trash${buildSearch({ ...params, cursor: pageParam })}`,
       ),
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    placeholderData: keepPreviousData,
+    staleTime: 15_000,
     enabled,
   });
 }

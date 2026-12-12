@@ -165,12 +165,12 @@ export function EChartsCanvas({ option, onItemClick, ariaLabel }: EChartsCanvasP
     };
   }, []);
 
-  // Атомарное обновление конфигурации при изменении данных, темы или активного фильтра.
+  // Плавное обновление конфигурации при изменении данных, темы или активного фильтра (без мерцания).
   useEffect(() => {
     const instance = chartRef.current;
     if (!instance) return;
     instance.dispatchAction({ type: 'downplay' });
-    instance.setOption(option, { notMerge: true });
+    instance.setOption(option, { replaceMerge: ['series'] });
   }, [option]);
 
   return (

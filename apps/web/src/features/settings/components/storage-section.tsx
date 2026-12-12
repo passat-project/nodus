@@ -131,7 +131,7 @@ export function StorageSection() {
             {s.section === 'users' ? (
               <StorageUsersView
                 rows={s.userRows}
-                isLoading={s.usersQuery.isPending}
+                isLoading={s.usersQuery.isPending && s.userRows.length === 0}
                 isError={s.usersQuery.isError}
                 onRetry={() => void s.usersQuery.refetch()}
                 hasNextPage={s.usersQuery.hasNextPage}
@@ -144,7 +144,7 @@ export function StorageSection() {
               <StorageTrashView
                 rows={s.trashRows}
                 totalBytes={trashTotalBytes}
-                isLoading={s.trashQuery.isPending}
+                isLoading={s.trashQuery.isPending && s.trashRows.length === 0}
                 isError={s.trashQuery.isError}
                 onRetry={() => void s.trashQuery.refetch()}
                 hasNextPage={s.trashQuery.hasNextPage}
@@ -157,14 +157,14 @@ export function StorageSection() {
               <StorageCleanupView
                 summary={s.cleanupQuery.data}
                 database={s.overviewQuery.data?.database}
-                isLoading={s.cleanupQuery.isPending}
+                isLoading={s.cleanupQuery.isPending && !s.cleanupQuery.data}
               />
             ) : (
               <StorageFilesView
                 viewKey={STORAGE_FILES_VIEW_KEY}
                 columns={fileCols}
                 rows={s.fileRows}
-                isLoading={s.filesQuery.isPending}
+                isLoading={s.filesQuery.isPending && s.fileRows.length === 0}
                 isError={s.filesQuery.isError}
                 onRetry={() => void s.filesQuery.refetch()}
                 hasNextPage={s.filesQuery.hasNextPage}
