@@ -8,7 +8,20 @@ import { ui } from '@nodus/contracts';
 /** Замок записи в карточке (#496, Р10): название, описание, участники и
  *  атрибуты правятся через окно причины; без правила — только чтение. */
 
-// Прогреваем ленивый чанк RichTextEditor до тестов, чтобы под v8-coverage не ловить таймаут 1000 мс (#1431).
+// Прогреваем ленивый чанк RichTextEditor и ставим полифил геометрии ProseMirror в jsdom (#1431).
+const EMPTY_RECTS = {
+  length: 0,
+  item: () => null,
+  [Symbol.iterator]: [][Symbol.iterator],
+} as unknown as DOMRectList;
+if (typeof Range !== 'undefined' && !Range.prototype.getClientRects) {
+  Range.prototype.getClientRects = () => EMPTY_RECTS;
+  Range.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0);
+}
+if (typeof Element !== 'undefined' && !Element.prototype.getClientRects) {
+  Element.prototype.getClientRects = () => EMPTY_RECTS;
+}
+
 beforeAll(async () => {
   await import('../../../shared/rich-text/rich-text-editor-impl.js');
 });

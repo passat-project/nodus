@@ -203,10 +203,7 @@ export class ConversationsService {
       'group',
       'project_channel',
     ]);
-    const prevAvatarFileId =
-      typeof this.writes.findAvatarFileId === 'function'
-        ? await this.writes.findAvatarFileId(conversationId)
-        : null;
+    const prevAvatarFileId = await this.writes.findAvatarFileId?.(conversationId);
     const { fileId } = await this.avatars.process(
       { ownerId: userId, name: input.name, size: input.size },
       content,
@@ -226,10 +223,7 @@ export class ConversationsService {
 
   /** Убрать аватар беседы (заглушка из инициалов, #186, #1238 F2). */
   async removeAvatar(userId: string, conversationId: string): Promise<ConversationListItem> {
-    const prevAvatarFileId =
-      typeof this.writes.findAvatarFileId === 'function'
-        ? await this.writes.findAvatarFileId(conversationId)
-        : null;
+    const prevAvatarFileId = await this.writes.findAvatarFileId?.(conversationId);
     const updated = await this.mutateInfo(
       userId,
       conversationId,

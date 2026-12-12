@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { Trash2 } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
 
 import { StorageCleanupView } from './storage-cleanup-view.js';
@@ -77,116 +78,150 @@ export function StorageSection() {
           : undefined;
 
   return (
-    <div className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
-      <StorageHeader
-        section={s.section}
-        count={headerCount}
-        trashCount={trashTotalCount}
-        onSection={s.onSection}
-        toolbar={s.toolbarState}
-        searchPlaceholder={searchPlaceholder}
-        viewKey={headerViewKey}
-        defs={headerDefs as never}
-        chartsCollapsed={s.chartsCollapsed}
-        onToggleCharts={s.handleToggleCharts}
-        onRefresh={() => void s.handleRefresh()}
-        isRefreshing={s.reindexMutation.isPending || s.overviewQuery.isFetching}
-        filters={{
-          ownerId: s.search.ownerId,
-          ownerName: s.resolvedOwnerName,
-          source: s.effectiveSource,
-          category: s.search.category,
-          minBytes: s.search.minBytes,
-          olderDays: s.search.olderDays,
-          duplicatesOnly: s.search.duplicates,
-        }}
-        onChangeFilters={s.handleChangeFilters}
-        onResetFilters={s.handleResetFilters}
-        extraRight={
-          s.section === 'trash' && trashTotalCount > 0 ? (
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => s.setEmptyTrashOpen(true)}
-              className="whitespace-nowrap text-danger hover:text-danger"
-            >
-              <Trash2 className="size-4" strokeWidth={1.75} data-icon="inline-start" />
-              {strings.toolbar.emptyTrash}
-            </Button>
-          ) : null
-        }
-      />
+    <>
+      <div
+        className={cn(
+          '@container/storage relative grid h-full min-h-0 min-w-0 overflow-hidden',
+          // Стандартный экран (<1900px): вертикальная компоновка — шапка, аналитика, таблица.
+          'grid-cols-1 grid-rows-[auto_auto_minmax(0,1fr)]',
+          // Широкоформатный экран (≥1900px) при открытой аналитике: автоматический split —
+          // слева шапка и таблица на 100% высоты, справа панель аналитики 500px (KPI 2×2 + 3 графика).
+          !s.chartsCollapsed &&
+            '@[1900px]/storage:grid-cols-[minmax(0,1fr)_500px] @[1900px]/storage:grid-rows-[auto_minmax(0,1fr)]',
+        )}
+      >
+        <div
+          className={cn(
+            'min-w-0',
+            !s.chartsCollapsed && '@[1900px]/storage:col-start-1 @[1900px]/storage:row-start-1',
+          )}
+        >
+          <StorageHeader
+            section={s.section}
+            count={headerCount}
+            trashCount={trashTotalCount}
+            onSection={s.onSection}
+            toolbar={s.toolbarState}
+            searchPlaceholder={searchPlaceholder}
+            viewKey={headerViewKey}
+            defs={headerDefs as never}
+            chartsCollapsed={s.chartsCollapsed}
+            onToggleCharts={s.handleToggleCharts}
+            onRefresh={() => void s.handleRefresh()}
+            isRefreshing={s.reindexMutation.isPending || s.overviewQuery.isFetching}
+            filters={{
+              ownerId: s.search.ownerId,
+              ownerName: s.resolvedOwnerName,
+              source: s.effectiveSource,
+              category: s.search.category,
+              minBytes: s.search.minBytes,
+              olderDays: s.search.olderDays,
+              duplicatesOnly: s.search.duplicates,
+            }}
+            onChangeFilters={s.handleChangeFilters}
+            onResetFilters={s.handleResetFilters}
+            extraRight={
+              s.section === 'trash' && trashTotalCount > 0 ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => s.setEmptyTrashOpen(true)}
+                  className="whitespace-nowrap text-danger hover:text-danger"
+                >
+                  <Trash2 className="size-4" strokeWidth={1.75} data-icon="inline-start" />
+                  {strings.toolbar.emptyTrash}
+                </Button>
+              ) : null
+            }
+          />
+        </div>
 
-      <StorageOverviewPanel
-        data={s.overviewQuery.data}
-        isLoading={s.overviewQuery.isPending}
-        collapsed={s.chartsCollapsed}
-        activeSource={s.effectiveSource}
-        activeCategory={s.search.category}
-        onSelectSource={(src) =>
-          s.patchSearch({
-            section: 'files',
-            source: s.search.source === src && s.section === 'files' ? undefined : src,
-          })
-        }
-        onSelectCategory={(cat) =>
-          s.patchSearch({
-            section: s.section === 'direct' ? 'direct' : 'files',
-            category: s.search.category === cat ? undefined : cat,
-          })
-        }
-        onOpenTrash={() => s.onSection('trash')}
-        onOpenCleanup={() => s.onSection('cleanup')}
-      />
+        <div
+          className={cn(
+            'min-w-0',
+            !s.chartsCollapsed &&
+              '@[1900px]/storage:col-start-2 @[1900px]/storage:row-span-2 @[1900px]/storage:row-start-1 @[1900px]/storage:min-h-0 @[1900px]/storage:overflow-y-auto @[1900px]/storage:border-l @[1900px]/storage:border-border/70',
+          )}
+        >
+          <StorageOverviewPanel
+            data={s.overviewQuery.data}
+            isLoading={s.overviewQuery.isPending}
+            collapsed={s.chartsCollapsed}
+            activeSource={s.effectiveSource}
+            activeCategory={s.search.category}
+            onSelectSource={(src) =>
+              s.patchSearch({
+                section: 'files',
+                source: s.search.source === src && s.section === 'files' ? undefined : src,
+              })
+            }
+            onSelectCategory={(cat) =>
+              s.patchSearch({
+                section: s.section === 'direct' ? 'direct' : 'files',
+                category: s.search.category === cat ? undefined : cat,
+              })
+            }
+            onOpenTrash={() => s.onSection('trash')}
+            onOpenCleanup={() => s.onSection('cleanup')}
+          />
+        </div>
 
-      {s.section === 'users' ? (
-        <StorageUsersView
-          rows={s.userRows}
-          isLoading={s.usersQuery.isPending}
-          isError={s.usersQuery.isError}
-          onRetry={() => void s.usersQuery.refetch()}
-          hasNextPage={s.usersQuery.hasNextPage}
-          isFetchingNextPage={s.usersQuery.isFetchingNextPage}
-          onLoadMore={() => void s.usersQuery.fetchNextPage()}
-          onOpenUserFiles={s.handleOpenUserFiles}
-          onNotifyUser={s.setNotifyTarget}
-        />
-      ) : s.section === 'trash' ? (
-        <StorageTrashView
-          rows={s.trashRows}
-          totalBytes={trashTotalBytes}
-          isLoading={s.trashQuery.isPending}
-          isError={s.trashQuery.isError}
-          onRetry={() => void s.trashQuery.refetch()}
-          hasNextPage={s.trashQuery.hasNextPage}
-          isFetchingNextPage={s.trashQuery.isFetchingNextPage}
-          onLoadMore={() => void s.trashQuery.fetchNextPage()}
-          emptyDialogOpen={s.emptyTrashOpen}
-          onCloseEmptyDialog={() => s.setEmptyTrashOpen(false)}
-        />
-      ) : s.section === 'cleanup' ? (
-        <StorageCleanupView
-          summary={s.cleanupQuery.data}
-          database={s.overviewQuery.data?.database}
-          isLoading={s.cleanupQuery.isPending}
-        />
-      ) : (
-        <StorageFilesView
-          viewKey={STORAGE_FILES_VIEW_KEY}
-          columns={fileCols}
-          rows={s.fileRows}
-          isLoading={s.filesQuery.isPending}
-          isError={s.filesQuery.isError}
-          onRetry={() => void s.filesQuery.refetch()}
-          hasNextPage={s.filesQuery.hasNextPage}
-          isFetchingNextPage={s.filesQuery.isFetchingNextPage}
-          onLoadMore={() => void s.filesQuery.fetchNextPage()}
-          emptyTitle={s.section === 'direct' ? strings.empty.direct : strings.empty.files}
-          serverSort={s.fileSort}
-          onServerSortCycle={s.handleCycleFileSort}
-          onNotifyUser={s.setNotifyTarget}
-        />
-      )}
+        <div
+          className={cn(
+            'flex min-h-0 min-w-0 flex-col overflow-hidden',
+            !s.chartsCollapsed && '@[1900px]/storage:col-start-1 @[1900px]/storage:row-start-2',
+          )}
+        >
+          {s.section === 'users' ? (
+            <StorageUsersView
+              rows={s.userRows}
+              isLoading={s.usersQuery.isPending}
+              isError={s.usersQuery.isError}
+              onRetry={() => void s.usersQuery.refetch()}
+              hasNextPage={s.usersQuery.hasNextPage}
+              isFetchingNextPage={s.usersQuery.isFetchingNextPage}
+              onLoadMore={() => void s.usersQuery.fetchNextPage()}
+              onOpenUserFiles={s.handleOpenUserFiles}
+              onNotifyUser={s.setNotifyTarget}
+            />
+          ) : s.section === 'trash' ? (
+            <StorageTrashView
+              rows={s.trashRows}
+              totalBytes={trashTotalBytes}
+              isLoading={s.trashQuery.isPending}
+              isError={s.trashQuery.isError}
+              onRetry={() => void s.trashQuery.refetch()}
+              hasNextPage={s.trashQuery.hasNextPage}
+              isFetchingNextPage={s.trashQuery.isFetchingNextPage}
+              onLoadMore={() => void s.trashQuery.fetchNextPage()}
+              emptyDialogOpen={s.emptyTrashOpen}
+              onCloseEmptyDialog={() => s.setEmptyTrashOpen(false)}
+            />
+          ) : s.section === 'cleanup' ? (
+            <StorageCleanupView
+              summary={s.cleanupQuery.data}
+              database={s.overviewQuery.data?.database}
+              isLoading={s.cleanupQuery.isPending}
+            />
+          ) : (
+            <StorageFilesView
+              viewKey={STORAGE_FILES_VIEW_KEY}
+              columns={fileCols}
+              rows={s.fileRows}
+              isLoading={s.filesQuery.isPending}
+              isError={s.filesQuery.isError}
+              onRetry={() => void s.filesQuery.refetch()}
+              hasNextPage={s.filesQuery.hasNextPage}
+              isFetchingNextPage={s.filesQuery.isFetchingNextPage}
+              onLoadMore={() => void s.filesQuery.fetchNextPage()}
+              emptyTitle={s.section === 'direct' ? strings.empty.direct : strings.empty.files}
+              serverSort={s.fileSort}
+              onServerSortCycle={s.handleCycleFileSort}
+              onNotifyUser={s.setNotifyTarget}
+            />
+          )}
+        </div>
+      </div>
 
       <StorageNotifyUserDialog
         target={s.notifyTarget}
@@ -202,6 +237,6 @@ export function StorageSection() {
             .catch(() => toast.error(strings.toasts.actionError));
         }}
       />
-    </div>
+    </>
   );
 }

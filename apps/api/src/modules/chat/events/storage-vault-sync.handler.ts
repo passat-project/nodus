@@ -94,3 +94,11 @@ export class StorageFilePurgedChatHandler implements DomainEventHandler<FileLife
     );
   }
 }
+
+/** Провайдеры синхронизации чатов с модулем «Хранилище» (#1238). */
+export const STORAGE_CHAT_PROVIDERS = [
+  StorageChatSyncService,
+  StorageFileTrashedChatHandler,
+  StorageFileRestoredChatHandler,
+  StorageFilePurgedChatHandler,
+] as const;
