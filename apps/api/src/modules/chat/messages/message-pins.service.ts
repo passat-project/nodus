@@ -77,6 +77,9 @@ export class MessagePinsService {
       }
       const message = await this.messages.findByIdInConversation(conversationId, messageId, tx);
       if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
+      if (message.kind === 'system') {
+        throw DomainException.forbidden('System messages cannot be pinned');
+      }
       const created = await this.pins.pin(conversationId, messageId, userId, tx);
       const pin = created
         ? { conversationId, messageId, pinnedBy: userId, pinnedAt: new Date() }

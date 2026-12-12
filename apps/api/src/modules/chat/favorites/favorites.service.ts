@@ -109,9 +109,9 @@ export class FavoritesService {
     for (const messageId of uniqueIds) {
       const row = byId.get(messageId);
       if (!row) continue;
-      // Надгробие/бесследно удалённое (findByIds отдаёт и их) — не звездим:
-      // карточка-призрак удалённого не должна появляться в витрине (#215).
-      if (row.deletedAt !== null || row.obliterated) continue;
+      // Надгробие/бесследно удалённое и системные логи (#733) — не звездим:
+      // карточка-призрак удалённого и системные строки не попадают в витрину.
+      if (row.deletedAt !== null || row.obliterated || row.kind === 'system') continue;
       if (!(await this.conversations.findMembership(row.conversationId, userId))) continue;
       allowed.push({ messageId, conversationId: row.conversationId });
     }

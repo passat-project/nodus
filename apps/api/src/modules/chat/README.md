@@ -103,6 +103,25 @@ payload `chat.message_sent` отдаёт оба поля модулю notificati
 `UrgentPolicy`: remaining/limit/resetAt — скользящие сутки, старейшая
 отправка + 24ч — и groupMax).
 
+**Системные сообщения (`system/`, #733, #313):** единый вид `kind = 'system'` со
+структурированным JSONB `payload` (`SystemBlock` в `@nodus/contracts`, 17 событий +
+исторический режим `legacy` при `payload = null` для перенесённых записей Bitrix24)
+и централизованной записью через `SystemMessageService`. Обслуживаются 4
+профильных обработчика outbox (`GroupSystemMessagesHandler`,
+`TaskSystemMessagesHandler`, `LetterSystemMessagesHandler`,
+`ProjectSystemMessagesHandler`): групповые чаты и каналы без проекта, задачи,
+письма, общий чат проекта (`project_chat`, без записи в `project_channel`) и
+уже существующие ленивые чаты папок (`project_node` без создания пустых бесед).
+Для чисто системных акторов используется сентинел `CHAT_SYSTEM_AUTHOR_ID`.
+Инварианты: идемпотентность `client_message_id = 'sys:<eventId>[:suffix]'`,
+**0 уведомлений** в колокольчике/Web Push (`MessageSentHandler`), **0 непрочитанных**
+в `UNREAD_BUCKETS_LATERAL` и `ProjectFeedRepository` (без `touchLastMessageAt`,
+без `revealHidden`, без `vault`), исключение из `tasks.comments_count`
+(`MessageAccessProvider.taskDiscussion`), векторных эпизодов ИИ
+(`chat-episode-reader.helpers`) и полнотекстового поиска (`message-search-source`),
+а также серверные гварды 403/пропуска на правку, удаление, пересылку, закрепление,
+реакции, избранное и ответ.
+
 #720 (ADR-0063): форматированный текст сообщений — колонка `messages.text_format`
 (`'plain'` по умолчанию в БД для обратной совместимости со старыми инженерными
 сообщениями, `'markdown'` для новых сообщений из визуального композера и ответов

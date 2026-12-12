@@ -44,6 +44,8 @@ export interface ConversationListRow {
   lm_client_message_id: string | null;
   lm_text: string | null;
   lm_text_format?: string | null;
+  lm_kind?: string | null;
+  lm_payload?: Prisma.JsonValue | null;
   lm_urgent: boolean | null;
   lm_reply_to_id: string | null;
   lm_reply_snapshot: Prisma.JsonValue | null;
@@ -126,6 +128,7 @@ export const UNREAD_BUCKETS_LATERAL = (userId: string): Prisma.Sql => {
                  AND (cm.last_read_at IS NULL OR c.last_edited_at > cm.last_read_at)))
         AND um.conversation_id = c.id
         AND um.author_id <> ${userId}::uuid
+        AND um.kind <> 'system'
         AND um.deleted_at IS NULL
         AND NOT um.obliterated
         AND (um.seq > cm.last_read_seq
@@ -156,6 +159,7 @@ const LIST_COLUMNS = (userId: string): Prisma.Sql => Prisma.sql`
     lm.id AS lm_id, lm.seq AS lm_seq, lm.author_id AS lm_author_id,
     lm.client_message_id AS lm_client_message_id, lm.text AS lm_text,
     lm.text_format AS lm_text_format,
+    lm.kind AS lm_kind, lm.payload AS lm_payload,
     lm.urgent AS lm_urgent,
     lm.reply_to_id AS lm_reply_to_id, lm.reply_snapshot AS lm_reply_snapshot,
     lm.thread_root_id AS lm_thread_root_id,

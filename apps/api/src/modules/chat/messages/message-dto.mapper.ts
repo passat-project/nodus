@@ -2,11 +2,9 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   CHAT_SYSTEM_AUTHOR_ID,
   chatMessageBlockSchema,
-  ui,
   type ChatMessage,
   type ChatMessageBlock,
   type MessageAttachment,
-  type MessageReaction,
   type UserRef,
 } from '@nodus/contracts';
 
@@ -19,7 +17,8 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 import type { MemberRow } from '../conversations/conversations.repository.js';
 import type { MessageRow } from './message-row.js';
 import { MessagesRepository } from './messages.repository.js';
-import { MessagesReactionsRepository, type ReactionRow } from './messages-reactions.repository.js';
+import { MessagesReactionsRepository } from './messages-reactions.repository.js';
+import { authorRefOf, groupBy, groupReactions } from './message-dto.helpers.js';
 import { MessagePinsRepository } from './message-pins.repository.js';
 import { extractMessageUrls } from './link-extractor.js';
 import { LinkPreviewService } from '../link-previews/link-preview.service.js';
@@ -326,43 +325,4 @@ export class MessageDtoMapper {
     const loaded = await this.userProfiles.findRefs([...ids], tx);
     return new Map(loaded.map((ref) => [ref.id, ref]));
   }
-}
-
-/** Возвращает UserRef автора: для системного сентинела — стабильная заглушка «Система». */
-function authorRefOf(authorId: string, refs: ReadonlyMap<string, UserRef>): UserRef {
-  if (authorId === CHAT_SYSTEM_AUTHOR_ID) {
-    return {
-      id: CHAT_SYSTEM_AUTHOR_ID,
-      displayName: ui.chat.systemMessage.systemAuthorName,
-      avatarUrl: null,
-    };
-  }
-  return refs.get(authorId) ?? fallbackRef(authorId);
-}
-
-function groupBy<T>(items: T[], key: (item: T) => string): Map<string, T[]> {
-  const map = new Map<string, T[]>();
-  for (const item of items) {
-    const list = map.get(key(item)) ?? [];
-    list.push(item);
-    map.set(key(item), list);
-  }
-  return map;
-}
-
-function groupReactions(
-  rows: ReactionRow[],
-  viewerId: string,
-  refs: Map<string, UserRef>,
-): MessageReaction[] {
-  const byEmoji = new Map<string, { users: UserRef[]; mine: boolean }>();
-  for (const { emoji, userId } of rows) {
-    const agg = byEmoji.get(emoji) ?? { users: [], mine: false };
-    agg.users.push(refs.get(userId) ?? fallbackRef(userId));
-    agg.mine = agg.mine || userId === viewerId;
-    byEmoji.set(emoji, agg);
-  }
-  return [...byEmoji.entries()]
-    .map(([emoji, { users, mine }]) => ({ emoji, count: users.length, mine, users }))
-    .sort((a, b) => b.count - a.count || a.emoji.localeCompare(b.emoji));
 }

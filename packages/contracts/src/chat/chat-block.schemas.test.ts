@@ -18,10 +18,11 @@ const block = {
 };
 
 describe('вид сообщения и блок перехода (#380)', () => {
-  it('виды: text и task_transition (#313 добавит system)', () => {
+  it('виды: text, task_transition и system (#313, #733), неизвестный отвергается', () => {
     expect(chatMessageKindSchema.parse('text')).toBe('text');
     expect(chatMessageKindSchema.parse('task_transition')).toBe('task_transition');
-    expect(() => chatMessageKindSchema.parse('system')).toThrow();
+    expect(chatMessageKindSchema.parse('system')).toBe('system');
+    expect(() => chatMessageKindSchema.parse('unknown_kind')).toThrow();
   });
 
   it('блок раздела перехода проходит; неизвестный вид отвергается', () => {

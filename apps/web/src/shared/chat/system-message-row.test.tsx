@@ -107,4 +107,46 @@ describe('SystemMessageRow (#733)', () => {
       threadRootId: null,
     });
   });
+
+  it('рендерит все типы системных событий и комментарий в note', () => {
+    const events: NonNullable<ChatMessage['block']>[] = [
+      { kind: 'system', event: 'chat_members_added', userNames: ['Иван'] },
+      { kind: 'system', event: 'chat_member_removed', userName: 'Пётр' },
+      { kind: 'system', event: 'chat_member_role_changed', userName: 'Анна', role: 'admin' },
+      { kind: 'system', event: 'chat_renamed', title: 'Новый чат' },
+      { kind: 'system', event: 'chat_avatar_changed', action: 'set' },
+      { kind: 'system', event: 'stage_changed', entity: 'task', toStageName: 'В работе' },
+      { kind: 'system', event: 'action_pressed', entity: 'task', actionName: 'Утвердить' },
+      { kind: 'system', event: 'assignee_changed', toName: 'Анна' },
+      {
+        kind: 'system',
+        event: 'participants_changed',
+        entity: 'task',
+        action: 'added',
+        userNames: ['Олег'],
+      },
+      { kind: 'system', event: 'task_result_set', comment: 'Проверено ГИПом' },
+      { kind: 'system', event: 'letter_lifecycle', action: 'registered', regNumber: 'ВХ-1' },
+      {
+        kind: 'system',
+        event: 'letter_press',
+        transitionName: 'Согласовать',
+        pressState: 'returned',
+        lockReason: 'Нужна правка подписи',
+      },
+      { kind: 'system', event: 'project_archived', archived: true },
+    ];
+    for (const block of events) {
+      const { unmount } = render(<SystemMessageRow message={makeSystemMessage({ block })} />);
+      unmount();
+    }
+    render(
+      <SystemMessageRow
+        message={makeSystemMessage({
+          block: { kind: 'system', event: 'task_result_set', comment: 'Проверено ГИПом' },
+        })}
+      />,
+    );
+    expect(screen.getByText('Проверено ГИПом')).toBeTruthy();
+  });
 });

@@ -157,6 +157,7 @@ export class ProjectFeedRepository {
             AND um.conversation_id = c.id
             AND (um.id = m.id OR um.thread_root_id = m.id)
             AND um.author_id <> ${userId}::uuid
+            AND um.kind <> 'system'
             AND um.deleted_at IS NULL
             AND NOT um.obliterated
             AND (um.seq > cm.last_read_seq
@@ -220,6 +221,7 @@ export class ProjectFeedRepository {
           WHERE cm.user_id IS NOT NULL
             AND um.conversation_id = c.id
             AND um.author_id <> ${userId}::uuid
+            AND um.kind <> 'system'
             AND um.deleted_at IS NULL
             AND NOT um.obliterated
             AND (um.seq > cm.last_read_seq

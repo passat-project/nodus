@@ -193,6 +193,7 @@ export class TaskFormApplier {
         current,
         { text: input.result.text, messageIds, attachmentIds },
         snaps,
+        { fromTransition: true },
       );
       result = {
         resultId: created.result.id,

@@ -108,7 +108,7 @@ export class MessagesDeleteService {
     const candidateFileIds: string[] = [];
     for (const messageId of messageIds) {
       const message = await this.repo.findByIdInConversation(conversationId, messageId);
-      if (!message || message.deletedAt) continue;
+      if (!message || message.deletedAt || message.kind === 'system') continue;
       if (message.authorId !== userId && !canForeign) continue;
       const { result, attachmentFileIds } = await this.deleteInternal(
         userId,
@@ -140,6 +140,9 @@ export class MessagesDeleteService {
       if (!membership) throw DomainException.notFound('Conversation not found');
       const message = await this.repo.findByIdInConversation(conversationId, messageId, tx);
       if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
+      if (message.kind === 'system') {
+        throw DomainException.forbidden('System messages cannot be deleted');
+      }
       const attachmentRows =
         this.fileTextPurger && typeof this.repo.attachmentsFor === 'function'
           ? await this.repo.attachmentsFor([messageId], tx)

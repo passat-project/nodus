@@ -56,7 +56,10 @@ export class MessageAccessProvider implements ChatMessageAccess {
     const rows = await this.prisma.$queryRaw<{ task_id: string; count: number }[]>(Prisma.sql`
       SELECT c.task_id,
         (SELECT count(*)::int FROM messages m
-          WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND NOT m.obliterated) AS count
+          WHERE m.conversation_id = c.id
+            AND m.kind IN ('text', 'poll')
+            AND m.deleted_at IS NULL
+            AND NOT m.obliterated) AS count
       FROM conversations c
       WHERE c.id = ${conversationId}::uuid AND c.type = 'task' AND c.task_id IS NOT NULL
     `);

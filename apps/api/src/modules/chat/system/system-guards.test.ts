@@ -1,0 +1,172 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { isIndexableRawMessage } from '../chat-episode-reader.helpers.js';
+import { FavoritesService } from '../favorites/favorites.service.js';
+import { MessageActionsService } from '../messages/message-actions.service.js';
+import { MessagePinsService } from '../messages/message-pins.service.js';
+import { MessageReactionsService } from '../messages/message-reactions.service.js';
+import { MessagesDeleteService } from '../messages/messages-delete.service.js';
+import { loadReplyQuote } from '../messages/messages-send-prepare.js';
+import { mapMessageRowToSearchDocuments } from '../search/message-search-source.helpers.js';
+
+const systemRow = {
+  id: 'm-sys',
+  conversationId: 'c1',
+  seq: 10n,
+  authorId: 'u1',
+  clientMessageId: 'sys:e1',
+  text: 'Задача просрочена',
+  kind: 'system',
+  payload: null,
+  urgent: false,
+  mentionedUserIds: null,
+  everMentionedUserIds: null,
+  replyToId: null,
+  replySnapshot: null,
+  threadRootId: null,
+  fwdConversationId: null,
+  fwdMessageId: null,
+  fwdAuthorId: null,
+  fwdThreadRootId: null,
+  editedAt: null,
+  deletedAt: null,
+  obliterated: false,
+  createdAt: new Date('2026-12-12T10:00:00Z'),
+  updatedAt: new Date('2026-12-12T10:00:00Z'),
+};
+
+describe('Серверные гварды, уведомления и ИИ-поиск для kind=system (#733)', () => {
+  const tx = {};
+  const txRunner = { run: vi.fn((fn: (t: unknown) => Promise<unknown>) => fn(tx)) };
+  const conversations = {
+    findMembership: vi.fn().mockResolvedValue({ role: 'owner' }),
+    findTypeAndPermissions: vi.fn().mockResolvedValue({ type: 'group', permissions: {} }),
+  };
+
+  it('запрещает удаление, закрепление, реакцию, ответ и пропускает избранное для kind=system', async () => {
+    const messagesRepo = {
+      findByIdInConversation: vi.fn().mockResolvedValue(systemRow),
+      findByIds: vi.fn().mockResolvedValue([systemRow]),
+      attachmentsFor: vi.fn().mockResolvedValue([]),
+    };
+
+    const deleteSvc = new MessagesDeleteService(
+      messagesRepo as never,
+      {} as never,
+      conversations as never,
+      txRunner as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    await expect(deleteSvc.delete('u1', 'c1', 'm-sys')).rejects.toThrow(
+      'System messages cannot be deleted',
+    );
+    expect(await deleteSvc.batchDelete('u1', 'c1', ['m-sys'])).toEqual({
+      removed: [],
+      tombstones: [],
+    });
+
+    const pinsSvc = new MessagePinsService(
+      messagesRepo as never,
+      {} as never,
+      conversations as never,
+      {} as never,
+      txRunner as never,
+      {} as never,
+      {} as never,
+    );
+    await expect(pinsSvc.pin('u1', 'c1', 'm-sys')).rejects.toThrow(
+      'System messages cannot be pinned',
+    );
+
+    const reactSvc = new MessageReactionsService(
+      messagesRepo as never,
+      {} as never,
+      conversations as never,
+      txRunner as never,
+      {} as never,
+    );
+    await expect(reactSvc.toggleReaction('u1', 'c1', 'm-sys', { emoji: '👍' })).rejects.toThrow(
+      'System messages cannot have reactions',
+    );
+
+    await expect(
+      loadReplyQuote(
+        messagesRepo as never,
+        'c1',
+        { text: 'Ответ', replyToId: 'm-sys' } as never,
+        tx as never,
+      ),
+    ).rejects.toThrow('Cannot reply to system messages');
+
+    const favRepo = {
+      findExisting: vi.fn().mockResolvedValue(new Set()),
+      create: vi.fn(),
+      findRow: vi.fn(),
+    };
+    const favSvc = new FavoritesService(
+      favRepo as never,
+      { toDtos: vi.fn().mockResolvedValue([]) } as never,
+      messagesRepo as never,
+      {} as never,
+      conversations as never,
+      {} as never,
+      {} as never,
+      txRunner as never,
+      {} as never,
+    );
+    expect(await favSvc.add('u1', { messageIds: ['m-sys'] })).toEqual({ items: [] });
+    expect(favRepo.create).not.toHaveBeenCalled();
+
+    const fwdSvc = new MessageActionsService(
+      { ...messagesRepo, findForwardSources: vi.fn().mockResolvedValue([systemRow]) } as never,
+      { findExistingByKeys: vi.fn().mockResolvedValue([]) } as never,
+      conversations as never,
+      {} as never,
+      {} as never,
+      txRunner as never,
+      {} as never,
+      { findRefs: vi.fn().mockResolvedValue([]) } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    await expect(
+      fwdSvc.forward(
+        { id: 'u1', permissions: [] },
+        'c1',
+        { sourceConversationId: 'c1', messageIds: ['m-sys'] },
+        'idem-1',
+      ),
+    ).rejects.toThrow('System messages cannot be forwarded');
+  });
+
+  it('исключает kind=system из векторных эпизодов ИИ и поисковой проекции', () => {
+    expect(
+      isIndexableRawMessage({
+        ...systemRow,
+        textFormat: 'plain',
+        attachments: [],
+      } as never),
+    ).toBe(false);
+
+    const docs = mapMessageRowToSearchDocuments(
+      {
+        ...systemRow,
+        conversation: { type: 'group', letterId: null, taskId: null },
+        attachments: [],
+      },
+      new Map(),
+      {
+        confidentialLetters: new Set(),
+        deletedLetters: new Set(),
+        confidentialTasks: new Set(),
+        deletedTasks: new Set(),
+        deniedFileIds: new Set(),
+      },
+    );
+    expect(docs).toEqual([expect.objectContaining({ id: 'm-sys', deleted: true })]);
+  });
+});

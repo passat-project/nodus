@@ -1,5 +1,5 @@
 import { Injectable, Optional } from '@nestjs/common';
-import type { DomainEvent, DomainEventHandler } from '@nodus/contracts';
+import { CHAT_SYSTEM_AUTHOR_ID, type DomainEvent, type DomainEventHandler } from '@nodus/contracts';
 
 import { EventBus } from '../../../core/events/event-bus.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
@@ -18,7 +18,7 @@ interface MessageSentPayload {
   threadRootId: string | null;
   urgent: boolean;
   mentionedUserIds?: string[];
-  message?: { text?: string; author?: { displayName?: string } } | null;
+  message?: { kind?: string; text?: string; author?: { displayName?: string } } | null;
 }
 
 /**
@@ -51,6 +51,16 @@ export class MessageSentHandler implements DomainEventHandler<MessageSentPayload
     if (!(await this.featureFlags.isEnabled('notifications'))) return;
     const payload = event.payload;
     if (!payload?.conversationId || !payload?.messageId) return;
+    // Системные логи (`kind='system'`) и служебные блоки (`task_transition`,
+    // `letter_transition`, `task_action`, `task_press`, `step_message`) не
+    // дублируют уведомления в колокольчик/Web Push и не сбрасывают повторы (#733).
+    const kind = payload.message?.kind;
+    if (
+      payload.authorId === CHAT_SYSTEM_AUTHOR_ID ||
+      (kind && kind !== 'text' && kind !== 'poll')
+    ) {
+      return;
+    }
 
     // Ответ автора = стоп его срочных повторов в этой беседе (C3).
     await this.repo.stopRepeats(payload.authorId, { conversationId: payload.conversationId });

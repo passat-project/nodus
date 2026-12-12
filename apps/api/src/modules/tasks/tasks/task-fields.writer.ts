@@ -1,11 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import {
-  CUSTOM_FIELD_LIMITS,
-  ErrorCode,
-  TASK_EVENTS,
-  type AuthUser,
-  type CustomFieldValue,
-} from '@nodus/contracts';
+import { ErrorCode, TASK_EVENTS, type AuthUser, type CustomFieldValue } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
@@ -33,6 +27,7 @@ import {
   lockValuesOf,
 } from './task-field-locks.guard.js';
 import { TasksRepository, type TaskFieldsPatch } from './tasks.repository.js';
+import { buildTaskUpdatedPayload } from './task-updated-payload.helper.js';
 
 /** Строка задачи для правки полей: хватает идентичности, типа (обязательные
  *  поля формы создания, #432) и текущих значений, которые пишут события
@@ -309,60 +304,21 @@ export class TaskFieldsWriter {
     await this.eventBus.emit(
       tx,
       TASK_EVENTS.UPDATED,
-      {
-        ...base,
-        // Формульная запись: клиент обязан перечитать деталь даже у автора
-        // правки — пересчёт идёт ПОСЛЕ ответа мутации, и без этого карточка
-        // держит старое значение до перезагрузки.
-        ...(opts.formulaWrite ? { formulaWrite: true } : {}),
-        fields: eventFields,
-        // Обрезка длинного текста и числа изменений — лимит события (Р12).
-        ...(fieldChanges.length > 0
-          ? { customFieldChanges: fieldChanges.map(eventSafeChange) }
-          : {}),
-        ...(lockResult
-          ? {
-              locks: lockResult.changed,
-              ...(opts.lockReason !== undefined ? { lockReason: opts.lockReason } : {}),
-            }
-          : {}),
-        ...(patch.title !== undefined || deadlineChanged ? { title: after.title } : {}),
-        ...(patch.deadline !== undefined
-          ? { deadline: after.deadline?.toISOString() ?? null }
-          : {}),
-        // Смена срока (#996): маркер фактической правки и роли-адресаты в
-        // снимке события — notifications строит уведомление без чтения задач
-        // (I3), а наблюдатели в получатели не попадают.
-        ...(deadlineChanged
-          ? {
-              deadlineChanged: true,
-              creatorId: after.creatorId,
-              assigneeId: after.assigneeId,
-              coexecutorIds: after.participants
-                .filter((p) => p.role === 'coexecutor')
-                .map((p) => p.userId),
-            }
-          : {}),
-        // Перенос между проектами (#52 Р4): пересчёт участия живёт на обоих
-        // концах — прежний проект теряет строку, новый получает.
-        ...(patch.projectId !== undefined
-          ? { projectId: after.projectId, previousProjectId: row.projectId }
-          : {}),
-        // Узел структуры (#467): перенос между узлами и сброс сменой
-        // проекта несут оба значения — клиент переставляет задачу в дереве.
-        ...(patch.nodeId !== undefined || nodeReset
-          ? { nodeId: after.nodeId, previousNodeId: row.nodeId }
-          : {}),
-        // Перепривязка (#632): состав подзадач меняется у старого и нового
-        // родителя — формулы-агрегаты пересчитываются по обоим. Смена
-        // проекта тоже выкидывает задачу из выборки родителя (subtasks
-        // фильтруются проектом) — отдаём фактического родителя.
-        ...(patch.parentId !== undefined
-          ? { parentId: after.parentId, previousParentId: row.parentId }
-          : projectChanged
-            ? { parentId: after.parentId }
-            : {}),
-      },
+      buildTaskUpdatedPayload({
+        base,
+        row,
+        before,
+        after,
+        patch,
+        eventFields,
+        fieldChanges,
+        deadlineChanged,
+        projectChanged,
+        nodeReset,
+        formulaWrite: opts.formulaWrite,
+        lockResult,
+        lockReason: opts.lockReason,
+      }),
       meta,
     );
     return { customFieldChanges: fieldChanges };
@@ -387,16 +343,3 @@ export class TaskFieldsWriter {
     );
   }
 }
-
-/** Значение в событии: длинный текст обрезается, изменений — не больше лимита. */
-const clipText = (v: unknown) =>
-  typeof v === 'string' && v.length > CUSTOM_FIELD_LIMITS.eventText
-    ? v.slice(0, CUSTOM_FIELD_LIMITS.eventText)
-    : v;
-
-/** Преобразует изменение кастомного поля в безопасный для события формат. */
-const eventSafeChange = (c: RegistryFieldChange) => ({
-  fieldId: c.fieldId,
-  from: clipText(c.from),
-  to: clipText(c.to),
-});

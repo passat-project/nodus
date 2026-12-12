@@ -132,6 +132,7 @@ describe('TaskFormApplier — окно перехода задачи (#380)', ()
       expect.objectContaining({ id: 't1' }),
       { text: 'Сделано', messageIds: ids, attachmentIds: [] },
       expect.any(Array),
+      { fromTransition: true },
     );
     expect(applied.result).toEqual({ resultId: 'result-1', fileCount: 2, messageCount: 2 });
   });

@@ -100,6 +100,8 @@ export const chatConversationUpdatedPayloadSchema = z.object({
   title: z.string().nullable().optional(),
   /** Аватар установлен/сменён/убран — поле к рефечу. */
   avatarChanged: z.boolean().optional(),
+  /** Направление изменения аватара (установлен или удалён) — для системных логов чата (#733). */
+  avatarAction: z.enum(['set', 'removed']).optional(),
   /** Ссылка беседы письма изменилась (тема или номер после регистрации,
    *  #55): клиенты рефечат список — подпись «Чатов задач и писем». */
   letterChanged: z.boolean().optional(),

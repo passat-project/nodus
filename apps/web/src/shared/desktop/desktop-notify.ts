@@ -65,6 +65,11 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
     record(ids, 'own');
     return;
   }
+  // Системные логи и служебные блоки переходов не показывают десктоп-попап (#733).
+  if (incoming.kind && incoming.kind !== 'text' && incoming.kind !== 'poll') {
+    record(ids, 'muted');
+    return;
+  }
   // #771: сообщение уже прочитано на этом/другом устройстве (read-событие
   // обогнало live-путь) — попап не показываем. Кэша беседы нет — не гадаем.
   const cached = cachedConversation(queryClient, conversationId);
