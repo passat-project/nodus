@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { MessageAttachment } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -21,6 +21,24 @@ function targetIsEditableOrSlider(target: EventTarget | null): boolean {
     target instanceof HTMLElement &&
     target.closest('input, textarea, [contenteditable="true"], [role="slider"]') !== null
   );
+}
+
+/**
+ * Вписанный размер видеокадра из метаданных (downscale-only) в полях контейнера
+ * (`px-14 pt-16 pb-28` → 7rem по X, 11rem по Y). Задаёт `<video>` точный финальный
+ * прямоугольник ещё до `loadedmetadata`, чтобы постер и ролик совпадали пиксель
+ * в пиксель и видео не меняло размер при запуске (#1465).
+ */
+export function videoFrameStyle(
+  width?: number | null,
+  height?: number | null,
+): CSSProperties | undefined {
+  if (!width || width <= 0 || !height || height <= 0) return undefined;
+  const ratio = width / height;
+  return {
+    width: `min(100%, calc((100vh - 11rem) * ${ratio}), ${Math.round(width)}px)`,
+    aspectRatio: `${width} / ${height}`,
+  };
 }
 
 /**
@@ -50,16 +68,20 @@ export function LightboxVideoFrame({
   onPinHover: (pinned: boolean) => void;
 }) {
   const url = attachment.url ?? '';
+  const frameStyle = videoFrameStyle(attachment.width, attachment.height);
+  const hasFrameSize = Boolean(frameStyle);
   const playerRef = useRef<HTMLVideoElement>(null);
   const errorLinkRef = useRef<HTMLAnchorElement>(null);
   const [failed, setFailed] = useState(false);
+  const [metadataReady, setMetadataReady] = useState(hasFrameSize);
   const [speedOpen, setSpeedOpen] = useState(false);
   const player = useVideoPlayer({ playerRef, src: url });
 
-  // Сброс состояния ошибки при смене кадра.
+  // Сброс состояния ошибки и готовности геометрии строго при смене кадра.
   useEffect(() => {
     setFailed(false);
-  }, [attachment.id, url]);
+    setMetadataReady(hasFrameSize);
+  }, [attachment.id, hasFrameSize, url]);
 
   // Ошибка воспроизведения — ставим фокус на ссылку скачивания.
   useEffect(() => {
@@ -131,13 +153,21 @@ export function LightboxVideoFrame({
             ref={playerRef}
             key={attachment.id}
             src={url}
-            poster={attachment.thumbnailUrl ?? undefined}
+            // Постер показываем только при известных габаритах видео (тогда постер и
+            // ролик совпадают 1:1 в `frameStyle`). Без метаданных постер мог иметь
+            // иной размер (до 800px) и вызывать скачок при старте видео.
+            poster={frameStyle ? (attachment.thumbnailUrl ?? undefined) : undefined}
+            style={frameStyle}
             autoPlay
             preload="auto"
             playsInline
             tabIndex={0}
             aria-label={attachment.name}
-            className="max-h-full max-w-full cursor-pointer object-contain focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/60"
+            className={cn(
+              'min-h-0 max-h-full max-w-full cursor-pointer object-contain focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/60',
+              !metadataReady && 'opacity-0',
+            )}
+            onLoadedMetadata={() => setMetadataReady(true)}
             onClick={(event) => {
               // Клик по видеокадру переключает паузу/пуск и не закрывает лайтбокс.
               event.stopPropagation();
