@@ -291,6 +291,11 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.TASK_PARENT_CLOSED]: HttpStatus.CONFLICT,
   [ErrorCode.TASK_CLOSED_TYPE_CHANGE]: HttpStatus.CONFLICT,
   [ErrorCode.STAGE_FIELD_READ_ONLY]: HttpStatus.UNPROCESSABLE_ENTITY,
+  // Управление хранилищем (#1238): официальное письмо защищено — 409,
+  // повторная переиндексация — 409, троттлинг уведомлений сотрудника — 429.
+  [ErrorCode.STORAGE_FILE_PROTECTED]: HttpStatus.CONFLICT,
+  [ErrorCode.STORAGE_REINDEX_IN_PROGRESS]: HttpStatus.CONFLICT,
+  [ErrorCode.STORAGE_NOTIFY_RATE_LIMITED]: HttpStatus.TOO_MANY_REQUESTS,
 };
 
 /** Код для HTTP-исключений Nest/Fastify (400 у нас — всегда валидация входа). */
