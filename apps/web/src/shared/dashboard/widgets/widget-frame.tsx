@@ -203,6 +203,7 @@ export const WidgetFrame = memo(function WidgetFrame({
   return (
     <article
       data-widget-id={widget.id}
+      onPointerDown={isEditing && onDragStart ? handleDragPointerDown : undefined}
       onClick={() => {
         if (isEditing) onSelect(widget.id);
       }}
@@ -215,7 +216,8 @@ export const WidgetFrame = memo(function WidgetFrame({
             : isMediaWidget
               ? 'p-3'
               : 'p-4',
-        isEditing && 'cursor-pointer border-dashed hover:border-primary/60',
+        isEditing &&
+          'dashboard-drag-handle cursor-grab border-dashed hover:border-primary/60 active:cursor-grabbing',
         isEditing && isSelected && 'border-solid border-primary ring-1 ring-primary/30',
         query.isFetching && !query.isPending && 'opacity-90',
       )}
@@ -240,7 +242,7 @@ export const WidgetFrame = memo(function WidgetFrame({
         hasViewMenu={hasViewMenu}
         supportsDrilldown={supportsDrilldown}
         hasExportXlsx={Boolean(runtime.exportXlsx && body)}
-        onDragHandlePointerDown={onDragStart ? handleDragPointerDown : undefined}
+        onDragHandlePointerDown={undefined}
         onDrilldown={() => triggerDrilldown()}
         onExportPng={() => exportPngRef.current?.()}
         onExportXlsx={() =>

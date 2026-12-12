@@ -66,7 +66,7 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
         onMoveReportToFolder={(rep, folderId) => void ws.moveReportToFolder(rep.id, folderId)}
       />
 
-      <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
+      <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-card">
         {!ws.effectiveReportId && !ws.treeQuery.isPending && !ws.treeQuery.isPlaceholderData ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
             <span className="flex size-12 items-center justify-center rounded-xl border border-border bg-card text-primary">

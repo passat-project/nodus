@@ -2,6 +2,7 @@ import {
   Copy,
   Download,
   FileSpreadsheet,
+  GripVertical,
   ListFilter,
   MoreHorizontal,
   RefreshCw,
@@ -119,31 +120,39 @@ export function WidgetFrameHeader({
         isEditing && 'dashboard-drag-handle cursor-grab active:cursor-grabbing',
       )}
     >
-      <div className="min-w-0 flex-1">
-        <h2
-          title={widget.title}
-          className={cn(
-            'leading-snug font-semibold tracking-[0.04em] uppercase text-foreground',
-            widget.kind === 'kpi'
-              ? 'line-clamp-1 text-[11px] @min-[230px]:text-label'
-              : 'line-clamp-2 text-label',
-          )}
-        >
-          {widget.title}
-        </h2>
-        {widget.subtitle && !isCompactKpi ? (
-          <p
-            title={widget.subtitle}
+      <div className="flex min-w-0 flex-1 items-start gap-1.5">
+        {isEditing ? (
+          <GripVertical
+            aria-hidden="true"
+            className="mt-0.5 size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground"
+          />
+        ) : null}
+        <div className="min-w-0 flex-1">
+          <h2
+            title={widget.title}
             className={cn(
-              'mt-0.5 leading-snug text-muted-foreground',
+              'leading-snug font-semibold tracking-[0.04em] uppercase text-foreground',
               widget.kind === 'kpi'
-                ? 'line-clamp-1 text-[11px] @min-[230px]:text-xs'
-                : 'line-clamp-2 text-xs',
+                ? 'line-clamp-1 text-[11px] @min-[230px]:text-label'
+                : 'line-clamp-2 text-label',
             )}
           >
-            {widget.subtitle}
-          </p>
-        ) : null}
+            {widget.title}
+          </h2>
+          {widget.subtitle && !isCompactKpi ? (
+            <p
+              title={widget.subtitle}
+              className={cn(
+                'mt-0.5 leading-snug text-muted-foreground',
+                widget.kind === 'kpi'
+                  ? 'line-clamp-1 text-[11px] @min-[230px]:text-xs'
+                  : 'line-clamp-2 text-xs',
+              )}
+            >
+              {widget.subtitle}
+            </p>
+          ) : null}
+        </div>
       </div>
 
       {!isEditing ? (
