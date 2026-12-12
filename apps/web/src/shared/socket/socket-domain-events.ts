@@ -56,6 +56,9 @@ export const DOMAIN_EVENTS = [
   CHAT_EVENTS.PROJECT_ACTIVITY,
   // Обновление обратных ссылок сущностей (#1395): инвалидация кэша без F5.
   CHAT_EVENTS.BACKLINKS_CHANGED,
+  // Очистка вложений администратором хранилища (#1238): лента и витрина чата
+  // перечитываются без F5, чтобы показать заглушку вместо 404.
+  CHAT_EVENTS.ATTACHMENTS_PURGED,
   'notification.dispatch_requested',
   'notification.read',
   ...Object.values(TASK_EVENTS),

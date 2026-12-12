@@ -38,7 +38,9 @@ export function attachmentsLayout(list: MessageAttachment[]): AttachmentLayout {
   // Стикер (#143) рендерится собственной веткой сообщения (без пузыря) —
   // из блока вложений исключён полностью.
   const items = list.filter((a) => a.kind !== 'sticker');
-  const media = items.filter((a) => a.kind === 'image' || a.kind === 'video');
+  // Удалённые администратором вложения (#1238) не попадают в медиа-галерею —
+  // рендерятся карточкой-заглушкой без битых превью и 404.
+  const media = items.filter((a) => !a.purged && (a.kind === 'image' || a.kind === 'video'));
   if (items.length > 0 && media.length === items.length) {
     return media.length === 1 ? { mode: 'single', media: media[0]! } : { mode: 'gallery', media };
   }
@@ -112,7 +114,8 @@ function AttachmentBlock({
   const [openImageId, setOpenImageId] = useState<string | null>(null);
   if (attachments.length === 0) return null;
   const layout = attachmentsLayout(attachments);
-  const listImages = layout.mode === 'list' ? layout.items.filter((a) => a.kind === 'image') : [];
+  const listImages =
+    layout.mode === 'list' ? layout.items.filter((a) => a.kind === 'image' && !a.purged) : [];
   const openIndex = openImageId ? listImages.findIndex((a) => a.id === openImageId) : -1;
 
   const openMediaItem = (item: MessageAttachment) => {
@@ -133,16 +136,19 @@ function AttachmentBlock({
       {layout.mode === 'list' ? (
         <span className="flex w-full min-w-0 flex-col gap-1">
           {layout.items.map((item) =>
-            item.kind === 'voice' ? (
+            item.kind === 'voice' && !item.purged ? (
               <VoiceMessageBubble key={item.id} message={message} attachment={item} mine={mine} />
             ) : (
               <AttachmentCard
                 key={item.id}
                 attachment={item}
                 mine={mine}
-                onOpenImage={item.kind === 'image' ? () => openMediaItem(item) : undefined}
+                onOpenImage={
+                  item.kind === 'image' && !item.purged ? () => openMediaItem(item) : undefined
+                }
                 onOpenVideo={
                   galleryScope &&
+                  !item.purged &&
                   (item.kind === 'video' ||
                     (item.kind === 'file' && item.mime.startsWith('video/')))
                     ? () => openMediaItem(item)

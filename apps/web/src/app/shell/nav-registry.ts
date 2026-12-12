@@ -274,6 +274,14 @@ export const NAV_MODULES: NavModuleDef[] = [
         isActive: (s) => (s.get('tab') ?? 'file-servers') === 'file-servers',
       },
       {
+        // «Хранилище» (#1238): диск сервера, SILO, БД, корзина 30 дн. и очистка.
+        id: 'storage',
+        label: ui.portalSettings.sections.storage,
+        search: { tab: 'storage' },
+        permission: Permission.PORTAL_SETTINGS_MANAGE,
+        isActive: (s) => s.get('tab') === 'storage',
+      },
+      {
         // ИИ-агент (#894): провайдеры моделей, ключи, дефолт и правила.
         // Флаг модуля (I10) скрывает вкладку, когда ассистент выключен.
         id: 'ai',

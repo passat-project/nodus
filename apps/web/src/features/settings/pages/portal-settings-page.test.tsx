@@ -27,6 +27,10 @@ vi.mock('../components/file-servers-section.js', () => ({
   FileServersSection: () => <div>файловые серверы</div>,
 }));
 
+vi.mock('../components/storage-section.js', () => ({
+  StorageSection: () => <div>хранилище</div>,
+}));
+
 afterEach(() => {
   cleanup();
   search.current = {};
@@ -64,5 +68,12 @@ describe('страница настроек портала', () => {
     search.current = { tab: 'access' };
     render(<PortalSettingsPage />);
     expect(screen.getByText('матрица прав')).toBeTruthy();
+  });
+
+  it('?tab=storage — вкладка «Хранилище»', () => {
+    asUser(['portal.settings.manage']);
+    search.current = { tab: 'storage' };
+    render(<PortalSettingsPage />);
+    expect(screen.getByText('хранилище')).toBeTruthy();
   });
 });
