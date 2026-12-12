@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { toast } from 'sonner';
-import { Permission, ui } from '@nodus/contracts';
+import { Permission, ui, type ExportReportBody } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
 import { reportsAvailableForModules } from '../../../shared/api/reports-available.js';
@@ -56,10 +56,10 @@ export function HomeDashboardPage() {
       uploadMedia: media.uploadMedia,
       resolveFileUrl: media.resolveFileUrl,
       onOpenEntityCard: openDashboardEntityCard,
-      exportXlsx: async (widgetId?: string) => {
+      exportXlsx: async (options?: ExportReportBody) => {
         try {
           toast.message(ui.reports.header.exportingToast);
-          await exportHomeXlsx(widgetId);
+          await exportHomeXlsx(options);
           toast.success(ui.reports.header.exportedToast);
         } catch {
           toast.error(ui.reports.header.exportError);
@@ -119,6 +119,7 @@ export function HomeDashboardPage() {
   return (
     <DashboardCanvas
       resetKey="home"
+      toastContext="home"
       document={dashboardQuery.data.document}
       revision={dashboardQuery.data.revision}
       canEdit={canEdit}

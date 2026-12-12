@@ -5,23 +5,13 @@ import {
   Permission,
   ui,
   type CreateReportBody,
-  type DashboardScopeContext,
   type ReportFolder,
   type ReportSection,
   type ReportSummary,
   type SaveDashboardBody,
 } from '@nodus/contracts';
 
-import { useProjectGroups, useProjectsList } from '../../../shared/api/projects-list.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
-import { openDashboardEntityCard, useSignedMediaUrls } from '../../../shared/dashboard/index.js';
-import type { PreviewOption } from '../components/report-header.js';
-import {
-  drilldownReportWidget,
-  exportReportXlsx,
-  queryReportWidget,
-  uploadReportMedia,
-} from '../api/reports-api.js';
 import {
   useBuilderSchema,
   useCreateReport,
@@ -37,6 +27,7 @@ import {
   useUpdateReportFolder,
   useUpdateReportMeta,
 } from '../api/reports-queries.js';
+import { useReportCanvasRuntime, useReportPreviewScope } from './use-report-preview-scope.js';
 
 const SECTION_PATH: Record<'shared' | 'personal' | 'templates', string> = {
   shared: '/reports/shared',
@@ -63,25 +54,6 @@ export function useReportWorkspaceActions(
   const canCreateReport = section === 'personal' ? true : canManageShared;
   const canCreateFolder = section === 'personal' ? true : canManageShared;
 
-  const treeQuery = useReportTree(section);
-  const templatesQuery = useReportsList({ section: 'templates' }, true);
-  const sourcesQuery = useReportSources(true);
-  const builderSchemaQuery = useBuilderSchema(true);
-
-  const visibleReports = treeQuery.data?.reports ?? [];
-  const effectiveReportId = selectedReportId ?? visibleReports[0]?.id;
-
-  const detailQuery = useReportDetail(effectiveReportId);
-  const createReportMut = useCreateReport();
-  const updateReportMut = useUpdateReportMeta();
-  const saveDocMut = useSaveReportDocument(effectiveReportId ?? '');
-  const deleteReportMut = useDeleteReport();
-  const createFolderMut = useCreateReportFolder();
-  const updateFolderMut = useUpdateReportFolder();
-  const deleteFolderMut = useDeleteReportFolder();
-  const favoriteMut = useToggleReportFavorite();
-
-  // Состояния модальных окон и предпросмотра контекста шаблона (C12).
   const [createOpen, setCreateOpen] = useState(false);
   const [createFolderId, setCreateFolderId] = useState<string | null>(null);
   const [createTemplateId, setCreateTemplateId] = useState<string | null>(null);
@@ -91,98 +63,78 @@ export function useReportWorkspaceActions(
   const [deleteReportTarget, setDeleteReportTarget] = useState<ReportSummary | null>(null);
   const [deleteFolderTarget, setDeleteFolderTarget] = useState<ReportFolder | null>(null);
   const [nameDialog, setNameDialog] = useState<NameDialogState>(null);
-  const [previewProjectId, setPreviewProjectId] = useState<string>('');
-  const [previewPortfolioId, setPreviewPortfolioId] = useState('all');
-  const navigateToReport = (targetSection: 'shared' | 'personal' | 'templates', id?: string) => {
+
+  const createSection = createSectionOverride ?? section;
+  const treeQuery = useReportTree(section);
+  const extraTreeQuery = useReportTree(
+    createSection,
+    createOpen && createSection !== section && createSection !== 'project',
+  );
+  const templatesQuery = useReportsList({ section: 'templates' }, createOpen);
+
+  // Объединяем собственные отчёты, «Поделились со мной» и избранные — чтобы не терять выбор при пустом `reports`.
+  const allTreeReports = useMemo(() => {
+    const map = new Map<string, ReportSummary>();
+    for (const item of [
+      ...(treeQuery.data?.reports ?? []),
+      ...(treeQuery.data?.sharedWithMe ?? []),
+      ...(treeQuery.data?.favorites ?? []),
+    ]) {
+      if (!map.has(item.id)) map.set(item.id, item);
+    }
+    return [...map.values()];
+  }, [treeQuery.data]);
+  const effectiveReportId = selectedReportId ?? allTreeReports[0]?.id;
+
+  const detailQuery = useReportDetail(effectiveReportId);
+  const report = detailQuery.data;
+  const sourcesQuery = useReportSources(Boolean(report?.canEdit));
+  const builderSchemaQuery = useBuilderSchema(Boolean(report?.canEdit));
+
+  const createReportMut = useCreateReport();
+  const updateReportMut = useUpdateReportMeta();
+  const saveDocMut = useSaveReportDocument();
+  const deleteReportMut = useDeleteReport();
+  const createFolderMut = useCreateReportFolder();
+  const updateFolderMut = useUpdateReportFolder();
+  const deleteFolderMut = useDeleteReportFolder();
+  const favoriteMut = useToggleReportFavorite();
+
+  const navigateToReport = (
+    targetSection: 'shared' | 'personal' | 'templates',
+    id?: string,
+    replace = false,
+  ) => {
     const base = SECTION_PATH[targetSection];
-    void navigate({ to: (id ? `${base}/${id}` : base) as never });
+    void navigate({ to: (id ? `${base}/${id}` : base) as never, replace });
   };
   useEffect(() => {
-    if (!selectedReportId && visibleReports[0]) navigateToReport(section, visibleReports[0].id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- редирект только при смене вкладки/появлении первого отчёта
-  }, [section, selectedReportId, visibleReports[0]?.id]);
-
-  const report = detailQuery.data;
-  const projectsQuery = useProjectsList({ enabled: report?.scopeKind === 'project' });
-  const groupsQuery = useProjectGroups({ enabled: report?.scopeKind === 'portfolio' });
-  const previewProjects = useMemo<readonly PreviewOption[]>(
-    () => (projectsQuery.data?.items ?? []).map((p) => ({ id: p.id, name: p.name })),
-    [projectsQuery.data?.items],
-  );
-  const previewPortfolios = useMemo<readonly PreviewOption[]>(
-    () => [
-      { id: 'all', name: ui.reports.header.selectPortfolioPlaceholder },
-      ...(Array.isArray(groupsQuery.data) ? groupsQuery.data : []).map((g) => ({
-        id: g.id,
-        name: g.name,
-      })),
-    ],
-    [groupsQuery.data],
-  );
-
-  const effectivePreviewProjectId =
-    previewProjectId && previewProjects.some((p) => p.id === previewProjectId)
-      ? previewProjectId
-      : (previewProjects[0]?.id ?? '');
-
-  const scopeContext = useMemo<DashboardScopeContext>(() => {
-    if (!report) return { kind: 'company' };
-    if (report.scopeKind === 'project') {
-      const pid = report.projectId ?? (effectivePreviewProjectId || undefined);
-      return pid ? { kind: 'project', projectId: pid } : { kind: 'company' };
+    if (!selectedReportId && allTreeReports[0]) {
+      navigateToReport(section, allTreeReports[0].id, true);
     }
-    if (report.scopeKind === 'portfolio') {
-      const pid =
-        report.portfolioId ?? (previewPortfolioId === 'all' ? undefined : previewPortfolioId);
-      return { kind: 'portfolio', ...(pid ? { portfolioId: pid } : {}) };
-    }
-    return { kind: 'company' };
-  }, [effectivePreviewProjectId, previewPortfolioId, report]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- авторедирект на первый отчёт вкладки (с replace, без ловушки «Назад»)
+  }, [section, selectedReportId, allTreeReports[0]?.id]);
 
-  const rawUploadMedia = useMemo(
-    () => (report?.canEdit ? (file: File) => uploadReportMedia(report.id, file) : undefined),
-    [report?.canEdit, report?.id],
-  );
-  const media = useSignedMediaUrls(report?.mediaUrls, rawUploadMedia);
+  const {
+    needsProjectPicker,
+    needsPortfolioPicker,
+    previewProjects,
+    previewPortfolios,
+    previewProjectId: effectivePreviewProjectId,
+    setPreviewProjectId,
+    previewPortfolioId,
+    setPreviewPortfolioId,
+    waitingForProjectScope,
+    scopeContext,
+  } = useReportPreviewScope(report);
 
-  const runtime = useMemo(
-    () => ({
-      queryPrefix: `report:${report?.id ?? 'none'}`,
-      queryWidget: (body: Parameters<typeof queryReportWidget>[1], signal?: AbortSignal) =>
-        queryReportWidget(report!.id, body, signal),
-      drilldownWidget: (body: Parameters<typeof drilldownReportWidget>[1], signal?: AbortSignal) =>
-        drilldownReportWidget(report!.id, body, signal),
-      uploadMedia: media.uploadMedia,
-      resolveFileUrl: media.resolveFileUrl,
-      onOpenEntityCard: openDashboardEntityCard,
-      exportXlsx: report
-        ? async (widgetId?: string) => {
-            try {
-              toast.message(ui.reports.header.exportingToast);
-              await exportReportXlsx(report.id, report.title, {
-                ...(widgetId ? { widgetId } : {}),
-                scopeContext,
-              });
-              toast.success(ui.reports.header.exportedToast);
-            } catch {
-              toast.error(ui.reports.header.exportError);
-            }
-          }
-        : undefined,
-      sources: sourcesQuery.data,
-      builderSchema: builderSchemaQuery.data,
-      scopeContext,
-      allowCompanyWidgets: report?.scopeKind !== 'project',
-    }),
-    [
-      builderSchemaQuery.data,
-      media.resolveFileUrl,
-      media.uploadMedia,
-      report,
-      scopeContext,
-      sourcesQuery.data,
-    ],
-  );
+  const runtime = useReportCanvasRuntime({
+    report,
+    scopeContext,
+    waitingForProjectScope,
+    sources: sourcesQuery.data,
+    builderSchema: builderSchemaQuery.data,
+  });
 
   const handleCreateReport = async (body: CreateReportBody) => {
     try {
@@ -196,15 +148,15 @@ export function useReportWorkspaceActions(
           : 'shared';
       navigateToReport(targetSec, created.id);
     } catch {
-      toast.error(ui.home.dashboard.saveError);
+      toast.error(ui.reports.labels.actionErrorToast);
     }
   };
 
-  const handleDuplicate = async (target: ReportSummary) => {
+  const handleDuplicate = async (target: ReportSummary, forceSection?: 'personal') => {
     try {
-      const targetSec = canCreateReport ? section : 'personal';
+      const targetSec = forceSection ?? (canCreateReport ? section : 'personal');
       const created = await createReportMut.mutateAsync({
-        title: `${target.title} (копия)`,
+        title: `${target.title} ${ui.reports.labels.copySuffix}`,
         description: target.description ?? undefined,
         section: targetSec,
         scopeKind: target.scopeKind,
@@ -220,7 +172,7 @@ export function useReportWorkspaceActions(
       );
       navigateToReport(targetSec, created.id);
     } catch {
-      toast.error(ui.home.dashboard.saveError);
+      toast.error(ui.reports.labels.actionErrorToast);
     }
   };
 
@@ -229,11 +181,11 @@ export function useReportWorkspaceActions(
       await deleteReportMut.mutateAsync(target.id);
       setDeleteReportTarget(null);
       if (effectiveReportId === target.id) {
-        const next = visibleReports.find((r) => r.id !== target.id);
-        navigateToReport(section, next?.id);
+        const next = allTreeReports.find((r) => r.id !== target.id);
+        navigateToReport(section, next?.id, true);
       }
     } catch {
-      toast.error(ui.home.dashboard.saveError);
+      toast.error(ui.reports.labels.actionErrorToast);
     }
   };
 
@@ -242,7 +194,7 @@ export function useReportWorkspaceActions(
       await deleteFolderMut.mutateAsync(folder.id);
       setDeleteFolderTarget(null);
     } catch {
-      toast.error(ui.home.dashboard.saveError);
+      toast.error(ui.reports.labels.actionErrorToast);
     }
   };
 
@@ -258,7 +210,7 @@ export function useReportWorkspaceActions(
       }
       setNameDialog(null);
     } catch {
-      toast.error(ui.home.dashboard.saveError);
+      toast.error(ui.reports.labels.actionErrorToast);
     }
   };
 
@@ -268,6 +220,11 @@ export function useReportWorkspaceActions(
     setCreateTemplateId(templateId);
     setCreateOpen(true);
   };
+
+  const createFolders =
+    createSection === section
+      ? (treeQuery.data?.folders ?? [])
+      : (extraTreeQuery.data?.folders ?? []);
 
   return {
     canCreateReport,
@@ -279,24 +236,37 @@ export function useReportWorkspaceActions(
     report,
     freshCreatedId,
     runtime,
+    needsProjectPicker,
+    needsPortfolioPicker,
     previewProjects,
     previewPortfolios,
     previewProjectId: effectivePreviewProjectId,
     setPreviewProjectId,
     previewPortfolioId,
     setPreviewPortfolioId,
+    createFolders,
     navigateToReport,
-    saveDocument: (body: SaveDashboardBody) => saveDocMut.mutateAsync(body),
-    toggleFavorite: (id: string, isFavorite: boolean) =>
-      void favoriteMut.mutateAsync({ id, isFavorite }),
-    moveReportToFolder: (id: string, folderId: string | null) =>
-      void updateReportMut.mutateAsync({ id, body: { folderId } }),
+    saveDocument: (id: string, body: SaveDashboardBody) => saveDocMut.mutateAsync({ id, body }),
+    toggleFavorite: async (id: string, isFavorite: boolean) => {
+      try {
+        await favoriteMut.mutateAsync({ id, isFavorite });
+      } catch {
+        toast.error(ui.reports.labels.actionErrorToast);
+      }
+    },
+    moveReportToFolder: async (id: string, folderId: string | null) => {
+      try {
+        await updateReportMut.mutateAsync({ id, body: { folderId } });
+      } catch {
+        toast.error(ui.reports.labels.actionErrorToast);
+      }
+    },
     handleDuplicate,
     openCreateModal,
     dialogs: {
       createOpen,
       setCreateOpen,
-      createSection: createSectionOverride ?? section,
+      createSection,
       createFolderId,
       createTemplateId,
       createPending: createReportMut.isPending,

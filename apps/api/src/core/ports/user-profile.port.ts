@@ -49,6 +49,12 @@ export interface UserProfileReader {
   /** Идентификаторы активных сотрудников подразделения (`null` = без подразделения, #1201, #38)
    *  в алфавитном порядке ФИО. */
   findIdsByDepartment?(departmentId: string | null, tx?: TransactionClient): Promise<string[]>;
+
+  /** Батчевый поиск активных сотрудников набора управленческих подразделений и их поддеревьев (#1466). */
+  findIdsByDepartments?(
+    departmentIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<string[]>;
 }
 
 /** Профиль для Excel-выгрузки опроса (#1121). */

@@ -119,6 +119,7 @@ export function ReportWorkspaceDialogs({
               ? nameDialog.report.title
               : ''
         }
+        maxLength={nameDialog?.kind === 'rename_report' ? 120 : 80}
         pending={namePending}
         onOpenChange={(v) => !v && setNameDialog(null)}
         onSubmit={onNameSubmit}

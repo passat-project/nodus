@@ -130,7 +130,7 @@ export class KbDashboardProvider implements DashboardSourceProvider {
       },
     });
     if (spaces.length === 0) return { readAll: [], editIds: [] };
-    const map = await this.kbAccess.resolveSpacesAccess(spaces, actor, { fresh: false });
+    const map = await this.kbAccess.resolveSpacesAccess(spaces, actor, { fresh: true });
     const readAll: string[] = [];
     const editIds: string[] = [];
     for (const s of spaces) {

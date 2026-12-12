@@ -28,7 +28,7 @@ import {
   type ProjectTypeTabCleaner,
 } from '../../core/ports/project-type-tab-cleaner.port.js';
 import { ReportFoldersService } from './report-folders.service.js';
-import { ReportsAccessService } from './reports-access.service.js';
+import { ReportsAccessService, buildReportVisibilityWhere } from './reports-access.service.js';
 import { ReportsMediaService, createEmptyReportDocument } from './reports-media.service.js';
 import { ReportsRepository, type ReportRecord } from './reports.repository.js';
 
@@ -59,7 +59,7 @@ export class ReportsQueryService {
       section === 'personal' ? { section, ownerId: actor.id } : { section, ownerId: null };
     const [folderRows, sectionReports] = await Promise.all([
       this.repo.listFolders(folderWhere),
-      this.repo.listReports(section === 'personal' ? { section: 'personal' } : { section }),
+      this.repo.listReports(buildReportVisibilityWhere(section, subjects)),
     ]);
 
     const visibleReports: ReportSummary[] = [];
@@ -77,9 +77,10 @@ export class ReportsQueryService {
 
     const favorites: ReportSummary[] = [];
     if (section === 'personal' && favIds.size > 0) {
-      const favRows = await this.repo.listReports({ id: { in: [...favIds] } });
+      const favRows = await this.repo.findReportsByIds([...favIds]);
+      const favProjCache = await this.access.preloadProjectAccess(favRows, subjects);
       for (const report of favRows) {
-        const eff = await this.access.resolveAccess(report, subjects);
+        const eff = await this.access.resolveAccess(report, subjects, favProjCache);
         if (!eff.canView) continue;
         favorites.push(this.media.toSummary(report, eff, true, actor.id));
       }
@@ -115,9 +116,10 @@ export class ReportsQueryService {
         ...(query.projectId ? { projectId: query.projectId } : {}),
       }),
     ]);
+    const projCache = await this.access.preloadProjectAccess(rows, subjects);
     const items: ReportSummary[] = [];
     for (const report of rows) {
-      const eff = await this.access.resolveAccess(report, subjects);
+      const eff = await this.access.resolveAccess(report, subjects, projCache);
       if (!eff.canView) continue;
       items.push(this.media.toSummary(report, eff, favIds.has(report.id), actor.id));
     }

@@ -5,31 +5,32 @@ import { openCardViaBridge, openKbPageViaBridge } from '../../lib/card-bridge.js
 /**
  * Открывает карточку сущности в стеке слайдеров (ADR-0009) при клике по строке
  * Drill-down («Показать записи») или табличного виджета дашборда (#1466).
+ * Возвращает `true`, если карточка открыта через bridge, и `false` — чтобы хост мог выполнить fallback на `route`.
  */
-export function openDashboardEntityCard(entityKind: string, id: string): void {
-  if (!id) return;
+export function openDashboardEntityCard(entityKind: string, id: string): boolean {
+  if (!id) return false;
   switch (entityKind) {
     case 'task':
       openCardViaBridge({ kind: 'task', id });
-      break;
+      return true;
     case 'project':
       openCardViaBridge({ kind: 'project', id });
-      break;
+      return true;
     case 'letter':
       openCardViaBridge({ kind: 'letter', id });
-      break;
+      return true;
     case 'user':
     case 'employee':
       openCardViaBridge({ kind: 'employee', id });
-      break;
+      return true;
     case 'counterparty':
       openCardViaBridge({ kind: 'counterparty', id });
-      break;
+      return true;
     case 'kb_page':
       openKbPageViaBridge(id);
-      break;
+      return true;
     default:
-      break;
+      return false;
   }
 }
 
@@ -37,6 +38,7 @@ export function openDashboardEntityCard(entityKind: string, id: string): void {
  * Объединяет подписанные URL изображений (`mediaUrls`), пришедшие с сервера
  * в `GET /home/dashboard` или `GET /reports/:id`, с локальным кэшем свежезагруженных
  * изображений (сразу после `uploadMedia`, до сохранения документа).
+ * Приоритет у свежих серверных `serverMediaUrls`, чтобы протухший локальный URL не перекрывал обновление.
  */
 export function useSignedMediaUrls(
   serverMediaUrls: Record<string, string> | undefined,
@@ -58,7 +60,7 @@ export function useSignedMediaUrls(
 
   const resolveFileUrl = useCallback(
     (fileId: string) =>
-      localUrls[fileId] ?? serverMediaUrls?.[fileId] ?? `/api/v1/files/${fileId}/content`,
+      serverMediaUrls?.[fileId] ?? localUrls[fileId] ?? `/api/v1/files/${fileId}/content`,
     [localUrls, serverMediaUrls],
   );
 

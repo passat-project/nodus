@@ -57,6 +57,7 @@ export class ReportFoldersController {
 
   @Patch(':id')
   @Audit({ action: 'report.folder_update', entity: 'report_folder' })
+  @ApiIdempotencyKey()
   @ApiOperation({ summary: 'Переименовать или перенести папку отчётов' })
   @ApiOkResponse({ standardSchema: reportFolderSchema })
   @ApiErrors(400, 401, 403, 404, 409, 422)
@@ -75,6 +76,7 @@ export class ReportFoldersController {
   @Delete(':id')
   @HttpCode(204)
   @Audit({ action: 'report.folder_delete', entity: 'report_folder' })
+  @ApiIdempotencyKey()
   @ApiOperation({
     summary: 'Удалить папку отчётов (вложенные элементы переносятся на уровень выше)',
   })

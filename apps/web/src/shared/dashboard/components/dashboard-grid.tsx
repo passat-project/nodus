@@ -183,9 +183,7 @@ export function DashboardGrid({
               onSelect={onSelect}
               onDuplicate={onDuplicate}
               onRemove={onRemove}
-              onDragHandlePointerDown={
-                isEditing ? (event) => handleStartDrag(widget.id, event) : undefined
-              }
+              onDragStart={isEditing ? handleStartDrag : undefined}
             />
 
             {isResizingThis ? (

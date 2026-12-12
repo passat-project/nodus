@@ -15,7 +15,7 @@ import { NodeLabel } from '@nodus/ui/components/node-label';
 
 import { useRegistries } from '../registries/api/registries-api.js';
 import { useCatalogSavedViews } from '../views/list-ext/saved-views-api.js';
-import { useProjectReportOptions } from './card-report-tab.js';
+import { useProjectReportOptions } from './use-project-report-options.js';
 import { CardTabSourceFields, useCardTabDraft } from './card-tab-source-fields.js';
 import { sourceTabIcon } from './card-tabs-model.js';
 
@@ -41,7 +41,10 @@ export function CardDefaultTabsEditor({
 }: CardDefaultTabsEditorProps) {
   const { data: registries = [] } = useRegistries();
   const { data: rawSavedViews = [] } = useCatalogSavedViews();
-  const { data: projectReports = [] } = useProjectReportOptions(hostKind === 'project');
+  const { data: projectReports = [] } = useProjectReportOptions({
+    enabled: hostKind === 'project',
+    section: 'templates',
+  });
   // В настройках типа закрепляем только общие списки: личные виды других
   // сотрудников сервер скроет по `ownerId !== actor.id` (#637).
   const sharedSavedViews = useMemo(

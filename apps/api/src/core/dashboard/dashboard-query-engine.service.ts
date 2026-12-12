@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import {
   DASHBOARD_METRIC_CATALOG,
@@ -194,7 +195,9 @@ export class DashboardQueryEngineService {
     }
 
     const sortedPerms = [...actor.permissions].sort().join(',');
-    const cacheKey = `${actor.id}:${sortedPerms}:${JSON.stringify(query)}`;
+    // Хэшируем query через SHA-256, чтобы длинные запросы не раздували RAM строками ключей Map (AppSec #1466).
+    const queryHash = createHash('sha256').update(JSON.stringify(query)).digest('hex');
+    const cacheKey = `${actor.id}:${sortedPerms}:${queryHash}`;
     const now = Date.now();
     const cached = this.widgetCache.get(cacheKey);
     if (cached && cached.expiresAt > now) {

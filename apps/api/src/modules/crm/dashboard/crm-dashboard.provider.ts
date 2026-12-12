@@ -18,7 +18,11 @@ import {
   executeBiBuilderQuery,
   executeBiDrilldown,
 } from '../../../core/lists/bi-query-executor.js';
-import { buildBiEntitySchema, type BiEntitySqlSpec } from '../../../core/lists/bi-query-sql.js';
+import {
+  buildBiEntitySchema,
+  runWithBiTimeout,
+  type BiEntitySqlSpec,
+} from '../../../core/lists/bi-query-sql.js';
 import type { DashboardSourceProvider } from '../../../core/ports/dashboard-source.port.js';
 import {
   LETTER_VISIBILITY_READER,
@@ -134,39 +138,50 @@ export class CrmDashboardProvider implements DashboardSourceProvider {
     actor: AuthUser,
     limit: number,
   ): Promise<{ id: string; name: string; cnt: number }[]> {
-    const usages = await this.prisma.$queryRaw<
-      { cp_id: string; cp_name: string; source_type: string; source_id: string }[]
-    >`
-      SELECT
-        cp."id"::text AS cp_id,
-        cp."short_name" AS cp_name,
-        u."source_type" AS source_type,
-        u."source_id"::text AS source_id
-      FROM "counterparties" cp
-      INNER JOIN "counterparty_usages" u ON u."counterparty_id" = cp."id"
-      WHERE cp."archived_at" IS NULL
-    `;
+    // Ограничиваем объём последних связей и держим жёсткий BI-таймаут 5с против OOM/перегруза пула.
+    const usages = await runWithBiTimeout(
+      this.prisma,
+      (tx) =>
+        tx.$queryRaw<{ cp_id: string; cp_name: string; source_kind: string; source_id: string }[]>`
+        SELECT
+          cp."id"::text AS cp_id,
+          cp."short_name" AS cp_name,
+          u."source_kind" AS source_kind,
+          u."source_id"::text AS source_id
+        FROM "counterparties" cp
+        INNER JOIN "counterparty_usages" u ON u."counterparty_id" = cp."id"
+        WHERE cp."archived_at" IS NULL
+        ORDER BY u."created_at" DESC
+        LIMIT 20000
+      `,
+    );
     if (usages.length === 0) return [];
 
-    const letterIds = usages.filter((u) => u.source_type === 'letter').map((u) => u.source_id);
-    const hasProjects = usages.some((u) => u.source_type === 'project');
+    const letterIds = [
+      ...new Set(usages.filter((u) => u.source_kind === 'letter').map((u) => u.source_id)),
+    ];
+    const hasProjects = usages.some((u) => u.source_kind === 'project');
 
-    const [visibleLetters, projectScope] = await Promise.all([
-      letterIds.length > 0 && this.letters
-        ? this.letters.visibleLetterIds(letterIds, actor)
-        : Promise.resolve<Set<string> | null>(null),
+    const visibleLetters = letterIds.length > 0 && this.letters ? new Set<string>() : null;
+    if (visibleLetters && this.letters) {
+      // Чанкуем по 5000 UUID, чтобы не превышать предел bind-параметров PostgreSQL.
+      for (let i = 0; i < letterIds.length; i += 5000) {
+        const vis = await this.letters.visibleLetterIds(letterIds.slice(i, i + 5000), actor);
+        for (const id of vis) visibleLetters.add(id);
+      }
+    }
+    const projectScope =
       hasProjects && this.projects
-        ? this.projects.viewScopeFor({ id: actor.id, permissions: actor.permissions })
-        : Promise.resolve(null),
-    ]);
+        ? await this.projects.viewScopeFor({ id: actor.id, permissions: actor.permissions })
+        : null;
     const hiddenProjects = new Set(projectScope?.hiddenProjectIds ?? []);
 
     const counts = new Map<string, { id: string; name: string; cnt: number }>();
     for (const u of usages) {
-      if (u.source_type === 'letter') {
+      if (u.source_kind === 'letter') {
         // Fail-closed: без read-порта видимости писем или для скрытого письма не считаем связь.
         if (!visibleLetters || !visibleLetters.has(u.source_id)) continue;
-      } else if (u.source_type === 'project') {
+      } else if (u.source_kind === 'project') {
         if (!projectScope || hiddenProjects.has(u.source_id)) continue;
       }
       const prev = counts.get(u.cp_id);

@@ -43,7 +43,7 @@ function makeProvider(options?: { enabled?: boolean; usages?: unknown[]; txRows?
     $executeRawUnsafe: vi.fn().mockResolvedValue(0),
     $queryRaw: vi.fn().mockImplementation((first: unknown, ...rest: unknown[]) => {
       txQueries.push(captureRaw(first, ...rest));
-      return Promise.resolve(options?.txRows ?? [{ val: 2, currencies: 0 }]);
+      return Promise.resolve(options?.usages ?? options?.txRows ?? [{ val: 2, currencies: 0 }]);
     }),
   };
   const prisma = {
@@ -98,10 +98,10 @@ describe('CrmDashboardProvider (#1466)', () => {
 
   it('исключает скрытое письмо и секретный проект у пользователя А и показывает у пользователя Б (chart + leaderboard)', async () => {
     const usages = [
-      { cp_id: CP_1, cp_name: 'ООО СтройПроект', source_type: 'letter', source_id: L_OPEN },
-      { cp_id: CP_1, cp_name: 'ООО СтройПроект', source_type: 'letter', source_id: L_CONF },
-      { cp_id: CP_1, cp_name: 'ООО СтройПроект', source_type: 'project', source_id: P_OPEN },
-      { cp_id: CP_1, cp_name: 'ООО СтройПроект', source_type: 'project', source_id: P_SECRET },
+      { cp_id: CP_1, cp_name: 'ООО СтройПроект', source_kind: 'letter', source_id: L_OPEN },
+      { cp_id: CP_1, cp_name: 'ООО СтройПроект', source_kind: 'letter', source_id: L_CONF },
+      { cp_id: CP_1, cp_name: 'ООО СтройПроект', source_kind: 'project', source_id: P_OPEN },
+      { cp_id: CP_1, cp_name: 'ООО СтройПроект', source_kind: 'project', source_id: P_SECRET },
     ];
     const { provider } = makeProvider({ usages });
 

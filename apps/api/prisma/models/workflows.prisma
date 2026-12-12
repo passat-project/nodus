@@ -415,6 +415,8 @@ model TransitionRecord {
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
   @@index([entityKind, entityId, createdAt(sort: Desc)])
+  /// Покрывающий индекс для BI-выборок переходов и SLA по окну дат (#1466).
+  @@index([entityKind, createdAt(sort: Desc)])
   @@index([entityKind, entityId, actorId, createdAt(sort: Desc), id(sort: Desc)], map: "transition_records_decided_idx")
   /// FK-индекс действия (#633): миграция `20261125140000_workflow_actions`
   /// его создавала, схема не декларировала — дрейф `migrate diff` (#952 P0).

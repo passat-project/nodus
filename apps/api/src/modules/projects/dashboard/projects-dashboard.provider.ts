@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   Permission,
   type AuthUser,
@@ -17,6 +17,11 @@ import { PrismaService } from '../../../core/database/prisma.service.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import { computeDeltaPercent, resolvePeriodBounds } from '../../../core/ports/dashboard-period.js';
 import type { DashboardSourceProvider } from '../../../core/ports/dashboard-source.port.js';
+import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../../workflows/ports/process-catalog-reader.port.js';
+import { FolderIndicatorHydratorService } from '../indicators/folder-indicator-hydrator.service.js';
 import { ProjectsRepository } from '../projects.repository.js';
 import {
   buildProjectsRbacSql,
@@ -46,6 +51,10 @@ export class ProjectsDashboardProvider implements DashboardSourceProvider {
     private readonly prisma: PrismaService,
     private readonly flags: FeatureFlagService,
     private readonly projectsRepo: ProjectsRepository,
+    @Optional() private readonly indicatorHydrator?: FolderIndicatorHydratorService,
+    @Optional()
+    @Inject(PROCESS_CATALOG_READER)
+    private readonly processCatalog?: ProcessCatalogReader,
   ) {}
 
   async isAvailable(): Promise<boolean> {
@@ -97,7 +106,14 @@ export class ProjectsDashboardProvider implements DashboardSourceProvider {
         ? []
         : await this.projectsRepo.participantProjectIds(actor.id);
       const rbacSql = buildProjectsRbacSql(actor, myIds, query.scopeContext);
-      return executeFoldersIssuedRatio(this.prisma, rbacSql, actor.id, generatedAt);
+      return executeFoldersIssuedRatio(
+        this.prisma,
+        rbacSql,
+        actor,
+        generatedAt,
+        this.indicatorHydrator,
+        this.processCatalog,
+      );
     }
 
     if (query.kind === 'kpi') {
@@ -294,7 +310,7 @@ export class ProjectsDashboardProvider implements DashboardSourceProvider {
     const myIds = actor.permissions.includes(Permission.PROJECT_VIEW_SECRET)
       ? []
       : await this.projectsRepo.participantProjectIds(actor.id);
-    return executeProjectsBuilder(this.prisma, query, actor, myIds);
+    return executeProjectsBuilder(this.prisma, query, actor, myIds, this.indicatorHydrator);
   }
 
   /** Drill-down («Показать записи») по проектам строго поверх RLS. */
@@ -303,12 +319,12 @@ export class ProjectsDashboardProvider implements DashboardSourceProvider {
     const myIds = actor.permissions.includes(Permission.PROJECT_VIEW_SECRET)
       ? []
       : await this.projectsRepo.participantProjectIds(actor.id);
-    return executeProjectsDrilldown(this.prisma, body, actor, myIds);
+    return executeProjectsDrilldown(this.prisma, body, actor, myIds, this.indicatorHydrator);
   }
 
   /** Схема сущностей `projects` и `folders` для конструктора. */
-  async describeSchema(): Promise<BiBuilderEntitySchemaMeta[]> {
+  async describeSchema(actor: AuthUser): Promise<BiBuilderEntitySchemaMeta[]> {
     if (!(await this.isAvailable())) return [];
-    return describeProjectsSchemas(this.prisma);
+    return describeProjectsSchemas(this.prisma, actor, this.indicatorHydrator);
   }
 }

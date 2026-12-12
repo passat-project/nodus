@@ -119,7 +119,7 @@ export function defaultProjectReportDocument(): DashboardDocumentV2 {
               where: [],
               sortBy: 'value_desc',
               limit: 10,
-              columns: ['title', 'stage', 'assignee', 'deadline'],
+              columns: ['title', 'status', 'assignee', 'deadline'],
             },
             period: 'all',
             limit: 10,

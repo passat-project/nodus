@@ -39,7 +39,8 @@ interface WidgetFrameProps {
   onSelect: (id: string) => void;
   onDuplicate: (id: string) => void;
   onRemove: (id: string) => void;
-  onDragHandlePointerDown?: (event: React.PointerEvent<HTMLElement>) => void;
+  /** Стабильный обработчик старта перетаскивания (сохраняет `React.memo(WidgetFrame)` при 60 FPS drag). */
+  onDragStart?: (widgetId: string, event: React.PointerEvent<HTMLElement>) => void;
 }
 
 /**
@@ -58,10 +59,19 @@ export const WidgetFrame = memo(function WidgetFrame({
   onSelect,
   onDuplicate,
   onRemove,
-  onDragHandlePointerDown,
+  onDragStart,
 }: WidgetFrameProps) {
   const runtime = useDashboardRuntime();
   const exportPngRef = useRef<(() => void) | null>(null);
+  const handleRegisterExportPng = useCallback((fn: (() => void) | null) => {
+    exportPngRef.current = fn;
+  }, []);
+  const handleDragPointerDown = useCallback(
+    (event: React.PointerEvent<HTMLElement>) => {
+      onDragStart?.(widget.id, event);
+    },
+    [onDragStart, widget.id],
+  );
   const effectiveFilters = isEditing
     ? undefined
     : resolveWidgetFilters(widget, crossFilters, runtime.globalFilterValues);
@@ -142,9 +152,7 @@ export const WidgetFrame = memo(function WidgetFrame({
           crossFilters={crossFilters}
           onToggleCrossFilter={onToggleCrossFilter}
           onDrilldownPoint={supportsDrilldown ? triggerDrilldown : undefined}
-          onRegisterExportPng={(fn) => {
-            exportPngRef.current = fn;
-          }}
+          onRegisterExportPng={handleRegisterExportPng}
         />
       );
     }
@@ -232,10 +240,17 @@ export const WidgetFrame = memo(function WidgetFrame({
         hasViewMenu={hasViewMenu}
         supportsDrilldown={supportsDrilldown}
         hasExportXlsx={Boolean(runtime.exportXlsx && body)}
-        onDragHandlePointerDown={onDragHandlePointerDown}
+        onDragHandlePointerDown={onDragStart ? handleDragPointerDown : undefined}
         onDrilldown={() => triggerDrilldown()}
         onExportPng={() => exportPngRef.current?.()}
-        onExportXlsx={() => void runtime.exportXlsx?.(widget.id)}
+        onExportXlsx={() =>
+          void runtime.exportXlsx?.({
+            widgetId: widget.id,
+            period: globalPeriod,
+            customRange: runtime.customRange,
+            filters: effectiveFilters,
+          })
+        }
       />
 
       <div className="min-h-0 flex-1 overflow-hidden">

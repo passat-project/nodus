@@ -106,19 +106,14 @@ describe('ProjectsDashboardBuilder (#1466)', () => {
   });
 
   it('executeFoldersIssuedRatio фильтрует конфиденциальные задачи по t."confidential" = false и actorId', async () => {
-    const { prisma, rawQueries } = makePrismaSpy({ rawRows: [{ total: 4, issued: 3 }] });
+    const { prisma, txQueries } = makePrismaSpy({ txRows: [{ total: 4, issued: 3 }] });
     const rbac = buildProjectsRbacSql(REGULAR_USER, []);
-    const res = await executeFoldersIssuedRatio(
-      prisma,
-      rbac,
-      REGULAR_USER.id,
-      '2026-12-12T00:00:00Z',
-    );
+    const res = await executeFoldersIssuedRatio(prisma, rbac, REGULAR_USER, '2026-12-12T00:00:00Z');
 
     expect(res.status).toBe('ok');
     expect(res.data).toMatchObject({ kind: 'kpi', value: 75, unit: '%', hint: 'Выдано 3 из 4' });
-    expect(rawQueries[0]?.sql).toContain(`t."confidential" = false`);
-    expect(rawQueries[0]?.values).toContain(REGULAR_USER.id);
+    expect(txQueries[0]?.sql).toContain(`t."confidential" = false`);
+    expect(txQueries[0]?.values).toContain(REGULAR_USER.id);
   });
 
   it('executeProjectsBuilder поддерживает projects и folders с разным RBAC для 2 пользователей', async () => {
@@ -200,9 +195,14 @@ describe('ProjectsDashboardBuilder (#1466)', () => {
     expect(txQueries[0]?.sql).toContain('p."portfolio_id"::text =');
   });
 
-  it('describeProjectsSchemas возвращает projects и folders с ind.<id> и ancestor.<kindId>', async () => {
+  it('describeProjectsSchemas возвращает projects и folders с ind.<id> (по правам hydrator) и ancestor.<kindId>', async () => {
     const { prisma } = makePrismaSpy();
-    const schemas = await describeProjectsSchemas(prisma);
+    // Без actor/hydrator показатели скрываются fail-closed (I8).
+    const hiddenSchemas = await describeProjectsSchemas(prisma);
+    expect(hiddenSchemas[1]?.fields.map((f) => f.key)).not.toContain(`ind.${IND_ID}`);
+
+    const hydrator = { hiddenIndicatorIds: vi.fn().mockResolvedValue(new Set<string>()) };
+    const schemas = await describeProjectsSchemas(prisma, REGULAR_USER, hydrator as never);
     expect(schemas.map((s) => s.entity)).toEqual(['projects', 'folders']);
 
     const projectKeys = schemas[0]?.fields.map((f) => f.key) ?? [];

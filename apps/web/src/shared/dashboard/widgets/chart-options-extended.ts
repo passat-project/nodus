@@ -1,4 +1,4 @@
-import type { ChartPoint, ChartSeries, ChartTone } from '@nodus/contracts';
+import { ui, type ChartPoint, type ChartSeries, type ChartTone } from '@nodus/contracts';
 import type { ECBasicOption } from 'echarts/types/dist/shared';
 
 import { chartToneIndex } from './chart-options-advanced.js';
@@ -121,7 +121,7 @@ export function buildMultiSeriesChartOption(
       : [
           {
             key: 'primary',
-            label: 'Факт',
+            label: ui.reports.labels.chartActual,
             values: points.map((p) => p.value),
             tone,
             renderAs: 'bar',
@@ -130,7 +130,7 @@ export function buildMultiSeriesChartOption(
             ? [
                 {
                   key: 'secondary',
-                  label: 'План',
+                  label: ui.reports.labels.chartPlan,
                   values: points.map((p) => p.secondaryValue ?? 0),
                   tone: 'chart-2' as ChartTone,
                   renderAs: chartType === 'combo' ? ('line' as const) : ('bar' as const),

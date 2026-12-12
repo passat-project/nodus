@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FilePlus2, Sparkles } from 'lucide-react';
 import {
   ui,
@@ -64,16 +64,31 @@ export function ReportCreateDialog({
   const [folderId, setFolderId] = useState<string | null>(initialFolderId);
   const [visibleToAll, setVisibleToAll] = useState(true);
 
+  const wasOpenRef = useRef(false);
+  const titleDirtyRef = useRef(false);
   useEffect(() => {
-    if (!open) return;
+    const justOpened = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!justOpened) return;
+    titleDirtyRef.current = false;
     setFolderId(initialFolderId);
     setSourceTemplateId(initialTemplateId);
     const tpl = initialTemplateId ? templates.find((t) => t.id === initialTemplateId) : null;
-    setTitle(tpl ? `${tpl.title} (копия)` : '');
+    setTitle(tpl ? `${tpl.title} ${ui.reports.labels.copySuffix}` : '');
     setDescription(tpl?.description ?? '');
     setScopeKind(tpl?.scopeKind ?? 'company');
     setVisibleToAll(true);
-  }, [initialFolderId, initialTemplateId, open, templates]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- первичная инициализация строго при открытии
+  }, [open, initialFolderId, initialTemplateId]);
+
+  useEffect(() => {
+    if (!open || !initialTemplateId || titleDirtyRef.current) return;
+    const tpl = templates.find((t) => t.id === initialTemplateId);
+    if (!tpl) return;
+    setTitle((prev) => (prev ? prev : `${tpl.title} ${ui.reports.labels.copySuffix}`));
+    setDescription((prev) => (prev ? prev : (tpl.description ?? '')));
+    setScopeKind(tpl.scopeKind);
+  }, [initialTemplateId, open, templates]);
 
   const trimmedTitle = title.trim();
 
@@ -170,7 +185,10 @@ export function ReportCreateDialog({
                 value={title}
                 maxLength={120}
                 autoFocus
-                onChange={(e) => setTitle(e.target.value)}
+                onChange={(e) => {
+                  titleDirtyRef.current = true;
+                  setTitle(e.target.value);
+                }}
               />
             </div>
 

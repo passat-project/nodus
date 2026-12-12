@@ -1,4 +1,4 @@
-import type { ChartHeatmap, ChartPoint, ChartTone } from '@nodus/contracts';
+import { ui, type ChartHeatmap, type ChartPoint, type ChartTone } from '@nodus/contracts';
 import type { ECBasicOption } from 'echarts/types/dist/shared';
 
 import type { EChartsThemePalette } from './echarts-canvas.js';
@@ -51,7 +51,7 @@ export function buildAdvancedChartOption(
       tooltip: {
         ...baseTooltip,
         formatter: () =>
-          `<div style="font-weight:600">${escapeChartHtml(first?.label ?? 'Показатель')}</div><div>${valueFormatter.format(currentVal)}${escapeChartHtml(unit)}</div>`,
+          `<div style="font-weight:600">${escapeChartHtml(first?.label ?? ui.reports.labels.chartMetric)}</div><div>${valueFormatter.format(currentVal)}${escapeChartHtml(unit)}</div>`,
       },
       series: [
         {
@@ -136,7 +136,7 @@ export function buildAdvancedChartOption(
   if (chartType === 'heatmap') {
     const hm = ctx.heatmap;
     const xLabels = hm?.xLabels ?? points.map((p) => p.label);
-    const yLabels = hm?.yLabels ?? ['Значение'];
+    const yLabels = hm?.yLabels ?? [ui.reports.labels.chartValue];
     const cells = hm?.cells ?? points.map((p, idx): [number, number, number] => [idx, 0, p.value]);
     const maxVal = Math.max(1, ...cells.map((c) => c[2]));
     return {

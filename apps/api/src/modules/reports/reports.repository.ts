@@ -34,6 +34,11 @@ export class ReportsRepository {
     return rows[0] ?? null;
   }
 
+  /** Единый advisory-лок медиа Главной (совпадает с `HomeDashboardRepository.lockHomeMedia`, DATA #1466). */
+  async lockHomeMedia(tx: TransactionClient, scopeId = 'default'): Promise<void> {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`home:media:${scopeId}`}))`;
+  }
+
   /** Блокирует строку документа `dashboards(scope='report', scope_id=reportId)` (`FOR UPDATE`). */
   async lockDashboard(
     tx: TransactionClient,
@@ -122,11 +127,26 @@ export class ReportsRepository {
     return rows.map((r) => r.fileId);
   }
 
-  listReports(where: Prisma.ReportWhereInput, tx?: TransactionClient): Promise<ReportRecord[]> {
+  /** Батчевая выборка отчётов по набору UUID (без N+1 в контрибьюторе файлов и пикерах). */
+  findReportsByIds(ids: readonly string[], tx?: TransactionClient): Promise<ReportRecord[]> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return Promise.resolve([]);
+    return (tx ?? this.prisma).report.findMany({
+      where: { id: { in: unique } },
+      include: { shares: true },
+    });
+  }
+
+  listReports(
+    where: Prisma.ReportWhereInput,
+    tx?: TransactionClient,
+    take = 500,
+  ): Promise<ReportRecord[]> {
     return (tx ?? this.prisma).report.findMany({
       where,
       include: { shares: true },
       orderBy: [{ isSystem: 'desc' }, { updatedAt: 'desc' }],
+      take,
     });
   }
 

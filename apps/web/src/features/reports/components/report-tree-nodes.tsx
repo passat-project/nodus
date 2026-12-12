@@ -115,23 +115,25 @@ export function ReportTreeRow({
               {ui.reports.tree.duplicate}
             </DropdownMenuItem>
             {report.canEdit ? (
+              <DropdownMenuItem onSelect={() => actions.onRenameReport(report)}>
+                <Pencil className="mr-2 size-4" />
+                {ui.reports.tree.rename}
+              </DropdownMenuItem>
+            ) : null}
+            {report.canShare && actions.section !== 'templates' ? (
+              <DropdownMenuItem onSelect={() => actions.onShareReport(report)}>
+                <Share2 className="mr-2 size-4" />
+                {ui.reports.tree.share}
+              </DropdownMenuItem>
+            ) : null}
+            {report.canEdit && report.folderId ? (
+              <DropdownMenuItem onSelect={() => actions.onMoveReportToFolder(report, null)}>
+                <Folder className="mr-2 size-4" />
+                {ui.reports.tree.moveToRoot}
+              </DropdownMenuItem>
+            ) : null}
+            {report.canDelete ? (
               <>
-                <DropdownMenuItem onSelect={() => actions.onRenameReport(report)}>
-                  <Pencil className="mr-2 size-4" />
-                  {ui.reports.tree.rename}
-                </DropdownMenuItem>
-                {actions.section !== 'templates' ? (
-                  <DropdownMenuItem onSelect={() => actions.onShareReport(report)}>
-                    <Share2 className="mr-2 size-4" />
-                    {ui.reports.tree.share}
-                  </DropdownMenuItem>
-                ) : null}
-                {report.folderId ? (
-                  <DropdownMenuItem onSelect={() => actions.onMoveReportToFolder(report, null)}>
-                    <Folder className="mr-2 size-4" />
-                    {ui.reports.tree.moveToRoot}
-                  </DropdownMenuItem>
-                ) : null}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   onSelect={() => actions.onDeleteReport(report)}

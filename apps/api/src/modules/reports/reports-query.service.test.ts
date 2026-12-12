@@ -95,10 +95,8 @@ describe('ReportsQueryService: дерево, списки, scopeContext, drilldo
           sortOrder: 0,
         },
       ]),
-      listReports: vi
-        .fn()
-        .mockResolvedValueOnce([ownPersonal, sharedPersonal])
-        .mockResolvedValueOnce([sharedPersonal]),
+      listReports: vi.fn().mockResolvedValue([ownPersonal, sharedPersonal]),
+      findReportsByIds: vi.fn().mockResolvedValue([sharedPersonal]),
     } as unknown as ReportsRepository;
     const access = new ReportsAccessService(roles as never, org as never);
     const folders = {

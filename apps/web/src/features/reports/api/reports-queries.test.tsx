@@ -122,8 +122,11 @@ describe('reports-queries', () => {
     await createRep.result.current.mutateAsync({ title: 'A', section: 'personal' } as never);
     const updateMeta = renderHook(() => useUpdateReportMeta(), { wrapper });
     await updateMeta.result.current.mutateAsync({ id: 'r1', body: { title: 'B' } });
-    const saveDoc = renderHook(() => useSaveReportDocument('r1'), { wrapper });
-    await saveDoc.result.current.mutateAsync({ expectedRevision: 1, document: {} } as never);
+    const saveDoc = renderHook(() => useSaveReportDocument(), { wrapper });
+    await saveDoc.result.current.mutateAsync({
+      id: 'r1',
+      body: { expectedRevision: 1, document: {} } as never,
+    });
     const delRep = renderHook(() => useDeleteReport(), { wrapper });
     await delRep.result.current.mutateAsync('r1');
     const createFld = renderHook(() => useCreateReportFolder(), { wrapper });
@@ -132,8 +135,8 @@ describe('reports-queries', () => {
     await updateFld.result.current.mutateAsync({ id: 'f1', body: { name: 'F2' } });
     const delFld = renderHook(() => useDeleteReportFolder(), { wrapper });
     await delFld.result.current.mutateAsync('f1');
-    const updShares = renderHook(() => useUpdateReportShares('r1'), { wrapper });
-    await updShares.result.current.mutateAsync({ rules: [] });
+    const updShares = renderHook(() => useUpdateReportShares(), { wrapper });
+    await updShares.result.current.mutateAsync({ id: 'r1', body: { rules: [] } });
     const fav = renderHook(() => useToggleReportFavorite(), { wrapper });
     await fav.result.current.mutateAsync({ id: 'r1', isFavorite: true });
 

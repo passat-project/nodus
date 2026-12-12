@@ -218,7 +218,10 @@ export async function routeEnvelope(
     if (typeof payload.revision === 'number') safePayload.revision = payload.revision;
     const safeEnvelope: RealtimeEnvelope = { ...envelope, payload: safePayload };
     if (payload.realtimeBroadcast === true) {
-      io.to(PRESENCE_ROOM).emit(envelope.type, safeEnvelope);
+      // При широковещательной рассылке в presence обезличиваем envelope: убираем actorId (SEC #1466).
+      const anonEnvelope: RealtimeEnvelope = { ...safeEnvelope };
+      delete (anonEnvelope as Partial<RealtimeEnvelope>).actorId;
+      io.to(PRESENCE_ROOM).emit(envelope.type, anonEnvelope);
     } else {
       emitToUsers(io, safeEnvelope, memberIdsOf(payload.audience));
     }

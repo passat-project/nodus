@@ -109,6 +109,7 @@ export function ProjectCardTabDialogs({
           currentCount={customCount}
           onlySources={['report']}
           title={ui.cardSourceTabs.addReportTab}
+          canCreateProjectReport={canManage}
           onAdd={(tab) => onAddCustomTab(tab, addReportGroup)}
         />
       ) : null}

@@ -19,7 +19,10 @@ import {
   extractDashboardMediaFileIds,
   sanitizeDashboardImage,
 } from '../../core/dashboard/dashboard-media.helper.js';
-import { TransactionRunner } from '../../core/database/transaction-runner.js';
+import {
+  TransactionRunner,
+  type TransactionClient,
+} from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { FILE_STORAGE, type FileStorage } from '../../core/ports/file-storage.port.js';
 import {
@@ -33,16 +36,16 @@ import {
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import { ReportsAccessService, type ReportEffectiveAccess } from './reports-access.service.js';
 import {
+  buildReportRealtimeRouting,
+  type ReportRealtimeRouting,
+} from './reports-realtime.helper.js';
+import {
   ReportsRepository,
   type ReportRecord,
   type ReportShareRecord,
 } from './reports.repository.js';
 
-/** Результат маршрутизации realtime-события отчёта в `apps/gateway`. */
-export interface ReportRealtimeRouting {
-  readonly realtimeBroadcast?: true;
-  readonly audience?: string[];
-}
+export type { ReportRealtimeRouting };
 
 /**
  * Вспомогательный сервис модуля «Отчёты» (#1466):
@@ -159,44 +162,22 @@ export class ReportsMediaService {
   }
 
   /**
-   * Вычисляет маршрутизацию realtime-события для отчёта (I8/I9):
-   * - `templates` и `shared` с `all`/ролью/отделом → `realtimeBroadcast: true`;
-   * - `personal` НИКОГДА не уходит в broadcast: собирает точную адресную `audience`
-   *   (владелец + прямые user-shares + сотрудники расшаренных отделов + активные при `all`).
+   * Вычисляет маршрутизацию realtime-события отчёта в рамках `tx` (без утечки ограниченных
+   * общих и личных отчётов в `PRESENCE_ROOM`, SEC/DATA #1466).
    */
-  async buildRealtimeRouting(
+  buildRealtimeRouting(
     report: ReportRecord,
     actorId: string,
     extraUserIds: readonly string[] = [],
+    tx?: TransactionClient,
+    extraShares?: readonly ReportShareRecord[],
   ): Promise<ReportRealtimeRouting> {
-    if (report.section === 'templates') {
-      return { realtimeBroadcast: true };
-    }
-    const hasAll = report.shares.some((s) => s.subjectKind === 'all');
-    const hasGroupShare = report.shares.some(
-      (s) => s.subjectKind === 'role' || s.subjectKind === 'department',
+    return buildReportRealtimeRouting(
+      report,
+      actorId,
+      { roles: this.roles, profiles: this.profiles },
+      { extraUserIds, extraShares, tx },
     );
-    if (report.section === 'shared' && (hasAll || hasGroupShare)) {
-      return { realtimeBroadcast: true };
-    }
-    const audience = new Set<string>([actorId, ...extraUserIds]);
-    if (report.ownerId) audience.add(report.ownerId);
-    for (const share of report.shares) {
-      if (share.subjectKind === 'user' && share.subjectId) {
-        audience.add(share.subjectId);
-      } else if (
-        share.subjectKind === 'department' &&
-        share.subjectId &&
-        this.profiles.findIdsByDepartment
-      ) {
-        const members = await this.profiles.findIdsByDepartment(share.subjectId);
-        for (const uid of members) audience.add(uid);
-      } else if (share.subjectKind === 'all' && this.profiles.listActiveIds) {
-        const allActive = await this.profiles.listActiveIds();
-        for (const uid of allActive) audience.add(uid);
-      }
-    }
-    return { audience: [...audience] };
   }
 
   /** Преобразует запись БД в краткий DTO `ReportSummary`. */
@@ -264,17 +245,23 @@ export class ReportsMediaService {
     return out;
   }
 
-  /** Подготавливает стартовый документ v2 и источник медиа-файлов при создании отчёта. */
-  async resolveInitialDocument(
+  /** Подготавливает стартовый документ v2 внутри `tx` (после взятия лока источника — без гонки ref-counting). */
+  async loadDocumentForClone(
+    source: { scope: 'home' | 'report'; ownerId: string },
+    tx: TransactionClient,
+  ): Promise<DashboardDocumentV2> {
+    const dash = await this.repo.findDashboard(source.scope, source.ownerId, tx);
+    const parsed = dash ? dashboardDocumentSchema.safeParse(dash.document) : null;
+    if (parsed && parsed.success) return normalizeDashboardDocument(parsed.data);
+    return source.scope === 'home' ? defaultHomeDashboardDocument() : createEmptyReportDocument();
+  }
+
+  /** Проверяет видимость источника копирования до транзакции и возвращает дескриптор клонирования. */
+  async resolveCloneSource(
     sourceReportId: string | undefined,
     copyFromHome: boolean | undefined,
     subjects: Awaited<ReturnType<ReportsAccessService['resolveSubjects']>>,
-  ): Promise<{
-    document: DashboardDocumentV2;
-    cloneSource: { scope: 'home' | 'report'; ownerId: string } | null;
-  }> {
-    let document: DashboardDocumentV2 = createEmptyReportDocument();
-    let cloneSource: { scope: 'home' | 'report'; ownerId: string } | null = null;
+  ): Promise<{ scope: 'home' | 'report'; ownerId: string } | null> {
     if (sourceReportId) {
       const source = await this.repo.findReportById(sourceReportId);
       if (!source) {
@@ -286,21 +273,10 @@ export class ReportsMediaService {
         );
       }
       this.access.assertCanView(await this.access.resolveAccess(source, subjects));
-      const srcDash = await this.repo.findDashboard('report', source.id);
-      const parsed = srcDash ? dashboardDocumentSchema.safeParse(srcDash.document) : null;
-      if (parsed && parsed.success) document = normalizeDashboardDocument(parsed.data);
-      cloneSource = { scope: 'report', ownerId: source.id };
-    } else if (copyFromHome) {
-      const homeDash = await this.repo.findDashboard('home', 'default');
-      const parsed = homeDash ? dashboardDocumentSchema.safeParse(homeDash.document) : null;
-      // Если Главная ещё ни разу не сохранялась в БД — копируем дефолтный системный пресет Главной.
-      document =
-        parsed && parsed.success
-          ? normalizeDashboardDocument(parsed.data)
-          : defaultHomeDashboardDocument();
-      cloneSource = { scope: 'home', ownerId: 'default' };
+      return { scope: 'report', ownerId: source.id };
     }
-    return { document, cloneSource };
+    if (copyFromHome) return { scope: 'home', ownerId: 'default' };
+    return null;
   }
 
   /** Проверяет, что папка принадлежит той же секции и владельцу (иначе 404). */

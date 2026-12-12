@@ -184,7 +184,7 @@ export function WidgetInspectorMedia({
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+            accept="image/png,image/jpeg,image/webp,image/gif"
             multiple
             className="hidden"
             onChange={(e) => void handleUploadFiles(e.target.files)}
@@ -231,6 +231,14 @@ export function WidgetInspectorMedia({
                 value={item.caption ?? ''}
                 placeholder={ui.reports.media.captionLabel}
                 onChange={(e) => updateItem(item.id, { caption: e.target.value || undefined })}
+                className="h-8 text-xs"
+              />
+              <Input
+                value={item.linkTo ?? ''}
+                placeholder={ui.reports.media.linkToLabel}
+                onChange={(e) =>
+                  updateItem(item.id, { linkTo: e.target.value.trim() || undefined })
+                }
                 className="h-8 text-xs"
               />
               {item.source === 'url' ? (

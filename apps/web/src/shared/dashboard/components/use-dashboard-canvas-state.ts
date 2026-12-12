@@ -4,9 +4,11 @@ import {
   ErrorCode,
   getDashboardWidgets,
   ui,
+  type DashboardCrossFilters,
   type DashboardCustomRange,
   type DashboardDocument,
   type DashboardDocumentV2,
+  type DashboardGlobalFilterConfig,
   type DashboardPeriod,
   type DashboardWidthMode,
 } from '@nodus/contracts';
@@ -32,7 +34,11 @@ interface UseDashboardCanvasStateParams {
   revision: number;
   canEdit: boolean;
   autoEnterEdit: boolean;
-  runtime: Omit<DashboardRuntimeContextValue, 'customRange' | 'onOpenDrilldown'>;
+  toastContext?: 'home' | 'report';
+  runtime: Omit<
+    DashboardRuntimeContextValue,
+    'customRange' | 'globalFilterValues' | 'onOpenDrilldown'
+  >;
   onSaveDocument?: (params: {
     expectedRevision: number;
     document: DashboardDocumentV2;
@@ -42,7 +48,7 @@ interface UseDashboardCanvasStateParams {
 
 /**
  * Управляет состоянием BI-полотна: режимом редактирования, фильтрами периода,
- * кросс-фильтрами, шириной контейнера, сохранением ревизий и обработкой конфликтов.
+ * глобальными фильтрами шапки, кросс-фильтрами, шириной контейнера и сохранением ревизий.
  */
 export function useDashboardCanvasState({
   resetKey,
@@ -50,6 +56,7 @@ export function useDashboardCanvasState({
   revision,
   canEdit,
   autoEnterEdit,
+  toastContext = 'report',
   runtime,
   onSaveDocument,
   onResetDocument,
@@ -62,6 +69,7 @@ export function useDashboardCanvasState({
   const [customRange, setCustomRange] = useState<DashboardCustomRange | undefined>(
     normalizedDoc.defaults.customRange,
   );
+  const [globalFilterValues, setGlobalFilterValues] = useState<DashboardCrossFilters>({});
   const [crossFilters, setCrossFilters] = useState<ActiveCrossFilter[]>([]);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
@@ -81,6 +89,7 @@ export function useDashboardCanvasState({
       editor.cancelEdit();
       setPeriodOverride(null);
       setCustomRange(normalizedDoc.defaults.customRange);
+      setGlobalFilterValues({});
       setCrossFilters([]);
       setDrilldown(null);
     }
@@ -122,9 +131,29 @@ export function useDashboardCanvasState({
     [editor, setWidthOverride],
   );
 
+  const handleGlobalFilterChange = useCallback(
+    (dimension: DashboardGlobalFilterConfig['dimension'], value: string | undefined) => {
+      setGlobalFilterValues((prev) => {
+        const next: Record<string, unknown> = { ...prev };
+        if (value === undefined) {
+          delete next[dimension];
+        } else {
+          next[dimension] = value;
+        }
+        return next as DashboardCrossFilters;
+      });
+    },
+    [],
+  );
+
   const handleToggleCrossFilter = useCallback((next: ActiveCrossFilter, multiSelect: boolean) => {
     setCrossFilters((prev) => toggleCrossFilters(prev, next, multiSelect));
   }, []);
+
+  const savedToastText =
+    toastContext === 'home' ? ui.home.dashboard.savedToast : ui.reports.labels.savedToast;
+  const saveErrorText =
+    toastContext === 'home' ? ui.home.dashboard.saveError : ui.reports.labels.saveErrorToast;
 
   const handleSave = async () => {
     if (!editor.draft || !onSaveDocument) return;
@@ -135,7 +164,7 @@ export function useDashboardCanvasState({
         document: editor.draft,
       });
       editor.finishEdit(saved.revision);
-      toast.success(ui.home.dashboard.savedToast);
+      toast.success(savedToastText);
     } catch (error) {
       if (
         error instanceof ApiError &&
@@ -145,7 +174,7 @@ export function useDashboardCanvasState({
         setConflictOpen(true);
         return;
       }
-      toast.error(error instanceof ApiError ? error.message : ui.home.dashboard.saveError);
+      toast.error(error instanceof ApiError ? error.message : saveErrorText);
     } finally {
       setSaving(false);
     }
@@ -160,19 +189,31 @@ export function useDashboardCanvasState({
       editor.finishEdit(reset.revision);
       toast.success(ui.home.dashboard.resetToast);
     } catch (error) {
-      toast.error(error instanceof ApiError ? error.message : ui.home.dashboard.saveError);
+      toast.error(error instanceof ApiError ? error.message : saveErrorText);
     } finally {
       setResetPending(false);
     }
   };
 
+  const mergedExportFilters = useMemo<DashboardCrossFilters | undefined>(() => {
+    const merged: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(globalFilterValues)) {
+      if (val !== undefined && val !== '') merged[key] = val;
+    }
+    for (const filter of crossFilters) {
+      if (filter.dimension !== 'customField') merged[filter.dimension] = filter.value;
+    }
+    return Object.keys(merged).length > 0 ? (merged as DashboardCrossFilters) : undefined;
+  }, [crossFilters, globalFilterValues]);
+
   const fullRuntime = useMemo<DashboardRuntimeContextValue>(
     () => ({
       ...runtime,
       customRange,
+      globalFilterValues,
       onOpenDrilldown: runtime.drilldownWidget ? (req) => setDrilldown(req) : undefined,
     }),
-    [customRange, runtime],
+    [customRange, globalFilterValues, runtime],
   );
 
   const rightPanelOpen = Boolean(
@@ -205,7 +246,14 @@ export function useDashboardCanvasState({
     onRedo: editor.redo,
     onCancel: editor.cancelEdit,
     onSave: () => void handleSave(),
-    onExportExcel: runtime.exportXlsx ? () => void runtime.exportXlsx?.() : undefined,
+    onExportExcel: runtime.exportXlsx
+      ? () =>
+          void runtime.exportXlsx?.({
+            period: globalPeriod,
+            customRange: globalPeriod === 'custom' ? customRange : undefined,
+            filters: mergedExportFilters,
+          })
+      : undefined,
     onPrint: () => window.print(),
   };
 
@@ -218,6 +266,8 @@ export function useDashboardCanvasState({
     customRange,
     setCustomRange,
     setPeriodOverride,
+    globalFilterValues,
+    handleGlobalFilterChange,
     crossFilters,
     setCrossFilters,
     catalogOpen,

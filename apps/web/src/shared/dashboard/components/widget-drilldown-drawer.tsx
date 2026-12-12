@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, RefreshCw, X } from 'lucide-react';
 import { useNavigate } from '@tanstack/react-router';
@@ -26,6 +27,16 @@ export function WidgetDrilldownDrawer({ request, onClose }: WidgetDrilldownDrawe
   const open = request !== null;
   const shown = usePresenceValue(request);
 
+  // Закрытие панели Drill-down по клавише Escape (стандарт доступности Nodus).
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose, open]);
+
   const query = useQuery({
     queryKey: [
       'dashboard-drilldown',
@@ -51,8 +62,7 @@ export function WidgetDrilldownDrawer({ request, onClose }: WidgetDrilldownDrawe
   });
 
   const handleOpenRecord = (record: DrilldownRecord) => {
-    if (runtime.onOpenEntityCard) {
-      runtime.onOpenEntityCard(record.entityKind, record.id, record.route);
+    if (runtime.onOpenEntityCard?.(record.entityKind, record.id, record.route) === true) {
       return;
     }
     if (record.route && isInternalPortalPath(record.route)) {

@@ -14,6 +14,7 @@ import type { TransactionClient } from '../database/transaction-runner.js';
 import { DomainException } from '../errors/domain-exception.js';
 import { companyTimeZone } from '../time/company-time.js';
 import {
+  BI_EXCLUDED_CF_TYPES,
   BI_QUERY_TIMEOUT_MS,
   resolveBiField,
   type BiEntitySqlSpec,
@@ -276,6 +277,7 @@ export function buildBiEntitySchema(spec: BiEntitySqlSpec): BiBuilderEntitySchem
   }));
 
   for (const def of spec.cfDefs?.values() ?? []) {
+    if (BI_EXCLUDED_CF_TYPES.has(def.type)) continue;
     const isNum = def.type === 'number' || def.type === 'duration' || def.type === 'money';
     fields.push({
       key: `cf.${def.id}`,

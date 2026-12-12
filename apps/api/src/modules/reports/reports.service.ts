@@ -27,8 +27,13 @@ import {
   type ProjectTypeTabCleaner,
 } from '../../core/ports/project-type-tab-cleaner.port.js';
 import { ReportsAccessService } from './reports-access.service.js';
-import { ReportsMediaService } from './reports-media.service.js';
+import { ReportsMediaService, createEmptyReportDocument } from './reports-media.service.js';
 import { ReportsQueryService } from './reports-query.service.js';
+import {
+  assertCanMoveReportFolder,
+  assertPersonalAllShareAllowed,
+  deduplicateShareRules,
+} from './reports-realtime.helper.js';
 import { ReportsRepository, type ReportRecord } from './reports.repository.js';
 
 /**
@@ -52,27 +57,35 @@ export class ReportsService {
     private readonly tabCleaner?: ProjectTypeTabCleaner,
   ) {}
 
-  /** Создаёт новый отчёт (пустой, из шаблона/копии или копией Главной) и клонирует медиа-привязки. */
+  /** Создаёт новый отчёт (пустой, из шаблона/копии или копией Главной) и атомарно клонирует медиа-привязки. */
   async create(body: CreateReportBody, actor: AuthUser): Promise<ReportDetail> {
     await this.access.assertCanCreateInSection(body.section, body.projectId, actor);
     const subjects = await this.access.resolveSubjects(actor);
-    const { document: initialDoc, cloneSource } = await this.media.resolveInitialDocument(
+    const cloneSource = await this.media.resolveCloneSource(
       body.sourceReportId,
       body.copyFromHome,
       subjects,
     );
 
+    const effectiveScopeKind = body.section === 'project' ? 'project' : body.scopeKind;
     const ownerId = body.section === 'personal' || body.section === 'shared' ? actor.id : null;
     const { created, dashboard } = await this.txRunner.run(async (tx) => {
       if (body.folderId) {
         await this.media.assertFolderCompatible(body.folderId, body.section, ownerId, tx);
       }
+      // Берём лок источника ДО чтения его документа и клонирования `report_files` (DATA #1466).
+      let initialDoc = createEmptyReportDocument();
+      if (cloneSource) {
+        if (cloneSource.scope === 'report') await this.repo.lockReport(tx, cloneSource.ownerId);
+        else if (this.repo.lockHomeMedia) await this.repo.lockHomeMedia(tx, cloneSource.ownerId);
+        initialDoc = await this.media.loadDocumentForClone(cloneSource, tx);
+      }
       const record = await this.repo.createReport(
         {
           section: body.section,
-          scopeKind: body.scopeKind,
+          scopeKind: effectiveScopeKind,
           projectId: body.section === 'project' ? (body.projectId ?? null) : null,
-          portfolioId: body.scopeKind === 'portfolio' ? (body.portfolioId ?? null) : null,
+          portfolioId: effectiveScopeKind === 'portfolio' ? (body.portfolioId ?? null) : null,
           folderId: body.section === 'project' ? null : (body.folderId ?? null),
           ownerId,
           title: body.title.trim(),
@@ -90,9 +103,6 @@ export class ReportsService {
         updatedBy: actor.id,
       });
       if (cloneSource) {
-        if (cloneSource.scope === 'report') {
-          await this.repo.lockReport(tx, cloneSource.ownerId);
-        }
         await cloneReportFileBindings(
           tx,
           cloneSource.scope,
@@ -108,7 +118,7 @@ export class ReportsService {
         ]);
         finalRecord = { ...record, shares };
       }
-      const routing = await this.media.buildRealtimeRouting(finalRecord, actor.id);
+      const routing = await this.media.buildRealtimeRouting(finalRecord, actor.id, [], tx);
       await this.eventBus.emit(
         tx,
         REPORT_EVENTS.UPDATED,
@@ -132,21 +142,10 @@ export class ReportsService {
   async updateMeta(id: string, body: UpdateReportBody, actor: AuthUser): Promise<ReportDetail> {
     const { record, access } = await this.queries.loadVisibleReport(id, actor);
     this.access.assertCanEdit(access);
+    assertCanMoveReportFolder(record, body, actor);
 
     const updated = await this.txRunner.run(async (tx) => {
       await this.repo.lockReport(tx, id);
-      if (
-        record.section === 'personal' &&
-        body.folderId !== undefined &&
-        record.ownerId !== actor.id
-      ) {
-        throw new DomainException(
-          ErrorCode.REPORT_FORBIDDEN,
-          'Перемещать личный отчёт по папкам может только его владелец',
-          undefined,
-          403,
-        );
-      }
       if (body.folderId !== undefined && body.folderId !== null) {
         await this.media.assertFolderCompatible(
           body.folderId,
@@ -168,7 +167,7 @@ export class ReportsService {
         },
         tx,
       );
-      const routing = await this.media.buildRealtimeRouting(next, actor.id);
+      const routing = await this.media.buildRealtimeRouting(next, actor.id, [], tx);
       await this.eventBus.emit(
         tx,
         REPORT_EVENTS.UPDATED,
@@ -187,7 +186,7 @@ export class ReportsService {
 
   /** Сохраняет документ полотна отчёта с оптимистичной блокировкой ревизии и очисткой фото-сирот (C7). */
   async saveDocument(id: string, body: SaveDashboardBody, actor: AuthUser): Promise<ReportDetail> {
-    const { record, access } = await this.queries.loadVisibleReport(id, actor);
+    const { access } = await this.queries.loadVisibleReport(id, actor);
     this.access.assertCanEdit(access);
 
     let orphanFileIds: string[] = [];
@@ -222,14 +221,14 @@ export class ReportsService {
         extractDashboardMediaFileIds(normalized),
       );
       const touched = await this.repo.updateReport(id, { updatedAt: new Date() }, tx);
-      const routing = await this.media.buildRealtimeRouting(record, actor.id);
+      const routing = await this.media.buildRealtimeRouting(touched, actor.id, [], tx);
       await this.eventBus.emit(
         tx,
         REPORT_EVENTS.UPDATED,
         {
           reportId: id,
-          section: record.section,
-          projectId: record.projectId,
+          section: touched.section,
+          projectId: touched.projectId,
           revision: dash.revision,
           ...routing,
         },
@@ -247,24 +246,25 @@ export class ReportsService {
 
   /** Удаляет отчёт, синхронно очищает `project_types.default_tabs_json` и ref-counted медиа-файлы. */
   async delete(id: string, actor: AuthUser): Promise<void> {
-    const { record, access } = await this.queries.loadVisibleReport(id, actor);
+    const { access } = await this.queries.loadVisibleReport(id, actor);
     this.access.assertCanDelete(access);
 
     let orphanFileIds: string[] = [];
     await this.txRunner.run(async (tx) => {
       const locked = await this.repo.lockReport(tx, id);
       if (!locked) return;
-      // При полном удалении отчёта очищаем все его медиа-привязки немедленно (`graceWindowMs = 0`).
+      const current = await this.repo.findReportById(id, tx);
+      if (!current) return;
       orphanFileIds = await pruneOrphanedReportFiles(tx, 'report', id, new Set(), 0);
       if (this.tabCleaner) {
         await this.tabCleaner.removeReportFromProjectTypes(id, tx, actor.id);
       }
+      const routing = await this.media.buildRealtimeRouting(current, actor.id, [], tx);
       await this.repo.deleteReport(tx, id);
-      const routing = await this.media.buildRealtimeRouting(record, actor.id);
       await this.eventBus.emit(
         tx,
         REPORT_EVENTS.DELETED,
-        { reportId: id, section: record.section, projectId: record.projectId, ...routing },
+        { reportId: id, section: current.section, projectId: current.projectId, ...routing },
         { actorId: actor.id, aggregateType: 'report', aggregateId: id },
       );
     });
@@ -281,7 +281,7 @@ export class ReportsService {
     return { reportId: id, rules: await this.media.hydrateShares(record.shares) };
   }
 
-  /** Обновление правил шаринга с уведомлением старой и новой аудитории (`REPORT_EVENTS.ACCESS_CHANGED`). */
+  /** Обновление правил шаринга с перечитыванием старых правил под `lockReport` (0 TOCTOU, I8). */
   async updateShares(
     id: string,
     body: UpdateReportSharesBody,
@@ -290,30 +290,28 @@ export class ReportsService {
     const { record, access } = await this.queries.loadVisibleReport(id, actor);
     this.access.assertCanShare(access);
 
-    const prevUserIds = record.shares
-      .filter((s) => s.subjectKind === 'user' && s.subjectId)
-      .map((s) => s.subjectId!);
-    // Для личных отчётов broadcast запрещён (I8); старая аудитория всегда собирается адресно.
-    const prevWasBroadcast =
-      record.section !== 'personal' && record.shares.some((s) => s.subjectKind !== 'user');
-
-    const normalizedRules = body.rules.map((r) => ({
-      subjectKind: r.subjectKind,
-      subjectId: r.subjectKind === 'all' ? null : r.subjectId,
-      level: r.level,
-    }));
+    const normalizedRules = deduplicateShareRules(body.rules);
+    assertPersonalAllShareAllowed(record.section, normalizedRules, actor);
 
     const nextShares = await this.txRunner.run(async (tx) => {
       await this.repo.lockReport(tx, id);
+      const current = await this.repo.findReportById(id, tx);
+      if (!current) {
+        throw new DomainException(ErrorCode.REPORT_NOT_FOUND, 'Отчёт не найден', undefined, 404);
+      }
       const saved = await this.repo.replaceShares(tx, id, normalizedRules);
-      const updatedRecord: ReportRecord = { ...record, shares: saved };
-      const routing = prevWasBroadcast
-        ? { realtimeBroadcast: true as const }
-        : await this.media.buildRealtimeRouting(updatedRecord, actor.id, prevUserIds);
+      const updatedRecord: ReportRecord = { ...current, shares: saved };
+      const routing = await this.media.buildRealtimeRouting(
+        updatedRecord,
+        actor.id,
+        [],
+        tx,
+        current.shares,
+      );
       await this.eventBus.emit(
         tx,
         REPORT_EVENTS.ACCESS_CHANGED,
-        { reportId: id, section: record.section, ...routing },
+        { reportId: id, section: current.section, ...routing },
         { actorId: actor.id, aggregateType: 'report', aggregateId: id },
       );
       return saved;

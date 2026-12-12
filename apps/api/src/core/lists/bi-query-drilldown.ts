@@ -190,26 +190,27 @@ export async function executeBiDrilldown(
     ? Prisma.sql`(${spec.subtitleExpr})::text`
     : Prisma.sql`NULL::text`;
   const orderSql = spec.dateExpr ?? spec.idExpr;
+  const targetIdSql = spec.drilldownIdExpr ?? spec.idExpr;
 
   return runWithBiTimeout(prisma, async (tx) => {
     // Подзапрос с `DISTINCT ON (id)` и внешней сортировкой по `ord DESC` исключает PG 42P10.
     const [countRows, rows] = await Promise.all([
       tx.$queryRaw<{ cnt: number }[]>`
-        SELECT COUNT(DISTINCT ${spec.idExpr})::int AS cnt
+        SELECT COUNT(DISTINCT ${targetIdSql})::int AS cnt
         FROM ${spec.fromSql} ${lateralSql}
         WHERE ${whereSql}
       `,
       tx.$queryRaw<{ id: string; title: string | null; subtitle: string | null }[]>`
         SELECT sub.id, sub.title, sub.subtitle
         FROM (
-          SELECT DISTINCT ON (${spec.idExpr})
-            (${spec.idExpr})::text AS id,
+          SELECT DISTINCT ON (${targetIdSql})
+            (${targetIdSql})::text AS id,
             (${spec.titleExpr})::text AS title,
             ${subSql} AS subtitle,
             ${orderSql} AS ord
           FROM ${spec.fromSql} ${lateralSql}
           WHERE ${whereSql}
-          ORDER BY ${spec.idExpr} ASC, ${orderSql} DESC NULLS LAST
+          ORDER BY ${targetIdSql} ASC, ${orderSql} DESC NULLS LAST
         ) sub
         ORDER BY sub.ord DESC NULLS LAST, sub.id ASC
         LIMIT ${limit}

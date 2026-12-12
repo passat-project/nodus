@@ -140,6 +140,7 @@ describe('ReportsRepository (#1466)', () => {
       where: { section: 'shared' },
       include: { shares: true },
       orderBy: [{ isSystem: 'desc' }, { updatedAt: 'desc' }],
+      take: 500,
     });
     await repo.listReports({ ownerId: 'u-1' }, txClient);
     expect(tx.report.findMany).toHaveBeenCalled();

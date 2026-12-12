@@ -24,6 +24,17 @@ export {
 const NUMERIC_RE = '^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$';
 /** Таймаут SQL-запроса BI-конструктора (мс): защищает БД от тяжёлых агрегатов. */
 export const BI_QUERY_TIMEOUT_MS = 5000;
+/**
+ * Ссылочные типы кастомных полей на защищаемые сущности исключены из BI-конструктора
+ * до внедрения per-actor SQL-маскировки целей (защита от утечки UUID секретных сущностей, I8).
+ */
+export const BI_EXCLUDED_CF_TYPES = new Set<string>([
+  'project',
+  'task',
+  'letter',
+  'node',
+  'registry_row',
+]);
 
 /** Описание одной системной колонки сущности в allowlist BI-конструктора. */
 export interface BiColumnSpec {
@@ -66,8 +77,10 @@ export interface BiEntitySqlSpec {
   readonly label: string;
   /** Базовый `FROM ... JOIN ...` с алиасами. */
   readonly fromSql: Prisma.Sql;
-  /** SQL-выражение ID записи (для COUNT и drill-down). */
+  /** SQL-выражение ID записи (для COUNT и уникальности строк таблицы). */
   readonly idExpr: Prisma.Sql;
+  /** Опциональное SQL-выражение ID карточки для перехода из drill-down (если отличается от `idExpr`). */
+  readonly drilldownIdExpr?: Prisma.Sql;
   /** SQL-выражение заголовка записи в drill-down. */
   readonly titleExpr: Prisma.Sql;
   /** Опциональное SQL-выражение подзаголовка записи в drill-down. */
@@ -145,7 +158,7 @@ export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBi
   if (cfId !== null) {
     if (!spec.cfColumn) invalidField(field, 'cf_not_supported');
     const def = spec.cfDefs?.get(cfId);
-    if (!def) invalidField(field, 'unknown_custom_field');
+    if (!def || BI_EXCLUDED_CF_TYPES.has(def.type)) invalidField(field, 'unknown_custom_field');
     const jsonVal = Prisma.sql`(${spec.cfColumn} -> ${def.id})`;
     const textVal = Prisma.sql`(${jsonVal} #>> '{}')`;
 

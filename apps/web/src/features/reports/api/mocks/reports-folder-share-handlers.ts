@@ -112,9 +112,13 @@ export const reportsFolderShareHandlers = [
     const url = new URL(request.url);
     const section = (url.searchParams.get('section') ?? 'shared') as ReportFolderSection;
     const actor = currentReportActor();
-    const visibleReports = state.reports
-      .filter((r) => r.base.section === section && computeReportAccess(r).canView)
+    const allVisible = state.reports
+      .filter((r) => computeReportAccess(r).canView)
       .map(toReportSummary);
+    const sectionItems = allVisible.filter((r) => r.section === section);
+    const visibleReports =
+      section === 'personal' ? sectionItems.filter((r) => !r.sharedWithMe) : sectionItems;
+    const sharedWithMe = section === 'personal' ? sectionItems.filter((r) => r.sharedWithMe) : [];
     const visibleFolders = state.folders
       .filter((f) => f.section === section && (section !== 'personal' || f.ownerId === actor.id))
       .map(toFolderDto);
@@ -124,8 +128,8 @@ export const reportsFolderShareHandlers = [
       section,
       folders: visibleFolders,
       reports: visibleReports,
-      favorites: visibleReports.filter((r) => r.isFavorite),
-      sharedWithMe: section === 'personal' ? visibleReports.filter((r) => r.sharedWithMe) : [],
+      favorites: allVisible.filter((r) => r.isFavorite && r.section !== 'project'),
+      sharedWithMe,
       canCreateFolder: canCreate,
       canCreateReport: canCreate,
     };

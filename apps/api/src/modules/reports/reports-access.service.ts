@@ -1,6 +1,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ErrorCode, Permission, type AuthUser } from '@nodus/contracts';
 
+import type { Prisma } from '../../generated/prisma/client.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import {
   ORG_STRUCTURE_READER,
@@ -21,12 +22,42 @@ export interface ReportEffectiveAccess {
   readonly canDelete: boolean;
 }
 
+/** Предзагруженный батч-кэш прав по проектным отчётам (устраняет N+1 в списках, DATA #1466). */
+export interface ProjectAccessPreload {
+  readonly visibleProjectIds: ReadonlySet<string>;
+  readonly supervisorProjectIds: ReadonlySet<string>;
+}
 /** Субъектные множества актёра (роли + цепочка управленческих подразделений). */
 export interface ActorSubjects {
   readonly userId: string;
   readonly permissions: readonly string[];
   readonly roleIds: ReadonlySet<string>;
   readonly departmentIds: ReadonlySet<string>;
+}
+
+/** Строит SQL-фильтр видимости отчётов для выборки без загрузки чужих личных записей в RAM. */
+export function buildReportVisibilityWhere(
+  section: 'shared' | 'personal' | 'templates',
+  subjects: ActorSubjects,
+): Prisma.ReportWhereInput {
+  if (section === 'templates') return { section: 'templates' };
+  const shareOr: Prisma.ReportShareWhereInput[] = [
+    { subjectKind: 'all' },
+    { subjectKind: 'user', subjectId: subjects.userId },
+  ];
+  if (subjects.roleIds.size > 0) {
+    shareOr.push({ subjectKind: 'role', subjectId: { in: [...subjects.roleIds] } });
+  }
+  if (subjects.departmentIds.size > 0) {
+    shareOr.push({ subjectKind: 'department', subjectId: { in: [...subjects.departmentIds] } });
+  }
+  if (section === 'shared' && subjects.permissions.includes(Permission.REPORTS_MANAGE_ALL)) {
+    return { section: 'shared' };
+  }
+  return {
+    section,
+    OR: [{ ownerId: subjects.userId }, { shares: { some: { OR: shareOr } } }],
+  };
 }
 
 /**
@@ -58,10 +89,37 @@ export class ReportsAccessService {
     };
   }
 
+  /** Батчево предзагружает видимость и права руководства по уникальным `projectId` списка отчётов. */
+  async preloadProjectAccess(
+    reports: readonly ReportRecord[],
+    subjects: ActorSubjects,
+  ): Promise<ProjectAccessPreload | undefined> {
+    const projectIds = [
+      ...new Set(
+        reports.filter((r) => r.section === 'project' && r.projectId).map((r) => r.projectId!),
+      ),
+    ];
+    if (projectIds.length === 0 || !this.projectReader) return undefined;
+    const actor = { id: subjects.userId, permissions: subjects.permissions };
+    const refs = await this.projectReader.refsFor(actor, projectIds);
+    const visibleProjectIds = new Set(refs.map((r) => r.id));
+    const supervisorProjectIds = new Set<string>();
+    if (!subjects.permissions.includes(Permission.PROJECT_MANAGE) && visibleProjectIds.size > 0) {
+      await Promise.all(
+        [...visibleProjectIds].map(async (pid) => {
+          const rights = await this.projectReader!.projectTaskRights(subjects.userId, pid);
+          if (rights.supervisor) supervisorProjectIds.add(pid);
+        }),
+      );
+    }
+    return { visibleProjectIds, supervisorProjectIds };
+  }
+
   /** Вычисляет матрицу прав `{ canView, canEdit, canShare, canDelete }` для одного отчёта. */
   async resolveAccess(
     report: ReportRecord,
     subjects: ActorSubjects,
+    projectCache?: ProjectAccessPreload,
   ): Promise<ReportEffectiveAccess> {
     const hasManageShared = subjects.permissions.includes(Permission.REPORTS_MANAGE_SHARED);
     const hasManageAll = subjects.permissions.includes(Permission.REPORTS_MANAGE_ALL);
@@ -83,14 +141,27 @@ export class ReportsAccessService {
       if (!report.projectId || !this.projectReader) {
         return { canView: false, canEdit: false, canShare: false, canDelete: false };
       }
-      const actor = { id: subjects.userId, permissions: subjects.permissions };
-      const refs = await this.projectReader.refsFor(actor, [report.projectId]);
-      if (refs.length === 0) {
-        return { canView: false, canEdit: false, canShare: false, canDelete: false };
+      let canManageProject: boolean;
+      if (projectCache) {
+        if (!projectCache.visibleProjectIds.has(report.projectId)) {
+          return { canView: false, canEdit: false, canShare: false, canDelete: false };
+        }
+        canManageProject =
+          subjects.permissions.includes(Permission.PROJECT_MANAGE) ||
+          projectCache.supervisorProjectIds.has(report.projectId);
+      } else {
+        const actor = { id: subjects.userId, permissions: subjects.permissions };
+        const refs = await this.projectReader.refsFor(actor, [report.projectId]);
+        if (refs.length === 0) {
+          return { canView: false, canEdit: false, canShare: false, canDelete: false };
+        }
+        const rights = await this.projectReader.projectTaskRights(
+          subjects.userId,
+          report.projectId,
+        );
+        canManageProject =
+          rights.supervisor || subjects.permissions.includes(Permission.PROJECT_MANAGE);
       }
-      const rights = await this.projectReader.projectTaskRights(subjects.userId, report.projectId);
-      const canManageProject =
-        rights.supervisor || subjects.permissions.includes(Permission.PROJECT_MANAGE);
       return {
         canView: true,
         canEdit: canManageProject,

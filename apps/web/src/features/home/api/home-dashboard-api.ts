@@ -1,19 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type {
-  BiBuilderSchemaResponse,
-  DashboardResponse,
-  DashboardSourcesResponse,
-  DrilldownQueryBody,
-  DrilldownResponse,
-  ReportDetail,
-  SaveDashboardBody,
-  WidgetQueryBody,
-  WidgetQueryResult,
+import {
+  ui,
+  type BiBuilderSchemaResponse,
+  type DashboardResponse,
+  type DashboardSourcesResponse,
+  type DrilldownQueryBody,
+  type DrilldownResponse,
+  type ExportReportBody,
+  type ReportDetail,
+  type SaveDashboardBody,
+  type WidgetQueryBody,
+  type WidgetQueryResult,
 } from '@nodus/contracts';
 
 import { api, apiBlob, apiUpload } from '../../../shared/api-client.js';
 import { homeKeys } from '../../../shared/api/home-keys.js';
 import { reportKeys } from '../../../shared/api/reports-keys.js';
+import { downloadBlobFile } from '../../../shared/lib/download-blob.js';
 
 export { buildWidgetQuery, canonicalWidgetQueryKey } from '../../../shared/dashboard/index.js';
 
@@ -36,11 +39,11 @@ export function useHomeSources(enabled: boolean) {
   });
 }
 
-/** Схема сущностей и полей конструктора (загружается при входе в редактирование). */
+/** Схема сущностей и полей конструктора Главной (работает даже при выключенном флаге `reports`, I10). */
 export function useHomeBuilderSchema(enabled: boolean) {
   return useQuery({
-    queryKey: reportKeys.builderSchema(),
-    queryFn: ({ signal }) => api<BiBuilderSchemaResponse>('/reports/builder/schema', { signal }),
+    queryKey: ['home', 'builder', 'schema'] as const,
+    queryFn: ({ signal }) => api<BiBuilderSchemaResponse>('/home/builder/schema', { signal }),
     enabled,
     staleTime: 120_000,
     retry: false,
@@ -73,18 +76,14 @@ export async function uploadHomeMedia(file: File): Promise<{ fileId: string; url
   return apiUpload<{ fileId: string; url: string }>('/home/media', form);
 }
 
-/** Серверный экспорт Главной (или одного виджета) в Excel `.xlsx`. */
-export async function exportHomeXlsx(widgetId?: string): Promise<void> {
+/** Серверный экспорт Главной (или одного виджета) в Excel `.xlsx` с учётом периода и фильтров. */
+export async function exportHomeXlsx(params?: ExportReportBody | string): Promise<void> {
+  const body: ExportReportBody = typeof params === 'string' ? { widgetId: params } : (params ?? {});
   const { blob, fileName } = await apiBlob('/home/dashboard/export.xlsx', {
     method: 'POST',
-    body: widgetId ? { widgetId } : {},
+    body,
   });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName || 'nodus-home.xlsx';
-  a.click();
-  URL.revokeObjectURL(url);
+  downloadBlobFile(blob, fileName || 'nodus-home.xlsx');
 }
 
 /** Сохранение корпоративного дашборда Главной с проверкой ревизии (`409` при конфликте). */
@@ -125,7 +124,7 @@ export function useCopyHomeToMyReports() {
       api<ReportDetail>('/reports', {
         method: 'POST',
         body: {
-          title: 'Моя копия Главной',
+          title: ui.reports.labels.copyHomeTitle,
           section: 'personal',
           scopeKind: 'company',
           copyFromHome: true,

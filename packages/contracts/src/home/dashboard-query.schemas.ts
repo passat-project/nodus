@@ -33,8 +33,13 @@ export const dashboardCrossFiltersSchema = z.object({
   letterStageId: z.uuid().optional(),
   absenceType: absenceTypeSchema.optional(),
   weekStart: z.iso.date().optional(),
-  /** Фильтры по кастомным атрибутам (`cf.<uuid>` → значение). */
-  customFilters: z.record(z.string().min(1).max(80), z.string().max(200)).optional(),
+  /** Фильтры по кастомным атрибутам (`cf.<uuid>` → значение, максимум 16 ключей). */
+  customFilters: z
+    .record(z.string().min(1).max(80), z.string().max(200))
+    .refine((obj) => Object.keys(obj).length <= 16, {
+      message: 'Too many customFilters keys (max 16)',
+    })
+    .optional(),
 });
 export type DashboardCrossFilters = z.infer<typeof dashboardCrossFiltersSchema>;
 

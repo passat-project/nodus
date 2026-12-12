@@ -27,12 +27,14 @@ describe('ReportsFileAccessContributor (#1466)', () => {
   it('ReportsFileAccessContributor возвращает deny: true чужому пользователю поверх owner_id', async () => {
     const repo = {
       findReportFileBindings: vi.fn(async () => [{ ownerId: 'rep-1' }]),
-      findReportById: vi.fn(async () => ({
-        id: 'rep-1',
-        section: 'personal',
-        ownerId: 'u-owner',
-        shares: [],
-      })),
+      findReportsByIds: vi.fn(async () => [
+        {
+          id: 'rep-1',
+          section: 'personal',
+          ownerId: 'u-owner',
+          shares: [],
+        },
+      ]),
     } as unknown as ReportsRepository;
     const access = {
       resolveSubjects: vi.fn(async () => ({
@@ -41,6 +43,7 @@ describe('ReportsFileAccessContributor (#1466)', () => {
         roleIds: new Set(),
         departmentIds: new Set(),
       })),
+      preloadProjectAccess: vi.fn(async () => new Map()),
       resolveAccess: vi.fn(async () => ({
         canView: false,
         canEdit: false,
@@ -67,10 +70,7 @@ describe('ReportsFileAccessContributor (#1466)', () => {
         { ownerId: 'rep-secret' },
         { ownerId: 'rep-open' },
       ]),
-      findReportById: vi
-        .fn()
-        .mockResolvedValueOnce({ id: 'rep-secret' })
-        .mockResolvedValueOnce({ id: 'rep-open' }),
+      findReportsByIds: vi.fn(async () => [{ id: 'rep-secret' }, { id: 'rep-open' }]),
     } as unknown as ReportsRepository;
     const access = {
       resolveSubjects: vi.fn(async () => ({
@@ -79,6 +79,7 @@ describe('ReportsFileAccessContributor (#1466)', () => {
         roleIds: new Set(),
         departmentIds: new Set(),
       })),
+      preloadProjectAccess: vi.fn(async () => new Map()),
       resolveAccess: vi
         .fn()
         .mockResolvedValueOnce({

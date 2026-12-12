@@ -120,22 +120,47 @@ export const updateReportFolderBodySchema = z.object({
 export type UpdateReportFolderBody = z.infer<typeof updateReportFolderBodySchema>;
 
 /** Тело создания отчёта (`POST /reports`). */
-export const createReportBodySchema = z.object({
-  section: reportSectionSchema,
-  scopeKind: reportScopeKindSchema.default('company'),
-  projectId: z.uuid().nullable().optional(),
-  portfolioId: z.uuid().nullable().optional(),
-  folderId: z.uuid().nullable().optional(),
-  title: z.string().trim().min(1).max(120),
-  description: z.string().trim().max(400).nullable().optional(),
-  icon: widgetIconSchema.default('chart'),
-  /** ID отчёта-образца или шаблона для копирования раскладки и медиа. */
-  sourceReportId: z.uuid().optional(),
-  /** Скопировать текущую Главную страницу компании в новый отчёт. */
-  copyFromHome: z.boolean().optional(),
-  /** Для `section === 'shared'`: сразу открыть просмотр всей компании. */
-  visibleToAll: z.boolean().optional(),
-});
+export const createReportBodySchema = z
+  .object({
+    section: reportSectionSchema,
+    scopeKind: reportScopeKindSchema.default('company'),
+    projectId: z.uuid().nullable().optional(),
+    portfolioId: z.uuid().nullable().optional(),
+    folderId: z.uuid().nullable().optional(),
+    title: z.string().trim().min(1).max(120),
+    description: z.string().trim().max(400).nullable().optional(),
+    icon: widgetIconSchema.default('chart'),
+    /** ID отчёта-образца или шаблона для копирования раскладки и медиа. */
+    sourceReportId: z.uuid().optional(),
+    /** Скопировать текущую Главную страницу компании в новый отчёт. */
+    copyFromHome: z.boolean().optional(),
+    /** Для `section === 'shared'`: сразу открыть просмотр всей компании. */
+    visibleToAll: z.boolean().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.section === 'project') {
+      if (!data.projectId) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['projectId'],
+          message: 'projectId is required when section is project',
+        });
+      }
+      if (data.scopeKind !== 'project') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['scopeKind'],
+          message: 'scopeKind must be project when section is project',
+        });
+      }
+    } else if (data.projectId) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['projectId'],
+        message: 'projectId is only allowed when section is project',
+      });
+    }
+  });
 export type CreateReportBody = z.infer<typeof createReportBodySchema>;
 
 /** Тело правки метаданных отчёта (`PATCH /reports/:id`). */
@@ -152,11 +177,28 @@ export type UpdateReportBody = z.infer<typeof updateReportBodySchema>;
 export const updateReportSharesBodySchema = z.object({
   rules: z
     .array(
-      z.object({
-        subjectKind: reportShareSubjectKindSchema,
-        subjectId: z.uuid().nullable(),
-        level: reportShareLevelSchema,
-      }),
+      z
+        .object({
+          subjectKind: reportShareSubjectKindSchema,
+          subjectId: z.uuid().nullable(),
+          level: reportShareLevelSchema,
+        })
+        .superRefine((rule, ctx) => {
+          if (rule.subjectKind === 'all' && rule.subjectId !== null) {
+            ctx.addIssue({
+              code: 'custom',
+              path: ['subjectId'],
+              message: 'subjectId must be null when subjectKind is all',
+            });
+          }
+          if (rule.subjectKind !== 'all' && rule.subjectId === null) {
+            ctx.addIssue({
+              code: 'custom',
+              path: ['subjectId'],
+              message: 'subjectId is required for role, department and user shares',
+            });
+          }
+        }),
     )
     .max(100),
 });

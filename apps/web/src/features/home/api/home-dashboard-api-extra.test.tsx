@@ -46,18 +46,24 @@ describe('home-dashboard-api (v2: drilldown, media, xlsx, copy)', () => {
     const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 
-    await drilldownHomeWidget({ entity: 'tasks' } as never);
-    const uploaded = await uploadHomeMedia(new File(['img'], 'a.png', { type: 'image/png' }));
-    await exportHomeXlsx('w1');
+    vi.useFakeTimers();
+    try {
+      await drilldownHomeWidget({ entity: 'tasks' } as never);
+      const uploaded = await uploadHomeMedia(new File(['img'], 'a.png', { type: 'image/png' }));
+      await exportHomeXlsx({ widgetId: 'w1' });
+      vi.advanceTimersByTime(1000);
 
-    const { wrapper, invalidateSpy } = makeWrapper();
-    const copyHook = renderHook(() => useCopyHomeToMyReports(), { wrapper });
-    await copyHook.result.current.mutateAsync();
+      const { wrapper, invalidateSpy } = makeWrapper();
+      const copyHook = renderHook(() => useCopyHomeToMyReports(), { wrapper });
+      await copyHook.result.current.mutateAsync();
 
-    expect(uploaded.fileId).toBe('f-1');
-    expect(clickSpy).toHaveBeenCalledTimes(1);
-    expect(createUrl).toHaveBeenCalled();
-    expect(revokeUrl).toHaveBeenCalledWith('blob:mock');
-    expect(invalidateSpy).toHaveBeenCalled();
+      expect(uploaded.fileId).toBe('f-1');
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(createUrl).toHaveBeenCalled();
+      expect(revokeUrl).toHaveBeenCalledWith('blob:mock');
+      expect(invalidateSpy).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

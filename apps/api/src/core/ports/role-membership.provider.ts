@@ -129,6 +129,37 @@ export class RoleMembershipProvider implements RoleMembershipReader {
     });
   }
 
+  /** Активные сотрудники — носители любой из указанных ролей (прямо или через управленческие подразделения, #1466). */
+  async memberIdsOfRoles(roleIds: readonly string[], tx?: TransactionClient): Promise<string[]> {
+    const unique = [...new Set(roleIds)];
+    if (unique.length === 0) return [];
+    const rows = await this.db(tx).$queryRaw<{ id: string }[]>(Prisma.sql`
+      WITH RECURSIVE subtree(id, depth) AS (
+        SELECT d.id, 0
+        FROM department_roles dr
+        JOIN departments d ON d.id = dr.department_id AND d.is_active AND d.kind = 'management'
+        WHERE dr.role_id = ANY(${unique}::uuid[])
+        UNION ALL
+        SELECT child.id, s.depth + 1
+        FROM departments child JOIN subtree s ON child.parent_id = s.id
+        WHERE s.depth < ${MAX_DEPTH}
+      )
+      SELECT DISTINCT u.id::text AS id
+      FROM users u
+      WHERE u.status = 'active'
+        AND (
+          EXISTS (
+            SELECT 1 FROM user_roles ur
+            WHERE ur.user_id = u.id AND ur.role_id = ANY(${unique}::uuid[])
+          )
+          OR EXISTS (
+            SELECT 1 FROM subtree s WHERE s.id = u.department_id
+          )
+        )
+    `);
+    return rows.map((r) => r.id);
+  }
+
   private roleIdsQuery(userId: string): Prisma.Sql {
     return Prisma.sql`
       WITH ${this.roleIdsCte(userId)}

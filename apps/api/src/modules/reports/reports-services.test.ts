@@ -65,6 +65,7 @@ describe('ReportsModule: security, media и адресный realtime (#1466)', 
   const roles = {
     effectiveRoleIds: vi.fn().mockResolvedValue([]),
     roleRefs: vi.fn().mockResolvedValue([]),
+    memberIdsOfRoles: vi.fn().mockResolvedValue([]),
   };
   const org = {
     departmentAncestorIds: vi.fn().mockResolvedValue([]),
@@ -73,6 +74,7 @@ describe('ReportsModule: security, media и адресный realtime (#1466)', 
   const profiles = {
     findRefs: vi.fn().mockResolvedValue([]),
     findIdsByDepartment: vi.fn().mockResolvedValue(['44444444-4444-4444-8444-444444444444']),
+    findIdsByDepartments: vi.fn().mockResolvedValue(['44444444-4444-4444-8444-444444444444']),
     listActiveIds: vi.fn().mockResolvedValue([USER_OWNER.id, USER_OTHER_SHARED.id]),
   };
 
@@ -146,12 +148,14 @@ describe('ReportsModule: security, media и адресный realtime (#1466)', 
       storage,
     );
 
-    const init = await media.resolveInitialDocument(
+    const cloneSrc = await media.resolveCloneSource(
       undefined,
       true,
       await access.resolveSubjects(USER_OWNER),
     );
-    expect(init.document.pages[0]?.widgets.length).toBe(
+    expect(cloneSrc).toEqual({ scope: 'home', ownerId: 'default' });
+    const initDoc = await media.loadDocumentForClone(cloneSrc!, tx as never);
+    expect(initDoc.pages[0]?.widgets.length).toBe(
       defaultHomeDashboardDocument().pages[0]?.widgets.length,
     );
 

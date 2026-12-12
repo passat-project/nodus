@@ -48,8 +48,8 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
         onDuplicateReport={(rep) => void ws.handleDuplicate(rep)}
         onShareReport={(rep) => dialogs.setShareTarget({ id: rep.id, title: rep.title })}
         onDeleteReport={(rep) => dialogs.setDeleteReportTarget(rep)}
-        onToggleFavorite={(rep) => ws.toggleFavorite(rep.id, !rep.isFavorite)}
-        onMoveReportToFolder={(rep, folderId) => ws.moveReportToFolder(rep.id, folderId)}
+        onToggleFavorite={(rep) => void ws.toggleFavorite(rep.id, !rep.isFavorite)}
+        onMoveReportToFolder={(rep, folderId) => void ws.moveReportToFolder(rep.id, folderId)}
       />
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
@@ -102,10 +102,12 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
             canEdit={report.canEdit}
             autoEnterEdit={ws.freshCreatedId === report.id}
             runtime={ws.runtime}
-            onSaveDocument={ws.saveDocument}
+            onSaveDocument={(body) => ws.saveDocument(report.id, body)}
             onReloadDocument={() => void ws.detailQuery.refetch()}
             onCopyToMyReports={
-              report.section !== 'personal' ? () => void ws.handleDuplicate(report) : undefined
+              report.section !== 'personal'
+                ? () => void ws.handleDuplicate(report, 'personal')
+                : undefined
             }
             renderHeader={(actions) => (
               <ReportHeader
@@ -123,11 +125,13 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
                 onRedo={actions.onRedo}
                 onCancelEdit={actions.onCancel}
                 onSaveEdit={actions.onSave}
-                onToggleFavorite={() => ws.toggleFavorite(report.id, !report.isFavorite)}
+                onToggleFavorite={() => void ws.toggleFavorite(report.id, !report.isFavorite)}
                 onShare={() => dialogs.setShareTarget({ id: report.id, title: report.title })}
                 onDuplicate={() => void ws.handleDuplicate(report)}
                 onCopyToMyReports={
-                  report.section !== 'personal' ? () => void ws.handleDuplicate(report) : undefined
+                  report.section !== 'personal'
+                    ? () => void ws.handleDuplicate(report, 'personal')
+                    : undefined
                 }
                 onExportExcel={actions.onExportExcel}
                 onPrint={actions.onPrint}
@@ -142,59 +146,87 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
             )}
             toolbarLeftSlot={
               report.scopeKind === 'project' || report.scopeKind === 'portfolio' ? (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      type="button"
-                      className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border/80 bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      {report.scopeKind === 'project' ? (
-                        <Folder className="size-3.5 shrink-0 text-muted-foreground" />
-                      ) : (
-                        <Building2 className="size-3.5 shrink-0 text-muted-foreground" />
-                      )}
-                      <span className="text-muted-foreground">
-                        {report.scopeKind === 'project'
-                          ? `${ui.reports.filters.projectPrefix}:`
-                          : `${ui.reports.filters.portfolioPrefix}:`}
-                      </span>
-                      <span className="max-w-[260px] truncate leading-normal">
-                        {(report.scopeKind === 'project'
-                          ? ws.previewProjects
-                          : ws.previewPortfolios
-                        ).find(
-                          (opt) =>
-                            opt.id ===
-                            (report.scopeKind === 'project'
-                              ? ws.previewProjectId
-                              : ws.previewPortfolioId),
-                        )?.name ?? ui.reports.header.selectProjectPlaceholder}
-                      </span>
-                      <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-                    </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start" className="w-72">
-                    <DropdownMenuRadioGroup
-                      value={
-                        report.scopeKind === 'project' ? ws.previewProjectId : ws.previewPortfolioId
-                      }
-                      onValueChange={
-                        report.scopeKind === 'project'
-                          ? ws.setPreviewProjectId
-                          : ws.setPreviewPortfolioId
-                      }
-                    >
+                (report.scopeKind === 'project' && !ws.needsProjectPicker) ||
+                (report.scopeKind === 'portfolio' && !ws.needsPortfolioPicker) ? (
+                  <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border/80 bg-muted/40 px-2.5 text-xs font-medium text-foreground">
+                    {report.scopeKind === 'project' ? (
+                      <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+                    ) : (
+                      <Building2 className="size-3.5 shrink-0 text-muted-foreground" />
+                    )}
+                    <span className="text-muted-foreground">
+                      {report.scopeKind === 'project'
+                        ? `${ui.reports.filters.projectPrefix}:`
+                        : `${ui.reports.filters.portfolioPrefix}:`}
+                    </span>
+                    <span className="max-w-[260px] truncate leading-normal">
                       {(report.scopeKind === 'project'
                         ? ws.previewProjects
                         : ws.previewPortfolios
-                      ).map((opt) => (
-                        <DropdownMenuRadioItem key={opt.id} value={opt.id}>
-                          {opt.name}
-                        </DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                      ).find(
+                        (opt) =>
+                          opt.id ===
+                          (report.scopeKind === 'project' ? report.projectId : report.portfolioId),
+                      )?.name ?? ui.reports.projectTab.ownReportBadge}
+                    </span>
+                  </span>
+                ) : (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border/80 bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {report.scopeKind === 'project' ? (
+                          <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+                        ) : (
+                          <Building2 className="size-3.5 shrink-0 text-muted-foreground" />
+                        )}
+                        <span className="text-muted-foreground">
+                          {report.scopeKind === 'project'
+                            ? `${ui.reports.filters.projectPrefix}:`
+                            : `${ui.reports.filters.portfolioPrefix}:`}
+                        </span>
+                        <span className="max-w-[260px] truncate leading-normal">
+                          {(report.scopeKind === 'project'
+                            ? ws.previewProjects
+                            : ws.previewPortfolios
+                          ).find(
+                            (opt) =>
+                              opt.id ===
+                              (report.scopeKind === 'project'
+                                ? ws.previewProjectId
+                                : ws.previewPortfolioId),
+                          )?.name ?? ui.reports.header.selectProjectPlaceholder}
+                        </span>
+                        <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" className="w-72">
+                      <DropdownMenuRadioGroup
+                        value={
+                          report.scopeKind === 'project'
+                            ? ws.previewProjectId
+                            : ws.previewPortfolioId
+                        }
+                        onValueChange={
+                          report.scopeKind === 'project'
+                            ? ws.setPreviewProjectId
+                            : ws.setPreviewPortfolioId
+                        }
+                      >
+                        {(report.scopeKind === 'project'
+                          ? ws.previewProjects
+                          : ws.previewPortfolios
+                        ).map((opt) => (
+                          <DropdownMenuRadioItem key={opt.id} value={opt.id}>
+                            {opt.name}
+                          </DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )
               ) : undefined
             }
           />
@@ -202,7 +234,7 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
       </main>
 
       <ReportWorkspaceDialogs
-        folders={ws.treeQuery.data?.folders ?? []}
+        folders={ws.createFolders}
         templates={ws.templatesQuery.data?.items ?? []}
         {...dialogs}
       />

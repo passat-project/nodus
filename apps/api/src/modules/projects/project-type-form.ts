@@ -256,7 +256,7 @@ export async function updateProjectType(
     assertDefaultTabsForHost(dto.defaultTabs, 'project');
     await assertPinnedReportTabsExist(
       dto.defaultTabs,
-      deps.reports ? (rid) => deps.reports!.existsProjectReport(rid) : undefined,
+      deps.reports ? (rid) => deps.reports!.existsProjectReport(rid, tx) : undefined,
     );
   }
   let effectivePatch: ProjectTypeUpdateBody = dto;

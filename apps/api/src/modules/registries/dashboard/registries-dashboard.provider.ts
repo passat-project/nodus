@@ -144,10 +144,19 @@ export class RegistriesDashboardProvider implements DashboardSourceProvider {
     }
 
     // Контекстный RLS строк реестра (секретные проекты, скрытые задачи/письма/папки, I8).
-    const targetRegIds = bq?.registryId ? [bq.registryId] : [...visibleIds];
-    const visFilters = await Promise.all(
-      targetRegIds.map((registryId) => this.access.resolveVisibilityFilter(actor, { registryId })),
-    );
+    // Для сводки без registryId ограничиваем проход первыми 20 видимыми реестрами батчами по 5,
+    // и всегда берём fresh: true против stale-кэша видимости после отзыва прав.
+    const targetRegIds = bq?.registryId ? [bq.registryId] : visibleIds.slice(0, 20);
+    const visFilters = [];
+    for (let i = 0; i < targetRegIds.length; i += 5) {
+      const batch = targetRegIds.slice(i, i + 5);
+      const res = await Promise.all(
+        batch.map((registryId) =>
+          this.access.resolveVisibilityFilter(actor, { registryId, fresh: true }),
+        ),
+      );
+      visFilters.push(...res);
+    }
     const hiddenProjects = [...new Set(visFilters.flatMap((f) => f.hiddenProjectIds))];
     const hiddenTasks = [...new Set(visFilters.flatMap((f) => f.hiddenTaskIds))];
     const hiddenLetters = [...new Set(visFilters.flatMap((f) => f.hiddenLetterIds ?? []))];

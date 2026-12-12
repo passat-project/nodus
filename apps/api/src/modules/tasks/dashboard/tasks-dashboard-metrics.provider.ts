@@ -153,22 +153,19 @@ export async function executeTasksExtendedMetric(params: {
   }
 
   if (metric === 'labor_plan_vs_fact') {
-    const tasks = await prisma.task.findMany({
+    const grouped = await prisma.task.groupBy({
+      by: ['assigneeId'],
       where: {
         AND: [taskWhere, { OR: [{ plannedMinutes: { gt: 0 } }, { spentMinutes: { gt: 0 } }] }],
       },
-      select: { assigneeId: true, plannedMinutes: true, spentMinutes: true },
-      take: 2000,
+      _sum: { plannedMinutes: true, spentMinutes: true },
     });
-    if (tasks.length === 0) return { status: 'empty', generatedAt, data: null };
-    const byUser = new Map<string, { plan: number; fact: number }>();
-    for (const t of tasks) {
-      const curr = byUser.get(t.assigneeId) ?? { plan: 0, fact: 0 };
-      curr.plan += t.plannedMinutes ?? 0;
-      curr.fact += t.spentMinutes ?? 0;
-      byUser.set(t.assigneeId, curr);
-    }
-    const sorted = [...byUser.entries()]
+    if (grouped.length === 0) return { status: 'empty', generatedAt, data: null };
+    const sorted = grouped
+      .map((g): [string, { plan: number; fact: number }] => [
+        g.assigneeId,
+        { plan: g._sum.plannedMinutes ?? 0, fact: g._sum.spentMinutes ?? 0 },
+      ])
       .sort((a, b) => b[1].fact + b[1].plan - (a[1].fact + a[1].plan))
       .slice(0, 8);
     const refs = await params.profiles.findRefs(sorted.map(([id]) => id));

@@ -85,6 +85,7 @@ export class ReportsController {
 
   @Patch(':id')
   @Audit({ action: 'report.update', entity: 'report' })
+  @ApiIdempotencyKey()
   @ApiOperation({ summary: 'Обновить метаданные отчёта' })
   @ApiOkResponse({ standardSchema: reportDetailSchema })
   @ApiErrors(400, 401, 403, 404)
@@ -103,6 +104,7 @@ export class ReportsController {
   @Delete(':id')
   @HttpCode(204)
   @Audit({ action: 'report.delete', entity: 'report' })
+  @ApiIdempotencyKey()
   @ApiOperation({ summary: 'Удалить отчёт и снять ссылки на него из типов проектов' })
   @ApiNoContentResponse()
   @ApiErrors(401, 403, 404)
@@ -162,6 +164,7 @@ export class ReportsController {
 
   @Post(':id/favorite')
   @HttpCode(204)
+  @ApiIdempotencyKey()
   @ApiOperation({ summary: 'Добавить отчёт в избранное' })
   @ApiNoContentResponse()
   @ApiErrors(401, 403, 404)
@@ -174,6 +177,7 @@ export class ReportsController {
 
   @Delete(':id/favorite')
   @HttpCode(204)
+  @ApiIdempotencyKey()
   @ApiOperation({ summary: 'Убрать отчёт из избранного' })
   @ApiNoContentResponse()
   @ApiErrors(401, 403, 404)

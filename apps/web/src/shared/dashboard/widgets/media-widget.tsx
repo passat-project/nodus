@@ -111,7 +111,9 @@ export function MediaWidget({ widget, isEditing }: { widget: MediaConfig; isEdit
 
   const renderTile = (item: MediaWidgetItem, idx: number, compactCaption = false) => {
     const src = slides[idx]?.src ?? '';
-    const failed = failedMap[item.id] === true;
+    // Ключуем ошибку по `${item.id}:${src}`, чтобы правка URL или обновление подписи сразу снимали заглушку.
+    const errorKey = `${item.id}:${src}`;
+    const failed = failedMap[errorKey] === true;
 
     if (failed) {
       return (
@@ -127,7 +129,7 @@ export function MediaWidget({ widget, isEditing }: { widget: MediaConfig; isEdit
             size="sm"
             onClick={(e) => {
               e.stopPropagation();
-              setFailedMap((prev) => ({ ...prev, [item.id]: false }));
+              setFailedMap((prev) => ({ ...prev, [errorKey]: false }));
               setRetryMap((prev) => ({ ...prev, [item.id]: (prev[item.id] ?? 0) + 1 }));
             }}
           >
@@ -162,7 +164,7 @@ export function MediaWidget({ widget, isEditing }: { widget: MediaConfig; isEdit
           alt={item.caption ?? widget.title}
           referrerPolicy="no-referrer"
           loading="lazy"
-          onError={() => setFailedMap((prev) => ({ ...prev, [item.id]: true }))}
+          onError={() => setFailedMap((prev) => ({ ...prev, [errorKey]: true }))}
           className={cn(
             'h-full w-full transition-transform duration-300',
             widget.fit === 'contain' ? 'object-contain' : 'object-cover',

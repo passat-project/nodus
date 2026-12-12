@@ -1,5 +1,4 @@
 import {
-  biEntitySchema,
   biSortBySchema,
   ui,
   type BiBuilderQuery,
@@ -22,6 +21,7 @@ import {
   BuilderGroupingField,
   BuilderMeasuresSection,
 } from './widget-inspector-builder-parts.js';
+import { BuilderWhereSection } from './widget-inspector-builder-where.js';
 
 interface WidgetInspectorBuilderProps {
   query: BiBuilderQuery;
@@ -60,6 +60,10 @@ export function WidgetInspectorBuilder({
   const groupFieldMeta = fields.find((f) => f.key === query.groupBy?.field);
   const seriesFieldMeta = fields.find((f) => f.key === query.seriesBy?.field);
 
+  const availableEntities: readonly BiEntity[] = schema
+    ? schema.entities.map((e) => e.entity)
+    : [query.entity];
+
   const handleEntityChange = (entity: BiEntity) => {
     const firstReg = entity === 'registry_rows' ? schema?.registries[0]?.id : undefined;
     onChange({
@@ -69,6 +73,8 @@ export function WidgetInspectorBuilder({
       measures: [{ fn: 'count' }],
       groupBy: undefined,
       seriesBy: undefined,
+      columns: undefined,
+      where: [],
     });
   };
 
@@ -83,7 +89,7 @@ export function WidgetInspectorBuilder({
             <SelectValue />
           </SelectTrigger>
           <SelectContent position="popper">
-            {biEntitySchema.options.map((entity) => (
+            {availableEntities.map((entity) => (
               <SelectItem key={entity} value={entity}>
                 {ui.reports.builder.entities[entity]}
               </SelectItem>
@@ -100,7 +106,15 @@ export function WidgetInspectorBuilder({
           <Select
             value={query.registryId ?? BUILDER_NONE_VALUE}
             onValueChange={(v) =>
-              onChange({ ...query, registryId: v === BUILDER_NONE_VALUE ? undefined : v })
+              onChange({
+                ...query,
+                registryId: v === BUILDER_NONE_VALUE ? undefined : v,
+                measures: [{ fn: 'count' }],
+                groupBy: undefined,
+                seriesBy: undefined,
+                columns: undefined,
+                where: [],
+              })
             }
           >
             <SelectTrigger className="w-full" aria-label={ui.reports.builder.registryLabel}>
@@ -186,6 +200,12 @@ export function WidgetInspectorBuilder({
           onChangeColumns={(columns) => onChange({ ...query, columns })}
         />
       ) : null}
+
+      <BuilderWhereSection
+        fields={fields}
+        where={query.where}
+        onChangeWhere={(where) => onChange({ ...query, where })}
+      />
     </div>
   );
 }

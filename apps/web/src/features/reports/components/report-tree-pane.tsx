@@ -76,26 +76,43 @@ export function ReportTreePane(props: ReportTreePaneProps) {
   };
 
   const q = search.trim().toLowerCase();
-  const filteredReports = useMemo(() => {
-    const list = tree?.reports ?? [];
-    return list.filter((r) => {
+
+  // Бэкенд возвращает `sharedWithMe` и кросс-раздельные `favorites` отдельными полями (не в `reports`).
+  const { ownReports, sharedWithMe, favoriteReports, hasAnyVisibleReports } = useMemo(() => {
+    const matchesFilter = (r: ReportSummary) => {
       if (onlyFavorites && !r.isFavorite) return false;
       if (q && !r.title.toLowerCase().includes(q)) return false;
       return true;
-    });
-  }, [onlyFavorites, q, tree?.reports]);
-
-  const { ownReports, sharedWithMe, favoriteReports } = useMemo(() => {
+    };
     const own: ReportSummary[] = [];
-    const shared: ReportSummary[] = [];
-    const favs: ReportSummary[] = [];
-    for (const r of filteredReports) {
-      if (r.sharedWithMe) shared.push(r);
+    const sharedMap = new Map<string, ReportSummary>();
+    const favMap = new Map<string, ReportSummary>();
+
+    for (const r of tree?.reports ?? []) {
+      if (!matchesFilter(r)) continue;
+      if (r.sharedWithMe) sharedMap.set(r.id, r);
       else own.push(r);
-      if (r.isFavorite) favs.push(r);
+      if (r.isFavorite) favMap.set(r.id, r);
     }
-    return { ownReports: own, sharedWithMe: shared, favoriteReports: favs };
-  }, [filteredReports]);
+    for (const r of tree?.sharedWithMe ?? []) {
+      if (!matchesFilter(r)) continue;
+      sharedMap.set(r.id, r);
+      if (r.isFavorite) favMap.set(r.id, r);
+    }
+    for (const r of tree?.favorites ?? []) {
+      if (q && !r.title.toLowerCase().includes(q)) continue;
+      favMap.set(r.id, r);
+    }
+
+    const shared = [...sharedMap.values()];
+    const favs = [...favMap.values()];
+    return {
+      ownReports: own,
+      sharedWithMe: shared,
+      favoriteReports: favs,
+      hasAnyVisibleReports: own.length > 0 || shared.length > 0 || favs.length > 0,
+    };
+  }, [onlyFavorites, q, tree?.favorites, tree?.reports, tree?.sharedWithMe]);
 
   const folders = useMemo(() => tree?.folders ?? [], [tree?.folders]);
   const folderIds = useMemo(() => new Set(folders.map((f) => f.id)), [folders]);
@@ -183,7 +200,7 @@ export function ReportTreePane(props: ReportTreePaneProps) {
               <div key={i} className="h-8 animate-pulse rounded-lg bg-muted/60" />
             ))}
           </div>
-        ) : filteredReports.length === 0 && folders.length === 0 ? (
+        ) : !hasAnyVisibleReports && folders.length === 0 ? (
           <div className="p-4 text-center text-xs text-muted-foreground">
             <p className="font-medium text-foreground">
               {section === 'shared'
@@ -196,7 +213,7 @@ export function ReportTreePane(props: ReportTreePaneProps) {
           </div>
         ) : (
           <>
-            {!onlyFavorites && favoriteReports.length > 0 && !q ? (
+            {favoriteReports.length > 0 && (!q || onlyFavorites) ? (
               <section className="space-y-0.5">
                 <div className="px-2.5 pb-1 text-label-xs font-semibold tracking-[0.08em] uppercase text-muted-foreground">
                   {ui.reports.tree.favoritesGroup}

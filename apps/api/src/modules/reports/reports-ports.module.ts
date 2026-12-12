@@ -1,6 +1,7 @@
 import { Injectable, Module, forwardRef } from '@nestjs/common';
 import type { AuthUser } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import { FeatureFlagService } from '../../core/feature-flags/feature-flag.service.js';
 import { ORG_STRUCTURE_READER } from '../../core/ports/org-structure.port.js';
 import { OrgStructureProvider } from '../../core/ports/org-structure.provider.js';
@@ -26,11 +27,11 @@ export class ReportReaderProvider implements ReportReader {
     private readonly featureFlags: FeatureFlagService,
   ) {}
 
-  async existsProjectReport(reportId: string): Promise<boolean> {
+  async existsProjectReport(reportId: string, tx?: TransactionClient): Promise<boolean> {
     if (!(await this.featureFlags.isEnabled('reports'))) {
       return false;
     }
-    const report = await this.repo.findReportById(reportId);
+    const report = await this.repo.findReportById(reportId, tx);
     // В тип проекта допускается закреплять только шаблоны проектной рамки (без оракула личных/чужих отчётов).
     return report !== null && report.section === 'templates' && report.scopeKind === 'project';
   }
@@ -45,9 +46,10 @@ export class ReportReaderProvider implements ReportReader {
     }
     const subjects = await this.access.resolveSubjects(actor);
     const reports = await this.repo.listReports({ id: { in: [...reportIds] } });
+    const projCache = await this.access.preloadProjectAccess(reports, subjects);
     const visible = new Set<string>();
     for (const report of reports) {
-      const eff = await this.access.resolveAccess(report, subjects);
+      const eff = await this.access.resolveAccess(report, subjects, projCache);
       if (eff.canView) visible.add(report.id);
     }
     return visible;

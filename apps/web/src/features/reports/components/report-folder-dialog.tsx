@@ -15,6 +15,8 @@ interface ReportNameDialogProps {
   title: string;
   label: string;
   initialName: string;
+  /** Максимальная длина вводимого названия (80 — для папок, 120 — для отчётов). */
+  maxLength?: number;
   pending: boolean;
   onOpenChange: (open: boolean) => void;
   onSubmit: (name: string) => void;
@@ -26,6 +28,7 @@ export function ReportNameDialog({
   title,
   label,
   initialName,
+  maxLength = 80,
   pending,
   onOpenChange,
   onSubmit,
@@ -55,7 +58,7 @@ export function ReportNameDialog({
             <label className="text-xs font-medium text-muted-foreground">{label}</label>
             <Input
               value={name}
-              maxLength={80}
+              maxLength={maxLength}
               autoFocus
               onChange={(e) => setName(e.target.value)}
             />

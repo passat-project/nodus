@@ -52,6 +52,7 @@ describe('ReportsService: create, saveDocument (200/409), getShares, setFavorite
   const roles = {
     effectiveRoleIds: vi.fn().mockResolvedValue([]),
     roleRefs: vi.fn().mockResolvedValue([{ id: 'r-1', code: 'gip', name: 'ГИП' }]),
+    memberIdsOfRoles: vi.fn().mockResolvedValue([]),
   };
   const org = {
     departmentAncestorIds: vi.fn().mockResolvedValue([]),
@@ -62,6 +63,7 @@ describe('ReportsService: create, saveDocument (200/409), getShares, setFavorite
       .fn()
       .mockResolvedValue([{ id: PEER.id, displayName: 'Сотрудник', avatarUrl: null }]),
     findIdsByDepartment: vi.fn().mockResolvedValue([]),
+    findIdsByDepartments: vi.fn().mockResolvedValue([]),
     listActiveIds: vi.fn().mockResolvedValue([OWNER.id]),
   };
   const signedUrls = {

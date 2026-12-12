@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
@@ -7,24 +7,31 @@ import type {
   StorageUsageContributor,
 } from '../../core/ports/storage-usage.port.js';
 import { Prisma } from '../../generated/prisma/client.js';
+import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
 
 interface ReportFileUsageRow {
   fileId: string;
   ownerScope: string;
   ownerId: string;
+  section: string | null;
+  projectId: string | null;
   title: string | null;
 }
 
 /**
- * Контрибьютор принадлежности медиа-файлов «Отчётов» и «Главной» (#1238, #1466, I3/I6):
- * сообщает реестру «Хранилища» все живые привязки из `report_files`, чтобы изображения
- * медиа-виджетов не классифицировались как непривязанные сироты (`orphan`).
+ * Контрибьютор принадлежности медиа-файлов «Отчётов» и «Главной» (#1238, #1466, I3/I6/I8):
+ * сообщает реестру «Хранилища» все живые привязки из `report_files`, при этом
+ * обезличивает и помечает `confidential: true` личные (`personal`) и секретные проектные
+ * отчёты, чтобы их названия не утекали администратору хранилища без соответствующих прав.
  */
 @Injectable()
 export class ReportsStorageUsageContributor implements StorageUsageContributor {
   readonly storageUsageSource = 'report';
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
+  ) {}
 
   /** Must-be-fresh проверка набора `fileIds` в `report_files` (перед корзиной и переиндексацией). */
   async inspectFileIds(
@@ -40,6 +47,8 @@ export class ReportsStorageUsageContributor implements StorageUsageContributor {
         rf.file_id AS "fileId",
         rf.owner_scope AS "ownerScope",
         rf.owner_id AS "ownerId",
+        r.section AS "section",
+        r.project_id::text AS "projectId",
         r.title AS "title"
       FROM report_files rf
       LEFT JOIN reports r
@@ -47,8 +56,9 @@ export class ReportsStorageUsageContributor implements StorageUsageContributor {
       WHERE rf.file_id = ANY(${fileIds}::uuid[])
     `);
 
+    const secretProjects = await this.resolveSecretProjectIds(rows);
     for (const row of rows) {
-      map.set(row.fileId, this.toUsageRecord(row));
+      map.set(row.fileId, this.toUsageRecord(row, secretProjects));
     }
     return map;
   }
@@ -60,22 +70,81 @@ export class ReportsStorageUsageContributor implements StorageUsageContributor {
         rf.file_id AS "fileId",
         rf.owner_scope AS "ownerScope",
         rf.owner_id AS "ownerId",
+        r.section AS "section",
+        r.project_id::text AS "projectId",
         r.title AS "title"
       FROM report_files rf
       LEFT JOIN reports r
         ON rf.owner_scope = 'report' AND r.id::text = rf.owner_id
     `);
-    return rows.map((row) => this.toUsageRecord(row));
+    const secretProjects = await this.resolveSecretProjectIds(rows);
+    return rows.map((row) => this.toUsageRecord(row, secretProjects));
   }
 
-  /** Преобразует строку `report_files` в запись принадлежности «Хранилища». */
-  private toUsageRecord(row: ReportFileUsageRow): StorageFileUsageRecord {
-    const isHome = row.ownerScope === 'home';
+  /** Определяет, какие `projectId` из выборки являются секретными (fail-closed без `projectReader`). */
+  private async resolveSecretProjectIds(rows: readonly ReportFileUsageRow[]): Promise<Set<string>> {
+    const projectIds = [
+      ...new Set(
+        rows
+          .filter((r) => r.ownerScope === 'report' && r.section === 'project' && r.projectId)
+          .map((r) => r.projectId!),
+      ),
+    ];
+    if (projectIds.length === 0) return new Set();
+    if (!this.projectReader) {
+      // Fail-closed: без read-порта проектов считаем все проектные отчёты секретными.
+      return new Set(projectIds);
+    }
+    // Проверяем открытость проектов от имени обезличенного субъекта без `project.view_secret`.
+    const openRefs = await this.projectReader.refsFor(
+      { id: '00000000-0000-0000-0000-000000000000', permissions: [] },
+      projectIds,
+    );
+    const openSet = new Set(openRefs.map((p) => p.id));
+    return new Set(projectIds.filter((id) => !openSet.has(id)));
+  }
+
+  /** Преобразует строку `report_files` в запись принадлежности «Хранилища» с учётом приватности. */
+  private toUsageRecord(
+    row: ReportFileUsageRow,
+    secretProjects: ReadonlySet<string>,
+  ): StorageFileUsageRecord {
+    if (row.ownerScope === 'home') {
+      return {
+        fileId: row.fileId,
+        source: 'report',
+        contextId: null,
+        contextLabel: 'Главная страница',
+        locked: false,
+        confidential: false,
+      };
+    }
+    if (row.section === 'personal') {
+      // Чужие личные отчёты не раскрывают названия и помечаются confidential (I8).
+      return {
+        fileId: row.fileId,
+        source: 'report',
+        contextId: null,
+        contextLabel: 'Личный отчёт',
+        locked: false,
+        confidential: true,
+      };
+    }
+    if (row.section === 'project' && (!row.projectId || secretProjects.has(row.projectId))) {
+      return {
+        fileId: row.fileId,
+        source: 'report',
+        contextId: null,
+        contextLabel: 'Проектный отчёт',
+        locked: false,
+        confidential: true,
+      };
+    }
     return {
       fileId: row.fileId,
       source: 'report',
-      contextId: isHome ? null : row.ownerId,
-      contextLabel: isHome ? 'Главная страница' : (row.title ?? 'Отчёт'),
+      contextId: row.ownerId,
+      contextLabel: row.title ?? 'Отчёт',
       locked: false,
       confidential: false,
     };

@@ -52,8 +52,13 @@ export interface DashboardCanvasProps {
   canEdit: boolean;
   /** Сразу открыть полотно в режиме редактирования (например, сразу после создания отчёта). */
   autoEnterEdit?: boolean;
+  /** Контекст текстов тостов сохранения (`home` — Главная, `report` — Отчёт). */
+  toastContext?: 'home' | 'report';
   /** Контекст исполнения запросов виджетов, drill-down, загрузки медиа и экспорта. */
-  runtime: Omit<DashboardRuntimeContextValue, 'customRange' | 'onOpenDrilldown'>;
+  runtime: Omit<
+    DashboardRuntimeContextValue,
+    'customRange' | 'globalFilterValues' | 'onOpenDrilldown'
+  >;
   /** Сохранение документа v2 с проверкой ревизии (`409` → диалог конфликта). */
   onSaveDocument?: (params: {
     expectedRevision: number;
@@ -87,6 +92,7 @@ export function DashboardCanvas({
   revision,
   canEdit,
   autoEnterEdit = false,
+  toastContext = 'report',
   runtime,
   onSaveDocument,
   onResetDocument,
@@ -104,6 +110,7 @@ export function DashboardCanvas({
     revision,
     canEdit,
     autoEnterEdit,
+    toastContext,
     runtime,
     onSaveDocument,
     onResetDocument,
@@ -137,6 +144,8 @@ export function DashboardCanvas({
           customRange={state.customRange}
           showPeriodFilter={state.hasPeriodWidgets}
           globalFilters={activeDoc.globalFilters}
+          globalFilterValues={state.globalFilterValues}
+          onGlobalFilterChange={state.handleGlobalFilterChange}
           onAddGlobalFilter={(dimension) =>
             editor.setGlobalFilters([
               ...activeDoc.globalFilters,
@@ -167,7 +176,7 @@ export function DashboardCanvas({
           onSave={() => void state.handleSave()}
           onCopyToMyReports={onCopyToMyReports}
           copyPending={copyPending}
-          onExportExcel={runtime.exportXlsx ? () => void runtime.exportXlsx?.() : undefined}
+          onExportExcel={state.headerActions.onExportExcel}
           onPrint={() => window.print()}
           hideViewActions={Boolean(renderHeader)}
           compact={compact}

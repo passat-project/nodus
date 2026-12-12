@@ -1,6 +1,7 @@
 import { Maximize2, Minimize2, Plus, Redo2, RotateCcw, Save, Undo2, X } from 'lucide-react';
 import {
   ui,
+  type DashboardCrossFilters,
   type DashboardCustomRange,
   type DashboardFilterDimension,
   type DashboardGlobalFilterConfig,
@@ -32,6 +33,8 @@ interface DashboardToolbarProps {
   showPeriodFilter?: boolean;
   /** Глобальные фильтры-чипы, вынесенные автором в шапку отчёта. */
   globalFilters?: readonly DashboardGlobalFilterConfig[];
+  globalFilterValues?: DashboardCrossFilters;
+  onGlobalFilterChange?: (dimension: GlobalFilterDim, value: string | undefined) => void;
   onAddGlobalFilter?: (dimension: GlobalFilterDim) => void;
   onRemoveGlobalFilter?: (id: string) => void;
   crossFilters: readonly ActiveCrossFilter[];
@@ -83,6 +86,8 @@ export function DashboardToolbar({
   customRange,
   showPeriodFilter = true,
   globalFilters = [],
+  globalFilterValues,
+  onGlobalFilterChange,
   onAddGlobalFilter,
   onRemoveGlobalFilter,
   crossFilters,
@@ -109,7 +114,8 @@ export function DashboardToolbar({
   leftSlot,
 }: DashboardToolbarProps) {
   const hasMoreMenu = Boolean(onCopyToMyReports || onExportExcel || onPrint || showWidthToggle);
-  const hasLeftControls = showPeriodFilter || Boolean(leftSlot) || crossFilters.length > 0;
+  const hasLeftControls =
+    showPeriodFilter || Boolean(leftSlot) || globalFilters.length > 0 || crossFilters.length > 0;
   const hasRightViewControls = !hideViewActions && (canEdit || hasMoreMenu);
 
   // Если полоса в режиме просмотра полностью пуста (например, медиа-витрина в «Отчётах») — не занимаем место.
@@ -217,6 +223,9 @@ export function DashboardToolbar({
             showPeriodFilter={showPeriodFilter}
             globalPeriod={globalPeriod}
             customRange={customRange}
+            globalFilters={globalFilters}
+            globalFilterValues={globalFilterValues}
+            onGlobalFilterChange={onGlobalFilterChange}
             leftSlot={leftSlot}
             crossFilters={crossFilters}
             onPeriodChange={onPeriodChange}

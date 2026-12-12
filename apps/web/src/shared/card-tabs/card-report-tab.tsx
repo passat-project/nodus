@@ -8,8 +8,8 @@ import {
   type DashboardSourcesResponse,
   type DrilldownQueryBody,
   type DrilldownResponse,
+  type ExportReportBody,
   type ReportDetail,
-  type ReportSummary,
   type SaveDashboardBody,
   type WidgetQueryBody,
   type WidgetQueryResult,
@@ -26,19 +26,9 @@ import {
   openDashboardEntityCard,
   useSignedMediaUrls,
 } from '../dashboard/index.js';
+import { downloadBlobFile } from '../lib/download-blob.js';
 
-/** Загружает доступные проектные отчёты и шаблоны для пикера вкладок (#1466). */
-export function useProjectReportOptions(enabled = true) {
-  return useQuery({
-    queryKey: reportKeys.list({ scopeKind: 'project' }),
-    queryFn: async ({ signal }) => {
-      const res = await api<{ items: ReportSummary[] }>('/reports?scopeKind=project', { signal });
-      return res.items;
-    },
-    enabled: enabled && reportsAvailable(),
-    staleTime: 30_000,
-  });
-}
+export { useProjectReportOptions } from './use-project-report-options.js';
 
 /**
  * Содержимое вкладки `kind: 'report'` внутри карточки проекта (#1466):
@@ -80,11 +70,12 @@ export function CardReportTabBody({
     staleTime: 120_000,
   });
 
+  // Передаём targetId в variables, чтобы при переключении вкладки ответ не переписал кэш чужого отчёта.
   const saveMutation = useMutation({
-    mutationFn: (body: SaveDashboardBody) =>
-      api<ReportDetail>(`/reports/${reportId}/document`, { method: 'PUT', body }),
-    onSuccess: (updated) => {
-      qc.setQueryData(reportKeys.detail(reportId), updated);
+    mutationFn: ({ targetId, body }: { targetId: string; body: SaveDashboardBody }) =>
+      api<ReportDetail>(`/reports/${targetId}/document`, { method: 'PUT', body }),
+    onSuccess: (updated, vars) => {
+      qc.setQueryData(reportKeys.detail(updated.id || vars.targetId), updated);
     },
   });
 
@@ -122,19 +113,14 @@ export function CardReportTabBody({
       uploadMedia: media.uploadMedia,
       resolveFileUrl: media.resolveFileUrl,
       onOpenEntityCard: openDashboardEntityCard,
-      exportXlsx: async (widgetId?: string) => {
+      exportXlsx: async (opts?: ExportReportBody) => {
         try {
           toast.message(ui.reports.header.exportingToast);
           const { blob, fileName } = await apiBlob(`/reports/${reportId}/export.xlsx`, {
             method: 'POST',
-            body: { ...(widgetId ? { widgetId } : {}), scopeContext },
+            body: { ...(opts ?? {}), scopeContext },
           });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = fileName || 'project-report.xlsx';
-          a.click();
-          URL.revokeObjectURL(url);
+          downloadBlobFile(blob, fileName || 'project-report.xlsx');
           toast.success(ui.reports.header.exportedToast);
         } catch {
           toast.error(ui.reports.header.exportError);
@@ -188,7 +174,9 @@ export function CardReportTabBody({
         canEdit={canEditOwnProjectReport}
         runtime={runtime}
         onSaveDocument={
-          canEditOwnProjectReport ? (body) => saveMutation.mutateAsync(body) : undefined
+          canEditOwnProjectReport
+            ? (body) => saveMutation.mutateAsync({ targetId: reportId, body })
+            : undefined
         }
         onReloadDocument={() => void detailQuery.refetch()}
         compact

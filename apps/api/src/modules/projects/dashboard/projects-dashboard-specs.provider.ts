@@ -1,13 +1,20 @@
-import { normalizeNodeKindConfig, type FolderIndicatorDef } from '@nodus/contracts';
+import {
+  normalizeNodeKindConfig,
+  type AuthUser,
+  type BiBuilderQuery,
+  type FolderIndicatorDef,
+} from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { PrismaService } from '../../../core/database/prisma.service.js';
-import type {
-  BiAncestorSpec,
-  BiCfDef,
-  BiEntitySqlSpec,
-  BiIndicatorSpec,
+import {
+  BI_EXCLUDED_CF_TYPES,
+  type BiAncestorSpec,
+  type BiCfDef,
+  type BiEntitySqlSpec,
+  type BiIndicatorSpec,
 } from '../../../core/lists/bi-query-sql.js';
+import type { FolderIndicatorHydratorService } from '../indicators/folder-indicator-hydrator.service.js';
 
 /** Определяет BI-тип значения показателя папки по его определению и карте кастомных полей. */
 function indicatorKindOf(
@@ -28,8 +35,25 @@ function indicatorKindOf(
   return 'number';
 }
 
-/** Загружает кастомные поля, показатели видов папок (`ind.*`) и виды предков (`ancestor.*`). */
-export async function loadProjectAndFolderMeta(prisma: PrismaService): Promise<{
+/** Проверяет, использует ли BI-запрос хотя бы одно поле предка (`ancestor.*`). */
+export function queryUsesAncestor(bq: BiBuilderQuery | undefined): boolean {
+  if (!bq) return false;
+  if (bq.groupBy?.field.startsWith('ancestor.')) return true;
+  if (bq.seriesBy?.field.startsWith('ancestor.')) return true;
+  if (bq.columns?.some((c) => c.startsWith('ancestor.'))) return true;
+  if (bq.measures.some((m) => m.field?.startsWith('ancestor.'))) return true;
+  return bq.where.some((w) => w.kind === 'field' && w.field.startsWith('ancestor.'));
+}
+
+/**
+ * Загружает кастомные поля (без ссылочных на защищаемые сущности), разрешённые актёру
+ * показатели видов папок (`ind.*`, через `hiddenIndicatorIds`, fail-closed) и виды предков (`ancestor.*`).
+ */
+export async function loadProjectAndFolderMeta(
+  prisma: PrismaService,
+  actor?: AuthUser,
+  hydrator?: FolderIndicatorHydratorService,
+): Promise<{
   cfDefs: Map<string, BiCfDef>;
   indicatorDefs: Map<string, BiIndicatorSpec>;
   ancestorDefs: Map<string, BiAncestorSpec>;
@@ -43,22 +67,39 @@ export async function loadProjectAndFolderMeta(prisma: PrismaService): Promise<{
       take: 100,
     }),
   ]);
-  const cfDefs = new Map(
-    fields.map((r) => [r.id, { id: r.id, name: r.name, type: r.type as BiCfDef['type'] }]),
-  );
-  const indicatorDefs = new Map<string, BiIndicatorSpec>();
+  const cfDefs = new Map<string, BiCfDef>();
+  for (const r of fields) {
+    if (BI_EXCLUDED_CF_TYPES.has(r.type)) continue;
+    cfDefs.set(r.id, { id: r.id, name: r.name, type: r.type as BiCfDef['type'] });
+  }
+
+  const parsedKinds = kinds.map((nk) => ({
+    id: nk.id,
+    name: nk.name,
+    indicators: normalizeNodeKindConfig(nk.config).indicators,
+  }));
+
   const ancestorDefs = new Map<string, BiAncestorSpec>();
-  for (const nk of kinds) {
+  for (const nk of parsedKinds) {
     ancestorDefs.set(nk.id, { kindId: nk.id, name: `Выше: ${nk.name}` });
-    const cfg = normalizeNodeKindConfig(nk.config);
-    for (const ind of cfg.indicators) {
-      indicatorDefs.set(ind.id, {
-        id: ind.id,
-        name: `${nk.name}: ${ind.name}`,
-        kind: indicatorKindOf(ind, cfDefs),
-      });
+  }
+
+  // Fail-closed (I8): без actor или FolderIndicatorHydratorService показатели `ind.*` не открываются.
+  const indicatorDefs = new Map<string, BiIndicatorSpec>();
+  if (actor && hydrator) {
+    const hidden = await hydrator.hiddenIndicatorIds(actor, parsedKinds as never);
+    for (const nk of parsedKinds) {
+      for (const ind of nk.indicators) {
+        if (hidden.has(ind.id)) continue;
+        indicatorDefs.set(ind.id, {
+          id: ind.id,
+          name: `${nk.name}: ${ind.name}`,
+          kind: indicatorKindOf(ind, cfDefs),
+        });
+      }
     }
   }
+
   return { cfDefs, indicatorDefs, ancestorDefs };
 }
 
@@ -136,27 +177,29 @@ export function buildProjectsSqlSpec(cfDefs: ReadonlyMap<string, BiCfDef>): BiEn
   };
 }
 
-/** SQL-спецификация сущности `folders` (узлы структуры проекта с `ind.*`, `ancestor.*` и `cf.*`). */
+/**
+ * SQL-спецификация сущности `folders` (узлы структуры проекта с `ind.*`, `ancestor.*` и `cf.*`).
+ * Рекурсивный `LEFT JOIN anc` подключается условно (только если запрос реально использует `ancestor.*`),
+ * с проталкиванием `scopeProjectId` в базовый якорь CTE (PERF #1466).
+ */
 export function buildFoldersSqlSpec(
   cfDefs: ReadonlyMap<string, BiCfDef>,
   indicatorDefs?: ReadonlyMap<string, BiIndicatorSpec>,
   ancestorDefs?: ReadonlyMap<string, BiAncestorSpec>,
+  opts?: { includeAncestors?: boolean; scopeProjectId?: string },
 ): BiEntitySqlSpec {
-  // Рекурсивный подзапрос `anc` вычисляет карту ближайших предков по виду папки в рамках каждого проекта.
-  return {
-    entity: 'folders',
-    label: 'Папки и комплекты',
-    fromSql: Prisma.sql`
-      "project_nodes" n
-      INNER JOIN "projects" p ON p."id" = n."project_id"
-      LEFT JOIN "node_kinds" nk ON nk."id" = n."kind_id"
+  const anchorScope = opts?.scopeProjectId
+    ? Prisma.sql`AND pn."project_id" = ${opts.scopeProjectId}::uuid`
+    : Prisma.empty;
+  const ancJoin = opts?.includeAncestors
+    ? Prisma.sql`
       LEFT JOIN (
         WITH RECURSIVE tree AS (
           SELECT
             pn."id", pn."project_id", pn."kind_id", pn."name",
             0 AS depth, ARRAY[pn."id"] AS visited_ids, '{}'::jsonb AS ancestor_map
           FROM "project_nodes" pn
-          WHERE pn."parent_id" IS NULL
+          WHERE pn."parent_id" IS NULL ${anchorScope}
           UNION ALL
           SELECT
             c."id", c."project_id", c."kind_id", c."name",
@@ -169,7 +212,17 @@ export function buildFoldersSqlSpec(
           WHERE t.depth < 32 AND NOT (c."id" = ANY(t.visited_ids))
         )
         SELECT "id", ancestor_map FROM tree
-      ) anc ON anc."id" = n."id"
+      ) anc ON anc."id" = n."id"`
+    : Prisma.empty;
+
+  return {
+    entity: 'folders',
+    label: 'Папки и комплекты',
+    fromSql: Prisma.sql`
+      "project_nodes" n
+      INNER JOIN "projects" p ON p."id" = n."project_id"
+      LEFT JOIN "node_kinds" nk ON nk."id" = n."kind_id"
+      ${ancJoin}
     `,
     idExpr: Prisma.sql`n."id"`,
     titleExpr: Prisma.sql`n."name"`,
@@ -216,7 +269,9 @@ export function buildFoldersSqlSpec(
     cfDefs,
     indicatorColumn: Prisma.sql`n."indicator_values"`,
     indicatorDefs,
-    ancestorColumn: Prisma.sql`anc."ancestor_map"`,
+    ancestorColumn: opts?.includeAncestors
+      ? Prisma.sql`anc."ancestor_map"`
+      : Prisma.sql`'{}'::jsonb`,
     ancestorDefs,
   };
 }

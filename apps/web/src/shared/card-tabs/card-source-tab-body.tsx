@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { lazy, Suspense, useMemo } from 'react';
 import { Table2 } from 'lucide-react';
 import {
   ui,
@@ -16,8 +16,12 @@ import { useRegistries, useRegistry } from '../registries/api/registries-api.js'
 import { RegistryTableView } from '../registries/components/registry-table-view.js';
 import { CardRelatedChatTab } from './card-related-chat-tab.js';
 import { CardRelatedRecordsTab } from './card-related-records-tab.js';
-import { CardReportTabBody } from './card-report-tab.js';
 import { CardSavedViewTab } from './card-saved-view-tab.js';
+
+/** Ленивая загрузка BI-вкладки отчёта: удерживает `shared/dashboard` и ECharts вне стартового бандла (PERF #1466). */
+const LazyCardReportTabBody = lazy(() =>
+  import('./card-report-tab.js').then((m) => ({ default: m.CardReportTabBody })),
+);
 import {
   resolveRegistryDefaultContext,
   resolveRegistryScope,
@@ -72,7 +76,17 @@ export function CardSourceTabBody({
   if (source.kind === 'report') {
     const projectId = host.hostKind === 'project' ? host.recordId : host.projectId;
     if (!projectId) return null;
-    return <CardReportTabBody reportId={source.reportId} projectId={projectId} />;
+    return (
+      <Suspense
+        fallback={
+          <div className="grid h-full place-items-center bg-card p-6">
+            <Spinner className="size-5" />
+          </div>
+        }
+      >
+        <LazyCardReportTabBody reportId={source.reportId} projectId={projectId} />
+      </Suspense>
+    );
   }
   if (source.kind === 'related_chat') {
     const matching = relatedTasks.filter((item) => item.relationKind === source.relationKind);

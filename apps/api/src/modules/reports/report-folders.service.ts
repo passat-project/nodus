@@ -186,13 +186,25 @@ export class ReportFoldersService {
       );
     }
 
-    await this.txRunner.run(async (tx) => {
-      await this.repo.lockFolderTree(tx, existing.section, existing.ownerId);
-      const current = await this.repo.findFolderById(folderId, tx);
-      if (!current) return;
-      await this.repo.deleteFolderLiftChildren(tx, current.id, current.parentId);
-      await this.emitFolderChanged(tx, current, actor.id);
-    });
+    try {
+      await this.txRunner.run(async (tx) => {
+        await this.repo.lockFolderTree(tx, existing.section, existing.ownerId);
+        const current = await this.repo.findFolderById(folderId, tx);
+        if (!current) return;
+        await this.repo.deleteFolderLiftChildren(tx, current.id, current.parentId);
+        await this.emitFolderChanged(tx, current, actor.id);
+      });
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        throw new DomainException(
+          ErrorCode.REPORT_FOLDER_NAME_TAKEN,
+          'Невозможно удалить папку: в родительском разделе уже есть папка с таким же названием, как у вложенной',
+          undefined,
+          409,
+        );
+      }
+      throw error;
+    }
   }
 
   canManageFolder(folder: ReportFolderRecord, actor: AuthUser): boolean {

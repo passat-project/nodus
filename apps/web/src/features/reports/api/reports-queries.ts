@@ -2,7 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   CreateReportBody,
   CreateReportFolderBody,
+  ReportDetail,
   ReportSection,
+  ReportSummary,
+  ReportTreeResponse,
   SaveDashboardBody,
   UpdateReportBody,
   UpdateReportFolderBody,
@@ -31,10 +34,11 @@ import {
 } from './reports-api.js';
 
 /** Дерево папок и отчётов для вкладки (`shared` | `personal` | `templates`). */
-export function useReportTree(section: ReportSection) {
+export function useReportTree(section: ReportSection, enabled = true) {
   return useQuery({
     queryKey: reportKeys.tree(section),
     queryFn: ({ signal }) => fetchReportTree(section, signal),
+    enabled,
     staleTime: 30_000,
   });
 }
@@ -129,12 +133,13 @@ export function useUpdateReportMeta() {
   });
 }
 
-/** Сохранение документа полотна отчёта с проверкой ревизии. */
-export function useSaveReportDocument(id: string) {
+/** Сохранение документа полотна отчёта с проверкой ревизии (id берётся из variables без stale closure). */
+export function useSaveReportDocument() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: SaveDashboardBody) => saveReportDocument(id, body),
-    onSuccess: (updated) => {
+    mutationFn: ({ id, body }: { id: string; body: SaveDashboardBody }) =>
+      saveReportDocument(id, body),
+    onSuccess: (updated, { id }) => {
       qc.setQueryData(reportKeys.detail(id), updated);
     },
   });
@@ -172,6 +177,7 @@ export function useUpdateReportFolder() {
       updateReportFolder(id, body),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: reportKeys.trees() });
+      void qc.invalidateQueries({ queryKey: reportKeys.details() });
     },
   });
 }
@@ -183,29 +189,70 @@ export function useDeleteReportFolder() {
     mutationFn: (id: string) => deleteReportFolder(id),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: reportKeys.trees() });
+      void qc.invalidateQueries({ queryKey: reportKeys.details() });
     },
   });
 }
 
-/** Обновление правил шаринга отчёта. */
-export function useUpdateReportShares(id: string) {
+/** Обновление правил шаринга отчёта (id берётся из variables без stale closure). */
+export function useUpdateReportShares() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: UpdateReportSharesBody) => updateReportShares(id, body),
-    onSuccess: (data) => {
+    mutationFn: ({ id, body }: { id: string; body: UpdateReportSharesBody }) =>
+      updateReportShares(id, body),
+    onSuccess: (data, { id }) => {
       qc.setQueryData(reportKeys.shares(id), data);
       void qc.invalidateQueries({ queryKey: reportKeys.trees() });
     },
   });
 }
 
-/** Закрепить/снять «Избранное». */
+/** Закрепить/снять «Избранное» с оптимистичным обновлением кэша и откатом при ошибке (I4). */
 export function useToggleReportFavorite() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, isFavorite }: { id: string; isFavorite: boolean }) =>
       toggleReportFavorite(id, isFavorite),
-    onSuccess: (_res, { id }) => {
+    onMutate: async ({ id, isFavorite }) => {
+      await Promise.all([
+        qc.cancelQueries({ queryKey: reportKeys.detail(id) }),
+        qc.cancelQueries({ queryKey: reportKeys.trees() }),
+      ]);
+      const prevDetail = qc.getQueryData<ReportDetail>(reportKeys.detail(id));
+      const prevTrees = qc.getQueriesData<ReportTreeResponse>({ queryKey: reportKeys.trees() });
+
+      if (prevDetail) {
+        qc.setQueryData<ReportDetail>(reportKeys.detail(id), { ...prevDetail, isFavorite });
+      }
+      const patchItem = (item: ReportSummary): ReportSummary =>
+        item.id === id ? { ...item, isFavorite } : item;
+      for (const [key, tree] of prevTrees) {
+        if (!tree) continue;
+        const reports = tree.reports.map(patchItem);
+        const sharedWithMe = tree.sharedWithMe.map(patchItem);
+        const existingFav = tree.favorites.find((f) => f.id === id);
+        const sourceItem =
+          reports.find((r) => r.id === id) ?? sharedWithMe.find((r) => r.id === id) ?? existingFav;
+        const favorites = isFavorite
+          ? existingFav
+            ? tree.favorites.map(patchItem)
+            : sourceItem
+              ? [{ ...sourceItem, isFavorite: true }, ...tree.favorites]
+              : tree.favorites
+          : tree.favorites.filter((f) => f.id !== id);
+        qc.setQueryData<ReportTreeResponse>(key, { ...tree, reports, sharedWithMe, favorites });
+      }
+      return { prevDetail, prevTrees };
+    },
+    onError: (_err, { id }, ctx) => {
+      if (ctx?.prevDetail !== undefined) {
+        qc.setQueryData(reportKeys.detail(id), ctx.prevDetail);
+      }
+      for (const [key, tree] of ctx?.prevTrees ?? []) {
+        qc.setQueryData(key, tree);
+      }
+    },
+    onSettled: (_res, _err, { id }) => {
       void qc.invalidateQueries({ queryKey: reportKeys.detail(id) });
       void qc.invalidateQueries({ queryKey: reportKeys.trees() });
     },

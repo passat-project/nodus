@@ -41,10 +41,11 @@ export class ReportsFileAccessContributor implements FileAccessContributor {
     const permissions = await this.roles.effectivePermissions(userId, undefined, { fresh: true });
     const subjects = await this.access.resolveSubjects({ id: userId, permissions });
 
-    for (const { ownerId } of bindings) {
-      const report = await this.repo.findReportById(ownerId);
-      if (!report) continue;
-      const eff = await this.access.resolveAccess(report, subjects);
+    const ownerIds = bindings.map((b) => b.ownerId);
+    const reports = await this.repo.findReportsByIds(ownerIds);
+    const projCache = await this.access.preloadProjectAccess(reports, subjects);
+    for (const report of reports) {
+      const eff = await this.access.resolveAccess(report, subjects, projCache);
       if (eff.canView) {
         return { canView: true, canEdit: false, immutable: true };
       }

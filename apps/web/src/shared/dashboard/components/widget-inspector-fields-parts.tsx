@@ -65,7 +65,8 @@ export function IconPickerField({
             <button
               key={iconKey}
               type="button"
-              aria-label={iconKey}
+              title={ui.reports.iconLabels[iconKey]}
+              aria-label={ui.reports.iconLabels[iconKey]}
               onClick={() => onPick(iconKey)}
               className={cn(
                 'flex size-8 items-center justify-center rounded-lg border transition-colors',

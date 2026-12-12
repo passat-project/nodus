@@ -45,23 +45,27 @@ function makeProvider(options?: {
 }) {
   const rawQueries: { sql: string; values: unknown[] }[] = [];
   const txQueries: { sql: string; values: unknown[] }[] = [];
+  let rawCall = 0;
   const tx = {
     $executeRawUnsafe: vi.fn().mockResolvedValue(0),
     $queryRaw: vi.fn().mockImplementation((first: unknown, ...rest: unknown[]) => {
-      txQueries.push(captureRaw(first, ...rest));
+      const captured = captureRaw(first, ...rest);
+      txQueries.push(captured);
+      if (captured.sql.includes('SELECT DISTINCT ON')) {
+        return Promise.resolve(options?.distinctRows ?? []);
+      }
+      if (captured.sql.includes('WITH ordered') || captured.sql.includes('COUNT(*)::int AS cnt')) {
+        rawCall += 1;
+        return Promise.resolve(options?.metricRows ?? [{ cnt: rawCall > 0 ? 3 : 0 }]);
+      }
       return Promise.resolve(options?.txRows ?? [{ val: 2, currencies: 0 }]);
     }),
   };
-  let rawCall = 0;
   const prisma = {
     $queryRaw: vi.fn().mockImplementation((first: unknown, ...rest: unknown[]) => {
       const captured = captureRaw(first, ...rest);
       rawQueries.push(captured);
-      if (captured.sql.includes('SELECT DISTINCT tr."entity_kind"')) {
-        return Promise.resolve(options?.distinctRows ?? []);
-      }
-      rawCall += 1;
-      return Promise.resolve(options?.metricRows ?? [{ cnt: rawCall > 0 ? 3 : 0 }]);
+      return Promise.resolve(options?.metricRows ?? [{ cnt: 0 }]);
     }),
     $transaction: vi.fn().mockImplementation((fn: (t: typeof tx) => unknown) => fn(tx)),
   } as unknown as PrismaService;
@@ -94,7 +98,7 @@ function makeProvider(options?: {
 /** Юнит-тесты BI-провайдера маршрутов и SLA (#1466, I3/I8/I10). */
 describe('WorkflowsDashboardProvider (#1466)', () => {
   it('при выключенных флагах модулей ставит false в SQL и возвращает 0/empty', async () => {
-    const { provider, rawQueries, txQueries, taskRefs } = makeProvider({
+    const { provider, txQueries, taskRefs } = makeProvider({
       enabledFlags: { tasks: false, correspondence: false, projects: false },
       metricRows: [{ cnt: 0 }],
     });
@@ -105,9 +109,10 @@ describe('WorkflowsDashboardProvider (#1466)', () => {
     );
     expect(ret.status).toBe('ok');
     expect(ret.data).toMatchObject({ kind: 'kpi', value: 0 });
-    expect(rawQueries[0]?.sql).toContain('false');
+    expect(txQueries[0]?.sql).toContain('false');
     expect(taskRefs.visibleForMany).not.toHaveBeenCalled();
 
+    txQueries.length = 0;
     await provider.executeBuilderQuery(
       {
         kind: 'kpi',
@@ -134,7 +139,7 @@ describe('WorkflowsDashboardProvider (#1466)', () => {
       { entity_kind: 'letter', entity_id: LETTER_VIS },
       { entity_kind: 'project', entity_id: PROJ_VIS },
     ];
-    const { provider, rawQueries, txQueries, taskRefs, letterRefs, projectReader } = makeProvider({
+    const { provider, txQueries, taskRefs, letterRefs, projectReader } = makeProvider({
       distinctRows,
       metricRows: [{ stage_name: 'Согласование', avg_hours: 4.5 }],
     });
@@ -151,11 +156,12 @@ describe('WorkflowsDashboardProvider (#1466)', () => {
     });
     expect(taskRefs.visibleForMany).toHaveBeenCalledWith([TASK_VIS, TASK_HID], VIEW_ALL_USER);
     // В итоговом WHERE переходов есть только TASK_VIS, а TASK_HID отсечён даже для TASK_VIEW_ALL.
-    const metricSql = rawQueries.find((q) => q.sql.includes('WITH ordered'))!;
+    const metricSql = txQueries.find((q) => q.sql.includes('WITH ordered'))!;
     expect(JSON.stringify(metricSql.values)).toContain(TASK_VIS);
     expect(JSON.stringify(metricSql.values)).not.toContain(TASK_HID);
 
     // В конструкторе опрашиваются все три включённых модуля: tasks, correspondence и projects.
+    txQueries.length = 0;
     const bq: WidgetQueryBody = {
       kind: 'kpi',
       source: 'workflows',
@@ -172,8 +178,9 @@ describe('WorkflowsDashboardProvider (#1466)', () => {
     await provider.execute(bq, REGULAR_USER);
     expect(letterRefs.visibleForMany).toHaveBeenCalledWith([LETTER_VIS], REGULAR_USER);
     expect(projectReader.refsFor).toHaveBeenCalledWith(REGULAR_USER, [PROJ_VIS]);
-    expect(JSON.stringify(txQueries[0]?.values)).toContain(LETTER_VIS);
-    expect(JSON.stringify(txQueries[0]?.values)).toContain(PROJ_VIS);
+    const builderSql = txQueries.find((q) => !q.sql.includes('SELECT DISTINCT'))!;
+    expect(JSON.stringify(builderSql.values)).toContain(LETTER_VIS);
+    expect(JSON.stringify(builderSql.values)).toContain(PROJ_VIS);
   });
 
   it('поддерживает drillDown и describeSchema для transitions', async () => {
@@ -189,7 +196,8 @@ describe('WorkflowsDashboardProvider (#1466)', () => {
       REGULAR_USER,
     );
     expect(txQueries.length).toBeGreaterThanOrEqual(2);
-    expect(JSON.stringify(txQueries[0]?.values)).toContain(TASK_VIS);
+    const drillSql = txQueries.find((q) => !q.sql.includes('SELECT DISTINCT'))!;
+    expect(JSON.stringify(drillSql.values)).toContain(TASK_VIS);
 
     const schema = await provider.describeSchema();
     expect(schema).toHaveLength(1);

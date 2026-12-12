@@ -1,6 +1,7 @@
 import { Calendar, ChevronDown, Filter, Plus, X } from 'lucide-react';
 import {
   ui,
+  type DashboardCrossFilters,
   type DashboardCustomRange,
   type DashboardFilterDimension,
   type DashboardGlobalFilterConfig,
@@ -21,6 +22,7 @@ import { NodeChip } from '@nodus/ui/components/node-chip';
 export { ToolbarViewActions } from './dashboard-toolbar-actions.js';
 
 import type { ActiveCrossFilter } from '../model/cross-filter.js';
+import { GlobalFilterViewChips } from './dashboard-global-filter-chips.js';
 
 const ALL_PERIOD_OPTIONS: readonly DashboardPeriod[] = [
   '7d',
@@ -110,11 +112,14 @@ export function GlobalFilterChipsEditor({
   );
 }
 
-/** Левая группа чипов режима просмотра: период, произвольный диапазон, слот контекста и кросс-фильтры. */
+/** Левая группа чипов режима просмотра: период, произвольный диапазон, глобальные фильтры, слот контекста и кросс-фильтры. */
 export function ViewFilterChips({
   showPeriodFilter,
   globalPeriod,
   customRange,
+  globalFilters = [],
+  globalFilterValues = {},
+  onGlobalFilterChange,
   leftSlot,
   crossFilters,
   onPeriodChange,
@@ -125,6 +130,9 @@ export function ViewFilterChips({
   showPeriodFilter: boolean;
   globalPeriod: DashboardPeriod;
   customRange?: DashboardCustomRange;
+  globalFilters?: readonly DashboardGlobalFilterConfig[];
+  globalFilterValues?: DashboardCrossFilters;
+  onGlobalFilterChange?: (dimension: GlobalFilterDim, value: string | undefined) => void;
   leftSlot?: React.ReactNode;
   crossFilters: readonly ActiveCrossFilter[];
   onPeriodChange: (period: DashboardPeriod) => void;
@@ -165,6 +173,14 @@ export function ViewFilterChips({
       ) : null}
 
       {leftSlot}
+
+      {globalFilters.length > 0 && onGlobalFilterChange ? (
+        <GlobalFilterViewChips
+          globalFilters={globalFilters}
+          values={globalFilterValues}
+          onChange={onGlobalFilterChange}
+        />
+      ) : null}
 
       {showPeriodFilter && globalPeriod === 'custom' && onCustomRangeChange ? (
         <div className="flex items-center gap-1.5">

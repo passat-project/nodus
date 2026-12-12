@@ -17,7 +17,11 @@ import {
   executeBiBuilderQuery,
   executeBiDrilldown,
 } from '../../../core/lists/bi-query-executor.js';
-import { buildBiEntitySchema, type BiEntitySqlSpec } from '../../../core/lists/bi-query-sql.js';
+import {
+  buildBiEntitySchema,
+  runWithBiTimeout,
+  type BiEntitySqlSpec,
+} from '../../../core/lists/bi-query-sql.js';
 import { resolvePeriodBounds } from '../../../core/ports/dashboard-period.js';
 import type { DashboardSourceProvider } from '../../../core/ports/dashboard-source.port.js';
 import {
@@ -36,8 +40,9 @@ const TRANSITIONS_BI_SPEC: BiEntitySqlSpec = {
     LEFT JOIN "workflow_stages" ts ON ts."id" = tr."to_stage_id"
     LEFT JOIN "users" u ON u."id" = tr."actor_id"
   `,
-  // Идентификатор записи в drill-down — сама сущность (`entity_id`), а не UUID строки перехода.
-  idExpr: Prisma.sql`tr."entity_id"`,
+  // Уникальный ключ строки перехода — `tr.id` (для COUNT и table), переход из drill-down — `entity_id`.
+  idExpr: Prisma.sql`tr."id"`,
+  drilldownIdExpr: Prisma.sql`tr."entity_id"`,
   titleExpr: Prisma.sql`COALESCE(fs."name", 'Старт') || ' → ' || COALESCE(ts."name", 'Стадия')`,
   subtitleExpr: Prisma.sql`COALESCE(u."display_name", 'Система')`,
   dateExpr: Prisma.sql`tr."created_at"`,
@@ -155,11 +160,24 @@ export class WorkflowsDashboardProvider implements DashboardSourceProvider {
     if (from && to) {
       whereParts.push(Prisma.sql`tr."created_at" >= ${from} AND tr."created_at" <= ${to}`);
     }
-    const distinctRows = await this.prisma.$queryRaw<{ entity_kind: string; entity_id: string }[]>`
-      SELECT DISTINCT tr."entity_kind", tr."entity_id"::text AS entity_id
-      FROM "transition_records" tr
-      WHERE ${Prisma.join(whereParts, ' AND ')}
-    `;
+    const distinctRows = await runWithBiTimeout(
+      this.prisma,
+      (tx) =>
+        tx.$queryRaw<{ entity_kind: string; entity_id: string }[]>`
+        SELECT entity_kind, entity_id
+        FROM (
+          SELECT DISTINCT ON (tr."entity_kind", tr."entity_id")
+            tr."entity_kind" AS entity_kind,
+            tr."entity_id"::text AS entity_id,
+            tr."created_at" AS created_at
+          FROM "transition_records" tr
+          WHERE ${Prisma.join(whereParts, ' AND ')}
+          ORDER BY tr."entity_kind", tr."entity_id", tr."created_at" DESC
+        ) sub
+        ORDER BY sub.created_at DESC
+        LIMIT 10000
+      `,
+    );
     const taskIds: string[] = [];
     const letterIds: string[] = [];
     const projectIds: string[] = [];
@@ -177,7 +195,10 @@ export class WorkflowsDashboardProvider implements DashboardSourceProvider {
         ? chunkedVisible(letterIds, (c) => this.letterRefs!.visibleForMany(c, actor))
         : Promise.resolve<string[]>([]),
       projectIds.length > 0 && this.projectReader
-        ? this.projectReader.refsFor(actor, projectIds).then((refs) => refs.map((r) => r.id))
+        ? chunkedVisible(projectIds, async (c) => {
+            const refs = await this.projectReader!.refsFor(actor, c);
+            return new Set(refs.map((r) => r.id));
+          })
         : Promise.resolve<string[]>([]),
     ]);
 
@@ -226,11 +247,15 @@ export class WorkflowsDashboardProvider implements DashboardSourceProvider {
     const whereSql = Prisma.join(clauses, ' AND ');
 
     if (query.metric === 'tasks_return_count') {
-      const rows = await this.prisma.$queryRaw<{ cnt: number }[]>`
-        SELECT COUNT(*)::int AS cnt
-        FROM "transition_records" tr
-        WHERE ${whereSql} AND tr."record_kind" = 'return'
-      `;
+      const rows = await runWithBiTimeout(
+        this.prisma,
+        (tx) =>
+          tx.$queryRaw<{ cnt: number }[]>`
+          SELECT COUNT(*)::int AS cnt
+          FROM "transition_records" tr
+          WHERE ${whereSql} AND tr."record_kind" = 'return'
+        `,
+      );
       return {
         status: 'ok',
         generatedAt,
@@ -244,26 +269,30 @@ export class WorkflowsDashboardProvider implements DashboardSourceProvider {
     }
 
     if (query.metric === 'tasks_avg_stage_hours') {
-      const rows = await this.prisma.$queryRaw<{ stage_name: string; avg_hours: number }[]>`
-        WITH ordered AS (
+      const rows = await runWithBiTimeout(
+        this.prisma,
+        (tx) =>
+          tx.$queryRaw<{ stage_name: string; avg_hours: number }[]>`
+          WITH ordered AS (
+            SELECT
+              tr."entity_id",
+              tr."from_stage_id",
+              tr."created_at",
+              LAG(tr."created_at") OVER (PARTITION BY tr."entity_id" ORDER BY tr."created_at") AS prev_at
+            FROM "transition_records" tr
+            WHERE ${whereSql}
+          )
           SELECT
-            tr."entity_id",
-            tr."from_stage_id",
-            tr."created_at",
-            LAG(tr."created_at") OVER (PARTITION BY tr."entity_id" ORDER BY tr."created_at") AS prev_at
-          FROM "transition_records" tr
-          WHERE ${whereSql}
-        )
-        SELECT
-          COALESCE(ws."name", 'Стадия') AS stage_name,
-          ROUND((AVG(EXTRACT(EPOCH FROM (ordered."created_at" - ordered."prev_at")) / 3600.0))::numeric, 1)::float8 AS avg_hours
-        FROM ordered
-        LEFT JOIN "workflow_stages" ws ON ws."id" = ordered."from_stage_id"
-        WHERE ordered."prev_at" IS NOT NULL
-        GROUP BY 1
-        ORDER BY 2 DESC
-        LIMIT 10
-      `;
+            COALESCE(ws."name", 'Стадия') AS stage_name,
+            ROUND((AVG(EXTRACT(EPOCH FROM (ordered."created_at" - ordered."prev_at")) / 3600.0))::numeric, 1)::float8 AS avg_hours
+          FROM ordered
+          LEFT JOIN "workflow_stages" ws ON ws."id" = ordered."from_stage_id"
+          WHERE ordered."prev_at" IS NOT NULL
+          GROUP BY 1
+          ORDER BY 2 DESC
+          LIMIT 10
+        `,
+      );
       if (rows.length === 0) return { status: 'empty', generatedAt, data: null };
       const points: ChartPoint[] = rows.map((r) => ({
         key: r.stage_name,

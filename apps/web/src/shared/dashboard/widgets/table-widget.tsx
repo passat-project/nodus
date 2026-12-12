@@ -23,8 +23,7 @@ export function TableWidget({ data, isEditing }: TableWidgetProps) {
 
   const handleOpenRow = (row: WidgetTableRow) => {
     if (isEditing) return;
-    if (runtime.onOpenEntityCard) {
-      runtime.onOpenEntityCard(row.entityKind, row.id, row.route);
+    if (runtime.onOpenEntityCard?.(row.entityKind, row.id, row.route) === true) {
       return;
     }
     if (row.route && isInternalPortalPath(row.route)) {

@@ -133,7 +133,8 @@ describe('ReportShareDialog', () => {
 
     await waitFor(() => {
       expect(mocks.mutateAsync).toHaveBeenCalledWith({
-        rules: [{ subjectKind: 'all', subjectId: null, level: 'view' }],
+        id: 'r-1',
+        body: { rules: [{ subjectKind: 'all', subjectId: null, level: 'view' }] },
       });
       expect(mocks.toastSuccess).toHaveBeenCalledWith(ui.reports.dialogs.shareSavedToast);
       expect(onClose).toHaveBeenCalledTimes(1);
@@ -148,7 +149,7 @@ describe('ReportShareDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: ui.home.dashboard.save }));
 
     await waitFor(() => {
-      expect(mocks.toastError).toHaveBeenCalledWith(ui.home.dashboard.saveError);
+      expect(mocks.toastError).toHaveBeenCalledWith(ui.reports.labels.saveErrorToast);
     });
     expect(onClose).not.toHaveBeenCalled();
   });

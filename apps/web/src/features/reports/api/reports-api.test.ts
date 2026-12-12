@@ -183,7 +183,13 @@ describe('reports-api', () => {
     vi.stubGlobal('URL', { createObjectURL, revokeObjectURL });
 
     mocks.apiBlob.mockResolvedValue({ blob: new Blob(['x']), fileName: '' });
-    await exportReportXlsx('r-1', 'Отчёт: 2026!');
+    vi.useFakeTimers();
+    try {
+      await exportReportXlsx('r-1', 'Отчёт: 2026!');
+      vi.advanceTimersByTime(1000);
+    } finally {
+      vi.useRealTimers();
+    }
     expect(mocks.apiBlob).toHaveBeenCalledWith('/reports/r-1/export.xlsx', {
       method: 'POST',
       body: {},

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { UserRef } from '@nodus/contracts';
 
+import { Prisma } from '../../generated/prisma/client.js';
 import { IMMUTABLE_MEDIA_BUCKET_SECONDS, SignedUrlService } from '../crypto/signed-url.service.js';
 import { escapeLikePattern } from '../database/like-pattern.js';
 import { PrismaService } from '../database/prisma.service.js';
@@ -131,6 +132,30 @@ export class UserProfileProvider implements UserProfileReader {
       orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
     });
     return rows.map((row) => row.id);
+  }
+
+  /** Батчевый поиск активных сотрудников набора подразделений с учётом вложенных поддеревьев (#1466). */
+  async findIdsByDepartments(
+    departmentIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<string[]> {
+    const unique = [...new Set(departmentIds)];
+    if (unique.length === 0) return [];
+    const rows = await (tx ?? this.prisma).$queryRaw<{ id: string }[]>(Prisma.sql`
+      WITH RECURSIVE subtree(id, depth) AS (
+        SELECT d.id, 0
+        FROM departments d
+        WHERE d.id = ANY(${unique}::uuid[]) AND d.is_active
+        UNION ALL
+        SELECT child.id, s.depth + 1
+        FROM departments child JOIN subtree s ON child.parent_id = s.id
+        WHERE s.depth < 32 AND child.is_active
+      )
+      SELECT DISTINCT u.id::text AS id
+      FROM users u
+      WHERE u.status = 'active' AND u.department_id IN (SELECT id FROM subtree)
+    `);
+    return rows.map((r) => r.id);
   }
 
   private toRef(row: UserRefRow, avatarTtlSeconds?: number): UserRef {

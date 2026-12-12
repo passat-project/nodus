@@ -14,7 +14,7 @@ vi.mock('../registries/api/registries-api.js', () => ({
 vi.mock('../views/list-ext/saved-views-api.js', () => ({
   useCatalogSavedViews: vi.fn(() => ({ data: mocks.savedViews, isSuccess: true })),
 }));
-vi.mock('./card-report-tab.js', () => ({
+vi.mock('./use-project-report-options.js', () => ({
   useProjectReportOptions: vi.fn(() => ({ data: [], isSuccess: true })),
 }));
 

@@ -79,6 +79,10 @@ export class HomeDashboardService {
     let orphanFileIds: string[] = [];
     try {
       const saved = await this.txRunner.run(async (tx) => {
+        // Единый advisory-лок с uploadHomeMedia и copyFromHome предотвращает гонку ref-counting (DATA #1466).
+        if (this.repo.lockHomeMedia) {
+          await this.repo.lockHomeMedia(HOME_SCOPE_ID, tx);
+        }
         const locked = await this.repo.lockRow(HOME_SCOPE, HOME_SCOPE_ID, tx);
         const currentRevision = locked?.revision ?? 0;
         if (currentRevision !== body.expectedRevision) {
@@ -154,6 +158,9 @@ export class HomeDashboardService {
     let orphanFileIds: string[] = [];
     try {
       const saved = await this.txRunner.run(async (tx) => {
+        if (this.repo.lockHomeMedia) {
+          await this.repo.lockHomeMedia(HOME_SCOPE_ID, tx);
+        }
         const locked = await this.repo.lockRow(HOME_SCOPE, HOME_SCOPE_ID, tx);
         const docJson = preset as unknown as Prisma.InputJsonValue;
         const row = locked

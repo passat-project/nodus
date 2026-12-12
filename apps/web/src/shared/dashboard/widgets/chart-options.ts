@@ -1,4 +1,11 @@
-import type { ChartHeatmap, ChartPoint, ChartSeries, ChartTone, ChartType } from '@nodus/contracts';
+import {
+  ui,
+  type ChartHeatmap,
+  type ChartPoint,
+  type ChartSeries,
+  type ChartTone,
+  type ChartType,
+} from '@nodus/contracts';
 import type { ECBasicOption } from 'echarts/types/dist/shared';
 
 import {
@@ -149,7 +156,7 @@ export function buildChartOption({
           silent: true,
           lineStyle: { color: palette.charts[2], type: 'dashed', width: 1.5 },
           label: {
-            formatter: `Цель: ${valueFormatter.format(targetValue)}`,
+            formatter: `${ui.reports.labels.chartTargetPrefix} ${valueFormatter.format(targetValue)}`,
             color: palette.mutedForeground,
             fontSize: 11,
           },

@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import type {
   BiBuilderSchemaResponse,
   DashboardCrossFilters,
@@ -43,8 +43,15 @@ export interface DashboardRuntimeContextValue {
   ) => Promise<DrilldownResponse>;
   /** Загрузка изображения для медиа-виджета (в хранилище портала). */
   readonly uploadMedia?: (file: File) => Promise<{ fileId: string; url: string }>;
-  /** Серверная выгрузка одного виджета или всего отчёта в Excel (`.xlsx`). */
-  readonly exportXlsx?: (widgetId?: string) => Promise<void>;
+  /** Серверная выгрузка одного виджета или всего отчёта в Excel (`.xlsx`) с учётом периода и фильтров. */
+  readonly exportXlsx?: (options?: {
+    widgetId?: string;
+    period?: DashboardPeriod;
+    customRange?: DashboardCustomRange;
+    filters?: DashboardCrossFilters;
+  }) => Promise<void>;
+  /** Приостановка BI-запросов виджетов (например, пока грузится список проектов для шаблонного превью). */
+  readonly queriesEnabled?: boolean;
   /** Каталог доступных источников, метрик и открытых каналов. */
   readonly sources?: DashboardSourcesResponse;
   /** Схема сущностей, полей (`cf.*`, `ind.*`, `ancestor.*`) и реестров конструктора. */
@@ -57,12 +64,12 @@ export interface DashboardRuntimeContextValue {
   readonly globalFilterValues?: DashboardCrossFilters;
   /** Колбэк открытия панели Drill-down. */
   readonly onOpenDrilldown?: (req: DrilldownRequest) => void;
-  /** Колбэк открытия карточки сущности (через стек карточек или навигацию). */
+  /** Колбэк открытия карточки сущности (возвращает `true`, если обработан; `false` → fallback на `route`). */
   readonly onOpenEntityCard?: (
     entityKind: DrilldownRecord['entityKind'],
     id: string,
     route?: string,
-  ) => void;
+  ) => boolean | void;
   /** Разрешать ли корпоративные виджеты (новости, дни рождения, отсутствия) в каталоге. */
   readonly allowCompanyWidgets?: boolean;
   /** Карта предпросмотра загруженных медиафайлов (для моков/мгновенного отображения). */
@@ -208,12 +215,19 @@ export function useDashboardWidgetQuery(
     runtime.customRange,
   );
   const key = body ? canonicalWidgetQueryKey(body) : 'static';
+  const scopeKey = runtime.scopeContext ? JSON.stringify(runtime.scopeContext) : 'company';
 
   const query = useQuery({
-    queryKey: ['dashboard-widget', runtime.queryPrefix, key] as const,
+    queryKey: ['dashboard-widget', runtime.queryPrefix, scopeKey, key] as const,
     queryFn: ({ signal }) => runtime.queryWidget(body!, signal),
-    enabled: body !== null,
-    placeholderData: keepPreviousData,
+    enabled: body !== null && runtime.queriesEnabled !== false,
+    // Сохраняем предыдущие данные только внутри той же рамки и отчёта (без подмены цифр чужого проекта, I8).
+    placeholderData: (prev, prevQuery) =>
+      prevQuery &&
+      prevQuery.queryKey[1] === runtime.queryPrefix &&
+      prevQuery.queryKey[2] === scopeKey
+        ? prev
+        : undefined,
     staleTime: 60_000,
   });
 

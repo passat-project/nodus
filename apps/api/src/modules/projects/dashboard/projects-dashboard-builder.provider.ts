@@ -15,12 +15,15 @@ import {
   executeBiBuilderQuery,
   executeBiDrilldown,
 } from '../../../core/lists/bi-query-executor.js';
-import { buildBiEntitySchema } from '../../../core/lists/bi-query-sql.js';
+import { buildBiEntitySchema, runWithBiTimeout } from '../../../core/lists/bi-query-sql.js';
 import { resolvePeriodBounds } from '../../../core/ports/dashboard-period.js';
+import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
+import type { FolderIndicatorHydratorService } from '../indicators/folder-indicator-hydrator.service.js';
 import {
   buildFoldersSqlSpec,
   buildProjectsSqlSpec,
   loadProjectAndFolderMeta,
+  queryUsesAncestor,
 } from './projects-dashboard-specs.provider.js';
 
 export { buildFoldersSqlSpec, buildProjectsSqlSpec } from './projects-dashboard-specs.provider.js';
@@ -51,39 +54,72 @@ export function buildProjectsRbacSql(
   return parts;
 }
 
-/** Метрика `folders_issued_ratio`: доля папок с выданным результатом (без утечки конфиденциальных задач, I8). */
+/**
+ * Метрика `folders_issued_ratio`: доля папок с выданным результатом (I8):
+ * проверяет ТОЛЬКО разрешённые актёру показатели `indicator_values` и исключает
+ * конфиденциальные задачи и ограниченные (`restricted`) типы задач.
+ */
 export async function executeFoldersIssuedRatio(
   prisma: PrismaService,
   rbacSql: readonly Prisma.Sql[],
-  actorId: string,
+  actor: AuthUser,
   generatedAt: string,
+  hydrator?: FolderIndicatorHydratorService,
+  processCatalog?: ProcessCatalogReader,
 ): Promise<WidgetQueryResult> {
+  const [{ indicatorDefs }, visScope] = await Promise.all([
+    loadProjectAndFolderMeta(prisma, actor, hydrator),
+    processCatalog?.taskVisibilityScope
+      ? processCatalog.taskVisibilityScope(actor.id)
+      : Promise.resolve({ restrictedTypeIds: [] as string[], allowedRestrictedTypeIds: [] }),
+  ]);
+  const allowedIndIds = [...indicatorDefs.keys()];
+  const restrictedTypes = visScope.restrictedTypeIds;
   const where = rbacSql.length > 0 ? Prisma.join(rbacSql, ' AND ') : Prisma.sql`true`;
-  const rows = await prisma.$queryRaw<{ total: number; issued: number }[]>`
-    SELECT
-      COUNT(n."id")::int AS total,
-      COUNT(n."id") FILTER (
-        WHERE n."indicator_values"::text ILIKE '%"issued"%'
-           OR EXISTS (
-             SELECT 1 FROM "tasks" t
-             WHERE t."node_id" = n."id"
-               AND t."deleted_at" IS NULL
-               AND t."result_issued_at" IS NOT NULL
-               AND (
-                 t."confidential" = false
-                 OR t."creator_id" = ${actorId}::uuid
-                 OR t."assignee_id" = ${actorId}::uuid
-                 OR EXISTS (
-                   SELECT 1 FROM "task_participants" tp
-                   WHERE tp."task_id" = t."id" AND tp."user_id" = ${actorId}::uuid
+
+  const indCond =
+    allowedIndIds.length > 0
+      ? Prisma.sql`EXISTS (
+          SELECT 1 FROM jsonb_each(n."indicator_values") kv
+          WHERE kv.key = ANY(${allowedIndIds}::text[])
+            AND kv.value::text ILIKE '%"issued"%'
+        )`
+      : Prisma.sql`false`;
+  const taskTypeCond =
+    restrictedTypes.length > 0
+      ? Prisma.sql`AND NOT (t."type_id" = ANY(${restrictedTypes}::uuid[]))`
+      : Prisma.empty;
+
+  const rows = await runWithBiTimeout(
+    prisma,
+    (tx) =>
+      tx.$queryRaw<{ total: number; issued: number }[]>`
+      SELECT
+        COUNT(n."id")::int AS total,
+        COUNT(n."id") FILTER (
+          WHERE ${indCond}
+             OR EXISTS (
+               SELECT 1 FROM "tasks" t
+               WHERE t."node_id" = n."id"
+                 AND t."deleted_at" IS NULL
+                 AND t."result_issued_at" IS NOT NULL
+                 ${taskTypeCond}
+                 AND (
+                   t."confidential" = false
+                   OR t."creator_id" = ${actor.id}::uuid
+                   OR t."assignee_id" = ${actor.id}::uuid
+                   OR EXISTS (
+                     SELECT 1 FROM "task_participants" tp
+                     WHERE tp."task_id" = t."id" AND tp."user_id" = ${actor.id}::uuid
+                   )
                  )
-               )
-           )
-      )::int AS issued
-    FROM "project_nodes" n
-    INNER JOIN "projects" p ON p."id" = n."project_id"
-    WHERE ${where}
-  `;
+             )
+        )::int AS issued
+      FROM "project_nodes" n
+      INNER JOIN "projects" p ON p."id" = n."project_id"
+      WHERE ${where}
+    `,
+  );
   const total = rows[0]?.total ?? 0;
   const issued = rows[0]?.issued ?? 0;
   const value = total > 0 ? Math.round((issued / total) * 1000) / 10 : 0;
@@ -101,14 +137,19 @@ export async function executeFoldersIssuedRatio(
   };
 }
 
-/** Выполняет No-Code BI-конструктор для `projects` и `folders`. */
+/** Выполняет No-Code BI-конструктор для `projects` и `folders` строго с разрешёнными показателями `actor`. */
 export async function executeProjectsBuilder(
   prisma: PrismaService,
   query: WidgetQueryBody,
   actor: AuthUser,
   participantProjectIds: readonly string[],
+  hydrator?: FolderIndicatorHydratorService,
 ): Promise<WidgetQueryResult> {
-  const { cfDefs, indicatorDefs, ancestorDefs } = await loadProjectAndFolderMeta(prisma);
+  const { cfDefs, indicatorDefs, ancestorDefs } = await loadProjectAndFolderMeta(
+    prisma,
+    actor,
+    hydrator,
+  );
   const bq =
     query.kind === 'pivot' || query.kind === 'table'
       ? query.builderQuery
@@ -122,7 +163,10 @@ export async function executeProjectsBuilder(
   const rbacSql = buildProjectsRbacSql(actor, participantProjectIds, scopeContext);
   const spec =
     bq?.entity === 'folders'
-      ? buildFoldersSqlSpec(cfDefs, indicatorDefs, ancestorDefs)
+      ? buildFoldersSqlSpec(cfDefs, indicatorDefs, ancestorDefs, {
+          includeAncestors: queryUsesAncestor(bq),
+          scopeProjectId: scopeContext?.kind === 'project' ? scopeContext.projectId : undefined,
+        })
       : buildProjectsSqlSpec(cfDefs);
   return executeBiBuilderQuery(prisma, query, spec, rbacSql, bounds);
 }
@@ -133,19 +177,27 @@ export async function executeProjectsDrilldown(
   body: DrilldownQueryBody,
   actor: AuthUser,
   participantProjectIds: readonly string[],
+  hydrator?: FolderIndicatorHydratorService,
 ): Promise<DrilldownResponse> {
-  const { cfDefs, indicatorDefs, ancestorDefs } = await loadProjectAndFolderMeta(prisma);
+  const { cfDefs, indicatorDefs, ancestorDefs } = await loadProjectAndFolderMeta(
+    prisma,
+    actor,
+    hydrator,
+  );
   const bq =
     body.query.kind === 'pivot' || body.query.kind === 'table'
       ? body.query.builderQuery
       : 'builderQuery' in body.query
         ? body.query.builderQuery
         : undefined;
+  const scopeContext = 'scopeContext' in body.query ? body.query.scopeContext : undefined;
   const spec =
     bq?.entity === 'folders'
-      ? buildFoldersSqlSpec(cfDefs, indicatorDefs, ancestorDefs)
+      ? buildFoldersSqlSpec(cfDefs, indicatorDefs, ancestorDefs, {
+          includeAncestors: queryUsesAncestor(bq),
+          scopeProjectId: scopeContext?.kind === 'project' ? scopeContext.projectId : undefined,
+        })
       : buildProjectsSqlSpec(cfDefs);
-  const scopeContext = 'scopeContext' in body.query ? body.query.scopeContext : undefined;
   const rbacSql = buildProjectsRbacSql(actor, participantProjectIds, scopeContext);
   const extra: Prisma.Sql[] = [];
   if (body.dimension === 'projectStatus' && body.bucketKey) {
@@ -158,11 +210,17 @@ export async function executeProjectsDrilldown(
   return executeBiDrilldown(prisma, body, spec, rbacSql, null, extra);
 }
 
-/** Схемы сущностей `projects` и `folders` (с `cf.*`, `ind.*`, `ancestor.*`) для конструктора. */
+/** Схемы сущностей `projects` и `folders` (с `cf.*`, видимыми `ind.*` и `ancestor.*`) для конструктора. */
 export async function describeProjectsSchemas(
   prisma: PrismaService,
+  actor?: AuthUser,
+  hydrator?: FolderIndicatorHydratorService,
 ): Promise<BiBuilderEntitySchemaMeta[]> {
-  const { cfDefs, indicatorDefs, ancestorDefs } = await loadProjectAndFolderMeta(prisma);
+  const { cfDefs, indicatorDefs, ancestorDefs } = await loadProjectAndFolderMeta(
+    prisma,
+    actor,
+    hydrator,
+  );
   return [
     buildBiEntitySchema(buildProjectsSqlSpec(cfDefs)),
     buildBiEntitySchema(buildFoldersSqlSpec(cfDefs, indicatorDefs, ancestorDefs)),

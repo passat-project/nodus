@@ -97,7 +97,7 @@ export function createWidgetTemplate(
         layout: { x: 0, y, w: 8, h: 7 },
         builderQuery: {
           entity: 'tasks',
-          measures: [{ fn: 'count', label: 'Задач' }],
+          measures: [{ fn: 'count', label: ui.reports.labels.chartTasksLabel }],
           groupBy: { field: 'departmentId' },
           seriesBy: { field: 'status' },
           where: [],
