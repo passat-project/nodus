@@ -18,7 +18,9 @@ export const absenceTypeSchema = z.enum([
   'study',
   'social',
   'day_off',
+  'parental_day',
   'duty',
+  'medical_checkup',
   'absenteeism',
   'other',
 ]);
@@ -71,7 +73,9 @@ export const ABSENCE_TYPES: Readonly<Record<AbsenceType, AbsenceTypeMeta>> = {
   study: meta('violet', 'У', 60),
   social: meta('teal', 'АС', 50),
   day_off: meta('cyan', 'ДВ', 40),
+  parental_day: meta('pink', 'ДМ', 42),
   duty: meta('warning', 'Г', 45),
+  medical_checkup: meta('cyan', 'Д', 48),
   absenteeism: meta('neutral', 'П', 30, { selfService: false, restricted: true }),
   other: meta('neutral', null, 10),
 };
