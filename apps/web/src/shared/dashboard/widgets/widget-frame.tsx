@@ -268,6 +268,7 @@ export const WidgetFrame = memo(function WidgetFrame({
   };
 
   const isCompactKpi = widget.kind === 'kpi' && widget.layout.h <= 2;
+  const isMediaWidget = widget.kind === 'media';
 
   return (
     <article
@@ -277,7 +278,13 @@ export const WidgetFrame = memo(function WidgetFrame({
       }}
       className={cn(
         'group node-panel relative flex h-full flex-col overflow-hidden transition-colors',
-        isCompactKpi ? 'px-4 py-2.5' : widget.kind === 'kpi' ? 'px-4 py-3' : 'p-4',
+        isCompactKpi
+          ? 'px-4 py-2.5'
+          : widget.kind === 'kpi'
+            ? 'px-4 py-3'
+            : isMediaWidget
+              ? 'p-3'
+              : 'p-4',
         isEditing && 'cursor-pointer border-dashed hover:border-primary/60',
         isEditing && isSelected && 'border-solid border-primary ring-1 ring-primary/30',
         query.isFetching && !query.isPending && 'opacity-90',
@@ -329,24 +336,27 @@ export const WidgetFrame = memo(function WidgetFrame({
         title={isEditing ? ui.home.dashboard.widgetDragHint : undefined}
         className={cn(
           'flex shrink-0 items-start justify-between gap-2',
-          isCompactKpi ? 'mb-1' : widget.kind === 'kpi' ? 'mb-1.5' : 'mb-3',
+          isCompactKpi
+            ? 'mb-1'
+            : widget.kind === 'kpi'
+              ? 'mb-1.5'
+              : isMediaWidget
+                ? 'mb-2'
+                : 'mb-3',
           isEditing && 'dashboard-drag-handle cursor-grab active:cursor-grabbing',
         )}
       >
         <div className="min-w-0 flex-1">
           <h2
             title={widget.title}
-            className="truncate text-label font-semibold tracking-[0.06em] uppercase text-foreground"
+            className="line-clamp-2 text-label leading-snug font-semibold tracking-[0.04em] uppercase text-foreground"
           >
             {widget.title}
           </h2>
           {widget.subtitle && !isCompactKpi ? (
             <p
               title={widget.subtitle}
-              className={cn(
-                'mt-0.5 text-xs text-muted-foreground',
-                widget.kind === 'kpi' ? 'line-clamp-2 leading-snug' : 'truncate',
-              )}
+              className="mt-0.5 line-clamp-2 text-xs leading-snug text-muted-foreground"
             >
               {widget.subtitle}
             </p>
@@ -360,7 +370,7 @@ export const WidgetFrame = memo(function WidgetFrame({
                 {ui.home.dashboard.todayLabel}: {query.data.data.todayCount}
               </NodeChip>
             ) : null}
-            {hasOverridePeriod && 'period' in widget ? (
+            {hasOverridePeriod && 'period' in widget && widget.kind !== 'kpi' ? (
               <NodeChip tone="muted">{ui.home.dashboard.periods[widget.period]}</NodeChip>
             ) : null}
             {hasViewMenu ? (

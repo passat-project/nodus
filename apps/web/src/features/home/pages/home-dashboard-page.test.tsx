@@ -128,7 +128,7 @@ describe('HomeDashboardPage (#1201)', () => {
     const editBtn = await screen.findByRole('button', { name: ui.home.dashboard.editButton });
     fireEvent.click(editBtn);
 
-    expect(screen.getByText(ui.home.dashboard.editBanner)).toBeTruthy();
+    expect(screen.getByRole('button', { name: ui.home.dashboard.addWidget })).toBeTruthy();
 
     // Открываем каталог и добавляем баннер
     fireEvent.click(screen.getByRole('button', { name: ui.home.dashboard.addWidget }));
@@ -185,14 +185,19 @@ describe('HomeDashboardPage (#1201)', () => {
       setupMockApi();
       const { container, unmount } = renderPage();
 
-      // На 2600px единая 12-колоночная сетка (режим dual удалён) и доступна кнопка ширины.
+      // На 2600px единая 12-колоночная сетка (режим dual удалён) и переключение ширины доступно в меню `...`.
       await waitFor(() => {
         expect(container.querySelector('[data-dashboard-layout="grid"]')).toBeTruthy();
       });
-      fireEvent.click(screen.getByRole('button', { name: ui.reports.header.widthFull }));
+      const menuBtn = screen.getByRole('button', { name: ui.reports.aria.reportMenu });
+      fireEvent.pointerDown(menuBtn);
+      fireEvent.click(await screen.findByRole('menuitem', { name: ui.reports.header.widthFull }));
       expect(window.localStorage.getItem('nodus-dashboard-width-override-v1')).toBe('full');
 
-      fireEvent.click(screen.getByRole('button', { name: ui.reports.header.widthStandard }));
+      fireEvent.pointerDown(menuBtn);
+      fireEvent.click(
+        await screen.findByRole('menuitem', { name: ui.reports.header.widthStandard }),
+      );
       expect(window.localStorage.getItem('nodus-dashboard-width-override-v1')).toBe('standard');
       unmount();
 

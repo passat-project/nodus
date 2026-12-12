@@ -13,6 +13,7 @@ import {
   Share2,
   Star,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   ui,
@@ -34,11 +35,16 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { WIDGET_ICON_MAP } from '../../../shared/dashboard/index.js';
 import { CardDataSplitter } from '../../../shared/ui/entity-card/card-data-splitter.js';
+import { ReportTreeFilterMenu } from './report-tree-filter-menu.js';
 
 const STORAGE_KEY = 'nodus-reports-tree-width-v1';
 const DEFAULT_WIDTH = 280;
 const MIN_WIDTH = 220;
 const MAX_WIDTH = 420;
+/** Базовый левый отступ дерева в пикселях (по эталону `KbTreeBranchView`). */
+const TREE_BASE_PAD_PX = 8;
+/** Шаг вложенности на один уровень: гарантирует, что значок ребёнка всегда правее родителя. */
+const TREE_INDENT_PX = 18;
 
 function readWidth(): number {
   if (typeof window === 'undefined') return DEFAULT_WIDTH;
@@ -68,7 +74,10 @@ export interface ReportTreePaneProps {
 
 /**
  * Ресайзабельная левая колонка дерева папок и отчётов (#1466):
- * по эталону `KbTreePane`, шапка `h-14` на единой горизонтальной линии с шапкой полотна.
+ * - шапка `h-14` по эталону `KbTree` / `RegistriesTab`: короткий «Поиск» с кнопкой-фильтром
+ *   внутри правого края и ровно одной кнопкой `+` снаружи;
+ * - каноническое выравнивание дерева со слотом шеврона: иконка дочернего элемента всегда
+ *   расположена строго правее иконки родительской папки.
  */
 export function ReportTreePane({
   section,
@@ -137,33 +146,40 @@ export function ReportTreePane({
 
   const folders = useMemo(() => tree?.folders ?? [], [tree?.folders]);
   const folderIds = useMemo(() => new Set(folders.map((f) => f.id)), [folders]);
+  const hasAnyFolders = folders.length > 0;
   // Отчёты без папки или из скрытой родительской папки поднимаются в корень (Р5).
   const rootReports = useMemo(
     () => ownReports.filter((r) => !r.folderId || !folderIds.has(r.folderId)),
     [folderIds, ownReports],
   );
 
-  const renderReportRow = (report: ReportSummary, depth = 0) => {
+  const renderReportRow = (report: ReportSummary, depth = 0, flatSection = false) => {
     const Icon = WIDGET_ICON_MAP[report.icon] ?? WIDGET_ICON_MAP.chart;
     const isActive = report.id === selectedReportId;
+    // Слот под шеврон гарантирует, что иконка дочернего отчёта стоит строго правее иконки папки.
+    const reserveSlot = !flatSection && (hasAnyFolders || depth > 0);
+    const padLeft = reserveSlot ? TREE_BASE_PAD_PX + depth * TREE_INDENT_PX : 10;
+
     return (
       <div
-        key={report.id}
-        style={{ paddingLeft: `${8 + depth * 14}px` }}
+        key={`${flatSection ? 'flat-' : ''}${report.id}`}
+        style={{ paddingLeft: `${padLeft}px` }}
         className={cn(
-          'group flex h-9 items-center justify-between gap-1.5 rounded-lg pr-1.5 transition-colors',
+          'group flex h-9 items-center justify-between gap-1 rounded-lg pr-1.5 transition-colors',
           isActive
-            ? 'bg-primary/10 text-primary font-medium'
+            ? 'bg-primary/10 font-medium text-primary'
             : 'text-foreground/90 hover:bg-accent/55',
         )}
       >
+        {reserveSlot ? <span aria-hidden="true" className="size-4 shrink-0" /> : null}
         <button
           type="button"
           onClick={() => onSelectReport(report.id)}
+          title={report.title}
           className="flex min-w-0 flex-1 items-center gap-2 text-left"
         >
           <Icon className="size-4 shrink-0 opacity-80" strokeWidth={1.75} />
-          <span className="truncate leading-normal text-sm">{report.title}</span>
+          <span className="truncate text-sm leading-normal">{report.title}</span>
         </button>
 
         <div className="flex shrink-0 items-center gap-0.5">
@@ -230,10 +246,11 @@ export function ReportTreePane({
     return childFolders.map((folder) => {
       const collapsed = collapsedFolders[folder.id] === true && !q;
       const folderReports = ownReports.filter((r) => r.folderId === folder.id);
+      const padLeft = TREE_BASE_PAD_PX + depth * TREE_INDENT_PX;
       return (
         <div key={folder.id}>
           <div
-            style={{ paddingLeft: `${8 + depth * 14}px` }}
+            style={{ paddingLeft: `${padLeft}px` }}
             className="group flex h-9 items-center justify-between gap-1 rounded-lg pr-1.5 text-muted-foreground hover:bg-accent/45 hover:text-foreground"
           >
             <button
@@ -241,19 +258,24 @@ export function ReportTreePane({
               onClick={() =>
                 setCollapsedFolders((prev) => ({ ...prev, [folder.id]: !prev[folder.id] }))
               }
-              className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+              title={folder.name}
+              className="flex min-w-0 flex-1 items-center gap-1 text-left"
             >
-              {collapsed ? (
-                <ChevronRight className="size-4 shrink-0" />
-              ) : (
-                <ChevronDown className="size-4 shrink-0" />
-              )}
-              {collapsed ? (
-                <Folder className="size-4 shrink-0 text-primary/75" />
-              ) : (
-                <FolderOpen className="size-4 shrink-0 text-primary/75" />
-              )}
-              <span className="truncate leading-normal text-sm font-medium">{folder.name}</span>
+              <span className="flex size-4 shrink-0 items-center justify-center">
+                {collapsed ? (
+                  <ChevronRight className="size-3.5" />
+                ) : (
+                  <ChevronDown className="size-3.5" />
+                )}
+              </span>
+              <span className="flex min-w-0 flex-1 items-center gap-2">
+                {collapsed ? (
+                  <Folder className="size-4 shrink-0 text-primary/75" />
+                ) : (
+                  <FolderOpen className="size-4 shrink-0 text-primary/75" />
+                )}
+                <span className="truncate text-sm leading-normal font-medium">{folder.name}</span>
+              </span>
             </button>
 
             {canCreateFolder ? (
@@ -311,29 +333,35 @@ export function ReportTreePane({
       style={{ width: `${width}px`, minWidth: `${width}px` }}
       className="relative flex h-full shrink-0 flex-col border-r border-border bg-card print:hidden"
     >
-      {/* Шапка дерева `h-14` на единой горизонтальной линии с шапкой отчёта */}
-      <div className="flex h-14 shrink-0 items-center gap-1.5 border-b border-border px-3">
+      {/* Шапка дерева `h-14` по эталону `KbTree` / `RegistriesTab`: поиск с фильтром внутри и один `+` */}
+      <div className="flex h-14 shrink-0 items-center gap-1.5 border-b border-border px-2.5">
         <div className="relative min-w-0 flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder={ui.reports.tree.searchPlaceholder}
-            className="h-8 pl-8 text-xs"
+            placeholder={ui.common.searchPlaceholder}
+            aria-label={ui.reports.tree.searchPlaceholder}
+            className={cn('h-8 pl-8 text-sm', search ? 'pr-14' : 'pr-8')}
           />
+          <div className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-0.5">
+            {search ? (
+              <button
+                type="button"
+                data-compact-btn=""
+                onClick={() => setSearch('')}
+                aria-label={ui.common.close}
+                className="flex size-6 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+              >
+                <X className="size-3.5" />
+              </button>
+            ) : null}
+            <ReportTreeFilterMenu
+              onlyFavorites={onlyFavorites}
+              onOnlyFavoritesChange={setOnlyFavorites}
+            />
+          </div>
         </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          title={ui.reports.tree.favoritesGroup}
-          aria-label={ui.reports.tree.favoritesGroup}
-          aria-pressed={onlyFavorites}
-          onClick={() => setOnlyFavorites((prev) => !prev)}
-          className={cn(onlyFavorites && 'bg-primary/10 text-primary')}
-        >
-          <Star className={cn('size-4', onlyFavorites && 'fill-warning text-warning')} />
-        </Button>
         {canCreateReport || canCreateFolder ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -341,12 +369,14 @@ export function ReportTreePane({
                 type="button"
                 variant="ghost"
                 size="icon"
+                title={ui.reports.tree.createReport}
                 aria-label={ui.reports.tree.createReport}
+                className="size-8 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
               >
                 <Plus className="size-4" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent align="start" className="w-48">
               {canCreateReport ? (
                 <DropdownMenuItem onSelect={() => onCreateReport(null)}>
                   <Plus className="mr-2 size-4" />
@@ -387,24 +417,24 @@ export function ReportTreePane({
           <>
             {!onlyFavorites && favoriteReports.length > 0 && !q ? (
               <section className="space-y-0.5">
-                <div className="px-2 pb-1 text-label-xs font-semibold tracking-[0.08em] uppercase text-muted-foreground">
+                <div className="px-2.5 pb-1 text-label-xs font-semibold tracking-[0.08em] uppercase text-muted-foreground">
                   {ui.reports.tree.favoritesGroup}
                 </div>
-                {favoriteReports.map((r) => renderReportRow(r))}
+                {favoriteReports.map((r) => renderReportRow(r, 0, true))}
               </section>
             ) : null}
 
             <section className="space-y-0.5">
               {renderFolderBranch(null, 0)}
-              {rootReports.map((r) => renderReportRow(r))}
+              {rootReports.map((r) => renderReportRow(r, 0, false))}
             </section>
 
             {section === 'personal' && sharedWithMe.length > 0 ? (
               <section className="space-y-0.5 border-t border-border pt-3">
-                <div className="px-2 pb-1 text-label-xs font-semibold tracking-[0.08em] uppercase text-muted-foreground">
+                <div className="px-2.5 pb-1 text-label-xs font-semibold tracking-[0.08em] uppercase text-muted-foreground">
                   {ui.reports.tree.sharedWithMeGroup}
                 </div>
-                {sharedWithMe.map((r) => renderReportRow(r))}
+                {sharedWithMe.map((r) => renderReportRow(r, 0, true))}
               </section>
             ) : null}
           </>

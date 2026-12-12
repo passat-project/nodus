@@ -13,6 +13,13 @@ const SIZE_PRESETS: readonly { preset: WidgetSizePreset; short: string; title: s
   { preset: 'full', short: '12', title: ui.home.dashboard.widgetSizeFull },
 ];
 
+const HEIGHT_PRESETS: readonly { h: number; label: string }[] = [
+  { h: 3, label: ui.reports.filters.heightCompact },
+  { h: 6, label: ui.reports.filters.heightMedium },
+  { h: 9, label: ui.reports.filters.heightTall },
+  { h: 12, label: ui.reports.filters.heightPoster },
+];
+
 interface WidgetInspectorSizeProps {
   widget: DashboardWidget;
   onChange: (next: DashboardWidget) => void;
@@ -50,6 +57,28 @@ export function WidgetInspectorSize({
           ))}
         </div>
       ) : null}
+      <div className="space-y-1">
+        <div className="text-xs text-muted-foreground">{ui.reports.filters.heightPresetsLabel}</div>
+        <div className="grid grid-cols-4 gap-1.5">
+          {HEIGHT_PRESETS.map((item) => (
+            <Button
+              key={item.h}
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                onChange({
+                  ...widget,
+                  layout: { ...widget.layout, h: Math.max(minH, item.h) },
+                })
+              }
+              className="h-7 border border-border px-1 text-[11px]"
+            >
+              {item.label}
+            </Button>
+          ))}
+        </div>
+      </div>
       {onMoveStep ? (
         <div className="grid grid-cols-2 gap-1.5">
           <Button

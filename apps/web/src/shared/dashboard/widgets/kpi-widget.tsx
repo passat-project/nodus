@@ -126,17 +126,19 @@ export function KpiWidget({ widget, data, isEditing }: KpiWidgetProps) {
         }
       }}
       className={cn(
-        'flex h-full flex-col',
+        '@container flex h-full flex-col',
         isCompact ? 'justify-center' : 'justify-between gap-2',
         clickable && 'cursor-pointer focus:outline-none',
       )}
     >
-      <div className={cn('flex justify-between gap-2', isCompact ? 'items-center' : 'items-start')}>
+      <div
+        className={cn('flex justify-between gap-1.5', isCompact ? 'items-center' : 'items-start')}
+      >
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-          <div className="flex items-baseline gap-1.5">
+          <div className="flex items-baseline gap-1">
             <span
               className={cn(
-                'font-mono text-stat leading-none font-semibold tabular-nums',
+                'font-mono text-2xl leading-none font-semibold tabular-nums @min-[210px]:text-stat',
                 thresholdTone === 'success' && 'text-success',
                 thresholdTone === 'warning' && 'text-warning',
                 thresholdTone === 'danger' && 'text-danger',
@@ -146,12 +148,12 @@ export function KpiWidget({ widget, data, isEditing }: KpiWidgetProps) {
               {numberFormatter.format(data.value)}
             </span>
             {data.unit ? (
-              <span className="font-mono text-sm font-medium text-muted-foreground">
+              <span className="font-mono text-xs font-medium text-muted-foreground @min-[210px]:text-sm">
                 {data.unit}
               </span>
             ) : null}
           </div>
-          {isCompact && delta !== null ? (
+          {(isCompact || targetPct !== null) && delta !== null ? (
             <span
               title={`${deltaPositive ? `+${delta}%` : `${delta}%`} ${ui.home.dashboard.vsPreviousPeriod}`}
               className={cn(
@@ -200,10 +202,11 @@ export function KpiWidget({ widget, data, isEditing }: KpiWidgetProps) {
         </div>
       ) : null}
 
-      {!isCompact ? (
+      {!isCompact && targetPct === null ? (
         <div className="flex min-w-0 items-center justify-between gap-2 text-xs">
           {delta !== null ? (
             <span
+              title={`${deltaPositive ? `+${delta}%` : `${delta}%`} ${ui.home.dashboard.vsPreviousPeriod}`}
               className={cn(
                 'inline-flex min-w-0 items-center gap-0.5 font-mono font-medium whitespace-nowrap tabular-nums',
                 deltaPositive && 'text-success',
@@ -217,9 +220,11 @@ export function KpiWidget({ widget, data, isEditing }: KpiWidgetProps) {
                 <ArrowDownRight className="size-4 shrink-0" />
               ) : null}
               <span className="shrink-0">{deltaPositive ? `+${delta}%` : `${delta}%`}</span>
-              <span className="ml-1 truncate font-sans font-normal text-muted-foreground">
-                {ui.home.dashboard.vsPreviousPeriod}
-              </span>
+              {!(widget.showSparkline && data.sparkline && data.sparkline.length >= 2) ? (
+                <span className="ml-1 font-sans font-normal text-muted-foreground">
+                  {ui.home.dashboard.vsPreviousPeriod}
+                </span>
+              ) : null}
             </span>
           ) : (
             <span className="truncate text-muted-foreground">{data.hint ?? ''}</span>

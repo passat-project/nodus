@@ -151,7 +151,8 @@ export function MediaWidget({ widget, isEditing }: { widget: MediaConfig; isEdit
           }
         }}
         className={cn(
-          'group/media relative h-full w-full overflow-hidden rounded-lg bg-muted/35',
+          'group/media relative h-full w-full overflow-hidden rounded-lg',
+          widget.fit === 'cover' ? 'bg-muted/20' : 'bg-transparent',
           !isEditing &&
             'cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
         )}
@@ -193,9 +194,18 @@ export function MediaWidget({ widget, isEditing }: { widget: MediaConfig; isEdit
   return (
     <>
       {widget.displayMode === 'grid' ? (
-        <div className="grid h-full auto-rows-fr grid-cols-2 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-3">
+        <div
+          className={cn(
+            'grid h-full auto-rows-fr gap-2.5 overflow-y-auto pr-0.5',
+            items.length === 1
+              ? 'grid-cols-1'
+              : items.length === 2
+                ? 'grid-cols-2'
+                : 'grid-cols-2 md:grid-cols-3',
+          )}
+        >
           {items.map((item, idx) => (
-            <div key={item.id} className="min-h-[96px]">
+            <div key={item.id} className="min-h-[140px]">
               {renderTile(item, idx, true)}
             </div>
           ))}

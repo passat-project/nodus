@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
-import { BarChart3, Plus } from 'lucide-react';
+import { BarChart3, Building2, ChevronDown, Folder, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   Permission,
@@ -13,12 +13,12 @@ import {
 } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@nodus/ui/components/select';
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@nodus/ui/components/dropdown-menu';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { DashboardCanvas } from '../../../shared/dashboard/index.js';
@@ -342,74 +342,104 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
             </Button>
           </div>
         ) : (
-          <>
-            <ReportHeader
-              report={report}
-              onToggleFavorite={() =>
-                void favoriteMut.mutateAsync({ id: report.id, isFavorite: !report.isFavorite })
-              }
-              onShare={() => setShareTarget({ id: report.id, title: report.title })}
-              onDuplicate={() => void handleDuplicate(report)}
-              onUseTemplate={
-                report.section === 'templates'
-                  ? () => {
-                      setCreateSectionOverride('personal');
-                      setCreateFolderId(null);
-                      setCreateTemplateId(report.id);
-                      setCreateOpen(true);
-                    }
-                  : undefined
-              }
-              onRename={() => setNameDialog({ kind: 'rename_report', report })}
-              onDelete={() => setDeleteReportTarget(report)}
-            />
-
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              <DashboardCanvas
-                resetKey={report.id}
-                document={report.document}
-                revision={report.revision}
-                canEdit={report.canEdit}
-                autoEnterEdit={freshCreatedId === report.id}
-                runtime={runtime}
-                onSaveDocument={(body) => saveDocMut.mutateAsync(body)}
-                onReloadDocument={() => void detailQuery.refetch()}
+          <DashboardCanvas
+            resetKey={report.id}
+            document={report.document}
+            revision={report.revision}
+            canEdit={report.canEdit}
+            autoEnterEdit={freshCreatedId === report.id}
+            runtime={runtime}
+            onSaveDocument={(body) => saveDocMut.mutateAsync(body)}
+            onReloadDocument={() => void detailQuery.refetch()}
+            onCopyToMyReports={
+              report.section !== 'personal' ? () => void handleDuplicate(report) : undefined
+            }
+            renderHeader={(actions) => (
+              <ReportHeader
+                report={report}
+                isEditing={actions.isEditing}
+                widthMode={actions.widthMode}
+                showWidthToggle={actions.showWidthToggle}
+                onWidthModeChange={actions.onWidthModeChange}
+                onEnterEdit={actions.canEdit ? actions.onEnterEdit : undefined}
+                onToggleFavorite={() =>
+                  void favoriteMut.mutateAsync({ id: report.id, isFavorite: !report.isFavorite })
+                }
+                onShare={() => setShareTarget({ id: report.id, title: report.title })}
+                onDuplicate={() => void handleDuplicate(report)}
                 onCopyToMyReports={
                   report.section !== 'personal' ? () => void handleDuplicate(report) : undefined
                 }
-                toolbarLeftSlot={
-                  report.scopeKind === 'project' || report.scopeKind === 'portfolio' ? (
-                    <Select
+                onExportExcel={actions.onExportExcel}
+                onPrint={actions.onPrint}
+                onUseTemplate={
+                  report.section === 'templates'
+                    ? () => {
+                        setCreateSectionOverride('personal');
+                        setCreateFolderId(null);
+                        setCreateTemplateId(report.id);
+                        setCreateOpen(true);
+                      }
+                    : undefined
+                }
+                onRename={() => setNameDialog({ kind: 'rename_report', report })}
+                onDelete={() => setDeleteReportTarget(report)}
+              />
+            )}
+            toolbarLeftSlot={
+              report.scopeKind === 'project' || report.scopeKind === 'portfolio' ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border/80 bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      {report.scopeKind === 'project' ? (
+                        <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+                      ) : (
+                        <Building2 className="size-3.5 shrink-0 text-muted-foreground" />
+                      )}
+                      <span className="text-muted-foreground">
+                        {report.scopeKind === 'project'
+                          ? `${ui.reports.filters.projectPrefix}:`
+                          : `${ui.reports.filters.portfolioPrefix}:`}
+                      </span>
+                      <span className="max-w-[260px] truncate leading-normal">
+                        {(report.scopeKind === 'project'
+                          ? DEMO_PREVIEW_PROJECTS
+                          : DEMO_PREVIEW_PORTFOLIOS
+                        ).find(
+                          (opt) =>
+                            opt.id ===
+                            (report.scopeKind === 'project'
+                              ? previewProjectId
+                              : previewPortfolioId),
+                        )?.name ?? ''}
+                      </span>
+                      <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="w-72">
+                    <DropdownMenuRadioGroup
                       value={report.scopeKind === 'project' ? previewProjectId : previewPortfolioId}
                       onValueChange={
                         report.scopeKind === 'project' ? setPreviewProjectId : setPreviewPortfolioId
                       }
                     >
-                      <SelectTrigger className="h-8 w-60 bg-card text-xs">
-                        <SelectValue
-                          placeholder={
-                            report.scopeKind === 'project'
-                              ? ui.reports.header.selectProjectPlaceholder
-                              : ui.reports.header.selectPortfolioPlaceholder
-                          }
-                        />
-                      </SelectTrigger>
-                      <SelectContent position="popper">
-                        {(report.scopeKind === 'project'
-                          ? DEMO_PREVIEW_PROJECTS
-                          : DEMO_PREVIEW_PORTFOLIOS
-                        ).map((opt) => (
-                          <SelectItem key={opt.id} value={opt.id}>
-                            {opt.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  ) : undefined
-                }
-              />
-            </div>
-          </>
+                      {(report.scopeKind === 'project'
+                        ? DEMO_PREVIEW_PROJECTS
+                        : DEMO_PREVIEW_PORTFOLIOS
+                      ).map((opt) => (
+                        <DropdownMenuRadioItem key={opt.id} value={opt.id}>
+                          {opt.name}
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : undefined
+            }
+          />
         )}
       </main>
 

@@ -43,6 +43,19 @@ import { WidgetCatalogDialog } from './widget-catalog-dialog.js';
 import { WidgetDrilldownDrawer } from './widget-drilldown-drawer.js';
 import { WidgetInspectorPanel } from './widget-inspector-panel.js';
 
+export interface DashboardHeaderActions {
+  /** Идёт ли редактирование полотна. */
+  isEditing: boolean;
+  /** Разрешено ли редактирование на текущем устройстве. */
+  canEdit: boolean;
+  widthMode: DashboardWidthMode;
+  showWidthToggle: boolean;
+  onWidthModeChange: (next: DashboardWidthMode) => void;
+  onEnterEdit: () => void;
+  onExportExcel?: () => void;
+  onPrint: () => void;
+}
+
 export interface DashboardCanvasProps {
   /** Идентификатор/контекст полотна (смена сбрасывает локальные фильтры и режим правки). */
   resetKey: string;
@@ -67,9 +80,11 @@ export interface DashboardCanvasProps {
   copyPending?: boolean;
   /** Компактный режим (для встроенной вкладки внутри карточки проекта). */
   compact?: boolean;
-  /** Дополнительный слот слева/над тулбаром (например, шапка отчёта). */
+  /** Внешняя полноширинная шапка над областью прокрутки (например, `ReportHeader` в «Отчётах»). */
+  renderHeader?: (actions: DashboardHeaderActions) => React.ReactNode;
+  /** Дополнительный слот внутри области полотна над тулбаром. */
   headerSlot?: React.ReactNode;
-  /** Дополнительный контрол слева в тулбаре рядом с периодом (селектор проекта/портфеля). */
+  /** Дополнительный компактный чип слева в тулбаре рядом с периодом (селектор проекта/портфеля). */
   toolbarLeftSlot?: React.ReactNode;
 }
 
@@ -91,6 +106,7 @@ export function DashboardCanvas({
   onCopyToMyReports,
   copyPending = false,
   compact = false,
+  renderHeader,
   headerSlot,
   toolbarLeftSlot,
 }: DashboardCanvasProps) {
@@ -219,132 +235,178 @@ export function DashboardCanvas({
     (editor.isEditing && editor.selectedWidget) || (!editor.isEditing && drilldown),
   );
   const containerMaxWidth = resolveDashboardContainerMaxWidth(effectiveWidthMode, rightPanelOpen);
+  const effectiveCanEdit = canEdit && !isMobile && Boolean(onSaveDocument);
+  // Чип периода показываем только когда в отчёте есть виджеты, зависящие от периода (не для чистых медиа-витрин).
+  const hasPeriodWidgets = activeWidgets.some((w) => 'period' in w);
+
+  const handleEnterEdit = useCallback(() => {
+    setCrossFilters([]);
+    setDrilldown(null);
+    editor.enterEdit();
+  }, [editor]);
+
+  const headerNode = renderHeader?.({
+    isEditing: !isMobile && editor.isEditing,
+    canEdit: effectiveCanEdit,
+    widthMode: effectiveWidthMode,
+    showWidthToggle,
+    onWidthModeChange: handleWidthModeChange,
+    onEnterEdit: handleEnterEdit,
+    onExportExcel: runtime.exportXlsx ? () => void runtime.exportXlsx?.() : undefined,
+    onPrint: () => window.print(),
+  });
+
+  const canvasBody = (
+    <div
+      ref={viewportRef}
+      className={cn('w-full min-w-0', renderHeader && 'min-h-0 flex-1 overflow-y-auto')}
+    >
+      <div
+        className={cn(
+          'mx-auto flex w-full flex-col gap-4',
+          compact ? 'px-1 pb-4 pt-1' : 'px-4 pb-8 pt-3',
+          containerMaxWidth,
+        )}
+      >
+        {headerSlot}
+
+        <DashboardToolbar
+          isEditing={!isMobile && editor.isEditing}
+          canEdit={effectiveCanEdit}
+          hasRemoteUpdate={editor.hasRemoteUpdate}
+          canUndo={editor.canUndo}
+          canRedo={editor.canRedo}
+          saving={saving}
+          globalPeriod={globalPeriod}
+          customRange={customRange}
+          showPeriodFilter={hasPeriodWidgets}
+          globalFilters={activeDoc.globalFilters}
+          onAddGlobalFilter={(dimension) =>
+            editor.setGlobalFilters([
+              ...activeDoc.globalFilters,
+              {
+                id: `gf-${dimension}`,
+                dimension,
+                label: ui.home.dashboard.filterDimensions[dimension],
+              },
+            ])
+          }
+          onRemoveGlobalFilter={(id) =>
+            editor.setGlobalFilters(activeDoc.globalFilters.filter((f) => f.id !== id))
+          }
+          crossFilters={crossFilters}
+          widthMode={effectiveWidthMode}
+          showWidthToggle={showWidthToggle}
+          onWidthModeChange={handleWidthModeChange}
+          onPeriodChange={setPeriodOverride}
+          onCustomRangeChange={setCustomRange}
+          onRemoveFilter={(dim) => setCrossFilters((prev) => removeCrossFilter(prev, dim))}
+          onClearAllFilters={() => setCrossFilters([])}
+          onEnterEdit={handleEnterEdit}
+          onAddWidget={() => setCatalogOpen(true)}
+          onUndo={editor.undo}
+          onRedo={editor.redo}
+          onReset={onResetDocument ? () => setResetConfirmOpen(true) : undefined}
+          onCancel={editor.cancelEdit}
+          onSave={() => void handleSave()}
+          onCopyToMyReports={onCopyToMyReports}
+          copyPending={copyPending}
+          onExportExcel={runtime.exportXlsx ? () => void runtime.exportXlsx?.() : undefined}
+          onPrint={() => window.print()}
+          hideViewActions={Boolean(renderHeader)}
+          compact={compact}
+          leftSlot={toolbarLeftSlot}
+        />
+
+        <div className="flex min-w-0 items-start gap-4">
+          {activeWidgets.length === 0 ? (
+            <div className="node-panel flex min-h-[260px] flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+              <h2 className="text-base font-semibold text-foreground">
+                {ui.home.dashboard.emptyCanvasTitle}
+              </h2>
+              <p className="max-w-md text-sm text-muted-foreground">
+                {ui.home.dashboard.emptyCanvasHint}
+              </p>
+              {editor.isEditing ? (
+                <Button type="button" size="sm" onClick={() => setCatalogOpen(true)}>
+                  <Plus className="mr-1.5 size-4" />
+                  {ui.home.dashboard.addWidget}
+                </Button>
+              ) : null}
+            </div>
+          ) : layoutMode === 'compact' || layoutMode === 'stack' ? (
+            <DashboardAdaptiveView
+              mode={layoutMode}
+              widgets={activeWidgets}
+              globalPeriod={globalPeriod}
+              crossFilters={crossFilters}
+              onToggleCrossFilter={handleToggleCrossFilter}
+            />
+          ) : (
+            <DashboardGrid
+              widgets={activeWidgets}
+              globalPeriod={globalPeriod}
+              isEditing={editor.isEditing}
+              selectedId={editor.selectedId}
+              crossFilters={editor.isEditing ? [] : crossFilters}
+              onToggleCrossFilter={handleToggleCrossFilter}
+              onLayoutChange={editor.applyLayout}
+              onSelect={editor.setSelectedId}
+              onDuplicate={editor.duplicateWidget}
+              onRemove={editor.removeWidget}
+            />
+          )}
+
+          <WidgetInspectorPanel
+            widget={editor.isEditing ? editor.selectedWidget : null}
+            sources={runtime.sources}
+            builderSchema={runtime.builderSchema}
+            onChange={(next) => editor.updateWidget(next.id, next)}
+            onResizePreset={editor.resizePreset}
+            onMoveStep={editor.moveStep}
+            onClose={() => editor.setSelectedId(null)}
+          />
+
+          <WidgetDrilldownDrawer
+            request={editor.isEditing ? null : drilldown}
+            onClose={() => setDrilldown(null)}
+          />
+        </div>
+
+        <WidgetCatalogDialog
+          open={catalogOpen}
+          onOpenChange={setCatalogOpen}
+          onPick={editor.addWidget}
+          allowCompanyWidgets={runtime.allowCompanyWidgets ?? true}
+        />
+
+        <DashboardDialogs
+          resetOpen={resetConfirmOpen}
+          onResetOpenChange={setResetConfirmOpen}
+          resetPending={resetPending}
+          onResetConfirm={() => void handleResetConfirm()}
+          conflictOpen={conflictOpen}
+          onConflictOpenChange={setConflictOpen}
+          onConflictReload={() => {
+            setConflictOpen(false);
+            editor.cancelEdit();
+            onReloadDocument?.();
+          }}
+        />
+      </div>
+    </div>
+  );
 
   return (
     <DashboardRuntimeProvider value={fullRuntime}>
-      <div ref={viewportRef} className="w-full min-w-0">
-        <div
-          className={cn(
-            'mx-auto flex w-full flex-col gap-4',
-            compact ? 'px-1 pb-4 pt-1' : 'px-4 pb-8 pt-2',
-            containerMaxWidth,
-          )}
-        >
-          {headerSlot}
-
-          <DashboardToolbar
-            isEditing={!isMobile && editor.isEditing}
-            canEdit={canEdit && !isMobile && Boolean(onSaveDocument)}
-            hasRemoteUpdate={editor.hasRemoteUpdate}
-            canUndo={editor.canUndo}
-            canRedo={editor.canRedo}
-            saving={saving}
-            globalPeriod={globalPeriod}
-            customRange={customRange}
-            crossFilters={crossFilters}
-            widthMode={effectiveWidthMode}
-            showWidthToggle={showWidthToggle}
-            onWidthModeChange={handleWidthModeChange}
-            onPeriodChange={setPeriodOverride}
-            onCustomRangeChange={setCustomRange}
-            onRemoveFilter={(dim) => setCrossFilters((prev) => removeCrossFilter(prev, dim))}
-            onClearAllFilters={() => setCrossFilters([])}
-            onEnterEdit={() => {
-              setCrossFilters([]);
-              setDrilldown(null);
-              editor.enterEdit();
-            }}
-            onAddWidget={() => setCatalogOpen(true)}
-            onUndo={editor.undo}
-            onRedo={editor.redo}
-            onReset={onResetDocument ? () => setResetConfirmOpen(true) : undefined}
-            onCancel={editor.cancelEdit}
-            onSave={() => void handleSave()}
-            onCopyToMyReports={onCopyToMyReports}
-            copyPending={copyPending}
-            onExportExcel={runtime.exportXlsx ? () => void runtime.exportXlsx?.() : undefined}
-            onPrint={() => window.print()}
-            compact={compact}
-            leftSlot={toolbarLeftSlot}
-          />
-
-          <div className="flex min-w-0 items-start gap-4">
-            {activeWidgets.length === 0 ? (
-              <div className="node-panel flex min-h-[260px] flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
-                <h2 className="text-base font-semibold text-foreground">
-                  {ui.home.dashboard.emptyCanvasTitle}
-                </h2>
-                <p className="max-w-md text-sm text-muted-foreground">
-                  {ui.home.dashboard.emptyCanvasHint}
-                </p>
-                {editor.isEditing ? (
-                  <Button type="button" size="sm" onClick={() => setCatalogOpen(true)}>
-                    <Plus className="mr-1.5 size-4" />
-                    {ui.home.dashboard.addWidget}
-                  </Button>
-                ) : null}
-              </div>
-            ) : layoutMode === 'compact' || layoutMode === 'stack' ? (
-              <DashboardAdaptiveView
-                mode={layoutMode}
-                widgets={activeWidgets}
-                globalPeriod={globalPeriod}
-                crossFilters={crossFilters}
-                onToggleCrossFilter={handleToggleCrossFilter}
-              />
-            ) : (
-              <DashboardGrid
-                widgets={activeWidgets}
-                globalPeriod={globalPeriod}
-                isEditing={editor.isEditing}
-                selectedId={editor.selectedId}
-                crossFilters={editor.isEditing ? [] : crossFilters}
-                onToggleCrossFilter={handleToggleCrossFilter}
-                onLayoutChange={editor.applyLayout}
-                onSelect={editor.setSelectedId}
-                onDuplicate={editor.duplicateWidget}
-                onRemove={editor.removeWidget}
-              />
-            )}
-
-            <WidgetInspectorPanel
-              widget={editor.isEditing ? editor.selectedWidget : null}
-              sources={runtime.sources}
-              builderSchema={runtime.builderSchema}
-              onChange={(next) => editor.updateWidget(next.id, next)}
-              onResizePreset={editor.resizePreset}
-              onMoveStep={editor.moveStep}
-              onClose={() => editor.setSelectedId(null)}
-            />
-
-            <WidgetDrilldownDrawer
-              request={editor.isEditing ? null : drilldown}
-              onClose={() => setDrilldown(null)}
-            />
-          </div>
-
-          <WidgetCatalogDialog
-            open={catalogOpen}
-            onOpenChange={setCatalogOpen}
-            onPick={editor.addWidget}
-            allowCompanyWidgets={runtime.allowCompanyWidgets ?? true}
-          />
-
-          <DashboardDialogs
-            resetOpen={resetConfirmOpen}
-            onResetOpenChange={setResetConfirmOpen}
-            resetPending={resetPending}
-            onResetConfirm={() => void handleResetConfirm()}
-            conflictOpen={conflictOpen}
-            onConflictOpenChange={setConflictOpen}
-            onConflictReload={() => {
-              setConflictOpen(false);
-              editor.cancelEdit();
-              onReloadDocument?.();
-            }}
-          />
-        </div>
-      </div>
+      {renderHeader ? (
+        <>
+          {headerNode}
+          {canvasBody}
+        </>
+      ) : (
+        canvasBody
+      )}
     </DashboardRuntimeProvider>
   );
 }
