@@ -2,7 +2,6 @@ import { TASK_EVENTS } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
-import { audienceIds } from '../access/task-access.js';
 import { timerMinutesOf } from '../time/timer-math.js';
 
 /** Живые прямые подзадачи с участниками — для эмиссии `task.updated` при удалении родителя (#1452). */
@@ -115,13 +114,16 @@ export async function emitDeleteSideEffectEvents(
     );
   }
   for (const child of args.children) {
+    const childAudience = [
+      ...new Set([child.creatorId, child.assigneeId, ...child.participants.map((p) => p.userId)]),
+    ];
     await eventBus.emit(
       tx,
       TASK_EVENTS.UPDATED,
       {
         taskId: child.id,
         number: child.number,
-        audience: audienceIds(child),
+        audience: childAudience,
         fields: ['parentId'],
         parentId: args.heirId,
         previousParentId: args.taskId,

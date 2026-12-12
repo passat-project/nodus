@@ -1,5 +1,6 @@
 import { ErrorCode, type AuthUser } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import type { ProjectsService } from './projects.service.js';
 
@@ -19,4 +20,14 @@ export async function loadForStructureManage(
     throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is archived', { projectId });
   }
   return { row };
+}
+
+/** Аудитория WS-доставки событий узлов проекта: участники проекта плюс актор (#1454). */
+export async function nodeAudienceOf(
+  formulaEvents: { audienceOf(tx: TransactionClient, projectId: string): Promise<string[]> },
+  tx: TransactionClient,
+  projectId: string,
+  actorId: string,
+): Promise<string[]> {
+  return [...new Set([...(await formulaEvents.audienceOf(tx, projectId)), actorId])];
 }

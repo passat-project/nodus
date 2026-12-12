@@ -72,14 +72,26 @@ describe('pushLetterKeys (#463, #465, PERF-13): батчинг и защита �
     ]);
   });
 
-  it('неструктурное событие помечает списки устаревшими без активного рефеча', () => {
-    const { client, batcher, calls } = fakeEnv();
+  it('обновление полей письма перечитывает активные списки в list-батче, а служебное событие — только помечает stale (#1454)', () => {
+    const updated = fakeEnv();
     pushLetterKeys(
-      batcher,
-      client,
+      updated.batcher,
+      updated.client,
       event(CORRESPONDENCE_EVENTS.LETTER_UPDATED, { letterId: LETTER }),
     );
-    expect(calls.at(-1)).toEqual({
+    expect(updated.calls.at(-1)).toEqual({
+      kind: 'batch',
+      key: JSON.stringify(lettersKeys.lists()),
+      tier: 'list',
+    });
+
+    const service = fakeEnv();
+    pushLetterKeys(
+      service.batcher,
+      service.client,
+      event(CORRESPONDENCE_EVENTS.LETTER_SEND_REQUESTED, { letterId: LETTER }),
+    );
+    expect(service.calls.at(-1)).toEqual({
       kind: 'invalidate',
       key: JSON.stringify(lettersKeys.lists()),
       refetchType: 'none',

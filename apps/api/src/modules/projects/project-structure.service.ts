@@ -28,7 +28,7 @@ import {
   type TaskProjectReader,
 } from '../tasks/ports/task-project-reader.port.js';
 import { NodeFormPolicy } from './node-form.policy.js';
-import { loadForStructureManage } from './project-structure.access.js';
+import { loadForStructureManage, nodeAudienceOf } from './project-structure.access.js';
 import {
   assertTreeUpdateFields,
   prepareTreeCreateFields,
@@ -288,7 +288,7 @@ export class ProjectStructureService {
         }
         created.push(node);
         createdWithAlwaysIds.push(node.id);
-        const audience = await this.nodeAudience(tx, projectId, user.id);
+        const audience = await nodeAudienceOf(this.formulaEvents, tx, projectId, user.id);
         await this.eventBus.emit(
           tx,
           PROJECT_EVENTS.NODE_CREATED,
@@ -496,7 +496,7 @@ export class ProjectStructureService {
           projectId,
           nodeId: node.id,
           fields,
-          audience: await this.nodeAudience(tx, projectId, user.id),
+          audience: await nodeAudienceOf(this.formulaEvents, tx, projectId, user.id),
           patch,
           changes,
         }),
@@ -542,7 +542,7 @@ export class ProjectStructureService {
         this.chatNodes?.hasLiveMessages(node.id, tx) ?? Promise.resolve(false);
       await assertNodeRemovable({ hasChildren, hasTasks, hasChatMessages }, nodeId);
       await this.nodes.remove(tx, node.id);
-      const audience = await this.nodeAudience(tx, projectId, user.id);
+      const audience = await nodeAudienceOf(this.formulaEvents, tx, projectId, user.id);
       await this.eventBus.emit(
         tx,
         PROJECT_EVENTS.NODE_DELETED,
@@ -550,14 +550,5 @@ export class ProjectStructureService {
         { actorId: user.id, aggregateType: 'project_node' as const, aggregateId: node.id },
       );
     });
-  }
-
-  /** Аудитория WS-доставки событий узлов проекта (участники проекта + актор, #1454). */
-  private async nodeAudience(
-    tx: TransactionClient,
-    projectId: string,
-    actorId: string,
-  ): Promise<string[]> {
-    return [...new Set([...(await this.formulaEvents.audienceOf(tx, projectId)), actorId])];
   }
 }

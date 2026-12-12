@@ -211,7 +211,14 @@ export class ProjectCompositionService {
   private async executePlan(
     tx: TransactionClient,
     actor: ProjectActor,
-    project: { id: string; typeId: string; portfolioId: string | null; customFields: unknown },
+    project: {
+      id: string;
+      typeId: string;
+      portfolioId: string | null;
+      customFields: unknown;
+      managerId: string;
+      assistantIds: Prisma.JsonValue;
+    },
     initialNodes: readonly ProjectNodeRow[],
     items: readonly PlannedCompositionFolder[],
   ): Promise<{ createdNodes: ProjectNodeRow[]; tempIdToNodeId: Map<string, string> }> {
@@ -219,6 +226,9 @@ export class ProjectCompositionService {
     const createdNodes: ProjectNodeRow[] = [];
     const liveTree: ProjectNodeRow[] = [...initialNodes];
     const kindCache = new Map<string, NodeKind>();
+    const nodeAudience = [
+      ...new Set([...(await projectAudience(this.participants, project, tx)), actor.id]),
+    ];
 
     for (const item of items) {
       if (item.existingNodeId) {
@@ -296,9 +306,6 @@ export class ProjectCompositionService {
         createdNodes.push(node);
         tempIdToNodeId.set(item.tempId, node.id);
 
-        const nodeAudience = [
-          ...new Set([...(await projectAudience(this.participants, project.id, tx)), actor.id]),
-        ];
         await this.eventBus.emit(
           tx,
           PROJECT_EVENTS.NODE_CREATED,

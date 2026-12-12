@@ -13,7 +13,7 @@ import {
 } from '@nodus/ui/components/dialog';
 import { Textarea } from '@nodus/ui/components/textarea';
 
-import { fieldLabelOf } from './window-labels.js';
+import { fieldLabelOf } from './gate-details.js';
 import type { WindowConditionLine } from './window-conditions.js';
 
 /** Человекочитаемая строка одного невыполненного условия для окна подтверждения обхода (#1449). */
@@ -22,7 +22,7 @@ function labelForReason(
   definitions: readonly CustomFieldDefinition[],
 ): string {
   if (reason.kind === 'fields_required' && reason.fields && reason.fields.length > 0) {
-    const names = reason.fields.map((key) => fieldLabelOf(key, definitions)).join(', ');
+    const names = reason.fields.map((key) => fieldLabelOf(key, definitions) ?? key).join(', ');
     return `${ui.tasks.gate.fields_required}: ${names}`;
   }
   if (reason.kind === 'records' || reason.kind === 'formula') {
@@ -53,7 +53,7 @@ export function unmetConditionLabels(
     if (kind === 'fields_required') {
       const missing = line.missingFields ?? line.reason?.fields ?? [];
       if (missing.length > 0) {
-        const names = missing.map((key) => fieldLabelOf(key, definitions)).join(', ');
+        const names = missing.map((key) => fieldLabelOf(key, definitions) ?? key).join(', ');
         out.push(`${ui.tasks.gate.fields_required}: ${names}`);
       } else {
         out.push(ui.tasks.gate.fields_required);

@@ -53,3 +53,23 @@ export const taskWindowStrings = {
   blockedWithWindowHint:
     'Сначала выполните обязательные условия ниже, затем можно будет заполнить окно перехода:',
 } as const;
+
+/** Системные колонки канбана в режиме «Все типы» (#438): единый строй состояний. */
+export const taskSystemColumnsStrings = {
+  backlog: 'Ожидание',
+  active: 'В работе',
+  paused: 'На паузе',
+  done: 'На утверждении',
+  closed: 'Завершены',
+} as const;
+
+/** Компактное окно причины обхода условий поверх окна или диалога перехода (#1449). */
+export const overrideDialogStrings = {
+  title: 'Пройти без выполнения условий?',
+  description: 'Причина обхода запишется в историю и журнал аудита',
+  reasonLabel: 'Причина обхода',
+  reasonPlaceholder: 'Укажите причину обхода условий',
+  backToFill: 'Вернуться и заполнить',
+  backToDetails: 'Вернуться',
+  confirm: 'Продолжить как администратор',
+} as const;
