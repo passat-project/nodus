@@ -237,7 +237,8 @@ describe('вкладка «Форма создания»: правки идут 
     fireEvent.click(screen.getByRole('switch', { name: new RegExp(c.hideTitle) }));
     expect(commits()).toHaveLength(1);
     // Описание теперь рендерится ленивым визуальным RichTextEditor (#720, #1431) — ждём и вставляем через paste.
-    const presetEditor = await screen.findByLabelText(c.preset);
+    // Запас 5 с защищает от флейка загрузки чанка под нагрузкой v8-coverage (#1466).
+    const presetEditor = await screen.findByLabelText(c.preset, {}, { timeout: 5000 });
     fireEvent.paste(presetEditor, {
       clipboardData: {
         getData: (type: string) => (type === 'text/plain' ? 'По умолчанию' : ''),

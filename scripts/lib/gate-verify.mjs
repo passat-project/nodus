@@ -195,6 +195,17 @@ export function buildGatePlan(
     });
   }
 
+  // 6.1. Контроль бюджета стартового JS-чанка web (только после build и не при активном live-stack).
+  if (flags.web || full) {
+    steps.push({
+      id: 'bundle:check',
+      label: 'pnpm bundle:check',
+      cmd: 'pnpm',
+      args: ['bundle:check'],
+      affectsDist: true,
+    });
+  }
+
   // 7. Профильные быстрые стражи репозитория.
   if (flags.compose) {
     steps.push({
