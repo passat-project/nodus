@@ -170,14 +170,20 @@ describe('TransitionWindow (#380, #434, #468)', () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
-  it('override при заблокированном условии и createsTask заголовок кнопки', () => {
+  it('единая кнопка админа открывает компактное окно причины обхода поверх и сохраняет ввод (#1449)', () => {
     const onSubmit = vi.fn();
     const tr = makeTransition({
       canOverride: true,
       validators: [{ kind: 'no_open_subtasks' }] as unknown as WindowSource['validators'],
       blockedBy: [{ kind: 'no_open_subtasks', count: 1 }] as unknown as WindowSource['blockedBy'],
-      form: { enabled: true, windowWidth: 'normal', title: '', sections: [], locks: [] },
-      stepInputs: [makeStep({ stepId: 's1', rows: true })],
+      form: {
+        enabled: true,
+        windowWidth: 'normal',
+        title: '',
+        sections: [{ kind: 'comment', required: false }],
+        locks: [],
+      },
+      stepInputs: [],
     });
     render(
       <TransitionWindow
@@ -190,12 +196,56 @@ describe('TransitionWindow (#380, #434, #468)', () => {
       />,
     );
 
-    expect(screen.getByRole('button', { name: ui.common.create })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: ui.tasks.overrideGate }));
-    fireEvent.change(screen.getByLabelText(ui.tasks.overrideReason), {
+    // Отдельной кнопки «Выполнить всё равно» и встроенного поля причины больше нет.
+    expect(screen.queryByRole('button', { name: ui.tasks.overrideGate })).toBeNull();
+    expect(screen.queryByLabelText(ui.tasks.overrideReason)).toBeNull();
+
+    // Вводим данные в основное окно, нажимаем единую активную кнопку подтверждения.
+    fireEvent.click(screen.getByText('dirty-comment'));
+    const primaryBtn = screen.getByRole('button', { name: 'Отправить' }) as HTMLButtonElement;
+    expect(primaryBtn.disabled).toBe(false);
+    fireEvent.click(primaryBtn);
+
+    // Открылось компактное окно причины обхода поверх.
+    expect(screen.getByText(ui.tasks.overrideDialog.title)).toBeTruthy();
+    const confirmBtn = screen.getByRole('button', {
+      name: ui.tasks.overrideDialog.confirm,
+    }) as HTMLButtonElement;
+    expect(confirmBtn.disabled).toBe(true);
+
+    // «Вернуться и заполнить» закрывает только модалку обхода, не теряя введённый комментарий.
+    fireEvent.click(screen.getByRole('button', { name: ui.tasks.overrideDialog.backToFill }));
+    expect(screen.queryByText(ui.tasks.overrideDialog.title)).toBeNull();
+
+    // Повторное нажатие и подтверждение с причиной отправляет переход с сохранённым комментарием.
+    fireEvent.click(primaryBtn);
+    fireEvent.change(screen.getByLabelText(ui.tasks.overrideDialog.reasonLabel), {
       target: { value: 'Срочно' },
     });
-    fireEvent.click(screen.getByRole('button', { name: ui.tasks.overrideGate }));
-    expect(onSubmit).toHaveBeenCalledWith(expect.any(Object), { override: true, reason: 'Срочно' });
+    fireEvent.click(screen.getByRole('button', { name: ui.tasks.overrideDialog.confirm }));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ form: expect.objectContaining({ comment: 'Новый текст' }) }),
+      { override: true, reason: 'Срочно' },
+    );
+  });
+
+  it('для обычного пользователя без canOverride кнопка подтверждения неактивна (#1449)', () => {
+    const tr = makeTransition({
+      canOverride: false,
+      validators: [{ kind: 'no_open_subtasks' }] as unknown as WindowSource['validators'],
+      blockedBy: [{ kind: 'no_open_subtasks', count: 1 }] as unknown as WindowSource['blockedBy'],
+    });
+    render(
+      <TransitionWindow
+        open
+        mode="live"
+        transition={tr}
+        context={makeContext()}
+        onCancel={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+    const primaryBtn = screen.getByRole('button', { name: 'Отправить' }) as HTMLButtonElement;
+    expect(primaryBtn.disabled).toBe(true);
   });
 });

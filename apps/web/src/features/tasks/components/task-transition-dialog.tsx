@@ -10,7 +10,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@nodus/ui/components/dialog';
-import { Textarea } from '@nodus/ui/components/textarea';
 
 import { useTaskConversation } from '../../../shared/chat/chat-queries.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
@@ -18,6 +17,10 @@ import {
   TransitionGateDetails,
   type GateDetailsHost,
 } from '../../../shared/workflow/transition-window/gate-details.js';
+import {
+  OverrideConfirmDialog,
+  unmetReasonLabels,
+} from '../../../shared/workflow/transition-window/override-confirm-dialog.js';
 import { TransitionWindow } from '../../../shared/workflow/transition-window/transition-window.js';
 import { routeTransition } from '../../../shared/workflow/transition-window/window-can-unblock.js';
 import type { TransitionWindowContext } from '../../../shared/workflow/transition-window/window-context.js';
@@ -214,13 +217,14 @@ export function TransitionDialog({
   executing: boolean;
   gate: GateDetailsHost;
 }) {
-  const [reason, setReason] = useState('');
+  const [overrideOpen, setOverrideOpen] = useState(false);
   const transitionId = transition?.id ?? null;
-  // Сбрасываем текст причины при закрытии/успешном обходе или смене перехода (#1441).
+  // Сбрасываем вложенную модалку обхода при закрытии или смене перехода (#1449).
   useEffect(() => {
-    setReason('');
+    setOverrideOpen(false);
   }, [transitionId]);
   const reasons = transition?.blockedBy ?? [];
+  const unmetItems = unmetReasonLabels(reasons, gate.definitions);
   const allowReview =
     transition?.validators.find((validator) => validator.kind === 'no_open_subtasks')
       ?.allowReview ?? false;
@@ -231,59 +235,57 @@ export function TransitionDialog({
     effectiveWindowSections(transition.form, { validators: transition.validators }).length > 0;
 
   return (
-    <Dialog
-      open={transition !== null}
-      onOpenChange={(open) => {
-        if (!open) {
-          onClose();
-          setReason('');
-        }
-      }}
-    >
-      {/* Окно с вводом причины не закрывается кликом мимо (канон 30.09.2026,
-          #511): случайный клик не должен терять введённое; отмена — кнопка
-          или Esc, углового крестика нет. */}
-      <DialogContent
-        className="sm:max-w-lg"
-        showCloseButton={false}
-        onInteractOutside={(event) => event.preventDefault()}
+    <>
+      <Dialog
+        open={transition !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setOverrideOpen(false);
+            onClose();
+          }
+        }}
       >
-        <DialogHeader>
-          <DialogTitle>
-            {transition?.name} — {ui.tasks.transitionBlocked.toLowerCase()}
-          </DialogTitle>
-          <DialogDescription>
-            {windowHelpful ? ui.tasks.window.blockedWithWindowHint : ui.tasks.transitionBlockedHint}
-          </DialogDescription>
-        </DialogHeader>
-        <TransitionGateDetails reasons={reasons} gate={gate} allowReview={allowReview} />
-        {transition?.canOverride ? (
-          <Textarea
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            maxLength={500}
-            placeholder={ui.tasks.overrideReason}
-            aria-label={ui.tasks.overrideReason}
-            className="min-h-16 text-sm"
-          />
-        ) : null}
-        <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
-            {ui.common.close}
-          </Button>
-          {transition?.canOverride ? (
-            <Button
-              variant="ghost"
-              disabled={!reason.trim() || executing}
-              onClick={() =>
-                transition && onExecute({ transition, override: true, reason: reason.trim() })
-              }
-            >
-              {ui.tasks.overrideGate}
+        {/* Окно блокировки не закрывается кликом мимо (канон 30.09.2026, #511):
+            отмена — кнопка или Esc, углового крестика нет. */}
+        <DialogContent
+          className="sm:max-w-lg"
+          showCloseButton={false}
+          onInteractOutside={(event) => event.preventDefault()}
+        >
+          <DialogHeader>
+            <DialogTitle>
+              {transition?.name} — {ui.tasks.transitionBlocked.toLowerCase()}
+            </DialogTitle>
+            <DialogDescription>
+              {windowHelpful
+                ? ui.tasks.window.blockedWithWindowHint
+                : ui.tasks.transitionBlockedHint}
+            </DialogDescription>
+          </DialogHeader>
+          <TransitionGateDetails reasons={reasons} gate={gate} allowReview={allowReview} />
+          <DialogFooter>
+            <Button variant="ghost" onClick={onClose} disabled={executing}>
+              {ui.common.close}
             </Button>
-          ) : null}
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+            {transition?.canOverride ? (
+              <Button disabled={executing} onClick={() => setOverrideOpen(true)}>
+                {transition.name}
+              </Button>
+            ) : null}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <OverrideConfirmDialog
+        open={overrideOpen && transition !== null}
+        unmetItems={unmetItems}
+        submitting={executing}
+        backLabel={ui.tasks.overrideDialog.backToDetails}
+        onBack={() => setOverrideOpen(false)}
+        onConfirm={(reason) => {
+          setOverrideOpen(false);
+          if (transition) onExecute({ transition, override: true, reason });
+        }}
+      />
+    </>
   );
 }

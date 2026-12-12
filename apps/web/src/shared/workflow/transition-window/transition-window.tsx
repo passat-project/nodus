@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import type { ExecuteTransitionBody, WorkflowTransition } from '@nodus/contracts';
 import { effectiveWindowSections, PRESS_WINDOW_SECTION_KINDS, ui } from '@nodus/contracts';
 import { Dialog, DialogContent } from '@nodus/ui/components/dialog';
 import { cn } from '@nodus/ui/lib/utils';
@@ -12,7 +11,11 @@ import {
 import { buildExecuteBody } from './build-execute-body.js';
 import { selectedDraftAttachments } from './draft-files.js';
 import { stepInputsBody, stepInputsComplete, useStepInputsState } from './step-inputs-block.js';
-import type { GateDetailsHost } from './gate-details.js';
+import {
+  extraUnvalidatedBlockers,
+  OverrideConfirmDialog,
+  unmetConditionLabels,
+} from './override-confirm-dialog.js';
 import {
   buildWindowSectionApi,
   TransitionWindowBody,
@@ -26,19 +29,10 @@ import {
   windowConditionLines,
   type WindowConditionLine,
 } from './window-conditions.js';
-import type { TransitionWindowContext, TransitionWindowError } from './window-context.js';
-import type { RenderWindowSection } from './window-sections.js';
+import type { TransitionWindowProps } from './window-context.js';
 
 /** Ошибка отправки, которую окно показывает у себя (422/409 от сервера). */
-export type { TransitionWindowError } from './window-context.js';
-
-/** Всё, что окну нужно от кнопки: переход и действие без смены статуса
- *  (#633) кормят его одним типом. `toStageName` — только у перехода: у
- *  действия статус не меняется, стрелки в шапке нет. */
-export type WindowSource = Pick<
-  WorkflowTransition,
-  'id' | 'name' | 'form' | 'formPrefill' | 'validators' | 'blockedBy' | 'canOverride' | 'stepInputs'
-> & { toStageName?: string };
+export type { TransitionWindowError, WindowSource } from './window-context.js';
 
 /** Снимок пользовательского ввода (без авто-вычисляемых `projectComposition` и `projectCompositionMeta`). */
 function userDirtySnapshot(draft: ReturnType<typeof emptyDraft>): string {
@@ -67,29 +61,11 @@ export function TransitionWindow({
   variant = 'transition',
   title,
   submitLabel,
-}: {
-  open: boolean;
-  mode: 'live' | 'preview';
-  transition: WindowSource;
-  context: TransitionWindowContext | null;
-  submitting?: boolean;
-  error?: TransitionWindowError | null;
-  onCancel: () => void;
-  onSubmit: (body: ExecuteTransitionBody, override?: { override: true; reason: string }) => void;
-  onOpenChecklist?: () => void;
-  onOpenSubtasks?: () => void;
-  gate?: GateDetailsHost;
-  /** Разделы сущности, которые рисует хост (регистрация письма, #55). */
-  renderSection?: RenderWindowSection;
-  variant?: 'transition' | 'press';
-  title?: string;
-  submitLabel?: string;
-}) {
+}: TransitionWindowProps) {
   const effectiveContext = mode === 'preview' ? (context ?? PREVIEW_CONTEXT) : context;
   const draftState = useWindowDraft(effectiveContext, transition.formPrefill);
   const { draft } = draftState;
   const [overrideOpen, setOverrideOpen] = useState(false);
-  const [overrideReason, setOverrideReason] = useState('');
   const [pageIndex, setPageIndex] = useState(0);
   const [closeConfirm, setCloseConfirm] = useState(false);
   const initialDraftJson = useMemo(
@@ -154,24 +130,33 @@ export function TransitionWindow({
         : [],
     [variant, transition, effectiveContext, draft, attachmentCount],
   );
-  const canSubmit =
-    (effectiveContext
-      ? windowCanSubmit({
-          sections,
-          lines,
-          draft,
-          spentMinutes: effectiveContext.spentMinutes,
-        })
-      : false) &&
+  // Внешние причины без собственного валидатора (`decider_vacant`, `scheme_milestone`) тоже
+  // считаются невыполненными условиями и требуют обхода с причиной (#1449).
+  const extraBlockers =
+    variant === 'transition' ? extraUnvalidatedBlockers(transition.blockedBy) : [];
+  const formSectionsReady =
+    Boolean(effectiveContext) &&
+    windowCanSubmit({
+      sections,
+      lines: [],
+      draft,
+      spentMinutes: effectiveContext!.spentMinutes,
+    }) &&
     (!effectiveContext?.pressReturn || pressReturnUserIds.length > 0) &&
     stepInputsComplete(stepDescriptors, stepInputs);
-  const allOk = lines.every((line) => line.ok);
+  const allOk = lines.every((line) => line.ok) && extraBlockers.length === 0;
+  const canSubmit = formSectionsReady && allOk;
   const canOverride =
     variant === 'transition' &&
     mode === 'live' &&
     transition.canOverride &&
     !allOk &&
-    (!effectiveContext?.pressReturn || pressReturnUserIds.length > 0);
+    formSectionsReady;
+  const unmetItems = unmetConditionLabels(
+    lines,
+    extraBlockers,
+    effectiveContext?.customFieldDefinitions ?? gate?.definitions ?? [],
+  );
 
   const canNextPage =
     mode === 'preview' ||
@@ -218,12 +203,13 @@ export function TransitionWindow({
     onSubmit(bodyWithReturn(buildExecuteBody({ sections, context: api.context, draft })));
   }
 
-  function submitOverride() {
-    if (!api || submitting || !overrideReason.trim()) return;
+  function submitOverride(reason: string) {
+    if (!api || submitting || !reason.trim()) return;
     if (effectiveContext?.pressReturn && pressReturnUserIds.length === 0) return;
+    setOverrideOpen(false);
     onSubmit(bodyWithReturn(buildExecuteBody({ sections, context: api.context, draft })), {
       override: true,
-      reason: overrideReason.trim(),
+      reason: reason.trim(),
     });
   }
 
@@ -247,8 +233,12 @@ export function TransitionWindow({
           onKeyDown={(event) => {
             if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
               event.preventDefault();
-              if (isLastPage) submit();
-              else if (canNextPage) setPageIndex((prev) => Math.min(pages.length - 1, prev + 1));
+              if (isLastPage) {
+                if (canSubmit) submit();
+                else if (canOverride) setOverrideOpen(true);
+              } else if (canNextPage) {
+                setPageIndex((prev) => Math.min(pages.length - 1, prev + 1));
+              }
             }
           }}
           className={cn(
@@ -296,11 +286,7 @@ export function TransitionWindow({
               onOpenChecklist={onOpenChecklist}
               onOpenSubtasks={onOpenSubtasks}
               canOverride={canOverride}
-              overrideOpen={overrideOpen}
-              overrideReason={overrideReason}
-              onOverrideOpen={() => setOverrideOpen(true)}
-              onOverrideReasonChange={setOverrideReason}
-              onSubmitOverride={submitOverride}
+              onRequestOverride={() => setOverrideOpen(true)}
               onCancel={requestCancel}
               onSubmit={submit}
               canSubmit={canSubmit}
@@ -316,6 +302,14 @@ export function TransitionWindow({
           </div>
         </DialogContent>
       </Dialog>
+      <OverrideConfirmDialog
+        open={overrideOpen}
+        unmetItems={unmetItems}
+        submitting={submitting}
+        backLabel={ui.tasks.overrideDialog.backToFill}
+        onBack={() => setOverrideOpen(false)}
+        onConfirm={submitOverride}
+      />
       <FormUnsavedCloseDialog
         open={closeConfirm}
         onStay={() => setCloseConfirm(false)}

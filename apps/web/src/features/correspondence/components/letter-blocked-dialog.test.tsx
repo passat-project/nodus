@@ -19,7 +19,7 @@ describe('LetterBlockedTransitionDialog (BIZ-04)', () => {
     canOverride: true,
   } as unknown as WorkflowTransition;
 
-  it('показывает причины блокировки и разрешает обход гейта только после ввода причины', () => {
+  it('показывает причины блокировки и открывает компактное окно причины обхода поверх (#1449)', () => {
     const onClose = vi.fn();
     const onOverride = vi.fn();
     render(
@@ -31,18 +31,23 @@ describe('LetterBlockedTransitionDialog (BIZ-04)', () => {
       />,
     );
 
-    const overrideBtn = screen.getByRole('button', { name: ui.tasks.overrideGate });
-    expect((overrideBtn as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: ui.tasks.overrideGate })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Закрыть письмо' }));
 
-    const textarea = screen.getByLabelText(ui.tasks.overrideReason);
+    const confirmBtn = screen.getByRole('button', {
+      name: ui.tasks.overrideDialog.confirm,
+    }) as HTMLButtonElement;
+    expect(confirmBtn.disabled).toBe(true);
+
+    const textarea = screen.getByLabelText(ui.tasks.overrideDialog.reasonLabel);
     fireEvent.change(textarea, { target: { value: '  Утверждено директором  ' } });
-    expect((overrideBtn as HTMLButtonElement).disabled).toBe(false);
+    expect(confirmBtn.disabled).toBe(false);
 
-    fireEvent.click(overrideBtn);
+    fireEvent.click(confirmBtn);
     expect(onOverride).toHaveBeenCalledWith(blockedTransition, 'Утверждено директором');
   });
 
-  it('кнопка «Закрыть» вызывает onClose и очищает введённую причину', () => {
+  it('кнопка «Закрыть» вызывает onClose и закрывает диалог', () => {
     const onClose = vi.fn();
     render(
       <LetterBlockedTransitionDialog
@@ -53,9 +58,6 @@ describe('LetterBlockedTransitionDialog (BIZ-04)', () => {
       />,
     );
 
-    fireEvent.change(screen.getByLabelText(ui.tasks.overrideReason), {
-      target: { value: 'Причина' },
-    });
     fireEvent.click(screen.getByRole('button', { name: ui.common.close }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });

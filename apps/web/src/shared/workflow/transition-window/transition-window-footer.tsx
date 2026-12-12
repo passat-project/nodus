@@ -3,7 +3,6 @@ import type { TransitionBlockReason } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { DialogFooter } from '@nodus/ui/components/dialog';
-import { Textarea } from '@nodus/ui/components/textarea';
 import {
   Tooltip,
   TooltipContent,
@@ -38,8 +37,10 @@ export function TransitionWindowError({
 }
 
 /**
- * Нижняя панель окна перехода (`TransitionWindow`): список условий/гейтов,
- * ввод причины обхода (если доступен) и кнопки действий.
+ * Нижняя панель окна перехода (`TransitionWindow`, #1449): список внешних условий
+ * и единая кнопка подтверждения. Для администратора (`canOverride === true`) при
+ * невыполненных условиях кнопка остаётся активной и открывает компактное окно
+ * причины обхода поверх (без отдельной кнопки «Выполнить всё равно»).
  */
 export function TransitionWindowFooter({
   lines,
@@ -48,11 +49,7 @@ export function TransitionWindowFooter({
   onOpenChecklist,
   onOpenSubtasks,
   canOverride,
-  overrideOpen,
-  overrideReason,
-  onOverrideOpen,
-  onOverrideReasonChange,
-  onSubmitOverride,
+  onRequestOverride,
   onCancel,
   onSubmit,
   canSubmit,
@@ -71,11 +68,7 @@ export function TransitionWindowFooter({
   onOpenChecklist?: () => void;
   onOpenSubtasks?: () => void;
   canOverride: boolean;
-  overrideOpen: boolean;
-  overrideReason: string;
-  onOverrideOpen: () => void;
-  onOverrideReasonChange: (next: string) => void;
-  onSubmitOverride: () => void;
+  onRequestOverride: () => void;
   onCancel: () => void;
   onSubmit: () => void;
   canSubmit: boolean;
@@ -93,13 +86,15 @@ export function TransitionWindowFooter({
   const isMultiPage = pageCount > 1;
   const isLastPage = pageIndex >= pageCount - 1;
   const hasExternalBlocker = lines.some((line) => !line.fixable && !line.ok);
-  const showMissingFieldsTooltip = !canSubmit && !submitting && !isPreview && !hasExternalBlocker;
+  const canPressPrimary = canSubmit || canOverride;
+  const showMissingFieldsTooltip =
+    !canPressPrimary && !submitting && !isPreview && !hasExternalBlocker;
   const submitButton = (
     <Button
       key="submit-transition"
       type="button"
-      disabled={!canSubmit || Boolean(submitting) || isPreview}
-      onClick={onSubmit}
+      disabled={!canPressPrimary || Boolean(submitting) || isPreview}
+      onClick={canSubmit ? onSubmit : onRequestOverride}
       aria-busy={submitting || undefined}
     >
       {submitting ? <Loader2 className="size-4 animate-spin" strokeWidth={1.75} /> : null}
@@ -115,16 +110,6 @@ export function TransitionWindowFooter({
         onOpenChecklist={onOpenChecklist}
         onOpenSubtasks={onOpenSubtasks}
       />
-      {canOverride && overrideOpen ? (
-        <Textarea
-          value={overrideReason}
-          onChange={(e) => onOverrideReasonChange(e.target.value)}
-          maxLength={500}
-          placeholder={ui.tasks.overrideReason}
-          aria-label={ui.tasks.overrideReason}
-          className="min-h-14 text-sm"
-        />
-      ) : null}
       {/* В многошаговых окнах закрытие вынесено крестиком в шапку — в футере максимум 2 кнопки (вердикт 10.12.2026). */}
       <DialogFooter>
         {!isMultiPage ? (
@@ -135,21 +120,6 @@ export function TransitionWindowFooter({
         {isMultiPage && pageIndex > 0 && onPrevPage ? (
           <Button variant="ghost" onClick={onPrevPage} disabled={Boolean(submitting)}>
             {ui.projectScheme.forms.stepPrev}
-          </Button>
-        ) : null}
-        {isLastPage && canOverride && !overrideOpen ? (
-          <Button variant="ghost" onClick={onOverrideOpen}>
-            {ui.tasks.overrideGate}
-          </Button>
-        ) : null}
-        {isLastPage && canOverride && overrideOpen ? (
-          <Button
-            variant="ghost"
-            disabled={!overrideReason.trim() || submitting}
-            onClick={onSubmitOverride}
-          >
-            {submitting ? <Loader2 className="size-4 animate-spin" strokeWidth={1.75} /> : null}
-            {ui.tasks.overrideGate}
           </Button>
         ) : null}
         {isLastPage ? (

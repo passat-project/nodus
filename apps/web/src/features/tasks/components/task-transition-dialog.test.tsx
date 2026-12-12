@@ -53,19 +53,26 @@ describe('TransitionDialog: отказ без автозакрытия подз�
     expect(screen.getByText('В работе')).toBeTruthy();
   });
 
-  it('не закрывается кликом мимо и не показывает угловой крестик (#511)', async () => {
+  it('не закрывается кликом мимо, не показывает встроенную текстарею и открывает окно обхода поверх (#511, #1449)', async () => {
     const onClose = vi.fn();
+    const onExecute = vi.fn();
     render(
       <TransitionDialog
         transition={TRANSITION}
         onClose={onClose}
-        onExecute={vi.fn()}
+        onExecute={onExecute}
         executing={false}
         gate={GATE}
       />,
     );
 
-    const reason = screen.getByLabelText('Причина (попадёт в историю)') as HTMLTextAreaElement;
+    // В самом диалоге блокировки встроенной текстареи и кнопки «Выполнить всё равно» нет.
+    expect(screen.queryByRole('button', { name: 'Выполнить всё равно' })).toBeNull();
+    expect(screen.queryByLabelText('Причина (попадёт в историю)')).toBeNull();
+
+    // Клик по кнопке перехода открывает компактное окно причины обхода поверх.
+    fireEvent.click(screen.getByRole('button', { name: 'Завершить' }));
+    const reason = screen.getByLabelText('Причина обхода') as HTMLTextAreaElement;
     fireEvent.change(reason, { target: { value: 'Согласовано с заказчиком' } });
     // Radix вешает pointerdown-слушатель на document асинхронно (setTimeout 0).
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -73,9 +80,15 @@ describe('TransitionDialog: отказ без автозакрытия подз�
     fireEvent.click(document.body);
 
     expect(onClose).not.toHaveBeenCalled();
-    expect(screen.getByRole('dialog')).toBeTruthy();
     expect(reason.value).toBe('Согласовано с заказчиком');
     expect(screen.queryByText('Close')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Продолжить как администратор' }));
+    expect(onExecute).toHaveBeenCalledWith({
+      transition: TRANSITION,
+      override: true,
+      reason: 'Согласовано с заказчиком',
+    });
   });
 
   it('закрывается по Esc', () => {
