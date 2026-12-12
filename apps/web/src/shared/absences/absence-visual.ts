@@ -1,10 +1,10 @@
 import {
   Baby,
-  BriefcaseMedical,
   CircleDashed,
   Coffee,
   GraduationCap,
   HeartHandshake,
+  Hospital,
   Landmark,
   Plane,
   TreePalm,
@@ -18,13 +18,13 @@ import { stageTone } from '../ui/board/stage-tone.js';
 
 /**
  * Значок причины отсутствия (#1097): у каждой причины свой — пальма у
- * отпуска, аптечка у больничного, самолёт у командировки. Один словарь на
+ * отпуска, больница у больничного, самолёт у командировки. Один словарь на
  * портал: полоса графика, значок у имени, строка статуса, легенда и окно
  * отсутствия рисуют причину одинаково.
  */
 export const ABSENCE_ICONS: Record<AbsenceType, LucideIcon> = {
   vacation: TreePalm,
-  sick: BriefcaseMedical,
+  sick: Hospital,
   business_trip: Plane,
   unpaid: Wallet,
   parental: Baby,
