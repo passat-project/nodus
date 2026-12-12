@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { TransitionBlockReason, WorkflowTransition } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -10,16 +10,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@nodus/ui/components/dialog';
-import { Textarea } from '@nodus/ui/components/textarea';
 
 import { gateReasonsText } from '../../tasks/transition-error.js';
 import { TransitionGateDetails, type GateDetailsHost } from './gate-details.js';
+import { OverrideConfirmDialog, unmetReasonLabels } from './override-confirm-dialog.js';
 
 /**
- * Общий диалог заблокированной кнопки процесса без окна (#856, BIZ-04):
+ * Общий диалог заблокированной кнопки процесса без окна (#856, BIZ-04, #1449):
  * показывает причины блокировки (со ссылками на записи-нарушители и именами
  * незаполненных полей, если передан `gate`), а при праве `canOverride` —
- * поле причины и кнопку обхода проверки. Используется в карточках писем и проектов.
+ * основную кнопку действия, открывающую компактное окно причины обхода поверх.
+ * Используется в карточках писем, проектов и папок.
  */
 export function BlockedTransitionDialog({
   title,
@@ -40,59 +41,64 @@ export function BlockedTransitionDialog({
   onClose: () => void;
   onOverride: (reason: string) => void;
 }) {
-  const [reason, setReason] = useState('');
+  const [overrideOpen, setOverrideOpen] = useState(false);
+
+  useEffect(() => {
+    if (title === null) setOverrideOpen(false);
+  }, [title]);
 
   const handleClose = () => {
-    setReason('');
+    setOverrideOpen(false);
     onClose();
   };
 
+  const unmetItems = unmetReasonLabels(reasons, gate?.definitions ?? []);
+
   return (
-    <Dialog open={title !== null} onOpenChange={(next) => (!next ? handleClose() : undefined)}>
-      <DialogContent
-        className="sm:max-w-lg"
-        showCloseButton={false}
-        onInteractOutside={(event) => event.preventDefault()}
-      >
-        <DialogHeader>
-          <DialogTitle>
-            {title} — {ui.tasks.transitionBlocked.toLowerCase()}
-          </DialogTitle>
-          <DialogDescription>{ui.tasks.transitionBlockedHint}</DialogDescription>
-        </DialogHeader>
-        {title ? (
-          gate ? (
-            <TransitionGateDetails reasons={reasons} gate={gate} />
-          ) : (
-            <p className="text-sm text-foreground">{gateReasonsText(reasons)}</p>
-          )
-        ) : null}
-        {canOverride ? (
-          <Textarea
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            maxLength={500}
-            placeholder={ui.tasks.overrideReason}
-            aria-label={ui.tasks.overrideReason}
-            className="min-h-16 text-sm"
-          />
-        ) : null}
-        <DialogFooter>
-          <Button variant="ghost" onClick={handleClose}>
-            <span className="leading-none pt-px">{ui.common.close}</span>
-          </Button>
-          {canOverride ? (
-            <Button
-              variant="outline"
-              disabled={!reason.trim() || submitting}
-              onClick={() => onOverride(reason.trim())}
-            >
-              <span className="leading-none pt-px">{ui.tasks.overrideGate}</span>
-            </Button>
+    <>
+      <Dialog open={title !== null} onOpenChange={(next) => (!next ? handleClose() : undefined)}>
+        <DialogContent
+          className="sm:max-w-lg"
+          showCloseButton={false}
+          onInteractOutside={(event) => event.preventDefault()}
+        >
+          <DialogHeader>
+            <DialogTitle>
+              {title} — {ui.tasks.transitionBlocked.toLowerCase()}
+            </DialogTitle>
+            <DialogDescription>{ui.tasks.transitionBlockedHint}</DialogDescription>
+          </DialogHeader>
+          {title ? (
+            gate ? (
+              <TransitionGateDetails reasons={reasons} gate={gate} />
+            ) : (
+              <p className="text-sm text-foreground">{gateReasonsText(reasons)}</p>
+            )
           ) : null}
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+          <DialogFooter>
+            <Button variant="ghost" onClick={handleClose} disabled={submitting}>
+              <span className="optical-center">{ui.common.close}</span>
+            </Button>
+            {canOverride && title ? (
+              <Button disabled={submitting} onClick={() => setOverrideOpen(true)}>
+                <span className="optical-center">{title}</span>
+              </Button>
+            ) : null}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <OverrideConfirmDialog
+        open={overrideOpen && title !== null}
+        unmetItems={unmetItems}
+        submitting={submitting}
+        backLabel={ui.tasks.overrideDialog.backToDetails}
+        onBack={() => setOverrideOpen(false)}
+        onConfirm={(reason) => {
+          setOverrideOpen(false);
+          onOverride(reason);
+        }}
+      />
+    </>
   );
 }
 

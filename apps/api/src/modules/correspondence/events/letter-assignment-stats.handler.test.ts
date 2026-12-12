@@ -184,6 +184,69 @@ describe('LetterAssignmentStatsHandler (#465)', () => {
       expect.anything(),
     );
   });
+
+  it('эмитит correspondence.letter_assignments_updated и пересчитывает оба письма при перепривязке подзадачи (#1454)', async () => {
+    const OLD_PARENT = '10000000-0000-4000-8000-000000000009';
+    const OTHER_LETTER = '20000000-0000-4000-8000-000000000002';
+    const tx = {};
+    const txRunner = { run: vi.fn((fn: (t: unknown) => Promise<void>) => fn(tx)) };
+    const letters = {
+      lock: vi.fn().mockResolvedValue(undefined),
+      findDetailById: vi.fn().mockImplementation(async (id: string) => ({
+        id,
+        deletedAt: null,
+        assignmentsTotal: 1,
+        assignmentsClosed: 0,
+        assignmentsSpentMinutes: 60,
+      })),
+      update: vi.fn().mockResolvedValue(undefined),
+    };
+    const origins = {
+      rootLetterOriginOf: vi
+        .fn()
+        .mockImplementation(async (id: string) =>
+          id === TASK_ID ? LETTER_ID : id === OLD_PARENT ? OTHER_LETTER : null,
+        ),
+      statsForSource: vi.fn().mockResolvedValue({ total: 1, closed: 0, spentMinutes: 30 }),
+    };
+    const eventBus = { emit: vi.fn().mockResolvedValue(undefined) };
+    const audience = { routingFor: vi.fn().mockResolvedValue({ audience: [USER_ID] }) };
+    const handler = new LetterAssignmentStatsHandler(
+      txRunner as never,
+      letters as never,
+      origins as never,
+      undefined,
+      undefined,
+      eventBus as never,
+      audience as never,
+    );
+
+    // Правка заголовка без смены parentId игнорируется.
+    await handler.handle(eventOf(TASK_EVENTS.UPDATED, { taskId: TASK_ID, fields: ['title'] }));
+    expect(letters.update).not.toHaveBeenCalled();
+
+    // Перепривязка подзадачи пересчитывает письмо нового и старого родителя и шлёт WS-событие.
+    await handler.handle(
+      eventOf(TASK_EVENTS.UPDATED, {
+        taskId: TASK_ID,
+        fields: ['parentId'],
+        previousParentId: OLD_PARENT,
+      }),
+    );
+    expect(letters.update).toHaveBeenCalledTimes(2);
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      tx,
+      'correspondence.letter_assignments_updated',
+      expect.objectContaining({ letterId: LETTER_ID, audience: [USER_ID] }),
+      expect.anything(),
+    );
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      tx,
+      'correspondence.letter_assignments_updated',
+      expect.objectContaining({ letterId: OTHER_LETTER, audience: [USER_ID] }),
+      expect.anything(),
+    );
+  });
 });
 
 describe('LetterHoldersUserDeactivatedHandler (#465)', () => {

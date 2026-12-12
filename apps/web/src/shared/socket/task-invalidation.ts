@@ -44,6 +44,7 @@ const STRUCTURE_EVENTS = new Set<string>([
   TASK_EVENTS.UPDATED,
   TASK_EVENTS.STAGE_CHANGED,
   TASK_EVENTS.STATUS_CHANGED,
+  TASK_EVENTS.TYPE_CHANGED,
   TASK_EVENTS.COMPLETED,
   TASK_EVENTS.DELETED,
   TASK_EVENTS.TIME_LOGGED,
@@ -70,7 +71,14 @@ const stringsOf = (...values: unknown[]): string[] =>
 
 /** Поля `task.updated`, заведомо не влияющие на агрегаты узлов структуры
  *  (счётчики, прогресс, часы, крайние сроки считаются из задач). */
-const HARMLESS_FOR_STRUCTURE = new Set(['title', 'description', 'priority']);
+const HARMLESS_FOR_STRUCTURE = new Set(['title', 'description', 'priority', 'stageOrder']);
+
+/** Личные события таймера, не меняющие кнопки действий и общую историю задачи. */
+const PERSONAL_TIMER_EVENTS = new Set<string>([
+  TASK_EVENTS.TIMER_STARTED,
+  TASK_EVENTS.TIMER_PAUSED,
+  TASK_EVENTS.TIMER_RESUMED,
+]);
 
 interface ColumnInCache {
   key: readonly unknown[];
@@ -163,19 +171,19 @@ export function pushTaskKeys(
     batcher.push(tasksKeys.listPages(), 'list');
     return;
   }
-  // Формульная запись: пересчёт зависимых ячеек идёт ПОСЛЕ ответа мутации,
-  // поэтому ответ содержит старые значения — деталь перечитывает и автор.
+  // Формульная запись и асинхронные правила автоматизации (#632, #1452):
+  // изменения на сервере происходят ПОСЛЕ ответа мутации инициатора —
+  // отменяем возможный in-flight refetch и перечитываем деталь и кнопки заново.
   const formulaWrite = payload.formulaWrite === true;
-  if (taskId && formulaWrite) {
-    // Пересчёт приходит ПОСЛЕ ответа мутации. К этому моменту деталь уже
-    // может перечитываться со старым значением (refetch, запущенный
-    // onSettled): обычная инвалидация дедупится об in-flight запрос и
-    // отдаёт прошлое значение — формула «отстаёт на один шаг». Отменяем
-    // запрос и перечитываем заново.
+  const fromAutomation =
+    payload.automation === true ||
+    (payload.via !== undefined && payload.via !== null && typeof payload.via === 'object');
+  if (taskId && (formulaWrite || fromAutomation)) {
     void queryClient
-      .cancelQueries({ queryKey: tasksKeys.detail(taskId) })
-      .then(() => queryClient.invalidateQueries({ queryKey: tasksKeys.detail(taskId) }));
+      .cancelQueries?.({ queryKey: tasksKeys.detail(taskId) })
+      ?.then(() => queryClient.invalidateQueries({ queryKey: tasksKeys.detail(taskId) }));
     batcher.push(tasksKeys.transitions(taskId), 'feed', { force: true });
+    batcher.push(tasksKeys.actions(taskId), 'feed', { force: true });
   } else if (taskId) {
     batcher.push(tasksKeys.detail(taskId), 'feed');
     batcher.push(tasksKeys.transitions(taskId), 'feed');
@@ -187,13 +195,9 @@ export function pushTaskKeys(
       batcher.push(tasksKeys.timeHistory(taskId), 'feed');
       batcher.push(tasksKeys.timer(), 'feed');
     }
-    // Действия привязаны к статусу (аудит Б1): чужой переход обязан сменить
-    // кнопки в панели сразу, а не после истечения staleTime.
-    if (type === TASK_EVENTS.STAGE_CHANGED || type === TASK_EVENTS.STATUS_CHANGED) {
+    // Действия и вкладка «История» зависят от всех доменных изменений задачи (#1452).
+    if (!PERSONAL_TIMER_EVENTS.has(type)) {
       batcher.push(tasksKeys.actions(taskId), 'feed');
-    }
-    // Нажатие действия — новая строка «Истории» (аудит Б3) у всех участников.
-    if (type === TASK_EVENTS.ACTION_PRESSED) {
       batcher.push(tasksKeys.history(taskId), 'feed');
     }
     // Связь меняет обе карточки: сервер шлёт relation_changed по каждой

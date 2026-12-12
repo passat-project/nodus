@@ -73,6 +73,7 @@ describe('invalidateAfterTaskMutation (#1051): одна правка — оди�
       JSON.stringify(tasksKeys.detail('t1')),
       JSON.stringify(tasksKeys.transitions('t1')),
       JSON.stringify(tasksKeys.actions('t1')),
+      JSON.stringify(tasksKeys.history('t1')),
       JSON.stringify(tasksKeys.counters()),
     ]);
     // Каталоги стадий и агрегаты узлов правка имени не трогает.

@@ -28,7 +28,7 @@ import {
   type TaskProjectReader,
 } from '../tasks/ports/task-project-reader.port.js';
 import { NodeFormPolicy } from './node-form.policy.js';
-import { loadForStructureManage } from './project-structure.access.js';
+import { loadForStructureManage, nodeAudienceOf } from './project-structure.access.js';
 import {
   assertTreeUpdateFields,
   prepareTreeCreateFields,
@@ -288,6 +288,7 @@ export class ProjectStructureService {
         }
         created.push(node);
         createdWithAlwaysIds.push(node.id);
+        const audience = await nodeAudienceOf(this.formulaEvents, tx, projectId, user.id);
         await this.eventBus.emit(
           tx,
           PROJECT_EVENTS.NODE_CREATED,
@@ -297,6 +298,7 @@ export class ProjectStructureService {
             parentId: node.parentId,
             kindId: node.kindId,
             name: node.name,
+            audience,
           },
           { ...meta, aggregateId: node.id },
         );
@@ -494,9 +496,7 @@ export class ProjectStructureService {
           projectId,
           nodeId: node.id,
           fields,
-          audience: [
-            ...new Set([...(await this.formulaEvents.audienceOf(tx, projectId)), user.id]),
-          ],
+          audience: await nodeAudienceOf(this.formulaEvents, tx, projectId, user.id),
           patch,
           changes,
         }),
@@ -542,13 +542,13 @@ export class ProjectStructureService {
         this.chatNodes?.hasLiveMessages(node.id, tx) ?? Promise.resolve(false);
       await assertNodeRemovable({ hasChildren, hasTasks, hasChatMessages }, nodeId);
       await this.nodes.remove(tx, node.id);
-      const payload = { projectId, nodeId: node.id, parentId: node.parentId };
-      const meta = {
-        actorId: user.id,
-        aggregateType: 'project_node' as const,
-        aggregateId: node.id,
-      };
-      await this.eventBus.emit(tx, PROJECT_EVENTS.NODE_DELETED, payload, meta);
+      const audience = await nodeAudienceOf(this.formulaEvents, tx, projectId, user.id);
+      await this.eventBus.emit(
+        tx,
+        PROJECT_EVENTS.NODE_DELETED,
+        { projectId, nodeId: node.id, parentId: node.parentId, audience },
+        { actorId: user.id, aggregateType: 'project_node' as const, aggregateId: node.id },
+      );
     });
   }
 }

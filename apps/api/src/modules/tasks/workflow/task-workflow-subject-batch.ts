@@ -120,6 +120,7 @@ export async function buildTaskSubjectsBatch(
           hasOpenRound: false,
           submittableTransitionIds: new Set<string>(),
           openRound: null,
+          inOpenPress: false,
         })
       : {
           hasOpenRound: await deps.press.hasOpenRound(tx, 'task', task.id),
@@ -130,6 +131,9 @@ export async function buildTaskSubjectsBatch(
             actor.id,
           ),
           openRound: null,
+          inOpenPress: deps.press.isParticipantInOpenRound
+            ? await deps.press.isParticipantInOpenRound(tx, 'task', task.id, actor.id, task.stageId)
+            : false,
         };
     // Раунд на паузе («Отложена») сохранён в БД для возврата, но к текущей стадии не относится (#1360).
     const activePress =
@@ -147,6 +151,13 @@ export async function buildTaskSubjectsBatch(
       pressState.openRound && pressState.openRound.stageId !== task.stageId
         ? new Set<string>()
         : pressState.submittableTransitionIds;
+
+    // Условие `press_participant` (#1440): открытый раунд или завершённый раунд текущей стадии.
+    const inOpenPress = pressState.hasOpenRound
+      ? Boolean(pressState.inOpenPress)
+      : Boolean(
+          pressState.completedStageId === task.stageId && pressState.completedStageActorParticipant,
+        ) || Boolean(pressState.inOpenPress);
 
     const access = taskAccess(roles, actor.permissions);
     result.set(task.id, {
@@ -174,6 +185,7 @@ export async function buildTaskSubjectsBatch(
         ? { completedPressStageId: pressState.completedStageId }
         : {}),
       pressRoundExists: pressState.hasOpenRound,
+      inOpenPress,
       projectRoles,
       facts: {
         ...gateFacts,

@@ -231,6 +231,9 @@ export function useUpdateProjectCustomField(id: string) {
       // Шифр/заказчик — производные: журнал и пикеры тоже перечитываются,
       // иначе колонка «Шифр» показывает старое значение до полного рефеча.
       void queryClient.invalidateQueries({ queryKey: projectsKeys.detail(id) });
+      // Правка кастомного поля может закрывать гейт `fields_required` кнопок проекта (#1454).
+      void queryClient.invalidateQueries({ queryKey: projectsKeys.transitions(id) });
+      void queryClient.invalidateQueries({ queryKey: projectsKeys.actions(id) });
       void queryClient.invalidateQueries({ queryKey: projectsKeys.journals() });
       void queryClient.invalidateQueries({ queryKey: projectsKeys.options() });
     },

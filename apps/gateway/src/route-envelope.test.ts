@@ -477,4 +477,27 @@ describe('routeEnvelope', () => {
     expect(calls[0]!.envelope.payload).not.toHaveProperty('roleActionUserIds');
     expect(calls[1]!.envelope.payload).not.toHaveProperty('awaitingUserIds');
   });
+
+  it('участники родителя, не входящие в подзадачу, получают обезличенный сигнал по id родителя (#1452)', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    const parentOwner = '00000000-0000-4000-8000-000000000099';
+    await routeEnvelope(io, store, {
+      ...envelope('task.stage_changed', {
+        taskId: 'sub-1',
+        parentId: 'parent-1',
+        toStageName: 'Секретный статус',
+        comment: 'Конфиденциальный комментарий',
+        audience: [USER_A],
+        parentAudience: [USER_A, parentOwner],
+      }),
+      actorId: USER_A,
+    });
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toMatchObject({ room: `user:${USER_A}`, type: 'task.stage_changed' });
+    expect(calls[0]!.envelope.payload).not.toHaveProperty('parentAudience');
+    expect(calls[1]).toMatchObject({ room: `user:${parentOwner}`, type: 'task.updated' });
+    expect(calls[1]!.envelope.payload).toEqual({ taskId: 'parent-1', fields: ['subtasks'] });
+    expect(calls[1]!.envelope.actorId).toBeUndefined();
+  });
 });

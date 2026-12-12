@@ -11,7 +11,7 @@ import { toast } from 'sonner';
 
 import { api } from '../../../shared/api-client.js';
 import { markFreshFromMutation } from '../../../shared/api/fresh-from-mutation.js';
-import { invalidateNow } from '../../../shared/api/task-invalidate.js';
+import { invalidateNow, invalidateParentTaskGates } from '../../../shared/api/task-invalidate.js';
 import { tasksKeys } from '../../../shared/api/tasks-keys.js';
 import { transitionErrorText } from '../../../shared/tasks/transition-error.js';
 import { toastStepFailure } from '../../../shared/workflow/step-failure.js';
@@ -35,6 +35,11 @@ function patchPress(
   markFreshFromMutation(taskId);
   queryClient.setQueryData(tasksKeys.detail(taskId), result.task);
   queryClient.setQueryData(tasksKeys.transitions(taskId), result.transitions);
+  // Сдача/отзыв/возврат отметки меняют действия, списанное время, историю и гейт родителя (#1452).
+  void queryClient.invalidateQueries({ queryKey: tasksKeys.actions(taskId) });
+  void queryClient.invalidateQueries({ queryKey: tasksKeys.timeEntries(taskId) });
+  void queryClient.invalidateQueries({ queryKey: tasksKeys.history(taskId) });
+  invalidateParentTaskGates(queryClient, result.task.parentId);
   queryClient.removeQueries({ queryKey: ['tasks', 'card-more-actions', taskId] });
   void queryClient.invalidateQueries({ queryKey: tasksKeys.listPages(), refetchType: 'none' });
   // Обновляем активный канбан сразу (с отметкой recently, чтобы эхо WS не дублировало запрос):

@@ -17,7 +17,7 @@ export interface OverrideSubject {
   projectRoles?: ReadonlySet<ProjectRole>;
 }
 
-/** Шесть прежних видов гейтов (#378) — без настройки обхода. */
+/** Системные виды гейтов без собственной настройки обхода (#378, #1440). */
 export const LEGACY_GATE_KINDS = new Set([
   'no_open_subtasks',
   'checklist_complete',
@@ -25,6 +25,7 @@ export const LEGACY_GATE_KINDS = new Set([
   'time_logged',
   'result_present',
   'result_files',
+  'decider_vacant',
 ]);
 
 export function isConditionGateKind(kind: string): boolean {
@@ -39,12 +40,13 @@ export function isProjectManagement(subject: OverrideSubject): boolean {
 }
 
 /**
- * Пропустят ли актора непройденные проверки. Для прежних гейтов — только
- * `task.override_gate`; для records/formula — политика каждого непройденного
- * (forbidden где-то = не пускает никого). Прежние и новые проверяются
- * независимо: право на все прежние И допуск политики всех новых.
- * `validators` вызывающий фильтрует до непройденных (failedValidatorsOf):
- * пройденная проверка прав не даёт и не отбирает.
+ * Пропустят ли актора непройденные проверки. Для прежних/системных гейтов
+ * (включая `decider_vacant`, #1440) — только `task.override_gate`; для
+ * `records`/`formula` — политика каждого непройденного (`forbidden` где-то =
+ * не пускает никого). Прежние и новые проверяются независимо: право на все
+ * не-политические причины И допуск политики всех новых. `validators` вызывающий
+ * фильтрует до непройденных (`failedValidatorsOf`): пройденная проверка прав
+ * не даёт и не отбирает.
  */
 export function overrideAllowed(
   failed: readonly TransitionBlockReason[],
@@ -53,7 +55,9 @@ export function overrideAllowed(
   actorId: string,
 ): { allowed: boolean; forbidden: boolean } {
   const failedKinds = new Set(failed.map((reason) => reason.kind));
-  const legacyFailed = [...failedKinds].some((kind) => LEGACY_GATE_KINDS.has(kind));
+  // Любая причина без собственной политики обхода (прежние гейты, decider_vacant,
+  // scheme_milestone и т.д.) fail-closed требует явного права canOverrideGates (#1440).
+  const nonPolicyFailed = [...failedKinds].some((kind) => !isConditionGateKind(kind));
   const gates = validators.filter(
     (validator): validator is Extract<WorkflowValidator, { kind: 'records' | 'formula' }> =>
       isConditionGateKind(validator.kind) && failedKinds.has(validator.kind),
@@ -74,6 +78,6 @@ export function overrideAllowed(
           subject.projectRoles?.has(gate.override.projectRole) === true),
     );
   }
-  const legacyAllows = !legacyFailed || subject.canOverrideGates === true;
-  return { allowed: legacyAllows && policyAllows, forbidden: false };
+  const nonPolicyAllows = !nonPolicyFailed || subject.canOverrideGates === true;
+  return { allowed: nonPolicyAllows && policyAllows, forbidden: false };
 }

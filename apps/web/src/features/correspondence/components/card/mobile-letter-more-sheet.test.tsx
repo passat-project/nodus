@@ -87,4 +87,44 @@ describe('MobileLetterMoreSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: ui.letters.pipeline.deleteSpam }));
     expect(onDeleteSpam).toHaveBeenCalledTimes(1);
   });
+
+  it('не затемняет и не вешает замок на вводные поля без формы, но ставит замок на внешний блокер (#1453)', () => {
+    const fieldsTransition = {
+      id: 'tr-fields',
+      name: 'Заполнить реквизиты',
+      form: null,
+      blockedBy: [{ kind: 'fields_required', fields: ['resolution'] }],
+    } as unknown as WorkflowTransition;
+    const externalTransition = {
+      id: 'tr-ext',
+      name: 'Закрыть письмо',
+      form: null,
+      blockedBy: [{ kind: 'formula', title: 'Нет исходящего ответа' }],
+    } as unknown as WorkflowTransition;
+
+    render(
+      <MobileLetterMoreSheet
+        visible={[fieldsTransition, externalTransition]}
+        slotActions={[]}
+        menu={[]}
+        canInvite={false}
+        canDeleteSpam={false}
+        iconOf={() => FileCheck}
+        onSelectTransition={vi.fn()}
+        onSelectAction={vi.fn()}
+        onInvite={vi.fn()}
+        onDeleteSpam={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: ui.letters.pipeline.more }));
+    const fieldsBtn = screen.getByRole('button', { name: 'Заполнить реквизиты' });
+    expect(fieldsBtn.getAttribute('data-blocked')).toBeNull();
+    expect(fieldsBtn.querySelector('[data-slot-lock]')).toBeNull();
+
+    const extBtn = screen.getByRole('button', { name: /Закрыть письмо/ });
+    expect(extBtn.getAttribute('data-blocked')).toBe('true');
+    expect(extBtn.querySelector('[data-slot-lock]')).toBeTruthy();
+    expect(extBtn.className).not.toContain('opacity-60');
+  });
 });

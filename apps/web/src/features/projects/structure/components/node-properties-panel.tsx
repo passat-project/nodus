@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, X, Zap } from 'lucide-react';
+import { ArrowLeft, X } from 'lucide-react';
 import type {
   CustomFieldDefinition,
   CustomFieldRef,
@@ -34,6 +34,7 @@ import { FolderIndicatorCell } from '../../../../shared/views/folder-indicator-c
 import { useFolderActions } from '../api/folder-actions-api.js';
 import { useUpdateNode } from '../api/structure-api.js';
 import { useFolderActionRunner } from './folder-action-runner.js';
+import { FolderPanelActions } from './folder-row-action-split.js';
 import { NodeKindChangeStep } from './node-kind-change-step.js';
 import { NodePanelFields } from './node-form-fields.js';
 
@@ -249,25 +250,12 @@ export function NodePropertiesPanel({
                 два ответа на один вопрос в одной панели). */}
             {targetKind ? null : (
               <>
-                {(folderActions.data?.length ?? 0) > 0 ? (
-                  <section className="flex flex-col gap-2">
-                    <NodeLabel label={ui.nodeKinds.actions.sectionTitle} />
-                    <div className="flex flex-wrap gap-1.5">
-                      {folderActions.data!.map((action) => (
-                        <Button
-                          key={action.id}
-                          size="sm"
-                          variant="secondary"
-                          disabled={actionRunner.isPending}
-                          onClick={() => actionRunner.run(shownNode, action)}
-                        >
-                          <Zap className="size-3.5" />
-                          {action.name}
-                        </Button>
-                      ))}
-                    </div>
-                  </section>
-                ) : null}
+                <FolderPanelActions
+                  actions={folderActions.data ?? []}
+                  canEdit={canEdit}
+                  disabled={actionRunner.isPending}
+                  onRun={(action) => actionRunner.run(shownNode, action)}
+                />
 
                 {indicators.length > 0 ? (
                   <section className="flex flex-col gap-2">

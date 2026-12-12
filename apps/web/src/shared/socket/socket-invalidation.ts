@@ -137,7 +137,13 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
       const payload = (envelope.payload ?? {}) as Record<string, unknown>;
       const conversationId =
         typeof payload.conversationId === 'string' ? payload.conversationId : null;
-      const batcher = echo.forEvent(envelope.actorId ?? null);
+      // Асинхронные правила автоматизации и шаги кнопок (#1452) приходят ПОСЛЕ
+      // HTTP-ответа инициатора (часто с actorId владельца правила === инициатор):
+      // не гасим их как синхронное эхо собственной мутации.
+      const fromAutomation =
+        payload.automation === true ||
+        (payload.via !== undefined && payload.via !== null && typeof payload.via === 'object');
+      const batcher = echo.forEvent(fromAutomation ? null : (envelope.actorId ?? null));
 
       switch (envelope.type) {
         case 'chat.message_sent': {

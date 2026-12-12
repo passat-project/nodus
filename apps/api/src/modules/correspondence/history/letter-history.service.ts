@@ -117,6 +117,9 @@ export class LetterHistoryService {
           ...(payload.comment ? { comment: String(payload.comment) } : {}),
         };
       case CORRESPONDENCE_EVENTS.LETTER_RELATIONS_CHANGED: {
+        // Зеркальный WS-сигнал второй стороне связи нужен только для realtime-обновления
+        // её карточки — в историю не пишется, чтобы не инвертировать направление связи (#1454).
+        if (payload.counterpart === true) return null;
         // Связь поставлена/заменена/снята (#461, Р6): вторая сторона —
         // ссылкой (номер и тема гидратируются, как у превью).
         const relatedLetterId = String(payload.relatedLetterId ?? '');

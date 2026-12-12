@@ -15,7 +15,11 @@ import { PressAdminService } from './press-admin.service.js';
 import { PressRepository } from './press.repository.js';
 import { PressRosterService } from './press-roster.service.js';
 import { PressRoundsService } from './press-rounds.service.js';
-import { openRoundSummaryOf, submittableIdsOfRound } from './press-submittable.js';
+import {
+  isActivePressParticipant,
+  openRoundSummaryOf,
+  submittableIdsOfRound,
+} from './press-submittable.js';
 import { PressService } from './press.service.js';
 import type { OpenRoundBatchState, PressStageState, WorkflowPress } from './workflow-press.port.js';
 
@@ -116,24 +120,36 @@ export class WorkflowPressProvider implements WorkflowPress {
     const [rounds, completedStages] = await Promise.all([
       this.repo.findOpenRoundsBatch(tx, category, recordIds),
       typeof this.repo.findLatestCompletedStagesBatch === 'function'
-        ? this.repo.findLatestCompletedStagesBatch(tx, category, recordIds)
-        : Promise.resolve(new Map<string, string>()),
+        ? this.repo.findLatestCompletedStagesBatch(tx, category, recordIds, actorId)
+        : Promise.resolve(new Map<string, { stageId: string; actorParticipant: boolean }>()),
     ]);
     for (const round of rounds) {
+      const completed = completedStages.get(round.entityId);
+      const completedStageId =
+        typeof completed === 'string' ? completed : (completed?.stageId ?? null);
+      const completedStageActorParticipant =
+        typeof completed === 'string' ? false : Boolean(completed?.actorParticipant);
       result.set(round.entityId, {
         hasOpenRound: true,
         submittableTransitionIds: submittableIdsOfRound(round, actorId),
         openRound: openRoundSummaryOf(round, actorId),
-        completedStageId: completedStages.get(round.entityId) ?? null,
+        inOpenPress: isActivePressParticipant(round, actorId),
+        completedStageId,
+        completedStageActorParticipant,
       });
     }
-    for (const [entityId, stageId] of completedStages) {
+    for (const [entityId, completed] of completedStages) {
       if (!result.has(entityId)) {
+        const completedStageId = typeof completed === 'string' ? completed : completed.stageId;
+        const completedStageActorParticipant =
+          typeof completed === 'string' ? false : completed.actorParticipant;
         result.set(entityId, {
           hasOpenRound: false,
           submittableTransitionIds: new Set<string>(),
           openRound: null,
-          completedStageId: stageId,
+          inOpenPress: false,
+          completedStageId,
+          completedStageActorParticipant,
         });
       }
     }

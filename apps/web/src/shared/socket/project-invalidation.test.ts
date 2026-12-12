@@ -49,9 +49,15 @@ describe('pushProjectKeys — адресные события проекта (#6
     expect(keys).toContain(JSON.stringify(tasksKeys.kanbanAll()));
   });
 
-  it('чужое событие не обрабатывается', () => {
-    const { batcher, keys } = batcherOf();
-    expect(pushProjectKeys(batcher, 'project.node_moved', { projectId: 'p1' })).toBe(false);
-    expect(keys).toHaveLength(0);
+  it('перемещение папки проекта обновляет структуру, а чужое событие не обрабатывается (#1454)', () => {
+    const moved = batcherOf();
+    expect(pushProjectKeys(moved.batcher, 'project.node_moved', { projectId: 'p1' })).toBe(true);
+    expect(moved.keys.length).toBeGreaterThan(0);
+
+    const foreign = batcherOf();
+    expect(pushProjectKeys(foreign.batcher, 'chat.message_created', { projectId: 'p1' })).toBe(
+      false,
+    );
+    expect(foreign.keys).toHaveLength(0);
   });
 });

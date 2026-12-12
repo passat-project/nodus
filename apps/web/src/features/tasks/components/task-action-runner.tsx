@@ -28,7 +28,7 @@ function windowSourceOf(action: WorkflowAction): WindowSource {
     ...(action.stepInputs ? { stepInputs: action.stepInputs } : {}),
     validators: action.validators,
     blockedBy: action.blockedBy,
-    canOverride: false,
+    canOverride: action.canOverride ?? false,
   };
 }
 
@@ -53,10 +53,11 @@ export function useActionRunner(task: TaskDetail) {
       return;
     }
     // Действие без явной формы, но с вводными гейтами (поля/итог/время/файлы)
-    // открывает окно ввода, если текущий актор вправе их заполнить (#1441).
+    // открывает окно ввода, если текущий актор вправе их заполнить (#1441),
+    // а при праве обхода администратора — окно подтверждения с причиной (#1449).
     if (action.blockedBy.length > 0) {
       const { windowFixable, external } = splitTransitionBlockers(action.blockedBy, task.access);
-      if (windowFixable.length > 0 && external.length === 0) {
+      if ((windowFixable.length > 0 && external.length === 0) || action.canOverride) {
         press.reset();
         setWindowAction(action);
         return;
@@ -83,7 +84,12 @@ export function useActionRunner(task: TaskDetail) {
       submitting={press.isPending}
       error={press.error ? transitionWindowError(press.error) : null}
       onCancel={closeWindow}
-      onSubmit={(body) => press.mutate({ action: windowAction, body }, { onSuccess: closeWindow })}
+      onSubmit={(body, override) =>
+        press.mutate(
+          { action: windowAction, body: { ...body, ...(override ?? {}) } },
+          { onSuccess: closeWindow },
+        )
+      }
     />
   ) : null;
 

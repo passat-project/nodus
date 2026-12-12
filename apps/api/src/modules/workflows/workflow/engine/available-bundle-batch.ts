@@ -74,7 +74,7 @@ export async function computeAvailableTransitions(
   return transitionOptions(
     workflow,
     subject,
-    approverContext(workflow, subject, gates.validatorReason),
+    approverContext(workflow, subject, gates.validatorReason, gates.conditionsPass),
     (id) => findStage(workflow, id),
     gates,
   );
@@ -157,7 +157,7 @@ export async function computeAvailableBundleBatch(
     const transitions = transitionOptions(
       workflow,
       subject,
-      approverContext(workflow, subject, gates.validatorReason),
+      approverContext(workflow, subject, gates.validatorReason, gates.conditionsPass),
       (stageId) => findStage(workflow, stageId),
       gates,
     );

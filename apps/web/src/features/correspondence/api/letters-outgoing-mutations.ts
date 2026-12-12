@@ -12,7 +12,7 @@ import { applyLetter, letterErrorText, listItemOf } from './letters-cache.js';
 export type OutgoingAttachmentRole = 'main' | 'attachment' | 'signed_scan';
 
 const listsStale = (queryClient: ReturnType<typeof useQueryClient>) => {
-  void queryClient.invalidateQueries({ queryKey: lettersKeys.lists(), refetchType: 'none' });
+  void queryClient.invalidateQueries({ queryKey: lettersKeys.lists() });
   void queryClient.invalidateQueries({ queryKey: lettersKeys.counters() });
 };
 
@@ -70,6 +70,7 @@ export function useUploadLetterAttachments(letterId: string) {
     onSuccess: (letter) => {
       applyLetter(queryClient, letter);
       void queryClient.invalidateQueries({ queryKey: lettersKeys.transitions(letterId) });
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.actions(letterId) });
       void queryClient.invalidateQueries({ queryKey: lettersKeys.history(letterId) });
       listsStale(queryClient);
     },
@@ -89,6 +90,7 @@ export function useDeleteLetterAttachment(letterId: string) {
     onSuccess: (letter) => {
       applyLetter(queryClient, letter);
       void queryClient.invalidateQueries({ queryKey: lettersKeys.transitions(letterId) });
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.actions(letterId) });
       void queryClient.invalidateQueries({ queryKey: lettersKeys.history(letterId) });
       listsStale(queryClient);
     },

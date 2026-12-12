@@ -1,10 +1,17 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { statesOfPhase } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { computeStageKeyAt } from './task-stage-order.helper.js';
+import {
+  queryChildrenWithParticipants,
+  queryParentAudienceIds,
+  stopTaskRunningTimers,
+  syncTaskTimeEntriesProject,
+} from './task-tree-audience.helper.js';
 import {
   findLiveTaskDescendants,
   lockTasksMany,
@@ -33,7 +40,10 @@ export class DuplicateTaskSourceError extends Error {
  */
 @Injectable()
 export class TasksRepository {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+  ) {}
 
   findOne(where: Prisma.TaskWhereInput, viewerId: string, tx?: TransactionClient) {
     return (tx ?? this.prisma).task.findFirst({ where, include: taskListInclude(viewerId) });
@@ -154,20 +164,20 @@ export class TasksRepository {
     return row.number;
   }
 
-  /** Задачи стадии пачкой keyset (перенос публикации, идемпотентный повтор). */
+  /** Живые задачи стадии пачкой keyset (перенос публикации, идемпотентный повтор, #1454). */
   idsByStage(stageId: string, take: number) {
     return this.prisma.task.findMany({
-      where: { stageId },
+      where: { stageId, deletedAt: null },
       orderBy: { id: 'asc' },
       take,
       select: { id: true },
     });
   }
 
-  /** Задачи стадии с чужим системным состоянием (смена группы, пачка). */
+  /** Живые задачи стадии с чужим системным состоянием (смена группы, пачка, #1454). */
   idsToRestate(stageId: string, systemState: string, take: number) {
     return this.prisma.task.findMany({
-      where: { stageId, systemState: { not: systemState } },
+      where: { stageId, systemState: { not: systemState }, deletedAt: null },
       orderBy: { id: 'asc' },
       take,
       select: { id: true },
@@ -232,6 +242,26 @@ export class TasksRepository {
     newParentId: string | null,
   ): Promise<void> {
     await tx.task.updateMany({ where: { parentId }, data: { parentId: newParentId } });
+  }
+
+  /** Живые прямые подзадачи с участниками — для эмиссии `task.updated` при удалении родителя (#1452). */
+  findChildrenWithParticipants(tx: TransactionClient, parentId: string) {
+    return queryChildrenWithParticipants(tx, parentId);
+  }
+
+  /** Участники живой родительской задачи для обезличенного WS-сигнала родителя (#1452). */
+  parentAudienceIds(tx: TransactionClient, parentId: string | null | undefined): Promise<string[]> {
+    return queryParentAudienceIds(tx, parentId, this.projects);
+  }
+
+  /** Переносит `time_entries.project_id` вслед за задачей (#1454). */
+  syncTimeEntriesProject(tx: TransactionClient, taskId: string, projectId: string | null) {
+    return syncTaskTimeEntriesProject(tx, taskId, projectId);
+  }
+
+  /** Останавливает открытые таймеры на удаляемой задаче (#1454). */
+  stopRunningTimersForTask(tx: TransactionClient, taskId: string, now: Date) {
+    return stopTaskRunningTimers(tx, taskId, now);
   }
 
   /** Ближайший ЖИВОЙ предок задачи (мягко удалённые звенья пропускаются);

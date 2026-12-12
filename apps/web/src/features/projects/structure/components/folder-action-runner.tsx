@@ -1,15 +1,14 @@
 import { useRef, useState } from 'react';
 import {
-  ui,
+  splitTransitionBlockers,
   type CustomFieldDefinition,
   type CustomFieldRef,
   type FolderAvailableAction,
   type ProjectNode,
 } from '@nodus/contracts';
-import { toast } from 'sonner';
 
 import { ApiError } from '../../../../shared/api-client.js';
-import { gateReasonsText } from '../../../../shared/tasks/transition-error.js';
+import { BlockedTransitionDialog } from '../../../../shared/workflow/transition-window/blocked-transition-dialog.js';
 import {
   TransitionWindow,
   type WindowSource,
@@ -74,9 +73,10 @@ function toWindowError(error: unknown): TransitionWindowError | null {
 }
 
 /**
- * Запуск действий папки без смены статуса (#865):
- * переиспользует общий `TransitionWindow` для действий с окном, `stepInputs`
- * или обходом проверок; действия без окна выполняет сразу в один клик.
+ * Запуск действий папки без смены статуса (#865, #1453):
+ * - окно, `stepInputs` или только вводные гейты (`fields_required` при праве редактирования) → `TransitionWindow`;
+ * - внешние блокеры без окна → `BlockedTransitionDialog` с причинами и обходом для админа;
+ * - свободное действие → сразу в один клик.
  */
 export function useFolderActionRunner({
   projectId,
@@ -97,6 +97,10 @@ export function useFolderActionRunner({
     node: ProjectNode;
     action: FolderAvailableAction;
   } | null>(null);
+  const [blocked, setBlocked] = useState<{
+    node: ProjectNode;
+    action: FolderAvailableAction;
+  } | null>(null);
 
   function ensureKey(): string {
     if (!idempotencyKeyRef.current) idempotencyKeyRef.current = crypto.randomUUID();
@@ -105,18 +109,25 @@ export function useFolderActionRunner({
 
   function run(node: ProjectNode, action: FolderAvailableAction) {
     if (execute.isPending || inFlightRef.current) return;
-    const needsWindow =
-      Boolean(action.form) ||
-      (action.stepInputs?.length ?? 0) > 0 ||
-      (action.blockedBy.length > 0 && action.canOverride);
-    if (needsWindow) {
+    if (action.form || (action.stepInputs?.length ?? 0) > 0) {
       execute.reset();
       idempotencyKeyRef.current = crypto.randomUUID();
       setPending({ node, action });
       return;
     }
     if (action.blockedBy.length > 0) {
-      toast.error(`${ui.tasks.processBlockedMissing} ${gateReasonsText(action.blockedBy)}`);
+      const { windowFixable, external } = splitTransitionBlockers(action.blockedBy, {
+        canEdit,
+        canLogTime: false,
+        canCheck: false,
+      });
+      execute.reset();
+      idempotencyKeyRef.current = crypto.randomUUID();
+      if (windowFixable.length > 0 && external.length === 0) {
+        setPending({ node, action });
+      } else {
+        setBlocked({ node, action });
+      }
       return;
     }
     inFlightRef.current = true;
@@ -136,44 +147,74 @@ export function useFolderActionRunner({
 
   const closeWindow = () => {
     setPending(null);
+    setBlocked(null);
     idempotencyKeyRef.current = null;
     inFlightRef.current = false;
     execute.reset();
   };
 
-  const dialog = pending ? (
-    <TransitionWindow
-      open
-      mode="live"
-      transition={toWindowSource(pending.action)}
-      context={toWindowContext(pending.node, definitions, refs, canEdit)}
-      submitLabel={pending.action.submitLabel}
-      submitting={execute.isPending}
-      error={execute.error ? toWindowError(execute.error) : null}
-      onCancel={closeWindow}
-      onSubmit={(body, override) => {
-        if (inFlightRef.current) return;
-        inFlightRef.current = true;
-        const payload = override
-          ? { ...body, override: true as const, reason: override.reason }
-          : body;
-        execute.mutate(
-          {
-            nodeId: pending.node.id,
-            action: pending.action,
-            body: payload,
-            idempotencyKey: ensureKey(),
-          },
-          {
-            onSuccess: closeWindow,
-            onSettled: () => {
-              inFlightRef.current = false;
+  const dialog = (
+    <>
+      {pending ? (
+        <TransitionWindow
+          open
+          mode="live"
+          transition={toWindowSource(pending.action)}
+          context={toWindowContext(pending.node, definitions, refs, canEdit)}
+          submitLabel={pending.action.submitLabel}
+          submitting={execute.isPending}
+          error={execute.error ? toWindowError(execute.error) : null}
+          onCancel={closeWindow}
+          onSubmit={(body, override) => {
+            if (inFlightRef.current) return;
+            inFlightRef.current = true;
+            const payload = override
+              ? { ...body, override: true as const, reason: override.reason }
+              : body;
+            execute.mutate(
+              {
+                nodeId: pending.node.id,
+                action: pending.action,
+                body: payload,
+                idempotencyKey: ensureKey(),
+              },
+              {
+                onSuccess: closeWindow,
+                onSettled: () => {
+                  inFlightRef.current = false;
+                },
+              },
+            );
+          }}
+        />
+      ) : null}
+      <BlockedTransitionDialog
+        title={blocked?.action.name ?? null}
+        reasons={blocked?.action.blockedBy ?? []}
+        canOverride={blocked?.action.canOverride ?? false}
+        submitting={execute.isPending}
+        onClose={closeWindow}
+        onOverride={(reason) => {
+          if (!blocked || inFlightRef.current) return;
+          inFlightRef.current = true;
+          execute.mutate(
+            {
+              nodeId: blocked.node.id,
+              action: blocked.action,
+              body: { override: true as const, reason },
+              idempotencyKey: ensureKey(),
             },
-          },
-        );
-      }}
-    />
-  ) : null;
+            {
+              onSuccess: closeWindow,
+              onSettled: () => {
+                inFlightRef.current = false;
+              },
+            },
+          );
+        }}
+      />
+    </>
+  );
 
   return {
     run,

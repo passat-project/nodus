@@ -2,10 +2,43 @@ import type {
   CustomFieldDefinition,
   CustomFieldRef,
   CustomFieldValues,
+  ExecuteTransitionBody,
   TaskAccess,
   TransitionBlockReason,
   UserRef,
+  WorkflowTransition,
 } from '@nodus/contracts';
+
+import type { GateDetailsHost } from './gate-details.js';
+import type { RenderWindowSection } from './window-sections.js';
+
+/** Всё, что окну нужно от кнопки: переход и действие без смены статуса
+ *  (#633) кормят его одним типом. `toStageName` — только у перехода: у
+ *  действия статус не меняется, стрелки в шапке нет. */
+export type WindowSource = Pick<
+  WorkflowTransition,
+  'id' | 'name' | 'form' | 'formPrefill' | 'validators' | 'blockedBy' | 'canOverride' | 'stepInputs'
+> & { toStageName?: string };
+
+/** Пропсы окна перехода `TransitionWindow`. */
+export interface TransitionWindowProps {
+  open: boolean;
+  mode: 'live' | 'preview';
+  transition: WindowSource;
+  context: TransitionWindowContext | null;
+  submitting?: boolean;
+  error?: TransitionWindowError | null;
+  onCancel: () => void;
+  onSubmit: (body: ExecuteTransitionBody, override?: { override: true; reason: string }) => void;
+  onOpenChecklist?: () => void;
+  onOpenSubtasks?: () => void;
+  gate?: GateDetailsHost;
+  /** Разделы сущности, которые рисует хост (регистрация письма, #55). */
+  renderSection?: RenderWindowSection;
+  variant?: 'transition' | 'press';
+  title?: string;
+  submitLabel?: string;
+}
 
 /** Ошибка отправки окна (422/409 от сервера): что не заполнено и почему. */
 export interface TransitionWindowError {

@@ -269,6 +269,10 @@ export class TaskFieldsWriter {
     // пересчёта по кругу (шторм событий без роста глубины).
     if (opts.formulaWrite && fieldChanges.length === 0) return { customFieldChanges: [] };
     await this.repo.updateFields(tx, row.id, data);
+    // При переносе задачи в другой проект переносим `time_entries.project_id`, чтобы дашборд не врал (#1454).
+    if (projectChanged && typeof this.repo.syncTimeEntriesProject === 'function') {
+      await this.repo.syncTimeEntriesProject(tx, row.id, data.projectId ?? null);
+    }
     const after = await this.repo.findWithParticipants(row.id, tx);
     // deadlineChanged посчитан ДО записи (флаг #1031, комментарий выше).
     // Актёр правки — в аудитории СВОЕЙ записи (#632); для секретного проекта
@@ -301,27 +305,63 @@ export class TaskFieldsWriter {
     // и аудит видят, кто и почему снял запрет; пересчёт формул на payload
     // без `customFieldChanges` ничего не делает.
     const eventFields = [...fields, ...changedKeys, ...(lockResult ? ['locks'] : [])];
+    const parentChanged = row.parentId !== after.parentId;
+    const parentAudience =
+      parentChanged && after.parentId && typeof this.repo.parentAudienceIds === 'function'
+        ? await this.repo.parentAudienceIds(tx, after.parentId)
+        : [];
+    const previousParentAudience =
+      parentChanged && row.parentId && typeof this.repo.parentAudienceIds === 'function'
+        ? await this.repo.parentAudienceIds(tx, row.parentId)
+        : [];
     await this.eventBus.emit(
       tx,
       TASK_EVENTS.UPDATED,
-      buildTaskUpdatedPayload({
-        base,
-        row,
-        before,
-        after,
-        patch,
-        eventFields,
-        fieldChanges,
-        deadlineChanged,
-        projectChanged,
-        nodeReset,
-        formulaWrite: opts.formulaWrite,
-        lockResult,
-        lockReason: opts.lockReason,
-      }),
+      {
+        ...buildTaskUpdatedPayload({
+          base,
+          row,
+          before,
+          after,
+          patch,
+          eventFields,
+          fieldChanges,
+          deadlineChanged,
+          projectChanged,
+          nodeReset,
+          formulaWrite: opts.formulaWrite,
+          lockResult,
+          lockReason: opts.lockReason,
+        }),
+        ...(parentAudience.length > 0 ? { parentAudience } : {}),
+        ...(previousParentAudience.length > 0 ? { previousParentAudience } : {}),
+      },
       meta,
     );
     return { customFieldChanges: fieldChanges };
+  }
+
+  /** Публикует `task.updated` после перестановки карточки внутри той же стадии канбана (#1452). */
+  async emitStageReorder(
+    tx: TransactionClient,
+    actor: Pick<AuthUser, 'id'>,
+    taskId: string,
+    stageId: string,
+  ): Promise<void> {
+    const task = await this.repo.findWithParticipants(taskId, tx);
+    const audience = await filterSecretProjectAudience(
+      this.projects,
+      task.projectId,
+      audienceIds(task, [actor.id]),
+      tx,
+      [actor.id],
+    );
+    await this.eventBus.emit(
+      tx,
+      TASK_EVENTS.UPDATED,
+      { taskId: task.id, number: task.number, audience, fields: ['stageOrder'], stageId },
+      { actorId: actor.id, aggregateType: 'task', aggregateId: task.id },
+    );
   }
 
   /** Публикует `task.updated` для подзадачи после каскадного переноса папки (#557). */

@@ -159,6 +159,23 @@ describe('overrideAllowed (#635): политика проверок', () => {
       overrideAllowed([failed('time_logged')], gates, subject({ canOverrideGates: true }), ACTOR),
     ).toEqual({ allowed: true, forbidden: false });
   });
+
+  it('decider_vacant нельзя обойти без task.override_gate (#1440)', () => {
+    const gates = [records({ mode: 'default', extraUserIds: [ACTOR] })];
+    const reasons = [failed('decider_vacant')];
+    expect(
+      overrideAllowed(
+        reasons,
+        gates,
+        subject({ canOverrideGates: false, projectRoles: new Set(['manager']) }),
+        ACTOR,
+      ),
+    ).toEqual({ allowed: false, forbidden: false });
+    expect(overrideAllowed(reasons, gates, subject({ canOverrideGates: true }), ACTOR)).toEqual({
+      allowed: true,
+      forbidden: false,
+    });
+  });
 });
 
 describe('isProjectManagement (#635)', () => {

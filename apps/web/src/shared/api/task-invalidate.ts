@@ -155,6 +155,7 @@ export function invalidateAfterTaskMutation(
   void invalidateNow(queryClient, tasksKeys.detail(taskId));
   void invalidateNow(queryClient, tasksKeys.transitions(taskId));
   void invalidateNow(queryClient, tasksKeys.actions(taskId));
+  void invalidateNow(queryClient, tasksKeys.history(taskId));
   queryClient.removeQueries({ queryKey: ['tasks', 'card-more-actions', taskId] });
   invalidateKanbanColumnsHolding(queryClient, [taskId]);
   if (effects.deadline) {

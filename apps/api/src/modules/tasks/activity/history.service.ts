@@ -47,9 +47,11 @@ export class HistoryService {
     return {
       items: page.map((r) => {
         // Адресаты доставки — служебные поля gateway, в историю не отдаём
-        // (#433: deciderIds — тот же класс служебной адресации).
+        // (#433: deciderIds, #1452: parentAudience/previousParentAudience).
         const payload = { ...(r.payload as Record<string, unknown>) };
         delete payload.audience;
+        delete payload.parentAudience;
+        delete payload.previousParentAudience;
         delete payload.deciderIds;
         delete payload.roleActionUserIds;
         delete payload.participantIds;

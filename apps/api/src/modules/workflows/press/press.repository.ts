@@ -41,13 +41,15 @@ export class PressRepository {
     });
   }
 
-  /** Последние завершённые раунды с участниками для пачки записей — определяет `pressReturn` на канбане (#1441). */
+  /** Последние завершённые раунды с участниками для пачки записей — определяет `pressReturn`
+   *  и участие актора `press_participant` на канбане (#1441, #1440). */
   async findLatestCompletedStagesBatch(
     tx: TransactionClient | undefined,
     entityKind: string,
     entityIds: readonly string[],
-  ): Promise<Map<string, string>> {
-    const out = new Map<string, string>();
+    actorId?: string,
+  ): Promise<Map<string, { stageId: string; actorParticipant: boolean }>> {
+    const out = new Map<string, { stageId: string; actorParticipant: boolean }>();
     if (entityIds.length === 0) return out;
     const rows = await (tx ?? this.prisma).pressRound.findMany({
       where: {
@@ -58,10 +60,27 @@ export class PressRepository {
         entries: { some: {} },
       },
       orderBy: [{ completedAt: 'desc' }, { id: 'desc' }],
-      select: { entityId: true, stageId: true },
+      select: {
+        entityId: true,
+        stageId: true,
+        ...(actorId
+          ? {
+              entries: {
+                where: { userId: actorId, state: { in: ['waiting', 'pressed', 'returned'] } },
+                select: { id: true },
+              },
+            }
+          : {}),
+      },
     });
     for (const row of rows) {
-      if (!out.has(row.entityId)) out.set(row.entityId, row.stageId);
+      if (!out.has(row.entityId)) {
+        const entries = (row as { entries?: { id: string }[] }).entries;
+        out.set(row.entityId, {
+          stageId: row.stageId,
+          actorParticipant: Array.isArray(entries) && entries.length > 0,
+        });
+      }
     }
     return out;
   }

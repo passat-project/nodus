@@ -1,5 +1,9 @@
 import { pressStrings } from './ru-press.js';
-import { taskWindowStrings } from './ru-task-window.js';
+import {
+  overrideDialogStrings,
+  taskSystemColumnsStrings,
+  taskWindowStrings,
+} from './ru-task-window.js';
 
 /** UI-строки модуля «Задачи» (I15). Секция вынесена из ru.ts (лимит
  *  строк, #311): карточка, доска, журнал, время, результат, массовые действия. */
@@ -172,6 +176,8 @@ export const tasksStrings = {
   gateOverflowPrefix: 'Проверка не может быть посчитана: в выборке больше',
   overrideGate: 'Выполнить всё равно',
   overrideReason: 'Причина (попадёт в историю)',
+  /** Компактное окно причины обхода условий поверх окна или диалога перехода (#1449). */
+  overrideDialog: overrideDialogStrings,
   plannedTime: 'Плановое время',
   moreActions: 'Ещё действия',
   taskActions: 'Действия задачи',
@@ -282,15 +288,8 @@ export const tasksStrings = {
   allTypes: 'Все типы',
   typesTitle: 'Типы задач',
   typesEmpty: 'Нет доступных типов',
-  /** Системные колонки канбана в режиме «Все типы» (#438): единый строй
-   *  состояний («где сейчас задачи»). */
-  systemColumns: {
-    backlog: 'Ожидание',
-    active: 'В работе',
-    paused: 'На паузе',
-    done: 'На утверждении',
-    closed: 'Завершены',
-  },
+  /** Системные колонки канбана в режиме «Все типы» (#438): единый строй состояний. */
+  systemColumns: taskSystemColumnsStrings,
   /** Двухшаговое подтверждение встроенной кнопки на карточке канбана (#438). */
   confirmAction: 'Подтвердить?',
   cancelAction: 'Отменить действие',

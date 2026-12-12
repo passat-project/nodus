@@ -2,9 +2,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ui, type FolderActionDef, type ProjectNode } from '@nodus/contracts';
+import {
+  ui,
+  type FolderActionDef,
+  type FolderAvailableAction,
+  type ProjectNode,
+} from '@nodus/contracts';
 
-import { FolderRowActionSplit } from './folder-row-action-split.js';
+import { FolderPanelActions, FolderRowActionSplit } from './folder-row-action-split.js';
 
 const apiMock = vi.fn();
 vi.mock('../../../../shared/api-client.js', () => ({
@@ -123,5 +128,43 @@ describe('FolderRowActionSplit — кнопка-молния действий н
     expect(firstTrigger!.getAttribute('aria-expanded')).toBe('false');
     expect(secondTrigger!.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getAllByRole('menu')).toHaveLength(1);
+  });
+
+  it('FolderPanelActions ставит замок только на внешние блокеры, оставляя вводные поля без замка (#1453)', () => {
+    const onRun = vi.fn();
+    const actions: FolderAvailableAction[] = [
+      {
+        id: 'a-fields',
+        name: 'Заполнить атрибуты',
+        display: 'primary',
+        form: null,
+        validators: [],
+        blockedBy: [{ kind: 'fields_required', fields: ['cf.code'] }],
+        canOverride: false,
+        adminBypass: false,
+      },
+      {
+        id: 'a-ext',
+        name: 'Выдать комплект',
+        display: 'button',
+        form: null,
+        validators: [],
+        blockedBy: [{ kind: 'formula', title: 'Не пройдена проверка' }],
+        canOverride: false,
+        adminBypass: false,
+      },
+    ];
+    render(<FolderPanelActions actions={actions} canEdit disabled={false} onRun={onRun} />);
+
+    const fieldsBtn = screen.getByRole('button', { name: 'Заполнить атрибуты' });
+    expect(fieldsBtn.getAttribute('data-blocked')).toBeNull();
+    expect(fieldsBtn.querySelector('[data-slot-lock]')).toBeNull();
+
+    const extBtn = screen.getByRole('button', { name: 'Выдать комплект' });
+    expect(extBtn.getAttribute('data-blocked')).toBe('true');
+    expect(extBtn.querySelector('[data-slot-lock]')).toBeTruthy();
+
+    fireEvent.click(fieldsBtn);
+    expect(onRun).toHaveBeenCalledWith(actions[0]);
   });
 });

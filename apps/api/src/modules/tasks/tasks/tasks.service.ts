@@ -57,6 +57,7 @@ import { TaskCreatePolicy } from './task-create.policy.js';
 import { NUMBER_ISSUE, type NumberIssue } from '../../custom-fields/ports/number-issue.port.js';
 import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js';
 import { DuplicateTaskSourceError, TasksRepository } from './tasks.repository.js';
+import { emitDeleteSideEffectEvents } from './task-tree-audience.helper.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { TaskCreationScope } from './task-creation-scope.service.js';
 import { TaskHoldersService } from '../holders/task-holders.service.js';
@@ -266,12 +267,39 @@ export class TasksService {
       // не перекрещиваются.
       await this.repo.lockTree(tx);
       const heir = await this.repo.liveAncestorId(tx, id);
-      await this.repo.softDelete(tx, id, new Date());
+      const children =
+        typeof this.repo.findChildrenWithParticipants === 'function'
+          ? await this.repo.findChildrenWithParticipants(tx, id)
+          : [];
+      const heirAudience =
+        heir && children.length > 0 && typeof this.repo.parentAudienceIds === 'function'
+          ? await this.repo.parentAudienceIds(tx, heir)
+          : [];
+      const deletedAt = new Date();
+      await this.repo.softDelete(tx, id, deletedAt);
+      const stoppedTimers =
+        typeof this.repo.stopRunningTimersForTask === 'function'
+          ? await this.repo.stopRunningTimersForTask(tx, id, deletedAt)
+          : [];
       await this.repo.reparentChildren(tx, id, heir);
+      await emitDeleteSideEffectEvents(this.eventBus, tx, {
+        actorId: user.id,
+        taskId: id,
+        taskNumber: row.number,
+        heirId: heir,
+        heirAudience,
+        stoppedTimers,
+        projects: this.projects,
+        children,
+      });
       // Удалённая задача не держит открытый раунд сбора (#434): иначе он
       // навсегда блокировал бы публикацию своей кнопки.
       await this.press.cancelForRecord(tx, 'task', id);
       if (this.holders) await this.holders.recompute(tx, id);
+      const parentAudience =
+        row.parentId && typeof this.repo.parentAudienceIds === 'function'
+          ? await this.repo.parentAudienceIds(tx, row.parentId)
+          : [];
       await this.eventBus.emit(
         tx,
         TASK_EVENTS.DELETED,
@@ -285,6 +313,7 @@ export class TasksService {
           projectId: row.projectId,
           nodeId: row.nodeId,
           parentId: row.parentId,
+          ...(parentAudience.length > 0 ? { parentAudience } : {}),
         },
         { actorId: user.id, aggregateType: 'task', aggregateId: id },
       );

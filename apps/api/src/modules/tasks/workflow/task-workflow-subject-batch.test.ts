@@ -121,4 +121,113 @@ describe('buildTaskSubjectsBatch: фильтрация activePress по теку
     expect(subjects.get('task-paused')?.activePress).toBeUndefined();
     expect(subjects.get('task-paused')?.pressTransitionIds).toBeUndefined();
   });
+
+  it('заполняет inOpenPress для открытого раунда и для завершённого раунда текущей стадии (#1440)', async () => {
+    const activeStage = '11111111-1111-4111-8111-111111111111';
+    const otherStage = '22222222-2222-4222-8222-222222222222';
+
+    const makeTaskRow = (id: string, stageId: string) => ({
+      id,
+      workflowId: 'wf-1',
+      typeId: 'type-1',
+      stageId,
+      systemState: 'active',
+      creatorId: 'u-creator',
+      assigneeId: 'u-other',
+      projectId: null,
+      confidential: false,
+      customFields: {},
+      participants: [],
+    });
+    const baseFacts = {
+      stageId: activeStage,
+      acceptRequired: false,
+      creatorIsAssignee: false,
+      openSubtasks: 0,
+      reviewSubtasks: 0,
+      checklistDone: 0,
+      checklistTotal: 0,
+      spentMinutes: 0,
+      description: '',
+      deadline: null,
+      assigneeId: 'u-other',
+      plannedMinutes: null,
+      hasResult: false,
+      customFields: {},
+      resultMessageIds: [],
+      resultAttachmentIds: [],
+    };
+    const deps = {
+      tasks: {
+        findManyWithParticipants: vi.fn(async () => [
+          makeTaskRow('t-open', activeStage),
+          makeTaskRow('t-done-same', activeStage),
+          makeTaskRow('t-done-other', otherStage),
+        ]),
+      },
+      facts: {
+        gateFactsBatch: vi.fn(
+          async () =>
+            new Map([
+              ['t-open', { ...baseFacts, stageId: activeStage }],
+              ['t-done-same', { ...baseFacts, stageId: activeStage }],
+              ['t-done-other', { ...baseFacts, stageId: otherStage }],
+            ]),
+        ),
+      },
+      customFields: { definitions: vi.fn(async () => []) },
+      deciders: { contextFor: vi.fn(async () => null) },
+      projects: { rolesIn: vi.fn(async () => ({})) },
+      press: {
+        openRoundStatesBatch: vi.fn(
+          async () =>
+            new Map([
+              [
+                't-open',
+                {
+                  hasOpenRound: true,
+                  submittableTransitionIds: new Set<string>(),
+                  openRound: null,
+                  inOpenPress: true,
+                },
+              ],
+              [
+                't-done-same',
+                {
+                  hasOpenRound: false,
+                  submittableTransitionIds: new Set<string>(),
+                  openRound: null,
+                  inOpenPress: false,
+                  completedStageId: activeStage,
+                  completedStageActorParticipant: true,
+                },
+              ],
+              [
+                't-done-other',
+                {
+                  hasOpenRound: false,
+                  submittableTransitionIds: new Set<string>(),
+                  openRound: null,
+                  inOpenPress: false,
+                  completedStageId: activeStage,
+                  completedStageActorParticipant: true,
+                },
+              ],
+            ]),
+        ),
+      },
+      messages: { countResultAttachments: vi.fn(async () => 0) },
+    };
+
+    const subjects = await buildTaskSubjectsBatch(
+      deps as never,
+      {} as never,
+      ['t-open', 't-done-same', 't-done-other'],
+      { id: 'u-actor', permissions: [] },
+    );
+
+    expect(subjects.get('t-open')?.inOpenPress).toBe(true);
+    expect(subjects.get('t-done-same')?.inOpenPress).toBe(true);
+    expect(subjects.get('t-done-other')?.inOpenPress).toBe(false);
+  });
 });

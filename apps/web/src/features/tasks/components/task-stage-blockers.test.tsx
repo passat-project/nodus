@@ -157,8 +157,9 @@ describe('TransitionDialog: подзаголовок при windowHelpful и с�
     expect(screen.getByText(ui.tasks.window.blockedWithWindowHint)).toBeTruthy();
     expect(screen.queryByText(ui.tasks.window.overrideSection)).toBeNull();
 
+    fireEvent.click(screen.getByRole('button', { name: 'Завершить' }));
     const textarea = screen.getByRole('textbox', {
-      name: ui.tasks.overrideReason,
+      name: ui.tasks.overrideDialog.reasonLabel,
     }) as HTMLTextAreaElement;
     fireEvent.change(textarea, { target: { value: 'Срочный выпуск' } });
     expect(textarea.value).toBe('Срочный выпуск');
@@ -182,8 +183,9 @@ describe('TransitionDialog: подзаголовок при windowHelpful и с�
         gate={gate}
       />,
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Завершить' }));
     const reopened = screen.getByRole('textbox', {
-      name: ui.tasks.overrideReason,
+      name: ui.tasks.overrideDialog.reasonLabel,
     }) as HTMLTextAreaElement;
     expect(reopened.value).toBe('');
   });

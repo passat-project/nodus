@@ -20,7 +20,7 @@ import type {
 import type { TransitionDef } from '../transition-rules.js';
 import { checkFormInput, windowOf } from '../transition-form.js';
 import type { TransitionChoice } from '../../ports/workflow-engine.port.js';
-import type { ProcessCategory, TransitionFormInput } from '@nodus/contracts';
+import type { TransitionFormInput } from '@nodus/contracts';
 import type { WorkflowEntityRegistry } from './entity-adapter.registry.js';
 
 export const EMPTY_APPLIED: WorkflowFormApplied = {
@@ -164,17 +164,9 @@ export function pickTransition(
 
 /** Окно перехода (#380): одна граница у перехода и действия — состав ввода
  *  сверяет вызывающий (`assertFormAllowed`), здесь запись значений адаптером
- *  с ключами мимо замка записи (#496, Р4, В10). `subjectOf` — перечитать
- *  субъект в той же транзакции (права актора добавляет движок). */
+ *  с ключами мимо замка записи (#496, Р4, В10). */
 export async function applyWindowForm(
   adapter: ReturnType<WorkflowEntityRegistry['get']>,
-  subjectOf: (
-    tx: TransactionClient,
-    entityId: string,
-    category: ProcessCategory,
-    actor: WorkflowActor,
-  ) => Promise<{ facts: WorkflowGateFacts }>,
-  category: ProcessCategory,
   tx: TransactionClient,
   entityId: string,
   actor: WorkflowActor,
@@ -186,18 +178,15 @@ export async function applyWindowForm(
 ): Promise<WorkflowFormApplied> {
   if (!form || Object.keys(form).length === 0) return EMPTY_APPLIED;
   const meta = formMetaOf(t, facts, pressCompletion, automation);
-  // Раздел «Трудозатраты» режима «если ещё не списаны»: сервер решает по
-  // факту, а не по вере клиента (запись времени не задваивается).
+  // Раздел «Трудозатраты» режима «если ещё не списаны»: сервер решает по уже
+  // прочитанным под lock фактам `facts`, без лишнего повторного чтения (#1440).
   if (form.time && t.form?.enabled) {
     const section = t.form.sections.find((s) => s.kind === 'time');
-    if (section?.kind === 'time' && section.mode === 'if_empty') {
-      const subject = await subjectOf(tx, entityId, category, actor);
-      if (subject.facts.spentMinutes > 0) {
-        const rest = { ...form };
-        delete rest.time;
-        if (Object.keys(rest).length === 0) return EMPTY_APPLIED;
-        return adapter.applyForm(tx, entityId, actor, rest, meta);
-      }
+    if (section?.kind === 'time' && section.mode === 'if_empty' && facts.spentMinutes > 0) {
+      const rest = { ...form };
+      delete rest.time;
+      if (Object.keys(rest).length === 0) return EMPTY_APPLIED;
+      return adapter.applyForm(tx, entityId, actor, rest, meta);
     }
   }
   return adapter.applyForm(tx, entityId, actor, form, meta);

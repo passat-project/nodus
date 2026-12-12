@@ -1,7 +1,11 @@
 import { useState } from 'react';
-import { MoreHorizontal, Trash2, UserPlus, Zap, type LucideIcon } from 'lucide-react';
-import { ui, type WorkflowAction, type WorkflowTransition } from '@nodus/contracts';
-import { cn } from '@nodus/ui/lib/utils';
+import { Lock, MoreHorizontal, Trash2, UserPlus, Zap, type LucideIcon } from 'lucide-react';
+import {
+  splitTransitionBlockers,
+  ui,
+  type WorkflowAction,
+  type WorkflowTransition,
+} from '@nodus/contracts';
 
 import { gateReasonsText } from '../../../../shared/tasks/transition-error.js';
 import { AdaptiveSheet } from '../../../../shared/ui/adaptive-sheet.js';
@@ -28,13 +32,13 @@ export interface MobileLetterMoreSheetProps {
 const rowCls =
   'flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground transition-colors active:bg-accent';
 
-/** Проверяет, тусклый ли переход (блокировка, которую не снимает форма самого перехода). */
-function isBlockedTransition(t: WorkflowTransition): boolean {
-  const reasons = t.blockedBy ?? [];
-  if (reasons.length === 0) return false;
-  const windowFixes = t.form !== null && reasons.every((r) => r.kind === 'fields_required');
-  return !windowFixes;
-}
+/** Внешние блокеры письма: поля окна не помечают кнопку заблокированной (#1453). */
+const externalReasons = (blockedBy: WorkflowTransition['blockedBy'] | undefined) =>
+  splitTransitionBlockers(blockedBy ?? [], {
+    canEdit: true,
+    canLogTime: false,
+    canCheck: false,
+  }).external;
 
 /**
  * Полноширинная мобильная шторка дополнительных действий письма (`< 768px`, #1283):
@@ -79,22 +83,27 @@ export function MobileLetterMoreSheet({
       <AdaptiveSheet open={open} onOpenChange={setOpen} title={ui.mobile.sheet.letterActionsTitle}>
         <div className="flex flex-col gap-0.5 p-2">
           {visible.map((t) => {
-            const Icon = iconOf(t);
-            const blocked = isBlockedTransition(t);
+            const external = externalReasons(t.blockedBy);
+            const blocked = external.length > 0;
+            const Icon = blocked ? Lock : iconOf(t);
             return (
               <button
                 key={t.id}
                 type="button"
                 data-blocked={blocked || undefined}
                 onClick={() => run(() => onSelectTransition(t))}
-                className={cn(rowCls, blocked && 'opacity-60')}
+                className={rowCls}
               >
-                <Icon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                <Icon
+                  data-slot-lock={blocked ? '' : undefined}
+                  className="size-4 shrink-0 text-muted-foreground"
+                  strokeWidth={1.75}
+                />
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate">{t.name}</span>
                   {blocked ? (
                     <span className="text-xs font-normal text-muted-foreground">
-                      {ui.tasks.processBlockedMissing} {gateReasonsText(t.blockedBy)}
+                      {ui.tasks.processBlockedMissing} {gateReasonsText(external)}
                     </span>
                   ) : null}
                 </span>
@@ -102,21 +111,27 @@ export function MobileLetterMoreSheet({
             );
           })}
           {slotActions.map((action) => {
-            const blocked = (action.blockedBy ?? []).length > 0;
+            const external = externalReasons(action.blockedBy);
+            const blocked = external.length > 0;
+            const Icon = blocked ? Lock : Zap;
             return (
               <button
                 key={action.id}
                 type="button"
                 data-blocked={blocked || undefined}
                 onClick={() => run(() => onSelectAction(action))}
-                className={cn(rowCls, blocked && 'opacity-60')}
+                className={rowCls}
               >
-                <Zap className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                <Icon
+                  data-slot-lock={blocked ? '' : undefined}
+                  className="size-4 shrink-0 text-muted-foreground"
+                  strokeWidth={1.75}
+                />
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate">{action.name}</span>
                   {blocked ? (
                     <span className="text-xs font-normal text-muted-foreground">
-                      {ui.tasks.processBlockedMissing} {gateReasonsText(action.blockedBy)}
+                      {ui.tasks.processBlockedMissing} {gateReasonsText(external)}
                     </span>
                   ) : null}
                 </span>
@@ -127,20 +142,28 @@ export function MobileLetterMoreSheet({
             <div className="my-1 h-px bg-border" />
           ) : null}
           {menu.map((t) => {
-            const blocked = isBlockedTransition(t);
+            const external = externalReasons(t.blockedBy);
+            const blocked = external.length > 0;
             return (
               <button
                 key={t.id}
                 type="button"
                 data-blocked={blocked || undefined}
                 onClick={() => run(() => onSelectTransition(t))}
-                className={cn(rowCls, blocked && 'opacity-60')}
+                className={rowCls}
               >
+                {blocked ? (
+                  <Lock
+                    data-slot-lock=""
+                    className="size-4 shrink-0 text-muted-foreground"
+                    strokeWidth={1.75}
+                  />
+                ) : null}
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate">{t.name}</span>
                   {blocked ? (
                     <span className="text-xs font-normal text-muted-foreground">
-                      {ui.tasks.processBlockedMissing} {gateReasonsText(t.blockedBy)}
+                      {ui.tasks.processBlockedMissing} {gateReasonsText(external)}
                     </span>
                   ) : null}
                 </span>

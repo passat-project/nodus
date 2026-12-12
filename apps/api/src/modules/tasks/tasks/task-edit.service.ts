@@ -340,6 +340,11 @@ export class TaskEditService {
     if (index !== undefined) {
       const stageOrder = await this.repo.stageKeyAt(tx, stageId, index, row.id);
       await this.repo.setStageOrder(tx, row.id, stageOrder);
+      // Перестановка внутри той же стадии не проходит через StageMover — шлём событие,
+      // чтобы у коллег обновился порядок карточек на канбане без F5 (#1452).
+      if (currentStageId === stageId && typeof this.writer.emitStageReorder === 'function') {
+        await this.writer.emitStageReorder(tx, user, row.id, stageId);
+      }
     }
   }
 }

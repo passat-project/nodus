@@ -68,6 +68,10 @@ export class StageMover {
       ...(resultIssuedAt !== undefined ? { resultIssuedAt } : {}),
     });
     const base = { taskId: task.id, number: task.number, audience: audienceIds(task) };
+    const parentAudience =
+      task.parentId && typeof this.tasks.parentAudienceIds === 'function'
+        ? await this.tasks.parentAudienceIds(tx, task.parentId)
+        : [];
     const meta2 = { actorId, aggregateType: 'task', aggregateId: task.id };
     // Регресс #428: движок передаёт `overriddenGates`/`overrideReason`, а
     // помощник читал чужие имена — обход гейта терялся в событии.
@@ -91,6 +95,8 @@ export class StageMover {
         creatorId: task.creatorId,
         assigneeId: task.assigneeId,
         ...(task.parentId ? { parentId: task.parentId } : {}),
+        ...(parentAudience.length > 0 ? { parentAudience } : {}),
+        ...(meta.automation ? { automation: true } : {}),
         ...(typeof previousAssignee === 'string' ? { previousAssigneeId: previousAssignee } : {}),
         coexecutorIds: task.participants
           .filter((p) => p.role === 'coexecutor')
@@ -153,11 +159,21 @@ export class StageMover {
     actorId: string | null,
   ): Promise<void> {
     const base = { taskId: task.id, number: task.number, audience: audienceIds(task) };
+    const parentAudience =
+      task.parentId && typeof this.tasks.parentAudienceIds === 'function'
+        ? await this.tasks.parentAudienceIds(tx, task.parentId)
+        : [];
     const meta = { actorId, aggregateType: 'task', aggregateId: task.id };
     await this.eventBus.emit(
       tx,
       TASK_EVENTS.STATUS_CHANGED,
-      { ...base, fromState: task.systemState, toState: systemState },
+      {
+        ...base,
+        fromState: task.systemState,
+        toState: systemState,
+        ...(task.parentId ? { parentId: task.parentId } : {}),
+        ...(parentAudience.length > 0 ? { parentAudience } : {}),
+      },
       meta,
     );
   }

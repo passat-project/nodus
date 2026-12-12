@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   NODE_LIMITS,
@@ -12,6 +12,7 @@ import {
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
+import { ProjectFormulaEvents } from './project-formula-events.js';
 import { ProjectNodesRepository, type ProjectNodeRow } from './project-nodes.repository.js';
 import { nodeToDto } from './project-structure.mapper.js';
 import { FORMULA_CELLS, type FormulaCells } from '../custom-fields/ports/formula-cells.port.js';
@@ -42,6 +43,7 @@ export class ProjectStructureMoveService {
     private readonly projects: ProjectsService,
     private readonly nodes: ProjectNodesRepository,
     @Inject(FORMULA_CELLS) private readonly formulas: FormulaCells,
+    @Optional() private readonly formulaEvents?: ProjectFormulaEvents,
   ) {}
 
   /** Перенос узла (DnD/меню): родитель + позиция среди его детей. */
@@ -105,6 +107,9 @@ export class ProjectStructureMoveService {
       for (const childUpdate of subtreeUpdates) {
         await this.nodes.update(tx, childUpdate.id, { treeNodeId: childUpdate.treeNodeId });
       }
+      const moveAudience = this.formulaEvents
+        ? [...new Set([...(await this.formulaEvents.audienceOf(tx, projectId)), user.id])]
+        : [user.id];
       await this.eventBus.emit(
         tx,
         PROJECT_EVENTS.NODE_MOVED,
@@ -113,6 +118,7 @@ export class ProjectStructureMoveService {
           nodeId: node.id,
           parentId: targetParent?.id ?? null,
           previousParentId,
+          audience: moveAudience,
         },
         { actorId: user.id, aggregateType: 'project_node', aggregateId: node.id },
       );

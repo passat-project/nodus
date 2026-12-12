@@ -88,7 +88,7 @@ const LIVE_TRANSITIONS: WorkflowTransition[] = [
     display: 'primary',
     intent: 'action',
     form: null,
-    blockedBy: [{ kind: 'fields_required', fields: ['endDate'] }],
+    blockedBy: [{ kind: 'formula', title: 'Все комплекты выданы' }],
     validators: [],
     canOverride: true,
   },

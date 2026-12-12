@@ -78,7 +78,7 @@ export function transitionOptions(
       const target = stageOf(effectiveTargetId(t, subject.facts, workflow.stages, ctx));
       const blockedBy = [
         ...evaluateValidators(t.rules, subject.facts, gates?.validatorReason),
-        ...vacancyReasons(t, subject),
+        ...vacancyReasons(t, subject, gates?.conditionsPass),
       ];
       return {
         id: t.id,
@@ -126,21 +126,27 @@ export function actionOptions(
       (a, b) =>
         Number(a.stageId === null) - Number(b.stageId === null) || a.sortOrder - b.sortOrder,
     )
-    .map((action) => ({
-      id: action.id,
-      name: action.name,
-      display: action.display,
-      intent: action.intent ?? 'service',
-      form: action.form?.enabled ? action.form : null,
+    .map((action) => {
       // Гейты (#740): кнопка видна и объясняет причину до нажатия; вакансия
       // решающих — та же причина, что у перехода (#433/#634), и та же
       // оговорка: условия, прошедшие асинхронно, вакансию снимают.
-      blockedBy: [
+      const blockedBy = [
         ...evaluateValidators(action.rules, subject.facts, gates?.validatorReason),
         ...vacancyReasons(action, subject, gates?.conditionsPass),
-      ],
-      validators: action.rules.validators.map(stripOverride),
-    }));
+      ];
+      return {
+        id: action.id,
+        name: action.name,
+        display: action.display,
+        intent: action.intent ?? 'service',
+        form: action.form?.enabled ? action.form : null,
+        blockedBy,
+        canOverride: gates?.canOverrideOf
+          ? gates.canOverrideOf(action.rules.validators, blockedBy)
+          : subject.canOverrideGates,
+        validators: action.rules.validators.map(stripOverride),
+      };
+    });
 }
 
 /**

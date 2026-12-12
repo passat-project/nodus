@@ -127,7 +127,7 @@ const TRANSITIONS: WorkflowTransition[] = [
     display: 'button',
     intent: 'action',
     form: null,
-    blockedBy: [{ kind: 'fields_required', fields: ['endDate'] }],
+    blockedBy: [{ kind: 'formula', title: 'Все комплекты выданы' }],
     validators: [],
     canOverride: false,
   },
@@ -165,7 +165,7 @@ const ACTIONS: WorkflowAction[] = [
     display: 'menu',
     intent: 'action',
     form: null,
-    blockedBy: [{ kind: 'fields_required', fields: ['endDate'] }],
+    blockedBy: [{ kind: 'formula', title: 'Нет подписанного акта' }],
     validators: [],
   },
 ];
@@ -235,6 +235,9 @@ describe('MobileProjectRouteSheet — мобильная шторка перех
 
     const blockedBtn = document.querySelector('[data-mobile-transition="tr-blocked"]')!;
     expect(blockedBtn.getAttribute('data-blocked')).toBe('true');
+    expect(blockedBtn.querySelector('[data-slot-lock]')).toBeTruthy();
+    expect(blockedBtn.className).not.toContain('opacity-65');
+    expect(blockedBtn.className).not.toContain('opacity-70');
     expect(blockedBtn.textContent).toContain('Завершён');
     expect(blockedBtn.textContent).toContain(ui.tasks.processBlockedMissing);
 

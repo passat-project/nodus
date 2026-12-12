@@ -140,6 +140,10 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
       actor.id,
     );
     const pressRoundExists = await this.press.hasOpenRound(tx, 'task', taskId);
+    // Участие актора в открытом (или последнем завершённом на текущей стадии) сборе (#1440).
+    const inOpenPress = this.press.isParticipantInOpenRound
+      ? await this.press.isParticipantInOpenRound(tx, 'task', taskId, actor.id, task.stageId)
+      : false;
     // Роли актора в проекте записи (#635): политика обхода проверок «руководство
     // проекта» и «роль в проекте». Личная задача — ролей нет.
     const projectRoles = task.projectId
@@ -167,6 +171,7 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
         : {}),
       ...(pressTransitionIds.size > 0 ? { pressTransitionIds } : {}),
       pressRoundExists,
+      inOpenPress,
       projectRoles,
       facts: {
         ...gateFacts,

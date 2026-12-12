@@ -44,8 +44,23 @@ import {
  */
 
 const listsStale = (queryClient: ReturnType<typeof useQueryClient>) => {
-  void queryClient.invalidateQueries({ queryKey: lettersKeys.lists(), refetchType: 'none' });
+  // Открытый журнал писем обновляем сразу, а не только после F5 (#1454).
+  void queryClient.invalidateQueries({ queryKey: lettersKeys.lists() });
   void queryClient.invalidateQueries({ queryKey: lettersKeys.counters() });
+};
+
+/** Обновление карточки, кнопок, действий, поручений, истории и чата письма после мутации маршрута. */
+const applyLetterWorkflowResult = (
+  queryClient: ReturnType<typeof useQueryClient>,
+  result: ExecuteLetterTransitionResult,
+) => {
+  applyLetter(queryClient, result.letter);
+  queryClient.setQueryData(lettersKeys.transitions(result.letter.id), result.transitions);
+  void queryClient.invalidateQueries({ queryKey: lettersKeys.actions(result.letter.id) });
+  void queryClient.invalidateQueries({ queryKey: lettersKeys.assignments(result.letter.id) });
+  void queryClient.invalidateQueries({ queryKey: lettersKeys.history(result.letter.id) });
+  void queryClient.invalidateQueries({ queryKey: chatKeys.byLetter(result.letter.id) });
+  listsStale(queryClient);
 };
 
 /** Тост ошибки нажатия кнопки письма: отказ шага (#634) — заголовком и
@@ -88,15 +103,7 @@ export function useExecuteLetterTransition() {
       // в useCloseAfterRegistration): per-call onSuccess мог пропускаться после unmount.
       const prev = queryClient.getQueryData<LetterDetail>(lettersKeys.detail(vars.letterId));
       toastLetterTransition(result, vars.wasUnregistered ?? prev?.registeredAt === null, vars.body);
-      applyLetter(queryClient, result.letter);
-      queryClient.setQueryData(lettersKeys.transitions(result.letter.id), result.transitions);
-      // Действия статуса (#633) и поручения (#463) зависят от новой стадии и
-      // ролей: «+ Поручение» появляется сразу после «На исполнение».
-      void queryClient.invalidateQueries({ queryKey: lettersKeys.actions(result.letter.id) });
-      void queryClient.invalidateQueries({ queryKey: lettersKeys.assignments(result.letter.id) });
-      void queryClient.invalidateQueries({ queryKey: lettersKeys.history(result.letter.id) });
-      void queryClient.invalidateQueries({ queryKey: chatKeys.byLetter(result.letter.id) });
-      listsStale(queryClient);
+      applyLetterWorkflowResult(queryClient, result);
     },
     onError: (error) => {
       if (isNumberConfirmCancelled(error)) return;
@@ -130,13 +137,7 @@ export function usePressLetterAction() {
       }),
     onSuccess: (result, vars) => {
       attempts.current.delete(`${vars.letterId}:${vars.action.id}`);
-      applyLetter(queryClient, result.letter);
-      queryClient.setQueryData(lettersKeys.transitions(result.letter.id), result.transitions);
-      void queryClient.invalidateQueries({ queryKey: lettersKeys.actions(result.letter.id) });
-      void queryClient.invalidateQueries({ queryKey: lettersKeys.assignments(result.letter.id) });
-      void queryClient.invalidateQueries({ queryKey: lettersKeys.history(result.letter.id) });
-      void queryClient.invalidateQueries({ queryKey: chatKeys.byLetter(result.letter.id) });
-      listsStale(queryClient);
+      applyLetterWorkflowResult(queryClient, result);
     },
     onError: (error) => {
       if (isNumberConfirmCancelled(error)) return;
@@ -163,10 +164,7 @@ export function useSubmitLetterPress() {
     },
     onSuccess: (result, vars) => {
       attempts.current.delete(vars.letterId);
-      applyLetter(queryClient, result.letter);
-      queryClient.setQueryData(lettersKeys.transitions(result.letter.id), result.transitions);
-      void queryClient.invalidateQueries({ queryKey: lettersKeys.history(result.letter.id) });
-      listsStale(queryClient);
+      applyLetterWorkflowResult(queryClient, result);
     },
     onError: (error) => {
       if (isNumberConfirmCancelled(error)) return;
@@ -204,6 +202,8 @@ export function useSetMainDocument(id: string) {
     },
     onSuccess: (letter) => {
       applyLetter(queryClient, letter);
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.transitions(id) });
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.actions(id) });
       void queryClient.invalidateQueries({ queryKey: lettersKeys.history(id) });
     },
   });
@@ -234,6 +234,8 @@ export function useUpdateLetter(id: string) {
     },
     onSuccess: (letter) => {
       applyLetter(queryClient, letter);
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.transitions(id) });
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.actions(id) });
       void queryClient.invalidateQueries({ queryKey: lettersKeys.history(id) });
     },
     onSettled: () => {

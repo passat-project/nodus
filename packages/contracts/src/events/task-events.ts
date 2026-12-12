@@ -165,6 +165,8 @@ export const taskStageChangedPayloadSchema = taskEventBaseSchema.extend({
   assigneeId: z.uuid(),
   /** Родитель подзадачи (#1441): клиент обновляет гейт `no_open_subtasks` и замочек родителя в реальном времени. */
   parentId: z.uuid().nullable().optional(),
+  /** Перевод выполнен автоматизацией (правило/шаг, #1452) — клиент не глушит WS-эхо инициатора. */
+  automation: z.boolean().optional(),
   /** Ответственный ДО перехода, если окно его сменило (#741). Блоку перехода
    *  в чате нужен точный признак «нажавший был участником беседы в момент
    *  нажатия»: смена ответственного сама снимает его с состава `sync`-ом,
@@ -270,6 +272,8 @@ export const taskTimeLoggedPayloadSchema = taskEventBaseSchema.extend({
   entryMinutes: z.number().int().min(0).optional(),
   entryUserId: z.uuid().optional(),
   deleted: z.boolean().optional(),
+  /** Родитель подзадачи (#1452): обновляет агрегаты времени родителя без F5. */
+  parentId: z.uuid().nullable().optional(),
 });
 export type TaskTimeLoggedPayload = z.infer<typeof taskTimeLoggedPayloadSchema>;
 
@@ -285,6 +289,8 @@ export const taskTimeUpdatedPayloadSchema = taskEventBaseSchema.extend({
     date: z.object({ from: z.iso.date(), to: z.iso.date() }).optional(),
     comment: z.object({ from: z.string().nullable(), to: z.string().nullable() }).optional(),
   }),
+  /** Родитель подзадачи (#1452): обновляет агрегаты времени родителя без F5. */
+  parentId: z.uuid().nullable().optional(),
 });
 export type TaskTimeUpdatedPayload = z.infer<typeof taskTimeUpdatedPayloadSchema>;
 
@@ -325,6 +331,9 @@ export const taskTypeChangedPayloadSchema = taskEventBaseSchema.extend({
   workflowId: z.uuid(),
   stageId: z.uuid(),
   stageName: z.string(),
+  /** Родитель и проект задачи (#1452) — для обновления родителя и дерева структуры. */
+  parentId: z.uuid().nullable().optional(),
+  projectId: z.uuid().nullable().optional(),
 });
 export type TaskTypeChangedPayload = z.infer<typeof taskTypeChangedPayloadSchema>;
 

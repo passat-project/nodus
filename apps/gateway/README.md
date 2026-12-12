@@ -104,7 +104,9 @@ conv-комнату (троттл-ключ включает root): индика�
 `custom_field.definition_changed`, `dictionary.*` (#431) и `project.node_kind_changed`
 (#556, ADR-0030 «Реализация») — каталожные: комната `presence`, явные списки
 `CUSTOM_FIELD_CATALOG_EVENTS`/`DICTIONARY_CATALOG_EVENTS`/`PROJECT_CATALOG_EVENTS`;
-виды папок без персональных данных, узлы проекта по-прежнему без реалтайма.
+виды папок без персональных данных, а события самих узлов проекта
+(`NODE_CREATED`/`NODE_UPDATED`/`NODE_MOVED`/`NODE_DELETED`) доставляются адресно
+участникам проекта через `PROJECT_AUDIENCE_EVENTS` (#1454).
 `chat.sticker_*` (#318, беседы нет): установка/снятие пака → `user:{userId}`;
 содержимое пака — корпоративный → комната `presence` (все аутентифицированные
 сокеты), личный → user-комнаты `payload.audience` (владелец + установившие).

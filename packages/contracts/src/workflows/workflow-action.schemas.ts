@@ -95,6 +95,8 @@ export const workflowActionSchema = z.object({
   /** Непройденные гейты (#740): действие видно, но помечено причиной —
    *  как заблокированная кнопка перехода. */
   blockedBy: z.array(transitionBlockReasonSchema),
+  /** Можно ли актору обойти непройденные гейты действия с причиной (#1440). */
+  canOverride: z.boolean().optional(),
   /** Гейты действия — для живого списка условий в окне (как у перехода);
    *  настройка обхода не уходит клиенту — см. workflowValidatorDtoSchema. */
   validators: z.array(workflowValidatorDtoSchema),

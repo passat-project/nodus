@@ -2,6 +2,8 @@ import { toast } from 'sonner';
 import {
   splitTransitionBlockers,
   ui,
+  type ExecuteActionBody,
+  type ExecuteTransitionBody,
   type ExecuteTransitionResult,
   type TaskDetail,
   type TaskListItem,
@@ -11,6 +13,7 @@ import {
 
 import { api } from '../../../shared/api-client.js';
 import { toastApiError } from '../../../shared/api/error-toast.js';
+import { withEmptyNumberConfirm } from '../../../shared/custom-fields/number-confirm.js';
 import { gateReasonsText } from '../../../shared/tasks/transition-error.js';
 import { routeTransition } from '../../../shared/workflow/transition-window/window-can-unblock.js';
 import type {
@@ -24,7 +27,7 @@ export interface KanbanExecContext {
   loadDetail: (taskId: string) => Promise<TaskDetail>;
   openWindow: (state: PendingWindowState) => void;
   openBlockedDialog: (state: BlockedDialogState) => void;
-  refresh: (taskId: string) => void;
+  refresh: (taskId: string, knownParentId?: string | null) => void;
 }
 
 /** Перенос карточки канбана (DnD) в конкретную стадию маршрута (#438). */
@@ -144,10 +147,11 @@ export async function runKanbanAction(
     return;
   }
   if (action.blockedBy.length > 0) {
-    // Действие без явной формы, но с вводными гейтами открывает окно по effectiveWindowSections (#1441).
+    // Действие без явной формы, но с вводными гейтами открывает окно по effectiveWindowSections (#1441),
+    // а при праве обхода администратора — окно подтверждения с причиной (#1449).
     const detail = await ctx.loadDetail(taskId);
     const { windowFixable, external } = splitTransitionBlockers(action.blockedBy, detail.access);
-    if (windowFixable.length > 0 && external.length === 0) {
+    if ((windowFixable.length > 0 && external.length === 0) || action.canOverride) {
       ctx.openWindow({ kind: 'action', task: detail, action });
       return;
     }
@@ -159,4 +163,75 @@ export async function runKanbanAction(
   await api(`/tasks/${taskId}/actions/${action.id}/press`, { method: 'POST', body: {} });
   toast.success(ui.tasks.actionDone);
   ctx.refresh(taskId);
+}
+
+/** Отправка окна перехода или действия с канбана с подтверждением пустых сегментов номера (#1452). */
+export async function submitKanbanWindowRequest(
+  windowState: PendingWindowState,
+  body: ExecuteTransitionBody | ExecuteActionBody,
+): Promise<void> {
+  if (windowState.kind === 'transition') {
+    await withEmptyNumberConfirm((confirmed) =>
+      api<ExecuteTransitionResult>(
+        `/tasks/${windowState.task.id}/transitions/${windowState.transition.id}`,
+        { method: 'POST', body: confirmed ? { ...body, confirmEmptyNumberParts: true } : body },
+      ),
+    );
+    windowState.dnd?.onSettled();
+    return;
+  }
+  await withEmptyNumberConfirm((confirmed) =>
+    api(`/tasks/${windowState.task.id}/actions/${windowState.action.id}/press`, {
+      method: 'POST',
+      body: confirmed ? { ...body, confirmEmptyNumberParts: true } : body,
+    }),
+  );
+  toast.success(ui.tasks.actionDone);
+}
+
+/** Прямой клик главной кнопки карточки канбана (переход или действие) с поддержкой `NUMBER_SEGMENT_EMPTY` (#1452). */
+export async function runKanbanPrimaryAction(
+  task: TaskListItem,
+  ctx: KanbanExecContext,
+): Promise<void> {
+  const primary = task.primaryAction;
+  if (!primary || primary.kind === 'press') return;
+  if (primary.kind === 'transition') {
+    if (!primary.needsForm && !primary.blocked) {
+      await withEmptyNumberConfirm((confirmed) =>
+        api<ExecuteTransitionResult>(`/tasks/${task.id}/transitions/${primary.id}`, {
+          method: 'POST',
+          body: confirmed ? { confirmEmptyNumberParts: true } : {},
+        }),
+      );
+      ctx.refresh(task.id, task.parentId);
+      return;
+    }
+    const transitions = await api<WorkflowTransition[]>(`/tasks/${task.id}/transitions`);
+    const transition = transitions.find((t) => t.id === primary.id);
+    if (!transition) {
+      ctx.refresh(task.id, task.parentId);
+      return;
+    }
+    await runKanbanTransition(task.id, transition, ctx);
+    return;
+  }
+  if (!primary.needsForm && !primary.blocked) {
+    await withEmptyNumberConfirm((confirmed) =>
+      api(`/tasks/${task.id}/actions/${primary.id}/press`, {
+        method: 'POST',
+        body: confirmed ? { confirmEmptyNumberParts: true } : {},
+      }),
+    );
+    toast.success(ui.tasks.actionDone);
+    ctx.refresh(task.id, task.parentId);
+    return;
+  }
+  const actions = await api<WorkflowAction[]>(`/tasks/${task.id}/actions`);
+  const action = actions.find((a) => a.id === primary.id);
+  if (!action) {
+    ctx.refresh(task.id, task.parentId);
+    return;
+  }
+  await runKanbanAction(task.id, action, ctx);
 }

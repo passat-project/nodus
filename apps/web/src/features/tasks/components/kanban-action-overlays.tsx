@@ -66,7 +66,7 @@ function actionWindowSource(action: WorkflowAction): WindowSource {
     ...(action.stepInputs ? { stepInputs: action.stepInputs } : {}),
     validators: action.validators,
     blockedBy: action.blockedBy,
-    canOverride: false,
+    canOverride: action.canOverride ?? false,
   };
 }
 
