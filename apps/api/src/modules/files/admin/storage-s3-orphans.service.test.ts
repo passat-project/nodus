@@ -10,8 +10,10 @@ describe('StorageS3OrphansService (#1238)', () => {
       { key: 'files/known-in-db', size: 3000, lastModified: new Date(now - 3 * 3_600_000) },
       { key: 'files/old-orphan', size: 9000, lastModified: new Date(now - 5 * 3_600_000) },
     ];
+    const listSpy = vi.fn();
     const driver = {
-      async *listObjects() {
+      async *listObjects(prefix: string) {
+        listSpy(prefix);
         for (const o of objects) yield o;
       },
       remove: vi.fn(async () => undefined),
@@ -22,6 +24,7 @@ describe('StorageS3OrphansService (#1238)', () => {
 
     const service = new StorageS3OrphansService(repo as never, driver as never);
     const scan = await service.scan();
+    expect(listSpy).toHaveBeenCalledWith('files/');
     expect(scan.scannedObjects).toBe(3);
     expect(scan.orphanCount).toBe(1);
     expect(scan.orphanBytes).toBe(9000);

@@ -47,7 +47,10 @@ export function useStorageOverviewQuery(enabled = true) {
 }
 
 /** Рейтинг сотрудников по объёму вложений (курсорная подгрузка). */
-export function useStorageUsersQuery(params: Omit<Partial<StorageUsersQuery>, 'cursor'>) {
+export function useStorageUsersQuery(
+  params: Omit<Partial<StorageUsersQuery>, 'cursor'>,
+  enabled = true,
+) {
   return useInfiniteQuery({
     queryKey: storageQueryKeys.users(params),
     initialPageParam: undefined as string | undefined,
@@ -56,11 +59,15 @@ export function useStorageUsersQuery(params: Omit<Partial<StorageUsersQuery>, 'c
         `/admin/storage/users${buildSearch({ ...params, cursor: pageParam })}`,
       ),
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    enabled,
   });
 }
 
 /** Реестр активных файлов (курсорная подгрузка; без ссылок на контент). */
-export function useStorageFilesQuery(params: Omit<Partial<StorageFilesQuery>, 'cursor'>) {
+export function useStorageFilesQuery(
+  params: Omit<Partial<StorageFilesQuery>, 'cursor'>,
+  enabled = true,
+) {
   return useInfiniteQuery({
     queryKey: storageQueryKeys.files(params),
     initialPageParam: undefined as string | undefined,
@@ -69,11 +76,15 @@ export function useStorageFilesQuery(params: Omit<Partial<StorageFilesQuery>, 'c
         `/admin/storage/files${buildSearch({ ...params, cursor: pageParam })}`,
       ),
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    enabled,
   });
 }
 
 /** Единая 30-дневная корзина файлов (курсорная подгрузка). */
-export function useStorageTrashQuery(params: Omit<Partial<StorageTrashQuery>, 'cursor'>) {
+export function useStorageTrashQuery(
+  params: Omit<Partial<StorageTrashQuery>, 'cursor'>,
+  enabled = true,
+) {
   return useInfiniteQuery({
     queryKey: storageQueryKeys.trash(params),
     initialPageParam: undefined as string | undefined,
@@ -82,6 +93,7 @@ export function useStorageTrashQuery(params: Omit<Partial<StorageTrashQuery>, 'c
         `/admin/storage/trash${buildSearch({ ...params, cursor: pageParam })}`,
       ),
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    enabled,
   });
 }
 

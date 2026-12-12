@@ -98,18 +98,21 @@ export function useStorageSectionState() {
   const fileSort: StorageFilesSort = search.sort ?? 'totalBytes:desc';
 
   const overviewQuery = useStorageOverviewQuery(true);
-  const filesQuery = useStorageFilesQuery({
-    q: search.q,
-    ownerId: search.ownerId,
-    source: effectiveSource,
-    category: search.category,
-    minBytes: search.minBytes,
-    olderDays: search.olderDays,
-    duplicatesOnly: search.duplicates,
-    sort: fileSort,
-  });
-  const usersQuery = useStorageUsersQuery({ q: search.q });
-  const trashQuery = useStorageTrashQuery({ q: search.q });
+  const filesQuery = useStorageFilesQuery(
+    {
+      q: search.q,
+      ownerId: search.ownerId,
+      source: effectiveSource,
+      category: search.category,
+      minBytes: search.minBytes,
+      olderDays: search.olderDays,
+      duplicatesOnly: search.duplicates,
+      sort: fileSort,
+    },
+    section === 'files' || section === 'direct',
+  );
+  const usersQuery = useStorageUsersQuery({ q: search.q }, section === 'users');
+  const trashQuery = useStorageTrashQuery({ q: search.q }, section === 'trash');
   const cleanupQuery = useStorageCleanupSummaryQuery(section === 'cleanup');
   const reindexMutation = useReindexStorage();
   const notifyMutation = useNotifyStorageUser();

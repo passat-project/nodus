@@ -13,10 +13,11 @@ const MAX_BATCHES_PER_RUN = 50;
 
 /**
  * Ежедневный уборщик 30-дневной корзины и служебного мусора (#1238):
- * 1) физически удаляет файлы, пролежавшие в корзине более 30 дней
- *    (пачками по 100 под `FOR UPDATE SKIP LOCKED` — безопасно при параллельном `restore`);
- * 2) дочищает брошенные непривязанные загрузки чата (>48 ч), протухшие выгрузки
- *    и устаревшие картинки `LinkPreview` через контрибьюторов `StorageUsageRegistry`.
+ * 1) физически удаляет файлы старше 30 дней пачками под `FOR UPDATE SKIP LOCKED`
+ *    с must-be-fresh проверкой `locked` внутри той же транзакции и публикацией
+ *    `file.purged` + `file.text_purged` (ADR-0050);
+ * 2) дочищает брошенные загрузки чата (>48 ч), протухшие выгрузки и устаревшие
+ *    картинки `LinkPreview` через контрибьюторов `StorageUsageRegistry`.
  */
 @Injectable()
 export class FilesTrashPurgeSweeper {
@@ -39,12 +40,41 @@ export class FilesTrashPurgeSweeper {
   }> {
     let purgedCount = 0;
     let freedBytes = 0;
+    const skippedLockedIds: string[] = [];
 
     for (let batch = 0; batch < MAX_BATCHES_PER_RUN; batch++) {
       const result = await this.txRunner.run(async (tx) => {
-        const ids = await this.trashRepo.lockExpiredTrashBatch(tx, retentionDays, BATCH_LIMIT);
+        const ids = await this.trashRepo.lockExpiredTrashBatch(
+          tx,
+          retentionDays,
+          BATCH_LIMIT,
+          skippedLockedIds,
+        );
         if (ids.length === 0) return null;
-        const collected = await this.trashRepo.collectAndDeleteInTx(tx, ids);
+
+        let safeIds = ids;
+        if (this.usageRegistry) {
+          const usages = await this.usageRegistry.inspectFileIds(ids, tx);
+          safeIds = [];
+          for (const id of ids) {
+            if (usages.get(id)?.locked) skippedLockedIds.push(id);
+            else safeIds.push(id);
+          }
+        }
+        if (safeIds.length === 0) {
+          return {
+            keys: [],
+            deletedIds: [],
+            allDeletedIds: [],
+            freedBytes: 0,
+            fetched: ids.length,
+          };
+        }
+
+        const collected = await this.trashRepo.collectAndDeleteInTx(tx, safeIds, {
+          onlyTrashed: true,
+          onlyRoots: true,
+        });
         if (collected.deletedIds.length > 0) {
           await this.eventBus.emit(
             tx,
@@ -52,9 +82,16 @@ export class FilesTrashPurgeSweeper {
             { fileIds: collected.deletedIds, purgedBy: null },
             { actorId: null, aggregateType: 'file', aggregateId: collected.deletedIds[0] },
           );
+          await this.eventBus.emit(
+            tx,
+            FILE_EVENTS.TEXT_PURGED,
+            { fileIds: collected.allDeletedIds },
+            { actorId: null, aggregateType: 'file', aggregateId: collected.deletedIds[0] },
+          );
         }
-        return collected;
+        return { ...collected, fetched: ids.length };
       });
+
       if (!result) break;
       if (result.keys.length > 0) {
         await this.driver.remove(result.keys).catch((err) => {
@@ -66,36 +103,48 @@ export class FilesTrashPurgeSweeper {
       }
       purgedCount += result.deletedIds.length;
       freedBytes += result.freedBytes;
-      if (result.deletedIds.length < BATCH_LIMIT) break;
+      if (result.fetched < BATCH_LIMIT) break;
     }
 
-    // Ночная уборка брошенных непривязанных загрузок (>48 ч), просроченных выгрузок и старых LinkPreview.
+    // Ночная уборка брошенных загрузок (>48 ч), просроченных выгрузок и старых LinkPreview.
     let cleanedAuxCount = 0;
     if (this.usageRegistry) {
       const unclaimedIds = await this.usageRegistry.runCleanup('unclaimed-and-exports');
       const staleIds = await this.usageRegistry.runCleanup('stale-avatars-and-previews');
       const auxCandidates = [...new Set([...unclaimedIds, ...staleIds])];
       if (auxCandidates.length > 0) {
-        // Must-be-fresh проверка: не трогаем файлы, на которые есть живая рабочая ссылка.
-        const fresh = await this.usageRegistry.inspectFileIds(auxCandidates);
-        const safeIds = auxCandidates.filter((id) => {
-          const rec = fresh.get(id);
-          return (
-            !rec ||
-            (!rec.locked &&
-              (rec.source === 'orphan' || rec.source === 'export' || rec.source === 'link_preview'))
-          );
-        });
-        if (safeIds.length > 0) {
-          const aux = await this.txRunner.run((tx) =>
-            this.trashRepo.collectAndDeleteInTx(tx, safeIds),
-          );
-          if (aux.keys.length > 0) {
-            await this.driver.remove(aux.keys).catch(() => undefined);
+        const aux = await this.txRunner.run(async (tx) => {
+          const collected = await this.trashRepo.collectAndDeleteInTx(tx, auxCandidates, {
+            onlyRoots: true,
+            beforeMutate: async (lockedIds) => {
+              const fresh = await this.usageRegistry!.inspectFileIds(lockedIds, tx);
+              return lockedIds.filter((id) => {
+                const rec = fresh.get(id);
+                return (
+                  !rec ||
+                  (!rec.locked &&
+                    (rec.source === 'orphan' ||
+                      rec.source === 'export' ||
+                      rec.source === 'link_preview'))
+                );
+              });
+            },
+          });
+          if (collected.allDeletedIds.length > 0) {
+            await this.eventBus.emit(
+              tx,
+              FILE_EVENTS.TEXT_PURGED,
+              { fileIds: collected.allDeletedIds },
+              { actorId: null, aggregateType: 'file', aggregateId: collected.deletedIds[0] },
+            );
           }
-          cleanedAuxCount = aux.deletedIds.length;
-          freedBytes += aux.freedBytes;
+          return collected;
+        });
+        if (aux.keys.length > 0) {
+          await this.driver.remove(aux.keys).catch(() => undefined);
         }
+        cleanedAuxCount = aux.deletedIds.length;
+        freedBytes += aux.freedBytes;
       }
     }
 

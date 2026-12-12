@@ -65,8 +65,10 @@ export function dispatchChatMetaInvalidation(
         batcher.push([...vaultKeys.all, 'list', conversationId], 'feed');
       }
       batcher.push(favoriteKeys.all, 'feed');
-      if (typeof payload.fileId === 'string') {
-        batcher.push(['files', payload.fileId], 'feed');
+      if (Array.isArray(payload.fileIds)) {
+        for (const id of payload.fileIds) {
+          if (typeof id === 'string') batcher.push(['files', id], 'feed');
+        }
       }
       return true;
     }

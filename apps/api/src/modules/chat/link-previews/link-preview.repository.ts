@@ -118,15 +118,22 @@ export class LinkPreviewRepository {
     return rows.map((r) => r.imageFileId);
   }
 
-  /** Сбрасывает `image_file_id` у просроченных записей кэша и возвращает их `fileId` (#1238 F4). */
+  /** Сбрасывает `image_file_id` у просроченных записей кэша и возвращает их старые `fileId` (#1238 F4). */
   async clearExpiredImageFileIds(): Promise<string[]> {
     const rows = await this.prisma.$queryRaw<Array<{ imageFileId: string }>>(Prisma.sql`
-      UPDATE link_previews
+      WITH expired AS (
+        SELECT id, image_file_id
+        FROM link_previews
+        WHERE image_file_id IS NOT NULL
+          AND expires_at IS NOT NULL
+          AND expires_at < now()
+        FOR UPDATE
+      )
+      UPDATE link_previews lp
       SET image_file_id = NULL, updated_at = now()
-      WHERE image_file_id IS NOT NULL
-        AND expires_at IS NOT NULL
-        AND expires_at < now()
-      RETURNING image_file_id AS "imageFileId"
+      FROM expired
+      WHERE lp.id = expired.id
+      RETURNING expired.image_file_id AS "imageFileId"
     `);
     return [...new Set(rows.map((r) => r.imageFileId))];
   }

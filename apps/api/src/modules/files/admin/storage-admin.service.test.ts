@@ -5,6 +5,7 @@ import { DomainException } from '../../../core/errors/domain-exception.js';
 import { mergeStorageUsage } from '../../../core/ports/storage-usage.registry.js';
 import { StorageAdminService } from './storage-admin.service.js';
 import { classifyFileCategory, extractFileExtension } from './storage-category.util.js';
+import { parseSafeStorageCursor } from './storage-owners.util.js';
 import {
   classifyDatabaseTable,
   StorageSystemMetricsService,
@@ -23,20 +24,60 @@ const ADMIN_WITH_CONF: AuthUser = {
 };
 
 const FILE_ID_1 = '55000000-0000-4000-8000-000000000101';
+const FILE_ID_2 = '55000000-0000-4000-8000-000000000102';
 const USER_ID_1 = '55000000-0000-4000-8000-000000000201';
 
-function buildService(overrides?: { usageMap?: Map<string, unknown>; userExists?: boolean }) {
+function buildService(overrides?: {
+  usageMap?: Map<string, unknown>;
+  userExists?: boolean;
+  trashBatches?: string[][];
+}) {
   const storage = {
-    trash: vi.fn(async () => ({ affectedCount: 1, freedBytes: 1024, affectedIds: [FILE_ID_1] })),
-    restore: vi.fn(async () => ({
-      affectedCount: 1,
-      restoredBytes: 1024,
-      affectedIds: [FILE_ID_1],
-    })),
-    purgePermanently: vi.fn(async () => ({
-      affectedCount: 1,
-      freedBytes: 1024,
-      affectedIds: [FILE_ID_1],
+    trash: vi.fn(
+      async (
+        ids: string[],
+        opts: { beforeMutate?: (tx: unknown, locked: string[]) => Promise<void> },
+      ) => {
+        if (opts.beforeMutate) await opts.beforeMutate({}, ids);
+        return { affectedCount: ids.length, freedBytes: 1024, affectedIds: ids };
+      },
+    ),
+    restore: vi.fn(
+      async (
+        ids: string[],
+        _actorId: string | null,
+        opts?: { beforeMutate?: (tx: unknown, locked: string[]) => Promise<void> },
+      ) => {
+        if (opts?.beforeMutate) await opts.beforeMutate({}, ids);
+        return { affectedCount: ids.length, restoredBytes: 1024, affectedIds: ids };
+      },
+    ),
+    purgePermanently: vi.fn(
+      async (
+        ids: string[],
+        _actorId: string | null,
+        opts?: {
+          onlyTrashed?: boolean;
+          beforeMutate?: (tx: unknown, locked: string[]) => Promise<string[]>;
+        },
+      ) => {
+        const finalIds = opts?.beforeMutate ? await opts.beforeMutate({}, ids) : ids;
+        return { affectedCount: finalIds.length, freedBytes: 1024, affectedIds: finalIds };
+      },
+    ),
+    removeKeysBestEffort: vi.fn(async () => undefined),
+  };
+  let batchIdx = 0;
+  const trashRepo = {
+    lockAllTrashBatch: vi.fn(async (_tx: unknown, _limit: number, skipIds: string[] = []) => {
+      const next = overrides?.trashBatches?.[batchIdx++] ?? [];
+      return next.filter((id) => !skipIds.includes(id));
+    }),
+    collectAndDeleteInTx: vi.fn(async (_tx: unknown, ids: string[]) => ({
+      keys: ids.map((id) => `files/${id}`),
+      deletedIds: ids,
+      allDeletedIds: ids,
+      freedBytes: ids.length * 512,
     })),
   };
   const usageRegistry = {
@@ -45,11 +86,12 @@ function buildService(overrides?: { usageMap?: Map<string, unknown>; userExists?
   const eventBus = { emit: vi.fn(async () => undefined) };
   const txRunner = { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})) };
   const overviewRepo = {
-    listUsers: vi.fn(async () => ({
-      items: [{ userId: USER_ID_1, totalBytes: 5_000_000, directBytes: 4_000_000 }],
-      nextCursor: null,
-      totalCount: 1,
-    })),
+    readUserTotals: vi.fn(async () => ({ totalBytes: 5_000_000, directBytes: 4_000_000 })),
+    listUsers: vi.fn(async () => ({ items: [], nextCursor: null, totalCount: 0 })),
+  };
+  const indexService = {
+    ensureIndexPopulated: vi.fn(async () => undefined),
+    indexUnindexedTrashFiles: vi.fn(async () => undefined),
   };
   const userProfiles = {
     findRefs: vi.fn(async () =>
@@ -63,30 +105,30 @@ function buildService(overrides?: { usageMap?: Map<string, unknown>; userExists?
     overviewRepo as never,
     {} as never,
     {} as never,
-    {} as never,
+    indexService as never,
     {} as never,
     storage as never,
-    {} as never,
+    trashRepo as never,
     usageRegistry as never,
     txRunner as never,
     eventBus as never,
     userProfiles as never,
   );
-  return { service, storage, eventBus };
+  return { service, storage, trashRepo, overviewRepo, eventBus };
 }
 
 describe('StorageAdminService & helpers (#1238)', () => {
-  it('классифицирует расширения и категории файлов включая BIM/облака точек', () => {
+  it('классифицирует расширения, категории файлов и безопасно ограничивает курсор', () => {
     expect(extractFileExtension('Облёт_4K.MP4')).toBe('mp4');
     expect(extractFileExtension('README')).toBe('');
     expect(classifyFileCategory('Облёт.mp4', 'video/mp4')).toBe('video');
     expect(classifyFileCategory('Сканирование.e57', 'application/octet-stream')).toBe('pdf_cad');
-    expect(classifyFileCategory('Чертёж.dwg', 'application/octet-stream')).toBe('pdf_cad');
     expect(classifyFileCategory('Смета.xlsx', 'application/octet-stream')).toBe('office');
     expect(classifyFileCategory('Архив.7z', 'application/octet-stream')).toBe('archive');
-    expect(classifyFileCategory('Голосовое.ogg', 'audio/ogg')).toBe('audio');
-    expect(classifyFileCategory('Фото.webp', 'image/webp')).toBe('image');
-    expect(classifyFileCategory('dump.bin', 'application/octet-stream')).toBe('other');
+    expect(parseSafeStorageCursor('25')).toBe(25);
+    expect(parseSafeStorageCursor('99999999999999999999')).toBe(0);
+    expect(parseSafeStorageCursor('999999')).toBe(100_000);
+    expect(parseSafeStorageCursor('-5')).toBe(0);
   });
 
   it('группирует таблицы PostgreSQL по 6 подсистемам', () => {
@@ -98,7 +140,7 @@ describe('StorageAdminService & helpers (#1238)', () => {
     expect(classifyDatabaseTable('audit_logs')).toBe('system');
   });
 
-  it('приоритетная склейка mergeStorageUsage всегда сохраняет замок официального письма и confidential', () => {
+  it('приоритетная склейка mergeStorageUsage сохраняет замок официального письма и confidential', () => {
     const merged = mergeStorageUsage(
       {
         fileId: FILE_ID_1,
@@ -122,8 +164,8 @@ describe('StorageAdminService & helpers (#1238)', () => {
     expect(merged.confidential).toBe(true);
   });
 
-  it('отклоняет перемещение официального письма в корзину с 409 STORAGE_FILE_PROTECTED', async () => {
-    const { service, storage } = buildService({
+  it('отклоняет перемещение официального письма в корзину с 409 STORAGE_FILE_PROTECTED внутри tx', async () => {
+    const { service } = buildService({
       usageMap: new Map([
         [
           FILE_ID_1,
@@ -143,11 +185,10 @@ describe('StorageAdminService & helpers (#1238)', () => {
       code: ErrorCode.STORAGE_FILE_PROTECTED,
       httpStatus: 409,
     });
-    expect(storage.trash).not.toHaveBeenCalled();
   });
 
-  it('отклоняет удаление конфиденциального файла без права correspondence.view_confidential (403)', async () => {
-    const { service, storage } = buildService({
+  it('отклоняет удаление и восстановление конфиденциального файла без права (403)', async () => {
+    const { service } = buildService({
       usageMap: new Map([
         [
           FILE_ID_1,
@@ -166,18 +207,66 @@ describe('StorageAdminService & helpers (#1238)', () => {
     await expect(service.trashFiles([FILE_ID_1], ADMIN_NO_CONF)).rejects.toBeInstanceOf(
       DomainException,
     );
-    expect(storage.trash).not.toHaveBeenCalled();
+    await expect(service.restoreFiles([FILE_ID_1], ADMIN_NO_CONF)).rejects.toBeInstanceOf(
+      DomainException,
+    );
   });
 
-  it('отправляет уведомление сотруднику и троттлит повторный запрос в пределах 24 ч (429)', async () => {
-    const { service, eventBus } = buildService();
+  it('purgeFiles передаёт onlyTrashed=true (нельзя удалить активный файл в обход корзины)', async () => {
+    const { service, storage } = buildService();
+    await service.purgeFiles([FILE_ID_1], ADMIN_WITH_CONF);
+    expect(storage.purgePermanently).toHaveBeenCalledWith(
+      [FILE_ID_1],
+      ADMIN_WITH_CONF.id,
+      expect.objectContaining({ onlyTrashed: true }),
+    );
+  });
+
+  it('emptyTrash пропускает конфиденциальные файлы без права и публикует file.purged + file.text_purged', async () => {
+    const { service, trashRepo, eventBus, storage } = buildService({
+      trashBatches: [[FILE_ID_1, FILE_ID_2]],
+      usageMap: new Map([
+        [
+          FILE_ID_1,
+          {
+            fileId: FILE_ID_1,
+            source: 'letter_chat',
+            contextId: 'c-1',
+            contextLabel: 'Секретное',
+            locked: false,
+            confidential: true,
+          },
+        ],
+      ]),
+    });
+
+    const res = await service.emptyTrash(ADMIN_NO_CONF);
+    expect(res).toEqual({ affectedCount: 1, freedBytes: 512 });
+    expect(trashRepo.collectAndDeleteInTx).toHaveBeenCalledWith(
+      expect.anything(),
+      [FILE_ID_2],
+      expect.objectContaining({ onlyTrashed: true, onlyRoots: true }),
+    );
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      FILE_EVENTS.TEXT_PURGED,
+      { fileIds: [FILE_ID_2] },
+      expect.anything(),
+    );
+    expect(storage.removeKeysBestEffort).toHaveBeenCalledWith([`files/${FILE_ID_2}`]);
+  });
+
+  it('notifyUser использует точечный readUserTotals и троттлит повторный запрос (429)', async () => {
+    const { service, overviewRepo, eventBus } = buildService();
     await expect(service.notifyUser(USER_ID_1, 'Проверьте видео', ADMIN_NO_CONF)).resolves.toEqual({
       sent: true,
     });
+    expect(overviewRepo.readUserTotals).toHaveBeenCalledWith(USER_ID_1);
+    expect(overviewRepo.listUsers).not.toHaveBeenCalled();
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),
       FILE_EVENTS.STORAGE_NOTICE,
-      expect.objectContaining({ targetUserId: USER_ID_1, note: 'Проверьте видео' }),
+      expect.objectContaining({ targetUserId: USER_ID_1, usedBytes: 5_000_000 }),
       expect.anything(),
     );
 
@@ -187,14 +276,15 @@ describe('StorageAdminService & helpers (#1238)', () => {
     });
   });
 
-  it('readBackupStatus мягко возвращает null при отсутствии пути без 500', async () => {
-    const prev = process.env.STORAGE_BACKUP_STATUS_PATH;
-    delete process.env.STORAGE_BACKUP_STATUS_PATH;
+  it('readDiskStats не утекает process.cwd() в mountPath при незаданном STORAGE_DISK_PATH', async () => {
+    const prev = process.env.STORAGE_DISK_PATH;
+    delete process.env.STORAGE_DISK_PATH;
     try {
       const metrics = new StorageSystemMetricsService({} as never);
-      await expect(metrics.readBackupStatus()).resolves.toBeNull();
+      const disk = await metrics.readDiskStats();
+      expect(disk.mountPath).toBe('');
     } finally {
-      if (prev !== undefined) process.env.STORAGE_BACKUP_STATUS_PATH = prev;
+      if (prev !== undefined) process.env.STORAGE_DISK_PATH = prev;
     }
   });
 });

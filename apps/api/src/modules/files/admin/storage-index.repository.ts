@@ -119,6 +119,34 @@ export class StorageIndexRepository {
     `);
   }
 
+  /** Карта `derivedId -> rootId` для проброса принадлежности WebP-дериватов (аватары, #1238). */
+  async loadDerivedToRootMap(onlyRootIds?: readonly string[]): Promise<Map<string, string>> {
+    const filter = onlyRootIds
+      ? Prisma.sql`AND derived_from = ANY(${onlyRootIds}::uuid[])`
+      : Prisma.empty;
+    const rows = await this.prisma.$queryRaw<Array<{ id: string; rootId: string }>>(Prisma.sql`
+      SELECT id, derived_from AS "rootId"
+      FROM file_objects
+      WHERE derived_from IS NOT NULL
+      ${filter}
+    `);
+    return new Map(rows.map((r) => [r.id, r.rootId]));
+  }
+
+  /** Корневые файлы в корзине, ещё не попавшие в `file_usage_index` (для fail-closed `listTrash`). */
+  async findUnindexedTrashedRootIds(limit = 500): Promise<string[]> {
+    const rows = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      SELECT fo.id
+      FROM file_objects fo
+      WHERE fo.deleted_at IS NOT NULL
+        AND fo.derived_from IS NULL
+        AND NOT EXISTS (SELECT 1 FROM file_usage_index fui WHERE fui.file_id = fo.id)
+      ORDER BY fo.deleted_at DESC
+      LIMIT ${limit}
+    `);
+    return rows.map((r) => r.id);
+  }
+
   /** Сверка пачки ключей S3 против `file_objects`, `file_versions` и `file_derivatives`. */
   async findKnownS3Keys(keys: readonly string[]): Promise<Set<string>> {
     if (keys.length === 0) return new Set();

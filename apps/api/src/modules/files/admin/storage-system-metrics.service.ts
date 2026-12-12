@@ -56,9 +56,10 @@ export class StorageSystemMetricsService {
   constructor(private readonly repo: StorageIndexRepository) {}
 
   async readDiskStats(): Promise<StorageDiskStats> {
-    const mountPath = process.env.STORAGE_DISK_PATH?.trim() || process.cwd();
+    const configuredPath = process.env.STORAGE_DISK_PATH?.trim() ?? '';
+    const statPath = configuredPath || process.cwd();
     try {
-      const stats = await statfs(mountPath);
+      const stats = await statfs(statPath);
       const bsize = Number(stats.bsize);
       const totalBytes = Math.max(0, Number(stats.blocks) * bsize);
       const freeBytes = Math.max(0, Number(stats.bavail) * bsize);
@@ -70,7 +71,8 @@ export class StorageSystemMetricsService {
         usedBytes,
         freeBytes,
         usedPercent,
-        mountPath,
+        // Не раскрываем `process.cwd()` контейнера/хоста, если путь не задан явно.
+        mountPath: configuredPath,
       };
     } catch {
       return {

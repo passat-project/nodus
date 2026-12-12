@@ -3,7 +3,6 @@ import type {
   StorageCategoryBucket,
   StorageFileCategory,
   StorageMonthlyPoint,
-  StorageOwnerRef,
   StorageSource,
   StorageSourceBucket,
   StorageTopUser,
@@ -17,35 +16,7 @@ import {
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
 import { Prisma } from '../../../generated/prisma/client.js';
-
-/** Заглушка владельца при отсутствии профиля в справочнике. */
-export function fallbackStorageOwner(id: string): StorageOwnerRef {
-  return { id, displayName: 'Сотрудник', departmentName: null, avatarUrl: null };
-}
-
-/** Гидратация владельцев файлов через read-порт `USER_PROFILE_READER` (I3/ADR-0012). */
-export async function loadStorageOwners(
-  userProfiles: UserProfileReader,
-  userIds: readonly string[],
-): Promise<Map<string, StorageOwnerRef>> {
-  const unique = [...new Set(userIds)];
-  const map = new Map<string, StorageOwnerRef>();
-  if (unique.length === 0) return map;
-  const [refs, exports] = await Promise.all([
-    userProfiles.findRefs(unique),
-    userProfiles.findExportProfiles(unique),
-  ]);
-  const deptById = new Map(exports.map((e) => [e.id, e.departmentName]));
-  for (const ref of refs) {
-    map.set(ref.id, {
-      id: ref.id,
-      displayName: ref.displayName,
-      departmentName: deptById.get(ref.id) ?? null,
-      avatarUrl: ref.avatarUrl,
-    });
-  }
-  return map;
-}
+import { loadStorageOwners, parseSafeStorageCursor } from './storage-owners.util.js';
 
 /**
  * Аналитический репозиторий сводки `/overview` и среза «По сотрудникам» (#1238).
@@ -196,12 +167,16 @@ export class StorageOverviewRepository {
     };
   }
 
-  /** Срез «По сотрудникам» с разбивкой на личные чаты, рабочие чаты и письма/БЗ. */
-  async listUsers(query: StorageUsersQuery): Promise<{
+  /** Срез «По сотрудникам» с разбивкой на личные чаты, рабочие чаты и письма/БЗ (скрывает confidential без права). */
+  async listUsers(
+    query: StorageUsersQuery,
+    canViewConfidential = false,
+  ): Promise<{
     items: StorageUserRow[];
     nextCursor: string | null;
     totalCount: number;
   }> {
+    const confClause = canViewConfidential ? Prisma.empty : Prisma.sql`AND NOT fui.confidential`;
     const rawRows = await this.prisma.$queryRaw<
       Array<{
         ownerId: string;
@@ -227,7 +202,7 @@ export class StorageOverviewRepository {
         MAX(fo.created_at) AS "lastUploadAt"
       FROM file_usage_index fui
       INNER JOIN file_objects fo ON fo.id = fui.file_id
-      WHERE fo.deleted_at IS NULL
+      WHERE fo.deleted_at IS NULL ${confClause}
       GROUP BY fui.owner_id
     `);
 
@@ -271,15 +246,38 @@ export class StorageOverviewRepository {
     const sign = dir === 'asc' ? 1 : -1;
     rows.sort((a, b) => {
       if (field === 'displayName') return a.displayName.localeCompare(b.displayName, 'ru') * sign;
+      if (field === 'lastUploadAt') {
+        const at = a.lastUploadAt ? Date.parse(a.lastUploadAt) : 0;
+        const bt = b.lastUploadAt ? Date.parse(b.lastUploadAt) : 0;
+        return (at - bt) * sign;
+      }
       const av = Number((a as Record<string, unknown>)[field] ?? 0);
       const bv = Number((b as Record<string, unknown>)[field] ?? 0);
       return (av - bv) * sign;
     });
 
-    const offset = query.cursor ? Math.max(0, Number.parseInt(query.cursor, 10) || 0) : 0;
+    const offset = parseSafeStorageCursor(query.cursor);
     const page = rows.slice(offset, offset + query.limit);
     const nextCursor = offset + page.length < rows.length ? String(offset + page.length) : null;
     return { items: page, nextCursor, totalCount: rows.length };
+  }
+
+  /** Точечный расчёт объёма одного сотрудника (для `notifyUser`, работает за пределами топ-100). */
+  async readUserTotals(userId: string): Promise<{ totalBytes: number; directBytes: number }> {
+    const rows = await this.prisma.$queryRaw<Array<{ totalBytes: bigint; directBytes: bigint }>>(
+      Prisma.sql`
+        SELECT
+          COALESCE(SUM(fui.total_bytes), 0)::bigint AS "totalBytes",
+          COALESCE(SUM(CASE WHEN fui.source = 'direct_chat' THEN fui.total_bytes ELSE 0 END), 0)::bigint AS "directBytes"
+        FROM file_usage_index fui
+        INNER JOIN file_objects fo ON fo.id = fui.file_id
+        WHERE fui.owner_id = ${userId}::uuid AND fo.deleted_at IS NULL
+      `,
+    );
+    return {
+      totalBytes: Number(rows[0]?.totalBytes ?? 0),
+      directBytes: Number(rows[0]?.directBytes ?? 0),
+    };
   }
 
   /** Суммарный вес указанного набора `fileIds` (для счётчиков раздела «Уборка»). */

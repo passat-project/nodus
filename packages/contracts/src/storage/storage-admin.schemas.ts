@@ -363,6 +363,17 @@ export const storageNotifyUserBodySchema = z.object({
 });
 export type StorageNotifyUserBody = z.infer<typeof storageNotifyUserBodySchema>;
 
+/** Ответ ручной пересборки индекса принадлежности файлов (`POST /admin/storage/reindex`). */
+export const storageReindexResponseSchema = z.object({
+  indexedCount: z.number().int().nonnegative(),
+  indexedAt: z.iso.datetime(),
+});
+export type StorageReindexResponse = z.infer<typeof storageReindexResponseSchema>;
+
+/** Ответ отправки мягкого уведомления сотруднику (`POST /admin/storage/notify-user`). */
+export const storageNotifyUserResponseSchema = z.object({ sent: z.literal(true) });
+export type StorageNotifyUserResponse = z.infer<typeof storageNotifyUserResponseSchema>;
+
 /** Максимальный размер пачки ID для одной операции очистки. */
 export const STORAGE_BULK_MAX_IDS = 200;
 

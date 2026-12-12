@@ -3,7 +3,10 @@ import { randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
 import { ErrorCode, FILE_EVENTS, type StorageDeleteReason } from '@nodus/contracts';
 
-import { TransactionRunner } from '../../core/database/transaction-runner.js';
+import {
+  TransactionRunner,
+  type TransactionClient,
+} from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
 import type {
@@ -143,18 +146,35 @@ export class FileStorageProvider implements FileStorage {
   /** Переносит файлы (вместе с дочерними дериватами) в 30-дневную корзину (#1238). */
   async trash(
     fileIds: string[],
-    opts: { deletedBy: string | null; reason: StorageDeleteReason },
+    opts: {
+      deletedBy: string | null;
+      reason: StorageDeleteReason;
+      beforeMutate?: (tx: TransactionClient, lockedIds: string[]) => Promise<void>;
+    },
   ): Promise<{ affectedCount: number; freedBytes: number; affectedIds: string[] }> {
     if (!this.trashRepo || !this.txRunner) {
       throw new Error('FilesTrashRepository/TransactionRunner are required for trash()');
     }
     const result = await this.txRunner.run(async (tx) => {
-      const res = await this.trashRepo!.trashFiles(tx, fileIds, opts);
+      const res = await this.trashRepo!.trashFiles(tx, fileIds, {
+        deletedBy: opts.deletedBy,
+        reason: opts.reason,
+        beforeMutate: opts.beforeMutate
+          ? (lockedIds) => opts.beforeMutate!(tx, lockedIds)
+          : undefined,
+      });
       if (res.affectedIds.length > 0 && this.eventBus) {
         await this.eventBus.emit(
           tx,
           FILE_EVENTS.TRASHED,
           { fileIds: res.affectedIds, reason: opts.reason, deletedBy: opts.deletedBy },
+          { actorId: opts.deletedBy, aggregateType: 'file', aggregateId: res.affectedIds[0] },
+        );
+        // ADR-0050: синхронно сносим векторные и текстовые чанки в модуле search.
+        await this.eventBus.emit(
+          tx,
+          FILE_EVENTS.TEXT_PURGED,
+          { fileIds: res.allIds },
           { actorId: opts.deletedBy, aggregateType: 'file', aggregateId: res.affectedIds[0] },
         );
       }
@@ -171,12 +191,17 @@ export class FileStorageProvider implements FileStorage {
   async restore(
     fileIds: string[],
     actorId: string | null = null,
+    opts?: { beforeMutate?: (tx: TransactionClient, lockedIds: string[]) => Promise<void> },
   ): Promise<{ affectedCount: number; restoredBytes: number; affectedIds: string[] }> {
     if (!this.trashRepo || !this.txRunner) {
       throw new Error('FilesTrashRepository/TransactionRunner are required for restore()');
     }
     const result = await this.txRunner.run(async (tx) => {
-      const res = await this.trashRepo!.restoreFiles(tx, fileIds);
+      const res = await this.trashRepo!.restoreFiles(tx, fileIds, {
+        beforeMutate: opts?.beforeMutate
+          ? (lockedIds) => opts.beforeMutate!(tx, lockedIds)
+          : undefined,
+      });
       if (res.affectedIds.length > 0 && this.eventBus) {
         await this.eventBus.emit(
           tx,
@@ -194,21 +219,37 @@ export class FileStorageProvider implements FileStorage {
     };
   }
 
-  /** Физически удаляет файлы (SILO + БД) и публикует `file.purged` (#1238). */
+  /** Физически удаляет файлы (SILO + БД) и публикует `file.purged` + `file.text_purged` (#1238). */
   async purgePermanently(
     fileIds: string[],
     actorId: string | null = null,
+    opts?: {
+      onlyTrashed?: boolean;
+      beforeMutate?: (tx: TransactionClient, lockedIds: string[]) => Promise<string[]>;
+    },
   ): Promise<{ affectedCount: number; freedBytes: number; affectedIds: string[] }> {
     if (!this.trashRepo || !this.txRunner) {
       throw new Error('FilesTrashRepository/TransactionRunner are required for purgePermanently()');
     }
     const res = await this.txRunner.run(async (tx) => {
-      const collected = await this.trashRepo!.collectAndDeleteInTx(tx, fileIds);
+      const collected = await this.trashRepo!.collectAndDeleteInTx(tx, fileIds, {
+        onlyTrashed: opts?.onlyTrashed,
+        onlyRoots: true,
+        beforeMutate: opts?.beforeMutate
+          ? (lockedIds) => opts.beforeMutate!(tx, lockedIds)
+          : undefined,
+      });
       if (collected.deletedIds.length > 0 && this.eventBus) {
         await this.eventBus.emit(
           tx,
           FILE_EVENTS.PURGED,
           { fileIds: collected.deletedIds, purgedBy: actorId },
+          { actorId, aggregateType: 'file', aggregateId: collected.deletedIds[0] },
+        );
+        await this.eventBus.emit(
+          tx,
+          FILE_EVENTS.TEXT_PURGED,
+          { fileIds: collected.allDeletedIds },
           { actorId, aggregateType: 'file', aggregateId: collected.deletedIds[0] },
         );
       }
@@ -232,5 +273,11 @@ export class FileStorageProvider implements FileStorage {
     const rootId = await this.trashRepo.resolveAvatarRootId(avatarFileId);
     if (!rootId) return;
     await this.trash([rootId], { deletedBy, reason: 'avatar_replaced' });
+  }
+
+  /** Удаление физических ключей в SILO после коммита транзакции БД (fail-soft). */
+  async removeKeysBestEffort(keys: readonly string[]): Promise<void> {
+    if (keys.length === 0) return;
+    await this.driver.remove([...keys]).catch(() => undefined);
   }
 }

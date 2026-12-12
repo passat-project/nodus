@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { StorageSource } from '@nodus/contracts';
 
 import { PrismaService } from '../../core/database/prisma.service.js';
@@ -10,6 +10,12 @@ import type {
 } from '../../core/ports/storage-usage.port.js';
 import { mergeStorageUsage } from '../../core/ports/storage-usage.registry.js';
 import { Prisma } from '../../generated/prisma/client.js';
+import {
+  LETTER_CHAT_READER,
+  type LetterChatReader,
+} from '../correspondence/ports/letter-chat-reader.port.js';
+import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
+import { TASK_CHAT_READER, type TaskChatReader } from '../tasks/ports/task-chat-reader.port.js';
 import { LinkPreviewRepository } from './link-previews/link-preview.repository.js';
 
 /** Порог в часах, после которого непривязанная загрузка в трее чата считается брошенной (#1238 F5). */
@@ -20,11 +26,20 @@ interface ChatAttachmentUsageRow {
   conversationId: string;
   type: string;
   title: string | null;
+  letterId: string | null;
+  taskId: string | null;
   projectId: string | null;
   userMin: string | null;
   userMax: string | null;
 }
 
+interface ConfidentialSets {
+  letters: Set<string>;
+  tasks: Set<string>;
+  projects: Set<string>;
+}
+
+/** Классифицирует беседу сообщения в источник хранилища и безопасную подпись контекста. */
 function classifyConversation(row: ChatAttachmentUsageRow): {
   source: StorageSource;
   contextLabel: string;
@@ -33,9 +48,7 @@ function classifyConversation(row: ChatAttachmentUsageRow): {
     const isNotes = row.userMin !== null && row.userMin === row.userMax;
     return { source: 'direct_chat', contextLabel: isNotes ? 'Избранное' : 'Личный чат' };
   }
-  if (row.type === 'task') {
-    return { source: 'task', contextLabel: row.title ?? 'Чат задачи' };
-  }
+  if (row.type === 'task') return { source: 'task', contextLabel: row.title ?? 'Чат задачи' };
   if (row.type === 'letter') {
     return { source: 'letter_chat', contextLabel: row.title ?? 'Чат письма' };
   }
@@ -45,11 +58,20 @@ function classifyConversation(row: ChatAttachmentUsageRow): {
   return { source: 'group_chat', contextLabel: row.title ?? 'Групповой чат' };
 }
 
+/** Определяет, относится ли вложение к конфиденциальному письму, задаче или секретному проекту. */
+function isAttachmentConfidential(row: ChatAttachmentUsageRow, conf: ConfidentialSets): boolean {
+  if (row.letterId && conf.letters.has(row.letterId)) return true;
+  if (row.taskId && conf.tasks.has(row.taskId)) return true;
+  if (row.projectId && conf.projects.has(row.projectId)) return true;
+  return false;
+}
+
 /**
- * Контрибьютор принадлежности файлов модуля `chat` (#1238, I3/I6):
- * классифицирует вложения сообщений (личные чаты, группы, задачи, проекты,
- * чаты писем), аватары бесед, стикеры и картинки превью ссылок; отдаёт
- * брошенные загрузки (>48 ч) и просроченные превью ссылок для безопасной уборки.
+ * Контрибьютор принадлежности файлов модуля `chat` (#1238, I3/I6, ADR-0050):
+ * классифицирует вложения сообщений, аватары бесед, стикеры и картинки превью ссылок;
+ * помечает `confidential: true` вложения чатов конфиденциальных писем/задач и
+ * секретных проектов через read-порты владельцев (fail-closed); отдаёт брошенные
+ * загрузки (>48 ч) и просроченные превью ссылок для безопасной уборки.
  */
 @Injectable()
 export class ChatStorageUsageContributor implements StorageUsageContributor {
@@ -58,6 +80,9 @@ export class ChatStorageUsageContributor implements StorageUsageContributor {
   constructor(
     private readonly prisma: PrismaService,
     private readonly linkPreviews: LinkPreviewRepository,
+    @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
+    @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
   ) {}
 
   async inspectFileIds(
@@ -71,7 +96,8 @@ export class ChatStorageUsageContributor implements StorageUsageContributor {
     const [attRows, avatarRows, stickerRows, previewRows] = await Promise.all([
       db.$queryRaw<ChatAttachmentUsageRow[]>(Prisma.sql`
         SELECT ma.file_id AS "fileId", c.id AS "conversationId", c.type, c.title,
-               c.project_id AS "projectId", c.user_min AS "userMin", c.user_max AS "userMax"
+               c.letter_id AS "letterId", c.task_id AS "taskId", c.project_id AS "projectId",
+               c.user_min AS "userMin", c.user_max AS "userMax"
         FROM message_attachments ma
         INNER JOIN messages m ON m.id = ma.message_id
         INNER JOIN conversations c ON c.id = m.conversation_id
@@ -96,68 +122,21 @@ export class ChatStorageUsageContributor implements StorageUsageContributor {
       `),
     ]);
 
-    for (const r of attRows) {
-      const { source, contextLabel } = classifyConversation(r);
-      map.set(
-        r.fileId,
-        mergeStorageUsage(map.get(r.fileId), {
-          fileId: r.fileId,
-          source,
-          contextId: r.conversationId,
-          contextLabel,
-          locked: false,
-          confidential: false,
-        }),
-      );
-    }
-    for (const r of avatarRows) {
-      map.set(
-        r.fileId,
-        mergeStorageUsage(map.get(r.fileId), {
-          fileId: r.fileId,
-          source: 'avatar',
-          contextId: r.id,
-          contextLabel: r.title ?? 'Аватар беседы',
-          locked: false,
-          confidential: false,
-        }),
-      );
-    }
-    for (const r of stickerRows) {
-      map.set(
-        r.fileId,
-        mergeStorageUsage(map.get(r.fileId), {
-          fileId: r.fileId,
-          source: 'sticker',
-          contextId: r.packId,
-          contextLabel: r.title,
-          locked: false,
-          confidential: false,
-        }),
-      );
-    }
-    for (const r of previewRows) {
-      map.set(
-        r.fileId,
-        mergeStorageUsage(map.get(r.fileId), {
-          fileId: r.fileId,
-          source: 'link_preview',
-          contextId: null,
-          contextLabel: null,
-          locked: false,
-          confidential: false,
-        }),
-      );
+    const conf = await this.resolveConfidentialSets(attRows, tx);
+    for (const rec of this.buildRecords(attRows, avatarRows, stickerRows, previewRows, conf)) {
+      map.set(rec.fileId, mergeStorageUsage(map.get(rec.fileId), rec));
     }
     return map;
   }
 
   async collectAll(): Promise<StorageFileUsageRecord[]> {
     const [attRows, avatarRows, stickerRows, previewRows] = await Promise.all([
+      // Без DISTINCT ON: все строки сводятся детерминированно в StorageUsageRegistry.collectAll
+      // с сохранением приоритета источников и объединением `confidential` по OR.
       this.prisma.$queryRaw<ChatAttachmentUsageRow[]>(Prisma.sql`
-        SELECT DISTINCT ON (ma.file_id)
-               ma.file_id AS "fileId", c.id AS "conversationId", c.type, c.title,
-               c.project_id AS "projectId", c.user_min AS "userMin", c.user_max AS "userMax"
+        SELECT ma.file_id AS "fileId", c.id AS "conversationId", c.type, c.title,
+               c.letter_id AS "letterId", c.task_id AS "taskId", c.project_id AS "projectId",
+               c.user_min AS "userMin", c.user_max AS "userMax"
         FROM message_attachments ma
         INNER JOIN messages m ON m.id = ma.message_id
         INNER JOIN conversations c ON c.id = m.conversation_id
@@ -180,49 +159,8 @@ export class ChatStorageUsageContributor implements StorageUsageContributor {
       `),
     ]);
 
-    const records: StorageFileUsageRecord[] = [];
-    for (const r of attRows) {
-      const { source, contextLabel } = classifyConversation(r);
-      records.push({
-        fileId: r.fileId,
-        source,
-        contextId: r.conversationId,
-        contextLabel,
-        locked: false,
-        confidential: false,
-      });
-    }
-    for (const r of avatarRows) {
-      records.push({
-        fileId: r.fileId,
-        source: 'avatar',
-        contextId: r.id,
-        contextLabel: r.title ?? 'Аватар беседы',
-        locked: false,
-        confidential: false,
-      });
-    }
-    for (const r of stickerRows) {
-      records.push({
-        fileId: r.fileId,
-        source: 'sticker',
-        contextId: r.packId,
-        contextLabel: r.title,
-        locked: false,
-        confidential: false,
-      });
-    }
-    for (const r of previewRows) {
-      records.push({
-        fileId: r.fileId,
-        source: 'link_preview',
-        contextId: null,
-        contextLabel: null,
-        locked: false,
-        confidential: false,
-      });
-    }
-    return records;
+    const conf = await this.resolveConfidentialSets(attRows);
+    return this.buildRecords(attRows, avatarRows, stickerRows, previewRows, conf);
   }
 
   /** Кандидаты уборки: брошенные загрузки (>48 ч) и просроченные картинки превью ссылок (#1238 F4/F5). */
@@ -258,5 +196,99 @@ export class ChatStorageUsageContributor implements StorageUsageContributor {
     }
     const previewFileIds = await this.linkPreviews.clearExpiredImageFileIds();
     return { fileIds: previewFileIds };
+  }
+
+  /** Батч-определение конфиденциальных писем, задач и секретных проектов (fail-closed). */
+  private async resolveConfidentialSets(
+    rows: readonly ChatAttachmentUsageRow[],
+    tx?: TransactionClient,
+  ): Promise<ConfidentialSets> {
+    const letterIds = [
+      ...new Set(rows.map((r) => r.letterId).filter((v): v is string => v !== null)),
+    ];
+    const taskIds = [...new Set(rows.map((r) => r.taskId).filter((v): v is string => v !== null))];
+    const projectIds = [
+      ...new Set(rows.map((r) => r.projectId).filter((v): v is string => v !== null)),
+    ];
+
+    const [letters, tasks, projectStates] = await Promise.all([
+      letterIds.length === 0
+        ? Promise.resolve(new Set<string>())
+        : this.letterChat
+          ? this.letterChat.textDeniedLetterIds(letterIds, tx)
+          : Promise.resolve(new Set(letterIds)),
+      taskIds.length === 0
+        ? Promise.resolve(new Set<string>())
+        : this.taskChat?.confidentialTaskIds
+          ? this.taskChat.confidentialTaskIds(taskIds, tx)
+          : Promise.resolve(new Set(taskIds)),
+      projectIds.length === 0
+        ? Promise.resolve(new Map<string, { visibility: 'open' | 'secret' }>())
+        : this.projectReader
+          ? this.projectReader.knowledgeStates(projectIds)
+          : Promise.resolve(null),
+    ]);
+
+    const projects = new Set<string>();
+    if (projectStates === null) {
+      for (const id of projectIds) projects.add(id);
+    } else {
+      for (const [id, st] of projectStates) {
+        if (st.visibility === 'secret') projects.add(id);
+      }
+    }
+    return { letters, tasks, projects };
+  }
+
+  private buildRecords(
+    attRows: readonly ChatAttachmentUsageRow[],
+    avatarRows: ReadonlyArray<{ fileId: string; id: string; title: string | null }>,
+    stickerRows: ReadonlyArray<{ fileId: string; packId: string; title: string }>,
+    previewRows: ReadonlyArray<{ fileId: string }>,
+    conf: ConfidentialSets,
+  ): StorageFileUsageRecord[] {
+    const records: StorageFileUsageRecord[] = [];
+    for (const r of attRows) {
+      const { source, contextLabel } = classifyConversation(r);
+      records.push({
+        fileId: r.fileId,
+        source,
+        contextId: r.conversationId,
+        contextLabel,
+        locked: false,
+        confidential: isAttachmentConfidential(r, conf),
+      });
+    }
+    for (const r of avatarRows) {
+      records.push({
+        fileId: r.fileId,
+        source: 'avatar',
+        contextId: r.id,
+        contextLabel: r.title ?? 'Аватар беседы',
+        locked: false,
+        confidential: false,
+      });
+    }
+    for (const r of stickerRows) {
+      records.push({
+        fileId: r.fileId,
+        source: 'sticker',
+        contextId: r.packId,
+        contextLabel: r.title,
+        locked: false,
+        confidential: false,
+      });
+    }
+    for (const r of previewRows) {
+      records.push({
+        fileId: r.fileId,
+        source: 'link_preview',
+        contextId: null,
+        contextLabel: null,
+        locked: false,
+        confidential: false,
+      });
+    }
+    return records;
   }
 }

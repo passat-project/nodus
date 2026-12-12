@@ -11,8 +11,9 @@ export const STORAGE_TRASH_RETENTION_DAYS = 30;
 
 /**
  * Репозиторий операций 30-дневной корзины и сжатия старых версий (#1238):
- * все мутации берут `ORDER BY id FOR UPDATE` на `file_objects` для сериализации
- * с `OfficeCallbackService.lockForSave`, фоновым OCR и ночным `TrashPurgeWorker`.
+ * все мутации берут `ORDER BY id FOR UPDATE` строго по корневым строкам
+ * (`derived_from IS NULL`), сериализуются с `OfficeCallbackService.lockForSave`,
+ * фоновым OCR и ночным `FilesTrashPurgeSweeper`.
  */
 @Injectable()
 export class FilesTrashRepository {
@@ -22,26 +23,44 @@ export class FilesTrashRepository {
   ) {}
 
   /**
-   * Мягко отправляет файлы и их дочерние дериваты (`derivedFrom`) в корзину,
-   * одновременно удаляя кэш текста/OCR (`file_text_pages`/`file_text_extracts`).
+   * Мягко отправляет корневые файлы и их дочерние дериваты (`derivedFrom`) в корзину,
+   * одновременно удаляя кэш текста/OCR. При передаче `beforeMutate` проверка замков/прав
+   * выполняется под тем же `FOR UPDATE`-замком (защита от TOCTOU).
    */
   async trashFiles(
     tx: TransactionClient,
     fileIds: readonly string[],
-    opts: { deletedBy: string | null; reason: StorageDeleteReason },
-  ): Promise<{ affectedIds: string[]; derivedIds: string[]; freedBytes: number }> {
+    opts: {
+      deletedBy: string | null;
+      reason: StorageDeleteReason;
+      beforeMutate?: (lockedIds: string[]) => Promise<void>;
+    },
+  ): Promise<{
+    affectedIds: string[];
+    derivedIds: string[];
+    allIds: string[];
+    freedBytes: number;
+  }> {
     const unique = [...new Set(fileIds)];
-    if (unique.length === 0) return { affectedIds: [], derivedIds: [], freedBytes: 0 };
+    if (unique.length === 0) {
+      return { affectedIds: [], derivedIds: [], allIds: [], freedBytes: 0 };
+    }
 
     const locked = await tx.$queryRaw<Array<{ id: string; size: number }>>(Prisma.sql`
       SELECT id, size FROM file_objects
-      WHERE id = ANY(${unique}::uuid[]) AND deleted_at IS NULL
+      WHERE id = ANY(${unique}::uuid[])
+        AND derived_from IS NULL
+        AND deleted_at IS NULL
       ORDER BY id
       FOR UPDATE
     `);
-    if (locked.length === 0) return { affectedIds: [], derivedIds: [], freedBytes: 0 };
+    if (locked.length === 0) {
+      return { affectedIds: [], derivedIds: [], allIds: [], freedBytes: 0 };
+    }
 
     const affectedIds = locked.map((r) => r.id);
+    if (opts.beforeMutate) await opts.beforeMutate(affectedIds);
+
     const derived = await tx.fileObject.findMany({
       where: { derivedFrom: { in: affectedIds }, deletedAt: null },
       select: { id: true, size: true },
@@ -52,11 +71,7 @@ export class FilesTrashRepository {
     const now = new Date();
     await tx.fileObject.updateMany({
       where: { id: { in: allIds }, deletedAt: null },
-      data: {
-        deletedAt: now,
-        deletedBy: opts.deletedBy,
-        deletedReason: opts.reason,
-      },
+      data: { deletedAt: now, deletedBy: opts.deletedBy, deletedReason: opts.reason },
     });
 
     // Стираем извлечённый текст и OCR под тем же FOR UPDATE-замком.
@@ -81,29 +96,34 @@ export class FilesTrashRepository {
     const freedBytes = Math.max(originalsBytes, versionsBytes) + derivBytes;
 
     this.filesRepo.invalidateMetaCache(allIds);
-    return { affectedIds, derivedIds, freedBytes };
+    return { affectedIds, derivedIds, allIds, freedBytes };
   }
 
   /**
-   * Восстанавливает файлы и их дочерние дериваты (`derivedFrom` — миниатюры
-   * изображений в чате) из 30-дневной корзины под `ORDER BY id FOR UPDATE`.
+   * Восстанавливает корневые файлы и их дочерние дериваты (`derivedFrom` — миниатюры)
+   * из 30-дневной корзины под `ORDER BY id FOR UPDATE`.
    */
   async restoreFiles(
     tx: TransactionClient,
     fileIds: readonly string[],
+    opts?: { beforeMutate?: (lockedIds: string[]) => Promise<void> },
   ): Promise<{ affectedIds: string[]; restoredBytes: number }> {
     const unique = [...new Set(fileIds)];
     if (unique.length === 0) return { affectedIds: [], restoredBytes: 0 };
 
     const locked = await tx.$queryRaw<Array<{ id: string; size: number }>>(Prisma.sql`
       SELECT id, size FROM file_objects
-      WHERE id = ANY(${unique}::uuid[]) AND deleted_at IS NOT NULL
+      WHERE id = ANY(${unique}::uuid[])
+        AND derived_from IS NULL
+        AND deleted_at IS NOT NULL
       ORDER BY id
       FOR UPDATE
     `);
     if (locked.length === 0) return { affectedIds: [], restoredBytes: 0 };
 
     const affectedIds = locked.map((r) => r.id);
+    if (opts?.beforeMutate) await opts.beforeMutate(affectedIds);
+
     const derived = await tx.fileObject.findMany({
       where: { derivedFrom: { in: affectedIds }, deletedAt: { not: null } },
       select: { id: true, size: true },
@@ -122,19 +142,23 @@ export class FilesTrashRepository {
   }
 
   /**
-   * Выбирает пачку просроченных файлов корзины старше `retentionDays` под
-   * `FOR UPDATE SKIP LOCKED` (защита от гонки с параллельным `restore`).
+   * Выбирает пачку просроченных корневых файлов корзины старше `retentionDays` под
+   * `FOR UPDATE SKIP LOCKED`, исключая уже пропущенные защищённые `skipIds`.
    */
   async lockExpiredTrashBatch(
     tx: TransactionClient,
     retentionDays = STORAGE_TRASH_RETENTION_DAYS,
     limit = 100,
+    skipIds: readonly string[] = [],
   ): Promise<string[]> {
+    const skipClause =
+      skipIds.length > 0 ? Prisma.sql`AND NOT (id = ANY(${skipIds}::uuid[]))` : Prisma.empty;
     const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
       SELECT id FROM file_objects
       WHERE deleted_at IS NOT NULL
         AND derived_from IS NULL
         AND deleted_at < NOW() - make_interval(days => ${retentionDays})
+        ${skipClause}
       ORDER BY id
       LIMIT ${limit}
       FOR UPDATE SKIP LOCKED
@@ -143,13 +167,21 @@ export class FilesTrashRepository {
   }
 
   /**
-   * Выбирает все корневые файлы корзины для ручного «Очистить корзину»
-   * (пачками по `limit` с `FOR UPDATE SKIP LOCKED`).
+   * Выбирает пачку корневых файлов корзины для ручного «Очистить корзину»
+   * под `FOR UPDATE SKIP LOCKED`, пропуская защищённые/конфиденциальные `skipIds`.
    */
-  async lockAllTrashBatch(tx: TransactionClient, limit = 200): Promise<string[]> {
+  async lockAllTrashBatch(
+    tx: TransactionClient,
+    limit = 200,
+    skipIds: readonly string[] = [],
+  ): Promise<string[]> {
+    const skipClause =
+      skipIds.length > 0 ? Prisma.sql`AND NOT (id = ANY(${skipIds}::uuid[]))` : Prisma.empty;
     const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
       SELECT id FROM file_objects
-      WHERE deleted_at IS NOT NULL AND derived_from IS NULL
+      WHERE deleted_at IS NOT NULL
+        AND derived_from IS NULL
+        ${skipClause}
       ORDER BY id
       LIMIT ${limit}
       FOR UPDATE SKIP LOCKED
@@ -158,33 +190,56 @@ export class FilesTrashRepository {
   }
 
   /**
-   * Собирает все ключи S3, байты и строки (оригиналы + версии + производные +
-   * `derivedFrom`) для физического удаления внутри транзакции.
+   * Собирает ключи S3, байты и строки (оригиналы + версии + производные + `derivedFrom`)
+   * и удаляет их внутри транзакции. `onlyTrashed: true` гарантирует, что активный или
+   * только что восстановленный файл не может быть уничтожен через эндпоинты корзины.
    */
   async collectAndDeleteInTx(
     tx: TransactionClient,
     fileIds: readonly string[],
-  ): Promise<{ keys: string[]; deletedIds: string[]; freedBytes: number }> {
+    opts?: {
+      onlyTrashed?: boolean;
+      onlyRoots?: boolean;
+      beforeMutate?: (lockedIds: string[]) => Promise<string[]>;
+    },
+  ): Promise<{
+    keys: string[];
+    deletedIds: string[];
+    allDeletedIds: string[];
+    freedBytes: number;
+  }> {
     const unique = [...new Set(fileIds)];
-    if (unique.length === 0) return { keys: [], deletedIds: [], freedBytes: 0 };
+    if (unique.length === 0) {
+      return { keys: [], deletedIds: [], allDeletedIds: [], freedBytes: 0 };
+    }
+
+    const onlyRoots = opts?.onlyRoots ?? true;
+    const rootClause = onlyRoots ? Prisma.sql`AND derived_from IS NULL` : Prisma.empty;
+    const trashedClause = opts?.onlyTrashed ? Prisma.sql`AND deleted_at IS NOT NULL` : Prisma.empty;
 
     const locked = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
       SELECT id FROM file_objects
       WHERE id = ANY(${unique}::uuid[])
+        ${rootClause}
+        ${trashedClause}
       ORDER BY id
       FOR UPDATE
     `);
-    const ids = locked.map((r) => r.id);
-    if (ids.length === 0) return { keys: [], deletedIds: [], freedBytes: 0 };
+    let ids = locked.map((r) => r.id);
+    if (ids.length === 0) {
+      return { keys: [], deletedIds: [], allDeletedIds: [], freedBytes: 0 };
+    }
+
+    if (opts?.beforeMutate) {
+      ids = await opts.beforeMutate(ids);
+      if (ids.length === 0) {
+        return { keys: [], deletedIds: [], allDeletedIds: [], freedBytes: 0 };
+      }
+    }
 
     const objects = await tx.fileObject.findMany({
       where: { id: { in: ids } },
-      select: {
-        id: true,
-        key: true,
-        size: true,
-        versions: { select: { key: true, size: true } },
-      },
+      select: { id: true, key: true, size: true, versions: { select: { key: true, size: true } } },
     });
     const [derivatives, derived] = await Promise.all([
       tx.fileDerivative.findMany({
@@ -204,7 +259,7 @@ export class FilesTrashRepository {
 
     const keys = new Set<string>();
     let freedBytes = 0;
-    for (const obj of objects) {
+    for (const obj of [...objects, ...derived]) {
       keys.add(obj.key);
       if (obj.versions.length > 0) {
         for (const v of obj.versions) {
@@ -219,29 +274,14 @@ export class FilesTrashRepository {
       if (d.key) keys.add(d.key);
       freedBytes += d.size;
     }
-    for (const child of derived) {
-      keys.add(child.key);
-      if (child.versions.length > 0) {
-        for (const v of child.versions) {
-          keys.add(v.key);
-          freedBytes += v.size;
-        }
-      } else {
-        freedBytes += child.size;
-      }
-    }
 
-    const allIds = [...ids, ...derived.map((c) => c.id)];
-    await tx.fileObject.deleteMany({ where: { id: { in: allIds } } });
-    this.filesRepo.invalidateMetaCache(allIds);
-    return { keys: [...keys], deletedIds: ids, freedBytes };
+    const allDeletedIds = [...ids, ...derived.map((c) => c.id)];
+    await tx.fileObject.deleteMany({ where: { id: { in: allDeletedIds } } });
+    this.filesRepo.invalidateMetaCache(allDeletedIds);
+    return { keys: [...keys], deletedIds: ids, allDeletedIds, freedBytes };
   }
 
-  /**
-   * Для старой аватарки находит корневой id: если `avatarFileId` является
-   * WebP-дериватом (`derivedFrom !== null`), возвращает id оригинала — тогда
-   * `trashFiles` мягко отправит в корзину и оригинал, и его WebP-миниатюру.
-   */
+  /** Возвращает корневой id для аватарки (если передан WebP-дериват — id его оригинала). */
   async resolveAvatarRootId(avatarFileId: string): Promise<string | null> {
     const row = await this.prisma.fileObject.findFirst({
       where: { id: avatarFileId, deletedAt: null },

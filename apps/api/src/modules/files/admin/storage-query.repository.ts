@@ -18,7 +18,11 @@ import {
 import { Prisma } from '../../../generated/prisma/client.js';
 import { STORAGE_TRASH_RETENTION_DAYS } from '../storage/files-trash.repository.js';
 import { classifyFileCategory, extractFileExtension } from './storage-category.util.js';
-import { fallbackStorageOwner, loadStorageOwners } from './storage-overview.repository.js';
+import {
+  fallbackStorageOwner,
+  loadStorageOwners,
+  parseSafeStorageCursor,
+} from './storage-owners.util.js';
 
 const DAY_MS = 86_400_000;
 
@@ -65,10 +69,14 @@ export class StorageQueryRepository {
         Prisma.sql`fo.created_at <= NOW() - make_interval(days => ${query.olderDays})`,
       );
     }
+    const dupConfJoin = canViewConfidential
+      ? Prisma.empty
+      : Prisma.sql`INNER JOIN file_usage_index fui2 ON fui2.file_id = fo2.id AND NOT fui2.confidential`;
     if (query.duplicatesOnly) {
       conditions.push(Prisma.sql`
         EXISTS (
           SELECT 1 FROM file_objects fo2
+          ${dupConfJoin}
           WHERE fo2.id <> fo.id
             AND fo2.deleted_at IS NULL
             AND fo2.derived_from IS NULL
@@ -97,7 +105,7 @@ export class StorageQueryRepository {
 
     const where = Prisma.join(conditions, ' AND ');
     const orderBy = fileOrderSql(query.sort);
-    const offset = query.cursor ? Math.max(0, Number.parseInt(query.cursor, 10) || 0) : 0;
+    const offset = parseSafeStorageCursor(query.cursor);
 
     const [totals, rows] = await Promise.all([
       this.prisma.$queryRaw<Array<{ cnt: bigint; sumBytes: bigint }>>(Prisma.sql`
@@ -135,6 +143,7 @@ export class StorageQueryRepository {
           fui.version_count AS "versionCount",
           EXISTS (
             SELECT 1 FROM file_objects fo2
+            ${dupConfJoin}
             WHERE fo2.id <> fo.id AND fo2.deleted_at IS NULL AND fo2.derived_from IS NULL
               AND fo2.size = fo.size AND lower(fo2.name) = lower(fo.name)
           ) AS "isDup"
@@ -191,7 +200,8 @@ export class StorageQueryRepository {
       Prisma.sql`fo.derived_from IS NULL`,
     ];
     if (!canViewConfidential) {
-      conditions.push(Prisma.sql`COALESCE(fui.confidential, false) = false`);
+      // Fail-closed: неиндексированный файл не раскрывается без права (предварительно доиндексируется).
+      conditions.push(Prisma.sql`fui.file_id IS NOT NULL AND NOT fui.confidential`);
     }
     if (query.reason) {
       conditions.push(Prisma.sql`fo.deleted_reason = ${query.reason}`);
@@ -202,7 +212,8 @@ export class StorageQueryRepository {
     }
 
     const where = Prisma.join(conditions, ' AND ');
-    const offset = query.cursor ? Math.max(0, Number.parseInt(query.cursor, 10) || 0) : 0;
+    const orderBy = trashOrderSql(query.sort);
+    const offset = parseSafeStorageCursor(query.cursor);
 
     const [totals, rows] = await Promise.all([
       this.prisma.$queryRaw<Array<{ cnt: bigint; sumBytes: bigint }>>(Prisma.sql`
@@ -238,7 +249,7 @@ export class StorageQueryRepository {
         FROM file_objects fo
         LEFT JOIN file_usage_index fui ON fui.file_id = fo.id
         WHERE ${where}
-        ORDER BY fo.deleted_at DESC, fo.id ASC
+        ORDER BY ${orderBy}
         LIMIT ${query.limit} OFFSET ${offset}
       `),
     ]);
@@ -295,5 +306,17 @@ function fileOrderSql(sort: StorageFilesQuery['sort']): Prisma.Sql {
     case 'totalBytes:desc':
     default:
       return Prisma.sql`fui.total_bytes DESC, fo.id ASC`;
+  }
+}
+
+function trashOrderSql(sort: StorageTrashQuery['sort']): Prisma.Sql {
+  switch (sort) {
+    case 'deletedAt:asc':
+      return Prisma.sql`fo.deleted_at ASC, fo.id ASC`;
+    case 'totalBytes:desc':
+      return Prisma.sql`COALESCE(fui.total_bytes, fo.size) DESC, fo.id ASC`;
+    case 'deletedAt:desc':
+    default:
+      return Prisma.sql`fo.deleted_at DESC, fo.id ASC`;
   }
 }

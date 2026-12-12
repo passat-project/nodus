@@ -9,7 +9,9 @@ import {
   type StorageFilesQuery,
   type StorageFilesResponse,
   type StorageMutationResult,
+  type StorageNotifyUserResponse,
   type StorageOverviewResponse,
+  type StorageReindexResponse,
   type StorageS3ScanResult,
   type StorageTrashQuery,
   type StorageTrashResponse,
@@ -17,7 +19,10 @@ import {
   type StorageUsersResponse,
 } from '@nodus/contracts';
 
-import { TransactionRunner } from '../../../core/database/transaction-runner.js';
+import {
+  TransactionRunner,
+  type TransactionClient,
+} from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { StorageUsageRegistry } from '../../../core/ports/storage-usage.registry.js';
@@ -39,8 +44,9 @@ const NOTIFY_KEY_PREFIX = 'nodus:storage:notify:';
 
 /**
  * Основной сервис вкладки «Настройки портала → Хранилище» (#1238):
- * - официальные письма (`LetterAttachment`) никогда не удаляются (`409 STORAGE_FILE_PROTECTED`);
- * - конфиденциальные письма скрыты от админа без `correspondence.view_confidential`;
+ * - официальные письма (`LetterAttachment`) никогда не удаляются (`409 STORAGE_FILE_PROTECTED`),
+ *   проверка выполняется внутри той же `FOR UPDATE`-транзакции (0% TOCTOU);
+ * - конфиденциальные файлы скрыты во всех срезах и защищены от мутаций без `correspondence.view_confidential`;
  * - уведомления сотруднику троттлятся (1 раз в 24 ч → `429 STORAGE_NOTIFY_RATE_LIMITED`).
  */
 @Injectable()
@@ -107,9 +113,9 @@ export class StorageAdminService {
     };
   }
 
-  async listUsers(query: StorageUsersQuery): Promise<StorageUsersResponse> {
+  async listUsers(query: StorageUsersQuery, actor: AuthUser): Promise<StorageUsersResponse> {
     await this.indexService.ensureIndexPopulated();
-    return this.overviewRepo.listUsers(query);
+    return this.overviewRepo.listUsers(query, this.canViewConfidential(actor));
   }
 
   async listFiles(query: StorageFilesQuery, actor: AuthUser): Promise<StorageFilesResponse> {
@@ -118,46 +124,100 @@ export class StorageAdminService {
   }
 
   async listTrash(query: StorageTrashQuery, actor: AuthUser): Promise<StorageTrashResponse> {
-    return this.queryRepo.listTrash(query, this.canViewConfidential(actor));
+    const canView = this.canViewConfidential(actor);
+    if (!canView) {
+      // Доиндексируем свежие файлы корзины до fail-closed фильтрации.
+      await this.indexService.indexUnindexedTrashFiles();
+    }
+    return this.queryRepo.listTrash(query, canView);
   }
 
-  /** Перемещение файлов в 30-дневную корзину с must-be-fresh проверкой замка и прав. */
+  /** Перемещение файлов в 30-дневную корзину с must-be-fresh проверкой под `FOR UPDATE`. */
   async trashFiles(fileIds: string[], actor: AuthUser): Promise<StorageMutationResult> {
-    await this.assertCanMutateFiles(fileIds, actor);
     const res = await this.storage.trash(fileIds, {
       deletedBy: actor.id,
       reason: 'admin_cleanup',
+      beforeMutate: (tx, lockedIds) => this.assertCanMutateFiles(lockedIds, actor, tx),
     });
     return { affectedCount: res.affectedCount, freedBytes: res.freedBytes };
   }
 
-  /** Восстановление файлов (и их `derivedFrom`-миниатюр) из 30-дневной корзины. */
+  /** Восстановление файлов из 30-дневной корзины с проверкой конфиденциальности под `FOR UPDATE`. */
   async restoreFiles(fileIds: string[], actor: AuthUser): Promise<StorageMutationResult> {
-    const res = await this.storage.restore(fileIds, actor.id);
+    const res = await this.storage.restore(fileIds, actor.id, {
+      beforeMutate: (tx, lockedIds) => this.assertCanViewConfidentialFiles(lockedIds, actor, tx),
+    });
     return { affectedCount: res.affectedCount, freedBytes: res.restoredBytes };
   }
 
-  /** Физическое удаление выбранных файлов из корзины (SILO + БД). */
+  /** Физическое удаление выбранных файлов из корзины (`onlyTrashed: true`, проверка под `FOR UPDATE`). */
   async purgeFiles(fileIds: string[], actor: AuthUser): Promise<StorageMutationResult> {
-    await this.assertCanMutateFiles(fileIds, actor);
-    const res = await this.storage.purgePermanently(fileIds, actor.id);
+    const res = await this.storage.purgePermanently(fileIds, actor.id, {
+      onlyTrashed: true,
+      beforeMutate: async (tx, lockedIds) => {
+        await this.assertCanMutateFiles(lockedIds, actor, tx);
+        return lockedIds;
+      },
+    });
     return { affectedCount: res.affectedCount, freedBytes: res.freedBytes };
   }
 
-  /** Полная очистка всей 30-дневной корзины пачками для немедленного освобождения SSD. */
+  /**
+   * Полная очистка всей 30-дневной корзины пачками в единой транзакции на батч:
+   * держит `FOR UPDATE SKIP LOCKED` до удаления (исключает гонку с `restore`),
+   * пропускает официальные письма и недоступные конфиденциальные файлы через `skippedIds`.
+   */
   async emptyTrash(actor: AuthUser): Promise<StorageMutationResult> {
+    const canViewConf = this.canViewConfidential(actor);
     let affectedCount = 0;
     let freedBytes = 0;
+    const skippedIds: string[] = [];
+
     for (let i = 0; i < 50; i++) {
-      const batch = await this.txRunner.run((tx) => this.trashRepo.lockAllTrashBatch(tx, 200));
-      if (batch.length === 0) break;
-      const usages = await this.usageRegistry.inspectFileIds(batch);
-      const safeIds = batch.filter((id) => !usages.get(id)?.locked);
-      if (safeIds.length === 0) break;
-      const res = await this.storage.purgePermanently(safeIds, actor.id);
-      affectedCount += res.affectedCount;
-      freedBytes += res.freedBytes;
-      if (batch.length < 200) break;
+      const batchResult = await this.txRunner.run(async (tx) => {
+        const batch = await this.trashRepo.lockAllTrashBatch(tx, 200, skippedIds);
+        if (batch.length === 0) return null;
+
+        const usages = await this.usageRegistry.inspectFileIds(batch, tx);
+        const safeIds: string[] = [];
+        for (const id of batch) {
+          const rec = usages.get(id);
+          if (rec?.locked || (rec?.confidential && !canViewConf)) {
+            skippedIds.push(id);
+          } else {
+            safeIds.push(id);
+          }
+        }
+        if (safeIds.length === 0) {
+          return { keys: [], deletedIds: [], freedBytes: 0, fetched: batch.length };
+        }
+
+        const collected = await this.trashRepo.collectAndDeleteInTx(tx, safeIds, {
+          onlyTrashed: true,
+          onlyRoots: true,
+        });
+        if (collected.deletedIds.length > 0) {
+          await this.eventBus.emit(
+            tx,
+            FILE_EVENTS.PURGED,
+            { fileIds: collected.deletedIds, purgedBy: actor.id },
+            { actorId: actor.id, aggregateType: 'file', aggregateId: collected.deletedIds[0] },
+          );
+          await this.eventBus.emit(
+            tx,
+            FILE_EVENTS.TEXT_PURGED,
+            { fileIds: collected.allDeletedIds },
+            { actorId: actor.id, aggregateType: 'file', aggregateId: collected.deletedIds[0] },
+          );
+        }
+        return { ...collected, fetched: batch.length };
+      });
+
+      if (!batchResult) break;
+      await this.storage.removeKeysBestEffort(batchResult.keys);
+      affectedCount += batchResult.deletedIds.length;
+      freedBytes += batchResult.freedBytes;
+      if (batchResult.fetched < 200) break;
     }
     return { affectedCount, freedBytes };
   }
@@ -186,7 +246,7 @@ export class StorageAdminService {
     return this.cleanupService.purgeS3Orphans();
   }
 
-  reindex(): Promise<{ indexedCount: number; indexedAt: string }> {
+  reindex(): Promise<StorageReindexResponse> {
     return this.indexService.reindexAll();
   }
 
@@ -195,7 +255,7 @@ export class StorageAdminService {
     userId: string,
     note: string | undefined,
     actor: AuthUser,
-  ): Promise<{ sent: true }> {
+  ): Promise<StorageNotifyUserResponse> {
     const refs = await this.userProfiles.findRefs([userId]);
     if (refs.length === 0) throw DomainException.notFound('User not found');
 
@@ -223,8 +283,7 @@ export class StorageAdminService {
       this.notifyMemoryThrottle.set(userId, Date.now());
     }
 
-    const userStats = await this.overviewRepo.listUsers({ limit: 100, sort: 'totalBytes:desc' });
-    const row = userStats.items.find((u) => u.userId === userId);
+    const totals = await this.overviewRepo.readUserTotals(userId);
     await this.txRunner.run(async (tx) => {
       await this.eventBus.emit(
         tx,
@@ -232,8 +291,8 @@ export class StorageAdminService {
         {
           targetUserId: userId,
           actorId: actor.id,
-          usedBytes: row?.totalBytes ?? 0,
-          directBytes: row?.directBytes ?? 0,
+          usedBytes: totals.totalBytes,
+          directBytes: totals.directBytes,
           note: note?.trim() || undefined,
         },
         { actorId: actor.id, aggregateType: 'user', aggregateId: userId },
@@ -242,9 +301,13 @@ export class StorageAdminService {
     return { sent: true };
   }
 
-  /** Must-be-fresh проверка защиты официальных писем (409) и конфиденциальности (403). */
-  private async assertCanMutateFiles(fileIds: readonly string[], actor: AuthUser): Promise<void> {
-    const usages = await this.usageRegistry.inspectFileIds(fileIds);
+  /** Must-be-fresh проверка защиты официальных писем (409) и конфиденциальности (403) внутри `tx`. */
+  private async assertCanMutateFiles(
+    fileIds: readonly string[],
+    actor: AuthUser,
+    tx?: TransactionClient,
+  ): Promise<void> {
+    const usages = await this.usageRegistry.inspectFileIds(fileIds, tx);
     const protectedIds: string[] = [];
     for (const [id, rec] of usages) {
       if (rec.locked) protectedIds.push(id);
@@ -259,6 +322,21 @@ export class StorageAdminService {
         { protectedIds },
         409,
       );
+    }
+  }
+
+  /** Проверка права `correspondence.view_confidential` при восстановлении из корзины. */
+  private async assertCanViewConfidentialFiles(
+    fileIds: readonly string[],
+    actor: AuthUser,
+    tx?: TransactionClient,
+  ): Promise<void> {
+    if (this.canViewConfidential(actor)) return;
+    const usages = await this.usageRegistry.inspectFileIds(fileIds, tx);
+    for (const rec of usages.values()) {
+      if (rec.confidential) {
+        throw DomainException.forbidden('Confidential files cannot be modified');
+      }
     }
   }
 }

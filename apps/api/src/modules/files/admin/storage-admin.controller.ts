@@ -1,12 +1,21 @@
 import { Body, Controller, Get, Header, HttpCode, Post, Query } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   Permission,
+  storageCleanupSummarySchema,
   storageFileIdsBodySchema,
   storageFilesQuerySchema,
+  storageFilesResponseSchema,
+  storageMutationResultSchema,
   storageNotifyUserBodySchema,
+  storageNotifyUserResponseSchema,
+  storageOverviewResponseSchema,
+  storageReindexResponseSchema,
+  storageS3ScanResultSchema,
   storageTrashQuerySchema,
+  storageTrashResponseSchema,
   storageUsersQuerySchema,
+  storageUsersResponseSchema,
   type AuthUser,
   type StorageCleanupSummary,
   type StorageFileIdsBody,
@@ -14,7 +23,9 @@ import {
   type StorageFilesResponse,
   type StorageMutationResult,
   type StorageNotifyUserBody,
+  type StorageNotifyUserResponse,
   type StorageOverviewResponse,
+  type StorageReindexResponse,
   type StorageS3ScanResult,
   type StorageTrashQuery,
   type StorageTrashResponse,
@@ -26,13 +37,14 @@ import { Audit } from '../../../core/decorators/audit.decorator.js';
 import { GetUser } from '../../../core/decorators/get-user.decorator.js';
 import { RequirePermissions } from '../../../core/decorators/require-permissions.decorator.js';
 import { ApiErrors } from '../../../core/openapi/api-errors.decorator.js';
+import { ApiIdempotencyKey } from '../../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../../core/pipes/zod-validation.pipe.js';
 import { StorageAdminService } from './storage-admin.service.js';
 
 /**
  * Админ-контроллер вкладки «Настройки портала → Хранилище» (`/api/v1/admin/storage/*`, #1238):
  * все 16 маршрутов закрыты правом `portal.settings.manage` (I8), без фичефлага (ядро, I10),
- * с `Cache-Control: no-store` и аудитом всех мутирующих операций.
+ * с полными OpenAPI-схемами (I2), `Cache-Control: no-store` на GET и аудитом всех POST-мутаций.
  */
 @ApiTags('storage-admin')
 @ApiBearerAuth()
@@ -44,6 +56,7 @@ export class StorageAdminController {
   @Get('overview')
   @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Сводка диска сервера, SILO, БД PostgreSQL, бэкапа и графиков' })
+  @ApiOkResponse({ standardSchema: storageOverviewResponseSchema })
   @ApiErrors(401, 403)
   overview(): Promise<StorageOverviewResponse> {
     return this.service.overview();
@@ -52,19 +65,30 @@ export class StorageAdminController {
   @Get('users')
   @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Объём файлового хранилища по сотрудникам' })
+  @ApiOkResponse({ standardSchema: storageUsersResponseSchema })
   @ApiErrors(400, 401, 403)
   users(
-    @Query(new ZodValidationPipe(storageUsersQuerySchema)) query: StorageUsersQuery,
+    @Query({
+      schema: storageUsersQuerySchema,
+      pipes: [new ZodValidationPipe(storageUsersQuerySchema)],
+    })
+    query: StorageUsersQuery,
+    @GetUser() actor: AuthUser,
   ): Promise<StorageUsersResponse> {
-    return this.service.listUsers(query);
+    return this.service.listUsers(query, actor);
   }
 
   @Get('files')
   @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Реестр активных файлов (только метаданные, без ссылок скачивания)' })
+  @ApiOkResponse({ standardSchema: storageFilesResponseSchema })
   @ApiErrors(400, 401, 403)
   files(
-    @Query(new ZodValidationPipe(storageFilesQuerySchema)) query: StorageFilesQuery,
+    @Query({
+      schema: storageFilesQuerySchema,
+      pipes: [new ZodValidationPipe(storageFilesQuerySchema)],
+    })
+    query: StorageFilesQuery,
     @GetUser() actor: AuthUser,
   ): Promise<StorageFilesResponse> {
     return this.service.listFiles(query, actor);
@@ -74,9 +98,15 @@ export class StorageAdminController {
   @HttpCode(200)
   @Audit({ action: 'storage.files.trash', entity: 'storage' })
   @ApiOperation({ summary: 'Переместить выбранные файлы в 30-дневную корзину' })
+  @ApiOkResponse({ standardSchema: storageMutationResultSchema })
   @ApiErrors(400, 401, 403, 409)
+  @ApiIdempotencyKey()
   trashFiles(
-    @Body(new ZodValidationPipe(storageFileIdsBodySchema)) body: StorageFileIdsBody,
+    @Body({
+      schema: storageFileIdsBodySchema,
+      pipes: [new ZodValidationPipe(storageFileIdsBodySchema)],
+    })
+    body: StorageFileIdsBody,
     @GetUser() actor: AuthUser,
   ): Promise<StorageMutationResult> {
     return this.service.trashFiles(body.ids, actor);
@@ -85,9 +115,14 @@ export class StorageAdminController {
   @Get('trash')
   @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Список файлов в 30-дневной корзине' })
+  @ApiOkResponse({ standardSchema: storageTrashResponseSchema })
   @ApiErrors(400, 401, 403)
   trash(
-    @Query(new ZodValidationPipe(storageTrashQuerySchema)) query: StorageTrashQuery,
+    @Query({
+      schema: storageTrashQuerySchema,
+      pipes: [new ZodValidationPipe(storageTrashQuerySchema)],
+    })
+    query: StorageTrashQuery,
     @GetUser() actor: AuthUser,
   ): Promise<StorageTrashResponse> {
     return this.service.listTrash(query, actor);
@@ -97,9 +132,15 @@ export class StorageAdminController {
   @HttpCode(200)
   @Audit({ action: 'storage.trash.restore', entity: 'storage' })
   @ApiOperation({ summary: 'Восстановить файлы из 30-дневной корзины' })
+  @ApiOkResponse({ standardSchema: storageMutationResultSchema })
   @ApiErrors(400, 401, 403)
+  @ApiIdempotencyKey()
   restoreTrash(
-    @Body(new ZodValidationPipe(storageFileIdsBodySchema)) body: StorageFileIdsBody,
+    @Body({
+      schema: storageFileIdsBodySchema,
+      pipes: [new ZodValidationPipe(storageFileIdsBodySchema)],
+    })
+    body: StorageFileIdsBody,
     @GetUser() actor: AuthUser,
   ): Promise<StorageMutationResult> {
     return this.service.restoreFiles(body.ids, actor);
@@ -109,9 +150,15 @@ export class StorageAdminController {
   @HttpCode(200)
   @Audit({ action: 'storage.trash.purge', entity: 'storage' })
   @ApiOperation({ summary: 'Физически удалить выбранные файлы из корзины (SILO + БД)' })
+  @ApiOkResponse({ standardSchema: storageMutationResultSchema })
   @ApiErrors(400, 401, 403, 409)
+  @ApiIdempotencyKey()
   purgeTrash(
-    @Body(new ZodValidationPipe(storageFileIdsBodySchema)) body: StorageFileIdsBody,
+    @Body({
+      schema: storageFileIdsBodySchema,
+      pipes: [new ZodValidationPipe(storageFileIdsBodySchema)],
+    })
+    body: StorageFileIdsBody,
     @GetUser() actor: AuthUser,
   ): Promise<StorageMutationResult> {
     return this.service.purgeFiles(body.ids, actor);
@@ -121,7 +168,9 @@ export class StorageAdminController {
   @HttpCode(200)
   @Audit({ action: 'storage.trash.empty', entity: 'storage' })
   @ApiOperation({ summary: 'Очистить всю 30-дневную корзину и освободить диск' })
+  @ApiOkResponse({ standardSchema: storageMutationResultSchema })
   @ApiErrors(401, 403)
+  @ApiIdempotencyKey()
   emptyTrash(@GetUser() actor: AuthUser): Promise<StorageMutationResult> {
     return this.service.emptyTrash(actor);
   }
@@ -129,6 +178,7 @@ export class StorageAdminController {
   @Get('cleanup/summary')
   @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Сводка 4 сценариев безопасной уборки' })
+  @ApiOkResponse({ standardSchema: storageCleanupSummarySchema })
   @ApiErrors(401, 403)
   cleanupSummary(): Promise<StorageCleanupSummary> {
     return this.service.cleanupSummary();
@@ -138,7 +188,9 @@ export class StorageAdminController {
   @HttpCode(200)
   @Audit({ action: 'storage.cleanup.prune_versions', entity: 'storage' })
   @ApiOperation({ summary: 'Удалить промежуточные версии ONLYOFFICE, оставив текущие' })
+  @ApiOkResponse({ standardSchema: storageMutationResultSchema })
   @ApiErrors(401, 403)
+  @ApiIdempotencyKey()
   pruneVersions(): Promise<StorageMutationResult> {
     return this.service.pruneOldVersions();
   }
@@ -147,7 +199,9 @@ export class StorageAdminController {
   @HttpCode(200)
   @Audit({ action: 'storage.cleanup.unclaimed_and_exports', entity: 'storage' })
   @ApiOperation({ summary: 'Удалить брошенные загрузки чата (>48 ч) и старые выгрузки CSV' })
+  @ApiOkResponse({ standardSchema: storageMutationResultSchema })
   @ApiErrors(401, 403)
+  @ApiIdempotencyKey()
   cleanupUnclaimed(@GetUser() actor: AuthUser): Promise<StorageMutationResult> {
     return this.service.cleanupUnclaimedAndExports(actor);
   }
@@ -156,7 +210,9 @@ export class StorageAdminController {
   @HttpCode(200)
   @Audit({ action: 'storage.cleanup.stale_avatars_and_previews', entity: 'storage' })
   @ApiOperation({ summary: 'Удалить просроченный кэш картинок превью ссылок и старые аватары' })
+  @ApiOkResponse({ standardSchema: storageMutationResultSchema })
   @ApiErrors(401, 403)
+  @ApiIdempotencyKey()
   cleanupStale(@GetUser() actor: AuthUser): Promise<StorageMutationResult> {
     return this.service.cleanupStaleAvatarsAndPreviews(actor);
   }
@@ -165,7 +221,9 @@ export class StorageAdminController {
   @HttpCode(200)
   @Audit({ action: 'storage.cleanup.s3_scan', entity: 'storage' })
   @ApiOperation({ summary: 'Шаг 1 сверки физического бакета SILO: поиск объектов-сирот' })
+  @ApiOkResponse({ standardSchema: storageS3ScanResultSchema })
   @ApiErrors(401, 403, 409)
+  @ApiIdempotencyKey()
   scanS3(): Promise<StorageS3ScanResult> {
     return this.service.scanS3Orphans();
   }
@@ -174,7 +232,9 @@ export class StorageAdminController {
   @HttpCode(200)
   @Audit({ action: 'storage.cleanup.s3_orphans', entity: 'storage' })
   @ApiOperation({ summary: 'Шаг 2 сверки SILO: удаление подтверждённых объектов-сирот' })
-  @ApiErrors(401, 403)
+  @ApiOkResponse({ standardSchema: storageMutationResultSchema })
+  @ApiErrors(401, 403, 409)
+  @ApiIdempotencyKey()
   purgeS3Orphans(): Promise<StorageMutationResult> {
     return this.service.purgeS3Orphans();
   }
@@ -183,8 +243,10 @@ export class StorageAdminController {
   @HttpCode(200)
   @Audit({ action: 'storage.reindex', entity: 'storage' })
   @ApiOperation({ summary: 'Ручная пересборка индекса принадлежности файлов' })
+  @ApiOkResponse({ standardSchema: storageReindexResponseSchema })
   @ApiErrors(401, 403, 409)
-  reindex(): Promise<{ indexedCount: number; indexedAt: string }> {
+  @ApiIdempotencyKey()
+  reindex(): Promise<StorageReindexResponse> {
     return this.service.reindex();
   }
 
@@ -192,11 +254,17 @@ export class StorageAdminController {
   @HttpCode(200)
   @Audit({ action: 'storage.notify_user', entity: 'storage' })
   @ApiOperation({ summary: 'Отправить мягкое уведомление сотруднику о крупном объёме файлов' })
+  @ApiOkResponse({ standardSchema: storageNotifyUserResponseSchema })
   @ApiErrors(400, 401, 403, 404, 429)
+  @ApiIdempotencyKey()
   notifyUser(
-    @Body(new ZodValidationPipe(storageNotifyUserBodySchema)) body: StorageNotifyUserBody,
+    @Body({
+      schema: storageNotifyUserBodySchema,
+      pipes: [new ZodValidationPipe(storageNotifyUserBodySchema)],
+    })
+    body: StorageNotifyUserBody,
     @GetUser() actor: AuthUser,
-  ): Promise<{ sent: true }> {
+  ): Promise<StorageNotifyUserResponse> {
     return this.service.notifyUser(body.userId, body.note, actor);
   }
 }
