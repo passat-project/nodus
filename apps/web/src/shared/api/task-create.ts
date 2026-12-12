@@ -3,6 +3,7 @@ import type { CreateTaskBody, TaskListItem } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
 import { withEmptyNumberConfirm } from '../custom-fields/number-confirm.js';
+import { invalidateParentTaskGates } from './task-invalidate.js';
 import { tasksKeys } from './tasks-keys.js';
 import { userRelationsKeys } from './user-relations.js';
 
@@ -29,10 +30,10 @@ export function useCreateTask() {
       // `['tasks','assignee',<id>]` не входил в ветку журнала — созданная из
       // карточки задачи не появлялась в журнале и счётчике до перезахода.
       void queryClient.invalidateQueries({ queryKey: userRelationsKeys.tasksAll() });
-      // Подзадача из быстрого входа (#432): карточка родителя показывает
-      // новую строку сразу после ответа.
+      // Подзадача из быстрого входа (#432, #1441): карточка, гейты и колонка
+      // родителя обновляются сразу после ответа.
       if (body.parentId) {
-        void queryClient.invalidateQueries({ queryKey: tasksKeys.detail(body.parentId) });
+        invalidateParentTaskGates(queryClient, body.parentId);
       }
     },
   });

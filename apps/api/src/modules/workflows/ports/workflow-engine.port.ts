@@ -2,6 +2,7 @@ import type {
   ProcessCategory,
   ProcessType,
   TransitionFormInput,
+  TransitionWindowAccess,
   WorkflowAction,
   WorkflowTransition,
 } from '@nodus/contracts';
@@ -80,6 +81,10 @@ export interface WorkflowEnginePort {
         pressTransitionIds: ReadonlySet<string>;
         /** Сводка открытого раунда коллективной кнопки текущей стадии (#1360). */
         activePress?: WorkflowActivePress | null;
+        /** Права актора на заполнение разделов окна перехода (#1441). */
+        windowAccess?: TransitionWindowAccess;
+        /** Стадия последнего завершённого раунда сбора — возврат открывает окно `pressReturn` (#1441). */
+        completedPressStageId?: string | null;
       }
     >
   >;

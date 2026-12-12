@@ -42,7 +42,6 @@ export const REQUIRABLE_FIELDS: readonly WorkflowRequirableField[] = [
   'deadline',
   'assignee',
   'plannedMinutes',
-  'result',
 ];
 
 export function rolesOf(rules: Rules): Set<WorkflowActorRole> {

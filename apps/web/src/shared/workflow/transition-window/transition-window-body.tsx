@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import type { EffectiveSection, WorkflowTransition } from '@nodus/contracts';
+import type { EffectiveSection, WorkflowTransition, WorkflowValidatorDto } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { DialogDescription, DialogHeader, DialogTitle } from '@nodus/ui/components/dialog';
@@ -62,17 +62,75 @@ export function TransitionWindowHeader({
   );
 }
 
+/** Собирает множество обязательных ключей полей из валидаторов перехода (#1441). */
+function requiredFieldKeysOf(
+  validators: readonly WorkflowValidatorDto[] | undefined,
+  variant: 'transition' | 'press',
+): ReadonlySet<string> {
+  const keys = new Set<string>();
+  if (variant !== 'transition' || !validators) return keys;
+  for (const validator of validators) {
+    if (validator.kind === 'fields_required') {
+      for (const field of validator.fields) keys.add(field);
+    }
+  }
+  return keys;
+}
+
+/** Определяет, обязательна ли секция окна для заполнения — рисует звёздочку `*` у заголовка (#1441). */
+function isSectionRequired(
+  section: EffectiveSection,
+  validators: readonly WorkflowValidatorDto[],
+  variant: 'transition' | 'press',
+  spentMinutes: number,
+): boolean {
+  switch (section.kind) {
+    case 'comment':
+    case 'result_messages':
+      return section.required;
+    case 'registration':
+    case 'delivery_mail':
+    case 'delivery_other':
+    case 'confirm_actor':
+      return true;
+    case 'result':
+      return variant === 'transition' && validators.some((v) => v.kind === 'result_present');
+    case 'result_files':
+      return variant === 'transition' && validators.some((v) => v.kind === 'result_files');
+    case 'time':
+      return (
+        variant === 'transition' &&
+        spentMinutes <= 0 &&
+        validators.some((v) => v.kind === 'time_logged')
+      );
+    default:
+      return false;
+  }
+}
+
 /** Собирает API разделов окна перехода из черновика и метаданных перехода. */
 export function buildWindowSectionApi(params: {
   context: TransitionWindowContext | null;
   draftState: ReturnType<typeof useWindowDraft>;
   sections: readonly EffectiveSection[];
   mode: 'live' | 'preview';
+  variant?: 'transition' | 'press';
   submitting?: boolean;
   renderSection?: RenderWindowSection;
-  transition: Pick<WorkflowTransition, 'form' | 'name'>;
+  transition: Pick<WorkflowTransition, 'form' | 'name'> & {
+    validators?: WorkflowTransition['validators'];
+  };
 }): WindowSectionApi | null {
-  const { context, draftState, sections, mode, submitting, renderSection, transition } = params;
+  const {
+    context,
+    draftState,
+    sections,
+    mode,
+    variant = 'transition',
+    submitting,
+    renderSection,
+    transition,
+  } = params;
   if (!context) return null;
   const { draft } = draftState;
   return {
@@ -98,6 +156,7 @@ export function buildWindowSectionApi(params: {
     setProjectCompositionMeta: draftState.setProjectCompositionMeta,
     renderSection: mode === 'live' ? renderSection : undefined,
     lockKeys: transition.form?.enabled ? (transition.form.locks ?? []).map((lock) => lock.key) : [],
+    requiredFieldKeys: requiredFieldKeysOf(transition.validators, variant),
     transitionName: transition.name,
   };
 }
@@ -117,6 +176,7 @@ export function TransitionWindowBody({
   setPressReturnUserIds,
   api,
   items,
+  validators = [],
   error,
 }: {
   safePageIndex: number;
@@ -132,6 +192,8 @@ export function TransitionWindowBody({
   setPressReturnUserIds: (next: string[]) => void;
   api: WindowSectionApi | null;
   items: readonly EffectiveSection[];
+  /** Валидаторы перехода — определяют звёздочку `*` у обязательных секций (#1441). */
+  validators?: readonly WorkflowValidatorDto[];
   error?: TransitionWindowError | null;
 }) {
   return (
@@ -160,15 +222,35 @@ export function TransitionWindowBody({
 
       {api ? (
         <div className="flex flex-col gap-4">
-          {items.map((section, idx) => (
-            <section key={`${section.kind}:${idx}`} className="flex flex-col gap-1.5">
-              {section.kind === 'fields' ? null : <NodeLabel label={sectionTitle(section)} />}
-              {'hint' in section && section.hint ? (
-                <p className="text-xs break-words text-muted-foreground">{section.hint}</p>
-              ) : null}
-              <WindowSection section={section} api={api} />
-            </section>
-          ))}
+          {items.map((section, idx) => {
+            const required = isSectionRequired(
+              section,
+              validators,
+              variant,
+              effectiveContext?.spentMinutes ?? 0,
+            );
+            return (
+              <section key={`${section.kind}:${idx}`} className="flex flex-col gap-1.5">
+                {section.kind === 'fields' ? null : (
+                  <div className="flex min-w-0 items-center gap-1">
+                    <NodeLabel label={sectionTitle(section)} className="min-w-0" />
+                    {required ? (
+                      <>
+                        <span aria-hidden className="text-label leading-none text-danger">
+                          *
+                        </span>
+                        <span className="sr-only">{ui.taskCreate.requiredMark}</span>
+                      </>
+                    ) : null}
+                  </div>
+                )}
+                {'hint' in section && section.hint ? (
+                  <p className="text-xs break-words text-muted-foreground">{section.hint}</p>
+                ) : null}
+                <WindowSection section={section} api={api} />
+              </section>
+            );
+          })}
         </div>
       ) : null}
 

@@ -12,6 +12,7 @@ import {
 import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@nodus/ui/components/dialog';
 
+import { useTaskConversation } from '../../../shared/chat/chat-queries.js';
 import {
   TransitionWindow,
   type TransitionWindowError,
@@ -84,6 +85,72 @@ interface KanbanActionOverlaysProps {
   onOverrideBlocked: (vars: { override?: boolean; reason?: string }) => void;
   onCancelTargetPicker: () => void;
   onPickTargetStage: (picked: TargetPickerState, stageId: string) => void;
+  /** Открыть карточку задачи/подзадачи при клике на блокер в окне или диалоге (#1441). */
+  onOpenTask?: (taskId: string) => void;
+}
+
+/** Внутренняя обёртка окна перехода канбана: подгружает реальный `conversationId` задачи
+ *  для разделов «Файлы итога» и «Сообщения из чата» (#1441). */
+function KanbanTransitionWindowOverlay({
+  windowState,
+  windowSubmitting,
+  windowError,
+  definitions,
+  onCloseWindow,
+  onSubmitWindow,
+  onOpenTask,
+}: {
+  windowState: PendingWindowState;
+  windowSubmitting: boolean;
+  windowError: TransitionWindowError | null;
+  definitions: readonly CustomFieldDefinition[];
+  onCloseWindow: () => void;
+  onSubmitWindow: (body: ExecuteTransitionBody | ExecuteActionBody) => void;
+  onOpenTask?: (taskId: string) => void;
+}) {
+  const { data: conversation } = useTaskConversation(windowState.task.id);
+  const openCurrentTask = onOpenTask
+    ? () => {
+        onCloseWindow();
+        onOpenTask(windowState.task.id);
+      }
+    : undefined;
+
+  return (
+    <TransitionWindow
+      open
+      mode="live"
+      transition={
+        windowState.kind === 'transition'
+          ? windowState.transition
+          : actionWindowSource(windowState.action)
+      }
+      context={windowContextOf(
+        windowState.task,
+        conversation?.id ?? null,
+        definitions,
+        windowState.kind === 'transition' ? windowState.transition.toStageId : undefined,
+      )}
+      submitting={windowSubmitting}
+      error={windowError}
+      onCancel={onCloseWindow}
+      onSubmit={(body, override) => onSubmitWindow({ ...body, ...(override ?? {}) })}
+      onOpenChecklist={openCurrentTask}
+      onOpenSubtasks={openCurrentTask}
+      gate={{
+        task: windowState.task,
+        definitions,
+        ...(onOpenTask
+          ? {
+              onOpenSubtask: (id: string) => {
+                onCloseWindow();
+                onOpenTask(id);
+              },
+            }
+          : {}),
+      }}
+    />
+  );
 }
 
 /**
@@ -106,29 +173,19 @@ export function KanbanActionOverlays({
   onOverrideBlocked,
   onCancelTargetPicker,
   onPickTargetStage,
+  onOpenTask,
 }: KanbanActionOverlaysProps) {
   return (
     <>
       {windowState ? (
-        <TransitionWindow
-          open
-          mode="live"
-          transition={
-            windowState.kind === 'transition'
-              ? windowState.transition
-              : actionWindowSource(windowState.action)
-          }
-          context={windowContextOf(
-            windowState.task,
-            null,
-            definitions,
-            windowState.kind === 'transition' ? windowState.transition.toStageId : undefined,
-          )}
-          submitting={windowSubmitting}
-          error={windowError}
-          onCancel={onCloseWindow}
-          onSubmit={(body, override) => onSubmitWindow({ ...body, ...(override ?? {}) })}
-          gate={{ task: windowState.task, definitions }}
+        <KanbanTransitionWindowOverlay
+          windowState={windowState}
+          windowSubmitting={windowSubmitting}
+          windowError={windowError}
+          definitions={definitions}
+          onCloseWindow={onCloseWindow}
+          onSubmitWindow={onSubmitWindow}
+          onOpenTask={onOpenTask}
         />
       ) : null}
 
@@ -138,7 +195,18 @@ export function KanbanActionOverlays({
           onClose={onCloseBlockedDialog}
           onExecute={(vars) => onOverrideBlocked(vars)}
           executing={blockedSubmitting}
-          gate={{ task: blockedDialog.task, definitions }}
+          gate={{
+            task: blockedDialog.task,
+            definitions,
+            ...(onOpenTask
+              ? {
+                  onOpenSubtask: (id: string) => {
+                    onCloseBlockedDialog();
+                    onOpenTask(id);
+                  },
+                }
+              : {}),
+          }}
         />
       ) : null}
 

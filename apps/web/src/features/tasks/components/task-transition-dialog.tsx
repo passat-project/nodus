@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { TaskDetail, WorkflowTransition } from '@nodus/contracts';
 import { effectiveWindowSections, isReviewState, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -215,6 +215,11 @@ export function TransitionDialog({
   gate: GateDetailsHost;
 }) {
   const [reason, setReason] = useState('');
+  const transitionId = transition?.id ?? null;
+  // Сбрасываем текст причины при закрытии/успешном обходе или смене перехода (#1441).
+  useEffect(() => {
+    setReason('');
+  }, [transitionId]);
   const reasons = transition?.blockedBy ?? [];
   const allowReview =
     transition?.validators.find((validator) => validator.kind === 'no_open_subtasks')
@@ -248,7 +253,7 @@ export function TransitionDialog({
             {transition?.name} — {ui.tasks.transitionBlocked.toLowerCase()}
           </DialogTitle>
           <DialogDescription>
-            {windowHelpful ? ui.tasks.window.overrideSection : ui.tasks.transitionBlockedHint}
+            {windowHelpful ? ui.tasks.window.blockedWithWindowHint : ui.tasks.transitionBlockedHint}
           </DialogDescription>
         </DialogHeader>
         <TransitionGateDetails reasons={reasons} gate={gate} allowReview={allowReview} />
@@ -268,7 +273,7 @@ export function TransitionDialog({
           </Button>
           {transition?.canOverride ? (
             <Button
-              variant="outline"
+              variant="ghost"
               disabled={!reason.trim() || executing}
               onClick={() =>
                 transition && onExecute({ transition, override: true, reason: reason.trim() })

@@ -198,6 +198,7 @@ export function TransitionWindow({
     draftState,
     sections,
     mode,
+    variant,
     submitting,
     renderSection,
     transition,
@@ -283,6 +284,7 @@ export function TransitionWindow({
             setPressReturnUserIds={setPressReturnUserIds}
             api={api}
             items={currentPage.items}
+            validators={transition.validators}
             error={error}
           />
 

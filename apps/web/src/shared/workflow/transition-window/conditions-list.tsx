@@ -15,10 +15,10 @@ import {
 import type { WindowConditionLine } from './window-conditions.js';
 
 /**
- * Живой список условий кнопки в окне (#380): ✓/✗ по мере заполнения;
- * неисправимые окном (подзадачи, чек-лист) — с деталями: незакрытые
- * подзадачи списком с переходом, незаполненные поля по именам, «n из m».
- * `aria-live` — состояние меняется без перерисовки фокуса.
+ * Живой список внешних условий кнопки в окне (#380, #1441): показывает только
+ * условия, которые нельзя закрыть вводом в форме выше (`!line.fixable` —
+ * подзадачи, чек-лист, связанные записи, формулы, либо поля без права правки).
+ * Обязательные поля самой формы отмечены `*` и не дублируются ошибками внизу.
  */
 export function ConditionsList({
   lines,
@@ -33,13 +33,19 @@ export function ConditionsList({
   onOpenChecklist?: () => void;
   onOpenSubtasks?: () => void;
 }) {
-  if (lines.length === 0) return null;
+  const externalLines = lines.filter((line) => !line.fixable);
+  if (externalLines.length === 0) return null;
   return (
     <ul aria-live="polite" className="flex flex-col gap-1">
-      {lines.map((line) => {
+      {externalLines.map((line, index) => {
         const kind = line.validator.kind;
-        const reason = reasons.find((item) => item.kind === kind);
-        const detail = reason && !line.ok ? gateDetailText(reason, gate?.task) : null;
+        const reason = line.reason ?? reasons.find((item) => item.kind === kind);
+        const liveDetail =
+          !line.ok && kind === 'result_files' && line.attachmentCount !== undefined
+            ? `${line.attachmentCount} ${ui.common.of} ${line.validator.min}`
+            : reason && !line.ok
+              ? gateDetailText(reason, gate?.task)
+              : null;
         const subtasks =
           !line.ok && kind === 'no_open_subtasks' && gate ? (
             <OpenSubtasksList
@@ -50,9 +56,10 @@ export function ConditionsList({
               onOpen={gate.onOpenSubtask}
             />
           ) : null;
+        const missingFields = line.missingFields ?? reason?.fields;
         const fields =
           !line.ok && kind === 'fields_required' ? (
-            <MissingFields fields={reason?.fields} definitions={gate?.definitions ?? []} />
+            <MissingFields fields={missingFields} definitions={gate?.definitions ?? []} />
           ) : null;
         const records =
           !line.ok && kind === 'records' && reason ? (
@@ -73,7 +80,7 @@ export function ConditionsList({
               ? { label: ui.tasks.window.openSubtasks, onClick: onOpenSubtasks }
               : null;
         return (
-          <li key={kind} className="flex flex-col gap-1">
+          <li key={`${kind}:${index}`} className="flex flex-col gap-1">
             <div className="flex items-start gap-1.5 text-xs">
               {line.ok ? (
                 <Check className="mt-0.5 size-3.5 shrink-0 text-success" strokeWidth={2} />
@@ -90,7 +97,7 @@ export function ConditionsList({
                 {line.ok
                   ? ui.tasks.window.conditionLabels[kind]
                   : (reason?.title ?? ui.tasks.gate[kind])}
-                {detail ? ` · ${detail}` : ''}
+                {liveDetail ? ` · ${liveDetail}` : ''}
                 {action?.onClick ? (
                   <Button
                     type="button"

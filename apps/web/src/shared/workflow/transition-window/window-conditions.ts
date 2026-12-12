@@ -4,68 +4,96 @@ import type {
   WorkflowTransition,
   WorkflowValidatorDto,
 } from '@nodus/contracts';
-import { customFieldIdOfKey, gateFixableBy, isCustomFieldValueFilled } from '@nodus/contracts';
+import { canFixGateReason, customFieldIdOfKey, isCustomFieldValueFilled } from '@nodus/contracts';
 
 import { timeEntryBody, timeEntryError } from '../../tasks/time-entry-fields.js';
 import { draftMessageIds, type WindowDraft } from './use-window-draft.js';
 import type { TransitionWindowContext } from './window-context.js';
 
-/** Строка живого списка условий окна: ✓/✗ и исправимость окном. */
+/** Строка живого списка условий окна: ✓/✗, исправимость окном и живые детали (#1441). */
 export interface WindowConditionLine {
   validator: WorkflowValidatorDto;
   ok: boolean;
-  /** Окно этого актора может исправить (иначе — ссылка «Открыть …»). */
+  /** Окно этого актора может исправить (иначе — внешний блокер внизу окна). */
   fixable: boolean;
+  /** Сопоставленная причина из `blockedBy` (учитывает дубли `records`/`formula`). */
+  reason?: TransitionBlockReason;
+  /** Живой список незаполненных ключей полей для `fields_required`. */
+  missingFields?: string[];
+  /** Живое число прикреплённых файлов итога для `result_files`. */
+  attachmentCount?: number;
 }
 
-/** Причина блокировки этого вида из ответа сервера (если кнопка уже блокировалась). */
-function reasonOf(
-  transition: Pick<WorkflowTransition, 'blockedBy'>,
-  kind: TransitionBlockReason['kind'],
+/** Сопоставляет валидатору его причину из `blockedBy`, избегая склейки дублей `records`/`formula` (#1441). */
+function takeReasonFor(
+  blockedBy: readonly TransitionBlockReason[],
+  validator: WorkflowValidatorDto,
+  used: Set<number>,
 ): TransitionBlockReason | undefined {
-  return transition.blockedBy.find((r) => r.kind === kind);
+  const title = 'title' in validator ? validator.title : undefined;
+  if (title !== undefined) {
+    const exactIndex = blockedBy.findIndex(
+      (reason, idx) => !used.has(idx) && reason.kind === validator.kind && reason.title === title,
+    );
+    if (exactIndex !== -1) {
+      used.add(exactIndex);
+      return blockedBy[exactIndex];
+    }
+    // Если у валидатора есть собственный title, не перехватываем чужую причину с другим title.
+    const untitledIndex = blockedBy.findIndex(
+      (reason, idx) =>
+        !used.has(idx) && reason.kind === validator.kind && reason.title === undefined,
+    );
+    if (untitledIndex === -1) return undefined;
+    used.add(untitledIndex);
+    return blockedBy[untitledIndex];
+  }
+  const index = blockedBy.findIndex(
+    (reason, idx) => !used.has(idx) && reason.kind === validator.kind,
+  );
+  if (index === -1) return undefined;
+  used.add(index);
+  return blockedBy[index];
 }
 
-function fieldsFilled(
-  fields: readonly string[],
-  context: TransitionWindowContext,
-  draft: WindowDraft,
-): boolean {
-  return fields.every((field) => {
-    switch (field) {
-      case 'description':
-        return draft.fields.description.trim().length > 0;
-      case 'deadline':
-        return draft.fields.deadline !== null;
-      case 'endDate':
-        return Boolean(draft.fields.endDate);
-      case 'assignee':
-        return draft.fields.assigneeId !== null;
-      case 'plannedMinutes':
-        return draft.fields.plannedMinutes !== null;
-      case 'result':
-        return draft.resultText.trim().length > 0;
-      // Поля резолюции письма (#463, #465): проверяем значения `draft.fields.letter`,
-      // чтобы окно «На исполнение» / «Ознакомить» не показывало ложную галочку при пустых полях.
-      case 'resolution':
-        return (draft.fields.letter?.resolution ?? '').trim().length > 0;
-      case 'executor':
-        return (draft.fields.letter?.executorId ?? null) !== null;
-      case 'addressee':
-        return (draft.fields.letter?.addresseeId ?? null) !== null;
-      case 'project':
-        return (draft.fields.letter?.projectId ?? null) !== null;
-      case 'readers':
-        return (draft.fields.letter?.readerIds.length ?? 0) > 0;
-      default: {
-        // Поле процесса (#431, Р7): неизвестный/архивный ключ не блокирует —
-        // гейт на сервере тоже пропускает неактивное определение.
-        const id = customFieldIdOfKey(field);
-        if (id === null) return true;
-        return isCustomFieldValueFilled(draft.fields.customFields[id]);
-      }
+/** Проверяет, заполнено ли конкретное поле черновика окна перехода. */
+function isFieldFilled(field: string, draft: WindowDraft): boolean {
+  switch (field) {
+    case 'description':
+      return draft.fields.description.trim().length > 0;
+    case 'deadline':
+      return draft.fields.deadline !== null;
+    case 'endDate':
+      return Boolean(draft.fields.endDate);
+    case 'assignee':
+      return draft.fields.assigneeId !== null;
+    case 'plannedMinutes':
+      return draft.fields.plannedMinutes !== null;
+    // Поля резолюции письма (#463, #465): проверяем значения `draft.fields.letter`,
+    // чтобы окно «На исполнение» / «Ознакомить» не показывало ложную галочку при пустых полях.
+    case 'resolution':
+      return (draft.fields.letter?.resolution ?? '').trim().length > 0;
+    case 'executor':
+      return (draft.fields.letter?.executorId ?? null) !== null;
+    case 'addressee':
+      return (draft.fields.letter?.addresseeId ?? null) !== null;
+    case 'project':
+      return (draft.fields.letter?.projectId ?? null) !== null;
+    case 'readers':
+      return (draft.fields.letter?.readerIds.length ?? 0) > 0;
+    default: {
+      // Поле процесса (#431, Р7): неизвестный/архивный ключ не блокирует —
+      // гейт на сервере тоже пропускает неактивное определение.
+      const id = customFieldIdOfKey(field);
+      if (id === null) return true;
+      return isCustomFieldValueFilled(draft.fields.customFields[id]);
     }
-  });
+  }
+}
+
+/** Возвращает незаполненные поля из списка `fields` по текущему черновику окна. */
+function missingFieldKeys(fields: readonly string[], draft: WindowDraft): string[] {
+  return fields.filter((field) => !isFieldFilled(field, draft));
 }
 
 /**
@@ -85,22 +113,27 @@ export function windowConditionLines({
   draft: WindowDraft;
   attachmentCount: number;
 }): WindowConditionLine[] {
+  const usedReasons = new Set<number>();
   return transition.validators.map((validator) => {
+    const reason = takeReasonFor(transition.blockedBy, validator, usedReasons);
     switch (validator.kind) {
       case 'no_open_subtasks':
       case 'checklist_complete':
         return {
           validator,
-          ok: reasonOf(transition, validator.kind) === undefined,
+          ok: reason === undefined,
           fixable: false,
+          ...(reason ? { reason } : {}),
         };
       case 'fields_required': {
-        const reason = reasonOf(transition, 'fields_required');
         const fields = reason?.fields ?? validator.fields;
+        const missing = missingFieldKeys(fields, draft);
         return {
           validator,
-          ok: fieldsFilled(fields, context, draft),
+          ok: missing.length === 0,
           fixable: context.access.canEdit,
+          ...(reason ? { reason } : {}),
+          missingFields: missing,
         };
       }
       case 'time_logged':
@@ -108,18 +141,24 @@ export function windowConditionLines({
           validator,
           ok: context.spentMinutes > 0 || timeEntryBody(draft.time) !== null,
           fixable: context.access.canLogTime,
+          ...(reason ? { reason } : {}),
         };
       case 'result_present':
+        // `draft.resultText` инициализируется из `context.lastResult?.text ?? ''` (#1441):
+        // очистка существующего итога в окне честно снимает галочку.
         return {
           validator,
-          ok: draft.resultText.trim().length > 0 || Boolean(context.lastResult?.text.trim()),
+          ok: draft.resultText.trim().length > 0,
           fixable: context.access.canCheck,
+          ...(reason ? { reason } : {}),
         };
       case 'result_files':
         return {
           validator,
           ok: attachmentCount >= validator.min,
           fixable: context.access.canCheck,
+          ...(reason ? { reason } : {}),
+          attachmentCount,
         };
       // Общая выборка и формула (#635): окно их не чинит (чинится снаружи —
       // принять записи или обойти с причиной), состояние — из blockedBy.
@@ -136,18 +175,21 @@ export function windowConditionLines({
             validator,
             ok: Boolean(draft.fields.letter.projectId),
             fixable: context.access.canEdit,
+            ...(reason ? { reason } : {}),
           };
         }
         return {
           validator,
-          ok: reasonOf(transition, validator.kind) === undefined,
+          ok: reason === undefined,
           fixable: false,
+          ...(reason ? { reason } : {}),
         };
       case 'formula':
         return {
           validator,
-          ok: reasonOf(transition, validator.kind) === undefined,
+          ok: reason === undefined,
           fixable: false,
+          ...(reason ? { reason } : {}),
         };
     }
   });
@@ -221,15 +263,5 @@ export function canFixReason(
   reason: TransitionBlockReason,
   access: TransitionWindowContext['access'],
 ): boolean {
-  switch (gateFixableBy(reason.kind)) {
-    case 'fields':
-      return access.canEdit;
-    case 'time':
-      return access.canLogTime;
-    case 'result':
-    case 'result_files':
-      return access.canCheck;
-    default:
-      return false;
-  }
+  return canFixGateReason(reason, access);
 }

@@ -81,6 +81,7 @@ export const TaskFields = memo(function TaskFields({
     key: 'project',
     icon: <FolderKanban className="size-3.5" />,
     label: ui.tasks.project,
+    required: layout.isRequired('project'),
     labelAddon: lockAddon('project'),
     render: () => (
       <TaskProjectField
@@ -136,6 +137,7 @@ export const TaskFields = memo(function TaskFields({
       key: 'priority',
       icon: <Flag className="size-3.5" />,
       label: ui.tasks.fieldPriority,
+      required: layout.isRequired('priority'),
       labelAddon: lockAddon('priority'),
       render: () => <TaskPriorityField task={taskForField('priority')} lock={lockOf('priority')} />,
     },
@@ -143,6 +145,7 @@ export const TaskFields = memo(function TaskFields({
       key: 'deadline',
       icon: <CalendarClock className="size-3.5" />,
       label: ui.tasks.deadline,
+      required: layout.isRequired('deadline'),
       labelAddon: lockAddon('deadline'),
       render: () => (
         <TaskDeadlineField
@@ -156,6 +159,7 @@ export const TaskFields = memo(function TaskFields({
       key: 'assignee',
       icon: <User className="size-3.5" />,
       label: layout.roleLabel('assignee'),
+      required: layout.isRequired('assignee'),
       labelAddon: lockAddon('assignee'),
       render: () => <TaskAssigneeField task={taskForField('assignee')} lock={lockOf('assignee')} />,
     },

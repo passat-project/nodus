@@ -146,9 +146,7 @@ export function ChecksSection({
                     disabled={
                       readOnly || (fields.fields.length === 1 && fields.fields.includes(field))
                     }
-                    title={
-                      field === 'result' ? ui.tasks.result : ui.automation.requirableFields[field]
-                    }
+                    title={ui.automation.requirableFields[field]}
                     onChange={() => patch(toggleField(rules, field))}
                   />
                 ))}

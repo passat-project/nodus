@@ -47,7 +47,10 @@ vi.mock('../../../shared/workflow/transition-window/transition-window.js', () =>
 
 import { useActionRunner } from './task-action-runner.js';
 
-const task = { id: '00000000-0000-4000-8000-000000000001' } as TaskDetail;
+const task = {
+  id: '00000000-0000-4000-8000-000000000001',
+  access: { canEdit: true, canLogTime: true, canCheck: true },
+} as TaskDetail;
 
 const action = (id: string, extra: Partial<WorkflowAction> = {}): WorkflowAction => ({
   id,
@@ -100,5 +103,18 @@ describe('useActionRunner (#633)', () => {
       { action: withWindow, body: { comment: 'уточнение' } },
       expect.objectContaining({ onSuccess: expect.any(Function) }),
     );
+  });
+
+  it('действие без формы, но с вводным гейтом (result_present) открывает окно ввода (#1441)', () => {
+    const withInputGate = action('a3', {
+      form: null,
+      validators: [{ kind: 'result_present' }],
+      blockedBy: [{ kind: 'result_present' }],
+    });
+    render(<Harness actions={[withInputGate]} />);
+    fireEvent.click(screen.getByText('Действие a3'));
+
+    expect(screen.getByTestId('window')).toBeTruthy();
+    expect(mocks.mutate).not.toHaveBeenCalled();
   });
 });

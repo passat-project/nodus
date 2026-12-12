@@ -1,4 +1,9 @@
-import type { ProcessCategory, WorkflowAction, WorkflowTransition } from '@nodus/contracts';
+import type {
+  ProcessCategory,
+  TransitionWindowAccess,
+  WorkflowAction,
+  WorkflowTransition,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
 import type {
@@ -25,6 +30,10 @@ export interface AvailableBundle {
   pressTransitionIds: ReadonlySet<string>;
   /** Сводка открытого раунда коллективной кнопки текущей стадии (#1360). */
   activePress?: WorkflowActivePress | null;
+  /** Права актора на заполнение разделов окна перехода (#1441). */
+  windowAccess?: TransitionWindowAccess;
+  /** Стадия последнего завершённого раунда сбора — возврат открывает окно `pressReturn` (#1441). */
+  completedPressStageId?: string | null;
 }
 
 /** Зависимости расчёта доступных кнопок маршрута (одиночного и батчевого, PERF-01). */
@@ -158,6 +167,10 @@ export async function computeAvailableBundleBatch(
       actions,
       pressTransitionIds: subject.pressTransitionIds ?? new Set<string>(),
       ...(subject.activePress ? { activePress: subject.activePress } : {}),
+      ...(subject.windowAccess ? { windowAccess: subject.windowAccess } : {}),
+      ...(subject.completedPressStageId
+        ? { completedPressStageId: subject.completedPressStageId }
+        : {}),
     });
   }
   return out;

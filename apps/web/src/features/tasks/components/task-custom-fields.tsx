@@ -40,6 +40,7 @@ export function TaskCustomFields({ task }: { task: TaskDetail }) {
         canEdit={task.access.canEdit}
         locks={task.fieldLocks}
         readOnlyKeys={task.stageReadOnlyKeys}
+        requiredKeys={task.layout?.requiredKeys}
         onChange={(fieldId, value, refs) => {
           const lock = task.fieldLocks.find((entry) => entry.key === customFieldKey(fieldId));
           const edit: PendingEdit = { fieldId, value, ...(refs ? { refs } : {}) };

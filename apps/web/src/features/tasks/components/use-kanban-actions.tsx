@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -15,7 +15,11 @@ import {
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { api } from '../../../shared/api-client.js';
 import { toastApiError } from '../../../shared/api/error-toast.js';
-import { invalidateAfterTaskMutation, invalidateNow } from '../../../shared/api/task-invalidate.js';
+import {
+  invalidateAfterTaskMutation,
+  invalidateNow,
+  invalidateParentTaskGates,
+} from '../../../shared/api/task-invalidate.js';
 import { tasksKeys } from '../../../shared/api/tasks-keys.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
 import {
@@ -63,8 +67,9 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
 
   const refreshAfterMutation = useCallback(
     (taskId: string) => {
+      const parentId = queryClient.getQueryData<TaskDetail>(tasksKeys.detail(taskId))?.parentId;
       invalidateAfterTaskMutation(queryClient, taskId);
-      queryClient.removeQueries({ queryKey: ['tasks', 'card-more-actions', taskId] });
+      invalidateParentTaskGates(queryClient, parentId);
       void invalidateNow(queryClient, tasksKeys.stages());
       void invalidateNow(queryClient, tasksKeys.kanbanAll());
       void invalidateNow(queryClient, tasksKeys.listPages());
@@ -88,6 +93,17 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
     setWindowState(state);
   }, []);
 
+  /** Общий контекст выполнения быстрых переходов и действий канбана. */
+  const execCtx = useMemo(
+    () => ({
+      loadDetail,
+      openWindow: openActionWindow,
+      openBlockedDialog: setBlockedDialog,
+      refresh: refreshAfterMutation,
+    }),
+    [loadDetail, openActionWindow, refreshAfterMutation],
+  );
+
   /** Выполнить переход к конкретной стадии (используется DnD). */
   const executeStageMove = useCallback(
     (
@@ -96,21 +112,8 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
       index: number,
       dnd: MoveCallbacks,
       fromStageId?: string,
-    ) =>
-      runKanbanStageMove(
-        task,
-        targetStageId,
-        index,
-        dnd,
-        {
-          loadDetail,
-          openWindow: openActionWindow,
-          openBlockedDialog: setBlockedDialog,
-          refresh: refreshAfterMutation,
-        },
-        fromStageId,
-      ),
-    [loadDetail, openActionWindow, refreshAfterMutation],
+    ) => runKanbanStageMove(task, targetStageId, index, dnd, execCtx, fromStageId),
+    [execCtx],
   );
 
   /** Обработчик `onMove` для `useKanbanBoard`. */
@@ -163,14 +166,9 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
         return;
       }
       setBusyTaskId(task.id);
-      const ctx = {
-        loadDetail,
-        openWindow: openActionWindow,
-        openBlockedDialog: setBlockedDialog,
-        refresh: refreshAfterMutation,
-      };
       try {
         if (primary.kind === 'transition') {
+          // Сервер выставляет `needsForm: true` в том числе для возврата в завершённый pressReturn (#1441).
           if (!primary.needsForm && !primary.blocked) {
             await api<ExecuteTransitionResult>(`/tasks/${task.id}/transitions/${primary.id}`, {
               method: 'POST',
@@ -185,7 +183,7 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
             refreshAfterMutation(task.id);
             return;
           }
-          await runKanbanTransition(task.id, transition, ctx);
+          await runKanbanTransition(task.id, transition, execCtx);
           return;
         }
         if (!primary.needsForm && !primary.blocked) {
@@ -200,14 +198,14 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
           refreshAfterMutation(task.id);
           return;
         }
-        await runKanbanAction(task.id, action, ctx);
+        await runKanbanAction(task.id, action, execCtx);
       } catch (error) {
         toastApiError(error);
       } finally {
         setBusyTaskId(null);
       }
     },
-    [busyTaskId, loadDetail, openActionWindow, openCard, refreshAfterMutation],
+    [busyTaskId, execCtx, openCard, refreshAfterMutation],
   );
 
   /** Нажатие пункта из выпадающего меню split-кнопки на карточке канбана (#438). */
@@ -215,17 +213,11 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
     async (task: TaskListItem, item: KanbanSecondaryItem) => {
       if (busyTaskId === task.id) return;
       setBusyTaskId(task.id);
-      const ctx = {
-        loadDetail,
-        openWindow: openActionWindow,
-        openBlockedDialog: setBlockedDialog,
-        refresh: refreshAfterMutation,
-      };
       try {
         if (item.kind === 'transition') {
-          await runKanbanTransition(task.id, item.transition, ctx);
+          await runKanbanTransition(task.id, item.transition, execCtx);
         } else {
-          await runKanbanAction(task.id, item.action, ctx);
+          await runKanbanAction(task.id, item.action, execCtx);
         }
       } catch (error) {
         toastApiError(error);
@@ -233,7 +225,7 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
         setBusyTaskId(null);
       }
     },
-    [busyTaskId, loadDetail, openActionWindow, refreshAfterMutation],
+    [busyTaskId, execCtx],
   );
 
   const closeWindow = () => {
@@ -304,11 +296,11 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
     targetPicker.dnd.onSettled();
     setTargetPicker(null);
   };
-
   const pickTargetStage = (picked: TargetPickerState, stageId: string) => {
     setTargetPicker(null);
     void executeStageMove(picked.task, stageId, picked.index, picked.dnd, picked.fromStageId);
   };
+  const handleOpenTask = (id: string) => openCard({ kind: 'task', id });
 
   const dialogs = (
     <KanbanActionOverlays
@@ -325,6 +317,7 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
       onOverrideBlocked={(vars) => void overrideBlocked(vars)}
       onCancelTargetPicker={cancelTargetPicker}
       onPickTargetStage={pickTargetStage}
+      onOpenTask={handleOpenTask}
     />
   );
 

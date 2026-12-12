@@ -287,4 +287,46 @@ describe('pushTaskKeys: точечные колонки досок (#322)', () =
     });
     expect(has(title.keys, tasksKeys.stages())).toBe(false);
   });
+
+  it('смена стадии подзадачи с parentId обновляет карточку, кнопки и колонку родителя (#1441)', () => {
+    const { batcher, keys } = recordingBatcher();
+    pushTaskKeys(batcher, boardsInCache(), 'task.stage_changed', {
+      taskId: 'sub-99',
+      parentId: 't1',
+      fromStageId: 's2',
+      toStageId: 's3',
+    });
+    expect(has(keys, tasksKeys.detail('t1'))).toBe(true);
+    expect(has(keys, tasksKeys.transitions('t1'))).toBe(true);
+    expect(has(keys, tasksKeys.actions('t1'))).toBe(true);
+    // Колонка s1 содержит родителя t1 — она тоже должна перечитаться.
+    expect(kanbanKeys(keys)).toContain(JSON.stringify(kanbanColumnKey(PROJECT, 's1')));
+  });
+
+  it('в режиме «Все типы» (system:<state>) обновляет целевую системную колонку по toState (#1441)', () => {
+    const client = new QueryClient();
+    const ALL_TYPES = tasksKeys.kanban('global');
+    client.setQueryData(kanbanColumnKey(ALL_TYPES, 'system:active'), {
+      items: [{ id: 't1' }],
+      nextCursor: null,
+    });
+    client.setQueryData(kanbanColumnKey(ALL_TYPES, 'system:done'), {
+      items: [],
+      nextCursor: null,
+    });
+    const { batcher, keys } = recordingBatcher();
+    pushTaskKeys(batcher, client, 'task.stage_changed', {
+      taskId: 't1',
+      fromStageId: 'uuid-work',
+      toStageId: 'uuid-review',
+      fromState: 'active',
+      toState: 'done',
+    });
+    expect(kanbanKeys(keys).sort()).toEqual(
+      [
+        JSON.stringify(kanbanColumnKey(ALL_TYPES, 'system:active')),
+        JSON.stringify(kanbanColumnKey(ALL_TYPES, 'system:done')),
+      ].sort(),
+    );
+  });
 });

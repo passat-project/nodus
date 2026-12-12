@@ -9,7 +9,7 @@ const { apiMock, toastErrorMock } = vi.hoisted(() => ({
 vi.mock('../../../shared/api-client.js', () => ({ api: apiMock }));
 vi.mock('sonner', () => ({ toast: { error: toastErrorMock, success: vi.fn() } }));
 
-import { runKanbanStageMove, runKanbanTransition } from './kanban-action-exec.js';
+import { runKanbanAction, runKanbanStageMove, runKanbanTransition } from './kanban-action-exec.js';
 
 /** Unit-тесты маршрутизации переходов с канбана (#438): окно, диалог блокировки/обхода, прямой POST. */
 afterEach(() => {
@@ -95,6 +95,33 @@ describe('runKanbanTransition (#438)', () => {
       body: {},
     });
     expect(refresh).toHaveBeenCalledWith('task-1');
+  });
+
+  it('открывает окно при возврате в стадию с завершённым коллективным сбором (pressReturn, #1441)', async () => {
+    const detailWithPress = {
+      ...DETAIL,
+      press: {
+        stageId: 'st-2',
+        completed: true,
+        entries: [{ userId: 'u1', displayName: 'Иван', state: 'pressed' }],
+      },
+    } as unknown as TaskDetail;
+    const transition = baseTransition({ toStageId: 'st-2', form: null, blockedBy: [] });
+    const openWindow = vi.fn();
+
+    await runKanbanTransition('task-1', transition, {
+      loadDetail: vi.fn().mockResolvedValue(detailWithPress),
+      openWindow,
+      openBlockedDialog: vi.fn(),
+      refresh: vi.fn(),
+    });
+
+    expect(openWindow).toHaveBeenCalledWith({
+      kind: 'transition',
+      task: detailWithPress,
+      transition,
+    });
+    expect(apiMock).not.toHaveBeenCalled();
   });
 });
 
@@ -187,5 +214,53 @@ describe('runKanbanStageMove (DnD по колонкам, #438)', () => {
     expect(toastErrorMock).toHaveBeenCalledTimes(1);
     expect(dnd.onError).toHaveBeenCalledTimes(1);
     expect(dnd.onSettled).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('runKanbanAction: вводные гейты и внешние блокеры (#1441)', () => {
+  it('открывает окно для действия без формы, если все гейты закрываются в окне', async () => {
+    const openWindow = vi.fn();
+    const action = {
+      id: 'act-1',
+      name: 'Зафиксировать итог',
+      display: 'button',
+      intent: 'action',
+      form: null,
+      validators: [{ kind: 'result_present' }],
+      blockedBy: [{ kind: 'result_present' }],
+    } as unknown as Parameters<typeof runKanbanAction>[1];
+
+    await runKanbanAction('task-1', action, {
+      loadDetail: vi.fn().mockResolvedValue(DETAIL),
+      openWindow,
+      openBlockedDialog: vi.fn(),
+      refresh: vi.fn(),
+    });
+
+    expect(openWindow).toHaveBeenCalledWith({ kind: 'action', task: DETAIL, action });
+    expect(toastErrorMock).not.toHaveBeenCalled();
+  });
+
+  it('показывает тост ошибки для действия с внешним блокером', async () => {
+    const openWindow = vi.fn();
+    const action = {
+      id: 'act-2',
+      name: 'Закрыть пакет',
+      display: 'button',
+      intent: 'action',
+      form: null,
+      validators: [{ kind: 'no_open_subtasks' }],
+      blockedBy: [{ kind: 'no_open_subtasks', count: 2 }],
+    } as unknown as Parameters<typeof runKanbanAction>[1];
+
+    await runKanbanAction('task-1', action, {
+      loadDetail: vi.fn().mockResolvedValue(DETAIL),
+      openWindow,
+      openBlockedDialog: vi.fn(),
+      refresh: vi.fn(),
+    });
+
+    expect(openWindow).not.toHaveBeenCalled();
+    expect(toastErrorMock).toHaveBeenCalledTimes(1);
   });
 });

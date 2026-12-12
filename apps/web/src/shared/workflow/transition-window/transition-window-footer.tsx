@@ -4,6 +4,12 @@ import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { DialogFooter } from '@nodus/ui/components/dialog';
 import { Textarea } from '@nodus/ui/components/textarea';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@nodus/ui/components/tooltip';
 
 import { gateReasonsText } from '../../tasks/transition-error.js';
 import { ConditionsList } from './conditions-list.js';
@@ -86,6 +92,20 @@ export function TransitionWindowFooter({
 }) {
   const isMultiPage = pageCount > 1;
   const isLastPage = pageIndex >= pageCount - 1;
+  const hasExternalBlocker = lines.some((line) => !line.fixable && !line.ok);
+  const showMissingFieldsTooltip = !canSubmit && !submitting && !isPreview && !hasExternalBlocker;
+  const submitButton = (
+    <Button
+      key="submit-transition"
+      type="button"
+      disabled={!canSubmit || Boolean(submitting) || isPreview}
+      onClick={onSubmit}
+      aria-busy={submitting || undefined}
+    >
+      {submitting ? <Loader2 className="size-4 animate-spin" strokeWidth={1.75} /> : null}
+      {submitText}
+    </Button>
+  );
   return (
     <div className="flex shrink-0 flex-col gap-3 border-t-0 pt-1">
       <ConditionsList
@@ -133,16 +153,20 @@ export function TransitionWindowFooter({
           </Button>
         ) : null}
         {isLastPage ? (
-          <Button
-            key="submit-transition"
-            type="button"
-            disabled={!canSubmit || Boolean(submitting) || isPreview}
-            onClick={onSubmit}
-            aria-busy={submitting || undefined}
-          >
-            {submitting ? <Loader2 className="size-4 animate-spin" strokeWidth={1.75} /> : null}
-            {submitText}
-          </Button>
+          showMissingFieldsTooltip ? (
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="inline-flex">{submitButton}</span>
+                </TooltipTrigger>
+                <TooltipContent side="top" sideOffset={6}>
+                  {ui.tasks.window.submitHintMissing}
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          ) : (
+            submitButton
+          )
         ) : (
           <Button
             key="next-step"

@@ -17,6 +17,10 @@ import { toast } from 'sonner';
 import { api, ApiError } from '../../../shared/api-client.js';
 import { markFreshFromMutation } from '../../../shared/api/fresh-from-mutation.js';
 import { projectsKeys } from '../../../shared/api/projects-list.js';
+import {
+  invalidateKanbanColumnsHolding,
+  invalidateParentTaskGates,
+} from '../../../shared/api/task-invalidate.js';
 import { mapTaskInPages, tasksKeys } from '../../../shared/api/tasks-keys.js';
 import {
   isNumberConfirmCancelled,
@@ -75,6 +79,12 @@ export function usePressAction(taskId: string) {
       void queryClient.invalidateQueries({ queryKey: tasksKeys.history(taskId) });
       void queryClient.invalidateQueries({ queryKey: tasksKeys.detail(taskId) });
       void queryClient.invalidateQueries({ queryKey: tasksKeys.timeEntries(taskId) });
+      queryClient.removeQueries({ queryKey: ['tasks', 'card-more-actions', taskId] });
+      invalidateKanbanColumnsHolding(queryClient, [taskId]);
+      const parentId =
+        result.task.parentId ??
+        queryClient.getQueryData<TaskDetail>(tasksKeys.detail(taskId))?.parentId;
+      invalidateParentTaskGates(queryClient, parentId);
       for (const key of [tasksKeys.listPages(), tasksKeys.kanbanAll(), tasksKeys.counters()]) {
         void queryClient.invalidateQueries({ queryKey: key, refetchType: 'none' });
       }
@@ -170,6 +180,12 @@ export function useSubmitTransitionWindow(taskId: string) {
       void queryClient.invalidateQueries({ queryKey: tasksKeys.detail(taskId) });
       void queryClient.invalidateQueries({ queryKey: tasksKeys.timeEntries(taskId) });
       void queryClient.invalidateQueries({ queryKey: tasksKeys.transitions(taskId) });
+      queryClient.removeQueries({ queryKey: ['tasks', 'card-more-actions', taskId] });
+      invalidateKanbanColumnsHolding(queryClient, [taskId], result.task.stage);
+      const parentId =
+        result.task.parentId ??
+        queryClient.getQueryData<TaskDetail>(tasksKeys.detail(taskId))?.parentId;
+      invalidateParentTaskGates(queryClient, parentId);
       // Агрегаты узлов дерева (#467): прогресс/часы/сроки пересчитываются
       // сервером на чтение — дерево перезапрашивается сразу, не по WS-эху.
       void queryClient.invalidateQueries({ queryKey: projectsKeys.structures() });
@@ -224,6 +240,12 @@ export function useExecuteTransition(taskId: string) {
       // Действия нового статуса (аудит Б1): кэш старого статуса сбрасывается
       // сразу — иначе в панели остаются кнопки, которых уже нет.
       void queryClient.invalidateQueries({ queryKey: tasksKeys.actions(taskId) });
+      queryClient.removeQueries({ queryKey: ['tasks', 'card-more-actions', taskId] });
+      invalidateKanbanColumnsHolding(queryClient, [taskId], result.task.stage);
+      const parentId =
+        result.task.parentId ??
+        queryClient.getQueryData<TaskDetail>(tasksKeys.detail(taskId))?.parentId;
+      invalidateParentTaskGates(queryClient, parentId);
       // Тост с номером — письменный паттерн (#630, Р6): «Присвоен номер …».
       const numbers = result.assignedNumbers ?? [];
       if (numbers.length > 0) {

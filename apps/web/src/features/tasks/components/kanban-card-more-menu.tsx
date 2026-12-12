@@ -2,8 +2,11 @@ import { Fragment, useRef, useState } from 'react';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { ChevronDown, Loader2, Lock, Zap } from 'lucide-react';
 import {
+  splitTransitionBlockers,
   ui,
+  type TaskDetail,
   type TaskPrimaryAction,
+  type TransitionWindowAccess,
   type WorkflowAction,
   type WorkflowTransition,
 } from '@nodus/contracts';
@@ -18,8 +21,16 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@nodus/ui/components/to
 import { cn } from '@nodus/ui/lib/utils';
 
 import { api } from '../../../shared/api-client.js';
+import { tasksKeys } from '../../../shared/api/tasks-keys.js';
 import { gateReasonsText } from '../../../shared/tasks/transition-error.js';
 import { transitionIconFor } from '../../../shared/workflow/transition-icon.js';
+
+/** Права окна по умолчанию, пока деталь задачи ещё не попала в кэш: вводные гейты не вешают замок. */
+const DEFAULT_WINDOW_ACCESS: TransitionWindowAccess = {
+  canEdit: true,
+  canLogTime: true,
+  canCheck: true,
+};
 
 /** Общие параметры запроса меню split-кнопки (используются для загрузки и hover-предзагрузки). */
 export function cardMoreActionsQuery(taskId: string) {
@@ -63,13 +74,16 @@ function buildMenuEntries(
   transitions: readonly WorkflowTransition[],
   actions: readonly WorkflowAction[],
   primary: TaskPrimaryAction,
+  access: TransitionWindowAccess,
 ): MenuEntry[] {
   const skipTransitionId =
     primary.kind === 'transition' || primary.kind === 'press' ? primary.id : null;
   const skipActionId = primary.kind === 'action' ? primary.id : null;
 
   const toTransitionEntry = (transition: WorkflowTransition): MenuEntry => {
-    const blocked = transition.blockedBy.length > 0;
+    // Замочек и причина показываются только для внешних блокеров, которые нельзя закрыть вводом в окне (#1441).
+    const { external } = splitTransitionBlockers(transition.blockedBy, access);
+    const blocked = external.length > 0;
     return {
       key: `t:${transition.id}`,
       item: { kind: 'transition', transition },
@@ -77,14 +91,15 @@ function buildMenuEntries(
       title: `${transition.name}: ${transition.toStageName}`,
       blocked,
       blockedText: blocked
-        ? `${ui.tasks.processBlockedMissing} ${gateReasonsText(transition.blockedBy)}`
+        ? `${ui.tasks.processBlockedMissing} ${gateReasonsText(external)}`
         : null,
       rare: transition.display === 'menu',
     };
   };
 
   const toActionEntry = (action: WorkflowAction): MenuEntry => {
-    const blocked = action.blockedBy.length > 0;
+    const { external } = splitTransitionBlockers(action.blockedBy, access);
+    const blocked = external.length > 0;
     return {
       key: `a:${action.id}`,
       item: { kind: 'action', action },
@@ -92,7 +107,7 @@ function buildMenuEntries(
       title: action.form?.enabled ? `${action.name} — ${ui.tasks.actionOpensWindow}` : action.name,
       blocked,
       blockedText: blocked
-        ? `${ui.tasks.processBlockedMissing} ${gateReasonsText(action.blockedBy)}`
+        ? `${ui.tasks.processBlockedMissing} ${gateReasonsText(external)}`
         : null,
       rare: action.display === 'menu',
     };
@@ -153,7 +168,9 @@ export function KanbanCardMoreMenu({
     enabled: open,
   });
 
-  const entries = data ? buildMenuEntries(data.transitions, data.actions, primary) : [];
+  const cachedTask = queryClient.getQueryData<TaskDetail>(tasksKeys.detail(taskId));
+  const access: TransitionWindowAccess = cachedTask?.access ?? DEFAULT_WINDOW_ACCESS;
+  const entries = data ? buildMenuEntries(data.transitions, data.actions, primary, access) : [];
   const firstRareIndex = entries.findIndex((entry) => entry.rare);
 
   const press = primary.kind === 'press' ? primary.press : undefined;
@@ -227,15 +244,16 @@ export function KanbanCardMoreMenu({
               // чтобы центр пункта меню точно совпал с центром левой части главной кнопки.
               const rowContent = (
                 <div className="flex h-full w-full min-w-0 items-center justify-center gap-1.5 pl-2 pr-[2.3rem]">
-                  <Icon className="size-[0.8rem] shrink-0" strokeWidth={2} />
-                  <span className="truncate leading-none pt-px font-medium">{entry.name}</span>
                   {entry.blockedText ? (
                     <Lock
                       data-card-more-lock=""
-                      className="size-[0.75rem] shrink-0"
+                      className="size-[0.8rem] shrink-0"
                       strokeWidth={2}
                     />
-                  ) : null}
+                  ) : (
+                    <Icon className="size-[0.8rem] shrink-0" strokeWidth={2} />
+                  )}
+                  <span className="truncate leading-none pt-px font-medium">{entry.name}</span>
                 </div>
               );
               const isRareBoundary = index === firstRareIndex && firstRareIndex > 0;

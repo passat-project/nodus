@@ -1,5 +1,5 @@
 ﻿import { Fragment, useRef, useState, type ReactNode } from 'react';
-import { ChevronUp, CircleSlash, Loader2 } from 'lucide-react';
+import { ChevronUp, Loader2, Lock } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import {
   DropdownMenu,
@@ -8,6 +8,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@nodus/ui/components/dropdown-menu';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@nodus/ui/components/tooltip';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useIsMobile } from '../lib/use-mobile.js';
@@ -133,8 +139,14 @@ export function ProcessButtonSlot({
         className={cn(
           // min-w-0 (#1356): в тесном баре слот сжимается, подпись главной
           // кнопки усекается — кнопки не вылезают за колонку панели данных.
+          // При внешнем блокере (#1441) обе половины split-кнопки в едином спокойном тоне без opacity-50.
           'inline-flex min-w-0 items-stretch rounded-md',
-          !first.pressNode && (main ? 'bg-primary' : 'bg-muted/50'),
+          !first.pressNode &&
+            (first.blocked
+              ? 'border border-border/80 bg-muted/40'
+              : main
+                ? 'bg-primary'
+                : 'bg-muted/50'),
         )}
         role="group"
         aria-label={slotLabel}
@@ -148,9 +160,11 @@ export function ProcessButtonSlot({
             // вертикальной линией-разделителем между действием и стрелкой
             // (как на карточках канбана; решение владельца 07.12).
             'group/slot inline-flex h-9 w-7 shrink-0 items-center justify-center rounded-r-md border-y border-r border-l border-transparent transition-colors',
-            main
-              ? 'border-l-primary-foreground/20 text-primary-foreground hover:bg-primary-hover data-[state=open]:bg-primary-hover'
-              : 'border-l-border/70 text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground',
+            first.blocked
+              ? 'h-[calc(2.25rem-2px)] border-l-border/70 text-muted-foreground hover:bg-muted/70 hover:text-foreground data-[state=open]:bg-muted/70 data-[state=open]:text-foreground'
+              : main
+                ? 'border-l-primary-foreground/20 text-primary-foreground hover:bg-primary-hover data-[state=open]:bg-primary-hover'
+                : 'border-l-border/70 text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground',
             focusRing,
           )}
         >
@@ -190,7 +204,8 @@ export function ProcessButtonSlot({
   );
 }
 
-/** Кнопка слота (одиночная или левая часть сдвоенной). */
+/** Кнопка слота (одиночная или левая часть сдвоенной): при внешнем блокере
+ *  показывает замочек слева и дизайн-системный тултип без opacity-50 (#1441). */
 function SlotButton({
   item,
   main,
@@ -200,13 +215,14 @@ function SlotButton({
   main: boolean;
   attached?: boolean;
 }) {
-  return (
+  const tooltipText = item.blocked && item.blockedText ? item.blockedText : null;
+  const button = (
     <button
       type="button"
       aria-busy={item.running || undefined}
       data-blocked={item.blocked || undefined}
       aria-label={item.name}
-      title={item.blocked && item.blockedText ? item.blockedText : (item.title ?? item.name)}
+      title={tooltipText ? undefined : (item.title ?? item.name)}
       onClick={item.onSelect}
       onMouseEnter={() => item.onHoverChange?.(true)}
       onMouseLeave={() => item.onHoverChange?.(false)}
@@ -217,20 +233,37 @@ function SlotButton({
         // Без shrink-0 (#1356): в тесном баре кнопка сжимается (min-w-0 из base),
         // подпись усекается — слот не вылезает за границу колонки.
         attached ? 'rounded-l-md' : 'rounded-md',
-        main
-          ? 'bg-primary text-primary-foreground hover:bg-primary-hover'
-          : 'text-muted-foreground hover:bg-accent hover:text-foreground',
-        item.blocked && 'opacity-50',
+        item.blocked
+          ? attached
+            ? 'h-[calc(2.25rem-2px)] text-muted-foreground hover:bg-muted/70 hover:text-foreground'
+            : 'border-border/80 bg-muted/40 text-muted-foreground hover:bg-muted/70 hover:text-foreground'
+          : main
+            ? 'bg-primary text-primary-foreground hover:bg-primary-hover'
+            : 'text-muted-foreground hover:bg-accent hover:text-foreground',
         focusRing,
       )}
     >
       {item.running ? (
         <Loader2 className="size-4 shrink-0 animate-spin" strokeWidth={1.75} />
+      ) : item.blocked ? (
+        <Lock data-slot-lock="" className="size-4 shrink-0" strokeWidth={1.75} />
       ) : (
         item.icon
       )}
       <span className="min-w-0 max-w-64 truncate whitespace-nowrap">{item.name}</span>
     </button>
+  );
+
+  if (!tooltipText) return button;
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>{button}</TooltipTrigger>
+        <TooltipContent side="top" sideOffset={6}>
+          {tooltipText}
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   );
 }
 
@@ -244,21 +277,17 @@ export const PROCESS_SLOT_MENU_CLASS = `${PROCESS_SPLIT_MENU_CLASS} min-w-44`;
 /** Строка списка слота: высота совпадает с кнопкой панели (h-9 с учётом 2px рамки поповера, #1360). */
 export function ProcessSlotRow({ item }: { item: ProcessSlotItem }) {
   const reasons = item.blocked && item.blockedText ? item.blockedText : null;
-  return (
-    <DropdownMenuItem
-      data-blocked={item.blocked || undefined}
-      data-slot-row-id={item.id}
-      className="h-auto min-h-[calc(2.25rem-2px)] w-full cursor-pointer items-center gap-2 rounded-none px-3 py-1.5 text-sm font-medium transition-colors"
-      title={reasons ?? item.title ?? item.name}
-      onSelect={item.onSelect}
-      onMouseEnter={() => item.onHoverChange?.(true)}
-      onMouseLeave={() => item.onHoverChange?.(false)}
-      onFocus={() => item.onHoverChange?.(true)}
-      onBlur={() => item.onHoverChange?.(false)}
-    >
+  const content = (
+    <div className="flex w-full min-w-0 items-center gap-2">
       {item.running ? (
         <Loader2
           className="size-4 shrink-0 animate-spin text-muted-foreground"
+          strokeWidth={1.75}
+        />
+      ) : item.blocked ? (
+        <Lock
+          data-slot-row-lock=""
+          className="size-4 shrink-0 text-muted-foreground"
           strokeWidth={1.75}
         />
       ) : (
@@ -268,11 +297,36 @@ export function ProcessSlotRow({ item }: { item: ProcessSlotItem }) {
         {item.name}
       </span>
       {reasons ? (
-        <span className="ml-auto flex min-w-0 items-center gap-1.5 pl-2">
+        <span className="ml-auto flex min-w-0 items-center pl-2">
           <span className="truncate text-xs text-muted-foreground">{reasons}</span>
-          <CircleSlash className="size-3.5 shrink-0 text-danger" strokeWidth={1.75} aria-hidden />
         </span>
       ) : null}
+    </div>
+  );
+  return (
+    <DropdownMenuItem
+      data-blocked={item.blocked || undefined}
+      data-slot-row-id={item.id}
+      className="h-auto min-h-[calc(2.25rem-2px)] w-full cursor-pointer items-center gap-2 rounded-none px-3 py-1.5 text-sm font-medium transition-colors"
+      title={reasons ? undefined : (item.title ?? item.name)}
+      onSelect={item.onSelect}
+      onMouseEnter={() => item.onHoverChange?.(true)}
+      onMouseLeave={() => item.onHoverChange?.(false)}
+      onFocus={() => item.onHoverChange?.(true)}
+      onBlur={() => item.onHoverChange?.(false)}
+    >
+      {reasons ? (
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>{content}</TooltipTrigger>
+            <TooltipContent side="right" sideOffset={10}>
+              {reasons}
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      ) : (
+        content
+      )}
     </DropdownMenuItem>
   );
 }

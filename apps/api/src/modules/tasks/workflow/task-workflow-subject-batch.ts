@@ -12,7 +12,7 @@ import type {
   OpenRoundBatchState,
   WorkflowPress,
 } from '../../workflows/press/workflow-press.port.js';
-import { actorRoles } from '../access/task-access.js';
+import { actorRoles, taskAccess } from '../access/task-access.js';
 import type { TaskDeciders } from '../access/task-deciders.service.js';
 import type { TaskFactsRepository } from '../tasks/task-facts.repository.js';
 import type { TasksRepository } from '../tasks/tasks.repository.js';
@@ -148,6 +148,7 @@ export async function buildTaskSubjectsBatch(
         ? new Set<string>()
         : pressState.submittableTransitionIds;
 
+    const access = taskAccess(roles, actor.permissions);
     result.set(task.id, {
       workflowId: task.workflowId,
       typeId: task.typeId,
@@ -156,6 +157,11 @@ export async function buildTaskSubjectsBatch(
       bypassConditions,
       canOverrideGates,
       actsWithoutConditions: roles.has('creator') || roles.has('assignee'),
+      windowAccess: {
+        canEdit: access.canEdit,
+        canLogTime: access.canLogTime,
+        canCheck: access.canCheck,
+      },
       ...(deciderContext
         ? {
             deciderFacts: deciderContext.facts,
@@ -164,6 +170,9 @@ export async function buildTaskSubjectsBatch(
         : {}),
       ...(stagePressIds.size > 0 ? { pressTransitionIds: stagePressIds } : {}),
       ...(activePress ? { activePress } : {}),
+      ...(pressState.completedStageId
+        ? { completedPressStageId: pressState.completedStageId }
+        : {}),
       pressRoundExists: pressState.hasOpenRound,
       projectRoles,
       facts: {

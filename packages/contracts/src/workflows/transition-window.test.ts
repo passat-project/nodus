@@ -2,11 +2,17 @@ import { describe, expect, it } from 'vitest';
 
 import type { TransitionForm } from './transition-form.schemas.js';
 import {
+  canFixGateReason,
   effectiveWindowSections,
   gateFixableBy,
   requiredWindowSections,
+  splitTransitionBlockers,
 } from './transition-window.js';
-import { workflowTransitionRulesSchema, type WorkflowValidator } from './workflow.schemas.js';
+import {
+  workflowTransitionRulesSchema,
+  type TransitionBlockReason,
+  type WorkflowValidator,
+} from './workflow.schemas.js';
 
 const form = (sections: TransitionForm['sections']): TransitionForm => ({
   enabled: true,
@@ -34,7 +40,8 @@ describe('effectiveWindowSections (#380, Р4)', () => {
       rules([
         { kind: 'time_logged' },
         { kind: 'result_files', min: 2 },
-        { kind: 'fields_required', fields: ['deadline', 'result'] },
+        { kind: 'fields_required', fields: ['deadline'] },
+        { kind: 'result_present' },
       ]),
     );
     expect(sections.map((s) => s.kind)).toEqual(['fields', 'time', 'result', 'result_files']);
@@ -72,7 +79,7 @@ describe('effectiveWindowSections (#380, Р4)', () => {
   });
 });
 
-describe('gateFixableBy (#380)', () => {
+describe('gateFixableBy и splitTransitionBlockers (#380, #1441)', () => {
   it('исправимые окном гейты и неисправимые', () => {
     expect(gateFixableBy('fields_required')).toBe('fields');
     expect(gateFixableBy('time_logged')).toBe('time');
@@ -80,6 +87,36 @@ describe('gateFixableBy (#380)', () => {
     expect(gateFixableBy('result_files')).toBe('result_files');
     expect(gateFixableBy('no_open_subtasks')).toBeNull();
     expect(gateFixableBy('checklist_complete')).toBeNull();
+  });
+
+  it('учитывает права актора при разделении ввода в окне и внешних блокеров', () => {
+    const full = { canEdit: true, canLogTime: true, canCheck: true };
+    const coexecutor = { canEdit: false, canLogTime: true, canCheck: true };
+    const observer = { canEdit: false, canLogTime: false, canCheck: false };
+
+    expect(canFixGateReason({ kind: 'result_present' }, coexecutor)).toBe(true);
+    expect(canFixGateReason({ kind: 'fields_required' }, coexecutor)).toBe(false);
+    expect(canFixGateReason({ kind: 'result_present' }, observer)).toBe(false);
+
+    const reasons: TransitionBlockReason[] = [
+      { kind: 'fields_required', fields: ['deadline'] },
+      { kind: 'result_present' },
+      { kind: 'no_open_subtasks', count: 2 },
+    ];
+    expect(splitTransitionBlockers(reasons, full)).toEqual({
+      windowFixable: [
+        { kind: 'fields_required', fields: ['deadline'] },
+        { kind: 'result_present' },
+      ],
+      external: [{ kind: 'no_open_subtasks', count: 2 }],
+    });
+    expect(splitTransitionBlockers(reasons, coexecutor)).toEqual({
+      windowFixable: [{ kind: 'result_present' }],
+      external: [
+        { kind: 'fields_required', fields: ['deadline'] },
+        { kind: 'no_open_subtasks', count: 2 },
+      ],
+    });
   });
 });
 

@@ -38,6 +38,7 @@ export function FieldsSection({
   setFields,
   disabled,
   lockKeys = [],
+  requiredFieldKeys,
   transitionName,
 }: {
   section: Extract<EffectiveSection, { kind: 'fields' }>;
@@ -47,6 +48,8 @@ export function FieldsSection({
   disabled: boolean;
   /** Ключи, которые кнопка закрепит после нажатия (#496, Р4) — метка у поля. */
   lockKeys?: readonly string[];
+  /** Ключи обязательных полей из гейта `fields_required` — показывают `*` (#1441). */
+  requiredFieldKeys?: ReadonlySet<string>;
   /** Название кнопки — в метке «Закрепится после «…»». */
   transitionName?: string;
 }) {
@@ -85,6 +88,7 @@ export function FieldsSection({
           node: (
             <FormFieldShell
               label={element.label ?? labelOf(key)}
+              required={requiredFieldKeys?.has(key) ?? false}
               hint={element.hint}
               height={
                 key === 'description' || key === 'resolution'
@@ -122,6 +126,7 @@ export function FieldsSection({
         node: (
           <FormFieldShell
             label={element.label ?? definition.name}
+            required={requiredFieldKeys?.has(key) ?? false}
             hint={element.hint ?? definition.hint}
             height={definition.type === 'long_text' ? (element.height ?? 'lines') : undefined}
             notice={notice(

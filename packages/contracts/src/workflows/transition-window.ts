@@ -121,8 +121,7 @@ export function effectiveWindowSections(
     switch (validator.kind) {
       case 'fields_required':
         for (const field of validator.fields) {
-          if (field === 'result') gateResult = true;
-          else gateFields.add(field);
+          gateFields.add(field);
         }
         break;
       case 'result_present':
@@ -209,6 +208,57 @@ export function gateFixableBy(
       // выполнить ожидаемые работы или обойти с причиной.
       return null;
   }
+}
+
+/** Права актора на заполнение разделов окна перехода (#1441). */
+export interface TransitionWindowAccess {
+  canEdit: boolean;
+  canLogTime: boolean;
+  canCheck: boolean;
+}
+
+/**
+ * Может ли текущий актор закрыть причину блокировки прямо в окне кнопки (#1441):
+ * единая проверка для бэкенда (главная кнопка канбана) и веба (панель карточки,
+ * меню канбана, маршрутизация клика).
+ */
+export function canFixGateReason(
+  reason: Pick<TransitionBlockReason, 'kind'>,
+  access: TransitionWindowAccess,
+): boolean {
+  const section = gateFixableBy(reason.kind);
+  if (!section) return false;
+  switch (section) {
+    case 'fields':
+      return access.canEdit;
+    case 'time':
+      return access.canLogTime;
+    case 'result':
+    case 'result_files':
+      return access.canCheck;
+  }
+}
+
+/**
+ * Разделяет причины `blockedBy` на заполняемые прямо в окне кнопки (`windowFixable`)
+ * и внешние блокеры (`external`), которые нельзя починить вводом в окне (#1441).
+ */
+export function splitTransitionBlockers(
+  blockedBy: readonly TransitionBlockReason[],
+  access: TransitionWindowAccess,
+): {
+  /** Причины, которые актор может закрыть вводом прямо в окне перехода. */
+  windowFixable: TransitionBlockReason[];
+  /** Внешние блокеры (подзадачи, чек-лист, записи/формулы, нет прав на поле). */
+  external: TransitionBlockReason[];
+} {
+  const windowFixable: TransitionBlockReason[] = [];
+  const external: TransitionBlockReason[] = [];
+  for (const reason of blockedBy) {
+    if (canFixGateReason(reason, access)) windowFixable.push(reason);
+    else external.push(reason);
+  }
+  return { windowFixable, external };
 }
 
 /** Есть ли в окне раздел, без которого переход невозможен (DnD/API без формы).

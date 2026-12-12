@@ -5,6 +5,7 @@ import type {
   PressEntryState,
   ProjectRole,
   TransitionFormInput,
+  TransitionWindowAccess,
   WorkflowActorRole,
   WorkflowDeciderFacts,
 } from '@nodus/contracts';
@@ -107,6 +108,11 @@ export interface WorkflowActorSubject {
   /** Сводка открытого раунда коллективной кнопки текущей стадии (#1360):
    *  прогресс и состояние текущего пользователя для карточки канбана. */
   activePress?: WorkflowActivePress;
+  /** Права актора на заполнение разделов окна перехода (#1441): разделяет
+   *  причины `blockedBy` на ввод в окне и внешние блокеры для главной кнопки. */
+  windowAccess?: TransitionWindowAccess;
+  /** Стадия последнего завершённого раунда сбора с участниками — возврат в неё открывает окно `pressReturn` (#1441). */
+  completedPressStageId?: string | null;
   /** Роли актора в проекте записи (#635): политика обхода проверок «руководство
    *  проекта» (руководитель/помощники) и «роль в проекте». Запись без проекта
    *  (или модуль проектов выключен) — пусто/нет. */
