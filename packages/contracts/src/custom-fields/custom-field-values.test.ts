@@ -36,6 +36,7 @@ function def(partial: Partial<CustomFieldDefinition> & Pick<CustomFieldDefinitio
       projectTypeIds: [],
       nodeKindIds: [],
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: false,
     },
     sortOrder: 0,
