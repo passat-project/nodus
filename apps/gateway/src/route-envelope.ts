@@ -10,6 +10,7 @@ import {
   NOTIFICATION_EVENTS,
   PROJECT_AUDIENCE_EVENTS,
   PROJECT_CATALOG_EVENTS,
+  REPORT_AUDIENCE_EVENTS,
   WORKFLOW_CATALOG_EVENTS,
   type RealtimeEnvelope,
 } from '@nodus/contracts';
@@ -82,6 +83,9 @@ const HOME_BROADCAST = new Set<string>(HOME_BROADCAST_EVENTS);
 /** Адресные события проекта (#646): только участникам, не в общий presence —
  *  имя/шифр секретного проекта не должны утекать всем. */
 const PROJECT_AUDIENCE = new Set<string>(PROJECT_AUDIENCE_EVENTS);
+
+/** События модуля «Отчёты» (#1466): адресные (`audience`) или broadcast (`realtimeBroadcast: true`). */
+const REPORT_EVENTS_SET = new Set<string>(REPORT_AUDIENCE_EVENTS);
 
 /** События, меняющие список бесед (lastMessage/unread/название/аватар) → дублируем в user-комнаты участников. */
 const LIST_EVENTS = new Set([
@@ -199,6 +203,27 @@ export async function routeEnvelope(
   if (HOME_BROADCAST.has(envelope.type)) {
     if (payload.scope === 'home') {
       io.to(PRESENCE_ROOM).emit(envelope.type, envelope);
+    }
+    return;
+  }
+
+  // Отчёты (#1466): сужаем payload до безопасных идентификаторов; общедоступные
+  // шаблоны/отчёты уходят в presence при `realtimeBroadcast: true`, личные и
+  // проектные — строго адресно по `audience` (нулевая утечка метаданных).
+  if (REPORT_EVENTS_SET.has(envelope.type)) {
+    const safePayload: Record<string, unknown> = {};
+    if (typeof payload.reportId === 'string') safePayload.reportId = payload.reportId;
+    if (typeof payload.folderId === 'string') safePayload.folderId = payload.folderId;
+    if (typeof payload.section === 'string') safePayload.section = payload.section;
+    if (typeof payload.revision === 'number') safePayload.revision = payload.revision;
+    const safeEnvelope: RealtimeEnvelope = { ...envelope, payload: safePayload };
+    if (payload.realtimeBroadcast === true) {
+      // При широковещательной рассылке в presence обезличиваем envelope: убираем actorId (SEC #1466).
+      const anonEnvelope: RealtimeEnvelope = { ...safeEnvelope };
+      delete (anonEnvelope as Partial<RealtimeEnvelope>).actorId;
+      io.to(PRESENCE_ROOM).emit(envelope.type, anonEnvelope);
+    } else {
+      emitToUsers(io, safeEnvelope, memberIdsOf(payload.audience));
     }
     return;
   }

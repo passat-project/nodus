@@ -3,7 +3,10 @@ import {
   Permission,
   statesOfPhase,
   type AuthUser,
+  type BiBuilderEntitySchemaMeta,
   type DashboardSourceKind,
+  type DrilldownQueryBody,
+  type DrilldownResponse,
   type WidgetQueryBody,
   type WidgetQueryResult,
 } from '@nodus/contracts';
@@ -11,11 +14,7 @@ import {
 import type { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
-import {
-  computeDeltaPercent,
-  resolvePeriodBounds,
-  resolveWeekBounds,
-} from '../../../core/ports/dashboard-period.js';
+import { resolvePeriodBounds, resolveWeekBounds } from '../../../core/ports/dashboard-period.js';
 import type { DashboardSourceProvider } from '../../../core/ports/dashboard-source.port.js';
 import {
   USER_PROFILE_READER,
@@ -26,14 +25,24 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
-import { ViewerResolver, visibleTasksWhere } from '../access/task-visibility.js';
+import { ViewerResolver, visibleTasksWhere, type Viewer } from '../access/task-visibility.js';
+import {
+  describeTasksSchemas,
+  executeTasksBuilder,
+  executeTasksDrilldown,
+} from './tasks-dashboard-builder.provider.js';
+import {
+  computeLaborHoursKpi,
+  computeTasksCompletedKpi,
+  executeTasksExtendedMetric,
+  resolveScopeProjectIds,
+} from './tasks-dashboard-metrics.provider.js';
 import {
   executeProjectTopMetric,
   executeTaskChartMetric,
 } from './tasks-dashboard-charts.provider.js';
 import { applyTaskCrossFilters, buildClosedTimeWhere } from './tasks-dashboard-filters.js';
 import { executeLaborMetricQuery } from './tasks-dashboard-labor.provider.js';
-import { minutesToHours } from './tasks-dashboard-labor.js';
 
 /**
  * BI-провайдер модуля `tasks` (#1201, ADR-0058): задачи, динамика закрытия,
@@ -62,6 +71,8 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
   /** Единый фильтр видимости задач с учётом закрытых типов (В2/I8). */
   private async visibleWhere(actor: AuthUser): Promise<{
     where: Prisma.TaskWhereInput;
+    viewer: Viewer;
+    visibleTypeIds: string[] | null;
     typeNames: Map<string, string>;
   }> {
     const [viewer, stages] = await Promise.all([
@@ -72,7 +83,7 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
     for (const s of stages) typeNames.set(s.typeId, s.typeName);
     const base = visibleTasksWhere(viewer, 'all');
     if (actor.permissions.includes(Permission.WORKFLOW_MANAGE)) {
-      return { where: base, typeNames };
+      return { where: base, viewer, visibleTypeIds: null, typeNames };
     }
     const visibleTypeIds = [...typeNames.keys()];
     const typeGate: Prisma.TaskWhereInput = {
@@ -83,7 +94,7 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
         { participants: { some: { userId: actor.id } } },
       ],
     };
-    return { where: { AND: [base, typeGate] }, typeNames };
+    return { where: { AND: [base, typeGate] }, viewer, visibleTypeIds, typeNames };
   }
 
   async execute(query: WidgetQueryBody, actor: AuthUser): Promise<WidgetQueryResult> {
@@ -91,11 +102,27 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
     if (!(await this.isAvailable())) {
       return { status: 'module_disabled', generatedAt, data: null };
     }
+    if (
+      query.kind === 'pivot' ||
+      query.kind === 'table' ||
+      ('builderQuery' in query && query.builderQuery)
+    ) {
+      return this.executeBuilderQuery(query, actor);
+    }
     if (query.kind !== 'kpi' && query.kind !== 'chart' && query.kind !== 'leaderboard') {
       return { status: 'empty', generatedAt, data: null };
     }
 
-    const { where: rbacWhere, typeNames } = await this.visibleWhere(actor);
+    const { where: baseRbacWhere, typeNames } = await this.visibleWhere(actor);
+    const scopeProjectIds = await resolveScopeProjectIds(
+      query.scopeContext,
+      actor,
+      this.projectReader,
+    );
+    const rbacWhere: Prisma.TaskWhereInput =
+      scopeProjectIds !== null
+        ? { AND: [baseRbacWhere, { projectId: { in: scopeProjectIds } }] }
+        : baseRbacWhere;
     const filters = query.filters;
     const deptUserIds =
       filters?.departmentId && this.profiles.findIdsByDepartment
@@ -111,7 +138,24 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
     );
     const bounds = filters?.weekStart
       ? resolveWeekBounds(filters.weekStart)
-      : resolvePeriodBounds(query.period);
+      : resolvePeriodBounds(query.period, new Date(), query.customRange);
+
+    const extResult = await executeTasksExtendedMetric({
+      prisma: this.prisma,
+      profiles: this.profiles,
+      metric: query.metric,
+      taskWhere: where,
+      timeWhere: buildClosedTimeWhere(
+        laborTaskWhere,
+        bounds.from,
+        bounds.to,
+        filters?.userId,
+        deptUserIds,
+      ),
+      bounds,
+      generatedAt,
+    });
+    if (extResult) return extResult;
 
     if (query.kind === 'kpi') {
       return this.executeKpi(
@@ -219,72 +263,44 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
       };
     }
     if (metric === 'tasks_completed') {
-      const current = await this.prisma.task.count({
-        where: {
-          AND: [
-            where,
-            { systemState: 'closed' },
-            ...(bounds.from ? [{ completedAt: { gte: bounds.from, lte: bounds.to } }] : []),
-          ],
-        },
-      });
-      const previous =
-        bounds.prevFrom && bounds.prevTo
-          ? await this.prisma.task.count({
-              where: {
-                AND: [
-                  where,
-                  {
-                    systemState: 'closed',
-                    completedAt: { gte: bounds.prevFrom, lt: bounds.prevTo },
-                  },
-                ],
-              },
-            })
-          : null;
-      return {
-        status: 'ok',
-        generatedAt,
-        data: {
-          kind: 'kpi',
-          value: current,
-          previousValue: previous,
-          deltaPercent: computeDeltaPercent(current, previous),
-        },
-      };
+      return computeTasksCompletedKpi({ prisma: this.prisma, where, bounds, generatedAt });
     }
     if (metric === 'labor_hours_total') {
-      const agg = await this.prisma.timeEntry.aggregate({
-        where: buildClosedTimeWhere(laborTaskWhere, bounds.from, bounds.to, userId, deptUserIds),
-        _sum: { minutes: true },
-      });
-      const current = minutesToHours(agg._sum.minutes ?? 0);
-      let previous: number | null = null;
-      if (bounds.prevFrom && bounds.prevTo) {
-        const prevAgg = await this.prisma.timeEntry.aggregate({
-          where: buildClosedTimeWhere(
-            laborTaskWhere,
-            bounds.prevFrom,
-            bounds.prevTo,
-            userId,
-            deptUserIds,
-          ),
-          _sum: { minutes: true },
-        });
-        previous = minutesToHours(prevAgg._sum.minutes ?? 0);
-      }
-      return {
-        status: 'ok',
+      return computeLaborHoursKpi({
+        prisma: this.prisma,
+        laborTaskWhere,
+        bounds,
+        userId,
+        deptUserIds,
         generatedAt,
-        data: {
-          kind: 'kpi',
-          value: current,
-          unit: 'ч',
-          previousValue: previous,
-          deltaPercent: computeDeltaPercent(current, previous),
-        },
-      };
+      });
     }
     return { status: 'empty', generatedAt, data: null };
+  }
+
+  /** Выполнение No-Code BI-конструктора (`tasks` / `time_entries`) строго поверх RLS актёра. */
+  async executeBuilderQuery(query: WidgetQueryBody, actor: AuthUser): Promise<WidgetQueryResult> {
+    if (!(await this.isAvailable())) {
+      return { status: 'module_disabled', generatedAt: new Date().toISOString(), data: null };
+    }
+    const { viewer, visibleTypeIds } = await this.visibleWhere(actor);
+    const scopeContext = 'scopeContext' in query ? query.scopeContext : undefined;
+    const scopeProjectIds = await resolveScopeProjectIds(scopeContext, actor, this.projectReader);
+    return executeTasksBuilder(this.prisma, query, viewer, visibleTypeIds, scopeProjectIds);
+  }
+
+  /** Drill-down («Показать записи») по задачам строго поверх RLS актёра. */
+  async drillDown(body: DrilldownQueryBody, actor: AuthUser): Promise<DrilldownResponse> {
+    if (!(await this.isAvailable())) return { title: 'Задачи', items: [], total: 0 };
+    const { viewer, visibleTypeIds } = await this.visibleWhere(actor);
+    const scopeContext = 'scopeContext' in body.query ? body.query.scopeContext : undefined;
+    const scopeProjectIds = await resolveScopeProjectIds(scopeContext, actor, this.projectReader);
+    return executeTasksDrilldown(this.prisma, body, viewer, visibleTypeIds, scopeProjectIds);
+  }
+
+  /** Схема сущностей `tasks` и `time_entries` для BI-конструктора. */
+  async describeSchema(): Promise<BiBuilderEntitySchemaMeta[]> {
+    if (!(await this.isAvailable())) return [];
+    return describeTasksSchemas(this.prisma);
   }
 }

@@ -89,10 +89,15 @@ describe('CorrespondenceDashboardProvider (#1201)', () => {
     expect(count).toHaveBeenCalledTimes(1);
     expect(count).toHaveBeenCalledWith({
       where: {
-        deletedAt: null,
-        direction: 'incoming',
-        registeredAt: null,
-        systemState: { not: 'closed' },
+        AND: [
+          {
+            deletedAt: null,
+            direction: 'incoming',
+            registeredAt: null,
+            systemState: { not: 'closed' },
+          },
+          {},
+        ],
       },
     });
   });

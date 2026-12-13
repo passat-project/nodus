@@ -1,8 +1,61 @@
+import { BarChart3 } from 'lucide-react';
 import { permissionsOfModule, ui, type AccessModule, type Permission } from '@nodus/contracts';
 
 import { resolveEmployeesTab } from '../../features/directory/lib/employees-tab.js';
 import { absencesAvailable } from '../../shared/api/absences-available.js';
-import type { NavTabDef } from './nav-registry.types.js';
+import { reportsAvailableForModules } from '../../shared/api/reports-available.js';
+import type { NavModuleDef, NavTabDef } from './nav-registry.types.js';
+
+/** Дескриптор раздела «Отчёты» для единого реестра навигации (#1466). */
+export const REPORTS_NAV_MODULE: NavModuleDef = {
+  id: 'reports',
+  page: 'reports',
+  to: '/reports',
+  label: ui.reports.title,
+  icon: BarChart3,
+  // Ось контура на всю ширину на всех вкладках (включая «Права доступа»).
+  splitWindow: true,
+  enabled: reportsAvailableForModules,
+  tabs: [
+    {
+      id: 'shared',
+      label: ui.reports.tabs.shared,
+      to: '/reports/shared',
+      search: {},
+      splitWindow: true,
+      isActive: (_s, _p, pathname) =>
+        pathname === '/reports' ||
+        pathname === '/reports/shared' ||
+        (pathname?.startsWith('/reports/shared/') ?? false),
+    },
+    {
+      id: 'personal',
+      label: ui.reports.tabs.personal,
+      to: '/reports/my',
+      search: {},
+      splitWindow: true,
+      isActive: (_s, _p, pathname) =>
+        pathname === '/reports/my' || (pathname?.startsWith('/reports/my/') ?? false),
+    },
+    {
+      id: 'templates',
+      label: ui.reports.tabs.templates,
+      to: '/reports/templates',
+      search: {},
+      splitWindow: true,
+      isActive: (_s, _p, pathname) =>
+        pathname === '/reports/templates' || (pathname?.startsWith('/reports/templates/') ?? false),
+    },
+    {
+      id: 'access',
+      label: ui.reports.tabs.access,
+      to: '/reports/access',
+      search: {},
+      isActive: (_s, _p, pathname) =>
+        pathname === '/reports/access' || (pathname?.startsWith('/reports/access/') ?? false),
+    },
+  ],
+};
 
 /** Является ли путь вложенным маршрутом Базы знаний внутри «Компании». */
 export function isCompanyKbPath(pathname: string | undefined): boolean {
@@ -43,4 +96,17 @@ export function accessTab(module: AccessModule, permission?: Permission): NavTab
       isActive: (s, _p, pathname) => !isCompanyKbPath(pathname) && s.get('tab') === 'access',
     },
   ];
+}
+
+/**
+ * Работает ли текущая страница с осью контура на всю ширину рамы (`axisFull`).
+ * Единое правило владельца (13.12.2026): если сам модуль либо хотя бы одна его вкладка
+ * требует верхнюю границу во всю ширину (окно-сплит или табличная вкладка «Права доступа»),
+ * то ВЕСЬ модуль на всех своих вкладках держит линию-рейку на всю ширину без скачков длины.
+ */
+export function isSplitWindowPathIn(modules: readonly NavModuleDef[], pathname: string): boolean {
+  const module = modules.find((m) => (m.exact ? pathname === m.to : pathname.startsWith(m.to)));
+  if (!module) return false;
+  if (module.splitWindow) return true;
+  return module.tabs.some((tab) => tab.splitWindow === true || tab.id === 'access');
 }

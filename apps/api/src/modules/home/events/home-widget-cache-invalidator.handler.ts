@@ -1,18 +1,23 @@
 import { Injectable } from '@nestjs/common';
 import {
   ABSENCE_EVENTS,
+  CORRESPONDENCE_EVENTS,
   DIRECTORY_EVENTS,
+  KB_EVENTS,
   PROJECT_EVENTS,
+  REGISTRY_EVENTS,
+  REPORT_EVENTS,
+  TASK_EVENTS,
+  WORKFLOW_EVENTS,
   type DomainEventHandler,
 } from '@nodus/contracts';
 
-import { HomeDashboardService } from '../home-dashboard.service.js';
+import { DashboardQueryEngineService } from '../../../core/dashboard/dashboard-query-engine.service.js';
 
 /**
- * Подписчик событий изменения прав, состава проектов и отсутствий (#1431):
- * мгновенно сбрасывает 10-секундный кэш BI-виджетов Главной (`HomeDashboardService`),
- * чтобы после исключения из секретного проекта или снятия прав руководителя
- * агрегаты не удерживались до истечения TTL.
+ * Подписчик событий изменения прав, состава проектов, отсутствий и отчётов (#1431, #1466):
+ * мгновенно сбрасывает 10-секундный кэш BI-виджетов (`DashboardQueryEngineService`),
+ * чтобы после исключения из секретного проекта или смены прав агрегаты не удерживались.
  */
 @Injectable()
 export class HomeWidgetCacheInvalidatorHandler implements DomainEventHandler {
@@ -34,11 +39,28 @@ export class HomeWidgetCacheInvalidatorHandler implements DomainEventHandler {
     ABSENCE_EVENTS.CREATED,
     ABSENCE_EVENTS.UPDATED,
     ABSENCE_EVENTS.DELETED,
+    REPORT_EVENTS.UPDATED,
+    REPORT_EVENTS.DELETED,
+    REPORT_EVENTS.ACCESS_CHANGED,
+    KB_EVENTS.SPACE_ACCESS_CHANGED,
+    KB_EVENTS.SPACE_ARCHIVED,
+    KB_EVENTS.SPACE_RESTORED,
+    REGISTRY_EVENTS.UPDATED,
+    REGISTRY_EVENTS.ARCHIVED,
+    TASK_EVENTS.UPDATED,
+    TASK_EVENTS.PARTICIPANTS_CHANGED,
+    TASK_EVENTS.ASSIGNED,
+    TASK_EVENTS.TYPE_CHANGED,
+    TASK_EVENTS.DELETED,
+    CORRESPONDENCE_EVENTS.LETTER_UPDATED,
+    CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
+    CORRESPONDENCE_EVENTS.LETTER_DELETED,
+    WORKFLOW_EVENTS.TYPE_UPDATED,
   ] as const;
 
-  constructor(private readonly dashboard: HomeDashboardService) {}
+  constructor(private readonly engine: DashboardQueryEngineService) {}
 
   async handle(): Promise<void> {
-    this.dashboard.invalidateWidgetCache();
+    this.engine.invalidateWidgetCache();
   }
 }

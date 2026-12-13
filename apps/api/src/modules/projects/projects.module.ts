@@ -14,6 +14,7 @@ import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.mo
 import { DictionariesPortsModule } from '../dictionaries/dictionaries-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
 import { RegistriesPortsModule } from '../registries/registries-ports.module.js';
+import { ReportsPortsModule } from '../reports/reports-ports.module.js';
 import { ViewsPortsModule } from '../views/views-ports.module.js';
 import { WorkflowsPortsModule } from '../workflows/workflows-ports.module.js';
 import { FolderActionsService } from './actions/folder-actions.service.js';
@@ -150,6 +151,7 @@ import {
     DictionariesPortsModule,
     TasksPortsModule,
     forwardRef(() => RegistriesPortsModule),
+    forwardRef(() => ReportsPortsModule),
     forwardRef(() => ViewsPortsModule),
     forwardRef(() => WorkflowsPortsModule),
   ],

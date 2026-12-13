@@ -1,9 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   Permission,
   type AuthUser,
+  type BiBuilderEntitySchemaMeta,
   type ChartPoint,
   type DashboardSourceKind,
+  type DrilldownQueryBody,
+  type DrilldownResponse,
   type LeaderboardRow,
   type WidgetQueryBody,
   type WidgetQueryResult,
@@ -14,7 +17,19 @@ import { PrismaService } from '../../../core/database/prisma.service.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import { computeDeltaPercent, resolvePeriodBounds } from '../../../core/ports/dashboard-period.js';
 import type { DashboardSourceProvider } from '../../../core/ports/dashboard-source.port.js';
+import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../../workflows/ports/process-catalog-reader.port.js';
+import { FolderIndicatorHydratorService } from '../indicators/folder-indicator-hydrator.service.js';
 import { ProjectsRepository } from '../projects.repository.js';
+import {
+  buildProjectsRbacSql,
+  describeProjectsSchemas,
+  executeFoldersIssuedRatio,
+  executeProjectsBuilder,
+  executeProjectsDrilldown,
+} from './projects-dashboard-builder.provider.js';
 
 const STATUS_LABELS: Record<string, string> = {
   active: 'В работе',
@@ -36,6 +51,10 @@ export class ProjectsDashboardProvider implements DashboardSourceProvider {
     private readonly prisma: PrismaService,
     private readonly flags: FeatureFlagService,
     private readonly projectsRepo: ProjectsRepository,
+    @Optional() private readonly indicatorHydrator?: FolderIndicatorHydratorService,
+    @Optional()
+    @Inject(PROCESS_CATALOG_READER)
+    private readonly processCatalog?: ProcessCatalogReader,
   ) {}
 
   async isAvailable(): Promise<boolean> {
@@ -57,16 +76,45 @@ export class ProjectsDashboardProvider implements DashboardSourceProvider {
     if (!(await this.isAvailable())) {
       return { status: 'module_disabled', generatedAt, data: null };
     }
+    if (
+      query.kind === 'pivot' ||
+      query.kind === 'table' ||
+      ('builderQuery' in query && query.builderQuery)
+    ) {
+      return this.executeBuilderQuery(query, actor);
+    }
     if (query.kind !== 'kpi' && query.kind !== 'chart' && query.kind !== 'leaderboard') {
       return { status: 'empty', generatedAt, data: null };
     }
 
     const visibleWhere = await this.visibleWhere(actor);
-    // Кросс-фильтр `projectId` накладывается строго поверх видимых проектов через AND (I8).
-    const baseWhere: Prisma.ProjectWhereInput = query.filters?.projectId
-      ? { AND: [visibleWhere, { id: query.filters.projectId }] }
-      : visibleWhere;
-    const bounds = resolvePeriodBounds(query.period);
+    const scopeParts: Prisma.ProjectWhereInput[] = [visibleWhere];
+    if (query.filters?.projectId) scopeParts.push({ id: query.filters.projectId });
+    if (query.scopeContext?.kind === 'project') {
+      scopeParts.push(
+        query.scopeContext.projectId ? { id: query.scopeContext.projectId } : { id: { in: [] } },
+      );
+    } else if (query.scopeContext?.kind === 'portfolio' && query.scopeContext.portfolioId) {
+      scopeParts.push({ portfolioId: query.scopeContext.portfolioId });
+    }
+    const baseWhere: Prisma.ProjectWhereInput =
+      scopeParts.length === 1 ? visibleWhere : { AND: scopeParts };
+    const bounds = resolvePeriodBounds(query.period, new Date(), query.customRange);
+
+    if (query.kind === 'kpi' && query.metric === 'folders_issued_ratio') {
+      const myIds = actor.permissions.includes(Permission.PROJECT_VIEW_SECRET)
+        ? []
+        : await this.projectsRepo.participantProjectIds(actor.id);
+      const rbacSql = buildProjectsRbacSql(actor, myIds, query.scopeContext);
+      return executeFoldersIssuedRatio(
+        this.prisma,
+        rbacSql,
+        actor,
+        generatedAt,
+        this.indicatorHydrator,
+        this.processCatalog,
+      );
+    }
 
     if (query.kind === 'kpi') {
       if (query.metric === 'projects_total') {
@@ -252,5 +300,31 @@ export class ProjectsDashboardProvider implements DashboardSourceProvider {
     }));
     const total = sorted.reduce((acc, item) => acc + item.value, 0);
     return { status: 'ok', generatedAt, data: { kind: 'chart', points, total } };
+  }
+
+  /** Выполнение No-Code BI-конструктора (`projects` / `folders`) поверх RLS. */
+  async executeBuilderQuery(query: WidgetQueryBody, actor: AuthUser): Promise<WidgetQueryResult> {
+    if (!(await this.isAvailable())) {
+      return { status: 'module_disabled', generatedAt: new Date().toISOString(), data: null };
+    }
+    const myIds = actor.permissions.includes(Permission.PROJECT_VIEW_SECRET)
+      ? []
+      : await this.projectsRepo.participantProjectIds(actor.id);
+    return executeProjectsBuilder(this.prisma, query, actor, myIds, this.indicatorHydrator);
+  }
+
+  /** Drill-down («Показать записи») по проектам строго поверх RLS. */
+  async drillDown(body: DrilldownQueryBody, actor: AuthUser): Promise<DrilldownResponse> {
+    if (!(await this.isAvailable())) return { title: 'Проекты', items: [], total: 0 };
+    const myIds = actor.permissions.includes(Permission.PROJECT_VIEW_SECRET)
+      ? []
+      : await this.projectsRepo.participantProjectIds(actor.id);
+    return executeProjectsDrilldown(this.prisma, body, actor, myIds, this.indicatorHydrator);
+  }
+
+  /** Схема сущностей `projects` и `folders` для конструктора. */
+  async describeSchema(actor: AuthUser): Promise<BiBuilderEntitySchemaMeta[]> {
+    if (!(await this.isAvailable())) return [];
+    return describeProjectsSchemas(this.prisma, actor, this.indicatorHydrator);
   }
 }

@@ -120,10 +120,17 @@ export interface DownloadedFile {
   fileName: string | null;
 }
 
-/** Скачивание файла (Excel-выгрузка опроса, #1121): тот же Bearer/refresh,
+/** Скачивание файла (Excel-выгрузка опроса/отчёта, #1121, #1466): тот же Bearer/refresh,
  *  что у api(), но тело — Blob, а имя — из Content-Disposition. */
-export async function apiBlob(path: string): Promise<DownloadedFile> {
-  const options: RequestOptions = { method: 'GET' };
+export async function apiBlob(
+  path: string,
+  extra: Pick<RequestOptions, 'method' | 'body' | 'signal'> = {},
+): Promise<DownloadedFile> {
+  const options: RequestOptions = {
+    method: extra.method ?? 'GET',
+    body: extra.body,
+    signal: extra.signal,
+  };
   const actorId = sessionActorId();
   let response = await rawRequest(path, options);
   if (response.status === 401) {

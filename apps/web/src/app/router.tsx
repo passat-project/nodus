@@ -18,6 +18,7 @@ import { isModuleEnabledFor } from '../shared/api/module-available.js';
 import { useAuthStore } from '../shared/auth-store.js';
 import { useRemoveBootSplash } from './boot-splash.js';
 import { prefetchTasksBoard } from '../features/tasks/api/tasks-board-prefetch.js';
+import { prefetchReportsWorkspace } from '../features/reports/api/reports-prefetch.js';
 import { queryClient } from '../shared/lib/query-client.js';
 import { browserAllowsWarmup } from './shell/module-warmup.js';
 
@@ -42,6 +43,7 @@ const CounterpartiesPage = pageLoader(PAGE_IMPORTS.crm);
 const ProjectsPage = pageLoader(PAGE_IMPORTS.projects);
 const ChatPage = pageLoader(PAGE_IMPORTS.chat);
 const CompanyPage = pageLoader(PAGE_IMPORTS.company);
+const ReportsPage = pageLoader(PAGE_IMPORTS.reports);
 const AutomationPage = pageLoader(PAGE_IMPORTS.automation);
 const PortalSettingsPage = pageLoader(PAGE_IMPORTS.settings);
 
@@ -235,6 +237,56 @@ const companyKbPageRoute = createRoute({
   path: '/kb/pages/$pageId',
 });
 
+// Единый родительский маршрут `/reports` (#1466): сплит-окно для Общих/Личных/Шаблонов
+// и полноширинная матрица прав на `/reports/access` (`isSplitWindowPath`).
+// Loader прогревает деревья вкладок и первые отчёты заранее при наведении (`defaultPreload: 'intent'`).
+const reportsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: '/reports',
+  loader: () => {
+    const activeModules = useAuthStore.getState().user?.modules;
+    if (browserAllowsWarmup() && isModuleEnabledFor('reports', 'reports', activeModules)) {
+      void prefetchReportsWorkspace(queryClient).catch(() => undefined);
+    }
+  },
+  component: ReportsPage,
+});
+const reportsIndexRoute = createRoute({
+  getParentRoute: () => reportsRoute,
+  path: '/',
+  beforeLoad: () => {
+    throw redirect({ to: '/reports/shared', replace: true });
+  },
+});
+const reportsSharedRoute = createRoute({
+  getParentRoute: () => reportsRoute,
+  path: '/shared',
+});
+const reportsSharedDetailRoute = createRoute({
+  getParentRoute: () => reportsRoute,
+  path: '/shared/$reportId',
+});
+const reportsMyRoute = createRoute({
+  getParentRoute: () => reportsRoute,
+  path: '/my',
+});
+const reportsMyDetailRoute = createRoute({
+  getParentRoute: () => reportsRoute,
+  path: '/my/$reportId',
+});
+const reportsTemplatesRoute = createRoute({
+  getParentRoute: () => reportsRoute,
+  path: '/templates',
+});
+const reportsTemplatesDetailRoute = createRoute({
+  getParentRoute: () => reportsRoute,
+  path: '/templates/$reportId',
+});
+const reportsAccessRoute = createRoute({
+  getParentRoute: () => reportsRoute,
+  path: '/access',
+});
+
 const automationRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/automation',
@@ -304,6 +356,16 @@ const routeTree = rootRoute.addChildren([
       companyKbRoute,
       companyKbSpaceRoute,
       companyKbPageRoute,
+    ]),
+    reportsRoute.addChildren([
+      reportsIndexRoute,
+      reportsSharedRoute,
+      reportsSharedDetailRoute,
+      reportsMyRoute,
+      reportsMyDetailRoute,
+      reportsTemplatesRoute,
+      reportsTemplatesDetailRoute,
+      reportsAccessRoute,
     ]),
     automationRoute,
     settingsRoute,

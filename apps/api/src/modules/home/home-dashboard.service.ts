@@ -1,36 +1,50 @@
-import { Injectable } from '@nestjs/common';
+import type { Readable } from 'node:stream';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
-  DASHBOARD_METRIC_CATALOG,
   ErrorCode,
   HOME_EVENTS,
   dashboardDocumentSchema,
   defaultHomeDashboardDocument,
+  normalizeDashboardDocument,
   type AuthUser,
+  type BiBuilderSchemaResponse,
   type DashboardResponse,
   type DashboardScope,
-  type DashboardSourceKind,
   type DashboardSourcesResponse,
+  type DrilldownQueryBody,
+  type DrilldownResponse,
+  type ExportReportBody,
+  type ReportMediaUploadResponse,
   type SaveDashboardBody,
   type WidgetQueryBody,
   type WidgetQueryResult,
 } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
+import { SignedUrlService } from '../../core/crypto/signed-url.service.js';
+import { DashboardExportXlsxService } from '../../core/dashboard/dashboard-export-xlsx.service.js';
+import {
+  DASHBOARD_MEDIA_MAX_FILES_PER_DOC,
+  extractDashboardMediaFileIds,
+  pruneOrphanedReportFiles,
+  sanitizeDashboardImage,
+} from '../../core/dashboard/dashboard-media.helper.js';
+import { DashboardQueryEngineService } from '../../core/dashboard/dashboard-query-engine.service.js';
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
-import { DashboardSourceRegistry } from '../../core/ports/dashboard-source.registry.js';
+import { FILE_STORAGE, type FileStorage } from '../../core/ports/file-storage.port.js';
 import { HomeDashboardRepository, type DashboardRow } from './home-dashboard.repository.js';
 
 const HOME_SCOPE: DashboardScope = 'home';
 const HOME_SCOPE_ID = 'default';
 
 /**
- * Сервис корпоративного сайта-дашборда Главной (#1201, эпик #40, ADR-0058):
- * чтение и сохранение версионированной раскладки с оптимистичной блокировкой
- * (`expectedRevision` → `409 HOME_DASHBOARD_REVISION_CONFLICT`), сброс к
- * системному пресету, метаданные источников и выполнение декларативных
- * BI-запросов виджетов через `DashboardSourceRegistry`.
+ * Сервис корпоративного сайта-дашборда Главной (#1201, #1466, эпик #40, ADR-0058):
+ * - чтение и сохранение раскладки v2 с оптимистичной блокировкой (`409`);
+ * - синхронная очистка фото-сирот в `report_files` (C7);
+ * - загрузка изображений `POST /home/media` независимо от фичефлага `reports` (C10);
+ * - делегирование BI-запросов, конструктора, drill-down и `.xlsx` в общий `core/dashboard`.
  */
 @Injectable()
 export class HomeDashboardService {
@@ -38,10 +52,13 @@ export class HomeDashboardService {
     private readonly repo: HomeDashboardRepository,
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
-    private readonly registry: DashboardSourceRegistry,
+    private readonly engine: DashboardQueryEngineService,
+    @Optional() private readonly exporter?: DashboardExportXlsxService,
+    @Optional() private readonly signedUrls?: SignedUrlService,
+    @Optional() @Inject(FILE_STORAGE) private readonly storage?: FileStorage,
   ) {}
 
-  /** Текущая Главная компании (если не сохранялась — системный пресет с `revision: 0`). */
+  /** Текущая Главная компании (если не сохранялась — системный пресет v2 с `revision: 0`). */
   async getHomeDashboard(): Promise<DashboardResponse> {
     const row = await this.repo.findByScope(HOME_SCOPE, HOME_SCOPE_ID);
     if (!row) {
@@ -57,13 +74,15 @@ export class HomeDashboardService {
     return this.toResponse(row, false);
   }
 
-  /**
-   * Сохранение раскладки Главной с оптимистичной проверкой ревизии и
-   * транзакционной публикацией `home.dashboard_updated` в outbox (I9).
-   */
+  /** Сохранение раскладки Главной с оптимистичной блокировкой и очисткой фото-сирот (C7). */
   async saveHomeDashboard(body: SaveDashboardBody, actor: AuthUser): Promise<DashboardResponse> {
+    let orphanFileIds: string[] = [];
     try {
       const saved = await this.txRunner.run(async (tx) => {
+        // Единый advisory-лок с uploadHomeMedia и copyFromHome предотвращает гонку ref-counting (DATA #1466).
+        if (this.repo.lockHomeMedia) {
+          await this.repo.lockHomeMedia(HOME_SCOPE_ID, tx);
+        }
         const locked = await this.repo.lockRow(HOME_SCOPE, HOME_SCOPE_ID, tx);
         const currentRevision = locked?.revision ?? 0;
         if (currentRevision !== body.expectedRevision) {
@@ -73,12 +92,13 @@ export class HomeDashboardService {
             { currentRevision },
           );
         }
-        const docJson = body.document as unknown as Prisma.InputJsonValue;
+        const normalizedDoc = normalizeDashboardDocument(body.document);
+        const docJson = normalizedDoc as unknown as Prisma.InputJsonValue;
         const row = locked
           ? await this.repo.update(
               locked.id,
               {
-                schemaVersion: body.document.schemaVersion,
+                schemaVersion: normalizedDoc.schemaVersion,
                 revision: locked.revision + 1,
                 document: docJson,
                 updatedBy: actor.id,
@@ -89,12 +109,22 @@ export class HomeDashboardService {
               {
                 scope: HOME_SCOPE,
                 scopeId: HOME_SCOPE_ID,
-                schemaVersion: body.document.schemaVersion,
+                schemaVersion: normalizedDoc.schemaVersion,
                 document: docJson,
                 updatedBy: actor.id,
               },
               tx,
             );
+
+        if (tx.reportFile) {
+          orphanFileIds = await pruneOrphanedReportFiles(
+            tx,
+            'home',
+            HOME_SCOPE_ID,
+            extractDashboardMediaFileIds(normalizedDoc),
+          );
+        }
+
         await this.eventBus.emit(
           tx,
           HOME_EVENTS.DASHBOARD_UPDATED,
@@ -103,10 +133,13 @@ export class HomeDashboardService {
         );
         return row;
       });
+
+      if (orphanFileIds.length > 0 && this.storage) {
+        await this.storage.remove(orphanFileIds).catch(() => undefined);
+      }
+
       return this.toResponse(saved, false);
     } catch (error) {
-      // Гонка первого сохранения (`expectedRevision === 0`): два редактора
-      // одновременно вставили первую строку — переводим P2002 в честный 409.
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         const latest = await this.repo.findByScope(HOME_SCOPE, HOME_SCOPE_ID);
         throw new DomainException(
@@ -119,11 +152,15 @@ export class HomeDashboardService {
     }
   }
 
-  /** Сброс Главной к системному шаблону с инкрементом ревизии и WS-событием. */
+  /** Сброс Главной к системному шаблону v2 с инкрементом ревизии и очисткой фото-сирот. */
   async resetHomeDashboard(actor: AuthUser): Promise<DashboardResponse> {
     const preset = defaultHomeDashboardDocument();
+    let orphanFileIds: string[] = [];
     try {
       const saved = await this.txRunner.run(async (tx) => {
+        if (this.repo.lockHomeMedia) {
+          await this.repo.lockHomeMedia(HOME_SCOPE_ID, tx);
+        }
         const locked = await this.repo.lockRow(HOME_SCOPE, HOME_SCOPE_ID, tx);
         const docJson = preset as unknown as Prisma.InputJsonValue;
         const row = locked
@@ -147,6 +184,9 @@ export class HomeDashboardService {
               },
               tx,
             );
+        if (tx.reportFile) {
+          orphanFileIds = await pruneOrphanedReportFiles(tx, 'home', HOME_SCOPE_ID, new Set(), 0);
+        }
         await this.eventBus.emit(
           tx,
           HOME_EVENTS.DASHBOARD_UPDATED,
@@ -155,6 +195,9 @@ export class HomeDashboardService {
         );
         return row;
       });
+      if (orphanFileIds.length > 0 && this.storage) {
+        await this.storage.remove(orphanFileIds).catch(() => undefined);
+      }
       return this.toResponse(saved, true);
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
@@ -169,120 +212,122 @@ export class HomeDashboardService {
     }
   }
 
-  /** Каталог доступных BI-источников, метрик и открытых каналов новостей. */
-  async getSources(actor: AuthUser): Promise<DashboardSourcesResponse> {
-    const providers = this.registry.all();
-    const checks = await Promise.all(
-      providers.map(async (provider) => ({
-        kind: provider.dashboardSourceKind,
-        enabled: await provider.isAvailable(),
-      })),
+  /** Загрузка изображения для медиа-виджета Главной (`home.manage`, без зависимости от флага `reports`). */
+  async uploadHomeMedia(
+    actor: AuthUser,
+    input: { name: string; mime: string; size: number },
+    content: Readable,
+  ): Promise<ReportMediaUploadResponse> {
+    if (!this.storage || !this.signedUrls) {
+      throw new DomainException(ErrorCode.INTERNAL_ERROR, 'File storage is not configured');
+    }
+    const clean = await sanitizeDashboardImage(content, input);
+    const saved = await this.storage.save(
+      { ownerId: actor.id, name: input.name, mime: clean.mime, size: clean.size },
+      clean.stream,
     );
-    const enabledSources = checks.filter((c) => c.enabled).map((c) => c.kind);
-    const enabledSet = new Set<DashboardSourceKind>(enabledSources);
-    const chatProvider = this.registry.get('chat');
-    const openChannels =
-      chatProvider && enabledSet.has('chat') && chatProvider.listOpenChannels
-        ? await chatProvider.listOpenChannels(actor)
-        : [];
-    return {
-      enabledSources,
-      metrics: DASHBOARD_METRIC_CATALOG.filter((m) => {
-        if (!enabledSet.has(m.source)) return false;
-        // Метрики топа проектов требуют включённого модуля projects (I10).
-        if (
-          (m.metric === 'projects_top_tasks' || m.metric === 'projects_top_hours') &&
-          !enabledSet.has('projects')
-        ) {
-          return false;
+    try {
+      await this.txRunner.run(async (tx) => {
+        if (this.repo.lockHomeMedia) {
+          await this.repo.lockHomeMedia(HOME_SCOPE_ID, tx);
         }
-        return true;
-      }),
-      openChannels,
-    };
+        await this.repo.lockRow(HOME_SCOPE, HOME_SCOPE_ID, tx);
+        const count = await tx.reportFile.count({
+          where: { ownerScope: 'home', ownerId: HOME_SCOPE_ID },
+        });
+        if (count >= DASHBOARD_MEDIA_MAX_FILES_PER_DOC) {
+          throw new DomainException(
+            ErrorCode.REPORT_MEDIA_LIMIT,
+            'Превышен лимит изображений на Главной',
+          );
+        }
+        await tx.reportFile.create({
+          data: {
+            ownerScope: 'home',
+            ownerId: HOME_SCOPE_ID,
+            fileId: saved.fileId,
+            uploadedById: actor.id,
+          },
+        });
+      });
+      return {
+        fileId: saved.fileId,
+        url: this.signedUrls.fileContentUrl(saved.fileId),
+        name: input.name,
+        mime: clean.mime,
+        size: clean.size,
+      };
+    } catch (error) {
+      await this.storage.remove([saved.fileId]).catch(() => undefined);
+      throw error;
+    }
   }
 
-  /** Короткий per-actor кэш виджетов Главной (10 с + singleflight + epoch, #1431). */
-  private widgetEpoch = 0;
-  private readonly widgetCache = new Map<string, { value: WidgetQueryResult; expiresAt: number }>();
-  private readonly widgetInFlight = new Map<string, Promise<WidgetQueryResult>>();
+  /** Каталог доступных BI-источников, метрик и открытых каналов новостей. */
+  getSources(actor: AuthUser): Promise<DashboardSourcesResponse> {
+    return this.engine.getSources(actor);
+  }
 
-  /** Сброс кэша виджетов Главной (при смене прав, состава проектов или отсутствий). */
+  /** Схема сущностей и полей для No-Code BI-конструктора. */
+  getBuilderSchema(actor: AuthUser): Promise<BiBuilderSchemaResponse> {
+    return this.engine.getBuilderSchema(actor);
+  }
+
+  /** Сброс кэша виджетов Главной и отчётов. */
   invalidateWidgetCache(): void {
-    this.widgetEpoch += 1;
-    this.widgetCache.clear();
-    this.widgetInFlight.clear();
+    this.engine.invalidateWidgetCache();
   }
 
   /** Выполнение декларативного BI-запроса виджета от имени `actor` (I8). */
-  async queryWidget(query: WidgetQueryBody, actor: AuthUser): Promise<WidgetQueryResult> {
-    const sourceKind = resolveQuerySource(query);
-    const provider = this.registry.get(sourceKind);
-    if (!provider) {
-      return {
-        status: 'module_disabled',
-        generatedAt: new Date().toISOString(),
-        data: null,
-      };
-    }
-    const sortedPerms = [...actor.permissions].sort().join(',');
-    const cacheKey = `${actor.id}:${sortedPerms}:${JSON.stringify(query)}`;
-    const now = Date.now();
-    const cached = this.widgetCache.get(cacheKey);
-    if (cached && cached.expiresAt > now) {
-      return cached.value;
-    }
-    const epochAtStart = this.widgetEpoch;
-    const inflightKey = `${epochAtStart}:${cacheKey}`;
-    const inflight = this.widgetInFlight.get(inflightKey);
-    if (inflight) return inflight;
-    const request = provider
-      .execute(query, actor)
-      .then((value) => {
-        // Не кладём устаревший агрегат, если за время расчёта сменились права/состав проектов/отсутствия.
-        if (this.widgetEpoch === epochAtStart) {
-          if (this.widgetCache.size >= 300) {
-            const oldest = this.widgetCache.keys().next().value;
-            if (oldest !== undefined) this.widgetCache.delete(oldest);
-          }
-          this.widgetCache.set(cacheKey, { value, expiresAt: Date.now() + 10_000 });
-        }
-        return value;
-      })
-      .finally(() => {
-        this.widgetInFlight.delete(inflightKey);
-      });
-    this.widgetInFlight.set(inflightKey, request);
-    return request;
+  queryWidget(query: WidgetQueryBody, actor: AuthUser): Promise<WidgetQueryResult> {
+    return this.engine.queryWidget(query, actor);
   }
 
-  private toResponse(row: DashboardRow, isDefault: boolean): DashboardResponse {
-    // Толерантное чтение: если JSONB в БД повреждён, отдаём системный пресет,
-    // не роняя Главную страницу портала.
+  /** Drill-down («Показать записи») для виджета Главной под RLS `actor`. */
+  drillDownWidget(body: DrilldownQueryBody, actor: AuthUser): Promise<DrilldownResponse> {
+    return this.engine.drillDownWidget(body, actor);
+  }
+
+  /** Серверная выгрузка Главной (или одного виджета) в `.xlsx` от имени `actor`. */
+  async exportHomeXlsx(body: ExportReportBody, actor: AuthUser): Promise<Buffer> {
+    if (!this.exporter) {
+      throw new DomainException(ErrorCode.INTERNAL_ERROR, 'Excel exporter is not configured');
+    }
+    const current = await this.getHomeDashboard();
+    return this.exporter.buildWorkbook({
+      title: 'Главная страница Nodus',
+      document: current.document,
+      actor,
+      widgetId: body.widgetId,
+      period: body.period,
+      customRange: body.customRange,
+      globalFilters: body.filters,
+      scopeContext: { kind: 'company' },
+    });
+  }
+
+  private async toResponse(row: DashboardRow, isDefault: boolean): Promise<DashboardResponse> {
     const parsed = dashboardDocumentSchema.safeParse(row.document);
+    const document = parsed.success
+      ? normalizeDashboardDocument(parsed.data)
+      : defaultHomeDashboardDocument();
+    let mediaUrls: Record<string, string> | undefined;
+    if (this.signedUrls && this.repo.findBoundMediaFileIds) {
+      const ids = [...extractDashboardMediaFileIds(document)];
+      const bound = ids.length > 0 ? await this.repo.findBoundMediaFileIds(row.scopeId, ids) : [];
+      if (bound.length > 0) {
+        mediaUrls = {};
+        for (const fileId of bound) mediaUrls[fileId] = this.signedUrls.fileContentUrl(fileId);
+      }
+    }
     return {
       scope: HOME_SCOPE,
       scopeId: row.scopeId,
       revision: row.revision,
       isDefault: isDefault || !parsed.success,
       updatedAt: row.updatedAt.toISOString(),
-      document: parsed.success ? parsed.data : defaultHomeDashboardDocument(),
+      document,
+      ...(mediaUrls ? { mediaUrls } : {}),
     };
-  }
-}
-
-/** Определяет домен-источник по виду запроса виджета. */
-function resolveQuerySource(query: WidgetQueryBody): DashboardSourceKind {
-  switch (query.kind) {
-    case 'news_feed':
-      return 'chat';
-    case 'absences_today':
-      return 'absences';
-    case 'birthdays':
-      return 'directory';
-    case 'kpi':
-    case 'chart':
-    case 'leaderboard':
-      return query.source;
   }
 }

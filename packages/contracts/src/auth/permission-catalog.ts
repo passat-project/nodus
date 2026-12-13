@@ -27,6 +27,7 @@ export const accessModuleSchema = z.enum([
   'crm',
   'chat',
   'company',
+  'reports',
   'settings',
   'core',
 ]);
@@ -78,6 +79,8 @@ const PERMISSION_MODULE = {
   'absence.manage_subordinates': 'company',
   'kb.space.create': 'company',
   'kb.manage_all': 'company',
+  'reports.manage_shared': 'reports',
+  'reports.manage_all': 'reports',
   'settings.uiDefaults': 'settings',
   'portal.settings.manage': 'settings',
   'home.manage': 'settings',

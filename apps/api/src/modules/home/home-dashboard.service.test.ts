@@ -7,6 +7,7 @@ import {
 } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
+import { DashboardQueryEngineService } from '../../core/dashboard/dashboard-query-engine.service.js';
 import type { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import type { EventBus } from '../../core/events/event-bus.js';
@@ -45,8 +46,10 @@ function makeHarness(overrides?: {
     get: (kind: string) => providers.find((p) => p.dashboardSourceKind === kind) ?? null,
   } as unknown as DashboardSourceRegistry;
 
+  const engine = new DashboardQueryEngineService(registry);
+
   return {
-    service: new HomeDashboardService(repo, txRunner, eventBus, registry),
+    service: new HomeDashboardService(repo, txRunner, eventBus, engine),
     repo,
     eventBus,
   };
@@ -59,7 +62,10 @@ describe('HomeDashboardService (#1201)', () => {
     const res = await service.getHomeDashboard();
     expect(res.revision).toBe(0);
     expect(res.isDefault).toBe(true);
-    expect(res.document.widgets.length).toBeGreaterThan(0);
+    expect(res.document.schemaVersion).toBe(2);
+    if (res.document.schemaVersion === 2) {
+      expect(res.document.pages[0]?.widgets.length).toBeGreaterThan(0);
+    }
   });
 
   it('сохраняет первую ревизию (0 → 1) и эмитит home.dashboard_updated в транзакции', async () => {

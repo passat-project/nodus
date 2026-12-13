@@ -98,6 +98,15 @@ describe('card-tabs.schemas (#637)', () => {
     expect(
       isCardTabAllowedForHost({ kind: 'registry', registryId: REG_ID, scope: 'folder' }, 'task'),
     ).toBe(true);
+    expect(
+      isCardTabAllowedForHost({ kind: 'report', reportId: VIEW_ID, scope: 'project' }, 'project'),
+    ).toBe(true);
+    expect(
+      isCardTabAllowedForHost({ kind: 'report', reportId: VIEW_ID, scope: 'project' }, 'task'),
+    ).toBe(false);
+    expect(
+      isCardTabAllowedForHost({ kind: 'report', reportId: VIEW_ID, scope: 'project' }, 'letter'),
+    ).toBe(false);
   });
 
   it('runtime-id префиксы pinned: и personal: корректно распознаются и разбираются', () => {

@@ -19,6 +19,7 @@ import { dictionariesHandlers } from '../shared/dictionaries/mocks/dictionaries-
 import { rolesHandlers } from '../shared/access/mocks/roles-handlers.js';
 import { projectsHandlers } from '../features/projects/api/mocks/projects-handlers.js';
 import { kbHandlers } from '../features/kb/api/mocks/kb-handlers.js';
+import { reportsHandlers } from '../features/reports/api/mocks/reports-handlers.js';
 import { searchHandlers } from '../features/search/api/mocks/search-handlers.js';
 import { tasksHandlers } from '../features/tasks/api/mocks/tasks-handlers.js';
 import { viewsHandlers } from '../shared/views/list-ext/mocks/views-handlers.js';
@@ -58,6 +59,8 @@ const domainHandlers: Record<ApiMockDomain, HttpHandler[]> = {
   absences: absencesHandlers,
   // База знаний (#1208): статьи, дерево, права и вкладка проекта.
   kb: kbHandlers,
+  // Платформа отчётов и BI-дашбордов (#1466): дерево, CRUD, Query Builder, Drill-down, медиа.
+  reports: reportsHandlers,
 };
 
 /** Хендлеры мокаемых доменов (#48): 'all' — все (демо-сборка nodus.by),

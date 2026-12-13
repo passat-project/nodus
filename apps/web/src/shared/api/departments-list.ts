@@ -16,10 +16,11 @@ export const DEPARTMENTS_TREE_PATH = '/directory/departments/tree';
 export const departmentsListKey = ['directory', 'departments', 'management'] as const;
 
 /** Управленческое дерево подразделений (пикеры и фильтры полей «Подразделение»). */
-export function useDepartmentTreeManagement() {
+export function useDepartmentTreeManagement(options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: departmentsListKey,
     queryFn: () => api<DepartmentNode[]>(`${DEPARTMENTS_TREE_PATH}?kind=management`),
+    enabled: options.enabled ?? true,
     staleTime: 60_000,
   });
 }
@@ -55,8 +56,8 @@ export function flattenDepartments(
   ]);
 }
 
-export function useDepartmentsList(): DepartmentOption[] {
-  const { data } = useDepartmentTreeManagement();
+export function useDepartmentsList(options: { enabled?: boolean } = {}): DepartmentOption[] {
+  const { data } = useDepartmentTreeManagement(options);
   // Стабильная ссылка: фильтры списков пересобираются по deps и иначе
   // пересчитывают все строки на каждый рендер страницы.
   return useMemo(() => flattenDepartments(data ?? []), [data]);

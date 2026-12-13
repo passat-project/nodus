@@ -102,10 +102,11 @@ export function useProjectTypes(includeArchived = false) {
 
 /** Портфели — плоский список папок журнала (фильтр журнала, поле формы).
  *  Архива у папки нет (13.11.2026): список всегда полный. */
-export function useProjectGroups() {
+export function useProjectGroups(options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: projectsKeys.groups(),
     queryFn: () => api<ProjectGroup[]>('/projects/groups'),
+    enabled: options.enabled ?? true,
   });
 }
 

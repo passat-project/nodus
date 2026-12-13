@@ -62,6 +62,9 @@ export const ALL_PERMISSIONS = [
   // `kb.space.create` («Администратор», «Руководитель»), `kb.manage_all` («Администратор»).
   'kb.space.create',
   'kb.manage_all',
+  // #1466: раздел «Отчёты» и BI-конструктор; админу — миграцией reports.
+  'reports.manage_shared',
+  'reports.manage_all',
 ] as const;
 
 /** Не входит в дефолт «Администратора»: системный надзор — отдельная роль,

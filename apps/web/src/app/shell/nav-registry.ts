@@ -18,7 +18,12 @@ import { assistantAvailable } from '../../shared/api/assistant-available.js';
 import { kbAvailable } from '../../shared/api/kb-available.js';
 import { isModuleEnabledFor } from '../../shared/api/module-available.js';
 import { registriesAvailable } from '../../shared/api/registries-available.js';
-import { accessTab, companyTab } from './nav-registry.helpers.js';
+import {
+  REPORTS_NAV_MODULE,
+  accessTab,
+  companyTab,
+  isSplitWindowPathIn,
+} from './nav-registry.helpers.js';
 import type { NavModuleDef } from './nav-registry.types.js';
 
 export { isCompanyKbPath } from './nav-registry.helpers.js';
@@ -218,6 +223,7 @@ export const NAV_MODULES: NavModuleDef[] = [
       ...accessTab('company'),
     ],
   },
+  REPORTS_NAV_MODULE,
   {
     id: 'automation',
     page: 'automation',
@@ -306,13 +312,5 @@ export function navModuleForPath(pathname: string): NavModuleDef | undefined {
 
 /** Работает ли текущая страница в режиме окна-сплита (ось контура во всю ширину). */
 export function isSplitWindowPath(pathname: string): boolean {
-  const module = navModuleForPath(pathname);
-  if (!module) return false;
-  if (module.splitWindow) return true;
-  return module.tabs.some(
-    (tab) =>
-      tab.splitWindow === true &&
-      tab.to !== undefined &&
-      (pathname === tab.to || pathname.startsWith(`${tab.to}/`)),
-  );
+  return isSplitWindowPathIn(NAV_MODULES, pathname);
 }

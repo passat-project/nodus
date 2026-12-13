@@ -38,6 +38,9 @@ export interface RoleMembershipReader {
     ids: readonly string[],
     tx?: TransactionClient,
   ): Promise<{ id: string; code: string; name: string }[]>;
+
+  /** Активные сотрудники — носители любой из указанных ролей (прямо или через дерево подразделений, #1466). */
+  memberIdsOfRoles?(roleIds: readonly string[], tx?: TransactionClient): Promise<string[]>;
 }
 
 /** Держатель права: минимальные данные для выбора сотрудника в поле. */

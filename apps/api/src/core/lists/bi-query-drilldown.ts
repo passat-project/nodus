@@ -1,0 +1,237 @@
+import type {
+  BiBuilderQuery,
+  BiDateBucket,
+  DrilldownQueryBody,
+  DrilldownRecord,
+  DrilldownResponse,
+  WidgetQueryResult,
+} from '@nodus/contracts';
+
+import { Prisma } from '../../generated/prisma/client.js';
+import type { PrismaService } from '../database/prisma.service.js';
+import type { TransactionClient } from '../database/transaction-runner.js';
+import type { PeriodBounds } from '../ports/dashboard-period.js';
+import {
+  buildBiFilterClausesSql,
+  buildDateBucketSql,
+  resolveBiField,
+  runWithBiTimeout,
+  type BiEntitySqlSpec,
+  type ResolvedBiField,
+} from './bi-query-sql.js';
+
+export const BI_EMPTY_LABEL = 'Не указано';
+
+/** Соединяет список SQL-условий через `AND`, оборачивая каждое условие в скобки (при пустом списке — `true`). */
+export function joinWhereSql(parts: readonly Prisma.Sql[]): Prisma.Sql {
+  if (parts.length === 0) return Prisma.sql`true`;
+  return Prisma.join(
+    parts.map((p) => Prisma.sql`(${p})`),
+    ' AND ',
+  );
+}
+
+/** Строит SQL-выражение оси группировки (с бакетом даты или `LATERAL` для `multienum`). */
+export function buildDimSql(
+  field: ResolvedBiField,
+  dateBucket?: BiDateBucket,
+): { keyExpr: Prisma.Sql; labelExpr: Prisma.Sql } {
+  if (field.multiSelectJsonExpr) {
+    const col = Prisma.raw(`"_ms_${safeAlias(field.key)}".val`);
+    return { keyExpr: col, labelExpr: col };
+  }
+  if (field.type === 'date' && dateBucket) {
+    return buildDateBucketSql(field.expr, dateBucket);
+  }
+  return { keyExpr: field.expr, labelExpr: field.labelExpr };
+}
+
+/** Строит `CROSS JOIN LATERAL jsonb_array_elements_text(...)` для `multienum`-полей. */
+export function buildUnnestSql(fields: readonly ResolvedBiField[]): Prisma.Sql {
+  const joins: Prisma.Sql[] = [];
+  const seen = new Set<string>();
+  for (const f of fields) {
+    if (!f.multiSelectJsonExpr || seen.has(f.key)) continue;
+    seen.add(f.key);
+    const alias = Prisma.raw(`"_ms_${safeAlias(f.key)}"`);
+    joins.push(
+      Prisma.sql`CROSS JOIN LATERAL jsonb_array_elements_text(${f.multiSelectJsonExpr}) AS ${alias}(val)`,
+    );
+  }
+  return joins.length > 0 ? Prisma.join(joins, ' ') : Prisma.empty;
+}
+
+/** Округляет числовое значение BI до 2 знаков после запятой. */
+export function roundBi2(value: number): number {
+  return Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
+}
+
+/** Исполнитель табличного виджета `table` (мини-список записей конструктора под RLS). */
+export async function executeBiTable(
+  tx: TransactionClient,
+  bq: BiBuilderQuery,
+  spec: BiEntitySqlSpec,
+  whereSql: Prisma.Sql,
+  limit: number,
+  generatedAt: string,
+): Promise<WidgetQueryResult> {
+  const safeLimit = Math.max(1, Math.min(100, limit));
+  const requestedCols =
+    bq.columns && bq.columns.length > 0
+      ? bq.columns.slice(0, 12)
+      : Object.keys(spec.columns).slice(0, 5);
+  const resolvedCols: ResolvedBiField[] = [];
+  for (const key of requestedCols) {
+    try {
+      resolvedCols.push(resolveBiField(key, spec));
+    } catch {
+      // Удалённый атрибут в сохранённой колонке пропускаем толерантно.
+    }
+  }
+  if (resolvedCols.length === 0) {
+    return { status: 'empty', generatedAt, data: null };
+  }
+
+  const selectCols = resolvedCols.map(
+    (col, idx) => Prisma.sql`(${col.labelExpr})::text AS ${Prisma.raw(`"c_${idx}"`)}`,
+  );
+  const orderExpr = spec.dateExpr ?? spec.idExpr;
+
+  const [countRows, dataRows] = await Promise.all([
+    tx.$queryRaw<{ cnt: number }[]>`
+      SELECT COUNT(DISTINCT ${spec.idExpr})::int AS cnt
+      FROM ${spec.fromSql}
+      WHERE ${whereSql}
+    `,
+    tx.$queryRaw<Record<string, unknown>[]>`
+      SELECT (${spec.idExpr})::text AS row_id, ${Prisma.join(selectCols, ', ')}
+      FROM ${spec.fromSql}
+      WHERE ${whereSql}
+      ORDER BY ${orderExpr} DESC NULLS LAST, ${spec.idExpr} ASC
+      LIMIT ${safeLimit}
+    `,
+  ]);
+
+  const total = countRows[0]?.cnt ?? 0;
+  if (total === 0) return { status: 'empty', generatedAt, data: null };
+
+  return {
+    status: 'ok',
+    generatedAt,
+    data: {
+      kind: 'table',
+      total,
+      columns: resolvedCols.map((c) => ({ key: c.key, label: c.label })),
+      rows: dataRows.map((r) => {
+        const cells: Record<string, string | number | null> = {};
+        resolvedCols.forEach((col, idx) => {
+          const v = r[`c_${idx}`];
+          cells[col.key] = v === null || v === undefined ? null : String(v);
+        });
+        return {
+          id: String(r.row_id ?? ''),
+          entityKind: spec.drilldownEntityKind,
+          cells,
+        };
+      }),
+    },
+  };
+}
+
+/**
+ * Универсальный исполнитель Drill-down («Показать записи») поверх `BiEntitySqlSpec`
+ * и обязательного `rbacWhere` (I8 — чужие секретные записи не попадают).
+ */
+export async function executeBiDrilldown(
+  prisma: PrismaService,
+  body: DrilldownQueryBody,
+  spec: BiEntitySqlSpec,
+  rbacWhere: readonly Prisma.Sql[],
+  periodBounds: PeriodBounds | null,
+  extraBucketClauses: readonly Prisma.Sql[] = [],
+): Promise<DrilldownResponse> {
+  const limit = Math.max(1, Math.min(100, body.limit ?? 30));
+  const bq =
+    body.query.kind === 'pivot' || body.query.kind === 'table'
+      ? body.query.builderQuery
+      : 'builderQuery' in body.query
+        ? body.query.builderQuery
+        : undefined;
+
+  const clauses: Prisma.Sql[] = [...rbacWhere, ...extraBucketClauses];
+  const unnestFields: ResolvedBiField[] = [];
+  if (bq) {
+    clauses.push(...buildBiFilterClausesSql(bq.where, spec));
+    if (body.bucketKey && bq.groupBy) {
+      const f = resolveBiField(bq.groupBy.field, spec);
+      unnestFields.push(f);
+      const dim = buildDimSql(f, bq.groupBy.dateBucket);
+      clauses.push(
+        Prisma.sql`(COALESCE(NULLIF(btrim((${dim.keyExpr})::text), ''), '__empty__') = ${body.bucketKey} OR COALESCE(NULLIF(btrim((${dim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) = ${body.bucketKey})`,
+      );
+    }
+    if (body.seriesKey && bq.seriesBy) {
+      const f = resolveBiField(bq.seriesBy.field, spec);
+      unnestFields.push(f);
+      const dim = buildDimSql(f, bq.seriesBy.dateBucket);
+      clauses.push(
+        Prisma.sql`COALESCE(NULLIF(btrim((${dim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) = ${body.seriesKey}`,
+      );
+    }
+  }
+  const lateralSql = buildUnnestSql(unnestFields);
+  if (periodBounds?.from && spec.dateExpr) {
+    clauses.push(
+      Prisma.sql`${spec.dateExpr} >= ${periodBounds.from} AND ${spec.dateExpr} <= ${periodBounds.to}`,
+    );
+  }
+  const whereSql = joinWhereSql(clauses);
+  const subSql = spec.subtitleExpr
+    ? Prisma.sql`(${spec.subtitleExpr})::text`
+    : Prisma.sql`NULL::text`;
+  const orderSql = spec.dateExpr ?? spec.idExpr;
+  const targetIdSql = spec.drilldownIdExpr ?? spec.idExpr;
+
+  return runWithBiTimeout(prisma, async (tx) => {
+    // Подзапрос с `DISTINCT ON (id)` и внешней сортировкой по `ord DESC` исключает PG 42P10.
+    const [countRows, rows] = await Promise.all([
+      tx.$queryRaw<{ cnt: number }[]>`
+        SELECT COUNT(DISTINCT ${targetIdSql})::int AS cnt
+        FROM ${spec.fromSql} ${lateralSql}
+        WHERE ${whereSql}
+      `,
+      tx.$queryRaw<{ id: string; title: string | null; subtitle: string | null }[]>`
+        SELECT sub.id, sub.title, sub.subtitle
+        FROM (
+          SELECT DISTINCT ON (${targetIdSql})
+            (${targetIdSql})::text AS id,
+            (${spec.titleExpr})::text AS title,
+            ${subSql} AS subtitle,
+            ${orderSql} AS ord
+          FROM ${spec.fromSql} ${lateralSql}
+          WHERE ${whereSql}
+          ORDER BY ${targetIdSql} ASC, ${orderSql} DESC NULLS LAST
+        ) sub
+        ORDER BY sub.ord DESC NULLS LAST, sub.id ASC
+        LIMIT ${limit}
+      `,
+    ]);
+
+    const items: DrilldownRecord[] = rows.map((r) => ({
+      id: r.id,
+      entityKind: spec.drilldownEntityKind,
+      title: r.title || r.id,
+      subtitle: r.subtitle ?? undefined,
+    }));
+
+    return {
+      title: spec.label,
+      items,
+      total: countRows[0]?.cnt ?? items.length,
+    };
+  });
+}
+
+function safeAlias(key: string): string {
+  return key.replace(/[^a-zA-Z0-9_]/g, '_');
+}

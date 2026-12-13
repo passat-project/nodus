@@ -369,10 +369,10 @@ export class ProjectsRepository {
     return rows.map((row) => row.id);
   }
 
-  /** Краткое состояние проектов для БЗ без блокировки строк (#1208). */
-  async knowledgeStatesByIds(ids: readonly string[]) {
+  /** Краткое состояние проектов для БЗ и хранилища без блокировки строк (#1208, #1466). */
+  async knowledgeStatesByIds(ids: readonly string[], tx?: TransactionClient) {
     if (ids.length === 0) return [];
-    return this.prisma.project.findMany({
+    return (tx ?? this.prisma).project.findMany({
       select: { id: true, status: true, visibility: true, name: true },
       where: { id: { in: [...new Set(ids)] } },
     });

@@ -1,0 +1,74 @@
+/* Стили 12-колоночной CSS Grid сетки полотна строго через токены «Инструмента» (#1201, #1466). */
+
+body.nodus-grid-dragging,
+body.nodus-grid-dragging * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  cursor: grabbing !important;
+}
+
+.nodus-dashboard-grid.is-editing {
+  background-image: radial-gradient(var(--border) 1px, transparent 1px);
+  background-size: 20px 20px;
+  border-radius: var(--radius-xl);
+}
+
+.nodus-resize-edge-e {
+  position: absolute;
+  top: 10px;
+  right: -4px;
+  bottom: 14px;
+  width: 8px;
+  cursor: ew-resize;
+  z-index: 10;
+}
+
+.nodus-resize-edge-s {
+  position: absolute;
+  right: 14px;
+  bottom: -4px;
+  left: 10px;
+  height: 8px;
+  cursor: ns-resize;
+  z-index: 10;
+}
+
+.nodus-resize-corner-se {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  cursor: se-resize;
+  z-index: 15;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.nodus-grid-item:hover .nodus-resize-corner-se {
+  opacity: 1;
+}
+
+.nodus-resize-corner-se::after {
+  content: '';
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--primary);
+  border-bottom: 2px solid var(--primary);
+  border-bottom-right-radius: 2px;
+}
+
+/* Аккуратная печать / экспорт в PDF без разрыва карточек и без служебных элементов (Р11 #1466). */
+@media print {
+  .nodus-grid-item {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .nodus-dashboard-grid {
+    gap: 12px !important;
+  }
+}

@@ -1,0 +1,134 @@
+import { describe, expect, it, vi } from 'vitest';
+import { ErrorCode } from '@nodus/contracts';
+
+import { Prisma } from '../../generated/prisma/client.js';
+import type { PrismaService } from '../database/prisma.service.js';
+import { executeBiDrilldown, joinWhereSql } from './bi-query-executor.js';
+import {
+  buildBiEntitySchema,
+  isPgTimeoutError,
+  resolveBiField,
+  runWithBiTimeout,
+  type BiEntitySqlSpec,
+} from './bi-query-sql.js';
+
+const CF_MULTI = '22222222-2222-4222-8222-222222222222';
+const IND_NUM = '33333333-3333-4333-8333-333333333333';
+const ANC_KIND = '44444444-4444-4444-8444-444444444444';
+
+function makeSpec(): BiEntitySqlSpec {
+  return {
+    entity: 'tasks',
+    label: 'Задачи',
+    fromSql: Prisma.sql`"tasks" t`,
+    idExpr: Prisma.sql`t."id"`,
+    titleExpr: Prisma.sql`t."title"`,
+    subtitleExpr: Prisma.sql`t."priority"`,
+    dateExpr: Prisma.sql`t."created_at"`,
+    drilldownEntityKind: 'task',
+    columns: {
+      status: {
+        key: 'status',
+        label: 'Статус',
+        type: 'enum',
+        expr: Prisma.sql`t."system_state"`,
+        groupable: true,
+        aggregatable: false,
+      },
+    },
+    cfColumn: Prisma.sql`t."custom_fields"`,
+    cfDefs: new Map([[CF_MULTI, { id: CF_MULTI, name: 'Теги', type: 'multienum' }]]),
+    indicatorColumn: Prisma.sql`t."indicator_values"`,
+    indicatorDefs: new Map([[IND_NUM, { id: IND_NUM, name: 'Листов', kind: 'number' }]]),
+    ancestorColumn: Prisma.sql`anc."ancestor_map"`,
+    ancestorDefs: new Map([[ANC_KIND, { kindId: ANC_KIND, name: 'Объект' }]]),
+  };
+}
+
+describe('BI SQL-движок: drilldown, prototype guard и таймауты (#1466)', () => {
+  it('защищается от prototype-ключей (`toString`/`constructor`) и читает `ind.*` / `ancestor.*`', () => {
+    const spec = makeSpec();
+    expect(() => resolveBiField('toString', spec)).toThrow();
+    expect(() => resolveBiField('constructor', spec)).toThrow();
+
+    const ind = resolveBiField(`ind.${IND_NUM}`, spec);
+    expect(ind.expr.sql).toContain("-> 'v'");
+    expect(ind.numericExpr).not.toBeNull();
+
+    const anc = resolveBiField(`ancestor.${ANC_KIND}`, spec);
+    expect(anc.expr.sql).toContain("->> 'name'");
+
+    const schema = buildBiEntitySchema(spec);
+    expect(schema.fields.some((f) => f.key === `ind.${IND_NUM}`)).toBe(true);
+    expect(schema.fields.some((f) => f.key === `ancestor.${ANC_KIND}`)).toBe(true);
+  });
+
+  it('joinWhereSql оборачивает каждый предикат в скобки, исключая перехват приоритета OR', () => {
+    const sql = joinWhereSql([Prisma.sql`a = 1 OR b = 2`, Prisma.sql`c = 3`]);
+    expect(sql.sql).toBe('(a = 1 OR b = 2) AND (c = 3)');
+    expect(joinWhereSql([]).sql).toBe('true');
+  });
+
+  it('runWithBiTimeout передаёт `{ timeout: 7000 }` в `$transaction` и маппит PG 57014 → 504', async () => {
+    const prisma = {
+      $transaction: vi.fn().mockRejectedValue({ code: '57014', message: 'statement timeout' }),
+    } as unknown as PrismaService;
+    expect(isPgTimeoutError({ code: '57014' })).toBe(true);
+    await expect(runWithBiTimeout(prisma, async () => 1)).rejects.toMatchObject({
+      code: ErrorCode.REPORT_QUERY_TIMEOUT,
+      httpStatus: 504,
+    });
+    expect((prisma.$transaction as ReturnType<typeof vi.fn>).mock.calls[0]?.[1]).toEqual({
+      timeout: 7000,
+    });
+  });
+
+  it('executeBiDrilldown использует подзапрос `DISTINCT ON (id)` и `CROSS JOIN LATERAL` для `multienum`', async () => {
+    let idx = 0;
+    const results = [[{ cnt: 2 }], [{ id: 't-1', title: 'Задача 1', subtitle: 'high' }]];
+    const capturedSql: Prisma.Sql[] = [];
+    const tx = {
+      $executeRawUnsafe: vi.fn().mockResolvedValue(0),
+      $queryRaw: vi.fn((first: TemplateStringsArray | Prisma.Sql, ...rest: unknown[]) => {
+        const built = Array.isArray(first)
+          ? Prisma.sql(first as TemplateStringsArray, ...rest)
+          : (first as Prisma.Sql);
+        capturedSql.push(built);
+        return Promise.resolve(results[idx++] ?? []);
+      }),
+    };
+    const prisma = {
+      $transaction: vi.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
+    } as unknown as PrismaService;
+
+    const res = await executeBiDrilldown(
+      prisma,
+      {
+        query: {
+          kind: 'chart',
+          source: 'tasks',
+          metric: 'tasks_by_status',
+          period: 'all',
+          builderQuery: {
+            entity: 'tasks',
+            groupBy: { field: `cf.${CF_MULTI}` },
+            measures: [{ fn: 'count' }],
+            where: [],
+            sortBy: 'value_desc',
+            limit: 20,
+          },
+        },
+        bucketKey: 'Срочно',
+        limit: 20,
+      },
+      makeSpec(),
+      [Prisma.sql`t."deleted_at" IS NULL`],
+      null,
+    );
+    expect(res.total).toBe(2);
+    const dataSql = capturedSql[1]?.sql ?? '';
+    expect(dataSql).toContain('CROSS JOIN LATERAL jsonb_array_elements_text');
+    expect(dataSql).toContain('SELECT DISTINCT ON (');
+    expect(dataSql).toContain('ORDER BY sub.ord DESC NULLS LAST');
+  });
+});

@@ -1,3 +1,4 @@
+import { prefetchReportsWorkspace } from '../../features/reports/api/reports-prefetch.js';
 import { prefetchTasksBoard } from '../../features/tasks/api/tasks-board-prefetch.js';
 import { useAuthStore } from '../../shared/auth-store.js';
 import { queryClient } from '../../shared/lib/query-client.js';
@@ -79,6 +80,7 @@ export async function runModuleWarmup(env: WarmupEnv): Promise<void> {
 /** Данные разделов, которые стоит иметь в кэше до клика: раздел → запросы. */
 const DATA_WARMUP: Partial<Record<WarmupKey, () => Promise<unknown>>> = {
   tasks: () => prefetchTasksBoard(queryClient),
+  reports: () => prefetchReportsWorkspace(queryClient),
 };
 
 type NetworkInformation = { saveData?: boolean; effectiveType?: string };

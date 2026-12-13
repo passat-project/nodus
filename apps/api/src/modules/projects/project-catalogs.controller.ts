@@ -53,6 +53,7 @@ import { ApiErrors } from '../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe.js';
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
+import { REPORT_READER, type ReportReader } from '../../core/ports/report-reader.port.js';
 import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
@@ -107,12 +108,9 @@ export class ProjectCatalogsController {
     @Optional()
     @Inject(forwardRef(() => REGISTRY_READER))
     private readonly registries?: RegistryReader,
-    @Optional()
-    @Inject(PROCESS_CATALOG_READER)
-    private readonly catalog?: ProcessCatalogReader,
-    @Optional()
-    @Inject(DICTIONARY_READER)
-    private readonly dictionaries?: DictionaryReader,
+    @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
+    @Optional() @Inject(DICTIONARY_READER) private readonly dictionaries?: DictionaryReader,
+    @Optional() @Inject(REPORT_READER) private readonly reports?: ReportReader,
   ) {}
 
   /** Собирает зависимости для сервисных функций создания и обновления типов проектов. */
@@ -126,6 +124,7 @@ export class ProjectCatalogsController {
       registries: this.registries,
       catalog: this.catalog,
       dictionaries: this.dictionaries,
+      reports: this.reports,
     };
   }
 

@@ -367,6 +367,23 @@
       "sortOrder": 1,
       "isPinned": false,
       "file": "assistant/assistant-confirmations-and-access.md"
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000ba00",
+      "parentId": null,
+      "kind": "folder",
+      "title": "Отчёты и аналитика",
+      "sortOrder": 9,
+      "isPinned": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000ba11",
+      "parentId": "00000000-0000-4000-8000-00000000ba00",
+      "kind": "page",
+      "title": "Отчёты, дашборды, конструктор BI, Drill-down и экспорт в Excel",
+      "sortOrder": 0,
+      "isPinned": true,
+      "file": "reports/reports-and-bi.md"
     }
   ]
 }

@@ -77,6 +77,21 @@ export class HomeDashboardRepository {
     });
   }
 
+  /** Сериализует загрузку медиа Главной в рамках транзакции (даже пока строка `dashboards` ещё не создана). */
+  async lockHomeMedia(scopeId: string, tx: TransactionClient): Promise<void> {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`home:media:${scopeId}`}))`;
+  }
+
+  /** Возвращает `fileId`, реально привязанные к Главной в `report_files` (защита от IDOR подписи чужого файла). */
+  async findBoundMediaFileIds(scopeId: string, fileIds: readonly string[]): Promise<string[]> {
+    if (fileIds.length === 0 || !this.prisma.reportFile) return [];
+    const rows = await this.prisma.reportFile.findMany({
+      where: { ownerScope: 'home', ownerId: scopeId, fileId: { in: [...fileIds] } },
+      select: { fileId: true },
+    });
+    return rows.map((r) => r.fileId);
+  }
+
   /** Обновление существующего документа с монотонным инкрементом ревизии. */
   async update(
     id: string,

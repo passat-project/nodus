@@ -65,3 +65,21 @@
 2. **Изолированная деградация по правам (`status: 'no_access'`).**
    - Если у роли отсутствует базовое право на модуль-источник (например, `directory.read` у ограниченной внешней роли для провайдеров `directory` и `absences`, или выключен модуль), сам дашборд продолжает работать, а конкретный виджет возвращает `status: 'no_access'` (`data: null`) без обращения к БД и аккуратно показывает «Нет доступа к данным этого раздела».
    - Для штатных сотрудников компании (роль `employee`) право `directory.read` выдано по умолчанию, поэтому их экран Главной не меняется.
+
+## Дополнение (2026-12-12): Корпоративная BI-платформа отчётов и дашбордов v2 (#1466)
+
+По вердикту владельца (12.12.2026) движок дашбордов Главной вынесен в общий слой (`apps/api/src/core/dashboard/` и `apps/web/src/shared/dashboard/`) и расширен до полноценной корпоративной BI-платформы:
+
+1. **Единый формат документа `schemaVersion: 2`:**
+   - Введена структура `pages[]` (многостраничный фундамент без UI-вкладок на старте), `layoutSettings: { widthMode: 'standard' | 'full' }` (двухколоночный режим `dual` на Главной удалён подчистую; сетка адаптивна сама по ширине окна), `globalFilters[]` и поддержка произвольного диапазона дат `period: 'custom'` (`customRange`).
+   - Старые документы `schemaVersion: 1` мигрируются на чтении функцией `normalizeDashboardDocument`.
+2. **Самостоятельный модуль `reports` (за флагом `reports`, I10):**
+   - Отдельный пункт левой рейки `/reports` с 4 вкладками: **Общие**, **Мои отчёты** (включая «Избранное» и «Поделились со мной»), **Шаблоны** (галерея системных и корпоративных шаблонов) и **Права доступа** (`reports.manage_shared`, `reports.manage_all`).
+   - 5 таблиц в БД (`report_folders`, `reports`, `report_shares`, `report_favorites`, `report_files` с композитным PK и подсчётом ссылок для медиа-файлов). Полотна отчётов хранятся в общей таблице `dashboards(scope='report', scope_id=report.id)` с оптимистичной блокировкой ревизии.
+   - ACL fail-closed: `shared` без правил `report_shares` не виден другим сотрудникам; `reports.manage_all` не открывает чужие личные (`personal`) и секретные проектные (`project`) отчёты; `canEdit` по шарингу не даёт `canShare`/`canDelete`.
+3. **Универсальный No-Code BI-конструктор, 11 провайдеров, Drill-down и медиа-виджет:**
+   - Безопасный параметризованный SQL-конструктор (`core/lists/bi-query-sql.ts`, `bi-query-executor.ts`) поверх жёсткого `SET LOCAL statement_timeout = '5000'` (`57014 → 504`) и строгого Viewer-Scoped RLS по 12 сущностям (`tasks`, `time_entries`, `projects`, `folders`, `registry_rows`, `letters`, `transitions`, `users`, `absences`, `counterparties`, `files`, `kb_pages`), включая кастомные поля `cf.*` (в т.ч. `money` с контролем валют и `multienum` через `LATERAL`), показатели `ind.*` и предков `ancestor.*`.
+   - Новые типы виджетов: `pivot` (сводная таблица), `table` (мини-список), `media` (галереи, слайдеры и ежедневный «адвент-календарь» с загрузкой изображений `POST /home/media` / `POST /reports/:id/media` и изолированными `HomeMediaFileAccessContributor` / `ReportsFileAccessContributor`), а также расширенные графики ECharts (stacked/grouped bar, combo, funnel, gauge, heatmap, radar, scatter, treemap).
+   - Живой **Drill-down** («Показать записи» под RLS) и серверный **экспорт в `.xlsx`** (`DashboardExportXlsxService`, ADR-0061).
+4. **Интеграция с карточками и типами проектов:**
+   - В `PinnedCardTab` добавлен источник `source.kind = 'report'` (`scope: 'project'`). Вкладку «Отчёт» можно закрепить в типе проекта или добавить через `+` в конкретном проекте; сервер принудительно фиксирует `scopeContext = { kind: 'project', projectId }` и синхронно вычищает `project_types.default_tabs_json` при удалении шаблона через порт `PROJECT_TYPE_TAB_CLEANER`.

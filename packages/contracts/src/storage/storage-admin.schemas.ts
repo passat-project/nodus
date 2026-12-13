@@ -22,6 +22,7 @@ export const storageSourceSchema = z.enum([
   'letter',
   'letter_chat',
   'kb',
+  'report',
   'avatar',
   'sticker',
   'link_preview',

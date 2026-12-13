@@ -38,3 +38,7 @@
 - npm `write-excel-file` 4.1.1, MIT, изменён 2026-06-08; README: несколько листов (`[{data, sheet, columns}]`), `stickyRowsCount`, стили ячеек, `toBuffer()` для Node — https://www.npmjs.com/package/write-excel-file.
 - npm `exceljs` 4.4.0, MIT, изменён 2024-12-20; SheetJS CE 0.20.3, Apache-2.0 — сравнение возможностей и лицензий: https://oss-tanbou.dev/en/articles/exceljs-sheetjs-comparison (октябрь 2026).
 - Правило проекта: новая зависимость вне зафиксированного стека — только через ADR (`docs/adr/README.md`); выбранный пакет — только запись XLSX, без чтения и без SaaS.
+
+## Дополнение (2026-12-12): Общий helper `core/export/xlsx-format.ts` и выгрузка BI-отчётов (#1466)
+
+При внедрении корпоративной BI-платформы отчётов (#1466) общие примитивы оформления (`XLSX_TONE`, `autoFilterFeature`, `excelSafeText`, `safeXlsxSheetName`, фабрики ячеек с явным `type: String`/`Number`) вынесены из `modules/chat/polls/` в `apps/api/src/core/export/xlsx-format.ts`. Поверх них реализован `DashboardExportXlsxService` (`POST /home/dashboard/export.xlsx` и `POST /reports/:id/export.xlsx`), который пересчитывает виджеты строго от имени смотрящего с `bypassCache: true`, ограничивает параллельность (`concurrency = 4`) и общий бюджет времени (25 с), формирует лист «Сводка» и отдельные листы по каждому виджету с автофильтром и защитой SEC-13.

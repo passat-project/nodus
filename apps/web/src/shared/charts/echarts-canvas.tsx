@@ -7,9 +7,9 @@ type EChartsCoreModule = typeof import('echarts/core');
 let echartsModulePromise: Promise<EChartsCoreModule> | null = null;
 
 /**
- * Ленивая однократная загрузка tree-shaken `Apache ECharts 6.1` (ADR-0058, #1238):
+ * Ленивая однократная загрузка tree-shaken `Apache ECharts 6.1` (ADR-0058, #1238, #1466):
  * выносит графический движок в отдельный чанк `echarts-runtime`, общий для
- * дашборда Главной и аналитики «Хранилище» (I6).
+ * дашборда Главной, модуля «Отчёты» и аналитики «Хранилище» (I6).
  */
 function loadEcharts(): Promise<EChartsCoreModule> {
   echartsModulePromise ??= import('./echarts-runtime.js').then((mod) => mod.echarts);
@@ -91,26 +91,44 @@ export function useEChartsThemePalette(): EChartsThemePalette {
 interface EChartsCanvasProps {
   option: ECBasicOption;
   /** Интерактивный клик по сектору/столбцу/точке серии (`multiSelect = Ctrl/Cmd`). */
-  onItemClick?: (dataIndex: number, multiSelect: boolean) => void;
+  onItemClick?: (dataIndex: number, multiSelect: boolean, seriesIndex?: number) => void;
+  /** Двойной клик для проваливания в записи (Drill-down). */
+  onItemDoubleClick?: (dataIndex: number, seriesIndex?: number) => void;
+  /** Передача инстанса ECharts родителю для экспорта графика в PNG (`getDataURL`). */
+  onInstanceReady?: (instance: ECharts | null) => void;
+  /** Полный сброс опций (`notMerge: true`) вместо мягкого `replaceMerge: ['series']`. */
+  notMerge?: boolean;
   /** Доступная подпись графика для скринридеров и тестов. */
   ariaLabel: string;
 }
 
 /**
  * Тонкая React 19-обёртка над `Apache ECharts 6.1` (`echarts/core`, CanvasRenderer):
- * - автоматически ресайзит канвас через `ResizeObserver` при изменении сетки;
+ * - автоматически ресайзит канвас через `ResizeObserver` и на `beforeprint`/`afterprint`;
+ * - отдаёт ссылку на инстанс для PNG-экспорта (`pixelRatio: 2`);
  * - не показывает браузерных прямоугольных focus-рамок (`outline-none`);
  * - устойчива к jsdom-среде без 2D-контекста canvas (тесты не падают).
  */
-export function EChartsCanvas({ option, onItemClick, ariaLabel }: EChartsCanvasProps) {
+export function EChartsCanvas({
+  option,
+  onItemClick,
+  onItemDoubleClick,
+  onInstanceReady,
+  notMerge = false,
+  ariaLabel,
+}: EChartsCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<ECharts | null>(null);
   const optionRef = useRef(option);
   optionRef.current = option;
   const clickHandlerRef = useRef(onItemClick);
   clickHandlerRef.current = onItemClick;
+  const dblClickHandlerRef = useRef(onItemDoubleClick);
+  dblClickHandlerRef.current = onItemDoubleClick;
+  const readyRef = useRef(onInstanceReady);
+  readyRef.current = onInstanceReady;
 
-  // Инициализация экземпляра ECharts после ленивой загрузки чанка и подписка на ресайз.
+  // Инициализация экземпляра ECharts после ленивой загрузки чанка и подписка на ресайз/печать.
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -125,6 +143,7 @@ export function EChartsCanvas({ option, onItemClick, ariaLabel }: EChartsCanvasP
     let disposed = false;
     let instance: ECharts | null = null;
     let resizeObserver: ResizeObserver | null = null;
+    const handlePrintResize = () => instance?.resize();
 
     void loadEcharts().then((echarts) => {
       if (disposed || !containerRef.current) return;
@@ -134,6 +153,7 @@ export function EChartsCanvas({ option, onItemClick, ariaLabel }: EChartsCanvasP
         return;
       }
       chartRef.current = instance;
+      readyRef.current?.(instance);
 
       instance.on('click', (params) => {
         if (typeof params.dataIndex === 'number') {
@@ -141,7 +161,20 @@ export function EChartsCanvas({ option, onItemClick, ariaLabel }: EChartsCanvasP
           const multiSelect = Boolean(
             nativeEv && 'ctrlKey' in nativeEv && (nativeEv.ctrlKey || nativeEv.metaKey),
           );
-          clickHandlerRef.current?.(params.dataIndex, multiSelect);
+          clickHandlerRef.current?.(
+            params.dataIndex,
+            multiSelect,
+            typeof params.seriesIndex === 'number' ? params.seriesIndex : undefined,
+          );
+        }
+      });
+
+      instance.on('dblclick', (params) => {
+        if (typeof params.dataIndex === 'number') {
+          dblClickHandlerRef.current?.(
+            params.dataIndex,
+            typeof params.seriesIndex === 'number' ? params.seriesIndex : undefined,
+          );
         }
       });
 
@@ -155,23 +188,28 @@ export function EChartsCanvas({ option, onItemClick, ariaLabel }: EChartsCanvasP
             })
           : null;
       resizeObserver?.observe(containerRef.current);
+      window.addEventListener('beforeprint', handlePrintResize);
+      window.addEventListener('afterprint', handlePrintResize);
     });
 
     return () => {
       disposed = true;
+      window.removeEventListener('beforeprint', handlePrintResize);
+      window.removeEventListener('afterprint', handlePrintResize);
       resizeObserver?.disconnect();
       instance?.dispose();
       chartRef.current = null;
+      readyRef.current?.(null);
     };
   }, []);
 
-  // Плавное обновление конфигурации при изменении данных, темы или активного фильтра (без мерцания).
+  // Плавное обновление конфигурации при изменении данных, темы или активного фильтра.
   useEffect(() => {
     const instance = chartRef.current;
     if (!instance) return;
     instance.dispatchAction({ type: 'downplay' });
-    instance.setOption(option, { replaceMerge: ['series'] });
-  }, [option]);
+    instance.setOption(option, notMerge ? { notMerge: true } : { replaceMerge: ['series'] });
+  }, [notMerge, option]);
 
   return (
     <div

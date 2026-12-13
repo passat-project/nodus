@@ -1,0 +1,131 @@
+import {
+  DASHBOARD_METRIC_CATALOG,
+  type DashboardCrossFilters,
+  type DashboardFilterDimension,
+  type DashboardMetric,
+  type DashboardWidget,
+} from '@nodus/contracts';
+
+/** Активный кросс-фильтр полотна (Power BI click-to-filter, #1201, #1466). */
+export interface ActiveCrossFilter {
+  readonly dimension: DashboardFilterDimension;
+  readonly value: string;
+  readonly label: string;
+  readonly sourceWidgetId: string;
+}
+
+/** Возвращает кликабельное измерение кросс-фильтрации для готовой метрики. */
+export function getMetricFilterDimension(
+  metric: DashboardMetric,
+): DashboardFilterDimension | undefined {
+  return DASHBOARD_METRIC_CATALOG.find((item) => item.metric === metric)?.filterDimension;
+}
+
+/** Сопоставляет поле `groupBy` конструктора BI-запросов с измерением кросс-фильтрации. */
+export function getBuilderGroupFilterDimension(
+  field: string | undefined,
+): DashboardFilterDimension | undefined {
+  switch (field) {
+    case 'portfolioId':
+      return 'portfolioId';
+    case 'projectId':
+      return 'projectId';
+    case 'projectStatus':
+      return 'projectStatus';
+    case 'projectTypeId':
+      return 'projectTypeId';
+    case 'status':
+      return 'taskStatus';
+    case 'priority':
+      return 'taskPriority';
+    case 'typeId':
+      return 'taskTypeId';
+    case 'userId':
+    case 'assigneeId':
+      return 'userId';
+    case 'departmentId':
+      return 'departmentId';
+    case 'direction':
+      return 'letterDirection';
+    case 'stageId':
+      return 'letterStageId';
+    case 'absenceType':
+      return 'absenceType';
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Переключает набор активных кросс-фильтров по модели Power BI:
+ * - обычный клик (`multiSelect = false`): выбирает один фильтр или снимает его повторным кликом;
+ * - клик с `Ctrl` / `Cmd` (`multiSelect = true`): добавляет/меняет измерение или снимает его.
+ */
+export function toggleCrossFilters(
+  current: readonly ActiveCrossFilter[],
+  next: ActiveCrossFilter,
+  multiSelect: boolean,
+): ActiveCrossFilter[] {
+  const exactMatch = current.some(
+    (item) => item.dimension === next.dimension && item.value === next.value,
+  );
+  if (!multiSelect) {
+    return exactMatch && current.length === 1 ? [] : [next];
+  }
+  if (exactMatch) {
+    return current.filter(
+      (item) => !(item.dimension === next.dimension && item.value === next.value),
+    );
+  }
+  return [...current.filter((item) => item.dimension !== next.dimension), next];
+}
+
+/** Удаляет фильтр указанного измерения из активного набора. */
+export function removeCrossFilter(
+  current: readonly ActiveCrossFilter[],
+  dimension: DashboardFilterDimension,
+): ActiveCrossFilter[] {
+  return current.filter((item) => item.dimension !== dimension);
+}
+
+/** Возвращает активное значение фильтра для указанного измерения (если выбрано). */
+export function findActiveFilterValue(
+  filters: readonly ActiveCrossFilter[],
+  dimension: DashboardFilterDimension | undefined,
+): string | null {
+  if (!dimension) return null;
+  return filters.find((item) => item.dimension === dimension)?.value ?? null;
+}
+
+/**
+ * Собирает объединённый объект `filters` для BI-запроса виджета:
+ * базовые глобальные фильтры шапки + активные кросс-фильтры других виджетов
+ * (виджет не фильтрует сам себя по `sourceWidgetId === widget.id`).
+ */
+export function resolveWidgetFilters(
+  widget: DashboardWidget,
+  crossFilters: readonly ActiveCrossFilter[],
+  globalFilterValues?: DashboardCrossFilters,
+): DashboardCrossFilters | undefined {
+  if (
+    widget.kind !== 'kpi' &&
+    widget.kind !== 'chart' &&
+    widget.kind !== 'leaderboard' &&
+    widget.kind !== 'pivot' &&
+    widget.kind !== 'table'
+  ) {
+    return undefined;
+  }
+  const result: Record<string, unknown> = {};
+  if (globalFilterValues) {
+    for (const [key, val] of Object.entries(globalFilterValues)) {
+      if (val !== undefined && val !== '') result[key] = val;
+    }
+  }
+  for (const filter of crossFilters) {
+    if (filter.sourceWidgetId === widget.id) continue;
+    if (filter.dimension === 'customField') continue;
+    result[filter.dimension] = filter.value;
+  }
+  return Object.keys(result).length > 0 ? (result as DashboardCrossFilters) : undefined;
+}

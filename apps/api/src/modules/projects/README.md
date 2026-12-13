@@ -275,6 +275,23 @@ TEXT COLLATE "C" (канон 20261016180000, ключи — `core/lib/fractional
   `ports/project-step-target.provider.ts`. Атрибуты пишет
   `project-values.writer.ts` правилами обычной правки: формульная ячейка —
   422 `FORMULA_CELL_LOCKED`, срока и приоритета у проекта/папки нет (422).
+- Интеграция с отчётами и BI (#1201, #1466):
+  - `REPORT_READER` (опциональный порт из `reports`) — проверка существования
+    закрепляемого отчёта (`existsProjectReport`) при настройке вкладок типа
+    проекта `kind: 'report'` (`ProjectCatalogsController` / `updateProjectType`)
+    и фильтрация видимых пользователю вкладок отчётов в карточке проекта
+    (`ProjectDtoMapper`, `filterVisibleReportIds`);
+  - `PROJECT_TYPE_TAB_CLEANER` (`ProjectTypeTabCleanerProvider` в
+    `ports/project-type-tab-cleaner.provider.ts`, экспорт из
+    `projects-ports.module.ts`) — находит типы проектов с закреплённым шаблоном
+    (`findTypesUsingReport`) и при удалении шаблона синхронно очищает ссылки
+    `source.kind === 'report'` в `project_types.default_tabs_json` под `FOR UPDATE`
+    с эмитом `project.type_changed`;
+  - `ProjectsDashboardProvider` (`dashboard/projects-dashboard.provider.ts`,
+    регистрируется в `projects.module.ts`) — BI-провайдер источника `projects`
+    для Главной и «Отчётов» (метрики по статусам/типам/портфелям, доля выданных
+    папок, конструктор и drill-down со строгим фильтром видимости секретных
+    проектов, I8).
 
 ## Формулы ячеек атрибутов (#632)
 
@@ -346,7 +363,8 @@ project-values.writer.ts        материализация значения ф
 events/                         task.* → источник task; уборка значений удалённого атрибута (#556);
                                 пересчёт формул (#632)
 ports/                          PROJECT_READER / PROJECT_CHAT_READER / PROJECT_FIELD_USAGE_READER /
-                                PROJECT_FORMULA_VALUES
+                                PROJECT_FORMULA_VALUES / PROJECT_TYPE_TAB_CLEANER
+dashboard/                      ProjectsDashboardProvider — BI-провайдер источника `projects`
 ```
 
 Лимиты: помощники ≤10, шифр ≤64, описание ≤2000 — контракт + сервис + CHECK;

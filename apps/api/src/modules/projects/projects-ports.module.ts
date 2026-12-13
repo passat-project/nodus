@@ -42,6 +42,8 @@ import { ProjectFormulaValuesProvider } from './ports/project-formula-values.pro
 import { PROJECT_FORMULA_VALUES } from './ports/project-formula-values.port.js';
 import { FieldBindingTargetsProvider } from './ports/field-binding-targets.provider.js';
 import { FIELD_BINDING_TARGET_READER } from './ports/field-binding-targets.port.js';
+import { PROJECT_TYPE_TAB_CLEANER } from '../../core/ports/project-type-tab-cleaner.port.js';
+import { ProjectTypeTabCleanerProvider } from './ports/project-type-tab-cleaner.provider.js';
 import {
   DirectoryRoleAccessScopeHandler,
   DirectoryUserUpdatedScopeHandler,
@@ -119,6 +121,9 @@ import {
     // Снятие слота формы места при unbind атрибута (#646).
     FieldBindingFormCleanerProvider,
     { provide: FIELD_BINDING_FORM_CLEANER, useExisting: FieldBindingFormCleanerProvider },
+    // Проверка и чистка закреплённых вкладок отчётов в типах проектов (#1466).
+    ProjectTypeTabCleanerProvider,
+    { provide: PROJECT_TYPE_TAB_CLEANER, useExisting: ProjectTypeTabCleanerProvider },
     // Сброс кэша множеств видимости по событиям проектов и прав сотрудников (Р3, SEC-18).
     ProjectScopeInvalidateRunner,
     ProjectCreatedScopeHandler,
@@ -138,6 +143,7 @@ import {
     PROJECT_TYPE_CATALOG_SEEDER,
     FIELD_BINDING_TARGET_READER,
     FIELD_BINDING_FORM_CLEANER,
+    PROJECT_TYPE_TAB_CLEANER,
     PROJECT_FORMULA_VALUES,
   ],
 })

@@ -89,11 +89,19 @@ describe('реестр навигации: вкладка «Права дост�
       false,
     );
 
-    expect(isSplitWindowPath('/company')).toBe(false);
+    // Если хотя бы одна вкладка модуля требует полную ширину (сплит-окно или «Права доступа»),
+    // то ВЕСЬ модуль держит ось контура на всю ширину на всех вкладках (вердикт 13.12.2026).
+    expect(isSplitWindowPath('/company')).toBe(true);
     expect(isSplitWindowPath('/company/kb')).toBe(true);
     expect(isSplitWindowPath('/company/kb/pages/123')).toBe(true);
+    expect(isSplitWindowPath('/reports/shared')).toBe(true);
+    expect(isSplitWindowPath('/reports/access')).toBe(true);
+    expect(isSplitWindowPath('/letters')).toBe(true);
+    expect(isSplitWindowPath('/settings')).toBe(true);
     expect(isSplitWindowPath('/chat')).toBe(true);
     expect(isSplitWindowPath('/tasks')).toBe(false);
+    expect(isSplitWindowPath('/projects')).toBe(false);
+    expect(isSplitWindowPath('/crm')).toBe(false);
   });
 
   it('«Компания»: «Отсутствия» и «База знаний» — по фичефлагам (#1097, #1239)', () => {

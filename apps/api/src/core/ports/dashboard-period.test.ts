@@ -4,37 +4,112 @@ import {
   companyTodayIso,
   computeDeltaPercent,
   resolvePeriodBounds,
+  resolveWeekBounds,
   weekBucketStart,
 } from './dashboard-period.js';
 
-/** Юнит-тесты расчёта периодов и дельт BI-дашборда (#1201). */
-describe('dashboard-period (#1201)', () => {
-  it('resolvePeriodBounds считает текущее и сравнительное окно для 7d/30d и null для all', () => {
-    const now = new Date('2026-12-02T12:00:00.000Z');
+/** Юнит-тесты расчёта периодов, календарных границ и дельт BI-дашборда (#1201, #1466). */
+describe('dashboard-period (#1201, #1466)', () => {
+  const now = new Date('2026-12-02T12:00:00.000Z');
+
+  it('resolvePeriodBounds считает текущее и сравнительное окно для 7d, 30d, 90d, 365d', () => {
+    const b7 = resolvePeriodBounds('7d', now);
+    expect(b7.days).toBe(7);
+    expect(b7.from?.toISOString()).toBe('2026-11-25T12:00:00.000Z');
+    expect(b7.prevTo?.toISOString()).toBe('2026-11-25T12:00:00.000Z');
+    expect(b7.prevFrom?.toISOString()).toBe('2026-11-18T12:00:00.000Z');
+
     const b30 = resolvePeriodBounds('30d', now);
     expect(b30.days).toBe(30);
     expect(b30.from?.toISOString()).toBe('2026-11-02T12:00:00.000Z');
-    expect(b30.prevTo?.toISOString()).toBe('2026-11-02T12:00:00.000Z');
     expect(b30.prevFrom?.toISOString()).toBe('2026-10-03T12:00:00.000Z');
 
-    const bAll = resolvePeriodBounds('all', now);
-    expect(bAll.from).toBeNull();
-    expect(bAll.prevFrom).toBeNull();
-    expect(bAll.days).toBeNull();
+    const b90 = resolvePeriodBounds('90d', now);
+    expect(b90.days).toBe(90);
+    expect(b90.from?.toISOString()).toBe('2026-09-03T12:00:00.000Z');
+    expect(b90.prevFrom?.toISOString()).toBe('2026-06-05T12:00:00.000Z');
+
+    const b365 = resolvePeriodBounds('365d', now);
+    expect(b365.days).toBe(365);
+    expect(b365.from?.toISOString()).toBe('2025-12-02T12:00:00.000Z');
+    expect(b365.prevFrom?.toISOString()).toBe('2024-12-02T12:00:00.000Z');
   });
 
-  it('computeDeltaPercent корректно обрабатывает рост, спад, нули и null', () => {
+  it('resolvePeriodBounds корректно считает all, this_month и prev_month с учётом пояса компании', () => {
+    const bAll = resolvePeriodBounds('all', now);
+    expect(bAll).toEqual({ from: null, to: now, prevFrom: null, prevTo: null, days: null });
+
+    // 2026-11-30 22:00 UTC = 2026-12-01 01:00 по Минску (уже декабрь)
+    const minskDecStart = new Date('2026-11-30T22:00:00.000Z');
+    const thisMonth = resolvePeriodBounds('this_month', minskDecStart);
+    expect(thisMonth.from?.toISOString()).toBe('2026-12-01T00:00:00.000Z');
+    expect(thisMonth.prevFrom?.toISOString()).toBe('2026-11-01T00:00:00.000Z');
+    expect(thisMonth.prevTo?.toISOString()).toBe('2026-12-01T00:00:00.000Z');
+    expect(thisMonth.days).toBe(1);
+
+    const prevMonth = resolvePeriodBounds('prev_month', now);
+    expect(prevMonth.from?.toISOString()).toBe('2026-11-01T00:00:00.000Z');
+    expect(prevMonth.to.toISOString()).toBe('2026-11-30T23:59:59.999Z');
+    expect(prevMonth.prevFrom?.toISOString()).toBe('2026-10-01T00:00:00.000Z');
+    expect(prevMonth.prevTo?.toISOString()).toBe('2026-11-01T00:00:00.000Z');
+    expect(prevMonth.days).toBe(30);
+  });
+
+  it('resolvePeriodBounds обрабатывает custom с валидным диапазоном и фолбэк при некорректном', () => {
+    const custom = resolvePeriodBounds('custom', now, { from: '2026-11-01', to: '2026-11-10' });
+    expect(custom.from?.toISOString()).toBe('2026-11-01T00:00:00.000Z');
+    expect(custom.to.toISOString()).toBe('2026-11-10T23:59:59.999Z');
+    expect(custom.days).toBe(10);
+    expect(custom.prevTo?.toISOString()).toBe('2026-11-01T00:00:00.000Z');
+    expect(custom.prevFrom?.toISOString()).toBe('2026-10-22T00:00:00.000Z');
+
+    // Один день (from === to)
+    const oneDay = resolvePeriodBounds('custom', now, { from: '2026-11-05', to: '2026-11-05' });
+    expect(oneDay.days).toBe(1);
+
+    // Обратный диапазон или отсутствие customRange падает в дефолт 30d
+    const invalid = resolvePeriodBounds('custom', now, { from: '2026-11-10', to: '2026-11-01' });
+    expect(invalid.days).toBe(30);
+    expect(resolvePeriodBounds('custom', now).days).toBe(30);
+  });
+
+  it('resolveWeekBounds формирует 7-дневное окно от начала недели без сравнения', () => {
+    const week = resolveWeekBounds('2026-11-30');
+    expect(week.from?.toISOString()).toBe('2026-11-30T00:00:00.000Z');
+    expect(week.to.toISOString()).toBe('2026-12-06T23:59:59.999Z');
+    expect(week.prevFrom).toBeNull();
+    expect(week.prevTo).toBeNull();
+    expect(week.days).toBe(7);
+  });
+
+  it('computeDeltaPercent корректно обрабатывает рост, спад, нули, округление и null', () => {
     expect(computeDeltaPercent(12, null)).toBeNull();
     expect(computeDeltaPercent(0, 0)).toBe(0);
     expect(computeDeltaPercent(5, 0)).toBe(100);
     expect(computeDeltaPercent(15, 10)).toBe(50);
     expect(computeDeltaPercent(5, 10)).toBe(-50);
+    expect(computeDeltaPercent(4, 3)).toBe(33.3);
   });
 
-  it('weekBucketStart выравнивает дату на понедельник недели (UTC)', () => {
-    // 2026-12-02 — среда; понедельник — 2026-11-30
-    const bucket = weekBucketStart(new Date('2026-12-02T15:00:00.000Z'));
-    expect(bucket).toEqual({ key: '2026-11-30', label: '30.11' });
+  it('weekBucketStart выравнивает понедельник/среду/воскресенье (UTC), а companyTodayIso учитывает Минск', () => {
+    expect(weekBucketStart(new Date('2026-11-30T00:00:00.000Z'))).toEqual({
+      key: '2026-11-30',
+      label: '30.11',
+    });
+    expect(weekBucketStart(new Date('2026-12-02T15:00:00.000Z'))).toEqual({
+      key: '2026-11-30',
+      label: '30.11',
+    });
+    expect(weekBucketStart(new Date('2026-12-06T23:59:59.000Z'))).toEqual({
+      key: '2026-11-30',
+      label: '30.11',
+    });
+    expect(weekBucketStart(new Date('2026-01-01T10:00:00.000Z'))).toEqual({
+      key: '2025-12-29',
+      label: '29.12',
+    });
+
+    expect(companyTodayIso(new Date('2026-12-02T20:59:59.000Z'))).toBe('2026-12-02');
     expect(companyTodayIso(new Date('2026-12-02T22:30:00.000Z'))).toBe('2026-12-03');
   });
 });

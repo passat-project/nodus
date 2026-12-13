@@ -1,80 +1,24 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type {
-  DashboardCrossFilters,
-  DashboardPeriod,
-  DashboardResponse,
-  DashboardSourcesResponse,
-  DashboardWidget,
-  SaveDashboardBody,
-  WidgetQueryBody,
-  WidgetQueryResult,
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  ui,
+  type BiBuilderSchemaResponse,
+  type DashboardResponse,
+  type DashboardSourcesResponse,
+  type DrilldownQueryBody,
+  type DrilldownResponse,
+  type ExportReportBody,
+  type ReportDetail,
+  type SaveDashboardBody,
+  type WidgetQueryBody,
+  type WidgetQueryResult,
 } from '@nodus/contracts';
 
-import { api } from '../../../shared/api-client.js';
+import { api, apiBlob, apiUpload } from '../../../shared/api-client.js';
 import { homeKeys } from '../../../shared/api/home-keys.js';
+import { reportKeys } from '../../../shared/api/reports-keys.js';
+import { downloadBlobFile } from '../../../shared/lib/download-blob.js';
 
-/** Собирает декларативный запрос виджета (null — статический виджет без серверного запроса). */
-export function buildWidgetQuery(
-  widget: DashboardWidget,
-  globalPeriod: DashboardPeriod,
-  filters?: DashboardCrossFilters,
-): WidgetQueryBody | null {
-  const activeFilters =
-    filters && Object.values(filters).some((v) => v !== undefined) ? filters : undefined;
-  switch (widget.kind) {
-    case 'kpi':
-      return {
-        kind: 'kpi',
-        source: widget.source,
-        metric: widget.metric,
-        period: widget.period === 'inherit' ? globalPeriod : widget.period,
-        ...(activeFilters ? { filters: activeFilters } : {}),
-      };
-    case 'chart':
-      return {
-        kind: 'chart',
-        source: widget.source,
-        metric: widget.metric,
-        period: widget.period === 'inherit' ? globalPeriod : widget.period,
-        ...(activeFilters ? { filters: activeFilters } : {}),
-      };
-    case 'leaderboard':
-      return {
-        kind: 'leaderboard',
-        source: widget.source,
-        metric: widget.metric,
-        period: widget.period === 'inherit' ? globalPeriod : widget.period,
-        limit: widget.limit,
-        ...(activeFilters ? { filters: activeFilters } : {}),
-      };
-    case 'news_feed':
-      return {
-        kind: 'news_feed',
-        channelId: widget.channelId,
-        limit: widget.limit,
-      };
-    case 'absences_today':
-      return {
-        kind: 'absences_today',
-        showUpcoming: widget.showUpcoming,
-        limit: widget.limit,
-      };
-    case 'birthdays':
-      return {
-        kind: 'birthdays',
-        daysAhead: widget.daysAhead,
-        limit: widget.limit,
-      };
-    case 'banner':
-      return null;
-  }
-}
-
-/** Канонический ключ запроса для дедупликации одинаковых BI-виджетов. */
-export function canonicalWidgetQueryKey(query: WidgetQueryBody): string {
-  const entries = Object.entries(query).sort(([a], [b]) => a.localeCompare(b));
-  return JSON.stringify(entries);
-}
+export { buildWidgetQuery, canonicalWidgetQueryKey } from '../../../shared/dashboard/index.js';
 
 /** Загрузка текущего документа корпоративной Главной. */
 export function useHomeDashboard() {
@@ -95,32 +39,51 @@ export function useHomeSources(enabled: boolean) {
   });
 }
 
-/**
- * Выполнение декларативного BI-запроса одного виджета:
- * - дедупликация по каноническому ключу;
- * - `keepPreviousData` при смене периода (без моргания спиннерами);
- * - отмена устаревших запросов через `AbortSignal`;
- * - изоляция ошибок на уровне одной карточки.
- */
-export function useWidgetQuery(
-  widget: DashboardWidget,
-  globalPeriod: DashboardPeriod,
-  filters?: DashboardCrossFilters,
-) {
-  const body = buildWidgetQuery(widget, globalPeriod, filters);
-  const key = body ? canonicalWidgetQueryKey(body) : 'static';
+/** Схема сущностей и полей конструктора Главной (работает даже при выключенном флаге `reports`, I10). */
+export function useHomeBuilderSchema(enabled: boolean) {
   return useQuery({
-    queryKey: homeKeys.widgetQuery(key),
-    queryFn: ({ signal }) =>
-      api<WidgetQueryResult>('/home/widgets/query', {
-        method: 'POST',
-        body,
-        signal,
-      }),
-    enabled: body !== null,
-    placeholderData: keepPreviousData,
-    staleTime: 60_000,
+    queryKey: ['home', 'builder', 'schema'] as const,
+    queryFn: ({ signal }) => api<BiBuilderSchemaResponse>('/home/builder/schema', { signal }),
+    enabled,
+    staleTime: 120_000,
+    retry: false,
   });
+}
+
+/** Выполнение BI-запроса виджета на Главной. */
+export function queryHomeWidget(body: WidgetQueryBody, signal?: AbortSignal) {
+  return api<WidgetQueryResult>('/home/widgets/query', {
+    method: 'POST',
+    body,
+    signal,
+  });
+}
+
+/** Выполнение Drill-down запроса («Показать записи») на Главной. */
+export function drilldownHomeWidget(body: DrilldownQueryBody, signal?: AbortSignal) {
+  return api<DrilldownResponse>('/home/widgets/drilldown', {
+    method: 'POST',
+    body,
+    signal,
+  });
+}
+
+/** Загрузка изображения для медиа-виджета Главной (работает даже при выключенном `reports`, C10). */
+export async function uploadHomeMedia(file: File): Promise<{ fileId: string; url: string }> {
+  const form = new FormData();
+  form.append('size', String(file.size));
+  form.append('file', file);
+  return apiUpload<{ fileId: string; url: string }>('/home/media', form);
+}
+
+/** Серверный экспорт Главной (или одного виджета) в Excel `.xlsx` с учётом периода и фильтров. */
+export async function exportHomeXlsx(params?: ExportReportBody | string): Promise<void> {
+  const body: ExportReportBody = typeof params === 'string' ? { widgetId: params } : (params ?? {});
+  const { blob, fileName } = await apiBlob('/home/dashboard/export.xlsx', {
+    method: 'POST',
+    body,
+  });
+  downloadBlobFile(blob, fileName || 'nodus-home.xlsx');
 }
 
 /** Сохранение корпоративного дашборда Главной с проверкой ревизии (`409` при конфликте). */
@@ -149,6 +112,26 @@ export function useResetHomeDashboard() {
       }),
     onSuccess: (resetDoc) => {
       qc.setQueryData(homeKeys.dashboard(), resetDoc);
+    },
+  });
+}
+
+/** Копирование раскладки Главной в «Мои отчёты» для личной настройки (Р4 #1466). */
+export function useCopyHomeToMyReports() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      api<ReportDetail>('/reports', {
+        method: 'POST',
+        body: {
+          title: ui.reports.labels.copyHomeTitle,
+          section: 'personal',
+          scopeKind: 'company',
+          copyFromHome: true,
+        },
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: reportKeys.trees() });
     },
   });
 }

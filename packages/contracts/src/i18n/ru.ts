@@ -27,6 +27,7 @@ import { projectSchemeStrings } from './ru-project-scheme.js';
 import { searchStrings } from './ru-search.js';
 import { portalSettingsStrings } from './ru-settings.js';
 import { registriesStrings } from './ru-registries.js';
+import { reportsStrings } from './ru-reports.js';
 import { whatsNewStrings } from './ru-whats-new.js';
 
 /** Русские строки кодов ошибок — в ru-errors.ts (I5: словарь вырос). */
@@ -200,6 +201,7 @@ export const ui = {
     projects: 'Проекты',
     chat: 'Мессенджер',
     company: 'Компания',
+    reports: 'Отчёты',
     automation: 'Автоматизация',
     collapse: 'Свернуть меню',
     expand: 'Развернуть меню',
@@ -277,6 +279,8 @@ export const ui = {
   /** Дерево папок, стартовая форма со страницами, схема работ и роли проекта (#468, #38). */
   projectScheme: projectSchemeStrings,
   registries: registriesStrings,
+  /** Раздел «Отчёты» и BI-конструктор (#1466, эпик #40). */
+  reports: reportsStrings,
   /** Вкладки карточки из источников (#637): реестры, списки, чаты, связи. */
   cardSourceTabs: cardTabsStrings,
   kb: kbStrings,

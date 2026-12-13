@@ -1,0 +1,156 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  Permission,
+  SYSTEM_REPORT_TEMPLATES,
+  ui,
+  type ReportDetail,
+  type ReportTreeResponse,
+} from '@nodus/contracts';
+
+import { useAuthStore } from '../../../shared/auth-store.js';
+import { ReportsWorkspacePage } from './reports-workspace-page.js';
+
+const mockApi = vi.fn();
+const mockNavigate = vi.fn();
+
+vi.mock('../../../shared/api-client.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../shared/api-client.js')>();
+  return {
+    ...actual,
+    api: (...args: unknown[]) => mockApi(...args),
+  };
+});
+
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => mockNavigate,
+  useRouterState: (opts?: { select?: (s: { location: { pathname: string } }) => unknown }) => {
+    const state = { location: { pathname: '/reports/shared' } };
+    return opts?.select ? opts.select(state) : state;
+  },
+}));
+
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+globalThis.ResizeObserver = ResizeObserverStub;
+
+const REPORT_ID = '00000000-0000-4000-8000-00000000rp01';
+const FOLDER_ID = '00000000-0000-4000-8000-00000000rf01';
+
+function setupReportsApi(canEdit: boolean) {
+  const tpl = SYSTEM_REPORT_TEMPLATES[2]!;
+  const summary = {
+    id: REPORT_ID,
+    section: 'shared' as const,
+    scopeKind: 'company' as const,
+    projectId: null,
+    portfolioId: null,
+    folderId: FOLDER_ID,
+    ownerId: 'u-admin',
+    title: tpl.title,
+    description: tpl.description,
+    icon: tpl.icon,
+    isSystem: true,
+    isFavorite: false,
+    sharedWithMe: false,
+    canEdit,
+    canShare: canEdit,
+    canDelete: canEdit,
+    updatedAt: '2026-12-12T10:00:00.000Z',
+  };
+  const tree: ReportTreeResponse = {
+    section: 'shared',
+    folders: [
+      {
+        id: FOLDER_ID,
+        section: 'shared',
+        parentId: null,
+        name: 'Руководство',
+        sortOrder: 0,
+        canManage: canEdit,
+      },
+    ],
+    reports: [summary],
+    favorites: [],
+    sharedWithMe: [],
+    canCreateFolder: canEdit,
+    canCreateReport: canEdit,
+  };
+  const detail: ReportDetail = {
+    ...summary,
+    revision: 1,
+    document: tpl.document(),
+  };
+
+  mockApi.mockImplementation(async (path: string) => {
+    if (path.startsWith('/reports/tree')) return tree;
+    if (path === `/reports/${REPORT_ID}`) return detail;
+    if (path.startsWith('/reports?')) return { items: [summary] };
+    if (path === '/reports/builder/schema') return { entities: [], registries: [] };
+    if (path === '/home/sources') return { enabledSources: [], metrics: [], openChannels: [] };
+    if (path.endsWith('/widgets/query')) {
+      return { status: 'empty', generatedAt: '2026-12-12T10:00:00.000Z', data: null };
+    }
+    return {};
+  });
+}
+
+afterEach(() => {
+  cleanup();
+  mockApi.mockReset();
+  mockNavigate.mockReset();
+  useAuthStore.setState({ user: null });
+});
+
+/** Интеграционные тесты сплит-экрана раздела «Отчёты» (#1466): дерево папок и RBAC двух ролей. */
+describe('ReportsWorkspacePage (#1466)', () => {
+  it('обычный сотрудник видит папку и общий отчёт, но не видит кнопку «Настроить» и «Поделиться»', async () => {
+    useAuthStore.setState({
+      user: { id: 'u-emp', displayName: 'Сотрудник', email: 'e@nodus.by', permissions: [] },
+    });
+    setupReportsApi(false);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <ReportsWorkspacePage section="shared" selectedReportId={REPORT_ID} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Руководство')).toBeTruthy();
+      expect(screen.getByRole('heading', { name: SYSTEM_REPORT_TEMPLATES[2]!.title })).toBeTruthy();
+    });
+    expect(screen.queryByRole('button', { name: ui.home.dashboard.editButton })).toBeNull();
+    expect(screen.queryByRole('button', { name: ui.reports.tree.share })).toBeNull();
+  });
+
+  it('менеджер отчётов с reports.manage_shared видит кнопки «Настроить» и «Поделиться»', async () => {
+    useAuthStore.setState({
+      user: {
+        id: 'u-admin',
+        displayName: 'Администратор',
+        email: 'a@nodus.by',
+        permissions: [Permission.REPORTS_MANAGE_SHARED],
+      },
+    });
+    setupReportsApi(true);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <ReportsWorkspacePage section="shared" selectedReportId={REPORT_ID} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: ui.home.dashboard.editButton })).toBeTruthy();
+      expect(screen.getByRole('button', { name: ui.reports.tree.share })).toBeTruthy();
+    });
+  });
+});

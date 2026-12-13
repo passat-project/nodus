@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { DashboardQueryEngineService } from '../../core/dashboard/dashboard-query-engine.service.js';
 import { HomeDashboardService } from './home-dashboard.service.js';
 
 describe('HomeDashboardService.queryWidget кэш и singleflight (#1431)', () => {
@@ -9,8 +10,9 @@ describe('HomeDashboardService.queryWidget кэш и singleflight (#1431)', () =
       generatedAt: '2026-12-11T00:00:00Z',
       data: { kind: 'kpi' as const, value: 42 },
     }));
-    const registry = { get: vi.fn(() => ({ execute })) };
-    const svc = new HomeDashboardService({} as never, {} as never, {} as never, registry as never);
+    const registry = { get: vi.fn(() => ({ isAvailable: async () => true, execute })) };
+    const engine = new DashboardQueryEngineService(registry as never);
+    const svc = new HomeDashboardService({} as never, {} as never, {} as never, engine);
 
     const actor1 = { id: 'u1', permissions: ['task.view_all'] } as never;
     const actor2 = { id: 'u2', permissions: ['task.view_all'] } as never;

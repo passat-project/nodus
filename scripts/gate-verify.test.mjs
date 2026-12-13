@@ -24,6 +24,7 @@ test('web-only правка гоняет только @nodus/web (без @nodus/
     'test:coverage',
     'diff-coverage',
     'build',
+    'bundle:check',
   ]);
   const typecheck = plan.steps.find((s) => s.id === 'typecheck');
   assert.ok(typecheck.args.includes('--filter=@nodus/web'));

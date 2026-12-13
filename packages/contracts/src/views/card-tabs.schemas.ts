@@ -57,6 +57,13 @@ export const cardTabSourceSchema = z.discriminatedUnion('kind', [
       kind: z.literal('related_records'),
     })
     .strict(),
+  z
+    .object({
+      kind: z.literal('report'),
+      reportId: z.uuid(),
+      scope: z.literal('project'),
+    })
+    .strict(),
 ]);
 export type CardTabSource = z.infer<typeof cardTabSourceSchema>;
 
@@ -114,8 +121,12 @@ export function isCardTabAllowedForHost(source: CardTabSource, hostKind: CardTab
   if (hostKind === 'project') {
     return (
       (source.kind === 'registry' && source.scope === 'project') ||
-      (source.kind === 'saved_view' && source.scope === 'project')
+      (source.kind === 'saved_view' && source.scope === 'project') ||
+      (source.kind === 'report' && source.scope === 'project')
     );
+  }
+  if (source.kind === 'report') {
+    return false;
   }
   if (hostKind === 'letter') {
     if (source.kind === 'registry') return source.scope === 'record' || source.scope === 'project';

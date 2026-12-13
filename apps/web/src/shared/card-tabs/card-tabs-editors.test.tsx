@@ -1,11 +1,17 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ui, type PinnedCardTab, type Registry, type SavedView } from '@nodus/contracts';
 
 const mocks = vi.hoisted(() => ({
   registries: [] as Registry[],
   savedViews: [] as SavedView[],
+  api: vi.fn(),
+}));
+
+vi.mock('../api-client.js', () => ({
+  api: mocks.api,
 }));
 
 vi.mock('../registries/api/registries-api.js', () => ({
@@ -14,7 +20,11 @@ vi.mock('../registries/api/registries-api.js', () => ({
 vi.mock('../views/list-ext/saved-views-api.js', () => ({
   useCatalogSavedViews: vi.fn(() => ({ data: mocks.savedViews, isSuccess: true })),
 }));
+vi.mock('./use-project-report-options.js', () => ({
+  useProjectReportOptions: vi.fn(() => ({ data: [], isSuccess: true })),
+}));
 
+import { reportKeys } from '../api/reports-keys.js';
 import { CardAddTabDialog } from './card-add-tab-dialog.js';
 import { CardAddTabPopover } from './card-add-tab-popover.js';
 import { CardDefaultTabsEditor } from './card-default-tabs-editor.js';
@@ -129,18 +139,31 @@ describe('CardAddTabPopover и CardAddTabDialog (#637)', () => {
     });
   });
 
-  it('CardAddTabDialog открывает личный реестр в рамке проекта', () => {
+  it('CardAddTabDialog открывает личный реестр в рамке проекта и обновляет кэш при создании собственного отчёта', async () => {
     const onAdd = vi.fn();
     const onOpenChange = vi.fn();
-    render(
-      <CardAddTabDialog
-        open
-        onOpenChange={onOpenChange}
-        host={{ hostKind: 'project', recordId: 'p1', projectId: 'p1' }}
-        currentCount={0}
-        onlySources={['registry']}
-        onAdd={onAdd}
-      />,
+    const queryClient = new QueryClient();
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+    const createdReport = {
+      id: '00000000-0000-4000-8000-000000000777',
+      title: 'Отчёт объекта',
+      section: 'project',
+      scopeKind: 'project',
+      projectId: 'p1',
+    };
+    mocks.api.mockResolvedValue(createdReport);
+
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <CardAddTabDialog
+          open
+          onOpenChange={onOpenChange}
+          host={{ hostKind: 'project', recordId: 'p1', projectId: 'p1' }}
+          currentCount={0}
+          onlySources={['registry']}
+          onAdd={onAdd}
+        />
+      </QueryClientProvider>,
     );
     fireEvent.click(screen.getByRole('button', { name: ui.cardSourceTabs.openTab }));
     expect(onAdd).toHaveBeenCalledTimes(1);
@@ -148,5 +171,24 @@ describe('CardAddTabPopover и CardAddTabDialog (#637)', () => {
       source: { kind: 'registry', registryId: REG_1.id, scope: 'project' },
     });
     expect(onOpenChange).toHaveBeenCalledWith(false);
+
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <CardAddTabDialog
+          open
+          onOpenChange={onOpenChange}
+          host={{ hostKind: 'project', recordId: 'p1', projectId: 'p1' }}
+          currentCount={0}
+          onlySources={['report']}
+          canCreateProjectReport
+          onAdd={onAdd}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: ui.reports.projectTab.createOwn }));
+    await waitFor(() => {
+      expect(queryClient.getQueryData(reportKeys.detail(createdReport.id))).toEqual(createdReport);
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: reportKeys.lists() });
   });
 });

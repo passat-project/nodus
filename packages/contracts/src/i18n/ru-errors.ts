@@ -227,6 +227,21 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.TASK_PARENT_CLOSED]: 'Нельзя добавить подзадачу к закрытой задаче',
   [ErrorCode.TASK_CLOSED_TYPE_CHANGE]: 'Нельзя изменить тип закрытой задачи',
   [ErrorCode.STAGE_FIELD_READ_ONLY]: 'Поле закрыто от редактирования на текущем статусе',
+  [ErrorCode.REPORT_NOT_FOUND]: 'Отчёт не найден или недоступен',
+  [ErrorCode.REPORT_FOLDER_NOT_FOUND]: 'Папка отчётов не найдена',
+  [ErrorCode.REPORT_FOLDER_NAME_TAKEN]: 'Папка с таким названием уже существует на этом уровне',
+  [ErrorCode.REPORT_FOLDER_CYCLE]: 'Папку нельзя перенести в саму себя или свою подпапку',
+  [ErrorCode.REPORT_FOLDER_DEPTH_LIMIT]: 'Достигнута максимальная глубина вложенности папок (5)',
+  [ErrorCode.REPORT_FORBIDDEN]: 'Недостаточно прав для этого действия с отчётом',
+  [ErrorCode.REPORT_REVISION_CONFLICT]:
+    'Отчёт успел обновить другой сотрудник — загрузите свежую версию',
+  [ErrorCode.REPORT_QUERY_FIELD_INVALID]:
+    'Выбранное поле недоступно для этого источника данных отчёта',
+  [ErrorCode.REPORT_QUERY_TIMEOUT]: 'Превышено время расчёта виджета — сузьте период или фильтры',
+  [ErrorCode.REPORT_MEDIA_INVALID_TYPE]:
+    'Поддерживаются только изображения PNG, JPEG, WebP или GIF',
+  [ErrorCode.REPORT_MEDIA_TOO_LARGE]: 'Изображение больше 15 МБ — выберите файл меньшего размера',
+  [ErrorCode.REPORT_MEDIA_LIMIT]: 'Достигнут предел изображений в одном отчёте (100 файлов)',
   [ErrorCode.STORAGE_FILE_PROTECTED]:
     'Файлы официальных зарегистрированных писем защищены от удаления',
   [ErrorCode.STORAGE_REINDEX_IN_PROGRESS]:

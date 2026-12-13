@@ -130,6 +130,36 @@ export function CardTabSourceFields({
         </div>
       ) : null}
 
+      {draft.sourceKind === 'report' ? (
+        <div className="flex min-w-0 flex-col gap-1">
+          <label className="text-xs font-medium text-muted-foreground">
+            {ui.cardSourceTabs.reportLabel}
+          </label>
+          <Select
+            value={draft.effectiveReportId}
+            onValueChange={draft.setReportId}
+            disabled={draft.reports.length === 0}
+          >
+            <SelectTrigger className="h-8 w-full">
+              <SelectValue
+                placeholder={
+                  draft.reports.length === 0
+                    ? ui.cardSourceTabs.noReports
+                    : ui.cardSourceTabs.reportPlaceholder
+                }
+              />
+            </SelectTrigger>
+            <SelectContent>
+              {draft.reports.map((rep) => (
+                <SelectItem key={rep.id} value={rep.id}>
+                  {rep.title}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      ) : null}
+
       {draft.sourceKind === 'related_chat' ? (
         <div className="flex min-w-0 flex-col gap-1">
           <label className="text-xs font-medium text-muted-foreground">

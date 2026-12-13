@@ -13,6 +13,7 @@ import {
 } from '@nodus/contracts';
 
 import { filterVisibleDefaultTabs } from '../../core/lists/card-default-tabs.helper.js';
+import { REPORT_READER, type ReportReader } from '../../core/ports/report-reader.port.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import {
   COUNTERPARTY_READER,
@@ -115,6 +116,10 @@ export class ProjectDtoMapper {
     @Optional()
     @Inject(PROJECT_WORKFLOW_BRIDGE)
     private readonly workflowBridge?: ProjectWorkflowBridge,
+    // Проверка видимости вкладок отчётов в карточке проекта (#1466).
+    @Optional()
+    @Inject(REPORT_READER)
+    private readonly reports?: ReportReader,
   ) {}
 
   async toListItems(inputs: ProjectDtoInput[]): Promise<ProjectListItem[]> {
@@ -220,6 +225,13 @@ export class ProjectDtoMapper {
     const nodeCount = await this.nodes.countByProject(row.id);
     const hasTaskNodes = nodeCount > 0 ? await this.taskReader.hasNodeTasks(row.id) : false;
     const rawTabs = parsePinnedCardTabs(row.type?.defaultTabsJson);
+    const reportIdsInTabs = rawTabs
+      .map((t) => (t.source.kind === 'report' ? t.source.reportId : null))
+      .filter((id): id is string => id !== null);
+    const visibleReportIds =
+      reportIdsInTabs.length > 0 && this.reports
+        ? await this.reports.filterVisibleReportIds(reportIdsInTabs, viewer as never)
+        : new Set<string>();
     const defaultTabs = await filterVisibleDefaultTabs(rawTabs, 'project', viewer, {
       canViewRegistry: this.registries
         ? (registryId, actor) => this.registries!.canViewRegistry(registryId, actor)
@@ -227,6 +239,7 @@ export class ProjectDtoMapper {
       canViewSavedView: this.savedViews
         ? (viewId, actor) => this.savedViews!.canView(viewId, actor)
         : undefined,
+      canViewReport: this.reports ? async (reportId) => visibleReportIds.has(reportId) : undefined,
     });
     return {
       ...item,
