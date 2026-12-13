@@ -297,33 +297,16 @@ export const definitionHandlers = [
     const definition = demoFieldById(String(params.id));
     if (!definition) return error(ErrorCode.NOT_FOUND, 'Field not found', 404);
     const values = entitiesWithValue(definition.id);
-    for (const task of values.task) {
-      const next = { ...task.customFields };
+    for (const item of [
+      ...values.task,
+      ...values.letter,
+      ...values.project,
+      ...values.node,
+      ...demoUserCards.filter((c) => c.customFields[definition.id] !== undefined),
+    ]) {
+      const next = { ...item.customFields };
       delete next[definition.id];
-      task.customFields = next;
-    }
-    for (const letter of values.letter) {
-      const next = { ...letter.customFields };
-      delete next[definition.id];
-      letter.customFields = next;
-    }
-    for (const project of values.project) {
-      const next = { ...project.customFields };
-      delete next[definition.id];
-      project.customFields = next;
-    }
-    for (const node of values.node) {
-      const next = { ...node.customFields };
-      delete next[definition.id];
-      node.customFields = next;
-    }
-    // Карточки сотрудников (#814): значение удалённого атрибута не остаётся
-    // осиротевшим ключом (сервер чистит тем же событием, пачками).
-    for (const card of demoUserCards) {
-      if (card.customFields[definition.id] === undefined) continue;
-      const next = { ...card.customFields };
-      delete next[definition.id];
-      card.customFields = next;
+      item.customFields = next;
     }
     for (const kind of demoNodeKinds) {
       kind.form = {

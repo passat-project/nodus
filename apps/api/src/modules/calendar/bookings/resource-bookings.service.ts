@@ -1,7 +1,5 @@
-import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, forwardRef } from '@nestjs/common';
 import {
-  DEFAULT_CALENDAR_TIMEZONE,
   ErrorCode,
   RESOURCE_BOOKING_LIMITS,
   RESOURCE_EVENTS,
@@ -15,7 +13,6 @@ import {
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
-import type { Prisma } from '../../../generated/prisma/client.js';
 import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
@@ -32,6 +29,7 @@ import { BookingPresenterService } from './booking-presenter.service.js';
 import {
   buildBookingCreatedPayload,
   expandBookingOccurrences,
+  persistBookingOccurrence,
   pickFreeResourcePair,
 } from './booking-slot-picker.helper.js';
 import {
@@ -222,28 +220,6 @@ export class ResourceBookingsService {
             );
           }
 
-          if (body.recurrence && !seriesId && occEnd) {
-            seriesId = randomUUID();
-            await this.bookingsRepo.createSeries(
-              {
-                id: seriesId,
-                resourceId: chosenPrimary.id,
-                linkedResourceId: chosenLinked?.id ?? null,
-                holderUserId,
-                createdById: user.id,
-                recurrenceJson: body.recurrence as unknown as Prisma.InputJsonValue,
-                timezone: DEFAULT_CALENDAR_TIMEZONE,
-                startsAt: occStart,
-                durationMinutes: Math.max(
-                  1,
-                  Math.round((occEnd.getTime() - occStart.getTime()) / 60_000),
-                ),
-                untilAt: body.recurrence.until ? new Date(body.recurrence.until) : null,
-              },
-              tx,
-            );
-          }
-
           const canAutoApprove = this.access.canDecide({
             actor,
             viewer,
@@ -251,49 +227,20 @@ export class ResourceBookingsService {
             linkedResourceOwnerId: chosenLinked?.ownerUserId ?? null,
           });
           const status = type.requiresApproval && !canAutoApprove ? 'pending' : 'confirmed';
-          const parentId = randomUUID();
-
-          const parentRow = await this.bookingsRepo.createBooking(
-            {
-              id: parentId,
-              resourceId: chosenPrimary.id,
-              seriesId,
-              holderUserId,
-              createdById: user.id,
-              title: body.title.trim(),
-              comment: body.comment ?? null,
-              startsAt: occStart,
-              endsAt: occEnd,
-              slotIndex: chosenPrimary.slot,
-              status,
-              hideDetails: body.hideDetails ?? false,
-              customFields: preparedFields as unknown as Prisma.InputJsonValue,
-            },
-            tx,
-          );
-
-          if (chosenLinked) {
-            await this.bookingsRepo.createBooking(
-              {
-                id: randomUUID(),
-                resourceId: chosenLinked.id,
-                seriesId,
-                linkedParentBookingId: parentId,
-                holderUserId,
-                createdById: user.id,
-                title: body.title.trim(),
-                comment: body.comment ?? null,
-                startsAt: occStart,
-                endsAt: occEnd,
-                slotIndex: chosenLinked.slot,
-                status,
-                hideDetails: body.hideDetails ?? false,
-                customFields: {},
-              },
-              tx,
-            );
-          }
-          created.push(parentRow);
+          const saved = await persistBookingOccurrence(this.bookingsRepo, tx, {
+            body,
+            userId: user.id,
+            holderUserId,
+            occStart,
+            occEnd,
+            primary: chosenPrimary,
+            linked: chosenLinked,
+            status,
+            seriesId,
+            preparedFields,
+          });
+          seriesId = saved.seriesId;
+          created.push(saved.parentRow);
         }
 
         if (created.length === 0) {

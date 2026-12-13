@@ -1,12 +1,104 @@
+import { randomUUID } from 'node:crypto';
 import {
+  DEFAULT_CALENDAR_TIMEZONE,
   expandRecurrence,
   type CreateResourceBookingBody,
+  type CustomFieldValue,
   type ResourceBookingEventPayload,
 } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { Prisma } from '../../../generated/prisma/client.js';
 import type { LockedResourceRow } from '../resources/resources.repository.js';
 import { findFirstFreeSlot } from './booking-conflict.helpers.js';
-import type { BookingWithRelations } from './resource-bookings.repository.js';
+import type {
+  BookingWithRelations,
+  ResourceBookingsRepository,
+} from './resource-bookings.repository.js';
+
+/** Сохраняет одно вхождение бронирования (и при необходимости серию + дочернюю бронь водителя). */
+export async function persistBookingOccurrence(
+  repo: ResourceBookingsRepository,
+  tx: TransactionClient,
+  input: {
+    body: CreateResourceBookingBody;
+    userId: string;
+    holderUserId: string;
+    occStart: Date;
+    occEnd: Date | null;
+    primary: PickedSlot;
+    linked: PickedSlot | null;
+    status: 'pending' | 'confirmed';
+    seriesId: string | null;
+    preparedFields: Record<string, CustomFieldValue>;
+  },
+): Promise<{ parentRow: BookingWithRelations; seriesId: string | null }> {
+  let seriesId = input.seriesId;
+  if (input.body.recurrence && !seriesId && input.occEnd) {
+    seriesId = randomUUID();
+    await repo.createSeries(
+      {
+        id: seriesId,
+        resourceId: input.primary.id,
+        linkedResourceId: input.linked?.id ?? null,
+        holderUserId: input.holderUserId,
+        createdById: input.userId,
+        recurrenceJson: input.body.recurrence as unknown as Prisma.InputJsonValue,
+        timezone: DEFAULT_CALENDAR_TIMEZONE,
+        startsAt: input.occStart,
+        durationMinutes: Math.max(
+          1,
+          Math.round((input.occEnd.getTime() - input.occStart.getTime()) / 60_000),
+        ),
+        untilAt: input.body.recurrence.until ? new Date(input.body.recurrence.until) : null,
+      },
+      tx,
+    );
+  }
+
+  const parentId = randomUUID();
+  const parentRow = await repo.createBooking(
+    {
+      id: parentId,
+      resourceId: input.primary.id,
+      seriesId,
+      holderUserId: input.holderUserId,
+      createdById: input.userId,
+      title: input.body.title.trim(),
+      comment: input.body.comment ?? null,
+      startsAt: input.occStart,
+      endsAt: input.occEnd,
+      slotIndex: input.primary.slot,
+      status: input.status,
+      hideDetails: input.body.hideDetails ?? false,
+      customFields: input.preparedFields as unknown as Prisma.InputJsonValue,
+    },
+    tx,
+  );
+
+  if (input.linked) {
+    await repo.createBooking(
+      {
+        id: randomUUID(),
+        resourceId: input.linked.id,
+        seriesId,
+        linkedParentBookingId: parentId,
+        holderUserId: input.holderUserId,
+        createdById: input.userId,
+        title: input.body.title.trim(),
+        comment: input.body.comment ?? null,
+        startsAt: input.occStart,
+        endsAt: input.occEnd,
+        slotIndex: input.linked.slot,
+        status: input.status,
+        hideDetails: input.body.hideDetails ?? false,
+        customFields: {},
+      },
+      tx,
+    );
+  }
+  return { parentRow, seriesId };
+}
 
 /** Разворачивает правило повторения в массив вхождений `[startsAt, endsAt]`. */
 export function expandBookingOccurrences(

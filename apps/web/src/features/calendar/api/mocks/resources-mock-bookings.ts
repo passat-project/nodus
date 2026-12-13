@@ -5,10 +5,9 @@ import {
   type CreateResourceBookingBody,
   type Resource,
   type ResourceBooking,
-  type ResourceBookingConflict,
-  type ResourceBookingSuggestedSlot,
 } from '@nodus/contracts';
 
+import { checkMockAvailability } from './resources-mock-availability.js';
 import {
   MockResourceError,
   intervalsOverlap,
@@ -16,6 +15,8 @@ import {
   type MockResourcesState,
   type StoredBooking,
 } from './resources-mock-seed.js';
+
+export { checkMockAvailability } from './resources-mock-availability.js';
 
 /** Поиск свободного `slotIndex ∈ [0, quantity - 1]` на заданном интервале. */
 export function findFreeSlot(
@@ -72,96 +73,6 @@ export function presentMockBooking(
         !isChild && b.status === 'pending' && (actor.canManageAll || res?.ownerUserId === actor.id),
       canReturn: !isChild && b.status === 'confirmed' && started && canSee,
     },
-  };
-}
-
-/** Проверка доступности ресурса и связанного ресурса. */
-export function checkMockAvailability(
-  state: MockResourcesState,
-  actor: MockActor,
-  input: {
-    selection: CreateResourceBookingBody['selection'];
-    startsAt: string;
-    endsAt: string | null;
-    withLinked?: boolean;
-    linkedResourceId?: string | null;
-    excludeBookingId?: string;
-  },
-): {
-  available: boolean;
-  selectedResourceId: string | null;
-  selectedLinkedResourceId: string | null;
-  conflicts: ResourceBookingConflict[];
-  suggestedSlots: ResourceBookingSuggestedSlot[];
-} {
-  const sel = input.selection;
-  const candidates =
-    sel.mode === 'resource'
-      ? state.resources.filter((r) => r.id === sel.resourceId && r.status === 'available')
-      : state.resources.filter((r) => r.typeId === sel.typeId && r.status === 'available');
-  const conflicts: ResourceBookingConflict[] = [];
-  const collect = (res: Resource) => {
-    for (const item of state.bookings) {
-      if (
-        item.resourceId !== res.id ||
-        item.id === input.excludeBookingId ||
-        (item.status !== 'pending' && item.status !== 'confirmed') ||
-        !intervalsOverlap(item.startsAt, item.endsAt, input.startsAt, input.endsAt)
-      ) {
-        continue;
-      }
-      const shown = presentMockBooking(state, item, actor);
-      conflicts.push({
-        bookingId: item.id,
-        resourceId: res.id,
-        resourceName: res.name,
-        startsAt: item.startsAt,
-        endsAt: item.endsAt,
-        status: item.status,
-        holderName: item.holder.displayName,
-        title: shown.title,
-        detailsHidden: shown.detailsHidden,
-      });
-    }
-  };
-  for (const candidate of candidates) {
-    if (
-      findFreeSlot(state, candidate, input.startsAt, input.endsAt, input.excludeBookingId) === null
-    ) {
-      collect(candidate);
-      continue;
-    }
-    const type = state.types.find((t) => t.id === candidate.typeId);
-    let linkedId: string | null = null;
-    if (input.withLinked && type?.linkedResourceTypeId) {
-      const linkedCandidates = input.linkedResourceId
-        ? state.resources.filter((r) => r.id === input.linkedResourceId && r.status === 'available')
-        : state.resources.filter(
-            (r) => r.typeId === type.linkedResourceTypeId && r.status === 'available',
-          );
-      const freeLinked = linkedCandidates.find(
-        (lr) => findFreeSlot(state, lr, input.startsAt, input.endsAt) !== null,
-      );
-      if (!freeLinked) {
-        for (const lr of linkedCandidates) collect(lr);
-        continue;
-      }
-      linkedId = freeLinked.id;
-    }
-    return {
-      available: true,
-      selectedResourceId: candidate.id,
-      selectedLinkedResourceId: linkedId,
-      conflicts: [],
-      suggestedSlots: [],
-    };
-  }
-  return {
-    available: false,
-    selectedResourceId: null,
-    selectedLinkedResourceId: null,
-    conflicts,
-    suggestedSlots: [],
   };
 }
 
