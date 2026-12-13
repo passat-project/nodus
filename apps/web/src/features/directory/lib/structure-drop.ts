@@ -1,4 +1,7 @@
-import { MAX_COMB_COLUMNS, type ReorderMove } from './structure-columns.js';
+import type { DepartmentNode } from '@nodus/contracts';
+
+import { findDepartment } from './department-tree.js';
+import { MAX_COMB_COLUMNS, resolveChildrenLayout, type ReorderMove } from './structure-columns.js';
 
 /** Экранный прямоугольник карточки для расчёта цели сброса (не зависит от зума полотна). */
 export interface DropRect {
@@ -104,4 +107,67 @@ export function resolveCombDrop(
     move: { mode: 'comb', targetColumn: best.columnIndex, targetIndex },
     indicator: { kind: 'comb', column: best.columnIndex, index: targetIndex },
   };
+}
+
+/** Закэшированная геометрия соседей одного родителя на время активного драга (#1483). */
+export type CachedDropLayout =
+  { mode: 'row'; items: DropRect[] } | { mode: 'comb'; columns: DropColumn[] };
+
+/** Проверяет равенство двух целей сброса, чтобы не вызывать лишний `setState`. */
+export function sameStructureDrop(a: StructureDrop | null, b: StructureDrop | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.indicator.kind !== b.indicator.kind) return false;
+  if (a.indicator.kind === 'row' && b.indicator.kind === 'row') {
+    return a.indicator.index === b.indicator.index;
+  }
+  if (a.indicator.kind === 'comb' && b.indicator.kind === 'comb') {
+    return a.indicator.column === b.indicator.column && a.indicator.index === b.indicator.index;
+  }
+  return true;
+}
+
+/** Снимает экранные прямоугольники всех соседей родителя при старте драга и смене панорамы/зума. */
+export function snapshotDropLayout(
+  roots: DepartmentNode[],
+  parentId: string,
+  nodeMap: ReadonlyMap<string, HTMLDivElement> | null | undefined,
+): CachedDropLayout | null {
+  const parent = findDepartment(roots, parentId);
+  if (!parent) return null;
+  const layout = resolveChildrenLayout(parent.children);
+  const readRect = (id: string): DropRect | null => {
+    const element = nodeMap?.get(id);
+    if (!element) return null;
+    const rect = element.getBoundingClientRect();
+    return { id, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+  };
+  if (layout.mode === 'row') {
+    return {
+      mode: 'row',
+      items: layout.items
+        .map((child) => readRect(child.id))
+        .filter((rect): rect is DropRect => rect !== null),
+    };
+  }
+  return {
+    mode: 'comb',
+    columns: layout.columns.map((column, columnIndex) => ({
+      columnIndex,
+      items: column
+        .map((child) => readRect(child.id))
+        .filter((rect): rect is DropRect => rect !== null),
+    })),
+  };
+}
+
+/** Вычисляет цель сброса по закэшированным прямоугольникам без reflow DOM. */
+export function resolveCachedDrop(
+  point: { x: number; y: number },
+  cachedLayout: CachedDropLayout | null,
+  draggedId: string,
+): StructureDrop | null {
+  if (!cachedLayout) return null;
+  if (cachedLayout.mode === 'row') return resolveRowDrop(point.x, cachedLayout.items);
+  return resolveCombDrop(point, cachedLayout.columns, draggedId);
 }

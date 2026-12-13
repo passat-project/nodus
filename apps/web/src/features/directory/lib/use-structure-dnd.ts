@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { DepartmentLayoutItem, DepartmentNode } from '@nodus/contracts';
 
 import { findDepartment } from './department-tree.js';
-import { buildReorderItems, resolveChildrenLayout } from './structure-columns.js';
+import { buildReorderItems } from './structure-columns.js';
 import {
-  resolveCombDrop,
-  resolveRowDrop,
-  type DropColumn,
-  type DropRect,
+  resolveCachedDrop,
+  sameStructureDrop,
+  snapshotDropLayout,
+  type CachedDropLayout,
   type StructureDrop,
 } from './structure-drop.js';
 
@@ -30,9 +30,6 @@ export interface StructureDragState {
   drop: StructureDrop | null;
 }
 
-type CachedDropLayout =
-  { mode: 'row'; items: DropRect[] } | { mode: 'comb'; columns: DropColumn[] };
-
 interface PendingDrag {
   pointerId: number;
   handleElement: HTMLButtonElement | null;
@@ -50,81 +47,23 @@ interface PendingDrag {
   active: boolean;
 }
 
-/** Проверяет равенство двух целей сброса, чтобы не вызывать лишний `setState`. */
-function sameDrop(a: StructureDrop | null, b: StructureDrop | null): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  if (a.indicator.kind !== b.indicator.kind) return false;
-  if (a.indicator.kind === 'row' && b.indicator.kind === 'row') {
-    return a.indicator.index === b.indicator.index;
-  }
-  if (a.indicator.kind === 'comb' && b.indicator.kind === 'comb') {
-    return a.indicator.column === b.indicator.column && a.indicator.index === b.indicator.index;
-  }
-  return true;
-}
-
-/** Снимает экранные прямоугольники всех соседей родителя один раз на старте драга. */
-function snapshotDropLayout(
-  roots: DepartmentNode[],
-  parentId: string,
-  nodeRefs: React.RefObject<Map<string, HTMLDivElement>>,
-): CachedDropLayout | null {
-  const parent = findDepartment(roots, parentId);
-  if (!parent) return null;
-  const layout = resolveChildrenLayout(parent.children);
-  const readRect = (id: string): DropRect | null => {
-    const element = nodeRefs.current?.get(id);
-    if (!element) return null;
-    const rect = element.getBoundingClientRect();
-    return { id, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
-  };
-  if (layout.mode === 'row') {
-    return {
-      mode: 'row',
-      items: layout.items
-        .map((child) => readRect(child.id))
-        .filter((rect): rect is DropRect => rect !== null),
-    };
-  }
-  return {
-    mode: 'comb',
-    columns: layout.columns.map((column, columnIndex) => ({
-      columnIndex,
-      items: column
-        .map((child) => readRect(child.id))
-        .filter((rect): rect is DropRect => rect !== null),
-    })),
-  };
-}
-
-/** Вычисляет цель сброса по закэшированным прямоугольникам без reflow DOM. */
-function computeDropFromCache(
-  point: { x: number; y: number },
-  drag: PendingDrag,
-): StructureDrop | null {
-  if (!drag.cachedLayout) return null;
-  if (drag.cachedLayout.mode === 'row') {
-    return resolveRowDrop(point.x, drag.cachedLayout.items);
-  }
-  return resolveCombDrop(point, drag.cachedLayout.columns, drag.draggedId);
-}
-
 /**
  * Контроллер перетаскивания подразделений за ручку на масштабируемом канвасе (#1483).
- * Работает на PointerEvents в экранных координатах (как `useCardTabDrag`),
- * навешивает `window`-слушатели только на время активного жеста, кэширует
- * `DropRect` соседей при старте, двигает призрак через `ghostRef` (`translate3d`)
- * в `requestAnimationFrame` и защищён от залипания (`setPointerCapture`, `blur`,
- * `lostpointercapture`, `buttons === 0`, `Escape` в capture-фазе).
+ * Навешивает `window`-слушатели только на время активного жеста, кэширует `DropRect`
+ * соседей (переснимая кэш при панораме/зуме/resize и изменении `roots`), двигает
+ * призрак через `ghostRef` (`translate3d`) в `requestAnimationFrame` и защищён от
+ * залипания (`setPointerCapture`, `blur`, `lostpointercapture`, `buttons === 0`, `Escape`).
  */
 export function useStructureDnd({
   roots,
   nodeRefs,
+  view,
   onReorder,
 }: {
   roots: DepartmentNode[];
   nodeRefs: React.RefObject<Map<string, HTMLDivElement>>;
+  /** Текущий трансформ полотна: при панораме/зуме во время драга кэш `DropRect` обновляется. */
+  view?: { x: number; y: number; zoom: number };
   onReorder?: (parentId: string, items: DepartmentLayoutItem[]) => void;
 }) {
   const [dragState, setDragState] = useState<StructureDragState | null>(null);
@@ -144,6 +83,25 @@ export function useStructureDnd({
   useEffect(() => {
     reorderRef.current = onReorder;
   }, [onReorder]);
+
+  /** Обновляет кэш `DropRect` и пересчитывает индикатор сброса (при панораме/зуме/resize). */
+  const refreshCachedLayout = useCallback(() => {
+    const pending = pendingRef.current;
+    if (!pending) return;
+    pending.cachedLayout = snapshotDropLayout(rootsRef.current, pending.parentId, nodeRefs.current);
+    const point = latestPointRef.current;
+    if (!pending.active || !point) return;
+    const nextDrop = resolveCachedDrop(point, pending.cachedLayout, pending.draggedId);
+    if (!sameStructureDrop(dropRef.current, nextDrop)) {
+      dropRef.current = nextDrop;
+      setDragState((current) => (current ? { ...current, drop: nextDrop } : current));
+    }
+  }, [nodeRefs]);
+
+  /** При смене панорамы, масштаба или дерева во время драга обновляем кэш координат. */
+  useLayoutEffect(() => {
+    refreshCachedLayout();
+  }, [roots, view?.x, view?.y, view?.zoom, refreshCachedLayout]);
 
   /** Полностью завершает жест, снимает все слушатели, rAF и pointer capture. */
   const stopDrag = useCallback(() => {
@@ -177,8 +135,8 @@ export function useStructureDnd({
     if (ghostRef.current) {
       ghostRef.current.style.transform = `translate3d(${point.x - pending.offsetX}px, ${point.y - pending.offsetY}px, 0)`;
     }
-    const nextDrop = computeDropFromCache(point, pending);
-    if (!sameDrop(dropRef.current, nextDrop)) {
+    const nextDrop = resolveCachedDrop(point, pending.cachedLayout, pending.draggedId);
+    if (!sameStructureDrop(dropRef.current, nextDrop)) {
       dropRef.current = nextDrop;
       setDragState((current) => (current ? { ...current, drop: nextDrop } : current));
     }
@@ -193,7 +151,6 @@ export function useStructureDnd({
       if (event.button !== 0 || !reorderRef.current) return;
       event.stopPropagation();
       event.preventDefault();
-      // Снимаем фокус с поля поиска (если открыт), чтобы Escape отменял драг чисто.
       if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
         if (
           document.activeElement.tagName === 'INPUT' ||
@@ -221,7 +178,7 @@ export function useStructureDnd({
         parentId: info.parentId,
         mode: info.mode,
         nodeName: info.node.name,
-        cachedLayout: snapshotDropLayout(rootsRef.current, info.parentId, nodeRefs),
+        cachedLayout: snapshotDropLayout(rootsRef.current, info.parentId, nodeRefs.current),
         active: false,
       };
       pendingRef.current = pending;
@@ -229,12 +186,12 @@ export function useStructureDnd({
       const onPointerMove = (moveEvent: PointerEvent) => {
         const current = pendingRef.current;
         if (!current || current.pointerId !== moveEvent.pointerId) return;
-        // Кнопка мыши была отпущена вне окна (pointerup потерялся) — отменяем жест.
         if (moveEvent.pointerType === 'mouse' && (moveEvent.buttons & 1) === 0) {
           stopDrag();
           return;
         }
         const point = { x: moveEvent.clientX, y: moveEvent.clientY };
+        latestPointRef.current = point;
         if (!current.active) {
           const moved = Math.hypot(point.x - current.startX, point.y - current.startY);
           if (moved < DRAG_THRESHOLD_PX) return;
@@ -244,7 +201,7 @@ export function useStructureDnd({
           } catch {
             // Синтетические события в jsdom без активного pointerId.
           }
-          const initialDrop = computeDropFromCache(point, current);
+          const initialDrop = resolveCachedDrop(point, current.cachedLayout, current.draggedId);
           dropRef.current = initialDrop;
           setDragState({
             draggedId: current.draggedId,
@@ -260,7 +217,6 @@ export function useStructureDnd({
           return;
         }
 
-        latestPointRef.current = point;
         if (rafIdRef.current === null) {
           rafIdRef.current = requestAnimationFrame(() => {
             rafIdRef.current = null;
@@ -277,7 +233,11 @@ export function useStructureDnd({
         if (!current || current.pointerId !== upEvent.pointerId) return;
         const wasActive = current.active;
         const finalDrop = wasActive
-          ? computeDropFromCache({ x: upEvent.clientX, y: upEvent.clientY }, current)
+          ? resolveCachedDrop(
+              { x: upEvent.clientX, y: upEvent.clientY },
+              current.cachedLayout,
+              current.draggedId,
+            )
           : dropRef.current;
         stopDrag();
         if (!wasActive || !finalDrop || !reorderRef.current) return;
@@ -288,9 +248,7 @@ export function useStructureDnd({
       };
 
       const onPointerCancel = (cancelEvent: PointerEvent) => {
-        const current = pendingRef.current;
-        if (!current || current.pointerId !== cancelEvent.pointerId) return;
-        stopDrag();
+        if (pendingRef.current?.pointerId === cancelEvent.pointerId) stopDrag();
       };
 
       const onKeyDown = (keyEvent: KeyboardEvent) => {
@@ -314,6 +272,7 @@ export function useStructureDnd({
       window.addEventListener('pointercancel', onPointerCancel);
       window.addEventListener('keydown', onKeyDown, true);
       window.addEventListener('blur', onWindowBlur);
+      window.addEventListener('resize', refreshCachedLayout);
       handleElement?.addEventListener('lostpointercapture', onLostPointerCapture);
 
       detachRef.current = () => {
@@ -322,10 +281,11 @@ export function useStructureDnd({
         window.removeEventListener('pointercancel', onPointerCancel);
         window.removeEventListener('keydown', onKeyDown, true);
         window.removeEventListener('blur', onWindowBlur);
+        window.removeEventListener('resize', refreshCachedLayout);
         handleElement?.removeEventListener('lostpointercapture', onLostPointerCapture);
       };
     },
-    [applyMovePoint, nodeRefs, stopDrag],
+    [applyMovePoint, nodeRefs, refreshCachedLayout, stopDrag],
   );
 
   return { dragState, ghostRef, startDrag };

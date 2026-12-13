@@ -193,6 +193,21 @@ describe('DivisionsView: колоночная гребёнка и drag-and-drop 
     expect(document.querySelector('[data-structure-drag-ghost]')).toBeTruthy();
     fireEvent.blur(window);
     expect(document.querySelector('[data-structure-drag-ghost]')).toBeNull();
+
+    // При смещении карточек (resize/панорама) во время активного драга кэш DropRect переснимается.
+    mockRect(document.querySelector('[data-tree-node="a"]') as HTMLElement, 100, 300);
+    mockRect(document.querySelector('[data-tree-node="b"]') as HTMLElement, 404, 300);
+    fireEvent.pointerDown(handleB, { button: 0, pointerId: 12, clientX: 500, clientY: 320 });
+    fireEvent.pointerMove(window, { pointerId: 12, clientX: 480, clientY: 320 });
+    // Полотно сдвинулось вправо на +400 px → теперь точка 480 лежит левее середины карточки 'a' (644).
+    mockRect(document.querySelector('[data-tree-node="a"]') as HTMLElement, 500, 300);
+    mockRect(document.querySelector('[data-tree-node="b"]') as HTMLElement, 804, 300);
+    fireEvent(window, new Event('resize'));
+    fireEvent.pointerUp(window, { pointerId: 12, clientX: 480, clientY: 320 });
+    expect(onReorder).toHaveBeenCalledWith('main', [
+      { id: 'b', sortOrder: 0, layoutColumn: null },
+      { id: 'a', sortOrder: 1, layoutColumn: null },
+    ]);
   });
 
   it('раскрытие и сворачивание веток не меняют измеренную высоту карточки компании (с учётом свёрнутых узлов)', () => {

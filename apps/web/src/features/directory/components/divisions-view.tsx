@@ -105,6 +105,7 @@ export function DivisionsView({
   const { dragState, ghostRef, startDrag } = useStructureDnd({
     roots,
     nodeRefs,
+    view,
     onReorder,
   });
 
