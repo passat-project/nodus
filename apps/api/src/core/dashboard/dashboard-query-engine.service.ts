@@ -81,6 +81,8 @@ export function resolveQuerySource(query: WidgetQueryBody): DashboardSourceKind 
 @Injectable()
 export class DashboardQueryEngineService {
   private widgetEpoch = 0;
+  /** Per-source счётчик эпох: не даёт `inFlight`-запросу записать устаревший снимок после частичного сброса. */
+  private readonly sourceEpochs = new Map<DashboardSourceKind, number>();
   private readonly widgetCache = new Map<string, { value: WidgetQueryResult; expiresAt: number }>();
   private readonly widgetInFlight = new Map<string, Promise<WidgetQueryResult>>();
 
@@ -90,10 +92,12 @@ export class DashboardQueryEngineService {
   invalidateWidgetCache(sourceKind?: DashboardSourceKind): void {
     if (!sourceKind) {
       this.widgetEpoch += 1;
+      this.sourceEpochs.clear();
       this.widgetCache.clear();
       this.widgetInFlight.clear();
       return;
     }
+    this.sourceEpochs.set(sourceKind, (this.sourceEpochs.get(sourceKind) ?? 0) + 1);
     const prefix = `${sourceKind}:`;
     for (const key of this.widgetCache.keys()) {
       if (key.startsWith(prefix)) this.widgetCache.delete(key);
@@ -217,13 +221,19 @@ export class DashboardQueryEngineService {
     }
 
     const epochAtStart = this.widgetEpoch;
-    const inflightKey = `${epochAtStart}:${cacheKey}`;
+    const sourceEpochAtStart = this.sourceEpochs.get(sourceKind) ?? 0;
+    const inflightKey = `${epochAtStart}:${sourceEpochAtStart}:${cacheKey}`;
     const inflight = this.widgetInFlight.get(inflightKey);
     if (inflight) return inflight;
 
     const request = runProvider()
       .then((value) => {
-        if (this.widgetEpoch === epochAtStart && value.status !== 'timeout') {
+        const currentSourceEpoch = this.sourceEpochs.get(sourceKind) ?? 0;
+        if (
+          this.widgetEpoch === epochAtStart &&
+          currentSourceEpoch === sourceEpochAtStart &&
+          value.status !== 'timeout'
+        ) {
           if (this.widgetCache.size >= CACHE_MAX_ENTRIES) {
             const oldest = this.widgetCache.keys().next().value;
             if (oldest !== undefined) this.widgetCache.delete(oldest);
@@ -233,7 +243,9 @@ export class DashboardQueryEngineService {
         return value;
       })
       .finally(() => {
-        this.widgetInFlight.delete(inflightKey);
+        if (this.widgetInFlight.get(inflightKey) === request) {
+          this.widgetInFlight.delete(inflightKey);
+        }
       });
     this.widgetInFlight.set(inflightKey, request);
     return request;

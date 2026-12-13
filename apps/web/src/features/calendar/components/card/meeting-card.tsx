@@ -56,10 +56,10 @@ export function MeetingCard({
     !meeting.isOrganizer &&
     (meeting.rsvpStatus || meeting.isCompanyEvent) &&
     Date.parse(meeting.endsAt) > Date.now();
-  // Обсуждать встречу могут её участники при включённом модуле чата (I10).
+  // Обсуждать встречу могут её активные (не отказавшиеся) участники при включённом модуле чата (I10).
   const canDiscuss =
     chatEnabled &&
-    meeting?.attendees.some((a) => a.user.id === me?.id) &&
+    meeting?.attendees.some((a) => a.user.id === me?.id && a.status !== 'declined') &&
     meeting.attendees.some((a) => a.user.id !== me?.id);
   if (!open) return null;
   // Сохранение закрывает и форму, и карточку: правка закончена, результат виден в календаре.

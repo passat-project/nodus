@@ -94,7 +94,7 @@ export class MeetingsController {
   @ApiIdempotencyKey()
   @ApiOperation({ summary: 'Создать одиночную или повторяющуюся встречу с ресурсами' })
   @ApiCreatedResponse({ standardSchema: meetingSchema })
-  @ApiErrors(400, 401, 403, 409)
+  @ApiErrors(400, 401, 403, 404, 409, 422)
   create(
     @Body(new ZodValidationPipe(createMeetingBodySchema)) body: CreateMeetingBody,
     @GetUser() actor: AuthUser,
@@ -167,7 +167,7 @@ export class MeetingsController {
   @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
   @ApiOperation({ summary: 'Обновить встречу или серию (this | following | all)' })
   @ApiOkResponse({ standardSchema: meetingSchema })
-  @ApiErrors(400, 401, 403, 404, 409)
+  @ApiErrors(400, 401, 403, 404, 409, 422)
   update(
     @Param('id', new ZodValidationPipe(idParamSchema)) id: string,
     @Body(new ZodValidationPipe(updateMeetingBodySchema)) body: UpdateMeetingBody,

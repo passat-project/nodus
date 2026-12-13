@@ -16,6 +16,7 @@ import type { Prisma } from '../../../generated/prisma/client.js';
 import {
   buildEventReminderRows,
   buildReminderIdempotencyKey,
+  parseReminderOverrideRsvp,
   validateMeetingReminderRow,
 } from './calendar-reminders.builder.js';
 import {
@@ -275,7 +276,10 @@ export class CalendarRemindersService {
           events.flatMap((e) => [
             e.organizerId,
             ...e.attendees.map((a) => a.userId),
-            ...e.exceptions.flatMap((ex) => ex.overrideAttendeeIds),
+            ...e.exceptions.flatMap((ex) => [
+              ...ex.overrideAttendeeIds,
+              ...Object.keys(parseReminderOverrideRsvp(ex.overrideRsvpJson)),
+            ]),
           ]),
         ),
       ];

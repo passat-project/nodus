@@ -54,6 +54,11 @@ export class MeetingChatProvider implements MeetingChatPort {
       if (opened) return opened;
     }
 
+    // Fail-closed защита: актёр без права авто-вступления в серию не может создать и привязать новый чат серии.
+    if (input.allowAutoJoinActor === false) {
+      throw new DomainException(ErrorCode.FORBIDDEN, 'Нет доступа к чату встречи');
+    }
+
     const title = input.title.trim().slice(0, CHAT_TITLE_MAX) || 'Встреча';
     // Создаём группу пока только с инициатором, чтобы при проигрыше гонки удалить её бесследно.
     const created = await this.conversations.create(input.actorId, {
@@ -97,7 +102,10 @@ export class MeetingChatProvider implements MeetingChatPort {
     if (!existingMeta) return null;
 
     const actorMember = await this.conversationsRepo.findMembership(existingId, input.actorId);
-    if (!actorMember && input.allowAutoJoinActor !== false) {
+    if (!actorMember && input.allowAutoJoinActor === false) {
+      throw new DomainException(ErrorCode.FORBIDDEN, 'Нет доступа к чату встречи');
+    }
+    if (!actorMember) {
       await this.txRunner.run(async (tx) => {
         await this.conversationsWrites.lockConversation(existingId, tx);
         const currentMembers = await this.conversationsRepo.listMembers([existingId], tx);

@@ -82,11 +82,15 @@ export class MeetingUpdateService {
 
     const { targetEventId, focusOccurrenceStart } = await this.txRunner.runRetryable(async (tx) => {
       // Шаг 1–4 протокола локов (Р3): read → lock resources → lock event → re-check.
+      // Учитываем `overrideResourcesJson` целевого вхождения (иначе при PATCH без `patch.resources`
+      // переопределённые ресурсы дня не попадут в `lockedMap`).
       const preEvent = await this.repo.findById(id, tx);
       if (!preEvent) {
         throw new DomainException(ErrorCode.CALENDAR_EVENT_NOT_FOUND, ui.calendar.meetings.missing);
       }
-      const nextResourcesHint = patch.resources ?? parseMeetingResources(preEvent.resourcesJson);
+      const preCurrent = resolveTargetOccurrence(preEvent, stamp);
+      const nextResourcesHint =
+        patch.resources ?? preCurrent?.resources ?? parseMeetingResources(preEvent.resourcesJson);
       const initialLockIds = await this.resourceSync.collectLockResourceIds(
         tx,
         id,
@@ -100,18 +104,17 @@ export class MeetingUpdateService {
       if (!event) {
         throw new DomainException(ErrorCode.CALENDAR_EVENT_NOT_FOUND, ui.calendar.meetings.missing);
       }
-      const actualLockIds = await this.resourceSync.collectLockResourceIds(
-        tx,
-        id,
-        patch.resources ?? parseMeetingResources(event.resourcesJson),
-      );
-      if (hasNewUnlockedId(new Set(initialLockIds), actualLockIds)) {
-        throw serializationRetryError();
-      }
-
       const current = resolveTargetOccurrence(event, stamp);
       if (!current) {
         throw new DomainException(ErrorCode.CALENDAR_EVENT_NOT_FOUND, ui.calendar.meetings.missing);
+      }
+      const actualLockIds = await this.resourceSync.collectLockResourceIds(
+        tx,
+        id,
+        patch.resources ?? current.resources,
+      );
+      if (hasNewUnlockedId(new Set(initialLockIds), actualLockIds)) {
+        throw serializationRetryError();
       }
 
       const baseRule = parseRecurrenceRule(event.recurrenceJson);

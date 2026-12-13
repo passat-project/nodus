@@ -22,6 +22,20 @@ export function validateMeetingReminderRow(
   const occIso = row.occurrence_start.toISOString();
   const ex = event.exceptions.find((item) => item.occurrenceStart.toISOString() === occIso);
   if (ex?.isCancelled) return null;
+  // Защита от гонки с `extendHorizon()`: усечённый хвост серии и устаревшие смещения/переносы отбрасываются.
+  if (
+    event.recurrenceUntil &&
+    !ex?.overrideStartsAt &&
+    row.occurrence_start.getTime() > event.recurrenceUntil.getTime()
+  ) {
+    return null;
+  }
+  const effectiveStart = ex?.overrideStartsAt ?? row.occurrence_start;
+  const reminderMinutes = ex?.overrideRemindersSet
+    ? ex.overrideReminderMinutes
+    : (event.reminderMinutes ?? []);
+  const offsetMinutes = Math.round((effectiveStart.getTime() - row.due_at.getTime()) / 60_000);
+  if (!reminderMinutes.includes(offsetMinutes)) return null;
 
   const overrideRsvp = parseReminderOverrideRsvp(ex?.overrideRsvpJson);
   const isOrganizer = row.user_id === event.organizerId;
@@ -44,7 +58,7 @@ export function validateMeetingReminderRow(
     occurrenceStart: occIso,
     title: ex?.overrideTitle ?? event.title,
     visibility: (ex?.overrideVisibility ?? event.visibility) as 'default' | 'private',
-    startsAt: (ex?.overrideStartsAt ?? row.occurrence_start).toISOString(),
+    startsAt: effectiveStart.toISOString(),
   };
 }
 
@@ -149,6 +163,7 @@ export function buildEventReminderRows(
       for (const a of event.attendees) participantIds.add(a.userId);
     }
     if (ex?.overrideIsCompanyEvent ?? event.isCompanyEvent) {
+      for (const a of event.attendees) participantIds.add(a.userId);
       for (const uid of Object.keys(overrideRsvp)) participantIds.add(uid);
     }
 

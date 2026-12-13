@@ -3,21 +3,24 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { Prisma } from '../../../generated/prisma/client.js';
-import { BOOKING_INCLUDE, type BookingWithRelations } from '../bookings/booking-include.js';
 import {
   EVENT_INCLUDE,
+  MEETING_BOOKING_LOCK_SELECT,
   MEETING_BOOKING_SELECT,
   buildFindInWindowWhere,
   type CalendarEventWithRelations,
   type LockedExceptionRow,
+  type MeetingBookingLockSlice,
   type MeetingResourceBookingSlice,
 } from './meetings-repository.types.js';
 
 export {
   EVENT_INCLUDE,
+  MEETING_BOOKING_LOCK_SELECT,
   MEETING_BOOKING_SELECT,
   type CalendarEventWithRelations,
   type LockedExceptionRow,
+  type MeetingBookingLockSlice,
   type MeetingResourceBookingSlice,
 } from './meetings-repository.types.js';
 
@@ -317,19 +320,21 @@ export class MeetingsRepository {
     });
   }
 
-  /** Загружает родительские брони ресурсов, привязанные к списку встреч (`event_id`). */
+  /** Загружает активные родительские брони (`pending`/`confirmed`), привязанные к встречам (для локов и отмены). */
   async findBookingsByEventIds(
     eventIds: readonly string[],
     tx?: TransactionClient,
-  ): Promise<BookingWithRelations[]> {
+  ): Promise<MeetingBookingLockSlice[]> {
     if (eventIds.length === 0) return [];
     return this.db(tx).resourceBooking.findMany({
       where: {
         eventId: { in: [...eventIds] },
         linkedParentBookingId: null,
+        status: { in: ['pending', 'confirmed'] },
       },
-      include: BOOKING_INCLUDE,
+      select: MEETING_BOOKING_LOCK_SELECT,
       orderBy: [{ createdAt: 'desc' }],
+      take: 5000,
     });
   }
 }

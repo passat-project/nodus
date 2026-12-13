@@ -103,11 +103,6 @@ export class ResourceBookingUpdateService {
             ErrorCode.RESOURCE_LINKED_BOOKING_MANAGED_BY_PARENT,
             'Связанная бронь управляется через родительское бронирование',
           );
-        if (initial.eventId)
-          throw new DomainException(
-            ErrorCode.RESOURCE_BOOKING_INVALID_STATE,
-            'Время бронирования, привязанного к встрече, изменяется через встречу',
-          );
 
         const now = new Date();
         const explicitResourceId = body.resourceId;
@@ -199,6 +194,13 @@ export class ResourceBookingUpdateService {
 
         // 3. Проверяем права на КАЖДОЕ вхождение серии (без права владельца связанного ресурса).
         assertCanManageTargets(targets, actor, this.access, 'Нет прав на правку брони');
+        // Проверка привязки к встрече выполняется ПОСЛЕ проверки прав (иначе 409 раскрывал бы скрытый eventId).
+        if (current.eventId || targets.some((t) => Boolean(t.eventId))) {
+          throw new DomainException(
+            ErrorCode.RESOURCE_BOOKING_INVALID_STATE,
+            'Время бронирования, привязанного к встрече, изменяется через встречу',
+          );
+        }
 
         let preparedCf: Record<string, CustomFieldValue> | undefined;
         if (body.customFields !== undefined) {

@@ -77,6 +77,8 @@ describe('CalendarRemindersService (#471 Р6)', () => {
           title: 'Совещание',
           visibility: 'default',
           isCompanyEvent: false,
+          recurrenceUntil: null,
+          reminderMinutes: [15],
           cancelledAt: null,
           attendees: [{ userId: activeUser, rsvpStatus: 'accepted' }],
           exceptions: [],

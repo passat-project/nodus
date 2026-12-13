@@ -32,8 +32,11 @@ export class CalendarPrivacyReaderProvider implements CalendarPrivacyReader {
     return event.visibility === 'private' || event.exceptions.length > 0;
   }
 
+  /**
+   * Проверяет, привязана ли беседа к приватной встрече (fail-closed даже при выключенном флаге
+   * `calendar`: ранее созданный групповой чат остаётся живым в `chat`, ADR-0064).
+   */
   async isPrivateConversation(conversationId: string): Promise<boolean> {
-    if (!(await this.featureFlags.isEnabled('calendar'))) return false;
     const row = await this.prisma.calendarEvent.findFirst({
       where: {
         conversationId,

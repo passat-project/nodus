@@ -21,6 +21,7 @@ describe('Calendar meetings Wave 1 security & integrity regressions (#471)', () 
   let ctx: CalendarTestFixture;
   let roomTypeId: string;
   const createdEventIds: string[] = [];
+  const createdConversationIds: string[] = [];
 
   beforeAll(async () => {
     ctx = await setupCalendarFixture();
@@ -49,6 +50,11 @@ describe('Calendar meetings Wave 1 security & integrity regressions (#471)', () 
         where: { entityId: { in: createdEventIds } },
       });
       await ctx.fx.prisma.calendarEvent.deleteMany({ where: { id: { in: createdEventIds } } });
+    }
+    if (createdConversationIds.length > 0) {
+      await ctx.fx.prisma.conversation.deleteMany({
+        where: { id: { in: createdConversationIds } },
+      });
     }
     await ctx.cleanup();
   }, 60_000);
@@ -86,6 +92,24 @@ describe('Calendar meetings Wave 1 security & integrity regressions (#471)', () 
       body: { occurrenceStart: day1, scope: 'all', status: 'accepted' },
     });
     expect(attackRes.status).toBe(404);
+
+    // Попытка разового гостя создать/открыть общий чат приватной серии → 404 (без захвата ownership).
+    const guestChatRes = await ctx.fx.api(ctx.driver, 'POST', `/calendar/events/${ev.id}/chat`, {
+      body: { occurrenceStart: day1 },
+    });
+    expect(guestChatRes.status).toBe(404);
+
+    // Организатор открывает чат серии из дня с разовым гостем — гость не попадает в состав чата серии.
+    const orgChatRes = await ctx.fx.api(ctx.user, 'POST', `/calendar/events/${ev.id}/chat`, {
+      body: { occurrenceStart: day1 },
+    });
+    expect(orgChatRes.status, await orgChatRes.clone().text()).toBe(200);
+    const chatData = (await orgChatRes.json()) as { id: string };
+    createdConversationIds.push(chatData.id);
+    const guestMembership = await ctx.fx.prisma.conversationMember.findUnique({
+      where: { conversationId_userId: { conversationId: chatData.id, userId: ctx.driver.id } },
+    });
+    expect(guestMembership).toBeNull();
 
     // Чужой `excludeEventId` в availability не раскрывает приватную встречу.
     const availRes = await ctx.fx.api(ctx.aho, 'POST', '/calendar/availability', {
@@ -154,7 +178,13 @@ describe('Calendar meetings Wave 1 security & integrity regressions (#471)', () 
     createdEventIds.push(ev.id);
     const bookingId = ev.resources[0]!.bookingId!;
 
-    // Прямое редактирование брони, привязанной к встрече → 409 RESOURCE_BOOKING_INVALID_STATE.
+    // Посторонний при PATCH скрытой брони получает 403 (а не 409-оракул привязки к встрече).
+    const foreignPatch = await ctx.fx.api(ctx.driver, 'PATCH', `/resources/bookings/${bookingId}`, {
+      body: { title: 'Попытка разведки' },
+    });
+    expect(foreignPatch.status).toBe(403);
+
+    // Прямое редактирование брони её владельцем → 409 RESOURCE_BOOKING_INVALID_STATE.
     const patchBooking = await ctx.fx.api(ctx.user, 'PATCH', `/resources/bookings/${bookingId}`, {
       body: { title: 'Попытка обхода' },
     });
@@ -162,6 +192,59 @@ describe('Calendar meetings Wave 1 security & integrity regressions (#471)', () 
     expect(((await patchBooking.json()) as { code: string }).code).toBe(
       ErrorCode.RESOURCE_BOOKING_INVALID_STATE,
     );
+
+    // Серия с переопределённым ресурсом `RoomB` в одном дне: перенос времени без `patch.resources`
+    // должен заблокировать `RoomB` по 4-шаговому протоколу и вернуть 200 без ложного 409.
+    const roomB = await ctx.createResource(ctx.admin, {
+      typeId: roomTypeId,
+      name: runTag('ЗалОверрайд'),
+      quantity: 1,
+    });
+    const seriesDay1 = '2030-08-20T07:00:00.000Z';
+    const seriesRes = await ctx.fx.api(ctx.user, 'POST', '/calendar/events', {
+      body: {
+        title: 'Серия с переопределением ресурса',
+        description: null,
+        startsAt: seriesDay1,
+        endsAt: '2030-08-20T08:00:00.000Z',
+        allDay: false,
+        recurrence: { frequency: 'daily', interval: 1, count: 2 },
+        isCompanyEvent: false,
+        visibility: 'default',
+        reminderMinutes: [],
+        attendeeIds: [],
+        resources: [],
+      },
+    });
+    expect(seriesRes.status).toBe(201);
+    const seriesEv = meetingSchema.parse(await seriesRes.json());
+    createdEventIds.push(seriesEv.id);
+    const attachRoomB = await ctx.fx.api(ctx.user, 'PATCH', `/calendar/events/${seriesEv.id}`, {
+      body: {
+        occurrenceStart: seriesDay1,
+        scope: 'this',
+        resources: [
+          { resourceId: roomB.id, withLinked: false, linkedResourceId: null, customFields: {} },
+        ],
+      },
+    });
+    expect(attachRoomB.status, await attachRoomB.clone().text()).toBe(200);
+    const moveWithoutResources = await ctx.fx.api(
+      ctx.user,
+      'PATCH',
+      `/calendar/events/${seriesEv.id}`,
+      {
+        body: {
+          occurrenceStart: seriesDay1,
+          scope: 'this',
+          startsAt: '2030-08-20T09:00:00.000Z',
+          endsAt: '2030-08-20T10:00:00.000Z',
+        },
+      },
+    );
+    expect(moveWithoutResources.status, await moveWithoutResources.clone().text()).toBe(200);
+    const moved = meetingSchema.parse(await moveWithoutResources.json());
+    expect(moved.resources.some((r) => r.resourceId === roomB.id && r.bookingId)).toBe(true);
 
     // Архивация ресурса отцепляет его от встречи и шлёт `calendar.resource_detached`.
     const archiveRes = await ctx.fx.api(ctx.admin, 'POST', `/resources/${room.id}/archive`, {

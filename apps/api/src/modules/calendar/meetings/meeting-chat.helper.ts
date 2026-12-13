@@ -38,7 +38,17 @@ export async function openMeetingSeriesChat(
   }
   const occ = resolveTargetOccurrence(event, body.occurrenceStart);
   const actorAttendee = occ?.attendees.find((a) => a.userId === user.id);
-  if (!occ || occ.cancelledAt || !actorAttendee || actorAttendee.status === 'declined') {
+  // Общий чат серии доступен только участникам мастер-события: разовый гость одного дня (`scope: 'this'`)
+  // не может ни создать/захватить чат серии, ни получить доступ к истории переписки всей приватной серии.
+  const isMasterMember =
+    event.organizerId === user.id || event.attendees.some((a) => a.userId === user.id);
+  if (
+    !occ ||
+    occ.cancelledAt ||
+    !actorAttendee ||
+    actorAttendee.status === 'declined' ||
+    !isMasterMember
+  ) {
     throw new DomainException(ErrorCode.CALENDAR_EVENT_NOT_FOUND, ui.calendar.meetings.missing);
   }
 
@@ -46,10 +56,11 @@ export async function openMeetingSeriesChat(
   const existingConversationId =
     event.conversationId ??
     (await deps.repo.findSeriesConversationId(event.id, event.seriesRootId));
-  // Авто-добавление в существующий общий чат серии разрешено только участникам мастер-события.
-  const isMasterMember =
-    event.organizerId === user.id || event.attendees.some((a) => a.userId === user.id);
-  const activeMemberIds = occ.attendees.filter((a) => a.status !== 'declined').map((a) => a.userId);
+  // Состав общего чата серии собираем строго по активным участникам мастер-события (без разовых гостей дня).
+  const activeMemberIds = [
+    event.organizerId,
+    ...event.attendees.filter((a) => a.rsvpStatus !== 'declined').map((a) => a.userId),
+  ];
   const introText = `${ui.calendar.meetings.chatIntro(occ.title, formatMeetingChatWhen(occ))}\n${buildMeetingCardUrl(event.id, occ.occurrenceStart)}`;
 
   return deps.meetingChat.openOrCreateMeetingGroup({

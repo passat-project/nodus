@@ -16,6 +16,9 @@ describe('CalendarDashboardProvider и CalendarPrivacyReaderProvider (#471)', ()
     const reader = new CalendarPrivacyReaderProvider(prisma as never, flags as never);
     expect(await reader.isPrivateEvent(randomUUID())).toBe(true);
     expect(await reader.isPrivateConversation(randomUUID())).toBe(false);
+    // При выключенном флаге `calendar` чат приватной встречи всё равно остаётся приватным (fail-closed, ADR-0064).
+    prisma.calendarEvent.findFirst.mockResolvedValueOnce({ id: randomUUID() } as never);
+    expect(await reader.isPrivateConversation(randomUUID())).toBe(true);
 
     flags.isEnabled.mockResolvedValue(true);
     expect(await reader.isPrivateEvent(randomUUID())).toBe(false);

@@ -21,9 +21,10 @@ export function meetingChat(
   stamp: string,
 ): ConversationListItem {
   const { body, attendees, occurrenceStart } = occurrenceAt(series, stamp);
-  const author = attendees.find((a) => a.user.id === actor.id)?.user;
-  if (!author) return notFound();
-  const members = attendees.map((a) => a.user);
+  const actorAttendee = attendees.find((a) => a.user.id === actor.id);
+  if (!actorAttendee || actorAttendee.status === 'declined') return notFound();
+  const author = actorAttendee.user;
+  const members = attendees.filter((a) => a.status !== 'declined').map((a) => a.user);
   const existing = demoConversations.find((c) => c.id === series.chatId);
   if (existing) {
     for (const user of members)

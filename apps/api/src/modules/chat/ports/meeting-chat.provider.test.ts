@@ -119,4 +119,49 @@ describe('MeetingChatProvider (#471)', () => {
     expect(membersService.add).toHaveBeenCalledWith(actorId, convId, { userIds: [peerId] });
     expect(conversations.patch).toHaveBeenCalledWith(actorId, convId, { hidden: false });
   });
+
+  it('при allowAutoJoinActor=false отказывает (FORBIDDEN) в создании нового и входе в чужой чат серии', async () => {
+    const convId = randomUUID();
+    const guestId = randomUUID();
+    const conversations = { create: vi.fn(), patch: vi.fn() };
+    const conversationsRepo = {
+      findTypeAndPermissions: vi.fn(async () => ({ type: 'group' })),
+      findMembership: vi.fn(async () => null),
+    };
+    const provider = new MeetingChatProvider(
+      conversations as never,
+      conversationsRepo as never,
+      {} as never,
+      {} as never,
+      { add: vi.fn() } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { isEnabled: vi.fn(async () => true) } as never,
+    );
+
+    await expect(
+      provider.openOrCreateMeetingGroup({
+        existingConversationId: null,
+        actorId: guestId,
+        allowAutoJoinActor: false,
+        title: 'Приватная серия',
+        memberIds: [guestId],
+        introText: 'Ссылка',
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+    expect(conversations.create).not.toHaveBeenCalled();
+
+    await expect(
+      provider.openOrCreateMeetingGroup({
+        existingConversationId: convId,
+        actorId: guestId,
+        allowAutoJoinActor: false,
+        title: 'Приватная серия',
+        memberIds: [guestId],
+        introText: 'Ссылка',
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+    expect(conversations.patch).not.toHaveBeenCalled();
+  });
 });

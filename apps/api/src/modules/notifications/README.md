@@ -157,7 +157,17 @@ NotificationPriority>` не даст собрать код без строки.
   и `resource.booking_cancelled_by_other` (**high** — держателю/ответственному при отмене
   другим пользователем). При `hideDetails: true` тема бронирования не попадает в превью;
   для повторяющихся серий отправляется одно сводное уведомление с `occurrencesCount`.
-- **Календарь (#471):** в `KIND_PRIORITY` для `calendar_event` предусмотрены приглашение, отмена, напоминание и снятие брони (**high**), правка встречи (**medium**) и ответ участника (**low**); для `resource_booking` — `resource.booking_return_due` (**medium**). Это контракт уведомлений, а не запуск рассылки.
+- **Календарь и встречи (#471)**: `events/calendar-notifications.handler.ts`
+  (`CalendarNotificationsHandler`) подписан на `calendar.meeting_invited`,
+  `calendar.meeting_updated`, `calendar.meeting_cancelled`, `calendar.meeting_rsvp`,
+  `calendar.reminder_triggered` и `calendar.resource_detached` (источник
+  `sourceType: 'calendar_event'`, `sourceId: eventId`; приглашение, отмена,
+  напоминание и снятие брони — приоритет **high**, правка встречи — **medium**,
+  ответ участника — **low**). Напоминание о возврате длительной брони
+  `resource.booking_return_due` (**medium**) обрабатывается в
+  `ResourceBookingNotificationsHandler`. Приватные встречи (`visibility: 'private'`)
+  и связанные с ними групповые чаты маскируются на экране блокировки Web Push через
+  порт `CALENDAR_PRIVACY_READER` в `WebPushPrivacyService` (fail-closed, ADR-0064).
 - **Чистка удалённого сообщения (#267)**: `chat.message_deleted` → строки
   журнала об этом сообщении удаляются у всех получателей (любое удаление —
   надгробие/бесследно, read/unread; удалённое до прочтения физически не
