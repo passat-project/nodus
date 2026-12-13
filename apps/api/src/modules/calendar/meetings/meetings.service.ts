@@ -15,10 +15,7 @@ import {
   type RespondMeetingBody,
 } from '@nodus/contracts';
 
-import {
-  TransactionRunner,
-  type TransactionClient,
-} from '../../../core/database/transaction-runner.js';
+import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import {
@@ -33,6 +30,7 @@ import { ResourcesRepository } from '../resources/resources.repository.js';
 import { openMeetingSeriesChat } from './meeting-chat.helper.js';
 import { parseRecurrenceRule, resolveTargetOccurrence } from './meeting-occurrence.helper.js';
 import { respondToMeeting } from './meeting-rsvp.helper.js';
+import { assertValidNewAttendees } from './meeting-update.helpers.js';
 import { MeetingResourcesSyncService } from './meeting-resources-sync.service.js';
 import { MeetingsQueryService } from './meetings-query.service.js';
 import { MeetingsRepository } from './meetings.repository.js';
@@ -69,7 +67,7 @@ export class MeetingsService {
     const eventId = randomUUID();
 
     await this.txRunner.runRetryable(async (tx) => {
-      await this.assertActiveUsers(tx, body.attendeeIds);
+      await assertValidNewAttendees(this.users, tx, body.attendeeIds, new Set());
       const lockIds = await this.resourceSync.collectLockResourceIds(tx, null, body.resources);
       const lockedRows = await this.resourcesRepo.lockByIdsForUpdate(lockIds, tx);
       const lockedMap = new Map(lockedRows.map((r) => [r.id, r]));
@@ -311,21 +309,5 @@ export class MeetingsService {
       id,
       body,
     );
-  }
-
-  /** Проверяет, что все приглашённые сотрудники активны. */
-  private async assertActiveUsers(
-    tx: TransactionClient,
-    attendeeIds: readonly string[],
-  ): Promise<void> {
-    const unique = [...new Set(attendeeIds)];
-    if (unique.length === 0) return;
-    const active = new Set(await this.users.filterActiveUserIds(unique, tx));
-    if (unique.some((uid) => !active.has(uid))) {
-      throw new DomainException(
-        ErrorCode.VALIDATION_FAILED,
-        'Указан неактивный или несуществующий сотрудник',
-      );
-    }
   }
 }

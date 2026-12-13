@@ -22,11 +22,11 @@ import { CalendarRemindersService } from '../reminders/calendar-reminders.servic
 import { ResourcesRepository } from '../resources/resources.repository.js';
 import {
   canEditMeeting,
-  computeTailRecurrenceRule,
   parseMeetingResources,
   parseRecurrenceRule,
   resolveTargetOccurrence,
 } from './meeting-occurrence.helper.js';
+import { applyFollowingSplitTx } from './meeting-update-series.helper.js';
 import {
   assertValidNewAttendees,
   buildSingleOccurrenceOverride,
@@ -197,91 +197,26 @@ export class MeetingUpdateService {
         );
         await this.reminders.syncForEventTx(tx, event.id);
       } else if (split && baseRule) {
-        const tailEventId = randomUUID();
-        resultEventId = tailEventId;
-        const headUntil = new Date(stampDate.getTime() - 1);
-        const headRule: RecurrenceRule = {
-          ...baseRule,
-          until: headUntil.toISOString(),
-          count: undefined,
-        };
-        await this.repo.updateEvent(
-          event.id,
+        const res = await applyFollowingSplitTx(
+          { repo: this.repo, resourceSync: this.resourceSync, reminders: this.reminders },
+          tx,
           {
-            recurrenceJson: headRule as unknown as Prisma.InputJsonValue,
-            recurrenceUntil: headUntil,
+            user,
+            actor,
+            event,
+            baseRule,
+            stamp,
+            stampDate,
+            nextBody,
+            nextAttendeeIds,
+            patchRecurrenceDefined: patch.recurrence !== undefined,
+            timeOrRuleChanged,
+            conflictPolicy,
+            lockedMap,
           },
-          tx,
         );
-        await this.resourceSync.releaseForEventTx(
-          tx,
-          event.id,
-          (k) => Date.parse(k) >= stampDate.getTime(),
-        );
-
-        const tailRule =
-          patch.recurrence !== undefined
-            ? nextBody.recurrence
-            : computeTailRecurrenceRule(event, baseRule, stamp);
-        const prevAttendeeMap = new Map(event.attendees.map((a) => [a.userId, a]));
-        const tailAttendees = buildUpdatedAttendeeRows(
-          tailEventId,
-          event.organizerId,
-          nextAttendeeIds,
-          prevAttendeeMap,
-          timeOrRuleChanged,
-        );
-        await this.repo.createEvent(
-          {
-            id: tailEventId,
-            organizerId: event.organizerId,
-            title: nextBody.title.trim(),
-            description: nextBody.description,
-            startsAt: new Date(nextBody.startsAt),
-            endsAt: new Date(nextBody.endsAt),
-            allDay: nextBody.allDay,
-            timezone: event.timezone,
-            recurrenceJson: (tailRule ?? null) as unknown as Prisma.InputJsonValue,
-            recurrenceUntil: recurrenceUntilDate(tailRule),
-            seriesRootId: event.seriesRootId ?? event.id,
-            conversationId: event.conversationId,
-            isCompanyEvent: nextBody.isCompanyEvent,
-            visibility: nextBody.visibility,
-            reminderMinutes: nextBody.reminderMinutes,
-            resourcesJson: nextBody.resources as unknown as Prisma.InputJsonValue,
-          },
-          tailAttendees,
-          tx,
-        );
-        if (timeOrRuleChanged) {
-          await this.repo.deleteExceptions(event.id, tx, stampDate);
-          focusOcc = nextBody.startsAt;
-        } else {
-          await this.repo.moveExceptionsToEvent(event.id, tailEventId, stampDate, tx);
-        }
-        const tailOccs = expandBookingHorizon(
-          nextBody.startsAt,
-          nextBody.endsAt,
-          tailRule,
-          event.timezone,
-        );
-        const { skippedByOccurrence } = await this.resourceSync.reserveForOccurrencesTx(tx, {
-          user,
-          actor,
-          eventId: tailEventId,
-          organizerId: event.organizerId,
-          title: nextBody.title,
-          visibility: nextBody.visibility,
-          repeating: Boolean(tailRule),
-          occurrences: tailOccs,
-          resources: nextBody.resources,
-          conflictPolicy,
-          lockedMap,
-        });
-        await persistSkippedResourcesTx(this.repo, tx, tailEventId, skippedByOccurrence);
-        await this.reminders.syncForEventTx(tx, event.id);
-        await this.reminders.syncForEventTx(tx, tailEventId);
-        if (!tailRule) focusOcc = nextBody.startsAt;
+        resultEventId = res.tailEventId;
+        focusOcc = res.focusOcc;
       } else {
         const deltaMs = Date.parse(nextBody.startsAt) - Date.parse(current.startsAt);
         const newMasterStart = new Date(event.startsAt.getTime() + deltaMs);
