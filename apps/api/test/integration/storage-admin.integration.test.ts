@@ -18,7 +18,7 @@ import {
 
 /**
  * Интеграционный тест + бут-гейт вкладки «Настройки портала → Хранилище» (#1238):
- * - бут AppModule с 5 контрибьюторами StorageUsageRegistry;
+ * - бут AppModule с 6 контрибьюторами StorageUsageRegistry;
  * - RBAC 403 для обычного сотрудника, 200 для portal.settings.manage;
  * - метаданные без URL контента, защита официальных писем (409 STORAGE_FILE_PROTECTED),
  *   фильтрация конфиденциальных писем по correspondence.view_confidential;
@@ -66,13 +66,13 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.STORAGE_ACCESS_KEY)(
       }
     });
 
-    it('бут AppModule: StorageUsageRegistry обнаружил все 5 контрибьюторов', () => {
+    it('бут AppModule: StorageUsageRegistry обнаружил все 6 контрибьюторов', () => {
       const registry = fx.app.get(StorageUsageRegistry);
       const sources = registry
         .contributors()
         .map((c) => c.storageUsageSource)
         .sort();
-      expect(sources).toEqual(['chat', 'correspondence', 'directory', 'kb', 'views']);
+      expect(sources).toEqual(['chat', 'correspondence', 'directory', 'kb', 'reports', 'views']);
     });
 
     it('RBAC: обычный сотрудник получает 403 на /admin/storage/*', async () => {
