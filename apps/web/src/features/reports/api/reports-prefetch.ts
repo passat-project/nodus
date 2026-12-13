@@ -38,7 +38,10 @@ export async function prefetchReportsWorkspace(queryClient: QueryClient): Promis
       queryClient
         .fetchQuery({
           queryKey: reportKeys.tree(section),
-          queryFn: ({ signal }) => api<ReportTreeResponse>(`/reports/tree/${section}`, { signal }),
+          queryFn: ({ signal }) =>
+            api<ReportTreeResponse>(`/reports/tree?section=${encodeURIComponent(section)}`, {
+              signal,
+            }),
           staleTime: 30_000,
         })
         .catch(() => null),

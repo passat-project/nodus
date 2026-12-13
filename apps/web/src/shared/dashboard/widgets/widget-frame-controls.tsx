@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   Copy,
   Download,
@@ -205,6 +206,22 @@ export function WidgetFrameHeader({
   );
 }
 
+/** Отложенный скелетон виджета: не мигает на быстрых (<250 мс) ответах, но появляется при долгом запросе. */
+function DelayedWidgetSkeleton() {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setVisible(true), 250);
+    return () => clearTimeout(timer);
+  }, []);
+  if (!visible) return <div className="h-full" />;
+  return (
+    <div className="flex h-full flex-col justify-center gap-2.5">
+      <div className="h-5 w-24 animate-pulse rounded bg-muted/70" />
+      <div className="h-12 w-full animate-pulse rounded bg-muted/50" />
+    </div>
+  );
+}
+
 /** Отрисовывает fallback-состояния загрузки, ошибки, таймаута, прав и пустого результата виджета. */
 export function renderWidgetStatusFallback({
   widgetKind,
@@ -220,16 +237,7 @@ export function renderWidgetStatusFallback({
   onRetry: () => void;
 }) {
   if (isPending) {
-    // Тихий плейсхолдер без резкой вспышки скелетона при быстрых (<250 мс) ответах.
-    return (
-      <div
-        className="flex h-full flex-col justify-center gap-2.5 opacity-0 transition-opacity duration-200"
-        style={{ transitionDelay: '250ms' }}
-      >
-        <div className="h-5 w-24 rounded bg-muted/60" />
-        <div className="h-12 w-full rounded bg-muted/40" />
-      </div>
-    );
+    return <DelayedWidgetSkeleton />;
   }
   if (isError || result?.status === 'timeout') {
     const label = isError ? ui.home.dashboard.loadingError : ui.reports.builder.timeoutError;

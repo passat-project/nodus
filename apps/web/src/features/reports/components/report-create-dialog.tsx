@@ -144,6 +144,9 @@ export function ReportCreateDialog({
                   <Input
                     value={templateSearch}
                     onChange={(e) => setTemplateSearch(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') e.preventDefault();
+                    }}
                     placeholder={ui.reports.dialogs.templateSearchPlaceholder}
                     className="h-7 pl-8 text-xs"
                   />
