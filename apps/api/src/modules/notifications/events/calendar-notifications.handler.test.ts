@@ -165,14 +165,26 @@ describe('CalendarNotificationsHandler и WebPushPrivacyService (#471)', () => {
     ).toBe(true);
 
     const isPrivateEvent = vi.fn(async (id: string) => id === 'priv-id');
+    const isPrivateConversation = vi.fn(async (id: string) => id === 'priv-conv');
     const service = new WebPushPrivacyService(
+      {
+        conversationRefs: vi.fn(async (ids: string[]) =>
+          ids.map((id) => ({ id, type: 'group', letterId: null, taskId: null })),
+        ),
+      } as never,
       undefined,
       undefined,
       undefined,
       undefined,
-      undefined,
-      { isPrivateEvent },
+      { isPrivateEvent, isPrivateConversation },
     );
+    expect(
+      await service.shouldMask({
+        source_type: 'message',
+        source_id: 'msg-1',
+        conversation_id: 'priv-conv',
+      }),
+    ).toBe(true);
     expect(
       await service.shouldMask({
         source_type: 'calendar_event',

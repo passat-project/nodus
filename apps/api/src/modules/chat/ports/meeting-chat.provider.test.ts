@@ -88,7 +88,7 @@ describe('MeetingChatProvider (#471)', () => {
     const conversationsRepo = {
       findTypeAndPermissions: vi.fn(async () => ({ type: 'group' })),
       findMembership: vi.fn(async () => null),
-      listMemberIds: vi.fn(async () => [peerId]),
+      listMembers: vi.fn(async () => [{ userId: peerId }]),
     };
     const conversationsWrites = { lockConversation: vi.fn(async () => undefined) };
     const membersRepo = { addMembers: vi.fn(async () => [actorId]) };

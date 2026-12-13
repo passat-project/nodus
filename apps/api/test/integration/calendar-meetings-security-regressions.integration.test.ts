@@ -159,7 +159,9 @@ describe('Calendar meetings Wave 1 security & integrity regressions (#471)', () 
       body: { title: 'Попытка обхода' },
     });
     expect(patchBooking.status).toBe(409);
-    expect((await patchBooking.json()).code).toBe(ErrorCode.RESOURCE_BOOKING_INVALID_STATE);
+    expect(((await patchBooking.json()) as { code: string }).code).toBe(
+      ErrorCode.RESOURCE_BOOKING_INVALID_STATE,
+    );
 
     // Архивация ресурса отцепляет его от встречи и шлёт `calendar.resource_detached`.
     const archiveRes = await ctx.fx.api(ctx.admin, 'POST', `/resources/${room.id}/archive`, {

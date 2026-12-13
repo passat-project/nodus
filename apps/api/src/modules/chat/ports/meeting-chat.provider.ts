@@ -100,7 +100,7 @@ export class MeetingChatProvider implements MeetingChatPort {
     if (!actorMember && input.allowAutoJoinActor !== false) {
       await this.txRunner.run(async (tx) => {
         await this.conversationsWrites.lockConversation(existingId, tx);
-        const currentMembers = await this.conversationsRepo.listMemberIds(existingId, tx);
+        const currentMembers = await this.conversationsRepo.listMembers([existingId], tx);
         if (currentMembers.length >= MAX_GROUP_MEMBERS) return;
         const added = await this.membersRepo.addMembers(existingId, [input.actorId], tx);
         if (added.length > 0) {
