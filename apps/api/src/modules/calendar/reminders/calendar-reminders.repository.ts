@@ -2,9 +2,12 @@ import { Injectable } from '@nestjs/common';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
-import type { Prisma } from '../../../generated/prisma/client.js';
+import { Prisma } from '../../../generated/prisma/client.js';
 
 type DbClient = PrismaService | TransactionClient;
+
+/** Размер чанка пакетной вставки напоминаний (защита от лимита 65 535 bind-параметров PG). */
+const INSERT_CHUNK_SIZE = 500;
 
 /** Заблокированная строка напоминания для доставки воркером (`FOR UPDATE SKIP LOCKED`). */
 export interface LockedCalendarReminderRow {
@@ -71,17 +74,61 @@ export class CalendarRemindersRepository {
     return result.count;
   }
 
-  /** Идемпотентная батчевая вставка напоминаний (уже `sent`/`cancelled` строки не воскресают). */
+  /** Удаляет ожидающие (`pending`) напоминания сущности перед пересборкой (`sent` не трогаются). */
+  async deletePendingForEntity(
+    entityId: string,
+    tx: TransactionClient,
+    filter?: {
+      kind?: 'meeting_reminder' | 'booking_return_due';
+      userId?: string;
+      occurrenceStart?: Date;
+      fromOccurrenceStart?: Date;
+    },
+  ): Promise<number> {
+    const result = await tx.calendarReminder.deleteMany({
+      where: {
+        entityId,
+        status: 'pending',
+        ...(filter?.kind ? { kind: filter.kind } : {}),
+        ...(filter?.userId ? { userId: filter.userId } : {}),
+        ...(filter?.occurrenceStart ? { occurrenceStart: filter.occurrenceStart } : {}),
+        ...(filter?.fromOccurrenceStart
+          ? { occurrenceStart: { gte: filter.fromOccurrenceStart } }
+          : {}),
+      },
+    });
+    return result.count;
+  }
+
+  /** Массово удаляет ожидающие (`pending`) напоминания для списка сущностей (`sent` не трогаются). */
+  async deletePendingForEntities(
+    entityIds: readonly string[],
+    kind: 'meeting_reminder' | 'booking_return_due',
+    tx: TransactionClient,
+  ): Promise<number> {
+    if (entityIds.length === 0) return 0;
+    const result = await tx.calendarReminder.deleteMany({
+      where: { entityId: { in: [...entityIds] }, kind, status: 'pending' },
+    });
+    return result.count;
+  }
+
+  /** Идемпотентная батчевая вставка напоминаний чанками по 500 строк (`sent`-строки не воскресают). */
   async insertManyIgnoreConflicts(
     rows: readonly Prisma.CalendarReminderCreateManyInput[],
     tx: TransactionClient,
   ): Promise<number> {
     if (rows.length === 0) return 0;
-    const result = await tx.calendarReminder.createMany({
-      data: [...rows],
-      skipDuplicates: true,
-    });
-    return result.count;
+    let total = 0;
+    for (let i = 0; i < rows.length; i += INSERT_CHUNK_SIZE) {
+      const chunk = rows.slice(i, i + INSERT_CHUNK_SIZE);
+      const result = await tx.calendarReminder.createMany({
+        data: chunk,
+        skipDuplicates: true,
+      });
+      total += result.count;
+    }
+    return total;
   }
 
   /** Забирает порцию созревших `pending`-напоминаний с блокировкой `FOR UPDATE SKIP LOCKED`. */
@@ -124,16 +171,21 @@ export class CalendarRemindersRepository {
     });
   }
 
-  /** Загружает активные повторяющиеся серии, не завершившиеся до `now` (для продления горизонта). */
-  async findActiveRecurringEvents(now: Date, tx?: TransactionClient) {
-    return this.db(tx).calendarEvent.findMany({
+  /** Загружает порцию активных повторяющихся серий для продления горизонта (курсорная пагинация). */
+  async findActiveRecurringEvents(
+    now: Date,
+    options?: { cursorId?: string; take?: number; tx?: TransactionClient },
+  ) {
+    return this.db(options?.tx).calendarEvent.findMany({
       where: {
         cancelledAt: null,
-        recurrenceJson: { not: { equals: null as unknown as Prisma.InputJsonValue } },
+        recurrenceJson: { not: Prisma.DbNull },
         OR: [{ recurrenceUntil: null }, { recurrenceUntil: { gte: now } }],
       },
       include: { attendees: true, exceptions: true },
-      take: 2000,
+      orderBy: [{ id: 'asc' }],
+      ...(options?.cursorId ? { cursor: { id: options.cursorId }, skip: 1 } : {}),
+      take: options?.take ?? 100,
     });
   }
 

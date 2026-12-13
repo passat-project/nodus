@@ -232,6 +232,24 @@ describe('routeEnvelope — calendar.* (#471)', () => {
     expect(out.payload).toEqual({ eventId: 'ev-2', change: 'updated', isCompanyEvent: false });
   });
 
+  it('calendar.event_changed с change=rsvp для события компании уходит адресно в audience (без шторма)', async () => {
+    const { io, emitted } = makeIo();
+    await routeEnvelope(
+      io,
+      store,
+      makeEnvelope(CALENDAR_EVENTS.EVENT_CHANGED, {
+        eventId: 'ev-rsvp',
+        change: 'rsvp',
+        isCompanyEvent: true,
+        audience: ['org-1', 'actor-1'],
+      }),
+    );
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]!.room).toEqual([userRoom('org-1'), userRoom('actor-1')]);
+    const out = emitted[0]!.data as RealtimeEnvelope;
+    expect(out.actorId).toBe('u-actor-secret');
+  });
+
   it('остальные calendar.* события gateway игнорирует', async () => {
     const { io, emitted } = makeIo();
     for (const type of [

@@ -20,7 +20,6 @@ import {
 import { BookingAvailabilityService } from '../bookings/booking-availability.service.js';
 import { assertRequiredFormSlots } from '../bookings/booking-conflict.helpers.js';
 import { resolveInitialBookingStatus } from '../bookings/booking-events.helper.js';
-import type { BookingWithRelations } from '../bookings/booking-include.js';
 import {
   groupBusyByResource,
   pickFreeResourcePair,
@@ -36,6 +35,7 @@ import {
   buildMeetingBookingRows,
   detachMeetingBookingsTx,
   finalizeMeetingBookingsTx,
+  type DetachedMeetingBooking,
 } from './meeting-resources-detach.helper.js';
 import { MeetingsRepository } from './meetings.repository.js';
 
@@ -312,13 +312,21 @@ export class MeetingResourcesSyncService {
     return { skippedByOccurrence };
   }
 
+  /** Детерминированно блокирует `calendar_events` (после `resources` и ДО `resource_bookings`). */
+  async lockMeetingEventsForBookingsTx(
+    tx: TransactionClient,
+    eventIds: readonly string[],
+  ): Promise<void> {
+    await this.meetingsRepo.lockEventsForUpdate(eventIds, tx);
+  }
+
   /**
    * Обратное отцепление ресурса при отмене или отклонении брони администратором/ответственным (Р3):
    * фиксирует `detachedResourceIds` в исключении и уведомляет организатора встречи.
    */
   async handleBookingsDetachedTx(
     tx: TransactionClient,
-    bookings: readonly BookingWithRelations[],
+    bookings: readonly DetachedMeetingBooking[],
     actorId: string,
     reason: string | null,
   ): Promise<void> {

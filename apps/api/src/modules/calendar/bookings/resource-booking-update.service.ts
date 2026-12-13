@@ -16,6 +16,7 @@ import {
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
 import { CalendarAccessService, parseResourceTypeForm } from '../calendar-access.service.js';
+import { syncReturnRemindersFromPlannedTx } from '../meetings/meeting-resources-detach.helper.js';
 import { CalendarRemindersService } from '../reminders/calendar-reminders.service.js';
 import { ResourceTypesRepository } from '../resource-types/resource-types.repository.js';
 import { ResourcesRepository } from '../resources/resources.repository.js';
@@ -97,12 +98,16 @@ export class ResourceBookingUpdateService {
       const updated = await this.txRunner.runRetryable(async (tx) => {
         const initial = await this.bookingsRepo.findById(id, tx);
         if (!initial) throw new DomainException(ErrorCode.NOT_FOUND, 'Бронирование не найдено');
-        if (initial.linkedParentBookingId !== null) {
+        if (initial.linkedParentBookingId !== null)
           throw new DomainException(
             ErrorCode.RESOURCE_LINKED_BOOKING_MANAGED_BY_PARENT,
             'Связанная бронь управляется через родительское бронирование',
           );
-        }
+        if (initial.eventId)
+          throw new DomainException(
+            ErrorCode.RESOURCE_BOOKING_INVALID_STATE,
+            'Время бронирования, привязанного к встрече, изменяется через встречу',
+          );
 
         const now = new Date();
         const explicitResourceId = body.resourceId;
@@ -270,16 +275,7 @@ export class ResourceBookingUpdateService {
         });
 
         const fresh = (await this.bookingsRepo.findById(current.id, tx))!;
-        if (this.reminders) {
-          for (const p of planned)
-            await this.reminders.syncBookingReturnReminderTx(tx, {
-              id: p.item.id,
-              holderUserId: p.item.holderUserId,
-              startsAt: p.nextStart,
-              endsAt: p.nextEnd,
-              status: p.nextStatus,
-            });
-        }
+        await syncReturnRemindersFromPlannedTx(tx, this.reminders, planned);
         const firstPendingPlan = planned.find((p) => p.resetDecision) ?? null;
         const approvalRequested = firstPendingPlan !== null;
         let approvalManagers: string[] | undefined;

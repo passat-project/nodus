@@ -59,7 +59,12 @@ export class CalendarRemindersQueue implements OnModuleInit, OnModuleDestroy {
         {
           name: 'horizon',
           data: { kind: 'horizon' },
-          opts: { removeOnComplete: 20, removeOnFail: 50 },
+          opts: {
+            attempts: 3,
+            backoff: { type: 'exponential', delay: 5_000 },
+            removeOnComplete: 20,
+            removeOnFail: 50,
+          },
         },
       );
       await this.queue.add(
@@ -68,8 +73,10 @@ export class CalendarRemindersQueue implements OnModuleInit, OnModuleDestroy {
         {
           jobId: 'calendar-reminders-horizon-startup',
           delay: 30_000,
+          attempts: 3,
+          backoff: { type: 'exponential', delay: 5_000 },
           removeOnComplete: true,
-          removeOnFail: 20,
+          removeOnFail: true,
         },
       );
     } catch (error) {

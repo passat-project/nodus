@@ -2,7 +2,51 @@ import { randomUUID } from 'node:crypto';
 import { expandRecurrence, recurrenceRuleSchema, type RecurrenceRule } from '@nodus/contracts';
 
 import type { Prisma } from '../../../generated/prisma/client.js';
-import type { CalendarRemindersRepository } from './calendar-reminders.repository.js';
+import type {
+  CalendarRemindersRepository,
+  LockedCalendarReminderRow,
+} from './calendar-reminders.repository.js';
+
+/** Проверяет актуальность напоминания встречи перед доставкой sweeper-ом и возвращает payload. */
+export function validateMeetingReminderRow(
+  row: LockedCalendarReminderRow,
+  event: ReminderEventWithDetails | undefined,
+): {
+  eventId: string;
+  occurrenceStart: string;
+  title: string;
+  visibility: 'default' | 'private';
+  startsAt: string;
+} | null {
+  if (!event || event.cancelledAt) return null;
+  const occIso = row.occurrence_start.toISOString();
+  const ex = event.exceptions.find((item) => item.occurrenceStart.toISOString() === occIso);
+  if (ex?.isCancelled) return null;
+
+  const overrideRsvp = parseReminderOverrideRsvp(ex?.overrideRsvpJson);
+  const isOrganizer = row.user_id === event.organizerId;
+  const baseAttendee = event.attendees.find((a) => a.userId === row.user_id);
+  const isInOverride = ex?.overrideAttendeesSet
+    ? ex.overrideAttendeeIds.includes(row.user_id)
+    : Boolean(baseAttendee);
+  const isCompany = ex?.overrideIsCompanyEvent ?? event.isCompanyEvent;
+  const hasCompanyReply =
+    isCompany && (Boolean(baseAttendee) || Boolean(overrideRsvp[row.user_id]));
+  if (!isOrganizer && !isInOverride && !hasCompanyReply) return null;
+
+  const rsvp = isOrganizer
+    ? 'accepted'
+    : (overrideRsvp[row.user_id]?.status ?? baseAttendee?.rsvpStatus ?? 'pending');
+  if (rsvp === 'declined') return null;
+
+  return {
+    eventId: event.id,
+    occurrenceStart: occIso,
+    title: ex?.overrideTitle ?? event.title,
+    visibility: (ex?.overrideVisibility ?? event.visibility) as 'default' | 'private',
+    startsAt: (ex?.overrideStartsAt ?? row.occurrence_start).toISOString(),
+  };
+}
 
 /** Горизонт материализации напоминаний повторяющихся встреч (35 дней вперёд, #471 Р6). */
 export const REMINDER_HORIZON_DAYS = 35;
@@ -12,15 +56,18 @@ export type ReminderEventWithDetails = Awaited<
   ReturnType<CalendarRemindersRepository['findEventsWithDetails']>
 >[number];
 
-/** Ключ идемпотентности строки напоминания (`kind:entityId:occIso:userId:offsetMinutes`). */
+/** Ключ идемпотентности строки напоминания (`kind:entityId:occIso:userId:offsetMinutes:dueAtIso`). */
 export function buildReminderIdempotencyKey(
   kind: 'meeting_reminder' | 'booking_return_due',
   entityId: string,
   occurrenceStartIso: string,
   userId: string,
   offsetMinutes: number,
+  dueAtIso?: string,
 ): string {
-  return `${kind}:${entityId}:${occurrenceStartIso}:${userId}:${offsetMinutes}`;
+  return dueAtIso
+    ? `${kind}:${entityId}:${occurrenceStartIso}:${userId}:${offsetMinutes}:${dueAtIso}`
+    : `${kind}:${entityId}:${occurrenceStartIso}:${userId}:${offsetMinutes}`;
 }
 
 /** Разбирает `override_rsvp_json` исключения серии. */
@@ -38,11 +85,12 @@ function parseRule(raw: unknown): RecurrenceRule | null {
   return parsed.success ? parsed.data : null;
 }
 
-/** Собирает строки `calendar_reminders` для всех вхождений встречи в горизонте `REMINDER_HORIZON_DAYS`. */
+/** Собирает строки `calendar_reminders` для вхождений встречи в горизонте `REMINDER_HORIZON_DAYS`. */
 export function buildEventReminderRows(
   event: ReminderEventWithDetails,
   now: Date,
   activeUsers: ReadonlySet<string> | null,
+  onlyUserId?: string,
 ): Prisma.CalendarReminderCreateManyInput[] {
   if (event.cancelledAt) return [];
   const horizonEnd = new Date(now.getTime() + REMINDER_HORIZON_DAYS * 86_400_000);
@@ -105,6 +153,7 @@ export function buildEventReminderRows(
     }
 
     for (const userId of participantIds) {
+      if (onlyUserId && userId !== onlyUserId) continue;
       if (activeUsers && !activeUsers.has(userId)) continue;
       const rsvp =
         userId === event.organizerId
@@ -128,6 +177,7 @@ export function buildEventReminderRows(
             occ.startsAt,
             userId,
             minutes,
+            dueAt.toISOString(),
           ),
         });
       }

@@ -6,14 +6,22 @@ import type {
   UserRef,
 } from '@nodus/contracts';
 
-import type { BookingWithRelations } from '../bookings/booking-include.js';
-import { activeChildOf } from '../bookings/booking-include.js';
 import { canEditMeeting, type ResolvedOccurrence } from './meeting-occurrence.helper.js';
+import type { MeetingResourceBookingSlice } from './meetings.repository.js';
+
+/** Выбирает активную дочернюю бронь связанного ресурса (или первую, если все завершены). */
+function activeLinkedChild(
+  children: MeetingResourceBookingSlice['linkedChildBookings'],
+): MeetingResourceBookingSlice['linkedChildBookings'][number] | null {
+  return (
+    children.find((c) => c.status === 'confirmed' || c.status === 'pending') ?? children[0] ?? null
+  );
+}
 
 /** Собирает DTO привязанных ресурсов (`MeetingResource[]`) для конкретного вхождения. */
 export function buildMeetingResourcesDto(
   occ: ResolvedOccurrence,
-  bookings: readonly BookingWithRelations[],
+  bookings: readonly MeetingResourceBookingSlice[],
   resourceNames: ReadonlyMap<string, string>,
 ): MeetingResource[] {
   if (occ.resources.length === 0) return [];
@@ -28,7 +36,7 @@ export function buildMeetingResourcesDto(
     const matching = eventBookings.filter((b) => b.resourceId === input.resourceId);
     const active = matching.find((b) => b.status === 'confirmed' || b.status === 'pending');
     const booking = active ?? matching[0] ?? null;
-    const child = booking ? activeChildOf(booking) : null;
+    const child = booking ? activeLinkedChild(booking.linkedChildBookings) : null;
     const status: MeetingResource['status'] = booking
       ? (booking.status as MeetingResource['status'])
       : occ.skippedResourceIds.has(input.resourceId)

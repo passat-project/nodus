@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   RESOURCE_EVENTS,
@@ -20,6 +20,8 @@ import {
 } from '../../../core/ports/user-profile.port.js';
 import { CalendarAccessService } from '../calendar-access.service.js';
 import { repackIntervals } from '../bookings/booking-conflict.helpers.js';
+import { MeetingResourcesSyncService } from '../meetings/meeting-resources-sync.service.js';
+import { CalendarRemindersService } from '../reminders/calendar-reminders.service.js';
 import { ResourceTypesRepository } from '../resource-types/resource-types.repository.js';
 import {
   cancelAndEmitResourceArchiveBookings,
@@ -41,6 +43,8 @@ export class ResourcesService {
     private readonly txRunner: TransactionRunner,
     private readonly events: EventBus,
     @Inject(USER_PROFILE_READER) private readonly users: UserProfileReader,
+    @Optional() private readonly meetingResourcesSync?: MeetingResourcesSyncService,
+    @Optional() private readonly reminders?: CalendarRemindersService,
   ) {}
 
   /** Список ресурсов компании с расчётом текущей занятости и прав редактирования. */
@@ -264,6 +268,8 @@ export class ResourcesService {
           existing,
           activeFuture,
           actorId: user.id,
+          meetingResourcesSync: this.meetingResourcesSync,
+          reminders: this.reminders,
         });
       }
 

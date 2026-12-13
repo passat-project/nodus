@@ -98,7 +98,8 @@ export class MeetingsQueryService {
       .sort(compareOccurrences);
 
     const eventIds = [...new Set(expanded.map((o) => o.event.id))];
-    const bookings = await this.repo.findBookingsByEventIds(eventIds);
+    const occDates = [...new Set(expanded.map((o) => o.occurrenceStart))].map((s) => new Date(s));
+    const bookings = await this.repo.findBookingsForWindow(eventIds, occDates);
     const resourceNames = await this.loadResourceNames(expanded);
     const search = query.search?.trim().toLowerCase();
 
@@ -114,7 +115,8 @@ export class MeetingsQueryService {
       const visibleOwn = occ.isCompanyEvent ? includeCompany : mine && includeMine;
 
       if (!visibleOwn) {
-        if (!colleague || occ.isCompanyEvent || mine || search) continue;
+        // Чужие opaqueBusy не включаются в курсорный список (защита от утечки eventId в nextCursor).
+        if (query.view === 'list' || !colleague || occ.isCompanyEvent || mine || search) continue;
         matched.push({
           item: {
             opaqueBusy: true,
@@ -190,7 +192,7 @@ export class MeetingsQueryService {
     }
 
     const [bookings, resourceNames, userMap] = await Promise.all([
-      this.repo.findBookingsByEventIds([event.id]),
+      this.repo.findBookingsForWindow([event.id], [new Date(occ.occurrenceStart)]),
       this.loadResourceNames([occ]),
       this.loadUserRefs([event.organizerId, ...occ.attendees.map((a) => a.userId)]),
     ]);

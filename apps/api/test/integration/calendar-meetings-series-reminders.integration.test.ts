@@ -248,7 +248,7 @@ describe('Calendar meetings recurrence, concurrency, resource detach & reminders
     });
     expect(rowsAfterHorizon.every((r) => r.status === 'sent')).toBe(true);
 
-    // Отказ гостя (declined) отменяет его будущее напоминание на 2-й день.
+    // Отказ гостя (declined) отменяет его будущее напоминание на 2-й день, но сохраняет напоминание организатора!
     await ctx.fx.api(ctx.aho, 'POST', `/calendar/events/${ev.id}/rsvp`, {
       body: { occurrenceStart: startsAt, scope: 'all', status: 'declined' },
     });
@@ -256,6 +256,20 @@ describe('Calendar meetings recurrence, concurrency, resource detach & reminders
       where: { entityId: ev.id, userId: ctx.aho.id, status: 'pending' },
     });
     expect(guestPending).toBe(0);
+    const orgPendingAfterRsvp = await ctx.fx.prisma.calendarReminder.count({
+      where: { entityId: ev.id, userId: ctx.user.id, status: 'pending' },
+    });
+    expect(orgPendingAfterRsvp).toBe(1);
+
+    // Правка заголовка встречи сохраняет pending-напоминание организатора (не обнуляется из-за idempotency_key).
+    const patchTitleRes = await ctx.fx.api(ctx.user, 'PATCH', `/calendar/events/${ev.id}`, {
+      body: { occurrenceStart: startsAt, scope: 'all', title: 'Скоро важный созвон' },
+    });
+    expect(patchTitleRes.status).toBe(200);
+    const orgPendingAfterPatch = await ctx.fx.prisma.calendarReminder.count({
+      where: { entityId: ev.id, userId: ctx.user.id, status: 'pending' },
+    });
+    expect(orgPendingAfterPatch).toBe(1);
 
     // Исключение отменённой встречи также снимает pending напоминания организатора.
     await ctx.fx.api(ctx.user, 'POST', `/calendar/events/${ev.id}/cancel`, {

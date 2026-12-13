@@ -9,20 +9,26 @@ describe('CalendarDashboardProvider и CalendarPrivacyReaderProvider (#471)', ()
     const prisma = {
       calendarEvent: {
         findUnique: vi.fn(async () => ({ visibility: 'default', exceptions: [] })),
+        findFirst: vi.fn(async () => null),
       },
     };
     const flags = { isEnabled: vi.fn(async () => false) };
     const reader = new CalendarPrivacyReaderProvider(prisma as never, flags as never);
     expect(await reader.isPrivateEvent(randomUUID())).toBe(true);
+    expect(await reader.isPrivateConversation(randomUUID())).toBe(false);
 
     flags.isEnabled.mockResolvedValue(true);
     expect(await reader.isPrivateEvent(randomUUID())).toBe(false);
+    expect(await reader.isPrivateConversation(randomUUID())).toBe(false);
 
     prisma.calendarEvent.findUnique.mockResolvedValueOnce({
       visibility: 'private',
       exceptions: [],
     });
     expect(await reader.isPrivateEvent(randomUUID())).toBe(true);
+
+    prisma.calendarEvent.findFirst.mockResolvedValueOnce({ id: randomUUID() } as never);
+    expect(await reader.isPrivateConversation(randomUUID())).toBe(true);
   });
 
   it('CalendarDashboardProvider возвращает module_disabled при выключенном флаге и фильтрует declined-встречи', async () => {
@@ -90,7 +96,7 @@ describe('CalendarDashboardProvider и CalendarPrivacyReaderProvider (#471)', ()
           exceptions: [],
         },
       ]),
-      findBookingsByEventIds: vi.fn(async () => []),
+      findBookingsForWindow: vi.fn(async () => []),
     };
     const bookingsRepo = { findInWindow: vi.fn(async () => []) };
     const resourcesRepo = { findAll: vi.fn(async () => []) };

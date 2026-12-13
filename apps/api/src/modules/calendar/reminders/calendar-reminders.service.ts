@@ -12,10 +12,11 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
+import type { Prisma } from '../../../generated/prisma/client.js';
 import {
   buildEventReminderRows,
   buildReminderIdempotencyKey,
-  parseReminderOverrideRsvp,
+  validateMeetingReminderRow,
 } from './calendar-reminders.builder.js';
 import {
   CalendarRemindersRepository,
@@ -30,12 +31,25 @@ const RETURN_DUE_MIN_DURATION_MS = 2 * 86_400_000;
 const RETURN_DUE_LEAD_MINUTES = 1440;
 /** Размер одного пакета в `sweepOnce()` (`FOR UPDATE SKIP LOCKED`). */
 const SWEEP_BATCH_LIMIT = 200;
+/** Предохранитель максимального числа батчей за один минутный тик `sweepOnce()`. */
+const SWEEP_MAX_BATCHES = 10;
+/** Размер одного пакета серий в `extendHorizon()`. */
+const HORIZON_BATCH_SIZE = 100;
+
+/** Входные данные брони для планирования напоминания о возврате (`booking_return_due`). */
+export interface BookingReturnReminderInput {
+  id: string;
+  holderUserId: string;
+  startsAt: Date;
+  endsAt: Date | null;
+  status: string;
+}
 
 /**
  * Сервис надёжных напоминаний модуля `calendar` (#471 Р6):
  * - синхронизирует `calendar_reminders` в той же транзакции при мутациях встреч и броней;
- * - обходит созревшие строки через `sweepOnce()` (`FOR UPDATE SKIP LOCKED`);
- * - продлевает 35-дневный горизонт повторяющихся серий через `extendHorizon()`.
+ * - обходит созревшие строки батчами через `sweepOnce()` (`FOR UPDATE SKIP LOCKED`);
+ * - продлевает 35-дневный горизонт повторяющихся серий батчами через `extendHorizon()`.
  */
 @Injectable()
 export class CalendarRemindersService {
@@ -47,12 +61,20 @@ export class CalendarRemindersService {
     @Inject(USER_PROFILE_READER) private readonly users: UserProfileReader,
   ) {}
 
-  /** Пересобирает ожидающие напоминания для встречи на горизонт 35 дней в рамках транзакции. */
-  async syncForEventTx(tx: TransactionClient, eventId: string, now = new Date()): Promise<void> {
-    await this.repo.cancelPendingForEntity(eventId, tx, { kind: 'meeting_reminder' });
+  /** Пересобирает `pending`-напоминания встречи (или одного участника) без затрагивания `sent`. */
+  async syncForEventTx(
+    tx: TransactionClient,
+    eventId: string,
+    now = new Date(),
+    onlyUserId?: string,
+  ): Promise<void> {
+    await this.repo.deletePendingForEntity(eventId, tx, {
+      kind: 'meeting_reminder',
+      ...(onlyUserId ? { userId: onlyUserId } : {}),
+    });
     const [event] = await this.repo.findEventsWithDetails([eventId], tx);
     if (!event || event.cancelledAt) return;
-    const rows = buildEventReminderRows(event, now, null);
+    const rows = buildEventReminderRows(event, now, null, onlyUserId);
     await this.repo.insertManyIgnoreConflicts(rows, tx);
   }
 
@@ -62,74 +84,99 @@ export class CalendarRemindersService {
     eventId: string,
     filter?: { userId?: string; occurrenceStart?: Date; fromOccurrenceStart?: Date },
   ): Promise<void> {
-    await this.repo.cancelPendingForEntity(eventId, tx, {
+    await this.repo.deletePendingForEntity(eventId, tx, {
       kind: 'meeting_reminder',
       ...filter,
     });
   }
 
-  /** Синхронизирует напоминание `booking_return_due` за 24 ч для длительных броней (≥ 2 дней). */
-  async syncBookingReturnReminderTx(
+  /** Батчево синхронизирует напоминания `booking_return_due` за 24 ч для длительных броней (≥ 2 дней). */
+  async syncBookingReturnRemindersBatchTx(
     tx: TransactionClient,
-    booking: {
-      id: string;
-      holderUserId: string;
-      startsAt: Date;
-      endsAt: Date | null;
-      status: string;
-    },
+    bookings: readonly BookingReturnReminderInput[],
+    options: { isNew: boolean },
     now = new Date(),
   ): Promise<void> {
-    await this.repo.cancelPendingForEntity(booking.id, tx, { kind: 'booking_return_due' });
-    if (
-      !booking.endsAt ||
-      (booking.status !== 'confirmed' && booking.status !== 'pending') ||
-      booking.endsAt.getTime() - booking.startsAt.getTime() < RETURN_DUE_MIN_DURATION_MS
-    ) {
-      return;
+    if (bookings.length === 0) return;
+    if (!options.isNew) {
+      await this.repo.deletePendingForEntities(
+        bookings.map((b) => b.id),
+        'booking_return_due',
+        tx,
+      );
     }
-    const dueAt = new Date(booking.endsAt.getTime() - RETURN_DUE_LEAD_MINUTES * 60_000);
-    if (dueAt.getTime() <= now.getTime()) return;
-    const occurrenceIso = booking.endsAt.toISOString();
-    await this.repo.insertManyIgnoreConflicts(
-      [
-        {
-          id: randomUUID(),
-          kind: 'booking_return_due',
-          entityId: booking.id,
-          occurrenceStart: booking.endsAt,
-          userId: booking.holderUserId,
-          dueAt,
-          status: 'pending',
-          idempotencyKey: buildReminderIdempotencyKey(
-            'booking_return_due',
-            booking.id,
-            occurrenceIso,
-            booking.holderUserId,
-            RETURN_DUE_LEAD_MINUTES,
-          ),
-        },
-      ],
-      tx,
-    );
+    const rows: Prisma.CalendarReminderCreateManyInput[] = [];
+    for (const booking of bookings) {
+      if (
+        !booking.endsAt ||
+        (booking.status !== 'confirmed' && booking.status !== 'pending') ||
+        booking.endsAt.getTime() - booking.startsAt.getTime() < RETURN_DUE_MIN_DURATION_MS
+      ) {
+        continue;
+      }
+      const dueAt = new Date(booking.endsAt.getTime() - RETURN_DUE_LEAD_MINUTES * 60_000);
+      if (dueAt.getTime() <= now.getTime()) continue;
+      rows.push({
+        id: randomUUID(),
+        kind: 'booking_return_due',
+        entityId: booking.id,
+        occurrenceStart: booking.endsAt,
+        userId: booking.holderUserId,
+        dueAt,
+        status: 'pending',
+        idempotencyKey: buildReminderIdempotencyKey(
+          'booking_return_due',
+          booking.id,
+          booking.endsAt.toISOString(),
+          booking.holderUserId,
+          RETURN_DUE_LEAD_MINUTES,
+          dueAt.toISOString(),
+        ),
+      });
+    }
+    await this.repo.insertManyIgnoreConflicts(rows, tx);
   }
 
-  /** Отменяет ожидающие напоминания о возврате для списка отменённых/закрытых броней. */
+  /** Синхронизирует напоминание `booking_return_due` для одной брони. */
+  async syncBookingReturnReminderTx(
+    tx: TransactionClient,
+    booking: BookingReturnReminderInput,
+    now = new Date(),
+  ): Promise<void> {
+    await this.syncBookingReturnRemindersBatchTx(tx, [booking], { isNew: false }, now);
+  }
+
+  /** Удаляет ожидающие напоминания о возврате для списка отменённых/закрытых броней. */
   async cancelForBookingsTx(tx: TransactionClient, bookingIds: readonly string[]): Promise<void> {
-    await this.repo.cancelPendingForEntities(bookingIds, 'booking_return_due', tx);
+    await this.repo.deletePendingForEntities(bookingIds, 'booking_return_due', tx);
   }
 
   /**
-   * Забирает до 200 созревших `pending`-напоминаний (`FOR UPDATE SKIP LOCKED`),
-   * отсекает уволенных/отменённые/отклонённые и эмитит outbox-события доставки.
+   * Дренирует созревшие `pending`-напоминания короткими транзакциями по 200 строк (`FOR UPDATE SKIP LOCKED`),
+   * группируя `calendar.reminder_triggered` по `(eventId, occurrenceStart)` без шторма outbox.
    */
   async sweepOnce(now = new Date()): Promise<{ sent: number; cancelled: number }> {
     if (!(await this.featureFlags.isEnabled('calendar'))) {
       return { sent: 0, cancelled: 0 };
     }
+    let totalSent = 0;
+    let totalCancelled = 0;
+    for (let batch = 0; batch < SWEEP_MAX_BATCHES; batch += 1) {
+      const step = await this.sweepBatch(now);
+      totalSent += step.sent;
+      totalCancelled += step.cancelled;
+      if (step.fetched < SWEEP_BATCH_LIMIT) break;
+    }
+    return { sent: totalSent, cancelled: totalCancelled };
+  }
+
+  /** Обрабатывает один пакет до 200 созревших напоминаний внутри короткой транзакции. */
+  private async sweepBatch(
+    now: Date,
+  ): Promise<{ fetched: number; sent: number; cancelled: number }> {
     return this.txRunner.run(async (tx) => {
       const due = await this.repo.lockDuePending(SWEEP_BATCH_LIMIT, now, tx);
-      if (due.length === 0) return { sent: 0, cancelled: 0 };
+      if (due.length === 0) return { fetched: 0, sent: 0, cancelled: 0 };
 
       const activeUsers = new Set(
         await this.users.filterActiveUserIds([...new Set(due.map((r) => r.user_id))], tx),
@@ -149,15 +196,38 @@ export class CalendarRemindersService {
 
       const sentIds: string[] = [];
       const cancelledIds: string[] = [];
+      const meetingGroups = new Map<
+        string,
+        {
+          eventId: string;
+          occurrenceStart: string;
+          title: string;
+          visibility: 'default' | 'private';
+          startsAt: string;
+          recipientIds: string[];
+        }
+      >();
+
       for (const row of due) {
         if (!activeUsers.has(row.user_id)) {
           cancelledIds.push(row.id);
           continue;
         }
         if (row.kind === 'meeting_reminder') {
-          const ok = await this.dispatchMeetingReminder(tx, row, eventMap.get(row.entity_id));
-          if (ok) sentIds.push(row.id);
-          else cancelledIds.push(row.id);
+          const valid = validateMeetingReminderRow(row, eventMap.get(row.entity_id));
+          if (!valid) {
+            cancelledIds.push(row.id);
+            continue;
+          }
+          const groupKey = `${valid.eventId}:${valid.occurrenceStart}`;
+          const existing = meetingGroups.get(groupKey);
+          if (existing) {
+            if (!existing.recipientIds.includes(row.user_id))
+              existing.recipientIds.push(row.user_id);
+          } else {
+            meetingGroups.set(groupKey, { ...valid, recipientIds: [row.user_id] });
+          }
+          sentIds.push(row.id);
           continue;
         }
         if (row.kind === 'booking_return_due') {
@@ -169,83 +239,54 @@ export class CalendarRemindersService {
         cancelledIds.push(row.id);
       }
 
+      for (const group of meetingGroups.values()) {
+        await this.events.emit(tx, CALENDAR_EVENTS.REMINDER_TRIGGERED, group, {
+          actorId: null,
+          aggregateType: 'calendar_event',
+          aggregateId: group.eventId,
+        });
+      }
+
       await this.repo.markStatus(sentIds, 'sent', now, tx);
       await this.repo.markStatus(cancelledIds, 'cancelled', null, tx);
-      return { sent: sentIds.length, cancelled: cancelledIds.length };
+      return { fetched: due.length, sent: sentIds.length, cancelled: cancelledIds.length };
     });
   }
 
   /**
-   * Продлевает горизонт напоминаний активных повторяющихся серий на `[now, now + 35 дней]`.
-   * Повторный запуск безопасен: `ON CONFLICT (idempotency_key) DO NOTHING` не воскрешает `sent`/`cancelled`.
+   * Продлевает горизонт напоминаний активных повторяющихся серий на `[now, now + 35 дней]`
+   * батчами по 100 серий в коротких транзакциях (`ON CONFLICT DO NOTHING` не воскрешает `sent`).
    */
   async extendHorizon(now = new Date()): Promise<{ inserted: number }> {
     if (!(await this.featureFlags.isEnabled('calendar'))) {
       return { inserted: 0 };
     }
-    const events = await this.repo.findActiveRecurringEvents(now);
-    if (events.length === 0) return { inserted: 0 };
-    const allUserIds = [
-      ...new Set(
-        events.flatMap((e) => [
-          e.organizerId,
-          ...e.attendees.map((a) => a.userId),
-          ...e.exceptions.flatMap((ex) => ex.overrideAttendeeIds),
-        ]),
-      ),
-    ];
-    const activeUsers = new Set(await this.users.filterActiveUserIds(allUserIds));
-    const rows = events.flatMap((e) => buildEventReminderRows(e, now, activeUsers));
-    if (rows.length === 0) return { inserted: 0 };
-    const inserted = await this.txRunner.run((tx) => this.repo.insertManyIgnoreConflicts(rows, tx));
+    let inserted = 0;
+    let cursorId: string | undefined;
+    for (let page = 0; page < 50; page += 1) {
+      const events = await this.repo.findActiveRecurringEvents(now, {
+        cursorId,
+        take: HORIZON_BATCH_SIZE,
+      });
+      if (events.length === 0) break;
+      cursorId = events.at(-1)!.id;
+      const allUserIds = [
+        ...new Set(
+          events.flatMap((e) => [
+            e.organizerId,
+            ...e.attendees.map((a) => a.userId),
+            ...e.exceptions.flatMap((ex) => ex.overrideAttendeeIds),
+          ]),
+        ),
+      ];
+      const activeUsers = new Set(await this.users.filterActiveUserIds(allUserIds));
+      const rows = events.flatMap((e) => buildEventReminderRows(e, now, activeUsers));
+      if (rows.length > 0) {
+        inserted += await this.txRunner.run((tx) => this.repo.insertManyIgnoreConflicts(rows, tx));
+      }
+      if (events.length < HORIZON_BATCH_SIZE) break;
+    }
     return { inserted };
-  }
-
-  /** Проверяет актуальность напоминания встречи и отправляет `calendar.reminder_triggered`. */
-  private async dispatchMeetingReminder(
-    tx: TransactionClient,
-    row: LockedCalendarReminderRow,
-    event:
-      Awaited<ReturnType<CalendarRemindersRepository['findEventsWithDetails']>>[number] | undefined,
-  ): Promise<boolean> {
-    if (!event || event.cancelledAt) return false;
-    const occIso = row.occurrence_start.toISOString();
-    const ex = event.exceptions.find((item) => item.occurrenceStart.toISOString() === occIso);
-    if (ex?.isCancelled) return false;
-
-    const overrideRsvp = parseReminderOverrideRsvp(ex?.overrideRsvpJson);
-    const isOrganizer = row.user_id === event.organizerId;
-    const baseAttendee = event.attendees.find((a) => a.userId === row.user_id);
-    const isInOverride = ex?.overrideAttendeesSet
-      ? ex.overrideAttendeeIds.includes(row.user_id)
-      : Boolean(baseAttendee);
-    const isCompany = ex?.overrideIsCompanyEvent ?? event.isCompanyEvent;
-    const hasCompanyReply =
-      isCompany && (Boolean(baseAttendee) || Boolean(overrideRsvp[row.user_id]));
-    if (!isOrganizer && !isInOverride && !hasCompanyReply) return false;
-
-    const rsvp = isOrganizer
-      ? 'accepted'
-      : (overrideRsvp[row.user_id]?.status ?? baseAttendee?.rsvpStatus ?? 'pending');
-    if (rsvp === 'declined') return false;
-
-    const startsAt = (ex?.overrideStartsAt ?? row.occurrence_start).toISOString();
-    const visibility = (ex?.overrideVisibility ?? event.visibility) as 'default' | 'private';
-    const title = ex?.overrideTitle ?? event.title;
-    await this.events.emit(
-      tx,
-      CALENDAR_EVENTS.REMINDER_TRIGGERED,
-      {
-        eventId: event.id,
-        occurrenceStart: occIso,
-        title,
-        visibility,
-        startsAt,
-        recipientIds: [row.user_id],
-      },
-      { actorId: null, aggregateType: 'calendar_event', aggregateId: event.id },
-    );
-    return true;
   }
 
   /** Проверяет актуальность напоминания о возврате брони и отправляет `resource.booking_return_due`. */

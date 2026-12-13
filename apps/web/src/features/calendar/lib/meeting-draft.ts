@@ -117,12 +117,16 @@ export function availabilityRequest(
     Date.parse(maxTo),
     Math.max(Date.parse(endOfLastDay), Date.parse(minWindowTo)),
   );
+  // При правке чужой встречи администратором включаем организатора в `userIds`, чтобы его занятость отображалась.
+  const userIds = meeting
+    ? [...new Set([meeting.organizer.id, ...draft.attendeeIds])].slice(0, MEETING_LIMITS.guests)
+    : draft.attendeeIds;
   return {
     from,
     to: new Date(toMs).toISOString(),
     startsAt,
     endsAt,
-    userIds: draft.attendeeIds,
+    userIds,
     resources: draft.resources.map(({ resourceId, withLinked, linkedResourceId }) => ({
       resourceId,
       withLinked,

@@ -61,24 +61,45 @@ export class CalendarDashboardProvider implements DashboardSourceProvider {
     const now = new Date();
     const { from, to } = minskTodayWindow(now);
     const windowIso = { from: from.toISOString(), to: to.toISOString() };
+    // Счётчик непринятых приглашений считается на горизонте 93 дней с дедупликацией по event.id.
+    const invitesHorizonTo = new Date(Math.max(to.getTime(), now.getTime() + 93 * 86_400_000));
+    const invitesWindowIso = { from: now.toISOString(), to: invitesHorizonTo.toISOString() };
     const showBookings = query.showResourceBookings !== false;
 
     const [events, rawBookings] = await Promise.all([
-      this.meetingsRepo.findInWindow(from, to, { userIds: [actor.id], includeCompany: true }),
+      this.meetingsRepo.findInWindow(from, invitesHorizonTo, {
+        userIds: [actor.id],
+        includeCompany: true,
+      }),
       this.bookingsRepo.findInWindow({ from, to, holderUserId: actor.id, includeCancelled: false }),
     ]);
 
     const todayOccurrences = events.flatMap((e) => expandEventInWindow(e, windowIso));
+    const pendingEventIds = new Set<string>();
+    for (const ev of events) {
+      for (const occ of expandEventInWindow(ev, invitesWindowIso)) {
+        if (occ.isCompanyEvent || Date.parse(occ.endsAt) <= now.getTime()) continue;
+        const me = occ.attendees.find((a) => a.userId === actor.id);
+        if (me?.status === 'pending') {
+          pendingEventIds.add(ev.id);
+          break;
+        }
+      }
+    }
+    const pendingInvitesCount = pendingEventIds.size;
+
     const eventIds = [...new Set(todayOccurrences.map((o) => o.event.id))];
+    const occDates = [...new Set(todayOccurrences.map((o) => o.occurrenceStart))].map(
+      (s) => new Date(s),
+    );
     const [eventBookings, allResources] = await Promise.all([
-      this.meetingsRepo.findBookingsByEventIds(eventIds),
+      this.meetingsRepo.findBookingsForWindow(eventIds, occDates),
       eventIds.length > 0
         ? this.resourcesRepo.findAll({ includeArchived: true })
         : Promise.resolve([]),
     ]);
     const resourceNames = new Map(allResources.map((r) => [r.id, r.name]));
 
-    let pendingInvitesCount = 0;
     const meetingItems: Array<{
       id: string;
       kind: 'meeting' | 'booking';
@@ -94,7 +115,6 @@ export class CalendarDashboardProvider implements DashboardSourceProvider {
     for (const occ of todayOccurrences) {
       const me = occ.attendees.find((a) => a.userId === actor.id);
       if (!me && !occ.isCompanyEvent) continue;
-      if (me?.status === 'pending') pendingInvitesCount += 1;
       if (me?.status === 'declined') continue;
       const resDto = buildMeetingResourcesDto(occ, eventBookings, resourceNames);
       const activeLocation = resDto.find((r) => r.status === 'confirmed' || r.status === 'pending');

@@ -15,8 +15,9 @@ import { buildMeetingCardUrl, formatMeetingChatWhen } from './meetings-write.hel
 
 /**
  * «Обсудить в чате» (`POST /calendar/events/:id/chat`):
- * находит общий групповой чат серии (`id = rootId OR series_root_id = rootId`) или создаёт новый
- * со ссылкой на конкретное вхождение и привязывает его ко всем частям серии.
+ * - запрещает открытие чата для отменённых вхождений и отказавшихся (`declined`) участников;
+ * - сериализует создание общего чата серии по корню (`lockEventForUpdate(rootId)`) с привязкой
+ *   `conversation_id` ДО отправки вводного сообщения (защита от TOCTOU-дублей и утечки в Web Push).
  */
 export async function openMeetingSeriesChat(
   deps: {
@@ -36,24 +37,35 @@ export async function openMeetingSeriesChat(
     throw new DomainException(ErrorCode.CALENDAR_EVENT_NOT_FOUND, ui.calendar.meetings.missing);
   }
   const occ = resolveTargetOccurrence(event, body.occurrenceStart);
-  if (!occ || !occ.attendees.some((a) => a.userId === user.id)) {
+  const actorAttendee = occ?.attendees.find((a) => a.userId === user.id);
+  if (!occ || occ.cancelledAt || !actorAttendee || actorAttendee.status === 'declined') {
     throw new DomainException(ErrorCode.CALENDAR_EVENT_NOT_FOUND, ui.calendar.meetings.missing);
   }
+
+  const rootId = event.seriesRootId ?? event.id;
   const existingConversationId =
     event.conversationId ??
     (await deps.repo.findSeriesConversationId(event.id, event.seriesRootId));
+  // Авто-добавление в существующий общий чат серии разрешено только участникам мастер-события.
+  const isMasterMember =
+    event.organizerId === user.id || event.attendees.some((a) => a.userId === user.id);
+  const activeMemberIds = occ.attendees.filter((a) => a.status !== 'declined').map((a) => a.userId);
   const introText = `${ui.calendar.meetings.chatIntro(occ.title, formatMeetingChatWhen(occ))}\n${buildMeetingCardUrl(event.id, occ.occurrenceStart)}`;
-  const conversation = await deps.meetingChat.openOrCreateMeetingGroup({
+
+  return deps.meetingChat.openOrCreateMeetingGroup({
     existingConversationId,
     actorId: user.id,
+    allowAutoJoinActor: isMasterMember,
     title: occ.title,
-    memberIds: occ.attendees.map((a) => a.userId),
+    memberIds: activeMemberIds,
     introText,
+    claimSeriesConversation: (createdId) =>
+      deps.txRunner.run(async (tx) => {
+        await deps.repo.lockEventForUpdate(rootId, tx);
+        const winner = await deps.repo.findSeriesConversationId(event.id, event.seriesRootId, tx);
+        if (winner) return { conversationId: winner, claimed: false };
+        await deps.repo.attachSeriesConversation(event.id, event.seriesRootId, createdId, tx);
+        return { conversationId: createdId, claimed: true };
+      }),
   });
-  if (conversation.id !== existingConversationId) {
-    await deps.txRunner.run((tx) =>
-      deps.repo.attachSeriesConversation(event.id, event.seriesRootId, conversation.id, tx),
-    );
-  }
-  return conversation;
 }

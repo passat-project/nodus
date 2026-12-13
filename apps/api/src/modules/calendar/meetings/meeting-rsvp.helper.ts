@@ -23,8 +23,10 @@ import type { MeetingsQueryService } from './meetings-query.service.js';
 import type { MeetingsRepository } from './meetings.repository.js';
 
 /**
- * Фиксирует RSVP-ответ участника (`this | all`) с `FOR UPDATE` блокировкой исключения (Р2),
- * пересобирает напоминания и публикует `calendar.event_changed` + `calendar.rsvp_changed`.
+ * Фиксирует RSVP-ответ участника (`this | all`) под `FOR UPDATE` на событии и исключении (Р2):
+ * - проверяет права доступа строго ДО проверки `cancelledAt` (защита от 409-оракула);
+ * - для `scope: 'all'` требует участия в мастер-серии (запрет самодобавления разового гостя);
+ * - точечно пересобирает напоминания только для ответившего участника.
  */
 export async function respondToMeeting(
   deps: {
@@ -42,6 +44,7 @@ export async function respondToMeeting(
   const normalizedComment = status === 'declined' ? comment?.trim() || null : null;
 
   await deps.txRunner.runRetryable(async (tx) => {
+    await deps.repo.lockEventForUpdate(id, tx);
     const event = await deps.repo.findById(id, tx);
     if (!event) {
       throw new DomainException(ErrorCode.CALENDAR_EVENT_NOT_FOUND, ui.calendar.meetings.missing);
@@ -50,19 +53,25 @@ export async function respondToMeeting(
     if (!current) {
       throw new DomainException(ErrorCode.CALENDAR_EVENT_NOT_FOUND, ui.calendar.meetings.missing);
     }
+
+    const isSingleOccurrence = Boolean(
+      parseRecurrenceRule(event.recurrenceJson) && scope === 'this',
+    );
+    const isInvitedToOccurrence = current.attendees.some((a) => a.userId === user.id);
+    const isInvitedToMaster = event.attendees.some((a) => a.userId === user.id);
+    const allowed = isSingleOccurrence
+      ? current.isCompanyEvent || isInvitedToOccurrence
+      : event.isCompanyEvent || isInvitedToMaster;
+
+    if (user.id === event.organizerId || !allowed) {
+      throw new DomainException(ErrorCode.CALENDAR_EVENT_NOT_FOUND, ui.calendar.meetings.missing);
+    }
     if (current.cancelledAt) {
       throw new DomainException(ErrorCode.CALENDAR_EVENT_CANCELLED, ui.calendar.meetings.cancelled);
-    }
-    const isInvited = current.attendees.some((a) => a.userId === user.id);
-    if (user.id === event.organizerId || (!current.isCompanyEvent && !isInvited)) {
-      throw new DomainException(ErrorCode.CALENDAR_EVENT_NOT_FOUND, ui.calendar.meetings.missing);
     }
 
     const now = new Date();
     const stampDate = new Date(stamp);
-    const isSingleOccurrence = Boolean(
-      parseRecurrenceRule(event.recurrenceJson) && scope === 'this',
-    );
 
     if (isSingleOccurrence) {
       const lockedEx = await deps.repo.lockExceptionForRsvp(event.id, stampDate, randomUUID(), tx);
@@ -82,30 +91,15 @@ export async function respondToMeeting(
         { rsvpStatus: status, rsvpComment: normalizedComment, respondedAt: now },
         tx,
       );
-      for (const ex of event.exceptions) {
-        if (user.id in parseOverrideRsvp(ex.overrideRsvpJson)) {
-          const lockedEx = await deps.repo.lockExceptionForRsvp(
-            event.id,
-            ex.occurrenceStart,
-            randomUUID(),
-            tx,
-          );
-          const freshMap = { ...parseOverrideRsvp(lockedEx.override_rsvp_json) };
-          delete freshMap[user.id];
-          await deps.repo.updateExceptionRsvpJson(
-            lockedEx.id,
-            freshMap as unknown as Prisma.InputJsonValue,
-            tx,
-          );
-        }
-      }
+      await deps.repo.clearUserRsvpFromExceptions(event.id, user.id, tx);
     }
 
-    await deps.reminders.syncForEventTx(tx, event.id);
+    await deps.reminders.syncForEventTx(tx, event.id, now, user.id);
 
-    const audience = [
-      ...new Set([event.organizerId, user.id, ...current.attendees.map((a) => a.userId)]),
-    ];
+    // Для события компании RSVP не рассылается всем 170 сотрудникам — только организатору и ответившему.
+    const audience = event.isCompanyEvent
+      ? [...new Set([event.organizerId, user.id])]
+      : [...new Set([event.organizerId, user.id, ...current.attendees.map((a) => a.userId)])];
     await deps.events.emit(
       tx,
       CALENDAR_EVENTS.EVENT_CHANGED,

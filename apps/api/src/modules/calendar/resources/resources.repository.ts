@@ -133,6 +133,8 @@ export class ResourcesRepository {
       select: {
         id: true,
         seriesId: true,
+        eventId: true,
+        eventOccurrenceStart: true,
         startsAt: true,
         endsAt: true,
         slotIndex: true,
@@ -152,6 +154,8 @@ export class ResourcesRepository {
             id: true,
             resourceId: true,
             seriesId: true,
+            eventId: true,
+            eventOccurrenceStart: true,
             holderUserId: true,
             createdById: true,
             title: true,

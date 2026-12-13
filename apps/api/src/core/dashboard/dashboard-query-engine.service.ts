@@ -86,11 +86,21 @@ export class DashboardQueryEngineService {
 
   constructor(private readonly registry: DashboardSourceRegistry) {}
 
-  /** Сброс кэша виджетов (при смене прав, состава проектов, отсутствий или отчётов). */
-  invalidateWidgetCache(): void {
-    this.widgetEpoch += 1;
-    this.widgetCache.clear();
-    this.widgetInFlight.clear();
+  /** Сброс кэша виджетов целиком или только для конкретного `sourceKind` (не вымывает BI-агрегаты). */
+  invalidateWidgetCache(sourceKind?: DashboardSourceKind): void {
+    if (!sourceKind) {
+      this.widgetEpoch += 1;
+      this.widgetCache.clear();
+      this.widgetInFlight.clear();
+      return;
+    }
+    const prefix = `${sourceKind}:`;
+    for (const key of this.widgetCache.keys()) {
+      if (key.startsWith(prefix)) this.widgetCache.delete(key);
+    }
+    for (const key of this.widgetInFlight.keys()) {
+      if (key.includes(`:${prefix}`)) this.widgetInFlight.delete(key);
+    }
   }
 
   /** Каталог доступных BI-источников, готовых метрик и открытых каналов новостей. */
@@ -199,7 +209,7 @@ export class DashboardQueryEngineService {
     const sortedPerms = [...actor.permissions].sort().join(',');
     // Хэшируем query через SHA-256, чтобы длинные запросы не раздували RAM строками ключей Map (AppSec #1466).
     const queryHash = createHash('sha256').update(JSON.stringify(query)).digest('hex');
-    const cacheKey = `${actor.id}:${sortedPerms}:${queryHash}`;
+    const cacheKey = `${sourceKind}:${actor.id}:${sortedPerms}:${queryHash}`;
     const now = Date.now();
     const cached = this.widgetCache.get(cacheKey);
     if (cached && cached.expiresAt > now) {

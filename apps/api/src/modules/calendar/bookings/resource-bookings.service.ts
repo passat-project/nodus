@@ -18,6 +18,7 @@ import {
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
 import { CalendarAccessService, parseResourceTypeForm } from '../calendar-access.service.js';
+import { syncReturnRemindersFromCreateRowsTx } from '../meetings/meeting-resources-detach.helper.js';
 import { CalendarRemindersService } from '../reminders/calendar-reminders.service.js';
 import { ResourcesRepository } from '../resources/resources.repository.js';
 import { BookingAvailabilityService } from './booking-availability.service.js';
@@ -259,23 +260,13 @@ export class ResourceBookingsService {
           );
         }
 
-        const { firstParentId, seriesId } = await persistBookingBatch(this.bookingsRepo, tx, {
-          body,
-          userId: user.id,
-          holderUserId,
-          planned,
-          preparedFields,
-        });
+        const { firstParentId, seriesId, parentRows } = await persistBookingBatch(
+          this.bookingsRepo,
+          tx,
+          { body, userId: user.id, holderUserId, planned, preparedFields },
+        );
         const first = (await this.bookingsRepo.findById(firstParentId, tx))!;
-        if (this.reminders && first.endsAt) {
-          await this.reminders.syncBookingReturnReminderTx(tx, {
-            id: first.id,
-            holderUserId: first.holderUserId,
-            startsAt: first.startsAt,
-            endsAt: first.endsAt,
-            status: first.status,
-          });
-        }
+        await syncReturnRemindersFromCreateRowsTx(tx, this.reminders, parentRows);
         const approvalManagers = await resolvePendingApprovalManagers({
           first,
           type,

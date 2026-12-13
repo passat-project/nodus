@@ -72,11 +72,14 @@ describe('MeetingsService и MeetingUpdateService (#471)', () => {
       upsertException: vi.fn(async () => ({})),
       lockExceptionForRsvp: vi.fn(async () => ({ id: randomUUID(), override_rsvp_json: {} })),
       updateExceptionRsvpJson: vi.fn(async () => undefined),
+      clearUserRsvpFromExceptions: vi.fn(async () => undefined),
+      deleteExceptionForOccurrence: vi.fn(async () => undefined),
       deleteExceptions: vi.fn(async () => undefined),
       moveExceptionsToEvent: vi.fn(async () => undefined),
       findSeriesConversationId: vi.fn(async () => null),
       attachSeriesConversation: vi.fn(async () => undefined),
       findBookingsByEventIds: vi.fn(async () => []),
+      findBookingsForWindow: vi.fn(async () => []),
     };
     const query = { getById: vi.fn(async () => ({ id: ev.id, title: ev.title })) };
     const resourceSync = {

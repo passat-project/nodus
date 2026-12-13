@@ -16,7 +16,7 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
-import type { Prisma } from '../../../generated/prisma/client.js';
+import { Prisma } from '../../../generated/prisma/client.js';
 import { CalendarAccessService, hasCalendarManageAll } from '../calendar-access.service.js';
 import { CalendarRemindersService } from '../reminders/calendar-reminders.service.js';
 import { ResourcesRepository } from '../resources/resources.repository.js';
@@ -26,12 +26,16 @@ import {
   parseRecurrenceRule,
   resolveTargetOccurrence,
 } from './meeting-occurrence.helper.js';
-import { applyFollowingSplitTx } from './meeting-update-series.helper.js';
+import {
+  applyExceptionsToBookingOccurrences,
+  applyFollowingSplitTx,
+} from './meeting-update-series.helper.js';
 import {
   assertValidNewAttendees,
   buildSingleOccurrenceOverride,
   buildUpdatedAttendeeRows,
   emitMeetingUpdatedEventsTx,
+  hasPrivateVisibilityInScope,
   parseMergedMeetingBody,
   persistSkippedResourcesTx,
 } from './meeting-update.helpers.js';
@@ -109,24 +113,31 @@ export class MeetingUpdateService {
       if (!current) {
         throw new DomainException(ErrorCode.CALENDAR_EVENT_NOT_FOUND, ui.calendar.meetings.missing);
       }
-      if (current.cancelledAt) {
-        throw new DomainException(
-          ErrorCode.CALENDAR_EVENT_CANCELLED,
-          ui.calendar.meetings.cancelled,
-        );
-      }
+
+      const baseRule = parseRecurrenceRule(event.recurrenceJson);
+      const single = Boolean(baseRule && scope === 'this');
+      const stampDate = new Date(stamp);
+      // Проверка прав СТРОГО ДО проверки cancelledAt (защита от 409-оракула) и приватности серии у админа.
+      const hasPrivateInScope = hasPrivateVisibilityInScope(event, scope, stampDate, single);
       if (
         !canEditMeeting(
-          { organizerId: event.organizerId, visibility: current.visibility },
+          {
+            organizerId: event.organizerId,
+            visibility: hasPrivateInScope ? 'private' : current.visibility,
+          },
           user.id,
           canManageAll,
         )
       ) {
         throw new DomainException(ErrorCode.CALENDAR_EVENT_NOT_FOUND, ui.calendar.meetings.missing);
       }
+      if (current.cancelledAt) {
+        throw new DomainException(
+          ErrorCode.CALENDAR_EVENT_CANCELLED,
+          ui.calendar.meetings.cancelled,
+        );
+      }
 
-      const baseRule = parseRecurrenceRule(event.recurrenceJson);
-      const single = Boolean(baseRule && scope === 'this');
       const split = Boolean(
         baseRule && scope === 'following' && Date.parse(stamp) !== event.startsAt.getTime(),
       );
@@ -150,8 +161,7 @@ export class MeetingUpdateService {
       );
 
       let resultEventId = event.id;
-      let focusOcc = stamp;
-      const stampDate = new Date(stamp);
+      let focusOcc: string | undefined = stamp;
       const conflictPolicy = update.conflictPolicy ?? 'fail';
 
       if (single) {
@@ -232,7 +242,9 @@ export class MeetingUpdateService {
             startsAt: newMasterStart,
             endsAt: newMasterEnd,
             allDay: nextBody.allDay,
-            recurrenceJson: (nextBody.recurrence ?? null) as unknown as Prisma.InputJsonValue,
+            recurrenceJson: nextBody.recurrence
+              ? (nextBody.recurrence as unknown as Prisma.InputJsonValue)
+              : Prisma.DbNull,
             recurrenceUntil: recurrenceUntilDate(nextBody.recurrence),
             isCompanyEvent: nextBody.isCompanyEvent,
             visibility: nextBody.visibility,
@@ -259,12 +271,18 @@ export class MeetingUpdateService {
         } else if (!nextBody.recurrence) {
           focusOcc = newMasterStart.toISOString();
         }
-        const allOccs = expandBookingHorizon(
+        const rawAllOccs = expandBookingHorizon(
           newMasterStart.toISOString(),
           newMasterEnd.toISOString(),
           nextBody.recurrence,
           event.timezone,
         );
+        const allOccs = timeOrRuleChanged
+          ? rawAllOccs
+          : applyExceptionsToBookingOccurrences(rawAllOccs, event.exceptions);
+        if (focusOcc && !rawAllOccs.some((o) => o.occurrenceStart === focusOcc)) {
+          focusOcc = rawAllOccs[0]?.occurrenceStart;
+        }
         const { skippedByOccurrence } = await this.resourceSync.reserveForOccurrencesTx(tx, {
           user,
           actor,
@@ -286,7 +304,7 @@ export class MeetingUpdateService {
       await emitMeetingUpdatedEventsTx(this.events, tx, {
         actorId: user.id,
         resultEventId,
-        focusOcc,
+        focusOcc: focusOcc ?? nextBody.startsAt,
         title: nextBody.title.trim(),
         visibility: nextBody.visibility,
         startsAt: nextBody.startsAt,

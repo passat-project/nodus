@@ -14,9 +14,14 @@ import {
 } from '../../../core/ports/user-profile.port.js';
 import { ABSENCES_READER, type AbsencesReader } from '../../absences/ports/absences-reader.port.js';
 import { ResourceBookingsRepository } from '../bookings/resource-bookings.repository.js';
+import { hasCalendarManageAll } from '../calendar-access.service.js';
 import { ResourceTypesRepository } from '../resource-types/resource-types.repository.js';
 import { ResourcesRepository } from '../resources/resources.repository.js';
-import { expandEventInWindow, isoIntervalsOverlap } from './meeting-occurrence.helper.js';
+import {
+  expandEventInWindow,
+  isoIntervalsOverlap,
+  resolveTargetOccurrence,
+} from './meeting-occurrence.helper.js';
 import { MeetingsRepository } from './meetings.repository.js';
 
 /** Часовой пояс компании для расчёта рабочих окон `08:00–20:00` (Минск, UTC+3). */
@@ -127,11 +132,31 @@ export class AvailabilityService {
     const excludeOccMs = body.excludeOccurrenceStart
       ? Date.parse(body.excludeOccurrenceStart)
       : null;
+    // Авторизуем `excludeEventId`: исключаем только встречи, к которым у актёра есть доступ (защита от оракула).
+    let canExcludeEvent = false;
+    if (body.excludeEventId && excludeOccMs !== null) {
+      const targetEv =
+        events.find((e) => e.id === body.excludeEventId) ??
+        (await this.meetingsRepo.findById?.(body.excludeEventId)) ??
+        null;
+      if (targetEv) {
+        const targetOcc = resolveTargetOccurrence(targetEv, body.excludeOccurrenceStart);
+        if (targetOcc) {
+          const isParticipant = targetOcc.attendees.some((a) => a.userId === user.id);
+          canExcludeEvent =
+            isParticipant ||
+            targetOcc.isCompanyEvent ||
+            (hasCalendarManageAll(user) && targetOcc.visibility !== 'private');
+        }
+      }
+    }
+
     const expanded = events.flatMap((e) =>
       expandEventInWindow(e, { from: body.from, to: body.to }),
     );
     const isExcluded = (eventId: string, occurrenceStart: string): boolean =>
       Boolean(
+        canExcludeEvent &&
         body.excludeEventId &&
         excludeOccMs !== null &&
         eventId === body.excludeEventId &&
@@ -185,8 +210,11 @@ export class AvailabilityService {
     }
 
     const excludedBookingIds = new Set<string>();
-    if (body.excludeEventId && excludeOccMs !== null) {
-      const eventBookings = await this.meetingsRepo.findBookingsByEventIds([body.excludeEventId]);
+    if (canExcludeEvent && body.excludeEventId && excludeOccMs !== null) {
+      const eventBookings = await this.meetingsRepo.findBookingsForWindow(
+        [body.excludeEventId],
+        [new Date(excludeOccMs)],
+      );
       for (const b of eventBookings) {
         const occMs = (b.eventOccurrenceStart ?? b.startsAt).getTime();
         if (occMs === excludeOccMs) {

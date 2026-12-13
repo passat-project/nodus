@@ -127,7 +127,11 @@ export async function persistBookingBatch(
     planned: readonly PlannedBookingOccurrence[];
     preparedFields: Record<string, CustomFieldValue>;
   },
-): Promise<{ firstParentId: string; seriesId: string | null }> {
+): Promise<{
+  firstParentId: string;
+  seriesId: string | null;
+  parentRows: Prisma.ResourceBookingCreateManyInput[];
+}> {
   const first = input.planned[0]!;
   let seriesId: string | null = null;
   if (input.body.recurrence && first.occEnd) {
@@ -203,7 +207,7 @@ export async function persistBookingBatch(
   if (childRows.length > 0) {
     await repo.createManyBookings(childRows, tx);
   }
-  return { firstParentId, seriesId };
+  return { firstParentId, seriesId, parentRows };
 }
 
 /** Разворачивает правило повторения в массив вхождений `[startsAt, endsAt]`. */

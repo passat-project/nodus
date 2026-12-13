@@ -22,7 +22,13 @@ const deadlines = new Set<string>([
   TASK_EVENTS.DELETED,
 ]);
 
-/** У связанных модулей есть и собственные обработчики: поглощаем только изменения встречи. */
+/**
+ * Инвалидация кэша календаря и связанных срезов при входящих WS-событиях (#471):
+ * - `calendar.event_changed`: сетка, занятость, активные карточки (`meetingsRoot` покрывает и `following`-сплит),
+ *   виджет Главной и (при `change !== 'rsvp'`) брони/ресурсы;
+ * - широковещательные `resource.*`: занятость, сетка встреч и открытые карточки встреч
+ *   (без `homeKeys.widgetQueries()`, чтобы не штормить Главную у всех ~170 клиентов).
+ */
 export function pushCalendarKeys(
   batcher: KeyBatcher,
   type: string,
@@ -31,15 +37,20 @@ export function pushCalendarKeys(
   if (type === CALENDAR_EVENTS.EVENT_CHANGED) {
     batcher.push(calendarKeys.eventsRoot(), 'list');
     batcher.push(calendarKeys.availabilityRoot(), 'list');
-    if (typeof payload.eventId === 'string')
-      batcher.push(calendarKeys.meetingRoot(payload.eventId), 'feed');
+    batcher.push(calendarKeys.meetingsRoot(), 'feed');
     batcher.push(homeKeys.widgetQueries(), 'list');
+    if (payload.change !== 'rsvp') {
+      batcher.push(calendarKeys.bookingsRoot(), 'list');
+      batcher.push(calendarKeys.bookingDetailRoot(), 'feed');
+      batcher.push(calendarKeys.resourcesRoot(), 'list');
+    }
     return true;
   }
   if (absences.has(type)) batcher.push(calendarKeys.availabilityRoot(), 'list');
   if (resources.has(type)) {
     batcher.push(calendarKeys.availabilityRoot(), 'list');
-    batcher.push(homeKeys.widgetQueries(), 'list');
+    batcher.push(calendarKeys.eventsRoot(), 'list');
+    batcher.push(calendarKeys.meetingsRoot(), 'feed');
   }
   if (deadlines.has(type)) batcher.push(calendarKeys.deadlinesRoot(), 'list');
   return false;

@@ -89,7 +89,11 @@ export function routeCalendarEvent(
     safePayload.isCompanyEvent = payload.isCompanyEvent;
   }
   const safeEnvelope: RealtimeEnvelope = { ...envelope, payload: safePayload };
-  if (payload.isCompanyEvent === true || payload.wasCompanyEvent === true) {
+  // RSVP на событие компании маршрутизируется адресно в `audience` (без broadcast на всех 170 клиентов).
+  if (
+    (payload.isCompanyEvent === true || payload.wasCompanyEvent === true) &&
+    payload.change !== 'rsvp'
+  ) {
     const anonEnvelope: RealtimeEnvelope = { ...safeEnvelope };
     delete (anonEnvelope as Partial<RealtimeEnvelope>).actorId;
     io.to(PRESENCE_ROOM).emit(envelope.type, anonEnvelope);

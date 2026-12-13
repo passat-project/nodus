@@ -68,6 +68,7 @@ function makeService() {
   const meetingsRepo = {
     findBookingsByEventIds: vi.fn().mockResolvedValue([]),
     lockEventForUpdate: vi.fn().mockResolvedValue({ id: EVENT_ID }),
+    lockEventsForUpdate: vi.fn().mockResolvedValue([{ id: EVENT_ID }]),
     findById: vi.fn().mockResolvedValue(null),
     upsertException: vi.fn().mockResolvedValue({}),
   };
@@ -76,6 +77,7 @@ function makeService() {
   const reminders = {
     cancelForBookingsTx: vi.fn().mockResolvedValue(undefined),
     syncBookingReturnReminderTx: vi.fn().mockResolvedValue(undefined),
+    syncBookingReturnRemindersBatchTx: vi.fn().mockResolvedValue(undefined),
   };
   const service = new MeetingResourcesSyncService(
     bookingsRepo as never,
@@ -178,7 +180,7 @@ describe('MeetingResourcesSyncService', () => {
     expect(res.skippedByOccurrence.size).toBe(0);
     expect(ctx.bookingsRepo.createManyBookings).toHaveBeenCalledTimes(2);
     expect(ctx.bookingsRepo.createManyBookings.mock.calls[0]![0][0].hideDetails).toBe(true);
-    expect(ctx.reminders.syncBookingReturnReminderTx).toHaveBeenCalledTimes(1);
+    expect(ctx.reminders.syncBookingReturnRemindersBatchTx).toHaveBeenCalledTimes(1);
     expect(ctx.events.emit).toHaveBeenCalledTimes(1);
   });
 

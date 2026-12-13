@@ -31,4 +31,19 @@ export class CalendarPrivacyReaderProvider implements CalendarPrivacyReader {
     if (!event) return true;
     return event.visibility === 'private' || event.exceptions.length > 0;
   }
+
+  async isPrivateConversation(conversationId: string): Promise<boolean> {
+    if (!(await this.featureFlags.isEnabled('calendar'))) return false;
+    const row = await this.prisma.calendarEvent.findFirst({
+      where: {
+        conversationId,
+        OR: [
+          { visibility: 'private' },
+          { exceptions: { some: { overrideVisibility: 'private' } } },
+        ],
+      },
+      select: { id: true },
+    });
+    return Boolean(row);
+  }
 }

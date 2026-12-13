@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Search, SlidersHorizontal, X } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { CountBadge } from '@nodus/ui/components/count-badge';
@@ -62,6 +62,7 @@ export function MobileListToolbar<T>({
   className,
 }: MobileListToolbarProps<T>) {
   const [panelOpen, setPanelOpen] = useState(false);
+  const anchorRef = useRef<HTMLDivElement>(null);
 
   const secondaryContent =
     mobileSecondary !== undefined ? (
@@ -84,6 +85,7 @@ export function MobileListToolbar<T>({
         <Popover open={searchAssist?.open ?? false} onOpenChange={searchAssist?.onOpenChange}>
           <PopoverAnchor asChild>
             <div
+              ref={anchorRef}
               className={cn(
                 'flex h-10 min-w-0 flex-1 items-center gap-1.5 rounded-xl border border-input bg-background/50 pr-1 pl-3 transition-colors',
                 searchAssist && '@container/search',
@@ -160,6 +162,9 @@ export function MobileListToolbar<T>({
               className="w-(--radix-popover-trigger-width) p-0"
               onOpenAutoFocus={(e) => e.preventDefault()}
               onCloseAutoFocus={(e) => e.preventDefault()}
+              onInteractOutside={(e) => {
+                if (anchorRef.current?.contains(e.target as Node)) e.preventDefault();
+              }}
             >
               {searchAssist.panel}
             </PopoverContent>

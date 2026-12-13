@@ -123,6 +123,9 @@ export class WebPushPrivacyService {
     ) {
       return true;
     }
+    if (this.calendarPrivacyReader?.isPrivateConversation) {
+      return this.calendarPrivacyReader.isPrivateConversation(conversationId);
+    }
     return false;
   }
 }

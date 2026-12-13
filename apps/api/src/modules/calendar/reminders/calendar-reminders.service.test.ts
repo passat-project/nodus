@@ -112,10 +112,9 @@ describe('CalendarRemindersService (#471 Р6)', () => {
 
     const res = await service.sweepOnce(new Date('2026-12-20T09:50:00.000Z'));
     expect(res).toEqual({ sent: 2, cancelled: 1 });
-    expect(emitted.map((e) => e.type)).toEqual([
-      CALENDAR_EVENTS.REMINDER_TRIGGERED,
-      RESOURCE_EVENTS.BOOKING_RETURN_DUE,
-    ]);
+    expect(new Set(emitted.map((e) => e.type))).toEqual(
+      new Set([CALENDAR_EVENTS.REMINDER_TRIGGERED, RESOURCE_EVENTS.BOOKING_RETURN_DUE]),
+    );
     expect(marked).toEqual([
       { ids: ['rem-1', 'rem-3'], status: 'sent' },
       { ids: ['rem-2'], status: 'cancelled' },
@@ -128,7 +127,8 @@ describe('CalendarRemindersService (#471 Р6)', () => {
   it('syncBookingReturnReminderTx ставит напоминание за 24 ч только для броней ≥ 2 дней в будущем', async () => {
     const inserted: unknown[] = [];
     const repo = {
-      cancelPendingForEntity: vi.fn(async () => 0),
+      deletePendingForEntity: vi.fn(async () => 0),
+      deletePendingForEntities: vi.fn(async () => 0),
       insertManyIgnoreConflicts: vi.fn(async (rows: unknown[]) => {
         inserted.push(...rows);
         return rows.length;
@@ -200,8 +200,8 @@ describe('CalendarRemindersService (#471 Р6)', () => {
       exceptions: [],
     };
     const repo = {
-      cancelPendingForEntity: vi.fn(async () => 2),
-      cancelPendingForEntities: vi.fn(async () => 1),
+      deletePendingForEntity: vi.fn(async () => 2),
+      deletePendingForEntities: vi.fn(async () => 1),
       findEventsWithDetails: vi.fn(async () => [eventRow]),
       findActiveRecurringEvents: vi.fn(async () => [eventRow]),
       insertManyIgnoreConflicts: vi.fn(async (rows: unknown[]) => rows.length),
@@ -217,7 +217,7 @@ describe('CalendarRemindersService (#471 Р6)', () => {
     );
 
     await service.syncForEventTx({} as never, eventId, now);
-    expect(repo.cancelPendingForEntity).toHaveBeenCalledTimes(1);
+    expect(repo.deletePendingForEntity).toHaveBeenCalledTimes(1);
     expect(repo.insertManyIgnoreConflicts).toHaveBeenCalledTimes(1);
 
     await service.cancelForEventTx({} as never, eventId);
@@ -237,6 +237,7 @@ describe('CalendarRemindersService (#471 Р6)', () => {
     const tx = {
       calendarReminder: {
         updateMany: vi.fn(async () => ({ count: 1 })),
+        deleteMany: vi.fn(async () => ({ count: 1 })),
         createMany: vi.fn(async () => ({ count: 2 })),
       },
       $queryRaw: vi.fn(async () => []),
@@ -248,8 +249,15 @@ describe('CalendarRemindersService (#471 Р6)', () => {
       userId: 'u1',
       occurrenceStart: now,
     });
+    await repo.deletePendingForEntity('e1', tx as never, {
+      kind: 'meeting_reminder',
+      userId: 'u1',
+      occurrenceStart: now,
+    });
     expect(await repo.cancelPendingForEntities([], 'booking_return_due', tx as never)).toBe(0);
     await repo.cancelPendingForEntities(['b1'], 'booking_return_due', tx as never);
+    expect(await repo.deletePendingForEntities([], 'booking_return_due', tx as never)).toBe(0);
+    await repo.deletePendingForEntities(['b1'], 'booking_return_due', tx as never);
     expect(await repo.insertManyIgnoreConflicts([], tx as never)).toBe(0);
     await repo.insertManyIgnoreConflicts([{} as never], tx as never);
     await repo.lockDuePending(10, now, tx as never);

@@ -14,7 +14,23 @@ import type { EventBus } from '../../../core/events/event-bus.js';
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
 import type { Prisma } from '../../../generated/prisma/client.js';
 import type { ResolvedOccurrence } from './meeting-occurrence.helper.js';
-import type { MeetingsRepository } from './meetings.repository.js';
+import type { CalendarEventWithRelations, MeetingsRepository } from './meetings.repository.js';
+
+/** Проверяет, затрагивает ли правка серии приватную мастер-запись или приватные исключения. */
+export function hasPrivateVisibilityInScope(
+  event: CalendarEventWithRelations,
+  scope: 'this' | 'following' | 'all',
+  stampDate: Date,
+  single: boolean,
+): boolean {
+  if (single) return false;
+  if (event.visibility === 'private') return true;
+  return event.exceptions.some(
+    (ex) =>
+      ex.overrideVisibility === 'private' &&
+      (scope === 'all' || ex.occurrenceStart.getTime() >= stampDate.getTime()),
+  );
+}
 
 /** Склеивает текущее состояние вхождения с `patch` и валидирует итоговое тело встречи. */
 export function parseMergedMeetingBody(

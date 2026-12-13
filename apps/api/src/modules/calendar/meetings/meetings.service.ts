@@ -22,7 +22,7 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
-import type { Prisma } from '../../../generated/prisma/client.js';
+import { Prisma } from '../../../generated/prisma/client.js';
 import { MEETING_CHAT_PORT, type MeetingChatPort } from '../../chat/ports/meeting-chat.port.js';
 import { CalendarAccessService, hasCalendarManageAll } from '../calendar-access.service.js';
 import { CalendarRemindersService } from '../reminders/calendar-reminders.service.js';
@@ -66,7 +66,7 @@ export class MeetingsService {
     const actor = await this.access.resolveActor(user);
     const eventId = randomUUID();
 
-    await this.txRunner.runRetryable(async (tx) => {
+    const initialOccurrenceStart = await this.txRunner.runRetryable(async (tx) => {
       await assertValidNewAttendees(this.users, tx, body.attendeeIds, new Set());
       const lockIds = await this.resourceSync.collectLockResourceIds(tx, null, body.resources);
       const lockedRows = await this.resourcesRepo.lockByIdsForUpdate(lockIds, tx);
@@ -100,7 +100,9 @@ export class MeetingsService {
           endsAt: new Date(body.endsAt),
           allDay: body.allDay,
           timezone: DEFAULT_CALENDAR_TIMEZONE,
-          recurrenceJson: (body.recurrence ?? null) as unknown as Prisma.InputJsonValue,
+          recurrenceJson: body.recurrence
+            ? (body.recurrence as unknown as Prisma.InputJsonValue)
+            : Prisma.DbNull,
           recurrenceUntil: body.recurrence?.until ? new Date(body.recurrence.until) : null,
           isCompanyEvent: body.isCompanyEvent,
           visibility: body.visibility,
@@ -165,9 +167,10 @@ export class MeetingsService {
           { actorId: user.id, aggregateType: 'calendar_event', aggregateId: eventId },
         );
       }
+      return bookingOccurrences[0]?.occurrenceStart;
     });
 
-    return (await this.query.getById(user, eventId, body.startsAt)) as Meeting;
+    return (await this.query.getById(user, eventId, initialOccurrenceStart)) as Meeting;
   }
 
   /** Отменяет встречу, одно вхождение или хвост серии с освобождением ресурсов и напоминаний. */

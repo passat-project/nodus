@@ -136,7 +136,7 @@ export class BookingPresenterService {
         resourceTypeId: row.resource.typeId,
         resourceColor: row.resource.color ?? row.resource.type.color,
         seriesId: row.seriesId,
-        eventId: row.eventId,
+        eventId: detailsHidden ? null : row.eventId,
         linkedParentBookingId: row.linkedParentBookingId,
         linkedChildBooking: displayChild
           ? {
@@ -170,7 +170,7 @@ export class BookingPresenterService {
         createdAt: row.createdAt.toISOString(),
         updatedAt: row.updatedAt.toISOString(),
         permissions: {
-          canEdit: !isChild && isActive && canManage,
+          canEdit: !isChild && !row.eventId && isActive && canManage,
           canCancel: !isChild && isActive && canManage,
           canDecide,
           // «Вернуть ресурс» показываем ТОЛЬКО для бессрочных выдач «До возврата» (`endsAt === null`).

@@ -36,13 +36,18 @@ describe('MeetingChatProvider (#471)', () => {
       create: vi.fn(async () => ({ id: convId, type: 'group' })),
       patch: vi.fn(async () => ({ id: convId, type: 'group', title: 'А'.repeat(128) })),
     };
+    const membersService = { add: vi.fn(async () => ({})) };
     const messages = { send: vi.fn(async () => ({})) };
+    const claimSeriesConversation = vi.fn(async (id: string) => ({
+      conversationId: id,
+      claimed: true,
+    }));
     const provider = new MeetingChatProvider(
       conversations as never,
       { findTypeAndPermissions: vi.fn(), findMembership: vi.fn() } as never,
+      { deleteEmptyGroup: vi.fn(async () => undefined) } as never,
       {} as never,
-      {} as never,
-      {} as never,
+      membersService as never,
       messages as never,
       {} as never,
       {} as never,
@@ -55,11 +60,14 @@ describe('MeetingChatProvider (#471)', () => {
       title: 'А'.repeat(200),
       memberIds: [actorId, peerId],
       introText: 'Вводное сообщение',
+      claimSeriesConversation,
     });
     expect(conversations.create).toHaveBeenCalledWith(
       actorId,
-      expect.objectContaining({ title: 'А'.repeat(128), memberIds: [peerId] }),
+      expect.objectContaining({ title: 'А'.repeat(128), memberIds: [] }),
     );
+    expect(claimSeriesConversation).toHaveBeenCalledWith(convId);
+    expect(membersService.add).toHaveBeenCalledWith(actorId, convId, { userIds: [peerId] });
     expect(messages.send).toHaveBeenCalledWith(
       { id: actorId, permissions: [] },
       convId,
@@ -80,6 +88,7 @@ describe('MeetingChatProvider (#471)', () => {
     const conversationsRepo = {
       findTypeAndPermissions: vi.fn(async () => ({ type: 'group' })),
       findMembership: vi.fn(async () => null),
+      listMemberIds: vi.fn(async () => [peerId]),
     };
     const conversationsWrites = { lockConversation: vi.fn(async () => undefined) };
     const membersRepo = { addMembers: vi.fn(async () => [actorId]) };

@@ -2,31 +2,26 @@ import { Injectable } from '@nestjs/common';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
-import type { Prisma } from '../../../generated/prisma/client.js';
+import { Prisma } from '../../../generated/prisma/client.js';
 import { BOOKING_INCLUDE, type BookingWithRelations } from '../bookings/booking-include.js';
+import {
+  EVENT_INCLUDE,
+  MEETING_BOOKING_SELECT,
+  buildFindInWindowWhere,
+  type CalendarEventWithRelations,
+  type LockedExceptionRow,
+  type MeetingResourceBookingSlice,
+} from './meetings-repository.types.js';
+
+export {
+  EVENT_INCLUDE,
+  MEETING_BOOKING_SELECT,
+  type CalendarEventWithRelations,
+  type LockedExceptionRow,
+  type MeetingResourceBookingSlice,
+} from './meetings-repository.types.js';
 
 type DbClient = PrismaService | TransactionClient;
-
-/** Стандартное включение связей встречи: участники и исключения серии. */
-export const EVENT_INCLUDE = {
-  attendees: {
-    orderBy: [{ userId: 'asc' as const }],
-  },
-  exceptions: {
-    orderBy: [{ occurrenceStart: 'asc' as const }],
-  },
-} satisfies Prisma.CalendarEventInclude;
-
-/** Встреча календаря со всеми участниками и исключениями. */
-export type CalendarEventWithRelations = Prisma.CalendarEventGetPayload<{
-  include: typeof EVENT_INCLUDE;
-}>;
-
-/** Заблокированная строка исключения для безопасного обновления `override_rsvp_json`. */
-export interface LockedExceptionRow {
-  id: string;
-  override_rsvp_json: unknown;
-}
 
 /**
  * Репозиторий встреч, участников и исключений (`calendar_events`, `calendar_event_attendees`,
@@ -56,6 +51,22 @@ export class MeetingsRepository {
     return rows[0] ?? null;
   }
 
+  /** Детерминированно блокирует набор встреч `ORDER BY id ASC FOR UPDATE` (защита от deadlock). */
+  async lockEventsForUpdate(
+    ids: readonly string[],
+    tx: TransactionClient,
+  ): Promise<Array<{ id: string }>> {
+    const unique = [...new Set(ids)].sort();
+    if (unique.length === 0) return [];
+    return tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id"
+        FROM "calendar_events"
+       WHERE "id" = ANY(${unique}::uuid[])
+       ORDER BY "id" ASC
+         FOR UPDATE
+    `;
+  }
+
   /**
    * Загружает встречи, потенциально пересекающие окно `[from, to)`:
    * - одиночные события с `starts_at < to AND ends_at > from`;
@@ -71,59 +82,10 @@ export class MeetingsRepository {
     },
     tx?: TransactionClient,
   ): Promise<CalendarEventWithRelations[]> {
-    const audienceFilters: Prisma.CalendarEventWhereInput[] = [];
-    if (options.userIds.length > 0) {
-      const uniqueIds = [...new Set(options.userIds)];
-      audienceFilters.push(
-        { organizerId: { in: uniqueIds } },
-        { attendees: { some: { userId: { in: uniqueIds } } } },
-        { exceptions: { some: { overrideAttendeeIds: { hasSome: uniqueIds } } } },
-      );
-    }
-    if (options.includeCompany) {
-      audienceFilters.push(
-        { isCompanyEvent: true },
-        { exceptions: { some: { overrideIsCompanyEvent: true } } },
-      );
-    }
-    if (audienceFilters.length === 0) return [];
-
+    const where = buildFindInWindowWhere(from, to, options);
+    if (!where) return [];
     return this.db(tx).calendarEvent.findMany({
-      where: {
-        cancelledAt: null,
-        AND: [
-          { OR: audienceFilters },
-          {
-            OR: [
-              // Одиночные встречи в окне.
-              {
-                recurrenceJson: { equals: null as unknown as Prisma.InputJsonValue },
-                startsAt: { lt: to },
-                endsAt: { gt: from },
-              },
-              // Повторяющиеся серии, активные на момент окна (с запасом maxDurationDays на границе).
-              {
-                recurrenceJson: { not: { equals: null as unknown as Prisma.InputJsonValue } },
-                startsAt: { lt: to },
-                OR: [
-                  { recurrenceUntil: null },
-                  { recurrenceUntil: { gte: new Date(from.getTime() - 32 * 86_400_000) } },
-                ],
-              },
-              // Исключения, перенесённые внутрь окна из-за пределов исходного периода.
-              {
-                exceptions: {
-                  some: {
-                    isCancelled: false,
-                    overrideStartsAt: { lt: to },
-                    overrideEndsAt: { gt: from },
-                  },
-                },
-              },
-            ],
-          },
-        ],
-      },
+      where,
       include: EVENT_INCLUDE,
       orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
       take: 1500,
@@ -245,16 +207,42 @@ export class MeetingsRepository {
     });
   }
 
-  /** Переносит будущие исключения при разбиении серии (`scope: 'following'`). */
+  /** Одним SQL удаляет ключ `userId` из `override_rsvp_json` всех исключений серии (без N+1). */
+  async clearUserRsvpFromExceptions(
+    eventId: string,
+    userId: string,
+    tx: TransactionClient,
+  ): Promise<void> {
+    await tx.$executeRaw`
+      UPDATE "calendar_event_exceptions"
+         SET "override_rsvp_json" = "override_rsvp_json" - ${userId},
+             "updated_at" = CURRENT_TIMESTAMP
+       WHERE "event_id" = ${eventId}::uuid
+         AND "override_rsvp_json" ? ${userId}
+    `;
+  }
+
+  /** Переносит будущие исключения строго после точки разбиения (`scope: 'following'`). */
   async moveExceptionsToEvent(
     fromEventId: string,
     toEventId: string,
-    sinceOccurrenceStart: Date,
+    afterOccurrenceStart: Date,
     tx: TransactionClient,
   ): Promise<void> {
     await tx.calendarEventException.updateMany({
-      where: { eventId: fromEventId, occurrenceStart: { gte: sinceOccurrenceStart } },
+      where: { eventId: fromEventId, occurrenceStart: { gt: afterOccurrenceStart } },
       data: { eventId: toEventId },
+    });
+  }
+
+  /** Удаляет исключение конкретного вхождения (например, точки разбиения `stampDate`). */
+  async deleteExceptionForOccurrence(
+    eventId: string,
+    occurrenceStart: Date,
+    tx: TransactionClient,
+  ): Promise<void> {
+    await tx.calendarEventException.deleteMany({
+      where: { eventId, occurrenceStart },
     });
   }
 
@@ -300,6 +288,32 @@ export class MeetingsRepository {
     await tx.calendarEvent.updateMany({
       where: { OR: [{ id: rootId }, { seriesRootId: rootId }] },
       data: { conversationId },
+    });
+  }
+
+  /** Узкая ограниченная выборка броней для сетки/карточки/виджета (без тяжёлых JOIN-ов). */
+  async findBookingsForWindow(
+    eventIds: readonly string[],
+    occurrenceStarts?: readonly Date[],
+    tx?: TransactionClient,
+  ): Promise<MeetingResourceBookingSlice[]> {
+    if (eventIds.length === 0) return [];
+    return this.db(tx).resourceBooking.findMany({
+      where: {
+        eventId: { in: [...eventIds] },
+        linkedParentBookingId: null,
+        ...(occurrenceStarts && occurrenceStarts.length > 0
+          ? {
+              OR: [
+                { eventOccurrenceStart: { in: [...occurrenceStarts] } },
+                { eventOccurrenceStart: null },
+              ],
+            }
+          : {}),
+      },
+      select: MEETING_BOOKING_SELECT,
+      orderBy: [{ createdAt: 'desc' }],
+      take: 5000,
     });
   }
 

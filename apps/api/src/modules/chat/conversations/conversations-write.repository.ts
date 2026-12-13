@@ -178,4 +178,15 @@ export class ConversationsWriteRepository {
     `);
     return count > 0;
   }
+
+  /** Удаляет пустую свежесозданную группу без сообщений (откат при проигрыше гонки find-or-create). */
+  async deleteEmptyGroup(conversationId: string, tx?: TransactionClient): Promise<void> {
+    const client = this.client(tx);
+    await client.$executeRaw(Prisma.sql`
+      DELETE FROM conversations
+      WHERE id = ${conversationId}::uuid
+        AND type = 'group'
+        AND last_message_at IS NULL
+    `);
+  }
 }

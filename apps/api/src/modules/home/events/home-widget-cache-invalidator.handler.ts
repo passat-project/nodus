@@ -59,7 +59,6 @@ export class HomeWidgetCacheInvalidatorHandler implements DomainEventHandler {
     CORRESPONDENCE_EVENTS.LETTER_DELETED,
     WORKFLOW_EVENTS.TYPE_UPDATED,
     CALENDAR_EVENTS.EVENT_CHANGED,
-    CALENDAR_EVENTS.RSVP_CHANGED,
     RESOURCE_EVENTS.BOOKING_CREATED,
     RESOURCE_EVENTS.BOOKING_UPDATED,
     RESOURCE_EVENTS.BOOKING_STATUS_CHANGED,
@@ -68,7 +67,11 @@ export class HomeWidgetCacheInvalidatorHandler implements DomainEventHandler {
 
   constructor(private readonly engine: DashboardQueryEngineService) {}
 
-  async handle(): Promise<void> {
+  async handle(event?: { type?: string }): Promise<void> {
+    if (event?.type && (event.type.startsWith('calendar.') || event.type.startsWith('resource.'))) {
+      this.engine.invalidateWidgetCache('calendar');
+      return;
+    }
     this.engine.invalidateWidgetCache();
   }
 }

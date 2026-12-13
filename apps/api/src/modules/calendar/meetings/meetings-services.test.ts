@@ -91,6 +91,7 @@ describe('MeetingsQueryService, AvailabilityService и helpers (#471)', () => {
     const repo = {
       findInWindow: vi.fn(async () => [ev]),
       findBookingsByEventIds: vi.fn(async () => []),
+      findBookingsForWindow: vi.fn(async () => []),
       findById: vi.fn(async () => ev),
     };
     const resourcesRepo = { findAll: vi.fn(async () => []) };
@@ -125,7 +126,14 @@ describe('MeetingsQueryService, AvailabilityService и helpers (#471)', () => {
     );
     expect(adminDetail).toMatchObject({ opaqueBusy: true, id: ev.id, canAdminCancel: true });
 
-    // Список с коллегой маскирует чужую встречу; курсорный список работает.
+    // Список с коллегой: в сетке week маскирует чужую встречу, в курсорном list не включает чужие opaqueBusy.
+    const colleagueGrid = await svc.list(makeUser(otherId), {
+      from: '2030-07-10T00:00:00.000Z',
+      to: '2030-07-11T00:00:00.000Z',
+      view: 'week',
+      colleagueId: orgId,
+    });
+    expect(colleagueGrid.items).toEqual([{ opaqueBusy: true, startsAt, endsAt }]);
     const colleagueList = await svc.list(makeUser(otherId), {
       from: '2030-07-10T00:00:00.000Z',
       to: '2030-07-11T00:00:00.000Z',
@@ -133,7 +141,7 @@ describe('MeetingsQueryService, AvailabilityService и helpers (#471)', () => {
       colleagueId: orgId,
       limit: 10,
     });
-    expect(colleagueList.items).toEqual([{ opaqueBusy: true, startsAt, endsAt }]);
+    expect(colleagueList.items).toEqual([]);
 
     // Слои задач и дней рождения (без права directory.read — пусто).
     expect(
