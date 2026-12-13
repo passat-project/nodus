@@ -7,19 +7,20 @@ import {
 } from '@nodus/contracts';
 
 import { ResourceBookingUpdateService } from './resource-booking-update.service.js';
-import { ResourceBookingsService } from './resource-bookings.service.js';
 
-/** Идентификаторы для регрессионных тестов Волны 2 (#470). */
-const USER_ID = '00000000-0000-4000-8000-000000000001';
-const OWNER_B = '00000000-0000-4000-8000-000000000009';
-const DRIVER_OWNER = '00000000-0000-4000-8000-000000000010';
-const TYPE_CAR = '00000000-0000-4000-8000-000000000011';
-const TYPE_DRIVER = '00000000-0000-4000-8000-000000000012';
-const CAR_A = '00000000-0000-4000-8000-000000000101';
-const CAR_B = '00000000-0000-4000-8000-000000000102';
-const DRIVER_1 = '00000000-0000-4000-8000-000000000103';
-const B_1 = '00000000-0000-4000-8000-000000000201';
-const B_2 = '00000000-0000-4000-8000-000000000202';
+/** Идентификаторы для регрессионных тестов Волны 2–4 (#470). */
+const [USER_ID, OWNER_B, DRIVER_OWNER, TYPE_CAR, TYPE_DRIVER, CAR_A, CAR_B, DRIVER_1, B_1, B_2] = [
+  '00000000-0000-4000-8000-000000000001',
+  '00000000-0000-4000-8000-000000000009',
+  '00000000-0000-4000-8000-000000000010',
+  '00000000-0000-4000-8000-000000000011',
+  '00000000-0000-4000-8000-000000000012',
+  '00000000-0000-4000-8000-000000000101',
+  '00000000-0000-4000-8000-000000000102',
+  '00000000-0000-4000-8000-000000000103',
+  '00000000-0000-4000-8000-000000000201',
+  '00000000-0000-4000-8000-000000000202',
+] as const;
 
 /** Фабрика обычного сотрудника без прав менеджера. */
 const makeUser = (): AuthUser => ({
@@ -69,16 +70,7 @@ function makeBooking(patch: Record<string, unknown> = {}) {
       name: 'Авто А',
       typeId: TYPE_CAR,
       ownerUserId: USER_ID,
-      type: {
-        id: TYPE_CAR,
-        accessJson: DEFAULT_RESOURCE_TYPE_ACCESS,
-        formJson: { fields: [] },
-        requiresApproval: false,
-        allowOpenEnded: true,
-        linkedResourceTypeId: TYPE_DRIVER,
-        linkedResourceOptional: true,
-        archivedAt: null,
-      },
+      type: makeType(TYPE_CAR, { linkedResourceTypeId: TYPE_DRIVER }),
     },
     linkedChildBookings: [],
     ...patch,
@@ -131,12 +123,16 @@ describe('Регрессии бронирований Волны 2 (#470)', () =
     access.resolveApprovalManagerUserIds.mockResolvedValue([]);
     bookingsRepo.findBusyInRange.mockResolvedValue([]);
     bookingsRepo.lockBookingsForUpdate.mockResolvedValue([]);
-    bookingsRepo.shiftSlotsTemporarily.mockResolvedValue(undefined);
-    bookingsRepo.batchUpdateBookings.mockResolvedValue(undefined);
-    bookingsRepo.cancelManyByIds.mockResolvedValue(undefined);
-    bookingsRepo.createManyBookings.mockResolvedValue(undefined);
+    for (const fn of [
+      bookingsRepo.shiftSlotsTemporarily,
+      bookingsRepo.batchUpdateBookings,
+      bookingsRepo.cancelManyByIds,
+      bookingsRepo.createManyBookings,
+      events.emit,
+    ]) {
+      fn.mockResolvedValue(undefined);
+    }
     presenter.presentOne.mockImplementation(async (row: { id: string }) => ({ id: row.id }));
-    events.emit.mockResolvedValue(undefined);
     updateService = new ResourceBookingUpdateService(
       bookingsRepo as never,
       resourcesRepo as never,
@@ -294,28 +290,27 @@ describe('Регрессии бронирований Волны 2 (#470)', () =
     await expect(
       updateService.update(makeUser(), B_1, { startsAt: '2026-12-22T09:00:00.000Z' }),
     ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
-  });
 
-  it('ResourceBookingsService.create возвращает VALIDATION_FAILED при 0 вхождений повторения', async () => {
-    const createService = new ResourceBookingsService(
-      bookingsRepo as never,
-      resourcesRepo as never,
-      {} as never,
-      access as never,
-      presenter as never,
-      txRunner as never,
-      events as never,
-      cfRegistry as never,
+    // Локальный ownerUserId без manageResources не может переносить чужую бронь (holder !== actor)
+    // на другой ресурс или добавлять к ней связанного водителя.
+    access.viewerFor.mockReturnValue({ canBook: true, canManageResources: false });
+    const foreignBooking = makeBooking({ holderUserId: OWNER_B, createdById: OWNER_B });
+    bookingsRepo.findById.mockResolvedValue(foreignBooking);
+    typesRepo.findById.mockImplementation(async (id: string) =>
+      id === TYPE_CAR
+        ? makeType(TYPE_CAR, { linkedResourceTypeId: TYPE_DRIVER })
+        : makeType(TYPE_DRIVER),
+    );
+    resourcesRepo.findById.mockImplementation(async (id: string) =>
+      id === CAR_B
+        ? { id: CAR_B, typeId: TYPE_CAR, status: 'available' }
+        : { id: DRIVER_1, typeId: TYPE_DRIVER, status: 'available' },
     );
     await expect(
-      createService.create(makeUser(), {
-        selection: { mode: 'resource', resourceId: CAR_A },
-        startsAt: '2026-12-19T09:00:00.000Z', // суббота
-        endsAt: '2026-12-19T10:00:00.000Z',
-        title: 'Выходной',
-        recurrence: { frequency: 'weekdays', interval: 1, until: '2026-12-20T23:59:59.000Z' },
-      }),
-    ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_FAILED });
-    expect(txRunner.runRetryable).not.toHaveBeenCalled();
+      updateService.update(makeUser(), B_1, { resourceId: CAR_B }),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+    await expect(
+      updateService.update(makeUser(), B_1, { withLinked: true, linkedResourceId: DRIVER_1 }),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
   });
 });

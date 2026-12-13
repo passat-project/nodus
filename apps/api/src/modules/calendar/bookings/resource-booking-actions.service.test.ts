@@ -7,6 +7,7 @@ import {
 } from '@nodus/contracts';
 
 import { ResourceBookingActionsService } from './resource-booking-actions.service.js';
+import { ResourceBookingsService } from './resource-bookings.service.js';
 
 /** Константы тестовых идентификаторов. */
 const USER_ID = '00000000-0000-4000-8000-000000000001';
@@ -218,5 +219,28 @@ describe('ResourceBookingActionsService', () => {
       expect.objectContaining({ occurrencesCount: 2 }),
       expect.any(Object),
     );
+  });
+
+  it('ResourceBookingsService.create возвращает VALIDATION_FAILED при 0 вхождений повторения', async () => {
+    const createService = new ResourceBookingsService(
+      bookingsRepo as never,
+      resourcesRepo as never,
+      {} as never,
+      access as never,
+      presenter as never,
+      txRunner as never,
+      events as never,
+      {} as never,
+    );
+    await expect(
+      createService.create(makeUser(), {
+        selection: { mode: 'resource', resourceId: RES_1 },
+        startsAt: '2026-12-19T09:00:00.000Z',
+        endsAt: '2026-12-19T10:00:00.000Z',
+        title: 'Выходной',
+        recurrence: { frequency: 'weekdays', interval: 1, until: '2026-12-20T23:59:59.000Z' },
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_FAILED });
+    expect(txRunner.runRetryable).not.toHaveBeenCalled();
   });
 });

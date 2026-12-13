@@ -63,6 +63,17 @@ export function resolveUpdateStatusAndLinkedAccess(input: {
   const linkedChanged =
     linkedAction.kind === 'create' ||
     (linkedAction.kind === 'update' && linkedAction.resourceId !== activeChild?.resourceId);
+  if (
+    linkedChanged &&
+    item.holderUserId !== input.actor.userId &&
+    !input.targetViewer.canManageResources &&
+    !input.actor.canManageAll
+  ) {
+    throw new DomainException(
+      ErrorCode.FORBIDDEN,
+      'Изменять связанный ресурс в чужом бронировании могут только ответственные за тип ресурса',
+    );
+  }
   const resultLinkedResId =
     linkedAction.kind === 'create' || linkedAction.kind === 'update'
       ? linkedAction.resourceId

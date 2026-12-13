@@ -213,13 +213,15 @@ export function planTargetsSlots(input: {
     }
 
     const resChanged = itemResId !== item.resourceId;
-    if (
-      resChanged &&
-      !input.targetViewer.canBook &&
-      !input.targetViewer.canManageResources &&
-      !input.actor.canManageAll
-    ) {
-      throw new DomainException(ErrorCode.FORBIDDEN, 'Нет прав на перенос брони на этот ресурс');
+    if (resChanged) {
+      const canMoveOwn =
+        input.targetViewer.canBook ||
+        input.targetViewer.canManageResources ||
+        input.actor.canManageAll;
+      const canMoveForeign = input.targetViewer.canManageResources || input.actor.canManageAll;
+      if (!canMoveOwn || (item.holderUserId !== input.actor.userId && !canMoveForeign)) {
+        throw new DomainException(ErrorCode.FORBIDDEN, 'Нет прав на перенос брони на этот ресурс');
+      }
     }
 
     const timeChanged =

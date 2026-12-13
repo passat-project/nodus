@@ -119,17 +119,16 @@ export class ResourceBookingUpdateService {
           throw new DomainException(ErrorCode.NOT_FOUND, 'Тип ресурса не найден или в архиве');
         }
         const targetViewer = this.access.viewerFor(targetType.accessJson, actor);
-        if (
-          explicitResourceId &&
-          explicitResourceId !== initial.resourceId &&
-          !targetViewer.canBook &&
-          !targetViewer.canManageResources &&
-          !actor.canManageAll
-        ) {
-          throw new DomainException(
-            ErrorCode.FORBIDDEN,
-            'Нет прав на перенос брони на этот ресурс',
-          );
+        if (explicitResourceId && explicitResourceId !== initial.resourceId) {
+          const canMoveOwn =
+            targetViewer.canBook || targetViewer.canManageResources || actor.canManageAll;
+          const canMoveForeign = targetViewer.canManageResources || actor.canManageAll;
+          if (!canMoveOwn || (initial.holderUserId !== actor.userId && !canMoveForeign)) {
+            throw new DomainException(
+              ErrorCode.FORBIDDEN,
+              'Нет прав на перенос брони на этот ресурс',
+            );
+          }
         }
 
         const linkedIntent = await resolveUpdateLinkedIntent({
