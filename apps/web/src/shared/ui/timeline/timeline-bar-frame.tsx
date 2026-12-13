@@ -19,6 +19,8 @@ export function TimelineBarFrame({
   leftPct,
   widthPct,
   lane,
+  topPx,
+  heightPx,
   clippedStart,
   clippedEnd,
   openEnded,
@@ -38,6 +40,10 @@ export function TimelineBarFrame({
   leftPct: number;
   widthPct: number;
   lane: number;
+  /** Явное вертикальное смещение полосы в px (для высоких двухстрочных полос ресурсов). */
+  topPx?: number;
+  /** Явная высота полосы в px (по умолчанию однострочная `BAR_HEIGHT`). */
+  heightPx?: number;
   clippedStart: boolean;
   clippedEnd: boolean;
   openEnded: boolean;
@@ -79,8 +85,8 @@ export function TimelineBarFrame({
       style={{
         left: `${leftPct}%`,
         width: `${widthPct}%`,
-        top: barTop(lane),
-        height: BAR_HEIGHT,
+        top: topPx ?? barTop(lane),
+        height: heightPx ?? BAR_HEIGHT,
         ...(openEnded && !clippedEnd
           ? {
               maskImage: 'linear-gradient(to right, #000 calc(100% - min(14px, 40%)), transparent)',

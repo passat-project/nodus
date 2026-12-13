@@ -246,6 +246,11 @@ describe('ResourceTypesService', () => {
       code: ErrorCode.NOT_FOUND,
     });
 
+    repo.findById.mockResolvedValueOnce(makeRow({ code: 'meeting_rooms' }));
+    await expect(service.archive(makeUser(), TYPE_A)).rejects.toMatchObject({
+      code: ErrorCode.RESOURCE_TYPE_IN_USE,
+    });
+
     repo.findById.mockResolvedValueOnce(makeRow());
     repo.hasActiveResources.mockResolvedValueOnce(true);
     await expect(service.archive(makeUser(), TYPE_A)).rejects.toMatchObject({

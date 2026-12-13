@@ -13,11 +13,11 @@ import { cn } from '@nodus/ui/lib/utils';
 import { applyDrag, type DragEdge } from '../../../../shared/ui/timeline/drag-math.js';
 import { clipBar } from '../../../../shared/ui/timeline/timeline-bars.js';
 import {
-  BAR_HEIGHT,
+  RESOURCE_BAR_HEIGHT,
   RESOURCE_COLUMN_CLASS,
   STICKY_CELL_CLASS,
-  barTop,
-  rowHeight,
+  resourceBarTop,
+  resourceRowHeight,
 } from '../../../../shared/ui/timeline/timeline-geometry.js';
 import { DAY_SLOTS, applyTimeDrag } from '../../../../shared/ui/timeline/timeline-hours.js';
 import type { Timeline } from '../../../../shared/ui/timeline/timeline-scale.js';
@@ -98,13 +98,13 @@ export function ResourcesGanttRow({
     <div
       data-resource-row={resource.id}
       className="group/row relative flex border-b border-border/60"
-      style={{ height: rowHeight(laneCount) }}
+      style={{ height: resourceRowHeight(laneCount) }}
     >
       <div
         className={cn(
           RESOURCE_COLUMN_CLASS,
           STICKY_CELL_CLASS,
-          'flex shrink-0 items-center gap-1.5 border-r border-border pr-2 pl-4',
+          'flex shrink-0 items-center justify-between gap-2 border-r border-border py-1 pr-2 pl-4',
         )}
       >
         <span
@@ -117,43 +117,47 @@ export function ResourcesGanttRow({
             type="button"
             onClick={resource.canManage ? () => onEditResource(resource) : undefined}
             className={cn(
-              'relative flex min-w-0 flex-1 items-center gap-1.5 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring',
+              'relative flex min-w-0 flex-1 flex-col justify-center gap-0.5 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring',
               resource.canManage ? 'cursor-pointer' : 'cursor-default',
             )}
           >
-            <span className={cn('size-2 shrink-0 rounded-full', tone.dot)} aria-hidden />
-            <span
-              className={cn(
-                'truncate text-body-sm text-foreground',
-                resource.subtitle ? 'max-w-[70%] shrink-0' : 'min-w-0 flex-1',
-                resource.status === 'maintenance' && 'text-muted-foreground',
-              )}
-            >
-              {resource.name}
-            </span>
-            {resource.subtitle ? (
-              <span className="min-w-0 truncate text-label-sm text-muted-foreground">
-                {resource.subtitle}
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className={cn('size-2 shrink-0 rounded-full', tone.dot)} aria-hidden />
+              <span
+                className={cn(
+                  'min-w-0 truncate text-sm leading-tight font-medium text-foreground',
+                  resource.status === 'maintenance' && 'text-muted-foreground',
+                )}
+              >
+                {resource.name}
               </span>
+              {resource.status === 'maintenance' ? (
+                <span
+                  aria-label={t.statusMaintenance}
+                  className="inline-flex shrink-0 items-center gap-0.5 rounded bg-warning/15 px-1.5 py-0.5 text-[11px] leading-none font-medium text-warning"
+                >
+                  <Wrench className="size-3" />
+                  {t.statusMaintenanceShort}
+                </span>
+              ) : null}
+            </div>
+            {resource.subtitle || resource.quantity > 1 ? (
+              <div className="flex min-w-0 items-center gap-2 pl-3.5 text-xs leading-tight text-muted-foreground">
+                {resource.subtitle ? (
+                  <span className="min-w-0 truncate">{resource.subtitle}</span>
+                ) : null}
+                {resource.quantity > 1 ? (
+                  <span
+                    title={t.availableOf(resource.availableNow, resource.quantity)}
+                    className="shrink-0 font-mono text-[11px] tabular-nums"
+                  >
+                    {t.availableShort(resource.availableNow, resource.quantity)}
+                  </span>
+                ) : null}
+              </div>
             ) : null}
           </button>
         </ResourceHoverCard>
-
-        {resource.status === 'maintenance' ? (
-          <Wrench
-            className="relative size-3.5 shrink-0 text-warning"
-            aria-label={t.statusMaintenance}
-          />
-        ) : null}
-
-        {resource.quantity > 1 ? (
-          <span
-            title={t.availableOf(resource.availableNow, resource.quantity)}
-            className="relative ml-auto shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums"
-          >
-            {t.availableShort(resource.availableNow, resource.quantity)}
-          </span>
-        ) : null}
 
         {resource.canManage ? (
           <DropdownMenu>
@@ -163,9 +167,9 @@ export function ResourcesGanttRow({
                 variant="ghost"
                 size="icon-sm"
                 aria-label={ui.common.rowMenu}
-                className="relative h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100"
+                className="relative shrink-0 opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100"
               >
-                <MoreHorizontal className="size-3.5" />
+                <MoreHorizontal className="size-4" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-auto min-w-48">
@@ -222,14 +226,14 @@ export function ResourcesGanttRow({
                 ? {
                     left: `${(Math.min(selection.fromSlot, selection.toSlot) / DAY_SLOTS) * 100}%`,
                     width: `${((Math.abs(selection.toSlot - selection.fromSlot) + 1) / DAY_SLOTS) * 100}%`,
-                    top: barTop(0),
-                    height: BAR_HEIGHT,
+                    top: resourceBarTop(0),
+                    height: RESOURCE_BAR_HEIGHT,
                   }
                 : {
                     left: `${(Math.min(selection.fromIndex, selection.toIndex) / timeline.dayCount) * 100}%`,
                     width: `${((Math.abs(selection.toIndex - selection.fromIndex) + 1) / timeline.dayCount) * 100}%`,
-                    top: barTop(0),
-                    height: BAR_HEIGHT,
+                    top: resourceBarTop(0),
+                    height: RESOURCE_BAR_HEIGHT,
                   }
             }
           >

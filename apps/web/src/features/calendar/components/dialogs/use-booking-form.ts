@@ -26,6 +26,8 @@ import {
   resolveBookingFallbackOption,
   resolveTypeIdForSelection,
   selectionFromKey,
+  sortAvailableResources,
+  sortBookableTypes,
   type BookingDialogPrefill,
   type BookingFormDraft,
 } from './booking-form-draft.js';
@@ -62,15 +64,10 @@ export function useBookingForm({
   const updateBooking = useUpdateResourceBooking();
   const { mutate: runCheckAvail } = useCheckResourceAvailability();
 
-  const bookableTypes = useMemo(
-    () => types.filter((item) => item.archivedAt === null && item.viewer.canBook),
-    [types],
-  );
+  // Системная группа «Переговорные» всегда первая, поэтому по умолчанию выбирается первая переговорная.
+  const bookableTypes = useMemo(() => sortBookableTypes(types), [types]);
   const availableResources = useMemo(
-    () =>
-      resources.filter(
-        (r) => r.status === 'available' && bookableTypes.some((type) => type.id === r.typeId),
-      ),
+    () => sortAvailableResources(resources, bookableTypes),
     [resources, bookableTypes],
   );
   const availableRef = useRef(availableResources);

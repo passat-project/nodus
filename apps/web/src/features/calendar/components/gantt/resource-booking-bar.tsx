@@ -6,12 +6,20 @@ import { cn } from '@nodus/ui/lib/utils';
 import { withoutPatronymic } from '../../../../shared/lib/format.js';
 import type { DragEdge } from '../../../../shared/ui/timeline/drag-math.js';
 import { TimelineBarFrame } from '../../../../shared/ui/timeline/timeline-bar-frame.js';
+import {
+  RESOURCE_BAR_HEIGHT,
+  resourceBarTop,
+} from '../../../../shared/ui/timeline/timeline-geometry.js';
 import { DAY_HOURS, hourOf, rawHourOf } from '../../../../shared/ui/timeline/timeline-hours.js';
 import type { TimelineScale } from '../../../../shared/ui/timeline/timeline-scale.js';
-import type { ResourceRowBar } from '../../lib/booking-timeline.js';
+import { formatBookingBarPeriod, type ResourceRowBar } from '../../lib/booking-timeline.js';
 import { resourceToneOf } from '../../lib/resource-visual.js';
 
-/** Полоса бронирования ресурса на диаграмме Ганта (#470, §4c). */
+/**
+ * Двухстрочная высокая полоса бронирования ресурса на диаграмме Ганта (#470):
+ * - 1-я строка: название брони (или «Занято» при `detailsHidden`) + сотрудник;
+ * - 2-я строка: дата и время бронирования (моноширинный `tabular-nums`).
+ */
 export function ResourceBookingBar({
   item,
   typeColor,
@@ -53,24 +61,28 @@ export function ResourceBookingBar({
   const leftPct = isDay ? dayLeftPct : (bar.startIndex / dayCount) * 100;
   const widthPct = isDay ? dayWidthPct : ((bar.endIndex - bar.startIndex + 1) / dayCount) * 100;
 
+  const titleText = isHidden
+    ? ui.calendar.resources.hiddenBarTitle
+    : (booking.title ?? ui.calendar.bookingCard.title);
   const holderShort = withoutPatronymic(booking.holder.displayName);
-  const label = isHidden
-    ? `${ui.calendar.resources.hiddenBarTitle} · ${holderShort}`
-    : `${booking.title ?? ui.calendar.bookingCard.title} · ${holderShort}`;
+  const period = formatBookingBarPeriod(booking.startsAt, booking.endsAt);
+  const fullTooltip = `${titleText} · ${holderShort} · ${period.full}`;
 
   return (
     <TimelineBarFrame
       leftPct={leftPct}
       widthPct={widthPct}
       lane={lane}
+      topPx={resourceBarTop(lane)}
+      heightPx={RESOURCE_BAR_HEIGHT}
       clippedStart={clippedStart}
       clippedEnd={clippedEnd}
       openEnded={bar.openEnded}
       dragging={dragging}
       canDragStart={Boolean(onDragStart) && !bar.clippedStart}
       canDragEnd={Boolean(onDragStart) && !bar.clippedEnd && !bar.openEnded}
-      ariaLabel={label}
-      title={label}
+      ariaLabel={fullTooltip}
+      title={fullTooltip}
       dataAttr={{ 'data-resource-booking-bar': booking.id }}
       style={
         isHidden
@@ -88,16 +100,26 @@ export function ResourceBookingBar({
       onClick={() => onOpen(booking.id)}
       onDragStart={onDragStart}
     >
-      <span
+      <div
         className={cn(
-          'flex h-full min-w-0 items-center gap-1 px-1.5',
+          'flex h-full min-w-0 flex-col justify-center gap-0.5 px-2',
           clippedStart && 'pl-3.5',
           clippedEnd && !bar.openEnded && 'pr-3.5',
         )}
       >
-        {isHidden ? <Lock className="size-3 shrink-0 opacity-75" aria-hidden /> : null}
-        <span className="min-w-0 truncate text-[11px] font-medium leading-none">{label}</span>
-      </span>
+        <div className="flex min-w-0 items-center gap-1">
+          {isHidden ? <Lock className="size-3 shrink-0 opacity-75" aria-hidden /> : null}
+          <span className="min-w-0 truncate text-xs leading-tight font-medium">{titleText}</span>
+          <span className="hidden shrink-0 text-[11px] leading-tight whitespace-nowrap opacity-85 @min-[9rem]:inline">
+            {'· '}
+            {holderShort}
+          </span>
+        </div>
+        <div className="flex min-w-0 items-center gap-1 font-mono text-[11px] leading-tight tabular-nums opacity-75">
+          <span className="hidden min-w-0 truncate @min-[10rem]:inline">{period.full}</span>
+          <span className="min-w-0 truncate @min-[10rem]:hidden">{period.compact}</span>
+        </div>
+      </div>
     </TimelineBarFrame>
   );
 }

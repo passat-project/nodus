@@ -63,7 +63,11 @@ export class ResourcesMockStore {
   listTypes(actor: MockActor, includeArchived = false): ResourceType[] {
     return this.state.types
       .filter((t) => includeArchived || t.archivedAt === null)
-      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .sort((a, b) => {
+        if (a.code === 'meeting_rooms' && b.code !== 'meeting_rooms') return -1;
+        if (b.code === 'meeting_rooms' && a.code !== 'meeting_rooms') return 1;
+        return a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'ru');
+      })
       .map((t) => ({
         ...t,
         resourcesCount: this.state.resources.filter(
@@ -149,6 +153,13 @@ export class ResourcesMockStore {
   archiveType(actor: MockActor, id: string): ResourceType {
     const type = this.state.types.find((t) => t.id === id);
     if (!type) throw new MockResourceError(404, ErrorCode.NOT_FOUND, 'Тип ресурса не найден');
+    if (type.code === 'meeting_rooms') {
+      throw new MockResourceError(
+        409,
+        ErrorCode.RESOURCE_TYPE_IN_USE,
+        'Системный тип «Переговорные» нельзя перенести в архив',
+      );
+    }
     if (this.state.resources.some((r) => r.typeId === id && r.status !== 'archived')) {
       throw new MockResourceError(409, ErrorCode.RESOURCE_TYPE_IN_USE, 'У типа есть ресурсы');
     }

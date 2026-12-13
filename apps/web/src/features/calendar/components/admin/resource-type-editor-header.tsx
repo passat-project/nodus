@@ -75,19 +75,26 @@ export function ResourceTypeEditorHeader({
             </Button>
           ) : (
             <>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button type="button" variant="ghost" size="icon" aria-label={ui.common.rowMenu}>
-                    <MoreHorizontal className="size-4" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-auto min-w-48">
-                  <DropdownMenuItem onClick={onArchive}>
-                    <Archive className="size-4" />
-                    <span>{t.archiveType}</span>
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              {activeType.code !== 'meeting_rooms' ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label={ui.common.rowMenu}
+                    >
+                      <MoreHorizontal className="size-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-auto min-w-48">
+                    <DropdownMenuItem onClick={onArchive}>
+                      <Archive className="size-4" />
+                      <span>{t.archiveType}</span>
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : null}
               <Button type="button" size="default" disabled={!canSave || isSaving} onClick={onSave}>
                 {ui.common.save}
               </Button>

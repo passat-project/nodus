@@ -1,5 +1,6 @@
 import {
   DEFAULT_CALENDAR_TIMEZONE,
+  ui,
   type Resource,
   type ResourceBooking,
   type ResourceType,
@@ -82,6 +83,40 @@ export function isSingleMinskDayBooking(startsAt: string, endsAt: string | null)
   return isoToMinskParts(startsAt).date === isoToMinskParts(endsAt).date;
 }
 
+/** Короткий форматтер даты («13 дек») в часовом поясе компании. */
+const shortDateFmt = new Intl.DateTimeFormat('ru-RU', {
+  timeZone: DEFAULT_CALENDAR_TIMEZONE,
+  day: 'numeric',
+  month: 'short',
+});
+
+/** Форматирует дату и время для нижней строки двухстрочной полосы бронирования (#470). */
+export function formatBookingBarPeriod(
+  startsAt: string,
+  endsAt: string | null,
+): { compact: string; full: string } {
+  const start = isoToMinskParts(startsAt);
+  const startDay = shortDateFmt.format(new Date(startsAt)).replace('.', '');
+  if (endsAt === null) {
+    return {
+      compact: `с ${startDay}`,
+      full: `с ${startDay}, ${start.time} · ${ui.calendar.resources.openEndedBadge}`,
+    };
+  }
+  const end = isoToMinskParts(endsAt);
+  if (start.date === end.date) {
+    return {
+      compact: `${start.time}–${end.time}`,
+      full: `${startDay}, ${start.time}–${end.time}`,
+    };
+  }
+  const endDay = shortDateFmt.format(new Date(endsAt)).replace('.', '');
+  return {
+    compact: `${startDay}–${endDay}`,
+    full: `${startDay} ${start.time} – ${endDay} ${end.time}`,
+  };
+}
+
 /**
  * Раскладывает типы, ресурсы и бронирования по группам и дорожкам Ганта (#470):
  * - учитывает `quantity > 1` (дорожки по `slotIndex` либо жадная раскладка `assignLanes`);
@@ -104,9 +139,15 @@ export function buildResourceTimelineGroups(input: {
     else bookingsByResource.set(booking.resourceId, [booking]);
   }
 
-  const types = input.selectedTypeId
-    ? input.types.filter((t) => t.id === input.selectedTypeId)
-    : input.types;
+  const types = (
+    input.selectedTypeId
+      ? input.types.filter((t) => t.id === input.selectedTypeId)
+      : [...input.types]
+  ).sort((a, b) => {
+    if (a.code === 'meeting_rooms' && b.code !== 'meeting_rooms') return -1;
+    if (b.code === 'meeting_rooms' && a.code !== 'meeting_rooms') return 1;
+    return a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'ru');
+  });
 
   const groups: ResourceTimelineGroup[] = [];
   for (const type of types) {

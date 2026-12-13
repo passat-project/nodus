@@ -16,7 +16,7 @@ import {
   RESOURCE_COLUMN_CLASS,
   RESOURCE_TRACK_OFFSET_CLASS,
   STICKY_CELL_CLASS,
-  rowHeight,
+  resourceRowHeight,
 } from '../../../../shared/ui/timeline/timeline-geometry.js';
 import { TimelineHeader } from '../../../../shared/ui/timeline/timeline-header.js';
 import { TimelinePeriodPicker } from '../../../../shared/ui/timeline/timeline-period-picker.js';
@@ -173,7 +173,7 @@ export function ResourcesGantt({
                 <div
                   key={idx}
                   className="relative flex items-center border-b border-border/60 pl-4"
-                  style={{ height: rowHeight(1) }}
+                  style={{ height: resourceRowHeight(1) }}
                 >
                   <Skeleton className="h-3.5 w-40" />
                 </div>

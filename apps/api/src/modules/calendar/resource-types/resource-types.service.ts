@@ -73,8 +73,13 @@ export class ResourceTypesService {
       this.repo.countActiveResourcesByType(),
       this.access.resolveActor(user),
     ]);
+    const sorted = [...rows].sort((a, b) => {
+      if (a.code === 'meeting_rooms' && b.code !== 'meeting_rooms') return -1;
+      if (b.code === 'meeting_rooms' && a.code !== 'meeting_rooms') return 1;
+      return a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'ru');
+    });
     return {
-      items: rows.map((row) => this.toDto(row, counts.get(row.id) ?? 0, actor)),
+      items: sorted.map((row) => this.toDto(row, counts.get(row.id) ?? 0, actor)),
     };
   }
 
@@ -221,6 +226,12 @@ export class ResourceTypesService {
     const updated = await this.txRunner.run(async (tx) => {
       const existing = await this.repo.findById(id, tx);
       if (!existing) throw new DomainException(ErrorCode.NOT_FOUND, 'Тип ресурса не найден');
+      if (existing.code === 'meeting_rooms') {
+        throw new DomainException(
+          ErrorCode.RESOURCE_TYPE_IN_USE,
+          'Системный тип «Переговорные» нельзя перенести в архив',
+        );
+      }
       if (await this.repo.hasActiveResources(id, tx)) {
         throw new DomainException(
           ErrorCode.RESOURCE_TYPE_IN_USE,

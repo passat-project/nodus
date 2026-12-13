@@ -125,6 +125,33 @@ export function selectionFromKey(selectionKey: string) {
     : { mode: 'resource' as const, resourceId: selectionKey };
 }
 
+/** Сортирует доступные для бронирования типы: системная группа «Переговорные» всегда первая. */
+export function sortBookableTypes(types: readonly ResourceType[]): ResourceType[] {
+  return types
+    .filter((item) => item.archivedAt === null && item.viewer.canBook)
+    .sort((a, b) => {
+      if (a.code === 'meeting_rooms' && b.code !== 'meeting_rooms') return -1;
+      if (b.code === 'meeting_rooms' && a.code !== 'meeting_rooms') return 1;
+      return a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'ru');
+    });
+}
+
+/** Сортирует доступные ресурсы строго по порядку типов (`meeting_rooms` первым), затем по `sortOrder` и имени. */
+export function sortAvailableResources(
+  resources: readonly Resource[],
+  bookableTypes: readonly ResourceType[],
+): Resource[] {
+  const typeOrder = new Map(bookableTypes.map((type, idx) => [type.id, idx]));
+  return resources
+    .filter((r) => r.status === 'available' && typeOrder.has(r.typeId))
+    .sort((a, b) => {
+      const orderDiff = (typeOrder.get(a.typeId) ?? 999) - (typeOrder.get(b.typeId) ?? 999);
+      return orderDiff !== 0
+        ? orderDiff
+        : a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'ru');
+    });
+}
+
 /** Запасная опция ресурса для `Select` при редактировании брони (если ресурс на ТО или без `canBook`). */
 export function resolveBookingFallbackOption(
   booking: ResourceBooking | null,

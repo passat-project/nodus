@@ -180,18 +180,22 @@ describe('ResourceTypesTab (Автоматизация → Ресурсы)', () 
     fireEvent.click(screen.getAllByLabelText(ui.common.remove)[0]!);
   });
 
-  it('архивирует живой тип, раскрывает архив и восстанавливает архивный тип', async () => {
+  it('защищает системный тип Переговорные, архивирует обычный тип и восстанавливает из архива', async () => {
     const types = makeTypesFixture();
     mockUseTypes.mockReturnValue({ data: types, isLoading: false });
-    mockArchive.mockResolvedValue(types[0]);
+    mockArchive.mockResolvedValue(types[1]);
     mockRestore.mockResolvedValue(types.at(-1));
 
     render(<ResourceTypesTab />);
 
-    // Архивация через меню действий.
+    // У системного типа «Переговорные» меню архивации скрыто.
+    expect(screen.queryByRole('button', { name: ui.common.rowMenu })).toBeNull();
+
+    // Переключаемся на «Автомобили» и архивируем через меню действий.
+    fireEvent.click(screen.getByRole('button', { name: /Автомобили/ }));
     fireEvent.pointerDown(screen.getByRole('button', { name: ui.common.rowMenu }));
     fireEvent.click(await screen.findByText(t.archiveType));
-    await waitFor(() => expect(mockArchive).toHaveBeenCalledWith(types[0]!.id));
+    await waitFor(() => expect(mockArchive).toHaveBeenCalledWith(types[1]!.id));
 
     // Раскрытие группы архива и выбор архивного типа.
     fireEvent.click(screen.getByRole('button', { name: new RegExp(t.archiveGroup) }));

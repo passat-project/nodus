@@ -31,6 +31,27 @@ export function barTop(lane: number): number {
   return ROW_PADDING + lane * LANE_HEIGHT + (LANE_HEIGHT - BAR_HEIGHT) / 2;
 }
 
+/** Высота двухстрочной дорожки на диаграмме Ганта ресурсов (#470). */
+export const RESOURCE_LANE_HEIGHT = uiPx(42);
+/** Высота двухстрочной полосы бронирования ресурса (название + сотрудник / дата и время). */
+export const RESOURCE_BAR_HEIGHT = uiPx(36);
+/** Поле строки ресурса сверху и снизу. */
+export const RESOURCE_ROW_PADDING = uiPx(3);
+
+/** Высота строки ресурса с `laneCount` двухстрочными дорожками (1 дорожка = 48px). */
+export function resourceRowHeight(laneCount: number): number {
+  return Math.max(1, laneCount) * RESOURCE_LANE_HEIGHT + RESOURCE_ROW_PADDING * 2;
+}
+
+/** Верх двухстрочной полосы бронирования на дорожке `lane`. */
+export function resourceBarTop(lane: number): number {
+  return (
+    RESOURCE_ROW_PADDING +
+    lane * RESOURCE_LANE_HEIGHT +
+    (RESOURCE_LANE_HEIGHT - RESOURCE_BAR_HEIGHT) / 2
+  );
+}
+
 /** Допустимые ширины липкой левой колонки (литералы для сборки Tailwind). */
 export type TimelineColumnWidth = 'w-56' | 'w-64';
 
