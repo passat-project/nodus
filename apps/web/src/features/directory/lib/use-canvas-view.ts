@@ -2,9 +2,20 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 
 import { INITIAL_VIEW, panBy, wheelZoomAt, type CanvasView } from './canvas-view.js';
 
-/** Элементы, с которых НЕ начинается панорама: клик по карточке/кнопке — их
- *  собственное действие, полотно едет только с пустого места. */
-const PAN_EXCLUDE = '[data-tree-node],button,a,input,textarea,select,label';
+/** Порог сдвига (экранные px), после которого нажатие на карточке переходит в панораму (#1483). */
+const CARD_PAN_THRESHOLD_PX = 5;
+
+/** Контролы внутри или вне карточки, которые никогда не начинают панораму полотна. */
+const ALWAYS_EXCLUDE = '[data-drag-handle],[data-plus],a,input,textarea,select,label';
+
+/** Проверяет, принадлежит ли цель интерактивному контролу, с которого панорама запрещена. */
+function isPanExcluded(target: HTMLElement | null): boolean {
+  if (!target) return false;
+  if (target.closest(ALWAYS_EXCLUDE)) return true;
+  // Кнопки управления вне карточек («Найти меня», масштаб) — собственные контролы.
+  if (target.closest('button') && !target.closest('[data-tree-node]')) return true;
+  return false;
+}
 
 /**
  * Снять фокус с полей ВНЕ канваса (поиск структуры в шапке): жест по полотну —
@@ -19,11 +30,10 @@ function blurOutside(viewport: HTMLElement): void {
 }
 
 /**
- * Жесты канваса структуры (#768, вердикт 13.11.2026): Ctrl/⌘+колесо — зум к
- * курсору (пинч тачпада = ctrl+wheel), колесо без Ctrl — панорама, зажатая ЛКМ
- * по пустому месту — перетаскивание полотна. Слушатель колеса вешается
- * НЕпассивно (в React-пропе preventDefault не работает — gotcha фронтенда),
- * панорама — pointer capture на вьюпорте.
+ * Жесты канваса структуры (#768, #1483): Ctrl/⌘+колесо — зум к курсору (пинч
+ * тачпада = ctrl+wheel), колесо без Ctrl — панорама, зажатая ЛКМ по пустому месту
+ * или по карточке (после сдвига > 5 px, чтобы обычный клик выбирал отдел, а ручка
+ * `⋮⋮` оставалась за drag-and-drop) — перетаскивание полотна.
  */
 export function useCanvasView(viewportRef: RefObject<HTMLDivElement | null>) {
   const [view, setView] = useState<CanvasView>(INITIAL_VIEW);
@@ -33,7 +43,10 @@ export function useCanvasView(viewportRef: RefObject<HTMLDivElement | null>) {
     startX: number;
     startY: number;
     view: CanvasView;
+    active: boolean;
   } | null>(null);
+  /** Подавляет ложный click по карточке сразу после завершения её панорамирования. */
+  const suppressClickRef = useRef(false);
   const viewRef = useRef(view);
   useEffect(() => {
     viewRef.current = view;
@@ -67,7 +80,24 @@ export function useCanvasView(viewportRef: RefObject<HTMLDivElement | null>) {
     // body. Без этой проверки pointerdown на пункте меню начинал панораму и
     // забирал pointer capture: пункт не получал click, полотно ехало (#768).
     if (target && !event.currentTarget.contains(target)) return;
-    if (target?.closest(PAN_EXCLUDE)) return;
+    if (isPanExcluded(target)) return;
+
+    const startedOnCard = Boolean(target?.closest('[data-tree-node]'));
+    suppressClickRef.current = false;
+
+    if (startedOnCard) {
+      // На карточке панорама включается только после порога CARD_PAN_THRESHOLD_PX,
+      // чтобы обычный короткий клик выбирал/раскрывал отдел без помех (#1483).
+      drag.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        view: viewRef.current,
+        active: false,
+      };
+      return;
+    }
+
     // Работа с полотном снимает фокус с полей шапки (поиск структуры): ниже
     // preventDefault оставляет фокус там, где он был, и поле висело «активным»
     // после клика/панорамы по канвасу (вердикт 17.11.2026).
@@ -79,6 +109,7 @@ export function useCanvasView(viewportRef: RefObject<HTMLDivElement | null>) {
       startX: event.clientX,
       startY: event.clientY,
       view: viewRef.current,
+      active: true,
     };
     event.currentTarget.setPointerCapture?.(event.pointerId);
     setPanning(true);
@@ -87,16 +118,46 @@ export function useCanvasView(viewportRef: RefObject<HTMLDivElement | null>) {
   const onPointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     const state = drag.current;
     if (!state || state.pointerId !== event.pointerId) return;
-    setView(panBy(state.view, event.clientX - state.startX, event.clientY - state.startY));
+    const dx = event.clientX - state.startX;
+    const dy = event.clientY - state.startY;
+    if (!state.active) {
+      if (Math.hypot(dx, dy) < CARD_PAN_THRESHOLD_PX) return;
+      state.active = true;
+      suppressClickRef.current = true;
+      blurOutside(event.currentTarget);
+      try {
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+      } catch {
+        // Синтетические события в jsdom без активного pointerId.
+      }
+      setPanning(true);
+    }
+    setView(panBy(state.view, dx, dy));
   }, []);
 
   const endPan = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    if (drag.current?.pointerId !== event.pointerId) return;
+    const state = drag.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    const wasActive = state.active;
     drag.current = null;
-    setPanning(false);
-    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-      event.currentTarget.releasePointerCapture?.(event.pointerId);
+    if (wasActive) {
+      setPanning(false);
+      if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+        event.currentTarget.releasePointerCapture?.(event.pointerId);
+      }
+      // Сбрасываем флаг подавления click после текущей очереди событий, если
+      // браузер не сгенерировал синтетический click после pointer capture.
+      window.setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 0);
     }
+  }, []);
+
+  const onClickCapture = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    if (!suppressClickRef.current) return;
+    suppressClickRef.current = false;
+    event.preventDefault();
+    event.stopPropagation();
   }, []);
 
   return {
@@ -108,6 +169,7 @@ export function useCanvasView(viewportRef: RefObject<HTMLDivElement | null>) {
       onPointerMove,
       onPointerUp: endPan,
       onPointerCancel: endPan,
+      onClickCapture,
     },
   };
 }

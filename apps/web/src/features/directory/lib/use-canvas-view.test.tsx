@@ -6,8 +6,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import { useCanvasView } from './use-canvas-view.js';
 
-/** Жесты канваса структуры (#768): Ctrl+колесо — зум, колесо — панорама,
- *  зажатая ЛКМ по пустому месту — перетаскивание. */
+/** Жесты канваса структуры (#768, #1483): Ctrl+колесо — зум, колесо — панорама,
+ *  зажатая ЛКМ по пустому месту или по карточке (после порога > 5 px) — панорама. */
 
 function Probe() {
   const ref = useRef<HTMLDivElement>(null);
@@ -51,7 +51,7 @@ describe('useCanvasView (#768)', () => {
     expect(canvas.dataset.y).toBe('-30');
   });
 
-  it('ЛКМ по пустому месту перемещает полотно, клик по карточке — нет', () => {
+  it('ЛКМ по пустому месту и перетаскивание за карточку (> 5 px) двигают полотно, а короткий клик и ручка drag — нет', () => {
     render(<Probe />);
     const canvas = screen.getByTestId('canvas');
 
@@ -61,13 +61,38 @@ describe('useCanvasView (#768)', () => {
     expect(canvas.dataset.x).toBe('50');
     expect(canvas.dataset.y).toBe('30');
 
-    // Карточка дерева — не зона панорамы (клик остаётся её собственным действием).
+    // Короткий клик (< 5 px) по карточке не двигает полотно и не гасит click.
     const card = document.createElement('button');
     card.setAttribute('data-tree-node', 'x');
+    let cardClicks = 0;
+    card.addEventListener('click', () => {
+      cardClicks += 1;
+    });
     canvas.append(card);
-    fireEvent.pointerDown(card, { button: 0, pointerId: 2, clientX: 0, clientY: 0 });
-    fireEvent.pointerMove(canvas, { pointerId: 2, clientX: 100, clientY: 100 });
+    fireEvent.pointerDown(card, { button: 0, pointerId: 2, clientX: 10, clientY: 10 });
+    fireEvent.pointerMove(canvas, { pointerId: 2, clientX: 12, clientY: 11 });
+    fireEvent.pointerUp(canvas, { pointerId: 2, clientX: 12, clientY: 11 });
+    fireEvent.click(card);
     expect(canvas.dataset.x).toBe('50');
+    expect(cardClicks).toBe(1);
+
+    // Потянули за карточку дальше 5 px — полотно едет, а случайный click по карточке подавляется.
+    fireEvent.pointerDown(card, { button: 0, pointerId: 6, clientX: 10, clientY: 10 });
+    fireEvent.pointerMove(canvas, { pointerId: 6, clientX: 110, clientY: 60 });
+    fireEvent.pointerUp(canvas, { pointerId: 6, clientX: 110, clientY: 60 });
+    fireEvent.click(card);
+    expect(canvas.dataset.x).toBe('150');
+    expect(canvas.dataset.y).toBe('80');
+    expect(cardClicks).toBe(1);
+
+    // Ручка перетаскивания карточки [data-drag-handle] не запускает панораму полотна.
+    const handle = document.createElement('button');
+    handle.setAttribute('data-drag-handle', 'x');
+    card.append(handle);
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 7, clientX: 0, clientY: 0 });
+    fireEvent.pointerMove(canvas, { pointerId: 7, clientX: 100, clientY: 100 });
+    fireEvent.pointerUp(canvas, { pointerId: 7, clientX: 100, clientY: 100 });
+    expect(canvas.dataset.x).toBe('150');
   });
 
   it('портал (меню «⋯» панели) не начинает панораму и не забирает клик', () => {

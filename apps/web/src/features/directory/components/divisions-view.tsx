@@ -197,7 +197,7 @@ export function DivisionsView({
         // и фокус на кнопке карточки авто-скроллит полотно при росте ветки —
         // «экран уезжает» на половину прибавки (репро #768, 15.11.2026).
         'relative h-full touch-none overflow-clip select-none',
-        panning ? 'cursor-grabbing' : 'cursor-grab',
+        panning ? 'cursor-grabbing [&_*]:cursor-grabbing' : 'cursor-grab',
       )}
       onDragStart={(event) => event.preventDefault()}
       {...handlers}
