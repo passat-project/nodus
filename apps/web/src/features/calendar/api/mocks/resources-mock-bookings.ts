@@ -76,7 +76,7 @@ export function presentMockBooking(
       canCancel: !isChild && isActive && canSee,
       canDecide:
         !isChild && b.status === 'pending' && (actor.canManageAll || res?.ownerUserId === actor.id),
-      canReturn: !isChild && b.status === 'confirmed' && started && canSee,
+      canReturn: !isChild && b.status === 'confirmed' && b.endsAt === null && started && canSee,
     },
   };
 }

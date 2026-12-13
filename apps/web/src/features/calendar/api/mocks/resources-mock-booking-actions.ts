@@ -167,7 +167,7 @@ export function returnMockBooking(
 ): ResourceBooking {
   const b = state.bookings.find((x) => x.id === id);
   if (!b) throw new MockResourceError(404, ErrorCode.NOT_FOUND, 'Бронь не найдена');
-  if (b.status !== 'confirmed' || Date.parse(b.startsAt) > Date.now()) {
+  if (b.status !== 'confirmed' || b.endsAt !== null || Date.parse(b.startsAt) > Date.now()) {
     throw new MockResourceError(409, ErrorCode.RESOURCE_BOOKING_INVALID_STATE, 'Нельзя вернуть');
   }
   const now = new Date();

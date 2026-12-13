@@ -8,21 +8,17 @@ import {
   SelectValue,
 } from '@nodus/ui/components/select';
 import { Textarea } from '@nodus/ui/components/textarea';
-import { cn } from '@nodus/ui/lib/utils';
 
 import { DateTimePicker } from '../../../../shared/ui/date-time-picker.js';
+import { PanelField } from '../../../../shared/ui/panel/panel-kit.js';
 import { PeoplePicker } from '../../../../shared/ui/people-picker.js';
-import { RESOURCE_TONES } from '../../lib/resource-visual.js';
 
-const COLOR_INHERIT = '__inherit__';
-
-/** Значения формы паспорта ресурса. */
+/** Значения формы паспорта ресурса (цвет всегда наследуется от типа ресурса). */
 export interface ResourcePassportValues {
   typeId: string;
   name: string;
   subtitle: string;
   description: string;
-  color: string | null;
   quantity: number;
   ownerUserId: string | null;
   status: 'available' | 'maintenance';
@@ -49,8 +45,7 @@ export function ResourcePassportFields({
   const t = ui.calendar.resourceDialog;
   return (
     <div className="flex flex-col gap-3.5">
-      <div className="flex flex-col gap-1.5">
-        <label className="text-sm font-medium text-foreground">{t.typeLabel}</label>
+      <PanelField label={t.typeLabel}>
         <Select
           value={values.typeId}
           disabled={isEdit}
@@ -67,10 +62,9 @@ export function ResourcePassportFields({
             ))}
           </SelectContent>
         </Select>
-      </div>
+      </PanelField>
 
-      <div className="flex flex-col gap-1.5">
-        <label className="text-sm font-medium text-foreground">{t.nameLabel}</label>
+      <PanelField label={t.nameLabel}>
         <Input
           value={values.name}
           onChange={(e) => onChange({ name: e.target.value })}
@@ -78,71 +72,42 @@ export function ResourcePassportFields({
           className="h-8 shrink-0"
           autoFocus
         />
-      </div>
+      </PanelField>
 
-      <div className="flex flex-col gap-1.5">
-        <label className="text-sm font-medium text-foreground">{t.subtitleLabel}</label>
+      <PanelField label={t.subtitleLabel}>
         <Input
           value={values.subtitle}
           onChange={(e) => onChange({ subtitle: e.target.value })}
           placeholder={t.subtitlePlaceholder}
           className="h-8 shrink-0"
         />
-      </div>
+      </PanelField>
 
-      <div className="flex flex-col gap-1.5">
-        <label className="text-sm font-medium text-foreground">{t.descriptionLabel}</label>
+      <PanelField label={t.descriptionLabel}>
         <Textarea
           value={values.description}
           onChange={(e) => onChange({ description: e.target.value })}
           placeholder={t.descriptionPlaceholder}
           rows={2}
         />
-      </div>
+      </PanelField>
 
-      <div className="grid grid-cols-2 gap-3">
-        <div className="flex flex-col gap-1.5">
-          <label className="text-sm font-medium text-foreground">{t.colorLabel}</label>
-          <Select
-            value={values.color ?? COLOR_INHERIT}
-            onValueChange={(v) => onChange({ color: v === COLOR_INHERIT ? null : v })}
-          >
-            <SelectTrigger className="h-8 w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent position="popper">
-              <SelectItem value={COLOR_INHERIT}>{t.colorInherit}</SelectItem>
-              {RESOURCE_TONES.map((tone) => (
-                <SelectItem key={tone.key} value={tone.key}>
-                  <span className="inline-flex items-center gap-2">
-                    <span className={cn('size-2.5 rounded-full', tone.dot)} />
-                    <span>{tone.label}</span>
-                  </span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+      {allowQuantityPool ? (
+        <PanelField label={t.quantityLabel}>
+          <Input
+            type="number"
+            min={1}
+            max={50}
+            value={values.quantity}
+            onChange={(e) =>
+              onChange({ quantity: Math.min(50, Math.max(1, Number(e.target.value) || 1)) })
+            }
+            className="h-8 shrink-0 font-mono tabular-nums"
+          />
+        </PanelField>
+      ) : null}
 
-        {allowQuantityPool ? (
-          <div className="flex flex-col gap-1.5">
-            <label className="text-sm font-medium text-foreground">{t.quantityLabel}</label>
-            <Input
-              type="number"
-              min={1}
-              max={50}
-              value={values.quantity}
-              onChange={(e) =>
-                onChange({ quantity: Math.min(50, Math.max(1, Number(e.target.value) || 1)) })
-              }
-              className="h-8 shrink-0 font-mono tabular-nums"
-            />
-          </div>
-        ) : null}
-      </div>
-
-      <div className="flex flex-col gap-1.5">
-        <label className="text-sm font-medium text-foreground">{t.ownerLabel}</label>
+      <PanelField label={t.ownerLabel}>
         <PeoplePicker
           selectedIds={values.ownerUserId ? [values.ownerUserId] : []}
           ariaLabel={t.ownerLabel}
@@ -157,10 +122,9 @@ export function ResourcePassportFields({
             </span>
           </button>
         </PeoplePicker>
-      </div>
+      </PanelField>
 
-      <div className="flex flex-col gap-1.5">
-        <label className="text-sm font-medium text-foreground">{t.statusLabel}</label>
+      <PanelField label={t.statusLabel}>
         <Select
           value={values.status}
           onValueChange={(v) => onChange({ status: v as 'available' | 'maintenance' })}
@@ -173,7 +137,7 @@ export function ResourcePassportFields({
             <SelectItem value="maintenance">{ui.calendar.resources.statusMaintenance}</SelectItem>
           </SelectContent>
         </Select>
-      </div>
+      </PanelField>
 
       {values.status === 'maintenance' ? (
         <div className="flex flex-col gap-3 rounded-lg bg-warning/10 p-3">

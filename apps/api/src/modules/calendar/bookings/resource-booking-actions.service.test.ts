@@ -144,25 +144,25 @@ describe('ResourceBookingActionsService', () => {
     );
   });
 
-  it('returnBooking возвращает активную бронь или бросает 403/409 для будущей и завершившейся', async () => {
-    bookingsRepo.findById.mockResolvedValue(makeBooking());
+  it('returnBooking возвращает только активную бессрочную выдачу и бросает 403/409 для срочных/будущих', async () => {
+    bookingsRepo.findById.mockResolvedValue(makeBooking({ endsAt: null }));
     access.canManageBooking.mockReturnValueOnce(false);
     await expect(service.returnBooking(makeUser(), BOOKING_ID)).rejects.toMatchObject({
       code: ErrorCode.FORBIDDEN,
     });
 
     bookingsRepo.findById.mockResolvedValue(
-      makeBooking({ startsAt: new Date(Date.now() + 600_000) }),
+      makeBooking({ startsAt: new Date(Date.now() + 600_000), endsAt: null }),
     );
     await expect(service.returnBooking(makeUser(), BOOKING_ID)).rejects.toMatchObject({
       code: ErrorCode.RESOURCE_BOOKING_INVALID_STATE,
     });
 
-    // Уже завершившаяся срочная бронь не может быть «возвращена» задним числом с растягиванием endsAt до now.
+    // Срочная бронь с датой окончания не подлежит «возврату» — для неё используется отмена/правка.
     bookingsRepo.findById.mockResolvedValue(
       makeBooking({
-        startsAt: new Date(Date.now() - 7_200_000),
-        endsAt: new Date(Date.now() - 3_600_000),
+        startsAt: new Date(Date.now() - 1_800_000),
+        endsAt: new Date(Date.now() + 3_600_000),
       }),
     );
     await expect(service.returnBooking(makeUser(), BOOKING_ID)).rejects.toMatchObject({
@@ -179,9 +179,11 @@ describe('ResourceBookingActionsService', () => {
       },
     };
     bookingsRepo.findById
-      .mockResolvedValueOnce(makeBooking({ linkedChildBookings: [child] }))
-      .mockResolvedValueOnce(makeBooking({ linkedChildBookings: [child] }))
-      .mockResolvedValueOnce(makeBooking({ status: 'returned', linkedChildBookings: [child] }));
+      .mockResolvedValueOnce(makeBooking({ endsAt: null, linkedChildBookings: [child] }))
+      .mockResolvedValueOnce(makeBooking({ endsAt: null, linkedChildBookings: [child] }))
+      .mockResolvedValueOnce(
+        makeBooking({ status: 'returned', endsAt: new Date(), linkedChildBookings: [child] }),
+      );
     await service.returnBooking(makeUser(), BOOKING_ID);
     expect(bookingsRepo.updateBookingLight).toHaveBeenCalledTimes(2);
     expect(events.emit).toHaveBeenCalledWith(

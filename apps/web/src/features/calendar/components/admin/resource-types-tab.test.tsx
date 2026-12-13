@@ -194,8 +194,8 @@ describe('ResourceTypesTab (Автоматизация → Ресурсы)', () 
     fireEvent.click(screen.getByRole('button', { name: t.archiveType }));
     await waitFor(() => expect(mockArchive).toHaveBeenCalledWith(types[1]!.id));
 
-    // Включаем фильтр «Показать архивные», открываем архивный тип и восстанавливаем его.
-    fireEvent.pointerDown(screen.getByRole('button', { name: t.filterButton }));
+    // Открываем панель фильтров в строке поиска, выбираем пресет «Показать архивные» и восстанавливаем архивный тип.
+    fireEvent.click(screen.getByPlaceholderText(t.searchPlaceholder));
     fireEvent.click(await screen.findByText(t.showArchived));
     fireEvent.click(screen.getByText('Архивные стенды'));
     fireEvent.click(screen.getByRole('button', { name: t.restoreType }));

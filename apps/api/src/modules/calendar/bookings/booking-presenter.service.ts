@@ -99,7 +99,6 @@ export class BookingPresenterService {
       const isChild = row.linkedParentBookingId !== null;
       const isActive = row.status === 'pending' || row.status === 'confirmed';
       const started = row.startsAt.getTime() <= nowMs;
-      const notEnded = row.endsAt === null || row.endsAt.getTime() > nowMs;
       const linkedViewer = activeChild
         ? this.access.viewerFor(activeChild.resource.type.accessJson, resolvedActor)
         : null;
@@ -174,7 +173,9 @@ export class BookingPresenterService {
           canEdit: !isChild && isActive && canManage,
           canCancel: !isChild && isActive && canManage,
           canDecide,
-          canReturn: !isChild && row.status === 'confirmed' && started && notEnded && canManage,
+          // «Вернуть ресурс» показываем ТОЛЬКО для бессрочных выдач «До возврата» (`endsAt === null`).
+          canReturn:
+            !isChild && row.status === 'confirmed' && row.endsAt === null && started && canManage,
         },
       };
     });

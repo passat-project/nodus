@@ -1,14 +1,7 @@
-import { Plus, SlidersHorizontal } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { ui, type ResourceType } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuTrigger,
-} from '@nodus/ui/components/dropdown-menu';
-import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
 
 import { ApiError } from '../../../../shared/api-client.js';
@@ -19,8 +12,9 @@ import {
 } from '../../../../shared/calendar/calendar-api.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
 import { DataTable } from '../../../../shared/views/data-table.js';
+import type { FilterFieldDef } from '../../../../shared/views/list-filters.js';
 import { ListToolbar } from '../../../../shared/views/list-toolbar.js';
-import { useListToolbar } from '../../../../shared/views/use-list-toolbar.js';
+import { useListToolbar, type FilterPreset } from '../../../../shared/views/use-list-toolbar.js';
 import { ViewSettings } from '../../../../shared/views/view-settings.js';
 import { buildResourceTypeColumns, buildResourceTypeRowMenu } from './resource-type-columns.js';
 import { ResourceTypeCreateDialog } from './resource-type-create-dialog.js';
@@ -31,14 +25,13 @@ const VIEW_KEY = 'resource-types.list';
 /**
  * Вкладка «Автоматизация → Ресурсы» (`/automation?tab=resources`, #470):
  * 1-в-1 повторяет шаблон «Автоматизация → Атрибуты» (`fields-tab.tsx`) — одна
- * полноширинная таблица типов ресурсов с шапкой `h-14`, кнопкой «Создать»,
- * поиском и фильтром архивных. Клик по строке открывает окно настроек типа;
- * сами ресурсы наполняются ответственными в разделе «Календарь → Ресурсы».
+ * полноширинная таблица типов ресурсов с шапкой `h-14`, кнопкой «Создать» и
+ * штатной расширяемой строкой поиска/фильтров `ListToolbar` (фильтр архивных
+ * встроен внутрь панели поиска). Клик по строке открывает окно настроек типа.
  */
 export function ResourceTypesTab() {
   const t = ui.calendar.admin;
   const toolbar = useListToolbar(VIEW_KEY);
-  const [showArchived, setShowArchived] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [editingTypeId, setEditingTypeId] = useState<string | null>(null);
 
@@ -48,15 +41,43 @@ export function ResourceTypesTab() {
   const archiveType = useArchiveResourceType();
   const restoreType = useRestoreResourceType();
 
+  const filterDefs = useMemo<FilterFieldDef<ResourceType>[]>(
+    () => [
+      {
+        id: 'status',
+        label: t.columns.status,
+        type: 'select',
+        options: [
+          { value: 'all', label: t.showArchived },
+          { value: 'archived', label: t.statusArchived },
+        ],
+        match: () => true,
+      },
+    ],
+    [t.columns.status, t.showArchived, t.statusArchived],
+  );
+
+  const builtinPresets = useMemo<FilterPreset[]>(
+    () => [
+      { id: 'active', name: t.statusActive, state: {} },
+      { id: 'with-archived', name: t.showArchived, state: { status: 'all' } },
+      { id: 'archived-only', name: t.statusArchived, state: { status: 'archived' } },
+    ],
+    [t.showArchived, t.statusActive, t.statusArchived],
+  );
+
+  const statusFilter =
+    typeof toolbar.filters.status === 'string' ? toolbar.filters.status : 'active';
   const q = toolbar.query.trim().toLowerCase();
   const rows = useMemo(
     () =>
       allTypes.filter((type) => {
-        if (!showArchived && type.archivedAt !== null) return false;
+        if (statusFilter === 'archived' && type.archivedAt === null) return false;
+        if (statusFilter === 'active' && type.archivedAt !== null) return false;
         if (q && !type.name.toLowerCase().includes(q)) return false;
         return true;
       }),
-    [allTypes, showArchived, q],
+    [allTypes, statusFilter, q],
   );
 
   const editingType = useMemo(
@@ -116,45 +137,11 @@ export function ResourceTypesTab() {
         <ListToolbar
           className="min-w-0 flex-1 px-0"
           toolbar={toolbar}
-          defs={[]}
+          defs={filterDefs}
+          builtinPresets={builtinPresets}
           searchPlaceholder={t.searchPlaceholder}
           left={createButton}
-          right={
-            <div className="flex shrink-0 items-center gap-1">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    title={t.filterButton}
-                    aria-label={t.filterButton}
-                    className={cn(
-                      'relative size-8 shrink-0',
-                      showArchived ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    <SlidersHorizontal className="size-4" strokeWidth={1.75} />
-                    {showArchived ? (
-                      <span
-                        aria-hidden
-                        className="absolute top-1 right-1 size-1.5 rounded-full bg-primary"
-                      />
-                    ) : null}
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-auto min-w-52">
-                  <DropdownMenuCheckboxItem
-                    checked={showArchived}
-                    onCheckedChange={(checked) => setShowArchived(Boolean(checked))}
-                  >
-                    {t.showArchived}
-                  </DropdownMenuCheckboxItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-              <ViewSettings viewKey={VIEW_KEY} defs={columns} />
-            </div>
-          }
+          right={<ViewSettings viewKey={VIEW_KEY} defs={columns} />}
         />
       </div>
 

@@ -127,7 +127,7 @@ describe('ResourcePassportDialog', () => {
     });
     fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '3' } });
 
-    fireEvent.click(screen.getAllByRole('combobox')[2]!);
+    fireEvent.click(screen.getAllByRole('combobox')[1]!);
     fireEvent.click(await screen.findByText(ui.calendar.resources.statusMaintenance));
     expect(screen.getByText(t.maintenanceWarning)).toBeTruthy();
     fireEvent.change(screen.getByPlaceholderText(t.statusReasonPlaceholder), {

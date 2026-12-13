@@ -158,21 +158,17 @@ export class ResourceBookingActionsService {
       const now = new Date();
       if (
         current.status !== 'confirmed' ||
-        current.startsAt.getTime() > now.getTime() ||
-        (current.endsAt !== null && current.endsAt.getTime() <= now.getTime())
+        current.endsAt !== null ||
+        current.startsAt.getTime() > now.getTime()
       ) {
         throw new DomainException(
           ErrorCode.RESOURCE_BOOKING_INVALID_STATE,
-          'Вернуть можно только активное начавшееся бронирование',
+          'Вернуть можно только активную бессрочную выдачу «До возврата»',
         );
       }
 
       const minEnd = new Date(current.startsAt.getTime() + 60_000);
-      const rawEnd = now > minEnd ? now : minEnd;
-      const closedEnd =
-        current.endsAt !== null && rawEnd.getTime() > current.endsAt.getTime()
-          ? current.endsAt
-          : rawEnd;
+      const closedEnd = now > minEnd ? now : minEnd;
       await this.bookingsRepo.updateBookingLight(
         current.id,
         { status: 'returned', endsAt: closedEnd, returnedAt: now, returnedById: user.id },
