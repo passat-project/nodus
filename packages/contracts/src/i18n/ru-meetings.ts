@@ -158,7 +158,7 @@ export const meetingStrings = {
   cancelReason: 'Причина отмены (необязательно)',
   cancelled: 'Встреча отменена',
   missing: 'Встреча не найдена или недоступна',
-  dragTitle: 'Изменить время встречи?',
+  dragTitle: 'Перенести встречу?',
   apply: 'Применить',
   resize: 'Изменить длительность',
   newAt: (period: string) => `Создать встречу: ${period}`,

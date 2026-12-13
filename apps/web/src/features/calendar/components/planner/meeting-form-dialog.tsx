@@ -184,6 +184,7 @@ export function MeetingFormDialog({
             <MeetingOptions draft={draft} patch={patch} />
           </div>
           <AvailabilityPanel
+            className="xl:min-h-0 xl:flex-1 xl:shrink"
             draft={draft}
             rows={availabilityRows(
               draft,

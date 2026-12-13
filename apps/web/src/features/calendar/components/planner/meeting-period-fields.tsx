@@ -5,6 +5,7 @@ import {
   shiftCalendarDate,
   ui,
   type CreateMeetingBody,
+  type MeetingInterval,
   type RecurrenceFrequency,
 } from '@nodus/contracts';
 import {
@@ -73,6 +74,37 @@ function Boundary({
   );
 }
 
+/** Поля начала и окончания. У встречи на весь день окончание — её последний день, а не полночь следующего. */
+export function PeriodBoundaries({
+  startsAt,
+  endsAt,
+  allDay,
+  onChange,
+}: MeetingInterval & { allDay: boolean; onChange: (period: MeetingInterval) => void }) {
+  const dayEnd = new Date(Date.parse(endsAt) - 60_000).toISOString();
+  return (
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <Boundary
+        label={t.start}
+        iso={startsAt}
+        allDay={allDay}
+        onChange={(value) => onChange(moveStart({ startsAt, endsAt }, value))}
+      />
+      <Boundary
+        label={t.end}
+        iso={allDay ? dayEnd : endsAt}
+        allDay={allDay}
+        onChange={(value) =>
+          onChange({
+            startsAt,
+            endsAt: allDay ? new Date(Date.parse(value) + 86_400_000).toISOString() : value,
+          })
+        }
+      />
+    </div>
+  );
+}
+
 export function MeetingPeriodFields({
   draft,
   patch,
@@ -104,27 +136,9 @@ export function MeetingPeriodFields({
         : {}),
     });
   };
-  const dayEnd = new Date(Date.parse(endsAt) - 60_000).toISOString();
   return (
     <>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Boundary
-          label={t.start}
-          iso={startsAt}
-          allDay={allDay}
-          onChange={(value) => patch(moveStart(draft, value))}
-        />
-        <Boundary
-          label={t.end}
-          iso={allDay ? dayEnd : endsAt}
-          allDay={allDay}
-          onChange={(value) =>
-            patch({
-              endsAt: allDay ? new Date(Date.parse(value) + 86_400_000).toISOString() : value,
-            })
-          }
-        />
-      </div>
+      <PeriodBoundaries startsAt={startsAt} endsAt={endsAt} allDay={allDay} onChange={patch} />
       <div className="grid grid-cols-1 items-center gap-3 sm:grid-cols-2">
         <CheckRow
           title={t.allDay}

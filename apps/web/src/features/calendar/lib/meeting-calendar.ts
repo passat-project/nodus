@@ -24,6 +24,8 @@ export interface CalendarDay {
   date: string;
   weekend: boolean;
   events: MeetingItem[];
+  /** Перенос в месяце: встреча из `events`, которая встанет в этот день после подтверждения. */
+  incoming?: MeetingItem;
   deadlines: CalendarDeadlines['items'];
   birthdays: CalendarBirthdays['items'];
 }

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { DndContext } from '@dnd-kit/core';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { ui, type MeetingSummary } from '@nodus/contracts';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -10,8 +10,10 @@ import {
   slotAt,
   type CalendarControls,
 } from '../../lib/meeting-calendar.js';
-import { workdaysInterval } from '../../lib/meeting-layout.js';
+import { moveInDays, workdaysInterval } from '../../lib/meeting-layout.js';
+import { DayAgenda } from './day-agenda.js';
 import { MonthGrid } from './month-grid.js';
+import { useMonthMove } from './use-month-move.js';
 
 const create = vi.fn();
 const calendar: CalendarControls = {
@@ -25,6 +27,7 @@ const calendar: CalendarControls = {
   create,
 };
 const pointer = { pointerId: 1, button: 0 };
+const dates = meetingDates('month', '2032-12-01').dates;
 
 const meeting: MeetingSummary = {
   ...slotAt('2032-12-10', 600, 60),
@@ -43,14 +46,7 @@ const meeting: MeetingSummary = {
 };
 
 function grid(items: MeetingSummary[] = []) {
-  const { container } = render(
-    <QueryClientProvider client={new QueryClient()}>
-      <MonthGrid
-        days={groupByDay(meetingDates('month', '2032-12-01').dates, items)}
-        calendar={calendar}
-      />
-    </QueryClientProvider>,
-  );
+  const { container } = render(<MonthGrid days={groupByDay(dates, items)} calendar={calendar} />);
   const cell = (date: string) =>
     container.querySelector<HTMLElement>(`[data-month-day="${date}"]`)!;
   const button = (date: string) =>
@@ -112,29 +108,69 @@ it('обычный клик создаёт встречу в этот день, 
   expect(create).toHaveBeenCalledTimes(1);
 });
 
-it('встреча перетаскивается на другой день: время сохраняется, перенос ждёт подтверждения', () => {
-  const { cell, picked } = grid([meeting]);
-  const event = screen.getAllByRole('button', { name: /Планёрка отдела/ })[0]!;
-  fireEvent.pointerDown(event, pointer);
-  fireEvent.pointerEnter(cell('2032-12-14'));
-  expect(picked()).toBe(1);
-  expect(cell('2032-12-14').querySelector('[data-month-picked]')?.textContent).toBe(meeting.title);
-  expect(event.className).toContain('opacity-40');
-  fireEvent.pointerUp(window, pointer);
-  expect(screen.getByText(ui.calendar.meetings.dragTitle)).toBeTruthy();
-  expect(create).not.toHaveBeenCalled();
+const at = (minute: number, title: string): MeetingSummary => ({
+  ...meeting,
+  ...slotAt('2032-12-14', minute, 30),
+  id: crypto.randomUUID(),
+  title,
+});
+const titles = (day: { events: { opaqueBusy: boolean; title?: string }[] }) =>
+  day.events.map((event) => event.title);
+
+it('перенос: встреча встаёт в очередь нового дня по времени, след остаётся, бросок ждёт подтверждения', () => {
+  const days = groupByDay(dates, [meeting, at(540, 'Утро'), at(900, 'Вечер')]);
+  const { result } = renderHook(() => useMonthMove(days));
+  const start = { active: { data: { current: { item: meeting, date: '2032-12-10' } } } };
+  act(() => result.current.dnd.onDragStart(start as never));
+  expect(result.current.dragged).toBe(meeting);
+  expect(result.current.days).toBe(days);
+  act(() => result.current.dnd.onDragOver({ over: { id: '2032-12-14' } } as never));
+  const target = result.current.days.find((day) => day.date === '2032-12-14')!;
+  expect(titles(target)).toEqual(['Утро', meeting.title, 'Вечер']);
+  expect(target.incoming).toMatchObject(slotAt('2032-12-14', 600, 60));
+  expect(titles(result.current.days.find((day) => day.date === '2032-12-10')!)).toEqual([
+    meeting.title,
+  ]);
+  act(() => result.current.dnd.onDragEnd());
+  expect(result.current.dragged).toBeNull();
+  expect(result.current.change).toEqual({ item: meeting, interval: slotAt('2032-12-14', 600, 60) });
+  expect(result.current.days.find((day) => day.date === '2032-12-14')!.incoming).toBeTruthy();
+  act(() => result.current.clear());
+  expect(result.current.days).toBe(days);
+  expect(result.current.change).toBeNull();
 });
 
-it('возврат в исходный день и чужая встреча переноса не вызывают', () => {
-  const foreign = { ...meeting, id: crypto.randomUUID(), canEdit: false, title: 'Совет' };
-  const { cell } = grid([meeting, foreign]);
-  fireEvent.pointerDown(screen.getAllByRole('button', { name: /Планёрка отдела/ })[0]!, pointer);
-  fireEvent.pointerEnter(cell('2032-12-11'));
-  fireEvent.pointerEnter(cell('2032-12-10'));
-  fireEvent.pointerUp(window, pointer);
-  fireEvent.pointerDown(screen.getAllByRole('button', { name: /Совет/ })[0]!, pointer);
-  fireEvent.pointerEnter(cell('2032-12-12'));
-  fireEvent.pointerUp(window, pointer);
-  expect(screen.queryByText(ui.calendar.meetings.dragTitle)).toBeNull();
-  expect(create).not.toHaveBeenCalled();
+it('бросок в исходный день и отмена переноса ничего не меняют', () => {
+  const days = groupByDay(dates, [meeting]);
+  const { result } = renderHook(() => useMonthMove(days));
+  const start = { active: { data: { current: { item: meeting, date: '2032-12-10' } } } };
+  act(() => result.current.dnd.onDragStart(start as never));
+  act(() => result.current.dnd.onDragOver({ over: null } as never));
+  act(() => result.current.dnd.onDragEnd());
+  expect(result.current).toMatchObject({ moving: null, change: null });
+  act(() => result.current.dnd.onDragStart(start as never));
+  act(() => result.current.dnd.onDragOver({ over: { id: '2032-12-20' } } as never));
+  act(() => result.current.dnd.onDragCancel());
+  expect(result.current).toMatchObject({ moving: null, change: null, days });
+});
+
+it('место переносимой встречи видно среди скрытых: показаны оно и соседи по времени', () => {
+  const others = [540, 600, 660, 720, 780].map((minute, i) => at(minute, `Встреча ${i}`));
+  const late = { ...meeting, ...slotAt('2032-12-10', 690, 30) };
+  const day = moveInDays(groupByDay(dates, [late, ...others]), late, 4).find(
+    (entry) => entry.date === '2032-12-14',
+  )!;
+  render(
+    <DndContext>
+      <DayAgenda day={day} month drag moving={late} />
+    </DndContext>,
+  );
+  const chips = screen.getAllByRole('button', { name: /Встреча|Планёрка/ });
+  expect(chips.map((chip) => chip.getAttribute('aria-label'))).toEqual([
+    '11:00–11:30 · Встреча 2',
+    '11:30–12:00 · Планёрка отдела',
+    '12:00–12:30 · Встреча 3',
+  ]);
+  expect(chips[1]!.className).toContain('border-dashed');
+  expect(screen.getByText(ui.calendar.meetings.more(3))).toBeTruthy();
 });

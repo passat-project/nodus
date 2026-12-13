@@ -1,8 +1,8 @@
-import type { MeetingInterval, MeetingItem } from '@nodus/contracts';
+import type { MeetingInterval, MeetingItem, MeetingSummary } from '@nodus/contracts';
 
 import { WORK_END_TIME, WORK_START_TIME } from '../../../shared/ui/timeline/timeline-hours.js';
-import { minskDateTimeToIso } from './booking-timeline.js';
-import { slotAt } from './meeting-calendar.js';
+import { isoToMinskParts, minskDateTimeToIso } from './booking-timeline.js';
+import { meetingKey, slotAt, type CalendarDay } from './meeting-calendar.js';
 
 export interface TimeBlock {
   item: MeetingItem;
@@ -73,4 +73,27 @@ export function proposedInterval(
       gesture.mode === 'move' ? end + step : Math.max(start + 15 * 60_000, end + step),
     ).toISOString(),
   };
+}
+
+/**
+ * Перенос встречи в месяце на `shift` дней: в новых днях она встаёт в очередь по времени начала.
+ * В остальных днях прежняя запись остаётся на месте — как след, откуда встречу забрали.
+ */
+export function moveInDays(
+  days: CalendarDay[],
+  item: MeetingSummary,
+  shift: number,
+): CalendarDay[] {
+  const moved = { ...item, ...proposedInterval({ mode: 'move', period: item }, shift, 0) };
+  const key = meetingKey(item);
+  const start = Date.parse(moved.startsAt);
+  const from = isoToMinskParts(moved.startsAt).date;
+  const to = isoToMinskParts(new Date(Date.parse(moved.endsAt) - 1).toISOString()).date;
+  return days.map((day) => {
+    if (day.date < from || day.date > to) return day;
+    const events = day.events.filter((event) => meetingKey(event) !== key);
+    const index = events.findIndex((event) => Date.parse(event.startsAt) > start);
+    events.splice(index < 0 ? events.length : index, 0, moved);
+    return { ...day, events, incoming: moved };
+  });
 }

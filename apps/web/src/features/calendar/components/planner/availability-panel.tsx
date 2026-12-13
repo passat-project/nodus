@@ -39,7 +39,9 @@ export function AvailabilityPanel({
   limited,
   retry,
   onPick,
+  className,
 }: {
+  className?: string;
   draft: CreateMeetingBody;
   rows: AvailabilityRow[];
   data?: MeetingAvailability;
@@ -64,7 +66,10 @@ export function AvailabilityPanel({
   const pending = rows.filter((row) => row.approval).map((row) => row.name);
   return (
     <section
-      className="flex min-w-0 shrink-0 flex-col gap-2.5 rounded-lg bg-muted/50 p-3 [--gutter:1.7rem] dark:bg-muted xl:min-h-0 xl:flex-1 xl:shrink"
+      className={cn(
+        'flex min-w-0 shrink-0 flex-col gap-2.5 rounded-lg bg-muted/50 p-3 [--gutter:1.7rem] dark:bg-muted',
+        className,
+      )}
       data-meeting-availability
       aria-busy={stale}
     >
@@ -76,7 +81,7 @@ export function AvailabilityPanel({
           </span>
         ) : null}
       </div>
-      <div className="pb-1 xl:min-h-0 xl:flex-1 xl:overflow-y-auto" data-no-scrollbar>
+      <div className="min-h-0 flex-1 overflow-y-auto pb-1" data-no-scrollbar>
         <div className="relative ml-(--gutter) h-5 font-mono text-label-xs text-muted-foreground tabular-nums">
           {scale.labels.map((label) => (
             <span

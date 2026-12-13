@@ -1,89 +1,52 @@
-import { Cake, Flag, Lock, Repeat2 } from 'lucide-react';
-import type { PointerEvent } from 'react';
+import { Cake, Flag } from 'lucide-react';
 import { ui, type MeetingItem, type MeetingSummary } from '@nodus/contracts';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { openCardViaBridge } from '../../../../shared/lib/card-bridge.js';
 import { periodLabel } from '../../../../shared/ui/timeline/timeline-scale.js';
-import { isoToMinskParts } from '../../lib/booking-timeline.js';
-import {
-  eventLabel,
-  eventTime,
-  eventTone,
-  meetingKey,
-  openMeeting,
-  type CalendarDay,
-} from '../../lib/meeting-calendar.js';
+import { meetingKey, type CalendarDay } from '../../lib/meeting-calendar.js';
+import { AgendaChip, DraggableChip } from './agenda-chip.js';
 
 const t = ui.calendar.meetings;
-
-type Drag = (event: PointerEvent<HTMLElement>, item: MeetingSummary) => void;
-
-function AgendaEvent({
-  item,
-  full,
-  drag,
-  dimmed,
-}: {
-  item: MeetingItem;
-  full: boolean;
-  drag?: Drag;
-  dimmed?: boolean;
-}) {
-  const label = `${eventTime(item)} · ${eventLabel(item)}`;
-  return (
-    <button
-      type="button"
-      title={label}
-      aria-label={label}
-      onPointerDown={(e) => {
-        if (drag && !item.opaqueBusy && item.canEdit) drag(e, item);
-      }}
-      onClick={() => openMeeting(item)}
-      disabled={item.opaqueBusy && !item.canAdminCancel}
-      className={cn(
-        'flex min-h-5 w-full min-w-0 items-center gap-1 rounded-md border-l-2 px-1.5 py-0.5 text-left text-label transition-colors enabled:hover:bg-accent',
-        eventTone(item),
-        !item.opaqueBusy && item.rsvpStatus === 'pending' && 'border border-dashed',
-        !item.opaqueBusy && item.rsvpStatus === 'declined' && 'line-through',
-        dimmed && 'opacity-40',
-      )}
-    >
-      {!item.opaqueBusy && item.visibility === 'private' ? (
-        <Lock className="size-3 shrink-0" />
-      ) : !item.opaqueBusy && item.repeating ? (
-        <Repeat2 className="size-3 shrink-0" />
-      ) : null}
-      {item.opaqueBusy || !item.allDay ? (
-        <span className="shrink-0 font-mono text-label-xs tabular-nums">
-          {isoToMinskParts(item.startsAt).time}
-        </span>
-      ) : null}
-      <span className={cn('min-w-0', full ? 'break-words' : 'line-clamp-1')}>
-        {eventLabel(item)}
-      </span>
-    </button>
-  );
-}
 
 /** Единая шапка: крайний срок отмечается только в день дедлайна. */
 export function DayAgenda({
   day,
   month = false,
-  drag,
+  drag = false,
   moving,
 }: {
   day: CalendarDay;
   month?: boolean;
-  /** Месяц: встречу можно перетащить на другой день прямо из ячейки. */
-  drag?: Drag;
+  /** Месяц: свои встречи можно взять и перенести на другой день. */
+  drag?: boolean;
   moving?: MeetingSummary | null;
 }) {
   const events = day.events.filter((item) => month || (!item.opaqueBusy && item.allDay));
   const count = day.deadlines.length + day.birthdays.length + events.length;
   if (!count) return null;
   const limit = month ? 3 : 2;
+  const movingKey = moving ? meetingKey(moving) : null;
+  const chip = (item: MeetingItem, i: number, full: boolean) => {
+    const state =
+      item === day.incoming
+        ? 'slot'
+        : movingKey && meetingKey(item) === movingKey
+          ? 'trace'
+          : undefined;
+    const key = `${meetingKey(item)}:${i}`;
+    return drag && !full && !item.opaqueBusy && item.canEdit && !item.id.startsWith('temp-') ? (
+      <DraggableChip key={key} item={item} date={day.date} state={state} />
+    ) : (
+      <AgendaChip key={key} item={item} full={full} state={state} />
+    );
+  };
+  // Место переносимой встречи всегда на виду: окно из трёх строк сдвигается к нему вместе с соседом сверху.
+  const slot = day.incoming
+    ? day.birthdays.length + day.deadlines.length + events.indexOf(day.incoming)
+    : -1;
+  const first = slot < limit ? 0 : Math.min(slot - 1, count - limit);
   const entries = (full: boolean) => [
     ...day.birthdays.map(({ user }) => (
       <button
@@ -115,19 +78,11 @@ export function DayAgenda({
         </span>
       </button>
     )),
-    ...events.map((item, i) => (
-      <AgendaEvent
-        key={`${meetingKey(item)}:${i}`}
-        item={item}
-        full={full}
-        drag={full ? undefined : drag}
-        dimmed={!!moving && meetingKey(item) === meetingKey(moving)}
-      />
-    )),
+    ...events.map((item, i) => chip(item, i, full)),
   ];
   return (
     <div className="flex min-w-0 flex-col gap-0.5 px-1 pb-1">
-      {entries(false).slice(0, limit)}
+      {entries(false).slice(first, first + limit)}
       {count > limit ? (
         <Popover>
           <PopoverTrigger asChild>
