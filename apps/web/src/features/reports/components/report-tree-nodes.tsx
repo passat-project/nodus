@@ -24,10 +24,10 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { WIDGET_ICON_MAP } from '../../../shared/dashboard/index.js';
 
-/** Базовый левый отступ дерева в пикселях (по эталону `KbTreeBranchView`). */
-const TREE_BASE_PAD_PX = 8;
-/** Шаг вложенности на один уровень: гарантирует, что значок ребёнка всегда правее родителя. */
-const TREE_INDENT_PX = 18;
+/** Базовый левый отступ дерева в пикселях (1-в-1 с эталоном `KbTreeBranchView`). */
+const TREE_BASE_PAD_PX = 6;
+/** Шаг вложенности на один уровень (1-в-1 с `KbTreeBranchView`: значок ребёнка всегда правее родителя). */
+const TREE_INDENT_PX = 16;
 
 /** Общий набор обработчиков и контекста для узлов дерева папок и отчётов. */
 export interface ReportTreeNodeActions {
@@ -72,25 +72,26 @@ export function ReportTreeRow({
 
   return (
     <div
-      style={{ paddingLeft: `${padLeft}px` }}
       className={cn(
-        'group flex h-9 items-center justify-between gap-1 rounded-lg pr-1.5 transition-colors',
+        'group flex h-9 items-center justify-between gap-1 rounded-lg pr-1.5 text-sm transition-colors',
         isActive
-          ? 'bg-primary/10 font-medium text-primary'
-          : 'text-foreground/90 hover:bg-accent/55',
+          ? 'bg-accent font-medium text-foreground'
+          : 'text-foreground/85 hover:bg-accent/50',
       )}
     >
-      {reserveSlot ? <span aria-hidden="true" className="size-4 shrink-0" /> : null}
+      {/* Кликабельная зона занимает 100% высоты и ширины строки вместе с левым отступом (правило зеркала, #1466). */}
       <button
         type="button"
+        style={{ paddingLeft: `${padLeft}px` }}
         onClick={() => actions.onSelectReport(report.id)}
         onMouseEnter={() => actions.onPrefetchReport?.(report.id)}
         onFocus={() => actions.onPrefetchReport?.(report.id)}
         title={report.title}
-        className="flex min-w-0 flex-1 items-center gap-2 text-left"
+        className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left select-none"
       >
-        <Icon className="size-4 shrink-0 opacity-80" strokeWidth={1.75} />
-        <span className="truncate text-sm leading-normal">{report.title}</span>
+        {reserveSlot ? <span aria-hidden="true" className="size-4 shrink-0" /> : null}
+        <Icon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+        <span className="truncate leading-normal">{report.title}</span>
       </button>
 
       <div className="flex shrink-0 items-center gap-0.5">
@@ -186,30 +187,28 @@ export function ReportTreeFolderBranch({
         const padLeft = TREE_BASE_PAD_PX + depth * TREE_INDENT_PX;
         return (
           <div key={folder.id}>
-            <div
-              style={{ paddingLeft: `${padLeft}px` }}
-              className="group flex h-9 items-center justify-between gap-1 rounded-lg pr-1.5 text-muted-foreground hover:bg-accent/45 hover:text-foreground"
-            >
+            <div className="group flex h-9 items-center justify-between gap-1 rounded-lg pr-1.5 text-sm text-foreground/85 transition-colors hover:bg-accent/50">
               <button
                 type="button"
+                style={{ paddingLeft: `${padLeft}px` }}
                 onClick={() => onToggleCollapse(folder.id)}
                 title={folder.name}
-                className="flex min-w-0 flex-1 items-center gap-1 text-left"
+                className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1 text-left select-none"
               >
-                <span className="flex size-4 shrink-0 items-center justify-center">
+                <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
                   {collapsed ? (
                     <ChevronRight className="size-3.5" />
                   ) : (
                     <ChevronDown className="size-3.5" />
                   )}
                 </span>
-                <span className="flex min-w-0 flex-1 items-center gap-2">
+                <span className="flex min-w-0 flex-1 items-center gap-1.5">
                   {collapsed ? (
-                    <Folder className="size-4 shrink-0 text-primary/75" />
+                    <Folder className="size-4 shrink-0 text-muted-foreground" />
                   ) : (
-                    <FolderOpen className="size-4 shrink-0 text-primary/75" />
+                    <FolderOpen className="size-4 shrink-0 text-muted-foreground" />
                   )}
-                  <span className="truncate text-sm leading-normal font-medium">{folder.name}</span>
+                  <span className="truncate leading-normal font-medium">{folder.name}</span>
                 </span>
               </button>
 

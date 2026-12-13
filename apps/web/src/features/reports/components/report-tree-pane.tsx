@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { FolderPlus, Plus, Search, X } from 'lucide-react';
 import { ui, type ReportSummary, type ReportTreeResponse } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -57,6 +57,16 @@ export function ReportTreePane(props: ReportTreePaneProps) {
   const [search, setSearch] = useState('');
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
+  // Холодный скелетон дерева показываем только при задержке > 280 мс, чтобы F5 и быстрый ответ не мигали.
+  const [showTreeSkeleton, setShowTreeSkeleton] = useState(false);
+  useEffect(() => {
+    if (!loading) {
+      setShowTreeSkeleton(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowTreeSkeleton(true), 280);
+    return () => clearTimeout(timer);
+  }, [loading]);
 
   const handleCommit = (next: number) => {
     setWidth(next);
@@ -195,11 +205,13 @@ export function ReportTreePane(props: ReportTreePaneProps) {
       {/* Тело дерева */}
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-2">
         {loading ? (
-          <div className="space-y-2 p-2">
-            {[0, 1, 2, 3, 4].map((i) => (
-              <div key={i} className="h-8 animate-pulse rounded-lg bg-muted/60" />
-            ))}
-          </div>
+          showTreeSkeleton ? (
+            <div className="space-y-2 p-2">
+              {[0, 1, 2, 3, 4].map((i) => (
+                <div key={i} className="h-8 animate-pulse rounded-lg bg-muted/60" />
+              ))}
+            </div>
+          ) : null
         ) : !hasAnyVisibleReports && folders.length === 0 ? (
           <div className="p-4 text-center text-xs text-muted-foreground">
             <p className="font-medium text-foreground">
