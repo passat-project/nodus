@@ -62,6 +62,8 @@ export const resourceBookingEventPayloadSchema = z
     createdById: z.uuid(),
     resourceOwnerId: z.uuid().nullable().optional(),
     linkedResourceOwnerId: z.uuid().nullable().optional(),
+    /** Получатели из `access.manageResources` типа на случай отсутствия `ownerUserId`. */
+    approvalManagerUserIds: z.array(z.uuid()).optional(),
     title: z.string().nullable().optional(),
     startsAt: z.iso.datetime(),
     endsAt: z.iso.datetime().nullable(),

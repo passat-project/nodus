@@ -20,6 +20,7 @@ const bindings = (overrides: Partial<CustomFieldBindings> = {}): CustomFieldBind
   projectTypeIds: [],
   nodeKindIds: [],
   registryIds: [],
+  resourceTypeIds: [],
   employeeCard: false,
   ...overrides,
 });

@@ -65,6 +65,10 @@ export const ALL_PERMISSIONS = [
   // #1466: раздел «Отчёты» и BI-конструктор; админу — миграцией reports.
   'reports.manage_shared',
   'reports.manage_all',
+  // #470: управление всеми ресурсами/бронированиями и корпоративными событиями календаря;
+  // админу — миграцией 20261228100000_calendar_resources_core.
+  'calendar.manage_all',
+  'calendar.company_events',
 ] as const;
 
 /** Не входит в дефолт «Администратора»: системный надзор — отдельная роль,

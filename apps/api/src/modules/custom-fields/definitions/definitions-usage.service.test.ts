@@ -34,7 +34,7 @@ const row = (overrides: Partial<FieldDefinitionRow> = {}): FieldDefinitionRow =>
   ...overrides,
 });
 
-function makeService() {
+function makeService(opts: { withResourceTypes?: boolean } = {}) {
   const taskValues = { countValues: vi.fn(async () => 3) };
   const letterValues = { countValues: vi.fn(async () => 7) };
   const counterpartyValues = { countValues: vi.fn(async () => 2) };
@@ -66,6 +66,13 @@ function makeService() {
     countByFieldId: vi.fn(async () => 4),
     countTypeDefaults: vi.fn(async () => 1),
   };
+  const resourceTypes = opts.withResourceTypes
+    ? {
+        countBookingsWithField: vi.fn(async () => 6),
+        listFormsUsingField: vi.fn(async () => [{ resourceTypeId: 'rt-1', name: 'Автотранспорт' }]),
+        listRefs: vi.fn(async () => [{ id: 'rt-1', name: 'Автотранспорт' }]),
+      }
+    : undefined;
   const service = new DefinitionsUsageService(
     taskValues as never,
     letterValues as never,
@@ -75,6 +82,8 @@ function makeService() {
     catalog as never,
     targets as never,
     formulaCells as never,
+    undefined,
+    resourceTypes as never,
   );
   return {
     service,
@@ -85,6 +94,7 @@ function makeService() {
     workflows,
     catalog,
     targets,
+    resourceTypes,
   };
 }
 
@@ -100,6 +110,7 @@ describe('DefinitionsUsageService (#631, Р8)', () => {
         node: 5,
         employee: 0,
         registryRow: 0,
+        resourceBooking: 0,
       },
       forms: [
         { kind: 'task', name: 'Стандартный', draft: true },
@@ -111,6 +122,7 @@ describe('DefinitionsUsageService (#631, Р8)', () => {
         projectTypes: [{ id: 'pt-1', name: 'Тендер' }],
         nodeKinds: [{ id: 'nk-1', name: 'Комплект' }],
         registries: [],
+        resourceTypes: [],
         employeeCard: false,
       },
       companyValue: true,
@@ -151,7 +163,27 @@ describe('DefinitionsUsageService (#631, Р8)', () => {
       projectTypes: [],
       nodeKinds: [],
       registries: [],
+      resourceTypes: [],
       employeeCard: false,
     });
+  });
+
+  it('считает бронирования, формы и привязки типов ресурсов через RESOURCE_TYPE_READER (#470)', async () => {
+    const { service, resourceTypes } = makeService({ withResourceTypes: true });
+    const usage = await service.usage(
+      row({
+        bindings: [{ targetKind: 'resource_type', targetId: 'rt-1' }],
+      }),
+    );
+    expect(resourceTypes?.countBookingsWithField).toHaveBeenCalledWith(row().id);
+    expect(resourceTypes?.listFormsUsingField).toHaveBeenCalledWith(row().id);
+    expect(resourceTypes?.listRefs).toHaveBeenCalledWith(['rt-1']);
+    expect(usage.values.resourceBooking).toBe(6);
+    expect(usage.forms).toContainEqual({
+      kind: 'resource_type',
+      name: 'Автотранспорт',
+      draft: false,
+    });
+    expect(usage.bindings.resourceTypes).toEqual([{ id: 'rt-1', name: 'Автотранспорт' }]);
   });
 });

@@ -148,15 +148,15 @@ export class DefinitionsController {
   })
   @ApiParam({
     name: 'kind',
-    description: 'process-type | project-type | node-kind | registry-kind',
+    description: 'process-type | project-type | node-kind | registry-kind | resource-type',
     schema: {
       type: 'string',
-      enum: ['process-type', 'project-type', 'node-kind', 'registry-kind'],
+      enum: ['process-type', 'project-type', 'node-kind', 'registry-kind', 'resource-type'],
     },
   })
   @ApiParam({
     name: 'targetId',
-    description: 'UUID цели (тип процесса/проекта или вид папки)',
+    description: 'UUID цели (тип процесса/проекта, вид папки, реестр или тип ресурса)',
     schema: { type: 'string', format: 'uuid' },
   })
   @ApiOkResponse({ standardSchema: customFieldDefinitionSchema })
@@ -184,15 +184,15 @@ export class DefinitionsController {
   })
   @ApiParam({
     name: 'kind',
-    description: 'process-type | project-type | node-kind | registry-kind',
+    description: 'process-type | project-type | node-kind | registry-kind | resource-type',
     schema: {
       type: 'string',
-      enum: ['process-type', 'project-type', 'node-kind', 'registry-kind'],
+      enum: ['process-type', 'project-type', 'node-kind', 'registry-kind', 'resource-type'],
     },
   })
   @ApiParam({
     name: 'targetId',
-    description: 'UUID цели (тип процесса/проекта или вид папки)',
+    description: 'UUID цели (тип процесса/проекта, вид папки, реестр или тип ресурса)',
     schema: { type: 'string', format: 'uuid' },
   })
   @ApiOkResponse({ standardSchema: customFieldDefinitionSchema })

@@ -31,6 +31,7 @@ function makeDef(
       projectTypeIds: [],
       nodeKindIds: [],
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: false,
     },
     ...extra,

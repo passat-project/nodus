@@ -40,6 +40,10 @@ import {
   type RegistryReader,
 } from '../../registries/ports/registry-reader.port.js';
 import {
+  RESOURCE_TYPE_READER,
+  type ResourceTypeReader,
+} from '../../calendar/ports/resource-type-reader.port.js';
+import {
   PROCESS_TYPE_FORM_CLEANER,
   type ProcessTypeFormCleaner,
 } from '../../workflows/ports/process-type-form-cleaner.port.js';
@@ -50,6 +54,7 @@ import { CounterRuleService } from './counter-rule.service.js';
 import {
   assertBindingsUsable,
   assertDictionaryManage,
+  assertNoCounterResourceBindings,
   createBindings,
   assertDefaultUsable,
   assertSettingsUsable,
@@ -93,6 +98,9 @@ export class DefinitionsService {
     @Optional()
     @Inject(forwardRef(() => REGISTRY_READER))
     private readonly registries?: RegistryReader,
+    @Optional()
+    @Inject(forwardRef(() => RESOURCE_TYPE_READER))
+    private readonly resourceTypes?: ResourceTypeReader,
   ) {
     this.logger.setContext(DefinitionsService.name);
   }
@@ -134,8 +142,10 @@ export class DefinitionsService {
       dto.defaultValue ?? null,
     );
     const bindings = createBindings(dto);
+    assertNoCounterResourceBindings(dto.type, bindings.resourceTypeIds);
     await assertBindingsUsable(this.catalog, this.targets, bindings, {
       registries: this.registries,
+      resourceTypes: this.resourceTypes,
     });
     // Правило счётчика (#630): проверки формы, достижимости привязок и
     // «при создании» — ДО мутации; номер при создании не тратится.
@@ -234,6 +244,7 @@ export class DefinitionsService {
         catalog: this.catalog,
         targets: this.targets,
         registries: this.registries,
+        resourceTypes: this.resourceTypes,
       },
       id,
       current,
@@ -257,11 +268,13 @@ export class DefinitionsService {
               .map((binding) => binding.targetId),
           ),
           registries: this.registries,
+          resourceTypes: this.resourceTypes,
         });
       }
       // Счётчик (#630): условия после выдач заморожены, привязки достижимы,
       // «при создании» — у привязанных типов. Проверки ДО мутации.
       const nextBindings = dto.bindings ?? bindingsOf(fresh);
+      assertNoCounterResourceBindings(nextType, nextBindings.resourceTypeIds);
       // «Карточка сотрудника» (#814) проверяется по НОВОМУ набору и типу
       // ПОД ЛОКОМ (`fresh`): параллельная смена типа на счётчик не должна
       // обойти запрет устаревшим снимком `current` (TOCTOU). Снятие галочки
@@ -284,6 +297,7 @@ export class DefinitionsService {
         ...nextBindings.projectTypeIds,
         ...nextBindings.nodeKindIds,
         ...(nextBindings.registryIds ?? []),
+        ...(nextBindings.resourceTypeIds ?? []),
       ]);
       const nextOnCreate =
         dto.numberingOnCreate ?? currentOnCreate.filter((targetId) => boundIds.has(targetId));
@@ -329,6 +343,7 @@ export class DefinitionsService {
           tx,
           this.processTypeCleaner,
           this.registries,
+          this.resourceTypes,
         );
       }
       // Формулы мест в том же диалоге (Г-1 #632): замена набора целиком,
@@ -409,6 +424,9 @@ export class DefinitionsService {
       }
       if (definition.bindings.some((binding) => binding.targetKind === 'registry_kind')) {
         await this.registries?.removeFieldFromForms(id, null, tx);
+      }
+      if (definition.bindings.some((binding) => binding.targetKind === 'resource_type')) {
+        await this.resourceTypes?.removeFieldFromForms(id, null, tx);
       }
       await this.definitions.remove(id, tx);
       await this.emitChanged(tx, definition, 'deleted', actorId, []);

@@ -17,6 +17,7 @@ import type { DictionaryReader } from '../../dictionaries/ports/dictionary-reade
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
 import type { FieldBindingTargetReader } from '../../projects/ports/field-binding-targets.port.js';
 import type { RegistryReader } from '../../registries/ports/registry-reader.port.js';
+import type { ResourceTypeReader } from '../../calendar/ports/resource-type-reader.port.js';
 import { assertTargetsBindable } from './binding-targets.js';
 import type { FieldDefinitionRow } from './definition.mapper.js';
 import type { DefinitionsRepository } from './definitions.repository.js';
@@ -49,8 +50,13 @@ export async function assertBindingsUsable(
     projectTypeIds: readonly string[];
     nodeKindIds: readonly string[];
     registryIds?: readonly string[];
+    resourceTypeIds?: readonly string[];
   },
-  opts: { allowArchivedProcessTypeIds?: ReadonlySet<string>; registries?: RegistryReader } = {},
+  opts: {
+    allowArchivedProcessTypeIds?: ReadonlySet<string>;
+    registries?: RegistryReader;
+    resourceTypes?: ResourceTypeReader;
+  } = {},
 ): Promise<void> {
   await assertTargetsBindable(catalog, targets, 'process-type', bindings.processTypeIds, {
     ...(opts.allowArchivedProcessTypeIds
@@ -64,6 +70,25 @@ export async function assertBindingsUsable(
       registries: opts.registries,
     });
   }
+  if (bindings.resourceTypeIds && bindings.resourceTypeIds.length > 0) {
+    await assertTargetsBindable(catalog, targets, 'resource-type', bindings.resourceTypeIds, {
+      resourceTypes: opts.resourceTypes,
+    });
+  }
+}
+
+/** Счётчик нельзя привязывать к типам ресурсов (#470): бросает 422 CUSTOM_FIELD_BINDING_INVALID. */
+export function assertNoCounterResourceBindings(
+  type: string,
+  resourceTypeIds: readonly string[] | undefined,
+): void {
+  if (type === 'counter' && (resourceTypeIds?.length ?? 0) > 0) {
+    throw new DomainException(
+      ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
+      'Счётчик нельзя привязать к типу ресурса',
+      { reason: 'counter_resource_type', resourceTypeIds },
+    );
+  }
 }
 
 const EMPTY_BINDINGS: CustomFieldBindings = {
@@ -71,6 +96,7 @@ const EMPTY_BINDINGS: CustomFieldBindings = {
   projectTypeIds: [],
   nodeKindIds: [],
   registryIds: [],
+  resourceTypeIds: [],
   employeeCard: false,
 };
 
@@ -85,6 +111,7 @@ export function createBindings(dto: CreateCustomFieldBody): CustomFieldBindings 
       requested.projectTypeIds.length > 0 ||
       requested.nodeKindIds.length > 0 ||
       (requested.registryIds?.length ?? 0) > 0 ||
+      (requested.resourceTypeIds?.length ?? 0) > 0 ||
       requested.employeeCard);
   if (bound) {
     throw new DomainException(
@@ -105,6 +132,7 @@ export async function replaceBindings(
     projectTypeIds: readonly string[];
     nodeKindIds: readonly string[];
     registryIds?: readonly string[];
+    resourceTypeIds?: readonly string[];
   },
   tx: Parameters<DefinitionsRepository['replaceTargets']>[3],
 ): Promise<void> {
@@ -112,6 +140,7 @@ export async function replaceBindings(
   await definitions.replaceTargets(id, 'project_type', bindings.projectTypeIds, tx);
   await definitions.replaceTargets(id, 'node_kind', bindings.nodeKindIds, tx);
   await definitions.replaceTargets(id, 'registry_kind', bindings.registryIds ?? [], tx);
+  await definitions.replaceTargets(id, 'resource_type', bindings.resourceTypeIds ?? [], tx);
 }
 
 /** Статическое умолчание проверяется тем же валидатором, что и значения:
@@ -223,6 +252,7 @@ export async function assertUpdateAllowed(
     catalog: ProcessCatalogReader;
     targets: FieldBindingTargetReader;
     registries?: RegistryReader;
+    resourceTypes?: ResourceTypeReader;
   },
   id: string,
   current: FieldDefinitionRow,
@@ -268,6 +298,11 @@ export async function assertUpdateAllowed(
       registryId: currentSettings.registryId,
     },
   );
+  const effectiveResourceTypeIds =
+    dto.bindings !== undefined
+      ? dto.bindings.resourceTypeIds
+      : current.bindings.filter((b) => b.targetKind === 'resource_type').map((b) => b.targetId);
+  assertNoCounterResourceBindings(nextType, effectiveResourceTypeIds);
   if (dto.bindings !== undefined) {
     if (current.isCompany) {
       throw new DomainException(
@@ -286,6 +321,7 @@ export async function assertUpdateAllowed(
     await assertBindingsUsable(ctx.catalog, ctx.targets, dto.bindings, {
       allowArchivedProcessTypeIds,
       registries: ctx.registries,
+      resourceTypes: ctx.resourceTypes,
     });
   }
   if (nextDefault?.kind === 'static') {

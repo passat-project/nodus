@@ -1,11 +1,12 @@
 import type { Prisma } from '../../../generated/prisma/client.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { BindingRowKind } from './binding-targets.js';
 
 /** Идемпотентная привязка системных атрибутов каталога с опциональными
  *  `numberOnCreate` и `defaultFormula` (#557): не перезаписывает уже настроенную формулу. */
 export async function ensureFieldBindingConfigs(
   db: Pick<TransactionClient, 'fieldBinding'>,
-  targetKind: 'process_type' | 'project_type' | 'node_kind' | 'registry_kind',
+  targetKind: BindingRowKind,
   targetId: string,
   configs: readonly { fieldId: string; numberOnCreate?: boolean; defaultFormula?: unknown }[],
 ): Promise<void> {

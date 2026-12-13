@@ -214,3 +214,31 @@ describe('FormulaBindingService: «Карточка сотрудника» (#814
     ).resolves.toBeUndefined();
   });
 });
+
+describe('FormulaBindingService: типы ресурсов (#470)', () => {
+  const RT = '00000000-0000-4000-8000-000000000701';
+
+  it('формула места для resource_type запрещена в applyWithinTx и setFormula (422)', async () => {
+    const d = stubs({
+      row: {
+        id: DEF,
+        isCompany: false,
+        type: 'number',
+        bindings: [{ targetKind: 'resource_type', targetId: RT }],
+      },
+    });
+    await expect(
+      d.service.applyWithinTx(
+        {} as never,
+        { id: DEF, isCompany: false, type: 'number' },
+        { [RT]: AST },
+        'u',
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.CUSTOM_FIELD_BINDING_INVALID });
+
+    await expect(d.service.setFormula(DEF, RT, AST, 'u')).rejects.toMatchObject({
+      code: ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
+    });
+    expect(d.definitions.setBindingFormula).not.toHaveBeenCalled();
+  });
+});

@@ -82,8 +82,15 @@ export class CounterRuleService {
   }
 
   /** Все привязки достижимы для условий правила: письмо не лежит в папке,
-   *  проект — в проекте, папка — в проекте. */
+   *  проект — в проекте, папка — в проекте. Типы ресурсов счётчик не поддерживают. */
   async assertReachable(rule: NumberSeriesRule, bindings: CustomFieldBindings): Promise<void> {
+    if ((bindings.resourceTypeIds?.length ?? 0) > 0) {
+      throw new DomainException(
+        ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
+        'Счётчик нельзя привязать к типу ресурса',
+        { targets: bindings.resourceTypeIds },
+      );
+    }
     const targets: string[] = [];
     const processRefs = await this.catalog.typeRefs(bindings.processTypeIds, { live: true });
     const categoryById = new Map(processRefs.map((ref) => [ref.id, ref.category]));

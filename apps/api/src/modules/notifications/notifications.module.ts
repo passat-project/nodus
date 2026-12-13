@@ -52,6 +52,7 @@ import {
   TaskUpdatedNotifyHandler,
 } from './events/task-events.handler.js';
 import { FileStorageNoticeHandler } from './events/file-storage-notice.handler.js';
+import { ResourceBookingNotificationsHandler } from './events/resource-booking-notifications.handler.js';
 import { WorkflowStepNoticeHandler } from './events/workflow-step-notice.handler.js';
 import { WorkflowRuleDisabledHandler } from './events/workflow-rule-disabled.handler.js';
 import { NotificationsController } from './notifications.controller.js';
@@ -149,6 +150,8 @@ import { WebPushWorker } from './web-push.worker.js';
     WorkflowRuleDisabledHandler,
     // Уведомление от администратора хранилища (#1238): file.storage_notice.
     FileStorageNoticeHandler,
+    // Уведомления о бронировании ресурсов (#470): resource.booking_*.
+    ResourceBookingNotificationsHandler,
     // Снят с задачи — её уведомления уходят (#311; состав — read-порт задач).
     TaskAccessLostWriter,
     TaskParticipantsAccessLostHandler,

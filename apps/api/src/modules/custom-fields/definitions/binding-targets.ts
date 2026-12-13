@@ -3,30 +3,54 @@ import { ErrorCode } from '@nodus/contracts';
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
 import type { FieldBindingTargetReader } from '../../projects/ports/field-binding-targets.port.js';
 import type { RegistryReader } from '../../registries/ports/registry-reader.port.js';
+import type { ResourceTypeReader } from '../../calendar/ports/resource-type-reader.port.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 
 /** Вид цели привязки из пути API (`PUT/DELETE .../bindings/:kind/:targetId`). */
-export type BindingTargetKind = 'process-type' | 'project-type' | 'node-kind' | 'registry-kind';
+export type BindingTargetKind =
+  'process-type' | 'project-type' | 'node-kind' | 'registry-kind' | 'resource-type';
 
 /** Вид цели в таблице `field_bindings`. */
-export type BindingRowKind = 'process_type' | 'project_type' | 'node_kind' | 'registry_kind';
+export type BindingRowKind =
+  'process_type' | 'project_type' | 'node_kind' | 'registry_kind' | 'resource_type';
 
+/** Преобразует kebab-case параметр маршрута API в значение колонки `field_bindings.target_kind`. */
 export function bindingRowKind(kind: BindingTargetKind): BindingRowKind {
   if (kind === 'process-type') return 'process_type';
   if (kind === 'project-type') return 'project_type';
   if (kind === 'registry-kind') return 'registry_kind';
+  if (kind === 'resource-type') return 'resource_type';
   return 'node_kind';
 }
 
+/** Проверяет существование и доступность всех целевых мест перед привязкой атрибута. */
 export async function assertTargetsBindable(
   catalog: ProcessCatalogReader,
   targets: FieldBindingTargetReader,
   kind: BindingTargetKind,
   targetIds: readonly string[],
-  opts: { allowArchived?: ReadonlySet<string>; registries?: RegistryReader } = {},
+  opts: {
+    allowArchived?: ReadonlySet<string>;
+    registries?: RegistryReader;
+    resourceTypes?: ResourceTypeReader;
+  } = {},
 ): Promise<void> {
   const unique = [...new Set(targetIds)];
   if (unique.length === 0) return;
+
+  if (kind === 'resource-type') {
+    if (!opts.resourceTypes) {
+      throw new DomainException(
+        ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
+        'Тип ресурса недоступен для привязки атрибута',
+        { targetIds: unique },
+      );
+    }
+    for (const targetId of unique) {
+      await opts.resourceTypes.assertBindable(targetId);
+    }
+    return;
+  }
 
   if (kind === 'registry-kind') {
     const refs = opts.registries ? await opts.registries.listRefs(unique) : [];

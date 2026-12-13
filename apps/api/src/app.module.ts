@@ -25,6 +25,7 @@ import { ChatFileAccessModule } from './modules/chat/file-access/chat-file-acces
 import { ChatModule } from './modules/chat/chat.module.js';
 import { CorrespondenceModule } from './modules/correspondence/correspondence.module.js';
 import { AbsencesModule } from './modules/absences/absences.module.js';
+import { CalendarModule } from './modules/calendar/calendar.module.js';
 import { CrmModule } from './modules/crm/crm.module.js';
 import { CustomFieldsModule } from './modules/custom-fields/custom-fields.module.js';
 import { DictionariesModule } from './modules/dictionaries/dictionaries.module.js';
@@ -78,6 +79,7 @@ import { WorkflowsModule } from './modules/workflows/workflows.module.js';
     // на которые ссылаются письма (#55) и проекты (#52); за флагом `crm`.
     CrmModule,
     AbsencesModule,
+    CalendarModule,
     CorrespondenceModule,
     // Реестр кастомных атрибутов (#431, ADR-0029): ядро без флага —
     // атрибуты нужны карточкам, фильтрам и окнам переходов задач.

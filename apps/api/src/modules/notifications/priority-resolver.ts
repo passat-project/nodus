@@ -90,6 +90,13 @@ export const KIND_PRIORITY: Record<NotificationKind, NotificationPriority> = {
   'project.stage_changed': 'low',
   // Мягкое уведомление администратора об объёме файлов сотрудника (#1238) — без срочности.
   'file.storage_notice': 'medium',
+  // Календарь ресурсов (#470): новое/изменённое/отменённое бронирование для
+  // ответственного и водителя — рабочее уведомление; запрос согласования и
+  // отмена чужой брони другим человеком — личный высокий приоритет.
+  'resource.booking_assigned_owner': 'medium',
+  'resource.booking_approval_requested': 'high',
+  'resource.booking_decision': 'medium',
+  'resource.booking_cancelled_by_other': 'high',
 };
 
 /** Приоритет kind при пересечении правил (urgent > mention > thread > direct > channel/group). */

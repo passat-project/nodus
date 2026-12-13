@@ -118,3 +118,4 @@ ADR — это **одно конкретное архитектурное реш
 | [0063](0063-unified-rich-text-editor.md) | Единый визуальный текстовый редактор и безопасный расширенный Markdown на весь портал (#720) | Принят | 2026-12-06 |
 | [0064](0064-web-push-notifications.md) | Web Push уведомления для мобильного PWA: `web-push`, Declarative Web Push (`8030`), BullMQ, SSRF-allowlist и fail-closed приватность (#1283) | Принят | 2026-12-07 |
 | [0065](0065-project-scheme-tree-triggers-instance.md) | Схема проекта: дерево папок типа, карточки работ, триггеры и кнопки, своя схема у проекта, роли проекта | Принят | 2026-12-08 |
+| [0067](0067-calendar-resources-module.md) | Единый модуль `calendar`: ресурсы компании в `resource_types`/`resources`, `EXCLUDE USING gist` + `slot_index`, whitelist WS-gateway (#470) | Принят | 2026-12-13 |
