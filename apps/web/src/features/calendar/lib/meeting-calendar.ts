@@ -118,13 +118,13 @@ export function meetingSpan({ startsAt, endsAt }: MeetingInterval) {
 }
 
 /**
- * Встреча на весь день или от суток и дольше. В сетке часов она идёт полосой в шапке,
- * а не блоками во всю высоту каждого дня.
+ * Встреча на весь день или от суток и дольше (включая чужие занятые блоки коллеги).
+ * В сетке часов она идёт полосой в шапке, а не блоками во всю высоту каждого дня.
  */
 export function isBanner(item: MeetingItem) {
   return (
-    !item.opaqueBusy &&
-    (item.allDay || Date.parse(item.endsAt) - Date.parse(item.startsAt) >= 86_400_000)
+    Date.parse(item.endsAt) - Date.parse(item.startsAt) >= 86_400_000 ||
+    (!item.opaqueBusy && item.allDay)
   );
 }
 

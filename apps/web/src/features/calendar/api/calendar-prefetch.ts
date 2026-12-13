@@ -107,6 +107,7 @@ export async function prefetchCalendarEntry(
   client: QueryClient,
   user: AuthUser,
   search: Record<string, unknown>,
+  options?: { singleWindow?: boolean },
 ) {
   const today = isoToMinskParts(new Date().toISOString()).date;
   const anchor = isValidIsoDay(search.date) ? search.date : today;
@@ -117,7 +118,8 @@ export async function prefetchCalendarEntry(
       client.prefetchQuery(resourceTypesOptions()),
       client.prefetchQuery(resourcesOptions()),
       warmBookings(client, resourceView, user.id),
-      resourceView.scale !== 'month' &&
+      !options?.singleWindow &&
+        resourceView.scale !== 'month' &&
         warmBookings(client, { ...resourceView, scale: 'month' }, user.id),
     ]);
     return;
@@ -127,6 +129,6 @@ export async function prefetchCalendarEntry(
   layers.birthdays &&= user.permissions.includes(Permission.DIRECTORY_READ);
   await Promise.all([
     warmMeetings(client, anchor, view, layers),
-    view !== 'month' && warmMeetings(client, anchor, 'month', layers),
+    !options?.singleWindow && view !== 'month' && warmMeetings(client, anchor, 'month', layers),
   ]);
 }

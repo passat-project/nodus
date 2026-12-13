@@ -5,6 +5,7 @@ import {
   MEETING_LIMITS,
   createMeetingBodySchema,
   ui,
+  updateMeetingBodySchema,
   type CreateMeetingBody,
   type Meeting,
   type MeetingInterval,
@@ -96,8 +97,14 @@ export function MeetingFormDialog({
   // не применить, а унести за дату окончания повторов можно только одну встречу.
   const rule = meeting?.recurrence;
   const ruleChanged = !!rule && !sameRecurrence(draft.recurrence, rule);
-  const invalidDate = draft.startsAt >= draft.endsAt;
-  const invalidRepeat = !!draft.recurrence?.until && draft.recurrence.until < draft.startsAt;
+  const startMs = Date.parse(draft.startsAt);
+  const endMs = Date.parse(draft.endsAt);
+  const invalidDate =
+    !Number.isFinite(startMs) ||
+    !Number.isFinite(endMs) ||
+    endMs <= startMs ||
+    endMs - startMs > MEETING_LIMITS.maxDurationDays * 86_400_000;
+  const invalidRepeat = !!draft.recurrence?.until && Date.parse(draft.recurrence.until) < startMs;
   const scopes: ResourceBookingScope[] = ruleChanged
     ? ['following', 'all']
     : invalidRepeat
@@ -117,7 +124,40 @@ export function MeetingFormDialog({
     missingResourceField(draft, resources, types) ||
     save.isPending;
 
+  /** Валидирует форму по схеме создания/правки и отправляет мутацию встречи. */
   function submit(conflictPolicy: 'skip' | 'fail', scope: ResourceBookingScope) {
+    if (meeting) {
+      // При правке одного вхождения или неизменном правиле повтора не шлём `recurrence`,
+      // чтобы перенос отдельного дня за `until` серии проходил валидацию без сбоя.
+      const { recurrence: draftRecurrence, ...rest } = draft;
+      const candidate = {
+        ...rest,
+        ...(scope !== 'this' && (ruleChanged || !rule) ? { recurrence: draftRecurrence } : {}),
+        conflictPolicy,
+        scope,
+        occurrenceStart: meeting.occurrenceStart,
+      };
+      const parsed = updateMeetingBodySchema.safeParse(candidate);
+      if (!parsed.success) {
+        toast.error(t.invalidForm);
+        return;
+      }
+      save.mutate(
+        { kind: 'update', id: meeting.id, original: meeting, body: parsed.data },
+        {
+          onSuccess: (saved) => {
+            toast.success(t.saved);
+            if (saved && onSaved) onSaved(saved);
+            else onClose();
+          },
+          onError: (error) => {
+            if (error instanceof ApiError && error.code === ErrorCode.RESOURCE_BOOKING_CONFLICT)
+              setConflict(true);
+          },
+        },
+      );
+      return;
+    }
     const payload = createMeetingBodySchema.safeParse({ ...draft, conflictPolicy });
     if (!payload.success) {
       toast.error(t.invalidForm);
@@ -125,17 +165,10 @@ export function MeetingFormDialog({
     }
     const body: CreateMeetingBody = payload.data;
     save.mutate(
-      meeting
-        ? {
-            kind: 'update',
-            id: meeting.id,
-            original: meeting,
-            body: { ...body, scope, occurrenceStart: meeting.occurrenceStart },
-          }
-        : { kind: 'create', body },
+      { kind: 'create', body },
       {
         onSuccess: (saved) => {
-          toast.success(meeting ? t.saved : t.created);
+          toast.success(t.created);
           if (saved && onSaved) onSaved(saved);
           else onClose();
         },

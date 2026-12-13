@@ -1,5 +1,10 @@
 import { useState } from 'react';
-import { ui, type MeetingInterval } from '@nodus/contracts';
+import {
+  MEETING_LIMITS,
+  ui,
+  type MeetingInterval,
+  type ResourceBookingScope,
+} from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
   Dialog,
@@ -42,7 +47,16 @@ export function MeetingChangeDialog({
   const draft = meeting ? meetingDraft(interval, meeting) : null;
   const request = draft ? availabilityRequest(draft, meeting) : null;
   const availability = useMeetingAvailability(request);
-  const invalid = interval.startsAt >= interval.endsAt;
+  const startMs = Date.parse(interval.startsAt);
+  const endMs = Date.parse(interval.endsAt);
+  const invalid =
+    !Number.isFinite(startMs) ||
+    !Number.isFinite(endMs) ||
+    endMs <= startMs ||
+    endMs - startMs > MEETING_LIMITS.maxDurationDays * 86_400_000;
+  // За дату окончания серии можно перенести только одно выбранное вхождение.
+  const pastUntil = !!meeting?.recurrence?.until && Date.parse(meeting.recurrence.until) < startMs;
+  const scopes: ResourceBookingScope[] = pastUntil ? ['this'] : ['this', 'following', 'all'];
   const checked = availability.stale ? undefined : availability.data;
   const busy = checked?.resources.some((r) => !r.available || r.linked?.available === false);
   const issue = invalid ? t.invalidPeriod : busy ? t.resourceConflict : null;
@@ -98,6 +112,7 @@ export function MeetingChangeDialog({
             disabled={save.isPending || invalid || busy}
             repeating={item.repeating}
             question={t.seriesMove}
+            scopes={scopes}
             onPick={(scope) =>
               save.mutate(
                 {

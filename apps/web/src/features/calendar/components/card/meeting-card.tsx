@@ -46,6 +46,7 @@ export function MeetingCard({
   const chat = useMeetingChat();
   const me = useAuthStore((s) => s.user);
   const tasks = useModuleEnabled('tasks', 'tasks');
+  const chatEnabled = useModuleEnabled('chat', 'chat');
   const canCreate = tasks && me?.permissions.includes(Permission.TASK_CREATE);
   useReadEntityNotifications('calendar_event', open && data && !isError ? id : '');
   const meeting = data && !isError && !data.opaqueBusy ? data : null;
@@ -55,8 +56,9 @@ export function MeetingCard({
     !meeting.isOrganizer &&
     (meeting.rsvpStatus || meeting.isCompanyEvent) &&
     Date.parse(meeting.endsAt) > Date.now();
-  // Обсуждать встречу могут её участники: чат собирается из них же.
+  // Обсуждать встречу могут её участники при включённом модуле чата (I10).
   const canDiscuss =
+    chatEnabled &&
     meeting?.attendees.some((a) => a.user.id === me?.id) &&
     meeting.attendees.some((a) => a.user.id !== me?.id);
   if (!open) return null;

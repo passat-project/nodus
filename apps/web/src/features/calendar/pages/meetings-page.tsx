@@ -31,16 +31,26 @@ import {
 } from '../lib/meeting-calendar.js';
 import { MEETING_LIST, calendarLayers, meetingPresets } from '../lib/meeting-filters.js';
 
-const clock = () => isoToMinskParts(new Date().toISOString());
+const todayDate = () => isoToMinskParts(new Date().toISOString()).date;
 
 export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
   const me = useAuthStore((s) => s.user);
   const canRead = me?.permissions.includes(Permission.DIRECTORY_READ) ?? false;
   const tasks = useModuleEnabled('tasks', 'tasks');
-  const [now, setNow] = useState(clock);
+  // Страница перерисовывается только при смене календарного дня (минутная линия живёт в TimeGrid).
+  const [today, setToday] = useState(todayDate);
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(clock()), 60_000);
-    return () => window.clearInterval(timer);
+    const sync = () => {
+      if (document.hidden) return;
+      const next = todayDate();
+      setToday((prev) => (prev === next ? prev : next));
+    };
+    const timer = window.setInterval(sync, 60_000);
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', sync);
+    };
   }, []);
 
   const mobile = useIsMobile();
@@ -54,7 +64,7 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
   const layers = calendarLayers(toolbar.filters);
   const query = useDebouncedValue(toolbar.query.trim(), 230, { immediateWhenEmpty: true });
   const navigate = useNavigate();
-  const target = isValidIsoDay(search.date) ? search.date : now.date;
+  const target = isValidIsoDay(search.date) ? search.date : today;
   const targetView = MEETING_VIEWS.find((v) => v === search.view) ?? 'week';
   const { dates, range } = useMemo(() => meetingDates(targetView, target), [target, targetView]);
   const meetings = useMeetings({
@@ -118,7 +128,7 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
       replace: true,
       search: (prev) => ({
         ...prev,
-        date: date === now.date ? undefined : date,
+        date: date === today ? undefined : date,
         view: mode === 'week' ? undefined : mode,
       }),
     });
@@ -126,7 +136,7 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
   const controls: CalendarControls = {
     anchor,
     view,
-    today: now.date,
+    today,
     colleague,
     selectColleague,
     navigate: go,
@@ -180,7 +190,7 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
           ) : view === 'month' ? (
             <MonthGrid days={days} calendar={controls} />
           ) : (
-            <TimeGrid days={days} calendar={controls} time={now.time} />
+            <TimeGrid days={days} calendar={controls} />
           )}
         </div>
       </div>

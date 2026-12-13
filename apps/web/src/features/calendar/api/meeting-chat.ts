@@ -8,8 +8,10 @@ import {
 import { toast } from 'sonner';
 
 import { api } from '../../../shared/api-client.js';
+import { invalidateNow } from '../../../shared/api/task-invalidate.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { useChatDrafts } from '../../../shared/chat/chat-drafts.js';
+import { chatKeys } from '../../../shared/chat/chat-keys.js';
 import { invalidateConversationLists } from '../../../shared/chat/conversation-list-invalidation.js';
 import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
 import type { TaskCreatePrefill } from '../../../shared/tasks/task-create-draft.js';
@@ -31,21 +33,33 @@ export function meetingChatIntro(meeting: Meeting, link = meetingLink(meeting)) 
 export function useMeetingChat() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (meeting: Meeting) => {
+    mutationFn: async (meeting: Meeting) => {
       const me = useAuthStore.getState().user?.id;
       const others = meeting.attendees.filter((a) => a.user.id !== me);
       if (!others.length) throw new Error(t.chatError);
-      if (others.length === 1) {
-        return api<ConversationListItem>(`/chat/conversations/direct/${others[0]!.user.id}`, {
-          method: 'POST',
-        });
-      }
-      return api<ConversationListItem>(`/calendar/events/${meeting.id}/chat`, {
-        method: 'POST',
-        body: { occurrenceStart: meeting.occurrenceStart } satisfies MeetingChatBody,
+      const conversation =
+        others.length === 1
+          ? await api<ConversationListItem>(`/chat/conversations/direct/${others[0]!.user.id}`, {
+              method: 'POST',
+            })
+          : await api<ConversationListItem>(`/calendar/events/${meeting.id}/chat`, {
+              method: 'POST',
+              body: { occurrenceStart: meeting.occurrenceStart } satisfies MeetingChatBody,
+            });
+      // Раскрываем скрытую беседу и ждём обновления списка до перехода (gotcha msw-query.md).
+      await api(`/chat/conversations/${conversation.id}`, {
+        method: 'PATCH',
+        body: { hidden: false },
       });
+      invalidateConversationLists(client);
+      const base = chatKeys.conversations();
+      await Promise.all([
+        invalidateNow(client, base, { exact: true }),
+        invalidateNow(client, [...base, 'scope']),
+        invalidateNow(client, chatKeys.unreadSummary()),
+      ]);
+      return conversation;
     },
-    onSuccess: () => invalidateConversationLists(client),
     onError: () => toast.error(t.chatError),
   });
 }

@@ -182,6 +182,30 @@ it('правка повторяющейся встречи спрашивает 
   expect(sameRecurrence(null, rule)).toBe(false);
 });
 
+it('перенос одного вхождения серии позже recurrence.until сохраняется в режиме «Только эту встречу»', async () => {
+  const day = (date: number) => slotAt(`2032-05-0${date}`, 600);
+  const series = store.create(currentActor(), {
+    ...meetingDraft(day(3)),
+    title: 'Ежедневка с границей',
+    recurrence: { frequency: 'daily', interval: 1, until: day(5).endsAt },
+  });
+  const moved = day(8);
+  render(
+    <QueryClientProvider client={client}>
+      <MeetingFormDialog meeting={series} interval={moved} onClose={vi.fn()} onSaved={onSaved} />
+    </QueryClientProvider>,
+  );
+  fireEvent.pointerDown(screen.getByRole('button', { name: t.save }));
+  expect(await screen.findByText(t.seriesEdit)).toBeTruthy();
+  expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([t.scope.this]);
+  fireEvent.click(screen.getByRole('menuitem', { name: t.scope.this }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalled());
+  expect(onSaved.mock.calls[0]?.[0]).toMatchObject({
+    startsAt: moved.startsAt,
+    endsAt: moved.endsAt,
+  });
+});
+
 it('принимает ссылку в описании, взаимоисключает личное и общее, сохраняет день и напоминания', async () => {
   const submit = form();
   const description = 'Согласуем выезд\nhttps://meet.example.com/1';

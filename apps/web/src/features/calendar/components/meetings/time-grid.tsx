@@ -1,11 +1,11 @@
 import { DndContext, DragOverlay } from '@dnd-kit/core';
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ui, type MeetingInterval } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { minutesToTime, timeToMinutes } from '../../../../shared/ui/timeline/timeline-hours.js';
 import { periodLabel } from '../../../../shared/ui/timeline/timeline-scale.js';
-import { minskDateTimeToIso } from '../../lib/booking-timeline.js';
+import { isoToMinskParts, minskDateTimeToIso } from '../../lib/booking-timeline.js';
 import {
   eventTime,
   meetingKey,
@@ -42,24 +42,58 @@ function Preview({ date, interval }: { date: string; interval: MeetingInterval }
   );
 }
 
+/** Текущее время в Минске с паузой на фоновой вкладке (`document.hidden`). */
+function useLiveMinskTime(active: boolean, fallback?: string): string {
+  const [live, setLive] = useState(
+    () => fallback ?? isoToMinskParts(new Date().toISOString()).time,
+  );
+  useEffect(() => {
+    if (!active) return;
+    const sync = () => {
+      if (document.hidden) return;
+      const next = isoToMinskParts(new Date().toISOString()).time;
+      setLive((prev) => (prev === next ? prev : next));
+    };
+    const timer = window.setInterval(sync, 60_000);
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', sync);
+    };
+  }, [active]);
+  return fallback ?? live;
+}
+
 export function TimeGrid({
   days,
   calendar,
-  time,
+  time: fixedTime,
 }: {
   days: CalendarDay[];
   calendar: CalendarControls;
-  time: string;
+  /** Явное время (опционально, например для тестов); без него обновляется локально. */
+  time?: string;
 }) {
   const gesture = useMeetingGesture(calendar.create);
   const move = useDayMove(dayColumnCollision);
   const scroll = useRef<HTMLDivElement>(null);
   const axis = useRef<HTMLDivElement>(null);
   const gridTemplateColumns = `3.2rem repeat(${days.length}, minmax(0, 1fr))`;
-  const minute = timeToMinutes(time);
   const todayIndex = days.findIndex((day) => day.date === calendar.today);
+  const time = useLiveMinskTime(todayIndex >= 0 && fixedTime === undefined, fixedTime);
+  const minute = timeToMinutes(time);
   const inWeek = days.length === 7;
   const firstMinute = useRef(minute);
+  // Кэшируем подпись дня и раскладку блоков на день, чтобы drag-preview не пересчитывал их 336 раз.
+  const preparedDays = useMemo(
+    () =>
+      days.map((day) => ({
+        day,
+        dayLabel: periodLabel('day', day.date),
+        blocks: timeBlocks(day.date, day.events),
+      })),
+    [days],
+  );
   useLayoutEffect(() => {
     const viewport = scroll.current;
     const column = axis.current;
@@ -133,7 +167,7 @@ export function TimeGrid({
                 </time>
               ) : null}
             </div>
-            {days.map((day) => (
+            {preparedDays.map(({ day, dayLabel, blocks }, dayIndex) => (
               <div
                 key={day.date}
                 className={cn(
@@ -142,30 +176,30 @@ export function TimeGrid({
                   day.date === calendar.today && 'bg-primary/[0.025]',
                 )}
                 data-meeting-track={day.date}
+                data-day-index={dayIndex}
+                data-day-count={days.length}
               >
-                {slots.map((minute) => (
+                {slots.map((slotMinute) => (
                   <button
-                    key={minute}
+                    key={slotMinute}
                     type="button"
-                    aria-label={t.newAt(
-                      `${periodLabel('day', day.date)}, ${minutesToTime(minute)}`,
-                    )}
+                    aria-label={t.newAt(`${dayLabel}, ${minutesToTime(slotMinute)}`)}
                     className={cn(
                       'block w-full focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
                       !gesture.preview && 'hover:bg-primary/[0.055]',
-                      minute % 60 === 0
+                      slotMinute % 60 === 0
                         ? 'border-t border-border/75'
                         : 'border-t border-dashed border-border/35',
-                      minute < 480 || minute >= 1200 ? 'bg-muted/20' : '',
+                      slotMinute < 480 || slotMinute >= 1200 ? 'bg-muted/20' : '',
                     )}
                     style={{ height: `${100 / 48}%` }}
                     onPointerDown={(e) =>
-                      gesture.start(e, { mode: 'create', date: day.date, minute })
+                      gesture.start(e, { mode: 'create', date: day.date, minute: slotMinute })
                     }
-                    onClick={() => calendar.create(day.date, slotAt(day.date, minute))}
+                    onClick={() => calendar.create(day.date, slotAt(day.date, slotMinute))}
                   />
                 ))}
-                {timeBlocks(day.date, day.events).map((block, index) => (
+                {blocks.map((block, index) => (
                   <TimedMeeting
                     key={`${meetingKey(block.item)}:${index}`}
                     block={block}

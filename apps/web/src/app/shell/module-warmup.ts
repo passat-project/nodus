@@ -84,11 +84,15 @@ export async function runModuleWarmup(env: WarmupEnv): Promise<void> {
 const DATA_WARMUP: Partial<Record<WarmupKey, () => Promise<unknown>>> = {
   tasks: () => prefetchTasksBoard(queryClient),
   reports: () => prefetchReportsWorkspace(queryClient),
-  calendar: () => Promise.all([warmCalendarData(), warmCalendarData({ tab: 'resources' })]),
+  /** По умолчанию прогреваем только стартовую вкладку и текущее окно (без лишней волны). */
+  calendar: () => warmCalendarData({}, { singleWindow: true }),
 };
 
 /** Маршрут, наведение и фоновый прогрев используют те же ключи, что открытая вкладка. */
-export async function warmCalendarData(search: Record<string, unknown> = {}) {
+export async function warmCalendarData(
+  search: Record<string, unknown> = {},
+  options?: { singleWindow?: boolean },
+) {
   const user = useAuthStore.getState().user;
   if (
     !user ||
@@ -100,7 +104,7 @@ export async function warmCalendarData(search: Record<string, unknown> = {}) {
   const { prefetchCalendarEntry } =
     await import('../../features/calendar/api/calendar-prefetch.js');
   if (user !== useAuthStore.getState().user) return;
-  await prefetchCalendarEntry(queryClient, user, search);
+  await prefetchCalendarEntry(queryClient, user, search, options);
 }
 
 /** Среда браузера: реальная пауза, реальный простой, реальные импорты. */

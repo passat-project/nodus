@@ -31,23 +31,25 @@ const MIN_LANES = 3;
  * на низком экране сетка прокручивается, а не прячет встречи.
  */
 function useLaneLimit(scroll: RefObject<HTMLElement | null>, weeks: number) {
-  const [height, setHeight] = useState(0);
+  const [limit, setLimit] = useState(MIN_LANES);
   useLayoutEffect(() => {
     const node = scroll.current;
     if (!node) return;
-    const measure = () =>
-      setHeight(
-        node.clientHeight / parseFloat(getComputedStyle(document.documentElement).fontSize),
-      );
+    const measure = () => {
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      const height = node.clientHeight / rem;
+      const week = (height - 2) / weeks;
+      const fits = Math.floor((week - DATE_ROW - MORE_ROW - 0.05) / LANE_ROW);
+      const next = Number.isFinite(fits) ? Math.max(MIN_LANES, fits) : MIN_LANES;
+      setLimit((prev) => (prev === next ? prev : next));
+    };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [scroll]);
-  const week = (height - 2) / weeks;
-  const fits = Math.floor((week - DATE_ROW - MORE_ROW - 0.05) / LANE_ROW);
-  return Number.isFinite(fits) ? Math.max(MIN_LANES, fits) : MIN_LANES;
+  }, [scroll, weeks]);
+  return limit;
 }
 
 function MonthWeek({

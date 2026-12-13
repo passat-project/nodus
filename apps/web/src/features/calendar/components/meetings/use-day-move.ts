@@ -4,6 +4,7 @@ import {
   useSensor,
   useSensors,
   type CollisionDetection,
+  type DragEndEvent,
   type DragOverEvent,
   type DragStartEvent,
 } from '@dnd-kit/core';
@@ -94,12 +95,16 @@ export function useDayMove(collisionDetection: CollisionDetection = pointerWithi
         setMove({ item: source.item, date, over: date, dragging: true });
       },
       onDragOver: ({ over }: DragOverEvent) => {
-        if (!over) return;
-        const date = String(over.id);
-        setMove((prev) => (prev && prev.over !== date ? { ...prev, over: date } : prev));
+        setMove((prev) => {
+          if (!prev) return prev;
+          const date = over ? String(over.id) : prev.date;
+          return prev.over !== date ? { ...prev, over: date } : prev;
+        });
       },
-      onDragEnd: () =>
-        setMove((prev) => (prev && prev.over !== prev.date ? { ...prev, dragging: false } : null)),
+      onDragEnd: ({ over }: DragEndEvent) =>
+        setMove((prev) =>
+          over && prev && prev.over !== prev.date ? { ...prev, dragging: false } : null,
+        ),
       onDragCancel: () => setMove(null),
     },
   };

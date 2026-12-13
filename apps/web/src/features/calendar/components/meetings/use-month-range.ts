@@ -19,9 +19,23 @@ export function useMonthRange(onSelect: (range: DayRange) => void) {
   const live = useRef<Selection | null>(null);
   const dispose = useRef<(() => void) | null>(null);
   const suppress = useRef(false);
-  useEffect(() => () => dispose.current?.(), []);
+  const suppressTimer = useRef<number | null>(null);
+  const clearSuppressTimer = () => {
+    if (suppressTimer.current !== null) {
+      window.clearTimeout(suppressTimer.current);
+      suppressTimer.current = null;
+    }
+  };
+  useEffect(
+    () => () => {
+      dispose.current?.();
+      clearSuppressTimer();
+    },
+    [],
+  );
 
   function start(event: PointerEvent<HTMLElement>, date: string) {
+    clearSuppressTimer();
     suppress.current = false;
     if (event.button !== 0 || event.pointerType === 'touch') return;
     dispose.current?.();
@@ -45,6 +59,11 @@ export function useMonthRange(onSelect: (range: DayRange) => void) {
         cancel();
         if (!done?.moved) return;
         suppress.current = true;
+        // Снимаем флаг в следующем тике, если кнопку отпустили за пределами сетки месяца.
+        suppressTimer.current = window.setTimeout(() => {
+          suppress.current = false;
+          suppressTimer.current = null;
+        }, 0);
         onSelect(ordered(done));
       },
       options,

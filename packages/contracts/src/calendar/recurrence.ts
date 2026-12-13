@@ -152,10 +152,17 @@ function addCalendarDays(
   };
 }
 
+/** Потолок вхождений в одном оконном развороте (`window`) — защита от CPU/RAM DoS. */
+export const RECURRENCE_MAX_WINDOW_OCCURRENCES = 500;
+
+/** Потолок итераций экспандера за один вызов — страховка event loop на экстремальных датах. */
+const RECURRENCE_MAX_ITERATIONS = 5_000;
+
 /**
- * Чистый 0-зависимостный экспандер повторяющихся броней (#470, Р4).
+ * Чистый 0-зависимостный экспандер повторяющихся броней (#470, Р4) и встреч (#471).
  * Разворачивает правило с учётом часового пояса (`Europe/Minsk` по умолчанию),
- * клэмпингом 31-го числа, горизонтом `min(until, startsAt + 180 дней)` и потолком 100 вхождений.
+ * клэмпингом 31-го числа, горизонтом `min(until, startsAt + 180 дней)` и жёсткими потолками
+ * вхождений/итераций даже при переданном окне `window`.
  */
 export function expandRecurrence(input: {
   startsAt: string;
@@ -175,23 +182,37 @@ export function expandRecurrence(input: {
     ? Date.parse(window.to) - 1
     : startMs + RECURRENCE_MAX_HORIZON_DAYS * 86_400_000;
   const untilMs = input.rule.until ? Math.min(Date.parse(input.rule.until), horizonMs) : horizonMs;
+  if (!Number.isFinite(startMs) || !Number.isFinite(untilMs) || untilMs < startMs) {
+    return {
+      occurrences: [],
+      horizonClipped: false,
+      effectiveUntil: Number.isFinite(untilMs) ? new Date(untilMs).toISOString() : input.startsAt,
+    };
+  }
   const maxCount = Math.min(
     input.rule.count ?? Infinity,
     window ? Infinity : RECURRENCE_MAX_OCCURRENCES,
   );
+  const maxReturned = window ? RECURRENCE_MAX_WINDOW_OCCURRENCES : RECURRENCE_MAX_OCCURRENCES;
   const interval = Math.max(1, input.rule.interval ?? 1);
   const origin = toZonedParts(startDate, timeZone);
 
   const occurrences: RecurrenceOccurrence[] = [];
   let horizonClipped = false;
   let count = 0;
+  let iterations = 0;
   // Пропускаем целые периоды до окна. Серии со счётчиком отсчитываем от начала (≤100).
   const skipDays =
     window && !input.rule.count ? Math.max(0, Math.floor((fromMs - startMs) / 86_400_000) - 2) : 0;
   const maxDays = Math.ceil((untilMs - startMs) / 86_400_000) + 7;
 
-  /** Добавляет вхождение, если оно в пределах `untilMs` и `maxCount`. */
+  /** Добавляет вхождение, если оно в пределах `untilMs`, `maxCount` и потолка CPU/RAM. */
   const pushCandidate = (year: number, month: number, day: number): boolean => {
+    iterations += 1;
+    if (iterations > RECURRENCE_MAX_ITERATIONS || occurrences.length >= maxReturned) {
+      horizonClipped = true;
+      return false;
+    }
     const candidateMs = zonedPartsToUtcMs(
       { year, month, day, hour: origin.hour, minute: origin.minute, second: origin.second },
       timeZone,

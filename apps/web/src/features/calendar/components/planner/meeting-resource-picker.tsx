@@ -42,7 +42,7 @@ export function MeetingResourcePicker({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [typeId, setTypeId] = useState<string | null>(null);
-  const valid = draft.startsAt < draft.endsAt;
+  const valid = Date.parse(draft.startsAt) < Date.parse(draft.endsAt);
   const bookings = useResourceBookings(
     { from: draft.startsAt, to: draft.endsAt },
     { enabled: open && valid },

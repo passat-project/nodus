@@ -167,7 +167,7 @@ export function MeetingResources({
                 ...selected,
                 {
                   resourceId: resource.id,
-                  withLinked: !!linked?.viewer.canBook,
+                  withLinked: Boolean(linked?.viewer.canBook && !linked.archivedAt),
                   linkedResourceId: null,
                   customFields: {},
                 },

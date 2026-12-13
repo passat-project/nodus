@@ -1,4 +1,5 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useMemo } from 'react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
@@ -32,6 +33,10 @@ export function TimelinePeriodNav({
   onShift: (direction: -1 | 1) => void;
   onPick: (date: string) => void;
 }) {
+  const samples = useMemo(
+    () => (stretch ? undefined : periodLabelSamples(scale, anchor)),
+    [stretch, scale, anchor],
+  );
   return (
     <div
       className={cn('flex min-w-0 items-center gap-0.5 tabular-nums', className)}
@@ -51,7 +56,7 @@ export function TimelinePeriodNav({
         scale={scale}
         anchor={anchor}
         label={label}
-        samples={stretch ? undefined : periodLabelSamples(scale, anchor)}
+        samples={samples}
         stretch={stretch}
         onPick={onPick}
       />

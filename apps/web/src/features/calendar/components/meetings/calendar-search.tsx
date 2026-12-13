@@ -101,7 +101,7 @@ export function useCalendarSearch({
             ? entries.length - 1
             : active - 1;
       setActive(next);
-      document.getElementById(`${listId}-${next}`)?.scrollIntoView({ block: 'nearest' });
+      document.getElementById(`${listId}-${next}`)?.scrollIntoView?.({ block: 'nearest' });
     },
     prefix: colleague ? (
       <button

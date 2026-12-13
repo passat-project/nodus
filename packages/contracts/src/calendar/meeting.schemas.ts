@@ -17,6 +17,8 @@ export const MEETING_LIMITS = {
   reminders: 3,
   windowDays: 93,
   availabilityDays: 14,
+  /** Максимальная длительность одной встречи в днях (защита от DoS при развороте серий). */
+  maxDurationDays: 31,
   suggestions: 5,
 } as const;
 
@@ -88,15 +90,30 @@ const input = z
   })
   .strict();
 
-function checkMeeting(body: Partial<z.infer<typeof input>>, ctx: z.RefinementCtx) {
+/** Общая проверка интервала, длительности, окончания повторов и приватности встречи. */
+function checkMeeting(
+  body: Partial<z.infer<typeof input>> & { scope?: string },
+  ctx: z.RefinementCtx,
+) {
   const { startsAt, endsAt, recurrence } = body;
-  if (
-    !!startsAt !== !!endsAt ||
-    (startsAt && endsAt && Date.parse(endsAt) <= Date.parse(startsAt))
-  ) {
+  const startMs = startsAt ? Date.parse(startsAt) : Number.NaN;
+  const endMs = endsAt ? Date.parse(endsAt) : Number.NaN;
+  if (!!startsAt !== !!endsAt || (startsAt && endsAt && endMs <= startMs)) {
     ctx.addIssue({ code: 'custom', path: ['endsAt'], message: 'Укажите корректный интервал' });
+  } else if (startsAt && endsAt && endMs - startMs > MEETING_LIMITS.maxDurationDays * 86_400_000) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['endsAt'],
+      message: 'Слишком большая длительность встречи',
+    });
   }
-  if (startsAt && recurrence?.until && Date.parse(recurrence.until) < Date.parse(startsAt)) {
+  // Для правки одного вхождения (`scope: 'this'`) перенос за `until` серии допустим.
+  if (
+    body.scope !== 'this' &&
+    startsAt &&
+    recurrence?.until &&
+    Date.parse(recurrence.until) < startMs
+  ) {
     ctx.addIssue({ code: 'custom', path: ['recurrence'], message: 'Проверьте окончание повторов' });
   }
   if (body.isCompanyEvent && body.visibility === 'private') {

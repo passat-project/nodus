@@ -23,7 +23,11 @@ import { MeetingCard } from './meeting-card.js';
 vi.mock('../../../../shared/api/read-entity-notifications.js', () => ({
   useReadEntityNotifications: vi.fn(),
 }));
-const server = setupServer(...meetingHandlers, ...resourcesHandlers);
+const server = setupServer(
+  ...meetingHandlers,
+  ...resourcesHandlers,
+  http.patch('/api/v1/chat/conversations/:id', () => HttpResponse.json({})),
+);
 const owner = { ...userRef(userIds.polomar), canManageAll: false, canManageWorkflow: false };
 const t = ui.calendar.meetings;
 const open = vi.fn();
@@ -238,6 +242,14 @@ it('переходит в бронь и при отмене встречи ос�
   fireEvent.click(screen.getByText(t.cancelMeeting));
   await waitFor(() => expect(onClose).toHaveBeenCalled());
   expect(store.resources.getBooking(currentActor(), booking.bookingId!).status).toBe('cancelled');
+});
+
+it('скрывает «Обсудить в чате» при выключенном модуле чата (I10)', async () => {
+  useAuthStore.setState({ user: { ...currentAuthUser, modules: ['calendar', 'tasks'] } });
+  const event = store.create(owner, base);
+  await mount(event);
+  expect(screen.queryByText(t.discuss)).toBeNull();
+  expect(screen.getByText(t.createTask)).toBeTruthy();
 });
 
 it('при открытии чужой личной встречи администратору доступна только отмена', async () => {

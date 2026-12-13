@@ -174,7 +174,7 @@ it('перенос: встреча едет целиком на день под 
   expect(result.current.lanes).toEqual({ moving: meeting, incoming: null });
   act(() => result.current.dnd.onDragOver({ over: { id: '2032-12-14' } } as never));
   expect(result.current.lanes?.incoming).toMatchObject(slotAt('2032-12-14', 600, 60));
-  act(() => result.current.dnd.onDragEnd());
+  act(() => result.current.dnd.onDragEnd({ over: { id: '2032-12-14' } } as never));
   expect(result.current.dragged).toBeNull();
   expect(result.current.change).toEqual({ item: meeting, interval: slotAt('2032-12-14', 600, 60) });
   expect(result.current.lanes?.incoming).toBeTruthy();
@@ -189,15 +189,17 @@ it('полосу на несколько дней можно взять за л�
   const press = { clientX: 250, target: { closest: () => chip } };
   act(() => result.current.dnd.onDragStart(start(trip, '2032-12-10', 3, press)));
   act(() => result.current.dnd.onDragOver({ over: { id: '2032-12-08' } } as never));
-  act(() => result.current.dnd.onDragEnd());
+  act(() => result.current.dnd.onDragEnd({ over: { id: '2032-12-08' } } as never));
   expect(result.current.change?.interval).toEqual(workdaysInterval('2032-12-07', '2032-12-11'));
 });
 
-it('бросок в исходный день и отмена переноса ничего не меняют', () => {
+it('бросок в исходный день, за пределы сетки и отмена переноса ничего не меняют', () => {
   const { result } = renderHook(() => useDayMove());
   act(() => result.current.dnd.onDragStart(start(meeting, '2032-12-10')));
+  act(() => result.current.dnd.onDragOver({ over: { id: '2032-12-14' } } as never));
   act(() => result.current.dnd.onDragOver({ over: null } as never));
-  act(() => result.current.dnd.onDragEnd());
+  expect(result.current.lanes?.incoming).toBeNull();
+  act(() => result.current.dnd.onDragEnd({ over: null } as never));
   expect(result.current).toMatchObject({ moving: null, change: null });
   act(() => result.current.dnd.onDragStart(start(meeting, '2032-12-10')));
   act(() => result.current.dnd.onDragOver({ over: { id: '2032-12-20' } } as never));

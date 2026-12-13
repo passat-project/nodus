@@ -74,32 +74,30 @@ export function shiftPeriod(scale: TimelineScale, anchor: string, direction: -1 
   return iso(Math.floor(index / 12), (index % 12) + 1, 1);
 }
 
+/** Кэшированные форматы дат ru-RU в UTC (избегают сотен повторных аллокаций `toLocaleDateString`). */
+const monthLongFmt = new Intl.DateTimeFormat('ru-RU', { month: 'long', timeZone: 'UTC' });
+const monthShortFmt = new Intl.DateTimeFormat('ru-RU', { month: 'short', timeZone: 'UTC' });
+const longDateFmt = new Intl.DateTimeFormat('ru-RU', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+
 /** Название месяца с заглавной буквы: «Декабрь». */
 export function monthName(year: number, month: number): string {
-  const name = new Date(Date.UTC(year, month - 1, 1)).toLocaleDateString('ru-RU', {
-    month: 'long',
-    timeZone: 'UTC',
-  });
+  const name = monthLongFmt.format(new Date(Date.UTC(year, month - 1, 1)));
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
 /** Короткое название месяца: «дек» (без точки). */
 export function monthShortName(year: number, month: number): string {
-  return new Date(Date.UTC(year, month - 1, 1))
-    .toLocaleDateString('ru-RU', { month: 'short', timeZone: 'UTC' })
-    .replace('.', '');
+  return monthShortFmt.format(new Date(Date.UTC(year, month - 1, 1))).replace('.', '');
 }
 
 /** Дата словами без «г.»: «10 декабря 2026». */
 function longDate(date: string): string {
-  return new Date(`${date}T00:00:00.000Z`)
-    .toLocaleDateString('ru-RU', {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-      timeZone: 'UTC',
-    })
-    .replace(/\s*г\.$/, '');
+  return longDateFmt.format(new Date(`${date}T00:00:00.000Z`)).replace(/\s*г\.$/, '');
 }
 
 /** Дата цифрами с двузначным годом: «30.11.26». */

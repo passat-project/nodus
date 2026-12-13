@@ -112,4 +112,32 @@ describe('Договорённости календаря встреч', () => {
       expect(expandRecurrence({ ...base, rule: { ...rule, count: 2 } }).occurrences).toEqual([]);
     }
   });
+
+  it('ограничивает длительность встречи и не допускает DoS при экстремальной серии', () => {
+    expect(
+      createMeetingBodySchema.safeParse({
+        ...body,
+        startsAt: '2026-01-01T09:00:00.000Z',
+        endsAt: '2026-03-01T09:00:00.000Z',
+      }).success,
+    ).toBe(false);
+    // Перенос одного дня серии позже `until` допустим для scope='this', но запрещён для 'all'.
+    const afterUntil = {
+      occurrenceStart: startsAt,
+      startsAt: '2026-12-20T07:00:00.000Z',
+      endsAt: '2026-12-20T08:00:00.000Z',
+      recurrence: { frequency: 'daily' as const, interval: 1, until: '2026-12-10T23:59:59.000Z' },
+    };
+    expect(updateMeetingBodySchema.safeParse({ ...afterUntil, scope: 'this' }).success).toBe(true);
+    expect(updateMeetingBodySchema.safeParse({ ...afterUntil, scope: 'all' }).success).toBe(false);
+    // Защита от DoS при экстремальном durationMinutes в окне expandRecurrence.
+    const clipped = expandRecurrence({
+      startsAt: '1900-01-01T09:00:00.000Z',
+      durationMinutes: 66_000_000,
+      rule: { frequency: 'daily', interval: 1 },
+      window: { from: '2026-12-01T00:00:00.000Z', to: '2026-12-08T00:00:00.000Z' },
+    });
+    expect(clipped.occurrences.length).toBeLessThanOrEqual(500);
+    expect(clipped.horizonClipped).toBe(true);
+  });
 });

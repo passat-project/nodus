@@ -233,9 +233,15 @@ export class MeetingsMockStore {
     const current = occurrenceAt(original, stamp);
     assertActive(current);
     if (!canEdit(original, actor)) return notFound();
-    const body = createMeetingBodySchema.parse({ ...current.body, ...patch });
+    const single = Boolean(original.body.recurrence && scope === 'this');
+    // Для правки одного вхождения серии перенос за `until` допустим — валидируем без `recurrence`.
+    const validated = createMeetingBodySchema.parse({
+      ...current.body,
+      ...patch,
+      ...(single ? { recurrence: null } : {}),
+    });
+    const body = single ? { ...validated, recurrence: original.body.recurrence } : validated;
     checkAccess(actor, body);
-    const single = original.body.recurrence && scope === 'this';
     const split =
       original.body.recurrence && scope === 'following' && stamp !== original.body.startsAt;
     const changed =

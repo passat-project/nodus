@@ -10,6 +10,7 @@ import type {
 
 import { api } from '../api-client.js';
 import { homeKeys } from '../api/home-keys.js';
+import { invalidateNow } from '../api/task-invalidate.js';
 import { calendarKeys } from './calendar-keys.js';
 
 /** Снимает снапшот и применяет оптимистичный патч ко всем кэшам списков и детали брони (I4). */
@@ -45,15 +46,19 @@ function rollbackBookingCache(
   if (ctx.prevDetail) qc.setQueryData(calendarKeys.booking(ctx.id), ctx.prevDetail);
 }
 
-/** Инвалидирует затронутые ключи после завершения мутации брони (вкл. связанные и серийные карточки). */
+/** Инвалидирует затронутые ключи через `invalidateNow`, гася повторное WS-эхо актора. */
 function settleBookingCache(qc: QueryClient) {
-  void qc.invalidateQueries({ queryKey: calendarKeys.availabilityRoot() });
-  void qc.invalidateQueries({ queryKey: calendarKeys.eventsRoot() });
-  void qc.invalidateQueries({ queryKey: homeKeys.widgetQueries() });
-  void qc.invalidateQueries({ queryKey: calendarKeys.meetingsRoot() });
-  void qc.invalidateQueries({ queryKey: calendarKeys.bookingsRoot() });
-  void qc.invalidateQueries({ queryKey: calendarKeys.bookingDetailRoot() });
-  void qc.invalidateQueries({ queryKey: calendarKeys.resourcesRoot() });
+  for (const key of [
+    calendarKeys.availabilityRoot(),
+    calendarKeys.eventsRoot(),
+    homeKeys.widgetQueries(),
+    calendarKeys.meetingsRoot(),
+    calendarKeys.bookingsRoot(),
+    calendarKeys.bookingDetailRoot(),
+    calendarKeys.resourcesRoot(),
+  ]) {
+    void invalidateNow(qc, key);
+  }
 }
 
 /** Создание бронирования или серии (`POST /resources/bookings`). */

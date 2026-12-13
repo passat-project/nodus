@@ -94,21 +94,32 @@ export function allDayRange(interval: MeetingInterval): MeetingInterval {
   };
 }
 
+/** Формирует запрос проверки занятости; для многодневных округляет `to` до полуночи конца дня. */
 export function availabilityRequest(
   draft: CreateMeetingBody,
   meeting?: Meeting,
 ): MeetingAvailabilityBody | null {
   const { startsAt, endsAt } = draft;
+  const startMs = Date.parse(startsAt);
+  const endMs = Date.parse(endsAt);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return null;
   const first = isoToMinskParts(startsAt).date;
   const from = minskDateTimeToIso(first, '00:00');
-  if (
-    startsAt >= endsAt ||
-    endsAt > minskDateTimeToIso(shiftCalendarDate(first, MEETING_LIMITS.availabilityDays), '00:00')
-  )
-    return null;
+  const maxTo = minskDateTimeToIso(
+    shiftCalendarDate(first, MEETING_LIMITS.availabilityDays),
+    '00:00',
+  );
+  if (endMs > Date.parse(maxTo)) return null;
+  const lastDay = isoToMinskParts(new Date(endMs - 1).toISOString()).date;
+  const endOfLastDay = minskDateTimeToIso(shiftCalendarDate(lastDay, 1), '00:00');
+  const minWindowTo = minskDateTimeToIso(shiftCalendarDate(first, 7), '00:00');
+  const toMs = Math.min(
+    Date.parse(maxTo),
+    Math.max(Date.parse(endOfLastDay), Date.parse(minWindowTo)),
+  );
   return {
     from,
-    to: [endsAt, minskDateTimeToIso(shiftCalendarDate(first, 7), '00:00')].sort()[1]!,
+    to: new Date(toMs).toISOString(),
     startsAt,
     endsAt,
     userIds: draft.attendeeIds,

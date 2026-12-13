@@ -52,7 +52,7 @@ export function AvailabilityPanel({
   retry: () => void;
   onPick: (period: MeetingInterval) => void;
 }) {
-  const valid = draft.startsAt < draft.endsAt;
+  const valid = Date.parse(draft.startsAt) < Date.parse(draft.endsAt);
   const drag = useChipDrag(availabilityScale(draft), draft, onPick);
   const { scale } = drag;
   const band = valid ? scaleBar(scale, draft) : null;

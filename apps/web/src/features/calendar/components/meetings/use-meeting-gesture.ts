@@ -13,15 +13,33 @@ export function useMeetingGesture(onCreate: (date: string, interval: MeetingInte
   const [change, setChange] = useState<MeetingChange | null>(null);
   const dispose = useRef<(() => void) | null>(null);
   const suppress = useRef(false);
-  useEffect(() => () => dispose.current?.(), []);
+  const suppressTimer = useRef<number | null>(null);
+  const clearSuppressTimer = () => {
+    if (suppressTimer.current !== null) {
+      window.clearTimeout(suppressTimer.current);
+      suppressTimer.current = null;
+    }
+  };
+  useEffect(
+    () => () => {
+      dispose.current?.();
+      clearSuppressTimer();
+    },
+    [],
+  );
 
   function start(event: PointerEvent<HTMLElement>, gesture: Gesture) {
+    clearSuppressTimer();
     suppress.current = false;
     if (event.button !== 0 || event.pointerType === 'touch' || change) return;
     const track = event.currentTarget.closest<HTMLElement>('[data-meeting-track]');
     if (!track) return;
     const rect = track.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
+    const dayIndex = Number(track.dataset.dayIndex ?? '0');
+    const dayCount = Number(track.dataset.dayCount ?? '1');
+    const minDayDelta = -dayIndex;
+    const maxDayDelta = Math.max(0, dayCount - 1 - dayIndex);
     const scroll = track.closest<HTMLElement>('[data-meeting-hours]');
     const initial = scroll?.scrollTop ?? 0;
     const { clientX, clientY, pointerId } = event;
@@ -46,7 +64,10 @@ export function useMeetingGesture(onCreate: (date: string, interval: MeetingInte
         next = selectedSlots(gesture.date, gesture.minute, last);
       } else {
         if (!proposed && Math.hypot(dx, dy) < 5) return;
-        const dayDelta = Math.floor((pointer.x - rect.left) / rect.width);
+        // При растяжении края (`resize`) день не меняется; при переносе (`move`) держим в видимых колонках.
+        const rawDayDelta =
+          gesture.mode === 'resize' ? 0 : Math.floor((pointer.x - rect.left) / rect.width);
+        const dayDelta = Math.max(minDayDelta, Math.min(maxDayDelta, rawDayDelta));
         next = proposedInterval(gesture, dayDelta, (dy / rect.height) * 1440);
       }
       if (proposed?.startsAt === next.startsAt && proposed.endsAt === next.endsAt) return;
@@ -72,6 +93,11 @@ export function useMeetingGesture(onCreate: (date: string, interval: MeetingInte
         cancel();
         if (!proposed) return;
         suppress.current = true;
+        // Если `pointerup` произошёл вне сетки, синтетический `click` внутрь не придёт — снимаем флаг.
+        suppressTimer.current = window.setTimeout(() => {
+          suppress.current = false;
+          suppressTimer.current = null;
+        }, 0);
         if (gesture.mode === 'create') onCreate(gesture.date, proposed);
         else if (
           gesture.period.startsAt !== proposed.startsAt ||

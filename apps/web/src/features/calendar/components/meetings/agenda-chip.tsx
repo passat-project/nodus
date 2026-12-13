@@ -45,7 +45,7 @@ export function AgendaChip({
       type="button"
       title={label}
       aria-label={label}
-      disabled={item.opaqueBusy && !item.canAdminCancel}
+      disabled={item.opaqueBusy ? !item.canAdminCancel : item.id.startsWith('temp-')}
       onClick={() => openMeeting(item)}
       {...props}
       className={cn(
