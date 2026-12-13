@@ -1,6 +1,7 @@
 import { orthPath } from '@nodus/ui/components/node-edge';
 
 import { uiPx } from '../../../shared/ui/ui-scale.js';
+import { buildCombEdges, buildCombEscapePrefix } from './tree-edge-comb.js';
 
 /** Отступ конца отвода от края порта (порт r=3 закрывает конец линии). */
 export const PORT_GAP = 4;
@@ -10,18 +11,24 @@ export const PORT_R = 3;
 /** Единый радиус локтя всех связей структуры (вердикт владельца 17.11.2026:
  *  «8 везде» — как крайние повороты контура модулей). Дизайн-px: полотно живёт
  *  в rem-масштабе интерфейса вместе с карточками. */
-const ELBOW = uiPx(8);
+export const ELBOW = uiPx(8);
 
-/** Карточка на полотне: центр по X, верх и высота. */
+/** Карточка на полотне: центр по X, верх, высота и (для гребёнки) боковые грани. */
 export interface TreeBox {
   x: number;
   y: number;
   h: number;
+  left?: number;
+  right?: number;
 }
 
 export interface TreeLink {
   parent: string;
   child: string;
+  /** Индекс колонки в колоночной гребёнке (#1483); undefined — горизонтальный ряд. */
+  combColumn?: number;
+  /** Режим вывода ствола раскрытого узла из колоночной гребёнки (`corridor` | `straight`, #1483). */
+  combEscape?: 'corridor' | 'straight';
 }
 
 export interface EdgeSegment {
@@ -77,7 +84,7 @@ export function elbowLength(r: number): number {
  * ложится между пикселями устройства и «плавает» относительно вертикальной оси
  * карточки. При зуме 100% результат прежний (снап `snapPx`).
  */
-function snapBoard(value: number, zoom: number): number {
+export function snapBoard(value: number, zoom: number): number {
   const dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
   const scale = (zoom || 1) * dpr;
   return (Math.round(value * scale - 0.5) + 0.5) / scale;
@@ -138,23 +145,74 @@ export function buildTreeEdges(
   const segments: EdgeSegment[] = [];
   const ports: EdgePort[] = [];
   const routes: TreeRoute[] = [];
-  const childrenOf = new Map<string, string[]>();
+  const childrenOf = new Map<string, TreeLink[]>();
   for (const link of links) {
     const list = childrenOf.get(link.parent) ?? [];
-    list.push(link.child);
+    list.push(link);
     childrenOf.set(link.parent, list);
   }
 
-  for (const [parentId, childIds] of childrenOf) {
-    const from = pos.get(parentId);
-    if (!from) continue;
-    const kids: Kid[] = childIds.flatMap((id) => {
-      const at = pos.get(id);
-      return at
-        ? [{ id, x: snapBoard(at.x, zoom), top: at.y, endY: at.y - PORT_GAP, radius: 0 }]
-        : [];
-    });
-    if (kids.length === 0) continue;
+  for (const [parentId, childLinks] of childrenOf) {
+    const rawFrom = pos.get(parentId);
+    if (!rawFrom) continue;
+
+    // Если раскрытый родитель стоит внутри колоночной гребёнки (не последний в
+    // колонке или последний в более короткой колонке), доводим ствол до полосы
+    // ниже всей гребёнки, чтобы шина детей не пересекала карточки соседей (#1483).
+    const escapeMode = childLinks.find((link) => link.combEscape)?.combEscape;
+    const childBoxes = childLinks
+      .map((link) => ({ link, box: pos.get(link.child) }))
+      .filter((entry): entry is { link: TreeLink; box: TreeBox } => entry.box !== undefined);
+    if (childBoxes.length === 0) continue;
+
+    const escape = escapeMode
+      ? buildCombEscapePrefix(
+          parentId,
+          rawFrom,
+          Math.min(...childBoxes.map((entry) => entry.box.y)),
+          zoom,
+          escapeMode,
+        )
+      : null;
+    const from = escape ? escape.virtualFrom : rawFrom;
+    if (escape) segments.push(escape.segment);
+
+    const prependEscape = (route: TreeRoute): TreeRoute => {
+      if (!escape) return route;
+      // Убираем ведущий `M x y` / `Mx,y` дочернего маршрута — он совпадает с концом префикса.
+      const tail = route.d.replace(/^M\s*[\d.-]+[\s,]+[\d.-]+\s*/, '');
+      return {
+        ...route,
+        d: `${escape.prefixD} ${tail}`,
+        length: escape.prefixLength + route.length,
+      };
+    };
+
+    // Колоночная гребёнка (#1483): все связи родителя несут номер колонки.
+    if (childBoxes.every((entry) => entry.link.combColumn !== undefined)) {
+      const comb = buildCombEdges(
+        parentId,
+        from,
+        childBoxes.map((entry) => ({
+          id: entry.link.child,
+          combColumn: entry.link.combColumn!,
+          box: entry.box,
+        })),
+        zoom,
+      );
+      segments.push(...comb.segments);
+      ports.push(...comb.ports);
+      routes.push(...comb.routes.map(prependEscape));
+      continue;
+    }
+
+    const kids: Kid[] = childBoxes.map(({ link, box: at }) => ({
+      id: link.child,
+      x: snapBoard(at.x, zoom),
+      top: at.y,
+      endY: at.y - PORT_GAP,
+      radius: 0,
+    }));
 
     const y0 = from.y + from.h;
     const y1 = Math.min(...kids.map((kid) => kid.top));
@@ -164,7 +222,9 @@ export function buildTreeEdges(
     if (only && Math.abs(only.x - trunkX) < 1) {
       const d = `M ${trunkX} ${y0} V ${only.endY}`;
       segments.push({ key: `trunk-${parentId}`, d });
-      routes.push({ parent: parentId, child: only.id, d, length: Math.abs(only.endY - y0) });
+      routes.push(
+        prependEscape({ parent: parentId, child: only.id, d, length: Math.abs(only.endY - y0) }),
+      );
       ports.push({ key: `port-${only.id}`, x: trunkX, y: y1 - 1 });
       continue;
     }
@@ -197,12 +257,14 @@ export function buildTreeEdges(
         d: `M ${trunkX} ${y0} V ${middle ? middle.endY : mergeY}`,
       });
       if (middle) {
-        routes.push({
-          parent: parentId,
-          child: middle.id,
-          d: `M ${trunkX} ${y0} V ${middle.endY}`,
-          length: Math.abs(middle.endY - y0),
-        });
+        routes.push(
+          prependEscape({
+            parent: parentId,
+            child: middle.id,
+            d: `M ${trunkX} ${y0} V ${middle.endY}`,
+            length: Math.abs(middle.endY - y0),
+          }),
+        );
       }
       // Левая половина шины: горизонталь к стволу и дуга ВВЕРХ в вершину.
       const leftStart = Math.min(...left.map((kid) => anchorX(kid, trunkX)));
@@ -228,17 +290,19 @@ export function buildTreeEdges(
         const dipX = trunkX + (toLeft ? -r : r);
         const anchor = anchorX(kid, trunkX);
         const d = `M ${trunkX} ${y0} V ${mergeY} Q ${trunkX} ${busY} ${dipX} ${busY} H ${anchor} Q ${kid.x} ${busY} ${kid.x} ${busY + kid.radius} V ${kid.endY}`;
-        routes.push({
-          parent: parentId,
-          child: kid.id,
-          d,
-          length:
-            Math.abs(mergeY - y0) +
-            elbowLength(r) +
-            Math.abs(anchor - dipX) +
-            elbowLength(kid.radius) +
-            Math.abs(kid.endY - (busY + kid.radius)),
-        });
+        routes.push(
+          prependEscape({
+            parent: parentId,
+            child: kid.id,
+            d,
+            length:
+              Math.abs(mergeY - y0) +
+              elbowLength(r) +
+              Math.abs(anchor - dipX) +
+              elbowLength(kid.radius) +
+              Math.abs(kid.endY - (busY + kid.radius)),
+          }),
+        );
       }
     } else {
       // Все дети с одной стороны — ствол поворачивает в шину одним локтём.
@@ -251,12 +315,14 @@ export function buildTreeEdges(
           key: `bus-corner-${parentId}`,
           d: `M ${cornerX} ${busY} Q ${trunkX} ${busY} ${trunkX} ${busY - r}`,
         });
-        routes.push({
-          parent: parentId,
-          child: middle.id,
-          d: `M ${trunkX} ${y0} V ${middle.endY}`,
-          length: Math.abs(middle.endY - y0),
-        });
+        routes.push(
+          prependEscape({
+            parent: parentId,
+            child: middle.id,
+            d: `M ${trunkX} ${y0} V ${middle.endY}`,
+            length: Math.abs(middle.endY - y0),
+          }),
+        );
       } else {
         segments.push({
           key: `trunk-${parentId}`,
@@ -279,12 +345,14 @@ export function buildTreeEdges(
           { x: kid.x, y: busY },
           { x: kid.x, y: kid.endY },
         ];
-        routes.push({
-          parent: parentId,
-          child: kid.id,
-          d: orthPath(points, r),
-          length: polylineLength(points) - 4 * r + 2 * elbowLength(r),
-        });
+        routes.push(
+          prependEscape({
+            parent: parentId,
+            child: kid.id,
+            d: orthPath(points, r),
+            length: polylineLength(points) - 4 * r + 2 * elbowLength(r),
+          }),
+        );
       }
     }
 

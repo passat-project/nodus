@@ -10,7 +10,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DepartmentNode, Paginated, UserListItem } from '@nodus/contracts';
 
 import { usersListKey } from '../../../shared/api/users-list.js';
-import { useDeleteDepartment, useTransferEmployee } from './department-actions-api.js';
+import {
+  useDeleteDepartment,
+  useReorderDepartments,
+  useTransferEmployee,
+} from './department-actions-api.js';
 import { directoryKeys } from './directory-keys.js';
 
 /** #881: оптимистичные мутации действий с подразделением (I4). */
@@ -175,5 +179,111 @@ describe('useTransferEmployee (#881)', () => {
       );
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
+  });
+});
+
+describe('useReorderDepartments (#1483)', () => {
+  it('оптимистично переставляет детей и колонки до ответа сервера; ошибка откатывает (I4)', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const key = directoryKeys.departments('management');
+    const initial = [node('root', null, [node('a', 'root'), node('b', 'root')])];
+    client.setQueryData(key, initial);
+    const gate = deferred<Response>();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => gate.promise),
+    );
+    const { result } = renderHook(() => useReorderDepartments('management'), {
+      wrapper: makeWrapper(client),
+    });
+
+    await act(async () => {
+      result.current.mutate({
+        parentId: 'root',
+        items: [
+          { id: 'b', sortOrder: 0, layoutColumn: 0 },
+          { id: 'a', sortOrder: 1, layoutColumn: 1 },
+        ],
+      });
+    });
+
+    const optimistic = client.getQueryData<DepartmentNode[]>(key);
+    expect(optimistic?.[0]?.children.map((c) => [c.id, c.layoutColumn])).toEqual([
+      ['b', 0],
+      ['a', 1],
+    ]);
+
+    await act(async () => {
+      gate.resolve(
+        new Response(JSON.stringify({ code: 'FORBIDDEN', message: 'no', traceId: 't' }), {
+          status: 403,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(client.getQueryData<DepartmentNode[]>(key)).toEqual(initial);
+  });
+
+  it('сериализует быструю серию перетаскиваний через scope и не перетирает свежий кэш первой мутацией', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const key = directoryKeys.departments('management');
+    client.setQueryData(key, [
+      node('root', null, [node('a', 'root'), node('b', 'root'), node('c', 'root')]),
+    ]);
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+    const gates = [deferred<Response>(), deferred<Response>()];
+    let fetchCalls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        const idx = fetchCalls;
+        fetchCalls += 1;
+        return gates[idx]!.promise;
+      }),
+    );
+    const { result } = renderHook(() => useReorderDepartments('management'), {
+      wrapper: makeWrapper(client),
+    });
+
+    await act(async () => {
+      result.current.mutate({
+        parentId: 'root',
+        items: [
+          { id: 'b', sortOrder: 0, layoutColumn: 0 },
+          { id: 'a', sortOrder: 1, layoutColumn: 0 },
+          { id: 'c', sortOrder: 2, layoutColumn: 1 },
+        ],
+      });
+      result.current.mutate({
+        parentId: 'root',
+        items: [
+          { id: 'c', sortOrder: 0, layoutColumn: 0 },
+          { id: 'b', sortOrder: 1, layoutColumn: 0 },
+          { id: 'a', sortOrder: 2, layoutColumn: 1 },
+        ],
+      });
+    });
+
+    // Сетевой запрос второй мутации ждёт первую (scope), а кэш уже показывает вторую (I4).
+    expect(fetchCalls).toBe(1);
+    expect(client.getQueryData<DepartmentNode[]>(key)?.[0]?.children.map((c) => c.id)).toEqual([
+      'c',
+      'b',
+      'a',
+    ]);
+
+    // Завершается первая мутация — invalidateQueries ещё не запускается, стартует вторая.
+    await act(async () => {
+      gates[0]!.resolve(new Response(null, { status: 204 }));
+    });
+    await waitFor(() => expect(fetchCalls).toBe(2));
+    expect(invalidateSpy).not.toHaveBeenCalled();
+
+    // Завершается вторая — теперь запускается ровно одна инвалидация.
+    await act(async () => {
+      gates[1]!.resolve(new Response(null, { status: 204 }));
+    });
+    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(1));
   });
 });

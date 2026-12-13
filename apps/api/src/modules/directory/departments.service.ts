@@ -6,6 +6,7 @@ import {
   type CreateDepartmentDto,
   type DepartmentNode,
   type OrgUnitKind,
+  type ReorderDepartmentsDto,
   type UpdateDepartmentDto,
 } from '@nodus/contracts';
 
@@ -18,6 +19,7 @@ import { EventBus } from '../../core/events/event-bus.js';
 import { RoleAssignmentGuard } from './role-assignment-guard.service.js';
 import { ReferenceGuard } from './reference-guard.service.js';
 import { deleteDepartmentWithTransfer } from './departments-delete.js';
+import { reorderDepartments } from './departments-reorder.js';
 import { DepartmentsRepository, type DepartmentRow } from './departments.repository.js';
 import { deputyIdsOf, toNode, uniqueIds } from './departments.node.js';
 import {
@@ -239,8 +241,13 @@ export class DepartmentsService {
       );
       const beforeByIds = await this.escalationSnapshot(id, locked, dto, tx);
       const oldParentId = locked.parentId;
-      const fields = { ...dto };
+      const fields: Omit<UpdateDepartmentDto, 'deputyIds'> & { layoutColumn?: null } = { ...dto };
       delete (fields as { deputyIds?: unknown }).deputyIds;
+      // #1483: при переносе подразделения к другому родителю сбрасываем номер
+      // колонки гребёнки, чтобы чужой индекс не переезжал на новый уровень.
+      if (dto.parentId !== undefined && dto.parentId !== oldParentId) {
+        fields.layoutColumn = null;
+      }
       // #817: прежний узел теряет сотрудника-главу ДО записи нового head_id —
       // уникальный индекс не даст сохранить второго главу, даже если перевод
       // в целевой узел окажется no-op (он уже там). Правило общее для структур.
@@ -294,6 +301,17 @@ export class DepartmentsService {
       }
       return toNode(updated, []);
     });
+  }
+
+  /** Пакетная перестановка порядка и колонок гребёнки среди прямых детей
+   *  одного родителя (#1483); подчинённость и роли не затрагиваются. */
+  async reorder(dto: ReorderDepartmentsDto, actor: AuthUser): Promise<void> {
+    await this.tx.run((tx) =>
+      reorderDepartments(dto, actor, tx, {
+        departments: this.departments,
+        eventBus: this.eventBus,
+      }),
+    );
   }
 
   /**

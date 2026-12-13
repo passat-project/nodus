@@ -43,6 +43,9 @@ vi.mock('../api/directory-api.js', () => ({
   useUsersList: () => ({ data: { items: demo.items }, isLoading: false }),
   useDepartmentTree: () => ({ data: [], isLoading: false, isError: false, refetch: vi.fn() }),
 }));
+vi.mock('../api/department-actions-api.js', () => ({
+  useReorderDepartments: () => ({ mutate: vi.fn() }),
+}));
 // Тот же хук справочника зовёт реестр фильтров — подменяем и его модуль.
 vi.mock('../../../shared/api/users-list.js', () => ({
   useUsersList: () => ({ data: { items: demo.items } }),

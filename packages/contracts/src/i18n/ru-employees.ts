@@ -259,4 +259,6 @@ export const employeesStrings = {
   loadErrorRetry: 'Повторить',
   notSelected: 'Не выбрано',
   clearSelection: 'Очистить выбор',
+  dragDepartmentHandle: 'Перетащить подразделение',
+  newStructureColumn: 'Новая колонка',
 } as const;

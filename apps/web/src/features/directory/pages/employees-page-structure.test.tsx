@@ -59,12 +59,7 @@ const state = vi.hoisted(() => ({
   view: undefined as string | undefined,
   navigate: vi.fn(),
   users: [] as UserListItem[],
-  tree: {
-    data: [] as unknown[],
-    isLoading: false,
-    isError: false,
-    refetch: vi.fn(),
-  },
+  tree: { data: [] as unknown[], isLoading: false, isError: false, refetch: vi.fn() },
   dept: null as Record<string, unknown> | null,
   divisions: null as Record<string, unknown> | null,
   dialogs: null as Record<string, unknown> | null,
@@ -79,6 +74,9 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('../api/directory-api.js', () => ({
   useUsersList: () => ({ data: { items: state.users }, isLoading: false }),
   useDepartmentTree: () => state.tree,
+}));
+vi.mock('../api/department-actions-api.js', () => ({
+  useReorderDepartments: () => ({ mutate: vi.fn() }),
 }));
 vi.mock('../lib/use-header-geometry.js', () => ({
   useHeaderGeometry: () => ({ rootRef: { current: null }, topShift: 0, rowWidth: 1200 }),

@@ -1,5 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
+import type { DepartmentLayoutItem } from '@nodus/contracts';
+
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
@@ -157,9 +159,52 @@ export class DepartmentsRepository {
     return rows.map((row) => row.id);
   }
 
-  /** Дети удаляемого узла поднимаются на ступень выше (#881). */
+  /** Дети удаляемого узла поднимаются на ступень выше (#881); номер колонки
+   *  гребёнки сбрасывается, чтобы раскладка удалённого родителя не переезжала
+   *  на новый уровень (#1483). */
   async reparentChildren(id: string, parentId: string, tx: TransactionClient): Promise<void> {
-    await tx.department.updateMany({ where: { parentId: id }, data: { parentId } });
+    await tx.department.updateMany({
+      where: { parentId: id },
+      data: { parentId, layoutColumn: null },
+    });
+  }
+
+  /** Активные прямые дочерние узлы заданного родителя и вида (#1483). */
+  async findActiveChildIdsByParent(
+    parentId: string,
+    kind: 'management' | 'legal',
+    tx: TransactionClient,
+  ): Promise<string[]> {
+    const rows = await tx.department.findMany({
+      where: { parentId, kind, isActive: true },
+      select: { id: true },
+    });
+    return rows.map((row) => row.id);
+  }
+
+  /** Пакетное обновление порядка и колонки гребёнки прямых детей одним SQL (#1483). */
+  async updateChildrenLayout(
+    parentId: string,
+    items: readonly DepartmentLayoutItem[],
+    tx: TransactionClient,
+  ): Promise<void> {
+    if (items.length === 0) return;
+    const values = Prisma.join(
+      items.map(
+        (item) => Prisma.sql`(${item.id}::uuid, ${item.sortOrder}::int, ${item.layoutColumn}::int)`,
+      ),
+    );
+    await tx.$executeRaw(Prisma.sql`
+      UPDATE departments AS d
+      SET sort_order = v.sort_order,
+          layout_column = v.layout_column,
+          updated_at = NOW()
+      FROM (VALUES ${values}) AS v(id, sort_order, layout_column)
+      WHERE d.id = v.id
+        AND d.parent_id = ${parentId}::uuid
+        AND d.kind = 'management'
+        AND d.is_active = true
+    `);
   }
 
   /** Жёсткое удаление подразделения (#881); роли/замы уходят каскадом FK. */

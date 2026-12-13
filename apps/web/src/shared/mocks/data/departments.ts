@@ -20,6 +20,7 @@ export const demoDepartments: Department[] = [
     headId: userIds.shaiderova,
     deputyIds: [],
     sortOrder: 0,
+    layoutColumn: null,
     isActive: true,
   },
   {
@@ -30,6 +31,7 @@ export const demoDepartments: Department[] = [
     headId: userIds.vinnichek,
     deputyIds: [userIds.kuralenya],
     sortOrder: 0,
+    layoutColumn: null,
     isActive: true,
   },
   {
@@ -40,6 +42,7 @@ export const demoDepartments: Department[] = [
     headId: userIds.klimovich,
     deputyIds: [userIds.klevantovich],
     sortOrder: 0,
+    layoutColumn: null,
     isActive: true,
   },
   {
@@ -50,6 +53,7 @@ export const demoDepartments: Department[] = [
     headId: userIds.karpovich,
     deputyIds: [],
     sortOrder: 1,
+    layoutColumn: null,
     isActive: true,
   },
 ];

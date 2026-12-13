@@ -3,6 +3,7 @@ import type {
   DepartmentNode,
   OrgUnitKind,
   Paginated,
+  ReorderDepartmentsDto,
   UpdateUserDto,
   UserCard,
   UserListItem,
@@ -13,7 +14,7 @@ import { toast } from 'sonner';
 import { api } from '../../../shared/api-client.js';
 import { toastApiError } from '../../../shared/api/error-toast.js';
 import { usersListKey } from '../../../shared/api/users-list.js';
-import { removeDepartment } from '../lib/department-tree.js';
+import { removeDepartment, reorderDepartmentChildren } from '../lib/department-tree.js';
 import { directoryKeys } from './directory-keys.js';
 
 /**
@@ -44,6 +45,47 @@ export function useDeleteDepartment(kind: OrgUnitKind) {
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: directoryKeys.all });
+    },
+  });
+}
+
+/**
+ * Пакетная перестановка порядка и колонок прямых детей подразделения (#1483):
+ * оптимистично обновляет дерево кэша (I4) до ответа сервера, сериализует
+ * быструю серию перетаскиваний через `scope` и не допускает перетирания свежей
+ * мутации откатом/рефетчем более ранней (`isMutating <= 1`).
+ */
+export function useReorderDepartments(kind: OrgUnitKind) {
+  const queryClient = useQueryClient();
+  const key = directoryKeys.departments(kind);
+  const mutationKey = ['directory', 'departments', 'reorder', kind] as const;
+  return useMutation({
+    mutationKey,
+    scope: { id: `directory-departments-reorder:${kind}` },
+    mutationFn: (body: ReorderDepartmentsDto) =>
+      api<void>('/directory/departments/reorder', { method: 'PATCH', body }),
+    onMutate: async (body) => {
+      await queryClient.cancelQueries({ queryKey: key });
+      const previous = queryClient.getQueryData<DepartmentNode[]>(key);
+      if (previous) {
+        queryClient.setQueryData(
+          key,
+          reorderDepartmentChildren(previous, body.parentId, body.items),
+        );
+      }
+      return { previous };
+    },
+    onError: (error, _body, context) => {
+      // Если в очереди уже есть более свежая перестановка, не откатываем кэш поверх неё.
+      if (context?.previous && queryClient.isMutating({ mutationKey }) <= 1) {
+        queryClient.setQueryData(key, context.previous);
+      }
+      toastApiError(error);
+    },
+    onSettled: () => {
+      if (queryClient.isMutating({ mutationKey }) <= 1) {
+        void queryClient.invalidateQueries({ queryKey: key });
+      }
     },
   });
 }

@@ -1,5 +1,5 @@
 import { AlertCircle, Network } from 'lucide-react';
-import type { DepartmentNode } from '@nodus/contracts';
+import type { DepartmentLayoutItem, DepartmentNode } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -35,6 +35,7 @@ export function EmployeesStructureCanvas({
   onCreateDepartment,
   onSelect,
   onCreateChild,
+  onReorder,
   onLocateMe,
 }: {
   loading: boolean;
@@ -50,6 +51,7 @@ export function EmployeesStructureCanvas({
   onCreateDepartment: () => void;
   onSelect: (id: string) => void;
   onCreateChild: (parentId: string) => void;
+  onReorder?: (parentId: string, items: DepartmentLayoutItem[]) => void;
   onLocateMe?: () => void;
 }) {
   if (loading) {
@@ -121,6 +123,7 @@ export function EmployeesStructureCanvas({
       statsById={statsById}
       onSelect={onSelect}
       onCreateChild={onCreateChild}
+      onReorder={onReorder}
       onLocateMe={onLocateMe}
     />
   );

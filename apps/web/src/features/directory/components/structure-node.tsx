@@ -1,4 +1,4 @@
-import { Building2, Plus } from 'lucide-react';
+import { Building2, GripVertical, Plus } from 'lucide-react';
 import type { DepartmentNode } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -6,6 +6,8 @@ import { cn } from '@nodus/ui/lib/utils';
 import { plural, withoutPatronymic } from '../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import type { DepartmentCardStats } from '../lib/department-card-stats.js';
+import type { StructureDragState } from '../lib/use-structure-dnd.js';
+import { StructureChildrenBranch } from './structure-children-branch.js';
 import { StructureNodeFooter } from './structure-node-footer.js';
 import { StructureNodeHead } from './structure-node-head.js';
 
@@ -58,9 +60,14 @@ export function StructureNode({
   statsById,
   nodeRefs,
   cardHeight,
+  siblingMode = 'row',
+  suppressChildren = false,
+  isProbe = false,
+  dragState = null,
   onSelect,
   onToggle,
   onCreateChild,
+  onStartDrag,
 }: {
   node: DepartmentNode;
   /** Глубина в дереве — для порядка наложения рядов детей. */
@@ -80,19 +87,37 @@ export function StructureNode({
   nodeRefs: React.RefObject<Map<string, HTMLDivElement>>;
   /** Общая измеренная высота карточек; `null` — идёт замер, высота auto. */
   cardHeight?: number | null;
+  /** Режим родительского уровня (строка или гребёнка) — для ручки перетаскивания (#1483). */
+  siblingMode?: 'row' | 'comb';
+  /** Дети рендерятся снаружи (ниже всей колоночной гребёнки, #1483). */
+  suppressChildren?: boolean;
+  /** Скрытая карточка одноразового замера высот по всему дереву (#1483). */
+  isProbe?: boolean;
+  /** Активное состояние перетаскивания (для подсветки слотов и исходной карточки). */
+  dragState?: StructureDragState | null;
   onSelect: (id: string) => void;
   /** Шеврон футера: свернуть ветку / раскрыть узел. */
   onToggle: (id: string) => void;
   onCreateChild: (parentId: string) => void;
+  onStartDrag?: (
+    event: React.PointerEvent<HTMLButtonElement>,
+    info: { node: DepartmentNode; parentId: string; mode: 'row' | 'comb' },
+  ) => void;
 }) {
   const isMain = node.id === mainId;
   const isMine = myDepartmentId !== null && node.id === myDepartmentId;
-  const selected = selectedId === node.id;
-  const onRoute = !selected && routeIds.has(node.id);
+  const selected = !isProbe && selectedId === node.id;
+  const onRoute = !isProbe && !selected && routeIds.has(node.id);
   const expanded = expandedIds.has(node.id);
-  const visibleChildren = childrenOf(node);
+  const visibleChildren = isProbe ? [] : childrenOf(node);
+  const canDrag = canManage && !isProbe && node.parentId !== null && onStartDrag !== undefined;
+  const isDragged = !isProbe && dragState?.draggedId === node.id;
   const stats = statsById.get(node.id);
   const head = stats?.head ?? null;
+  // В скрытом измерителе высот (`isProbe`) отключаем загрузку фото аватаров:
+  // размер аватаров фиксирован (36px/16px), а без этого Radix Avatar запускает
+  // HTTP-запросы за фото всех свёрнутых отделов (#1483).
+  const probeSafeHead = isProbe && head ? { ...head, avatarUrl: null } : head;
   const deputies = stats?.deputies ?? [];
   const subordinatesCount = stats?.subordinates.length ?? 0;
   const teamCount = stats?.teamCount ?? 0;
@@ -105,21 +130,25 @@ export function StructureNode({
   const childOffset = cardHeight ? `${cardHeight}px` : STRUCTURE_CARD_HEIGHT;
   return (
     <div
-      data-structure-slot={node.id}
+      data-structure-slot={isProbe ? undefined : node.id}
       className={cn('relative flex flex-col items-center', STRUCTURE_CARD_WIDTH_CLASS)}
     >
       <div
-        ref={(element) => {
-          if (!element) return;
-          nodeRefs.current.set(node.id, element);
-          return () => {
-            nodeRefs.current.delete(node.id);
-          };
-        }}
+        ref={
+          isProbe
+            ? undefined
+            : (element) => {
+                if (!element) return;
+                nodeRefs.current.set(node.id, element);
+                return () => {
+                  nodeRefs.current.delete(node.id);
+                };
+              }
+        }
         data-tree-node={node.id}
         style={{ height: cardHeightStyle }}
         className={cn(
-          'node-panel relative flex flex-col transition-colors',
+          'group/card node-panel relative flex flex-col transition-colors',
           STRUCTURE_CARD_WIDTH_CLASS,
           !selected && !onRoute && 'hover:border-input',
           // Предок маршрута — линия следа: тон линии + мягкое свечение
@@ -127,6 +156,7 @@ export function StructureNode({
           onRoute && 'border-foreground shadow-[0_0_6px_var(--glow)]',
           selected &&
             'border-foreground shadow-[0_0_0_2px_var(--foreground),0_0_14px_-2px_var(--glow)]',
+          isDragged && 'border-dashed opacity-40',
         )}
       >
         {/* Тонировка главной/выбранной — ОТДЕЛЬНЫЙ слой поверх непрозрачного
@@ -153,6 +183,23 @@ export function StructureNode({
           >
             {ui.employees.myDepartment}
           </span>
+        ) : null}
+        {/* Ручка перетаскивания для администратора (#1483): появляется по ховеру
+            поверх угла карточки (absolute — не двигает название и высоту). */}
+        {canDrag ? (
+          <button
+            type="button"
+            data-drag-handle={node.id}
+            aria-label={ui.employees.dragDepartmentHandle}
+            title={ui.employees.dragDepartmentHandle}
+            onClick={(event) => event.stopPropagation()}
+            onPointerDown={(event) =>
+              onStartDrag(event, { node, parentId: node.parentId!, mode: siblingMode })
+            }
+            className="absolute top-2.5 right-2 z-10 flex size-6 cursor-grab items-center justify-center rounded-md bg-card/90 text-muted-foreground opacity-0 ring-1 ring-border/70 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover/card:opacity-100 active:cursor-grabbing"
+          >
+            <GripVertical className="size-[0.8rem]" strokeWidth={1.75} aria-hidden />
+          </button>
         ) : null}
         <button
           type="button"
@@ -186,7 +233,7 @@ export function StructureNode({
             </span>
           </span>
 
-          <StructureNodeHead head={head} teamCount={teamCount} />
+          <StructureNodeHead head={probeSafeHead} teamCount={teamCount} />
 
           <span className="mt-2.5 grid grid-cols-2 gap-x-2">
             <span className="min-w-0">
@@ -206,7 +253,7 @@ export function StructureNode({
                   <span className="flex min-w-0 items-center gap-1 text-label-sm text-foreground">
                     <PersonAvatar
                       name={deputy.displayName}
-                      avatarUrl={deputy.avatarUrl}
+                      avatarUrl={isProbe ? null : deputy.avatarUrl}
                       className="size-4 shrink-0"
                     />
                     <span
@@ -246,7 +293,11 @@ export function StructureNode({
             }}
             className={cn(
               'absolute left-1/2 z-10 flex size-6 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-card text-muted-foreground shadow-sm transition-colors hover:border-input hover:text-foreground',
-              visibleChildren.length > 0 ? 'top-full mt-3' : 'top-full',
+              visibleChildren.length > 0
+                ? 'top-full mt-3'
+                : siblingMode === 'comb'
+                  ? 'top-full mt-1'
+                  : 'top-full',
             )}
           >
             <Plus className="size-3.5" />
@@ -254,36 +305,30 @@ export function StructureNode({
         )}
       </div>
 
-      {visibleChildren.length > 0 && (
-        <div
-          data-structure-children={node.id}
-          style={{
-            top: `calc(100% + ${childOffset})`,
-            zIndex: depth + 2,
+      {!suppressChildren && visibleChildren.length > 0 && (
+        <StructureChildrenBranch
+          parent={node}
+          children={visibleChildren}
+          depth={depth}
+          childOffset={childOffset}
+          shared={{
+            mainId,
+            myDepartmentId,
+            selectedId,
+            routeIds,
+            expandedIds,
+            canManage,
+            childrenOf,
+            statsById,
+            nodeRefs,
+            cardHeight,
+            dragState,
+            onSelect,
+            onToggle,
+            onCreateChild,
+            onStartDrag,
           }}
-          className="absolute left-1/2 flex -translate-x-1/2 items-start gap-4"
-        >
-          {visibleChildren.map((child) => (
-            <StructureNode
-              key={child.id}
-              node={child}
-              depth={depth + 1}
-              mainId={mainId}
-              myDepartmentId={myDepartmentId}
-              selectedId={selectedId}
-              routeIds={routeIds}
-              expandedIds={expandedIds}
-              canManage={canManage}
-              childrenOf={childrenOf}
-              statsById={statsById}
-              nodeRefs={nodeRefs}
-              cardHeight={cardHeight}
-              onSelect={onSelect}
-              onToggle={onToggle}
-              onCreateChild={onCreateChild}
-            />
-          ))}
-        </div>
+        />
       )}
     </div>
   );
