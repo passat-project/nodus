@@ -95,7 +95,11 @@ export function compactVertical(
   return items.map((orig) => byId.get(orig.i) ?? orig);
 }
 
-/** Меняет местами перетаскиваемую карточку `active` и целевую `hovered` в одном горизонтальном ряду. */
+/**
+ * Плавно переставляет (splice-insert) перетаскиваемую карточку `active` на позицию `hovered`
+ * внутри одного горизонтального ряда: промежуточные карточки сдвигаются на 1 слот по порядку
+ * (`[A, B, C, D]` → тянем `A` на `C` → `[B, C, A, D]`, без хаотичного перескока `C` на место `A`).
+ */
 function trySwapInRowByPointer(
   items: readonly GridRect[],
   active: GridRect,
@@ -109,20 +113,28 @@ function trySwapInRowByPointer(
   if (movingRight && pointerCol < hovered.x + entryMargin) return null;
   if (!movingRight && pointerCol > hovered.x + hovered.w - entryMargin) return null;
 
-  const exactSwap = tryDirectSwap(items, active, active, hovered, cols);
-  if (exactSwap) return exactSwap;
-
   const rowItems = items.filter((item) => item.y === active.y).sort((a, b) => a.x - b.x);
-  if (rowItems.reduce((sum, item) => sum + item.w, 0) > cols) return null;
+  const totalW = rowItems.reduce((sum, item) => sum + item.w, 0);
+  if (totalW > cols) return null;
   const activeIdx = rowItems.findIndex((item) => item.i === active.i);
   const hoveredIdx = rowItems.findIndex((item) => item.i === hovered.i);
   if (activeIdx === -1 || hoveredIdx === -1) return null;
 
-  const nextRow = [...rowItems];
-  nextRow[activeIdx] = hovered;
-  nextRow[hoveredIdx] = active;
+  const minX = rowItems[0]!.x;
+  const maxEnd = Math.max(...rowItems.map((item) => item.x + item.w));
+  const isContiguous = maxEnd - minX === totalW;
 
-  let cursorX = Math.min(...rowItems.map((item) => item.x));
+  // Если между блоками в ряду есть явные пустые колонки — сохраняем их через прямой swap.
+  if (!isContiguous) {
+    return tryDirectSwap(items, active, active, hovered, cols);
+  }
+
+  // Плотный ряд: вырезаем `active` и вставляем в индекс `hovered`, сдвигая промежуточные на 1 слот.
+  const nextRow = [...rowItems];
+  nextRow.splice(activeIdx, 1);
+  nextRow.splice(hoveredIdx, 0, active);
+
+  let cursorX = minX;
   const packedRow: GridRect[] = [];
   for (const item of nextRow) {
     packedRow.push({ ...item, x: cursorX, y: active.y });

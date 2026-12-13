@@ -18,14 +18,34 @@ describe('grid-layout-engine', () => {
     { i: 'd', x: 9, y: 0, w: 3, h: 3 },
   ];
 
-  it('меняет местами 1-к-1 две карточки в ряду из 4 KPI, не сдвигая промежуточные', () => {
-    // Тянем первую (a) на четвёртую (d): меняются ТОЛЬКО a и d, b и c стоят на месте!
-    const next = moveItemWithSwap(fourKpiRow, 'a', fourKpiRow[0]!, 9, 0, 12, 10.5, 1);
-    expect(next.every((item) => item.y === 0)).toBe(true);
-    expect(next.find((item) => item.i === 'd')?.x).toBe(0);
-    expect(next.find((item) => item.i === 'b')?.x).toBe(3);
-    expect(next.find((item) => item.i === 'c')?.x).toBe(6);
-    expect(next.find((item) => item.i === 'a')?.x).toBe(9);
+  it('плавно сдвигает ряд из 4 KPI по порядку при перетаскивании без вермишели ([a,b,c,d] → [b,c,a,d] → [b,c,d,a])', () => {
+    // Тянем первую (a) на вторую (b): [b, a, c, d].
+    const step1 = moveItemWithSwap(fourKpiRow, 'a', fourKpiRow[0]!, 3, 0, 12, 4.5, 1);
+    expect(step1.map((item) => [item.i, item.x])).toEqual([
+      ['a', 3],
+      ['b', 0],
+      ['c', 6],
+      ['d', 9],
+    ]);
+
+    // Тянем дальше на третью (c): [b, c, a, d] — b остаётся первым, c сдвигается на второе!
+    const step2 = moveItemWithSwap(fourKpiRow, 'a', fourKpiRow[0]!, 6, 0, 12, 7.5, 1);
+    expect(step2.map((item) => [item.i, item.x])).toEqual([
+      ['a', 6],
+      ['b', 0],
+      ['c', 3],
+      ['d', 9],
+    ]);
+
+    // Тянем дальше на четвёртую (d): [b, c, d, a].
+    const step3 = moveItemWithSwap(fourKpiRow, 'a', fourKpiRow[0]!, 9, 0, 12, 10.5, 1);
+    expect(step3.every((item) => item.y === 0)).toBe(true);
+    expect(step3.map((item) => [item.i, item.x])).toEqual([
+      ['a', 9],
+      ['b', 0],
+      ['c', 3],
+      ['d', 6],
+    ]);
   });
 
   it('выполняет прямой SWAP двух карточек разного ряда одинакового размера', () => {
@@ -98,17 +118,17 @@ describe('grid-layout-engine', () => {
     expect(computeGridRows(compacted)).toBe(4);
   });
 
-  it('меняет местами 2 из 3 блоков разной ширины [4, 3, 5] в одном ряду без потери ширины', () => {
+  it('плавно сдвигает 3 блока разной ширины [4, 3, 5] в одном ряду без потери ширины', () => {
     const row: GridRect[] = [
       { i: 'a', x: 0, y: 0, w: 4, h: 4 },
       { i: 'b', x: 4, y: 0, w: 3, h: 4 },
       { i: 'c', x: 7, y: 0, w: 5, h: 4 },
     ];
-    // Тянем левый блок (a, w=4) на правый (c, w=5): порядок ряда становится [c, b, a].
-    const swapped = moveItemWithSwap(row, 'a', row[0]!, 8, 0, 12, 9.5, 2);
-    expect(swapped.find((item) => item.i === 'c')).toMatchObject({ x: 0, y: 0, w: 5 });
-    expect(swapped.find((item) => item.i === 'b')).toMatchObject({ x: 5, y: 0, w: 3 });
-    expect(swapped.find((item) => item.i === 'a')).toMatchObject({ x: 8, y: 0, w: 4 });
+    // Тянем левый блок (a, w=4) на правый (c, w=5): порядок ряда становится [b, c, a].
+    const moved = moveItemWithSwap(row, 'a', row[0]!, 8, 0, 12, 9.5, 2);
+    expect(moved.find((item) => item.i === 'b')).toMatchObject({ x: 0, y: 0, w: 3 });
+    expect(moved.find((item) => item.i === 'c')).toMatchObject({ x: 3, y: 0, w: 5 });
+    expect(moved.find((item) => item.i === 'a')).toMatchObject({ x: 8, y: 0, w: 4 });
   });
 
   it('обрабатывает возврат в origin, перенос в свободное место, overlapArea-fallback и неизвестный id', () => {
