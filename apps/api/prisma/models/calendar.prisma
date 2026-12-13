@@ -119,6 +119,8 @@ model ResourceBooking {
   seriesId              String?   @map("series_id") @db.Uuid
   /// Задел #471: ссылка на встречу календаря (plain UUID без FK, I3).
   eventId               String?   @map("event_id") @db.Uuid
+  /// Исходное время вхождения повторяющейся встречи (`occurrenceStart`), к которому привязана бронь.
+  eventOccurrenceStart  DateTime? @map("event_occurrence_start") @db.Timestamptz()
   /// Родительская бронь для дочерней брони связанного ресурса (например, Водитель → Автомобиль).
   linkedParentBookingId String?   @map("linked_parent_booking_id") @db.Uuid
   /// Держатель ресурса / инициатор поездки (plain UUID без FK, I3).
@@ -153,8 +155,135 @@ model ResourceBooking {
 
   @@index([seriesId])
   @@index([eventId])
+  @@index([eventId, eventOccurrenceStart])
   @@index([linkedParentBookingId])
   @@index([resourceId, startsAt])
   @@index([holderUserId, startsAt])
   @@map("resource_bookings")
+}
+
+// ===== Встречи календаря, приглашения, исключения серий и напоминания (#471, эпик #475) =====
+
+/// Встреча или серия повторяющихся встреч (Master + Exceptions).
+model CalendarEvent {
+  id                 String    @id @default(uuid()) @db.Uuid
+  /// Организатор встречи — plain UUID без FK на `users` (I3).
+  organizerId        String    @map("organizer_id") @db.Uuid
+  title              String    @db.VarChar(200)
+  description        String?
+  startsAt           DateTime  @map("starts_at") @db.Timestamptz()
+  endsAt             DateTime  @map("ends_at") @db.Timestamptz()
+  allDay             Boolean   @default(false) @map("all_day")
+  timezone           String    @default("Europe/Minsk") @db.VarChar(64)
+  /// Правило повторения (`RecurrenceRule` из `@nodus/contracts`); null — одиночная встреча.
+  recurrenceJson     Json?     @map("recurrence_json")
+  /// Денормализованная верхняя граница серии для оконной выборки.
+  recurrenceUntil    DateTime? @map("recurrence_until") @db.Timestamptz()
+  /// Корень серии при разбиении `scope: 'following'` (объединяет общую историю и чат серии).
+  seriesRootId       String?   @map("series_root_id") @db.Uuid
+  isCompanyEvent     Boolean   @default(false) @map("is_company_event")
+  /// Видимость: default | private (private скрыто даже от администратора и маскируется в Web Push).
+  visibility         String    @default("default") @db.VarChar(16)
+  /// Сроки напоминаний в минутах до начала (до 3 уникальных значений).
+  reminderMinutes    Int[]     @default([15]) @map("reminder_minutes") @db.SmallInt
+  /// Декларативный список привязанных ресурсов (`MeetingResourceInput[]`) для серий и `outside_horizon`.
+  resourcesJson      Json      @default("[]") @map("resources_json")
+  /// Идентификатор общего группового чата серии (`POST /calendar/events/:id/chat`, plain UUID, I3).
+  conversationId     String?   @map("conversation_id") @db.Uuid
+  cancelledAt        DateTime? @map("cancelled_at") @db.Timestamptz()
+  cancelledById      String?   @map("cancelled_by_id") @db.Uuid
+  cancellationReason String?   @map("cancellation_reason") @db.VarChar(500)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  attendees  CalendarEventAttendee[]
+  exceptions CalendarEventException[]
+
+  @@index([organizerId, startsAt])
+  @@index([seriesRootId])
+  @@index([conversationId])
+  @@map("calendar_events")
+}
+
+/// Участник встречи и его базовый ответ RSVP (организатор всегда со статусом `accepted`).
+model CalendarEventAttendee {
+  eventId     String    @map("event_id") @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  /// Статус ответа: pending | accepted | tentative | declined.
+  rsvpStatus  String    @default("pending") @map("rsvp_status") @db.VarChar(16)
+  rsvpComment String?   @map("rsvp_comment") @db.VarChar(300)
+  respondedAt DateTime? @map("responded_at") @db.Timestamptz()
+
+  event CalendarEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([eventId, userId])
+  @@index([userId, eventId])
+  @@map("calendar_event_attendees")
+}
+
+/// Исключение отдельного вхождения повторяющейся встречи (`scope: 'this'`, перенос/отмена/RSVP/ресурсы).
+model CalendarEventException {
+  id                      String    @id @default(uuid()) @db.Uuid
+  eventId                 String    @map("event_id") @db.Uuid
+  /// Исходная дата и время вхождения серии (ключ привязки исключения).
+  occurrenceStart         DateTime  @map("occurrence_start") @db.Timestamptz()
+  isCancelled             Boolean   @default(false) @map("is_cancelled")
+  cancelledAt             DateTime? @map("cancelled_at") @db.Timestamptz()
+  cancellationReason      String?   @map("cancellation_reason") @db.VarChar(500)
+  overrideTitle           String?   @map("override_title") @db.VarChar(200)
+  overrideDescription     String?   @map("override_description")
+  /// Флаг явного переопределения описания (различает «не меняли» и «очистили в null»).
+  overrideDescriptionSet  Boolean   @default(false) @map("override_description_set")
+  overrideAllDay          Boolean?  @map("override_all_day")
+  overrideStartsAt        DateTime? @map("override_starts_at") @db.Timestamptz()
+  overrideEndsAt          DateTime? @map("override_ends_at") @db.Timestamptz()
+  overrideVisibility      String?   @map("override_visibility") @db.VarChar(16)
+  overrideIsCompanyEvent  Boolean?  @map("override_is_company_event")
+  /// Переопределённые напоминания на этот день (используются только при `overrideRemindersSet = true`).
+  overrideReminderMinutes Int[]     @default([]) @map("override_reminder_minutes") @db.SmallInt
+  /// Флаг явного переопределения списка напоминаний.
+  overrideRemindersSet    Boolean   @default(false) @map("override_reminders_set")
+  /// Переопределённый состав приглашённых (используется только при `overrideAttendeesSet = true`).
+  overrideAttendeeIds     String[]  @default([]) @map("override_attendee_ids") @db.Uuid
+  /// Флаг явного переопределения состава приглашённых.
+  overrideAttendeesSet    Boolean   @default(false) @map("override_attendees_set")
+  /// Переопределённый список ресурсов (`MeetingResourceInput[]`); null = наследовать от master.
+  overrideResourcesJson   Json?     @map("override_resources_json")
+  /// Ресурсы, пропущенные на этот день при `conflictPolicy: 'skip'`.
+  skippedResourceIds      String[]  @default([]) @map("skipped_resource_ids") @db.Uuid
+  /// Ресурсы, чья бронь была принудительно отменена/отклонена в «Ресурсах».
+  detachedResourceIds     String[]  @default([]) @map("detached_resource_ids") @db.Uuid
+  /// Индивидуальные ответы RSVP по этому дню (`Record<userId, { status, comment, respondedAt }>`).
+  overrideRsvpJson        Json      @default("{}") @map("override_rsvp_json")
+  createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt               DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  event CalendarEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, occurrenceStart])
+  @@index([overrideStartsAt])
+  @@map("calendar_event_exceptions")
+}
+
+/// Запланированные напоминания встреч и возврата длительных броней (обход BullMQ sweeper `FOR UPDATE SKIP LOCKED`).
+model CalendarReminder {
+  id              String    @id @default(uuid()) @db.Uuid
+  /// Тип напоминания: meeting_reminder | booking_return_due.
+  kind            String    @db.VarChar(32)
+  /// ID встречи (`calendar_events.id`) или брони (`resource_bookings.id`), plain UUID.
+  entityId        String    @map("entity_id") @db.Uuid
+  /// Исходное время вхождения встречи или `ends_at` брони.
+  occurrenceStart DateTime  @map("occurrence_start") @db.Timestamptz()
+  /// Получатель напоминания (plain UUID без FK, I3).
+  userId          String    @map("user_id") @db.Uuid
+  dueAt           DateTime  @map("due_at") @db.Timestamptz()
+  /// Статус: pending | sent | cancelled.
+  status          String    @default("pending") @db.VarChar(16)
+  /// Детерминированный ключ идемпотентности `<kind>:<entityId>:<occurrenceIso>:<userId>:<minutes>`.
+  idempotencyKey  String    @unique @map("idempotency_key") @db.VarChar(160)
+  sentAt          DateTime? @map("sent_at") @db.Timestamptz()
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  @@index([entityId, status])
+  @@map("calendar_reminders")
 }
