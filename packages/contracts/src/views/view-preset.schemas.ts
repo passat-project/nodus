@@ -10,8 +10,8 @@ import { z } from 'zod';
 
 export const viewFieldPrefsSchema = z.object({
   visible: z.boolean(),
-  /** Ширина колонки таблицы, px (у карточек и flex-полей отсутствует). */
-  width: z.number().int().min(40).max(800).optional(),
+  /** Ширина колонки таблицы, px (с учётом `--ui-scale`, например 720 * 1.25 = 900; у карточек отсутствует). */
+  width: z.number().int().min(40).max(1600).optional(),
   /** Порядок колонки слева направо (0..n; поля без order — ПОСЛЕ
    *  упорядоченных, в порядке реестра модуля — слияние без миграций). */
   order: z.number().int().min(0).optional(),

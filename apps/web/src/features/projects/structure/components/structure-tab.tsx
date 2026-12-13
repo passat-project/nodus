@@ -31,8 +31,7 @@ import { uiPx } from '../../../../shared/ui/ui-scale.js';
 import { DataTableHeader } from '../../../../shared/views/data-table-header.js';
 import { isActiveFilter } from '../../../../shared/views/list-filters.js';
 import { LEADING_COL_W } from '../../../../shared/views/row-menu.js';
-import { useAutoFitColumn } from '../../../../shared/views/use-autofit-column.js';
-import { useFittedColumnWidths } from '../../../../shared/views/use-fitted-columns.js';
+import { useTableColumnLayout } from '../../../../shared/views/use-table-column-layout.js';
 import { structureKeys, useMoveNode } from '../api/structure-api.js';
 import { useMoveTaskNode, useSetTasksNode } from '../api/structure-task-mutations.js';
 import { useProjectDetail } from '../../api/projects-api.js';
@@ -111,7 +110,6 @@ export function StructureTab({
   const nodePreview = useNodeMovePreview(projectId);
   const taskPreview = useTaskMovePreview();
   const containerRef = useRef<HTMLDivElement>(null);
-  const autoFitColumn = useAutoFitColumn(containerRef, 1, model.setWidth);
 
   const dnd = useStructureDnd({
     nodes: model.nodes,
@@ -180,24 +178,16 @@ export function StructureTab({
   const noNodeRow = attributeView ? null : model.noNodeRow;
   const noNodeTasks = attributeView ? [] : model.noNodeTasks;
 
-  // Ширины колонок дерева — по содержимому и на всю рабочую зону (#937), как
-  // в журналах shared/views: ручные ширины (ручка, двойной клик) не трогаются.
-  const fittedWidths = useFittedColumnWidths({
+  // Единая раскладка, ручной ресайз без сдвига соседей и Excel-автоподбор (#937, #1490).
+  const { layoutFields, onResizeStart, onResize, onResizeEnd, onAutoFit } = useTableColumnLayout({
     containerRef,
     fields: model.visibleFields,
     widthSet: model.widthSet,
+    setWidth: model.setWidth,
     fixedTracksPx: LEADING_COL_W,
     fixedTracksCount: 1,
     hasRows: (attributeView ?? model.filtered).length > 0,
   });
-  const layoutFields = useMemo(
-    () =>
-      model.visibleFields.map((field) => {
-        const width = fittedWidths[field.id];
-        return width === undefined || width === field.width ? field : { ...field, width };
-      }),
-    [model.visibleFields, fittedWidths],
-  );
   const gridTemplateColumns = useMemo(
     () => `${LEADING_COL_W}px ${layoutFields.map((f) => `${f.width ?? uiPx(120)}px`).join(' ')}`,
     [layoutFields],
@@ -347,8 +337,10 @@ export function StructureTab({
                       style={{ gridTemplateColumns }}
                       headerPaddingLeft={{ name: uiPx(28) }}
                       onToggleAll={model.selection.toggleAll}
-                      onResize={model.setWidth}
-                      onAutoFit={autoFitColumn}
+                      onResizeStart={onResizeStart}
+                      onResize={onResize}
+                      onResizeEnd={onResizeEnd}
+                      onAutoFit={onAutoFit}
                       onCycleSort={model.cycleSort}
                       onReorder={model.commitOrder}
                     />
