@@ -1,5 +1,6 @@
 import { Cake, Flag, Lock, Repeat2 } from 'lucide-react';
-import { ui, type MeetingItem } from '@nodus/contracts';
+import type { PointerEvent } from 'react';
+import { ui, type MeetingItem, type MeetingSummary } from '@nodus/contracts';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -17,13 +18,28 @@ import {
 
 const t = ui.calendar.meetings;
 
-function AgendaEvent({ item, full }: { item: MeetingItem; full: boolean }) {
+type Drag = (event: PointerEvent<HTMLElement>, item: MeetingSummary) => void;
+
+function AgendaEvent({
+  item,
+  full,
+  drag,
+  dimmed,
+}: {
+  item: MeetingItem;
+  full: boolean;
+  drag?: Drag;
+  dimmed?: boolean;
+}) {
   const label = `${eventTime(item)} · ${eventLabel(item)}`;
   return (
     <button
       type="button"
       title={label}
       aria-label={label}
+      onPointerDown={(e) => {
+        if (drag && !item.opaqueBusy && item.canEdit) drag(e, item);
+      }}
       onClick={() => openMeeting(item)}
       disabled={item.opaqueBusy && !item.canAdminCancel}
       className={cn(
@@ -31,6 +47,7 @@ function AgendaEvent({ item, full }: { item: MeetingItem; full: boolean }) {
         eventTone(item),
         !item.opaqueBusy && item.rsvpStatus === 'pending' && 'border border-dashed',
         !item.opaqueBusy && item.rsvpStatus === 'declined' && 'line-through',
+        dimmed && 'opacity-40',
       )}
     >
       {!item.opaqueBusy && item.visibility === 'private' ? (
@@ -51,7 +68,18 @@ function AgendaEvent({ item, full }: { item: MeetingItem; full: boolean }) {
 }
 
 /** Единая шапка: крайний срок отмечается только в день дедлайна. */
-export function DayAgenda({ day, month = false }: { day: CalendarDay; month?: boolean }) {
+export function DayAgenda({
+  day,
+  month = false,
+  drag,
+  moving,
+}: {
+  day: CalendarDay;
+  month?: boolean;
+  /** Месяц: встречу можно перетащить на другой день прямо из ячейки. */
+  drag?: Drag;
+  moving?: MeetingSummary | null;
+}) {
   const events = day.events.filter((item) => month || (!item.opaqueBusy && item.allDay));
   const count = day.deadlines.length + day.birthdays.length + events.length;
   if (!count) return null;
@@ -88,7 +116,13 @@ export function DayAgenda({ day, month = false }: { day: CalendarDay; month?: bo
       </button>
     )),
     ...events.map((item, i) => (
-      <AgendaEvent key={`${meetingKey(item)}:${i}`} item={item} full={full} />
+      <AgendaEvent
+        key={`${meetingKey(item)}:${i}`}
+        item={item}
+        full={full}
+        drag={full ? undefined : drag}
+        dimmed={!!moving && meetingKey(item) === meetingKey(moving)}
+      />
     )),
   ];
   return (

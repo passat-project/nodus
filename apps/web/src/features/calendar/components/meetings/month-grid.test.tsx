@@ -1,9 +1,15 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render } from '@testing-library/react';
-import { ui } from '@nodus/contracts';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { ui, type MeetingSummary } from '@nodus/contracts';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { groupByDay, meetingDates, type CalendarControls } from '../../lib/meeting-calendar.js';
+import {
+  groupByDay,
+  meetingDates,
+  slotAt,
+  type CalendarControls,
+} from '../../lib/meeting-calendar.js';
 import { workdaysInterval } from '../../lib/meeting-layout.js';
 import { MonthGrid } from './month-grid.js';
 
@@ -20,12 +26,30 @@ const calendar: CalendarControls = {
 };
 const pointer = { pointerId: 1, button: 0 };
 
-function grid() {
+const meeting: MeetingSummary = {
+  ...slotAt('2032-12-10', 600, 60),
+  opaqueBusy: false,
+  id: '7b1f6f0e-52a4-4f0c-9d55-5c1b1a7f0a10',
+  occurrenceStart: slotAt('2032-12-10', 600).startsAt,
+  title: 'Планёрка отдела',
+  allDay: false,
+  repeating: false,
+  isCompanyEvent: false,
+  visibility: 'default',
+  locationLabel: null,
+  rsvpStatus: null,
+  isOrganizer: true,
+  canEdit: true,
+};
+
+function grid(items: MeetingSummary[] = []) {
   const { container } = render(
-    <MonthGrid
-      days={groupByDay(meetingDates('month', '2032-12-01').dates, [])}
-      calendar={calendar}
-    />,
+    <QueryClientProvider client={new QueryClient()}>
+      <MonthGrid
+        days={groupByDay(meetingDates('month', '2032-12-01').dates, items)}
+        calendar={calendar}
+      />
+    </QueryClientProvider>,
   );
   const cell = (date: string) =>
     container.querySelector<HTMLElement>(`[data-month-day="${date}"]`)!;
@@ -86,4 +110,31 @@ it('обычный клик создаёт встречу в этот день, 
   expect(picked()).toBe(0);
   fireEvent.pointerUp(window, pointer);
   expect(create).toHaveBeenCalledTimes(1);
+});
+
+it('встреча перетаскивается на другой день: время сохраняется, перенос ждёт подтверждения', () => {
+  const { cell, picked } = grid([meeting]);
+  const event = screen.getAllByRole('button', { name: /Планёрка отдела/ })[0]!;
+  fireEvent.pointerDown(event, pointer);
+  fireEvent.pointerEnter(cell('2032-12-14'));
+  expect(picked()).toBe(1);
+  expect(cell('2032-12-14').querySelector('[data-month-picked]')?.textContent).toBe(meeting.title);
+  expect(event.className).toContain('opacity-40');
+  fireEvent.pointerUp(window, pointer);
+  expect(screen.getByText(ui.calendar.meetings.dragTitle)).toBeTruthy();
+  expect(create).not.toHaveBeenCalled();
+});
+
+it('возврат в исходный день и чужая встреча переноса не вызывают', () => {
+  const foreign = { ...meeting, id: crypto.randomUUID(), canEdit: false, title: 'Совет' };
+  const { cell } = grid([meeting, foreign]);
+  fireEvent.pointerDown(screen.getAllByRole('button', { name: /Планёрка отдела/ })[0]!, pointer);
+  fireEvent.pointerEnter(cell('2032-12-11'));
+  fireEvent.pointerEnter(cell('2032-12-10'));
+  fireEvent.pointerUp(window, pointer);
+  fireEvent.pointerDown(screen.getAllByRole('button', { name: /Совет/ })[0]!, pointer);
+  fireEvent.pointerEnter(cell('2032-12-12'));
+  fireEvent.pointerUp(window, pointer);
+  expect(screen.queryByText(ui.calendar.meetings.dragTitle)).toBeNull();
+  expect(create).not.toHaveBeenCalled();
 });

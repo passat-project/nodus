@@ -10,7 +10,7 @@ import { eventTime } from '../../lib/meeting-calendar.js';
 
 const t = ui.calendar.meetings;
 const LONG_MS = 3 * 3_600_000;
-export const BUSY = 'bg-foreground/30';
+export const BUSY = 'bg-primary/85';
 export const CLASH = 'bg-danger/80';
 export const hatch = {
   backgroundImage:
