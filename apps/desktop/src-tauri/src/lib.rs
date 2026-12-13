@@ -1,5 +1,7 @@
 mod activity;
 mod anchor;
+mod autostart;
+mod autostart_win;
 mod badge;
 mod bridge;
 mod context_menu;
@@ -26,7 +28,6 @@ use std::sync::Mutex;
 
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, Url, WindowEvent};
-use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_log::{Target, TargetKind};
 use tauri_plugin_opener::OpenerExt;
 
@@ -62,18 +63,18 @@ const WINDOW_STATE_FLAGS: tauri_plugin_window_state::StateFlags =
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            // Второй инстанс: пробрасываем deep link в живую оболочку.
+            // Второй инстанс: пробрасываем deep link в живую оболочку;
+            // дубли автозапуска (`--autostart`/`--restart`) поглощаем тихо,
+            // чтобы не выдёргивать свёрнутое в трей окно поверх работы (#1493).
             if let Some(link) = argv.iter().find(|a| a.starts_with("nodus://")) {
                 bridge::route_deep_link(app, link);
+            } else if autostart::is_background_autostart_argv(&argv) {
+                log::info!("второй инстанс автозапуска проигнорирован: оболочка уже работает");
             } else {
                 show_main(app);
             }
         }))
         .plugin(tauri_plugin_deep_link::init())
-        .plugin(tauri_plugin_autostart::init(
-            MacosLauncher::LaunchAgent,
-            None,
-        ))
         // JS-перехват `<a target="_blank">` выключен (#644): плагин глушил
         // клики — его `open_url` отклоняется ACL портала, и ошибка не видна.
         // Ссылки обрабатывает само приложение (use-link-interception) через
@@ -139,7 +140,12 @@ pub fn run() {
             // Реестр загрузок (#1038, раздел 5): помнит последние 100 между
             // запусками; битый файл = пустой реестр (лог, не паника).
             download_registry::load_registry(&handle);
-            tray_menu::ensure_default_autostart(&handle);
+            log::info!(
+                "старт оболочки v{} (режим: {})",
+                handle.package_info().version,
+                autostart::detect_launch_mode()
+            );
+            autostart::reconcile_on_startup(&handle);
             tray_menu::setup(&handle)?;
             deep_link::setup(&handle)?;
             // Активность пользователя (клик/клавиша, без движения мыши) —
