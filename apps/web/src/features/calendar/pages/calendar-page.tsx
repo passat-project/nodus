@@ -30,6 +30,7 @@ import {
 } from '../components/dialogs/booking-form-dialog.js';
 import { ResourcePassportDialog } from '../components/dialogs/resource-passport-dialog.js';
 import { ResourcesGantt } from '../components/gantt/resources-gantt.js';
+import { ResourcesLegend } from '../components/gantt/resources-legend.js';
 import { ResourcesListView } from '../components/gantt/resources-list-view.js';
 import { ResourcesToolbar } from '../components/gantt/resources-toolbar.js';
 import {
@@ -221,13 +222,12 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
   const periodText = periodLabel(timelineScale, view.anchor);
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-card" data-calendar-resources-page>
+    <div className="relative flex h-full min-h-0 flex-col" data-calendar-resources-page>
       <ResourcesToolbar
         types={types}
         selectedTypeId={view.typeId}
         preset={view.preset}
         scale={view.scale}
-        periodText={periodText}
         canManageAny={canManageAny}
         canBookAny={canBookAny}
         showDriverPreset={showDriverPreset}
@@ -239,7 +239,6 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
           });
         }}
         onPreset={(preset) => setView({ preset })}
-        onShiftPeriod={(dir) => setView({ anchor: shiftPeriod(timelineScale, view.anchor, dir) })}
         onToday={() => setView({ anchor: today })}
         onScale={(scale) => setView({ scale })}
         onAddResource={() => {
@@ -255,24 +254,36 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
       {view.scale === 'list' ? (
         <ResourcesListView
           bookings={bookings}
+          anchor={view.anchor}
+          periodText={periodText}
+          onPickDate={(anchor) => setView({ anchor })}
+          onShiftPeriod={(dir) => setView({ anchor: shiftPeriod(timelineScale, view.anchor, dir) })}
           onOpenBooking={(id) => openCardViaBridge({ kind: 'booking', id })}
         />
       ) : (
-        <ResourcesGantt
-          groups={groups}
-          timeline={timeline}
-          today={today}
-          periodText={periodText}
-          isLoading={typesQuery.isLoading || resourcesQuery.isLoading}
-          isFetching={bookingsQuery.isPlaceholderData}
-          onOpenBooking={(id) => openCardViaBridge({ kind: 'booking', id })}
-          onEditResource={(res) => {
-            setEditingResource(res);
-            setPassportOpen(true);
-          }}
-          onCreateRange={handleCreateRange}
-          onBarDragCommit={handleBarDragCommit}
-        />
+        <>
+          <ResourcesGantt
+            groups={groups}
+            timeline={timeline}
+            today={today}
+            anchor={view.anchor}
+            periodText={periodText}
+            isLoading={typesQuery.isLoading || resourcesQuery.isLoading}
+            isFetching={bookingsQuery.isPlaceholderData}
+            onPickDate={(anchor) => setView({ anchor })}
+            onShiftPeriod={(dir) =>
+              setView({ anchor: shiftPeriod(timelineScale, view.anchor, dir) })
+            }
+            onOpenBooking={(id) => openCardViaBridge({ kind: 'booking', id })}
+            onEditResource={(res) => {
+              setEditingResource(res);
+              setPassportOpen(true);
+            }}
+            onCreateRange={handleCreateRange}
+            onBarDragCommit={handleBarDragCommit}
+          />
+          <ResourcesLegend hint={canBookAny ? ui.calendar.resources.hintCreate : undefined} />
+        </>
       )}
 
       <ResourcePassportDialog

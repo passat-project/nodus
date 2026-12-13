@@ -27,7 +27,9 @@ import {
   type ResourceRowBar,
   type ResourceTimelineRow,
 } from '../../lib/booking-timeline.js';
+import { resourceToneOf } from '../../lib/resource-visual.js';
 import { ResourceBookingBar } from './resource-booking-bar.js';
+import { ResourceHoverCard } from './resource-hover-card.js';
 
 /** Вычисляет предпросмотр полосы бронирования во время перетаскивания/растяжения (#470). */
 function previewResourceBar(
@@ -57,7 +59,11 @@ function previewResourceBar(
   return bar ? { ...item, startDate: period.startDate, endDate: period.endDate, bar } : null;
 }
 
-/** Одна строка ресурса на диаграмме Ганта (левая ячейка `w-64` + дорожка с полосами). */
+/**
+ * Однострочная строка ресурса на диаграмме Ганта (#470) — высота `rowHeight(laneCount)`
+ * 1:1 как в `TimelineRowView` графика отсутствий: название + краткая характеристика в 1 строку,
+ * полные характеристики (описание, ответственный, пул, статус ТО) — в `ResourceHoverCard`.
+ */
 export function ResourcesGanttRow({
   row,
   timeline,
@@ -85,45 +91,69 @@ export function ResourcesGanttRow({
   const t = ui.calendar.resources;
   const { resource, type, bars, laneCount } = row;
   const canDragCreate = resource.status === 'available' && type.viewer.canBook;
-  const rowMinHeight = Math.max(rowHeight(laneCount), 44);
+  const tone = resourceToneOf(resource.color ?? type.color);
   const selection = gesture?.kind === 'create' ? gesture : null;
 
   return (
     <div
       data-resource-row={resource.id}
       className="group/row relative flex border-b border-border/60"
-      style={{ height: rowMinHeight }}
+      style={{ height: rowHeight(laneCount) }}
     >
       <div
         className={cn(
           RESOURCE_COLUMN_CLASS,
           STICKY_CELL_CLASS,
-          'flex shrink-0 items-center justify-between gap-2 border-r border-border py-1.5 pr-2 pl-4',
+          'flex shrink-0 items-center gap-1.5 border-r border-border pr-2 pl-4',
         )}
       >
-        <div className="flex min-w-0 flex-1 flex-col justify-center">
-          <div className="flex items-center gap-1.5">
-            <span className="min-w-0 truncate text-sm font-medium text-foreground">
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-0 group-hover/row:bg-accent/40"
+        />
+
+        <ResourceHoverCard resource={resource} dotClassName={tone.dot}>
+          <button
+            type="button"
+            onClick={resource.canManage ? () => onEditResource(resource) : undefined}
+            className={cn(
+              'relative flex min-w-0 flex-1 items-center gap-1.5 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring',
+              resource.canManage ? 'cursor-pointer' : 'cursor-default',
+            )}
+          >
+            <span className={cn('size-2 shrink-0 rounded-full', tone.dot)} aria-hidden />
+            <span
+              className={cn(
+                'truncate text-body-sm text-foreground',
+                resource.subtitle ? 'max-w-[70%] shrink-0' : 'min-w-0 flex-1',
+                resource.status === 'maintenance' && 'text-muted-foreground',
+              )}
+            >
               {resource.name}
             </span>
-            {resource.status === 'maintenance' ? (
-              <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-warning/15 px-1.5 py-0.5 text-[11px] font-medium text-warning">
-                <Wrench className="size-3" />
-                {t.statusMaintenanceShort}
-              </span>
-            ) : null}
-          </div>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
             {resource.subtitle ? (
-              <span className="min-w-0 truncate">{resource.subtitle}</span>
-            ) : null}
-            {resource.quantity > 1 ? (
-              <span className="shrink-0 font-mono text-[11px] tabular-nums">
-                {t.availableOf(resource.availableNow, resource.quantity)}
+              <span className="min-w-0 truncate text-label-sm text-muted-foreground">
+                {resource.subtitle}
               </span>
             ) : null}
-          </div>
-        </div>
+          </button>
+        </ResourceHoverCard>
+
+        {resource.status === 'maintenance' ? (
+          <Wrench
+            className="relative size-3.5 shrink-0 text-warning"
+            aria-label={t.statusMaintenance}
+          />
+        ) : null}
+
+        {resource.quantity > 1 ? (
+          <span
+            title={t.availableOf(resource.availableNow, resource.quantity)}
+            className="relative ml-auto shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums"
+          >
+            {t.availableShort(resource.availableNow, resource.quantity)}
+          </span>
+        ) : null}
 
         {resource.canManage ? (
           <DropdownMenu>
@@ -133,9 +163,9 @@ export function ResourcesGanttRow({
                 variant="ghost"
                 size="icon-sm"
                 aria-label={ui.common.rowMenu}
-                className="shrink-0 opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100"
+                className="relative h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100"
               >
-                <MoreHorizontal className="size-4" />
+                <MoreHorizontal className="size-3.5" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-auto min-w-48">
@@ -151,7 +181,7 @@ export function ResourcesGanttRow({
         data-resource-track
         onPointerDown={canDragCreate ? (e) => onCreateStart(resource.id, e) : undefined}
         className={cn(
-          'relative min-w-0 flex-1 select-none group-hover/row:bg-accent/30',
+          'relative min-w-0 flex-1 select-none group-hover/row:bg-accent/40',
           canDragCreate && 'cursor-cell',
         )}
       >

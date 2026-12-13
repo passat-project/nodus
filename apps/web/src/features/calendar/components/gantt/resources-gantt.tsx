@@ -1,6 +1,7 @@
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ui, type Resource } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Skeleton } from '@nodus/ui/components/skeleton';
@@ -18,6 +19,7 @@ import {
   rowHeight,
 } from '../../../../shared/ui/timeline/timeline-geometry.js';
 import { TimelineHeader } from '../../../../shared/ui/timeline/timeline-header.js';
+import { TimelinePeriodPicker } from '../../../../shared/ui/timeline/timeline-period-picker.js';
 import type { Timeline } from '../../../../shared/ui/timeline/timeline-scale.js';
 import {
   useTimelineGestures,
@@ -27,14 +29,40 @@ import type { ResourceTimelineGroup } from '../../lib/booking-timeline.js';
 import { resourceIconOf } from '../../lib/resource-visual.js';
 import { ResourcesGanttRow } from './resources-gantt-row.js';
 
-/** Диаграмма Ганта бронирований ресурсов (#470, §4c) поверх общего `shared/ui/timeline/`. */
+/** Как часто проверять смену текущего часа в представлении «День», мс. */
+const HOUR_TICK_MS = 60_000;
+
+/** Текущий час для подсветки активной колонки в масштабе «День». */
+function useCurrentHour(enabled: boolean): number | null {
+  const [hour, setHour] = useState<number | null>(() => (enabled ? new Date().getHours() : null));
+  useEffect(() => {
+    if (!enabled) {
+      setHour(null);
+      return;
+    }
+    const sync = () => setHour(new Date().getHours());
+    sync();
+    const timer = window.setInterval(sync, HOUR_TICK_MS);
+    return () => window.clearInterval(timer);
+  }, [enabled]);
+  return hour;
+}
+
+/**
+ * Диаграмма Ганта бронирований ресурсов (#470) поверх общего `shared/ui/timeline/` —
+ * геометрия, угловая навигация с календарём (`TimelinePeriodPicker`), заголовки групп
+ * и однострочные строки ресурсов выполнены 1:1 по эталону `AbsencesTimeline`.
+ */
 export function ResourcesGantt({
   groups,
   timeline,
   today,
+  anchor,
   periodText,
   isLoading,
   isFetching,
+  onPickDate,
+  onShiftPeriod,
   onOpenBooking,
   onEditResource,
   onCreateRange,
@@ -43,9 +71,12 @@ export function ResourcesGantt({
   groups: readonly ResourceTimelineGroup[];
   timeline: Timeline;
   today: string;
+  anchor: string;
   periodText: string;
   isLoading: boolean;
   isFetching: boolean;
+  onPickDate: (date: string) => void;
+  onShiftPeriod: (dir: -1 | 1) => void;
   onOpenBooking: (bookingId: string) => void;
   onEditResource: (resource: Resource) => void;
   onCreateRange: (
@@ -63,7 +94,7 @@ export function ResourcesGantt({
 }) {
   const t = ui.calendar.resources;
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-  const currentHour = timeline.scale === 'day' ? new Date().getHours() : null;
+  const currentHour = useCurrentHour(timeline.scale === 'day');
 
   const gestures = useTimelineGestures({
     timeline,
@@ -93,11 +124,37 @@ export function ResourcesGantt({
             className={cn(
               RESOURCE_COLUMN_CLASS,
               STICKY_CELL_CLASS,
-              'z-40 flex shrink-0 items-center border-y border-r border-border px-4 text-xs font-medium text-muted-foreground',
+              'z-40 flex shrink-0 items-center gap-0.5 border-t border-r border-b border-border pr-2 pl-3',
             )}
             style={{ height: HEADER_HEIGHT }}
           >
-            {periodText}
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label={t.prevPeriod}
+              title={t.prevPeriod}
+              onClick={() => onShiftPeriod(-1)}
+            >
+              <ChevronLeft />
+            </Button>
+            {/* Подпись периода открывает календарь/сетку месяцев/лет, как в графике отсутствий. */}
+            <TimelinePeriodPicker
+              scale={timeline.scale}
+              anchor={anchor}
+              label={periodText}
+              onPick={onPickDate}
+            />
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label={t.nextPeriod}
+              title={t.nextPeriod}
+              onClick={() => onShiftPeriod(1)}
+            >
+              <ChevronRight />
+            </Button>
           </div>
           <div className="min-w-0 flex-1">
             <TimelineHeader timeline={timeline} today={today} currentHour={currentHour} />
@@ -112,13 +169,13 @@ export function ResourcesGantt({
         >
           {isLoading ? (
             <div className="flex flex-col">
-              {Array.from({ length: 6 }, (_, idx) => (
+              {Array.from({ length: 8 }, (_, idx) => (
                 <div
                   key={idx}
-                  className="flex items-center border-b border-border/60 px-4"
-                  style={{ height: rowHeight(1) + 14 }}
+                  className="relative flex items-center border-b border-border/60 pl-4"
+                  style={{ height: rowHeight(1) }}
                 >
-                  <Skeleton className="h-4 w-44" />
+                  <Skeleton className="h-3.5 w-40" />
                 </div>
               ))}
             </div>
@@ -139,7 +196,7 @@ export function ResourcesGantt({
                   <section key={group.type.id} aria-label={group.type.name}>
                     <div
                       className="relative flex border-b border-border"
-                      style={{ height: GROUP_HEIGHT + 4 }}
+                      style={{ height: GROUP_HEIGHT }}
                     >
                       <div aria-hidden className="absolute inset-0 bg-card" />
                       <button
@@ -152,15 +209,18 @@ export function ResourcesGantt({
                         }
                         className={cn(
                           STICKY_CELL_CLASS,
-                          'flex items-center gap-1.5 pr-4 pl-3 text-left whitespace-nowrap',
+                          'flex max-w-full items-end gap-1.5 pr-4 pb-1 pl-3 text-left whitespace-nowrap',
                         )}
                       >
                         {isCollapsed ? (
-                          <ChevronRight className="size-3.5 text-muted-foreground" />
+                          <ChevronRight className="mb-0.5 size-3.5 text-muted-foreground" />
                         ) : (
-                          <ChevronDown className="size-3.5 text-muted-foreground" />
+                          <ChevronDown className="mb-0.5 size-3.5 text-muted-foreground" />
                         )}
-                        <GroupIcon className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
+                        <GroupIcon
+                          className="mb-0.5 size-3.5 text-muted-foreground"
+                          strokeWidth={1.75}
+                        />
                         <NodeLabel label={group.type.name} count={group.rows.length} />
                       </button>
                     </div>

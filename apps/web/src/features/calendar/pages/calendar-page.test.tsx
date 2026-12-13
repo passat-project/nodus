@@ -200,15 +200,18 @@ describe('CalendarPage (Календарь → Ресурсы)', () => {
 
     renderPage();
 
-    // Тулбар: чипы типов, пресеты «Мои брони» / «Мои поездки», кнопки создания.
-    expect(screen.getByRole('button', { name: t.allTypes })).toBeTruthy();
+    // Тулбар: заголовок, главная кнопка, выпадающий фильтр типов, пресеты и «Сегодня».
+    const typeMenuBtn = screen.getByRole('button', { name: `${t.typeMenu}: ${t.allTypes}` });
+    expect(typeMenuBtn).toBeTruthy();
     expect(screen.getByRole('button', { name: t.presetMyBookings })).toBeTruthy();
     expect(screen.getByRole('button', { name: t.presetMyTrips })).toBeTruthy();
     expect(screen.getByRole('button', { name: t.addResource })).toBeTruthy();
     expect(screen.getByRole('button', { name: t.bookResource })).toBeTruthy();
 
-    // Клик по чипу типа и пресету обновляет параметры URL через navigate.
-    fireEvent.click(screen.getByRole('button', { name: 'Автомобили' }));
+    // Открытие выпадающего списка типов и выбор «Автомобили» обновляет параметры URL.
+    fireEvent.click(typeMenuBtn);
+    const carButtons = await screen.findAllByRole('button', { name: /Автомобили/ });
+    fireEvent.click(carButtons[carButtons.length - 1]!);
     expect(mockNavigate).toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: t.presetMyBookings }));
     fireEvent.click(screen.getByRole('button', { name: t.presetMyTrips }));
@@ -221,9 +224,9 @@ describe('CalendarPage (Календарь → Ресурсы)', () => {
     fireEvent.click(await screen.findByText(t.scales.list));
     expect(mockNavigate).toHaveBeenCalled();
 
-    // Бейджи на строках ресурсов: «На ТО» и пул «свободно 5 из 5».
-    expect(screen.getByText(t.statusMaintenanceShort)).toBeTruthy();
-    expect(screen.getByText(t.availableOf(5, 5))).toBeTruthy();
+    // Однострочные индикаторы на строках ресурсов: иконка ТО и компактный счётчик пула «5/5».
+    expect(screen.getByLabelText(t.statusMaintenance)).toBeTruthy();
+    expect(screen.getByText(t.availableShort(5, 5))).toBeTruthy();
 
     // Полосы бронирований на Ганте: обычная и скрытая (detailsHidden).
     const visibleBar = document.querySelector('[data-resource-booking-bar="b-visible"]')!;
