@@ -64,6 +64,7 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
         onDeleteReport={(rep) => dialogs.setDeleteReportTarget(rep)}
         onToggleFavorite={(rep) => void ws.toggleFavorite(rep.id, !rep.isFavorite)}
         onMoveReportToFolder={(rep, folderId) => void ws.moveReportToFolder(rep.id, folderId)}
+        onMoveFolderToParent={(folder, parentId) => void ws.moveFolderToParent(folder.id, parentId)}
       />
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-card">

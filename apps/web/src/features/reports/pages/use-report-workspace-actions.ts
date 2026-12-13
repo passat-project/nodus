@@ -283,6 +283,13 @@ export function useReportWorkspaceActions(
         toast.error(ui.reports.labels.actionErrorToast);
       }
     },
+    moveFolderToParent: async (id: string, parentId: string | null) => {
+      try {
+        await updateFolderMut.mutateAsync({ id, body: { parentId } });
+      } catch {
+        toast.error(ui.reports.labels.actionErrorToast);
+      }
+    },
     handleDuplicate,
     openCreateModal,
     dialogs: {

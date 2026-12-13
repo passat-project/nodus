@@ -1,6 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  DndContext,
+  DragOverlay,
+  pointerWithin,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from '@dnd-kit/core';
 import { FolderPlus, Plus, Search, X } from 'lucide-react';
-import { ui, type ReportSummary, type ReportTreeResponse } from '@nodus/contracts';
+import { ui, type ReportTreeResponse } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
   DropdownMenu,
@@ -12,6 +22,13 @@ import { Input } from '@nodus/ui/components/input';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { CardDataSplitter } from '../../../shared/ui/entity-card/card-data-splitter.js';
+import {
+  filterReportTreeGroups,
+  ReportTreeBottomRootDropZone,
+  ReportTreeDragPreview,
+  ReportTreeRootDropZone,
+  resolveReportTreeDrop,
+} from './report-tree-dnd.js';
 import { ReportTreeFilterMenu } from './report-tree-filter-menu.js';
 import {
   ReportTreeFolderBranch,
@@ -57,6 +74,8 @@ export function ReportTreePane(props: ReportTreePaneProps) {
   const [search, setSearch] = useState('');
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
+  const [activeDragId, setActiveDragId] = useState<string | null>(null);
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   // Холодный скелетон дерева показываем только при задержке > 280 мс, чтобы F5 и быстрый ответ не мигали.
   const [showTreeSkeleton, setShowTreeSkeleton] = useState(false);
   useEffect(() => {
@@ -88,41 +107,10 @@ export function ReportTreePane(props: ReportTreePaneProps) {
   const q = search.trim().toLowerCase();
 
   // Бэкенд возвращает `sharedWithMe` и кросс-раздельные `favorites` отдельными полями (не в `reports`).
-  const { ownReports, sharedWithMe, favoriteReports, hasAnyVisibleReports } = useMemo(() => {
-    const matchesFilter = (r: ReportSummary) => {
-      if (onlyFavorites && !r.isFavorite) return false;
-      if (q && !r.title.toLowerCase().includes(q)) return false;
-      return true;
-    };
-    const own: ReportSummary[] = [];
-    const sharedMap = new Map<string, ReportSummary>();
-    const favMap = new Map<string, ReportSummary>();
-
-    for (const r of tree?.reports ?? []) {
-      if (!matchesFilter(r)) continue;
-      if (r.sharedWithMe) sharedMap.set(r.id, r);
-      else own.push(r);
-      if (r.isFavorite) favMap.set(r.id, r);
-    }
-    for (const r of tree?.sharedWithMe ?? []) {
-      if (!matchesFilter(r)) continue;
-      sharedMap.set(r.id, r);
-      if (r.isFavorite) favMap.set(r.id, r);
-    }
-    for (const r of tree?.favorites ?? []) {
-      if (q && !r.title.toLowerCase().includes(q)) continue;
-      favMap.set(r.id, r);
-    }
-
-    const shared = [...sharedMap.values()];
-    const favs = [...favMap.values()];
-    return {
-      ownReports: own,
-      sharedWithMe: shared,
-      favoriteReports: favs,
-      hasAnyVisibleReports: own.length > 0 || shared.length > 0 || favs.length > 0,
-    };
-  }, [onlyFavorites, q, tree?.favorites, tree?.reports, tree?.sharedWithMe]);
+  const { ownReports, sharedWithMe, favoriteReports, hasAnyVisibleReports } = useMemo(
+    () => filterReportTreeGroups(tree, q, onlyFavorites),
+    [onlyFavorites, q, tree],
+  );
 
   const folders = useMemo(() => tree?.folders ?? [], [tree?.folders]);
   const folderIds = useMemo(() => new Set(folders.map((f) => f.id)), [folders]);
@@ -134,6 +122,35 @@ export function ReportTreePane(props: ReportTreePaneProps) {
   );
 
   const nodeActions: ReportTreeNodeActions = { ...props, hasAnyFolders };
+
+  const activeDragMeta = useMemo(() => {
+    if (!activeDragId) return null;
+    if (activeDragId.startsWith('folder:')) {
+      const f = folders.find((item) => item.id === activeDragId.slice(7));
+      return f ? { kind: 'folder' as const, title: f.name } : null;
+    }
+    if (activeDragId.startsWith('report:')) {
+      const r = ownReports.find((item) => item.id === activeDragId.slice(7));
+      return r ? { kind: 'report' as const, title: r.title } : null;
+    }
+    return null;
+  }, [activeDragId, folders, ownReports]);
+
+  const handleDragStart = (event: DragStartEvent) => setActiveDragId(String(event.active.id));
+  const handleDragEnd = (event: DragEndEvent) => {
+    setActiveDragId(null);
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const action = resolveReportTreeDrop({
+      draggedKey: String(active.id),
+      overKey: String(over.id),
+      folders,
+      ownReports,
+    });
+    if (!action) return;
+    if (action.kind === 'report') props.onMoveReportToFolder(action.report, action.folderId);
+    else props.onMoveFolderToParent?.(action.folder, action.parentId);
+  };
 
   return (
     <div
@@ -202,8 +219,8 @@ export function ReportTreePane(props: ReportTreePaneProps) {
         ) : null}
       </div>
 
-      {/* Тело дерева */}
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-2">
+      {/* Тело дерева (DnD по папкам и в корень 1-в-1 с `KbTree`) */}
+      <div className="flex min-h-0 flex-1 flex-col space-y-4 overflow-y-auto p-2">
         {loading ? (
           showTreeSkeleton ? (
             <div className="space-y-2 p-2">
@@ -224,7 +241,13 @@ export function ReportTreePane(props: ReportTreePaneProps) {
             <p className="mt-1">{ui.reports.tree.emptyHint}</p>
           </div>
         ) : (
-          <>
+          <DndContext
+            sensors={sensors}
+            collisionDetection={pointerWithin}
+            onDragStart={handleDragStart}
+            onDragCancel={() => setActiveDragId(null)}
+            onDragEnd={handleDragEnd}
+          >
             {favoriteReports.length > 0 && (!q || onlyFavorites) ? (
               <section className="space-y-0.5">
                 <div className="px-2.5 pb-1 text-label-xs font-semibold tracking-[0.08em] uppercase text-muted-foreground">
@@ -241,7 +264,11 @@ export function ReportTreePane(props: ReportTreePaneProps) {
               </section>
             ) : null}
 
-            <section className="space-y-0.5">
+            <section className="flex min-h-0 flex-1 flex-col space-y-0.5">
+              <ReportTreeRootDropZone
+                enabled={canCreateFolder || canCreateReport}
+                dragging={Boolean(activeDragMeta)}
+              />
               <ReportTreeFolderBranch
                 parentId={null}
                 depth={0}
@@ -257,6 +284,10 @@ export function ReportTreePane(props: ReportTreePaneProps) {
               {rootReports.map((r) => (
                 <ReportTreeRow key={r.id} report={r} actions={nodeActions} />
               ))}
+              <ReportTreeBottomRootDropZone
+                enabled={canCreateFolder || canCreateReport}
+                dragging={Boolean(activeDragMeta)}
+              />
             </section>
 
             {section === 'personal' && sharedWithMe.length > 0 ? (
@@ -274,7 +305,11 @@ export function ReportTreePane(props: ReportTreePaneProps) {
                 ))}
               </section>
             ) : null}
-          </>
+
+            <DragOverlay dropAnimation={null}>
+              <ReportTreeDragPreview meta={activeDragMeta} />
+            </DragOverlay>
+          </DndContext>
         )}
       </div>
 

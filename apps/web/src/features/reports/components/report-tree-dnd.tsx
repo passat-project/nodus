@@ -1,0 +1,181 @@
+import { useDroppable } from '@dnd-kit/core';
+import { BarChart3, Folder } from 'lucide-react';
+import {
+  ui,
+  type ReportFolder,
+  type ReportSummary,
+  type ReportTreeResponse,
+} from '@nodus/contracts';
+import { cn } from '@nodus/ui/lib/utils';
+
+/** Фильтрует дерево отчётов по поиску и флагу «Только избранные». */
+export function filterReportTreeGroups(
+  tree: ReportTreeResponse | undefined,
+  query: string,
+  onlyFavorites: boolean,
+) {
+  const matchesFilter = (r: ReportSummary) => {
+    if (onlyFavorites && !r.isFavorite) return false;
+    if (query && !r.title.toLowerCase().includes(query)) return false;
+    return true;
+  };
+  const own: ReportSummary[] = [];
+  const sharedMap = new Map<string, ReportSummary>();
+  const favMap = new Map<string, ReportSummary>();
+
+  for (const r of tree?.reports ?? []) {
+    if (!matchesFilter(r)) continue;
+    if (r.sharedWithMe) sharedMap.set(r.id, r);
+    else own.push(r);
+    if (r.isFavorite) favMap.set(r.id, r);
+  }
+  for (const r of tree?.sharedWithMe ?? []) {
+    if (!matchesFilter(r)) continue;
+    sharedMap.set(r.id, r);
+    if (r.isFavorite) favMap.set(r.id, r);
+  }
+  for (const r of tree?.favorites ?? []) {
+    if (query && !r.title.toLowerCase().includes(query)) continue;
+    favMap.set(r.id, r);
+  }
+
+  const shared = [...sharedMap.values()];
+  const favs = [...favMap.values()];
+  return {
+    ownReports: own,
+    sharedWithMe: shared,
+    favoriteReports: favs,
+    hasAnyVisibleReports: own.length > 0 || shared.length > 0 || favs.length > 0,
+  };
+}
+
+/** Идентификаторы зон сброса в корень дерева отчётов (1-в-1 с `KbTree`). */
+export const REPORT_TREE_ROOT_DROP_ID = 'report-drop-root';
+export const REPORT_TREE_ROOT_BOTTOM_DROP_ID = 'report-drop-root-bottom';
+
+/** Разбирает событие сброса DnD в дереве отчётов и возвращает целевое действие переноса. */
+export function resolveReportTreeDrop(params: {
+  draggedKey: string;
+  overKey: string;
+  folders: readonly ReportFolder[];
+  ownReports: readonly ReportSummary[];
+}):
+  | { kind: 'report'; report: ReportSummary; folderId: string | null }
+  | { kind: 'folder'; folder: ReportFolder; parentId: string | null }
+  | null {
+  const { draggedKey, overKey, folders, ownReports } = params;
+  const targetFolderId =
+    overKey === REPORT_TREE_ROOT_DROP_ID || overKey === REPORT_TREE_ROOT_BOTTOM_DROP_ID
+      ? null
+      : overKey.startsWith('folder:')
+        ? overKey.slice(7)
+        : overKey.startsWith('report:')
+          ? (ownReports.find((r) => r.id === overKey.slice(7))?.folderId ?? null)
+          : undefined;
+  if (targetFolderId === undefined) return null;
+
+  if (draggedKey.startsWith('report:')) {
+    const report = ownReports.find((r) => r.id === draggedKey.slice(7));
+    if (!report || (report.folderId ?? null) === targetFolderId) return null;
+    return { kind: 'report', report, folderId: targetFolderId };
+  }
+  if (draggedKey.startsWith('folder:')) {
+    const folder = folders.find((f) => f.id === draggedKey.slice(7));
+    if (!folder || (folder.parentId ?? null) === targetFolderId) return null;
+    if (targetFolderId && isFolderDescendant(folders, folder.id, targetFolderId)) return null;
+    return { kind: 'folder', folder, parentId: targetFolderId };
+  }
+  return null;
+}
+
+/** Плавающий бейдж перетаскиваемого элемента в `DragOverlay` (1-в-1 с `KbTree`). */
+export function ReportTreeDragPreview({
+  meta,
+}: {
+  meta: { kind: 'folder' | 'report'; title: string } | null;
+}) {
+  if (!meta) return null;
+  return (
+    <div className="pointer-events-none flex max-w-60 items-center gap-2 rounded-lg border border-border bg-popover px-2.5 py-1.5 text-sm font-medium text-foreground shadow-sm">
+      {meta.kind === 'folder' ? (
+        <Folder className="size-4 shrink-0 text-muted-foreground" />
+      ) : (
+        <BarChart3 className="size-4 shrink-0 text-muted-foreground" />
+      )}
+      <span className="truncate">{meta.title}</span>
+    </div>
+  );
+}
+
+/** Проверяет, является ли `candidateId` потомком `folderId` (защита от цикла при DnD папок). */
+export function isFolderDescendant(
+  folders: readonly ReportFolder[],
+  folderId: string,
+  candidateId: string,
+): boolean {
+  const byId = new Map(folders.map((f) => [f.id, f.parentId ?? null]));
+  let cursor: string | null = candidateId;
+  const visited = new Set<string>();
+  while (cursor) {
+    if (cursor === folderId) return true;
+    if (visited.has(cursor)) return false;
+    visited.add(cursor);
+    cursor = byId.get(cursor) ?? null;
+  }
+  return false;
+}
+
+/** Верхняя зона сброса в корень дерева (появляется при перетаскивании, 1-в-1 с `KbTreeRootDropZone`). */
+export function ReportTreeRootDropZone({
+  enabled,
+  dragging,
+}: {
+  enabled: boolean;
+  dragging: boolean;
+}) {
+  const { setNodeRef, isOver } = useDroppable({
+    id: REPORT_TREE_ROOT_DROP_ID,
+    disabled: !enabled || !dragging,
+  });
+  if (!dragging) return null;
+  return (
+    <div
+      ref={setNodeRef}
+      className={cn(
+        'mb-1.5 flex items-center justify-between gap-2 rounded-lg border border-dashed border-border bg-muted/30 px-2.5 py-1.5 text-xs transition-colors',
+        isOver && 'border-primary bg-primary/12 font-medium text-primary ring-1 ring-primary/40',
+      )}
+    >
+      <span className={cn(isOver ? 'text-primary' : 'text-muted-foreground')}>
+        {ui.reports.tree.moveToRoot}
+      </span>
+    </div>
+  );
+}
+
+/** Нижняя свободная область под деревом для сброса в корень (1-в-1 с `KbTreeBottomRootDropZone`). */
+export function ReportTreeBottomRootDropZone({
+  enabled,
+  dragging,
+}: {
+  enabled: boolean;
+  dragging: boolean;
+}) {
+  const { setNodeRef, isOver } = useDroppable({
+    id: REPORT_TREE_ROOT_BOTTOM_DROP_ID,
+    disabled: !enabled || !dragging,
+  });
+  return (
+    <div
+      ref={setNodeRef}
+      className={cn(
+        'mt-2 min-h-12 flex-1 rounded-lg transition-colors',
+        dragging &&
+          'flex items-start justify-center border border-dashed border-transparent pt-2.5 text-[11px] text-muted-foreground/70',
+        isOver && 'border-primary bg-primary/10 font-medium text-primary',
+      )}
+    >
+      {dragging && isOver ? ui.reports.tree.moveToRoot : null}
+    </div>
+  );
+}
