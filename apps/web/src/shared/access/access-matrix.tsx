@@ -173,7 +173,7 @@ export function AccessMatrix({
             ) : null}
             <div
               role="row"
-              className="group grid min-h-16 w-max min-w-full items-stretch gap-3 border-b border-border/60 transition-colors last:border-b-0 hover:bg-accent/40"
+              className="group grid min-h-16 w-max min-w-full items-stretch gap-3 border-b border-border/60 transition-colors hover:bg-accent/40"
               style={{ gridTemplateColumns }}
             >
               <span
@@ -273,7 +273,7 @@ export function AccessMatrixSkeleton({
       {rows.map((row) => (
         <div
           key={row.id}
-          className="grid min-h-16 w-max min-w-full items-center gap-3 border-b border-border/60 last:border-b-0"
+          className="grid min-h-16 w-max min-w-full items-center gap-3 border-b border-border/60"
           style={{ gridTemplateColumns }}
         >
           <span className="flex flex-col justify-center gap-1 py-2 pr-2 pl-4">
