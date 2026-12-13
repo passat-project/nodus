@@ -1,6 +1,7 @@
-import type { BirthdayEntry } from '@nodus/contracts';
+import { calendarDayNumber, type BirthdayEntry } from '@nodus/contracts';
 
 import { companyDate, companyTimeZone } from '../../core/time/company-time.js';
+import { nextBirthday } from '../../core/time/next-birthday.js';
 
 /** Строка справочника, достаточная для выбора дней рождения. */
 export interface BirthdayUserRow {
@@ -26,25 +27,19 @@ export function pickUpcomingBirthdays(
   timeZone: string = companyTimeZone(),
 ): BirthdayEntry[] {
   const todayIso = companyDate(today, timeZone);
-  const ty = Number(todayIso.slice(0, 4));
-  const tIndex = Date.UTC(ty, Number(todayIso.slice(5, 7)) - 1, Number(todayIso.slice(8, 10)));
+  const tIndex = calendarDayNumber(todayIso);
   const entries: Array<{ entry: BirthdayEntry; daysUntil: number }> = [];
   for (const u of users) {
-    const bm = u.birthDate.getUTCMonth();
-    const bd = u.birthDate.getUTCDate();
-    let anniversary = new Date(Date.UTC(ty, bm, bd));
-    if (Number.isNaN(anniversary.getTime())) continue;
-    if (anniversary.getTime() < tIndex) {
-      anniversary = new Date(Date.UTC(ty + 1, bm, bd));
-    }
-    const daysUntil = Math.round((anniversary.getTime() - tIndex) / 86_400_000);
+    const anniversary = nextBirthday(u.birthDate, todayIso);
+    if (!anniversary) continue;
+    const daysUntil = calendarDayNumber(anniversary) - tIndex;
     if (daysUntil > windowDays) continue;
     entries.push({
       daysUntil,
       entry: {
         user: { id: u.id, displayName: u.displayName, avatarUrl: u.avatarUrl },
         // Годовщина, не дата рождения: год рождения не покидает сервер (#342).
-        date: anniversary.toISOString().slice(0, 10),
+        date: anniversary,
         isToday: daysUntil === 0,
       },
     });

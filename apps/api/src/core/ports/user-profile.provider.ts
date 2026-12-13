@@ -6,6 +6,7 @@ import { IMMUTABLE_MEDIA_BUCKET_SECONDS, SignedUrlService } from '../crypto/sign
 import { escapeLikePattern } from '../database/like-pattern.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { TransactionClient } from '../database/transaction-runner.js';
+import { nextBirthday } from '../time/next-birthday.js';
 import type { UserProfileReader, UserExportProfile } from './user-profile.port.js';
 
 /** Минимум полей профиля для гидратации чужих DTO (ADR-0012). */
@@ -104,6 +105,24 @@ export class UserProfileProvider implements UserProfileReader {
       orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
     });
     return rows.map((row) => row.id);
+  }
+
+  async findBirthdaysInRange(fromDate: string, toDate: string) {
+    const users = await this.prisma.user.findMany({
+      where: { status: 'active', birthDate: { not: null } },
+      select: { ...userRefSelect, birthDate: true },
+    });
+    const result: { user: UserRef; date: string }[] = [];
+    for (const user of users) {
+      const date = user.birthDate && nextBirthday(user.birthDate, fromDate);
+      if (date && date <= toDate) result.push({ date, user: this.toRef(user) });
+    }
+    return result.sort(
+      (a, b) =>
+        a.date.localeCompare(b.date) ||
+        a.user.displayName.localeCompare(b.user.displayName, 'ru') ||
+        a.user.id.localeCompare(b.user.id),
+    );
   }
 
   /** Ставки сотрудников (`workRate ?? 1`) для расчёта переработок (#1201). */

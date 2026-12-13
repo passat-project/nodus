@@ -1,6 +1,17 @@
+import { Permission } from '@nodus/contracts';
 import { describe, expect, it, vi } from 'vitest';
 
+import { AbsenceAccessService } from '../absence-access.service.js';
+import { AbsencesRepository } from '../absences.repository.js';
 import { AbsencesReaderProvider } from './absences-reader.provider.js';
+
+const access = new AbsenceAccessService({} as never);
+const actor = {
+  id: 'a',
+  email: 'a@example.test',
+  displayName: 'A',
+  permissions: [Permission.DIRECTORY_READ],
+};
 
 describe('AbsencesReaderProvider (#38 п.13)', () => {
   it('возвращает пустое множество при пустом списке userIds или выключенном фичефлаге', async () => {
@@ -8,9 +19,13 @@ describe('AbsencesReaderProvider (#38 п.13)', () => {
     const provider = new AbsencesReaderProvider(
       { findWindow } as never,
       { isEnabled: vi.fn(async () => false) } as never,
+      access,
     );
     expect((await provider.absentUserIdsNow([])).size).toBe(0);
     expect((await provider.absentUserIdsNow(['u-1'])).size).toBe(0);
+    expect(await provider.listWindowForUsers(['u-1'], '2026-01-01', '2026-01-02', actor)).toEqual(
+      [],
+    );
     expect(findWindow).not.toHaveBeenCalled();
   });
 
@@ -24,8 +39,53 @@ describe('AbsencesReaderProvider (#38 п.13)', () => {
     const provider = new AbsencesReaderProvider(
       { findWindow } as never,
       { isEnabled: vi.fn(async () => true) } as never,
+      access,
     );
     const res = await provider.absentUserIdsNow(['u-1', 'u-2', 'u-3'], undefined, now);
     expect([...res].sort()).toEqual(['u-1', 'u-3']);
   });
+});
+
+it('планировщик читает оформленные интервалы одним запросом и маскирует причину по зрителю', async () => {
+  const day = '2026-12-08';
+  const findMany = vi.fn().mockResolvedValue([
+    {
+      userId: 'b',
+      type: 'absenteeism',
+      comment: 'private',
+      status: 'confirmed',
+      startDate: new Date(day),
+      endDate: new Date(day),
+      startTime: '09:00',
+      endTime: '11:00',
+    },
+  ]);
+  const provider = new AbsencesReaderProvider(
+    new AbsencesRepository({ absence: { findMany } } as never),
+    { isEnabled: async () => true } as never,
+    access,
+  );
+  expect(await provider.listWindowForUsers([], day, day, actor)).toEqual([]);
+  expect(await provider.listWindowForUsers(['b'], day, day, { ...actor, permissions: [] })).toEqual(
+    [],
+  );
+  expect(findMany).not.toHaveBeenCalled();
+  expect(await provider.listWindowForUsers(['b'], day, day, actor)).toEqual([
+    {
+      userId: 'b',
+      type: 'other',
+      startDate: day,
+      endDate: day,
+      startTime: '09:00',
+      endTime: '11:00',
+    },
+  ]);
+  expect(findMany).toHaveBeenCalledWith(
+    expect.objectContaining({
+      where: expect.objectContaining({ userId: { in: ['b'] }, status: 'confirmed' }),
+    }),
+  );
+  expect(await provider.listWindowForUsers(['b'], day, day, { ...actor, id: 'b' })).toMatchObject([
+    { type: 'absenteeism' },
+  ]);
 });
