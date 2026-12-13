@@ -309,7 +309,15 @@ async function main(): Promise<void> {
   // ADR-0020), здесь — только флаг. Веб ходит в моки, пока домен tasks в
   // VITE_API_MOCK (#311 переключает).
   // Флаги модулей портала (свежая установка; на проде доезжают миграциями).
-  for (const key of ['tasks', 'crm', 'absences', 'correspondence', 'projects', 'reports', 'calendar']) {
+  for (const key of [
+    'tasks',
+    'crm',
+    'absences',
+    'correspondence',
+    'projects',
+    'reports',
+    'calendar',
+  ]) {
     await prisma.featureFlag.upsert({
       where: { key },
       update: {},
