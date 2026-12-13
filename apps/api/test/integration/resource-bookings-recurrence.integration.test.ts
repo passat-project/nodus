@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ErrorCode } from '@nodus/contracts';
+import { ErrorCode, listResourceBookingsResponseSchema } from '@nodus/contracts';
 
 import {
   runTag,
@@ -79,10 +79,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
         'GET',
         `/resources/bookings?from=2033-01-01T00:00:00.000Z&to=2033-01-10T00:00:00.000Z&resourceId=${room.id}`,
       );
-      const list = (await listRes.json()).items as Array<{
-        seriesId: string | null;
-        title: string;
-      }>;
+      const list = listResourceBookingsResponseSchema.parse(await listRes.json()).items;
       const seriesItems = list.filter((x) => x.seriesId === skipped.booking.seriesId);
       expect(seriesItems).toHaveLength(2);
       expect(seriesItems.every((x) => x.title === 'Дейли (обновлено)')).toBe(true);

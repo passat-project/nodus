@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ErrorCode } from '@nodus/contracts';
+import { ErrorCode, resourceBookingSchema } from '@nodus/contracts';
 
 import {
   runTag,
@@ -98,9 +98,9 @@ describe.skipIf(!process.env.DATABASE_URL)(
         },
       );
       expect(moved.status).toBe(200);
-      const childAfterMove = await (
-        await cal.fx.api(cal.driver, 'GET', `/resources/bookings/${childId}`)
-      ).json();
+      const childAfterMove = resourceBookingSchema.parse(
+        await (await cal.fx.api(cal.driver, 'GET', `/resources/bookings/${childId}`)).json(),
+      );
       expect(childAfterMove.startsAt).toBe('2032-08-01T10:00:00.000Z');
       expect(childAfterMove.linkedParentBooking?.id).toBe(created.booking.id);
 
@@ -112,9 +112,9 @@ describe.skipIf(!process.env.DATABASE_URL)(
         { body: {} },
       );
       expect(cancelled.status).toBe(200);
-      const childAfterCancel = await (
-        await cal.fx.api(cal.driver, 'GET', `/resources/bookings/${childId}`)
-      ).json();
+      const childAfterCancel = resourceBookingSchema.parse(
+        await (await cal.fx.api(cal.driver, 'GET', `/resources/bookings/${childId}`)).json(),
+      );
       expect(childAfterCancel.status).toBe('cancelled');
     });
   },

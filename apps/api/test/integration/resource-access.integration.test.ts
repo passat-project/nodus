@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ErrorCode } from '@nodus/contracts';
+import { ErrorCode, resourceBookingSchema } from '@nodus/contracts';
 
 import {
   runTag,
@@ -105,7 +105,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
         { body: { decision: 'approve' } },
       );
       expect(okDecide.status).toBe(200);
-      expect((await okDecide.json()).status).toBe('confirmed');
+      expect(resourceBookingSchema.parse(await okDecide.json()).status).toBe('confirmed');
 
       // `RESOURCE_TYPE_IN_USE`: нельзя отключить пул, бессрочность или архивировать тип с живым ресурсом.
       const disablePool = await cal.fx.api(cal.admin, 'PATCH', `/resources/types/${type.id}`, {
@@ -137,7 +137,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
         { body: {} },
       );
       expect(retRes.status).toBe(200);
-      const returned = await retRes.json();
+      const returned = resourceBookingSchema.parse(await retRes.json());
       expect(returned.status).toBe('returned');
       expect(returned.endsAt).toBeTruthy();
 

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ErrorCode } from '@nodus/contracts';
+import { ErrorCode, resourceBookingSchema } from '@nodus/contracts';
 
 import {
   runTag,
@@ -48,7 +48,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
           `/resources/bookings/${created.booking.id}`,
         );
         expect(res.status).toBe(200);
-        const dto = await res.json();
+        const dto = resourceBookingSchema.parse(await res.json());
         expect(dto.detailsHidden).toBe(false);
         expect(dto.title).toBe('Секретные переговоры M&A');
         expect(dto.comment).toBe('Только для руководства');
@@ -61,7 +61,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
         `/resources/bookings/${created.booking.id}`,
       );
       expect(strangerOne.status).toBe(200);
-      const masked = await strangerOne.json();
+      const masked = resourceBookingSchema.parse(await strangerOne.json());
       expect(masked.detailsHidden).toBe(true);
       expect(masked.title).toBeNull();
       expect(masked.comment).toBeNull();

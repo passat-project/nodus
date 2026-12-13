@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ErrorCode } from '@nodus/contracts';
+import { ErrorCode, createResourceBookingResponseSchema } from '@nodus/contracts';
 
 import {
   runTag,
@@ -93,7 +93,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
       expect(conflicts).toHaveLength(1);
 
       const slots = (await Promise.all(created.map((r) => r.json())))
-        .map((d: { booking: { slotIndex: number } }) => d.booking.slotIndex)
+        .map((d) => createResourceBookingResponseSchema.parse(d).booking.slotIndex)
         .sort((a, b) => a - b);
       expect(slots).toEqual([0, 1, 2, 3, 4]);
     });
