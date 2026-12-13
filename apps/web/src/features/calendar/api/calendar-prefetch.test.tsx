@@ -8,6 +8,8 @@ import { Permission } from '@nodus/contracts';
 import { api } from '../../../shared/api-client.js';
 import { calendarKeys } from '../../../shared/calendar/calendar-keys.js';
 import { currentAuthUser } from '../../../shared/mocks/data/users.js';
+import { listFiltersStorageKey } from '../../../shared/views/list-filters-storage.js';
+import { MEETING_LIST } from '../lib/meeting-filters.js';
 import { DEFAULT_LAYERS, meetingDates } from '../lib/meeting-calendar.js';
 import {
   prefetchCalendarEntry,
@@ -69,8 +71,13 @@ it('прогрев недели включает первый месяц и по
 });
 
 it('кэш слоёв соблюдает права и флаги сотрудника', async () => {
-  const layers = { ...DEFAULT_LAYERS, deadlines: true, birthdays: true };
-  localStorage.setItem(`nodus-calendar-layers-v1:${user.id}`, JSON.stringify(layers));
+  localStorage.setItem(
+    listFiltersStorageKey(user.id, MEETING_LIST),
+    JSON.stringify({
+      filters: { company: 'hide' },
+      pinnedId: 'all',
+    }),
+  );
   const search = { view: 'month', date: month.anchor };
   const { range } = meetingDates('month', month.anchor);
   await prefetchCalendarEntry(client, { ...user, modules: ['calendar'], permissions: [] }, search);

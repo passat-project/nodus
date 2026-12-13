@@ -32,26 +32,11 @@ export interface CalendarControls {
   view: MeetingView;
   anchor: string;
   today: string;
-  layers: Layers;
   colleague: UserRef | null;
-  toggle: (layer: Layer) => void;
   selectColleague: (colleague: UserRef | null) => void;
   navigate: (date: string, view?: MeetingView) => void;
   shift: (direction: -1 | 1) => void;
   create: (date: string, interval?: MeetingInterval) => void;
-}
-
-export function readLayers(key: string): Layers {
-  const layers = { ...DEFAULT_LAYERS };
-  try {
-    const saved = JSON.parse(localStorage.getItem(key) ?? '{}') as Partial<Layers>;
-    for (const k of Object.keys(layers) as Layer[]) {
-      if (typeof saved?.[k] === 'boolean') layers[k] = saved[k];
-    }
-  } catch {
-    return layers;
-  }
-  return layers;
 }
 
 export function meetingDates(view: MeetingView, anchor: string) {

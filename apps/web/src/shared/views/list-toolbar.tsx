@@ -11,13 +11,11 @@ import { MobileListToolbar } from './mobile-list-toolbar.js';
 import { MobileJournalTools } from './mobile-journal-tools.js';
 import type { FilterPreset, ListToolbarState } from './use-list-toolbar.js';
 
-/** Встроенная выдача вместо стандартного фильтра: одно поле и один фокус для нескольких видов сущностей. */
+/** При вводе подсказки сменяют панель фильтров, сохраняя фокус в том же поле. */
 export interface ListSearchAssist {
   prefix?: ReactNode;
-  suffix?: ReactNode;
   panel: ReactNode;
   open: boolean;
-  showingOptions: boolean;
   onOpenChange: (open: boolean) => void;
   onKeyDown: KeyboardEventHandler<HTMLInputElement>;
   listId: string;
@@ -134,7 +132,7 @@ export function ListToolbar<T>({
 
   const isMobile = useIsMobile();
 
-  if (isMobile && !searchAssist) {
+  if (isMobile) {
     if (mobileJournal) {
       return (
         <MobileJournalTools
@@ -153,6 +151,8 @@ export function ListToolbar<T>({
     }
     return (
       <MobileListToolbar
+        searchAssist={searchAssist}
+        searchPlaceholder={searchPlaceholder}
         toolbar={toolbar}
         defs={defs}
         activeDefs={activeDefs}
@@ -172,8 +172,8 @@ export function ListToolbar<T>({
     <div className={cn('flex h-10 shrink-0 items-center gap-2 px-4', className)}>
       {left}
       <Popover
-        open={searchAssist?.open ?? (hasPanel && panelOpen)}
-        onOpenChange={searchAssist?.onOpenChange ?? setPanelOpen}
+        open={searchAssist?.open || (hasPanel && panelOpen)}
+        onOpenChange={searchAssist?.open ? searchAssist.onOpenChange : setPanelOpen}
       >
         <PopoverAnchor asChild>
           <div
@@ -181,19 +181,23 @@ export function ListToolbar<T>({
             className={cn(
               'relative min-w-28 shrink transition-[width] duration-200',
               panelOpen || searchAssist?.open ? 'w-[min(36rem,calc(100vw-3rem))]' : 'w-[28rem]',
-              searchAssist && '@container/search max-md:flex-1',
+              searchAssist && '@container/search',
             )}
           >
             <div
               className={cn(
                 'flex h-8 w-full min-w-0 items-center gap-1 rounded-lg border border-input bg-transparent pr-1 pl-2 transition-colors dark:bg-input/30',
                 'focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/30',
-                searchAssist && 'max-md:h-11',
               )}
             >
               <Search className="pointer-events-none size-3.5 shrink-0 text-muted-foreground" />
               {searchAssist?.prefix}
-              <div className="flex max-w-[80%] shrink-0 items-center gap-1 overflow-hidden">
+              <div
+                className={cn(
+                  'flex max-w-[80%] shrink-0 items-center gap-1 overflow-hidden',
+                  searchAssist && 'max-w-[48%] overflow-x-auto [scrollbar-width:none]',
+                )}
+              >
                 {activeDefs.map((def) => (
                   <span
                     key={def.id}
@@ -218,8 +222,8 @@ export function ListToolbar<T>({
               </div>
               <input
                 role={searchAssist ? 'combobox' : undefined}
-                aria-expanded={searchAssist?.showingOptions}
-                aria-controls={searchAssist?.showingOptions ? searchAssist.listId : undefined}
+                aria-expanded={searchAssist?.open}
+                aria-controls={searchAssist?.open ? searchAssist.listId : undefined}
                 aria-activedescendant={searchAssist?.open ? searchAssist.activeId : undefined}
                 aria-autocomplete={searchAssist ? 'list' : undefined}
                 onKeyDown={searchAssist?.onKeyDown}
@@ -229,20 +233,18 @@ export function ListToolbar<T>({
                   toolbar.setQuery(next);
                   searchAssist?.onOpenChange(!!next.trim());
                   // Ввод текстового запроса скрывает панель фильтров, чтобы не перекрывать выдачу (#1298).
-                  if (next.length > 0 && panelOpen) setPanelOpen(false);
+                  if (searchAssist) setPanelOpen(!next.trim() && hasPanel);
+                  else if (next.length > 0 && panelOpen) setPanelOpen(false);
                 }}
                 onPointerDown={() => {
                   fromPointer.current = true;
                 }}
                 onFocus={() => {
-                  if (!fromPointer.current && hasPanel) setPanelOpen(true);
-                  if (!fromPointer.current && toolbar.query.trim())
-                    searchAssist?.onOpenChange(true);
+                  if (!fromPointer.current && hasPanel && !searchAssist?.open) setPanelOpen(true);
                 }}
                 onClick={() => {
                   fromPointer.current = false;
-                  if (hasPanel) setPanelOpen(true);
-                  if (toolbar.query.trim()) searchAssist?.onOpenChange(true);
+                  if (hasPanel && !searchAssist?.open) setPanelOpen(true);
                 }}
                 placeholder={searchPlaceholder}
                 aria-label={searchAssist ? searchPlaceholder : ui.common.search}
@@ -261,16 +263,14 @@ export function ListToolbar<T>({
                   <X className="size-3.5" strokeWidth={1.75} />
                 </button>
               ) : null}
-              {searchAssist?.suffix}
             </div>
           </div>
         </PopoverAnchor>
         <PopoverContent
           align="start"
-          mobileSheet={!searchAssist}
           className={cn(
             'max-h-[var(--radix-popover-content-available-height)] w-[min(36rem,calc(100vw-2rem))] overflow-hidden p-0',
-            searchAssist &&
+            searchAssist?.open &&
               'w-(--radix-popover-trigger-width) min-w-[min(18rem,90vw)] overflow-y-auto',
           )}
           // Фокус остаётся в поисковой строке и при открытии, и при автоскрытии на ввод (#1298).
@@ -282,7 +282,7 @@ export function ListToolbar<T>({
             if (anchorRef.current?.contains(e.target as Node)) e.preventDefault();
           }}
         >
-          {searchAssist ? (
+          {searchAssist?.open ? (
             searchAssist.panel
           ) : (
             <FilterPanel toolbar={toolbar} defs={defs} builtinPresets={builtinPresets} ext={ext} />

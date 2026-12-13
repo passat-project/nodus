@@ -16,7 +16,7 @@ import {
 } from '../../../shared/mocks/data/users.js';
 import { meetingHandlers } from '../api/mocks/meetings-handlers.js';
 import { meetingsStore } from '../api/mocks/meetings-mock-data.js';
-import { currentActor, resourcesHandlers } from '../api/mocks/resources-handlers.js';
+import { resourcesHandlers } from '../api/mocks/resources-handlers.js';
 import { meetingDraft } from '../lib/meeting-draft.js';
 import { slotAt } from '../lib/meeting-calendar.js';
 import { CalendarPage } from './calendar-page.js';
@@ -153,23 +153,40 @@ it('ищет встречу и сотрудника одним полем, на�
   await waitFor(() => expect(screen.queryByText(t.colleagueBusy(other.displayName))).toBeNull());
 });
 
-it('слои доступны по кнопке в поиске, загружаются только по выбору и не теряются при закрытии', async () => {
+it('поиск открывает стандартные фильтры: свой набор сохраняется, закрепляется и сбрасывается', async () => {
   search.view = 'day';
   const bar = mount();
-  fireEvent.click(bar.getByLabelText(t.layers));
-  expect(screen.getByLabelText(t.mine).getAttribute('aria-checked')).toBe('true');
-  expect(screen.getByLabelText(t.deadlines).getAttribute('aria-checked')).toBe('false');
-  fireEvent.click(screen.getByLabelText(t.deadlines));
-  fireEvent.click(screen.getByLabelText(t.birthdays));
-  fireEvent.click(screen.getByLabelText(t.mine));
-  fireEvent.click(bar.getByLabelText(t.layers));
+  await screen.findByText(body.title);
+  const input = bar.getByRole('combobox', { name: t.search });
+  fireEvent.click(input);
+  const field = (name: string) => screen.getByRole('textbox', { name }) as HTMLInputElement;
+  expect(field(t.mine).placeholder).toBe(t.show);
+  expect(field(t.deadlines).placeholder).toBe(t.hide);
+  fireEvent.click(screen.getByTitle(t.presets.company));
   await waitFor(() => expect(screen.queryByText(body.title)).toBeNull());
-  expect(screen.queryByLabelText(t.mine)).toBeNull();
-  expect(
-    JSON.parse(localStorage.getItem(`nodus-calendar-layers-v1:${currentActor().id}`)!),
-  ).toEqual({ mine: false, company: true, deadlines: true, birthdays: true });
-  fireEvent.click(bar.getByLabelText(t.layers));
-  expect(screen.getByLabelText(t.birthdays).getAttribute('aria-checked')).toBe('true');
+  fireEvent.click(field(t.birthdays));
+  fireEvent.click(screen.getByRole('button', { name: t.show }));
+  fireEvent.click(screen.getByRole('button', { name: ui.filters.save }));
+  const name = screen.getByPlaceholderText(ui.filters.savePlaceholder);
+  fireEvent.change(name, { target: { value: 'Отдел' } });
+  fireEvent.keyDown(name, { key: 'Enter' });
+  const preset = screen.getByTitle('Отдел');
+  fireEvent.click(within(preset.parentElement!).getByLabelText(ui.filters.pin));
+  fireEvent.click(screen.getByRole('button', { name: ui.filters.reset }));
+  expect(field(t.mine).value).toBe('');
+  await screen.findByText(body.title);
+  fireEvent.click(preset);
+  expect(field(t.mine).value).toBe(t.hide);
+  expect(field(t.birthdays).value).toBe(t.show);
+  fireEvent.click(screen.getByTitle(t.presets.standard));
+  cleanup();
+  fireEvent.click(mount().getByRole('combobox', { name: t.search }));
+  expect(field(t.mine).value).toBe(t.hide);
+  expect(field(t.birthdays).value).toBe(t.show);
+  expect(field(t.company).value).toBe('');
+  fireEvent.click(screen.getByLabelText(ui.filters.unpin));
+  fireEvent.click(screen.getByLabelText(ui.filters.deletePreset));
+  expect(screen.queryByTitle('Отдел')).toBeNull();
 });
 
 it('в списке клик по строке открывает то же вхождение', async () => {

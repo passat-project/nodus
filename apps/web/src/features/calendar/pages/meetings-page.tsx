@@ -13,7 +13,7 @@ import { useMeetingLayers, useMeetings } from '../api/meeting-queries.js';
 import { useCalendarWindow, useWarmCalendarWindows } from '../api/use-calendar-window.js';
 import { CalendarLoadStatus } from '../components/calendar-load-status.js';
 import { CalendarToolbar } from '../components/meetings/calendar-toolbar.js';
-import { MEETING_LIST, MeetingList } from '../components/meetings/meeting-list.js';
+import { MeetingList } from '../components/meetings/meeting-list.js';
 import { MonthGrid } from '../components/meetings/month-grid.js';
 import { TimeGrid } from '../components/meetings/time-grid.js';
 import { MeetingFormDialog } from '../components/planner/meeting-form-dialog.js';
@@ -24,12 +24,12 @@ import {
   groupByDay,
   initialInterval,
   meetingDates,
-  readLayers,
   shiftMeetingPeriod,
   type CalendarControls,
   type Layer,
   type MeetingView,
 } from '../lib/meeting-calendar.js';
+import { MEETING_LIST, calendarLayers, meetingPresets } from '../lib/meeting-filters.js';
 
 const clock = () => isoToMinskParts(new Date().toISOString());
 
@@ -49,9 +49,8 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
   const compact = mobile || (width > 0 && width < 840);
   const [colleague, selectColleague] = useState<UserRef | null>(null);
   const [draft, setDraft] = useState<MeetingInterval | null>(null);
-  const storageKey = `nodus-calendar-layers-v1:${me?.id ?? ''}`;
-  const [layers, setLayers] = useState(() => readLayers(storageKey));
-  const toolbar = useListToolbar(MEETING_LIST);
+  const toolbar = useListToolbar(MEETING_LIST, meetingPresets);
+  const layers = calendarLayers(toolbar.filters);
   const query = useDebouncedValue(toolbar.query.trim(), 230, { immediateWhenEmpty: true });
   const navigate = useNavigate();
   const target = isValidIsoDay(search.date) ? search.date : now.date;
@@ -127,20 +126,10 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
     anchor,
     view,
     today: now.date,
-    layers,
     colleague,
     selectColleague,
     navigate: go,
     shift: (dir) => go(shiftMeetingPeriod(targetView, target, dir)),
-    toggle: (layer) => {
-      const next = { ...layers, [layer]: !layers[layer] };
-      setLayers(next);
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(next));
-      } catch {
-        /* Настройки действуют до закрытия страницы. */
-      }
-    },
     create: (date, interval) => setDraft(interval ?? initialInterval(date)),
   };
   const visibleLayers: Layer[] = ['mine', 'company'];

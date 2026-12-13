@@ -5,9 +5,9 @@ import { cn } from '@nodus/ui/lib/utils';
 import { DataTable, type DataTableField } from '../../../../shared/views/data-table.js';
 import { isoToMinskParts } from '../../lib/booking-timeline.js';
 import { eventLabel, eventTime, meetingKey, openMeeting } from '../../lib/meeting-calendar.js';
+import { MEETING_LIST } from '../../lib/meeting-filters.js';
 
 const t = ui.calendar.meetings;
-export const MEETING_LIST = 'calendar.meetings';
 const fmt = new Intl.DateTimeFormat('ru-RU', {
   weekday: 'short',
   month: 'short',

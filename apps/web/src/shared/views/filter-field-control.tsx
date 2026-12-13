@@ -26,6 +26,7 @@ export function FilterFieldControl<T>({
           value={typeof value === 'string' ? value : undefined}
           onChange={(v) => onChange(v)}
           ariaLabel={def.label}
+          placeholder={def.placeholder}
         />
       </label>
     );

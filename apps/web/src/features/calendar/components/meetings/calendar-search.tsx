@@ -1,9 +1,7 @@
-import { CalendarDays, Layers, X } from 'lucide-react';
+import { CalendarDays, X } from 'lucide-react';
 import { useId, useState } from 'react';
 import { ui, type MeetingItem, type MeetingSummary, type UserRef } from '@nodus/contracts';
-import { Checkbox } from '@nodus/ui/components/checkbox';
 import { NodeLabel } from '@nodus/ui/components/node-label';
-import { cn } from '@nodus/ui/lib/utils';
 
 import { useUsersSearch } from '../../../../shared/api/users-list.js';
 import { withoutPatronymic } from '../../../../shared/lib/format.js';
@@ -13,42 +11,14 @@ import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
 import type { ListSearchAssist } from '../../../../shared/views/list-toolbar.js';
 import type { ListToolbarState } from '../../../../shared/views/use-list-toolbar.js';
 import { formatBookingBarPeriod } from '../../lib/booking-timeline.js';
-import {
-  DEFAULT_LAYERS,
-  meetingKey,
-  openMeeting,
-  type CalendarControls,
-  type Layer,
-} from '../../lib/meeting-calendar.js';
+import { meetingKey, openMeeting, type CalendarControls } from '../../lib/meeting-calendar.js';
 
 const t = ui.calendar.meetings;
-
-function LayerOptions({ calendar, layers }: { calendar: CalendarControls; layers: Layer[] }) {
-  return (
-    <fieldset className="flex flex-col gap-0.5 p-2 pt-1">
-      <legend className="px-2 pt-3 text-label font-semibold">{t.showLayers}</legend>
-      {layers.map((layer) => (
-        <label
-          key={layer}
-          className="flex min-h-8 cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-sm hover:bg-accent"
-        >
-          <Checkbox
-            checked={calendar.layers[layer]}
-            aria-label={t[layer]}
-            onCheckedChange={() => calendar.toggle(layer)}
-          />
-          {t[layer]}
-        </label>
-      ))}
-    </fieldset>
-  );
-}
 
 /** Группы в одной строке: название фильтрует календарь, выбор человека накладывает его занятость. */
 export function useCalendarSearch({
   calendar,
   toolbar,
-  layers,
   items,
   ready,
   canRead,
@@ -56,18 +26,17 @@ export function useCalendarSearch({
 }: {
   calendar: CalendarControls;
   toolbar: ListToolbarState;
-  layers: Layer[];
   items: MeetingItem[];
   ready: boolean;
   canRead: boolean;
   userId: string;
 }): ListSearchAssist {
   const listId = useId();
-  const [panel, setPanel] = useState<'layers' | 'results' | null>(null);
+  const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const text = toolbar.query.trim();
   const query = useDebouncedValue(text, 230, { immediateWhenEmpty: true });
-  const enabled = canRead && !!query && panel === 'results';
+  const enabled = canRead && !!query && open;
   const people = useUsersSearch(query, { enabled });
   const staff =
     enabled && text === query && !people.isPlaceholderData
@@ -82,7 +51,7 @@ export function useCalendarSearch({
   const busy = !ready || query !== text || (enabled && people.isFetching);
   const colleague = calendar.colleague;
   const close = () => {
-    setPanel(null);
+    setOpen(false);
     setActive(-1);
   };
   const choose = (entry: MeetingSummary | UserRef) => {
@@ -103,22 +72,19 @@ export function useCalendarSearch({
     onPointerMove: () => setActive(i),
     onMouseDown: (event: React.MouseEvent) => event.preventDefault(),
   });
-  const showingLayers = panel === 'layers';
-  const customized = layers.some((k) => calendar.layers[k] !== DEFAULT_LAYERS[k]);
   return {
-    open: !!panel,
-    showingOptions: panel === 'results',
+    open,
     listId,
-    activeId: panel === 'results' && entries[active] ? `${listId}-${active}` : undefined,
-    onOpenChange: (open) => {
-      setPanel(open ? 'results' : null);
+    activeId: open && entries[active] ? `${listId}-${active}` : undefined,
+    onOpenChange: (next) => {
+      setOpen(next);
       setActive(-1);
     },
     onKeyDown: (event) => {
       if (event.nativeEvent.isComposing) return;
       if (event.key === 'Backspace' && !text && colleague) calendar.selectColleague(null);
       if (event.key === 'Escape' || event.key === 'Tab') close();
-      if (event.key === 'Enter' && panel === 'results') {
+      if (event.key === 'Enter' && open) {
         event.preventDefault();
         const entry = entries[active];
         if (entry) choose(entry);
@@ -126,7 +92,7 @@ export function useCalendarSearch({
       }
       if (!text || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
       event.preventDefault();
-      setPanel('results');
+      setOpen(true);
       if (!entries.length) return;
       const next =
         event.key === 'ArrowDown'
@@ -160,30 +126,7 @@ export function useCalendarSearch({
         <X className="size-3 shrink-0" />
       </button>
     ) : null,
-    suffix: (
-      <button
-        type="button"
-        aria-label={t.layers}
-        title={t.showLayers}
-        aria-expanded={showingLayers}
-        aria-haspopup="dialog"
-        className={cn(
-          'flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-label text-muted-foreground hover:bg-accent hover:text-foreground',
-          customized && 'text-primary',
-          showingLayers && 'bg-accent text-foreground',
-        )}
-        onClick={() => {
-          setActive(-1);
-          setPanel(showingLayers ? null : 'layers');
-        }}
-      >
-        <Layers className="size-[0.8rem]" />
-        <span className="hidden @min-[420px]/search:inline">{t.layers}</span>
-      </button>
-    ),
-    panel: showingLayers ? (
-      <LayerOptions calendar={calendar} layers={layers} />
-    ) : (
+    panel: (
       <div
         id={listId}
         role="listbox"

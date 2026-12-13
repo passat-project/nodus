@@ -14,6 +14,7 @@ import {
 } from '../../../shared/calendar/calendar-queries.js';
 import { isMobileViewport } from '../../../shared/lib/use-mobile.js';
 import { periodOf, shiftPeriod } from '../../../shared/ui/timeline/timeline-scale.js';
+import { initialListView } from '../../../shared/views/use-list-toolbar.js';
 import { isoToMinskParts, minskDateTimeToIso } from '../lib/booking-timeline.js';
 import {
   isValidIsoDay,
@@ -23,11 +24,11 @@ import {
 import {
   MEETING_VIEWS,
   meetingDates,
-  readLayers,
   shiftMeetingPeriod,
   type Layers,
   type MeetingView,
 } from '../lib/meeting-calendar.js';
+import { MEETING_LIST, calendarLayers, meetingPresets } from '../lib/meeting-filters.js';
 import { birthdayOptions, deadlineOptions, meetingOptions } from './meeting-queries.js';
 
 const directions = [-1, 1] as const;
@@ -121,7 +122,7 @@ export async function prefetchCalendarEntry(
     ]);
     return;
   }
-  const layers = readLayers(`nodus-calendar-layers-v1:${user.id}`);
+  const layers = calendarLayers(initialListView(MEETING_LIST, meetingPresets, user.id).filters);
   layers.deadlines &&= isModuleEnabledFor('tasks', 'tasks', user.modules);
   layers.birthdays &&= user.permissions.includes(Permission.DIRECTORY_READ);
   await Promise.all([

@@ -21,7 +21,8 @@ import {
   type Layer,
   type MeetingView,
 } from '../../lib/meeting-calendar.js';
-import { MEETING_LIST, meetingColumns } from './meeting-list.js';
+import { MEETING_LIST, meetingFilters, meetingPresets } from '../../lib/meeting-filters.js';
+import { meetingColumns } from './meeting-list.js';
 import { useCalendarSearch } from './calendar-search.js';
 
 const t = ui.calendar.meetings;
@@ -102,7 +103,18 @@ export function CalendarToolbar({
   canRead: boolean;
   userId: string;
 }) {
-  const assist = useCalendarSearch({ calendar, toolbar, layers, items, ready, canRead, userId });
+  const assist = useCalendarSearch({ calendar, toolbar, items, ready, canRead, userId });
+  const create = (
+    <Button
+      type="button"
+      aria-label={ui.common.create}
+      title={t.createTitle}
+      onClick={() => calendar.create(calendar.anchor)}
+    >
+      <Plus data-icon="inline-start" />
+      <span className="hidden @min-[485px]/bar:inline">{ui.common.create}</span>
+    </Button>
+  );
   const period = <CalendarPeriod calendar={calendar} compact={compact} />;
   const actions = (
     <div className="ml-auto flex shrink-0 items-center gap-1">
@@ -144,25 +156,17 @@ export function CalendarToolbar({
   );
   return (
     <div className="@container/bar shrink-0" data-meeting-toolbar>
-      <div className="flex h-14 min-w-0 items-center gap-3 px-2 md:pr-4 md:pl-3">
+      <div className="flex min-w-0 items-center gap-3 md:h-14 md:pr-4 md:pl-3">
         {!compact ? period : null}
         <ListToolbar
           className="min-w-0 flex-1 px-0"
           toolbar={toolbar}
-          defs={[]}
+          defs={meetingFilters(layers)}
+          builtinPresets={meetingPresets}
           searchPlaceholder={canRead ? t.search : t.meetingSearch}
           searchAssist={assist}
-          left={
-            <Button
-              type="button"
-              aria-label={ui.common.create}
-              title={t.createTitle}
-              onClick={() => calendar.create(calendar.anchor)}
-            >
-              <Plus data-icon="inline-start" />
-              <span className="hidden @min-[485px]/bar:inline">{ui.common.create}</span>
-            </Button>
-          }
+          left={create}
+          mobileInlineStart={create}
           right={!compact ? actions : null}
         />
       </div>

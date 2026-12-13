@@ -41,6 +41,19 @@ function load(storageKey: string): StoredView {
   }
 }
 
+/** Прогрев списка и первое открытие обязаны выбрать один и тот же закреплённый фильтр. */
+export function initialListView(
+  viewKey: string,
+  builtinPresets: FilterPreset[],
+  userId = getCurrentUserId(),
+): StoredView {
+  const initial = load(listFiltersStorageKey(userId, viewKey));
+  const pinned =
+    builtinPresets.find((p) => p.id === initial.pinnedId) ??
+    initial.presets.find((p) => p.id === initial.pinnedId);
+  return pinned ? { ...initial, filters: pinned.state } : initial;
+}
+
 function save(storageKey: string, value: StoredView) {
   try {
     localStorage.setItem(storageKey, JSON.stringify(value));
@@ -57,13 +70,7 @@ export function useListToolbar(viewKey: string, builtinPresets: FilterPreset[] =
   // Ключ — на пользователя (AUD-005): сохранённые фильтры одного сотрудника
   // не применяются следующему вошедшему на общем компьютере.
   const storageKey = listFiltersStorageKey(getCurrentUserId(), viewKey);
-  const [stored, setStored] = useState<StoredView>(() => {
-    const initial = load(storageKey);
-    const pinned =
-      builtinPresets.find((p) => p.id === initial.pinnedId) ??
-      initial.presets.find((p) => p.id === initial.pinnedId);
-    return pinned ? { ...initial, filters: pinned.state } : initial;
-  });
+  const [stored, setStored] = useState(() => initialListView(viewKey, builtinPresets));
   const [query, setQuery] = useState('');
 
   const update = useCallback(
