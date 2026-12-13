@@ -1,5 +1,10 @@
 // @vitest-environment jsdom
-import { DEFAULT_RESOURCE_TYPE_ACCESS, ui, type ResourceType } from '@nodus/contracts';
+import {
+  DEFAULT_RESOURCE_TYPE_ACCESS,
+  ui,
+  type Resource,
+  type ResourceType,
+} from '@nodus/contracts';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,13 +16,18 @@ const mockArchive = vi.fn();
 const mockRestore = vi.fn();
 const mockCreate = vi.fn();
 const mockUseTypes = vi.fn();
+const mockUseResources = vi.fn();
 
 vi.mock('../../../../shared/calendar/calendar-api.js', () => ({
   useResourceTypes: (...args: unknown[]) => mockUseTypes(...args),
+  useResources: (...args: unknown[]) => mockUseResources(...args),
   useUpdateResourceType: () => ({ mutateAsync: mockUpdate, isPending: false }),
   useArchiveResourceType: () => ({ mutateAsync: mockArchive, isPending: false }),
   useRestoreResourceType: () => ({ mutateAsync: mockRestore, isPending: false }),
   useCreateResourceType: () => ({ mutateAsync: mockCreate, isPending: false }),
+  useCreateResource: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useUpdateResource: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useArchiveResource: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
 vi.mock('../../../../shared/custom-fields/queries.js', () => ({
@@ -66,20 +76,21 @@ vi.mock('sonner', () => ({
 
 import { ResourceTypesTab } from './resource-types-tab.js';
 
-/** Создаёт набор типов (живые + один архивный) на основе ResourcesMockStore. */
-function makeTypesFixture(): ResourceType[] {
+/** Создаёт набор типов (живые + один архивный) и ресурсов на основе ResourcesMockStore. */
+function makeFixture(): { types: ResourceType[]; resources: Resource[] } {
   const store = new ResourcesMockStore();
   const actor = { id: '1', displayName: 'Админ', canManageAll: true, canManageWorkflow: true };
   const active = store.listTypes(actor);
   const archived: ResourceType = {
     ...active[0]!,
     id: '47000000-0000-4000-8000-000000000099',
+    code: 'archived_stands',
     name: 'Архивные стенды',
     archivedAt: '2026-12-01T10:00:00.000Z',
     resourcesCount: 0,
     access: DEFAULT_RESOURCE_TYPE_ACCESS,
   };
-  return [...active, archived];
+  return { types: [...active, archived], resources: store.listResources(actor) };
 }
 
 describe('ResourceTypesTab (Автоматизация → Ресурсы)', () => {
@@ -105,20 +116,27 @@ describe('ResourceTypesTab (Автоматизация → Ресурсы)', () 
 
   it('показывает пустое состояние, когда типов ресурсов нет', () => {
     mockUseTypes.mockReturnValue({ data: [], isLoading: false });
+    mockUseResources.mockReturnValue({ data: [], isLoading: false });
     render(<ResourceTypesTab />);
     expect(screen.getAllByText(t.emptyTypes).length).toBeGreaterThan(0);
     expect(screen.getByText(t.emptyTypesHint)).toBeTruthy();
   });
 
-  it('поддерживает поиск, выбор типа, правку правил и сохранение', async () => {
-    const types = makeTypesFixture();
+  it('показывает таблицу ресурсов типа и открывает окно настроек по шестерёнке (сохранение правил)', async () => {
+    const { types, resources } = makeFixture();
     mockUseTypes.mockReturnValue({ data: types, isLoading: false });
+    mockUseResources.mockImplementation((filter?: { typeId?: string }) => ({
+      data: resources.filter((r) => !filter?.typeId || r.typeId === filter.typeId),
+      isLoading: false,
+    }));
     mockUpdate.mockResolvedValue(types[0]);
 
+    const firstRoom = resources.find((r) => r.typeId === types[0]!.id);
     render(<ResourceTypesTab />);
     expect(screen.getByRole('heading', { name: 'Переговорные' })).toBeTruthy();
+    if (firstRoom) expect(screen.getByText(firstRoom.name)).toBeTruthy();
 
-    // Поиск в сайдбаре фильтрует только список слева, не сбрасывая открытый редактор справа.
+    // Поиск в левой колонке фильтрует список типов, не сбрасывая активный тип справа.
     const search = screen.getByPlaceholderText(t.searchPlaceholder);
     fireEvent.change(search, { target: { value: 'Авто' } });
     expect(screen.queryByRole('button', { name: /Переговорные/ })).toBeNull();
@@ -127,9 +145,9 @@ describe('ResourceTypesTab (Автоматизация → Ресурсы)', () 
     expect(screen.getByRole('heading', { name: 'Автомобили' })).toBeTruthy();
     fireEvent.click(screen.getByLabelText(ui.filters.reset));
     fireEvent.click(screen.getByRole('button', { name: /Переговорные/ }));
-    expect(screen.getByRole('heading', { name: 'Переговорные' })).toBeTruthy();
 
-    // Правка имени, иконки, цвета и переключателя во вкладке «Правила».
+    // Открытие окна настроек типа через шестерёнку в шапке и правка правил.
+    fireEvent.click(screen.getByRole('button', { name: t.settings }));
     const nameInput = screen.getByPlaceholderText(t.fields.namePlaceholder);
     fireEvent.change(nameInput, { target: { value: 'Переговорные VIP' } });
     fireEvent.click(screen.getByRole('button', { name: ui.calendar.icons.Car }));
@@ -137,9 +155,7 @@ describe('ResourceTypesTab (Автоматизация → Ресурсы)', () 
     const switches = screen.getAllByRole('switch');
     fireEvent.click(switches[0]!);
 
-    const saveBtn = screen.getByRole('button', { name: ui.common.save });
-    expect((saveBtn as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(saveBtn);
+    fireEvent.click(screen.getByRole('button', { name: ui.common.save }));
 
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
     expect(mockUpdate).toHaveBeenCalledWith(
@@ -155,11 +171,13 @@ describe('ResourceTypesTab (Автоматизация → Ресурсы)', () 
     );
   });
 
-  it('переключает вкладки Форма бронирования и Доступ (режим restricted)', () => {
-    const types = makeTypesFixture();
+  it('переключает разделы Форма бронирования и Доступ (режим restricted) внутри окна настроек', () => {
+    const { types, resources } = makeFixture();
     mockUseTypes.mockReturnValue({ data: types, isLoading: false });
+    mockUseResources.mockReturnValue({ data: resources, isLoading: false });
 
     render(<ResourceTypesTab />);
+    fireEvent.click(screen.getByRole('button', { name: t.settings }));
 
     fireEvent.click(screen.getByRole('button', { name: t.tabs.form }));
     expect(screen.getByText(t.formEmptyHint)).toBeTruthy();
@@ -180,25 +198,30 @@ describe('ResourceTypesTab (Автоматизация → Ресурсы)', () 
     fireEvent.click(screen.getAllByLabelText(ui.common.remove)[0]!);
   });
 
-  it('защищает системный тип Переговорные, архивирует обычный тип и восстанавливает из архива', async () => {
-    const types = makeTypesFixture();
+  it('защищает системный тип Переговорные, архивирует обычный тип в окне настроек и восстанавливает из архива', async () => {
+    const { types, resources } = makeFixture();
     mockUseTypes.mockReturnValue({ data: types, isLoading: false });
+    mockUseResources.mockReturnValue({ data: resources, isLoading: false });
     mockArchive.mockResolvedValue(types[1]);
     mockRestore.mockResolvedValue(types.at(-1));
 
     render(<ResourceTypesTab />);
 
-    // У системного типа «Переговорные» меню архивации скрыто.
-    expect(screen.queryByRole('button', { name: ui.common.rowMenu })).toBeNull();
+    // У системного типа «Переговорные» в окне настроек нет кнопки «В архив».
+    fireEvent.click(screen.getByRole('button', { name: t.settings }));
+    expect(screen.queryByRole('button', { name: t.archiveType })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: ui.common.cancel }));
 
-    // Переключаемся на «Автомобили» и архивируем через меню действий.
+    // Переключаемся на «Автомобили», открываем настройки и архивируем.
     fireEvent.click(screen.getByRole('button', { name: /Автомобили/ }));
-    fireEvent.pointerDown(screen.getByRole('button', { name: ui.common.rowMenu }));
-    fireEvent.click(await screen.findByText(t.archiveType));
+    fireEvent.click(screen.getByRole('button', { name: t.settings }));
+    fireEvent.click(screen.getByRole('button', { name: t.archiveType }));
     await waitFor(() => expect(mockArchive).toHaveBeenCalledWith(types[1]!.id));
 
-    // Раскрытие группы архива и выбор архивного типа.
-    fireEvent.click(screen.getByRole('button', { name: new RegExp(t.archiveGroup) }));
+    // Включаем фильтр «Показать архивные» внутри поиска слева и восстанавливаем архивный тип.
+    const filterButtons = screen.getAllByRole('button', { name: t.filterButton });
+    fireEvent.pointerDown(filterButtons[0]!);
+    fireEvent.click(await screen.findByText(t.showArchived));
     fireEvent.click(screen.getByText('Архивные стенды'));
     expect(screen.getByText(t.archivedBanner)).toBeTruthy();
 
@@ -209,18 +232,16 @@ describe('ResourceTypesTab (Автоматизация → Ресурсы)', () 
   });
 
   it('открывает диалог создания типа и создаёт новый тип', async () => {
-    const types = makeTypesFixture();
+    const { types, resources } = makeFixture();
     mockUseTypes.mockReturnValue({ data: types, isLoading: false });
+    mockUseResources.mockReturnValue({ data: resources, isLoading: false });
     mockCreate.mockResolvedValue({ ...types[0]!, id: 'new-type-1', name: 'Склад' });
 
     render(<ResourceTypesTab />);
     fireEvent.click(screen.getByRole('button', { name: t.createType }));
 
-    const dialogInput = screen
-      .getAllByPlaceholderText(t.fields.namePlaceholder)
-      .find((el) => (el as HTMLInputElement).value === '');
-    expect(dialogInput).toBeTruthy();
-    fireEvent.change(dialogInput!, { target: { value: 'Склад' } });
+    const dialogInput = screen.getByPlaceholderText(t.fields.namePlaceholder);
+    fireEvent.change(dialogInput, { target: { value: 'Склад' } });
     fireEvent.click(screen.getByRole('button', { name: ui.common.create }));
 
     await waitFor(() =>

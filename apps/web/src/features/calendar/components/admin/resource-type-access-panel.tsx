@@ -166,24 +166,22 @@ export function ResourceTypeAccessPanel({
 }) {
   const t = ui.calendar.admin.access;
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto p-6">
-      <div className="mx-auto flex max-w-3xl flex-col gap-4">
-        <AccessRuleSection
-          title={t.bookTitle}
-          hint={t.bookHint}
-          rule={access.book}
-          readOnly={readOnly}
-          onChange={(book) => onChange({ ...access, book })}
-        />
-        <AccessRuleSection
-          title={t.manageTitle}
-          hint={t.manageHint}
-          rule={access.manageResources}
-          readOnly={readOnly}
-          onChange={(manageResources) => onChange({ ...access, manageResources })}
-        />
-        <p className="text-xs text-muted-foreground">{t.allAlwaysHint}</p>
-      </div>
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
+      <AccessRuleSection
+        title={t.bookTitle}
+        hint={t.bookHint}
+        rule={access.book}
+        readOnly={readOnly}
+        onChange={(book) => onChange({ ...access, book })}
+      />
+      <AccessRuleSection
+        title={t.manageTitle}
+        hint={t.manageHint}
+        rule={access.manageResources}
+        readOnly={readOnly}
+        onChange={(manageResources) => onChange({ ...access, manageResources })}
+      />
+      <p className="text-xs text-muted-foreground">{t.allAlwaysHint}</p>
     </div>
   );
 }

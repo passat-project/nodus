@@ -7,15 +7,22 @@ export const calendarStrings = {
   tabs: {
     resources: 'Ресурсы',
   },
-  /** Вкладка «Автоматизация → Ресурсы» (настройка типов ресурсов). */
+  /** Вкладка «Автоматизация → Ресурсы» (настройка типов ресурсов и их каталога). */
   admin: {
     title: 'Типы ресурсов',
     searchPlaceholder: 'Поиск типа ресурса',
+    searchResourcesPlaceholder: 'Поиск ресурса',
+    filterButton: 'Фильтр списка',
+    showArchived: 'Показать архивные',
+    settings: 'Настройки типа',
+    settingsTooltip: 'Настроить правила, форму бронирования и доступ',
     createType: 'Новый тип ресурса',
     createTypeTitle: 'Новый тип ресурса',
     archiveGroup: 'Архив',
     emptyTypes: 'Типов ресурсов пока нет',
     emptyTypesHint: 'Создайте тип ресурса, чтобы сотрудники могли наполнять каталог и бронировать',
+    emptyTypeResources: 'В этом типе ресурсов пока нет',
+    emptyTypeResourcesHint: 'Добавьте переговорную, автомобиль или оборудование в этот тип',
     archivedBanner: 'Тип ресурса в архиве — редактирование недоступно',
     restoreType: 'Восстановить',
     archiveType: 'В архив',
@@ -23,6 +30,13 @@ export const calendarStrings = {
     createdSuccess: 'Тип ресурса создан',
     archivedSuccess: 'Тип ресурса перемещён в архив',
     restoredSuccess: 'Тип ресурса восстановлен',
+    columns: {
+      name: 'Название',
+      subtitle: 'Характеристики',
+      status: 'Статус',
+      owner: 'Ответственный',
+      quantity: 'Количество',
+    },
     tabs: {
       rules: 'Правила',
       form: 'Форма бронирования',

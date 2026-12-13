@@ -173,9 +173,6 @@ describe('BookingCard (карточка бронирования)', () => {
     fireEvent.click(screen.getByRole('button', { name: t.returnAction }));
     await waitFor(() => expect(mockReturn).toHaveBeenCalledWith(seriesBooking.id));
 
-    fireEvent.click(screen.getByRole('button', { name: t.editAction }));
-    expect(screen.getByTestId('booking-edit-dialog')).toBeTruthy();
-
     fireEvent.pointerDown(screen.getByRole('button', { name: t.cancelAction }));
     fireEvent.click(await screen.findByText(t.cancelScopeFollowing));
     await waitFor(() =>
@@ -184,6 +181,9 @@ describe('BookingCard (карточка бронирования)', () => {
         body: { scope: 'following' },
       }),
     );
+
+    fireEvent.click(screen.getByRole('button', { name: t.editAction }));
+    expect(screen.getByTestId('booking-edit-dialog')).toBeTruthy();
   });
 
   it('маскирует детали при detailsHidden=true и открывает linkedParentBooking по клику', () => {

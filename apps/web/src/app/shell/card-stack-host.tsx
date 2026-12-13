@@ -287,17 +287,12 @@ function CardStackEntry({
         <CounterpartyEntry id={cardRef.id} source={source} onClose={onClose} dormant={dormant} />
       );
     case 'booking':
+      // Компактная сущность без чата и вкладок открывается в центральном Dialog (`max-w-lg`),
+      // а не в полноэкранном SliderPanel (вердикт 13.12.2026, эталон — `AbsenceDialog`).
       return (
-        <SliderPanel
-          title={ui.calendar.bookingCard.title}
-          onClose={onClose}
-          sourceRect={source}
-          dormant={dormant}
-        >
-          <Suspense fallback={null}>
-            <LazyBookingCard bookingId={cardRef.id} />
-          </Suspense>
-        </SliderPanel>
+        <Suspense fallback={null}>
+          <LazyBookingCard bookingId={cardRef.id} open={!dormant} onClose={onClose} />
+        </Suspense>
       );
     case 'messenger':
       return <MessengerEntry id={cardRef.id} source={source} onClose={onClose} dormant={dormant} />;

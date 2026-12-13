@@ -1,14 +1,20 @@
-import { CalendarCheck2, Check, Pencil, RotateCcw, Trash2, X } from 'lucide-react';
+import { Pencil, RotateCcw, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ui, type ResourceBookingScope, type ResourceBookingStatus } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@nodus/ui/components/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@nodus/ui/components/dropdown-menu';
-import { Input } from '@nodus/ui/components/input';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
@@ -25,7 +31,7 @@ import {
 } from '../../../../shared/calendar/calendar-api.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
 import { BookingFormDialog } from '../dialogs/booking-form-dialog.js';
-import { BookingCardDetails } from './booking-card-details.js';
+import { BookingCardDetails, BookingDecisionBar } from './booking-card-details.js';
 
 /** Тон бейджа статуса бронирования на токенах темы. */
 function statusTone(status: ResourceBookingStatus): string {
@@ -42,8 +48,21 @@ function statusTone(status: ResourceBookingStatus): string {
   }
 }
 
-/** Экран 5 (§4c): карточка бронирования в слайдере (`CardKind = 'booking'`, #470). */
-export function BookingCard({ bookingId }: { bookingId: string }) {
+/**
+ * Компактное окно просмотра бронирования (`CardKind = 'booking'`, #470):
+ * 1-в-1 повторяет габарит и подачу `AbsenceDialog` (`max-w-lg`, высота по содержимому,
+ * без полноэкранного пустого слайдера). При клике «Редактировать» открывает `BookingFormDialog`.
+ */
+export function BookingCard({
+  bookingId,
+  open = true,
+  onClose,
+}: {
+  bookingId: string;
+  /** При открытии карточки сотрудника поверх в стеке (`dormant`) временно скрывается. */
+  open?: boolean;
+  onClose?: () => void;
+}) {
   const t = ui.calendar.bookingCard;
   useReadEntityNotifications('resource_booking', bookingId);
 
@@ -60,36 +79,19 @@ export function BookingCard({ bookingId }: { bookingId: string }) {
   const returnBooking = useReturnResourceBooking();
   const cancelBooking = useCancelResourceBooking();
 
-  // Сбрасываем локальные состояния при переключении карточки в стеке без размонтирования.
+  // Сбрасываем локальные состояния при переключении `bookingId` без размонтирования.
   useEffect(() => {
     setRejectReason('');
     setRejectMode(false);
     setEditOpen(false);
   }, [bookingId]);
 
-  if (isLoading && !booking) {
-    return (
-      <div className="flex flex-1 flex-col gap-3 p-6">
-        <Skeleton className="h-6 w-48" />
-        <Skeleton className="h-24 w-full" />
-      </div>
-    );
-  }
-
-  if (isError || !booking) {
-    return (
-      <div className="flex flex-1 items-center justify-center p-8 text-sm text-muted-foreground">
-        {t.notFound}
-      </div>
-    );
-  }
-
-  // Во время переключения `bookingId` в стеке (placeholderData) блокируем мутации, чтобы не задеть предыдущую бронь.
-  const isStaleBooking = isPlaceholderData || booking.id !== bookingId;
+  // Во время переключения `bookingId` (placeholderData) блокируем мутации, чтобы не задеть предыдущую бронь.
+  const isStaleBooking = isPlaceholderData || (booking != null && booking.id !== bookingId);
 
   /** Утверждает или отклоняет заявку на бронирование. */
   const handleDecide = async (decision: 'approve' | 'reject') => {
-    if (isStaleBooking) return;
+    if (!booking || isStaleBooking) return;
     try {
       await decide.mutateAsync({
         id: booking.id,
@@ -105,7 +107,7 @@ export function BookingCard({ bookingId }: { bookingId: string }) {
 
   /** Фиксирует досрочный возврат ресурса. */
   const handleReturn = async () => {
-    if (isStaleBooking) return;
+    if (!booking || isStaleBooking) return;
     try {
       await returnBooking.mutateAsync(booking.id);
       toast.success(t.returnedSuccess);
@@ -114,167 +116,183 @@ export function BookingCard({ bookingId }: { bookingId: string }) {
     }
   };
 
-  /** Отменяет бронь (одиночную или выбранный охват серии). */
+  /** Отменяет бронь (одиночную или выбранный охват серии) и закрывает окно. */
   const handleCancel = async (scope: ResourceBookingScope = 'this') => {
-    if (isStaleBooking) return;
+    if (!booking || isStaleBooking) return;
     try {
       await cancelBooking.mutateAsync({ id: booking.id, body: { scope } });
       toast.success(t.cancelledSuccess);
+      onClose?.();
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : ui.common.saveError);
     }
   };
 
-  const hasActions =
-    booking.permissions.canReturn || booking.permissions.canEdit || booking.permissions.canCancel;
+  const titleText = !booking
+    ? t.title
+    : booking.detailsHidden
+      ? ui.calendar.resources.hiddenBarTitle
+      : (booking.title ?? t.title);
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-card" data-booking-card={booking.id}>
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-4">
-        <CalendarCheck2 className="size-4 text-muted-foreground" />
-        <span
-          className={cn('rounded-md px-2 py-0.5 text-xs font-medium', statusTone(booking.status))}
+    <>
+      <Dialog
+        open={open && !editOpen}
+        onOpenChange={(next) => {
+          if (!next && open && !editOpen) onClose?.();
+        }}
+      >
+        <DialogContent
+          showCloseButton={false}
+          aria-describedby={undefined}
+          onInteractOutside={rejectMode ? (e) => e.preventDefault() : undefined}
+          className="max-w-lg gap-0 p-0 sm:max-w-lg"
+          data-booking-card={booking?.id ?? bookingId}
         >
-          {t.statuses[booking.status]}
-        </span>
-        {booking.linkedParentBooking ? (
-          <span className="text-xs text-muted-foreground">{t.linkedManagedHint}</span>
-        ) : null}
-      </div>
-
-      {booking.status === 'pending' && booking.permissions.canDecide ? (
-        <div className="flex flex-col gap-2 border-b border-border bg-warning/10 px-4 py-2.5">
-          <div className="flex items-center gap-2">
+          <DialogHeader className="flex-row items-center justify-between gap-2 px-5 pt-4 pb-0">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <DialogTitle className="min-w-0 truncate text-base font-semibold">
+                {titleText}
+              </DialogTitle>
+              {booking ? (
+                <span
+                  className={cn(
+                    'shrink-0 rounded-md px-2 py-0.5 text-xs font-medium',
+                    statusTone(booking.status),
+                  )}
+                >
+                  {t.statuses[booking.status]}
+                </span>
+              ) : null}
+            </div>
             <Button
               type="button"
-              size="default"
-              disabled={isStaleBooking || decide.isPending}
-              onClick={() => void handleDecide('approve')}
+              variant="ghost"
+              size="icon"
+              aria-label={ui.common.close}
+              onClick={() => onClose?.()}
+              className="size-8 shrink-0 text-muted-foreground hover:text-foreground"
             >
-              <Check className="size-4" />
-              <span>{t.approve}</span>
+              <X className="size-4" strokeWidth={1.75} />
             </Button>
-            {rejectMode ? (
-              <div className="flex min-w-0 flex-1 items-center gap-2">
-                <Input
-                  value={rejectReason}
-                  onChange={(e) => setRejectReason(e.target.value)}
-                  placeholder={t.rejectReasonPlaceholder}
-                  className="h-8 bg-card"
-                />
-                <Button
-                  type="button"
-                  variant="destructive"
-                  size="default"
+          </DialogHeader>
+
+          {isLoading && !booking ? (
+            <div className="flex flex-col gap-3 px-5 py-4">
+              <Skeleton className="h-5 w-48" />
+              <Skeleton className="h-16 w-full" />
+            </div>
+          ) : isError || !booking ? (
+            <div className="px-5 py-6 text-center text-sm text-muted-foreground">{t.notFound}</div>
+          ) : (
+            <>
+              {booking.status === 'pending' && booking.permissions.canDecide ? (
+                <BookingDecisionBar
+                  rejectMode={rejectMode}
+                  rejectReason={rejectReason}
                   disabled={isStaleBooking || decide.isPending}
-                  onClick={() => void handleDecide('reject')}
-                >
-                  {t.reject}
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setRejectMode(false)}
-                >
-                  <X className="size-4" />
-                </Button>
-              </div>
-            ) : (
-              <Button
-                type="button"
-                variant="ghost"
-                size="default"
-                disabled={isStaleBooking}
-                onClick={() => setRejectMode(true)}
-              >
-                <X className="size-4" />
-                <span>{t.reject}</span>
-              </Button>
-            )}
-          </div>
-        </div>
+                  onRejectModeChange={setRejectMode}
+                  onRejectReasonChange={setRejectReason}
+                  onDecide={(decision) => void handleDecide(decision)}
+                />
+              ) : null}
+
+              <BookingCardDetails booking={booking} definitions={definitions} />
+
+              <DialogFooter className="shrink-0 flex-row items-center justify-between gap-2 px-5 pt-1 pb-4">
+                <div>
+                  {booking.permissions.canCancel ? (
+                    booking.seriesId ? (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="default"
+                            className="text-danger hover:text-danger"
+                            disabled={isStaleBooking || cancelBooking.isPending}
+                          >
+                            <Trash2 className="size-4" />
+                            <span>{t.cancelAction}</span>
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="start" className="w-auto min-w-52">
+                          <DropdownMenuItem onClick={() => void handleCancel('this')}>
+                            {t.cancelScopeThis}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => void handleCancel('following')}>
+                            {t.cancelScopeFollowing}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => void handleCancel('all')}>
+                            {t.cancelScopeAll}
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="default"
+                        className="text-danger hover:text-danger"
+                        disabled={isStaleBooking || cancelBooking.isPending}
+                        onClick={() => void handleCancel('this')}
+                      >
+                        <Trash2 className="size-4" />
+                        <span>{t.cancelAction}</span>
+                      </Button>
+                    )
+                  ) : null}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {booking.permissions.canEdit ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="default"
+                      disabled={isStaleBooking}
+                      onClick={() => setEditOpen(true)}
+                    >
+                      <Pencil className="size-4" />
+                      <span>{t.editAction}</span>
+                    </Button>
+                  ) : null}
+                  {booking.permissions.canReturn ? (
+                    <Button
+                      type="button"
+                      size="default"
+                      disabled={isStaleBooking || returnBooking.isPending}
+                      onClick={() => void handleReturn()}
+                    >
+                      <RotateCcw className="size-4" />
+                      <span>{t.returnAction}</span>
+                    </Button>
+                  ) : !booking.permissions.canEdit && !booking.permissions.canCancel ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="default"
+                      onClick={() => onClose?.()}
+                    >
+                      {ui.common.close}
+                    </Button>
+                  ) : null}
+                </div>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {booking ? (
+        <BookingFormDialog
+          open={editOpen}
+          booking={booking}
+          types={types}
+          resources={resources}
+          onClose={() => setEditOpen(false)}
+        />
       ) : null}
-
-      <BookingCardDetails booking={booking} definitions={definitions} />
-
-      {hasActions ? (
-        <div className="flex h-16 shrink-0 items-center justify-between gap-2 border-t border-border px-6">
-          <div className="flex items-center gap-2">
-            {booking.permissions.canReturn ? (
-              <Button
-                type="button"
-                size="default"
-                disabled={isStaleBooking || returnBooking.isPending}
-                onClick={() => void handleReturn()}
-              >
-                <RotateCcw className="size-4" />
-                <span>{t.returnAction}</span>
-              </Button>
-            ) : null}
-            {booking.permissions.canEdit ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="default"
-                disabled={isStaleBooking}
-                onClick={() => setEditOpen(true)}
-              >
-                <Pencil className="size-4" />
-                <span>{t.editAction}</span>
-              </Button>
-            ) : null}
-          </div>
-
-          {booking.permissions.canCancel ? (
-            booking.seriesId ? (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="default"
-                    disabled={isStaleBooking || cancelBooking.isPending}
-                  >
-                    <Trash2 className="size-4" />
-                    <span>{t.cancelAction}</span>
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-auto min-w-52">
-                  <DropdownMenuItem onClick={() => void handleCancel('this')}>
-                    {t.cancelScopeThis}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => void handleCancel('following')}>
-                    {t.cancelScopeFollowing}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => void handleCancel('all')}>
-                    {t.cancelScopeAll}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            ) : (
-              <Button
-                type="button"
-                variant="ghost"
-                size="default"
-                disabled={isStaleBooking || cancelBooking.isPending}
-                onClick={() => void handleCancel('this')}
-              >
-                <Trash2 className="size-4" />
-                <span>{t.cancelAction}</span>
-              </Button>
-            )
-          ) : null}
-        </div>
-      ) : null}
-
-      <BookingFormDialog
-        open={editOpen}
-        booking={booking}
-        types={types}
-        resources={resources}
-        onClose={() => setEditOpen(false)}
-      />
-    </div>
+    </>
   );
 }
