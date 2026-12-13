@@ -213,7 +213,8 @@ export class ReportsQueryService {
 
 /** Подставляет эффективный `scopeContext` отчёта в `WidgetQueryBody` (если виджет поддерживает рамку). */
 function applyReportScopeToQuery(report: ReportRecord, query: WidgetQueryBody): WidgetQueryBody {
-  if (query.kind === 'news_feed' || query.kind === 'birthdays') return query;
+  if (query.kind === 'news_feed' || query.kind === 'birthdays' || query.kind === 'calendar_today')
+    return query;
   const scopeContext = resolveEffectiveScope(report, query.scopeContext);
   return { ...query, scopeContext };
 }

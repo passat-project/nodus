@@ -97,6 +97,13 @@ export const KIND_PRIORITY: Record<NotificationKind, NotificationPriority> = {
   'resource.booking_approval_requested': 'high',
   'resource.booking_decision': 'medium',
   'resource.booking_cancelled_by_other': 'high',
+  'resource.booking_return_due': 'medium',
+  'calendar.invited': 'high',
+  'calendar.event_updated': 'medium',
+  'calendar.event_cancelled': 'high',
+  'calendar.rsvp_changed': 'low',
+  'calendar.reminder': 'high',
+  'calendar.resource_detached': 'high',
 };
 
 /** Приоритет kind при пересечении правил (urgent > mention > thread > direct > channel/group). */

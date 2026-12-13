@@ -256,6 +256,9 @@ export const errorMessages: Record<ErrorCode, string> = {
     'Нельзя уменьшить количество: в активных бронях занято больше единиц',
   [ErrorCode.RESOURCE_HAS_ACTIVE_BOOKINGS]: 'У ресурса есть активные или будущие бронирования',
   [ErrorCode.RESOURCE_BOOKING_CONFLICT]: 'Выбранное время уже занято другим бронированием',
+  [ErrorCode.CALENDAR_EVENT_NOT_FOUND]: 'Встреча не найдена или недоступна',
+  [ErrorCode.CALENDAR_EVENT_CANCELLED]: 'Встреча уже отменена',
+  [ErrorCode.CALENDAR_COMPANY_EVENT_FORBIDDEN]: 'Нет права публиковать события компании',
   [ErrorCode.RESOURCE_BOOKING_INVALID_STATE]: 'Это действие недоступно для текущего статуса брони',
   [ErrorCode.RESOURCE_LINKED_BOOKING_MANAGED_BY_PARENT]:
     'Связанное бронирование можно изменять только из основной брони',

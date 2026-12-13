@@ -162,22 +162,33 @@ export function expandRecurrence(input: {
   durationMinutes: number;
   rule: RecurrenceRule;
   timezone?: string;
+  /** Окно чтения встреч [from, to). Без окна материализуем брони (180 дней, 100 шт.). */
+  window?: { from: string; to: string };
 }): ExpandRecurrenceResult {
   const timeZone = input.timezone ?? DEFAULT_CALENDAR_TIMEZONE;
   const startDate = new Date(input.startsAt);
   const startMs = startDate.getTime();
   const durationMs = Math.max(1, input.durationMinutes) * 60_000;
-  const horizonMs = startMs + RECURRENCE_MAX_HORIZON_DAYS * 86_400_000;
+  const window = input.window;
+  const fromMs = window ? Date.parse(window.from) - durationMs : -Infinity;
+  const horizonMs = window
+    ? Date.parse(window.to) - 1
+    : startMs + RECURRENCE_MAX_HORIZON_DAYS * 86_400_000;
   const untilMs = input.rule.until ? Math.min(Date.parse(input.rule.until), horizonMs) : horizonMs;
   const maxCount = Math.min(
-    input.rule.count ?? RECURRENCE_MAX_OCCURRENCES,
-    RECURRENCE_MAX_OCCURRENCES,
+    input.rule.count ?? Infinity,
+    window ? Infinity : RECURRENCE_MAX_OCCURRENCES,
   );
   const interval = Math.max(1, input.rule.interval ?? 1);
   const origin = toZonedParts(startDate, timeZone);
 
   const occurrences: RecurrenceOccurrence[] = [];
   let horizonClipped = false;
+  let count = 0;
+  // Пропускаем целые периоды до окна. Серии со счётчиком отсчитываем от начала (≤100).
+  const skipDays =
+    window && !input.rule.count ? Math.max(0, Math.floor((fromMs - startMs) / 86_400_000) - 2) : 0;
+  const maxDays = Math.ceil((untilMs - startMs) / 86_400_000) + 7;
 
   /** Добавляет вхождение, если оно в пределах `untilMs` и `maxCount`. */
   const pushCandidate = (year: number, month: number, day: number): boolean => {
@@ -192,12 +203,14 @@ export function expandRecurrence(input: {
       }
       return false;
     }
-    if (occurrences.length >= maxCount) {
+    if (count >= maxCount) {
       if (!input.rule.count || input.rule.count > RECURRENCE_MAX_OCCURRENCES) {
         horizonClipped = true;
       }
       return false;
     }
+    count += 1;
+    if (candidateMs <= fromMs) return true;
     occurrences.push({
       startsAt: new Date(candidateMs).toISOString(),
       endsAt: new Date(candidateMs + durationMs).toISOString(),
@@ -206,12 +219,12 @@ export function expandRecurrence(input: {
   };
 
   if (input.rule.frequency === 'daily') {
-    for (let step = 0; step <= RECURRENCE_MAX_HORIZON_DAYS + 1; step += 1) {
+    for (let step = Math.floor(skipDays / interval); step <= maxDays; step += 1) {
       const d = addCalendarDays(origin.year, origin.month, origin.day, step * interval);
       if (!pushCandidate(d.year, d.month, d.day)) break;
     }
   } else if (input.rule.frequency === 'weekdays') {
-    for (let step = 0; step <= RECURRENCE_MAX_HORIZON_DAYS + 7; step += 1) {
+    for (let step = skipDays; step <= maxDays; step += 1) {
       const d = addCalendarDays(origin.year, origin.month, origin.day, step);
       const wd = weekdayOf(d.year, d.month, d.day);
       if (wd === 0 || wd === 6) continue;
@@ -225,9 +238,13 @@ export function expandRecurrence(input: {
     // Нормализуем к понедельнику стартовой недели, чтобы interval > 1 шёл ровными неделями.
     const mondayOffset = -((originWd + 6) % 7);
     const monday = addCalendarDays(origin.year, origin.month, origin.day, mondayOffset);
-    const maxWeeks = Math.ceil(RECURRENCE_MAX_HORIZON_DAYS / 7) + 2;
+    const maxWeeks = Math.ceil(maxDays / 7) + 2;
     let stopped = false;
-    for (let week = 0; week <= maxWeeks && !stopped; week += 1) {
+    for (
+      let week = Math.floor(skipDays / (interval * 7));
+      week <= maxWeeks && !stopped;
+      week += 1
+    ) {
       for (let offset = 0; offset < 7; offset += 1) {
         const d = addCalendarDays(
           monday.year,
@@ -243,7 +260,7 @@ export function expandRecurrence(input: {
       }
     }
   } else if (input.rule.frequency === 'monthly') {
-    for (let step = 0; step <= 12; step += 1) {
+    for (let step = Math.floor(skipDays / (interval * 31)); step <= maxDays / 28 + 1; step += 1) {
       const totalMonths = origin.year * 12 + (origin.month - 1) + step * interval;
       const year = Math.floor(totalMonths / 12);
       const month = (totalMonths % 12) + 1;
@@ -252,7 +269,7 @@ export function expandRecurrence(input: {
     }
   } else {
     // yearly
-    for (let step = 0; step <= 2; step += 1) {
+    for (let step = Math.floor(skipDays / (interval * 366)); step <= maxDays / 365 + 1; step += 1) {
       const year = origin.year + step * interval;
       const clampedDay = Math.min(origin.day, daysInMonth(year, origin.month));
       if (!pushCandidate(year, origin.month, clampedDay)) break;

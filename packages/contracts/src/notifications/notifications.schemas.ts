@@ -92,6 +92,13 @@ export const notificationKindSchema = z.enum([
   'resource.booking_decision',
   /** Бронирование отменено другим сотрудником или администратором (#470). */
   'resource.booking_cancelled_by_other',
+  'resource.booking_return_due',
+  'calendar.invited',
+  'calendar.event_updated',
+  'calendar.event_cancelled',
+  'calendar.rsvp_changed',
+  'calendar.reminder',
+  'calendar.resource_detached',
 ]);
 export type NotificationKind = z.infer<typeof notificationKindSchema>;
 
@@ -108,12 +115,13 @@ export const notificationSourceSchema = z.enum([
   'storage',
   /** Бронирование ресурса (#470): клик открывает слайдер `CardKind = 'booking'`. */
   'resource_booking',
+  'calendar_event',
 ]);
 export type NotificationSource = z.infer<typeof notificationSourceSchema>;
 
 /** Прочитать все уведомления сущности (открыта карточка задачи/письма/проекта, #252, #856). */
 export const readNotificationsBySourceBodySchema = z.object({
-  sourceType: z.enum(['task', 'letter', 'project', 'resource_booking']),
+  sourceType: z.enum(['task', 'letter', 'project', 'resource_booking', 'calendar_event']),
   sourceId: z.uuid(),
 });
 export type ReadNotificationsBySourceBody = z.infer<typeof readNotificationsBySourceBodySchema>;

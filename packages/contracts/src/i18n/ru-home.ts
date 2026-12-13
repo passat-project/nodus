@@ -114,6 +114,7 @@ export const homeStrings = {
       correspondence: 'Письма',
       directory: 'Сотрудники',
       absences: 'Отсутствия',
+      calendar: 'Календарь',
       chat: 'Мессенджер (каналы)',
       registries: 'Реестры',
       workflows: 'Процессы и SLA',
@@ -194,6 +195,10 @@ export const homeStrings = {
           name: 'Кого нет сегодня',
           description: 'Отпуска, больничные и командировки сегодня и в ближайшие дни',
         },
+        calendar_today: {
+          name: 'Сегодня в календаре',
+          description: 'Ближайшие встречи, приглашения и бронирования на сегодня',
+        },
         birthdays: {
           name: 'Дни рождения',
           description: 'Ближайшие именинники компании без раскрытия года рождения',
@@ -255,6 +260,7 @@ export const homeStrings = {
       news_feed: { title: 'Новости компании', subtitle: 'Последние публикации открытого канала' },
       absences_today: { title: 'Кого нет сегодня', subtitle: 'Отпуска, больничные и командировки' },
       birthdays: { title: 'Дни рождения', subtitle: 'Ближайшие именинники' },
+      calendar_today: { title: 'Сегодня в календаре', subtitle: '' },
       banner: {
         title: 'Важное объявление',
         subtitle: 'Информация для сотрудников',

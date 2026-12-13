@@ -59,6 +59,8 @@ export function resolveQuerySource(query: WidgetQueryBody): DashboardSourceKind 
       return 'absences';
     case 'birthdays':
       return 'directory';
+    case 'calendar_today':
+      return 'calendar';
     case 'pivot':
     case 'table':
       return entityToSourceKind(query.builderQuery.entity);

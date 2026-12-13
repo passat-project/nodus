@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { absenceTypeSchema } from '../absences/absence-types.js';
+import { meetingRsvpSchema } from '../calendar/meeting.schemas.js';
 import { userRefSchema } from '../directory/user-ref.schema.js';
 import {
   biBuilderQuerySchema,
@@ -98,6 +99,10 @@ export const widgetQueryBodySchema = z.discriminatedUnion('kind', [
     showUpcoming: z.boolean(),
     limit: z.number().int().min(3).max(20),
     scopeContext: dashboardScopeContextSchema.optional(),
+  }),
+  z.object({
+    kind: z.literal('calendar_today'),
+    showResourceBookings: z.boolean().optional(),
   }),
   z.object({
     kind: z.literal('birthdays'),
@@ -254,6 +259,26 @@ export const widgetQueryPayloadSchema = z.discriminatedUnion('kind', [
     kind: z.literal('absences_today'),
     todayCount: z.number().int().min(0),
     items: z.array(dashboardAbsenceItemSchema),
+  }),
+  z.object({
+    kind: z.literal('calendar_today'),
+    items: z
+      .array(
+        z.object({
+          id: z.uuid(),
+          kind: z.enum(['meeting', 'booking']),
+          title: z.string(),
+          startsAt: z.iso.datetime(),
+          endsAt: z.iso.datetime(),
+          occurrenceStart: z.iso.datetime().optional(),
+          allDay: z.boolean(),
+          locationLabel: z.string().nullable().optional(),
+          rsvpStatus: meetingRsvpSchema.nullable().optional(),
+        }),
+      )
+      .max(5),
+    pendingInvitesCount: z.number().int().nonnegative(),
+    activeResourceBookingsCount: z.number().int().nonnegative(),
   }),
   z.object({
     kind: z.literal('birthdays'),

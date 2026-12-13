@@ -75,6 +75,13 @@ export const notificationsStrings = {
     'resource.booking_approval_requested': 'Запрос на согласование брони',
     'resource.booking_decision': 'Решение по бронированию',
     'resource.booking_cancelled_by_other': 'Бронирование отменено',
+    'resource.booking_return_due': 'Завтра нужно вернуть ресурс',
+    'calendar.invited': 'Приглашение на встречу',
+    'calendar.event_updated': 'Встреча изменена',
+    'calendar.event_cancelled': 'Встреча отменена',
+    'calendar.rsvp_changed': 'Ответ на приглашение',
+    'calendar.reminder': 'Напоминание о встрече',
+    'calendar.resource_detached': 'Бронирование для встречи снято',
   } satisfies Record<NotificationKind, string>,
   /** Заголовок окна Центра уведомлений (#1199). */
   centerTitle: 'Уведомления',
