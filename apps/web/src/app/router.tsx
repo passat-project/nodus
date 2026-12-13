@@ -20,7 +20,7 @@ import { useRemoveBootSplash } from './boot-splash.js';
 import { prefetchTasksBoard } from '../features/tasks/api/tasks-board-prefetch.js';
 import { prefetchReportsWorkspace } from '../features/reports/api/reports-prefetch.js';
 import { queryClient } from '../shared/lib/query-client.js';
-import { browserAllowsWarmup } from './shell/module-warmup.js';
+import { browserAllowsWarmup, warmCalendarData } from './shell/module-warmup.js';
 
 /**
  * Страницы разделов и куски вне страниц собирает `pageLoader`
@@ -341,6 +341,9 @@ const devUiRoute = devUiEnabled ? createDevUiRoute() : null;
 const calendarRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/calendar',
+  loader: ({ location }) => {
+    void warmCalendarData(location.search).catch(() => undefined);
+  },
   component: CalendarPage,
 });
 

@@ -14,6 +14,7 @@ import { Switch } from '@nodus/ui/components/switch';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { DRAWER_WIDTH_OPACITY_TRANSITION, usePresenceValue } from '../../ui/panel/drawer-motion.js';
+import { SwitchRow } from '../../ui/panel/panel-kit.js';
 import { SEGMENTED_ACTIVE_TONAL, SegmentedControl } from '../../ui/segmented-control.js';
 import type { WidgetSizePreset } from '../model/use-dashboard-editor.js';
 import { WidgetInspectorBuilder } from './widget-inspector-builder.js';
@@ -172,6 +173,14 @@ export function WidgetInspectorPanel({
                   onCheckedChange={(checked) => onChange({ ...shownWidget, showUpcoming: checked })}
                 />
               </div>
+            ) : null}
+
+            {shownWidget.kind === 'calendar_today' ? (
+              <SwitchRow
+                title={ui.calendar.meetings.widget.showBookings}
+                checked={shownWidget.showResourceBookings ?? true}
+                onChange={(checked) => onChange({ ...shownWidget, showResourceBookings: checked })}
+              />
             ) : null}
 
             {shownWidget.kind === 'birthdays' ? (

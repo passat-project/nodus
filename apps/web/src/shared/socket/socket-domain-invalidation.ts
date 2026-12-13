@@ -10,6 +10,7 @@ import { backlinksKeys } from '../chat/backlinks-api.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { useVoicePlayerStore } from '../chat/voice/voice-player-store.js';
 import { pushAbsenceKeys } from './absences-invalidation.js';
+import { pushCalendarKeys } from './calendar-invalidation.js';
 import { pushCustomFieldKeys } from './custom-fields-invalidation.js';
 import type { EchoAwareBatcher } from './echo-batcher.js';
 import { pushHomeKeys } from './home-invalidation.js';
@@ -75,6 +76,7 @@ export function dispatchDomainInvalidation(
     }
     return;
   }
+  if (pushCalendarKeys(batcher, envelope.type, payload)) return;
   if (envelope.type.startsWith('task.')) {
     pushTaskKeys(batcher, queryClient, envelope.type, payload);
   } else if (pushLetterKeys(batcher, queryClient, envelope)) {

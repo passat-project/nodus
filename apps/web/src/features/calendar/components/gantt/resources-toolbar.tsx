@@ -55,56 +55,64 @@ export function ResourcesToolbar({
 
   return (
     <div
-      className="@container flex h-14 shrink-0 items-center gap-3 pr-4 pl-6"
+      className="@container flex h-14 shrink-0 items-center gap-3 pr-4 pl-6 max-md:h-auto max-md:px-2 max-md:py-1"
       data-resources-toolbar
     >
-      <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
+      <h1 className="hidden shrink-0 text-xl font-semibold text-balance text-foreground @min-[850px]:block">
         {ui.calendar.tabs.resources}
       </h1>
 
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-2 max-md:flex-wrap max-md:gap-1">
         {canBookAny ? (
-          <Button type="button" onClick={onCreateBooking}>
-            <Plus data-icon="inline-start" />
-            {t.bookResource}
-          </Button>
-        ) : null}
-
-        <ResourcesTypeMenu types={activeTypes} value={selectedTypeId} onChange={onSelectType} />
-
-        <Button
-          type="button"
-          variant={preset === 'my_bookings' ? 'secondary' : 'ghost'}
-          aria-pressed={preset === 'my_bookings'}
-          onClick={() => onPreset(preset === 'my_bookings' ? 'all' : 'my_bookings')}
-          className="shrink-0"
-        >
-          {t.presetMyBookings}
-        </Button>
-
-        {showDriverPreset ? (
           <Button
             type="button"
-            variant={preset === 'my_trips' ? 'secondary' : 'ghost'}
-            aria-pressed={preset === 'my_trips'}
-            onClick={() => onPreset(preset === 'my_trips' ? 'all' : 'my_trips')}
-            className="shrink-0"
+            onClick={onCreateBooking}
+            aria-label={t.bookResource}
+            title={t.bookResource}
           >
-            {t.presetMyTrips}
+            <Plus data-icon="inline-start" />
+            <span className="hidden @min-[800px]:inline max-md:@min-[360px]:inline">
+              {t.bookResource}
+            </span>
           </Button>
         ) : null}
 
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        <div className="flex items-center gap-1 max-md:order-last max-md:w-full">
+          <ResourcesTypeMenu types={activeTypes} value={selectedTypeId} onChange={onSelectType} />
+
+          <Button
+            type="button"
+            variant={preset === 'my_bookings' ? 'secondary' : 'ghost'}
+            aria-pressed={preset === 'my_bookings'}
+            onClick={() => onPreset(preset === 'my_bookings' ? 'all' : 'my_bookings')}
+            className="shrink-0 max-md:px-2"
+          >
+            {t.presetMyBookings}
+          </Button>
+
+          {showDriverPreset ? (
+            <Button
+              type="button"
+              variant={preset === 'my_trips' ? 'secondary' : 'ghost'}
+              aria-pressed={preset === 'my_trips'}
+              onClick={() => onPreset(preset === 'my_trips' ? 'all' : 'my_trips')}
+              className="shrink-0 max-md:px-2"
+            >
+              {t.presetMyTrips}
+            </Button>
+          ) : null}
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 max-md:gap-0">
           {canManageAny ? (
             <Button
               type="button"
-              variant="outline"
+              variant="ghost"
               onClick={onAddResource}
               aria-label={t.addResource}
               title={t.addResource}
             >
               <Plus data-icon="inline-start" />
-              <span className="hidden @min-[62rem]:inline">{t.addResource}</span>
+              <span className="hidden @min-[68rem]:inline">{t.addResource}</span>
             </Button>
           ) : null}
 
@@ -115,7 +123,7 @@ export function ResourcesToolbar({
             aria-label={t.today}
             title={t.today}
           >
-            <CalendarDays className="size-3.5 @min-[58rem]:hidden" />
+            <CalendarDays className="size-[0.8rem] @min-[58rem]:hidden" />
             <span className="hidden @min-[58rem]:inline">{t.today}</span>
           </Button>
 

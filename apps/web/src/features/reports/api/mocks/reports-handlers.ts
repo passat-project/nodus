@@ -32,6 +32,8 @@ export { DEMO_REPORT_IDS, resetMockReports };
 
 /** MSW-хендлеры модуля «Отчёты» (#1466): CRUD отчётов, BI-запросы, медиа, `.xlsx`, папки и шаринг. */
 export const reportsHandlers = [
+  // Буквальный /tree должен обрабатываться до /:id, в том числе при прогреве других разделов.
+  ...reportsFolderShareHandlers,
   http.get('/api/v1/reports/builder/schema', () => HttpResponse.json(buildMockBuilderSchema())),
 
   http.get('/api/v1/reports', ({ request }) => {
@@ -247,6 +249,4 @@ export const reportsHandlers = [
       },
     });
   }),
-
-  ...reportsFolderShareHandlers,
 ];

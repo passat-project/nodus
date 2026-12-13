@@ -16,6 +16,7 @@ export function ResourcesListView({
   bookings,
   anchor,
   periodText,
+  pending,
   onPickDate,
   onShiftPeriod,
   onOpenBooking,
@@ -23,6 +24,7 @@ export function ResourcesListView({
   bookings: readonly ResourceBooking[];
   anchor: string;
   periodText: string;
+  pending: boolean;
   onPickDate: (date: string) => void;
   onShiftPeriod: (dir: -1 | 1) => void;
   onOpenBooking: (bookingId: string) => void;
@@ -69,7 +71,11 @@ export function ResourcesListView({
           </Empty>
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 pb-6">
+        <div
+          className="min-h-0 flex-1 overflow-y-auto px-4 py-3 pb-6"
+          aria-busy={pending}
+          inert={pending}
+        >
           <div className="flex flex-col divide-y divide-border/60 rounded-xl border border-border bg-card">
             {sorted.map((item) => (
               <button

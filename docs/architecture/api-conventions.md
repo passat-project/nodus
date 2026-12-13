@@ -65,6 +65,9 @@ kb.page.created / updated / published / moved / archived / restored / deleted  #
 notification.acked       # выпилено ревизией 05.10 (ack-механика удалена), не эмитится; имя зарезервировано
 
 # Задел (модуль ещё не реализован; имена зарезервированы — уточняются тем же PR, что вводит модуль)
+calendar.event_changed  # #471: адресное обновление сетки, карточки, занятости и Главной. Состав аудитории не передаётся клиентам.
+calendar.invited / event_updated / event_cancelled / rsvp_changed / reminder_triggered / resource_detached  # Внутренние события для уведомлений, не WS.
+resource.booking_return_due  # Персональное напоминание о возврате, не сигнал перечитать Гант.
 dictionary.created / updated · dictionary.item_created / updated / deleted  # реализованы #431 (Р10): запись вариантов атрибутов; reorder эмитит dictionary.updated
 workflow.press_recorded / press_round_completed   # «кнопку жмут несколько» (ADR-0025): отметка участника, кворум набран
 project.created / updated / stage_changed / action_pressed / participants_changed  # ADR-0030, реализованы #52/#856; stage_changed — смена стадии маршрута проекта ({projectId, typeId, workflowId, fromStageId, toStageId, fromStageName, toStageName, systemState, recordId?, transitionName?, comment?}); action_pressed — действие маршрута проекта без смены статуса; participants_changed {projectId, changedUserIds, reason?: manual|join|leave|visibility, changes?: [{userId, action: added|removed|role_changed, from, to}], visibility?} — действия состава и следствие смены видимости (#699)

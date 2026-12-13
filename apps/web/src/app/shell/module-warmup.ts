@@ -1,11 +1,15 @@
 import { prefetchReportsWorkspace } from '../../features/reports/api/reports-prefetch.js';
 import { prefetchTasksBoard } from '../../features/tasks/api/tasks-board-prefetch.js';
 import { useAuthStore } from '../../shared/auth-store.js';
+import { calendarAvailableForModules } from '../../shared/api/calendar-available.js';
+import { browserAllowsWarmup } from '../../shared/lib/network-warmup.js';
 import { queryClient } from '../../shared/lib/query-client.js';
 import { PAGE_IMPORTS, type PageImportKey } from '../page-imports.js';
 import { useUiPrefsStore } from '../../shared/preferences/ui-prefs-store.js';
 import { RAIL_MODULES, type NavModuleDef } from './nav-registry.js';
 import { resolveHidden, resolveOrder } from './ui-prefs.js';
+
+export { browserAllowsWarmup, networkAllowsWarmup } from '../../shared/lib/network-warmup.js';
 
 /**
  * Фоновый прогрев разделов (#1051). Страница раздела — отдельный чанк, и
@@ -31,7 +35,6 @@ const PDF_VIEWER_IMPORT = () => import('../../shared/files/pdf-viewer.js');
 const FIRST_DELAY_MS = 1_500;
 /** Запрос отменяется не позже: простоя может не быть под непрерывным вводом. */
 const IDLE_TIMEOUT_MS = 4_000;
-const SLOW_NETWORKS = new Set(['slow-2g', '2g']);
 
 export interface WarmupEnv {
   /** Следующий свободный момент браузера. */
@@ -81,20 +84,23 @@ export async function runModuleWarmup(env: WarmupEnv): Promise<void> {
 const DATA_WARMUP: Partial<Record<WarmupKey, () => Promise<unknown>>> = {
   tasks: () => prefetchTasksBoard(queryClient),
   reports: () => prefetchReportsWorkspace(queryClient),
+  calendar: () => Promise.all([warmCalendarData(), warmCalendarData({ tab: 'resources' })]),
 };
 
-type NetworkInformation = { saveData?: boolean; effectiveType?: string };
-
-/** Экономия трафика (Data Saver) и сети 2G — чанки придут по клику. */
-export function networkAllowsWarmup(connection: NetworkInformation | undefined): boolean {
-  return !(connection?.saveData || SLOW_NETWORKS.has(connection?.effectiveType ?? ''));
-}
-
-/** Трафик не экономят и сеть не медленная — в этом браузере сейчас. */
-export function browserAllowsWarmup(): boolean {
-  return networkAllowsWarmup(
-    (navigator as Navigator & { connection?: NetworkInformation }).connection,
-  );
+/** Маршрут, наведение и фоновый прогрев используют те же ключи, что открытая вкладка. */
+export async function warmCalendarData(search: Record<string, unknown> = {}) {
+  const user = useAuthStore.getState().user;
+  if (
+    !user ||
+    !browserAllowsWarmup() ||
+    !calendarAvailableForModules(user.modules) ||
+    search.tab === 'access'
+  )
+    return;
+  const { prefetchCalendarEntry } =
+    await import('../../features/calendar/api/calendar-prefetch.js');
+  if (user !== useAuthStore.getState().user) return;
+  await prefetchCalendarEntry(queryClient, user, search);
 }
 
 /** Среда браузера: реальная пауза, реальный простой, реальные импорты. */

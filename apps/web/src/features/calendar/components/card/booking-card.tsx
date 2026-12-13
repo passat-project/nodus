@@ -1,4 +1,4 @@
-import { Pencil, RotateCcw, Trash2, X } from 'lucide-react';
+import { CalendarDays, Pencil, RotateCcw, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ui, type ResourceBookingScope, type ResourceBookingStatus } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -21,6 +21,7 @@ import { toast } from 'sonner';
 
 import { ApiError } from '../../../../shared/api-client.js';
 import { useReadEntityNotifications } from '../../../../shared/api/read-entity-notifications.js';
+import { openCardViaBridge } from '../../../../shared/lib/card-bridge.js';
 import {
   useCancelResourceBooking,
   useDecideResourceBooking,
@@ -64,7 +65,7 @@ export function BookingCard({
   onClose?: () => void;
 }) {
   const t = ui.calendar.bookingCard;
-  useReadEntityNotifications('resource_booking', bookingId);
+  useReadEntityNotifications('resource_booking', open ? bookingId : '');
 
   const [rejectReason, setRejectReason] = useState('');
   const [rejectMode, setRejectMode] = useState(false);
@@ -148,6 +149,7 @@ export function BookingCard({
           onInteractOutside={rejectMode ? (e) => e.preventDefault() : undefined}
           className="max-w-lg gap-0 p-0 sm:max-w-lg"
           data-booking-card={booking?.id ?? bookingId}
+          data-card-surface=""
         >
           <DialogHeader className="flex-row items-center justify-between gap-2 px-5 pt-4 pb-0">
             <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -198,6 +200,20 @@ export function BookingCard({
               ) : null}
 
               <BookingCardDetails booking={booking} definitions={definitions} />
+              {booking.eventId && !booking.detailsHidden ? (
+                <div className="mx-5 mb-3 flex flex-wrap items-center justify-between gap-1 rounded-lg bg-muted px-3 py-1.5 text-xs text-muted-foreground">
+                  <span>{ui.calendar.meetings.linkedHint}</span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={isStaleBooking}
+                    onClick={() => openCardViaBridge({ kind: 'meeting', id: booking.eventId! })}
+                  >
+                    <CalendarDays data-icon="inline-start" />
+                    {ui.calendar.meetings.openMeeting}
+                  </Button>
+                </div>
+              ) : null}
 
               <DialogFooter className="shrink-0 flex-row items-center justify-between gap-2 px-5 pt-1 pb-4">
                 <div>
@@ -245,7 +261,7 @@ export function BookingCard({
                 </div>
 
                 <div className="flex items-center gap-2">
-                  {booking.permissions.canEdit ? (
+                  {booking.permissions.canEdit && !booking.eventId ? (
                     <Button
                       type="button"
                       variant="ghost"

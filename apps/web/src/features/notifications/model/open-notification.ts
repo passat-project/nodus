@@ -40,11 +40,8 @@ export function useOpenNotification(options?: {
  *  к карточке (messenger-nav) и раскрывается окном треда (#300); прыжок к
  *  сообщению-причине — jump-резидентом ленты/треда (#1072). */
 export function openSourceCard(
-  openCard: (
-    ref: { kind: 'messenger' | 'task' | 'letter' | 'project' | 'booking'; id: string },
-    sourceRect?: SourceRect,
-  ) => void,
-  card: { kind: 'messenger' | 'task' | 'letter' | 'project' | 'booking'; id: string },
+  openCard: (ref: SourceCard, sourceRect?: SourceRect) => void,
+  card: SourceCard,
   threadRootId: string | null,
   sourceRect?: SourceRect,
   messageId?: string | null,
@@ -106,6 +103,11 @@ export function openSourceSection(
   void router.navigate({ to: section.to, search: section.search });
 }
 
+type SourceCard = {
+  kind: 'messenger' | 'task' | 'letter' | 'project' | 'booking' | 'meeting';
+  id: string;
+};
+
 /** Карточка-источник уведомления; null — источника нет (встроенный ридер).
  *  Принимает и полное уведомление, и снимок тоста: клиентские копии маппинга
  *  sourceType → карточка обязаны совпадать (иначе тост письма уводил в ридер). */
@@ -113,12 +115,13 @@ export function sourceCardOf(
   item: Pick<Notification, 'conversationId' | 'sourceId'> & {
     sourceType?: Notification['sourceType'];
   },
-): { kind: 'messenger' | 'task' | 'letter' | 'project' | 'booking'; id: string } | null {
+): SourceCard | null {
   if (item.conversationId) return { kind: 'messenger', id: item.conversationId };
   if (item.sourceType === 'task') return { kind: 'task', id: item.sourceId };
   if (item.sourceType === 'letter') return { kind: 'letter', id: item.sourceId };
   if (item.sourceType === 'project') return { kind: 'project', id: item.sourceId };
   if (item.sourceType === 'resource_booking') return { kind: 'booking', id: item.sourceId };
+  if (item.sourceType === 'calendar_event') return { kind: 'meeting', id: item.sourceId };
   return null;
 }
 

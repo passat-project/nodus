@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { ui, type DashboardWidget, type WidgetQueryResult } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import { CountBadge } from '@nodus/ui/components/count-badge';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -155,6 +156,16 @@ export function WidgetFrameHeader({
 
       {!isEditing ? (
         <div className="flex shrink-0 items-center gap-1 print:hidden">
+          {widget.kind === 'calendar_today' &&
+          queryData?.data?.kind === 'calendar_today' &&
+          queryData.data.pendingInvitesCount > 0 ? (
+            <CountBadge
+              count={queryData.data.pendingInvitesCount}
+              size="md"
+              title={ui.calendar.meetings.widget.pending}
+              aria-label={ui.calendar.meetings.widget.pending}
+            />
+          ) : null}
           {widget.kind === 'absences_today' && queryData?.data?.kind === 'absences_today' ? (
             <NodeChip tone={queryData.data.todayCount > 0 ? 'warning' : 'success'}>
               {ui.home.dashboard.todayLabel}: {queryData.data.todayCount}

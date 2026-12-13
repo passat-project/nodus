@@ -1,0 +1,91 @@
+import { Plus } from 'lucide-react';
+import { ui } from '@nodus/contracts';
+import { CountBadge } from '@nodus/ui/components/count-badge';
+import { cn } from '@nodus/ui/lib/utils';
+
+import { periodLabel } from '../../../../shared/ui/timeline/timeline-scale.js';
+import type { CalendarControls, CalendarDay } from '../../lib/meeting-calendar.js';
+import { DayAgenda } from './day-agenda.js';
+
+export function MonthGrid({ days, calendar }: { days: CalendarDay[]; calendar: CalendarControls }) {
+  return (
+    <div className="min-h-0 flex-1 overflow-auto border-t border-border" data-meeting-month>
+      <div
+        className="grid min-h-full grid-cols-7 md:min-w-[710px]"
+        style={{
+          gridTemplateRows: `2rem repeat(${days.length / 7}, minmax(min(7rem, 16vw), 1fr))`,
+        }}
+      >
+        {ui.common.weekdaysShort.map((day) => (
+          <div
+            key={day}
+            className="sticky top-0 z-10 flex items-center justify-center border-b border-border bg-card text-label font-medium text-muted-foreground"
+          >
+            {day}
+          </div>
+        ))}
+        {days.map((day, i) => {
+          const today = calendar.today === day.date;
+          const outside = calendar.anchor.slice(0, 7) !== day.date.slice(0, 7);
+          const label = periodLabel('day', day.date);
+          const count = day.events.length + day.deadlines.length + day.birthdays.length;
+          return (
+            <div
+              key={day.date}
+              className={cn(
+                'group/day relative min-w-0 border-b border-border/70',
+                i % 7 !== 6 && 'border-r',
+                day.weekend && 'bg-muted/35',
+                today && 'bg-primary/[0.035]',
+              )}
+            >
+              <button
+                type="button"
+                className="flex size-full flex-col items-center justify-start gap-1 py-2 md:hidden"
+                aria-label={label}
+                onClick={() => calendar.navigate(day.date, 'day')}
+              >
+                <span
+                  className={cn(
+                    'inline-flex size-8 items-center justify-center rounded-lg text-sm tabular-nums',
+                    outside && 'text-muted-foreground/60',
+                    today && 'bg-primary text-primary-foreground',
+                  )}
+                >
+                  {Number(day.date.slice(-2))}
+                </span>
+                {count ? <CountBadge count={count} tone="muted" /> : null}
+              </button>
+              <div className="hidden md:block">
+                <button
+                  type="button"
+                  className="absolute inset-0 hover:bg-accent/25"
+                  aria-label={ui.calendar.meetings.newAt(label)}
+                  onClick={() => calendar.create(day.date)}
+                >
+                  <Plus className="absolute top-2 right-2 size-[0.8rem] text-muted-foreground opacity-0 group-hover/day:opacity-100 focus-visible:opacity-100" />
+                </button>
+                <button
+                  type="button"
+                  aria-current={today ? 'date' : undefined}
+                  aria-label={label}
+                  onClick={() => calendar.navigate(day.date, 'day')}
+                  className={cn(
+                    'relative m-1 inline-flex size-[1.6rem] items-center justify-center rounded-lg optical-center text-sm font-medium tabular-nums hover:bg-accent',
+                    outside && 'text-muted-foreground/60',
+                    today && 'bg-primary text-primary-foreground hover:bg-primary-hover',
+                  )}
+                >
+                  {Number(day.date.slice(-2))}
+                </button>
+                <div className="relative">
+                  <DayAgenda day={day} month />
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

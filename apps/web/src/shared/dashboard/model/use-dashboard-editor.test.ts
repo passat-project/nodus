@@ -25,13 +25,14 @@ const ALL_KINDS: readonly DashboardWidgetKind[] = [
   'media',
   'news_feed',
   'absences_today',
+  'calendar_today',
   'birthdays',
   'banner',
 ];
 
-/** Юнит-тесты редактора полотна v2 (#1201, #1466): 11 видов виджетов, widthMode, Undo/Redo, WCAG. */
+/** Юнит-тесты редактора полотна v2 (#1201, #1466): виджеты, widthMode, Undo/Redo, WCAG. */
 describe('useDashboardEditor & helpers (#1201, #1466)', () => {
-  it('createWidgetTemplate строит валидный шаблон для всех 11 типов виджетов в свободной строке', () => {
+  it('createWidgetTemplate строит валидный шаблон для всех типов виджетов в свободной строке', () => {
     const base = getDashboardWidgets(defaultHomeDashboardDocument());
     for (const kind of ALL_KINDS) {
       const created = createWidgetTemplate(kind, base);

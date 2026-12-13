@@ -212,6 +212,7 @@ export function ResourcesGanttRow({
           if (!item) return null;
           const canDragBar =
             item.booking.permissions.canEdit &&
+            !item.booking.eventId &&
             item.booking.endsAt !== null &&
             (timeline.scale !== 'day' ||
               isSingleMinskDayBooking(item.booking.startsAt, item.booking.endsAt));

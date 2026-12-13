@@ -109,10 +109,16 @@ export const CALENDAR_NAV_MODULE: NavModuleDef = {
   enabled: calendarAvailableForModules,
   tabs: [
     {
+      id: 'calendar',
+      label: ui.calendar.tabs.calendar,
+      search: {},
+      isActive: (s) => !['resources', 'access'].includes(s.get('tab') ?? ''),
+    },
+    {
       id: 'resources',
       label: ui.calendar.tabs.resources,
       search: { tab: 'resources' },
-      isActive: (s) => (s.get('tab') ?? 'resources') === 'resources',
+      isActive: (s) => s.get('tab') === 'resources',
     },
     ...accessTab('calendar'),
   ],

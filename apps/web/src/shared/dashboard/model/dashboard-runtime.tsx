@@ -16,6 +16,8 @@ import type {
   WidgetQueryResult,
 } from '@nodus/contracts';
 
+import { homeKeys } from '../../api/home-keys.js';
+
 /** Запрос на открытие выдвижной панели Drill-down («Показать записи»). */
 export interface DrilldownRequest {
   readonly widget: DashboardWidget;
@@ -220,7 +222,11 @@ export function useDashboardWidgetQuery(
   const scopeKey = runtime.scopeContext ? JSON.stringify(runtime.scopeContext) : 'company';
 
   const query = useQuery({
-    queryKey: ['dashboard-widget', runtime.queryPrefix, scopeKey, key] as const,
+    // Сигнал календаря должен обновить только расписание, не все графики Главной.
+    queryKey:
+      runtime.queryPrefix === 'home' && body?.kind === 'calendar_today'
+        ? homeKeys.widgetQuery(key)
+        : (['dashboard-widget', runtime.queryPrefix, scopeKey, key] as const),
     queryFn: ({ signal }) => runtime.queryWidget(body!, signal),
     enabled: body !== null && runtime.queriesEnabled !== false,
     // Сохраняем предыдущие данные только внутри той же рамки и отчёта (без подмены цифр чужого проекта, I8).

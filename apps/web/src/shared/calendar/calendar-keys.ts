@@ -1,4 +1,10 @@
-import type { ListResourceBookingsQuery, ListResourcesQuery } from '@nodus/contracts';
+import type {
+  CalendarWindow,
+  ListMeetingsQuery,
+  ListResourceBookingsQuery,
+  ListResourcesQuery,
+  MeetingAvailabilityBody,
+} from '@nodus/contracts';
 
 /**
  * Единая фабрика ключей TanStack Query для модуля «Календарь и ресурсы» (#470).
@@ -6,6 +12,18 @@ import type { ListResourceBookingsQuery, ListResourcesQuery } from '@nodus/contr
  */
 export const calendarKeys = {
   all: ['calendar'] as const,
+  eventsRoot: () => ['calendar', 'events'] as const,
+  meetingsRoot: () => ['calendar', 'meeting'] as const,
+  events: (query: ListMeetingsQuery) => ['calendar', 'events', query] as const,
+  meetingRoot: (id: string) => ['calendar', 'meeting', id] as const,
+  meeting: (id: string, occurrenceStart?: string) =>
+    ['calendar', 'meeting', id, occurrenceStart ?? null] as const,
+  availabilityRoot: () => ['calendar', 'availability'] as const,
+  availability: (body: MeetingAvailabilityBody | null) =>
+    ['calendar', 'availability', body] as const,
+  deadlinesRoot: () => ['calendar', 'deadlines'] as const,
+  deadlines: (range: CalendarWindow) => ['calendar', 'deadlines', range] as const,
+  birthdays: (range: CalendarWindow) => ['calendar', 'birthdays', range] as const,
   typesRoot: () => ['calendar', 'types'] as const,
   types: (includeArchived = false) => ['calendar', 'types', { includeArchived }] as const,
   resourcesRoot: () => ['calendar', 'resources'] as const,

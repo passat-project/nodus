@@ -1,0 +1,164 @@
+import { CalendarDays, Lock, Repeat2 } from 'lucide-react';
+import { DEFAULT_CALENDAR_TIMEZONE, ui, type MeetingItem } from '@nodus/contracts';
+import { cn } from '@nodus/ui/lib/utils';
+
+import { DataTable, type DataTableField } from '../../../../shared/views/data-table.js';
+import { isoToMinskParts } from '../../lib/booking-timeline.js';
+import { eventLabel, eventTime, meetingKey, openMeeting } from '../../lib/meeting-calendar.js';
+
+const t = ui.calendar.meetings;
+export const MEETING_LIST = 'calendar.meetings';
+const fmt = new Intl.DateTimeFormat('ru-RU', {
+  weekday: 'short',
+  month: 'short',
+  day: 'numeric',
+  timeZone: DEFAULT_CALENDAR_TIMEZONE,
+});
+
+function title(item: MeetingItem) {
+  const Icon =
+    item.opaqueBusy || item.visibility === 'private'
+      ? Lock
+      : item.repeating
+        ? Repeat2
+        : CalendarDays;
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <Icon
+        className={cn(
+          'size-[0.8rem] shrink-0 text-muted-foreground',
+          !item.opaqueBusy && item.isCompanyEvent && 'text-chart-2',
+        )}
+      />
+      <span className="min-w-0 truncate text-sm font-medium" title={eventLabel(item)}>
+        {eventLabel(item)}
+      </span>
+    </span>
+  );
+}
+
+export const meetingColumns: DataTableField<MeetingItem>[] = [
+  {
+    id: 'date',
+    label: t.date,
+    defaultWidth: 120,
+    defaultVisible: true,
+    render: (m) => <span className="text-sm tabular-nums">{fmt.format(new Date(m.startsAt))}</span>,
+  },
+  {
+    id: 'time',
+    label: t.time,
+    defaultWidth: 128,
+    defaultVisible: true,
+    render: (m) => <span className="font-mono text-xs tabular-nums">{eventTime(m)}</span>,
+  },
+  {
+    id: 'event',
+    label: t.event,
+    defaultWidth: 260,
+    defaultVisible: true,
+    locked: true,
+    render: title,
+  },
+  {
+    id: 'location',
+    label: t.place,
+    defaultWidth: 200,
+    defaultVisible: true,
+    render: (m) => !m.opaqueBusy && m.locationLabel,
+  },
+  {
+    id: 'rsvp',
+    label: t.response,
+    defaultWidth: 140,
+    defaultVisible: true,
+    render: (m) =>
+      m.opaqueBusy ? null : m.isOrganizer ? (
+        t.organizer
+      ) : m.rsvpStatus === 'pending' ? (
+        <span className="text-primary">{t.rsvp.pending}</span>
+      ) : m.rsvpStatus ? (
+        t.answer[m.rsvpStatus]
+      ) : (
+        t.companyEvent
+      ),
+  },
+];
+
+export function MeetingList({
+  mobile,
+  items,
+  more,
+  loading,
+  onNext,
+}: {
+  mobile: boolean;
+  items: MeetingItem[];
+  more: boolean;
+  loading: boolean;
+  onNext: () => void;
+}) {
+  if (mobile)
+    return (
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-6">
+        {items.map((m, index) => {
+          const prev = items[index - 1];
+          return (
+            <div key={meetingKey(m)}>
+              {!prev || isoToMinskParts(prev.startsAt).date !== isoToMinskParts(m.startsAt).date ? (
+                <h3 className="pt-4 pb-1 text-sm font-semibold text-muted-foreground">
+                  {fmt.format(new Date(m.startsAt))}
+                </h3>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => openMeeting(m)}
+                className="flex w-full items-center gap-3 border-b border-border/60 py-3 text-left"
+              >
+                <span className="font-mono text-xs tabular-nums">{eventTime(m)}</span>
+                <span className="flex min-w-0 flex-1 flex-col gap-1 text-sm font-medium break-words">
+                  {eventLabel(m)}
+                  {!m.opaqueBusy && m.locationLabel ? (
+                    <span className="text-xs text-muted-foreground">{m.locationLabel}</span>
+                  ) : null}
+                  {!m.opaqueBusy && m.rsvpStatus === 'pending' ? (
+                    <span className="text-xs text-primary">{t.rsvp.pending}</span>
+                  ) : null}
+                </span>
+              </button>
+            </div>
+          );
+        })}
+        {!items.length ? (
+          <p className="p-6 text-center text-sm text-muted-foreground">{t.empty}</p>
+        ) : null}
+        {more ? (
+          <button
+            type="button"
+            disabled={loading}
+            className="w-full p-3 text-sm text-primary"
+            onClick={onNext}
+          >
+            {t.loadMore}
+          </button>
+        ) : null}
+      </div>
+    );
+  return (
+    <div className="min-h-0 flex-1">
+      <DataTable<MeetingItem>
+        defs={meetingColumns}
+        viewKey={MEETING_LIST}
+        rows={items}
+        label={t.title}
+        selectable={false}
+        rowKey={meetingKey}
+        onOpenRow={openMeeting}
+        emptyTitle={t.empty}
+        hasNextPage={more}
+        isFetchingNextPage={loading}
+        onLoadMore={onNext}
+      />
+    </div>
+  );
+}

@@ -4,7 +4,6 @@ import { ui, type Resource } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { NodeLabel } from '@nodus/ui/components/node-label';
-import { Skeleton } from '@nodus/ui/components/skeleton';
 import { cn } from '@nodus/ui/lib/utils';
 
 import type { DragEdge } from '../../../../shared/ui/timeline/drag-math.js';
@@ -16,7 +15,6 @@ import {
   RESOURCE_COLUMN_CLASS,
   RESOURCE_TRACK_OFFSET_CLASS,
   STICKY_CELL_CLASS,
-  resourceRowHeight,
 } from '../../../../shared/ui/timeline/timeline-geometry.js';
 import { TimelineHeader } from '../../../../shared/ui/timeline/timeline-header.js';
 import { TimelinePeriodPicker } from '../../../../shared/ui/timeline/timeline-period-picker.js';
@@ -58,8 +56,7 @@ export function ResourcesGantt({
   periodText,
   gesture,
   preview,
-  isLoading,
-  isFetching,
+  pending,
   onPickDate,
   onShiftPeriod,
   onOpenBooking,
@@ -74,8 +71,7 @@ export function ResourcesGantt({
   periodText: string;
   gesture: TimelineGesture | null;
   preview: BookingPreviewState | null;
-  isLoading: boolean;
-  isFetching: boolean;
+  pending: boolean;
   onPickDate: (date: string) => void;
   onShiftPeriod: (dir: -1 | 1) => void;
   onOpenBooking: (bookingId: string) => void;
@@ -91,7 +87,7 @@ export function ResourcesGantt({
   const t = ui.calendar.resources;
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const currentHour = useCurrentHour(timeline.scale === 'day');
-  const empty = !isLoading && groups.every((g) => g.rows.length === 0);
+  const empty = groups.every((g) => g.rows.length === 0);
 
   return (
     <div
@@ -142,25 +138,8 @@ export function ResourcesGantt({
           </div>
         </div>
 
-        <div
-          className={cn(
-            'relative flex flex-1 flex-col transition-opacity',
-            isFetching && 'opacity-65',
-          )}
-        >
-          {isLoading ? (
-            <div className="flex flex-col">
-              {Array.from({ length: 8 }, (_, idx) => (
-                <div
-                  key={idx}
-                  className="relative flex items-center border-b border-border/60 pl-4"
-                  style={{ height: resourceRowHeight(1) }}
-                >
-                  <Skeleton className="h-3.5 w-40" />
-                </div>
-              ))}
-            </div>
-          ) : empty ? (
+        <div className="relative flex flex-1 flex-col" aria-busy={pending} inert={pending}>
+          {empty ? (
             <Empty className="py-16">
               <EmptyTitle>{t.emptyTitle}</EmptyTitle>
             </Empty>

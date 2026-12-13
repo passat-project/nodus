@@ -40,7 +40,7 @@ export function ResourcesTypeMenu({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
-          variant="outline"
+          variant="ghost"
           aria-label={`${t.typeMenu}: ${label}`}
           title={label}
           className="max-w-52 shrink-0 justify-start"

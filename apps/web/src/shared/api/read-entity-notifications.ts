@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import type { ReadNotificationsBySourceBody } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
 import { isUserActive, subscribeAttention } from '../attention/attention-store.js';
@@ -23,7 +24,7 @@ import { isDomainMocked } from './api-mock-config.js';
  *  Модальный слой (#809): карточка под просмотрщиком/окном тоже не «на виду» —
  *  открытие слоя отменяет гашение, закрытие возвращает право дочитать. */
 export function useReadEntityNotifications(
-  sourceType: 'task' | 'letter' | 'project' | 'resource_booking',
+  sourceType: ReadNotificationsBySourceBody['sourceType'],
   sourceId: string,
 ) {
   const queryClient = useQueryClient();
@@ -40,7 +41,12 @@ export function useReadEntityNotifications(
       if (readSourceRef.current === sourceId) return;
       readSourceRef.current = sourceId;
       if (isDesktopShell()) void desktopDismissPopups(sourceId);
-      if (isDomainMocked('notifications')) return;
+      if (
+        isDomainMocked('notifications') &&
+        sourceType !== 'calendar_event' &&
+        sourceType !== 'resource_booking'
+      )
+        return;
       void api<{ read: number }>('/notifications/read-by-source', {
         method: 'POST',
         body: { sourceType, sourceId },

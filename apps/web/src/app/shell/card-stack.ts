@@ -27,11 +27,13 @@ export type CardKind =
   | 'messenger'
   | 'process-type'
   | 'project-type'
+  | 'meeting'
   | 'booking';
 
 export interface CardRef {
   kind: CardKind;
   id: string;
+  occurrenceStart?: string;
 }
 
 const KINDS: readonly string[] = [
@@ -47,6 +49,7 @@ const KINDS: readonly string[] = [
   // окном настроек.
   'process-type',
   'project-type',
+  'meeting',
   'booking',
 ];
 
@@ -74,12 +77,41 @@ export function cardRefFromString(raw: string): CardRef | null {
 }
 
 /** Стек из search-параметра (строка «task:id,project:id»); мусор отбрасывается. */
-export function parseCardStack(raw: unknown): CardRef[] {
+export function parseCardStack(raw: unknown, occ?: unknown): CardRef[] {
   if (typeof raw !== 'string' || raw.length === 0) return [];
-  return raw
+  const cards = raw
     .split(',')
     .map(cardRefFromString)
     .filter((ref): ref is CardRef => ref !== null);
+  if (typeof occ === 'string') {
+    const stamps = occ.split(',');
+    let index = 0;
+    for (const card of cards) {
+      if (card.kind !== 'meeting') continue;
+      const stamp = stamps[index++];
+      if (
+        stamp &&
+        /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(stamp) &&
+        Number.isFinite(Date.parse(stamp))
+      )
+        card.occurrenceStart = new Date(stamp).toISOString();
+    }
+  }
+  return cards;
+}
+
+/** Дата вхождения не часть UUID. При наложении карточек сохраняем даты нижних встреч. */
+export function cardStackSearch(prev: Record<string, unknown>, cards: readonly CardRef[]) {
+  const dates = cards
+    .filter((card) => card.kind === 'meeting' && isCardId(card.id))
+    .map((card) => card.occurrenceStart ?? '');
+  const rest = { ...prev };
+  delete rest.occ;
+  return {
+    ...rest,
+    cards: serializeCardStack(cards),
+    ...(dates.some(Boolean) ? { occ: dates.join(',') } : {}),
+  };
 }
 
 /** Сериализация стека; пустой стек → undefined (параметр исчезает из URL).
@@ -91,5 +123,5 @@ export function serializeCardStack(cards: readonly CardRef[]): string | undefine
 }
 
 export function sameCard(a: CardRef, b: CardRef): boolean {
-  return a.kind === b.kind && a.id === b.id;
+  return a.kind === b.kind && a.id === b.id && a.occurrenceStart === b.occurrenceStart;
 }

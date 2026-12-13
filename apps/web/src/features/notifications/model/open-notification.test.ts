@@ -23,6 +23,14 @@ const THREAD = '00000000-0000-4000-8000-0000000000e3';
 const WF = '00000000-0000-4000-8000-0000000000e4';
 
 describe('openSourceCard (#719)', () => {
+  it('уведомление о встрече ведёт в её карточку, а не в карточку брони', () => {
+    expect(
+      sourceCardOf({ sourceId: TASK, sourceType: 'calendar_event', conversationId: null }),
+    ).toEqual({ kind: 'meeting', id: TASK });
+    expect(
+      sourceCardOf({ sourceId: TASK, sourceType: 'resource_booking', conversationId: null }),
+    ).toEqual({ kind: 'booking', id: TASK });
+  });
   it('мессенджер-источник пристаивает беседу и тред, карточка открывается', () => {
     const openCard = vi.fn();
     openSourceCard(openCard, { kind: 'messenger', id: CONV }, THREAD);

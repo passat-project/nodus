@@ -16,6 +16,7 @@ import { http, HttpResponse } from 'msw';
 
 import { useAuthStore } from '../../../../shared/auth-store.js';
 import {
+  buildMockBuilderSchema,
   buildMockDrilldown,
   buildMockWidgetResult,
 } from '../../../../shared/mocks/data/bi-mock-engine.js';
@@ -61,6 +62,7 @@ export const homeHandlers = (calendarToday: (showBookings?: boolean) => WidgetQu
   }),
 
   http.get('/api/v1/home/dashboard', () => HttpResponse.json(mockState)),
+  http.get('/api/v1/home/builder/schema', () => HttpResponse.json(buildMockBuilderSchema())),
 
   http.get('/api/v1/home/sources', () => {
     const body: DashboardSourcesResponse = {

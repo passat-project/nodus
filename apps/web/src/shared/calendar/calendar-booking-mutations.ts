@@ -9,6 +9,7 @@ import type {
 } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
+import { homeKeys } from '../api/home-keys.js';
 import { calendarKeys } from './calendar-keys.js';
 
 /** Снимает снапшот и применяет оптимистичный патч ко всем кэшам списков и детали брони (I4). */
@@ -46,6 +47,10 @@ function rollbackBookingCache(
 
 /** Инвалидирует затронутые ключи после завершения мутации брони (вкл. связанные и серийные карточки). */
 function settleBookingCache(qc: QueryClient) {
+  void qc.invalidateQueries({ queryKey: calendarKeys.availabilityRoot() });
+  void qc.invalidateQueries({ queryKey: calendarKeys.eventsRoot() });
+  void qc.invalidateQueries({ queryKey: homeKeys.widgetQueries() });
+  void qc.invalidateQueries({ queryKey: calendarKeys.meetingsRoot() });
   void qc.invalidateQueries({ queryKey: calendarKeys.bookingsRoot() });
   void qc.invalidateQueries({ queryKey: calendarKeys.bookingDetailRoot() });
   void qc.invalidateQueries({ queryKey: calendarKeys.resourcesRoot() });

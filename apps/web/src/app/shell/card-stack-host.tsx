@@ -38,6 +38,12 @@ const LazyKbProjectTab = lazy(() =>
   })),
 );
 
+const LazyMeetingCard = lazy(() =>
+  import('../../features/calendar/components/card/meeting-card.js').then((m) => ({
+    default: m.MeetingCard,
+  })),
+);
+
 /** Карточка бронирования ресурса грузится ленивым чанком (#470). */
 const LazyBookingCard = lazy(() =>
   import('../../features/calendar/components/card/booking-card.js').then((m) => ({
@@ -285,6 +291,18 @@ function CardStackEntry({
     case 'counterparty':
       return (
         <CounterpartyEntry id={cardRef.id} source={source} onClose={onClose} dormant={dormant} />
+      );
+    case 'meeting':
+      return (
+        <Suspense fallback={null}>
+          <LazyMeetingCard
+            key={`${cardRef.id}:${cardRef.occurrenceStart ?? ''}`}
+            id={cardRef.id}
+            occurrenceStart={cardRef.occurrenceStart}
+            open={!dormant}
+            onClose={onClose}
+          />
+        </Suspense>
       );
     case 'booking':
       // Компактная сущность без чата и вкладок открывается в центральном Dialog (`max-w-lg`),
