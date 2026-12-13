@@ -38,6 +38,13 @@ const LazyKbProjectTab = lazy(() =>
   })),
 );
 
+/** Карточка бронирования ресурса грузится ленивым чанком (#470). */
+const LazyBookingCard = lazy(() =>
+  import('../../features/calendar/components/card/booking-card.js').then((m) => ({
+    default: m.BookingCard,
+  })),
+);
+
 /**
  * Хост стека карточек сущностей (ADR-0009): читает стек из `?cards=` и
  * рендерит слайдеры ПО ПОРЯДКУ стека (DOM-порядок = z-порядок: верхняя
@@ -278,6 +285,19 @@ function CardStackEntry({
     case 'counterparty':
       return (
         <CounterpartyEntry id={cardRef.id} source={source} onClose={onClose} dormant={dormant} />
+      );
+    case 'booking':
+      return (
+        <SliderPanel
+          title={ui.calendar.bookingCard.title}
+          onClose={onClose}
+          sourceRect={source}
+          dormant={dormant}
+        >
+          <Suspense fallback={null}>
+            <LazyBookingCard bookingId={cardRef.id} />
+          </Suspense>
+        </SliderPanel>
       );
     case 'messenger':
       return <MessengerEntry id={cardRef.id} source={source} onClose={onClose} dormant={dormant} />;

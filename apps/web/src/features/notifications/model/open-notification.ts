@@ -41,10 +41,10 @@ export function useOpenNotification(options?: {
  *  сообщению-причине — jump-резидентом ленты/треда (#1072). */
 export function openSourceCard(
   openCard: (
-    ref: { kind: 'messenger' | 'task' | 'letter' | 'project'; id: string },
+    ref: { kind: 'messenger' | 'task' | 'letter' | 'project' | 'booking'; id: string },
     sourceRect?: SourceRect,
   ) => void,
-  card: { kind: 'messenger' | 'task' | 'letter' | 'project'; id: string },
+  card: { kind: 'messenger' | 'task' | 'letter' | 'project' | 'booking'; id: string },
   threadRootId: string | null,
   sourceRect?: SourceRect,
   messageId?: string | null,
@@ -113,11 +113,12 @@ export function sourceCardOf(
   item: Pick<Notification, 'conversationId' | 'sourceId'> & {
     sourceType?: Notification['sourceType'];
   },
-): { kind: 'messenger' | 'task' | 'letter' | 'project'; id: string } | null {
+): { kind: 'messenger' | 'task' | 'letter' | 'project' | 'booking'; id: string } | null {
   if (item.conversationId) return { kind: 'messenger', id: item.conversationId };
   if (item.sourceType === 'task') return { kind: 'task', id: item.sourceId };
   if (item.sourceType === 'letter') return { kind: 'letter', id: item.sourceId };
   if (item.sourceType === 'project') return { kind: 'project', id: item.sourceId };
+  if (item.sourceType === 'resource_booking') return { kind: 'booking', id: item.sourceId };
   return null;
 }
 

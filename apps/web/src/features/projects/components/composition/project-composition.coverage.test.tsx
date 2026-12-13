@@ -108,6 +108,7 @@ function makeDef(id: string, type: CustomFieldDefinition['type'], name: string, 
       projectTypeIds: [],
       nodeKindIds: [K1],
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: false,
     },
   } as unknown as CustomFieldDefinition;

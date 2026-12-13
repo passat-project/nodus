@@ -47,6 +47,7 @@ function definition(
       projectTypeIds: [],
       nodeKindIds: [],
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: false,
     },
     sortOrder: 0,
@@ -62,6 +63,7 @@ const taskAttribute = definition({
     projectTypeIds: [],
     nodeKindIds: [],
     registryIds: [],
+    resourceTypeIds: [],
     employeeCard: false,
   },
   processCategories: ['task'],
@@ -75,6 +77,7 @@ const letterAttribute = definition(
       projectTypeIds: [],
       nodeKindIds: [],
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: false,
     },
     processCategories: ['letter'],
@@ -89,6 +92,7 @@ const nodeAttribute = definition({
     projectTypeIds: [],
     nodeKindIds: [NODE_KIND],
     registryIds: [],
+    resourceTypeIds: [],
     employeeCard: false,
   },
 });
@@ -100,6 +104,7 @@ const projectAttribute = definition({
     projectTypeIds: [PROJECT_TYPE],
     nodeKindIds: [],
     registryIds: [],
+    resourceTypeIds: [],
     employeeCard: false,
   },
 });
@@ -160,6 +165,7 @@ describe('attributeFieldDefs: какие атрибуты становятся �
         projectTypeIds: [],
         nodeKindIds: [],
         registryIds: [],
+        resourceTypeIds: [],
         employeeCard: false,
       },
     });

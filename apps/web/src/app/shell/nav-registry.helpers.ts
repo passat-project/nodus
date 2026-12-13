@@ -1,8 +1,9 @@
-import { BarChart3 } from 'lucide-react';
+import { BarChart3, CalendarDays } from 'lucide-react';
 import { permissionsOfModule, ui, type AccessModule, type Permission } from '@nodus/contracts';
 
 import { resolveEmployeesTab } from '../../features/directory/lib/employees-tab.js';
 import { absencesAvailable } from '../../shared/api/absences-available.js';
+import { calendarAvailable } from '../../shared/api/calendar-available.js';
 import { reportsAvailableForModules } from '../../shared/api/reports-available.js';
 import type { NavModuleDef, NavTabDef } from './nav-registry.types.js';
 
@@ -97,6 +98,25 @@ export function accessTab(module: AccessModule, permission?: Permission): NavTab
     },
   ];
 }
+
+/** Дескриптор раздела «Календарь» для единого реестра навигации (#470). */
+export const CALENDAR_NAV_MODULE: NavModuleDef = {
+  id: 'calendar',
+  page: 'calendar',
+  to: '/calendar',
+  label: ui.nav.calendar,
+  icon: CalendarDays,
+  enabled: calendarAvailable,
+  tabs: [
+    {
+      id: 'resources',
+      label: ui.calendar.tabs.resources,
+      search: { tab: 'resources' },
+      isActive: (s) => (s.get('tab') ?? 'resources') === 'resources',
+    },
+    ...accessTab('calendar'),
+  ],
+};
 
 /**
  * Работает ли текущая страница с осью контура на всю ширину рамы (`axisFull`).

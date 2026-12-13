@@ -35,6 +35,7 @@ const COUNTS: Record<CustomFieldModule, number> = {
   project: 3,
   node: 1,
   registry: 0,
+  resource: 0,
   employee: 4,
   company: 1,
 };

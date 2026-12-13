@@ -1,0 +1,151 @@
+import {
+  DEFAULT_CALENDAR_TIMEZONE,
+  type Resource,
+  type ResourceBooking,
+  type ResourceType,
+} from '@nodus/contracts';
+
+import {
+  assignLanes,
+  clipBar,
+  type TimelineBar,
+} from '../../../shared/ui/timeline/timeline-bars.js';
+import type { Timeline } from '../../../shared/ui/timeline/timeline-scale.js';
+
+/** Полоса бронирования на диаграмме Ганта ресурсов. */
+export interface ResourceRowBar {
+  booking: ResourceBooking;
+  bar: TimelineBar;
+  lane: number;
+  startDate: string;
+  endDate: string | null;
+  startTime: string;
+  endTime: string | null;
+}
+
+/** Строка ресурса внутри группы типа на диаграмме Ганта. */
+export interface ResourceTimelineRow {
+  resource: Resource;
+  type: ResourceType;
+  bars: ResourceRowBar[];
+  laneCount: number;
+}
+
+/** Сворачиваемая группа строк по типу ресурса. */
+export interface ResourceTimelineGroup {
+  type: ResourceType;
+  rows: ResourceTimelineRow[];
+}
+
+/** Кэш форматтера даты/времени в часовом поясе компании (`Europe/Minsk`). */
+const minskFmt = new Intl.DateTimeFormat('en-CA', {
+  timeZone: DEFAULT_CALENDAR_TIMEZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+/** Разбирает UTC ISO datetime в локальные `YYYY-MM-DD` и `HH:MM` в поясе `Europe/Minsk`. */
+export function isoToMinskParts(iso: string): { date: string; time: string } {
+  const parts = new Map<string, string>();
+  for (const p of minskFmt.formatToParts(new Date(iso))) {
+    if (p.type !== 'literal') parts.set(p.type, p.value);
+  }
+  return {
+    date: `${parts.get('year')}-${parts.get('month')}-${parts.get('day')}`,
+    time: `${parts.get('hour')}:${parts.get('minute')}`,
+  };
+}
+
+/** Собирает UTC ISO datetime из локальной даты `YYYY-MM-DD` и времени `HH:MM` в `Europe/Minsk` (UTC+3). */
+export function minskDateTimeToIso(date: string, time: string): string {
+  return new Date(`${date}T${time}:00+03:00`).toISOString();
+}
+
+/**
+ * Раскладывает типы, ресурсы и бронирования по группам и дорожкам Ганта (#470):
+ * - учитывает `quantity > 1` (дорожки по `slotIndex` либо жадная раскладка `assignLanes`);
+ * - для бессрочных выдач (`endsAt === null`) тянет полосу с затухающим краем;
+ * - фильтрует по выбранному типу и пресетам (`my_bookings` / `my_trips`).
+ */
+export function buildResourceTimelineGroups(input: {
+  types: readonly ResourceType[];
+  resources: readonly Resource[];
+  bookings: readonly ResourceBooking[];
+  timeline: Timeline;
+  today: string;
+  selectedTypeId: string | null;
+}): ResourceTimelineGroup[] {
+  const bookingsByResource = new Map<string, ResourceBooking[]>();
+  for (const booking of input.bookings) {
+    if (booking.status === 'cancelled' || booking.status === 'rejected') continue;
+    const list = bookingsByResource.get(booking.resourceId);
+    if (list) list.push(booking);
+    else bookingsByResource.set(booking.resourceId, [booking]);
+  }
+
+  const types = input.selectedTypeId
+    ? input.types.filter((t) => t.id === input.selectedTypeId)
+    : input.types;
+
+  const groups: ResourceTimelineGroup[] = [];
+  for (const type of types) {
+    const typeResources = input.resources
+      .filter((r) => r.typeId === type.id)
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'ru'));
+
+    const rows: ResourceTimelineRow[] = typeResources.map((resource) => {
+      const rawBookings = bookingsByResource.get(resource.id) ?? [];
+      const clipped: Omit<ResourceRowBar, 'lane'>[] = [];
+      for (const booking of rawBookings) {
+        const start = isoToMinskParts(booking.startsAt);
+        // Полуоткрытый интервал `[startsAt, endsAt)`: если конец ровно в 00:00 следующего дня, считаем предыдущий день.
+        let endDate: string | null = null;
+        let endTime: string | null = null;
+        if (booking.endsAt !== null) {
+          const endMs = Date.parse(booking.endsAt);
+          const adjustedEnd = isoToMinskParts(new Date(endMs - 1).toISOString());
+          const exactEnd = isoToMinskParts(booking.endsAt);
+          endDate = adjustedEnd.date < start.date ? start.date : adjustedEnd.date;
+          endTime = exactEnd.date === start.date ? exactEnd.time : '20:00';
+        }
+        const bar = clipBar({ startDate: start.date, endDate }, input.timeline, input.today, {
+          extendOpenToWindowEnd: booking.endsAt === null,
+        });
+        if (!bar) continue;
+        clipped.push({
+          booking,
+          bar,
+          startDate: start.date,
+          endDate,
+          startTime: start.time,
+          endTime,
+        });
+      }
+
+      if (resource.quantity > 1) {
+        const bars: ResourceRowBar[] = clipped.map((item) => ({
+          ...item,
+          lane: Math.min(resource.quantity - 1, Math.max(0, item.booking.slotIndex)),
+        }));
+        const maxLane = bars.reduce((acc, item) => Math.max(acc, item.lane), 0);
+        return { resource, type, bars, laneCount: Math.max(1, maxLane + 1) };
+      }
+
+      const { lanes, laneCount } = assignLanes(clipped.map((item) => item.bar));
+      const bars: ResourceRowBar[] = clipped.map((item, idx) => ({
+        ...item,
+        lane: lanes[idx] ?? 0,
+      }));
+      return { resource, type, bars, laneCount };
+    });
+
+    if (rows.length > 0 || input.selectedTypeId === type.id) {
+      groups.push({ type, rows });
+    }
+  }
+  return groups;
+}

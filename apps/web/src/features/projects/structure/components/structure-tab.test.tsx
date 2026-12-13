@@ -185,6 +185,7 @@ function nodeDefinition(id: string, name: string): CustomFieldDefinition {
       projectTypeIds: [],
       nodeKindIds: KINDS.map((k) => k.id),
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: false,
     },
     sortOrder: 0,

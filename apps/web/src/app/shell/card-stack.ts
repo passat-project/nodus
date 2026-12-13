@@ -26,7 +26,8 @@ export type CardKind =
   | 'counterparty'
   | 'messenger'
   | 'process-type'
-  | 'project-type';
+  | 'project-type'
+  | 'booking';
 
 export interface CardRef {
   kind: CardKind;
@@ -46,6 +47,7 @@ const KINDS: readonly string[] = [
   // окном настроек.
   'process-type',
   'project-type',
+  'booking',
 ];
 
 /** «task:<id>» — компактная форма в URL. */

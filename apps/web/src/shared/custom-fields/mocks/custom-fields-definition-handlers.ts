@@ -54,7 +54,11 @@ export const definitionHandlers = [
     const targetId = String(params.targetId);
     // Порядок проверок как у сервера (#646): вид цели (400) → глобальная
     // переменная (422) → существование/архив цели (404/422).
-    if (!['process-type', 'project-type', 'node-kind'].includes(kind)) {
+    if (
+      !['process-type', 'project-type', 'node-kind', 'registry-kind', 'resource-type'].includes(
+        kind,
+      )
+    ) {
       return error(ErrorCode.VALIDATION_FAILED, 'Unknown binding kind', 400);
     }
     if (definition.isCompany) {
@@ -68,26 +72,38 @@ export const definitionHandlers = [
         },
       );
     }
-    const state = bindingTargetState(kind, targetId);
-    if (state === 'missing') {
-      // Сервер не раскрывает чужие справочники: неизвестная цель — 404.
-      return error(ErrorCode.NOT_FOUND, 'Binding target not found', 404, {
-        targetKind: kind,
-        targetId,
-      });
+    if (kind === 'resource-type' && definition.type === 'counter') {
+      return error(
+        ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
+        'Counter is not supported on resource types',
+        422,
+      );
     }
-    if (state === 'archived') {
-      return error(ErrorCode.CUSTOM_FIELD_BINDING_INVALID, 'Target is archived', 422, {
-        targetKind: kind,
-        targetId,
-      });
+    if (kind !== 'registry-kind' && kind !== 'resource-type') {
+      const state = bindingTargetState(kind, targetId);
+      if (state === 'missing') {
+        return error(ErrorCode.NOT_FOUND, 'Binding target not found', 404, {
+          targetKind: kind,
+          targetId,
+        });
+      }
+      if (state === 'archived') {
+        return error(ErrorCode.CUSTOM_FIELD_BINDING_INVALID, 'Target is archived', 422, {
+          targetKind: kind,
+          targetId,
+        });
+      }
     }
     const list =
       kind === 'process-type'
         ? definition.bindings.processTypeIds
         : kind === 'project-type'
           ? definition.bindings.projectTypeIds
-          : definition.bindings.nodeKindIds;
+          : kind === 'registry-kind'
+            ? definition.bindings.registryIds
+            : kind === 'resource-type'
+              ? definition.bindings.resourceTypeIds
+              : definition.bindings.nodeKindIds;
     if (!list.includes(targetId)) list.push(targetId);
     definition.updatedAt = new Date().toISOString();
     return HttpResponse.json(dto(definition));
@@ -99,7 +115,11 @@ export const definitionHandlers = [
     if (!definition) return error(ErrorCode.NOT_FOUND, 'Field not found', 404);
     const kind = String(params.kind);
     const targetId = String(params.targetId);
-    if (!['process-type', 'project-type', 'node-kind'].includes(kind)) {
+    if (
+      !['process-type', 'project-type', 'node-kind', 'registry-kind', 'resource-type'].includes(
+        kind,
+      )
+    ) {
       return error(ErrorCode.VALIDATION_FAILED, 'Unknown binding kind', 400);
     }
     if (definition.isCompany) {
@@ -109,11 +129,17 @@ export const definitionHandlers = [
       definition.bindings.processTypeIds = definition.bindings.processTypeIds.filter(
         (id) => id !== targetId,
       );
-      // Снятие привязки к типу снимает слот из формы создания маршрута
-      // (#646): иначе required-слот нельзя заполнить (not_in_type).
       removeUnboundSlot(kind, targetId, definition.id, definition.bindings.processTypeIds);
     } else if (kind === 'project-type') {
       definition.bindings.projectTypeIds = definition.bindings.projectTypeIds.filter(
+        (id) => id !== targetId,
+      );
+    } else if (kind === 'registry-kind') {
+      definition.bindings.registryIds = definition.bindings.registryIds.filter(
+        (id) => id !== targetId,
+      );
+    } else if (kind === 'resource-type') {
+      definition.bindings.resourceTypeIds = definition.bindings.resourceTypeIds.filter(
         (id) => id !== targetId,
       );
     } else {

@@ -36,6 +36,7 @@ function definition(id: string, number: number, name: string): CustomFieldDefini
       projectTypeIds: [],
       nodeKindIds: [],
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: false,
     },
     sortOrder: number,

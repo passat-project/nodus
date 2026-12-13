@@ -42,6 +42,8 @@ export const API_MOCK_DOMAINS = [
   'kb',
   // Платформа отчётов и BI-дашбордов (#1466): дерево, шаблоны, конструктор, экспорт.
   'reports',
+  // Календарь и ресурсы компании (#470): типы ресурсов, каталог и диаграмма Ганта броней.
+  'calendar',
 ] as const;
 
 export type ApiMockDomain = (typeof API_MOCK_DOMAINS)[number];

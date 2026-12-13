@@ -79,6 +79,7 @@ function makeListDef(): CustomFieldDefinition {
       projectTypeIds: [],
       nodeKindIds: [K1],
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: false,
     },
     sortOrder: 0,

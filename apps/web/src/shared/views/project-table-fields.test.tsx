@@ -35,6 +35,7 @@ function definition(extra: Partial<CustomFieldDefinition> = {}): CustomFieldDefi
       projectTypeIds: [PROJECT_TYPE],
       nodeKindIds: [],
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: false,
     },
     sortOrder: 0,
@@ -175,6 +176,7 @@ describe('makeProjectTableFields: атрибутные колонки (#632, Р9
         projectTypeIds: [],
         nodeKindIds: ['44000000-0000-4000-8000-000000000001'],
         registryIds: [],
+        resourceTypeIds: [],
         employeeCard: false,
       },
     });

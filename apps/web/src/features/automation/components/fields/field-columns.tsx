@@ -11,6 +11,8 @@ import { useNodeKinds } from '../../../../shared/api/node-kinds.js';
 import { useProjectTypes } from '../../../../shared/api/projects-list.js';
 import { useDictionaryItems } from '../../../../shared/dictionaries/queries.js';
 import { useRegistries } from '../../../../shared/registries/api/registries-api.js';
+import { useResourceTypes } from '../../../../shared/calendar/calendar-api.js';
+import { calendarAvailable } from '../../../../shared/api/calendar-available.js';
 import { useProcessTypes } from '../../api/automation-api.js';
 import { CustomFieldTypeIcon } from '../../../../shared/custom-fields/field-type-icon.js';
 import { CompanyValueEditor } from './field-company-value-editor.js';
@@ -115,6 +117,10 @@ function UsageCell({ definition }: { definition: CustomFieldDefinition }) {
     includeArchived: true,
     enabled: definition.bindings.registryIds.length > 0,
   });
+  const { data: resourceTypes } = useResourceTypes({
+    includeArchived: true,
+    enabled: calendarAvailable() && definition.bindings.resourceTypeIds.length > 0,
+  });
 
   if (definition.isCompany) {
     return (
@@ -163,6 +169,14 @@ function UsageCell({ definition }: { definition: CustomFieldDefinition }) {
       .filter((name): name is string => Boolean(name));
     parts.push(
       `${ui.customFields.moduleNames.registry} · ${names.length > 0 ? names.join(', ') : bindings.registryIds.length}`,
+    );
+  }
+  if (bindings.resourceTypeIds.length > 0) {
+    const names = bindings.resourceTypeIds
+      .map((id) => (resourceTypes ?? []).find((type) => type.id === id)?.name)
+      .filter((name): name is string => Boolean(name));
+    parts.push(
+      `${ui.customFields.moduleNames.resource} · ${names.length > 0 ? names.join(', ') : bindings.resourceTypeIds.length}`,
     );
   }
   // «Карточка сотрудника» (#814) — место без цели: значение у каждого своё,
@@ -246,6 +260,7 @@ export function fieldColumns(
             definition.bindings.projectTypeIds.length +
             definition.bindings.nodeKindIds.length +
             definition.bindings.registryIds.length +
+            definition.bindings.resourceTypeIds.length +
             (definition.bindings.employeeCard ? 1 : 0),
     },
     {
@@ -312,6 +327,7 @@ export const FIELD_MODULES: Array<CustomFieldModule | 'all'> = [
   'project',
   'node',
   'registry',
+  'resource',
   'employee',
   'company',
 ];

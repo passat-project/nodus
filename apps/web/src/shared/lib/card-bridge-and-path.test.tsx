@@ -28,6 +28,7 @@ const LINK_DEF: CustomFieldDefinition = {
     projectTypeIds: [],
     nodeKindIds: [],
     registryIds: [],
+    resourceTypeIds: [],
     employeeCard: false,
   },
   sortOrder: 0,

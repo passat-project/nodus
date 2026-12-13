@@ -45,6 +45,7 @@ function def(
       projectTypeIds: extra.projectTypeIds ?? [],
       nodeKindIds: extra.nodeKindIds ?? [],
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: extra.employeeCard ?? false,
     },
     sortOrder: seq,

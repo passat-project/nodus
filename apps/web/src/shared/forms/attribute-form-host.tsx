@@ -56,15 +56,21 @@ export function useAttributeHost(
   title: string,
   definitions: readonly CustomFieldDefinition[],
   systemInfo: ((key: string) => AttributeSystemInfo) | undefined,
-  formulaHostKind: FormulaHostKind,
+  formulaHostKind: FormulaHostKind | null,
   fixedTop: ReactNode,
   readOnly: boolean,
   /** Ошибка сохранения — строка под листом; окно не закрывается. */
   error: string | null | undefined,
   onCreateField: (() => void) | undefined,
-  options?: { allowProjectStructure?: boolean; folderTree?: ProjectFolderTree | null },
+  options?: {
+    allowProjectStructure?: boolean;
+    folderTree?: ProjectFolderTree | null;
+    /** Разрешены ли формулы в настройках слота (для `resource_type` — `false`, #470). */
+    allowFormulas?: boolean;
+  },
 ): FormBuilderHost<AttributeExtra> {
   const allowStructure = options?.allowProjectStructure === true;
+  const allowFormulas = options?.allowFormulas !== false && formulaHostKind !== null;
   const folderTree = options?.folderTree ?? null;
   return useMemo(() => {
     const byId = new Map(definitions.map((definition) => [definition.id, definition]));
@@ -148,7 +154,7 @@ export function useAttributeHost(
           <AttributeFieldSettings
             field={field}
             definition={byId.get(fieldIdOfAttributeKey(field.key) ?? '')}
-            hostKind={formulaHostKind}
+            hostKind={allowFormulas ? formulaHostKind : null}
             ownDefinitions={definitions}
             readOnly={readOnly}
             onState={(state) => patch({ extra: { state } })}
@@ -207,6 +213,7 @@ export function useAttributeHost(
     onCreateField,
     title,
     allowStructure,
+    allowFormulas,
     folderTree,
   ]);
 }
@@ -243,7 +250,7 @@ function AttributeFieldSettings({
 }: {
   field: BuilderField<AttributeExtra>;
   definition: CustomFieldDefinition | undefined;
-  hostKind: FormulaHostKind;
+  hostKind: FormulaHostKind | null;
   ownDefinitions: readonly CustomFieldDefinition[];
   readOnly: boolean;
   onState: (state: FieldFormState) => void;
@@ -266,7 +273,7 @@ function AttributeFieldSettings({
         />
         <p className="text-xs text-muted-foreground">{ui.nodeKinds.form.stateHint}</p>
       </div>
-      {definition ? (
+      {definition && hostKind !== null ? (
         <PanelField label={ui.formulas.typeFormula.field} hint={ui.formulas.typeFormula.hint}>
           <TypeFormulaControl
             hostKind={hostKind}

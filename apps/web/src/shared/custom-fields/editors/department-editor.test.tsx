@@ -34,6 +34,7 @@ const DEF: CustomFieldDefinition = {
     projectTypeIds: [],
     nodeKindIds: [],
     registryIds: [],
+    resourceTypeIds: [],
     employeeCard: false,
   },
   dictionary: null,

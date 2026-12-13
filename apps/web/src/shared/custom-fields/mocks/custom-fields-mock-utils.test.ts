@@ -34,6 +34,7 @@ function definition(id: string, extra: Partial<CustomFieldDefinition> = {}): Cus
       projectTypeIds: [],
       nodeKindIds: [],
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: false,
     },
     sortOrder: 0,

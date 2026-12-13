@@ -18,6 +18,7 @@ import { pushNodeKindKeys } from './node-kinds-invalidation.js';
 import { pushProjectKeys } from './project-invalidation.js';
 import { pushRegistryKeys } from './registry-invalidation.js';
 import { pushReportKeys } from './report-invalidation.js';
+import { pushResourceKeys } from './resources-invalidation.js';
 import { pushTaskKeys } from './task-invalidation.js';
 import { pushWorkflowKeys } from './workflow-invalidation.js';
 
@@ -91,6 +92,8 @@ export function dispatchDomainInvalidation(
   } else if (pushHomeKeys(batcher, envelope.type)) {
     return;
   } else if (pushReportKeys(batcher, envelope.type, payload)) {
+    return;
+  } else if (pushResourceKeys(batcher, envelope.type, payload)) {
     return;
   } else {
     pushWorkflowKeys(batcher, queryClient, envelope.type, payload);

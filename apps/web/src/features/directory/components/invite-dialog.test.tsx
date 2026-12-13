@@ -110,6 +110,7 @@ function employeeField(id: string, name: string, requiredOnInvite: boolean): Cus
       projectTypeIds: [],
       nodeKindIds: [],
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: true,
     },
     requiredOnInvite,

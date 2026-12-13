@@ -32,6 +32,7 @@ function definition(number: number, name: string): CustomFieldDefinition {
       projectTypeIds: [],
       nodeKindIds: [],
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: false,
     },
     sortOrder: number,

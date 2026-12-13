@@ -27,6 +27,7 @@ function definition(partial: Partial<CustomFieldDefinition>): CustomFieldDefinit
       projectTypeIds: [],
       nodeKindIds: [],
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: false,
     },
     sortOrder: 0,
@@ -72,6 +73,7 @@ describe('«Карточка сотрудника» (#814, #815): тело со�
         projectTypeIds: [],
         nodeKindIds: [],
         registryIds: [],
+        resourceTypeIds: [],
         employeeCard: true,
       },
     });
@@ -87,6 +89,7 @@ describe('«Карточка сотрудника» (#814, #815): тело со�
         projectTypeIds: [],
         nodeKindIds: [],
         registryIds: [],
+        resourceTypeIds: [],
         employeeCard: true,
       },
     });

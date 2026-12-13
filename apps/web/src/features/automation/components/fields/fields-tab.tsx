@@ -43,6 +43,8 @@ function matchesFieldModule(
       return nodeKindIds.length > 0;
     case 'registry':
       return definition.bindings.registryIds.length > 0;
+    case 'resource':
+      return definition.bindings.resourceTypeIds.length > 0;
     case 'employee':
       return definition.bindings.employeeCard;
   }

@@ -31,6 +31,7 @@ function attribute(extra: Partial<CustomFieldDefinition> = {}): CustomFieldDefin
       projectTypeIds: [],
       nodeKindIds: [],
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: false,
     },
     processCategories: ['task'],
@@ -65,6 +66,7 @@ describe('makeTaskCardFields (#403, #1426)', () => {
         projectTypeIds: [],
         nodeKindIds: [],
         registryIds: [],
+        resourceTypeIds: [],
         employeeCard: false,
       },
     });

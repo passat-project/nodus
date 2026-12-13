@@ -1,0 +1,143 @@
+import { Lock } from 'lucide-react';
+import { ui, type CustomFieldDefinition, type ResourceBooking } from '@nodus/contracts';
+import { NodeLabel } from '@nodus/ui/components/node-label';
+
+import { CustomFieldValueView, refsById } from '../../../../shared/custom-fields/value-view.js';
+import { openCardViaBridge } from '../../../../shared/lib/card-bridge.js';
+import { formatDateTimeShort } from '../../../../shared/lib/format.js';
+import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
+
+/** Тело карточки бронирования: реквизиты, комментарий, связанный ресурс и атрибуты. */
+export function BookingCardDetails({
+  booking,
+  definitions,
+}: {
+  booking: ResourceBooking;
+  definitions: readonly CustomFieldDefinition[];
+}) {
+  const t = ui.calendar.bookingCard;
+  const defById = new Map(definitions.map((d) => [d.id, d]));
+  const cfEntries = Object.entries(booking.customFields);
+  const refs = refsById(booking.customFieldRefs);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-6">
+      <div className="flex flex-col gap-1">
+        <h2 className="text-lg font-semibold text-foreground">
+          {booking.detailsHidden
+            ? ui.calendar.resources.hiddenBarTitle
+            : (booking.title ?? t.title)}
+        </h2>
+        {booking.detailsHidden ? (
+          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Lock className="size-3.5" />
+            <span>{t.hiddenPlaceholder}</span>
+          </p>
+        ) : null}
+      </div>
+
+      <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
+        <div className="flex flex-col gap-1">
+          <dt className="text-xs text-muted-foreground">{t.fieldResource}</dt>
+          <dd className="font-medium text-foreground">{booking.resourceName}</dd>
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <dt className="text-xs text-muted-foreground">{t.fieldPeriod}</dt>
+          <dd className="font-mono text-xs tabular-nums text-foreground">
+            {formatDateTimeShort(booking.startsAt)}
+            {' — '}
+            {booking.endsAt
+              ? formatDateTimeShort(booking.endsAt)
+              : ui.calendar.resources.openEndedBadge}
+          </dd>
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <dt className="text-xs text-muted-foreground">{t.fieldHolder}</dt>
+          <dd className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openCardViaBridge({ kind: 'employee', id: booking.holder.id })}
+              className="flex items-center gap-2 rounded-md text-left hover:underline"
+            >
+              <PersonAvatar
+                name={booking.holder.displayName}
+                avatarUrl={booking.holder.avatarUrl}
+                className="size-5"
+              />
+              <span>{booking.holder.displayName}</span>
+            </button>
+          </dd>
+        </div>
+
+        {booking.linkedChildBooking ? (
+          <div className="flex flex-col gap-1">
+            <dt className="text-xs text-muted-foreground">{t.fieldLinkedChild}</dt>
+            <dd className="font-medium text-foreground">
+              {booking.linkedChildBooking.resourceName}
+            </dd>
+          </div>
+        ) : null}
+
+        {booking.linkedParentBooking ? (
+          <div className="flex flex-col gap-1">
+            <dt className="text-xs text-muted-foreground">{t.fieldLinkedParent}</dt>
+            <dd>
+              <button
+                type="button"
+                onClick={() =>
+                  openCardViaBridge({ kind: 'booking', id: booking.linkedParentBooking!.id })
+                }
+                className="font-medium text-primary hover:underline"
+              >
+                {booking.linkedParentBooking.resourceName}
+              </button>
+            </dd>
+          </div>
+        ) : null}
+
+        {booking.returnedAt ? (
+          <div className="flex flex-col gap-1">
+            <dt className="text-xs text-muted-foreground">{t.fieldReturnedAt}</dt>
+            <dd className="font-mono text-xs tabular-nums">
+              {formatDateTimeShort(booking.returnedAt)}
+            </dd>
+          </div>
+        ) : null}
+      </dl>
+
+      {!booking.detailsHidden && booking.comment ? (
+        <div className="flex flex-col gap-1">
+          <NodeLabel label={t.fieldComment} />
+          <p className="whitespace-pre-wrap text-sm text-foreground">{booking.comment}</p>
+        </div>
+      ) : null}
+
+      {booking.decisionReason ? (
+        <div className="flex flex-col gap-1">
+          <NodeLabel label={t.fieldDecisionReason} />
+          <p className="text-sm text-foreground">{booking.decisionReason}</p>
+        </div>
+      ) : null}
+
+      {!booking.detailsHidden && cfEntries.length > 0 ? (
+        <div className="flex flex-col gap-2.5">
+          <NodeLabel label={ui.calendar.bookingDialog.attributesSection} />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {cfEntries.map(([fieldId, value]) => {
+              const def = defById.get(fieldId);
+              if (!def) return null;
+              return (
+                <div key={fieldId} className="flex flex-col gap-0.5 text-sm">
+                  <span className="text-xs text-muted-foreground">{def.name}</span>
+                  <CustomFieldValueView definition={def} value={value} refs={refs} />
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

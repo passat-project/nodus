@@ -37,6 +37,7 @@ export const usageHandlers = [
         employee: demoUserCards.filter((card) => card.customFields[definition.id] !== undefined)
           .length,
         registryRow: 0,
+        resourceBooking: 0,
       },
       forms: formsUsingField(definition.id),
       workflows: workflowsUsingField(definition.id),
@@ -54,6 +55,7 @@ export const usageHandlers = [
           .filter((kind): kind is NonNullable<typeof kind> => kind !== undefined)
           .map((kind) => ({ id: kind.id, name: kind.name })),
         registries: [],
+        resourceTypes: [],
         employeeCard: definition.bindings.employeeCard,
       },
       companyValue: definition.isCompany && definition.companyValue !== null,

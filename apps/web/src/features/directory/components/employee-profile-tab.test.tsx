@@ -75,6 +75,7 @@ const employeeField = (id: string, name: string): CustomFieldDefinition => ({
     projectTypeIds: [],
     nodeKindIds: [],
     registryIds: [],
+    resourceTypeIds: [],
     employeeCard: true,
   },
   sortOrder: 0,

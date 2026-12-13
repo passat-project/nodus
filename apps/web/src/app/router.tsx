@@ -41,6 +41,7 @@ const TasksPage = pageLoader(PAGE_IMPORTS.tasks);
 const LettersPage = pageLoader(PAGE_IMPORTS.letters);
 const CounterpartiesPage = pageLoader(PAGE_IMPORTS.crm);
 const ProjectsPage = pageLoader(PAGE_IMPORTS.projects);
+const CalendarPage = pageLoader(PAGE_IMPORTS.calendar);
 const ChatPage = pageLoader(PAGE_IMPORTS.chat);
 const CompanyPage = pageLoader(PAGE_IMPORTS.company);
 const ReportsPage = pageLoader(PAGE_IMPORTS.reports);
@@ -337,6 +338,12 @@ function createDevUiRoute() {
 const devUiEnabled = import.meta.env.DEV || import.meta.env.VITE_SANDBOX_DEV_UI === '1';
 const devUiRoute = devUiEnabled ? createDevUiRoute() : null;
 
+const calendarRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: '/calendar',
+  component: CalendarPage,
+});
+
 const routeTree = rootRoute.addChildren([
   loginRoute,
   inviteAcceptRoute,
@@ -349,6 +356,7 @@ const routeTree = rootRoute.addChildren([
     lettersRoute,
     crmRoute,
     projectsRoute,
+    calendarRoute,
     chatRoute,
     chatConversationRoute,
     companyRoute.addChildren([

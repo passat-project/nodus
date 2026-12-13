@@ -29,6 +29,7 @@ function definition(extra: Partial<CustomFieldDefinition> = {}) {
       projectTypeIds: [],
       nodeKindIds: [],
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: false,
     },
     sortOrder: 0,
@@ -45,6 +46,7 @@ const boundTask = definition({
     projectTypeIds: [],
     nodeKindIds: [],
     registryIds: [],
+    resourceTypeIds: [],
     employeeCard: false,
   },
 });
@@ -55,6 +57,7 @@ const boundProject = definition({
     projectTypeIds: [TYPE_PROJECT],
     nodeKindIds: [],
     registryIds: [],
+    resourceTypeIds: [],
     employeeCard: false,
   },
 });
@@ -65,6 +68,7 @@ const boundNode = definition({
     projectTypeIds: [],
     nodeKindIds: [KIND_NODE],
     registryIds: [],
+    resourceTypeIds: [],
     employeeCard: false,
   },
 });
@@ -76,6 +80,7 @@ const company = definition({
     projectTypeIds: [TYPE_PROJECT],
     nodeKindIds: [KIND_NODE],
     registryIds: [],
+    resourceTypeIds: [],
     employeeCard: false,
   },
 });

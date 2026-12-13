@@ -171,6 +171,7 @@ export function draftOf(
       projectTypeIds: [...definition.bindings.projectTypeIds],
       nodeKindIds: [...definition.bindings.nodeKindIds],
       registryIds: [...definition.bindings.registryIds],
+      resourceTypeIds: [],
       employeeCard: definition.bindings.employeeCard,
     },
     bindingFormulas: definition.type === 'counter' ? {} : { ...(definition.bindingFormulas ?? {}) },

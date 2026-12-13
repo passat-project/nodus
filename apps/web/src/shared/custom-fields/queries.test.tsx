@@ -30,6 +30,7 @@ const FIELD: CustomFieldDefinition = {
     projectTypeIds: [],
     nodeKindIds: [],
     registryIds: [],
+    resourceTypeIds: [],
     employeeCard: false,
   },
   sortOrder: 0,
