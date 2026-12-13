@@ -122,12 +122,69 @@ function tryReorderInRow(
 }
 
 /**
+ * Выполняет горизонтальный сдвиг `active` на `targetX` в пределах его текущего ряда `active.y`:
+ * - если `(targetX, active.y)` свободен — сразу переезжает туда (скольжение в узких коридорах);
+ * - если пересекает соседа в том же ряду по направлению `stepDirX` — переставляет через `splice-insert`.
+ */
+function tryMoveInSameRow(
+  currentLayout: readonly GridRect[],
+  active: GridRect,
+  others: readonly GridRect[],
+  targetX: number,
+  stepDirX: number,
+  cols: number,
+): GridRect[] | null {
+  if (targetX === active.x) return null;
+  const rowProposed: GridRect = { ...active, x: targetX, y: active.y };
+  if (fitsWithoutOverlap(rowProposed, others, cols)) {
+    return currentLayout.map((item) => (item.i === active.i ? rowProposed : item));
+  }
+  const sameRow = others.filter((item) => item.y === active.y && rectsOverlap(rowProposed, item));
+  if (sameRow.length === 0) return null;
+
+  const directional =
+    stepDirX === 0
+      ? sameRow
+      : sameRow.filter((item) => (stepDirX > 0 ? item.x > active.x : item.x < active.x));
+  if (directional.length === 0) return null;
+
+  const target = [...directional].sort(
+    (a, b) => overlapX(rowProposed, b) - overlapX(rowProposed, a),
+  )[0]!;
+  const thresholdX = Math.min(Math.ceil(Math.min(active.w, target.w) / 2), 2);
+  if (overlapX(rowProposed, target) < thresholdX) return null;
+
+  return tryReorderInRow(currentLayout, active, target, cols);
+}
+
+/**
+ * Разрешает столкновение `proposed` с блоком `item` по канону `react-grid-layout`:
+ * если выше `proposed` хватает свободного места (карточка уже прошла мимо высокого блока вниз),
+ * блок перепрыгивает НАД `proposed`; иначе мягко сдвигается вниз под `proposed`.
+ */
+function resolveVerticalCollision(
+  item: GridRect,
+  proposed: GridRect,
+  allExcept: readonly GridRect[],
+  cols: number,
+): GridRect {
+  const aboveY = proposed.y - item.h;
+  if (aboveY >= 0) {
+    const aboveCandidate: GridRect = { ...item, y: aboveY };
+    if (fitsWithoutOverlap(aboveCandidate, [...allExcept, proposed], cols)) {
+      return aboveCandidate;
+    }
+  }
+  return { ...item, y: proposed.y + proposed.h };
+}
+
+/**
  * Ставит перетаскиваемую карточку `activeId` в дискретную целую ячейку `(cellX, cellY)`:
- * - вызывается ТОЛЬКО при смене целой ячейки (после `snapCellWithHysteresis`), поэтому вибрации
- *   при мелком движении исключены математически;
- * - в свободной/узкой зоне ставит карточку точно в `(cellX, cellY)` с `pinnedId`, без залипания;
- * - в одном горизонтальном ряду сдвигает соседей по направлению `stepDirX` через `splice-insert`;
- * - между рядами предпочитает 1-к-1 SWAP равных карточек либо мягко выталкивает перекрытые вниз.
+ * - вызывается ТОЛЬКО при смене целой ячейки (после `snapCellWithHysteresis`), исключая вибрации;
+ * - в свободной зоне и узких коридорах скользит по `cellX` даже при отклонении руки по `Y` на ±1;
+ * - в одном ряду сдвигает соседей по направлению `stepDirX` через `splice-insert`;
+ * - при проходе под высокий блок перебрасывает его выше `active` (как в `react-grid-layout`),
+ *   сохраняя верхние пустые ячейки при отпускании.
  */
 export function placeDraggedItem(
   currentLayout: readonly GridRect[],
@@ -135,7 +192,7 @@ export function placeDraggedItem(
   cellX: number,
   cellY: number,
   stepDirX: number,
-  stepDirY: number,
+  _stepDirY: number,
   cols = GRID_COLS,
 ): GridRect[] {
   const active = currentLayout.find((item) => item.i === activeId);
@@ -157,41 +214,30 @@ export function placeDraggedItem(
 
   const collisions = others.filter((item) => rectsOverlap(proposed, item));
 
-  // 2. Горизонтальный ход в пределах своего ряда: двигаем только соседа в направлении stepDirX.
+  // 2. Горизонтальный ход в пределах своего ряда: скольжение или splice-insert с соседом.
   if (targetY === active.y) {
-    const sameRow = collisions.filter((item) => item.y === active.y);
-    if (sameRow.length > 0) {
-      const directional =
-        stepDirX === 0
-          ? sameRow
-          : sameRow.filter((item) => (stepDirX > 0 ? item.x > active.x : item.x < active.x));
-      if (directional.length === 0) return currentLayout as GridRect[];
-
-      const target = [...directional].sort(
-        (a, b) => overlapX(proposed, b) - overlapX(proposed, a),
-      )[0]!;
-      const thresholdX = Math.min(Math.ceil(Math.min(active.w, target.w) / 2), 2);
-      if (overlapX(proposed, target) < thresholdX) return currentLayout as GridRect[];
-
-      const reordered = tryReorderInRow(currentLayout, active, target, cols);
-      return reordered ?? (currentLayout as GridRect[]);
-    }
+    const sameRowMoved = tryMoveInSameRow(currentLayout, active, others, targetX, stepDirX, cols);
+    if (sameRowMoved) return sameRowMoved;
+    if (collisions.some((item) => item.y === active.y)) return currentLayout as GridRect[];
   }
 
-  // 3. Переход между рядами (или наезд сбоку на высокий блок): проверяем порог перекрытия.
+  // 3. Переход между рядами (или наезд сбоку на высокий блок).
   const primary = [...collisions].sort(
     (a, b) => overlapArea(proposed, b) - overlapArea(proposed, a),
   )[0];
   if (!primary) return currentLayout as GridRect[];
 
-  // При первом входе из другого ряда требуем перекрытия минимум на половину меньшей высоты
-  // (защита от случайного дрожания руки вниз на 1 строку при горизонтальном перетаскивании).
+  // Защита от случайного смещения руки на 1 строку вверх/вниз при ведении вдоль узкого коридора:
+  // вертикальный пробой блокируется, но горизонтальный сдвиг вдоль текущего ряда выполняется!
   if (targetY !== active.y && primary.y !== active.y) {
     const thresholdY = Math.min(Math.ceil(Math.min(active.h, primary.h) / 2), 2);
-    if (overlapY(proposed, primary) < thresholdY) return currentLayout as GridRect[];
+    if (overlapY(proposed, primary) < thresholdY) {
+      const slid = tryMoveInSameRow(currentLayout, active, others, targetX, stepDirX, cols);
+      return slid ?? (currentLayout as GridRect[]);
+    }
   }
 
-  // Если карточка равна по размеру единственному перекрытому блоку — чистый 1-к-1 SWAP.
+  // Чистый 1-к-1 SWAP двух карточек одинакового размера в разных рядах.
   if (
     collisions.length === 1 &&
     primary.w === active.w &&
@@ -202,11 +248,20 @@ export function placeDraggedItem(
     if (swapped && !layoutsEqual(swapped, currentLayout)) return swapped;
   }
 
-  // Общий случай (например, маленькая карточка едет вниз через большую):
-  // фиксируем active в (targetX, targetY) и мягко раскладываем остальные через compactVertical.
+  // Общий случай: ставим active в proposed, пересечённые блоки перебрасываем выше (если влезли) или ниже.
+  const nonColliding = others.filter((item) => !rectsOverlap(proposed, item));
+  const placedAbove: GridRect[] = [];
   const pushed = currentLayout.map((item) => {
     if (item.i === activeId) return proposed;
-    return rectsOverlap(proposed, item) ? { ...item, y: proposed.y + proposed.h } : item;
+    if (!rectsOverlap(proposed, item)) return item;
+    const resolved = resolveVerticalCollision(
+      item,
+      proposed,
+      [...nonColliding, ...placedAbove],
+      cols,
+    );
+    if (resolved.y < proposed.y) placedAbove.push(resolved);
+    return resolved;
   });
   return compactVertical(pushed, activeId, cols);
 }

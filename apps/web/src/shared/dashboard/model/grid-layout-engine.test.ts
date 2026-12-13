@@ -144,6 +144,49 @@ describe('grid-layout-engine + placeDraggedItem', () => {
     expect(state.layout.find((item) => item.i === 'a')).toMatchObject({ x: 0, y: 10 });
   });
 
+  it('сценарий скриншотов Главной: «Входящие письма» под «Задачи по статусам» скользит по коридору 6..9 и не улетает вверх при отпускании', () => {
+    const homeGrid: GridRect[] = [
+      { i: 'kpi-1', x: 0, y: 0, w: 3, h: 3 },
+      { i: 'kpi-2', x: 3, y: 0, w: 3, h: 3 },
+      { i: 'kpi-3', x: 6, y: 0, w: 3, h: 3 },
+      { i: 'inbox', x: 9, y: 0, w: 3, h: 3 },
+      { i: 'labor', x: 0, y: 3, w: 8, h: 7 },
+      { i: 'statuses', x: 8, y: 3, w: 4, h: 7 },
+      { i: 'news', x: 0, y: 10, w: 6, h: 7 },
+      { i: 'overtime', x: 6, y: 10, w: 6, h: 7 },
+    ];
+
+    // 1. Тянем «Входящие письма» (9,0) вниз до y=10 под «Задачи по статусам».
+    let state = { layout: homeGrid, cellX: 9, cellY: 0 };
+    for (let y = 0; y <= 10.2; y += 0.25) {
+      const next = simulateDragFrame(state, 'inbox', 9, y);
+      state = { layout: next.layout, cellX: next.cellX, cellY: next.cellY };
+    }
+    expect(state.layout.find((item) => item.i === 'statuses')).toMatchObject({ x: 8, y: 3 });
+    expect(state.layout.find((item) => item.i === 'inbox')).toMatchObject({ x: 9, y: 10 });
+
+    // 2. В коридорчике x=6..9, y=10..13 двигаем влево-вправо с отклонением руки на ±0.7 строки (cellY=11 и 9):
+    // фантом обязан свободно скользить на каждую колонку 8, 7, 6, 7, 8, 9 без залипания!
+    for (const [tx, ty] of [
+      [8, 10.75],
+      [7, 10.75],
+      [6, 10.75],
+      [7, 9.25],
+      [8, 9.25],
+      [9, 9.25],
+    ] as const) {
+      const next = simulateDragFrame(state, 'inbox', tx, ty);
+      state = { layout: next.layout, cellX: next.cellX, cellY: next.cellY };
+      expect(state.layout.find((item) => item.i === 'inbox')).toMatchObject({ x: tx, y: 10 });
+    }
+
+    // 3. Отпускаем на (9, 10) — финальный compactVertical НЕ телепортирует «Входящие письма» на y=0!
+    const committed = compactVertical(state.layout);
+    expect(committed.find((item) => item.i === 'inbox')).toMatchObject({ x: 9, y: 10 });
+    expect(committed.find((item) => item.i === 'statuses')).toMatchObject({ x: 8, y: 3 });
+    expect(committed.find((item) => item.i === 'overtime')).toMatchObject({ x: 6, y: 13 });
+  });
+
   it('разноширинные блоки (8 и 4) при плавном ведении туда-обратно не осциллируют в обе стороны', () => {
     const row: GridRect[] = [
       { i: 'wide', x: 0, y: 0, w: 8, h: 7 },

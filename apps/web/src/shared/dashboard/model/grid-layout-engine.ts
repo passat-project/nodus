@@ -71,7 +71,9 @@ export function layoutsEqual(a: readonly GridRect[], b: readonly GridRect[]): bo
 }
 
 /**
- * Плотно прижимает виджеты вверх, не допуская пересечений.
+ * Физически прижимает виджеты вверх (как в react-grid-layout): каждый виджет поднимается
+ * пошагово от своего текущего `y` до ближайшего препятствия сверху и НЕ телепортируется
+ * сквозь стоящие выше блоки в верхние пустые ячейки. При коллизии сдвигается вниз за блок.
  * Опциональный `pinnedId` фиксирует перетаскиваемый виджет на целевой координате.
  */
 export function compactVertical(
@@ -91,12 +93,24 @@ export function compactVertical(
   for (const item of sortByTopLeft(items)) {
     if (item.i === pinnedId) continue;
     const clampedX = clamp(item.x, 0, Math.max(0, cols - item.w));
-    let y = 0;
+    let y = Math.max(0, item.y);
     let candidate: GridRect = { ...item, x: clampedX, y };
-    while (!fitsWithoutOverlap(candidate, placed, cols)) {
-      const blocker = placed.find((other) => rectsOverlap(candidate, other));
-      y = blocker ? blocker.y + blocker.h : y + 1;
-      candidate = { ...item, x: clampedX, y };
+
+    // 1. Тянем вверх от текущего y до ближайшего препятствия (без перескока сквозь блоки выше).
+    if (fitsWithoutOverlap(candidate, placed, cols)) {
+      while (y > 0) {
+        const above: GridRect = { ...item, x: clampedX, y: y - 1 };
+        if (!fitsWithoutOverlap(above, placed, cols)) break;
+        y -= 1;
+        candidate = above;
+      }
+    } else {
+      // 2. При коллизии (например, с pinned) сдвигаем вниз за блокирующий виджет.
+      while (!fitsWithoutOverlap(candidate, placed, cols)) {
+        const blocker = placed.find((other) => rectsOverlap(candidate, other));
+        y = blocker ? blocker.y + blocker.h : y + 1;
+        candidate = { ...item, x: clampedX, y };
+      }
     }
     placed.push(candidate);
   }
