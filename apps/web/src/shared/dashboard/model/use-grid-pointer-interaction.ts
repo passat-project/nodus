@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { stepDragLayout, type DragSwapLock } from './grid-drag-step.js';
+import { placeDraggedItem, snapCellWithHysteresis } from './grid-drag-step.js';
 import {
   compactVertical,
   GRID_COLS,
@@ -27,10 +27,11 @@ export interface DragSession {
   readonly scrollParent: HTMLElement | null;
   readonly originRect: GridRect;
   readonly originLayout: readonly GridRect[];
-  /** Текущая принятая раскладка сетки: каждый шаг строится инкрементально без откатов к origin. */
+  /** Текущая принятая раскладка сетки: обновляется только при смене целой ячейки. */
   readonly currentLayout: readonly GridRect[];
-  /** Направленный гистерезис последнего обмена местами для защиты от ping-pong. */
-  readonly swapLock: DragSwapLock | null;
+  /** Последняя принятая целая колонка/строка (Шмитт-триггер против вибрации). */
+  readonly lastCellX: number;
+  readonly lastCellY: number;
   readonly initialLeft: number;
   readonly initialTop: number;
   readonly initialWidth: number;
@@ -80,7 +81,7 @@ function measureGridSteps(gridEl: HTMLDivElement | null): { colStep: number; row
 
 /**
  * Хук управления Pointer Events для 12-колоночной CSS Grid сетки (#1201, #1466):
- * инкрементальное перетаскивание 1-в-1 под курсором с направленным гистерезисом и ресайз за грани.
+ * детерминированное перетаскивание по целым ячейкам (Шмитт-триггер) и ресайз за грани.
  */
 export function useGridPointerInteraction(
   gridRef: React.RefObject<HTMLDivElement | null>,
@@ -150,7 +151,8 @@ export function useGridPointerInteraction(
         originRect,
         originLayout: baseLayout,
         currentLayout: baseLayout,
-        swapLock: null,
+        lastCellX: originRect.x,
+        lastCellY: originRect.y,
         initialLeft: itemBox.left - gridBox.left,
         initialTop: itemBox.top - gridBox.top,
         initialWidth: itemBox.width,
@@ -211,28 +213,42 @@ export function useGridPointerInteraction(
 
         const targetX = currentDrag.originRect.x + dx / currentDrag.colStep;
         const targetY = currentDrag.originRect.y + dy / currentDrag.rowStep;
-
-        const step = stepDragLayout(
-          currentDrag.currentLayout,
-          currentDrag.id,
-          targetX,
-          targetY,
-          GRID_COLS,
-          currentDrag.swapLock,
+        const maxX = Math.max(0, GRID_COLS - currentDrag.originRect.w);
+        const maxBottom = currentDrag.currentLayout.reduce(
+          (max, item) => (item.i === currentDrag.id ? max : Math.max(max, item.y + item.h)),
+          0,
         );
-        const nextLayout = step.changed ? step.layout : currentDrag.currentLayout;
+        const nextCellX = snapCellWithHysteresis(targetX, currentDrag.lastCellX, 0, maxX);
+        const nextCellY = snapCellWithHysteresis(targetY, currentDrag.lastCellY, 0, maxBottom);
+        const cellChanged =
+          nextCellX !== currentDrag.lastCellX || nextCellY !== currentDrag.lastCellY;
+
+        let nextLayout = currentDrag.currentLayout;
+        if (cellChanged) {
+          nextLayout = placeDraggedItem(
+            currentDrag.currentLayout,
+            currentDrag.id,
+            nextCellX,
+            nextCellY,
+            Math.sign(nextCellX - currentDrag.lastCellX),
+            Math.sign(nextCellY - currentDrag.lastCellY),
+            GRID_COLS,
+          );
+        }
+
         const nextDrag: DragSession = {
           ...currentDrag,
           started: true,
           dx,
           dy,
           currentLayout: nextLayout,
-          swapLock: step.lock,
+          lastCellX: nextCellX,
+          lastCellY: nextCellY,
         };
         dragRef.current = nextDrag;
         setDrag(nextDrag);
 
-        if (step.changed || previewRef.current === null) {
+        if (previewRef.current === null || !layoutsEqual(nextLayout, previewRef.current)) {
           previewRef.current = nextLayout;
           setPreviewLayout(nextLayout);
         }

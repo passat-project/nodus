@@ -38,9 +38,8 @@ export {
 } from './model/dashboard-editor-templates.js';
 export {
   moveItemWithSwap,
-  stepDragLayout,
-  type DragStepResult,
-  type DragSwapLock,
+  placeDraggedItem,
+  snapCellWithHysteresis,
 } from './model/grid-drag-step.js';
 export {
   compactVertical,

@@ -43,6 +43,7 @@ export function DashboardGrid({
 }: DashboardGridProps) {
   const gridRef = useRef<HTMLDivElement | null>(null);
   const prevBoxesRef = useRef<Map<string, { left: number; top: number }>>(new Map());
+  const prevSignatureRef = useRef<string>('');
 
   const baseLayout: GridRect[] = useMemo(
     () =>
@@ -83,6 +84,11 @@ export function DashboardGrid({
     const reducedMotion =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const gridBox = gridEl.getBoundingClientRect();
+    const layoutChanged =
+      prevSignatureRef.current !== '' && prevSignatureRef.current !== layoutSignature;
+    prevSignatureRef.current = layoutSignature;
+
     const nodes = gridEl.querySelectorAll<HTMLElement>('[data-grid-item-id]');
     const nextBoxes = new Map<string, { left: number; top: number }>();
 
@@ -96,13 +102,23 @@ export function DashboardGrid({
         for (const anim of el.getAnimations()) anim.cancel();
       }
 
+      // Координаты считаются относительно контейнера сетки, а не viewport — поэтому скролл
+      // страницы никогда не вызывает ложную FLIP-анимацию («подпрыгивание всего дашборда»).
       const box = el.getBoundingClientRect();
-      nextBoxes.set(id, { left: box.left, top: box.top });
+      const relLeft = box.left - gridBox.left;
+      const relTop = box.top - gridBox.top;
+      nextBoxes.set(id, { left: relLeft, top: relTop });
 
       const prev = prevBoxesRef.current.get(id);
-      if (isEditing && prev && !reducedMotion && typeof el.animate === 'function') {
-        const dx = prev.left - box.left;
-        const dy = prev.top - box.top;
+      if (
+        isEditing &&
+        layoutChanged &&
+        prev &&
+        !reducedMotion &&
+        typeof el.animate === 'function'
+      ) {
+        const dx = prev.left - relLeft;
+        const dy = prev.top - relTop;
         if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
           el.animate(
             [

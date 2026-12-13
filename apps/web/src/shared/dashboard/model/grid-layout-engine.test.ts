@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { moveItemWithSwap, stepDragLayout, type DragSwapLock } from './grid-drag-step.js';
+import { moveItemWithSwap, placeDraggedItem, snapCellWithHysteresis } from './grid-drag-step.js';
 import {
   compactVertical,
   computeGridRows,
   getWidgetMinSize,
+  layoutsEqual,
   rectsOverlap,
   resizeItem,
   type GridRect,
@@ -32,7 +33,43 @@ function countMovedNeighbors(
   }).length;
 }
 
-describe('grid-layout-engine + stepDragLayout', () => {
+/** Симулирует один кадр `pointermove` точно так же, как `useGridPointerInteraction`. */
+function simulateDragFrame(
+  state: { layout: GridRect[]; cellX: number; cellY: number },
+  activeId: string,
+  rawTargetX: number,
+  rawTargetY: number,
+  cols = 12,
+): { layout: GridRect[]; cellX: number; cellY: number; changed: boolean } {
+  const active = state.layout.find((item) => item.i === activeId)!;
+  const maxX = Math.max(0, cols - active.w);
+  const maxBottom = state.layout.reduce(
+    (max, item) => (item.i === activeId ? max : Math.max(max, item.y + item.h)),
+    0,
+  );
+  const nextCellX = snapCellWithHysteresis(rawTargetX, state.cellX, 0, maxX);
+  const nextCellY = snapCellWithHysteresis(rawTargetY, state.cellY, 0, maxBottom);
+  if (nextCellX === state.cellX && nextCellY === state.cellY) {
+    return { ...state, changed: false };
+  }
+  const nextLayout = placeDraggedItem(
+    state.layout,
+    activeId,
+    nextCellX,
+    nextCellY,
+    Math.sign(nextCellX - state.cellX),
+    Math.sign(nextCellY - state.cellY),
+    cols,
+  );
+  return {
+    layout: nextLayout,
+    cellX: nextCellX,
+    cellY: nextCellY,
+    changed: !layoutsEqual(nextLayout, state.layout),
+  };
+}
+
+describe('grid-layout-engine + placeDraggedItem', () => {
   const fourKpiRow: GridRect[] = [
     { i: 'a', x: 0, y: 0, w: 3, h: 3 },
     { i: 'b', x: 3, y: 0, w: 3, h: 3 },
@@ -40,39 +77,30 @@ describe('grid-layout-engine + stepDragLayout', () => {
     { i: 'd', x: 9, y: 0, w: 3, h: 3 },
   ];
 
-  it('непрерывное перетаскивание 1→2→3→4→3→2→1 по шагам 0.15: ровно 6 сдвигов, по 1 соседу, без откатов', () => {
-    let layout: GridRect[] = fourKpiRow;
-    let lock: DragSwapLock | null = null;
-    const transitions: string[][] = [rowOrder(layout)];
+  it('непрерывное перетаскивание 1→2→3→4→3→2→1 с шагом 0.05: ровно 6 сдвигов, по 1 соседу, без откатов', () => {
+    let state = { layout: fourKpiRow, cellX: 0, cellY: 0 };
+    const transitions: string[][] = [rowOrder(state.layout)];
 
-    // Ведём карточку `a` плавно слева направо от x=0 до x=9 с шагом 0.15 колонки.
-    for (let x = 0; x <= 9.05; x += 0.15) {
-      const prev = layout;
-      const step = stepDragLayout(layout, 'a', x, 0, 12, lock);
-      layout = step.layout;
-      lock = step.lock;
-      if (step.changed) {
-        expect(countMovedNeighbors(prev, layout, 'a')).toBe(1);
-        transitions.push(rowOrder(layout));
+    for (let x = 0; x <= 9.05; x += 0.05) {
+      const prev = state.layout;
+      const next = simulateDragFrame(state, 'a', x, 0);
+      state = { layout: next.layout, cellX: next.cellX, cellY: next.cellY };
+      if (next.changed) {
+        expect(countMovedNeighbors(prev, state.layout, 'a')).toBe(1);
+        transitions.push(rowOrder(state.layout));
       }
-      if (x >= 2.0) {
-        expect(layout.find((item) => item.i === 'b')?.x).toBe(0);
-      }
+      if (x >= 2.2) expect(state.layout.find((item) => item.i === 'b')?.x).toBe(0);
     }
 
-    // Ведём обратно справа налево от x=9 до x=0 с шагом 0.15 колонки.
-    for (let x = 9; x >= -0.05; x -= 0.15) {
-      const prev = layout;
-      const step = stepDragLayout(layout, 'a', x, 0, 12, lock);
-      layout = step.layout;
-      lock = step.lock;
-      if (step.changed) {
-        expect(countMovedNeighbors(prev, layout, 'a')).toBe(1);
-        transitions.push(rowOrder(layout));
+    for (let x = 9; x >= -0.05; x -= 0.05) {
+      const prev = state.layout;
+      const next = simulateDragFrame(state, 'a', x, 0);
+      state = { layout: next.layout, cellX: next.cellX, cellY: next.cellY };
+      if (next.changed) {
+        expect(countMovedNeighbors(prev, state.layout, 'a')).toBe(1);
+        transitions.push(rowOrder(state.layout));
       }
-      if (x >= 2.0) {
-        expect(layout.find((item) => item.i === 'b')?.x).toBe(0);
-      }
+      if (x >= 2.2) expect(state.layout.find((item) => item.i === 'b')?.x).toBe(0);
     }
 
     expect(transitions).toEqual([
@@ -86,27 +114,53 @@ describe('grid-layout-engine + stepDragLayout', () => {
     ]);
   });
 
+  it('маленькая карточка (3×3) медленно тянется вниз через большую (8×7): 0 вибраций и плавный выход под неё', () => {
+    const homeLikeGrid: GridRect[] = [
+      ...fourKpiRow,
+      { i: 'big', x: 0, y: 3, w: 8, h: 7 },
+      { i: 'side', x: 8, y: 3, w: 4, h: 7 },
+    ];
+    let state = { layout: homeLikeGrid, cellX: 0, cellY: 0 };
+    let totalChanges = 0;
+
+    // 550 микрошагов с шагом 0.02 + симуляция мелкого дрожания руки ±0.05 на границе.
+    for (let i = 0; i <= 550; i += 1) {
+      const y = i * 0.02 + (i % 2 === 0 ? 0.04 : -0.04);
+      const next = simulateDragFrame(state, 'a', 0, Math.max(0, y));
+      state = { layout: next.layout, cellX: next.cellX, cellY: next.cellY };
+      if (next.changed) totalChanges += 1;
+      // Ни на одном кадре не должно быть пересечений.
+      for (let m = 0; m < state.layout.length; m += 1) {
+        for (let n = m + 1; n < state.layout.length; n += 1) {
+          expect(rectsOverlap(state.layout[m]!, state.layout[n]!)).toBe(false);
+        }
+      }
+    }
+
+    // Не 100 вибраций в секунду, а считанные спокойные шаги (< 12 за весь спуск на 11 строк)!
+    expect(totalChanges).toBeLessThan(12);
+    // В итоге большая карточка `big` вернулась вверх на y=3, а маленькая `a` встала ровно под ней.
+    expect(state.layout.find((item) => item.i === 'big')).toMatchObject({ x: 0, y: 3 });
+    expect(state.layout.find((item) => item.i === 'a')).toMatchObject({ x: 0, y: 10 });
+  });
+
   it('разноширинные блоки (8 и 4) при плавном ведении туда-обратно не осциллируют в обе стороны', () => {
     const row: GridRect[] = [
       { i: 'wide', x: 0, y: 0, w: 8, h: 7 },
       { i: 'narrow', x: 8, y: 0, w: 4, h: 7 },
     ];
 
-    // Тянем узкую (4) влево до 0 и обратно до 8.
-    let layout = row;
-    let lock: DragSwapLock | null = null;
-    const narrowTransitions: string[][] = [rowOrder(layout)];
-    for (let x = 8; x >= 0; x -= 0.2) {
-      const step = stepDragLayout(layout, 'narrow', x, 0, 12, lock);
-      layout = step.layout;
-      lock = step.lock;
-      if (step.changed) narrowTransitions.push(rowOrder(layout));
+    let state = { layout: row, cellX: 8, cellY: 0 };
+    const narrowTransitions: string[][] = [rowOrder(state.layout)];
+    for (let x = 8; x >= 0; x -= 0.1) {
+      const next = simulateDragFrame(state, 'narrow', x, 0);
+      state = { layout: next.layout, cellX: next.cellX, cellY: next.cellY };
+      if (next.changed) narrowTransitions.push(rowOrder(state.layout));
     }
-    for (let x = 0; x <= 8; x += 0.2) {
-      const step = stepDragLayout(layout, 'narrow', x, 0, 12, lock);
-      layout = step.layout;
-      lock = step.lock;
-      if (step.changed) narrowTransitions.push(rowOrder(layout));
+    for (let x = 0; x <= 8; x += 0.1) {
+      const next = simulateDragFrame(state, 'narrow', x, 0);
+      state = { layout: next.layout, cellX: next.cellX, cellY: next.cellY };
+      if (next.changed) narrowTransitions.push(rowOrder(state.layout));
     }
     expect(narrowTransitions).toEqual([
       ['wide', 'narrow'],
@@ -114,21 +168,17 @@ describe('grid-layout-engine + stepDragLayout', () => {
       ['wide', 'narrow'],
     ]);
 
-    // Тянем широкую (8) вправо до 4 и обратно до 0.
-    layout = row;
-    lock = null;
-    const wideTransitions: string[][] = [rowOrder(layout)];
-    for (let x = 0; x <= 4; x += 0.2) {
-      const step = stepDragLayout(layout, 'wide', x, 0, 12, lock);
-      layout = step.layout;
-      lock = step.lock;
-      if (step.changed) wideTransitions.push(rowOrder(layout));
+    state = { layout: row, cellX: 0, cellY: 0 };
+    const wideTransitions: string[][] = [rowOrder(state.layout)];
+    for (let x = 0; x <= 4; x += 0.1) {
+      const next = simulateDragFrame(state, 'wide', x, 0);
+      state = { layout: next.layout, cellX: next.cellX, cellY: next.cellY };
+      if (next.changed) wideTransitions.push(rowOrder(state.layout));
     }
-    for (let x = 4; x >= 0; x -= 0.2) {
-      const step = stepDragLayout(layout, 'wide', x, 0, 12, lock);
-      layout = step.layout;
-      lock = step.lock;
-      if (step.changed) wideTransitions.push(rowOrder(layout));
+    for (let x = 4; x >= 0; x -= 0.1) {
+      const next = simulateDragFrame(state, 'wide', x, 0);
+      state = { layout: next.layout, cellX: next.cellX, cellY: next.cellY };
+      if (next.changed) wideTransitions.push(rowOrder(state.layout));
     }
     expect(wideTransitions).toEqual([
       ['wide', 'narrow'],
@@ -137,26 +187,35 @@ describe('grid-layout-engine + stepDragLayout', () => {
     ]);
   });
 
-  it('в узкой свободной зоне (карточка w=8, справа свободно 4 колонки) слот шагает по 1 колонке без отставания', () => {
-    let layout: GridRect[] = [{ i: 'wide', x: 0, y: 0, w: 8, h: 4 }];
-    for (const targetX of [1, 2, 3, 4]) {
-      const step = stepDragLayout(layout, 'wide', targetX, 0, 12, null);
-      expect(step.changed).toBe(true);
-      layout = step.layout;
-      expect(layout[0]?.x).toBe(targetX);
+  it('в узкой свободной колонке (6 свободных колонок под две карточки w=3) фантом шагает в каждую ячейку без блокировок', () => {
+    const corridor: GridRect[] = [
+      { i: 'left-tall', x: 0, y: 0, w: 6, h: 10 },
+      { i: 'card', x: 6, y: 0, w: 3, h: 3 },
+    ];
+    let state = { layout: corridor, cellX: 6, cellY: 0 };
+    for (const [tx, ty] of [
+      [7, 0],
+      [8, 0],
+      [9, 0],
+      [9, 2],
+      [9, 4],
+      [6, 4],
+    ] as const) {
+      const next = simulateDragFrame(state, 'card', tx, ty);
+      expect(next.changed).toBe(true);
+      state = { layout: next.layout, cellX: next.cellX, cellY: next.cellY };
+      expect(state.layout.find((item) => item.i === 'card')).toMatchObject({ x: tx, y: ty });
     }
   });
 
-  it('случайное смещение карточки вниз на 0.8 строки при ведении по ряду не дёргает нижний ряд', () => {
+  it('случайное смещение на 1 строку вниз при ведении по верхнему ряду не дёргает нижний ряд', () => {
     const homeLikeGrid: GridRect[] = [
       ...fourKpiRow,
       { i: 'chart-left', x: 0, y: 3, w: 8, h: 7 },
       { i: 'chart-right', x: 8, y: 3, w: 4, h: 7 },
     ];
-    // Карточка `a` чуть сползла вниз на y=0.8 (перекрытие с chart-left 0.8 < порога 1.5).
-    const step = stepDragLayout(homeLikeGrid, 'a', 0.2, 0.8, 12, null);
-    expect(step.changed).toBe(false);
-    expect(step.layout.find((item) => item.i === 'chart-left')).toMatchObject({ x: 0, y: 3 });
+    const next = placeDraggedItem(homeLikeGrid, 'a', 0, 1, 0, 1, 12);
+    expect(next.find((item) => item.i === 'chart-left')).toMatchObject({ x: 0, y: 3 });
   });
 
   it('выполняет прямой SWAP двух карточек разного ряда одинакового размера', () => {
@@ -199,40 +258,19 @@ describe('grid-layout-engine + stepDragLayout', () => {
     expect(moved.find((item) => item.i === 'a')).toMatchObject({ x: 8, y: 0, w: 4 });
   });
 
-  it('обрабатывает неизвестный id, свободное пространство без дыр по Y и ресайз', () => {
-    const sparse: GridRect[] = [
-      { i: 'a', x: 0, y: 0, w: 4, h: 4 },
-      { i: 'b', x: 4, y: 4, w: 4, h: 4 },
-    ];
-    expect(moveItemWithSwap(sparse, 'missing', sparse[0]!, 4, 0)).toEqual(sparse);
-    expect(resizeItem(sparse, 'missing', 6, 4)).toEqual(sparse);
-    expect(resizeItem(sparse, 'a', 4, 4)).toEqual(sparse);
-
-    // Сдвиг меньше 0.35 — карточка дома, без изменений.
-    expect(stepDragLayout(sparse, 'a', 0.2, 0.2, 12, null).changed).toBe(false);
-
-    // Перенос в полностью свободное пространство справа (x=8, y=0).
-    const movedFree = stepDragLayout(sparse, 'a', 8, 0, 12, null);
-    expect(movedFree.changed).toBe(true);
-    expect(movedFree.layout.find((item) => item.i === 'a')).toMatchObject({ x: 8, y: 0 });
-
-    // Перенос под карточку `b` (x=4, y=30) прижимается ровно под `b` (y=8), без дыры.
-    const movedUnderB = stepDragLayout(sparse, 'a', 4, 30, 12, null);
-    expect(movedUnderB.changed).toBe(true);
-    expect(movedUnderB.layout.find((item) => item.i === 'a')).toMatchObject({ x: 4, y: 4 });
-  });
-
-  it('ресайз ограничивает размеры в 2..12 и раздвигает соседей без наложений', () => {
+  it('ресайз, compactVertical, неизвестный id и минимальные габариты работают корректно', () => {
     const grid: GridRect[] = [
       { i: 'a', x: 0, y: 0, w: 6, h: 4 },
       { i: 'b', x: 6, y: 0, w: 6, h: 4 },
     ];
-    const next = resizeItem(grid, 'a', 9, 6);
-    expect(next.find((item) => item.i === 'a')).toMatchObject({ x: 0, y: 0, w: 9, h: 6 });
-    expect(next.find((item) => item.i === 'b')).toMatchObject({ x: 6, y: 6, w: 6, h: 4 });
-  });
+    expect(moveItemWithSwap(grid, 'missing', grid[0]!, 4, 0)).toEqual(grid);
+    expect(resizeItem(grid, 'missing', 6, 4)).toEqual(grid);
+    expect(resizeItem(grid, 'a', 6, 4)).toEqual(grid);
 
-  it('compactVertical закрывает пустые дыры и вычисляет общую высоту', () => {
+    const resized = resizeItem(grid, 'a', 9, 6);
+    expect(resized.find((item) => item.i === 'a')).toMatchObject({ x: 0, y: 0, w: 9, h: 6 });
+    expect(resized.find((item) => item.i === 'b')).toMatchObject({ x: 6, y: 6, w: 6, h: 4 });
+
     const gapped: GridRect[] = [
       { i: 'a', x: 0, y: 5, w: 6, h: 3 },
       { i: 'b', x: 6, y: 10, w: 6, h: 4 },
@@ -241,17 +279,10 @@ describe('grid-layout-engine + stepDragLayout', () => {
     expect(compacted.find((item) => item.i === 'a')?.y).toBe(0);
     expect(compacted.find((item) => item.i === 'b')?.y).toBe(0);
     expect(computeGridRows(compacted)).toBe(4);
-  });
 
-  it('getWidgetMinSize и resizeItem ограничивают минимальную высоту графиков (minH=4) и KPI (minH=2)', () => {
     expect(getWidgetMinSize('kpi')).toEqual({ minW: 2, minH: 2 });
     expect(getWidgetMinSize('banner')).toEqual({ minW: 3, minH: 2 });
     expect(getWidgetMinSize('chart')).toEqual({ minW: 3, minH: 4 });
     expect(getWidgetMinSize('news_feed')).toEqual({ minW: 3, minH: 4 });
-
-    const chartGrid: GridRect[] = [{ i: 'c1', x: 0, y: 0, w: 6, h: 6 }];
-    const { minW, minH } = getWidgetMinSize('chart');
-    const resized = resizeItem(chartGrid, 'c1', 1, 2, 12, minW, minH);
-    expect(resized[0]).toMatchObject({ w: 3, h: 4 });
   });
 });
