@@ -72,7 +72,7 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.STORAGE_ACCESS_KEY)(
         .contributors()
         .map((c) => c.storageUsageSource)
         .sort();
-      expect(sources).toEqual(['chat', 'correspondence', 'directory', 'kb', 'reports', 'views']);
+      expect(sources).toEqual(['chat', 'correspondence', 'directory', 'kb', 'report', 'views']);
     });
 
     it('RBAC: обычный сотрудник получает 403 на /admin/storage/*', async () => {
