@@ -19,6 +19,7 @@ import {
   DropdownMenuTrigger,
 } from '@nodus/ui/components/dropdown-menu';
 import { Input } from '@nodus/ui/components/input';
+import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { CardDataSplitter } from '../../../shared/ui/entity-card/card-data-splitter.js';
@@ -250,9 +251,7 @@ export function ReportTreePane(props: ReportTreePaneProps) {
           >
             {favoriteReports.length > 0 && (!q || onlyFavorites) ? (
               <section className="space-y-0.5">
-                <div className="px-2.5 pb-1 text-label-xs font-semibold tracking-[0.08em] uppercase text-muted-foreground">
-                  {ui.reports.tree.favoritesGroup}
-                </div>
+                <NodeLabel label={ui.reports.tree.favoritesGroup} className="mb-1 px-2" />
                 {favoriteReports.map((r) => (
                   <ReportTreeRow
                     key={`flat-${r.id}`}
@@ -266,7 +265,7 @@ export function ReportTreePane(props: ReportTreePaneProps) {
 
             <section className="flex min-h-0 flex-1 flex-col space-y-0.5">
               <ReportTreeRootDropZone
-                enabled={canCreateFolder || canCreateReport}
+                enabled={canCreateFolder || canCreateReport || Boolean(activeDragMeta)}
                 dragging={Boolean(activeDragMeta)}
               />
               <ReportTreeFolderBranch
@@ -285,16 +284,14 @@ export function ReportTreePane(props: ReportTreePaneProps) {
                 <ReportTreeRow key={r.id} report={r} actions={nodeActions} />
               ))}
               <ReportTreeBottomRootDropZone
-                enabled={canCreateFolder || canCreateReport}
+                enabled={canCreateFolder || canCreateReport || Boolean(activeDragMeta)}
                 dragging={Boolean(activeDragMeta)}
               />
             </section>
 
             {section === 'personal' && sharedWithMe.length > 0 ? (
               <section className="space-y-0.5 border-t border-border pt-3">
-                <div className="px-2.5 pb-1 text-label-xs font-semibold tracking-[0.08em] uppercase text-muted-foreground">
-                  {ui.reports.tree.sharedWithMeGroup}
-                </div>
+                <NodeLabel label={ui.reports.tree.sharedWithMeGroup} className="mb-1 px-2" />
                 {sharedWithMe.map((r) => (
                   <ReportTreeRow
                     key={`flat-${r.id}`}

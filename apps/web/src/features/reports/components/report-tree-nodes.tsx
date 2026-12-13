@@ -40,38 +40,29 @@ export interface ReportTreeRowProps {
   flatSection?: boolean;
 }
 
-/**
- * Строка одного отчёта в левом дереве (#1466, 1-в-1 с `KbTreeBranchView`):
- * - 100% площади подсвеченной строки кликабельно (`h-full` + `paddingLeft` внутри `<button>`);
- * - перетаскивание (`@dnd-kit`) по папкам и в корень;
- * - действия доступны по ПКМ (`ContextMenu`), без кнопки `...`, крадущей ширину названий.
- */
-export function ReportTreeRow({
+/** Внутреннее представление строки отчёта (без DnD-хуков, чтобы «Избранное» не конфликтовало по ID с деревом). */
+function ReportTreeRowView({
   report,
   actions,
   depth = 0,
   flatSection = false,
-}: ReportTreeRowProps) {
+  rowRef,
+  dragAttributes,
+  dragListeners,
+  isDragging = false,
+  isOver = false,
+}: ReportTreeRowProps & {
+  rowRef?: (el: HTMLDivElement | null) => void;
+  dragAttributes?: Record<string, unknown>;
+  dragListeners?: Record<string, unknown>;
+  isDragging?: boolean;
+  isOver?: boolean;
+}) {
   const Icon = WIDGET_ICON_MAP[report.icon] ?? WIDGET_ICON_MAP.chart;
   const isActive = report.id === actions.selectedReportId;
   // Слот под шеврон гарантирует, что иконка дочернего отчёта стоит строго правее иконки папки.
   const reserveSlot = !flatSection && (actions.hasAnyFolders || depth > 0);
   const padLeft = reserveSlot ? TREE_BASE_PAD_PX + depth * TREE_INDENT_PX : 10;
-  const dndEnabled = !flatSection && report.canEdit;
-  const {
-    attributes,
-    listeners,
-    setNodeRef: setDragRef,
-    isDragging,
-  } = useDraggable({ id: `report:${report.id}`, disabled: !dndEnabled });
-  const { setNodeRef: setDropRef, isOver } = useDroppable({
-    id: `report:${report.id}`,
-    disabled: flatSection,
-  });
-  const setRowRef = (el: HTMLDivElement | null) => {
-    setDragRef(el);
-    setDropRef(el);
-  };
 
   return (
     <ReportItemContextMenu
@@ -85,7 +76,7 @@ export function ReportTreeRow({
       onDeleteReport={actions.onDeleteReport}
     >
       <div
-        ref={setRowRef}
+        ref={rowRef}
         className={cn(
           'group flex h-9 items-center justify-between gap-1 rounded-lg pr-2 text-sm transition-colors',
           isActive
@@ -97,8 +88,8 @@ export function ReportTreeRow({
       >
         <button
           type="button"
-          {...attributes}
-          {...listeners}
+          {...dragAttributes}
+          {...dragListeners}
           style={{ paddingLeft: `${padLeft}px` }}
           onClick={() => actions.onSelectReport(report.id)}
           onMouseEnter={() => actions.onPrefetchReport?.(report.id)}
@@ -116,6 +107,47 @@ export function ReportTreeRow({
         ) : null}
       </div>
     </ReportItemContextMenu>
+  );
+}
+
+/** Обёртка с `@dnd-kit` только для узлов основного дерева (не для плоских секций «Избранное» / «Поделились со мной»). */
+function DraggableReportTreeRow(props: ReportTreeRowProps) {
+  const { report } = props;
+  const dndEnabled = report.canEdit;
+  const {
+    attributes,
+    listeners,
+    setNodeRef: setDragRef,
+    isDragging,
+  } = useDraggable({ id: `report:${report.id}`, disabled: !dndEnabled });
+  const { setNodeRef: setDropRef, isOver } = useDroppable({ id: `report:${report.id}` });
+  const setRowRef = (el: HTMLDivElement | null) => {
+    setDragRef(el);
+    setDropRef(el);
+  };
+  return (
+    <ReportTreeRowView
+      {...props}
+      rowRef={setRowRef}
+      dragAttributes={dndEnabled ? (attributes as unknown as Record<string, unknown>) : undefined}
+      dragListeners={dndEnabled ? (listeners as unknown as Record<string, unknown>) : undefined}
+      isDragging={isDragging}
+      isOver={isOver}
+    />
+  );
+}
+
+/**
+ * Строка одного отчёта в левом дереве (#1466, 1-в-1 с `KbTreeBranchView`):
+ * - 100% площади подсвеченной строки кликабельно (`h-full` + `paddingLeft` внутри `<button>`);
+ * - перетаскивание (`@dnd-kit`) активно только в основном дереве без коллизий с «Избранным»;
+ * - действия доступны по ПКМ (`ContextMenu`), без кнопки `...`, крадущей ширину названий.
+ */
+export function ReportTreeRow(props: ReportTreeRowProps) {
+  return props.flatSection ? (
+    <ReportTreeRowView {...props} />
+  ) : (
+    <DraggableReportTreeRow {...props} />
   );
 }
 
@@ -187,8 +219,8 @@ function ReportTreeFolderItem({
         >
           <button
             type="button"
-            {...attributes}
-            {...listeners}
+            {...(actions.canCreateFolder ? attributes : undefined)}
+            {...(actions.canCreateFolder ? listeners : undefined)}
             style={{ paddingLeft: `${padLeft}px` }}
             onClick={() => onToggleCollapse(folder.id)}
             title={folder.name}

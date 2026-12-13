@@ -18,6 +18,7 @@ export const reportsStrings = {
     createReport: 'Создать отчёт',
     createFolder: 'Новая папка',
     favoritesGroup: 'Избранное',
+    treeSection: 'Папки и отчёты',
     sharedWithMeGroup: 'Поделились со мной',
     rootGroup: 'Без папки',
     emptyShared: 'Общих отчётов пока нет',

@@ -6,6 +6,7 @@ import {
   type ReportSummary,
   type ReportTreeResponse,
 } from '@nodus/contracts';
+import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
 /** Фильтрует дерево отчётов по поиску и флагу «Только избранные». */
@@ -125,7 +126,10 @@ export function isFolderDescendant(
   return false;
 }
 
-/** Верхняя зона сброса в корень дерева (появляется при перетаскивании, 1-в-1 с `KbTreeRootDropZone`). */
+/**
+ * Постоянный заголовок «Папки и отчёты», одновременно работающий как зона сброса DnD в корень
+ * (1-в-1 с `KbTreeRootDropZone`): всегда занимает свою строку (`Δy = 0px`, дерево не прыгает вниз).
+ */
 export function ReportTreeRootDropZone({
   enabled,
   dragging,
@@ -135,20 +139,28 @@ export function ReportTreeRootDropZone({
 }) {
   const { setNodeRef, isOver } = useDroppable({
     id: REPORT_TREE_ROOT_DROP_ID,
-    disabled: !enabled || !dragging,
+    disabled: !enabled,
   });
-  if (!dragging) return null;
   return (
     <div
       ref={setNodeRef}
       className={cn(
-        'mb-1.5 flex items-center justify-between gap-2 rounded-lg border border-dashed border-border bg-muted/30 px-2.5 py-1.5 text-xs transition-colors',
-        isOver && 'border-primary bg-primary/12 font-medium text-primary ring-1 ring-primary/40',
+        'mb-1 flex h-7 items-center justify-between gap-2 rounded-lg border border-transparent px-2 transition-colors',
+        dragging && 'border-dashed border-border bg-muted/30',
+        isOver && 'border-primary bg-primary/12 text-primary ring-1 ring-primary/40',
       )}
     >
-      <span className={cn(isOver ? 'text-primary' : 'text-muted-foreground')}>
-        {ui.reports.tree.moveToRoot}
-      </span>
+      <NodeLabel label={ui.reports.tree.treeSection} className={cn(isOver && 'text-primary')} />
+      {dragging ? (
+        <span
+          className={cn(
+            'shrink-0 rounded px-1.5 py-0.5 text-[10px] leading-none font-medium transition-colors',
+            isOver ? 'bg-primary text-primary-foreground' : 'text-muted-foreground',
+          )}
+        >
+          {ui.reports.tree.moveToRoot}
+        </span>
+      ) : null}
     </div>
   );
 }
