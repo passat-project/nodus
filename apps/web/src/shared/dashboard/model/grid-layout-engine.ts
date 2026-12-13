@@ -29,7 +29,7 @@ export function getWidgetMinSize(kind: DashboardWidgetKind): { minW: number; min
 }
 
 /** Ограничивает число интервалом `[min, max]`. */
-function clamp(value: number, min: number, max: number): number {
+export function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
@@ -39,15 +39,8 @@ export function rectsOverlap(a: GridRect, b: GridRect): boolean {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 }
 
-/** Возвращает площадь пересечения двух прямоугольников в ячейках сетки. */
-function overlapArea(a: GridRect, b: GridRect): number {
-  const ox = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
-  const oy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
-  return ox * oy;
-}
-
 /** Проверяет, свободен ли прямоугольник `candidate` от пересечений со списком `others`. */
-function fitsWithoutOverlap(
+export function fitsWithoutOverlap(
   candidate: GridRect,
   others: readonly GridRect[],
   cols: number,
@@ -59,6 +52,22 @@ function fitsWithoutOverlap(
 /** Сортирует прямоугольники сверху вниз, слева направо для стабильного уплотнения. */
 function sortByTopLeft(items: readonly GridRect[]): GridRect[] {
   return [...items].sort((a, b) => a.y - b.y || a.x - b.x || a.i.localeCompare(b.i));
+}
+
+/** Проверяет, совпадают ли координаты всех виджетов в двух раскладках. */
+export function layoutsEqual(a: readonly GridRect[], b: readonly GridRect[]): boolean {
+  if (a.length !== b.length) return false;
+  const byId = new Map(b.map((item) => [item.i, item]));
+  return a.every((item) => {
+    const other = byId.get(item.i);
+    return (
+      other !== undefined &&
+      other.x === item.x &&
+      other.y === item.y &&
+      other.w === item.w &&
+      other.h === item.h
+    );
+  });
 }
 
 /**
@@ -93,179 +102,6 @@ export function compactVertical(
   }
   const byId = new Map(placed.map((item) => [item.i, item]));
   return items.map((orig) => byId.get(orig.i) ?? orig);
-}
-
-/**
- * Плавно переставляет (splice-insert) перетаскиваемую карточку `active` на позицию `hovered`
- * внутри одного горизонтального ряда: промежуточные карточки сдвигаются на 1 слот по порядку
- * (`[A, B, C, D]` → тянем `A` на `C` → `[B, C, A, D]`, без хаотичного перескока `C` на место `A`).
- */
-function trySwapInRowByPointer(
-  items: readonly GridRect[],
-  active: GridRect,
-  hovered: GridRect,
-  pointerCol: number,
-  cols: number,
-): GridRect[] | null {
-  if (hovered.y !== active.y) return null;
-  const entryMargin = Math.min(hovered.w * 0.18, 0.75);
-  const movingRight = hovered.x > active.x;
-  if (movingRight && pointerCol < hovered.x + entryMargin) return null;
-  if (!movingRight && pointerCol > hovered.x + hovered.w - entryMargin) return null;
-
-  const rowItems = items.filter((item) => item.y === active.y).sort((a, b) => a.x - b.x);
-  const totalW = rowItems.reduce((sum, item) => sum + item.w, 0);
-  if (totalW > cols) return null;
-  const activeIdx = rowItems.findIndex((item) => item.i === active.i);
-  const hoveredIdx = rowItems.findIndex((item) => item.i === hovered.i);
-  if (activeIdx === -1 || hoveredIdx === -1) return null;
-
-  const minX = rowItems[0]!.x;
-  const maxEnd = Math.max(...rowItems.map((item) => item.x + item.w));
-  const isContiguous = maxEnd - minX === totalW;
-
-  // Если между блоками в ряду есть явные пустые колонки — сохраняем их через прямой swap.
-  if (!isContiguous) {
-    return tryDirectSwap(items, active, active, hovered, cols);
-  }
-
-  // Плотный ряд: вырезаем `active` и вставляем в индекс `hovered`, сдвигая промежуточные на 1 слот.
-  const nextRow = [...rowItems];
-  nextRow.splice(activeIdx, 1);
-  nextRow.splice(hoveredIdx, 0, active);
-
-  let cursorX = minX;
-  const packedRow: GridRect[] = [];
-  for (const item of nextRow) {
-    packedRow.push({ ...item, x: cursorX, y: active.y });
-    cursorX += item.w;
-  }
-  if (cursorX > cols) return null;
-
-  const rowIds = new Set(packedRow.map((item) => item.i));
-  const outside = items.filter((item) => !rowIds.has(item.i));
-  for (const item of packedRow) {
-    if (!fitsWithoutOverlap(item, outside, cols)) return null;
-  }
-  const byId = new Map(packedRow.map((item) => [item.i, item]));
-  return items.map((orig) => byId.get(orig.i) ?? orig);
-}
-
-/** Пытается выполнить прямой 1-к-1 обмен местами (SWAP) между `active` и `target`. */
-function tryDirectSwap(
-  items: readonly GridRect[],
-  active: GridRect,
-  origin: GridRect,
-  target: GridRect,
-  cols: number,
-): GridRect[] | null {
-  const others = items.filter((item) => item.i !== active.i && item.i !== target.i);
-  const swappedActive: GridRect = {
-    ...active,
-    x: clamp(target.x, 0, Math.max(0, cols - active.w)),
-    y: target.y,
-  };
-  const swappedTarget: GridRect = {
-    ...target,
-    x: clamp(origin.x, 0, Math.max(0, cols - target.w)),
-    y: origin.y,
-  };
-  if (
-    !rectsOverlap(swappedActive, swappedTarget) &&
-    fitsWithoutOverlap(swappedActive, others, cols) &&
-    fitsWithoutOverlap(swappedTarget, others, cols)
-  ) {
-    return items.map((item) => {
-      if (item.i === active.i) return swappedActive;
-      if (item.i === target.i) return swappedTarget;
-      return item;
-    });
-  }
-  return null;
-}
-
-/**
- * Вычисляет новую раскладку сетки при перетаскивании виджета `activeId`
- * поверх фиксированного `originLayout` (SWAP в ряду, SWAP между рядами или уплотнение).
- */
-export function moveItemWithSwap(
-  originLayout: readonly GridRect[],
-  activeId: string,
-  origin: GridRect,
-  rawTargetX: number,
-  rawTargetY: number,
-  cols = GRID_COLS,
-  pointerCol?: number,
-  pointerRow?: number,
-): GridRect[] {
-  const active = originLayout.find((item) => item.i === activeId);
-  if (!active) return [...originLayout];
-  const pCol = pointerCol ?? rawTargetX + active.w / 2;
-  const pRow = pointerRow ?? rawTargetY + active.h / 2;
-
-  const hovered = originLayout.find(
-    (item) =>
-      item.i !== activeId &&
-      pCol >= item.x &&
-      pCol <= item.x + item.w &&
-      pRow >= item.y &&
-      pRow <= item.y + item.h,
-  );
-  if (hovered) {
-    const rowSwapped = trySwapInRowByPointer(originLayout, active, hovered, pCol, cols);
-    if (rowSwapped) return rowSwapped;
-    if (hovered.y === active.y) return [...originLayout];
-    const swapped = tryDirectSwap(originLayout, active, origin, hovered, cols);
-    if (swapped) return swapped;
-    const proposed: GridRect = {
-      ...active,
-      x: clamp(Math.round(rawTargetX), 0, Math.max(0, cols - active.w)),
-      y: hovered.y,
-    };
-    const pushed = originLayout.map((item) => {
-      if (item.i === activeId) return proposed;
-      return rectsOverlap(proposed, item) ? { ...item, y: proposed.y + proposed.h } : item;
-    });
-    return compactVertical(pushed, activeId, cols);
-  }
-
-  if (
-    pCol >= origin.x &&
-    pCol <= origin.x + origin.w &&
-    pRow >= origin.y &&
-    pRow <= origin.y + origin.h
-  ) {
-    return [...originLayout];
-  }
-
-  const x = clamp(Math.round(rawTargetX), 0, Math.max(0, cols - active.w));
-  const y = Math.max(0, Math.round(rawTargetY));
-  if (x === active.x && y === active.y) return [...originLayout];
-
-  const proposed: GridRect = { ...active, x, y };
-  const others = originLayout.filter((item) => item.i !== activeId);
-  const collisions = others.filter((other) => rectsOverlap(proposed, other));
-  if (collisions.length === 0) {
-    return compactVertical(
-      originLayout.map((item) => (item.i === activeId ? proposed : item)),
-      activeId,
-      cols,
-    );
-  }
-
-  const primaryTarget = [...collisions].sort(
-    (a, b) => overlapArea(proposed, b) - overlapArea(proposed, a),
-  )[0];
-  if (primaryTarget) {
-    const swapped = tryDirectSwap(originLayout, active, origin, primaryTarget, cols);
-    if (swapped) return swapped;
-  }
-
-  const pushed = originLayout.map((item) => {
-    if (item.i === activeId) return proposed;
-    return rectsOverlap(proposed, item) ? { ...item, y: proposed.y + proposed.h } : item;
-  });
-  return compactVertical(pushed, activeId, cols);
 }
 
 /** Вычисляет новую раскладку сетки при изменении размеров виджета `activeId`. */

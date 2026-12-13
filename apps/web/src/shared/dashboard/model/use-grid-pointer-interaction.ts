@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { stepDragLayout, type DragSwapLock } from './grid-drag-step.js';
 import {
   compactVertical,
   GRID_COLS,
-  moveItemWithSwap,
+  layoutsEqual,
   resizeItem,
   type GridRect,
 } from './grid-layout-engine.js';
@@ -16,6 +17,7 @@ const DRAG_THRESHOLD_PX = 4;
 
 export type ResizeAxis = 'e' | 's' | 'se';
 
+/** Состояние активной сессии перетаскивания виджета поверх текущей раскладки сетки. */
 export interface DragSession {
   readonly id: string;
   readonly pointerId: number;
@@ -25,6 +27,10 @@ export interface DragSession {
   readonly scrollParent: HTMLElement | null;
   readonly originRect: GridRect;
   readonly originLayout: readonly GridRect[];
+  /** Текущая принятая раскладка сетки: каждый шаг строится инкрементально без откатов к origin. */
+  readonly currentLayout: readonly GridRect[];
+  /** Направленный гистерезис последнего обмена местами для защиты от ping-pong. */
+  readonly swapLock: DragSwapLock | null;
   readonly initialLeft: number;
   readonly initialTop: number;
   readonly initialWidth: number;
@@ -38,6 +44,7 @@ export interface DragSession {
   readonly dy: number;
 }
 
+/** Состояние активной сессии изменения размеров виджета. */
 export interface ResizeSession {
   readonly id: string;
   readonly axis: ResizeAxis;
@@ -61,9 +68,21 @@ function findScrollParent(el: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
+/** Вычисляет шаг одной колонки и одной строки текущей сетки в пикселях (без padding). */
+function measureGridSteps(gridEl: HTMLDivElement | null): { colStep: number; rowStep: number } {
+  let contentWidth = gridEl?.clientWidth ?? 1200;
+  if (gridEl) {
+    const style = window.getComputedStyle(gridEl);
+    contentWidth -=
+      (Number.parseFloat(style.paddingLeft) || 0) + (Number.parseFloat(style.paddingRight) || 0);
+  }
+  const colWidth = (Math.max(contentWidth, 240) - GRID_GAP_PX * (GRID_COLS - 1)) / GRID_COLS;
+  return { colStep: colWidth + GRID_GAP_PX, rowStep: ROW_HEIGHT_PX + GRID_GAP_PX };
+}
+
 /**
  * Хук управления Pointer Events для 12-колоночной CSS Grid сетки (#1201, #1466):
- * перетаскивание 1-в-1 под курсором со swap-обменом карточек и ресайз за грани/уголок.
+ * инкрементальное перетаскивание 1-в-1 под курсором с направленным гистерезисом и ресайз за грани.
  */
 export function useGridPointerInteraction(
   gridRef: React.RefObject<HTMLDivElement | null>,
@@ -104,20 +123,7 @@ export function useGridPointerInteraction(
     }
   }, [isEditing]);
 
-  /** Вычисляет шаг одной колонки и одной строки текущей сетки в пикселях (без padding). */
-  const measureSteps = useCallback(() => {
-    const gridEl = gridRef.current;
-    let contentWidth = gridEl?.clientWidth ?? 1200;
-    if (gridEl) {
-      const style = window.getComputedStyle(gridEl);
-      contentWidth -=
-        (Number.parseFloat(style.paddingLeft) || 0) + (Number.parseFloat(style.paddingRight) || 0);
-    }
-    const colWidth = (Math.max(contentWidth, 240) - GRID_GAP_PX * (GRID_COLS - 1)) / GRID_COLS;
-    return { colStep: colWidth + GRID_GAP_PX, rowStep: ROW_HEIGHT_PX + GRID_GAP_PX };
-  }, [gridRef]);
-
-  /** Старт перетаскивания виджета за его шапку. */
+  /** Старт перетаскивания виджета. */
   const handleStartDrag = useCallback(
     (widgetId: string, event: React.PointerEvent<HTMLElement>) => {
       if (!isEditing || event.button !== 0) return;
@@ -133,11 +139,9 @@ export function useGridPointerInteraction(
 
       const gridBox = gridEl.getBoundingClientRect();
       const gridStyle = window.getComputedStyle(gridEl);
-      const padLeft = Number.parseFloat(gridStyle.paddingLeft) || 0;
-      const padTop = Number.parseFloat(gridStyle.paddingTop) || 0;
       const itemBox = itemEl.getBoundingClientRect();
       const scrollParent = findScrollParent(gridEl);
-      const { colStep, rowStep } = measureSteps();
+      const { colStep, rowStep } = measureGridSteps(gridEl);
 
       const session: DragSession = {
         id: widgetId,
@@ -148,12 +152,14 @@ export function useGridPointerInteraction(
         scrollParent,
         originRect,
         originLayout: baseLayout,
+        currentLayout: baseLayout,
+        swapLock: null,
         initialLeft: itemBox.left - gridBox.left,
         initialTop: itemBox.top - gridBox.top,
         initialWidth: itemBox.width,
         initialHeight: itemBox.height,
-        gridContentLeft: gridBox.left + padLeft,
-        gridContentTop: gridBox.top + padTop,
+        gridContentLeft: gridBox.left + (Number.parseFloat(gridStyle.paddingLeft) || 0),
+        gridContentTop: gridBox.top + (Number.parseFloat(gridStyle.paddingTop) || 0),
         colStep,
         rowStep,
         started: false,
@@ -163,7 +169,7 @@ export function useGridPointerInteraction(
       dragRef.current = session;
       setDrag(session);
     },
-    [baseLayout, gridRef, isEditing, measureSteps],
+    [baseLayout, gridRef, isEditing],
   );
 
   /** Старт изменения размеров виджета за правую/нижнюю грани или уголок. */
@@ -177,7 +183,7 @@ export function useGridPointerInteraction(
       event.stopPropagation();
       window.getSelection()?.removeAllRanges();
 
-      const { colStep, rowStep } = measureSteps();
+      const { colStep, rowStep } = measureGridSteps(gridRef.current);
       const session: ResizeSession = {
         id: widgetId,
         axis,
@@ -193,7 +199,7 @@ export function useGridPointerInteraction(
       setResize(session);
       setPreviewLayout(baseLayout);
     },
-    [baseLayout, isEditing, measureSteps],
+    [baseLayout, gridRef, isEditing],
   );
 
   useEffect(() => {
@@ -208,27 +214,38 @@ export function useGridPointerInteraction(
         const dy = event.clientY - currentDrag.startClientY + scrollDeltaY;
         if (!currentDrag.started && Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
 
-        const nextDrag: DragSession = { ...currentDrag, started: true, dx, dy };
-        dragRef.current = nextDrag;
-        setDrag(nextDrag);
-
         const targetX = currentDrag.originRect.x + dx / currentDrag.colStep;
         const targetY = currentDrag.originRect.y + dy / currentDrag.rowStep;
         const pointerCol = (event.clientX - currentDrag.gridContentLeft) / currentDrag.colStep;
         const pointerRow =
           (event.clientY - currentDrag.gridContentTop + scrollDeltaY) / currentDrag.rowStep;
-        const nextLayout = moveItemWithSwap(
-          currentDrag.originLayout,
+
+        const step = stepDragLayout(
+          currentDrag.currentLayout,
           currentDrag.id,
-          currentDrag.originRect,
           targetX,
           targetY,
           GRID_COLS,
           pointerCol,
           pointerRow,
+          currentDrag.swapLock,
         );
-        previewRef.current = nextLayout;
-        setPreviewLayout(nextLayout);
+        const nextLayout = step.changed ? step.layout : currentDrag.currentLayout;
+        const nextDrag: DragSession = {
+          ...currentDrag,
+          started: true,
+          dx,
+          dy,
+          currentLayout: nextLayout,
+          swapLock: step.lock,
+        };
+        dragRef.current = nextDrag;
+        setDrag(nextDrag);
+
+        if (step.changed || previewRef.current === null) {
+          previewRef.current = nextLayout;
+          setPreviewLayout(nextLayout);
+        }
         return;
       }
 
@@ -264,11 +281,15 @@ export function useGridPointerInteraction(
       if (currentDrag && event.pointerId === currentDrag.pointerId) {
         const committed = previewRef.current;
         const wasStarted = currentDrag.started;
+        const originLayout = currentDrag.originLayout;
         dragRef.current = null;
         previewRef.current = null;
         setDrag(null);
         setPreviewLayout(null);
-        if (wasStarted && committed) onLayoutChange(compactVertical(committed));
+        if (wasStarted && committed) {
+          const compacted = compactVertical(committed);
+          if (!layoutsEqual(compacted, originLayout)) onLayoutChange(compacted);
+        }
         return;
       }
       const currentResize = resizeRef.current;

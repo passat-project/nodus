@@ -37,11 +37,17 @@ export {
   type WidgetSizePreset,
 } from './model/dashboard-editor-templates.js';
 export {
+  moveItemWithSwap,
+  stepDragLayout,
+  type DragStepResult,
+  type DragSwapLock,
+} from './model/grid-drag-step.js';
+export {
   compactVertical,
   computeGridRows,
   getWidgetMinSize,
   GRID_COLS,
-  moveItemWithSwap,
+  layoutsEqual,
   rectsOverlap,
   resizeItem,
   type GridRect,

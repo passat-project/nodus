@@ -90,6 +90,12 @@ export function DashboardGrid({
       const id = el.dataset.gridItemId;
       if (!id || id === draggingId) continue;
 
+      // Отменяем незавершённые FLIP-анимации перед замером, чтобы getBoundingClientRect()
+      // вернул точную целевую позицию в сетке, а не промежуточный кадр transform.
+      if (typeof el.getAnimations === 'function') {
+        for (const anim of el.getAnimations()) anim.cancel();
+      }
+
       const box = el.getBoundingClientRect();
       nextBoxes.set(id, { left: box.left, top: box.top });
 
@@ -103,7 +109,7 @@ export function DashboardGrid({
               { transform: `translate3d(${dx}px, ${dy}px, 0)` },
               { transform: 'translate3d(0, 0, 0)' },
             ],
-            { duration: 220, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+            { duration: 180, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
           );
         }
       }
