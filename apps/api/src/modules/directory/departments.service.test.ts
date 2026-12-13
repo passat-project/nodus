@@ -206,7 +206,7 @@ describe('DepartmentsService', () => {
 
       expect(departments.update).toHaveBeenCalledWith(
         'dep',
-        { parentId: 'new-parent' },
+        { parentId: 'new-parent', layoutColumn: null },
         'tx-handle',
       );
       // Порядок замков: дерево (advisory, #544) → родитель → узел (#441).

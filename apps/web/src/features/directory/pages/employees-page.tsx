@@ -19,6 +19,7 @@ import {
 import type { ActiveListFilter } from '../../../shared/views/list-filters.js';
 import { useFilteredList, useListToolbar } from '../../../shared/views/use-list-toolbar.js';
 import { useDepartmentTree, useUsersList } from '../api/directory-api.js';
+import { useReorderDepartments } from '../api/department-actions-api.js';
 import { flattenDepartments } from '../../../shared/api/departments-list.js';
 import { DepartmentActionDialogs } from '../components/department-action-dialogs.js';
 import { DepartmentDialog } from '../components/department-dialog.js';
@@ -61,6 +62,7 @@ export function EmployeesPage() {
   const openCard = useOpenCard();
   const me = useAuthStore((s) => s.user);
   const tree = useDepartmentTree('management');
+  const reorderDepartments = useReorderDepartments('management');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedDeptId, setSelectedDeptId] = useState<string | null>(null);
   const [focus, setFocus] = useState<StructureFocus | null>(null);
@@ -258,6 +260,7 @@ export function EmployeesPage() {
             onCreateDepartment={() => setDeptDialog({ open: true, parentId: null, editing: null })}
             onSelect={selectDepartment}
             onCreateChild={(parentId) => setDeptDialog({ open: true, parentId, editing: null })}
+            onReorder={(parentId, items) => reorderDepartments.mutate({ parentId, items })}
             onLocateMe={meItem ? () => pickEmployee(meItem) : undefined}
           />
         )}

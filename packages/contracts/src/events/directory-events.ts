@@ -38,6 +38,8 @@ export const DIRECTORY_EVENTS = {
   USER_SESSIONS_REVOKED: 'directory.user.sessions_revoked',
   DEPARTMENT_CREATED: 'directory.department.created',
   DEPARTMENT_UPDATED: 'directory.department.updated',
+  /** Изменён визуальный порядок и/или колонки прямых детей подразделения (#1483). */
+  DEPARTMENT_REORDERED: 'directory.department.reordered',
   /** Устаревшее: подразделения больше не архивируются (#881, жёсткое удаление).
    *  Имя остаётся в каталоге — события прошлых периодов живут в `events`. */
   DEPARTMENT_ARCHIVED: 'directory.department.archived',
@@ -160,3 +162,10 @@ export const departmentDeletedPayloadSchema = z.object({
   userIds: z.array(z.uuid()),
 });
 export type DepartmentDeletedPayload = z.infer<typeof departmentDeletedPayloadSchema>;
+
+/** Payload `directory.department.reordered` (#1483): родитель и список переставленных детей. */
+export const departmentReorderedPayloadSchema = z.object({
+  parentId: z.uuid(),
+  departmentIds: z.array(z.uuid()).min(1),
+});
+export type DepartmentReorderedPayload = z.infer<typeof departmentReorderedPayloadSchema>;

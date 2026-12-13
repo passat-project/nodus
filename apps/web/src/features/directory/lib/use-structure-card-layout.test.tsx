@@ -13,7 +13,6 @@ import { useStructureCardLayout } from './use-structure-card-layout.js';
  */
 
 const EMPTY_STATS = new Map();
-const EMPTY_EXPANDED = new Set<string>();
 const originalClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
 const originalOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
 
@@ -32,7 +31,6 @@ function Harness({
   const { cardHeight: measured, cssVars } = useStructureCardLayout(ref, {
     roots,
     statsById: EMPTY_STATS,
-    expandedIds: EMPTY_EXPANDED,
   });
   return (
     <div ref={ref}>
@@ -130,5 +128,78 @@ describe('useStructureCardLayout (#1287)', () => {
   it('нулевой замер — запасная высота, не нулевая карточка', async () => {
     render(<Harness roots={{ id: 1 }} titleHeight={24} headHeight={22} cardHeight={0} />);
     await waitFor(() => expect(screen.getByTestId('out').dataset.height).toBe('269'));
+  });
+
+  it('измеряет приоритетно по скрытому [data-structure-measure-probe] и не сбрасывает замер при перестановке sortOrder/layoutColumn', async () => {
+    function ProbeHarness({
+      roots,
+    }: {
+      roots: Array<{
+        id: string;
+        name: string;
+        sortOrder: number;
+        layoutColumn: number | null;
+        children: unknown[];
+      }>;
+    }) {
+      const ref = useRef<HTMLDivElement>(null);
+      const {
+        cardHeight: measured,
+        measuring,
+        cssVars,
+      } = useStructureCardLayout(ref, {
+        roots,
+        statsById: EMPTY_STATS,
+      });
+      return (
+        <div ref={ref}>
+          <span data-structure-field="name" data-test-height={24}>
+            Короткое
+          </span>
+          <span data-structure-field="head" data-test-height={40}>
+            Руководитель
+          </span>
+          <div data-tree-node data-test-height={210} />
+          {measuring ? (
+            <div data-structure-measure-probe>
+              <span data-structure-field="name" data-test-height={52}>
+                Длинное свёрнутое подразделение
+              </span>
+              <span data-structure-field="head" data-test-height={64}>
+                Руководитель свёрнутого
+              </span>
+              <div data-tree-node data-test-height={256} />
+            </div>
+          ) : null}
+          <output
+            data-testid="out"
+            data-height={measured ?? 'null'}
+            data-measuring={String(measuring)}
+            data-name={cssVars['--structure-name-min-h']}
+          />
+        </div>
+      );
+    }
+
+    const first = [
+      { id: 'a', name: 'Отдел А', sortOrder: 0, layoutColumn: 0, children: [] },
+      { id: 'b', name: 'Отдел Б', sortOrder: 1, layoutColumn: 1, children: [] },
+    ];
+    const { rerender } = render(<ProbeHarness roots={first} />);
+    await waitFor(() => {
+      const out = screen.getByTestId('out');
+      expect(out.dataset.height).toBe('256');
+      expect(out.dataset.name).toBe('52px');
+      expect(out.dataset.measuring).toBe('false');
+    });
+
+    // Смена только sortOrder/layoutColumn и новой ссылки массива не сбрасывает замер.
+    const reordered = [
+      { id: 'b', name: 'Отдел Б', sortOrder: 0, layoutColumn: 0, children: [] },
+      { id: 'a', name: 'Отдел А', sortOrder: 1, layoutColumn: 0, children: [] },
+    ];
+    rerender(<ProbeHarness roots={reordered} />);
+    expect(screen.getByTestId('out').dataset.height).toBe('256');
+    expect(screen.getByTestId('out').dataset.measuring).toBe('false');
   });
 });

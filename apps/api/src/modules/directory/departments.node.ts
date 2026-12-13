@@ -26,6 +26,7 @@ export function toNode(row: DepartmentRow, children: DepartmentNode[]): Departme
     headId: row.headId,
     deputyIds: deputies.map((deputy) => deputy.id),
     sortOrder: row.sortOrder,
+    layoutColumn: row.layoutColumn ?? null,
     isActive: row.isActive,
     headName: row.head?.displayName ?? null,
     deputies,

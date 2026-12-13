@@ -1,4 +1,4 @@
-import type { DepartmentNode, UpdateDepartmentDto } from '@nodus/contracts';
+import type { DepartmentLayoutItem, DepartmentNode, UpdateDepartmentDto } from '@nodus/contracts';
 
 /** Чистые операции над деревом отделов (#84, #768): UI-виды и
  *  оптимистичные мутации кэша (I4) — из этих функций, без состояния. */
@@ -65,6 +65,35 @@ export function removeDepartment(roots: DepartmentNode[], id: string): Departmen
       .filter((node) => node.id !== id)
       .map((node) => ({ ...node, children: walk(node.children) }));
   return walk(roots);
+}
+
+/** Оптимистичная перестановка порядка и колонок прямых детей родителя (кэш дерева, I4, #1483). */
+export function reorderDepartmentChildren(
+  roots: DepartmentNode[],
+  parentId: string,
+  items: readonly DepartmentLayoutItem[],
+): DepartmentNode[] {
+  const byId = new Map(items.map((item) => [item.id, item] as const));
+  const walk = (current: DepartmentNode): DepartmentNode => {
+    if (current.id === parentId) {
+      const children = current.children
+        .map((child) => {
+          const patch = byId.get(child.id);
+          return patch
+            ? { ...child, sortOrder: patch.sortOrder, layoutColumn: patch.layoutColumn }
+            : child;
+        })
+        .sort(
+          (left, right) =>
+            left.sortOrder - right.sortOrder ||
+            left.name.localeCompare(right.name, 'ru') ||
+            left.id.localeCompare(right.id),
+        );
+      return { ...current, children };
+    }
+    return { ...current, children: current.children.map(walk) };
+  };
+  return roots.map(walk);
 }
 
 /** Оптимистичный патч узла (кэш дерева, I4); денормализованные имена и счётчики

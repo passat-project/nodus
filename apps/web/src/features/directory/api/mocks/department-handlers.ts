@@ -3,6 +3,7 @@ import {
   createDepartmentSchema,
   departmentTreeQuerySchema,
   ErrorCode,
+  reorderDepartmentsSchema,
   updateDepartmentSchema,
   type Department,
   type UserListItem,
@@ -121,6 +122,7 @@ export function departmentHandlers(state: DepartmentMockState) {
       const department: Department = {
         id: crypto.randomUUID(),
         isActive: true,
+        layoutColumn: null,
         ...parsed.data,
       };
       if (sameLeaders(department.headId, department.deputyIds)) return sameLeaderError();
@@ -157,7 +159,9 @@ export function departmentHandlers(state: DepartmentMockState) {
           .getDepartments()
           .filter((department) => department.id !== current.id)
           .map((department) =>
-            department.parentId === current.id ? { ...department, parentId } : department,
+            department.parentId === current.id
+              ? { ...department, parentId, layoutColumn: null }
+              : department,
           ),
       );
       state.setUsers(
@@ -170,6 +174,51 @@ export function departmentHandlers(state: DepartmentMockState) {
       for (const card of demoUserCards) {
         if (card.departmentId === current.id) card.departmentId = parentId;
       }
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.patch('/api/v1/directory/departments/reorder', async ({ request }) => {
+      const parsed = reorderDepartmentsSchema.safeParse(await request.json());
+      if (!parsed.success) {
+        return HttpResponse.json(
+          { code: 'VALIDATION_FAILED', message: 'Invalid reorder payload' },
+          { status: 400 },
+        );
+      }
+      const { parentId, items } = parsed.data;
+      const all = state.getDepartments();
+      const parent = all.find((d) => d.id === parentId);
+      if (!parent) {
+        return HttpResponse.json(
+          { code: 'NOT_FOUND', message: 'Department not found' },
+          { status: 404 },
+        );
+      }
+      const validIds = new Set(
+        all
+          .filter((d) => d.parentId === parentId && d.kind === 'management' && d.isActive)
+          .map((d) => d.id),
+      );
+      for (const item of items) {
+        if (!validIds.has(item.id)) {
+          return HttpResponse.json(
+            {
+              code: ErrorCode.DIRECTORY_REFERENCE_INVALID,
+              message: 'Department is not an active direct child of parent',
+              details: { field: 'items', reason: 'not_child_of_parent', departmentId: item.id },
+            },
+            { status: 400 },
+          );
+        }
+      }
+      const byId = new Map(items.map((item) => [item.id, item] as const));
+      state.setDepartments(
+        all.map((department) => {
+          const patch = byId.get(department.id);
+          return patch
+            ? { ...department, sortOrder: patch.sortOrder, layoutColumn: patch.layoutColumn }
+            : department;
+        }),
+      );
       return new HttpResponse(null, { status: 204 });
     }),
     http.patch('/api/v1/directory/departments/:id', async ({ params, request }) => {
@@ -198,7 +247,13 @@ export function departmentHandlers(state: DepartmentMockState) {
           },
           { status: 409 },
         );
-      const next: Department = { ...current, ...parsed.data };
+      const next: Department = {
+        ...current,
+        ...parsed.data,
+        ...(parsed.data.parentId !== undefined && parsed.data.parentId !== current.parentId
+          ? { layoutColumn: null }
+          : {}),
+      };
       if (sameLeaders(next.headId, next.deputyIds)) return sameLeaderError();
       state.setDepartments(
         state.getDepartments().map((department) => (department.id === next.id ? next : department)),

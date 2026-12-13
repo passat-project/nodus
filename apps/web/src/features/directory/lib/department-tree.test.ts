@@ -8,6 +8,7 @@ import {
   insertDepartment,
   keepChain,
   patchDepartment,
+  reorderDepartmentChildren,
 } from './department-tree.js';
 
 function node(id: string, memberCount: number, children: DepartmentNode[] = []): DepartmentNode {
@@ -80,5 +81,18 @@ describe('insertDepartment / patchDepartment', () => {
     const patched = patchDepartment(tree(), 'c', { name: 'Группа ГИПов' });
     expect(patched[0]?.children[0]?.children[0]?.name).toBe('Группа ГИПов');
     expect(patched[0]?.children[1]?.name).toBe('dept-d');
+  });
+
+  it('reorderDepartmentChildren обновляет sortOrder, layoutColumn и порядок детей родителя (#1483)', () => {
+    const reordered = reorderDepartmentChildren(tree(), 'a', [
+      { id: 'd', sortOrder: 0, layoutColumn: 0 },
+      { id: 'b', sortOrder: 1, layoutColumn: 1 },
+    ]);
+    expect(
+      reordered[0]?.children.map((child) => [child.id, child.sortOrder, child.layoutColumn]),
+    ).toEqual([
+      ['d', 0, 0],
+      ['b', 1, 1],
+    ]);
   });
 });

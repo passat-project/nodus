@@ -82,6 +82,8 @@ export function useTreeEdges(
           x: (rect.left + rect.width / 2 - box.left) / factor,
           y: (rect.top - box.top) / factor,
           h: rect.height / factor,
+          left: (rect.left - box.left) / factor,
+          right: (rect.right - box.left) / factor,
         });
       }
       const next = buildTreeEdges(pos, links, factor);

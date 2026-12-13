@@ -12,6 +12,9 @@ import { z } from 'zod';
 export const orgUnitKindSchema = z.enum(['management', 'legal']);
 export type OrgUnitKind = z.infer<typeof orgUnitKindSchema>;
 
+/** Максимальный допустимый индекс визуальной колонки в колоночной гребёнке. */
+export const MAX_DEPARTMENT_LAYOUT_COLUMN = 19;
+
 export const departmentSchema = z.object({
   id: z.uuid(),
   name: z.string().min(1),
@@ -21,6 +24,8 @@ export const departmentSchema = z.object({
   /** Заместители в порядке назначения (связь `department_deputies`). */
   deputyIds: z.array(z.uuid()),
   sortOrder: z.number().int(),
+  /** Визуальная колонка подразделения в гребёнке (0..19; null — авто-раскладка). */
+  layoutColumn: z.number().int().min(0).max(MAX_DEPARTMENT_LAYOUT_COLUMN).nullable().optional(),
   isActive: z.boolean(),
 });
 
@@ -103,3 +108,30 @@ export const updateDepartmentSchema = z
   .refine((value) => Object.keys(value).length > 0, { message: 'at least one field required' });
 
 export type UpdateDepartmentDto = z.infer<typeof updateDepartmentSchema>;
+
+/** Позиция одного подразделения среди соседей одного родителя (#1483). */
+export const departmentLayoutItemSchema = z.object({
+  id: z.uuid(),
+  sortOrder: z.number().int().min(0).max(10_000),
+  layoutColumn: z.number().int().min(0).max(MAX_DEPARTMENT_LAYOUT_COLUMN).nullable(),
+});
+
+export type DepartmentLayoutItem = z.infer<typeof departmentLayoutItemSchema>;
+
+/**
+ * Пакетная перестановка прямых дочерних подразделений одного родителя (#1483):
+ * меняет только визуальный порядок (`sortOrder`) и колонку гребёнки (`layoutColumn`),
+ * не затрагивая `parentId`, руководителей и права доступа. Дубли `id` отклоняются.
+ */
+export const reorderDepartmentsSchema = z
+  .object({
+    parentId: z.uuid(),
+    items: z.array(departmentLayoutItemSchema).min(1).max(500),
+  })
+  .refine(
+    (value) =>
+      new Set(value.items.map((item) => item.id.toLowerCase())).size === value.items.length,
+    { message: 'duplicate department ids are not allowed', path: ['items'] },
+  );
+
+export type ReorderDepartmentsDto = z.infer<typeof reorderDepartmentsSchema>;

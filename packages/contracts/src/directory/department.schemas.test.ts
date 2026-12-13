@@ -5,6 +5,7 @@ import {
   departmentNodeSchema,
   departmentSchema,
   departmentTreeQuerySchema,
+  reorderDepartmentsSchema,
   updateDepartmentSchema,
 } from './department.schemas.js';
 
@@ -123,5 +124,37 @@ describe('управленческая структура — единствен
   it('запрос дерева: kind по умолчанию — management, legal отклоняется', () => {
     expect(departmentTreeQuerySchema.parse({}).kind).toBe('management');
     expect(departmentTreeQuerySchema.safeParse({ kind: 'legal' }).success).toBe(false);
+  });
+});
+
+describe('reorderDepartmentsSchema и layoutColumn (#1483)', () => {
+  it('departmentSchema принимает layoutColumn null и неотрицательное целое, отклоняет отрицательное', () => {
+    expect(departmentSchema.parse({ ...department, layoutColumn: null }).layoutColumn).toBeNull();
+    expect(departmentSchema.parse({ ...department, layoutColumn: 2 }).layoutColumn).toBe(2);
+    expect(departmentSchema.safeParse({ ...department, layoutColumn: -1 }).success).toBe(false);
+    expect(departmentSchema.safeParse({ ...department, layoutColumn: 20 }).success).toBe(false);
+  });
+
+  it('reorderDepartmentsSchema принимает валидную раскладку и отклоняет дубли и пустой список', () => {
+    const valid = reorderDepartmentsSchema.parse({
+      parentId: DEPARTMENT_ID,
+      items: [
+        { id: DEPUTY_A, sortOrder: 0, layoutColumn: 0 },
+        { id: DEPUTY_B, sortOrder: 1, layoutColumn: 1 },
+      ],
+    });
+    expect(valid.items).toHaveLength(2);
+    expect(reorderDepartmentsSchema.safeParse({ parentId: DEPARTMENT_ID, items: [] }).success).toBe(
+      false,
+    );
+    expect(
+      reorderDepartmentsSchema.safeParse({
+        parentId: DEPARTMENT_ID,
+        items: [
+          { id: DEPUTY_A, sortOrder: 0, layoutColumn: 0 },
+          { id: DEPUTY_A.toUpperCase(), sortOrder: 1, layoutColumn: 1 },
+        ],
+      }).success,
+    ).toBe(false);
   });
 });

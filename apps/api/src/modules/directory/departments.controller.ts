@@ -25,10 +25,12 @@ import {
   type AuthUser,
   createDepartmentSchema,
   Permission,
+  reorderDepartmentsSchema,
   updateDepartmentSchema,
   type CreateDepartmentDto,
   type DepartmentNode,
   type DepartmentTreeQuery,
+  type ReorderDepartmentsDto,
   type UpdateDepartmentDto,
 } from '@nodus/contracts';
 
@@ -92,6 +94,27 @@ export class DepartmentsController {
     @GetUser() actor: AuthUser,
   ): Promise<DepartmentNode> {
     return this.departmentsService.create(dto, actor);
+  }
+
+  /** Пакетная перестановка и раскладка детей одного родителя (#1483):
+   *  маршрут объявлен ДО `:id`, чтобы `reorder` не парсился как UUID. */
+  @Patch('reorder')
+  @HttpCode(204)
+  @RequirePermissions(Permission.DIRECTORY_MANAGE)
+  @Audit({ action: 'directory.department.reorder', entity: 'department' })
+  @ApiOperation({ summary: 'Перестановка порядка и колонок дочерних подразделений' })
+  @ApiNoContentResponse({ description: 'Порядок и колонки обновлены' })
+  @ApiErrors(400, 401, 403, 404)
+  @ApiIdempotencyKey()
+  reorder(
+    @Body({
+      schema: reorderDepartmentsSchema,
+      pipes: [new ZodValidationPipe(reorderDepartmentsSchema)],
+    })
+    dto: ReorderDepartmentsDto,
+    @GetUser() actor: AuthUser,
+  ): Promise<void> {
+    return this.departmentsService.reorder(dto, actor);
   }
 
   @Patch(':id')

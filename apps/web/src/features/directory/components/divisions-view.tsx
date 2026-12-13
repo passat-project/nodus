@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import { LocateFixed } from 'lucide-react';
-import type { DepartmentNode } from '@nodus/contracts';
+import type { DepartmentLayoutItem, DepartmentNode } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -8,8 +9,10 @@ import { snapDevicePx, uiPx } from '../../../shared/ui/ui-scale.js';
 import { centerAtPoint, zoomAtPoint } from '../lib/canvas-view.js';
 import type { DepartmentCardStats } from '../lib/department-card-stats.js';
 import { departmentTrail } from '../lib/department-tree.js';
+import { buildStructureLinks, flattenStructureNodes } from '../lib/structure-columns.js';
 import { useCanvasView } from '../lib/use-canvas-view.js';
 import { useStructureCardLayout } from '../lib/use-structure-card-layout.js';
+import { useStructureDnd } from '../lib/use-structure-dnd.js';
 import { useStructureExpansion } from '../lib/use-structure-expansion.js';
 import { useTreeEdges, type TreeLink } from '../lib/use-tree-edges.js';
 import { StructureDots } from './structure-dots.js';
@@ -61,6 +64,7 @@ export function DivisionsView({
   statsById,
   onSelect,
   onCreateChild,
+  onReorder,
   onLocateMe,
 }: {
   roots: DepartmentNode[];
@@ -75,12 +79,15 @@ export function DivisionsView({
   statsById: ReadonlyMap<string, DepartmentCardStats>;
   onSelect: (id: string) => void;
   onCreateChild: (parentId: string) => void;
+  /** Сохранение порядка и колонок прямых детей после drag-and-drop (#1483). */
+  onReorder?: (parentId: string, items: DepartmentLayoutItem[]) => void;
   /** «Найти меня»: выбор себя через поиск (нет обработчика — нет кнопки). */
   onLocateMe?: () => void;
 }) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const nodeRefs = useRef(new Map<string, HTMLDivElement>());
+  const probeRefs = useRef(new Map<string, HTMLDivElement>());
   const [pendingCenter, setPendingCenter] = useState<StructureFocus | null>(null);
   const { view, setView, panning, handlers } = useCanvasView(viewportRef);
   /** Раскрытие/шеврон/выбор и контуры маршрута — отдельный хук
@@ -91,11 +98,19 @@ export function DivisionsView({
     mainId,
     onSelect,
   });
-  const { cardHeight, cssVars } = useStructureCardLayout(rootRef, {
+  const { cardHeight, measuring, cssVars } = useStructureCardLayout(rootRef, {
     roots,
     statsById,
-    expandedIds,
   });
+  const { dragState, ghostRef, startDrag } = useStructureDnd({
+    roots,
+    nodeRefs,
+    view,
+    onReorder,
+  });
+
+  /** Плоский список всех узлов дерева для одноразового скрытого замера высот (#1483). */
+  const allNodes = useMemo(() => flattenStructureNodes(roots), [roots]);
 
   // Центрирование — только по явному запросу (вход/поиск/сброс масштаба).
   useEffect(() => {
@@ -135,18 +150,10 @@ export function DivisionsView({
     setPendingCenter(null);
   }, [pendingCenter, cardHeight, roots, setView]);
 
-  const links = useMemo(() => {
-    const list: TreeLink[] = [];
-    const walk = (nodes: DepartmentNode[]) => {
-      for (const node of nodes) {
-        const children = childrenOf(node);
-        for (const child of children) list.push({ parent: node.id, child: child.id });
-        walk(children);
-      }
-    };
-    walk(roots);
-    return list;
-  }, [roots, childrenOf]);
+  const links = useMemo<TreeLink[]>(
+    () => buildStructureLinks(roots, childrenOf),
+    [roots, childrenOf],
+  );
 
   const { segments, ports, routes, portRadius } = useTreeEdges(
     rootRef,
@@ -190,7 +197,7 @@ export function DivisionsView({
         // и фокус на кнопке карточки авто-скроллит полотно при росте ветки —
         // «экран уезжает» на половину прибавки (репро #768, 15.11.2026).
         'relative h-full touch-none overflow-clip select-none',
-        panning ? 'cursor-grabbing' : 'cursor-grab',
+        panning ? 'cursor-grabbing [&_*]:cursor-grabbing' : 'cursor-grab',
       )}
       onDragStart={(event) => event.preventDefault()}
       {...handlers}
@@ -248,14 +255,66 @@ export function DivisionsView({
                 statsById={statsById}
                 nodeRefs={nodeRefs}
                 cardHeight={cardHeight}
+                dragState={dragState}
                 onSelect={selectNode}
                 onToggle={toggleNode}
                 onCreateChild={onCreateChild}
+                onStartDrag={canManage && onReorder ? startDrag : undefined}
               />
             ))}
           </div>
+          {/* Одноразовый скрытый измеритель всех узлов дерева (#1483):
+              гарантирует постоянную высоту и отступы карточек независимо от
+              того, какие аккордеоны сейчас открыты или свёрнуты. */}
+          {measuring ? (
+            <div
+              aria-hidden
+              data-structure-measure-probe
+              className="pointer-events-none invisible absolute top-0 left-0 -z-10 flex flex-wrap gap-2"
+            >
+              {allNodes.map((node) => (
+                <StructureNode
+                  key={node.id}
+                  node={node}
+                  depth={0}
+                  mainId={mainId}
+                  myDepartmentId={null}
+                  selectedId={null}
+                  routeIds={routeIds}
+                  expandedIds={expandedIds}
+                  canManage={false}
+                  childrenOf={childrenOf}
+                  statsById={statsById}
+                  nodeRefs={probeRefs}
+                  cardHeight={cardHeight}
+                  isProbe
+                  onSelect={selectNode}
+                  onToggle={toggleNode}
+                  onCreateChild={onCreateChild}
+                />
+              ))}
+            </div>
+          ) : null}
         </div>
       </div>
+      {dragState && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              ref={ghostRef}
+              aria-hidden
+              data-structure-drag-ghost
+              style={{
+                transform: `translate3d(${dragState.initialX}px, ${dragState.initialY}px, 0)`,
+                width: dragState.width,
+                height: dragState.height,
+              }}
+              className="pointer-events-none fixed top-0 left-0 z-50 flex items-center justify-center rounded-xl border-2 border-primary bg-card/95 px-4 text-center text-sm font-semibold text-foreground shadow-lg will-change-transform"
+            >
+              <span className="line-clamp-2">{dragState.nodeName}</span>
+            </div>,
+            document.body,
+          )
+        : null}
       <div className="absolute bottom-3 left-3 z-10 flex items-center gap-2">
         {onLocateMe ? (
           <button

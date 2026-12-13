@@ -122,9 +122,11 @@ model Department {
   id        String      @id @default(uuid()) @db.Uuid
   name      String
   kind      OrgUnitKind @default(management)
-  parentId  String?     @map("parent_id") @db.Uuid
-  headId    String?     @map("head_id") @db.Uuid
-  sortOrder Int         @default(0) @map("sort_order")
+  parentId     String?     @map("parent_id") @db.Uuid
+  headId       String?     @map("head_id") @db.Uuid
+  sortOrder    Int         @default(0) @map("sort_order")
+  /// Визуальная колонка подразделения в колоночной гребёнке (0..19; null — авто-раскладка, #1483).
+  layoutColumn Int?        @map("layout_column")
   /// Архивация вместо удаления (связи сотрудников и история сохраняются).
   isActive  Boolean     @default(true) @map("is_active")
 
