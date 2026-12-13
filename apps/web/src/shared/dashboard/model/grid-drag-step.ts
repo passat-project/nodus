@@ -11,8 +11,8 @@ import {
 /** Направленный гистерезис после перестановки: защищает разноширинные карточки от ping-pong. */
 export interface DragSwapLock {
   readonly targetId: string;
-  readonly pointerCol: number;
-  readonly pointerRow: number;
+  readonly refX: number;
+  readonly refY: number;
   readonly dirX: -1 | 0 | 1;
   readonly dirY: -1 | 0 | 1;
 }
@@ -24,8 +24,23 @@ export interface DragStepResult {
   readonly lock: DragSwapLock | null;
 }
 
-/** Порог обратного движения курсора (в долях колонки/строки) для снятия блокировки swap. */
-const HYSTERESIS_STEP = 0.65;
+/** Порог обратного смещения карточки (в колонках/строках) для снятия блокировки обратного swap. */
+const HYSTERESIS_STEP = 0.55;
+
+/** Возвращает горизонтальное перекрытие двух прямоугольников (в колонках). */
+function overlapX(a: GridRect, b: GridRect): number {
+  return Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
+}
+
+/** Возвращает вертикальное перекрытие двух прямоугольников (в строках). */
+function overlapY(a: GridRect, b: GridRect): number {
+  return Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+}
+
+/** Возвращает площадь пересечения двух прямоугольников в ячейках сетки. */
+function overlapArea(a: GridRect, b: GridRect): number {
+  return overlapX(a, b) * overlapY(a, b);
+}
 
 /** Пытается выполнить прямой 1-к-1 обмен местами (SWAP) между `active` и `target`. */
 function tryDirectSwap(
@@ -60,14 +75,14 @@ function tryDirectSwap(
 }
 
 /**
- * Переставляет `active` на слот `hovered` внутри одного горизонтального ряда:
- * в плотном ряду выполняется `splice-insert` (сдвигаются только элементы между `active` и `hovered`),
+ * Переставляет `active` на слот `target` внутри одного горизонтального ряда:
+ * в плотном ряду выполняется `splice-insert` (сдвигаются только элементы между `active` и `target`),
  * при наличии пустых колонок — прямой 1-к-1 swap.
  */
 function tryReorderInRow(
   items: readonly GridRect[],
   active: GridRect,
-  hovered: GridRect,
+  target: GridRect,
   cols: number,
 ): GridRect[] | null {
   const rowItems = items.filter((item) => item.y === active.y).sort((a, b) => a.x - b.x);
@@ -75,18 +90,18 @@ function tryReorderInRow(
   if (totalW > cols) return null;
 
   const activeIdx = rowItems.findIndex((item) => item.i === active.i);
-  const hoveredIdx = rowItems.findIndex((item) => item.i === hovered.i);
-  if (activeIdx === -1 || hoveredIdx === -1 || activeIdx === hoveredIdx) return null;
+  const targetIdx = rowItems.findIndex((item) => item.i === target.i);
+  if (activeIdx === -1 || targetIdx === -1 || activeIdx === targetIdx) return null;
 
   const minX = rowItems[0]!.x;
   const maxEnd = Math.max(...rowItems.map((item) => item.x + item.w));
   if (maxEnd - minX !== totalW) {
-    return tryDirectSwap(items, active, hovered, cols);
+    return tryDirectSwap(items, active, target, cols);
   }
 
   const nextRow = [...rowItems];
   nextRow.splice(activeIdx, 1);
-  nextRow.splice(hoveredIdx, 0, active);
+  nextRow.splice(targetIdx, 0, active);
 
   let cursorX = minX;
   const packedRow: GridRect[] = [];
@@ -103,7 +118,6 @@ function tryReorderInRow(
   if (packedRow.every((item) => fitsWithoutOverlap(item, outside, cols))) {
     return nextAll;
   }
-  // В ряду есть карточки разной высоты, под которые поджался нижний блок — мягко уплотняем.
   return compactVertical(nextAll, active.i, cols);
 }
 
@@ -113,29 +127,26 @@ function isBlockedByLock(
   targetId: string,
   dirX: -1 | 0 | 1,
   dirY: -1 | 0 | 1,
-  pCol: number,
-  pRow: number,
+  refX: number,
+  refY: number,
 ): boolean {
   if (!lock || lock.targetId !== targetId) return false;
   if (dirX !== 0 && lock.dirX === -dirX) {
-    return dirX === 1
-      ? pCol < lock.pointerCol + HYSTERESIS_STEP
-      : pCol > lock.pointerCol - HYSTERESIS_STEP;
+    return dirX === 1 ? refX < lock.refX + HYSTERESIS_STEP : refX > lock.refX - HYSTERESIS_STEP;
   }
   if (dirY !== 0 && lock.dirY === -dirY) {
-    return dirY === 1
-      ? pRow < lock.pointerRow + HYSTERESIS_STEP
-      : pRow > lock.pointerRow - HYSTERESIS_STEP;
+    return dirY === 1 ? refY < lock.refY + HYSTERESIS_STEP : refY > lock.refY - HYSTERESIS_STEP;
   }
   return false;
 }
 
 /**
- * Инкрементальный шаг перетаскивания поверх текущей раскладки `currentLayout`:
- * - никогда не откатывает уже выполненные сдвиги к исходному `originLayout`;
- * - в одном ряду сдвигает только карточки между текущим слотом и целью (`splice-insert`);
- * - между рядами требует уверенного входа по вертикали и предпочитает чистый 1-к-1 swap;
- * - в 16px зазорах и dead-zone сохраняет `currentLayout` без изменений.
+ * Инкрементальный шаг перетаскивания по реальной геометрии карточки `(rawTargetX, rawTargetY)`:
+ * - в свободных и узких колонках слот шагает за карточкой по 1 колонке без отставания;
+ * - в плотном ряду перещёлкивает ровно при наезде на половину соседа (`splice-insert`), не завися
+ *   от того, за какой угол пользователь схватил карточку;
+ * - между рядами требует уверенного наезда по вертикали и предпочитает чистый 1-к-1 swap;
+ * - никогда не откатывает раскладку к исходному `originLayout`.
  */
 export function stepDragLayout(
   currentLayout: readonly GridRect[],
@@ -143,8 +154,6 @@ export function stepDragLayout(
   rawTargetX: number,
   rawTargetY: number,
   cols = GRID_COLS,
-  pointerCol?: number,
-  pointerRow?: number,
   lock: DragSwapLock | null = null,
 ): DragStepResult {
   const unchanged = (nextLock: DragSwapLock | null = lock): DragStepResult => ({
@@ -156,103 +165,96 @@ export function stepDragLayout(
   const active = currentLayout.find((item) => item.i === activeId);
   if (!active) return unchanged();
 
-  const pCol = pointerCol ?? rawTargetX + active.w / 2;
-  const pRow = pointerRow ?? rawTargetY + active.h / 2;
-  const hitCol = clamp(pCol, 0, cols - 0.001);
-  const hitRow = Math.max(0, pRow);
+  const maxX = Math.max(0, cols - active.w);
+  const clampedX = clamp(rawTargetX, 0, maxX);
+  const clampedY = Math.max(0, rawTargetY);
 
-  // Курсор внутри текущего слота самой перетаскиваемой карточки — раскладка стабильна, lock снимается.
-  if (
-    hitCol >= active.x &&
-    hitCol < active.x + active.w &&
-    hitRow >= active.y &&
-    hitRow < active.y + active.h
-  ) {
+  // Карточка почти точно совпала со своим слотом — стабильное состояние, гистерезис снимается.
+  if (Math.abs(clampedX - active.x) < 0.35 && Math.abs(clampedY - active.y) < 0.35) {
     return unchanged(null);
   }
 
-  const hovered = currentLayout.find(
-    (item) =>
-      item.i !== activeId &&
-      hitCol >= item.x &&
-      hitCol < item.x + item.w &&
-      hitRow >= item.y &&
-      hitRow < item.y + item.h,
-  );
-
-  if (hovered) {
-    if (hovered.y === active.y) {
-      const dirX: -1 | 1 = hovered.x > active.x ? 1 : -1;
-      if (isBlockedByLock(lock, hovered.i, dirX, 0, pCol, pRow)) return unchanged();
-      const entryX = Math.min(hovered.w * 0.3, 1.2);
-      if (dirX === 1 && hitCol < hovered.x + entryX) return unchanged();
-      if (dirX === -1 && hitCol > hovered.x + hovered.w - entryX) return unchanged();
-
-      const reordered = tryReorderInRow(currentLayout, active, hovered, cols);
-      if (!reordered || layoutsEqual(reordered, currentLayout)) return unchanged();
-      return {
-        layout: reordered,
-        changed: true,
-        lock: { targetId: hovered.i, pointerCol: pCol, pointerRow: pRow, dirX, dirY: 0 },
-      };
-    }
-
-    const dirY: -1 | 1 = hovered.y > active.y ? 1 : -1;
-    if (isBlockedByLock(lock, hovered.i, 0, dirY, pCol, pRow)) return unchanged();
-    const entryY = Math.min(hovered.h * 0.28, 1.2);
-    if (dirY === 1 && hitRow < hovered.y + entryY) return unchanged();
-    if (dirY === -1 && hitRow > hovered.y + hovered.h - entryY) return unchanged();
-
-    const swapped = tryDirectSwap(currentLayout, active, hovered, cols);
-    if (swapped && !layoutsEqual(swapped, currentLayout)) {
-      return {
-        layout: swapped,
-        changed: true,
-        lock: { targetId: hovered.i, pointerCol: pCol, pointerRow: pRow, dirX: 0, dirY },
-      };
-    }
-
-    const proposed: GridRect = {
-      ...active,
-      x: clamp(Math.round(rawTargetX), 0, Math.max(0, cols - active.w)),
-      y: hovered.y,
-    };
-    const pushed = currentLayout.map((item) => {
-      if (item.i === activeId) return proposed;
-      return rectsOverlap(proposed, item) ? { ...item, y: proposed.y + proposed.h } : item;
-    });
-    const compacted = compactVertical(pushed, activeId, cols);
-    if (layoutsEqual(compacted, currentLayout)) return unchanged();
-    return {
-      layout: compacted,
-      changed: true,
-      lock: { targetId: hovered.i, pointerCol: pCol, pointerRow: pRow, dirX: 0, dirY },
-    };
-  }
-
-  // Свободное пространство вне виджетов (например, правый край неполного ряда или низ полотна).
   const others = currentLayout.filter((item) => item.i !== activeId);
   const maxBottom = others.reduce((max, item) => Math.max(max, item.y + item.h), 0);
-  const x = clamp(Math.round(rawTargetX), 0, Math.max(0, cols - active.w));
-  const y = clamp(Math.round(rawTargetY), 0, maxBottom);
-  if (x === active.x && y === active.y) return unchanged();
+  const snapX = clamp(Math.round(rawTargetX), 0, maxX);
+  const snapY = clamp(Math.round(rawTargetY), 0, maxBottom);
 
-  const proposed: GridRect = { ...active, x, y };
-  if (!fitsWithoutOverlap(proposed, others, cols)) {
-    return unchanged();
+  // Шаг 1: свободное место — если целевая ячейка ни с кем не пересекается, слот сразу едет туда.
+  if (snapX !== active.x || snapY !== active.y) {
+    const snapped: GridRect = { ...active, x: snapX, y: snapY };
+    if (fitsWithoutOverlap(snapped, others, cols)) {
+      const compacted = compactVertical(
+        currentLayout.map((item) => (item.i === activeId ? snapped : item)),
+        undefined,
+        cols,
+      );
+      if (!layoutsEqual(compacted, currentLayout)) {
+        return { layout: compacted, changed: true, lock: null };
+      }
+    }
   }
-  const compacted = compactVertical(
-    currentLayout.map((item) => (item.i === activeId ? proposed : item)),
-    activeId,
-    cols,
-  );
+
+  // Шаг 2: пересечение физического тела перетаскиваемой карточки с соседями.
+  const dragged: GridRect = { ...active, x: clampedX, y: clampedY };
+  const collisions = others.filter((item) => rectsOverlap(dragged, item));
+  if (collisions.length === 0) return unchanged();
+
+  // Приоритет 2А: сосед в том же горизонтальном ряду (пока карточка преимущественно в своём ряду).
+  const sameRow = collisions.filter((item) => item.y === active.y);
+  const staysInRow = overlapY(dragged, active) >= Math.min(active.h * 0.45, 1.5);
+  if (sameRow.length > 0 && staysInRow) {
+    const target = [...sameRow].sort((a, b) => overlapX(dragged, b) - overlapX(dragged, a))[0]!;
+    const dirX: -1 | 1 = target.x > active.x ? 1 : -1;
+    if (isBlockedByLock(lock, target.i, dirX, 0, clampedX, clampedY)) return unchanged();
+
+    const thresholdX = Math.min(Math.min(active.w, target.w) * 0.5, 2.0);
+    if (overlapX(dragged, target) < thresholdX) return unchanged();
+
+    const reordered = tryReorderInRow(currentLayout, active, target, cols);
+    if (!reordered || layoutsEqual(reordered, currentLayout)) return unchanged();
+    return {
+      layout: reordered,
+      changed: true,
+      lock: { targetId: target.i, refX: clampedX, refY: clampedY, dirX, dirY: 0 },
+    };
+  }
+
+  // Приоритет 2Б: переход в другой ряд (с защитой по вертикали от случайного дрожания руки).
+  const otherRow = collisions.filter((item) => item.y !== active.y);
+  const target = [...otherRow].sort((a, b) => overlapArea(dragged, b) - overlapArea(dragged, a))[0];
+  if (!target) return unchanged();
+
+  const dirY: -1 | 1 = target.y > active.y ? 1 : -1;
+  if (isBlockedByLock(lock, target.i, 0, dirY, clampedX, clampedY)) return unchanged();
+
+  const thresholdY = Math.min(Math.min(active.h, target.h) * 0.5, 1.8);
+  if (overlapY(dragged, target) < thresholdY) return unchanged();
+
+  const swapped = tryDirectSwap(currentLayout, active, target, cols);
+  if (swapped && !layoutsEqual(swapped, currentLayout)) {
+    return {
+      layout: swapped,
+      changed: true,
+      lock: { targetId: target.i, refX: clampedX, refY: clampedY, dirX: 0, dirY },
+    };
+  }
+
+  const proposed: GridRect = { ...active, x: snapX, y: target.y };
+  const pushed = currentLayout.map((item) => {
+    if (item.i === activeId) return proposed;
+    return rectsOverlap(proposed, item) ? { ...item, y: proposed.y + proposed.h } : item;
+  });
+  const compacted = compactVertical(pushed, activeId, cols);
   if (layoutsEqual(compacted, currentLayout)) return unchanged();
-  return { layout: compacted, changed: true, lock: null };
+  return {
+    layout: compacted,
+    changed: true,
+    lock: { targetId: target.i, refX: clampedX, refY: clampedY, dirX: 0, dirY },
+  };
 }
 
 /**
  * Одношаговая обёртка над `stepDragLayout` для обратной совместимости и прямых вызовов.
- * Параметр `_origin` сохранён в сигнатуре для совместимости, шаг выполняется от `currentLayout`.
  */
 export function moveItemWithSwap(
   currentLayout: readonly GridRect[],
@@ -261,16 +263,6 @@ export function moveItemWithSwap(
   rawTargetX: number,
   rawTargetY: number,
   cols = GRID_COLS,
-  pointerCol?: number,
-  pointerRow?: number,
 ): GridRect[] {
-  return stepDragLayout(
-    currentLayout,
-    activeId,
-    rawTargetX,
-    rawTargetY,
-    cols,
-    pointerCol,
-    pointerRow,
-  ).layout;
+  return stepDragLayout(currentLayout, activeId, rawTargetX, rawTargetY, cols).layout;
 }

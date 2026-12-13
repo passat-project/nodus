@@ -133,7 +133,7 @@ export function DashboardGrid({
       {activeDragRect ? (
         <div
           aria-hidden="true"
-          className="pointer-events-none rounded-xl border-2 border-dashed border-primary/50 bg-primary/[0.06] transition-all duration-150"
+          className="pointer-events-none rounded-xl border border-dashed border-border/80 bg-muted/35"
           style={{
             gridColumn: `${activeDragRect.x + 1} / span ${activeDragRect.w}`,
             gridRow: `${activeDragRect.y + 1} / span ${activeDragRect.h}`,

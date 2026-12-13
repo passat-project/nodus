@@ -45,39 +45,36 @@ describe('grid-layout-engine + stepDragLayout', () => {
     let lock: DragSwapLock | null = null;
     const transitions: string[][] = [rowOrder(layout)];
 
-    // Ведём карточку `a` плавно слева направо от 0.5 до 11.5 с шагом 0.15 колонки.
-    for (let col = 0.5; col <= 11.5; col += 0.15) {
+    // Ведём карточку `a` плавно слева направо от x=0 до x=9 с шагом 0.15 колонки.
+    for (let x = 0; x <= 9.05; x += 0.15) {
       const prev = layout;
-      const step = stepDragLayout(layout, 'a', col - 1.5, 0, 12, col, 1.5, lock);
+      const step = stepDragLayout(layout, 'a', x, 0, 12, lock);
       layout = step.layout;
       lock = step.lock;
       if (step.changed) {
         expect(countMovedNeighbors(prev, layout, 'a')).toBe(1);
         transitions.push(rowOrder(layout));
       }
-      // После прохода первой границы (col >= 4.2) `b` обязан оставаться на x=0 до обратного пути.
-      if (col >= 4.2) {
+      if (x >= 2.0) {
         expect(layout.find((item) => item.i === 'b')?.x).toBe(0);
       }
     }
 
-    // Ведём обратно справа налево от 11.5 до 0.5 с шагом 0.15 колонки.
-    for (let col = 11.5; col >= 0.5; col -= 0.15) {
+    // Ведём обратно справа налево от x=9 до x=0 с шагом 0.15 колонки.
+    for (let x = 9; x >= -0.05; x -= 0.15) {
       const prev = layout;
-      const step = stepDragLayout(layout, 'a', col - 1.5, 0, 12, col, 1.5, lock);
+      const step = stepDragLayout(layout, 'a', x, 0, 12, lock);
       layout = step.layout;
       lock = step.lock;
       if (step.changed) {
         expect(countMovedNeighbors(prev, layout, 'a')).toBe(1);
         transitions.push(rowOrder(layout));
       }
-      // Пока ведём обратно между 4→3→2 (col >= 3.2), `b` не должен сдвигаться с x=0.
-      if (col >= 3.2) {
+      if (x >= 2.0) {
         expect(layout.find((item) => item.i === 'b')?.x).toBe(0);
       }
     }
 
-    // Ровно 6 переходов: никаких откатов, скачков и «вермишели»!
     expect(transitions).toEqual([
       ['a', 'b', 'c', 'd'],
       ['b', 'a', 'c', 'd'],
@@ -89,45 +86,75 @@ describe('grid-layout-engine + stepDragLayout', () => {
     ]);
   });
 
-  it('разноширинные блоки (8 и 4) при плавном ведении туда-обратно не осциллируют (0 ping-pong)', () => {
+  it('разноширинные блоки (8 и 4) при плавном ведении туда-обратно не осциллируют в обе стороны', () => {
     const row: GridRect[] = [
       { i: 'wide', x: 0, y: 0, w: 8, h: 7 },
       { i: 'narrow', x: 8, y: 0, w: 4, h: 7 },
     ];
+
+    // Тянем узкую (4) влево до 0 и обратно до 8.
     let layout = row;
     let lock: DragSwapLock | null = null;
-    const transitions: string[][] = [rowOrder(layout)];
-
-    // Тянем узкую (4) влево до самого края: ровно 1 перестановка, никакого обратного мигания!
-    for (let col = 10.0; col >= 1.0; col -= 0.2) {
-      const step = stepDragLayout(layout, 'narrow', col - 2, 0, 12, col, 3, lock);
+    const narrowTransitions: string[][] = [rowOrder(layout)];
+    for (let x = 8; x >= 0; x -= 0.2) {
+      const step = stepDragLayout(layout, 'narrow', x, 0, 12, lock);
       layout = step.layout;
       lock = step.lock;
-      if (step.changed) transitions.push(rowOrder(layout));
+      if (step.changed) narrowTransitions.push(rowOrder(layout));
     }
-    // Возвращаем узкую обратно вправо: ровно 1 перестановка обратно.
-    for (let col = 1.0; col <= 10.5; col += 0.2) {
-      const step = stepDragLayout(layout, 'narrow', col - 2, 0, 12, col, 3, lock);
+    for (let x = 0; x <= 8; x += 0.2) {
+      const step = stepDragLayout(layout, 'narrow', x, 0, 12, lock);
       layout = step.layout;
       lock = step.lock;
-      if (step.changed) transitions.push(rowOrder(layout));
+      if (step.changed) narrowTransitions.push(rowOrder(layout));
     }
+    expect(narrowTransitions).toEqual([
+      ['wide', 'narrow'],
+      ['narrow', 'wide'],
+      ['wide', 'narrow'],
+    ]);
 
-    expect(transitions).toEqual([
+    // Тянем широкую (8) вправо до 4 и обратно до 0.
+    layout = row;
+    lock = null;
+    const wideTransitions: string[][] = [rowOrder(layout)];
+    for (let x = 0; x <= 4; x += 0.2) {
+      const step = stepDragLayout(layout, 'wide', x, 0, 12, lock);
+      layout = step.layout;
+      lock = step.lock;
+      if (step.changed) wideTransitions.push(rowOrder(layout));
+    }
+    for (let x = 4; x >= 0; x -= 0.2) {
+      const step = stepDragLayout(layout, 'wide', x, 0, 12, lock);
+      layout = step.layout;
+      lock = step.lock;
+      if (step.changed) wideTransitions.push(rowOrder(layout));
+    }
+    expect(wideTransitions).toEqual([
       ['wide', 'narrow'],
       ['narrow', 'wide'],
       ['wide', 'narrow'],
     ]);
   });
 
-  it('случайное смещение курсора на верхний край нижнего ряда не сдвигает нижний ряд', () => {
+  it('в узкой свободной зоне (карточка w=8, справа свободно 4 колонки) слот шагает по 1 колонке без отставания', () => {
+    let layout: GridRect[] = [{ i: 'wide', x: 0, y: 0, w: 8, h: 4 }];
+    for (const targetX of [1, 2, 3, 4]) {
+      const step = stepDragLayout(layout, 'wide', targetX, 0, 12, null);
+      expect(step.changed).toBe(true);
+      layout = step.layout;
+      expect(layout[0]?.x).toBe(targetX);
+    }
+  });
+
+  it('случайное смещение карточки вниз на 0.8 строки при ведении по ряду не дёргает нижний ряд', () => {
     const homeLikeGrid: GridRect[] = [
       ...fourKpiRow,
       { i: 'chart-left', x: 0, y: 3, w: 8, h: 7 },
       { i: 'chart-right', x: 8, y: 3, w: 4, h: 7 },
     ];
-    // Курсор слегка задел верхний край chart-left (y=3.5 < 3 + 1.2) — нижний ряд каменный.
-    const step = stepDragLayout(homeLikeGrid, 'a', 3, 0.5, 12, 4.5, 3.5, null);
+    // Карточка `a` чуть сползла вниз на y=0.8 (перекрытие с chart-left 0.8 < порога 1.5).
+    const step = stepDragLayout(homeLikeGrid, 'a', 0.2, 0.8, 12, null);
     expect(step.changed).toBe(false);
     expect(step.layout.find((item) => item.i === 'chart-left')).toMatchObject({ x: 0, y: 3 });
   });
@@ -166,13 +193,13 @@ describe('grid-layout-engine + stepDragLayout', () => {
       { i: 'b', x: 4, y: 0, w: 3, h: 4 },
       { i: 'c', x: 7, y: 0, w: 5, h: 4 },
     ];
-    const moved = moveItemWithSwap(row, 'a', row[0]!, 8, 0, 12, 9.5, 2);
+    const moved = moveItemWithSwap(row, 'a', row[0]!, 8, 0, 12);
     expect(moved.find((item) => item.i === 'b')).toMatchObject({ x: 0, y: 0, w: 3 });
     expect(moved.find((item) => item.i === 'c')).toMatchObject({ x: 3, y: 0, w: 5 });
     expect(moved.find((item) => item.i === 'a')).toMatchObject({ x: 8, y: 0, w: 4 });
   });
 
-  it('обрабатывает неизвестный id, свободное пространство без бесконечного вытягивания по Y и ресайз', () => {
+  it('обрабатывает неизвестный id, свободное пространство без дыр по Y и ресайз', () => {
     const sparse: GridRect[] = [
       { i: 'a', x: 0, y: 0, w: 4, h: 4 },
       { i: 'b', x: 4, y: 4, w: 4, h: 4 },
@@ -181,18 +208,18 @@ describe('grid-layout-engine + stepDragLayout', () => {
     expect(resizeItem(sparse, 'missing', 6, 4)).toEqual(sparse);
     expect(resizeItem(sparse, 'a', 4, 4)).toEqual(sparse);
 
-    // Курсор в своём слоте — без изменений.
-    expect(stepDragLayout(sparse, 'a', 0.4, 0.4, 12, 1.5, 1.5).changed).toBe(false);
+    // Сдвиг меньше 0.35 — карточка дома, без изменений.
+    expect(stepDragLayout(sparse, 'a', 0.2, 0.2, 12, null).changed).toBe(false);
 
     // Перенос в полностью свободное пространство справа (x=8, y=0).
-    const movedFree = stepDragLayout(sparse, 'a', 8, 0, 12, 10, 1);
+    const movedFree = stepDragLayout(sparse, 'a', 8, 0, 12, null);
     expect(movedFree.changed).toBe(true);
     expect(movedFree.layout.find((item) => item.i === 'a')).toMatchObject({ x: 8, y: 0 });
 
-    // Перенос далеко ниже дна сетки (rawTargetY=30) ограничивается дном остальных блоков (y=8).
-    const movedBelow = stepDragLayout(sparse, 'a', 0, 30, 12, 2, 30);
-    expect(movedBelow.changed).toBe(true);
-    expect(movedBelow.layout.find((item) => item.i === 'a')?.y).toBeLessThanOrEqual(8);
+    // Перенос под карточку `b` (x=4, y=30) прижимается ровно под `b` (y=8), без дыры.
+    const movedUnderB = stepDragLayout(sparse, 'a', 4, 30, 12, null);
+    expect(movedUnderB.changed).toBe(true);
+    expect(movedUnderB.layout.find((item) => item.i === 'a')).toMatchObject({ x: 4, y: 4 });
   });
 
   it('ресайз ограничивает размеры в 2..12 и раздвигает соседей без наложений', () => {

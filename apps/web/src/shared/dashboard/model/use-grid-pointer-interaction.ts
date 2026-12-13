@@ -35,8 +35,6 @@ export interface DragSession {
   readonly initialTop: number;
   readonly initialWidth: number;
   readonly initialHeight: number;
-  readonly gridContentLeft: number;
-  readonly gridContentTop: number;
   readonly colStep: number;
   readonly rowStep: number;
   readonly started: boolean;
@@ -138,7 +136,6 @@ export function useGridPointerInteraction(
       window.getSelection()?.removeAllRanges();
 
       const gridBox = gridEl.getBoundingClientRect();
-      const gridStyle = window.getComputedStyle(gridEl);
       const itemBox = itemEl.getBoundingClientRect();
       const scrollParent = findScrollParent(gridEl);
       const { colStep, rowStep } = measureGridSteps(gridEl);
@@ -158,8 +155,6 @@ export function useGridPointerInteraction(
         initialTop: itemBox.top - gridBox.top,
         initialWidth: itemBox.width,
         initialHeight: itemBox.height,
-        gridContentLeft: gridBox.left + (Number.parseFloat(gridStyle.paddingLeft) || 0),
-        gridContentTop: gridBox.top + (Number.parseFloat(gridStyle.paddingTop) || 0),
         colStep,
         rowStep,
         started: false,
@@ -216,9 +211,6 @@ export function useGridPointerInteraction(
 
         const targetX = currentDrag.originRect.x + dx / currentDrag.colStep;
         const targetY = currentDrag.originRect.y + dy / currentDrag.rowStep;
-        const pointerCol = (event.clientX - currentDrag.gridContentLeft) / currentDrag.colStep;
-        const pointerRow =
-          (event.clientY - currentDrag.gridContentTop + scrollDeltaY) / currentDrag.rowStep;
 
         const step = stepDragLayout(
           currentDrag.currentLayout,
@@ -226,8 +218,6 @@ export function useGridPointerInteraction(
           targetX,
           targetY,
           GRID_COLS,
-          pointerCol,
-          pointerRow,
           currentDrag.swapLock,
         );
         const nextLayout = step.changed ? step.layout : currentDrag.currentLayout;
