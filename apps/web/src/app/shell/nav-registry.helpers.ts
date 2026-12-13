@@ -13,6 +13,8 @@ export const REPORTS_NAV_MODULE: NavModuleDef = {
   to: '/reports',
   label: ui.reports.title,
   icon: BarChart3,
+  // Ось контура на всю ширину на всех вкладках (включая «Права доступа»).
+  splitWindow: true,
   enabled: reportsAvailableForModules,
   tabs: [
     {
@@ -49,7 +51,6 @@ export const REPORTS_NAV_MODULE: NavModuleDef = {
       label: ui.reports.tabs.access,
       to: '/reports/access',
       search: {},
-      splitWindow: false,
       isActive: (_s, _p, pathname) =>
         pathname === '/reports/access' || (pathname?.startsWith('/reports/access/') ?? false),
     },
@@ -97,15 +98,15 @@ export function accessTab(module: AccessModule, permission?: Permission): NavTab
   ];
 }
 
-/** Работает ли текущая страница в режиме окна-сплита (ось контура во всю ширину). */
+/**
+ * Работает ли текущая страница с осью контура на всю ширину рамы (`axisFull`).
+ * Единое правило владельца (13.12.2026): если сам модуль либо хотя бы одна его вкладка
+ * требует верхнюю границу во всю ширину (окно-сплит или табличная вкладка «Права доступа»),
+ * то ВЕСЬ модуль на всех своих вкладках держит линию-рейку на всю ширину без скачков длины.
+ */
 export function isSplitWindowPathIn(modules: readonly NavModuleDef[], pathname: string): boolean {
   const module = modules.find((m) => (m.exact ? pathname === m.to : pathname.startsWith(m.to)));
   if (!module) return false;
   if (module.splitWindow) return true;
-  return module.tabs.some(
-    (tab) =>
-      tab.splitWindow === true &&
-      tab.to !== undefined &&
-      (pathname === tab.to || pathname.startsWith(`${tab.to}/`)),
-  );
+  return module.tabs.some((tab) => tab.splitWindow === true || tab.id === 'access');
 }
