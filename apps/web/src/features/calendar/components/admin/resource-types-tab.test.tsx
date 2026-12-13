@@ -118,12 +118,15 @@ describe('ResourceTypesTab (Автоматизация → Ресурсы)', () 
     render(<ResourceTypesTab />);
     expect(screen.getByRole('heading', { name: 'Переговорные' })).toBeTruthy();
 
-    // Поиск в сайдбаре и сброс поиска.
+    // Поиск в сайдбаре фильтрует только список слева, не сбрасывая открытый редактор справа.
     const search = screen.getByPlaceholderText(t.searchPlaceholder);
     fireEvent.change(search, { target: { value: 'Авто' } });
-    expect(screen.queryByText('Переговорные')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Переговорные/ })).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Переговорные' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Автомобили/ }));
     expect(screen.getByRole('heading', { name: 'Автомобили' })).toBeTruthy();
     fireEvent.click(screen.getByLabelText(ui.filters.reset));
+    fireEvent.click(screen.getByRole('button', { name: /Переговорные/ }));
     expect(screen.getByRole('heading', { name: 'Переговорные' })).toBeTruthy();
 
     // Правка имени, иконки, цвета и переключателя во вкладке «Правила».

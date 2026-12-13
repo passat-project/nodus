@@ -44,11 +44,24 @@ export function BookingFormFields({
             <SelectValue placeholder={t.resourcePlaceholder} />
           </SelectTrigger>
           <SelectContent position="popper">
+            {form.isEdit &&
+            form.bookingResourceOption &&
+            !form.bookableTypes.some((type) => type.id === form.bookingResourceOption!.typeId) ? (
+              <SelectGroup>
+                <SelectItem value={form.bookingResourceOption.id}>
+                  {form.bookingResourceOption.name}
+                </SelectItem>
+              </SelectGroup>
+            ) : null}
             {form.bookableTypes
               .filter((type) => !form.isEdit || type.id === form.bookingTypeId)
               .map((type) => {
                 const items = form.availableResources.filter((r) => r.typeId === type.id);
-                if (items.length === 0) return null;
+                const fallbackCurrent =
+                  form.isEdit && form.bookingResourceOption?.typeId === type.id
+                    ? form.bookingResourceOption
+                    : null;
+                if (items.length === 0 && !fallbackCurrent) return null;
                 return (
                   <SelectGroup key={type.id}>
                     <SelectLabel>{type.name}</SelectLabel>
@@ -56,6 +69,9 @@ export function BookingFormFields({
                       <SelectItem value={`${ANY_IN_TYPE_PREFIX}${type.id}`}>
                         {t.anyFreeOption(type.name)}
                       </SelectItem>
+                    ) : null}
+                    {fallbackCurrent ? (
+                      <SelectItem value={fallbackCurrent.id}>{fallbackCurrent.name}</SelectItem>
                     ) : null}
                     {items.map((res) => (
                       <SelectItem key={res.id} value={res.id}>

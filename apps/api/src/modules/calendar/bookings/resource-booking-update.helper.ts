@@ -10,8 +10,8 @@ import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { CalendarAccessService } from '../calendar-access.service.js';
 import type { ResourceTypesRepository } from '../resource-types/resource-types.repository.js';
 import type { LockedResourceRow, ResourcesRepository } from '../resources/resources.repository.js';
+import { resolveUpdateStatusAndLinkedAccess } from './booking-batch-update.helper.js';
 import { findFirstFreeSlot } from './booking-conflict.helpers.js';
-import { resolveInitialBookingStatus } from './booking-events.helper.js';
 import {
   recordBusySlot,
   usedSlotsForInterval,
@@ -212,6 +212,16 @@ export function planTargetsSlots(input: {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Окончание должно быть позже начала');
     }
 
+    const resChanged = itemResId !== item.resourceId;
+    if (
+      resChanged &&
+      !input.targetViewer.canBook &&
+      !input.targetViewer.canManageResources &&
+      !input.actor.canManageAll
+    ) {
+      throw new DomainException(ErrorCode.FORBIDDEN, 'Нет прав на перенос брони на этот ресурс');
+    }
+
     const timeChanged =
       nextStart.getTime() !== item.startsAt.getTime() ||
       (nextEnd?.getTime() ?? null) !== (item.endsAt?.getTime() ?? null);
@@ -266,33 +276,20 @@ export function planTargetsSlots(input: {
         : { kind: 'create', resourceId: pickedId, slot: pickedSlot };
     }
 
-    // При смене ресурса, времени или добавлении/смене связанного ресурса пересчитываем согласование.
-    const resChanged = itemResId !== item.resourceId;
-    const linkedChanged =
-      linkedAction.kind === 'create' ||
-      (linkedAction.kind === 'update' && linkedAction.resourceId !== activeChild?.resourceId);
-    const resultLinkedResId =
-      linkedAction.kind === 'create' || linkedAction.kind === 'update'
-        ? linkedAction.resourceId
-        : null;
-    const shouldRecalc =
-      item.status === 'confirmed' && (resChanged || timeChanged || linkedChanged);
-    const nextStatus: 'pending' | 'confirmed' = shouldRecalc
-      ? resolveInitialBookingStatus({
-          access: input.access,
-          actor: input.actor,
-          viewer: input.targetViewer,
-          linkedViewer: linkedIntent.linkedViewer,
-          typeRequiresApproval: targetType.requiresApproval,
-          linkedRequiresApproval: Boolean(
-            resultLinkedResId && linkedIntent.linkedType?.requiresApproval,
-          ),
-          primaryOwnerId: itemRow.owner_user_id,
-          linkedOwnerId: resultLinkedResId
-            ? (lockedMap.get(resultLinkedResId)?.owner_user_id ?? null)
-            : null,
-        })
-      : (item.status as 'pending' | 'confirmed');
+    const { nextStatus, resetDecision } = resolveUpdateStatusAndLinkedAccess({
+      item,
+      activeChild,
+      itemRow,
+      resChanged,
+      timeChanged,
+      linkedAction,
+      linkedIntent,
+      targetType,
+      targetViewer: input.targetViewer,
+      actor: input.actor,
+      access: input.access,
+      lockedMap,
+    });
 
     recordBusySlot(input.busyByRes, itemResId, nextStart, nextEnd, primarySlot);
     if (linkedAction.kind === 'update' || linkedAction.kind === 'create') {
@@ -312,7 +309,7 @@ export function planTargetsSlots(input: {
       nextEnd,
       primarySlot,
       nextStatus,
-      resetDecision: shouldRecalc && nextStatus === 'pending',
+      resetDecision,
       linkedAction,
     });
   }

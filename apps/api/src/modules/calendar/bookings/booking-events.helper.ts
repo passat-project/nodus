@@ -187,13 +187,15 @@ export function mapLinkedParentSummary(
   const parentRow = row.linkedParentBooking;
   if (!parentRow) return null;
   const parentViewer = access.viewerFor(parentRow.resource.type.accessJson, actor);
+  // Отстранённый/отклонённый владелец дочернего ресурса не видит актуальный приватный заголовок родителя.
+  const childRetainsAccess = row.status !== 'cancelled' && row.status !== 'rejected';
   const canSeeParent = access.canSeeDetails({
     actor,
     viewer: parentViewer,
     holderUserId: parentRow.holderUserId,
     createdById: parentRow.createdById,
     resourceOwnerId: parentRow.resource.ownerUserId,
-    linkedResourceOwnerId: row.resource.ownerUserId,
+    linkedResourceOwnerId: childRetainsAccess ? row.resource.ownerUserId : null,
   });
   const parentHidden = parentRow.hideDetails && !canSeeParent;
   return {

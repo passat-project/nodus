@@ -118,6 +118,22 @@ export function resolveTypeIdForSelection(
   return resources.find((r) => r.id === selectionKey)?.typeId ?? null;
 }
 
+/** Преобразует строковый `selectionKey` в контрактный объект `selection`. */
+export function selectionFromKey(selectionKey: string) {
+  return selectionKey.startsWith(ANY_IN_TYPE_PREFIX)
+    ? { mode: 'any_in_type' as const, typeId: selectionKey.slice(ANY_IN_TYPE_PREFIX.length) }
+    : { mode: 'resource' as const, resourceId: selectionKey };
+}
+
+/** Запасная опция ресурса для `Select` при редактировании брони (если ресурс на ТО или без `canBook`). */
+export function resolveBookingFallbackOption(
+  booking: ResourceBooking | null,
+  availableResources: readonly Resource[],
+) {
+  if (!booking || availableResources.some((r) => r.id === booking.resourceId)) return null;
+  return { id: booking.resourceId, typeId: booking.resourceTypeId, name: booking.resourceName };
+}
+
 /** Оставляет в кастомных атрибутах только слоты текущего типа ресурса (защита от 422 при смене типа). */
 export function filterCustomFieldsForType(
   values: Readonly<Record<string, CustomFieldValue>>,

@@ -80,10 +80,14 @@ export function ResourceTypesTab() {
     );
   }, [allTypes, search]);
 
+  // Фолбэк-тип берём из нефильтрованного allTypes, чтобы поиск в сайдбаре не сбрасывал открытый черновик.
   const activeType = useMemo(
     () =>
-      allTypes.find((type) => type.id === selectedId) ?? liveTypes[0] ?? archivedTypes[0] ?? null,
-    [allTypes, selectedId, liveTypes, archivedTypes],
+      allTypes.find((type) => type.id === selectedId) ??
+      allTypes.find((type) => type.archivedAt === null) ??
+      allTypes[0] ??
+      null,
+    [allTypes, selectedId],
   );
 
   const [rulesDraft, setRulesDraft] = useState<ResourceTypeRulesDraft | null>(null);

@@ -26,11 +26,7 @@ export function AutomationPage({ renderResourcesTab, ...slots }: AutomationPageS
   const search = useSearch({ strict: false }) as { tab?: string };
   const user = useAuthStore((s) => s.user);
   const canManageResources =
-    calendarAvailable() &&
-    Boolean(
-      user?.permissions.includes(Permission.WORKFLOW_MANAGE) ||
-      user?.permissions.includes(Permission.CORE_ADMIN),
-    );
+    calendarAvailable() && Boolean(user?.permissions.includes(Permission.WORKFLOW_MANAGE));
   if (search.tab === 'access') return <ModuleAccessMatrix module="automation" />;
   if (search.tab === 'registries') return <RegistriesTab />;
   if (search.tab === 'resources' && canManageResources && renderResourcesTab) {

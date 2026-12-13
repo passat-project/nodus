@@ -150,6 +150,7 @@ export class CalendarAccessService {
   canSeeRowDetails(input: {
     actor: ResourceAccessActor;
     row: {
+      status?: string;
       holderUserId: string;
       createdById: string;
       resource: { ownerUserId: string | null; type: { accessJson: unknown } };
@@ -163,13 +164,16 @@ export class CalendarAccessService {
   }): boolean {
     const parent = input.row.linkedParentBooking;
     if (parent) {
+      // Отстранённый/отклонённый владелец дочернего ресурса теряет доступ к приватным деталям родителя.
+      const childRetainsAccess =
+        input.row.status !== 'cancelled' && input.row.status !== 'rejected';
       return this.canSeeDetails({
         actor: input.actor,
         viewer: this.viewerFor(parent.resource.type.accessJson, input.actor),
         holderUserId: parent.holderUserId,
         createdById: parent.createdById,
         resourceOwnerId: parent.resource.ownerUserId,
-        linkedResourceOwnerId: input.row.resource.ownerUserId,
+        linkedResourceOwnerId: childRetainsAccess ? input.row.resource.ownerUserId : null,
       });
     }
     return this.canSeeDetails({

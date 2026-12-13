@@ -29,6 +29,21 @@ const makeUser = (): AuthUser => ({
   permissions: [],
 });
 
+/** Фабрика записи типа ресурса для регрессионных тестов. */
+function makeType(id: string, patch: Record<string, unknown> = {}) {
+  return {
+    id,
+    allowOpenEnded: true,
+    requiresApproval: false,
+    accessJson: DEFAULT_RESOURCE_TYPE_ACCESS,
+    formJson: { fields: [] },
+    linkedResourceTypeId: null,
+    linkedResourceOptional: true,
+    archivedAt: null,
+    ...patch,
+  };
+}
+
 /** Фабрика бронирования для регрессионных сценариев `PATCH`. */
 function makeBooking(patch: Record<string, unknown> = {}) {
   return {
@@ -145,16 +160,7 @@ describe('Регрессии бронирований Волны 2 (#470)', () =
     });
     bookingsRepo.findById.mockResolvedValue(b1);
     bookingsRepo.findSeriesTargets.mockResolvedValue([b1, b2]);
-    typesRepo.findById.mockResolvedValue({
-      id: TYPE_CAR,
-      allowOpenEnded: true,
-      requiresApproval: false,
-      accessJson: DEFAULT_RESOURCE_TYPE_ACCESS,
-      formJson: { fields: [] },
-      linkedResourceTypeId: null,
-      linkedResourceOptional: true,
-      archivedAt: null,
-    });
+    typesRepo.findById.mockResolvedValue(makeType(TYPE_CAR));
     resourcesRepo.lockByIdsForUpdate.mockResolvedValue([
       { id: CAR_A, quantity: 1, status: 'available', owner_user_id: USER_ID },
       { id: CAR_B, quantity: 1, status: 'available', owner_user_id: OWNER_B },
@@ -193,26 +199,8 @@ describe('Регрессии бронирований Волны 2 (#470)', () =
       .mockResolvedValueOnce(pendingFresh);
     typesRepo.findById.mockImplementation(async (id: string) =>
       id === TYPE_CAR
-        ? {
-            id: TYPE_CAR,
-            allowOpenEnded: false,
-            requiresApproval: false,
-            accessJson: DEFAULT_RESOURCE_TYPE_ACCESS,
-            formJson: { fields: [] },
-            linkedResourceTypeId: TYPE_DRIVER,
-            linkedResourceOptional: true,
-            archivedAt: null,
-          }
-        : {
-            id: TYPE_DRIVER,
-            allowOpenEnded: false,
-            requiresApproval: true,
-            accessJson: DEFAULT_RESOURCE_TYPE_ACCESS,
-            formJson: { fields: [] },
-            linkedResourceTypeId: null,
-            linkedResourceOptional: true,
-            archivedAt: null,
-          },
+        ? makeType(TYPE_CAR, { allowOpenEnded: false, linkedResourceTypeId: TYPE_DRIVER })
+        : makeType(TYPE_DRIVER, { allowOpenEnded: false, requiresApproval: true }),
     );
     resourcesRepo.findById.mockResolvedValue({
       id: DRIVER_1,
@@ -249,16 +237,7 @@ describe('Регрессии бронирований Волны 2 (#470)', () =
   it('запрещает перевод повторяющейся брони в бессрочную (endsAt: null) и смену времени без canBook', async () => {
     const seriesRow = makeBooking({ seriesId: 's1' });
     bookingsRepo.findById.mockResolvedValue(seriesRow);
-    typesRepo.findById.mockResolvedValue({
-      id: TYPE_CAR,
-      allowOpenEnded: true,
-      requiresApproval: false,
-      accessJson: DEFAULT_RESOURCE_TYPE_ACCESS,
-      formJson: { fields: [] },
-      linkedResourceTypeId: null,
-      linkedResourceOptional: true,
-      archivedAt: null,
-    });
+    typesRepo.findById.mockResolvedValue(makeType(TYPE_CAR));
     resourcesRepo.lockByIdsForUpdate.mockResolvedValue([
       { id: CAR_A, quantity: 1, status: 'available', owner_user_id: OWNER_B },
     ]);
@@ -269,6 +248,49 @@ describe('Регрессии бронирований Волны 2 (#470)', () =
 
     // Сотруднику с отозванным canBook запрещено двигать время существующей брони.
     access.viewerFor.mockReturnValue({ canBook: false, canManageResources: false });
+    await expect(
+      updateService.update(makeUser(), B_1, { startsAt: '2026-12-22T09:00:00.000Z' }),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+
+    // Сотруднику с отозванным canBook запрещён перенос 2-го вхождения серии any_in_type (scope: 'all', resourceId = CAR_A).
+    const b1 = makeBooking({ id: B_1, seriesId: 's1', resourceId: CAR_A });
+    const b2 = makeBooking({ id: B_2, seriesId: 's1', resourceId: CAR_B });
+    bookingsRepo.findById.mockResolvedValue(b1);
+    bookingsRepo.findSeriesTargets.mockResolvedValue([b1, b2]);
+    resourcesRepo.findById.mockResolvedValue({ id: CAR_A, typeId: TYPE_CAR, status: 'available' });
+    resourcesRepo.lockByIdsForUpdate.mockResolvedValue([
+      { id: CAR_A, quantity: 1, status: 'available', owner_user_id: OWNER_B },
+      { id: CAR_B, quantity: 1, status: 'available', owner_user_id: OWNER_B },
+    ]);
+    await expect(
+      updateService.update(makeUser(), B_1, { scope: 'all', resourceId: CAR_A }),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+
+    // При сдвиге времени в mode='keep' проверяется canBook связанного типа из activeChild.resource.type.
+    const withChild = makeBooking({
+      linkedChildBookings: [
+        {
+          id: 'child-1',
+          resourceId: DRIVER_1,
+          status: 'confirmed',
+          resource: {
+            name: 'Водитель',
+            ownerUserId: DRIVER_OWNER,
+            type: { accessJson: { book: { mode: 'restricted' } }, requiresApproval: true },
+          },
+        },
+      ],
+    });
+    bookingsRepo.findById.mockResolvedValue(withChild);
+    resourcesRepo.lockByIdsForUpdate.mockResolvedValue([
+      { id: CAR_A, quantity: 1, status: 'available', owner_user_id: USER_ID },
+      { id: DRIVER_1, quantity: 1, status: 'available', owner_user_id: DRIVER_OWNER },
+    ]);
+    access.viewerFor.mockImplementation((acc: { book?: { mode?: string } }) =>
+      acc?.book?.mode === 'restricted'
+        ? { canBook: false, canManageResources: false }
+        : { canBook: true, canManageResources: false },
+    );
     await expect(
       updateService.update(makeUser(), B_1, { startsAt: '2026-12-22T09:00:00.000Z' }),
     ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });

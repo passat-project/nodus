@@ -35,6 +35,7 @@ import { ResourcesToolbar } from '../components/gantt/resources-toolbar.js';
 import {
   bookingEndDateMinsk,
   buildResourceTimelineGroups,
+  isSingleMinskDayBooking,
   isoToMinskParts,
   minskDateTimeToIso,
 } from '../lib/booking-timeline.js';
@@ -161,8 +162,8 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
       let nextPeriod: GesturePeriod;
 
       if (unit === 'slot') {
-        // Многодневную бронь нельзя перетаскивать по часовой шкале одного дня.
-        if (startParts.date !== endParts.date) return null;
+        // Многодневную (или пересекающую полночь 00:00) бронь нельзя перетаскивать по часовой шкале одного дня.
+        if (!isSingleMinskDayBooking(found.startsAt, found.endsAt)) return null;
         const nextTime = applyTimeDrag(
           { startTime: startParts.time, endTime: endParts.time },
           edge,

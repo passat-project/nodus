@@ -280,7 +280,7 @@ export class ResourceBookingUpdateService {
           approvalManagers = await resolvePendingApprovalManagers({
             first: pendingTarget,
             type: targetType,
-            linkedType: linkedIntent.linkedType,
+            linkedType: activeChildOf(pendingTarget)?.resource.type ?? linkedIntent.linkedType,
             access: this.access,
             tx,
           });

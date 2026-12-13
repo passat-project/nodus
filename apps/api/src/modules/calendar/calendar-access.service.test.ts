@@ -310,5 +310,28 @@ describe('CalendarAccessService', () => {
       },
     });
     expect(driverManagerCanSee).toBe(false);
+
+    // Отстранённый водитель (отменённая дочерняя бронь) теряет доступ к приватным деталям родителя.
+    const cancelledChildCanSee = service.canSeeRowDetails({
+      actor: makeActor(),
+      row: {
+        status: 'cancelled',
+        holderUserId: OTHER_ID,
+        createdById: OTHER_ID,
+        resource: {
+          ownerUserId: USER_ID,
+          type: { accessJson: DEFAULT_RESOURCE_TYPE_ACCESS },
+        },
+        linkedParentBooking: {
+          holderUserId: OTHER_ID,
+          createdById: OTHER_ID,
+          resource: {
+            ownerUserId: OTHER_ID,
+            type: { accessJson: RESTRICTED_RESOURCE_TYPE_ACCESS },
+          },
+        },
+      },
+    });
+    expect(cancelledChildCanSee).toBe(false);
   });
 });

@@ -19,12 +19,13 @@ import {
   useUpdateResourceBooking,
 } from '../../../../shared/calendar/calendar-api.js';
 import {
-  ANY_IN_TYPE_PREFIX,
   LINKED_ANY,
   buildCreateBookingPayload,
   buildInitialDraft,
   buildUpdateBookingPayload,
+  resolveBookingFallbackOption,
   resolveTypeIdForSelection,
+  selectionFromKey,
   type BookingDialogPrefill,
   type BookingFormDraft,
 } from './booking-form-draft.js';
@@ -159,16 +160,7 @@ export function useBookingForm({
   const effectiveOpenEnded = Boolean(selectedType?.allowOpenEnded) && draft.openEnded;
   const effectiveWithLinked =
     Boolean(linkedType) && (!selectedType?.linkedResourceOptional || draft.withLinked);
-  const selectionObj = useMemo(
-    () =>
-      draft.selectionKey.startsWith(ANY_IN_TYPE_PREFIX)
-        ? {
-            mode: 'any_in_type' as const,
-            typeId: draft.selectionKey.slice(ANY_IN_TYPE_PREFIX.length),
-          }
-        : { mode: 'resource' as const, resourceId: draft.selectionKey },
-    [draft.selectionKey],
-  );
+  const selectionObj = useMemo(() => selectionFromKey(draft.selectionKey), [draft.selectionKey]);
 
   // Счётчик поколений защищает от гонки запоздавших ответов `POST /resources/availability`.
   const availSeqRef = useRef(0);
@@ -221,6 +213,8 @@ export function useBookingForm({
     effectiveOpenEnded,
     effectiveWithLinked,
     draft.linkedResourceId,
+    draft.recurrenceFreq,
+    draft.recurrenceUntil,
     selectionObj,
     excludeBookingId,
     runCheckAvail,
@@ -297,10 +291,16 @@ export function useBookingForm({
       Boolean(draft.endsAt && draft.startsAt && draft.endsAt > draft.startsAt)) &&
     !isSubmitting;
 
+  const bookingResourceOption = useMemo(
+    () => resolveBookingFallbackOption(booking, availableResources),
+    [booking, availableResources],
+  );
+
   return {
     me,
     isEdit: Boolean(booking),
     bookingTypeId: booking?.resourceTypeId ?? null,
+    bookingResourceOption,
     isSubmitting,
     bookableTypes,
     availableResources,

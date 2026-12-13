@@ -22,7 +22,11 @@ import {
 import { DAY_SLOTS, applyTimeDrag } from '../../../../shared/ui/timeline/timeline-hours.js';
 import type { Timeline } from '../../../../shared/ui/timeline/timeline-scale.js';
 import type { TimelineGesture } from '../../../../shared/ui/timeline/use-timeline-gestures.js';
-import type { ResourceRowBar, ResourceTimelineRow } from '../../lib/booking-timeline.js';
+import {
+  isSingleMinskDayBooking,
+  type ResourceRowBar,
+  type ResourceTimelineRow,
+} from '../../lib/booking-timeline.js';
 import { ResourceBookingBar } from './resource-booking-bar.js';
 
 /** Вычисляет предпросмотр полосы бронирования во время перетаскивания/растяжения (#470). */
@@ -157,7 +161,8 @@ export function ResourcesGanttRow({
           const canDragBar =
             item.booking.permissions.canEdit &&
             item.booking.endsAt !== null &&
-            (timeline.scale !== 'day' || item.startDate === item.endDate);
+            (timeline.scale !== 'day' ||
+              isSingleMinskDayBooking(item.booking.startsAt, item.booking.endsAt));
           return (
             <ResourceBookingBar
               key={item.booking.id}

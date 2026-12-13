@@ -1,10 +1,89 @@
 import { randomUUID } from 'node:crypto';
-import type { CustomFieldValue, UpdateResourceBookingBody } from '@nodus/contracts';
+import {
+  ErrorCode,
+  type CustomFieldValue,
+  type ResourceAccessActor,
+  type ResourceTypeViewerAccess,
+  type UpdateResourceBookingBody,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { Prisma } from '../../../generated/prisma/client.js';
-import type { PlannedBookingUpdate } from './resource-booking-update.helper.js';
-import type { ResourceBookingsRepository } from './resource-bookings.repository.js';
+import type { CalendarAccessService } from '../calendar-access.service.js';
+import type { LockedResourceRow } from '../resources/resources.repository.js';
+import { resolveInitialBookingStatus } from './booking-events.helper.js';
+import type { PlannedBookingUpdate, UpdateLinkedIntent } from './resource-booking-update.helper.js';
+import type {
+  BookingWithRelations,
+  ResourceBookingsRepository,
+} from './resource-bookings.repository.js';
+
+/** Проверяет права на перенос связанной брони и пересчитывает статус согласования при `PATCH`. */
+export function resolveUpdateStatusAndLinkedAccess(input: {
+  item: BookingWithRelations;
+  activeChild: PlannedBookingUpdate['activeChild'];
+  itemRow: LockedResourceRow;
+  resChanged: boolean;
+  timeChanged: boolean;
+  linkedAction: PlannedBookingUpdate['linkedAction'];
+  linkedIntent: UpdateLinkedIntent;
+  targetType: { requiresApproval: boolean };
+  targetViewer: ResourceTypeViewerAccess;
+  actor: ResourceAccessActor;
+  access: CalendarAccessService;
+  lockedMap: ReadonlyMap<string, LockedResourceRow>;
+}): { nextStatus: 'pending' | 'confirmed'; resetDecision: boolean } {
+  const { item, activeChild, itemRow, resChanged, timeChanged, linkedAction, linkedIntent } = input;
+  // В режиме `keep` берём фактический тип активной дочерней брони (на случай смены `linkedResourceTypeId`).
+  const effectiveLinkedType =
+    linkedIntent.mode === 'keep' && activeChild
+      ? activeChild.resource.type
+      : linkedIntent.linkedType;
+  const effectiveLinkedViewer =
+    linkedIntent.mode === 'keep' && activeChild
+      ? input.access.viewerFor(activeChild.resource.type.accessJson, input.actor)
+      : linkedIntent.linkedViewer;
+
+  if (timeChanged && linkedAction.kind === 'update') {
+    const linkedOwnerId = input.lockedMap.get(linkedAction.resourceId)?.owner_user_id ?? null;
+    if (
+      !effectiveLinkedViewer?.canBook &&
+      !effectiveLinkedViewer?.canManageResources &&
+      !input.actor.canManageAll &&
+      linkedOwnerId !== input.actor.userId
+    ) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN,
+        'Нет прав на изменение времени связанного бронирования',
+      );
+    }
+  }
+
+  const linkedChanged =
+    linkedAction.kind === 'create' ||
+    (linkedAction.kind === 'update' && linkedAction.resourceId !== activeChild?.resourceId);
+  const resultLinkedResId =
+    linkedAction.kind === 'create' || linkedAction.kind === 'update'
+      ? linkedAction.resourceId
+      : null;
+  const shouldRecalc = item.status === 'confirmed' && (resChanged || timeChanged || linkedChanged);
+  const nextStatus: 'pending' | 'confirmed' = shouldRecalc
+    ? resolveInitialBookingStatus({
+        access: input.access,
+        actor: input.actor,
+        viewer: input.targetViewer,
+        linkedViewer: effectiveLinkedViewer,
+        typeRequiresApproval: input.targetType.requiresApproval,
+        linkedRequiresApproval: Boolean(resultLinkedResId && effectiveLinkedType?.requiresApproval),
+        primaryOwnerId: itemRow.owner_user_id,
+        linkedOwnerId: resultLinkedResId
+          ? (input.lockedMap.get(resultLinkedResId)?.owner_user_id ?? null)
+          : null,
+      })
+    : (item.status as 'pending' | 'confirmed');
+  return { nextStatus, resetDecision: shouldRecalc && nextStatus === 'pending' };
+}
 
 /** Элемент батчевого обновления бронирования ресурса через `jsonb_to_recordset`. */
 export interface BatchBookingUpdateRow {

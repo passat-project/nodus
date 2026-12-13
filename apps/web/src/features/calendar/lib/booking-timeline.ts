@@ -76,6 +76,12 @@ export function bookingEndDateMinsk(startDate: string, endsAt: string | null): s
   return adjusted.date < startDate ? startDate : adjusted.date;
 }
 
+/** Проверяет, лежит ли интервал строго в пределах одного календарного дня `Europe/Minsk` (для часового drag). */
+export function isSingleMinskDayBooking(startsAt: string, endsAt: string | null): boolean {
+  if (endsAt === null) return false;
+  return isoToMinskParts(startsAt).date === isoToMinskParts(endsAt).date;
+}
+
 /**
  * Раскладывает типы, ресурсы и бронирования по группам и дорожкам Ганта (#470):
  * - учитывает `quantity > 1` (дорожки по `slotIndex` либо жадная раскладка `assignLanes`);
