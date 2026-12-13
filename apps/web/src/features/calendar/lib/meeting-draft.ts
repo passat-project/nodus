@@ -7,6 +7,7 @@ import {
   type Meeting,
   type MeetingAvailabilityBody,
   type MeetingInterval,
+  type RecurrenceRule,
   type Resource,
   type ResourceBooking,
   type ResourceType,
@@ -33,8 +34,6 @@ export function meetingDraft(
     visibility: meeting?.visibility ?? 'default',
     isCompanyEvent: meeting?.isCompanyEvent ?? false,
     reminderMinutes: meeting?.reminderMinutes ?? [15],
-    projectId: meeting?.projectId ?? null,
-    taskId: meeting?.taskId ?? null,
     recurrence: meeting?.recurrence ?? null,
     attendeeIds: meeting
       ? meeting.attendees.filter((a) => a.user.id !== meeting.organizer.id).map((a) => a.user.id)
@@ -53,6 +52,16 @@ export function meetingDraft(
           customFields,
         })) ?? [],
   };
+}
+
+/** Правило повтора не тронуто — иначе правку нельзя применить к одной встрече серии. */
+export function sameRecurrence(a: RecurrenceRule | null, b: RecurrenceRule | null) {
+  const key = (rule: RecurrenceRule | null) =>
+    rule &&
+    [rule.frequency, rule.interval, rule.until ?? '', rule.count ?? '', rule.byWeekday ?? ''].join(
+      '|',
+    );
+  return key(a) === key(b);
 }
 
 /** DateTimePicker работает с настенными часами устройства. Сетка всегда живёт по Минску. */

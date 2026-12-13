@@ -27,6 +27,8 @@ export interface MeetingSeries {
   exceptions: Map<string, Exception>;
   /** Исходное начало → ресурс → бронь (null для пропущенной даты серии). */
   bookings: Map<string, Map<string, string | null>>;
+  /** Общий чат встречи: создаётся первым «Обсудить в чате», один на серию. */
+  chatId?: string;
   cancelledAt?: string;
   reason?: string;
 }

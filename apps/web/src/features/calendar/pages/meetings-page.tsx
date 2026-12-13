@@ -47,6 +47,7 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
   const root = useRef<HTMLDivElement>(null);
   const width = useElementWidth(root);
   const compact = mobile || (width > 0 && width < 840);
+  const narrow = mobile || (width > 0 && width < 520);
   const [colleague, selectColleague] = useState<UserRef | null>(null);
   const [draft, setDraft] = useState<MeetingInterval | null>(null);
   const toolbar = useListToolbar(MEETING_LIST, meetingPresets);
@@ -144,6 +145,7 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
           calendar={controls}
           toolbar={toolbar}
           compact={compact}
+          narrow={narrow}
           canRead={canRead}
           userId={me?.id ?? ''}
           layers={visibleLayers}

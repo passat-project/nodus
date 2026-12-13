@@ -51,8 +51,6 @@ export function seedMeetings() {
         visibility: 'default',
         resources: [],
         recurrence: null,
-        projectId: null,
-        taskId: null,
         reminderMinutes: [15],
         ...extra,
       },

@@ -123,7 +123,7 @@ describe('buildCreateBody — ссылка-связка из сообщения 
       },
       {
         sourceMessageId: '60000000-0000-4000-8000-000000000001',
-        sourceMessageUrl: 'http://localhost:5173/chat/a?message=b',
+        source: { kind: 'message', url: 'http://localhost:5173/chat/a?message=b' },
       },
       form,
     );

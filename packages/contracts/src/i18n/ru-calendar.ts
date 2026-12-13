@@ -118,8 +118,6 @@ export const calendarStrings = {
     presetMyBookings: 'Мои брони',
     presetMyTrips: 'Мои поездки',
     today: 'Сегодня',
-    prevPeriod: 'Предыдущий период',
-    nextPeriod: 'Следующий период',
     scales: {
       day: 'День',
       week: 'Неделя',

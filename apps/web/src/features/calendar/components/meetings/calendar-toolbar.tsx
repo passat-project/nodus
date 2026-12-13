@@ -1,4 +1,4 @@
-import { CalendarDays, ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { CalendarDays, Plus } from 'lucide-react';
 import { shiftCalendarDate, ui, type MeetingItem } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -10,8 +10,8 @@ import {
   SelectValue,
 } from '@nodus/ui/components/select';
 
-import { TimelinePeriodPicker } from '../../../../shared/ui/timeline/timeline-period-picker.js';
-import { periodLabel } from '../../../../shared/ui/timeline/timeline-scale.js';
+import { TimelinePeriodNav } from '../../../../shared/ui/timeline/timeline-period-nav.js';
+import { rangeLabel } from '../../../../shared/ui/timeline/timeline-scale.js';
 import { ListToolbar } from '../../../../shared/views/list-toolbar.js';
 import type { ListToolbarState } from '../../../../shared/views/use-list-toolbar.js';
 import { ViewSettings } from '../../../../shared/views/view-settings.js';
@@ -26,55 +26,24 @@ import { meetingColumns } from './meeting-list.js';
 import { useCalendarSearch } from './calendar-search.js';
 
 const t = ui.calendar.meetings;
-const shortDay = new Intl.DateTimeFormat('ru-RU', {
-  day: 'numeric',
-  month: 'short',
-  timeZone: 'UTC',
-});
 
-function CalendarPeriod({ calendar }: { calendar: CalendarControls }) {
+/**
+ * Период календаря. Место под подпись своё у каждого вида и равно самой широкой подписи
+ * этого вида: стрелки стоят вплотную к дате и не двигаются, пока период листают.
+ * На телефоне блок занимает остаток строки, стрелки прижаты к его краям.
+ */
+function CalendarPeriod({ calendar, narrow }: { calendar: CalendarControls; narrow: boolean }) {
   const { anchor, view, navigate } = calendar;
-  const label =
-    view === 'list'
-      ? ui.common.weekRange(
-          shortDay.format(new Date(anchor)),
-          shortDay.format(new Date(shiftCalendarDate(anchor, 29))),
-        )
-      : periodLabel(view, anchor);
   return (
-    <div
-      className="flex min-w-0 flex-1 items-center gap-0.5 tabular-nums @min-[840px]/bar:w-[13rem] @min-[840px]/bar:flex-none"
-      data-calendar-period
-    >
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        aria-label={t.previous}
-        title={t.previous}
-        onClick={() => calendar.shift(-1)}
-      >
-        <ChevronLeft />
-      </Button>
-      <div className="flex min-w-0 flex-1 [&_span]:whitespace-normal">
-        <TimelinePeriodPicker
-          scale={view === 'list' ? 'week' : view}
-          anchor={anchor}
-          label={label}
-          onPick={navigate}
-        />
-      </div>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        aria-label={t.next}
-        title={t.next}
-        onClick={() => calendar.shift(1)}
-      >
-        <ChevronRight />
-      </Button>
-    </div>
+    <TimelinePeriodNav
+      className={narrow ? 'flex-1' : 'shrink-0'}
+      scale={view === 'list' ? 'week' : view}
+      anchor={anchor}
+      label={view === 'list' ? rangeLabel(anchor, shiftCalendarDate(anchor, 29)) : undefined}
+      stretch={narrow}
+      onShift={calendar.shift}
+      onPick={navigate}
+    />
   );
 }
 
@@ -82,6 +51,7 @@ export function CalendarToolbar({
   calendar,
   toolbar,
   compact,
+  narrow,
   layers,
   items,
   ready,
@@ -91,6 +61,8 @@ export function CalendarToolbar({
   calendar: CalendarControls;
   toolbar: ListToolbarState;
   compact: boolean;
+  /** Телефон: период растягивается на остаток строки, подпись может переноситься. */
+  narrow: boolean;
   layers: Layer[];
   items: MeetingItem[];
   ready: boolean;
@@ -109,7 +81,7 @@ export function CalendarToolbar({
       <span className="hidden @min-[485px]/bar:inline">{ui.common.create}</span>
     </Button>
   );
-  const period = <CalendarPeriod calendar={calendar} />;
+  const period = <CalendarPeriod calendar={calendar} narrow={narrow} />;
   const actions = (
     <div className="ml-auto flex shrink-0 items-center gap-1">
       {calendar.view === 'list' && !compact ? (

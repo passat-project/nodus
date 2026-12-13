@@ -6,6 +6,7 @@ import {
   isOpenState,
   listMeetingsQuerySchema,
   meetingAvailabilityBodySchema,
+  meetingChatBodySchema,
   meetingDetailQuerySchema,
   respondMeetingBodySchema,
   updateMeetingBodySchema,
@@ -73,6 +74,12 @@ export const meetingHandlers = [
     const body = await request.json();
     return respond(() =>
       store.respond(currentActor(), String(params.id), respondMeetingBodySchema.parse(body)),
+    );
+  }),
+  http.post(`${path}/events/:id/chat`, async ({ request, params }) => {
+    const body = await request.json();
+    return respond(() =>
+      store.chat(currentActor(), String(params.id), meetingChatBodySchema.parse(body)),
     );
   }),
   http.post(`${path}/availability`, async ({ request }) => {

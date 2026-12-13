@@ -1,28 +1,32 @@
 import { useDroppable } from '@dnd-kit/core';
 import { Plus } from 'lucide-react';
 import { useMemo } from 'react';
-import { calendarDayCount, ui, type MeetingSummary } from '@nodus/contracts';
+import { calendarDayCount, ui } from '@nodus/contracts';
 import { CountBadge } from '@nodus/ui/components/count-badge';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { periodLabel } from '../../../../shared/ui/timeline/timeline-scale.js';
 import type { CalendarControls, CalendarDay } from '../../lib/meeting-calendar.js';
-import { DayAgenda } from './day-agenda.js';
 import type { useMonthRange } from './use-month-range.js';
 
-/** Ячейка дня в месяце: принимает переносимую встречу и участвует в выделении периода протяжкой. */
+/**
+ * Ячейка дня в месяце: число, создание встречи, приём переносимой встречи и выделение
+ * периода протяжкой. Сами встречи лежат поверх ячеек дорожками недели (`MonthWeek`).
+ */
 export function MonthDay({
   day,
   index,
   calendar,
   select,
-  moving,
+  busy,
 }: {
   day: CalendarDay;
+  /** Номер дня в неделе, с нуля. */
   index: number;
   calendar: CalendarControls;
   select: ReturnType<typeof useMonthRange>;
-  moving: MeetingSummary | null;
+  /** Идёт перенос встречи: наведение на ячейку не подсвечивается. */
+  busy: boolean;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: day.date });
   const { range } = select;
@@ -36,9 +40,10 @@ export function MonthDay({
       ref={setNodeRef}
       data-month-day={day.date}
       onPointerEnter={() => select.enter(day.date)}
+      style={{ gridColumn: index + 1, gridRow: '1 / -1' }}
       className={cn(
         'group/day relative min-w-0 border-b border-border/70',
-        index % 7 !== 6 && 'border-r',
+        index !== 6 && 'border-r',
         day.weekend && 'bg-muted/35',
         today && 'bg-primary/[0.035]',
         isOver && 'bg-primary/[0.07] ring-1 ring-primary/45 ring-inset',
@@ -64,7 +69,7 @@ export function MonthDay({
       <div className="hidden md:block">
         <button
           type="button"
-          className={cn('absolute inset-0', !range && !moving && 'hover:bg-accent/25')}
+          className={cn('absolute inset-0', !range && !busy && 'hover:bg-accent/25')}
           aria-label={ui.calendar.meetings.newAt(label)}
           onPointerDown={(e) => select.start(e, day.date)}
           onClick={() => calendar.create(day.date)}
@@ -84,16 +89,13 @@ export function MonthDay({
         >
           {Number(day.date.slice(-2))}
         </button>
-        <div className="relative">
-          <DayAgenda day={day} month drag moving={moving} />
-        </div>
         {picked && range ? (
           <div
             data-month-picked
             className={cn(
               'pointer-events-none absolute inset-0 z-10 border-y border-primary bg-primary/15',
-              (day.date === range.from || index % 7 === 0) && 'rounded-l-md border-l',
-              (day.date === range.to || index % 7 === 6) && 'rounded-r-md border-r',
+              (day.date === range.from || index === 0) && 'rounded-l-md border-l',
+              (day.date === range.to || index === 6) && 'rounded-r-md border-r',
             )}
           >
             {day.date === select.head ? (

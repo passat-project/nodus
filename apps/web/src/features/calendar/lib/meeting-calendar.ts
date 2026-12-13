@@ -12,8 +12,8 @@ import {
 
 import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
 import { minutesToTime, timeToMinutes } from '../../../shared/ui/timeline/timeline-hours.js';
-import { periodOf, shiftPeriod } from '../../../shared/ui/timeline/timeline-scale.js';
-import { isoToMinskParts, minskDateTimeToIso } from './booking-timeline.js';
+import { periodLabel, periodOf, shiftPeriod } from '../../../shared/ui/timeline/timeline-scale.js';
+import { formatBookingBarPeriod, isoToMinskParts, minskDateTimeToIso } from './booking-timeline.js';
 
 export type MeetingView = ListMeetingsQuery['view'];
 export const MEETING_VIEWS: readonly MeetingView[] = ['day', 'week', 'month', 'list'];
@@ -24,8 +24,6 @@ export interface CalendarDay {
   date: string;
   weekend: boolean;
   events: MeetingItem[];
-  /** Перенос в месяце: встреча из `events`, которая встанет в этот день после подтверждения. */
-  incoming?: MeetingItem;
   deadlines: CalendarDeadlines['items'];
   birthdays: CalendarBirthdays['items'];
 }
@@ -80,11 +78,10 @@ export function groupByDay(
       birthdays: [],
     });
   for (const event of items) {
-    const from = isoToMinskParts(event.startsAt).date;
-    const end = isoToMinskParts(new Date(Date.parse(event.endsAt) - 1).toISOString()).date;
+    const { first, last } = meetingSpan(event);
     for (
-      let date = from < dates[0]! ? dates[0]! : from;
-      date <= end && days.has(date);
+      let date = first < dates[0]! ? dates[0]! : first;
+      date <= last && days.has(date);
       date = shiftCalendarDate(date, 1)
     ) {
       days.get(date)?.events.push(event);
@@ -111,6 +108,26 @@ export function slotAt(date: string, minute: number, duration = 60): MeetingInte
   return { startsAt, endsAt: new Date(Date.parse(startsAt) + duration * 60_000).toISOString() };
 }
 
+/** Первый и последний день встречи: окончание ровно в полночь относится к предыдущему дню. */
+export function meetingSpan({ startsAt, endsAt }: MeetingInterval) {
+  const end = Math.max(Date.parse(startsAt), Date.parse(endsAt) - 1);
+  return {
+    first: isoToMinskParts(startsAt).date,
+    last: isoToMinskParts(new Date(end).toISOString()).date,
+  };
+}
+
+/**
+ * Встреча на весь день или от суток и дольше. В сетке часов она идёт полосой в шапке,
+ * а не блоками во всю высоту каждого дня.
+ */
+export function isBanner(item: MeetingItem) {
+  return (
+    !item.opaqueBusy &&
+    (item.allDay || Date.parse(item.endsAt) - Date.parse(item.startsAt) >= 86_400_000)
+  );
+}
+
 export function meetingKey(item: MeetingItem) {
   return item.opaqueBusy
     ? `busy:${item.startsAt}:${item.endsAt}`
@@ -133,6 +150,42 @@ export function eventLabel(item: MeetingItem) {
 export function eventTime(item: MeetingInterval & { allDay?: boolean }) {
   if (item.allDay) return ui.calendar.meetings.allDay;
   return `${isoToMinskParts(item.startsAt).time}–${isoToMinskParts(item.endsAt).time}`;
+}
+
+const shortDay = new Intl.DateTimeFormat('ru-RU', {
+  day: 'numeric',
+  month: 'short',
+  timeZone: 'UTC',
+});
+
+/** Время для подсказки: в пределах дня — часы, у встречи на несколько дней — даты её краёв. */
+export function eventPeriod(item: MeetingInterval & { allDay?: boolean }) {
+  const { first, last } = meetingSpan(item);
+  if (first === last) return eventTime(item);
+  const day = (date: string) => shortDay.format(new Date(date)).replace('.', '');
+  if (item.allDay) return ui.common.weekRange(day(first), day(last));
+  const end = isoToMinskParts(item.endsAt);
+  return ui.common.weekRange(
+    `${day(first)} ${isoToMinskParts(item.startsAt).time}`,
+    `${day(end.date)} ${end.time}`,
+  );
+}
+
+/** Когда встреча, одной строкой: в карточке, в первом сообщении чата и в описании задачи. */
+export function meetingWhen(meeting: MeetingInterval & { allDay?: boolean }) {
+  if (!meeting.allDay) return formatBookingBarPeriod(meeting.startsAt, meeting.endsAt).full;
+  const { first, last } = meetingSpan(meeting);
+  const dates =
+    first === last
+      ? periodLabel('day', first)
+      : ui.common.weekRange(periodLabel('day', first), periodLabel('day', last));
+  return `${dates} · ${ui.calendar.meetings.allDay}`;
+}
+
+/** Постоянная ссылка на карточку встречи: открывает календарь с этим вхождением серии. */
+export function meetingLink(meeting: { id: string; occurrenceStart: string }) {
+  const occurrence = encodeURIComponent(meeting.occurrenceStart);
+  return `${window.location.origin}/calendar?cards=meeting:${meeting.id}&occ=${occurrence}`;
 }
 
 export function eventTone(item: MeetingItem) {

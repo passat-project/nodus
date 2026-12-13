@@ -163,10 +163,7 @@ export function TaskCreateDialogBody({
             }}
             onClose={requestClose}
           />
-          <TaskCreateSourceLink
-            contextLabel={prefill?.contextLabel}
-            url={prefill?.sourceMessageUrl}
-          />
+          <TaskCreateSourceLink contextLabel={prefill?.contextLabel} source={prefill?.source} />
           <TaskCreateTypeField
             types={types}
             value={shownType?.id ?? ''}

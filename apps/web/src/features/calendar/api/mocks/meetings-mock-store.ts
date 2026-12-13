@@ -8,6 +8,7 @@ import {
   type ListMeetingsQuery,
   type ListMeetingsResponse,
   type Meeting,
+  type MeetingChatBody,
   type MeetingDetail,
   type MeetingItem,
   type MeetingSummary,
@@ -15,6 +16,7 @@ import {
   type UpdateMeetingBody,
 } from '@nodus/contracts';
 
+import { meetingChat } from './meeting-chat-mock.js';
 import { meetingResources, releaseSlots, reserveSlots } from './meeting-resources.js';
 import {
   assertActive,
@@ -144,8 +146,6 @@ export class MeetingsMockStore {
         a.user.id === actor.id || series.organizer.id === actor.id ? a : { ...a, comment: null },
       ),
       description: body.description,
-      projectId: body.projectId,
-      taskId: body.taskId,
       recurrence: body.recurrence,
       reminderMinutes: body.reminderMinutes,
       resources: meetingResources(entry, this.resources, actor),
@@ -192,6 +192,10 @@ export class MeetingsMockStore {
       for (const edit of series.exceptions.values()) edit.replies?.delete(actor.id);
     }
     return this.present(actor, occurrenceAt(series, occurrenceStart));
+  }
+
+  chat(actor: MockActor, id: string, { occurrenceStart }: MeetingChatBody) {
+    return meetingChat(this.get(id), actor, occurrenceStart);
   }
 
   cancel(actor: MockActor, id: string, { scope, occurrenceStart, reason }: CancelMeetingBody) {

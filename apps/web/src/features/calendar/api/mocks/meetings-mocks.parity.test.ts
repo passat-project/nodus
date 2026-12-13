@@ -44,8 +44,6 @@ const body: CreateMeetingBody = {
   isCompanyEvent: false,
   visibility: 'default',
   reminderMinutes: [15],
-  projectId: null,
-  taskId: null,
   attendeeIds: [guest.id],
   resources: [room, car],
 };

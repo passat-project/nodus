@@ -13,17 +13,25 @@ const MONTHS = Array.from({ length: 12 }, (_, index) => index + 1);
 /**
  * Переход к периоду на общем таймлайне (#1097, #470):
  * для дня и недели открывает календарь `DateTimePicker`, для месяца — сетку месяцев,
- * для года — сетку лет. Используется в графике отсутствий и диаграмме Ганта ресурсов.
+ * для года — сетку лет. Используется внутри `TimelinePeriodNav`.
+ *
+ * Подпись не обрезается. `samples` — самые широкие подписи масштаба: они невидимо лежат
+ * в той же ячейке и держат ширину кнопки постоянной, пока период листают.
  */
 export function TimelinePeriodPicker({
   scale,
   anchor,
   label,
+  samples,
+  stretch = false,
   onPick,
 }: {
   scale: TimelineScale;
   anchor: string;
   label: string;
+  samples?: readonly string[];
+  /** Занять всё место между стрелками (угловая ячейка таймлайна фиксированной ширины). */
+  stretch?: boolean;
   onPick: (date: string) => void;
 }) {
   const anchorYear = Number(anchor.slice(0, 4));
@@ -35,9 +43,20 @@ export function TimelinePeriodPicker({
     <button
       type="button"
       aria-label={ariaLabel}
-      className="flex min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-1 py-0.5 text-sm font-medium transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+      className={cn(
+        'grid justify-items-center rounded-md px-1.5 py-0.5 text-sm font-medium transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none',
+        stretch ? 'min-w-0 flex-1 text-center' : 'shrink-0 whitespace-nowrap',
+      )}
     >
-      <span className="min-w-0 truncate">{label}</span>
+      {samples?.map((sample) => (
+        <span
+          key={sample}
+          aria-hidden
+          data-label={sample}
+          className="invisible col-start-1 row-start-1 h-0 before:content-[attr(data-label)]"
+        />
+      ))}
+      <span className="col-start-1 row-start-1">{label}</span>
     </button>
   );
   if (scale === 'day' || scale === 'week') {

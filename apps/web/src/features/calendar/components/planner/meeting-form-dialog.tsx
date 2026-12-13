@@ -32,6 +32,7 @@ import {
   availabilityRequest,
   meetingDraft,
   missingResourceField,
+  sameRecurrence,
   type PatchMeeting,
 } from '../../lib/meeting-draft.js';
 import { AvailabilityPanel } from './availability-panel.js';
@@ -40,7 +41,7 @@ import { MeetingOptions } from './meeting-options.js';
 import { MeetingPeriodFields } from './meeting-period-fields.js';
 import { MeetingReminders } from './meeting-reminders.js';
 import { MeetingResources } from './meeting-resources.js';
-import { ScopePicker } from './scope-picker.js';
+import { ScopeButton } from './scope-button.js';
 
 const t = ui.calendar.meetings;
 
@@ -59,7 +60,6 @@ export function MeetingFormDialog({
 }) {
   const me = useAuthStore((s) => s.user);
   const [draft, setDraft] = useState(() => meetingDraft(interval, meeting, initialGuest));
-  const [scope, setScope] = useState<ResourceBookingScope>('this');
   const [conflict, setConflict] = useState(false);
   const [names, setNames] = useState(() => {
     const map = new Map<string, UserRef>();
@@ -92,21 +92,32 @@ export function MeetingFormDialog({
   }
   const organizerId = meeting?.organizer.id ?? me?.id ?? '';
 
-  const single = !!meeting?.recurrence && scope === 'this';
+  // У серии охват правки спрашивает кнопка сохранения. Новое правило повтора к одной встрече
+  // не применить, а унести за дату окончания повторов можно только одну встречу.
+  const rule = meeting?.recurrence;
+  const ruleChanged = !!rule && !sameRecurrence(draft.recurrence, rule);
   const invalidDate = draft.startsAt >= draft.endsAt;
-  const invalidRepeat =
-    !single && draft.recurrence?.until && draft.recurrence.until < draft.startsAt;
+  const invalidRepeat = !!draft.recurrence?.until && draft.recurrence.until < draft.startsAt;
+  const scopes: ResourceBookingScope[] = ruleChanged
+    ? ['following', 'all']
+    : invalidRepeat
+      ? ['this']
+      : ['this', 'following', 'all'];
   const checked = availability.stale ? undefined : availability.data;
   const busy = checked?.resources.some((r) => !r.available || r.linked?.available === false);
-  const issue = invalidDate ? t.invalidPeriod : invalidRepeat ? t.invalidRepeat : null;
-  const canSkip = !!draft.recurrence && !single && (busy || conflict);
+  const issue = invalidDate
+    ? t.invalidPeriod
+    : invalidRepeat && (!rule || ruleChanged)
+      ? t.invalidRepeat
+      : null;
+  const canSkip = !!draft.recurrence && (busy || conflict);
   const disabled =
     !draft.title.trim() ||
     !!issue ||
     missingResourceField(draft, resources, types) ||
     save.isPending;
 
-  function submit(conflictPolicy: 'skip' | 'fail') {
+  function submit(conflictPolicy: 'skip' | 'fail', scope: ResourceBookingScope) {
     const payload = createMeetingBodySchema.safeParse({ ...draft, conflictPolicy });
     if (!payload.success) {
       toast.error(t.invalidForm);
@@ -168,8 +179,7 @@ export function MeetingFormDialog({
               placeholder={t.nameHint}
               maxLength={MEETING_LIMITS.title}
             />
-            {meeting?.recurrence ? <ScopePicker value={scope} onChange={setScope} /> : null}
-            <MeetingPeriodFields draft={draft} patch={patch} single={single} />
+            <MeetingPeriodFields draft={draft} patch={patch} />
             <MeetingGuests draft={draft} names={names} organizerId={organizerId} toggle={toggle} />
             <MeetingResources
               draft={draft}
@@ -209,27 +219,31 @@ export function MeetingFormDialog({
             >
               {issue ?? t.resourceConflict}
               {canSkip && !issue ? (
-                <Button
-                  type="button"
+                <ScopeButton
                   variant="ghost"
                   disabled={disabled}
-                  onClick={() => submit('skip')}
+                  repeating={!!rule}
+                  question={t.seriesEdit}
+                  scopes={['following', 'all']}
+                  onPick={(scope) => submit('skip', scope)}
                 >
                   {t.skip}
-                </Button>
+                </ScopeButton>
               ) : null}
             </div>
           ) : null}
           <Button type="button" variant="ghost" onClick={onClose}>
             {t.cancel}
           </Button>
-          <Button
-            type="button"
+          <ScopeButton
             disabled={disabled || busy || conflict}
-            onClick={() => submit('fail')}
+            repeating={!!rule}
+            question={t.seriesEdit}
+            scopes={scopes}
+            onPick={(scope) => submit('fail', scope)}
           >
             {meeting ? t.save : t.create}
-          </Button>
+          </ScopeButton>
         </DialogFooter>
       </DialogContent>
     </Dialog>

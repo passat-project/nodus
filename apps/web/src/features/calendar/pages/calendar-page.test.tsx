@@ -215,8 +215,8 @@ describe('CalendarPage (Календарь → Ресурсы)', () => {
     expect(mockNavigate).toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: t.presetMyBookings }));
     fireEvent.click(screen.getByRole('button', { name: t.presetMyTrips }));
-    fireEvent.click(screen.getByLabelText(t.prevPeriod));
-    fireEvent.click(screen.getByLabelText(t.nextPeriod));
+    fireEvent.click(screen.getByLabelText(ui.absences.prevPeriod));
+    fireEvent.click(screen.getByLabelText(ui.absences.nextPeriod));
     fireEvent.click(screen.getByRole('button', { name: t.today }));
 
     // Переключение масштаба через Select.

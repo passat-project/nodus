@@ -1,16 +1,15 @@
-import { ChevronLeft, ChevronRight, Lock } from 'lucide-react';
+import { Lock } from 'lucide-react';
 import { ui, type ResourceBooking } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { formatDateTimeShort } from '../../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
-import { TimelinePeriodPicker } from '../../../../shared/ui/timeline/timeline-period-picker.js';
+import { TimelinePeriodNav } from '../../../../shared/ui/timeline/timeline-period-nav.js';
 
 /**
  * Вид «Список» (и дефолтный мобильный PWA-вид «Мои поездки») для бронирований ресурсов (#470).
- * Включает компактную полосу навигации периода с календарём `TimelinePeriodPicker`.
+ * Включает компактную полосу навигации периода с календарём `TimelinePeriodNav`.
  */
 export function ResourcesListView({
   bookings,
@@ -35,33 +34,14 @@ export function ResourcesListView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-resources-list>
-      <div className="flex h-10 shrink-0 items-center gap-1 border-y border-border px-4">
-        <Button
-          type="button"
-          size="icon-sm"
-          variant="ghost"
-          aria-label={t.prevPeriod}
-          onClick={() => onShiftPeriod(-1)}
-        >
-          <ChevronLeft />
-        </Button>
-        <div className="w-44">
-          <TimelinePeriodPicker
-            scale="week"
-            anchor={anchor}
-            label={periodText}
-            onPick={onPickDate}
-          />
-        </div>
-        <Button
-          type="button"
-          size="icon-sm"
-          variant="ghost"
-          aria-label={t.nextPeriod}
-          onClick={() => onShiftPeriod(1)}
-        >
-          <ChevronRight />
-        </Button>
+      <div className="flex h-10 shrink-0 items-center border-y border-border px-4">
+        <TimelinePeriodNav
+          scale="week"
+          anchor={anchor}
+          label={periodText}
+          onShift={onShiftPeriod}
+          onPick={onPickDate}
+        />
       </div>
 
       {sorted.length === 0 ? (

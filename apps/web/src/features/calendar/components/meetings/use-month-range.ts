@@ -15,6 +15,7 @@ const ordered = ({ anchor, head }: Selection): DayRange =>
  */
 export function useMonthRange(onSelect: (range: DayRange) => void) {
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [active, setActive] = useState(false);
   const live = useRef<Selection | null>(null);
   const dispose = useRef<(() => void) | null>(null);
   const suppress = useRef(false);
@@ -29,10 +30,12 @@ export function useMonthRange(onSelect: (range: DayRange) => void) {
     const options = { signal: controller.signal };
     const { pointerId } = event;
     live.current = { anchor: date, head: date, moved: false };
+    setActive(true);
     function cancel() {
       controller.abort();
       live.current = null;
       setSelection(null);
+      setActive(false);
     }
     window.addEventListener(
       'pointerup',
@@ -65,6 +68,8 @@ export function useMonthRange(onSelect: (range: DayRange) => void) {
       live.current = { anchor: current.anchor, head: date, moved: true };
       setSelection(live.current);
     },
+    /** Кнопка зажата: записи поверх ячеек пропускают указатель, чтобы день под ним выделялся. */
+    active,
     range: selection ? ordered(selection) : null,
     head: selection?.head ?? null,
     consumeClick: () => {

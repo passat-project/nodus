@@ -1,6 +1,6 @@
 import { CalendarX2, ListPlus, Lock, MessagesSquare, Pencil, X } from 'lucide-react';
 import { useState } from 'react';
-import { Permission, ui, type Meeting, type ResourceBookingScope } from '@nodus/contracts';
+import { Permission, ui, type Meeting } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
   Dialog,
@@ -13,16 +13,15 @@ import { Input } from '@nodus/ui/components/input';
 import { NodeChip } from '@nodus/ui/components/node-chip';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 
-import { useReplaceTopCard } from '../../../../app/shell/use-card-stack.js';
 import { useModuleEnabled } from '../../../../shared/api/module-available.js';
 import { useReadEntityNotifications } from '../../../../shared/api/read-entity-notifications.js';
 import { useAuthStore } from '../../../../shared/auth-store.js';
 import { openTaskCreate } from '../../../../shared/tasks/task-create-store.js';
-import { openMeetingChat, useMeetingChat } from '../../api/meeting-chat.js';
+import { meetingTaskPrefill, openMeetingChat, useMeetingChat } from '../../api/meeting-chat.js';
 import { useMeetingMutation } from '../../api/meeting-mutations.js';
 import { useMeeting } from '../../api/meeting-queries.js';
 import { MeetingFormDialog } from '../planner/meeting-form-dialog.js';
-import { ScopePicker } from '../planner/scope-picker.js';
+import { ScopeButton } from '../planner/scope-button.js';
 import { MeetingDetails, MeetingWhen } from './meeting-details.js';
 import { MeetingResponse } from './meeting-response.js';
 
@@ -40,11 +39,9 @@ export function MeetingCard({
   onClose: () => void;
 }) {
   const { data, isError } = useMeeting(id, occurrenceStart, open);
-  const replace = useReplaceTopCard();
   const [edit, setEdit] = useState<Meeting | null>(null);
   const [reason, setReason] = useState<string | null>(null);
   const [writing, setWriting] = useState(false);
-  const [scope, setScope] = useState<ResourceBookingScope>('this');
   const cancel = useMeetingMutation();
   const chat = useMeetingChat();
   const me = useAuthStore((s) => s.user);
@@ -58,20 +55,20 @@ export function MeetingCard({
     !meeting.isOrganizer &&
     (meeting.rsvpStatus || meeting.isCompanyEvent) &&
     Date.parse(meeting.endsAt) > Date.now();
-  const canDiscuss = meeting?.attendees.some((a) => a.user.id !== me?.id);
+  // Обсуждать встречу могут её участники: чат собирается из них же.
+  const canDiscuss =
+    meeting?.attendees.some((a) => a.user.id === me?.id) &&
+    meeting.attendees.some((a) => a.user.id !== me?.id);
   if (!open) return null;
+  // Сохранение закрывает и форму, и карточку: правка закончена, результат виден в календаре.
+  // Отказ от правки возвращает в карточку, откуда форму открыли.
   if (edit)
     return (
       <MeetingFormDialog
         meeting={edit}
         interval={edit}
         onClose={() => setEdit(null)}
-        onSaved={(saved) => {
-          setEdit(null);
-          if (saved.id !== id || saved.occurrenceStart !== occurrenceStart) {
-            replace({ kind: 'meeting', id: saved.id, occurrenceStart: saved.occurrenceStart });
-          }
-        }}
+        onSaved={onClose}
       />
     );
 
@@ -132,7 +129,11 @@ export function MeetingCard({
                   type="button"
                   variant="ghost"
                   disabled={chat.isPending}
-                  onClick={() => chat.mutate(meeting, { onSuccess: openMeetingChat })}
+                  onClick={() =>
+                    chat.mutate(meeting, {
+                      onSuccess: (conversation) => openMeetingChat(conversation, meeting),
+                    })
+                  }
                 >
                   <MessagesSquare data-icon="inline-start" />
                   {t.discuss}
@@ -144,11 +145,7 @@ export function MeetingCard({
                   variant="ghost"
                   onClick={() => {
                     onClose();
-                    openTaskCreate({
-                      title: meeting.title,
-                      description: meeting.description ?? undefined,
-                      projectId: meeting.projectId ?? undefined,
-                    });
+                    openTaskCreate(meetingTaskPrefill(meeting));
                   }}
                 >
                   <ListPlus data-icon="inline-start" />
@@ -160,7 +157,6 @@ export function MeetingCard({
           {reason !== null ? (
             <>
               <p className="text-sm font-semibold">{t.confirmCancel}</p>
-              {meeting?.repeating ? <ScopePicker value={scope} onChange={setScope} /> : null}
               <Input
                 className="h-8"
                 placeholder={t.cancelReason}
@@ -179,11 +175,12 @@ export function MeetingCard({
                 <Button type="button" variant="ghost" onClick={() => setReason(null)}>
                   {t.keepMeeting}
                 </Button>
-                <Button
-                  type="button"
+                <ScopeButton
                   variant="destructive"
                   disabled={cancel.isPending || !canCancel}
-                  onClick={() =>
+                  repeating={!!meeting?.repeating}
+                  question={t.seriesCancel}
+                  onPick={(scope) =>
                     cancel.mutate(
                       {
                         kind: 'cancel',
@@ -200,7 +197,7 @@ export function MeetingCard({
                   }
                 >
                   {t.cancelMeeting}
-                </Button>
+                </ScopeButton>
               </>
             ) : (
               <>

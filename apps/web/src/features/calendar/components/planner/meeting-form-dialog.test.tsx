@@ -21,9 +21,11 @@ import {
   userRef,
 } from '../../../../shared/mocks/data/users.js';
 import { meetingHandlers } from '../../api/mocks/meetings-handlers.js';
-import { resourcesHandlers } from '../../api/mocks/resources-handlers.js';
+import { meetingsStore as store } from '../../api/mocks/meetings-mock-data.js';
+import { currentActor, resourcesHandlers } from '../../api/mocks/resources-handlers.js';
 import { MOCK_RESOURCE_IDS } from '../../api/mocks/resources-mock-store.js';
 import { slotAt } from '../../lib/meeting-calendar.js';
+import { meetingDraft, sameRecurrence } from '../../lib/meeting-draft.js';
 import { MeetingFormDialog } from './meeting-form-dialog.js';
 
 const t = ui.calendar.meetings;
@@ -145,20 +147,39 @@ it('переговорные сразу в списке, автомобили о
   ]);
 });
 
-it('проект выбирается только по желанию и попадает в сохранённую встречу', async () => {
-  useAuthStore.setState({ user: { ...currentAuthUser, modules: ['calendar', 'projects'] } });
-  const project = { id: crypto.randomUUID(), name: 'Проект корпуса', code: null, color: 'blue' };
-  server.use(
-    http.get('/api/v1/projects', () => HttpResponse.json({ items: [project], nextCursor: null })),
+it('правка повторяющейся встречи спрашивает охват при сохранении: «Эту и последующие» не трогает прошедшие', async () => {
+  const day = (date: number) => slotAt(`2032-05-0${date}`, 600);
+  const series = store.create(currentActor(), {
+    ...meetingDraft(day(3)),
+    title: 'Планёрка',
+    recurrence: { frequency: 'daily', interval: 1, count: 3 },
+  });
+  const second = store.detail(currentActor(), series.id, day(4).startsAt) as Meeting;
+  render(
+    <QueryClientProvider client={client}>
+      <MeetingFormDialog meeting={second} interval={second} onClose={vi.fn()} onSaved={onSaved} />
+    </QueryClientProvider>,
   );
-  const submit = form();
-  expect(submit.disabled).toBe(false);
-  expect(screen.queryByLabelText(t.project)).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: t.linkProject }));
-  fireEvent.click(await screen.findByRole('option', { name: /Проект корпуса/ }));
-  expect(screen.getByLabelText(t.project).textContent).toContain(project.name);
-  fireEvent.click(submit);
-  await waitFor(() => expect(onSaved.mock.calls[0]?.[0].projectId).toBe(project.id));
+  fireEvent.change(screen.getByLabelText(t.meetingName), { target: { value: 'Летучка' } });
+  fireEvent.pointerDown(screen.getByRole('button', { name: t.save }));
+  expect(await screen.findByText(t.seriesEdit)).toBeTruthy();
+  expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+    t.scope.this,
+    t.scope.following,
+    t.scope.all,
+  ]);
+  expect(onSaved).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('menuitem', { name: t.scope.following }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalled());
+  const titles = store
+    .window({ from: day(3).startsAt, to: day(6).startsAt })
+    .map((entry) => entry.body.title);
+  expect(titles).toEqual(['Планёрка', 'Летучка', 'Летучка']);
+  // Новое правило повтора к одной встрече не применить: «Только эту» тогда не предлагается.
+  const rule = { frequency: 'weekly', interval: 1 } as const;
+  expect(sameRecurrence({ interval: 1, frequency: 'weekly', until: undefined }, rule)).toBe(true);
+  expect(sameRecurrence({ ...rule, until: day(9).startsAt }, rule)).toBe(false);
+  expect(sameRecurrence(null, rule)).toBe(false);
 });
 
 it('принимает ссылку в описании, взаимоисключает личное и общее, сохраняет день и напоминания', async () => {

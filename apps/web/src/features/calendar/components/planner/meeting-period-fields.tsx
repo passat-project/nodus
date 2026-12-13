@@ -66,7 +66,7 @@ function Boundary({
           className="flex min-h-8 w-full items-center gap-2 rounded-lg border border-input px-2.5 text-left text-sm tabular-nums hover:bg-accent/40"
         >
           <CalendarDays className="size-[0.8rem] shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1">{fmt.format(value)}</span>
+          <span className="min-w-0 flex-1">{fmt.format(value).replace(/\s*г\.$/, '')}</span>
           {!allDay ? <span className="font-medium">{isoToMinskParts(iso).time}</span> : null}
         </button>
       </DateTimePicker>
@@ -108,11 +108,9 @@ export function PeriodBoundaries({
 export function MeetingPeriodFields({
   draft,
   patch,
-  single,
 }: {
   draft: CreateMeetingBody;
   patch: PatchMeeting;
-  single: boolean;
 }) {
   const { startsAt, endsAt, allDay, recurrence } = draft;
   const savedHours = useRef({ time: '09:00', duration: 3_600_000 });
@@ -160,51 +158,49 @@ export function MeetingPeriodFields({
             }
           }}
         />
-        {!single ? (
-          <div className="flex min-w-0 items-center gap-2">
-            <Select value={recurrence?.frequency ?? 'none'} onValueChange={selectFrequency}>
-              <SelectTrigger className="h-8 min-w-0 flex-1" aria-label={t.repeat}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                <SelectGroup>
-                  <SelectItem value="none">{t.frequency.none}</SelectItem>
-                  {recurrenceFrequencySchema.options.map((v) => (
-                    <SelectItem key={v} value={v}>
-                      {t.frequency[v]}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-            {recurrence ? (
-              <DateTimePicker
-                withTime={false}
-                minDate={day}
-                ariaLabel={t.repeatUntil}
-                clearLabel={t.noEnd}
-                value={recurrence.until ? pickerDate(recurrence.until) : null}
-                onChange={(date) =>
-                  patch({
-                    recurrence: {
-                      ...recurrence,
-                      until: date ? minskDateTimeToIso(localIsoDay(date)!, '23:59') : null,
-                    },
-                  })
-                }
+        <div className="flex min-w-0 items-center gap-2">
+          <Select value={recurrence?.frequency ?? 'none'} onValueChange={selectFrequency}>
+            <SelectTrigger className="h-8 min-w-0 flex-1" aria-label={t.repeat}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper">
+              <SelectGroup>
+                <SelectItem value="none">{t.frequency.none}</SelectItem>
+                {recurrenceFrequencySchema.options.map((v) => (
+                  <SelectItem key={v} value={v}>
+                    {t.frequency[v]}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          {recurrence ? (
+            <DateTimePicker
+              withTime={false}
+              minDate={day}
+              ariaLabel={t.repeatUntil}
+              clearLabel={t.noEnd}
+              value={recurrence.until ? pickerDate(recurrence.until) : null}
+              onChange={(date) =>
+                patch({
+                  recurrence: {
+                    ...recurrence,
+                    until: date ? minskDateTimeToIso(localIsoDay(date)!, '23:59') : null,
+                  },
+                })
+              }
+            >
+              <button
+                type="button"
+                className="flex h-8 shrink-0 items-center rounded-lg border border-input px-2.5 text-sm tabular-nums hover:bg-accent/40"
               >
-                <button
-                  type="button"
-                  className="flex h-8 shrink-0 items-center rounded-lg border border-input px-2.5 text-sm tabular-nums hover:bg-accent/40"
-                >
-                  {recurrence.until
-                    ? t.untilDate(shortDate.format(pickerDate(recurrence.until)))
-                    : t.noEndShort}
-                </button>
-              </DateTimePicker>
-            ) : null}
-          </div>
-        ) : null}
+                {recurrence.until
+                  ? t.untilDate(shortDate.format(pickerDate(recurrence.until)))
+                  : t.noEndShort}
+              </button>
+            </DateTimePicker>
+          ) : null}
+        </div>
       </div>
     </>
   );

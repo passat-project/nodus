@@ -7,18 +7,19 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { useAuthStore } from '../../../../shared/auth-store.js';
+import { useChatDrafts } from '../../../../shared/chat/chat-drafts.js';
 import { registerCardBridge } from '../../../../shared/lib/card-bridge.js';
+import { demoConversations, demoMessages } from '../../../../shared/mocks/data/chat.js';
 import { currentAuthUser, userIds, userRef } from '../../../../shared/mocks/data/users.js';
 import { useTaskCreateStore } from '../../../../shared/tasks/task-create-store.js';
 import { meetingHandlers } from '../../api/mocks/meetings-handlers.js';
 import { meetingsStore as store } from '../../api/mocks/meetings-mock-data.js';
 import { currentActor, resourcesHandlers } from '../../api/mocks/resources-handlers.js';
 import { MOCK_RESOURCE_IDS } from '../../api/mocks/resources-mock-store.js';
-import { slotAt } from '../../lib/meeting-calendar.js';
+import { meetingLink, slotAt } from '../../lib/meeting-calendar.js';
 import { meetingDraft } from '../../lib/meeting-draft.js';
 import { MeetingCard } from './meeting-card.js';
 
-vi.mock('../../../../app/shell/use-card-stack.js', () => ({ useReplaceTopCard: () => vi.fn() }));
 vi.mock('../../../../shared/api/read-entity-notifications.js', () => ({
   useReadEntityNotifications: vi.fn(),
 }));
@@ -55,6 +56,7 @@ afterEach(() => {
   client.clear();
   server.resetHandlers();
   useTaskCreateStore.getState().close();
+  useChatDrafts.getState().clear('conversation:direct-chat');
 });
 afterAll(() => {
   server.close();
@@ -87,7 +89,14 @@ it('отвечает только за выбранный день, коммен
   fireEvent.change(screen.getByLabelText(t.declineReason), {
     target: { value: 'Совпадает с выездом' },
   });
-  fireEvent.click(screen.getByText(t.reply));
+  // Серия: перед отправкой ответа кнопка спрашивает, на что отвечать.
+  fireEvent.pointerDown(screen.getByText(t.reply));
+  expect(await screen.findByText(t.seriesReply)).toBeTruthy();
+  expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+    t.scope.this,
+    t.scope.all,
+  ]);
+  fireEvent.click(screen.getByRole('menuitem', { name: t.scope.this }));
   await waitFor(() =>
     expect(store.detail(owner, event.id, event.startsAt)).toMatchObject({
       attendees: [{}, { status: 'declined', comment: 'Совпадает с выездом' }],
@@ -96,43 +105,114 @@ it('отвечает только за выбранный день, коммен
   expect(store.detail(owner, event.id, slotAt('2032-04-22', 600).startsAt)).toMatchObject({
     attendees: [{}, { status: 'pending', comment: null }],
   });
-  fireEvent.click(await screen.findByText(t.answer.accepted));
+  fireEvent.pointerDown(await screen.findByText(t.answer.accepted));
+  fireEvent.click(await screen.findByRole('menuitem', { name: t.scope.all }));
   await waitFor(() =>
-    expect(store.detail(owner, event.id, event.startsAt)).toMatchObject({
+    expect(store.detail(owner, event.id, slotAt('2032-04-22', 600).startsAt)).toMatchObject({
       attendees: [{}, { status: 'accepted', comment: null }],
     }),
   );
 });
 
-it('создаёт групповой чат без повторного включения себя и передаёт тему в стандартное окно задачи', async () => {
+it('обсуждение от трёх человек — один чат встречи с первым сообщением-ссылкой, повторное нажатие открывает его же', async () => {
   const event = store.create(owner, {
     ...base,
     title: 'Т'.repeat(175),
     attendeeIds: [...base.attendeeIds, userIds.karpovich],
   });
-  const post = vi.fn();
+  const before = demoConversations.length;
+  await mount(event);
+  fireEvent.click(screen.getByText(t.discuss));
+  await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+  const chat = demoConversations[0]!;
+  expect(open).toHaveBeenCalledWith({ kind: 'messenger', id: chat.id }, undefined);
+  expect(chat).toMatchObject({ type: 'group', title: 'Т'.repeat(128), membersCount: 3 });
+  expect(chat.membersPreview.map((m) => m.id).sort()).toEqual(
+    [owner.id, currentAuthUser.id, userIds.karpovich].sort(),
+  );
+  const first = demoMessages.filter((m) => m.conversationId === chat.id);
+  expect(first).toHaveLength(1);
+  expect(first[0]).toMatchObject({ author: { id: currentAuthUser.id } });
+  expect(first[0]!.text).toBe(
+    `${t.chatIntro(event.title, '21 апр, 10:00–11:00')}\n${meetingLink(event)}`,
+  );
+  fireEvent.click(screen.getByText(t.discuss));
+  await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
+  expect(open).toHaveBeenLastCalledWith({ kind: 'messenger', id: chat.id }, undefined);
+  expect(demoConversations).toHaveLength(before + 1);
+  expect(demoMessages.filter((m) => m.conversationId === chat.id)).toHaveLength(1);
+});
+
+it('обсуждение вдвоём открывает личную переписку и кладёт ссылку на встречу в поле ввода, не отправляя её', async () => {
+  const event = store.create(owner, base);
   server.use(
-    http.post('/api/v1/chat/conversations', async ({ request }) => {
-      post(await request.json());
-      return HttpResponse.json({ id: 'group' });
-    }),
+    http.post(`/api/v1/chat/conversations/direct/${owner.id}`, () =>
+      HttpResponse.json({ id: 'direct-chat', type: 'direct' }),
+    ),
   );
   await mount(event);
   fireEvent.click(screen.getByText(t.discuss));
   await waitFor(() =>
-    expect(open).toHaveBeenCalledWith({ kind: 'messenger', id: 'group' }, undefined),
+    expect(open).toHaveBeenCalledWith({ kind: 'messenger', id: 'direct-chat' }, undefined),
   );
-  expect(post).toHaveBeenCalledWith({
-    type: 'group',
-    title: 'Т'.repeat(128),
-    memberIds: [owner.id, userIds.karpovich],
-  });
+  expect(useChatDrafts.getState().drafts['conversation:direct-chat']?.text).toBe(
+    `${t.chatIntro(event.title, '21 апр, 10:00–11:00')}\n${meetingLink(event)}\n`,
+  );
+});
+
+it('задача из встречи получает шапку, повестку цитатой и ссылку на встречу', async () => {
+  const event = store.create(owner, base);
+  await mount(event);
   fireEvent.click(screen.getByText(t.createTask));
-  expect(useTaskCreateStore.getState().prefill).toMatchObject({
+  expect(useTaskCreateStore.getState().prefill).toEqual({
     title: event.title,
-    description: base.description,
+    description: `${t.taskHeader(event.title, '21 апр, 10:00–11:00')}\n\n> Согласовать чертежи\n> https://meet.example.org/12\n> file:///test`,
+    source: { kind: 'meeting', url: meetingLink(event) },
+    contextLabel: ui.taskCreate.contextFromMeeting,
   });
+  expect(meetingLink(event)).toBe(
+    `${window.location.origin}/calendar?cards=meeting:${event.id}&occ=${encodeURIComponent(event.occurrenceStart)}`,
+  );
   expect(onClose).toHaveBeenCalled();
+});
+
+it('сохранение из полной формы закрывает и её, и карточку; отказ от правки возвращает в карточку', async () => {
+  const event = store.create(currentActor(), { ...base, attendeeIds: [owner.id] });
+  server.use(
+    http.get('/api/v1/directory/users', () => HttpResponse.json({ items: [], nextCursor: null })),
+    http.get('/api/v1/custom-fields/definitions', () => HttpResponse.json([])),
+  );
+  await mount(event);
+  fireEvent.click(screen.getByText(t.edit));
+  fireEvent.click(await screen.findByRole('button', { name: t.cancel }));
+  expect(await screen.findByText(t.edit)).toBeTruthy();
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText(t.edit));
+  fireEvent.change(await screen.findByLabelText(t.meetingName), {
+    target: { value: 'Итоги совета — перенос' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: t.save }));
+  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  expect(store.detail(currentActor(), event.id, event.startsAt)).toMatchObject({
+    title: 'Итоги совета — перенос',
+  });
+});
+
+it('отмена повторяющейся встречи спрашивает охват: «Эту и последующие» не трогает прошедшие', async () => {
+  const event = store.create(currentActor(), {
+    ...base,
+    attendeeIds: [owner.id],
+    recurrence: { frequency: 'daily', interval: 1, count: 3 },
+  });
+  const second = slotAt('2032-04-22', 600).startsAt;
+  await mount({ ...event, occurrenceStart: second });
+  fireEvent.click(screen.getByText(t.cancelMeeting));
+  fireEvent.pointerDown(screen.getByRole('button', { name: t.cancelMeeting }));
+  expect(await screen.findByText(t.seriesCancel)).toBeTruthy();
+  fireEvent.click(screen.getByRole('menuitem', { name: t.scope.following }));
+  await waitFor(() => expect(onClose).toHaveBeenCalled());
+  const range = { from: event.startsAt, to: slotAt('2032-04-25', 600).startsAt };
+  expect(store.window(range).filter((e) => e.series.id === event.id)).toHaveLength(1);
 });
 
 it('переходит в бронь и при отмене встречи освобождает ресурс', async () => {

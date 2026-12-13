@@ -1,36 +1,25 @@
-import { ArrowUpRight, CalendarClock, FolderKanban, ListChecks, Repeat2 } from 'lucide-react';
+import { ArrowUpRight, CalendarClock, Repeat2 } from 'lucide-react';
 import { ui, type Meeting, type MeetingInterval } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
 import { NodeChip } from '@nodus/ui/components/node-chip';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { useProjectsList } from '../../../../shared/api/projects-list.js';
 import { LinkifiedText } from '../../../../shared/chat/message-text.js';
 import { openCardViaBridge } from '../../../../shared/lib/card-bridge.js';
 import { withoutPatronymic } from '../../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
-import { periodLabel } from '../../../../shared/ui/timeline/timeline-scale.js';
-import {
-  bookingEndDateMinsk,
-  formatBookingBarPeriod,
-  isoToMinskParts,
-} from '../../lib/booking-timeline.js';
+import { meetingWhen } from '../../lib/meeting-calendar.js';
 import { reminderText } from '../../lib/meeting-draft.js';
 
 const t = ui.calendar.meetings;
 type Schedule = MeetingInterval & Partial<Pick<Meeting, 'recurrence' | 'allDay'>>;
 
 export function MeetingWhen({ meeting }: { meeting: Schedule }) {
-  const date = isoToMinskParts(meeting.startsAt).date;
-  const last = bookingEndDateMinsk(date, meeting.endsAt);
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm tabular-nums">
       <span className="inline-flex items-center gap-2">
         <CalendarClock className="size-[0.9rem] text-muted-foreground" />
-        {meeting.allDay
-          ? `${periodLabel('day', date)}${last && date !== last ? ` – ${periodLabel('day', last)}` : ''} · ${t.allDay}`
-          : formatBookingBarPeriod(meeting.startsAt, meeting.endsAt).full}
+        {meetingWhen(meeting)}
       </span>
       {meeting.recurrence ? (
         <span className="inline-flex items-center gap-1.5 text-label text-muted-foreground">
@@ -43,8 +32,6 @@ export function MeetingWhen({ meeting }: { meeting: Schedule }) {
 }
 
 export function MeetingDetails({ meeting }: { meeting: Meeting }) {
-  const projects = useProjectsList({ enabled: !!meeting.projectId });
-  const project = projects.data?.items.find((p) => p.id === meeting.projectId);
   return (
     <>
       {meeting.resources.length ? (
@@ -131,31 +118,6 @@ export function MeetingDetails({ meeting }: { meeting: Meeting }) {
         <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">
           <LinkifiedText text={meeting.description} />
         </p>
-      ) : null}
-      {project || meeting.taskId ? (
-        <div className="flex flex-wrap items-center gap-1">
-          {project ? (
-            <Button
-              type="button"
-              variant="ghost"
-              className="h-auto min-h-8 text-left whitespace-normal"
-              onClick={() => openCardViaBridge({ kind: 'project', id: project.id })}
-            >
-              <FolderKanban data-icon="inline-start" />
-              {project.name}
-            </Button>
-          ) : null}
-          {meeting.taskId ? (
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => openCardViaBridge({ kind: 'task', id: meeting.taskId! })}
-            >
-              <ListChecks data-icon="inline-start" />
-              {t.task}
-            </Button>
-          ) : null}
-        </div>
       ) : null}
       {meeting.reminderMinutes.length ? (
         <p className="text-label text-muted-foreground">

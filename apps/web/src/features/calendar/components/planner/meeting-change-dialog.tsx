@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ui, type MeetingInterval, type ResourceBookingScope } from '@nodus/contracts';
+import { ui, type MeetingInterval } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
   Dialog,
@@ -18,11 +18,12 @@ import { availabilityRequest, meetingDraft } from '../../lib/meeting-draft.js';
 import type { MeetingChange } from '../meetings/use-meeting-gesture.js';
 import { AvailabilityPanel } from './availability-panel.js';
 import { PeriodBoundaries } from './meeting-period-fields.js';
-import { ScopePicker } from './scope-picker.js';
+import { ScopeButton } from './scope-button.js';
 
 /**
  * Подтверждение переноса встречи. Новое время можно поправить тут же: на шкале видно,
  * кто из участников и какие ресурсы заняты, а свободное окно ставится одним нажатием.
+ * У повторяющейся встречи «Применить» спрашивает, что переносить: её одну или серию.
  */
 export function MeetingChangeDialog({
   change: { item, interval: proposed },
@@ -33,7 +34,6 @@ export function MeetingChangeDialog({
 }) {
   const t = ui.calendar.meetings;
   const [interval, setInterval] = useState<MeetingInterval>(proposed);
-  const [scope, setScope] = useState<ResourceBookingScope>('this');
   const save = useMeetingMutation();
   const detail = useMeeting(item.id, item.occurrenceStart, true);
   const meeting = detail.data && !detail.data.opaqueBusy ? detail.data : undefined;
@@ -85,7 +85,6 @@ export function MeetingChangeDialog({
         ) : detail.isError ? null : (
           <div className="min-h-[9.6rem] rounded-lg bg-muted/50 dark:bg-muted" aria-busy />
         )}
-        {item.repeating ? <ScopePicker value={scope} onChange={setScope} /> : null}
         <DialogFooter className="sm:items-center">
           {issue ? (
             <p role="alert" className="order-last text-label text-danger sm:order-none sm:mr-auto">
@@ -95,10 +94,11 @@ export function MeetingChangeDialog({
           <Button type="button" variant="ghost" onClick={onClose}>
             {t.cancel}
           </Button>
-          <Button
-            type="button"
+          <ScopeButton
             disabled={save.isPending || invalid || busy}
-            onClick={() =>
+            repeating={item.repeating}
+            question={t.seriesMove}
+            onPick={(scope) =>
               save.mutate(
                 {
                   kind: 'update',
@@ -111,7 +111,7 @@ export function MeetingChangeDialog({
             }
           >
             {t.apply}
-          </Button>
+          </ScopeButton>
         </DialogFooter>
       </DialogContent>
     </Dialog>

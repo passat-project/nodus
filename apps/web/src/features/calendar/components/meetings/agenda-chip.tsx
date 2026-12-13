@@ -7,23 +7,39 @@ import { cn } from '@nodus/ui/lib/utils';
 import { isoToMinskParts } from '../../lib/booking-timeline.js';
 import {
   eventLabel,
-  eventTime,
+  eventPeriod,
   eventTone,
   meetingKey,
   openMeeting,
 } from '../../lib/meeting-calendar.js';
-import type { MoveSource } from './use-month-move.js';
+import type { MoveSource } from './use-day-move.js';
 
 /** Вид чипа при переносе: след на прежнем месте, место в новой очереди, сам чип под курсором. */
 export type ChipState = 'trace' | 'slot' | 'overlay';
 
+interface ChipProps {
+  item: MeetingItem;
+  /** Полный текст с переносом строк — в списке «Ещё N». */
+  full?: boolean;
+  state?: ChipState;
+  /** Встреча началась до строки дней или продолжается после неё. */
+  before?: boolean;
+  after?: boolean;
+  /** Продолжение рисуется срезанным краем. В одном дне срезать нечего: полоса во всю колонку. */
+  joined?: boolean;
+}
+
+/** Встреча одной полосой: в ячейке дня или через несколько дней строки. */
 export function AgendaChip({
   item,
   full = false,
   state,
+  before = false,
+  after = false,
+  joined = true,
   ...props
-}: { item: MeetingItem; full?: boolean; state?: ChipState } & ComponentProps<'button'>) {
-  const label = `${eventTime(item)} · ${eventLabel(item)}`;
+}: ChipProps & ComponentProps<'button'>) {
+  const label = `${eventPeriod(item)} · ${eventLabel(item)}`;
   return (
     <button
       type="button"
@@ -33,10 +49,13 @@ export function AgendaChip({
       onClick={() => openMeeting(item)}
       {...props}
       className={cn(
-        'flex min-h-5 w-full min-w-0 items-center gap-1 rounded-md border-l-2 px-1.5 py-0.5 text-left text-label transition-colors enabled:hover:bg-accent',
+        'flex w-full min-w-0 items-center gap-1 rounded-md border-l-2 px-1.5 text-left text-label transition-colors enabled:hover:bg-accent',
+        full ? 'min-h-5 py-0.5' : 'h-5',
         eventTone(item),
         !item.opaqueBusy && item.rsvpStatus === 'pending' && 'border border-dashed',
         !item.opaqueBusy && item.rsvpStatus === 'declined' && 'line-through',
+        before && joined && 'rounded-l-none border-l-0',
+        after && joined && 'rounded-r-none',
         state === 'trace' && 'opacity-40',
         state === 'slot' && 'border border-dashed border-primary bg-primary/15',
         state === 'overlay' &&
@@ -48,7 +67,10 @@ export function AgendaChip({
       ) : !item.opaqueBusy && item.repeating ? (
         <Repeat2 className="size-3 shrink-0" />
       ) : null}
-      {item.opaqueBusy || !item.allDay ? (
+      {!joined && (before || after) ? (
+        // В одном дне соседних дней не видно: вместо времени начала — весь срок встречи.
+        <span className="shrink-0 font-mono text-label-xs tabular-nums">{eventPeriod(item)}</span>
+      ) : (item.opaqueBusy || !item.allDay) && !before ? (
         <span className="shrink-0 font-mono text-label-xs tabular-nums">
           {isoToMinskParts(item.startsAt).time}
         </span>
@@ -60,19 +82,28 @@ export function AgendaChip({
   );
 }
 
-/** Чип встречи в ячейке месяца, который можно взять и перенести на другой день. */
+/**
+ * Полоса своей встречи, которую можно взять и перенести на другой день.
+ * `date` — первый день полосы в строке, `span` — сколько дней строки она занимает.
+ */
 export function DraggableChip({
   item,
   date,
-  state,
-}: {
-  item: MeetingSummary;
-  date: string;
-  state?: ChipState;
-}) {
+  span,
+  ...chip
+}: ChipProps & { item: MeetingSummary; date: string; span: number }) {
   const { attributes, listeners, setNodeRef } = useDraggable({
     id: `${meetingKey(item)}@${date}`,
-    data: { item, date } satisfies MoveSource,
+    data: { item, date, span } satisfies MoveSource,
   });
-  return <AgendaChip ref={setNodeRef} item={item} state={state} {...attributes} {...listeners} />;
+  return (
+    <AgendaChip
+      ref={setNodeRef}
+      item={item}
+      data-move-chip=""
+      {...chip}
+      {...attributes}
+      {...listeners}
+    />
+  );
 }

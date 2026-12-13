@@ -76,6 +76,25 @@ it('перенос показывает занятость участников 
   expect(await saved(meeting.id)).toMatchObject(target);
 });
 
+it('перенос повторяющейся встречи спрашивает охват: «Всю серию» сдвигает каждый день', async () => {
+  const meeting = await create(slotAt('2032-04-19', 600), {
+    recurrence: { frequency: 'daily', interval: 1, count: 3 },
+  });
+  const apply = dialog(meeting, slotAt('2032-04-19', 780));
+  await screen.findByText(t.availability);
+  fireEvent.pointerDown(apply);
+  expect(await screen.findByText(t.seriesMove)).toBeTruthy();
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('menuitem', { name: t.scope.all }));
+  await waitFor(() => expect(onClose).toHaveBeenCalled());
+  const list = await api<{ items: Meeting[] }>(
+    `/calendar/events?view=week&from=${slotAt('2032-04-19', 0).startsAt}&to=${slotAt('2032-04-23', 0).startsAt}`,
+  );
+  expect(list.items.filter((item) => item.id === meeting.id).map((item) => item.startsAt)).toEqual(
+    ['2032-04-19', '2032-04-20', '2032-04-21'].map((date) => slotAt(date, 780).startsAt),
+  );
+});
+
 it('занятый ресурс не даёт применить перенос, пока время не сдвинуто на свободное', async () => {
   await create(slotAt('2032-04-14', 600), { resources: [room] });
   const meeting = await create(slotAt('2032-04-12', 600), { resources: [room] });

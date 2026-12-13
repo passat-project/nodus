@@ -4,7 +4,13 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { DataTable, type DataTableField } from '../../../../shared/views/data-table.js';
 import { isoToMinskParts } from '../../lib/booking-timeline.js';
-import { eventLabel, eventTime, meetingKey, openMeeting } from '../../lib/meeting-calendar.js';
+import {
+  eventLabel,
+  eventTime,
+  meetingKey,
+  meetingSpan,
+  openMeeting,
+} from '../../lib/meeting-calendar.js';
 import { MEETING_LIST } from '../../lib/meeting-filters.js';
 
 const t = ui.calendar.meetings;
@@ -14,6 +20,21 @@ const fmt = new Intl.DateTimeFormat('ru-RU', {
   day: 'numeric',
   timeZone: DEFAULT_CALENDAR_TIMEZONE,
 });
+const shortDay = new Intl.DateTimeFormat('ru-RU', {
+  month: 'short',
+  day: 'numeric',
+  timeZone: 'UTC',
+});
+
+/** Дата строки списка: у встречи на несколько дней — её первый и последний день. */
+function dates(item: MeetingItem) {
+  const { first, last } = meetingSpan(item);
+  if (first === last) return fmt.format(new Date(item.startsAt));
+  const end = shortDay.format(new Date(last));
+  return first.slice(0, 7) === last.slice(0, 7)
+    ? ui.common.dayRange(Number(first.slice(-2)), end)
+    : ui.common.weekRange(shortDay.format(new Date(first)), end);
+}
 
 function title(item: MeetingItem) {
   const Icon =
@@ -43,7 +64,7 @@ export const meetingColumns: DataTableField<MeetingItem>[] = [
     label: t.date,
     defaultWidth: 120,
     defaultVisible: true,
-    render: (m) => <span className="text-sm tabular-nums">{fmt.format(new Date(m.startsAt))}</span>,
+    render: (m) => <span className="text-sm tabular-nums">{dates(m)}</span>,
   },
   {
     id: 'time',

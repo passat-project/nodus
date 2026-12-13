@@ -1,8 +1,8 @@
-import type { MeetingInterval, MeetingItem, MeetingSummary } from '@nodus/contracts';
+import type { MeetingInterval, MeetingItem } from '@nodus/contracts';
 
 import { WORK_END_TIME, WORK_START_TIME } from '../../../shared/ui/timeline/timeline-hours.js';
-import { isoToMinskParts, minskDateTimeToIso } from './booking-timeline.js';
-import { meetingKey, slotAt, type CalendarDay } from './meeting-calendar.js';
+import { minskDateTimeToIso } from './booking-timeline.js';
+import { isBanner, slotAt } from './meeting-calendar.js';
 
 export interface TimeBlock {
   item: MeetingItem;
@@ -12,11 +12,14 @@ export interface TimeBlock {
   columns: number;
 }
 
-/** Независимые кластеры: встреча после пересечения снова занимает всю ширину. */
+/**
+ * Независимые кластеры: встреча после пересечения снова занимает всю ширину.
+ * Встречи на весь день и от суток сюда не попадают — они идут полосой в шапке.
+ */
 export function timeBlocks(date: string, items: MeetingItem[]): TimeBlock[] {
   const midnight = Date.parse(minskDateTimeToIso(date, '00:00'));
   const blocks = items
-    .filter((m) => m.opaqueBusy || !m.allDay)
+    .filter((m) => !isBanner(m))
     .map((item) => {
       const from = Math.max(0, (Date.parse(item.startsAt) - midnight) / 60_000);
       const to = Math.min(1440, (Date.parse(item.endsAt) - midnight) / 60_000);
@@ -73,27 +76,4 @@ export function proposedInterval(
       gesture.mode === 'move' ? end + step : Math.max(start + 15 * 60_000, end + step),
     ).toISOString(),
   };
-}
-
-/**
- * Перенос встречи в месяце на `shift` дней: в новых днях она встаёт в очередь по времени начала.
- * В остальных днях прежняя запись остаётся на месте — как след, откуда встречу забрали.
- */
-export function moveInDays(
-  days: CalendarDay[],
-  item: MeetingSummary,
-  shift: number,
-): CalendarDay[] {
-  const moved = { ...item, ...proposedInterval({ mode: 'move', period: item }, shift, 0) };
-  const key = meetingKey(item);
-  const start = Date.parse(moved.startsAt);
-  const from = isoToMinskParts(moved.startsAt).date;
-  const to = isoToMinskParts(new Date(Date.parse(moved.endsAt) - 1).toISOString()).date;
-  return days.map((day) => {
-    if (day.date < from || day.date > to) return day;
-    const events = day.events.filter((event) => meetingKey(event) !== key);
-    const index = events.findIndex((event) => Date.parse(event.startsAt) > start);
-    events.splice(index < 0 ? events.length : index, 0, moved);
-    return { ...day, events, incoming: moved };
-  });
 }

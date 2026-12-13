@@ -14,10 +14,10 @@ import {
   slotLabel,
   withCreateBodyValue,
   creationSlots,
-  ui,
 } from '@nodus/contracts';
 
 import type { DraftChecklistItem } from './task-checklist-sheet.js';
+import { taskSourceLine, type TaskSource } from './task-source.js';
 
 /**
  * Черновик единого окна создания (#432, Р9): верх зафиксирован (название и
@@ -46,10 +46,10 @@ export interface TaskCreatePrefill {
   nodeId?: string;
   /** «Создать задачу» из сообщения чата (#863). */
   sourceMessageId?: string;
-  /** Адрес сообщения-источника: компактная ссылка в окне, в описание
-   *  добавляется при отправке (поле остаётся чистым). */
-  sourceMessageUrl?: string;
-  /** Строка контекста окна («Подзадача к ПП-123», «Из сообщения»). */
+  /** Источник задачи — сообщение чата или встреча: компактная ссылка в окне,
+   *  в описание добавляется при отправке (поле остаётся чистым). */
+  source?: TaskSource;
+  /** Строка контекста окна («Подзадача к ПП-123», «Из сообщения», «Из встречи»). */
   contextLabel?: string;
   onCreated?: (task: TaskListItem) => void;
 }
@@ -242,12 +242,10 @@ export function buildCreateBody(
   });
   // Ссылка-связка из окна «Создать задачу»: в поле описания её нет (длинный
   // URL занимал весь textarea), но в сохранённую задачу она попадает — иначе
-  // связка с сообщением пропала бы из карточки (#863).
+  // связка с сообщением или встречей пропала бы из карточки (#863, #471).
   const description = [
     body.description,
-    prefill.sourceMessageUrl
-      ? `${ui.chat.toTaskSourceLink} ${prefill.sourceMessageUrl}`
-      : undefined,
+    prefill.source ? taskSourceLine(prefill.source) : undefined,
   ]
     .filter(Boolean)
     .join('\n\n')

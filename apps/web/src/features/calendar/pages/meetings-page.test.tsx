@@ -19,6 +19,7 @@ import { meetingsStore } from '../api/mocks/meetings-mock-data.js';
 import { resourcesHandlers } from '../api/mocks/resources-handlers.js';
 import { meetingDraft } from '../lib/meeting-draft.js';
 import { slotAt } from '../lib/meeting-calendar.js';
+import { workdaysInterval } from '../lib/meeting-layout.js';
 import { CalendarPage } from './calendar-page.js';
 
 const t = ui.calendar.meetings;
@@ -106,9 +107,9 @@ it('неделя без постоянной боковой колонки: ст
   const create = bar.getByRole('button', { name: ui.common.create });
   const field = bar.getByRole('combobox', { name: t.search });
   expect(create.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  fireEvent.click(bar.getByLabelText(t.previous));
+  fireEvent.click(bar.getByLabelText(ui.absences.prevPeriod));
   expect(lastSearch().date).toBe('2032-02-24');
-  fireEvent.click(bar.getByLabelText(t.next));
+  fireEvent.click(bar.getByLabelText(ui.absences.nextPeriod));
   expect(lastSearch().date).toBe('2032-03-09');
   fireEvent.click(bar.getByRole('button', { name: /Перейти к дате/ }));
   const popover = document.querySelector<HTMLElement>('[data-slot="popover-content"]')!;
@@ -121,7 +122,7 @@ it('неделя без постоянной боковой колонки: ст
 it('в месяце выбор периода не сбрасывает масштаб, а переход в день использует выбранную дату', async () => {
   search.view = 'month';
   const bar = mount();
-  fireEvent.click(bar.getByLabelText(t.previous));
+  fireEvent.click(bar.getByLabelText(ui.absences.prevPeriod));
   expect(lastSearch()).toMatchObject({ date: '2032-02-01', view: 'month' });
   fireEvent.click(bar.getByRole('button', { name: /Перейти к дате/ }));
   fireEvent.click(screen.getByRole('button', { name: /^апр/i }));
@@ -189,6 +190,33 @@ it('поиск открывает стандартные фильтры: сво�
   expect(screen.queryByTitle('Отдел')).toBeNull();
 });
 
+it('встреча на несколько дней в неделе и дне стоит полосой в шапке, а не блоками в сетке часов', async () => {
+  const actor = { ...currentAuthUser, canManageAll: true, canManageWorkflow: true };
+  const trip = meetingsStore.create(actor, {
+    ...body,
+    ...workdaysInterval('2032-03-03', '2032-03-05'),
+    title: 'Выезд на объект',
+  });
+  try {
+    mount();
+    const bar = await screen.findByRole('button', { name: /Выезд на объект/ });
+    expect(bar.closest('[data-meeting-head]')).toBeTruthy();
+    expect(bar.parentElement!.dataset.laneSpan).toBe('3');
+    expect(bar.textContent).toBe('09:00Выезд на объект');
+    expect(document.querySelector(`[data-timed-meeting="${trip.id}"]`)).toBeNull();
+    expect(document.querySelector(`[data-timed-meeting="${own.id}"]`)).toBeTruthy();
+    cleanup();
+    // В одном дне соседних дней не видно: полоса во всю колонку подписана сроком встречи.
+    search = { date: '2032-03-04', view: 'day' };
+    mount();
+    const single = await screen.findByRole('button', { name: /Выезд на объект/ });
+    expect(single.textContent).toBe('3 мар 09:00 – 5 мар 18:00Выезд на объект');
+    expect(single.className).not.toContain('rounded-l-none');
+  } finally {
+    meetingsStore.cancel(actor, trip.id, { scope: 'all', occurrenceStart: trip.occurrenceStart });
+  }
+});
+
 it('в режиме дня шапка подписана полной датой без сокращения дня недели', async () => {
   search = { date: '2026-12-13', view: 'day' };
   mount();
@@ -241,7 +269,7 @@ it('переключает месяц вместе с записями, не м�
   await waitFor(() => expect(requested).toHaveBeenCalled());
   expect(screen.getByText(body.title)).toBe(previous);
   expect(screen.getByText('Март 2032')).toBeTruthy();
-  fireEvent.click(screen.getByLabelText(t.next));
+  fireEvent.click(screen.getByLabelText(ui.absences.nextPeriod));
   search = lastSearch();
   expect(search.date).toBe('2032-05-01');
   rerender(page());

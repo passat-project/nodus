@@ -1,3 +1,4 @@
+import { DndContext, DragOverlay } from '@dnd-kit/core';
 import { useLayoutEffect, useRef } from 'react';
 import { ui, type MeetingInterval } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -14,25 +15,15 @@ import {
 } from '../../lib/meeting-calendar.js';
 import { timeBlocks } from '../../lib/meeting-layout.js';
 import { MeetingChangeDialog } from '../planner/meeting-change-dialog.js';
-import { DayAgenda } from './day-agenda.js';
+import { AgendaChip } from './agenda-chip.js';
 import { TimedMeeting } from './time-block.js';
+import { TimeGridHead } from './time-grid-head.js';
+import { dayColumnCollision, useDayMove } from './use-day-move.js';
 import { useMeetingGesture } from './use-meeting-gesture.js';
 
 const hours = Array.from({ length: 24 }, (_, hour) => hour);
 const slots = Array.from({ length: 48 }, (_, i) => i * 30);
 const t = ui.calendar.meetings;
-const fullDate = new Intl.DateTimeFormat('ru-RU', {
-  weekday: 'long',
-  day: 'numeric',
-  month: 'long',
-  year: 'numeric',
-  timeZone: 'UTC',
-});
-
-function dayTitle(day: string) {
-  const text = fullDate.format(new Date(day)).replace(/\s+г\.$/, '');
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
 
 function Preview({ date, interval }: { date: string; interval: MeetingInterval }) {
   const midnight = Date.parse(minskDateTimeToIso(date, '00:00'));
@@ -61,6 +52,7 @@ export function TimeGrid({
   time: string;
 }) {
   const gesture = useMeetingGesture(calendar.create);
+  const move = useDayMove(dayColumnCollision);
   const scroll = useRef<HTMLDivElement>(null);
   const axis = useRef<HTMLDivElement>(null);
   const gridTemplateColumns = `3.2rem repeat(${days.length}, minmax(0, 1fr))`;
@@ -85,7 +77,7 @@ export function TimeGrid({
   }, [inWeek, todayIndex]);
 
   return (
-    <>
+    <DndContext {...move.dnd} autoScroll={false}>
       <div
         ref={scroll}
         data-meeting-hours
@@ -104,63 +96,12 @@ export function TimeGrid({
             inWeek && 'min-w-[710px] @max-[709px]/hours:min-w-[calc(3.2rem+(100cqw-3.2rem)*7/3)]',
           )}
         >
-          <div
-            className="sticky top-0 z-30 grid border-b border-border bg-card"
-            style={{ gridTemplateColumns }}
-          >
-            <div className="sticky left-0 z-10 flex items-center justify-center border-r border-border bg-card text-label-xs text-muted-foreground">
-              {t.time}
-            </div>
-            {days.map((day) => {
-              const current = day.date === calendar.today;
-              const name = ui.common.weekdaysShort[(new Date(day.date).getUTCDay() + 6) % 7];
-              return (
-                <div
-                  key={day.date}
-                  className={cn(
-                    'min-w-0 border-l border-border/75',
-                    inWeek && day.weekend && 'bg-muted/40',
-                    inWeek && current && 'bg-primary/[0.04]',
-                  )}
-                >
-                  <div className="flex h-11 items-center justify-center">
-                    {!inWeek ? (
-                      <h2 className="px-2 text-center text-base font-semibold tabular-nums">
-                        {dayTitle(day.date)}
-                      </h2>
-                    ) : (
-                      <button
-                        type="button"
-                        aria-label={periodLabel('day', day.date)}
-                        aria-current={current ? 'date' : undefined}
-                        className="flex items-center gap-1.5 rounded-lg px-1.5 py-0.5 hover:bg-accent"
-                        onClick={() => calendar.navigate(day.date, 'day')}
-                      >
-                        <span
-                          className={cn(
-                            'text-label font-medium text-muted-foreground',
-                            current && 'text-primary',
-                          )}
-                        >
-                          {name}
-                        </span>
-                        <span
-                          className={cn(
-                            'inline-flex items-center justify-center optical-center text-base font-semibold tabular-nums',
-                            day.weekend && 'text-muted-foreground',
-                            current && 'text-primary',
-                          )}
-                        >
-                          {Number(day.date.slice(-2))}
-                        </span>
-                      </button>
-                    )}
-                  </div>
-                  <DayAgenda day={day} />
-                </div>
-              );
-            })}
-          </div>
+          <TimeGridHead
+            days={days}
+            calendar={calendar}
+            gridTemplateColumns={gridTemplateColumns}
+            move={move.lanes}
+          />
           <div
             className="grid select-none"
             style={{ gridTemplateColumns, height: 'calc(24 * clamp(68px, 7.5vh, 92px))' }}
@@ -247,9 +188,13 @@ export function TimeGrid({
           </div>
         </div>
       </div>
+      <DragOverlay dropAnimation={null}>
+        {move.dragged ? <AgendaChip item={move.dragged} state="overlay" /> : null}
+      </DragOverlay>
       {gesture.change ? (
         <MeetingChangeDialog change={gesture.change} onClose={gesture.clear} />
       ) : null}
-    </>
+      {move.change ? <MeetingChangeDialog change={move.change} onClose={move.clear} /> : null}
+    </DndContext>
   );
 }

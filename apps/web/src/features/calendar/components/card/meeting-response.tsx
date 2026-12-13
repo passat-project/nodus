@@ -1,19 +1,16 @@
 import { Check, CircleHelp, X } from 'lucide-react';
 import { useState } from 'react';
-import {
-  ui,
-  type Meeting,
-  type ResourceBookingScope,
-  type RespondMeetingBody,
-} from '@nodus/contracts';
+import { ui, type Meeting, type RespondMeetingBody } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useMeetingMutation } from '../../api/meeting-mutations.js';
-import { ScopePicker } from '../planner/scope-picker.js';
+import { ScopeButton } from '../planner/scope-button.js';
 
 const t = ui.calendar.meetings;
+type ReplyScope = RespondMeetingBody['scope'];
+const REPLY_SCOPES: readonly ReplyScope[] = ['this', 'all'];
 const choices = [
   { status: 'accepted', Icon: Check },
   { status: 'tentative', Icon: CircleHelp },
@@ -27,14 +24,13 @@ export function MeetingResponse({
   meeting: Meeting;
   onWriting: (writing: boolean) => void;
 }) {
-  const [scope, setScope] = useState<ResourceBookingScope>('this');
   const [reason, setReason] = useState<string | null>(null);
   const respond = useMeetingMutation();
   const decline = (value: string | null) => {
     setReason(value);
     onWriting(value !== null);
   };
-  const answer = (status: RespondMeetingBody['status']) => {
+  const answer = (status: RespondMeetingBody['status'], scope: ReplyScope) => {
     respond.mutate(
       {
         kind: 'rsvp',
@@ -42,7 +38,7 @@ export function MeetingResponse({
         body: {
           status,
           occurrenceStart: meeting.occurrenceStart,
-          scope: scope === 'all' ? 'all' : 'this',
+          scope,
           ...(status === 'declined' && reason?.trim() ? { comment: reason.trim() } : {}),
         },
       },
@@ -51,15 +47,14 @@ export function MeetingResponse({
   };
   return (
     <section className="flex flex-col gap-2 rounded-lg bg-muted/65 p-2.5">
-      {meeting.repeating ? <ScopePicker value={scope} onChange={setScope} reply /> : null}
       {reason === null ? (
         <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t.response}>
           <span className="mr-auto px-1 text-label font-medium">{t.response}</span>
           {choices.map(({ status, Icon }) => {
             const active = meeting.rsvpStatus === status;
+            // Отказ сначала спрашивает причину; охват серии выбирается уже при её отправке.
             return (
-              <Button
-                type="button"
+              <ScopeButton
                 key={status}
                 variant={
                   status === 'accepted' && (active || meeting.rsvpStatus === 'pending')
@@ -73,11 +68,14 @@ export function MeetingResponse({
                   active && status === 'tentative' && 'bg-warning/10 text-warning',
                   active && status === 'declined' && 'bg-danger/10 text-danger',
                 )}
-                onClick={() => (status === 'declined' ? decline('') : answer(status))}
+                repeating={meeting.repeating && status !== 'declined'}
+                question={t.seriesReply}
+                scopes={REPLY_SCOPES}
+                onPick={(scope) => (status === 'declined' ? decline('') : answer(status, scope))}
               >
                 <Icon data-icon="inline-start" />
                 {t.answer[status]}
-              </Button>
+              </ScopeButton>
             );
           })}
         </div>
@@ -95,9 +93,15 @@ export function MeetingResponse({
           <Button type="button" variant="ghost" onClick={() => decline(null)}>
             {t.cancel}
           </Button>
-          <Button type="button" disabled={respond.isPending} onClick={() => answer('declined')}>
+          <ScopeButton
+            disabled={respond.isPending}
+            repeating={meeting.repeating}
+            question={t.seriesReply}
+            scopes={REPLY_SCOPES}
+            onPick={(scope) => answer('declined', scope)}
+          >
             {t.reply}
-          </Button>
+          </ScopeButton>
         </div>
       )}
     </section>

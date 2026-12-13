@@ -72,8 +72,6 @@ const fields = {
   isCompanyEvent: z.boolean(),
   visibility: meetingVisibilitySchema,
   reminderMinutes: reminders,
-  projectId: z.uuid().nullable(),
-  taskId: z.uuid().nullable(),
 };
 const input = z
   .object({
@@ -142,6 +140,13 @@ export const respondMeetingBodySchema = z
   })
   .strict();
 export type RespondMeetingBody = z.infer<typeof respondMeetingBodySchema>;
+/**
+ * «Обсудить в чате» (`POST /calendar/events/:id/chat`): общий чат встречи — один на серию.
+ * Первое обращение создаёт его из участников и первым сообщением кладёт ссылку на это
+ * вхождение; дальше возвращается тот же чат, приглашённые позже добавляются в состав.
+ */
+export const meetingChatBodySchema = z.object({ occurrenceStart: target.occurrenceStart }).strict();
+export type MeetingChatBody = z.infer<typeof meetingChatBodySchema>;
 
 /** В чужой сетке нет идентификатора события, состава и названия. Администратору доступна отмена. */
 export const meetingBusySchema = meetingIntervalSchema.extend({

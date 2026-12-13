@@ -37,8 +37,6 @@ const body = {
   recurrence: null,
   visibility: 'default',
   reminderMinutes: [15],
-  projectId: null,
-  taskId: null,
   attendeeIds: [driver],
   isCompanyEvent: false,
 };

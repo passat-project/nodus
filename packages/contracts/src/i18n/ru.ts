@@ -121,6 +121,8 @@ export const ui = {
     pickYear: 'Выбрать год',
     /** Формат диапазона дат в шапке таймлайна (общий для отсутствий и ресурсов). */
     weekRange: (from: string, to: string): string => `${from} – ${to}`,
+    /** Диапазон чисел одного месяца: тире без пробелов — «7–13 декабря». */
+    dayRange: (from: string | number, to: string): string => `${from}–${to}`,
     prevMonth: 'Предыдущий месяц',
     nextMonth: 'Следующий месяц',
     prevYears: 'Предыдущие годы',
