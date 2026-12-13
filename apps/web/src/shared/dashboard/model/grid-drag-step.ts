@@ -42,23 +42,23 @@ function overlapArea(a: GridRect, b: GridRect): number {
   return overlapX(a, b) * overlapY(a, b);
 }
 
-/** Пытается выполнить прямой 1-к-1 обмен местами (SWAP) между `active` и `target`. */
+/** Пытается выполнить прямой 1-к-1 обмен местами (SWAP) между `origin` и `target`. */
 function tryDirectSwap(
   items: readonly GridRect[],
-  active: GridRect,
+  origin: GridRect,
   target: GridRect,
   cols: number,
 ): GridRect[] | null {
-  const others = items.filter((item) => item.i !== active.i && item.i !== target.i);
+  const others = items.filter((item) => item.i !== origin.i && item.i !== target.i);
   const swappedActive: GridRect = {
-    ...active,
-    x: clamp(target.x, 0, Math.max(0, cols - active.w)),
+    ...origin,
+    x: clamp(target.x, 0, Math.max(0, cols - origin.w)),
     y: target.y,
   };
   const swappedTarget: GridRect = {
     ...target,
-    x: clamp(active.x, 0, Math.max(0, cols - target.w)),
-    y: active.y,
+    x: clamp(origin.x, 0, Math.max(0, cols - target.w)),
+    y: origin.y,
   };
   if (
     !rectsOverlap(swappedActive, swappedTarget) &&
@@ -66,7 +66,7 @@ function tryDirectSwap(
     fitsWithoutOverlap(swappedTarget, others, cols)
   ) {
     return items.map((item) => {
-      if (item.i === active.i) return swappedActive;
+      if (item.i === origin.i) return swappedActive;
       if (item.i === target.i) return swappedTarget;
       return item;
     });
@@ -75,217 +75,188 @@ function tryDirectSwap(
 }
 
 /**
- * Переставляет `active` на слот `target` внутри одного горизонтального ряда:
- * в плотном ряду выполняется `splice-insert` (сдвигаются только карточки между `active` и `target`),
- * при наличии пустых колонок — прямой 1-к-1 swap.
+ * Раскладывает перетаскиваемую карточку `origin` на координате `targetX` в пределах её
+ * исходного горизонтального ряда `origin.y` (от замороженного `originLayout`):
+ * - в свободной/узкой зоне ставит карточку точно на `(targetX, origin.y)`;
+ * - в плотном ряду выбирает ближайший слот `slotX[k]` через `splice-insert` — строго
+ *   монотонная функция без откатов и без осцилляций для разноширинных блоков (`8+4`, `4+3+5`).
  */
-function tryReorderInRow(
-  items: readonly GridRect[],
-  active: GridRect,
-  target: GridRect,
+function layoutInOriginRow(
+  originLayout: readonly GridRect[],
+  origin: GridRect,
+  originOthers: readonly GridRect[],
+  targetX: number,
   cols: number,
 ): GridRect[] | null {
-  const rowItems = items.filter((item) => item.y === active.y).sort((a, b) => a.x - b.x);
-  const totalW = rowItems.reduce((sum, item) => sum + item.w, 0);
-  if (totalW > cols) return null;
+  if (targetX === origin.x) return originLayout as GridRect[];
 
-  const activeIdx = rowItems.findIndex((item) => item.i === active.i);
-  const targetIdx = rowItems.findIndex((item) => item.i === target.i);
-  if (activeIdx === -1 || targetIdx === -1 || activeIdx === targetIdx) return null;
+  const rowProposed: GridRect = { ...origin, x: targetX, y: origin.y };
+  if (fitsWithoutOverlap(rowProposed, originOthers, cols)) {
+    return originLayout.map((item) => (item.i === origin.i ? rowProposed : item));
+  }
+
+  const rowItems = originLayout.filter((item) => item.y === origin.y).sort((a, b) => a.x - b.x);
+  const totalW = rowItems.reduce((sum, item) => sum + item.w, 0);
+  const originIdx = rowItems.findIndex((item) => item.i === origin.i);
+  if (originIdx === -1) return null;
 
   const minX = rowItems[0]!.x;
   const maxEnd = Math.max(...rowItems.map((item) => item.x + item.w));
-  if (maxEnd - minX !== totalW) {
-    return tryDirectSwap(items, active, target, cols);
+  const isContiguous = maxEnd - minX === totalW && totalW <= cols;
+
+  if (isContiguous && rowItems.length > 1) {
+    const othersInRow = rowItems.filter((item) => item.i !== origin.i);
+    let bestIdx = originIdx;
+    let bestDist = Infinity;
+    let cursorX = minX;
+
+    // Перебираем все позиции вставки `k` и ищем ту, чей слот `cursorX` ближе всего к `targetX`.
+    // При равенстве расстояний (середина пути) выбираем сдвиг в сторону движения от `origin.x`.
+    for (let k = 0; k <= othersInRow.length; k += 1) {
+      const dist = Math.abs(cursorX - targetX);
+      const prefersMove =
+        dist === bestDist &&
+        bestIdx === originIdx &&
+        k !== originIdx &&
+        Math.sign(k - originIdx) === Math.sign(targetX - origin.x);
+      if (dist < bestDist || prefersMove) {
+        bestDist = dist;
+        bestIdx = k;
+      }
+      if (k < othersInRow.length) cursorX += othersInRow[k]!.w;
+    }
+
+    if (bestIdx === originIdx) return originLayout as GridRect[];
+
+    const nextRow = [...othersInRow];
+    nextRow.splice(bestIdx, 0, origin);
+    let packX = minX;
+    const packedRow: GridRect[] = [];
+    for (const item of nextRow) {
+      packedRow.push({ ...item, x: packX, y: origin.y });
+      packX += item.w;
+    }
+    if (packX > cols) return null;
+
+    const byId = new Map(packedRow.map((item) => [item.i, item]));
+    const nextAll = originLayout.map((orig) => byId.get(orig.i) ?? orig);
+    const rowIds = new Set(packedRow.map((item) => item.i));
+    const outside = originLayout.filter((item) => !rowIds.has(item.i));
+    if (packedRow.every((item) => fitsWithoutOverlap(item, outside, cols))) {
+      return nextAll;
+    }
+    return compactVertical(nextAll, origin.i, cols);
   }
 
-  const nextRow = [...rowItems];
-  nextRow.splice(activeIdx, 1);
-  nextRow.splice(targetIdx, 0, active);
-
-  let cursorX = minX;
-  const packedRow: GridRect[] = [];
-  for (const item of nextRow) {
-    packedRow.push({ ...item, x: cursorX, y: active.y });
-    cursorX += item.w;
-  }
-  if (cursorX > cols) return null;
-
-  const byId = new Map(packedRow.map((item) => [item.i, item]));
-  const nextAll = items.map((orig) => byId.get(orig.i) ?? orig);
-  const rowIds = new Set(packedRow.map((item) => item.i));
-  const outside = items.filter((item) => !rowIds.has(item.i));
-  if (packedRow.every((item) => fitsWithoutOverlap(item, outside, cols))) {
-    return nextAll;
-  }
-  return compactVertical(nextAll, active.i, cols);
-}
-
-/**
- * Выполняет горизонтальный сдвиг `active` на `targetX` в пределах его текущего ряда `active.y`:
- * - если `(targetX, active.y)` свободен — сразу переезжает туда (скольжение в узких коридорах);
- * - если пересекает соседа в том же ряду по направлению `stepDirX` — переставляет через `splice-insert`.
- */
-function tryMoveInSameRow(
-  currentLayout: readonly GridRect[],
-  active: GridRect,
-  others: readonly GridRect[],
-  targetX: number,
-  stepDirX: number,
-  cols: number,
-): GridRect[] | null {
-  if (targetX === active.x) return null;
-  const rowProposed: GridRect = { ...active, x: targetX, y: active.y };
-  if (fitsWithoutOverlap(rowProposed, others, cols)) {
-    return currentLayout.map((item) => (item.i === active.i ? rowProposed : item));
-  }
-  const sameRow = others.filter((item) => item.y === active.y && rectsOverlap(rowProposed, item));
-  if (sameRow.length === 0) return null;
-
-  const directional =
-    stepDirX === 0
-      ? sameRow
-      : sameRow.filter((item) => (stepDirX > 0 ? item.x > active.x : item.x < active.x));
-  if (directional.length === 0) return null;
-
-  const target = [...directional].sort(
+  // Неплотный ряд с пустыми колонками: пробуем прямой 1-к-1 SWAP с перекрытой карточкой ряда.
+  const sameRowColliders = originOthers.filter(
+    (item) => item.y === origin.y && rectsOverlap(rowProposed, item),
+  );
+  if (sameRowColliders.length === 0) return null;
+  const target = [...sameRowColliders].sort(
     (a, b) => overlapX(rowProposed, b) - overlapX(rowProposed, a),
   )[0]!;
-  const thresholdX = Math.min(Math.ceil(Math.min(active.w, target.w) / 2), 2);
-  if (overlapX(rowProposed, target) < thresholdX) return null;
-
-  return tryReorderInRow(currentLayout, active, target, cols);
+  const thresholdX = Math.min(Math.ceil(Math.min(origin.w, target.w) / 2), 2);
+  if (overlapX(rowProposed, target) < thresholdX) return originLayout as GridRect[];
+  return tryDirectSwap(originLayout, origin, target, cols) ?? (originLayout as GridRect[]);
 }
 
 /**
- * Разрешает столкновение `proposed` с блоком `item` по канону `react-grid-layout`:
- * если выше `proposed` хватает свободного места (карточка уже прошла мимо высокого блока вниз),
- * блок перепрыгивает НАД `proposed`; иначе мягко сдвигается вниз под `proposed`.
+ * Чистая детерминированная раскладка перетаскивания СТРОГО от замороженного `originLayout`:
+ * - протаскивание карточки через любые графики и возврат на место никогда не «разбуривает»
+ *   дашборд — пройденные блоки автоматически стоят на своих исходных местах из `originLayout`;
+ * - в исходном ряду (`targetY === origin.y`) работает монотонный `splice-insert` по ближайшему
+ *   слоту (без откатов и ping-pong);
+ * - при отклонении руки по Y на 1 строку в узких коридорах сохраняет горизонтальное скольжение;
+ * - в других рядах сдвигает только реально перекрытые блоки (либо 1-к-1 SWAP равных карточек).
  */
-function resolveVerticalCollision(
-  item: GridRect,
-  proposed: GridRect,
-  allExcept: readonly GridRect[],
-  cols: number,
-): GridRect {
-  const aboveY = proposed.y - item.h;
-  if (aboveY >= 0) {
-    const aboveCandidate: GridRect = { ...item, y: aboveY };
-    if (fitsWithoutOverlap(aboveCandidate, [...allExcept, proposed], cols)) {
-      return aboveCandidate;
-    }
-  }
-  return { ...item, y: proposed.y + proposed.h };
-}
-
-/**
- * Ставит перетаскиваемую карточку `activeId` в дискретную целую ячейку `(cellX, cellY)`:
- * - вызывается ТОЛЬКО при смене целой ячейки (после `snapCellWithHysteresis`), исключая вибрации;
- * - в свободной зоне и узких коридорах скользит по `cellX` даже при отклонении руки по `Y` на ±1;
- * - в одном ряду сдвигает соседей по направлению `stepDirX` через `splice-insert`;
- * - при проходе под высокий блок перебрасывает его выше `active` (как в `react-grid-layout`),
- *   сохраняя верхние пустые ячейки при отпускании.
- */
-export function placeDraggedItem(
-  currentLayout: readonly GridRect[],
+export function computeDragLayoutFromOrigin(
+  originLayout: readonly GridRect[],
   activeId: string,
   cellX: number,
   cellY: number,
-  stepDirX: number,
-  _stepDirY: number,
   cols = GRID_COLS,
 ): GridRect[] {
-  const active = currentLayout.find((item) => item.i === activeId);
-  if (!active) return [...currentLayout];
+  const origin = originLayout.find((item) => item.i === activeId);
+  if (!origin) return [...originLayout];
 
-  const others = currentLayout.filter((item) => item.i !== activeId);
-  const maxBottom = others.reduce((max, item) => Math.max(max, item.y + item.h), 0);
-  const targetX = clamp(Math.round(cellX), 0, Math.max(0, cols - active.w));
+  const originOthers = originLayout.filter((item) => item.i !== activeId);
+  const maxBottom = originOthers.reduce((max, item) => Math.max(max, item.y + item.h), 0);
+  const targetX = clamp(Math.round(cellX), 0, Math.max(0, cols - origin.w));
   const targetY = clamp(Math.round(cellY), 0, maxBottom);
-  if (targetX === active.x && targetY === active.y) return currentLayout as GridRect[];
 
-  const proposed: GridRect = { ...active, x: targetX, y: targetY };
+  // Возврат в исходную ячейку — 100% точное восстановление `originLayout`.
+  if (targetX === origin.x && targetY === origin.y) return originLayout as GridRect[];
 
-  // 1. Целевая ячейка полностью свободна — сразу ставим карточку туда (с фиксацией pinnedId).
-  if (fitsWithoutOverlap(proposed, others, cols)) {
-    const placed = currentLayout.map((item) => (item.i === activeId ? proposed : item));
-    return targetY === active.y ? placed : compactVertical(placed, activeId, cols);
+  // 1. Движение в пределах своего исходного ряда.
+  if (targetY === origin.y) {
+    const inRow = layoutInOriginRow(originLayout, origin, originOthers, targetX, cols);
+    if (inRow) return inRow;
   }
 
-  const collisions = others.filter((item) => rectsOverlap(proposed, item));
+  const proposed: GridRect = { ...origin, x: targetX, y: targetY };
 
-  // 2. Горизонтальный ход в пределах своего ряда: скольжение или splice-insert с соседом.
-  if (targetY === active.y) {
-    const sameRowMoved = tryMoveInSameRow(currentLayout, active, others, targetX, stepDirX, cols);
-    if (sameRowMoved) return sameRowMoved;
-    if (collisions.some((item) => item.y === active.y)) return currentLayout as GridRect[];
+  // 2. Свободная ячейка вне перекрытий — ставим карточку туда, остальные остаются на своих местах.
+  if (fitsWithoutOverlap(proposed, originOthers, cols)) {
+    const placed = originLayout.map((item) => (item.i === activeId ? proposed : item));
+    return targetY === origin.y ? placed : compactVertical(placed, activeId, cols);
   }
 
-  // 3. Переход между рядами (или наезд сбоку на высокий блок).
+  const collisions = originOthers.filter((item) => rectsOverlap(proposed, item));
   const primary = [...collisions].sort(
     (a, b) => overlapArea(proposed, b) - overlapArea(proposed, a),
   )[0];
-  if (!primary) return currentLayout as GridRect[];
+  if (!primary) return originLayout as GridRect[];
 
-  // Защита от случайного смещения руки на 1 строку вверх/вниз при ведении вдоль узкого коридора:
-  // вертикальный пробой блокируется, но горизонтальный сдвиг вдоль текущего ряда выполняется!
-  if (targetY !== active.y && primary.y !== active.y) {
-    const thresholdY = Math.min(Math.ceil(Math.min(active.h, primary.h) / 2), 2);
+  // 3. Защита от случайного смещения руки на 1 строку вверх/вниз от `origin.y`:
+  // вертикальный пробой блокируется, а горизонтальный сдвиг вдоль исходного ряда выполняется.
+  if (targetY !== origin.y && primary.y !== origin.y && Math.abs(targetY - origin.y) === 1) {
+    const thresholdY = Math.min(Math.ceil(Math.min(origin.h, primary.h) / 2), 2);
     if (overlapY(proposed, primary) < thresholdY) {
-      const slid = tryMoveInSameRow(currentLayout, active, others, targetX, stepDirX, cols);
-      return slid ?? (currentLayout as GridRect[]);
+      return (
+        layoutInOriginRow(originLayout, origin, originOthers, targetX, cols) ??
+        (originLayout as GridRect[])
+      );
     }
   }
 
-  // Чистый 1-к-1 SWAP двух карточек одинакового размера в разных рядах.
+  // 4. Чистый 1-к-1 SWAP двух карточек одинакового размера в разных рядах.
   if (
     collisions.length === 1 &&
-    primary.w === active.w &&
-    primary.h === active.h &&
-    overlapX(proposed, primary) >= Math.ceil(active.w / 2)
+    primary.w === origin.w &&
+    primary.h === origin.h &&
+    overlapX(proposed, primary) >= Math.ceil(origin.w / 2) &&
+    overlapY(proposed, primary) >= Math.ceil(origin.h / 2)
   ) {
-    const swapped = tryDirectSwap(currentLayout, active, primary, cols);
-    if (swapped && !layoutsEqual(swapped, currentLayout)) return swapped;
+    const swapped = tryDirectSwap(originLayout, origin, primary, cols);
+    if (swapped && !layoutsEqual(swapped, originLayout)) return swapped;
   }
 
-  // Общий случай: ставим active в proposed, пересечённые блоки перебрасываем выше (если влезли) или ниже.
-  const nonColliding = others.filter((item) => !rectsOverlap(proposed, item));
-  const placedAbove: GridRect[] = [];
-  const pushed = currentLayout.map((item) => {
+  // 5. Общий случай в другом ряду: сдвигаем вниз ТОЛЬКО реально перекрытые с `proposed` блоки,
+  // а все уже пройденные карточки остаются на своих исходных местах из `originLayout`.
+  const pushed = originLayout.map((item) => {
     if (item.i === activeId) return proposed;
-    if (!rectsOverlap(proposed, item)) return item;
-    const resolved = resolveVerticalCollision(
-      item,
-      proposed,
-      [...nonColliding, ...placedAbove],
-      cols,
-    );
-    if (resolved.y < proposed.y) placedAbove.push(resolved);
-    return resolved;
+    return rectsOverlap(proposed, item) ? { ...item, y: proposed.y + proposed.h } : item;
   });
   return compactVertical(pushed, activeId, cols);
 }
 
 /**
- * Одношаговая обёртка над `placeDraggedItem` для обратной совместимости и прямых вызовов.
+ * Одношаговая обёртка над `computeDragLayoutFromOrigin` для обратной совместимости и тестов.
  */
 export function moveItemWithSwap(
-  currentLayout: readonly GridRect[],
+  originLayout: readonly GridRect[],
   activeId: string,
-  origin: GridRect,
+  _origin: GridRect,
   rawTargetX: number,
   rawTargetY: number,
   cols = GRID_COLS,
 ): GridRect[] {
-  const cellX = Math.round(rawTargetX);
-  const cellY = Math.round(rawTargetY);
-  return placeDraggedItem(
-    currentLayout,
+  return computeDragLayoutFromOrigin(
+    originLayout,
     activeId,
-    cellX,
-    cellY,
-    Math.sign(cellX - origin.x),
-    Math.sign(cellY - origin.y),
+    Math.round(rawTargetX),
+    Math.round(rawTargetY),
     cols,
   );
 }

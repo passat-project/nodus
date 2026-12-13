@@ -144,7 +144,10 @@ export function DashboardGrid({
         'nodus-dashboard-grid relative grid min-w-0 flex-1 grid-cols-12 gap-4',
         isEditing && 'is-editing select-none',
       )}
-      style={{ gridAutoRows: `${ROW_HEIGHT_PX}px` }}
+      style={{
+        gridAutoRows: `${ROW_HEIGHT_PX}px`,
+        minHeight: drag?.started ? `${drag.minGridHeightPx}px` : undefined,
+      }}
     >
       {activeDragRect ? (
         <div

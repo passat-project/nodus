@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { placeDraggedItem, snapCellWithHysteresis } from './grid-drag-step.js';
+import { computeDragLayoutFromOrigin, snapCellWithHysteresis } from './grid-drag-step.js';
 import {
   compactVertical,
+  computeGridRows,
   GRID_COLS,
   layoutsEqual,
   resizeItem,
@@ -17,7 +18,7 @@ const DRAG_THRESHOLD_PX = 4;
 
 export type ResizeAxis = 'e' | 's' | 'se';
 
-/** Состояние активной сессии перетаскивания виджета поверх текущей раскладки сетки. */
+/** Состояние активной сессии перетаскивания виджета поверх замороженного `originLayout`. */
 export interface DragSession {
   readonly id: string;
   readonly pointerId: number;
@@ -26,9 +27,12 @@ export interface DragSession {
   readonly startScrollTop: number;
   readonly scrollParent: HTMLElement | null;
   readonly originRect: GridRect;
+  /** Неизменяемый снимок раскладки до старта drag — гарантирует полную обратимость. */
   readonly originLayout: readonly GridRect[];
-  /** Текущая принятая раскладка сетки: обновляется только при смене целой ячейки. */
-  readonly currentLayout: readonly GridRect[];
+  /** Фиксированная нижняя граница остальных карточек (не прыгает во время drag). */
+  readonly originMaxBottom: number;
+  /** Монотонно неубывающая минимальная высота сетки на время drag (убивает scroll-z-fighting внизу). */
+  readonly minGridHeightPx: number;
   /** Последняя принятая целая колонка/строка (Шмитт-триггер против вибрации). */
   readonly lastCellX: number;
   readonly lastCellY: number;
@@ -79,9 +83,14 @@ function measureGridSteps(gridEl: HTMLDivElement | null): { colStep: number; row
   return { colStep: colWidth + GRID_GAP_PX, rowStep: ROW_HEIGHT_PX + GRID_GAP_PX };
 }
 
+/** Вычисляет требуемую высоту сетки в пикселях для заданной раскладки. */
+function gridHeightPx(layout: readonly GridRect[], rowStep: number): number {
+  return computeGridRows(layout) * rowStep - GRID_GAP_PX;
+}
+
 /**
  * Хук управления Pointer Events для 12-колоночной CSS Grid сетки (#1201, #1466):
- * детерминированное перетаскивание по целым ячейкам (Шмитт-триггер) и ресайз за грани.
+ * детерминированное перетаскивание от замороженного `originLayout` (Шмитт-триггер) и ресайз.
  */
 export function useGridPointerInteraction(
   gridRef: React.RefObject<HTMLDivElement | null>,
@@ -140,6 +149,10 @@ export function useGridPointerInteraction(
       const itemBox = itemEl.getBoundingClientRect();
       const scrollParent = findScrollParent(gridEl);
       const { colStep, rowStep } = measureGridSteps(gridEl);
+      const originMaxBottom = baseLayout.reduce(
+        (max, item) => (item.i === widgetId ? max : Math.max(max, item.y + item.h)),
+        0,
+      );
 
       const session: DragSession = {
         id: widgetId,
@@ -150,7 +163,8 @@ export function useGridPointerInteraction(
         scrollParent,
         originRect,
         originLayout: baseLayout,
-        currentLayout: baseLayout,
+        originMaxBottom,
+        minGridHeightPx: Math.max(gridEl.offsetHeight, gridHeightPx(baseLayout, rowStep)),
         lastCellX: originRect.x,
         lastCellY: originRect.y,
         initialLeft: itemBox.left - gridBox.left,
@@ -214,26 +228,27 @@ export function useGridPointerInteraction(
         const targetX = currentDrag.originRect.x + dx / currentDrag.colStep;
         const targetY = currentDrag.originRect.y + dy / currentDrag.rowStep;
         const maxX = Math.max(0, GRID_COLS - currentDrag.originRect.w);
-        const maxBottom = currentDrag.currentLayout.reduce(
-          (max, item) => (item.i === currentDrag.id ? max : Math.max(max, item.y + item.h)),
-          0,
-        );
         const nextCellX = snapCellWithHysteresis(targetX, currentDrag.lastCellX, 0, maxX);
-        const nextCellY = snapCellWithHysteresis(targetY, currentDrag.lastCellY, 0, maxBottom);
+        const nextCellY = snapCellWithHysteresis(
+          targetY,
+          currentDrag.lastCellY,
+          0,
+          currentDrag.originMaxBottom,
+        );
         const cellChanged =
           nextCellX !== currentDrag.lastCellX || nextCellY !== currentDrag.lastCellY;
 
-        let nextLayout = currentDrag.currentLayout;
+        let nextLayout = previewRef.current ?? currentDrag.originLayout;
+        let nextMinHeight = currentDrag.minGridHeightPx;
         if (cellChanged) {
-          nextLayout = placeDraggedItem(
-            currentDrag.currentLayout,
+          nextLayout = computeDragLayoutFromOrigin(
+            currentDrag.originLayout,
             currentDrag.id,
             nextCellX,
             nextCellY,
-            Math.sign(nextCellX - currentDrag.lastCellX),
-            Math.sign(nextCellY - currentDrag.lastCellY),
             GRID_COLS,
           );
+          nextMinHeight = Math.max(nextMinHeight, gridHeightPx(nextLayout, currentDrag.rowStep));
         }
 
         const nextDrag: DragSession = {
@@ -241,7 +256,7 @@ export function useGridPointerInteraction(
           started: true,
           dx,
           dy,
-          currentLayout: nextLayout,
+          minGridHeightPx: nextMinHeight,
           lastCellX: nextCellX,
           lastCellY: nextCellY,
         };

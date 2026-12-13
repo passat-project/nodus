@@ -37,8 +37,8 @@ export {
   type WidgetSizePreset,
 } from './model/dashboard-editor-templates.js';
 export {
+  computeDragLayoutFromOrigin,
   moveItemWithSwap,
-  placeDraggedItem,
   snapCellWithHysteresis,
 } from './model/grid-drag-step.js';
 export {
