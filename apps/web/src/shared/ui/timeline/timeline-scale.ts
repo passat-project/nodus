@@ -108,13 +108,14 @@ const numericDate = (date: string): string =>
 
 /**
  * Подпись диапазона дат одной короткой строкой: внутри месяца — «7–13 декабря 2026»,
- * на стыке месяцев или лет — цифрами «30.11.26 – 06.12.26». Длинная запись с двумя
- * названиями месяцев не помещалась между стрелками периода и обрезалась.
+ * на стыке месяцев или лет — цифрами «30.11.26–06.12.26». Тире без пробелов: длинная
+ * запись с двумя названиями месяцев не помещалась между стрелками периода и обрезалась,
+ * а с пробелами подпись не влезала в строку на телефоне.
  */
 export function rangeLabel(from: string, to: string): string {
   if (from === to) return longDate(from);
   if (from.slice(0, 7) !== to.slice(0, 7))
-    return ui.common.weekRange(numericDate(from), numericDate(to));
+    return ui.common.dayRange(numericDate(from), numericDate(to));
   return ui.common.dayRange(Number(from.slice(8, 10)), longDate(to));
 }
 

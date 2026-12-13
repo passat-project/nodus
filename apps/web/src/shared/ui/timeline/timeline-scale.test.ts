@@ -30,14 +30,14 @@ describe('periodOf / shiftPeriod (#1097)', () => {
   it('подписи периода: неделя на стыке месяцев и годов пишется цифрами, чтобы не обрезаться', () => {
     expect(periodLabel('month', '2026-12-10')).toBe('Декабрь 2026');
     expect(periodLabel('week', '2026-12-10')).toBe('7–13 декабря 2026');
-    expect(periodLabel('week', '2026-12-02')).toBe('30.11.26 – 06.12.26');
-    expect(periodLabel('week', '2026-12-30')).toBe('28.12.26 – 03.01.27');
+    expect(periodLabel('week', '2026-12-02')).toBe('30.11.26–06.12.26');
+    expect(periodLabel('week', '2026-12-30')).toBe('28.12.26–03.01.27');
     expect(periodLabel('day', '2026-12-10')).toBe('10 декабря 2026');
     expect(periodLabel('year', '2026-12-10')).toBe('2026');
   });
 
   it('произвольный диапазон: внутри месяца словами, иначе цифрами, один день — датой', () => {
-    expect(rangeLabel('2026-01-30', '2026-02-28')).toBe('30.01.26 – 28.02.26');
+    expect(rangeLabel('2026-01-30', '2026-02-28')).toBe('30.01.26–28.02.26');
     expect(rangeLabel('2026-09-01', '2026-09-30')).toBe('1–30 сентября 2026');
     expect(rangeLabel('2026-09-05', '2026-09-05')).toBe('5 сентября 2026');
   });
@@ -51,7 +51,7 @@ describe('periodOf / shiftPeriod (#1097)', () => {
         expect(periodLabel(scale, anchor).length).toBeLessThanOrEqual(longest(scale));
     }
     expect(periodLabelSamples('month', '2026-06-15')).toContain('Сентябрь 2026');
-    expect(periodLabelSamples('week', '2026-06-15')).toContain('30.11.26 – 06.12.26');
+    expect(periodLabelSamples('week', '2026-06-15')).toContain('30.11.26–06.12.26');
   });
 });
 

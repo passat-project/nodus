@@ -30,13 +30,14 @@ const t = ui.calendar.meetings;
 /**
  * Период календаря. Место под подпись своё у каждого вида и равно самой широкой подписи
  * этого вида: стрелки стоят вплотную к дате и не двигаются, пока период листают.
- * На телефоне блок занимает остаток строки, стрелки прижаты к его краям.
+ * На телефоне блок занимает целую строку, стрелки прижаты к её краям: подпись недели
+ * с двумя датами иначе переносится на две строки.
  */
 function CalendarPeriod({ calendar, narrow }: { calendar: CalendarControls; narrow: boolean }) {
   const { anchor, view, navigate } = calendar;
   return (
     <TimelinePeriodNav
-      className={narrow ? 'flex-1' : 'shrink-0'}
+      className={narrow ? 'w-full' : 'shrink-0'}
       scale={view === 'list' ? 'week' : view}
       anchor={anchor}
       label={view === 'list' ? rangeLabel(anchor, shiftCalendarDate(anchor, 29)) : undefined}
@@ -137,7 +138,7 @@ export function CalendarToolbar({
         />
       </div>
       {compact ? (
-        <div className="flex min-h-10 items-center gap-1 px-2 pb-1">
+        <div className="flex min-h-10 flex-wrap items-center gap-1 px-2 pb-1">
           {period}
           {actions}
         </div>

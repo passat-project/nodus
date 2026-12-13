@@ -45,7 +45,7 @@ describe('навигация периода: одна на календарь, �
     render(
       <TimelinePeriodNav scale="week" anchor="2026-12-02" onShift={onShift} onPick={vi.fn()} />,
     );
-    const label = screen.getByText('30.11.26 – 06.12.26');
+    const label = screen.getByText('30.11.26–06.12.26');
     expect(label.className).not.toContain('truncate');
     expect(sizers().map((node) => node.dataset.label)).toContain('20–26 сентября 2026');
     expect(sizers().every((node) => node.textContent === '')).toBe(true);
