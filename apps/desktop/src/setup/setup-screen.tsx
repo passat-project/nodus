@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { SHELL_PANEL_HEIGHT, ui } from '@nodus/contracts';
 
 import { ShellPanel } from '../shell/shell-panel.js';
@@ -7,20 +7,59 @@ import { shellApi, type ConnectionState, type UpdateOutcome } from '../shell/she
 const t = ui.desktop;
 
 /**
+ * Расписание автоповторов подключения на экране офлайна (#1493):
+ * после перезагрузки Windows сеть / Wi-Fi / VPN часто поднимаются позже старта
+ * оболочки, поэтому экран не должен зависать до ручного клика «Повторить».
+ */
+const OFFLINE_RETRY_DELAYS_MS = [3_000, 5_000, 10_000, 15_000] as const;
+
+/**
  * Экран «Адрес портала» (модель Битрикса) + производные состояния подключения:
- * офлайн-заглушка с повтором и экран «обновите приложение» (minShellVersion).
- * Живёт в главном окне до навигации на портал; после «Сменить сервер» из трея
- * оболочка возвращается сюда же. Сверху — панель безрамочного окна (ADR-0055):
- * кнопки окна и «Приложение» до подключения к порталу.
+ * офлайн-заглушка с автоповтором и ручным повтором и экран «обновите приложение»
+ * (minShellVersion). Живёт в главном окне до навигации на портал; после
+ * «Сменить сервер» из трея оболочка возвращается сюда же. Сверху — панель
+ * безрамочного окна (ADR-0055): кнопки окна и «Приложение» до подключения к порталу.
  */
 export function SetupScreen() {
   const [state, setState] = useState<ConnectionState>({ status: 'idle' });
   const [address, setAddress] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [update, setUpdate] = useState<UpdateOutcome | null>(null);
+  /** Защита от параллельных запросов `retry` (таймер, событие `online`, ручной клик). */
+  const retryInFlightRef = useRef(false);
+  /** Индекс текущей паузы backoff для автоповтора офлайна. */
+  const retryAttemptRef = useRef(0);
+  /** Признак живого компонента: исключает `setState` после размонтирования. */
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  /** Повторная попытка подключения к сохранённому/зашитому адресу портала. */
+  const retry = useCallback(async () => {
+    if (retryInFlightRef.current) return;
+    retryInFlightRef.current = true;
+    if (mountedRef.current) {
+      setState({ status: 'connecting' });
+    }
+    try {
+      const next = await shellApi.retry().catch(() => ({ status: 'idle' as const }));
+      if (mountedRef.current) {
+        setState(next);
+      }
+    } finally {
+      retryInFlightRef.current = false;
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
     void shellApi.getState().then((initial) => {
+      if (!active || !mountedRef.current) return;
       setState(initial);
       // Автоподключение по сохранённому/зашитому адресу: старт Windows,
       // перезапуск после обновления — сотрудник ничего не вводит (ADR-0019).
@@ -28,12 +67,40 @@ export function SetupScreen() {
         void retry();
       }
     });
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [retry]);
+
+  useEffect(() => {
+    if (state.status !== 'offline') {
+      if (state.status === 'ready' || state.status === 'idle') {
+        retryAttemptRef.current = 0;
+      }
+      return;
+    }
+    const idx = Math.min(retryAttemptRef.current, OFFLINE_RETRY_DELAYS_MS.length - 1);
+    const delayMs = OFFLINE_RETRY_DELAYS_MS[idx];
+    const timer = window.setTimeout(() => {
+      retryAttemptRef.current += 1;
+      void retry();
+    }, delayMs);
+    const handleOnline = () => {
+      retryAttemptRef.current = 0;
+      void retry();
+    };
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [state.status, retry]);
 
   const busy = state.status === 'connecting' || update?.status === 'installing';
 
   async function connect() {
     setError(null);
+    retryAttemptRef.current = 0;
     setState({ status: 'connecting' });
     try {
       setState(await shellApi.connect(address));
@@ -44,9 +111,10 @@ export function SetupScreen() {
     }
   }
 
-  async function retry() {
-    setState({ status: 'connecting' });
-    setState(await shellApi.retry().catch(() => ({ status: 'idle' as const })));
+  /** Ручной повтор подключения с обнулением backoff. */
+  function handleManualRetry() {
+    retryAttemptRef.current = 0;
+    void retry();
   }
 
   async function runUpdater() {
@@ -86,8 +154,9 @@ export function SetupScreen() {
           <p className="text-muted-foreground mt-1 truncate text-xs">{state.address}</p>
           <button
             type="button"
-            onClick={() => void retry()}
-            className="bg-primary text-primary-foreground mt-5 h-9 rounded-[10px] px-4 text-sm font-medium"
+            onClick={handleManualRetry}
+            disabled={busy}
+            className="bg-primary text-primary-foreground mt-5 h-9 rounded-[10px] px-4 text-sm font-medium disabled:opacity-60"
           >
             {t.retry}
           </button>

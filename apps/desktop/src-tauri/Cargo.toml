@@ -17,7 +17,6 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["tray-icon", "image-png", "dynamic-acl"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-deep-link = "2"
-tauri-plugin-autostart = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-log = "2"
 tauri-plugin-opener = "2"
@@ -62,13 +61,20 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # `Win32_System_SystemInformation` — `GetTickCount` для расчёта простоя.
 # `Win32_System_RemoteDesktop` — `WTSQuerySessionInformationW` для мгновенного
 # определения блокировки экрана (`Win+L`) и отключения RDP (#1316).
+# `Win32_System_Registry` — прямой доступ к `HKCU\...\Run` и `StartupApproved\Run`
+# с обязательным квотированием пути и самопочинкой без багов `auto-launch` (#1493).
+# `Win32_System_Recovery` — `RegisterApplicationRestart` / `UnregisterApplicationRestart`
+# для быстрого возврата после перезагрузки Windows (#1493).
 windows = { version = "0.61", features = [
   "Win32_Foundation",
+  "Win32_Security",
   "Win32_UI_WindowsAndMessaging",
   "Win32_Graphics_Dwm",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_System_SystemInformation",
   "Win32_System_RemoteDesktop",
+  "Win32_System_Registry",
+  "Win32_System_Recovery",
 ] }
 # Прогресс скачиваний (#1069): webview2-com уже в дереве (через wry/tauri) —
 # прямая зависимость ради ICoreWebView2DownloadOperation/DownloadStarting,
