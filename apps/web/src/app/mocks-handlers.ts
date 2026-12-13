@@ -19,7 +19,15 @@ import { dictionariesHandlers } from '../shared/dictionaries/mocks/dictionaries-
 import { rolesHandlers } from '../shared/access/mocks/roles-handlers.js';
 import { projectsHandlers } from '../features/projects/api/mocks/projects-handlers.js';
 import { kbHandlers } from '../features/kb/api/mocks/kb-handlers.js';
-import { resourcesHandlers } from '../features/calendar/api/mocks/resources-handlers.js';
+import {
+  currentActor,
+  resourcesHandlers,
+} from '../features/calendar/api/mocks/resources-handlers.js';
+import { meetingHandlers } from '../features/calendar/api/mocks/meetings-handlers.js';
+import {
+  mockCalendarToday,
+  seedMeetings,
+} from '../features/calendar/api/mocks/meetings-mock-data.js';
 import { reportsHandlers } from '../features/reports/api/mocks/reports-handlers.js';
 import { searchHandlers } from '../features/search/api/mocks/search-handlers.js';
 import { tasksHandlers } from '../features/tasks/api/mocks/tasks-handlers.js';
@@ -42,7 +50,7 @@ const domainHandlers: Record<ApiMockDomain, HttpHandler[]> = {
   letters: lettersHandlers,
   projects: projectsHandlers,
   chat: chatHandlers,
-  home: homeHandlers,
+  home: homeHandlers((show) => mockCalendarToday(currentActor(), show)),
   files: filesHandlers,
   notifications: notificationsHandlers,
   'custom-fields': customFieldsHandlers,
@@ -63,13 +71,14 @@ const domainHandlers: Record<ApiMockDomain, HttpHandler[]> = {
   // Платформа отчётов и BI-дашбордов (#1466): дерево, CRUD, Query Builder, Drill-down, медиа.
   reports: reportsHandlers,
   // Календарь и ресурсы компании (#470): типы, каталог и бронирования.
-  calendar: resourcesHandlers,
+  calendar: [...resourcesHandlers, ...meetingHandlers],
 };
 
 /** Хендлеры мокаемых доменов (#48): 'all' — все (демо-сборка nodus.by),
  *  иначе — только домены из списка VITE_API_MOCK (живой логин + моки
  *  остальных). Порядок сохраняет специфичность маршрутов MSW. */
 export function buildMockHandlers(domains: ReadonlySet<ApiMockDomain> | 'all'): HttpHandler[] {
+  if (domains === 'all' || domains.has('calendar')) seedMeetings();
   const mocked =
     domains === 'all' ? API_MOCK_DOMAINS : API_MOCK_DOMAINS.filter((d) => domains.has(d));
   return mocked.flatMap((domain) => domainHandlers[domain]);

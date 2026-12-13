@@ -6,10 +6,12 @@ import {
   type ResourceType,
 } from '@nodus/contracts';
 
+import { demoVehicleTypeId, tripFields } from '../../../../shared/mocks/data/calendar.js';
+
 /** Фиксированные UUID демо-типов ресурсов для детерминированных тестов и моков. */
 export const MOCK_RESOURCE_TYPE_IDS = {
   meetingRooms: '47000000-0000-4000-8000-000000000001',
-  vehicles: '47000000-0000-4000-8000-000000000002',
+  vehicles: demoVehicleTypeId,
   drivers: '47000000-0000-4000-8000-000000000003',
   equipment: '47000000-0000-4000-8000-000000000004',
 } as const;
@@ -48,6 +50,8 @@ export interface MockActor {
   displayName: string;
   canManageAll: boolean;
   canManageWorkflow: boolean;
+  canPublish?: boolean;
+  canReadDirectory?: boolean;
 }
 
 /** Внутренняя запись бронирования в памяти мок-хранилища. */
@@ -148,6 +152,14 @@ export function createInitialResourcesState(): MockResourcesState {
       color: 'blue',
       sortOrder: 2,
       linkedResourceTypeId: MOCK_RESOURCE_TYPE_IDS.drivers,
+      form: {
+        fields: tripFields.map(({ id }, i) => ({
+          fieldId: id,
+          label: null,
+          state: i === 0 ? 'required' : 'optional',
+          width: i < 2 ? 'full' : 'half',
+        })),
+      },
       resourcesCount: 2,
     }),
     seedType(now, {

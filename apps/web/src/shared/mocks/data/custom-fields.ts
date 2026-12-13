@@ -12,6 +12,7 @@ import { demoProjectTypeIds } from './projects.js';
 import { nodeKindIds } from './project-nodes.js';
 import { projectRefs, tid } from './task-item-factory.js';
 import { userIds } from './users.js';
+import { demoVehicleTypeId, tripFields } from './calendar.js';
 
 /** Демо-реестр атрибутов портала (#631): одно определение — много мест.
  *  Посев повторяет миграцию: системные «Шифр»/«Заказчик»/«Код» (детермини-
@@ -200,6 +201,11 @@ export const demoCustomFieldDefinitions: CustomFieldDefinition[] = [
   ...formulaDemoFields,
   // Счётчики (#630, модель v3) — на своём месте в sequence номеров.
   ...counterDemoFields(),
+  ...tripFields.map((item) =>
+    definition(item.id, item.type, item.name, {
+      resourceTypeIds: [demoVehicleTypeId],
+    }),
+  ),
   // Атрибуты сотрудников (#814): «Карточка сотрудника» — место использования
   // в bindings; значения — в карточках demoUserCards (юридическая
   // должность/подразделение по трудовой).

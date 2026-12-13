@@ -10,6 +10,7 @@ import {
   type DashboardResponse,
   type DashboardSourcesResponse,
   type HomeSummary,
+  type WidgetQueryResult,
 } from '@nodus/contracts';
 import { http, HttpResponse } from 'msw';
 
@@ -49,7 +50,7 @@ function hasHomeManage(): boolean {
 }
 
 /** MSW-хендлеры модуля «Главная» (v2-дашборд, BI-виджеты, Drill-down, медиа, экспорт). */
-export const homeHandlers = [
+export const homeHandlers = (calendarToday: (showBookings?: boolean) => WidgetQueryResult) => [
   http.get('/api/v1/home/summary', () => {
     const body: HomeSummary = {
       stats: demoStats,
@@ -69,6 +70,7 @@ export const homeHandlers = [
         'correspondence',
         'directory',
         'absences',
+        'calendar',
         'chat',
         'registries',
         'workflows',
@@ -90,7 +92,11 @@ export const homeHandlers = [
         { status: 400 },
       );
     }
-    return HttpResponse.json(buildMockWidgetResult(parsed.data));
+    return HttpResponse.json(
+      parsed.data.kind === 'calendar_today'
+        ? calendarToday(parsed.data.showResourceBookings)
+        : buildMockWidgetResult(parsed.data),
+    );
   }),
 
   http.post('/api/v1/home/widgets/drilldown', async ({ request }) => {

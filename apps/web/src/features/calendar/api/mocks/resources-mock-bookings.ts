@@ -72,7 +72,7 @@ export function presentMockBooking(
     customFieldRefs: detailsHidden ? [] : b.customFieldRefs,
     detailsHidden,
     permissions: {
-      canEdit: !isChild && isActive && canSee,
+      canEdit: !b.eventId && !isChild && isActive && canSee,
       canCancel: !isChild && isActive && canSee,
       canDecide:
         !isChild && b.status === 'pending' && (actor.canManageAll || res?.ownerUserId === actor.id),
@@ -86,6 +86,7 @@ export function createMockBooking(
   state: MockResourcesState,
   actor: MockActor,
   body: CreateResourceBookingBody,
+  eventId?: string,
 ) {
   const sel = body.selection;
   const targetTypeId =
@@ -152,8 +153,12 @@ export function createMockBooking(
     const res = state.resources.find((r) => r.id === check.selectedResourceId)!;
     const now = new Date().toISOString();
     const parentId = crypto.randomUUID();
+    const approval =
+      type.requiresApproval ||
+      (check.selectedLinkedResourceId &&
+        state.types.find((t) => t.id === type.linkedResourceTypeId)?.requiresApproval);
     const status: 'pending' | 'confirmed' =
-      type.requiresApproval && !actor.canManageAll ? 'pending' : 'confirmed';
+      approval && (eventId || !actor.canManageAll) ? 'pending' : 'confirmed';
     const holder = {
       id: body.holderUserId ?? actor.id,
       displayName: actor.displayName,
@@ -161,7 +166,7 @@ export function createMockBooking(
     };
     const base = {
       seriesId,
-      eventId: null,
+      eventId: eventId ?? null,
       holderUserId: holder.id,
       holder,
       createdById: actor.id,

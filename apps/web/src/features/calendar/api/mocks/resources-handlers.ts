@@ -13,35 +13,23 @@ import {
   updateResourceTypeBodySchema,
 } from '@nodus/contracts';
 
-import { useAuthStore } from '../../../../shared/auth-store.js';
-import {
-  MOCK_ACTOR_ID,
-  MockResourceError,
-  resourcesMockStore,
-  type MockActor,
-} from './resources-mock-store.js';
+import { getMockActor } from '../../../../shared/mocks/mock-actor.js';
+import { MockResourceError, resourcesMockStore, type MockActor } from './resources-mock-store.js';
 
-/** Читает текущего пользователя из `auth-store` (покомпонентный режим) или возвращает демо-админа. */
-function currentActor(): MockActor {
-  const user = useAuthStore.getState().user;
-  if (!user) {
-    return {
-      id: MOCK_ACTOR_ID,
-      displayName: 'Иванов Иван',
-      canManageAll: true,
-      canManageWorkflow: true,
-    };
-  }
+export function currentActor(): MockActor {
+  const user = getMockActor();
   return {
     id: user.id,
     displayName: user.displayName,
     canManageAll: user.permissions.includes(Permission.CALENDAR_MANAGE_ALL),
     canManageWorkflow: user.permissions.includes(Permission.WORKFLOW_MANAGE),
+    canPublish: user.permissions.includes(Permission.CALENDAR_COMPANY_EVENTS),
+    canReadDirectory: user.permissions.includes(Permission.DIRECTORY_READ),
   };
 }
 
 /** Превращает `MockResourceError` в единый JSON-формат ошибки API (I7). */
-function handleMock(fn: () => unknown, status = 200) {
+export function handleMock(fn: () => unknown, status = 200) {
   try {
     return HttpResponse.json(fn() as never, { status });
   } catch (err) {

@@ -1,5 +1,7 @@
 import type { Notification } from '@nodus/contracts';
 
+import { isDomainMocked } from '../../../../shared/api/api-mock-config.js';
+import { demoInvitationId } from '../../../../shared/mocks/data/calendar.js';
 import { cid, mid } from '../../../../shared/mocks/data/chat-ids.js';
 import { userRef, userIds } from '../../../../shared/mocks/data/users.js';
 
@@ -54,6 +56,20 @@ const DIRECT_K = cid(7);
  * (посты каналов + правка сообщения), прочитанные + горка для «999+».
  */
 export const demoNotifications: Notification[] = [
+  ...(isDomainMocked('calendar')
+    ? [
+        notif(0, {
+          kind: 'calendar.invited',
+          sourceType: 'calendar_event',
+          sourceId: demoInvitationId,
+          preview: 'Согласование планировок',
+          actor: userRef(userIds.polomar),
+          conversationId: null,
+          conversationTitle: null,
+          messageId: null,
+        }),
+      ]
+    : []),
   // ===== Срочные =====
   notif(1, {
     priority: 'urgent',

@@ -33,6 +33,8 @@ export function buildMockWidgetResult(query: WidgetQueryBody): WidgetQueryResult
   const generatedAt = new Date().toISOString();
   const scale = scopeScale(query);
 
+  if (query.kind === 'calendar_today')
+    return { status: 'module_disabled', generatedAt, data: null };
   if (query.kind === 'birthdays') {
     return buildMockBirthdaysResult(query, generatedAt);
   }

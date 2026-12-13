@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ErrorCode } from '@nodus/contracts';
 
+import { tripFields } from '../../../../shared/mocks/data/calendar.js';
 import {
   MOCK_ACTOR_ID,
   MOCK_OTHER_USER_ID,
@@ -77,6 +78,7 @@ describe('resources-mocks.parity: инварианты MSW-мока ресурс
 
   it('маскирует hideDetails для посторонних и поддерживает парную бронь + skip-серию', () => {
     const paired = store.createBooking(ADMIN, {
+      customFields: { [tripFields[0].id]: 'Минск' },
       selection: { mode: 'resource', resourceId: MOCK_RESOURCE_IDS.skoda },
       startsAt: '2026-12-21T07:00:00.000Z',
       endsAt: '2026-12-21T09:00:00.000Z',
@@ -92,6 +94,7 @@ describe('resources-mocks.parity: инварианты MSW-мока ресурс
 
     // Повторяющаяся бронь с конфликтом в первую дату и conflictPolicy='skip'.
     const series = store.createBooking(ADMIN, {
+      customFields: { [tripFields[0].id]: 'Минск' },
       selection: { mode: 'resource', resourceId: MOCK_RESOURCE_IDS.skoda },
       startsAt: '2026-12-21T07:00:00.000Z',
       endsAt: '2026-12-21T09:00:00.000Z',

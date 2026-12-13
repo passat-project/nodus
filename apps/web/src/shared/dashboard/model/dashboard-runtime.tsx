@@ -181,6 +181,8 @@ export function buildWidgetQuery(
         limit: widget.limit,
         ...(scopeContext ? { scopeContext } : {}),
       };
+    case 'calendar_today':
+      return { kind: 'calendar_today', showResourceBookings: widget.showResourceBookings };
     case 'birthdays':
       return {
         kind: 'birthdays',

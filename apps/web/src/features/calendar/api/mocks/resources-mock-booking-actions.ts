@@ -16,6 +16,12 @@ export function updateMockBooking(
 ): ResourceBooking {
   const b = state.bookings.find((x) => x.id === id);
   if (!b) throw new MockResourceError(404, ErrorCode.NOT_FOUND, 'Бронь не найдена');
+  if (b.eventId)
+    throw new MockResourceError(
+      409,
+      ErrorCode.RESOURCE_BOOKING_INVALID_STATE,
+      'Измените время встречи',
+    );
   if (b.linkedParentBookingId) {
     throw new MockResourceError(
       409,
