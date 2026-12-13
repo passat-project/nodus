@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type PointerEvent } from 'react';
 import { ui, type Resource } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
@@ -21,13 +21,10 @@ import {
 import { TimelineHeader } from '../../../../shared/ui/timeline/timeline-header.js';
 import { TimelinePeriodPicker } from '../../../../shared/ui/timeline/timeline-period-picker.js';
 import type { Timeline } from '../../../../shared/ui/timeline/timeline-scale.js';
-import {
-  useTimelineGestures,
-  type GesturePeriod,
-} from '../../../../shared/ui/timeline/use-timeline-gestures.js';
+import type { TimelineGesture } from '../../../../shared/ui/timeline/use-timeline-gestures.js';
 import type { ResourceTimelineGroup } from '../../lib/booking-timeline.js';
 import { resourceIconOf } from '../../lib/resource-visual.js';
-import { ResourcesGanttRow } from './resources-gantt-row.js';
+import { ResourcesGanttRow, type BookingPreviewState } from './resources-gantt-row.js';
 
 /** Как часто проверять смену текущего часа в представлении «День», мс. */
 const HOUR_TICK_MS = 60_000;
@@ -51,7 +48,7 @@ function useCurrentHour(enabled: boolean): number | null {
 /**
  * Диаграмма Ганта бронирований ресурсов (#470) поверх общего `shared/ui/timeline/` —
  * геометрия, угловая навигация с календарём (`TimelinePeriodPicker`), заголовки групп
- * и однострочные строки ресурсов выполнены 1:1 по эталону `AbsencesTimeline`.
+ * и предпросмотр переноса выполнены 1:1 по эталону `AbsencesTimeline`.
  */
 export function ResourcesGantt({
   groups,
@@ -59,56 +56,41 @@ export function ResourcesGantt({
   today,
   anchor,
   periodText,
+  gesture,
+  preview,
   isLoading,
   isFetching,
   onPickDate,
   onShiftPeriod,
   onOpenBooking,
   onEditResource,
-  onCreateRange,
-  onBarDragCommit,
+  onCreateStart,
+  onBarDragStart,
 }: {
   groups: readonly ResourceTimelineGroup[];
   timeline: Timeline;
   today: string;
   anchor: string;
   periodText: string;
+  gesture: TimelineGesture | null;
+  preview: BookingPreviewState | null;
   isLoading: boolean;
   isFetching: boolean;
   onPickDate: (date: string) => void;
   onShiftPeriod: (dir: -1 | 1) => void;
   onOpenBooking: (bookingId: string) => void;
   onEditResource: (resource: Resource) => void;
-  onCreateRange: (
+  onCreateStart: (resourceId: string, event: PointerEvent<HTMLElement>) => void;
+  onBarDragStart: (
     resourceId: string,
-    startDate: string,
-    endDate: string,
-    time?: { startTime: string; endTime: string },
-  ) => void;
-  onBarDragCommit: (
     bookingId: string,
     edge: DragEdge,
-    delta: number,
-    unit: 'day' | 'slot',
-  ) => GesturePeriod | null;
+    event: PointerEvent<HTMLElement>,
+  ) => void;
 }) {
   const t = ui.calendar.resources;
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const currentHour = useCurrentHour(timeline.scale === 'day');
-
-  const gestures = useTimelineGestures({
-    timeline,
-    trackAttr: 'data-resource-track',
-    onBarCommit: onBarDragCommit,
-    onCreate: onCreateRange,
-  });
-  const { settle: settleGestures } = gestures;
-
-  // Сбрасываем settled-предпросмотр жеста после прихода обновлённых броней с сервера/кэша.
-  useEffect(() => {
-    settleGestures();
-  }, [groups, settleGestures]);
-
   const empty = !isLoading && groups.every((g) => g.rows.length === 0);
 
   return (
@@ -138,7 +120,6 @@ export function ResourcesGantt({
             >
               <ChevronLeft />
             </Button>
-            {/* Подпись периода открывает календарь/сетку месяцев/лет, как в графике отсутствий. */}
             <TimelinePeriodPicker
               scale={timeline.scale}
               anchor={anchor}
@@ -213,12 +194,12 @@ export function ResourcesGantt({
                         )}
                       >
                         {isCollapsed ? (
-                          <ChevronRight className="mb-0.5 size-3.5 text-muted-foreground" />
+                          <ChevronRight className="mb-0.5 size-4 text-muted-foreground" />
                         ) : (
-                          <ChevronDown className="mb-0.5 size-3.5 text-muted-foreground" />
+                          <ChevronDown className="mb-0.5 size-4 text-muted-foreground" />
                         )}
                         <GroupIcon
-                          className="mb-0.5 size-3.5 text-muted-foreground"
+                          className="mb-0.5 size-4 text-muted-foreground"
                           strokeWidth={1.75}
                         />
                         <NodeLabel label={group.type.name} count={group.rows.length} />
@@ -232,15 +213,12 @@ export function ResourcesGantt({
                             row={row}
                             timeline={timeline}
                             today={today}
-                            gesture={
-                              gestures.gesture?.rowId === row.resource.id ? gestures.gesture : null
-                            }
-                            onOpenBooking={(id) => {
-                              if (!gestures.consumeClick()) onOpenBooking(id);
-                            }}
+                            gesture={gesture?.rowId === row.resource.id ? gesture : null}
+                            preview={preview?.resourceId === row.resource.id ? preview : null}
+                            onOpenBooking={onOpenBooking}
                             onEditResource={onEditResource}
-                            onCreateStart={gestures.startCreate}
-                            onBarDragStart={gestures.startBarDrag}
+                            onCreateStart={onCreateStart}
+                            onBarDragStart={onBarDragStart}
                           />
                         ))
                       : null}

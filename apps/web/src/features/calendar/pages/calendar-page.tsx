@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { ui, type Resource } from '@nodus/contracts';
 import { toast } from 'sonner';
@@ -15,31 +15,27 @@ import {
 import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
 import { localIsoDay } from '../../../shared/lib/local-day.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
-import { applyDrag, type DragEdge } from '../../../shared/ui/timeline/drag-math.js';
-import { applyTimeDrag } from '../../../shared/ui/timeline/timeline-hours.js';
+import type { DragEdge } from '../../../shared/ui/timeline/drag-math.js';
 import {
   buildTimeline,
   periodLabel,
   shiftPeriod,
   type TimelineScale,
 } from '../../../shared/ui/timeline/timeline-scale.js';
-import type { GesturePeriod } from '../../../shared/ui/timeline/use-timeline-gestures.js';
+import { useTimelineGestures } from '../../../shared/ui/timeline/use-timeline-gestures.js';
+import { BookingChangeDialog } from '../components/dialogs/booking-change-dialog.js';
 import {
   BookingFormDialog,
   type BookingDialogPrefill,
 } from '../components/dialogs/booking-form-dialog.js';
 import { ResourcePassportDialog } from '../components/dialogs/resource-passport-dialog.js';
+import type { BookingPreviewState } from '../components/gantt/resources-gantt-row.js';
 import { ResourcesGantt } from '../components/gantt/resources-gantt.js';
 import { ResourcesLegend } from '../components/gantt/resources-legend.js';
 import { ResourcesListView } from '../components/gantt/resources-list-view.js';
 import { ResourcesToolbar } from '../components/gantt/resources-toolbar.js';
-import {
-  bookingEndDateMinsk,
-  buildResourceTimelineGroups,
-  isSingleMinskDayBooking,
-  isoToMinskParts,
-  minskDateTimeToIso,
-} from '../lib/booking-timeline.js';
+import { buildBookingDragProposal, type BookingDragProposal } from '../lib/booking-drag.js';
+import { buildResourceTimelineGroups, minskDateTimeToIso } from '../lib/booking-timeline.js';
 import {
   parseResourcesView,
   resourcesViewSearch,
@@ -50,7 +46,7 @@ import {
  * Страница раздела «Календарь» (#470, §4c):
  * - `?tab=access` → `<ModuleAccessMatrix module="calendar" />` (ADR-0034);
  * - по умолчанию (`?tab=resources`) → диаграмма Ганта ресурсов компании;
- * - на мобильном PWA по умолчанию открывается вид «Список» (удобно водителю в «Моих поездках»).
+ * - на мобильном PWA по умолчанию открывается вид «Список».
  */
 export function CalendarPage() {
   const search = useSearch({ strict: false }) as Record<string, unknown>;
@@ -130,7 +126,16 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
   const [bookingOpen, setBookingOpen] = useState(false);
   const [bookingPrefill, setBookingPrefill] = useState<BookingDialogPrefill | null>(null);
 
-  /** Обработка протяжки по пустой дорожке ресурса: открывает диалог бронирования с предзаполнением. */
+  /** Ожидающее подтверждения изменение времени брони после drag/resize (1:1 с `AbsencesPage`). */
+  const [pendingDrag, setPendingDrag] = useState<BookingDragProposal | null>(null);
+  /** Подтверждённый перенос в полёте — держит полосу на новом месте до ответа сервера. */
+  const [committingDrag, setCommittingDrag] = useState<BookingPreviewState | null>(null);
+  const pendingDragRef = useRef(false);
+  useEffect(() => {
+    pendingDragRef.current = pendingDrag !== null;
+  }, [pendingDrag]);
+
+  /** Протяжка по пустой дорожке ресурса открывает диалог бронирования с предзаполнением. */
   const handleCreateRange = useCallback(
     (
       resourceId: string,
@@ -146,77 +151,46 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
     [],
   );
 
-  /** Обработка перетаскивания полосы бронирования на Ганте. */
+  /** Перетаскивание/растяжение полосы брони — НЕ сохраняет молча, а открывает подтверждение. */
   const handleBarDragCommit = useCallback(
-    (
-      bookingId: string,
-      edge: DragEdge,
-      delta: number,
-      unit: 'day' | 'slot',
-    ): GesturePeriod | null => {
+    (bookingId: string, edge: DragEdge, delta: number, unit: 'day' | 'slot') => {
       const found = bookings.find((b) => b.id === bookingId);
-      if (!found || !found.endsAt || !found.permissions.canEdit) return null;
-      const startParts = isoToMinskParts(found.startsAt);
-      const endParts = isoToMinskParts(found.endsAt);
-      let nextStartsIso: string;
-      let nextEndsIso: string;
-      let nextPeriod: GesturePeriod;
-
-      if (unit === 'slot') {
-        // Многодневную (или пересекающую полночь 00:00) бронь нельзя перетаскивать по часовой шкале одного дня.
-        if (!isSingleMinskDayBooking(found.startsAt, found.endsAt)) return null;
-        const nextTime = applyTimeDrag(
-          { startTime: startParts.time, endTime: endParts.time },
-          edge,
-          delta,
-        );
-        nextStartsIso = minskDateTimeToIso(startParts.date, nextTime.startTime);
-        nextEndsIso = minskDateTimeToIso(startParts.date, nextTime.endTime);
-        nextPeriod = {
-          startDate: startParts.date,
-          endDate: startParts.date,
-          startTime: nextTime.startTime,
-          endTime: nextTime.endTime,
-        };
-      } else {
-        const currentVisualEnd =
-          bookingEndDateMinsk(startParts.date, found.endsAt) ?? endParts.date;
-        const nextDates = applyDrag(
-          { startDate: startParts.date, endDate: currentVisualEnd },
-          edge,
-          delta,
-        );
-        const endDateShiftDays = Math.round(
-          (Date.parse(`${nextDates.endDate ?? nextDates.startDate}T00:00:00Z`) -
-            Date.parse(`${currentVisualEnd}T00:00:00Z`)) /
-            86_400_000,
-        );
-        const shiftedEndMs = Date.parse(found.endsAt) + endDateShiftDays * 86_400_000;
-        nextStartsIso = minskDateTimeToIso(nextDates.startDate, startParts.time);
-        nextEndsIso = new Date(shiftedEndMs).toISOString();
-        nextPeriod = {
-          startDate: nextDates.startDate,
-          endDate: bookingEndDateMinsk(nextDates.startDate, nextEndsIso) ?? nextDates.startDate,
-        };
-      }
-
-      if (
-        Date.parse(nextEndsIso) <= Date.parse(nextStartsIso) ||
-        (nextStartsIso === found.startsAt && nextEndsIso === found.endsAt)
-      ) {
-        return null;
-      }
-
-      updateBooking.mutate(
-        { id: bookingId, patch: { startsAt: nextStartsIso, endsAt: nextEndsIso } },
-        {
-          onError: (err) =>
-            toast.error(err instanceof ApiError ? err.message : ui.common.saveError),
-        },
-      );
-      return nextPeriod;
+      if (!found) return null;
+      const proposal = buildBookingDragProposal(found, edge, delta, unit);
+      if (!proposal) return null;
+      setPendingDrag(proposal);
+      return proposal.next;
     },
-    [bookings, updateBooking],
+    [bookings],
+  );
+
+  const gestures = useTimelineGestures({
+    timeline,
+    trackAttr: 'data-resource-track',
+    onBarCommit: handleBarDragCommit,
+    onCreate: handleCreateRange,
+    holdPreview: () => pendingDragRef.current,
+  });
+  const { settle: settleGestures, consumeClick } = gestures;
+
+  // После обновления списка броней снимаем предпросмотр, если окно подтверждения не открыто.
+  useEffect(() => {
+    if (!pendingDragRef.current) {
+      settleGestures();
+      setCommittingDrag(null);
+    }
+  }, [bookings, settleGestures]);
+
+  const preview = useMemo<BookingPreviewState | null>(
+    () =>
+      pendingDrag
+        ? {
+            resourceId: pendingDrag.booking.resourceId,
+            bookingId: pendingDrag.booking.id,
+            ...pendingDrag.next,
+          }
+        : committingDrag,
+    [pendingDrag, committingDrag],
   );
 
   const periodText = periodLabel(timelineScale, view.anchor);
@@ -268,23 +242,64 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
             today={today}
             anchor={view.anchor}
             periodText={periodText}
+            gesture={gestures.gesture}
+            preview={preview}
             isLoading={typesQuery.isLoading || resourcesQuery.isLoading}
             isFetching={bookingsQuery.isPlaceholderData}
             onPickDate={(anchor) => setView({ anchor })}
             onShiftPeriod={(dir) =>
               setView({ anchor: shiftPeriod(timelineScale, view.anchor, dir) })
             }
-            onOpenBooking={(id) => openCardViaBridge({ kind: 'booking', id })}
+            onOpenBooking={(id) => {
+              if (!consumeClick()) openCardViaBridge({ kind: 'booking', id });
+            }}
             onEditResource={(res) => {
               setEditingResource(res);
               setPassportOpen(true);
             }}
-            onCreateRange={handleCreateRange}
-            onBarDragCommit={handleBarDragCommit}
+            onCreateStart={gestures.startCreate}
+            onBarDragStart={gestures.startBarDrag}
           />
           <ResourcesLegend hint={canBookAny ? ui.calendar.resources.hintCreate : undefined} />
         </>
       )}
+
+      {pendingDrag ? (
+        <BookingChangeDialog
+          booking={pendingDrag.booking}
+          nextStartsAt={pendingDrag.startsAt}
+          nextEndsAt={pendingDrag.endsAt}
+          onCancel={() => {
+            pendingDragRef.current = false;
+            setPendingDrag(null);
+            settleGestures();
+          }}
+          onConfirm={() => {
+            const current = pendingDrag;
+            pendingDragRef.current = false;
+            setCommittingDrag({
+              resourceId: current.booking.resourceId,
+              bookingId: current.booking.id,
+              ...current.next,
+            });
+            updateBooking.mutate(
+              {
+                id: current.booking.id,
+                patch: { startsAt: current.startsAt, endsAt: current.endsAt },
+              },
+              {
+                onError: (err) => {
+                  setCommittingDrag(null);
+                  settleGestures();
+                  toast.error(err instanceof ApiError ? err.message : ui.common.saveError);
+                },
+                onSettled: () => setCommittingDrag(null),
+              },
+            );
+            setPendingDrag(null);
+          }}
+        />
+      ) : null}
 
       <ResourcePassportDialog
         open={passportOpen}

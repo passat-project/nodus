@@ -21,54 +21,74 @@ import {
 } from '../../../../shared/ui/timeline/timeline-geometry.js';
 import { DAY_SLOTS, applyTimeDrag } from '../../../../shared/ui/timeline/timeline-hours.js';
 import type { Timeline } from '../../../../shared/ui/timeline/timeline-scale.js';
-import type { TimelineGesture } from '../../../../shared/ui/timeline/use-timeline-gestures.js';
+import type {
+  GesturePeriod,
+  TimelineGesture,
+} from '../../../../shared/ui/timeline/use-timeline-gestures.js';
 import {
   isSingleMinskDayBooking,
   type ResourceRowBar,
   type ResourceTimelineRow,
 } from '../../lib/booking-timeline.js';
-import { resourceToneOf } from '../../lib/resource-visual.js';
 import { ResourceBookingBar } from './resource-booking-bar.js';
-import { ResourceHoverCard } from './resource-hover-card.js';
 
-/** Вычисляет предпросмотр полосы бронирования во время перетаскивания/растяжения (#470). */
+/** Предпросмотр переносимой полосы брони во время подтверждения или мутации. */
+export interface BookingPreviewState extends GesturePeriod {
+  resourceId: string;
+  bookingId: string;
+}
+
+/** Вычисляет предпросмотр полосы бронирования во время drag или ожидания подтверждения (#470). */
 function previewResourceBar(
   item: ResourceRowBar,
   gesture: TimelineGesture | null,
+  preview: BookingPreviewState | null,
   timeline: Timeline,
   today: string,
 ): ResourceRowBar | null {
-  if (gesture?.kind !== 'bar' || gesture.itemId !== item.booking.id) return item;
-  if (gesture.unit === 'slot') {
-    const time = gesture.settled
-      ? {
-          startTime: gesture.settled.startTime ?? item.startTime,
-          endTime: gesture.settled.endTime ?? item.endTime,
-        }
-      : applyTimeDrag(
-          { startTime: item.startTime, endTime: item.endTime },
-          gesture.edge,
-          gesture.delta,
-        );
-    return { ...item, startTime: time.startTime, endTime: time.endTime };
+  if (gesture?.kind === 'bar' && gesture.itemId === item.booking.id) {
+    if (gesture.unit === 'slot') {
+      const time = gesture.settled
+        ? {
+            startTime: gesture.settled.startTime ?? item.startTime,
+            endTime: gesture.settled.endTime ?? item.endTime,
+          }
+        : applyTimeDrag(
+            { startTime: item.startTime, endTime: item.endTime },
+            gesture.edge,
+            gesture.delta,
+          );
+      return { ...item, startTime: time.startTime, endTime: time.endTime };
+    }
+    const period =
+      gesture.settled ??
+      applyDrag({ startDate: item.startDate, endDate: item.endDate }, gesture.edge, gesture.delta);
+    const bar = clipBar(period, timeline, today);
+    return bar ? { ...item, startDate: period.startDate, endDate: period.endDate, bar } : null;
   }
-  const period =
-    gesture.settled ??
-    applyDrag({ startDate: item.startDate, endDate: item.endDate }, gesture.edge, gesture.delta);
-  const bar = clipBar(period, timeline, today);
-  return bar ? { ...item, startDate: period.startDate, endDate: period.endDate, bar } : null;
+
+  if (preview && preview.bookingId === item.booking.id) {
+    if (timeline.scale === 'day' && preview.startTime && preview.endTime) {
+      return { ...item, startTime: preview.startTime, endTime: preview.endTime };
+    }
+    const bar = clipBar(preview, timeline, today);
+    return bar ? { ...item, startDate: preview.startDate, endDate: preview.endDate, bar } : null;
+  }
+
+  return item;
 }
 
 /**
- * Однострочная строка ресурса на диаграмме Ганта (#470) — высота `rowHeight(laneCount)`
- * 1:1 как в `TimelineRowView` графика отсутствий: название + краткая характеристика в 1 строку,
- * полные характеристики (описание, ответственный, пул, статус ТО) — в `ResourceHoverCard`.
+ * Двухстрочная строка ресурса на диаграмме Ганта (#470):
+ * название + бейдж ТО на первой строке, краткие характеристики и пул на второй
+ * (без лишнего всплывающего поп-апа и без цветовых кружочков).
  */
 export function ResourcesGanttRow({
   row,
   timeline,
   today,
   gesture,
+  preview,
   onOpenBooking,
   onEditResource,
   onCreateStart,
@@ -78,6 +98,7 @@ export function ResourcesGanttRow({
   timeline: Timeline;
   today: string;
   gesture: TimelineGesture | null;
+  preview: BookingPreviewState | null;
   onOpenBooking: (bookingId: string) => void;
   onEditResource: (resource: Resource) => void;
   onCreateStart: (resourceId: string, event: PointerEvent<HTMLElement>) => void;
@@ -91,7 +112,6 @@ export function ResourcesGanttRow({
   const t = ui.calendar.resources;
   const { resource, type, bars, laneCount } = row;
   const canDragCreate = resource.status === 'available' && type.viewer.canBook;
-  const tone = resourceToneOf(resource.color ?? type.color);
   const selection = gesture?.kind === 'create' ? gesture : null;
 
   return (
@@ -112,52 +132,50 @@ export function ResourcesGanttRow({
           className="pointer-events-none absolute inset-0 group-hover/row:bg-accent/40"
         />
 
-        <ResourceHoverCard resource={resource} dotClassName={tone.dot}>
-          <button
-            type="button"
-            onClick={resource.canManage ? () => onEditResource(resource) : undefined}
-            className={cn(
-              'relative flex min-w-0 flex-1 flex-col justify-center gap-0.5 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring',
-              resource.canManage ? 'cursor-pointer' : 'cursor-default',
-            )}
-          >
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span className={cn('size-2 shrink-0 rounded-full', tone.dot)} aria-hidden />
+        <button
+          type="button"
+          onClick={resource.canManage ? () => onEditResource(resource) : undefined}
+          title={resource.subtitle ? `${resource.name} — ${resource.subtitle}` : resource.name}
+          className={cn(
+            'relative flex min-w-0 flex-1 flex-col justify-center gap-0.5 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring',
+            resource.canManage ? 'cursor-pointer' : 'cursor-default',
+          )}
+        >
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span
+              className={cn(
+                'min-w-0 truncate text-sm leading-tight font-medium text-foreground',
+                resource.status === 'maintenance' && 'text-muted-foreground',
+              )}
+            >
+              {resource.name}
+            </span>
+            {resource.status === 'maintenance' ? (
               <span
-                className={cn(
-                  'min-w-0 truncate text-sm leading-tight font-medium text-foreground',
-                  resource.status === 'maintenance' && 'text-muted-foreground',
-                )}
+                aria-label={t.statusMaintenance}
+                className="inline-flex shrink-0 items-center gap-0.5 rounded bg-warning/15 px-1.5 py-0.5 text-[11px] leading-none font-medium text-warning"
               >
-                {resource.name}
+                <Wrench className="size-3" />
+                {t.statusMaintenanceShort}
               </span>
-              {resource.status === 'maintenance' ? (
+            ) : null}
+          </div>
+          {resource.subtitle || resource.quantity > 1 ? (
+            <div className="flex min-w-0 items-center gap-2 text-xs leading-tight text-muted-foreground">
+              {resource.subtitle ? (
+                <span className="min-w-0 truncate">{resource.subtitle}</span>
+              ) : null}
+              {resource.quantity > 1 ? (
                 <span
-                  aria-label={t.statusMaintenance}
-                  className="inline-flex shrink-0 items-center gap-0.5 rounded bg-warning/15 px-1.5 py-0.5 text-[11px] leading-none font-medium text-warning"
+                  title={t.availableOf(resource.availableNow, resource.quantity)}
+                  className="shrink-0 font-mono text-[11px] tabular-nums"
                 >
-                  <Wrench className="size-3" />
-                  {t.statusMaintenanceShort}
+                  {t.availableShort(resource.availableNow, resource.quantity)}
                 </span>
               ) : null}
             </div>
-            {resource.subtitle || resource.quantity > 1 ? (
-              <div className="flex min-w-0 items-center gap-2 pl-3.5 text-xs leading-tight text-muted-foreground">
-                {resource.subtitle ? (
-                  <span className="min-w-0 truncate">{resource.subtitle}</span>
-                ) : null}
-                {resource.quantity > 1 ? (
-                  <span
-                    title={t.availableOf(resource.availableNow, resource.quantity)}
-                    className="shrink-0 font-mono text-[11px] tabular-nums"
-                  >
-                    {t.availableShort(resource.availableNow, resource.quantity)}
-                  </span>
-                ) : null}
-              </div>
-            ) : null}
-          </button>
-        </ResourceHoverCard>
+          ) : null}
+        </button>
 
         {resource.canManage ? (
           <DropdownMenu>
@@ -190,7 +208,7 @@ export function ResourcesGanttRow({
         )}
       >
         {bars.map((rawItem) => {
-          const item = previewResourceBar(rawItem, gesture, timeline, today);
+          const item = previewResourceBar(rawItem, gesture, preview, timeline, today);
           if (!item) return null;
           const canDragBar =
             item.booking.permissions.canEdit &&

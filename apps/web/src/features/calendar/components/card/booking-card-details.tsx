@@ -3,13 +3,11 @@ import { ui, type CustomFieldDefinition, type ResourceBooking } from '@nodus/con
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 import { NodeLabel } from '@nodus/ui/components/node-label';
-import { cn } from '@nodus/ui/lib/utils';
 
 import { CustomFieldValueView, refsById } from '../../../../shared/custom-fields/value-view.js';
 import { openCardViaBridge } from '../../../../shared/lib/card-bridge.js';
 import { formatDateTimeShort, withoutPatronymic } from '../../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
-import { resourceToneOf } from '../../lib/resource-visual.js';
 
 /** Панель согласования/отклонения для заявки в статусе `pending`. */
 export function BookingDecisionBar({
@@ -92,7 +90,6 @@ export function BookingCardDetails({
   const defById = new Map(definitions.map((d) => [d.id, d]));
   const cfEntries = Object.entries(booking.customFields);
   const refs = refsById(booking.customFieldRefs);
-  const tone = resourceToneOf(booking.resourceColor);
 
   return (
     <div className="flex max-h-[65vh] flex-col gap-3.5 overflow-y-auto px-5 py-4 text-sm">
@@ -106,10 +103,7 @@ export function BookingCardDetails({
       <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="flex flex-col gap-0.5">
           <dt className="text-xs text-muted-foreground">{t.fieldResource}</dt>
-          <dd className="flex items-center gap-1.5 font-medium text-foreground">
-            <span className={cn('size-2 shrink-0 rounded-full', tone.dot)} />
-            <span className="min-w-0 truncate">{booking.resourceName}</span>
-          </dd>
+          <dd className="min-w-0 truncate font-medium text-foreground">{booking.resourceName}</dd>
         </div>
 
         <div className="flex flex-col gap-0.5">

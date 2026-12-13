@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { ui, type ResourceType, type ResourceTypeDefaultScale } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import {
@@ -7,12 +8,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@nodus/ui/components/select';
-import { Switch } from '@nodus/ui/components/switch';
-import { cn } from '@nodus/ui/lib/utils';
 
-import { RESOURCE_ICON_LIST, RESOURCE_TONES } from '../../lib/resource-visual.js';
+import { ColorSwatchRow } from '../../../../shared/ui/color-swatch-row.js';
+import { IconPickPopover } from '../../../../shared/ui/icon-pick-popover.js';
+import { PanelField, SwitchRow } from '../../../../shared/ui/panel/panel-kit.js';
+import { RESOURCE_ICON_LIST, RESOURCE_TONES, resourceToneOf } from '../../lib/resource-visual.js';
 
-/** Черновик правил типа ресурса для вкладки «Правила». */
+/** Черновик правил типа ресурса для раздела «Правила». */
 export interface ResourceTypeRulesDraft {
   name: string;
   icon: string;
@@ -29,32 +31,15 @@ export interface ResourceTypeRulesDraft {
 /** Значение-заглушка для Select, когда связанный тип ресурса не выбран. */
 const NONE_LINKED = '__none__';
 
-/** Строка настройки-переключателя в едином стиле окон настроек Nodus. */
-function RuleSwitchRow({
-  label,
-  hint,
-  checked,
-  disabled,
-  onCheckedChange,
-}: {
-  label: string;
-  hint: string;
-  checked: boolean;
-  disabled: boolean;
-  onCheckedChange: (checked: boolean) => void;
-}) {
-  return (
-    <label className="flex items-start justify-between gap-4 rounded-xl border border-border bg-card px-4 py-3">
-      <span className="flex min-w-0 flex-col gap-0.5">
-        <span className="text-sm font-medium text-foreground">{label}</span>
-        <span className="text-xs text-muted-foreground">{hint}</span>
-      </span>
-      <Switch checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} />
-    </label>
-  );
-}
+/** Ключи палитры цветов типов ресурсов для штатного `ColorSwatchRow`. */
+const TONE_KEYS = RESOURCE_TONES.map((tone) => tone.key);
 
-/** Вкладка «Правила» редактора типа ресурса (`Автоматизация → Ресурсы`, #470). */
+/**
+ * Раздел «Правила» окна настроек типа ресурса (`Автоматизация → Ресурсы`, #470):
+ * собран строго на штатных примитивах Nodus (`PanelField`, `IconPickPopover`,
+ * `ColorSwatchRow`, `SwitchRow` из `panel-kit.tsx`) — без двойных бордеров
+ * и с ровным выравниванием тумблеров по первой строке заголовка.
+ */
 export function ResourceTypeRulesPanel({
   draft,
   allTypes,
@@ -73,12 +58,20 @@ export function ResourceTypeRulesPanel({
   const linkableTypes = allTypes.filter(
     (type) => type.id !== currentTypeId && type.archivedAt === null,
   );
+  const iconOptions = useMemo(
+    () =>
+      RESOURCE_ICON_LIST.map(({ name, label, Icon }) => ({
+        value: name,
+        label,
+        glyph: <Icon className="size-4" strokeWidth={1.75} />,
+      })),
+    [],
+  );
 
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-5">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="flex flex-col gap-1.5">
-          <label className="text-sm font-medium text-foreground">{f.name}</label>
+        <PanelField label={f.name}>
           <Input
             value={draft.name}
             disabled={readOnly}
@@ -86,9 +79,9 @@ export function ResourceTypeRulesPanel({
             placeholder={f.namePlaceholder}
             className="h-8 shrink-0"
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <label className="text-sm font-medium text-foreground">{f.defaultScale}</label>
+        </PanelField>
+
+        <PanelField label={f.defaultScale}>
           <Select
             value={draft.defaultScale}
             disabled={readOnly}
@@ -103,91 +96,68 @@ export function ResourceTypeRulesPanel({
               <SelectItem value="month">{s.month}</SelectItem>
             </SelectContent>
           </Select>
-        </div>
+        </PanelField>
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="flex flex-col gap-1.5">
-          <span className="text-sm font-medium text-foreground">{f.icon}</span>
-          <div className="flex flex-wrap gap-1.5">
-            {RESOURCE_ICON_LIST.map(({ name: iconName, label: iconLabel, Icon }) => (
-              <button
-                key={iconName}
-                type="button"
-                disabled={readOnly}
-                onClick={() => onChange({ icon: iconName })}
-                aria-label={iconLabel}
-                title={iconLabel}
-                className={cn(
-                  'flex size-8 items-center justify-center rounded-lg border transition-colors',
-                  draft.icon === iconName
-                    ? 'border-primary bg-primary/10 text-primary'
-                    : 'border-border bg-card text-muted-foreground hover:bg-accent',
-                )}
-              >
-                <Icon className="size-4" strokeWidth={1.75} />
-              </button>
-            ))}
+        <PanelField label={f.icon}>
+          <IconPickPopover
+            value={draft.icon}
+            ariaLabel={f.icon}
+            options={iconOptions}
+            disabled={readOnly}
+            onSelect={(icon) => onChange({ icon })}
+          />
+        </PanelField>
+
+        <PanelField label={f.color}>
+          <div className="flex h-8 items-center">
+            <ColorSwatchRow
+              ariaLabel={f.color}
+              value={draft.color}
+              options={TONE_KEYS}
+              swatchOf={(key) => resourceToneOf(key).dot}
+              nameOf={(key) => resourceToneOf(key).label}
+              disabled={readOnly}
+              onSelect={(color) => onChange({ color })}
+            />
           </div>
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <span className="text-sm font-medium text-foreground">{f.color}</span>
-          <div className="flex flex-wrap gap-2 pt-1">
-            {RESOURCE_TONES.map((tone) => (
-              <button
-                key={tone.key}
-                type="button"
-                disabled={readOnly}
-                title={tone.label}
-                onClick={() => onChange({ color: tone.key })}
-                className={cn(
-                  'flex size-6 items-center justify-center rounded-full border',
-                  draft.color === tone.key
-                    ? 'border-foreground ring-2 ring-ring'
-                    : 'border-transparent',
-                )}
-              >
-                <span className={cn('size-4 rounded-full', tone.dot)} />
-              </button>
-            ))}
-          </div>
-        </div>
+        </PanelField>
       </div>
 
-      <div className="flex flex-col gap-2.5">
-        <RuleSwitchRow
-          label={f.allowOpenEnded}
+      <div className="flex flex-col gap-3.5 pt-1">
+        <SwitchRow
+          title={f.allowOpenEnded}
           hint={f.allowOpenEndedHint}
           checked={draft.allowOpenEnded}
           disabled={readOnly}
-          onCheckedChange={(v) => onChange({ allowOpenEnded: v })}
+          onChange={(allowOpenEnded) => onChange({ allowOpenEnded })}
         />
-        <RuleSwitchRow
-          label={f.allowQuantityPool}
+        <SwitchRow
+          title={f.allowQuantityPool}
           hint={f.allowQuantityPoolHint}
           checked={draft.allowQuantityPool}
           disabled={readOnly}
-          onCheckedChange={(v) => onChange({ allowQuantityPool: v })}
+          onChange={(allowQuantityPool) => onChange({ allowQuantityPool })}
         />
-        <RuleSwitchRow
-          label={f.bookableInMeeting}
+        <SwitchRow
+          title={f.bookableInMeeting}
           hint={f.bookableInMeetingHint}
           checked={draft.bookableInMeeting}
           disabled={readOnly}
-          onCheckedChange={(v) => onChange({ bookableInMeeting: v })}
+          onChange={(bookableInMeeting) => onChange({ bookableInMeeting })}
         />
-        <RuleSwitchRow
-          label={f.requiresApproval}
+        <SwitchRow
+          title={f.requiresApproval}
           hint={f.requiresApprovalHint}
           checked={draft.requiresApproval}
           disabled={readOnly}
-          onCheckedChange={(v) => onChange({ requiresApproval: v })}
+          onChange={(requiresApproval) => onChange({ requiresApproval })}
         />
       </div>
 
-      <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
-        <div className="flex flex-col gap-1.5">
-          <label className="text-sm font-medium text-foreground">{f.linkedResourceType}</label>
+      <div className="flex flex-col gap-3.5 pt-1">
+        <PanelField label={f.linkedResourceType}>
           <Select
             value={draft.linkedResourceTypeId ?? NONE_LINKED}
             disabled={readOnly}
@@ -207,21 +177,16 @@ export function ResourceTypeRulesPanel({
               ))}
             </SelectContent>
           </Select>
-        </div>
+        </PanelField>
+
         {draft.linkedResourceTypeId ? (
-          <label className="flex items-start justify-between gap-4 pt-1">
-            <span className="flex flex-col gap-0.5">
-              <span className="text-sm font-medium text-foreground">
-                {f.linkedResourceOptional}
-              </span>
-              <span className="text-xs text-muted-foreground">{f.linkedResourceOptionalHint}</span>
-            </span>
-            <Switch
-              checked={draft.linkedResourceOptional}
-              disabled={readOnly}
-              onCheckedChange={(v) => onChange({ linkedResourceOptional: v })}
-            />
-          </label>
+          <SwitchRow
+            title={f.linkedResourceOptional}
+            hint={f.linkedResourceOptionalHint}
+            checked={draft.linkedResourceOptional}
+            disabled={readOnly}
+            onChange={(linkedResourceOptional) => onChange({ linkedResourceOptional })}
+          />
         ) : null}
       </div>
     </div>

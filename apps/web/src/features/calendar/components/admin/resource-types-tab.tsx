@@ -1,164 +1,196 @@
-import { Box, Plus } from 'lucide-react';
+import { Plus, SlidersHorizontal } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { ui, type Resource } from '@nodus/contracts';
+import { ui, type ResourceType } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from '@nodus/ui/components/dropdown-menu';
+import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
 
 import { ApiError } from '../../../../shared/api-client.js';
 import {
-  useResources,
+  useArchiveResourceType,
   useResourceTypes,
   useRestoreResourceType,
 } from '../../../../shared/calendar/calendar-api.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
-import { ResourcePassportDialog } from '../dialogs/resource-passport-dialog.js';
+import { DataTable } from '../../../../shared/views/data-table.js';
+import { ListToolbar } from '../../../../shared/views/list-toolbar.js';
+import { useListToolbar } from '../../../../shared/views/use-list-toolbar.js';
+import { ViewSettings } from '../../../../shared/views/view-settings.js';
+import { buildResourceTypeColumns, buildResourceTypeRowMenu } from './resource-type-columns.js';
 import { ResourceTypeCreateDialog } from './resource-type-create-dialog.js';
-import { ResourceTypeResourcesView } from './resource-type-resources-view.js';
 import { ResourceTypeSettingsDialog } from './resource-type-settings-dialog.js';
-import { ResourceTypesSidebar } from './resource-types-sidebar.js';
+
+const VIEW_KEY = 'resource-types.list';
 
 /**
  * Вкладка «Автоматизация → Ресурсы» (`/automation?tab=resources`, #470):
- * 1-в-1 повторяет архитектуру «Автоматизация → Реестры» (`registries-tab.tsx`):
- * слева список типов ресурсов (`bg-card`, шапка `h-14`), справа таблица ресурсов
- * выбранного типа с кнопкой создания и шестерёнкой настроек типа в отдельном окне.
+ * 1-в-1 повторяет шаблон «Автоматизация → Атрибуты» (`fields-tab.tsx`) — одна
+ * полноширинная таблица типов ресурсов с шапкой `h-14`, кнопкой «Создать»,
+ * поиском и фильтром архивных. Клик по строке открывает окно настроек типа;
+ * сами ресурсы наполняются ответственными в разделе «Календарь → Ресурсы».
  */
 export function ResourceTypesTab() {
   const t = ui.calendar.admin;
-  const [showArchivedTypes, setShowArchivedTypes] = useState(false);
-  const [showArchivedResources, setShowArchivedResources] = useState(false);
-  const [search, setSearch] = useState('');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const toolbar = useListToolbar(VIEW_KEY);
+  const [showArchived, setShowArchived] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [passportOpen, setPassportOpen] = useState(false);
-  const [editingResource, setEditingResource] = useState<Resource | null>(null);
+  const [editingTypeId, setEditingTypeId] = useState<string | null>(null);
 
-  const { data: allTypes = [], isLoading: typesLoading } = useResourceTypes({
-    includeArchived: true,
-  });
+  const typesQuery = useResourceTypes({ includeArchived: true });
+  const allTypes = useMemo(() => typesQuery.data ?? [], [typesQuery.data]);
   const { data: allDefinitions = [] } = useCustomFieldDefinitions();
+  const archiveType = useArchiveResourceType();
   const restoreType = useRestoreResourceType();
 
-  const visibleTypes = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return allTypes.filter((type) => {
-      if (!showArchivedTypes && type.archivedAt !== null) return false;
-      if (q && !type.name.toLowerCase().includes(q)) return false;
-      return true;
-    });
-  }, [allTypes, search, showArchivedTypes]);
-
-  // Фолбэк берём из нефильтрованного `allTypes`, чтобы поиск слева не перескакивал открытый тип справа.
-  const activeType = useMemo(
+  const q = toolbar.query.trim().toLowerCase();
+  const rows = useMemo(
     () =>
-      allTypes.find((type) => type.id === selectedId) ??
-      allTypes.find((type) => type.archivedAt === null) ??
-      allTypes[0] ??
-      null,
-    [allTypes, selectedId],
+      allTypes.filter((type) => {
+        if (!showArchived && type.archivedAt !== null) return false;
+        if (q && !type.name.toLowerCase().includes(q)) return false;
+        return true;
+      }),
+    [allTypes, showArchived, q],
   );
 
-  const { data: typeResources = [], isLoading: resourcesLoading } = useResources(
-    {
-      ...(activeType ? { typeId: activeType.id } : {}),
-      includeArchived: showArchivedResources,
-    },
-    { enabled: Boolean(activeType) },
+  const editingType = useMemo(
+    () => allTypes.find((type) => type.id === editingTypeId) ?? null,
+    [allTypes, editingTypeId],
   );
 
-  /** Восстанавливает архивный тип ресурса прямо из баннера. */
-  const handleRestoreActiveType = async () => {
-    if (!activeType) return;
+  const columns = useMemo(() => buildResourceTypeColumns(), []);
+
+  /** Переносит тип ресурса в архив из контекстного меню строки. */
+  const handleArchive = async (type: ResourceType) => {
     try {
-      await restoreType.mutateAsync(activeType.id);
+      await archiveType.mutateAsync(type.id);
+      toast.success(t.archivedSuccess);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : ui.common.saveError);
+    }
+  };
+
+  /** Восстанавливает архивный тип ресурса из контекстного меню строки. */
+  const handleRestore = async (type: ResourceType) => {
+    try {
+      await restoreType.mutateAsync(type.id);
       toast.success(t.restoredSuccess);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : ui.common.saveError);
     }
   };
 
+  const rowMenu = useMemo(
+    () =>
+      buildResourceTypeRowMenu({
+        onSettings: (type) => setEditingTypeId(type.id),
+        onArchive: (type) => void handleArchive(type),
+        onRestore: (type) => void handleRestore(type),
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- стабильные мутации внутри колбэков
+    [],
+  );
+
+  const createButton = (
+    <Button type="button" size="default" onClick={() => setCreateOpen(true)}>
+      <Plus className="size-4" strokeWidth={2} />
+      <span>{ui.common.create}</span>
+    </Button>
+  );
+
   return (
-    <div className="flex h-full min-h-0 overflow-hidden bg-card" data-resource-types-tab>
-      <ResourceTypesSidebar
-        search={search}
-        showArchived={showArchivedTypes}
-        isLoading={typesLoading}
-        types={visibleTypes}
-        activeTypeId={activeType?.id ?? null}
-        onSearchChange={setSearch}
-        onShowArchivedChange={setShowArchivedTypes}
-        onSelect={setSelectedId}
-        onCreate={() => setCreateOpen(true)}
-      />
-
-      <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
-        {activeType ? (
-          <>
-            <ResourceTypeResourcesView
-              resourceType={activeType}
-              resources={typeResources}
-              isLoading={resourcesLoading}
-              showArchivedResources={showArchivedResources}
-              isRestoringType={restoreType.isPending}
-              onShowArchivedResourcesChange={setShowArchivedResources}
-              onAddResource={() => {
-                setEditingResource(null);
-                setPassportOpen(true);
-              }}
-              onEditResource={(res) => {
-                setEditingResource(res);
-                setPassportOpen(true);
-              }}
-              onOpenSettings={() => setSettingsOpen(true)}
-              onRestoreType={() => void handleRestoreActiveType()}
-            />
-
-            <ResourceTypeSettingsDialog
-              open={settingsOpen}
-              resourceType={activeType}
-              allTypes={allTypes}
-              definitions={allDefinitions}
-              onClose={() => setSettingsOpen(false)}
-            />
-          </>
-        ) : (
-          <>
-            {/* Продолжение сплошной горизонтальной линии h-14 даже в пустом состоянии. */}
-            <div className="h-14 shrink-0 border-b border-border" />
-            <div className="flex min-h-0 flex-1 items-center justify-center p-8">
-              <div className="flex max-w-sm flex-col items-center gap-3 text-center">
-                <Box className="size-8 text-muted-foreground/60" strokeWidth={1.5} />
-                <p className="text-sm font-medium text-foreground">{t.emptyTypes}</p>
-                <p className="text-xs text-muted-foreground">{t.emptyTypesHint}</p>
-                <Button
-                  type="button"
-                  size="default"
-                  className="mt-1 gap-1.5"
-                  onClick={() => setCreateOpen(true)}
-                >
-                  <Plus className="size-4" strokeWidth={2} />
-                  <span>{t.createType}</span>
-                </Button>
-              </div>
+    <div className="relative flex h-full min-h-0 flex-col bg-card" data-resource-types-tab>
+      <div className="flex h-14 shrink-0 items-center gap-3 px-6">
+        <h1 className="flex shrink-0 items-baseline gap-2 text-xl font-semibold text-balance text-foreground">
+          {t.title}
+          <span className="inline-block min-w-8 font-mono text-label-lg font-normal text-muted-foreground tabular-nums">
+            {rows.length}
+          </span>
+        </h1>
+        <ListToolbar
+          className="min-w-0 flex-1 px-0"
+          toolbar={toolbar}
+          defs={[]}
+          searchPlaceholder={t.searchPlaceholder}
+          left={createButton}
+          right={
+            <div className="flex shrink-0 items-center gap-1">
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    title={t.filterButton}
+                    aria-label={t.filterButton}
+                    className={cn(
+                      'relative size-8 shrink-0',
+                      showArchived ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    <SlidersHorizontal className="size-4" strokeWidth={1.75} />
+                    {showArchived ? (
+                      <span
+                        aria-hidden
+                        className="absolute top-1 right-1 size-1.5 rounded-full bg-primary"
+                      />
+                    ) : null}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-auto min-w-52">
+                  <DropdownMenuCheckboxItem
+                    checked={showArchived}
+                    onCheckedChange={(checked) => setShowArchived(Boolean(checked))}
+                  >
+                    {t.showArchived}
+                  </DropdownMenuCheckboxItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <ViewSettings viewKey={VIEW_KEY} defs={columns} />
             </div>
-          </>
-        )}
-      </section>
+          }
+        />
+      </div>
+
+      <div className="min-h-0 flex-1">
+        <DataTable<ResourceType>
+          viewKey={VIEW_KEY}
+          selectable={false}
+          defs={columns}
+          rows={rows}
+          rowKey={(row) => row.id}
+          label={t.title}
+          rowMenu={rowMenu}
+          isLoading={typesQuery.isLoading}
+          isError={typesQuery.isError}
+          onRetry={() => void typesQuery.refetch()}
+          onOpenRow={(row) => setEditingTypeId(row.id)}
+          emptyTitle={t.emptyTypes}
+          emptyDescription={t.emptyTypesHint}
+        />
+      </div>
 
       <ResourceTypeCreateDialog
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        onCreated={(created) => setSelectedId(created.id)}
+        onCreated={(created) => setEditingTypeId(created.id)}
       />
 
-      <ResourcePassportDialog
-        open={passportOpen}
-        resource={editingResource}
-        types={allTypes}
-        defaultTypeId={activeType?.id ?? null}
-        onClose={() => setPassportOpen(false)}
-      />
+      {editingType ? (
+        <ResourceTypeSettingsDialog
+          open
+          resourceType={editingType}
+          allTypes={allTypes}
+          definitions={allDefinitions}
+          onClose={() => setEditingTypeId(null)}
+        />
+      ) : null}
     </div>
   );
 }

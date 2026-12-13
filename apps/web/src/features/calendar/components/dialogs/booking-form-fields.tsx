@@ -9,11 +9,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@nodus/ui/components/select';
-import { Switch } from '@nodus/ui/components/switch';
 import { Textarea } from '@nodus/ui/components/textarea';
 
 import { FormGrid, type FormGridItem } from '../../../../shared/forms/form-grid.js';
 import { DateTimePicker } from '../../../../shared/ui/date-time-picker.js';
+import { SwitchRow } from '../../../../shared/ui/panel/panel-kit.js';
 import { PeoplePicker } from '../../../../shared/ui/people-picker.js';
 import { BookingConflictBanner } from './booking-conflict-banner.js';
 import {
@@ -115,10 +115,11 @@ export function BookingFormFields({
       </div>
 
       {form.selectedType?.allowOpenEnded ? (
-        <label className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-sm">
-          <span>{t.openEndedToggle}</span>
-          <Switch checked={draft.openEnded} onCheckedChange={(v) => patch({ openEnded: v })} />
-        </label>
+        <SwitchRow
+          title={t.openEndedToggle}
+          checked={draft.openEnded}
+          onChange={(v) => patch({ openEnded: v })}
+        />
       ) : null}
 
       {!form.isEdit && !form.effectiveOpenEnded ? (
@@ -159,15 +160,13 @@ export function BookingFormFields({
       ) : null}
 
       {form.linkedType ? (
-        <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-muted/20 p-3">
+        <div className="flex flex-col gap-2.5 rounded-lg bg-muted/40 p-3">
           {form.selectedType?.linkedResourceOptional ? (
-            <label className="flex items-center justify-between text-sm font-medium">
-              <span>{t.linkedToggleLabel(form.linkedType.name)}</span>
-              <Switch
-                checked={draft.withLinked}
-                onCheckedChange={(v) => patch({ withLinked: v })}
-              />
-            </label>
+            <SwitchRow
+              title={t.linkedToggleLabel(form.linkedType.name)}
+              checked={draft.withLinked}
+              onChange={(v) => patch({ withLinked: v })}
+            />
           ) : null}
           {form.effectiveWithLinked ? (
             <Select
@@ -241,13 +240,12 @@ export function BookingFormFields({
         />
       </div>
 
-      <label className="flex items-start justify-between gap-3 rounded-lg border border-border px-3 py-2">
-        <span className="flex flex-col gap-0.5">
-          <span className="text-sm font-medium text-foreground">{t.hideDetailsLabel}</span>
-          <span className="text-xs text-muted-foreground">{t.hideDetailsHint}</span>
-        </span>
-        <Switch checked={draft.hideDetails} onCheckedChange={(v) => patch({ hideDetails: v })} />
-      </label>
+      <SwitchRow
+        title={t.hideDetailsLabel}
+        hint={t.hideDetailsHint}
+        checked={draft.hideDetails}
+        onChange={(v) => patch({ hideDetails: v })}
+      />
 
       {formItems.length > 0 ? (
         <div className="flex flex-col gap-2 pt-1">

@@ -176,7 +176,7 @@ export function ResourcePassportFields({
       </div>
 
       {values.status === 'maintenance' ? (
-        <div className="flex flex-col gap-3 rounded-lg border border-warning/40 bg-warning/10 p-3">
+        <div className="flex flex-col gap-3 rounded-lg bg-warning/10 p-3">
           <p className="text-xs text-foreground">{t.maintenanceWarning}</p>
           <Input
             value={values.statusReason}

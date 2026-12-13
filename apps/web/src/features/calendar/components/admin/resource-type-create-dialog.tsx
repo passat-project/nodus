@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ui, type ResourceType } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -9,12 +9,16 @@ import {
   DialogTitle,
 } from '@nodus/ui/components/dialog';
 import { Input } from '@nodus/ui/components/input';
-import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
 
-import { useCreateResourceType } from '../../../../shared/calendar/calendar-api.js';
 import { ApiError } from '../../../../shared/api-client.js';
-import { RESOURCE_ICON_LIST, RESOURCE_TONES } from '../../lib/resource-visual.js';
+import { useCreateResourceType } from '../../../../shared/calendar/calendar-api.js';
+import { ColorSwatchRow } from '../../../../shared/ui/color-swatch-row.js';
+import { IconPickPopover } from '../../../../shared/ui/icon-pick-popover.js';
+import { PanelField } from '../../../../shared/ui/panel/panel-kit.js';
+import { RESOURCE_ICON_LIST, RESOURCE_TONES, resourceToneOf } from '../../lib/resource-visual.js';
+
+const TONE_KEYS = RESOURCE_TONES.map((tone) => tone.key);
 
 /** Диалог создания нового типа ресурса в `Автоматизация → Ресурсы` (#470). */
 export function ResourceTypeCreateDialog({
@@ -31,6 +35,16 @@ export function ResourceTypeCreateDialog({
   const [name, setName] = useState('');
   const [icon, setIcon] = useState('Box');
   const [color, setColor] = useState('blue');
+
+  const iconOptions = useMemo(
+    () =>
+      RESOURCE_ICON_LIST.map(({ name: iconName, label, Icon }) => ({
+        value: iconName,
+        label,
+        glyph: <Icon className="size-4" strokeWidth={1.75} />,
+      })),
+    [],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -60,14 +74,14 @@ export function ResourceTypeCreateDialog({
       <DialogContent
         className="max-w-md"
         showCloseButton={false}
+        aria-describedby={undefined}
         onInteractOutside={(e) => e.preventDefault()}
       >
         <DialogHeader>
           <DialogTitle>{t.createTypeTitle}</DialogTitle>
         </DialogHeader>
         <div className="flex flex-col gap-4">
-          <div className="flex flex-col gap-1.5">
-            <label className="text-sm font-medium text-foreground">{t.fields.name}</label>
+          <PanelField label={t.fields.name}>
             <Input
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -75,50 +89,25 @@ export function ResourceTypeCreateDialog({
               className="h-8 shrink-0"
               autoFocus
             />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <span className="text-sm font-medium text-foreground">{t.fields.icon}</span>
-            <div className="flex flex-wrap gap-1.5">
-              {RESOURCE_ICON_LIST.map(({ name: iconName, label: iconLabel, Icon }) => (
-                <button
-                  key={iconName}
-                  type="button"
-                  onClick={() => setIcon(iconName)}
-                  aria-label={iconLabel}
-                  title={iconLabel}
-                  className={cn(
-                    'flex size-8 items-center justify-center rounded-lg border transition-colors',
-                    icon === iconName
-                      ? 'border-primary bg-primary/10 text-primary'
-                      : 'border-border bg-card text-muted-foreground hover:bg-accent',
-                  )}
-                >
-                  <Icon className="size-4" strokeWidth={1.75} />
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <span className="text-sm font-medium text-foreground">{t.fields.color}</span>
-            <div className="flex flex-wrap gap-2">
-              {RESOURCE_TONES.map((tone) => (
-                <button
-                  key={tone.key}
-                  type="button"
-                  title={tone.label}
-                  onClick={() => setColor(tone.key)}
-                  className={cn(
-                    'flex size-6 items-center justify-center rounded-full border transition-transform',
-                    color === tone.key
-                      ? 'border-foreground ring-2 ring-ring'
-                      : 'border-transparent',
-                  )}
-                >
-                  <span className={cn('size-4 rounded-full', tone.dot)} />
-                </button>
-              ))}
-            </div>
-          </div>
+          </PanelField>
+          <PanelField label={t.fields.icon}>
+            <IconPickPopover
+              value={icon}
+              ariaLabel={t.fields.icon}
+              options={iconOptions}
+              onSelect={setIcon}
+            />
+          </PanelField>
+          <PanelField label={t.fields.color}>
+            <ColorSwatchRow
+              ariaLabel={t.fields.color}
+              value={color}
+              options={TONE_KEYS}
+              swatchOf={(key) => resourceToneOf(key).dot}
+              nameOf={(key) => resourceToneOf(key).label}
+              onSelect={setColor}
+            />
+          </PanelField>
         </div>
         <DialogFooter>
           <Button type="button" variant="ghost" size="default" onClick={onClose}>

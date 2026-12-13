@@ -5,15 +5,15 @@ import { Button } from '@nodus/ui/components/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { resourceIconOf, resourceToneOf } from '../../lib/resource-visual.js';
+import { resourceIconOf } from '../../lib/resource-visual.js';
 
 const ROW =
   'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-secondary-foreground hover:bg-accent/60';
 
 /**
  * Выпадающий фильтр типа ресурса в шапке графика (#470) — полный визуальный аналог
- * `AbsencesDepartmentMenu`: кнопка `variant="outline"` сразу справа от основной кнопки создания,
- * со списком типов (иконка, цветная точка, счётчик ресурсов, галочка активного).
+ * `AbsencesDepartmentMenu`: кнопка сразу справа от основной кнопки создания,
+ * со списком типов (чистая иконка, название, счётчик ресурсов, галочка активного).
  */
 export function ResourcesTypeMenu({
   types,
@@ -29,7 +29,6 @@ export function ResourcesTypeMenu({
   const selected = value ? (types.find((item) => item.id === value) ?? null) : null;
   const label = selected?.name ?? t.allTypes;
   const SelectedIcon = selected ? resourceIconOf(selected.icon) : Layers;
-  const selectedTone = selected ? resourceToneOf(selected.color) : null;
 
   /** Выбирает тип ресурса и закрывает выпадающее меню. */
   const pick = (id: string | null) => {
@@ -46,9 +45,6 @@ export function ResourcesTypeMenu({
           title={label}
           className="max-w-52 shrink-0 justify-start"
         >
-          {selectedTone ? (
-            <span className={cn('size-2 shrink-0 rounded-full', selectedTone.dot)} aria-hidden />
-          ) : null}
           <SelectedIcon data-icon="inline-start" />
           <span className="hidden min-w-0 truncate @min-[48rem]:inline">{label}</span>
           <ChevronDown className="size-3.5 shrink-0 opacity-60" />
@@ -68,7 +64,6 @@ export function ResourcesTypeMenu({
         <div className="max-h-80 overflow-y-auto">
           {types.map((type) => {
             const Icon = resourceIconOf(type.icon);
-            const tone = resourceToneOf(type.color);
             const active = value === type.id;
             return (
               <button
@@ -78,7 +73,6 @@ export function ResourcesTypeMenu({
                 onClick={() => pick(type.id)}
                 className={cn(ROW, active && 'text-port')}
               >
-                <span className={cn('size-2 shrink-0 rounded-full', tone.dot)} aria-hidden />
                 <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
                 <span className="min-w-0 flex-1 truncate">{type.name}</span>
                 <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
