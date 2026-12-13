@@ -11,7 +11,9 @@ import type { FieldDef, ViewField } from './use-view-fields.js';
  * Во время drag ручкой ширина обновляется в лёгком локальном состоянии
  * (без записи в Zustand/`localStorage` на каждый `pointermove` и с заморозкой
  * `ResizeObserver` от скроллбара), а в пресет вида коммитится ровно один раз
- * на `pointerup`. Клавиатура (`←`/`→`) и двойной клик коммитят сразу.
+ * на `pointerup`. Клавиатура (`←`/`→`) и двойной клик коммитят сразу и
+ * помечают колонку в `manualEdits`, чтобы даже `flex: true` колонка после
+ * перезагрузки не отскакивала к краю зоны при совпадении новой ширины со старой.
  */
 export function useTableColumnLayout<T extends FieldDef>({
   containerRef,
@@ -36,7 +38,25 @@ export function useTableColumnLayout<T extends FieldDef>({
 }) {
   const [liveResize, setLiveResize] = useState<{ fieldId: string; width: number } | null>(null);
   const [isResizing, setIsResizing] = useState(false);
+  const [manualEdits, setManualEdits] = useState<Record<string, number>>({});
   const resizingFieldRef = useRef<string | null>(null);
+  const editSeqRef = useRef(0);
+
+  /** Помечает колонку как отредактированную вручную после последнего авто-снапшота. */
+  const markEdited = useCallback((fieldId: string) => {
+    editSeqRef.current += 1;
+    const seq = editSeqRef.current;
+    setManualEdits((prev) => ({ ...prev, [fieldId]: seq }));
+  }, []);
+
+  /** Коммит ручной ширины с фиксацией факта явной правки пользователем. */
+  const commitWidth = useCallback(
+    (fieldId: string, width: number) => {
+      markEdited(fieldId);
+      setWidth(fieldId, width);
+    },
+    [markEdited, setWidth],
+  );
 
   const fittedWidths = useFittedColumnWidths({
     containerRef,
@@ -48,6 +68,7 @@ export function useTableColumnLayout<T extends FieldDef>({
     hasRows,
     isResizing,
     viewKey,
+    manualEdits,
   });
 
   const layoutFields = useMemo(
@@ -71,22 +92,22 @@ export function useTableColumnLayout<T extends FieldDef>({
         return;
       }
       // Шаг клавиатурой (←/→) происходит вне drag-жеста и сразу сохраняется в пресет.
-      setWidth(fieldId, width);
+      commitWidth(fieldId, width);
     },
-    [setWidth],
+    [commitWidth],
   );
 
   const onResizeEnd = useCallback(
     (fieldId: string, finalWidth: number | null) => {
       resizingFieldRef.current = null;
-      if (finalWidth !== null) setWidth(fieldId, finalWidth);
+      if (finalWidth !== null) commitWidth(fieldId, finalWidth);
       setLiveResize(null);
       setIsResizing(false);
     },
-    [setWidth],
+    [commitWidth],
   );
 
-  const onAutoFit = useAutoFitColumn(containerRef, setWidth);
+  const onAutoFit = useAutoFitColumn(containerRef, commitWidth);
 
   return {
     layoutFields,

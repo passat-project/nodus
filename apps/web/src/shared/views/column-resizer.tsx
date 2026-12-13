@@ -49,6 +49,9 @@ export function ColumnResizer({
 
   const onPointerDown = useCallback(
     (event: React.PointerEvent<HTMLSpanElement>) => {
+      // Только основная кнопка мыши: правый/средний клик открывает системное меню
+      // (в т.ч. в WebView2), перехватывающее pointerup и оставляющее зависший drag.
+      if (event.button !== 0) return;
       event.preventDefault();
       event.stopPropagation();
       cleanupRef.current?.();

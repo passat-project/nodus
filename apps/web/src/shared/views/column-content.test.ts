@@ -153,6 +153,26 @@ describe('measureColumnContent (#1490)', () => {
     expect(row.style.contentVisibility).toBe('auto');
   });
 
+  it('при наличии layout-движка (hasLayout) не вызывает scrollWidth-фолбэк для off-screen ячеек (0 лишних reflow)', () => {
+    const visibleCell = cell('stage', [50]);
+    const offscreenCell = document.createElement('span');
+    offscreenCell.dataset.cellField = 'stage';
+    const offscreenChild = document.createElement('span');
+    const scrollWidthSpy = vi.fn(() => 999);
+    Object.defineProperty(offscreenChild, 'scrollWidth', {
+      configurable: true,
+      get: scrollWidthSpy,
+    });
+    offscreenCell.append(offscreenChild);
+
+    vi.spyOn(visibleCell, 'getBoundingClientRect').mockReturnValue({ width: 130 } as DOMRect);
+    vi.spyOn(offscreenCell, 'getBoundingClientRect').mockReturnValue({ width: 0 } as DOMRect);
+
+    const container = table([visibleCell, offscreenCell]);
+    expect(measureColumnContents(container)).toEqual({ stage: 130 });
+    expect(scrollWidthSpy).not.toHaveBeenCalled();
+  });
+
   it('возвращает null, если колонки нет в DOM', () => {
     expect(measureColumnContent(table([]), 'missing')).toBeNull();
   });

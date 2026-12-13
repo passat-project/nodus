@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, waitFor } from '@testing-library/react';
+import { act, render, waitFor } from '@testing-library/react';
 import { useRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -58,6 +58,7 @@ function Harness({
   hasActions = false,
   isResizing = false,
   viewKey,
+  manualEdits,
 }: {
   fields: ViewField<FieldDef>[];
   content: Record<string, number>;
@@ -65,6 +66,7 @@ function Harness({
   hasActions?: boolean;
   isResizing?: boolean;
   viewKey?: string;
+  manualEdits?: Readonly<Record<string, number>>;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const widths = useFittedColumnWidths({
@@ -77,6 +79,7 @@ function Harness({
     hasRows: true,
     isResizing,
     viewKey,
+    manualEdits,
   });
   return (
     <div ref={ref}>
@@ -291,5 +294,43 @@ describe('useFittedColumnWidths', () => {
     );
 
     expect(widthsOf(getByTestId)).toEqual(before);
+  });
+
+  it('игнорирует сдвиг clientWidth ≤ 20px в ResizeObserver (скроллбар после dblclick/клавиатуры)', async () => {
+    let observerCallback: ResizeObserverCallback | null = null;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: ResizeObserverCallback) {
+          observerCallback = cb;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    mockGeometry(1000);
+    const content = { title: 200, stage: 120 };
+    const fields = [
+      field({ id: 'title', minWidth: 160, maxWidth: 640 }),
+      field({ id: 'stage', minWidth: 96, maxWidth: 640 }),
+    ];
+    const { getByTestId } = render(<Harness fields={fields} content={content} />);
+    await waitFor(() => expect(Object.keys(widthsOf(getByTestId))).toHaveLength(2));
+    const before = widthsOf(getByTestId);
+
+    // Появился вертикальный скроллбар (-14px): соседние колонки не должны сдвинуться.
+    currentZone = 986;
+    act(() => {
+      observerCallback?.([], {} as ResizeObserver);
+    });
+    expect(widthsOf(getByTestId)).toEqual(before);
+
+    // Реальный ресайз окна (-120px > 20px): авто-раскладка обновляется (из кэша).
+    currentZone = 880;
+    act(() => {
+      observerCallback?.([], {} as ResizeObserver);
+    });
+    await waitFor(() => expect(sum(widthsOf(getByTestId))).toBeLessThan(sum(before)));
+    vi.unstubAllGlobals();
   });
 });

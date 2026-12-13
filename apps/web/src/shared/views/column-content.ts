@@ -171,21 +171,25 @@ export function measureColumnContent(
 
   const targets = header ? [...cells, header] : cells;
   const measured = measureElementsNaturalWidth(targets, { revealSkippedRows: true });
+  // Наличие реального layout-движка определяем на уровне всего батча: в браузере
+  // видимые ячейки/заголовок дают rectWidth > 0, поэтому для off-screen строк
+  // (`content-visibility: auto`) и пустых ячеек НЕ вызываем scrollWidth-фолбэк
+  // (иначе после отката стилей в finally произойдёт второй синхронный reflow).
+  const hasLayout = measured.some((item) => item.viaLayout);
 
   let max = 0;
   for (let i = 0; i < cells.length; i += 1) {
     const item = measured[i];
-    const width = item && item.viaLayout ? item.width : cellContentWidth(cells[i]!);
+    const width = hasLayout ? (item?.width ?? 0) : cellContentWidth(cells[i]!);
     if (width > max) max = width;
   }
 
   if (header) {
     const item = measured[cells.length];
-    const viaLayout = Boolean(item?.viaLayout);
-    const baseWidth = viaLayout
-      ? item!.width
+    const baseWidth = hasLayout
+      ? (item?.width ?? 0)
       : contentWidth(contentChildren(header)) + inlinePaddingX(header);
-    const headerWidth = baseWidth + headerExtraRoom(header, viaLayout);
+    const headerWidth = baseWidth + headerExtraRoom(header, hasLayout);
     if (headerWidth > max) max = headerWidth;
   }
 
@@ -217,6 +221,7 @@ export function measureColumnContents(
 
   const targets = [...cells, ...headers];
   const measured = measureElementsNaturalWidth(targets);
+  const hasLayout = measured.some((item) => item.viaLayout);
 
   const contents: Record<string, number> = {};
   const remember = (id: string | undefined, width: number) => {
@@ -226,18 +231,17 @@ export function measureColumnContents(
   for (let i = 0; i < cells.length; i += 1) {
     const cell = cells[i]!;
     const item = measured[i];
-    const width = item && item.viaLayout ? item.width : cellContentWidth(cell);
+    const width = hasLayout ? (item?.width ?? 0) : cellContentWidth(cell);
     remember(cell.dataset.cellField, width);
   }
 
   for (let i = 0; i < headers.length; i += 1) {
     const header = headers[i]!;
     const item = measured[cells.length + i];
-    const viaLayout = Boolean(item?.viaLayout);
-    const baseWidth = viaLayout
-      ? item!.width
+    const baseWidth = hasLayout
+      ? (item?.width ?? 0)
       : contentWidth(contentChildren(header)) + inlinePaddingX(header);
-    remember(header.dataset.headerField, baseWidth + headerExtraRoom(header, viaLayout));
+    remember(header.dataset.headerField, baseWidth + headerExtraRoom(header, hasLayout));
   }
 
   return contents;

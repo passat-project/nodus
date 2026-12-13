@@ -10,14 +10,17 @@ const GRID_GAP = uiPx(12);
 const ROW_PADDING_X = uiPx(16) * 2;
 
 /** Максимальная ширина системного/кастомного вертикального скроллбара, px:
- *  если `clientWidth` контейнера изменился в этих пределах во время ручного
- *  ресайза колонки, это появился/исчез скроллбар — соседние колонки не дёргаем. */
+ *  если `clientWidth` контейнера изменился в этих пределах (после drag,
+ *  двойного клика или стрелок клавиатуры), это появился/исчез скроллбар —
+ *  соседние колонки не пересчитываем. */
 const SCROLLBAR_TOLERANCE_PX = 20;
 
 interface FittedSnapshot {
   widths: Record<string, number>;
   /** Исходные ручные ширины на момент последнего авто-пересчёта (для `#1151`). */
   lockedBases: Record<string, number>;
+  /** Отметки ручных правок (`manualEdits`) на момент последнего авто-пересчёта. */
+  editMarks: Record<string, number>;
 }
 
 interface FitTrigger {
@@ -32,15 +35,18 @@ interface FitTrigger {
   widthSet: ReadonlySet<string>;
 }
 
-const EMPTY_SNAPSHOT: FittedSnapshot = { widths: {}, lockedBases: {} };
+const EMPTY_SNAPSHOT: FittedSnapshot = { widths: {}, lockedBases: {}, editMarks: {} };
 
 /**
  * Ширины колонок журнала по содержимому и на всю рабочую зону (#937, #1490).
  *
  * Авто-раскладка (`fitColumnWidths`) пересчитывается ТОЛЬКО при смене набора
  * видимых колонок (скрыли/показали в шестерёнке), смене ширины рабочей зоны
- * (вне активного drag ресайзера), загрузке шрифтов, появлении первых строк,
- * смене `viewKey` или сбросе настроек (удалении ключей из `widthSet`).
+ * (вне активного drag ресайзера и сверх порога скроллбара `SCROLLBAR_TOLERANCE_PX`),
+ * загрузке шрифтов, появлении первых строк, смене `viewKey` или сбросе настроек
+ * (удалении ключей из `widthSet`). При изменении только геометрии (`zoneWidth`,
+ * `fixedTracksPx`, `hasActions`, сброс) переиспользуется кэш DOM-замеров
+ * содержимого без повторного `max-content`-прохода по ячейкам.
  *
  * Ручное изменение ширины одной колонки (drag ручкой, двойной клик, стрелки)
  * НИКОГДА не пересчитывает и не сдвигает остальные колонки: меняется только
@@ -56,6 +62,7 @@ export function useFittedColumnWidths<T extends FieldDef>({
   hasRows,
   isResizing = false,
   viewKey,
+  manualEdits,
 }: {
   containerRef: RefObject<HTMLElement | null>;
   /** Видимые поля реестра (в их порядке): ширина и пределы — оттуда. */
@@ -70,10 +77,12 @@ export function useFittedColumnWidths<T extends FieldDef>({
   hasActions?: boolean;
   /** В журнале есть строки: мерить содержимое есть по чему. */
   hasRows: boolean;
-  /** Идёт активное перетаскивание ручки ширины: игнорируем `ResizeObserver` от скроллбара. */
+  /** Идёт активное перетаскивание ручки ширины: игнорируем `ResizeObserver` во время drag. */
   isResizing?: boolean;
   /** Ключ представления: при смене таблицы/реестра на том же компоненте делаем свежий замер. */
   viewKey?: string;
+  /** Монотонные метки ручных правок колонок после авто-раскладки (в т.ч. для `flex: true`). */
+  manualEdits?: Readonly<Record<string, number>>;
 }): Record<string, number> {
   const [snapshot, setSnapshot] = useState<FittedSnapshot>(EMPTY_SNAPSHOT);
   const [zoneWidth, setZoneWidth] = useState(0);
@@ -82,6 +91,7 @@ export function useFittedColumnWidths<T extends FieldDef>({
   const isResizingRef = useRef(isResizing);
   const zoneWidthRef = useRef(0);
   const prevTriggerRef = useRef<FitTrigger | null>(null);
+  const contentCacheRef = useRef<Record<string, number> | null>(null);
 
   // Синхронизируем флаг drag и после его завершения проверяем, не сменилась ли
   // ширина окна (игнорируя сдвиг от появления/исчезновения скроллбара ≤ 20px).
@@ -95,21 +105,25 @@ export function useFittedColumnWidths<T extends FieldDef>({
       if (Math.abs(actual - zoneWidthRef.current) > SCROLLBAR_TOLERANCE_PX) {
         zoneWidthRef.current = actual;
         setZoneWidth(actual);
-      } else {
-        zoneWidthRef.current = actual;
       }
     }
   }, [isResizing, containerRef]);
 
   // Ширина рабочей зоны: окно, рейка, панели карточки меняют её на лету.
-  // Зависимость от `hasRows` — потому что контейнер появляется только вместе
-  // с первой строкой (пустой журнал рисует Empty без таблицы).
+  // Мелкие сдвиги ≤ 20px (появление/исчезновение вертикального скроллбара
+  // после dblclick, клавиатуры или быстрого pointerup) игнорируем.
   useLayoutEffect(() => {
     const container = containerRef.current;
     if (!container) return;
     const syncZone = () => {
       if (isResizingRef.current) return;
       const next = container.clientWidth;
+      if (
+        zoneWidthRef.current > 0 &&
+        Math.abs(next - zoneWidthRef.current) <= SCROLLBAR_TOLERANCE_PX
+      ) {
+        return;
+      }
       zoneWidthRef.current = next;
       setZoneWidth(next);
     };
@@ -158,14 +172,17 @@ export function useFittedColumnWidths<T extends FieldDef>({
     [fields],
   );
 
-  // Актуальные колонки для чтения внутри эффекта без добавления `columns` в его deps.
+  // Актуальные колонки и метки ручных правок для чтения внутри эффекта без лишних deps.
   const columnsRef = useRef(columns);
   columnsRef.current = columns;
+  const manualEditsRef = useRef(manualEdits);
+  manualEditsRef.current = manualEdits;
 
   useLayoutEffect(() => {
     const container = containerRef.current;
     if (!container || !hasRows) {
       prevTriggerRef.current = null;
+      contentCacheRef.current = null;
       return;
     }
     if (zoneWidth === 0) return;
@@ -173,24 +190,39 @@ export function useFittedColumnWidths<T extends FieldDef>({
     const prev = prevTriggerRef.current;
     // Сброс настроек вида: хотя бы одна ранее залоченная колонка перестала быть в `widthSet`.
     const unlocked = prev !== null && [...prev.widthSet].some((id) => !widthSet.has(id));
-    const layoutChanged =
+    // Контентный триггер: требуется свежий DOM-замер естественных ширин содержимого.
+    const contentChanged =
       prev === null ||
+      contentCacheRef.current === null ||
       prev.visibleIdsKey !== visibleIdsKey ||
-      prev.zoneWidth !== zoneWidth ||
       prev.hasRows !== hasRows ||
       prev.fontsSettled !== fontsSettled ||
-      prev.hasActions !== hasActions ||
-      prev.fixedTracksPx !== fixedTracksPx ||
-      prev.fixedTracksCount !== fixedTracksCount ||
       prev.viewKey !== viewKey;
+    // Геометрический триггер: достаточно пересчитать чистый `fitColumnWidths` по кэшу.
+    const geometryChanged =
+      prev !== null &&
+      (prev.zoneWidth !== zoneWidth ||
+        prev.hasActions !== hasActions ||
+        prev.fixedTracksPx !== fixedTracksPx ||
+        prev.fixedTracksCount !== fixedTracksCount);
 
-    if (!layoutChanged && !unlocked) {
+    if (!contentChanged && !geometryChanged && !unlocked) {
       prevTriggerRef.current = { ...prev, widthSet };
       return;
     }
 
-    const content = measureColumnContents(container);
-    if (!content) return;
+    // Читаем `actionsPx` ДО `measureColumnContents`, чтобы не провоцировать
+    // второй синхронный forced layout после отката инлайн-стилей в `finally`.
+    const actionsPx = hasActions
+      ? (container.querySelector<HTMLElement>('[data-actions-cell]')?.offsetWidth ?? 0)
+      : 0;
+
+    let content = contentCacheRef.current;
+    if (contentChanged || content === null) {
+      content = measureColumnContents(container);
+      if (!content) return;
+      contentCacheRef.current = content;
+    }
 
     prevTriggerRef.current = {
       visibleIdsKey,
@@ -205,9 +237,7 @@ export function useFittedColumnWidths<T extends FieldDef>({
     };
 
     const currentColumns = columnsRef.current;
-    const actionsPx = hasActions
-      ? (container.querySelector<HTMLElement>('[data-actions-cell]')?.offsetWidth ?? 0)
-      : 0;
+    const currentManualEdits = manualEditsRef.current ?? {};
     const tracks = fixedTracksCount + currentColumns.length + (hasActions ? 1 : 0);
     const available =
       zoneWidth - ROW_PADDING_X - Math.max(0, tracks - 1) * GRID_GAP - fixedTracksPx - actionsPx;
@@ -217,13 +247,18 @@ export function useFittedColumnWidths<T extends FieldDef>({
       COLUMN_BREATHING,
     );
     const nextLockedBases: Record<string, number> = {};
+    const nextEditMarks: Record<string, number> = {};
     for (const column of currentColumns) {
       if (column.locked) nextLockedBases[column.id] = column.base;
+      const mark = currentManualEdits[column.id];
+      if (mark !== undefined) nextEditMarks[column.id] = mark;
     }
     setSnapshot((prevSnap) =>
-      sameWidths(prevSnap.widths, nextWidths) && sameWidths(prevSnap.lockedBases, nextLockedBases)
+      sameWidths(prevSnap.widths, nextWidths) &&
+      sameWidths(prevSnap.lockedBases, nextLockedBases) &&
+      sameWidths(prevSnap.editMarks, nextEditMarks)
         ? prevSnap
-        : { widths: nextWidths, lockedBases: nextLockedBases },
+        : { widths: nextWidths, lockedBases: nextLockedBases, editMarks: nextEditMarks },
     );
   }, [
     visibleIdsKey,
@@ -246,9 +281,13 @@ export function useFittedColumnWidths<T extends FieldDef>({
     const next: Record<string, number> = {};
     for (const column of columns) {
       const fitted = snapshot.widths[column.id];
+      const editedAfterFit =
+        manualEdits !== undefined &&
+        (manualEdits[column.id] ?? 0) > (snapshot.editMarks[column.id] ?? 0);
       const manuallyEdited =
         column.locked &&
-        (snapshot.lockedBases[column.id] === undefined ||
+        (editedAfterFit ||
+          snapshot.lockedBases[column.id] === undefined ||
           snapshot.lockedBases[column.id] !== column.base);
       if (manuallyEdited) {
         const clamped = Math.round(Math.min(column.max, Math.max(column.min, column.base)));
@@ -261,7 +300,7 @@ export function useFittedColumnWidths<T extends FieldDef>({
     return changed || Object.keys(next).length !== Object.keys(snapshot.widths).length
       ? next
       : snapshot.widths;
-  }, [snapshot, columns]);
+  }, [snapshot, columns, manualEdits]);
 }
 
 /** Сравнение раскладок без лишнего setState (иначе — ре-рендер таблицы). */

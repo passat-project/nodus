@@ -86,6 +86,22 @@ describe('ColumnResizer', () => {
     expect(onResize).not.toHaveBeenCalled();
   });
 
+  it('игнорирует правый и средний клик мыши (не вешает cursor и не запускает drag)', () => {
+    const onResize = vi.fn();
+    const onResizeStart = vi.fn();
+    render(
+      <ColumnResizer width={200} minWidth={80} onResize={onResize} onResizeStart={onResizeStart} />,
+    );
+    const handle = screen.getByRole('separator');
+
+    fireEvent.pointerDown(handle, { clientX: 200, button: 2 });
+    fireEvent.pointerDown(handle, { clientX: 200, button: 1 });
+    fireEvent.pointerMove(window, { clientX: 260 });
+    expect(onResizeStart).not.toHaveBeenCalled();
+    expect(onResize).not.toHaveBeenCalled();
+    expect(document.body.style.cursor).toBe('');
+  });
+
   it('поддерживает двойной клик и клавиатуру (←/→/Enter)', () => {
     const onResize = vi.fn();
     const onAutoFit = vi.fn();
