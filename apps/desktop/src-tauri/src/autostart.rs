@@ -125,6 +125,7 @@ fn plan_startup_reconcile(
     expected_command: &str,
 ) -> ReconcileAction {
     let hkcu_active = current_hkcu_value.is_some() && hkcu_approved;
+    let hkcu_explicitly_disabled = current_hkcu_value.is_some() && !hkcu_approved;
     let hklm_active = hklm_registered && hklm_approved;
 
     if !marker_exists {
@@ -140,6 +141,10 @@ fn plan_startup_reconcile(
         } else {
             ReconcileAction::RepairRunValueAndRegisterRestart
         }
+    } else if hkcu_explicitly_disabled {
+        // Пользователь явно отключил HKCU-запись в Диспетчере задач: не перетираем
+        // его выбор, даже если в HKLM осталась устаревшая запись от админ-запуска.
+        ReconcileAction::Noop
     } else if hklm_active {
         // Пользователь обновился с 1.0.31, запущенной под админом (запись ушла в HKLM):
         // переносим корректную запись в HKCU, не ломая его включённый автозапуск.
@@ -183,8 +188,8 @@ pub fn enable(app: &AppHandle) -> Result<(), String> {
 /// и старую запись в `HKLM\...\Run`) и снимает регистрацию в Restart Manager.
 pub fn disable(app: &AppHandle) -> Result<(), String> {
     let name = crate::display_name(app);
-    win_impl::remove_run_entries(&name)?;
     win_impl::unregister_restart_manager();
+    win_impl::remove_run_entries(&name)?;
     Ok(())
 }
 
@@ -236,12 +241,21 @@ pub fn reconcile_on_startup(app: &AppHandle) {
             if let Err(e) = win_impl::write_hkcu_run(&name, &expected_cmd) {
                 log::warn!("автозапуск: самопочинка записи HKCU\\Run не удалась: {e}");
             } else {
+                // При миграции с HKLM в HKCU сбрасываем возможный осиротевший флаг
+                // отключения в HKCU\StartupApproved, иначе перенесённая запись окажется заблокирована.
+                if snapshot.hkcu_value.is_none() && !snapshot.hkcu_approved {
+                    if let Err(e) = win_impl::set_hkcu_startup_approved_enabled(&name) {
+                        log::warn!(
+                            "автозапуск: не удалось снять старую блокировку StartupApproved при миграции: {e}"
+                        );
+                    }
+                }
                 log::info!(
                     "автозапуск: запись реестра обновлена до канонического формата ({expected_cmd})"
                 );
                 if snapshot.hklm_registered {
                     // Убираем устаревшую запись HKLM, если у процесса есть права; без прав игнорируем.
-                    win_impl::try_remove_hklm_run(&name);
+                    let _ = win_impl::try_remove_hklm_run(&name);
                 }
             }
             win_impl::register_restart_manager();
@@ -315,8 +329,8 @@ mod tests {
     /// Стартовая сверка: первый запуск, самопочинка 1.0.31 и уважение отключения пользователем.
     #[test]
     fn reconcile_plan_handles_first_run_repair_and_user_opt_out() {
-        let expected = r#""C:\Users\klim9\AppData\Local\Nodus\nodus-desktop.exe" --autostart"#;
-        let legacy_unquoted = r"C:\Users\klim9\AppData\Local\Nodus\nodus-desktop.exe ";
+        let expected = r#""C:\Users\User\AppData\Local\Nodus\nodus-desktop.exe" --autostart"#;
+        let legacy_unquoted = r"C:\Users\User\AppData\Local\Nodus\nodus-desktop.exe ";
 
         assert_eq!(
             plan_startup_reconcile(false, None, true, false, true, expected),
@@ -334,6 +348,11 @@ mod tests {
             plan_startup_reconcile(true, None, true, true, true, expected),
             ReconcileAction::RepairRunValueAndRegisterRestart
         );
+        // Миграция с HKLM при осиротевшем HKCU StartupApproved=false (HKCU-записи нет).
+        assert_eq!(
+            plan_startup_reconcile(true, None, false, true, true, expected),
+            ReconcileAction::RepairRunValueAndRegisterRestart
+        );
         assert_eq!(
             plan_startup_reconcile(true, Some(expected), true, false, true, expected),
             ReconcileAction::RegisterRestartOnly
@@ -344,6 +363,11 @@ mod tests {
         );
         assert_eq!(
             plan_startup_reconcile(true, Some(legacy_unquoted), false, false, true, expected),
+            ReconcileAction::Noop
+        );
+        // Явное отключение HKCU-записи в Диспетчере задач не перетирается устаревшей HKLM-записью.
+        assert_eq!(
+            plan_startup_reconcile(true, Some(legacy_unquoted), false, true, true, expected),
             ReconcileAction::Noop
         );
     }

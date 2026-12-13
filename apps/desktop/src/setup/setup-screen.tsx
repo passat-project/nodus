@@ -8,10 +8,27 @@ const t = ui.desktop;
 
 /**
  * Расписание автоповторов подключения на экране офлайна (#1493):
- * после перезагрузки Windows сеть / Wi-Fi / VPN часто поднимаются позже старта
- * оболочки, поэтому экран не должен зависать до ручного клика «Повторить».
+ * быстрые первые 4 попытки после загрузки ОС (Wi-Fi/VPN), затем плавный рост
+ * до 60 с, чтобы не шуметь в логе и не создавать шторм при длительном офлайне.
  */
-const OFFLINE_RETRY_DELAYS_MS = [3_000, 5_000, 10_000, 15_000] as const;
+const OFFLINE_RETRY_MAX_MS = 60_000;
+const OFFLINE_RETRY_DELAYS_MS = [
+  3_000,
+  5_000,
+  10_000,
+  15_000,
+  30_000,
+  OFFLINE_RETRY_MAX_MS,
+] as const;
+
+/** Минимальный и максимальный джиттер при событии `online` (защита от залпа клиентов). */
+const ONLINE_JITTER_MIN_MS = 300;
+const ONLINE_JITTER_SPAN_MS = 1_200;
+
+/** Добавляет 0..25% случайного джиттера к базовой паузе backoff. */
+function withBackoffJitter(baseMs: number): number {
+  return baseMs + Math.floor(Math.random() * Math.floor(baseMs * 0.25));
+}
 
 /**
  * Экран «Адрес портала» (модель Битрикса) + производные состояния подключения:
@@ -22,6 +39,7 @@ const OFFLINE_RETRY_DELAYS_MS = [3_000, 5_000, 10_000, 15_000] as const;
  */
 export function SetupScreen() {
   const [state, setState] = useState<ConnectionState>({ status: 'idle' });
+  const [retrying, setRetrying] = useState(false);
   const [address, setAddress] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [update, setUpdate] = useState<UpdateOutcome | null>(null);
@@ -29,32 +47,66 @@ export function SetupScreen() {
   const retryInFlightRef = useRef(false);
   /** Индекс текущей паузы backoff для автоповтора офлайна. */
   const retryAttemptRef = useRef(0);
+  /** Событие `online` пришло, пока текущий запрос ещё висел в таймауте: повторить сразу после завершения. */
+  const retryOnFinishRef = useRef(false);
+  /** Таймер джиттера для события `online` (очищается при анмаунте и ручном клике). */
+  const onlineTimerRef = useRef<number | null>(null);
   /** Признак живого компонента: исключает `setState` после размонтирования. */
   const mountedRef = useRef(true);
+
+  const clearOnlineTimer = useCallback(() => {
+    if (onlineTimerRef.current !== null) {
+      window.clearTimeout(onlineTimerRef.current);
+      onlineTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      clearOnlineTimer();
     };
-  }, []);
+  }, [clearOnlineTimer]);
 
-  /** Повторная попытка подключения к сохранённому/зашитому адресу портала. */
+  /**
+   * Повторная попытка подключения к сохранённому/зашитому адресу портала.
+   * Не затирает экран `offline` переходом в `connecting`, чтобы карточка
+   * «Нет связи с сервером» не мигала пустой формой ввода адреса.
+   */
   const retry = useCallback(async () => {
     if (retryInFlightRef.current) return;
+    clearOnlineTimer();
     retryInFlightRef.current = true;
+    retryOnFinishRef.current = false;
     if (mountedRef.current) {
-      setState({ status: 'connecting' });
+      setRetrying(true);
+      setState((prev) => (prev.status === 'offline' ? prev : { status: 'connecting' }));
     }
+    let next: ConnectionState;
     try {
-      const next = await shellApi.retry().catch(() => ({ status: 'idle' as const }));
+      next = await shellApi.retry().catch(() => ({ status: 'idle' as const }));
       if (mountedRef.current) {
         setState(next);
       }
     } finally {
       retryInFlightRef.current = false;
+      if (mountedRef.current) {
+        setRetrying(false);
+      }
     }
-  }, []);
+    // Если сеть поднялась (`online`) во время таймаута старого запроса —
+    // не ждём длинный backoff, планируем быстрый повтор с коротким джиттером.
+    if (mountedRef.current && next.status === 'offline' && retryOnFinishRef.current) {
+      retryOnFinishRef.current = false;
+      retryAttemptRef.current = 0;
+      const jitterMs = ONLINE_JITTER_MIN_MS + Math.floor(Math.random() * ONLINE_JITTER_SPAN_MS);
+      onlineTimerRef.current = window.setTimeout(() => {
+        onlineTimerRef.current = null;
+        void retry();
+      }, jitterMs);
+    }
+  }, [clearOnlineTimer]);
 
   useEffect(() => {
     let active = true;
@@ -72,35 +124,60 @@ export function SetupScreen() {
     };
   }, [retry]);
 
+  // Слушатель появления сети `online`: активен, пока экран на офлайн-заглушке
+  // или выполняет стартовое подключение, и не сбрасывается во время `retrying`.
   useEffect(() => {
-    if (state.status !== 'offline') {
+    const watchOnline = state.status === 'offline' || state.status === 'connecting' || retrying;
+    if (!watchOnline) {
       if (state.status === 'ready' || state.status === 'idle') {
         retryAttemptRef.current = 0;
+        retryOnFinishRef.current = false;
       }
       return;
     }
+    const handleOnline = () => {
+      retryAttemptRef.current = 0;
+      if (retryInFlightRef.current) {
+        retryOnFinishRef.current = true;
+        return;
+      }
+      clearOnlineTimer();
+      const jitterMs = ONLINE_JITTER_MIN_MS + Math.floor(Math.random() * ONLINE_JITTER_SPAN_MS);
+      onlineTimerRef.current = window.setTimeout(() => {
+        onlineTimerRef.current = null;
+        void retry();
+      }, jitterMs);
+    };
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [state.status, retrying, retry, clearOnlineTimer]);
+
+  // Таймер backoff: тикает только когда экран в покое на офлайн-заглушке.
+  useEffect(() => {
+    if (state.status !== 'offline' || retrying) {
+      return;
+    }
     const idx = Math.min(retryAttemptRef.current, OFFLINE_RETRY_DELAYS_MS.length - 1);
-    const delayMs = OFFLINE_RETRY_DELAYS_MS[idx];
+    const baseDelayMs = OFFLINE_RETRY_DELAYS_MS[idx] ?? OFFLINE_RETRY_MAX_MS;
+    const delayMs = withBackoffJitter(baseDelayMs);
     const timer = window.setTimeout(() => {
       retryAttemptRef.current += 1;
       void retry();
     }, delayMs);
-    const handleOnline = () => {
-      retryAttemptRef.current = 0;
-      void retry();
-    };
-    window.addEventListener('online', handleOnline);
     return () => {
       window.clearTimeout(timer);
-      window.removeEventListener('online', handleOnline);
     };
-  }, [state.status, retry]);
+  }, [state.status, retrying, retry]);
 
-  const busy = state.status === 'connecting' || update?.status === 'installing';
+  const busy = state.status === 'connecting' || retrying || update?.status === 'installing';
 
   async function connect() {
     setError(null);
+    clearOnlineTimer();
     retryAttemptRef.current = 0;
+    retryOnFinishRef.current = false;
     setState({ status: 'connecting' });
     try {
       setState(await shellApi.connect(address));
@@ -111,9 +188,11 @@ export function SetupScreen() {
     }
   }
 
-  /** Ручной повтор подключения с обнулением backoff. */
+  /** Ручной повтор подключения с обнулением backoff и немедленным запуском. */
   function handleManualRetry() {
+    clearOnlineTimer();
     retryAttemptRef.current = 0;
+    retryOnFinishRef.current = false;
     void retry();
   }
 
@@ -158,7 +237,7 @@ export function SetupScreen() {
             disabled={busy}
             className="bg-primary text-primary-foreground mt-5 h-9 rounded-[10px] px-4 text-sm font-medium disabled:opacity-60"
           >
-            {t.retry}
+            {retrying ? t.connecting : t.retry}
           </button>
         </section>
       ) : (

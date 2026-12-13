@@ -225,8 +225,10 @@ mod platform {
     }
 
     /// Удаляет запись автозапуска из `HKCU\...\Run` и (при наличии прав) из `HKLM\...\Run`.
+    /// Если в `HKLM\...\Run` осталась активная запись, которую нельзя удалить без прав
+    /// администратора, возвращает ошибку, чтобы вызывающий код залогировал причину.
     pub(crate) fn remove_run_entries(app_name: &str) -> Result<(), String> {
-        try_remove_hklm_run(app_name);
+        let hklm_err = try_remove_hklm_run(app_name).err();
         let subkey_w = to_wide(RUN_SUBKEY);
         let mut hkey = HKEY::default();
         let status = unsafe {
@@ -238,25 +240,30 @@ mod platform {
                 &mut hkey,
             )
         };
-        if status == ERROR_FILE_NOT_FOUND {
-            return Ok(());
-        }
-        if status != ERROR_SUCCESS {
-            return Err(format!("RegOpenKeyExW(HKCU\\Run): {status:?}"));
-        }
-        let _guard = RegKeyGuard(hkey);
+        if status != ERROR_FILE_NOT_FOUND {
+            if status != ERROR_SUCCESS {
+                return Err(format!("RegOpenKeyExW(HKCU\\Run): {status:?}"));
+            }
+            let _guard = RegKeyGuard(hkey);
 
-        let name_w = to_wide(app_name);
-        let del_status = unsafe { RegDeleteValueW(hkey, PCWSTR(name_w.as_ptr())) };
-        if del_status != ERROR_SUCCESS && del_status != ERROR_FILE_NOT_FOUND {
-            return Err(format!("RegDeleteValueW(HKCU\\Run): {del_status:?}"));
+            let name_w = to_wide(app_name);
+            let del_status = unsafe { RegDeleteValueW(hkey, PCWSTR(name_w.as_ptr())) };
+            if del_status != ERROR_SUCCESS && del_status != ERROR_FILE_NOT_FOUND {
+                return Err(format!("RegDeleteValueW(HKCU\\Run): {del_status:?}"));
+            }
+        }
+        if let Some(err) = hklm_err {
+            return Err(err);
         }
         Ok(())
     }
 
-    /// Пытается удалить устаревшую запись `HKLM\...\Run` (наследие админ-запуска 1.0.31);
-    /// отсутствие прав или ключа игнорируется.
-    pub(crate) fn try_remove_hklm_run(app_name: &str) {
+    /// Пытается удалить устаревшую запись `HKLM\...\Run` (наследие админ-запуска 1.0.31).
+    /// Если записи нет — `Ok(())`; если запись реально есть, но не хватает прав — `Err`.
+    pub(crate) fn try_remove_hklm_run(app_name: &str) -> Result<(), String> {
+        if read_reg_string(HKEY_LOCAL_MACHINE, RUN_SUBKEY, app_name).is_none() {
+            return Ok(());
+        }
         let subkey_w = to_wide(RUN_SUBKEY);
         let mut hkey = HKEY::default();
         let status = unsafe {
@@ -268,15 +275,22 @@ mod platform {
                 &mut hkey,
             )
         };
+        if status == ERROR_ACCESS_DENIED {
+            return Err(
+                "нет прав администратора для удаления устаревшей записи автозапуска в HKLM\\Run"
+                    .into(),
+            );
+        }
         if status != ERROR_SUCCESS {
-            if status != ERROR_ACCESS_DENIED && status != ERROR_FILE_NOT_FOUND {
-                log::debug!("автозапуск: HKLM\\Run недоступен для очистки: {status:?}");
-            }
-            return;
+            return Err(format!("RegOpenKeyExW(HKLM\\Run): {status:?}"));
         }
         let _guard = RegKeyGuard(hkey);
         let name_w = to_wide(app_name);
-        let _ = unsafe { RegDeleteValueW(hkey, PCWSTR(name_w.as_ptr())) };
+        let del_status = unsafe { RegDeleteValueW(hkey, PCWSTR(name_w.as_ptr())) };
+        if del_status != ERROR_SUCCESS && del_status != ERROR_FILE_NOT_FOUND {
+            return Err(format!("RegDeleteValueW(HKLM\\Run): {del_status:?}"));
+        }
+        Ok(())
     }
 
     /// Регистрирует текущий процесс в Windows Restart Manager (`RegisterApplicationRestart`):
@@ -323,7 +337,9 @@ mod platform {
         Ok(())
     }
 
-    pub(crate) fn try_remove_hklm_run(_app_name: &str) {}
+    pub(crate) fn try_remove_hklm_run(_app_name: &str) -> Result<(), String> {
+        Ok(())
+    }
 
     pub(crate) fn register_restart_manager() {}
 
