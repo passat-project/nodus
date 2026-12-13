@@ -24,7 +24,7 @@ import { ResourceBookingsRepository, activeChildOf } from './resource-bookings.r
 /**
  * Сервис переходов жизненного цикла бронирований (#470, Р3/Р7):
  * - `decide` (`approve` / `reject` по матрице прав Р7 с `FOR UPDATE` от TOCTOU);
- * - `returnBooking` (`confirmed && startsAt <= now()`, `GREATEST(now(), startsAt + 1m)`);
+ * - `returnBooking` (`confirmed && endsAt === null && startsAt <= now()`, `GREATEST(now(), startsAt + 1m)`);
  * - `cancel` (`scope: 'this' | 'following' | 'all'`, проверка прав на каждое вхождение серии).
  */
 @Injectable()
@@ -125,7 +125,7 @@ export class ResourceBookingActionsService {
     return this.presenter.presentOne(updated, user, actor);
   }
 
-  /** Досрочный возврат ресурса («Вернуть»; только `confirmed && startsAt <= now()`, Р3/Р7). */
+  /** Возврат бессрочно выданного ресурса («Вернуть»; только `confirmed && endsAt === null && startsAt <= now()`, Р3/Р7). */
   async returnBooking(user: AuthUser, id: string): Promise<ResourceBooking> {
     const actor = await this.access.resolveActor(user);
     const updated = await this.txRunner.runRetryable(async (tx) => {

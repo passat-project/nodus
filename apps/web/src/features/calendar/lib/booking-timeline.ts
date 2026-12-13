@@ -99,8 +99,8 @@ export function formatBookingBarPeriod(
   const startDay = shortDateFmt.format(new Date(startsAt)).replace('.', '');
   if (endsAt === null) {
     return {
-      compact: `с ${startDay}`,
-      full: `с ${startDay}, ${start.time} · ${ui.calendar.resources.openEndedBadge}`,
+      compact: ui.calendar.resources.openEndedFromShort(startDay),
+      full: ui.calendar.resources.openEndedFromFull(startDay, start.time),
     };
   }
   const end = isoToMinskParts(endsAt);

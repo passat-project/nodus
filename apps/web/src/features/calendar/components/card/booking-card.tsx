@@ -286,7 +286,7 @@ export function BookingCard({
 
       {booking ? (
         <BookingFormDialog
-          open={editOpen}
+          open={open && editOpen}
           booking={booking}
           types={types}
           resources={resources}

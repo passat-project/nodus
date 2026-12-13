@@ -144,6 +144,8 @@ export const calendarStrings = {
     emptyFiltered: 'По выбранным фильтрам ничего не найдено',
     hiddenBarTitle: 'Занято',
     openEndedBadge: 'До возврата',
+    openEndedFromShort: (day: string): string => `с ${day}`,
+    openEndedFromFull: (day: string, time: string): string => `с ${day}, ${time} · До возврата`,
     withDriverSuffix: 'с водителем',
     showArchived: 'Показать архивные',
     listColumns: {
@@ -166,8 +168,6 @@ export const calendarStrings = {
     subtitlePlaceholder: 'Например: 2 этаж · 12 чел. · ТВ/ВКС',
     descriptionLabel: 'Описание',
     descriptionPlaceholder: 'Дополнительная информация для сотрудников',
-    colorLabel: 'Цвет',
-    colorInherit: 'Как у типа',
     quantityLabel: 'Количество (1–50)',
     ownerLabel: 'Ответственный',
     ownerPlaceholder: 'Выберите ответственного',

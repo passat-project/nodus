@@ -31,7 +31,15 @@ const VIEW_KEY = 'resource-types.list';
  */
 export function ResourceTypesTab() {
   const t = ui.calendar.admin;
-  const toolbar = useListToolbar(VIEW_KEY);
+  const builtinPresets = useMemo<FilterPreset[]>(
+    () => [
+      { id: 'active', name: t.statusActive, state: {} },
+      { id: 'with-archived', name: t.showArchived, state: { status: 'all' } },
+      { id: 'archived-only', name: t.statusArchived, state: { status: 'archived' } },
+    ],
+    [t.showArchived, t.statusActive, t.statusArchived],
+  );
+  const toolbar = useListToolbar(VIEW_KEY, builtinPresets);
   const [createOpen, setCreateOpen] = useState(false);
   const [editingTypeId, setEditingTypeId] = useState<string | null>(null);
 
@@ -55,15 +63,6 @@ export function ResourceTypesTab() {
       },
     ],
     [t.columns.status, t.showArchived, t.statusArchived],
-  );
-
-  const builtinPresets = useMemo<FilterPreset[]>(
-    () => [
-      { id: 'active', name: t.statusActive, state: {} },
-      { id: 'with-archived', name: t.showArchived, state: { status: 'all' } },
-      { id: 'archived-only', name: t.statusArchived, state: { status: 'archived' } },
-    ],
-    [t.showArchived, t.statusActive, t.statusArchived],
   );
 
   const statusFilter =

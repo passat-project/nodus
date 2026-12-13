@@ -201,6 +201,28 @@ describe('BookingPresenterService', () => {
     access.canManageBooking.mockReturnValueOnce(false);
     const one = await presenter.presentOne(rows[0] as never, makeUser());
     expect(one.id).toBe('b1');
+
+    // Проверка canReturn: true только для бессрочной (`endsAt === null`) начавшейся confirmed-брони, false для срочной.
+    const startedAt = new Date(Date.now() - 3_600_000);
+    const urgentConfirmed = {
+      ...rows[0]!,
+      id: 'b-urgent',
+      status: 'confirmed',
+      startsAt: startedAt,
+      endsAt: new Date(Date.now() + 3_600_000),
+      hideDetails: false,
+      linkedParentBookingId: null,
+      linkedParentBooking: null,
+    };
+    const openEndedConfirmed = { ...urgentConfirmed, id: 'b-open', endsAt: null };
+    access.canSeeRowDetails.mockReturnValue(true);
+    access.canManageBooking.mockReturnValue(true);
+    const [urgentDto, openEndedDto] = await presenter.presentMany(
+      [urgentConfirmed, openEndedConfirmed] as never,
+      makeUser(),
+    );
+    expect(urgentDto?.permissions.canReturn).toBe(false);
+    expect(openEndedDto?.permissions.canReturn).toBe(true);
   });
 
   it('buildConflictReport маскирует чужие скрытые брони и подбирает suggestedSlots', async () => {
