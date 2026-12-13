@@ -41,7 +41,9 @@ export function DataTableHeader({
   headerPaddingLeft,
   showSelection = true,
   onToggleAll,
+  onResizeStart,
   onResize,
+  onResizeEnd,
   onAutoFit,
   onCycleSort,
   onReorder,
@@ -62,8 +64,12 @@ export function DataTableHeader({
    *  (структура архивного проекта — только просмотр). */
   showSelection?: boolean;
   onToggleAll: () => void;
+  /** Старт drag ресайза колонки мышью (замораживает авто-раскладку на время жеста). */
+  onResizeStart?: (fieldId: string) => void;
   onResize: (fieldId: string, width: number) => void;
-  onAutoFit: (fieldIndex: number, fieldId: string, minWidth: number, maxWidth: number) => void;
+  /** Завершение drag ресайза колонки (финальная ширина или `null` при клике/отмене). */
+  onResizeEnd?: (fieldId: string, width: number | null) => void;
+  onAutoFit: (fieldId: string, minWidth: number, maxWidth: number) => void;
   onCycleSort: (fieldId: string) => void;
   /** Коммит порядка на отпускании: ПОЛНЫЙ порядок видимых полей. */
   onReorder: (ids: string[]) => void;
@@ -310,14 +316,11 @@ export function DataTableHeader({
                 width={field.width}
                 minWidth={uiPx(field.minWidth ?? 48)}
                 maxWidth={uiPx(field.maxWidth ?? 640)}
+                onResizeStart={onResizeStart ? () => onResizeStart(field.id) : undefined}
                 onResize={(w) => onResize(field.id, w)}
+                onResizeEnd={onResizeEnd ? (w) => onResizeEnd(field.id, w) : undefined}
                 onAutoFit={() =>
-                  onAutoFit(
-                    index,
-                    field.id,
-                    uiPx(field.minWidth ?? 48),
-                    uiPx(field.maxWidth ?? 640),
-                  )
+                  onAutoFit(field.id, uiPx(field.minWidth ?? 48), uiPx(field.maxWidth ?? 640))
                 }
               />
             ) : null}

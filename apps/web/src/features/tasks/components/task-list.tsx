@@ -10,10 +10,9 @@ import { DataTableHeader } from '../../../shared/views/data-table-header.js';
 import { LEADING_COL_W, type RowMenuItem } from '../../../shared/views/row-menu.js';
 import type { ListExtParams } from '../../../shared/views/list-ext/list-ext-query.js';
 import { sortRows } from '../../../shared/views/sort-rows.js';
-import { useAutoFitColumn } from '../../../shared/views/use-autofit-column.js';
-import { useFittedColumnWidths } from '../../../shared/views/use-fitted-columns.js';
 import { useInfiniteSentinel } from '../../../shared/views/use-infinite-sentinel.js';
 import { useRowSelection } from '../../../shared/views/use-row-selection.js';
+import { useTableColumnLayout } from '../../../shared/views/use-table-column-layout.js';
 import type { ActiveListFilter } from '../../../shared/views/list-filters.js';
 import { useFilteredList } from '../../../shared/views/use-list-toolbar.js';
 import { useViewFields } from '../../../shared/views/use-view-fields.js';
@@ -144,26 +143,17 @@ export function TaskList({
     () => visible.reduce((max, row) => Math.max(max, row.depth), 0),
     [visible],
   );
-  // Ширины колонок по содержимому и на всю рабочую зону (#937): после
-  // скрытия/показа колонки оставшиеся подстраиваются под текст; ручные
-  // ширины (ручка, двойной клик) не трогаются. Служебные треки слева —
-  // ведущая ячейка и колонка графа.
-  const fittedWidths = useFittedColumnWidths({
+  // Единая раскладка, ручной ресайз без сдвига соседей и Excel-автоподбор (#937, #1490).
+  const { layoutFields, onResizeStart, onResize, onResizeEnd, onAutoFit } = useTableColumnLayout({
     containerRef,
     fields: visibleFields,
     widthSet,
+    setWidth,
     fixedTracksPx: LEADING_COL_W + graphWidth(maxDepth),
     fixedTracksCount: 2,
     hasRows: visible.length > 0,
+    viewKey: 'tasks.list',
   });
-  const layoutFields = useMemo(
-    () =>
-      visibleFields.map((field) => {
-        const width = fittedWidths[field.id];
-        return width === undefined || width === field.width ? field : { ...field, width };
-      }),
-    [visibleFields, fittedWidths],
-  );
 
   const gridTemplateColumns = useMemo(
     () =>
@@ -193,9 +183,6 @@ export function TaskList({
     }
   }, []);
 
-  /** Автоподбор ширины (двойной клик на ручке): shared-хук, сдвиг на
-   *  ведущую колонку (выбор+меню) и колонку графа. */
-  const autoFitColumn = useAutoFitColumn(containerRef, 2, setWidth);
   // Подвод курсора к краю листает широкий журнал (механика канбана).
   const [hovered, setHovered] = useState(false);
   const edge = useBoardEdgeScroll(containerRef, { pan: false, mounted: !isLoading });
@@ -288,8 +275,10 @@ export function TaskList({
           style={{ gridTemplateColumns }}
           afterLeading={<span />}
           onToggleAll={toggleAll}
-          onResize={(fieldId, w) => setWidth(fieldId, w)}
-          onAutoFit={autoFitColumn}
+          onResizeStart={onResizeStart}
+          onResize={onResize}
+          onResizeEnd={onResizeEnd}
+          onAutoFit={onAutoFit}
           onCycleSort={
             onServerSortCycle
               ? (fieldId) => {

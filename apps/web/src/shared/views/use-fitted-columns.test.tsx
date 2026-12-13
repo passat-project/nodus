@@ -8,11 +8,9 @@ import type { FieldDef, ViewField } from './use-view-fields.js';
 import { uiPx } from '../ui/ui-scale.js';
 
 /**
- * Авто-раскладка колонок (#937): ширина по содержимому, свободная ширина
- * зоны — гибким колонкам (`flex`; в таблицах без flex — прежнее правило:
- * всем без ручной ширины), переполнение — гибкая сжимается до min, а
- * фиксированные не трогаются. jsdom не считает layout: ширины зоны и
- * содержимого подставляем геттерами.
+ * Авто-раскладка колонок (#937, #1490): ширина по содержимому, свободная
+ * ширина зоны — гибким колонкам (`flex`; в таблицах без flex — всем без ручной
+ * ширины), но ручной ресайз одной колонки НЕ сдвигает соседние колонки.
  */
 
 const ZONE = 1000;
@@ -22,9 +20,11 @@ type Size = (typeof SIZES)[number];
 
 /** Исходные геттеры jsdom — возвращаем их после теста. */
 const originals = new Map<Size, PropertyDescriptor | undefined>();
+let currentZone = ZONE;
 
 /** jsdom отдаёт нули: подставляем ширину зоны и содержимого (data-w). */
 function mockGeometry(zone = ZONE) {
+  currentZone = zone;
   for (const size of SIZES) {
     if (!originals.has(size)) {
       originals.set(size, Object.getOwnPropertyDescriptor(HTMLElement.prototype, size));
@@ -32,7 +32,7 @@ function mockGeometry(zone = ZONE) {
     Object.defineProperty(HTMLElement.prototype, size, {
       configurable: true,
       get(this: HTMLElement) {
-        return size === 'clientWidth' ? zone : Number(this.dataset.w ?? 0);
+        return size === 'clientWidth' ? currentZone : Number(this.dataset.w ?? 0);
       },
     });
   }
@@ -56,11 +56,15 @@ function Harness({
   content,
   widthSet = new Set<string>(),
   hasActions = false,
+  isResizing = false,
+  viewKey,
 }: {
   fields: ViewField<FieldDef>[];
   content: Record<string, number>;
   widthSet?: ReadonlySet<string>;
   hasActions?: boolean;
+  isResizing?: boolean;
+  viewKey?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const widths = useFittedColumnWidths({
@@ -71,6 +75,8 @@ function Harness({
     fixedTracksCount: 1,
     hasActions,
     hasRows: true,
+    isResizing,
+    viewKey,
   });
   return (
     <div ref={ref}>
@@ -136,6 +142,104 @@ describe('useFittedColumnWidths', () => {
     expect(widthsOf(getByTestId).subject).toBe(uiPx(200));
   });
 
+  it('ручное сужение средней колонки НЕ сдвигает левые и правые незалоченные колонки (#1490)', async () => {
+    mockGeometry(1200);
+    const content = { number: 40, title: 260, stage: 120, assignee: 140 };
+    const initialFields = [
+      field({ id: 'number', minWidth: 48, maxWidth: 120 }),
+      field({ id: 'title', minWidth: 160, maxWidth: 640 }),
+      field({ id: 'stage', minWidth: 96, maxWidth: 640 }),
+      field({ id: 'assignee', minWidth: 110, maxWidth: 640 }),
+    ];
+    const { getByTestId, rerender } = render(
+      <Harness fields={initialFields} content={content} widthSet={new Set()} />,
+    );
+    await waitFor(() => expect(Object.keys(widthsOf(getByTestId))).toHaveLength(4));
+    const before = widthsOf(getByTestId);
+
+    // Пользователь потянул колонку `stage` посередине влево (уменьшил на 100px):
+    // свободного места стало больше, но левые (`number`, `title`) и правая (`assignee`)
+    // обязаны сохранить ровно прежние ширины.
+    const resizedStage = Math.max(Math.round(uiPx(96)), before.stage! - 100);
+    const afterResizeFields = initialFields.map((item) =>
+      item.id === 'stage' ? { ...item, width: resizedStage } : item,
+    );
+    rerender(
+      <Harness fields={afterResizeFields} content={content} widthSet={new Set(['stage'])} />,
+    );
+
+    const after = widthsOf(getByTestId);
+    expect(after.stage).toBe(resizedStage);
+    expect(after.number).toBe(before.number);
+    expect(after.title).toBe(before.title);
+    expect(after.assignee).toBe(before.assignee);
+  });
+
+  it('скрытие колонки пересчитывает незалоченные колонки под новую зону, не трогая залоченную', async () => {
+    mockGeometry(1000);
+    const content = { title: 200, stage: 120, assignee: 140 };
+    const allFields = [
+      field({ id: 'title', minWidth: 160, maxWidth: 640 }),
+      field({ id: 'stage', minWidth: 96, maxWidth: 640, width: 150 }),
+      field({ id: 'assignee', minWidth: 110, maxWidth: 640 }),
+    ];
+    const { getByTestId, rerender } = render(
+      <Harness fields={allFields} content={content} widthSet={new Set(['stage'])} />,
+    );
+    await waitFor(() => expect(Object.keys(widthsOf(getByTestId))).toHaveLength(3));
+    const before = widthsOf(getByTestId);
+
+    // Скрыли `assignee` через шестерёнку — `title` должна вырасти, а залоченная `stage` устоять.
+    rerender(
+      <Harness fields={allFields.slice(0, 2)} content={content} widthSet={new Set(['stage'])} />,
+    );
+    await waitFor(() => expect(Object.keys(widthsOf(getByTestId))).toHaveLength(2));
+    const after = widthsOf(getByTestId);
+    expect(after.stage).toBe(150);
+    expect(after.title).toBeGreaterThan(before.title!);
+  });
+
+  it('сброс настроек (очистка widthSet) возвращает авто-раскладку всем колонкам', async () => {
+    mockGeometry(1000);
+    const content = { title: 200, stage: 120 };
+    const initial = [
+      field({ id: 'title', minWidth: 160, maxWidth: 640 }),
+      field({ id: 'stage', minWidth: 96, maxWidth: 640, width: 130 }),
+    ];
+    const { getByTestId, rerender } = render(
+      <Harness fields={initial} content={content} widthSet={new Set(['stage'])} />,
+    );
+    await waitFor(() => expect(widthsOf(getByTestId).stage).toBe(130));
+
+    // Нажали «Сбросить настройки» → widthSet стал пустым.
+    rerender(
+      <Harness
+        fields={[
+          field({ id: 'title', minWidth: 160, maxWidth: 640 }),
+          field({ id: 'stage', minWidth: 96, maxWidth: 640 }),
+        ]}
+        content={content}
+        widthSet={new Set()}
+      />,
+    );
+    await waitFor(() => expect(widthsOf(getByTestId).stage).toBeGreaterThan(130));
+  });
+
+  it('перестановка порядка колонок (drag-reorder) не сбивает их ширины', async () => {
+    mockGeometry(1000);
+    const content = { a: 180, b: 120 };
+    const fields = [
+      field({ id: 'a', minWidth: 100, maxWidth: 400 }),
+      field({ id: 'b', minWidth: 100, maxWidth: 400 }),
+    ];
+    const { getByTestId, rerender } = render(<Harness fields={fields} content={content} />);
+    await waitFor(() => expect(Object.keys(widthsOf(getByTestId))).toHaveLength(2));
+    const before = widthsOf(getByTestId);
+
+    rerender(<Harness fields={[fields[1]!, fields[0]!]} content={content} />);
+    expect(widthsOf(getByTestId)).toEqual(before);
+  });
+
   it('содержимое шире зоны — колонки не сжимаются, уходят в скролл', async () => {
     mockGeometry();
     const fields = [field({ id: 'subject', maxWidth: 800 }), field({ id: 'date', maxWidth: 640 })];
@@ -178,7 +282,7 @@ describe('useFittedColumnWidths', () => {
     await waitFor(() => expect(Object.keys(widthsOf(getByTestId))).toHaveLength(1));
     const before = widthsOf(getByTestId);
 
-    // Новый массив полей (новая ссылка) — эффект пересчитывает, но результат тот же.
+    // Новый массив полей (новая ссылка) — раскладка стабильна.
     rerender(
       <Harness
         fields={[field({ id: 'subject', minWidth: 100, maxWidth: 400 })]}

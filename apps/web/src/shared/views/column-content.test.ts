@@ -1,32 +1,43 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { cellContentWidth, COLUMN_BREATHING, measureColumnContents } from './column-content.js';
+import {
+  cellContentWidth,
+  COLUMN_BREATHING,
+  measureColumnContent,
+  measureColumnContents,
+} from './column-content.js';
 import { uiPx } from '../ui/ui-scale.js';
 
 /**
- * Замер содержимого колонок (#937): общий источник авто-раскладки и
+ * Замер содержимого колонок (#937, #1490): общий источник авто-раскладки и
  * двойного клика по ручке. jsdom не считает layout — ширину содержимого
- * подставляем в `scrollWidth` сами.
+ * подставляем в `scrollWidth` либо в `getBoundingClientRect` (режим браузера).
  */
 
-/** Элемент с заданным scrollWidth (как посчитал бы браузер). */
+/** Элемент с заданным scrollWidth (как посчитал бы браузер в фолбэке). */
 function sized(tag: string, width: number): HTMLElement {
   const element = document.createElement(tag);
   Object.defineProperty(element, 'scrollWidth', { configurable: true, value: width });
   return element;
 }
 
-function cell(field: string, childWidths: number[]): HTMLElement {
+function cell(field: string, childWidths: number[], paddingLeft = 0): HTMLElement {
   const element = document.createElement('span');
   element.dataset.cellField = field;
+  if (paddingLeft > 0) element.style.paddingLeft = `${paddingLeft}px`;
   for (const width of childWidths) element.append(sized('span', width));
   return element;
 }
 
-function header(field: string, childWidths: number[], { resizer = false, sortable = false } = {}) {
+function header(
+  field: string,
+  childWidths: number[],
+  { resizer = false, sortable = false, ariaSort = false, paddingLeft = 0 } = {},
+) {
   const element = document.createElement('span');
   element.dataset.headerField = field;
+  if (paddingLeft > 0) element.style.paddingLeft = `${paddingLeft}px`;
   for (const width of childWidths) element.append(sized('span', width));
   if (resizer) {
     const handle = sized('span', 8);
@@ -34,6 +45,7 @@ function header(field: string, childWidths: number[], { resizer = false, sortabl
     element.append(handle);
   }
   element.tabIndex = sortable ? 0 : -1;
+  if (ariaSort) element.setAttribute('aria-sort', 'ascending');
   return element;
 }
 
@@ -44,8 +56,9 @@ function table(children: HTMLElement[]): HTMLElement {
 }
 
 describe('cellContentWidth', () => {
-  it('суммирует детей ячейки и зазоры между ними', () => {
+  it('суммирует детей ячейки, зазоры и боковой отступ глубины', () => {
     expect(cellContentWidth(cell('a', [100, 50]))).toBe(100 + 50 + uiPx(8));
+    expect(cellContentWidth(cell('a', [100], 48))).toBe(148);
   });
 
   it('лишнее «дыхание» колонки — 24 design-px', () => {
@@ -80,5 +93,67 @@ describe('measureColumnContents', () => {
   it('заголовок без ручки и сортировки — только его текст', () => {
     const container = table([cell('name', [90]), header('name', [70])]);
     expect(measureColumnContents(container)?.name).toBe(90);
+  });
+});
+
+describe('measureColumnContent (#1490)', () => {
+  it('находит ячейки сквозь обёртки строк (TaskList div.relative / DataTable section) и игнорирует <style> хедера', () => {
+    const headerRow = document.createElement('div');
+    headerRow.append(
+      document.createElement('style'),
+      header('title', [320], { resizer: true, sortable: true }),
+      header('stage', [70], { resizer: true, sortable: true }),
+    );
+    const bodyWrapper = document.createElement('div');
+    const row = document.createElement('div');
+    row.setAttribute('role', 'row');
+    row.append(cell('title', [410]), cell('stage', [115]));
+    bodyWrapper.append(row);
+
+    const container = table([headerRow, bodyWrapper]);
+    expect(measureColumnContent(container, 'stage')).toBe(115);
+  });
+
+  it('поддерживает id атрибутных колонок с точкой (cf.<uuid>) и учитывает paddingLeft', () => {
+    const container = table([
+      cell('cf.550e8400-e29b', [140], 24),
+      cell('cf.550e8400-e29b', [90], 48),
+    ]);
+    expect(measureColumnContent(container, 'cf.550e8400-e29b')).toBe(164);
+  });
+
+  it('в режиме браузера (max-content layout) берет getBoundingClientRect и откатывает стили синхронно', () => {
+    const row = document.createElement('div');
+    row.setAttribute('role', 'row');
+    row.style.contentVisibility = 'auto';
+    const dataCell = cell('stage', [50]);
+    dataCell.style.width = '100px';
+    row.append(dataCell);
+
+    const headerEl = header('stage', [40], { resizer: true, sortable: true, ariaSort: true });
+
+    let observedStyleDuringRead = '';
+    vi.spyOn(dataCell, 'getBoundingClientRect').mockImplementation(() => {
+      observedStyleDuringRead = `${dataCell.style.width}|${row.style.contentVisibility}`;
+      return { width: 142 } as DOMRect;
+    });
+    vi.spyOn(headerEl, 'getBoundingClientRect').mockImplementation(
+      () => ({ width: 120 }) as DOMRect,
+    );
+
+    const container = table([headerEl, row]);
+    // dataCell = 142, header = 120 + RESIZER_ROOM (без повторного SORT_ARROW_ROOM, т.к. aria-sort уже активен).
+    const expected = Math.max(142, 120 + uiPx(12));
+    expect(measureColumnContent(container, 'stage')).toBe(expected);
+    expect(observedStyleDuringRead).toBe('max-content|visible');
+    // После замера исходные инлайн-стили полностью восстановлены.
+    expect(dataCell.style.width).toBe('100px');
+    expect(dataCell.style.maxWidth).toBe('');
+    expect(dataCell.style.overflow).toBe('');
+    expect(row.style.contentVisibility).toBe('auto');
+  });
+
+  it('возвращает null, если колонки нет в DOM', () => {
+    expect(measureColumnContent(table([]), 'missing')).toBeNull();
   });
 });

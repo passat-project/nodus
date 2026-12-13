@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 import { uiPx } from '../ui/ui-scale.js';
@@ -6,29 +6,44 @@ import { uiPx } from '../ui/ui-scale.js';
 /**
  * Ручка регулировки ширины колонки (правая грань хедера таблицы), модель
  * AG Grid/Excel: drag меняет только свою колонку в пределах min/max, двойной
- * клик — автоподбор ширины по контенту. Значение пишется в пресет вида и
- * переживает сессии. Без зависимостей: pointer capture + window listeners.
- * Клавиатура (ARIA Window Splitter, аудит #45): ←/→ — шаг 8px, Enter —
- * автоподбор; aria-valuenow — текущая ширина.
+ * клик — автоподбор ширины по контенту. Без зависимостей: window listeners с
+ * гарантированной очисткой при размонтировании. Клавиатура (ARIA Window
+ * Splitter, аудит #45): ←/→ — шаг 8px, Enter — автоподбор; aria-valuenow —
+ * текущая ширина.
  */
 export function ColumnResizer({
   width,
   minWidth,
   maxWidth = uiPx(640),
   onResize,
+  onResizeStart,
+  onResizeEnd,
   onAutoFit,
 }: {
   width: number;
   minWidth: number;
   maxWidth?: number;
   onResize: (width: number) => void;
+  /** Старт перетаскивания мышью: таблица замораживает авто-раскладку на время drag. */
+  onResizeStart?: () => void;
+  /** Завершение перетаскивания: финальная ширина при сдвиге или `null` при клике/отмене. */
+  onResizeEnd?: (width: number | null) => void;
   /** Двойной клик — автоподбор по контенту (Excel). */
   onAutoFit?: () => void;
 }) {
-  const drag = useRef<{ startX: number; startWidth: number } | null>(null);
+  const drag = useRef<{
+    startX: number;
+    startWidth: number;
+    lastWidth: number;
+    moved: boolean;
+  } | null>(null);
+  const cleanupRef = useRef<(() => void) | null>(null);
+
+  // Гарантированная очистка глобальных слушателей и стилей body при размонтировании в drag.
+  useEffect(() => () => cleanupRef.current?.(), []);
 
   const clamp = useCallback(
-    (w: number) => Math.min(maxWidth, Math.max(minWidth, w)),
+    (w: number) => Math.round(Math.min(maxWidth, Math.max(minWidth, w))),
     [maxWidth, minWidth],
   );
 
@@ -36,25 +51,45 @@ export function ColumnResizer({
     (event: React.PointerEvent<HTMLSpanElement>) => {
       event.preventDefault();
       event.stopPropagation();
-      drag.current = { startX: event.clientX, startWidth: width };
+      cleanupRef.current?.();
+      const startWidth = Math.round(width);
+      drag.current = { startX: event.clientX, startWidth, lastWidth: startWidth, moved: false };
+      document.body.style.userSelect = 'none';
+      document.body.style.cursor = 'col-resize';
+      onResizeStart?.();
+
       const onMove = (e: PointerEvent) => {
         if (!drag.current) return;
-        const next = Math.round(drag.current.startWidth + (e.clientX - drag.current.startX));
-        onResize(clamp(next));
+        const next = clamp(drag.current.startWidth + (e.clientX - drag.current.startX));
+        if (next === drag.current.lastWidth) return;
+        drag.current.lastWidth = next;
+        drag.current.moved = true;
+        onResize(next);
       };
-      const onUp = () => {
+
+      const finish = (commit: boolean) => {
+        const state = drag.current;
         drag.current = null;
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         // pointercancel завершает ресайз: иначе drag.current остаётся живым и
         // колонка продолжает тянуться за курсором после отмены жеста.
-        window.removeEventListener('pointercancel', onUp);
+        window.removeEventListener('pointercancel', onCancel);
+        document.body.style.userSelect = '';
+        document.body.style.cursor = '';
+        cleanupRef.current = null;
+        onResizeEnd?.(commit && state?.moved ? state.lastWidth : null);
       };
+
+      const onUp = () => finish(true);
+      const onCancel = () => finish(false);
+
+      cleanupRef.current = () => finish(false);
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
-      window.addEventListener('pointercancel', onUp);
+      window.addEventListener('pointercancel', onCancel);
     },
-    [width, clamp, onResize],
+    [width, clamp, onResize, onResizeStart, onResizeEnd],
   );
 
   return (
@@ -63,8 +98,8 @@ export function ColumnResizer({
       aria-orientation="vertical"
       aria-label={ui.common.resizeColumn}
       aria-valuenow={Math.round(width)}
-      aria-valuemin={minWidth}
-      aria-valuemax={maxWidth}
+      aria-valuemin={Math.round(minWidth)}
+      aria-valuemax={Math.round(maxWidth)}
       tabIndex={0}
       onPointerDown={onPointerDown}
       onDoubleClick={(e) => {

@@ -16,10 +16,9 @@ import { GroupHeaderRow, TotalsRow, useCollapsedGroups } from './data-table-grou
 import { LEADING_COL_W, RowMenu, type RowMenuItem } from './row-menu.js';
 import { bucketRows } from './list-ext/list-grouping.js';
 import { sortRows } from './sort-rows.js';
-import { useAutoFitColumn } from './use-autofit-column.js';
-import { useFittedColumnWidths } from './use-fitted-columns.js';
 import { useInfiniteSentinel } from './use-infinite-sentinel.js';
 import { useRowSelection, type RowSelection } from './use-row-selection.js';
+import { useTableColumnLayout } from './use-table-column-layout.js';
 import { useViewFields, type FieldDef, type ViewField } from './use-view-fields.js';
 import { EdgeHints } from '../ui/board/board-scroller.js';
 import { useBoardEdgeScroll } from '../ui/board/use-board-edge-scroll.js';
@@ -298,38 +297,24 @@ export function DataTable<T>({
   // Бесконечная подгрузка страниц: sentinel у дна контейнера (shared-хук).
   useInfiniteSentinel(containerRef, sentinelRef, { hasNextPage, isFetchingNextPage, onLoadMore });
 
-  // Ширины колонок по содержимому и на всю рабочую зону (#937): после
-  // скрытия/показа колонки остальные подстраиваются под свой текст, а не
-  // держат прежние px-треки. Ручные ширины (ручка, двойной клик) не трогаются.
-  const fittedWidths = useFittedColumnWidths({
+  // Единая раскладка, ручной ресайз без сдвига соседей и Excel-автоподбор (#937, #1490).
+  const { layoutFields, onResizeStart, onResize, onResizeEnd, onAutoFit } = useTableColumnLayout({
     containerRef,
     fields: visibleFields,
     widthSet,
+    setWidth,
     fixedTracksPx: LEADING_COL_W,
     fixedTracksCount: 1,
     hasActions: actions !== undefined,
     hasRows: sortedRows.length > 0,
+    viewKey,
   });
-  /** Поля с подставленной шириной: хедер (ручка ресайза) и строки видят одно
-   *  и то же число, поэтому ручка начинает drag ровно с видимой ширины. */
-  const layoutFields = useMemo(
-    () =>
-      visibleFields.map((field) => {
-        const width = fittedWidths[field.id];
-        return width === undefined || width === field.width ? field : { ...field, width };
-      }),
-    [visibleFields, fittedWidths],
-  );
 
   const gridTemplateColumns = useMemo(() => {
     const tracks = [`${LEADING_COL_W}px`, ...layoutFields.map((f) => `${f.width ?? uiPx(120)}px`)];
     if (actions) tracks.push('auto');
     return tracks.join(' ');
   }, [layoutFields, actions]);
-
-  /** Автоподбор ширины (двойной клик на ручке): shared-хук, сдвиг на
-   *  ведущую колонку (выбор + меню). */
-  const autoFitColumn = useAutoFitColumn(containerRef, 1, setWidth);
 
   if (isLoading) {
     return (
@@ -421,8 +406,10 @@ export function DataTable<T>({
           showSelection={selectable}
           style={{ gridTemplateColumns }}
           onToggleAll={toggleAll}
-          onResize={(fieldId, w) => setWidth(fieldId, w)}
-          onAutoFit={autoFitColumn}
+          onResizeStart={onResizeStart}
+          onResize={onResize}
+          onResizeEnd={onResizeEnd}
+          onAutoFit={onAutoFit}
           onCycleSort={
             serverSorted
               ? (fieldId) => {
