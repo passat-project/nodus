@@ -10,6 +10,7 @@ import {
   clipBar,
   type TimelineBar,
 } from '../../../shared/ui/timeline/timeline-bars.js';
+import { timeToMinutes } from '../../../shared/ui/timeline/timeline-hours.js';
 import type { Timeline } from '../../../shared/ui/timeline/timeline-scale.js';
 
 /** Полоса бронирования на диаграмме Ганта ресурсов. */
@@ -66,6 +67,16 @@ export function minskDateTimeToIso(date: string, time: string): string {
 }
 
 /**
+ * Вычисляет локальную дату окончания полуоткрытого интервала `[startsAt, endsAt)`:
+ * если конец ровно в `00:00` следующего дня, сдвиг `-1 мс` относит его к предыдущему дню.
+ */
+export function bookingEndDateMinsk(startDate: string, endsAt: string | null): string | null {
+  if (endsAt === null) return null;
+  const adjusted = isoToMinskParts(new Date(Date.parse(endsAt) - 1).toISOString());
+  return adjusted.date < startDate ? startDate : adjusted.date;
+}
+
+/**
  * Раскладывает типы, ресурсы и бронирования по группам и дорожкам Ганта (#470):
  * - учитывает `quantity > 1` (дорожки по `slotIndex` либо жадная раскладка `assignLanes`);
  * - для бессрочных выдач (`endsAt === null`) тянет полосу с затухающим краем;
@@ -103,14 +114,8 @@ export function buildResourceTimelineGroups(input: {
       for (const booking of rawBookings) {
         const start = isoToMinskParts(booking.startsAt);
         // Полуоткрытый интервал `[startsAt, endsAt)`: если конец ровно в 00:00 следующего дня, считаем предыдущий день.
-        let endDate: string | null = null;
-        let exactEnd: { date: string; time: string } | null = null;
-        if (booking.endsAt !== null) {
-          const endMs = Date.parse(booking.endsAt);
-          const adjustedEnd = isoToMinskParts(new Date(endMs - 1).toISOString());
-          exactEnd = isoToMinskParts(booking.endsAt);
-          endDate = adjustedEnd.date < start.date ? start.date : adjustedEnd.date;
-        }
+        const endDate = bookingEndDateMinsk(start.date, booking.endsAt);
+        const exactEnd = booking.endsAt !== null ? isoToMinskParts(booking.endsAt) : null;
         const bar = clipBar({ startDate: start.date, endDate }, input.timeline, input.today, {
           extendOpenToWindowEnd: booking.endsAt === null,
         });
@@ -145,7 +150,19 @@ export function buildResourceTimelineGroups(input: {
         return { resource, type, bars, laneCount: Math.max(1, maxLane + 1) };
       }
 
-      const { lanes, laneCount } = assignLanes(clipped.map((item) => item.bar));
+      // В масштабе «День» раскладываем дорожки по минутным интервалам (стык 10:00/10:00 — в одну строку).
+      const laneIntervals =
+        input.timeline.scale === 'day'
+          ? clipped.map((item) => {
+              const startMin = timeToMinutes(item.startTime);
+              const endMin = timeToMinutes(item.endTime ?? '20:00');
+              return {
+                startIndex: startMin,
+                endIndex: Math.max(startMin, endMin - 1),
+              };
+            })
+          : clipped.map((item) => item.bar);
+      const { lanes, laneCount } = assignLanes(laneIntervals);
       const bars: ResourceRowBar[] = clipped.map((item, idx) => ({
         ...item,
         lane: lanes[idx] ?? 0,

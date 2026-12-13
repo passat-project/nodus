@@ -10,6 +10,7 @@ import type {
 } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
+import { customFieldsKeys } from '../custom-fields/queries.js';
 import { calendarKeys } from './calendar-keys.js';
 
 /** Создание типа ресурса (`POST /resources/types`). */
@@ -53,7 +54,7 @@ export function useUpdateResourceType() {
     },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: calendarKeys.typesRoot() });
-      void qc.invalidateQueries({ queryKey: ['custom-fields'] });
+      void qc.invalidateQueries({ queryKey: customFieldsKeys.all });
     },
   });
 }

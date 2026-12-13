@@ -18,20 +18,29 @@ import {
 import { CalendarAccessService, parseResourceTypeForm } from '../calendar-access.service.js';
 import { ResourceTypesRepository } from '../resource-types/resource-types.repository.js';
 import { ResourcesRepository } from '../resources/resources.repository.js';
+import { applyPlannedUpdates } from './booking-batch-update.helper.js';
 import {
   assertRequiredFormSlots,
   bookingConflictException,
   isExclusionViolation,
 } from './booking-conflict.helpers.js';
-import { assertCanManageTargets, buildBookingUpdatedPayload } from './booking-events.helper.js';
+import {
+  assertCanManageTargets,
+  buildBookingUpdatedPayload,
+  resolvePendingApprovalManagers,
+} from './booking-events.helper.js';
 import { BookingPresenterService } from './booking-presenter.service.js';
 import { groupBusyByResource } from './booking-slot-picker.helper.js';
 import {
-  applyPlannedUpdates,
+  collectTargetResourceIds,
   planTargetsSlots,
   resolveUpdateLinkedIntent,
 } from './resource-booking-update.helper.js';
-import { ResourceBookingsRepository, activeChildOf } from './resource-bookings.repository.js';
+import {
+  ResourceBookingsRepository,
+  activeChildOf,
+  type BookingWithRelations,
+} from './resource-bookings.repository.js';
 
 /** Внутренний сигнал конфликта при редактировании брони (для расчёта `conflicts` вне tx). */
 class UpdateConflictSignal extends Error {
@@ -48,7 +57,8 @@ class UpdateConflictSignal extends Error {
 /**
  * Сервис редактирования бронирований и серий (`PATCH /resources/bookings/:id`, #470, Р3/Р4).
  * Поддерживает `scope: 'this' | 'following' | 'all'`, смену/снятие связанного ресурса (`withLinked`),
- * `FOR UPDATE`-блокировку ресурсов и броней, 2-фазный сдвиг серий вперёд и маскировку `409 conflicts`.
+ * сохранение индивидуальных ресурсов серий `any_in_type`, пересчёт `requiresApproval`,
+ * `FOR UPDATE`-блокировку (строго `resources → bookings`), батч-обновление и маскировку `409 conflicts`.
  */
 @Injectable()
 export class ResourceBookingUpdateService {
@@ -93,34 +103,25 @@ export class ResourceBookingUpdateService {
         }
 
         const now = new Date();
-        const preTargets =
-          scope !== 'this' && initial.seriesId
-            ? await this.bookingsRepo.findSeriesTargets(
-                initial.seriesId,
-                initial.id,
-                scope === 'following' ? initial.startsAt : null,
-                now,
-                tx,
-              )
-            : [initial];
-
-        const targetResId = body.resourceId ?? initial.resourceId;
-        const targetRes = await this.resourcesRepo.findById(targetResId, tx);
-        if (!targetRes) throw new DomainException(ErrorCode.NOT_FOUND, 'Ресурс не найден');
-        if (targetRes.typeId !== initial.resource.typeId) {
-          throw new DomainException(
-            ErrorCode.VALIDATION_FAILED,
-            'Нельзя перенести бронирование на ресурс другого типа',
-          );
+        const explicitResourceId = body.resourceId;
+        if (explicitResourceId) {
+          const targetRes = await this.resourcesRepo.findById(explicitResourceId, tx);
+          if (!targetRes) throw new DomainException(ErrorCode.NOT_FOUND, 'Ресурс не найден');
+          if (targetRes.typeId !== initial.resource.typeId) {
+            throw new DomainException(
+              ErrorCode.VALIDATION_FAILED,
+              'Нельзя перенести бронирование на ресурс другого типа',
+            );
+          }
         }
-        const targetType = await this.typesRepo.findById(targetRes.typeId, tx);
+        const targetType = await this.typesRepo.findById(initial.resource.typeId, tx);
         if (!targetType || targetType.archivedAt !== null) {
           throw new DomainException(ErrorCode.NOT_FOUND, 'Тип ресурса не найден или в архиве');
         }
         const targetViewer = this.access.viewerFor(targetType.accessJson, actor);
         if (
-          body.resourceId &&
-          body.resourceId !== initial.resourceId &&
+          explicitResourceId &&
+          explicitResourceId !== initial.resourceId &&
           !targetViewer.canBook &&
           !targetViewer.canManageResources &&
           !actor.canManageAll
@@ -141,27 +142,46 @@ export class ResourceBookingUpdateService {
           tx,
         });
 
-        // 1. Детерминированные FOR UPDATE локи: сперва ресурсы, затем брони (защита от TOCTOU и deadlock).
-        const resLockIds = new Set<string>([targetResId]);
-        const bookingLockIds: string[] = [];
-        for (const item of preTargets) {
-          resLockIds.add(item.resourceId);
-          bookingLockIds.push(item.id);
-          const c = activeChildOf(item);
-          if (c) {
-            resLockIds.add(c.resourceId);
-            bookingLockIds.push(c.id);
-          }
-        }
+        const loadTargets = async (base: BookingWithRelations) =>
+          scope !== 'this' && base.seriesId
+            ? this.bookingsRepo.findSeriesTargets(
+                base.seriesId,
+                base.id,
+                scope === 'following' ? base.startsAt : null,
+                now,
+                tx,
+              )
+            : [base];
+
+        // 1. Детерминированные FOR UPDATE локи строго в порядке `resources → bookings`.
+        // При появлении нового `resourceId` (параллельный PATCH связанного ресурса) добираем лок ресурсов до локов броней.
+        const resLockIds = new Set<string>();
+        if (explicitResourceId) resLockIds.add(explicitResourceId);
         if (linkedIntent.mode === 'set') {
           for (const cid of linkedIntent.candidateIds) resLockIds.add(cid);
         }
-        const lockedRows = await this.resourcesRepo.lockByIdsForUpdate([...resLockIds], tx);
+        let targets = await loadTargets(initial);
+        collectTargetResourceIds(targets, resLockIds);
+
+        let lockedRows = await this.resourcesRepo.lockByIdsForUpdate([...resLockIds], tx);
+        let current = await this.bookingsRepo.findById(id, tx);
+        if (!current) throw new DomainException(ErrorCode.NOT_FOUND, 'Бронирование не найдено');
+        targets = await loadTargets(current);
+        if (collectTargetResourceIds(targets, resLockIds)) {
+          lockedRows = await this.resourcesRepo.lockByIdsForUpdate([...resLockIds], tx);
+        }
         const lockedMap = new Map(lockedRows.map((r) => [r.id, r]));
+
+        const bookingLockIds: string[] = [];
+        for (const item of targets) {
+          bookingLockIds.push(item.id);
+          const c = activeChildOf(item);
+          if (c) bookingLockIds.push(c.id);
+        }
         await this.bookingsRepo.lockBookingsForUpdate(bookingLockIds, tx);
 
-        // 2. Перечитываем состояние ПОСЛЕ захвата локов (защита от гонок с cancel/archive/maintenance).
-        const current = await this.bookingsRepo.findById(id, tx);
+        // 2. Финальное чтение состояния ПОСЛЕ захвата всех локов (защита от гонок с cancel/archive).
+        current = await this.bookingsRepo.findById(id, tx);
         if (!current) throw new DomainException(ErrorCode.NOT_FOUND, 'Бронирование не найдено');
         if (current.status !== 'pending' && current.status !== 'confirmed') {
           throw new DomainException(
@@ -169,25 +189,16 @@ export class ResourceBookingUpdateService {
             'Нельзя редактировать завершённое или отменённое бронирование',
           );
         }
-        const targets =
-          scope !== 'this' && current.seriesId
-            ? await this.bookingsRepo.findSeriesTargets(
-                current.seriesId,
-                current.id,
-                scope === 'following' ? current.startsAt : null,
-                now,
-                tx,
-              )
-            : [current];
+        targets = await loadTargets(current);
 
-        // 3. Проверяем права на КАЖДОЕ вхождение серии (при `any_in_type` ресурсы/владельцы могут различаться).
+        // 3. Проверяем права на КАЖДОЕ вхождение серии (без права владельца связанного ресурса).
         assertCanManageTargets(targets, actor, this.access, 'Нет прав на правку брони');
 
         let preparedCf: Record<string, CustomFieldValue> | undefined;
         if (body.customFields !== undefined) {
           const { next } = await this.cfRegistry.prepareUpdate(
             {
-              target: { kind: 'resource_type', id: targetRes.typeId },
+              target: { kind: 'resource_type', id: targetType.id },
               current: (current.customFields ?? {}) as Record<string, CustomFieldValue>,
               patch: body.customFields,
               actor: user,
@@ -226,8 +237,11 @@ export class ResourceBookingUpdateService {
           current,
           body,
           scope,
-          targetResId,
-          allowOpenEnded: targetType.allowOpenEnded,
+          explicitResourceId,
+          targetType,
+          targetViewer,
+          actor,
+          access: this.access,
           linkedIntent,
           lockedMap,
           busyByRes,
@@ -250,16 +264,34 @@ export class ResourceBookingUpdateService {
           bookingsRepo: this.bookingsRepo,
           tx,
           planned,
-          targetResId,
           body,
           preparedCf,
         });
 
         const fresh = (await this.bookingsRepo.findById(current.id, tx))!;
+        const firstPendingPlan = planned.find((p) => p.resetDecision) ?? null;
+        const approvalRequested = firstPendingPlan !== null;
+        let approvalManagers: string[] | undefined;
+        if (firstPendingPlan) {
+          const pendingTarget =
+            fresh.status === 'pending'
+              ? fresh
+              : ((await this.bookingsRepo.findById(firstPendingPlan.item.id, tx)) ?? fresh);
+          approvalManagers = await resolvePendingApprovalManagers({
+            first: pendingTarget,
+            type: targetType,
+            linkedType: linkedIntent.linkedType,
+            access: this.access,
+            tx,
+          });
+        }
         await this.events.emit(
           tx,
           RESOURCE_EVENTS.BOOKING_UPDATED,
-          buildBookingUpdatedPayload(fresh, targets.length),
+          buildBookingUpdatedPayload(fresh, targets.length, {
+            approvalRequested,
+            approvalManagerUserIds: approvalManagers,
+          }),
           { actorId: user.id, aggregateType: 'resource_booking', aggregateId: fresh.id },
         );
         return fresh;

@@ -192,16 +192,30 @@ export class ResourcesMockStore {
     return checkMockAvailability(this.state, actor, input);
   }
 
-  /** Список бронирований за период `[from, to]`. */
+  /** Список бронирований за период `[from, to]` с фильтрами типа, ресурса, держателя и ответственного. */
   listBookings(
     actor: MockActor,
     from: string,
     to: string,
     includeCancelled = false,
+    filter?: {
+      typeId?: string;
+      resourceId?: string;
+      holderUserId?: string;
+      ownerUserId?: string;
+    },
   ): ResourceBooking[] {
+    const resourceMap = new Map(this.state.resources.map((r) => [r.id, r]));
     return this.state.bookings
       .filter((b) => includeCancelled || (b.status !== 'cancelled' && b.status !== 'rejected'))
       .filter((b) => intervalsOverlap(b.startsAt, b.endsAt, from, to))
+      .filter((b) => !filter?.typeId || b.resourceTypeId === filter.typeId)
+      .filter((b) => !filter?.resourceId || b.resourceId === filter.resourceId)
+      .filter((b) => !filter?.holderUserId || b.holderUserId === filter.holderUserId)
+      .filter((b) => {
+        if (!filter?.ownerUserId) return true;
+        return resourceMap.get(b.resourceId)?.ownerUserId === filter.ownerUserId;
+      })
       .map((b) => presentMockBooking(this.state, b, actor));
   }
 

@@ -117,6 +117,12 @@ export class ResourceBookingsService {
     const withLinked = Boolean(body.withLinked);
     const conflictPolicy = body.conflictPolicy ?? 'fail';
     const occurrences = expandBookingOccurrences(body);
+    if (occurrences.length === 0) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_FAILED,
+        'Правило повторения не даёт ни одного вхождения в заданном периоде',
+      );
+    }
 
     const conflictRef: {
       current: {

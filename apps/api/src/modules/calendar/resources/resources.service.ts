@@ -177,7 +177,10 @@ export class ResourcesService {
             );
           }
           // Прошлые завершившиеся брони (`endsAt <= now`), пересекающие длинные/бессрочные
-          // текущие выдачи, выводим на слоты `>= body.quantity`, чтобы не нарушить `EXCLUDE USING gist`.
+          // текущие выдачи, выводим на слоты выше текущего максимума (`maxSlot + 1`),
+          // чтобы не столкнуться ни с активными, ни с более ранними прошлыми бронями в `EXCLUDE USING gist`.
+          const maxSlot = await this.repo.findMaxActiveSlotIndex(id, tx);
+          const pastOffset = Math.max(maxSlot + 1, body.quantity);
           const pastAssignments: Array<{ id: string; slotIndex: number }> = [];
           if (activeFuture.length > 0) {
             const minFutureStart = activeFuture[0]!.startsAt;
@@ -189,11 +192,11 @@ export class ResourcesService {
             );
             for (const past of pastOverlapping) {
               if (past.slotIndex < body.quantity) {
-                pastAssignments.push({ id: past.id, slotIndex: body.quantity + past.slotIndex });
+                pastAssignments.push({ id: past.id, slotIndex: pastOffset + past.slotIndex });
               }
             }
           }
-          await this.repo.applySlotRepack([...pastAssignments, ...assignments], tx);
+          await this.repo.applySlotRepack([...pastAssignments, ...assignments], tx, maxSlot);
         }
       }
 

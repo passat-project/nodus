@@ -66,6 +66,7 @@ describe('ResourceBookingActionsService', () => {
     viewerFor: vi.fn(),
     canDecide: vi.fn(),
     canSeeDetails: vi.fn(),
+    canManageBooking: vi.fn(),
   };
   const presenter = { presentOne: vi.fn() };
   const txObj = { tag: 'tx' };
@@ -87,6 +88,7 @@ describe('ResourceBookingActionsService', () => {
     access.viewerFor.mockReturnValue({ canBook: true, canManageResources: true });
     access.canDecide.mockReturnValue(true);
     access.canSeeDetails.mockReturnValue(true);
+    access.canManageBooking.mockReturnValue(true);
     bookingsRepo.lockBookingsForUpdate.mockResolvedValue([]);
     bookingsRepo.updateBookingLight.mockResolvedValue(undefined);
     resourcesRepo.cancelBookingsWithChildren.mockResolvedValue(1);
@@ -141,15 +143,26 @@ describe('ResourceBookingActionsService', () => {
     );
   });
 
-  it('returnBooking возвращает активную бронь или бросает 403/409 для будущей', async () => {
+  it('returnBooking возвращает активную бронь или бросает 403/409 для будущей и завершившейся', async () => {
     bookingsRepo.findById.mockResolvedValue(makeBooking());
-    access.canSeeDetails.mockReturnValueOnce(false);
+    access.canManageBooking.mockReturnValueOnce(false);
     await expect(service.returnBooking(makeUser(), BOOKING_ID)).rejects.toMatchObject({
       code: ErrorCode.FORBIDDEN,
     });
 
     bookingsRepo.findById.mockResolvedValue(
       makeBooking({ startsAt: new Date(Date.now() + 600_000) }),
+    );
+    await expect(service.returnBooking(makeUser(), BOOKING_ID)).rejects.toMatchObject({
+      code: ErrorCode.RESOURCE_BOOKING_INVALID_STATE,
+    });
+
+    // Уже завершившаяся срочная бронь не может быть «возвращена» задним числом с растягиванием endsAt до now.
+    bookingsRepo.findById.mockResolvedValue(
+      makeBooking({
+        startsAt: new Date(Date.now() - 7_200_000),
+        endsAt: new Date(Date.now() - 3_600_000),
+      }),
     );
     await expect(service.returnBooking(makeUser(), BOOKING_ID)).rejects.toMatchObject({
       code: ErrorCode.RESOURCE_BOOKING_INVALID_STATE,
@@ -185,7 +198,7 @@ describe('ResourceBookingActionsService', () => {
     });
 
     bookingsRepo.findById.mockResolvedValue(makeBooking());
-    access.canSeeDetails.mockReturnValueOnce(false);
+    access.canManageBooking.mockReturnValueOnce(false);
     await expect(service.cancel(makeUser(), BOOKING_ID, {})).rejects.toMatchObject({
       code: ErrorCode.FORBIDDEN,
     });

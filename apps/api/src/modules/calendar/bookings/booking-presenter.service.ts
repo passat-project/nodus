@@ -68,20 +68,24 @@ export class BookingPresenterService {
       const viewer = this.access.viewerFor(row.resource.type.accessJson, resolvedActor);
       const activeChild = activeChildOf(row);
       const displayChild = activeChild ?? row.linkedChildBookings[0] ?? null;
-      const canSee = this.access.canSeeDetails({
+      const canSee = this.access.canSeeRowDetails({
+        actor: resolvedActor,
+        row,
+        activeChildOwnerId: activeChild?.resource.ownerUserId ?? null,
+      });
+      const canManage = this.access.canManageBooking({
         actor: resolvedActor,
         viewer,
         holderUserId: row.holderUserId,
         createdById: row.createdById,
         resourceOwnerId: row.resource.ownerUserId,
-        linkedResourceOwnerId: activeChild?.resource.ownerUserId ?? null,
       });
       const detailsHidden = row.hideDetails && !canSee;
       const rawCf = (row.customFields ?? {}) as Record<string, CustomFieldValue>;
       if (!detailsHidden && Object.keys(rawCf).length > 0) {
         visibleCfValues.push(rawCf);
       }
-      return { viewer, activeChild, displayChild, canSee, detailsHidden, rawCf };
+      return { viewer, activeChild, displayChild, canManage, detailsHidden, rawCf };
     });
 
     const allRefs: CustomFieldRef[] =
@@ -90,11 +94,12 @@ export class BookingPresenterService {
     const nowMs = Date.now();
 
     return rows.map((row, index) => {
-      const { viewer, activeChild, displayChild, canSee, detailsHidden, rawCf } =
+      const { viewer, activeChild, displayChild, canManage, detailsHidden, rawCf } =
         rowVisibility[index]!;
       const isChild = row.linkedParentBookingId !== null;
       const isActive = row.status === 'pending' || row.status === 'confirmed';
       const started = row.startsAt.getTime() <= nowMs;
+      const notEnded = row.endsAt === null || row.endsAt.getTime() > nowMs;
       const linkedViewer = activeChild
         ? this.access.viewerFor(activeChild.resource.type.accessJson, resolvedActor)
         : null;
@@ -166,10 +171,10 @@ export class BookingPresenterService {
         createdAt: row.createdAt.toISOString(),
         updatedAt: row.updatedAt.toISOString(),
         permissions: {
-          canEdit: !isChild && isActive && canSee,
-          canCancel: !isChild && isActive && canSee,
+          canEdit: !isChild && isActive && canManage,
+          canCancel: !isChild && isActive && canManage,
           canDecide,
-          canReturn: !isChild && row.status === 'confirmed' && started && canSee,
+          canReturn: !isChild && row.status === 'confirmed' && started && notEnded && canManage,
         },
       };
     });
@@ -215,14 +220,7 @@ export class BookingPresenterService {
     const holderMap = new Map(holderRefs.map((u) => [u.id, u.displayName]));
 
     const conflicts: ResourceBookingConflict[] = overlapping.map((item) => {
-      const viewer = this.access.viewerFor(item.resource.type.accessJson, input.actor);
-      const canSee = this.access.canSeeDetails({
-        actor: input.actor,
-        viewer,
-        holderUserId: item.holderUserId,
-        createdById: item.createdById,
-        resourceOwnerId: item.resource.ownerUserId,
-      });
+      const canSee = this.access.canSeeRowDetails({ actor: input.actor, row: item });
       const detailsHidden = item.hideDetails && !canSee;
       return {
         bookingId: item.id,

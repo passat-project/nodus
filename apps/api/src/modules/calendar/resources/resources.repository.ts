@@ -193,21 +193,34 @@ export class ResourcesRepository {
     });
   }
 
+  /** Максимальный занятый `slot_index` среди активных (`pending`/`confirmed`) броней ресурса. */
+  async findMaxActiveSlotIndex(resourceId: string, tx: TransactionClient): Promise<number> {
+    const rows = await tx.$queryRaw<Array<{ max_slot: number }>>`
+      SELECT COALESCE(MAX("slot_index"), -1)::int AS max_slot
+        FROM "resource_bookings"
+       WHERE "resource_id" = ${resourceId}::uuid
+         AND "status" IN ('pending', 'confirmed')
+    `;
+    return rows[0]?.max_slot ?? -1;
+  }
+
   /**
    * Двухфазная батчевая переупаковка `slot_index` без временного нарушения `EXCLUDE USING gist` (Р3):
-   * 1) сдвигаем все переназначаемые слоты на `+1000` одним запросом;
+   * 1) сдвигаем все переназначаемые слоты выше `maxExistingSlot` и целевых слотов одним запросом;
    * 2) выставляем целевые индексы одним батчевым `UPDATE ... FROM unnest(...)`.
    */
   async applySlotRepack(
     assignments: ReadonlyArray<{ id: string; slotIndex: number }>,
     tx: TransactionClient,
+    maxExistingSlot = 0,
   ): Promise<void> {
     if (assignments.length === 0) return;
     const ids = assignments.map((a) => a.id);
     const slots = assignments.map((a) => a.slotIndex);
+    const shiftBase = Math.max(maxExistingSlot, ...slots, 0) + 100;
     await tx.$executeRaw`
       UPDATE "resource_bookings"
-         SET "slot_index" = "slot_index" + 1000
+         SET "slot_index" = ("slot_index" + ${shiftBase})::smallint
        WHERE "id" = ANY(${ids}::uuid[])
     `;
     await tx.$executeRaw`

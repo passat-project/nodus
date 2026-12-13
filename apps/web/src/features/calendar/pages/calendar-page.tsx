@@ -33,6 +33,7 @@ import { ResourcesGantt } from '../components/gantt/resources-gantt.js';
 import { ResourcesListView } from '../components/gantt/resources-list-view.js';
 import { ResourcesToolbar } from '../components/gantt/resources-toolbar.js';
 import {
+  bookingEndDateMinsk,
   buildResourceTimelineGroups,
   isoToMinskParts,
   minskDateTimeToIso,
@@ -176,14 +177,32 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
           endTime: nextTime.endTime,
         };
       } else {
+        const currentVisualEnd =
+          bookingEndDateMinsk(startParts.date, found.endsAt) ?? endParts.date;
         const nextDates = applyDrag(
-          { startDate: startParts.date, endDate: endParts.date },
+          { startDate: startParts.date, endDate: currentVisualEnd },
           edge,
           delta,
         );
+        const endDateShiftDays = Math.round(
+          (Date.parse(`${nextDates.endDate ?? nextDates.startDate}T00:00:00Z`) -
+            Date.parse(`${currentVisualEnd}T00:00:00Z`)) /
+            86_400_000,
+        );
+        const shiftedEndMs = Date.parse(found.endsAt) + endDateShiftDays * 86_400_000;
         nextStartsIso = minskDateTimeToIso(nextDates.startDate, startParts.time);
-        nextEndsIso = minskDateTimeToIso(nextDates.endDate ?? nextDates.startDate, endParts.time);
-        nextPeriod = nextDates;
+        nextEndsIso = new Date(shiftedEndMs).toISOString();
+        nextPeriod = {
+          startDate: nextDates.startDate,
+          endDate: bookingEndDateMinsk(nextDates.startDate, nextEndsIso) ?? nextDates.startDate,
+        };
+      }
+
+      if (
+        Date.parse(nextEndsIso) <= Date.parse(nextStartsIso) ||
+        (nextStartsIso === found.startsAt && nextEndsIso === found.endsAt)
+      ) {
+        return null;
       }
 
       updateBooking.mutate(

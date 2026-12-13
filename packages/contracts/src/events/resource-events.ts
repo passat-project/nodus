@@ -62,8 +62,10 @@ export const resourceBookingEventPayloadSchema = z
     createdById: z.uuid(),
     resourceOwnerId: z.uuid().nullable().optional(),
     linkedResourceOwnerId: z.uuid().nullable().optional(),
-    /** Получатели из `access.manageResources` типа на случай отсутствия `ownerUserId`. */
+    /** Получатели согласования, вычисленные модулем `calendar` по контурам с `requiresApproval`. */
     approvalManagerUserIds: z.array(z.uuid()).optional(),
+    /** Признак повторного перевода в `pending` при `PATCH` (требует уведомления согласующим). */
+    approvalRequested: z.boolean().optional(),
     title: z.string().nullable().optional(),
     startsAt: z.iso.datetime(),
     endsAt: z.iso.datetime().nullable(),

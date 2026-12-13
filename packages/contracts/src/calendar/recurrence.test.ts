@@ -5,6 +5,10 @@ import {
   expandRecurrence,
   recurrenceRuleSchema,
 } from './recurrence.js';
+import {
+  createResourceBookingBodySchema,
+  updateResourceBookingBodySchema,
+} from './resource-booking.schemas.js';
 
 describe('recurrence: чистый экспандер повторений (Europe/Minsk)', () => {
   it('разворачивает weekly по вторникам и сохраняет локальное время 09:30 в Europe/Minsk', () => {
@@ -79,5 +83,35 @@ describe('recurrence: чистый экспандер повторений (Euro
       '2026-12-28',
       '2026-12-30',
     ]);
+  });
+
+  it('схемы бронирования отклоняют > 50 ключей customFields и recurrence.until < startsAt', () => {
+    const tooMany: Record<string, string> = {};
+    for (let i = 0; i < 51; i += 1) {
+      const hex = i.toString(16).padStart(12, '0');
+      tooMany[`00000000-0000-4000-8000-${hex}`] = 'v';
+    }
+    const createTooMany = createResourceBookingBodySchema.safeParse({
+      selection: { mode: 'resource', resourceId: '00000000-0000-4000-8000-000000000001' },
+      startsAt: '2026-12-20T09:00:00.000Z',
+      endsAt: '2026-12-20T10:00:00.000Z',
+      title: 'Тест',
+      customFields: tooMany,
+    });
+    expect(createTooMany.success).toBe(false);
+
+    const patchTooMany = updateResourceBookingBodySchema.safeParse({
+      customFields: Object.fromEntries(Object.keys(tooMany).map((k) => [k, null])),
+    });
+    expect(patchTooMany.success).toBe(false);
+
+    const badUntil = createResourceBookingBodySchema.safeParse({
+      selection: { mode: 'resource', resourceId: '00000000-0000-4000-8000-000000000001' },
+      startsAt: '2026-12-20T09:00:00.000Z',
+      endsAt: '2026-12-20T10:00:00.000Z',
+      title: 'Тест',
+      recurrence: { frequency: 'daily', interval: 1, until: '2026-12-19T00:00:00.000Z' },
+    });
+    expect(badUntil.success).toBe(false);
   });
 });

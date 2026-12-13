@@ -70,12 +70,20 @@ describe('ResourceBookingUpdateService', () => {
     findBusyInRange: vi.fn(),
     lockBookingsForUpdate: vi.fn(),
     shiftSlotsTemporarily: vi.fn(),
-    updateBookingLight: vi.fn(),
+    batchUpdateBookings: vi.fn(),
+    cancelManyByIds: vi.fn(),
     createManyBookings: vi.fn(),
   };
   const resourcesRepo = { findById: vi.fn(), findAll: vi.fn(), lockByIdsForUpdate: vi.fn() };
   const typesRepo = { findById: vi.fn() };
-  const access = { resolveActor: vi.fn(), viewerFor: vi.fn(), canSeeDetails: vi.fn() };
+  const access = {
+    resolveActor: vi.fn(),
+    viewerFor: vi.fn(),
+    canManageBooking: vi.fn(),
+    canDecide: vi.fn(),
+    filterActiveUserIds: vi.fn(),
+    resolveApprovalManagerUserIds: vi.fn(),
+  };
   const presenter = { presentOne: vi.fn(), buildConflictReport: vi.fn() };
   const txObj = {};
   const txRunner = {
@@ -95,12 +103,16 @@ describe('ResourceBookingUpdateService', () => {
       canManageAll: false,
     });
     access.viewerFor.mockReturnValue({ canBook: true, canManageResources: false });
-    access.canSeeDetails.mockReturnValue(true);
+    access.canManageBooking.mockReturnValue(true);
+    access.canDecide.mockReturnValue(false);
+    access.filterActiveUserIds.mockResolvedValue([]);
+    access.resolveApprovalManagerUserIds.mockResolvedValue([]);
     resourcesRepo.findById.mockResolvedValue({ id: RES_1, typeId: TYPE_ID, status: 'available' });
     resourcesRepo.findAll.mockResolvedValue([]);
     typesRepo.findById.mockResolvedValue({
       id: TYPE_ID,
       allowOpenEnded: false,
+      requiresApproval: false,
       accessJson: DEFAULT_RESOURCE_TYPE_ACCESS,
       formJson: { fields: [] },
       linkedResourceTypeId: null,
@@ -108,13 +120,14 @@ describe('ResourceBookingUpdateService', () => {
       archivedAt: null,
     });
     resourcesRepo.lockByIdsForUpdate.mockResolvedValue([
-      { id: RES_1, quantity: 1, status: 'available' },
-      { id: RES_2, quantity: 1, status: 'available' },
+      { id: RES_1, quantity: 1, status: 'available', owner_user_id: null },
+      { id: RES_2, quantity: 1, status: 'available', owner_user_id: null },
     ]);
     bookingsRepo.lockBookingsForUpdate.mockResolvedValue([]);
     bookingsRepo.shiftSlotsTemporarily.mockResolvedValue(undefined);
     bookingsRepo.findBusyInRange.mockResolvedValue([]);
-    bookingsRepo.updateBookingLight.mockResolvedValue(undefined);
+    bookingsRepo.batchUpdateBookings.mockResolvedValue(undefined);
+    bookingsRepo.cancelManyByIds.mockResolvedValue(undefined);
     bookingsRepo.createManyBookings.mockResolvedValue(undefined);
     cfRegistry.prepareUpdate.mockResolvedValue({ next: { k: 'v' } });
     presenter.presentOne.mockImplementation(async (row: { id: string }) => ({ id: row.id }));
@@ -164,13 +177,13 @@ describe('ResourceBookingUpdateService', () => {
       code: ErrorCode.VALIDATION_FAILED,
     });
 
-    access.canSeeDetails.mockReturnValueOnce(false);
+    access.canManageBooking.mockReturnValueOnce(false);
     await expect(service.update(makeUser(), BOOKING_ID, {})).rejects.toMatchObject({
       code: ErrorCode.FORBIDDEN,
     });
 
     resourcesRepo.lockByIdsForUpdate.mockResolvedValueOnce([
-      { id: RES_1, quantity: 1, status: 'maintenance' },
+      { id: RES_1, quantity: 1, status: 'maintenance', owner_user_id: null },
     ]);
     await expect(service.update(makeUser(), BOOKING_ID, {})).rejects.toMatchObject({
       code: ErrorCode.RESOURCE_UNAVAILABLE,
@@ -206,8 +219,8 @@ describe('ResourceBookingUpdateService', () => {
       customFields: { k: 'v' },
     });
     expect(res).toEqual({ id: BOOKING_ID });
-    expect(bookingsRepo.findSeriesTargets).toHaveBeenCalledTimes(2);
-    expect(bookingsRepo.updateBookingLight).toHaveBeenCalledTimes(2);
+    expect(bookingsRepo.findSeriesTargets).toHaveBeenCalledTimes(3);
+    expect(bookingsRepo.batchUpdateBookings).toHaveBeenCalledTimes(2);
     expect(cfRegistry.prepareUpdate).toHaveBeenCalledTimes(1);
     expect(events.emit).toHaveBeenCalledWith(
       txObj,
@@ -241,11 +254,7 @@ describe('ResourceBookingUpdateService', () => {
     });
 
     await service.update(makeUser(), BOOKING_ID, { withLinked: false });
-    expect(bookingsRepo.updateBookingLight).toHaveBeenCalledWith(
-      CHILD_ID,
-      { status: 'cancelled' },
-      txObj,
-    );
+    expect(bookingsRepo.cancelManyByIds).toHaveBeenCalledWith([CHILD_ID], txObj);
   });
 
   it('update обрабатывает конфликт слота, 23P01 и неверный интервал', async () => {
@@ -285,7 +294,7 @@ describe('ResourceBookingUpdateService', () => {
       code: ErrorCode.RESOURCE_BOOKING_CONFLICT,
     });
 
-    bookingsRepo.updateBookingLight.mockRejectedValueOnce({ code: '23P01' });
+    bookingsRepo.batchUpdateBookings.mockRejectedValueOnce({ code: '23P01' });
     await expect(service.update(makeUser(), BOOKING_ID, { title: 'Х' })).rejects.toMatchObject({
       code: ErrorCode.RESOURCE_BOOKING_CONFLICT,
     });

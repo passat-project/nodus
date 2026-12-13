@@ -1,7 +1,11 @@
 import { z } from 'zod';
 
 import { customFieldRefSchema } from '../custom-fields/custom-field-refs.js';
-import { customFieldValueSchema } from '../custom-fields/custom-field-values.js';
+import {
+  customFieldValueSchema,
+  customFieldValuesInputSchema,
+  customFieldValuesPatchSchema,
+} from '../custom-fields/custom-field-values.js';
 import { userRefSchema } from '../directory/user-ref.schema.js';
 import { recurrenceRuleSchema } from './recurrence.js';
 
@@ -169,7 +173,7 @@ export const createResourceBookingBodySchema = z
     title: z.string().trim().min(1).max(RESOURCE_BOOKING_LIMITS.titleMax),
     comment: z.string().trim().max(RESOURCE_BOOKING_LIMITS.commentMax).nullable().optional(),
     hideDetails: z.boolean().optional(),
-    customFields: z.record(z.uuid(), customFieldValueSchema).optional(),
+    customFields: customFieldValuesInputSchema.optional(),
     recurrence: recurrenceRuleSchema.nullable().optional(),
     conflictPolicy: z.enum(['fail', 'skip']).optional(),
   })
@@ -187,6 +191,13 @@ export const createResourceBookingBodySchema = z
         code: 'custom',
         path: ['recurrence'],
         message: 'Бессрочную выдачу нельзя сделать повторяющейся',
+      });
+    }
+    if (body.recurrence?.until && Date.parse(body.recurrence.until) < Date.parse(body.startsAt)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['recurrence', 'until'],
+        message: 'Дата окончания повторения не может быть раньше начала бронирования',
       });
     }
   });
@@ -214,7 +225,7 @@ export const updateResourceBookingBodySchema = z
     title: z.string().trim().min(1).max(RESOURCE_BOOKING_LIMITS.titleMax).optional(),
     comment: z.string().trim().max(RESOURCE_BOOKING_LIMITS.commentMax).nullable().optional(),
     hideDetails: z.boolean().optional(),
-    customFields: z.record(z.uuid(), customFieldValueSchema.nullable()).optional(),
+    customFields: customFieldValuesPatchSchema.optional(),
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0, { message: 'empty update' });

@@ -146,26 +146,33 @@ export class ResourceBookingActionsService {
       }
       const viewer = this.access.viewerFor(current.resource.type.accessJson, actor);
       const child = activeChildOf(current);
-      const canReturn = this.access.canSeeDetails({
+      const canReturn = this.access.canManageBooking({
         actor,
         viewer,
         holderUserId: current.holderUserId,
         createdById: current.createdById,
         resourceOwnerId: current.resource.ownerUserId,
-        linkedResourceOwnerId: child?.resource.ownerUserId ?? null,
       });
       if (!canReturn) throw new DomainException(ErrorCode.FORBIDDEN, 'Нет прав на возврат ресурса');
 
       const now = new Date();
-      if (current.status !== 'confirmed' || current.startsAt.getTime() > now.getTime()) {
+      if (
+        current.status !== 'confirmed' ||
+        current.startsAt.getTime() > now.getTime() ||
+        (current.endsAt !== null && current.endsAt.getTime() <= now.getTime())
+      ) {
         throw new DomainException(
           ErrorCode.RESOURCE_BOOKING_INVALID_STATE,
-          'Вернуть можно только начавшееся подтверждённое бронирование',
+          'Вернуть можно только активное начавшееся бронирование',
         );
       }
 
       const minEnd = new Date(current.startsAt.getTime() + 60_000);
-      const closedEnd = now > minEnd ? now : minEnd;
+      const rawEnd = now > minEnd ? now : minEnd;
+      const closedEnd =
+        current.endsAt !== null && rawEnd.getTime() > current.endsAt.getTime()
+          ? current.endsAt
+          : rawEnd;
       await this.bookingsRepo.updateBookingLight(
         current.id,
         { status: 'returned', endsAt: closedEnd, returnedAt: now, returnedById: user.id },

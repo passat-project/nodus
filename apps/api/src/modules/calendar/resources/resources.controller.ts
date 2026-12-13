@@ -76,6 +76,7 @@ export class ResourcesController {
 
   @Patch(':id')
   @Audit({ action: 'resource.update', entity: 'resource' })
+  @ApiIdempotencyKey()
   @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
   @ApiOperation({ summary: 'Редактировать паспорт ресурса (вкл. переупаковку пула quantity)' })
   @ApiOkResponse({ standardSchema: resourceSchema })
@@ -91,6 +92,7 @@ export class ResourcesController {
   @Post(':id/archive')
   @HttpCode(200)
   @Audit({ action: 'resource.archive', entity: 'resource' })
+  @ApiIdempotencyKey()
   @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
   @ApiOperation({ summary: 'Архивировать ресурс (с опциональной отменой активных/будущих броней)' })
   @ApiOkResponse({ standardSchema: resourceSchema })

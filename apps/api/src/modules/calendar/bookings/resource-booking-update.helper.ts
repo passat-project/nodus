@@ -1,40 +1,76 @@
-import { randomUUID } from 'node:crypto';
 import {
   ErrorCode,
-  type CustomFieldValue,
   type ResourceAccessActor,
+  type ResourceTypeViewerAccess,
   type UpdateResourceBookingBody,
 } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
-import type { Prisma } from '../../../generated/prisma/client.js';
 import type { CalendarAccessService } from '../calendar-access.service.js';
 import type { ResourceTypesRepository } from '../resource-types/resource-types.repository.js';
 import type { LockedResourceRow, ResourcesRepository } from '../resources/resources.repository.js';
 import { findFirstFreeSlot } from './booking-conflict.helpers.js';
+import { resolveInitialBookingStatus } from './booking-events.helper.js';
 import {
   recordBusySlot,
   usedSlotsForInterval,
   type BusyInterval,
 } from './booking-slot-picker.helper.js';
-import {
-  activeChildOf,
-  type BookingWithRelations,
-  type ResourceBookingsRepository,
-} from './resource-bookings.repository.js';
+import { activeChildOf, type BookingWithRelations } from './resource-bookings.repository.js';
+
+/** Добавляет в `resLockIds` ресурсы всех `rows` и их активных дочерних броней; возвращает true, если добавились новые. */
+export function collectTargetResourceIds(
+  rows: readonly BookingWithRelations[],
+  resLockIds: Set<string>,
+): boolean {
+  let added = false;
+  for (const item of rows) {
+    if (!resLockIds.has(item.resourceId)) {
+      resLockIds.add(item.resourceId);
+      added = true;
+    }
+    const c = activeChildOf(item);
+    if (c && !resLockIds.has(c.resourceId)) {
+      resLockIds.add(c.resourceId);
+      added = true;
+    }
+  }
+  return added;
+}
+
+/** Минимальные метаданные связанного типа для пересчёта `requiresApproval` при `PATCH`. */
+export interface LinkedTypeMeta {
+  id: string;
+  requiresApproval: boolean;
+  accessJson: unknown;
+}
 
 /** Намерение по связанному ресурсу при `PATCH /resources/bookings/:id`. */
 export type UpdateLinkedIntent =
-  { mode: 'keep' } | { mode: 'remove' } | { mode: 'set'; candidateIds: string[] };
+  | {
+      mode: 'keep';
+      linkedType: LinkedTypeMeta | null;
+      linkedViewer: ResourceTypeViewerAccess | null;
+    }
+  | { mode: 'remove'; linkedType: null; linkedViewer: null }
+  | {
+      mode: 'set';
+      candidateIds: string[];
+      linkedType: LinkedTypeMeta;
+      linkedViewer: ResourceTypeViewerAccess;
+    };
 
-/** План обновления одного вхождения серии в памяти до записи в БД. */
+/** План обновления одного вхождения серии в памяти до батчевой записи в БД. */
 export interface PlannedBookingUpdate {
   item: BookingWithRelations;
   activeChild: ReturnType<typeof activeChildOf>;
+  resourceId: string;
   nextStart: Date;
   nextEnd: Date | null;
   primarySlot: number;
+  nextStatus: 'pending' | 'confirmed';
+  resetDecision: boolean;
   linkedAction:
     | { kind: 'none' }
     | { kind: 'cancel'; childId: string }
@@ -42,7 +78,7 @@ export interface PlannedBookingUpdate {
     | { kind: 'create'; resourceId: string; slot: number };
 }
 
-/** Определяет намерение по связанному ресурсу и валидирует права на связанный тип. */
+/** Определяет намерение по связанному ресурсу, права и метаданные связанного типа. */
 export async function resolveUpdateLinkedIntent(input: {
   body: UpdateResourceBookingBody;
   targetType: { linkedResourceTypeId: string | null; linkedResourceOptional: boolean };
@@ -54,7 +90,15 @@ export async function resolveUpdateLinkedIntent(input: {
 }): Promise<UpdateLinkedIntent> {
   const { body, targetType, actor, access, typesRepo, resourcesRepo, tx } = input;
   if (body.withLinked === undefined && body.linkedResourceId === undefined) {
-    return { mode: 'keep' };
+    if (!targetType.linkedResourceTypeId) {
+      return { mode: 'keep', linkedType: null, linkedViewer: null };
+    }
+    const existingLinked = await typesRepo.findById(targetType.linkedResourceTypeId, tx);
+    return {
+      mode: 'keep',
+      linkedType: existingLinked,
+      linkedViewer: existingLinked ? access.viewerFor(existingLinked.accessJson, actor) : null,
+    };
   }
   if (body.withLinked === false) {
     if (targetType.linkedResourceTypeId && !targetType.linkedResourceOptional) {
@@ -63,7 +107,7 @@ export async function resolveUpdateLinkedIntent(input: {
         'Для этого типа ресурса обязателен связанный ресурс',
       );
     }
-    return { mode: 'remove' };
+    return { mode: 'remove', linkedType: null, linkedViewer: null };
   }
   if (!targetType.linkedResourceTypeId) {
     throw new DomainException(
@@ -78,7 +122,8 @@ export async function resolveUpdateLinkedIntent(input: {
       'Связанный тип ресурса не найден или находится в архиве',
     );
   }
-  if (!access.viewerFor(linkedType.accessJson, actor).canBook) {
+  const linkedViewer = access.viewerFor(linkedType.accessJson, actor);
+  if (!linkedViewer.canBook) {
     throw new DomainException(
       ErrorCode.FORBIDDEN,
       'Нет прав на бронирование связанного типа ресурса',
@@ -95,29 +140,32 @@ export async function resolveUpdateLinkedIntent(input: {
     if (res.status !== 'available') {
       throw new DomainException(ErrorCode.RESOURCE_UNAVAILABLE, 'Связанный ресурс недоступен');
     }
-    return { mode: 'set', candidateIds: [res.id] };
+    return { mode: 'set', candidateIds: [res.id], linkedType, linkedViewer };
   }
   const list = await resourcesRepo.findAll({ typeId: linkedType.id, status: 'available' }, tx);
   if (list.length === 0) {
     throw new DomainException(ErrorCode.RESOURCE_UNAVAILABLE, 'Нет доступных связанных ресурсов');
   }
-  return { mode: 'set', candidateIds: list.map((r) => r.id) };
+  return { mode: 'set', candidateIds: list.map((r) => r.id), linkedType, linkedViewer };
 }
 
-/** Раскладывает новые временные интервалы и слоты всех `targets` в памяти без N+1 запросов. */
+/** Раскладывает интервалы, слоты и статус согласования каждого вхождения в памяти. */
 export function planTargetsSlots(input: {
   targets: readonly BookingWithRelations[];
   current: BookingWithRelations;
   body: UpdateResourceBookingBody;
   scope: 'this' | 'following' | 'all';
-  targetResId: string;
-  allowOpenEnded: boolean;
+  explicitResourceId: string | undefined;
+  targetType: { allowOpenEnded: boolean; requiresApproval: boolean };
+  targetViewer: ResourceTypeViewerAccess;
+  actor: ResourceAccessActor;
+  access: CalendarAccessService;
   linkedIntent: UpdateLinkedIntent;
   lockedMap: ReadonlyMap<string, LockedResourceRow>;
   busyByRes: Map<string, BusyInterval[]>;
   onConflict: (startsAt: Date, endsAt: Date | null, resourceIds: string[]) => never;
 }): PlannedBookingUpdate[] {
-  const { targets, current, body, scope, targetResId, allowOpenEnded, linkedIntent, lockedMap } =
+  const { targets, current, body, scope, explicitResourceId, targetType, linkedIntent, lockedMap } =
     input;
   const startDeltaMs =
     body.startsAt !== undefined ? Date.parse(body.startsAt) - current.startsAt.getTime() : 0;
@@ -128,13 +176,15 @@ export function planTargetsSlots(input: {
         ? Date.parse(body.endsAt) - current.startsAt.getTime()
         : null;
 
-  const targetRow = lockedMap.get(targetResId);
-  if (!targetRow || targetRow.status !== 'available') {
-    throw new DomainException(ErrorCode.RESOURCE_UNAVAILABLE, 'Ресурс временно недоступен');
-  }
-
   const planned: PlannedBookingUpdate[] = [];
   for (const item of targets) {
+    // Без явного `body.resourceId` сохраняем собственный ресурс каждого вхождения серии (`any_in_type`).
+    const itemResId = explicitResourceId ?? item.resourceId;
+    const itemRow = lockedMap.get(itemResId);
+    if (!itemRow || itemRow.status !== 'available') {
+      throw new DomainException(ErrorCode.RESOURCE_UNAVAILABLE, 'Ресурс временно недоступен');
+    }
+
     const nextStart =
       scope === 'this' && body.startsAt !== undefined
         ? new Date(body.startsAt)
@@ -146,7 +196,13 @@ export function planTargetsSlots(input: {
     else if (item.endsAt) nextEnd = new Date(item.endsAt.getTime() + startDeltaMs);
     else nextEnd = null;
 
-    if (nextEnd === null && !allowOpenEnded) {
+    if (nextEnd === null && item.seriesId !== null) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_FAILED,
+        'Бессрочную выдачу нельзя сделать повторяющейся',
+      );
+    }
+    if (nextEnd === null && !targetType.allowOpenEnded) {
       throw new DomainException(
         ErrorCode.RESOURCE_OPEN_ENDED_NOT_ALLOWED,
         'Бессрочная выдача запрещена для этого типа ресурса',
@@ -156,6 +212,19 @@ export function planTargetsSlots(input: {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Окончание должно быть позже начала');
     }
 
+    const timeChanged =
+      nextStart.getTime() !== item.startsAt.getTime() ||
+      (nextEnd?.getTime() ?? null) !== (item.endsAt?.getTime() ?? null);
+    if (
+      timeChanged &&
+      !input.targetViewer.canBook &&
+      !input.targetViewer.canManageResources &&
+      !input.actor.canManageAll &&
+      itemRow.owner_user_id !== input.actor.userId
+    ) {
+      throw new DomainException(ErrorCode.FORBIDDEN, 'Нет прав на изменение времени бронирования');
+    }
+
     const activeChild = activeChildOf(item);
     const linkedCandidates =
       linkedIntent.mode === 'set'
@@ -163,27 +232,24 @@ export function planTargetsSlots(input: {
         : linkedIntent.mode === 'keep' && activeChild
           ? [activeChild.resourceId]
           : [];
-    const checkIds = [targetResId, ...linkedCandidates];
+    const checkIds = [itemResId, ...linkedCandidates];
     const used = usedSlotsForInterval(input.busyByRes, checkIds, nextStart, nextEnd);
-    const primarySlot = findFirstFreeSlot(targetRow.quantity, used.get(targetResId) ?? new Set());
-    if (primarySlot === null) {
-      input.onConflict(nextStart, nextEnd, checkIds);
-    }
+    const primarySlot = findFirstFreeSlot(itemRow.quantity, used.get(itemResId) ?? new Set());
+    if (primarySlot === null) input.onConflict(nextStart, nextEnd, checkIds);
 
     let linkedAction: PlannedBookingUpdate['linkedAction'] = { kind: 'none' };
     if (linkedIntent.mode === 'remove') {
       if (activeChild) linkedAction = { kind: 'cancel', childId: activeChild.id };
     } else if (linkedCandidates.length > 0) {
-      let pickedId: string | null = null;
-      let pickedSlot: number | null = null;
-      // При `set` с «любой свободный» сперва предпочитаем текущего водителя, если он среди кандидатов и свободен.
       const ordered =
         activeChild && linkedCandidates.includes(activeChild.resourceId)
           ? [
               activeChild.resourceId,
-              ...linkedCandidates.filter((id) => id !== activeChild.resourceId),
+              ...linkedCandidates.filter((cid) => cid !== activeChild.resourceId),
             ]
           : linkedCandidates;
+      let pickedId: string | null = null;
+      let pickedSlot: number | null = null;
       for (const cid of ordered) {
         const lRow = lockedMap.get(cid);
         if (!lRow || lRow.status !== 'available') continue;
@@ -194,15 +260,41 @@ export function planTargetsSlots(input: {
           break;
         }
       }
-      if (!pickedId || pickedSlot === null) {
-        input.onConflict(nextStart, nextEnd, checkIds);
-      }
+      if (!pickedId || pickedSlot === null) input.onConflict(nextStart, nextEnd, checkIds);
       linkedAction = activeChild
         ? { kind: 'update', childId: activeChild.id, resourceId: pickedId, slot: pickedSlot }
         : { kind: 'create', resourceId: pickedId, slot: pickedSlot };
     }
 
-    recordBusySlot(input.busyByRes, targetResId, nextStart, nextEnd, primarySlot);
+    // При смене ресурса, времени или добавлении/смене связанного ресурса пересчитываем согласование.
+    const resChanged = itemResId !== item.resourceId;
+    const linkedChanged =
+      linkedAction.kind === 'create' ||
+      (linkedAction.kind === 'update' && linkedAction.resourceId !== activeChild?.resourceId);
+    const resultLinkedResId =
+      linkedAction.kind === 'create' || linkedAction.kind === 'update'
+        ? linkedAction.resourceId
+        : null;
+    const shouldRecalc =
+      item.status === 'confirmed' && (resChanged || timeChanged || linkedChanged);
+    const nextStatus: 'pending' | 'confirmed' = shouldRecalc
+      ? resolveInitialBookingStatus({
+          access: input.access,
+          actor: input.actor,
+          viewer: input.targetViewer,
+          linkedViewer: linkedIntent.linkedViewer,
+          typeRequiresApproval: targetType.requiresApproval,
+          linkedRequiresApproval: Boolean(
+            resultLinkedResId && linkedIntent.linkedType?.requiresApproval,
+          ),
+          primaryOwnerId: itemRow.owner_user_id,
+          linkedOwnerId: resultLinkedResId
+            ? (lockedMap.get(resultLinkedResId)?.owner_user_id ?? null)
+            : null,
+        })
+      : (item.status as 'pending' | 'confirmed');
+
+    recordBusySlot(input.busyByRes, itemResId, nextStart, nextEnd, primarySlot);
     if (linkedAction.kind === 'update' || linkedAction.kind === 'create') {
       recordBusySlot(
         input.busyByRes,
@@ -212,86 +304,17 @@ export function planTargetsSlots(input: {
         linkedAction.slot,
       );
     }
-    planned.push({ item, activeChild, nextStart, nextEnd, primarySlot, linkedAction });
+    planned.push({
+      item,
+      activeChild,
+      resourceId: itemResId,
+      nextStart,
+      nextEnd,
+      primarySlot,
+      nextStatus,
+      resetDecision: shouldRecalc && nextStatus === 'pending',
+      linkedAction,
+    });
   }
   return planned;
-}
-
-/** Применяет запланированные правки в БД (2-фазный сдвиг слотов + лёгкие обновления без `BOOKING_INCLUDE`). */
-export async function applyPlannedUpdates(input: {
-  bookingsRepo: ResourceBookingsRepository;
-  tx: TransactionClient;
-  planned: readonly PlannedBookingUpdate[];
-  targetResId: string;
-  body: UpdateResourceBookingBody;
-  preparedCf: Record<string, CustomFieldValue> | undefined;
-}): Promise<void> {
-  const { bookingsRepo, tx, planned, targetResId, body, preparedCf } = input;
-  // Двухфазный сдвиг `slot_index + 1000` для серий или смены времени предотвращает `23P01` при сдвиге вперёд.
-  const mutableIds: string[] = [];
-  for (const p of planned) {
-    mutableIds.push(p.item.id);
-    if (p.linkedAction.kind === 'update') mutableIds.push(p.linkedAction.childId);
-  }
-  if (planned.length > 1) {
-    await bookingsRepo.shiftSlotsTemporarily(mutableIds, tx);
-  }
-
-  const newChildren: Prisma.ResourceBookingCreateManyInput[] = [];
-  for (const p of planned) {
-    if (p.linkedAction.kind === 'cancel') {
-      await bookingsRepo.updateBookingLight(p.linkedAction.childId, { status: 'cancelled' }, tx);
-    }
-    await bookingsRepo.updateBookingLight(
-      p.item.id,
-      {
-        resourceId: targetResId,
-        startsAt: p.nextStart,
-        endsAt: p.nextEnd,
-        slotIndex: p.primarySlot,
-        ...(body.title !== undefined ? { title: body.title.trim() } : {}),
-        ...(body.comment !== undefined ? { comment: body.comment } : {}),
-        ...(body.hideDetails !== undefined ? { hideDetails: body.hideDetails } : {}),
-        ...(preparedCf !== undefined
-          ? { customFields: preparedCf as unknown as Prisma.InputJsonValue }
-          : {}),
-      },
-      tx,
-    );
-    if (p.linkedAction.kind === 'update') {
-      await bookingsRepo.updateBookingLight(
-        p.linkedAction.childId,
-        {
-          resourceId: p.linkedAction.resourceId,
-          startsAt: p.nextStart,
-          endsAt: p.nextEnd,
-          slotIndex: p.linkedAction.slot,
-          ...(body.title !== undefined ? { title: body.title.trim() } : {}),
-          ...(body.comment !== undefined ? { comment: body.comment } : {}),
-          ...(body.hideDetails !== undefined ? { hideDetails: body.hideDetails } : {}),
-        },
-        tx,
-      );
-    } else if (p.linkedAction.kind === 'create') {
-      newChildren.push({
-        id: randomUUID(),
-        resourceId: p.linkedAction.resourceId,
-        seriesId: p.item.seriesId,
-        linkedParentBookingId: p.item.id,
-        holderUserId: p.item.holderUserId,
-        createdById: p.item.createdById,
-        title: body.title !== undefined ? body.title.trim() : p.item.title,
-        comment: body.comment !== undefined ? body.comment : p.item.comment,
-        startsAt: p.nextStart,
-        endsAt: p.nextEnd,
-        slotIndex: p.linkedAction.slot,
-        status: p.item.status,
-        hideDetails: body.hideDetails !== undefined ? body.hideDetails : p.item.hideDetails,
-        customFields: {},
-      });
-    }
-  }
-  if (newChildren.length > 0) {
-    await bookingsRepo.createManyBookings(newChildren, tx);
-  }
 }

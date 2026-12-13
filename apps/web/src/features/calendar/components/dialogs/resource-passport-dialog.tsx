@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ErrorCode, ui, type Resource, type ResourceType } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -44,9 +44,18 @@ export function ResourcePassportDialog({
     (item) => item.archivedAt === null && item.viewer.canManageResources,
   );
   const firstManageableId = manageableTypes[0]?.id ?? '';
+  const resolvedDefaultTypeId =
+    defaultTypeId && manageableTypes.some((item) => item.id === defaultTypeId)
+      ? defaultTypeId
+      : firstManageableId;
+
+  const resourceRef = useRef(resource);
+  resourceRef.current = resource;
+  const resolvedDefaultTypeIdRef = useRef(resolvedDefaultTypeId);
+  resolvedDefaultTypeIdRef.current = resolvedDefaultTypeId;
 
   const [values, setValues] = useState<ResourcePassportValues>(() => ({
-    typeId: resource?.typeId ?? defaultTypeId ?? firstManageableId,
+    typeId: resource?.typeId ?? resolvedDefaultTypeId,
     name: resource?.name ?? '',
     subtitle: resource?.subtitle ?? '',
     description: resource?.description ?? '',
@@ -59,22 +68,36 @@ export function ResourcePassportDialog({
   }));
   const [archiveConflictCount, setArchiveConflictCount] = useState<number | null>(null);
 
+  // Сбрасываем форму только при открытии диалога или смене ресурса, чтобы WS/refetch не стирал черновик.
+  const prevOpenRef = useRef(false);
+  const prevResourceIdRef = useRef<string | null>(null);
+  const resourceId = resource?.id ?? null;
   useEffect(() => {
-    if (!open) return;
-    setValues({
-      typeId: resource?.typeId ?? defaultTypeId ?? firstManageableId,
-      name: resource?.name ?? '',
-      subtitle: resource?.subtitle ?? '',
-      description: resource?.description ?? '',
-      color: resource?.color ?? null,
-      quantity: resource?.quantity ?? 1,
-      ownerUserId: resource?.ownerUserId ?? null,
-      status: resource?.status === 'maintenance' ? 'maintenance' : 'available',
-      statusReason: resource?.statusReason ?? '',
-      unavailableUntil: resource?.unavailableUntil ? new Date(resource.unavailableUntil) : null,
-    });
-    setArchiveConflictCount(null);
-  }, [open, resource, defaultTypeId, firstManageableId]);
+    if (!open) {
+      prevOpenRef.current = false;
+      return;
+    }
+    const justOpened = !prevOpenRef.current;
+    const resourceChanged = prevResourceIdRef.current !== resourceId;
+    if (justOpened || resourceChanged) {
+      prevOpenRef.current = true;
+      prevResourceIdRef.current = resourceId;
+      const current = resourceRef.current;
+      setValues({
+        typeId: current?.typeId ?? resolvedDefaultTypeIdRef.current,
+        name: current?.name ?? '',
+        subtitle: current?.subtitle ?? '',
+        description: current?.description ?? '',
+        color: current?.color ?? null,
+        quantity: current?.quantity ?? 1,
+        ownerUserId: current?.ownerUserId ?? null,
+        status: current?.status === 'maintenance' ? 'maintenance' : 'available',
+        statusReason: current?.statusReason ?? '',
+        unavailableUntil: current?.unavailableUntil ? new Date(current.unavailableUntil) : null,
+      });
+      setArchiveConflictCount(null);
+    }
+  }, [open, resourceId]);
 
   const selectedType = types.find((item) => item.id === values.typeId) ?? null;
   const owner = users.find((u) => u.id === values.ownerUserId) ?? resource?.owner ?? null;

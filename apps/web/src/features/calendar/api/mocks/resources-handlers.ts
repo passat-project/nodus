@@ -35,12 +35,8 @@ function currentActor(): MockActor {
   return {
     id: user.id,
     displayName: user.displayName,
-    canManageAll:
-      user.permissions.includes(Permission.CALENDAR_MANAGE_ALL) ||
-      user.permissions.includes(Permission.CORE_ADMIN),
-    canManageWorkflow:
-      user.permissions.includes(Permission.WORKFLOW_MANAGE) ||
-      user.permissions.includes(Permission.CORE_ADMIN),
+    canManageAll: user.permissions.includes(Permission.CALENDAR_MANAGE_ALL),
+    canManageWorkflow: user.permissions.includes(Permission.WORKFLOW_MANAGE),
   };
 }
 
@@ -100,8 +96,17 @@ export const resourcesHandlers = [
     const from = url.searchParams.get('from') ?? new Date(Date.now() - 86_400_000).toISOString();
     const to = url.searchParams.get('to') ?? new Date(Date.now() + 86_400_000 * 30).toISOString();
     const includeCancelled = url.searchParams.get('includeCancelled') === 'true';
+    const typeId = url.searchParams.get('typeId') ?? undefined;
+    const resourceId = url.searchParams.get('resourceId') ?? undefined;
+    const holderUserId = url.searchParams.get('holderUserId') ?? undefined;
+    const ownerUserId = url.searchParams.get('ownerUserId') ?? undefined;
     return handleMock(() => ({
-      items: resourcesMockStore.listBookings(currentActor(), from, to, includeCancelled),
+      items: resourcesMockStore.listBookings(currentActor(), from, to, includeCancelled, {
+        typeId,
+        resourceId,
+        holderUserId,
+        ownerUserId,
+      }),
     }));
   }),
 

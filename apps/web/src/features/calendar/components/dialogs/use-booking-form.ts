@@ -56,10 +56,7 @@ export function useBookingForm({
   const t = ui.calendar.bookingDialog;
   const me = useAuthStore((s) => s.user);
   const meId = me?.id ?? '';
-  const canManageAll =
-    me?.permissions.includes(Permission.CALENDAR_MANAGE_ALL) ||
-    me?.permissions.includes(Permission.CORE_ADMIN) ||
-    false;
+  const canManageAll = me?.permissions.includes(Permission.CALENDAR_MANAGE_ALL) ?? false;
   const createBooking = useCreateResourceBooking();
   const updateBooking = useUpdateResourceBooking();
   const { mutate: runCheckAvail } = useCheckResourceAvailability();
@@ -235,6 +232,8 @@ export function useBookingForm({
   const submit = async (conflictPolicy: 'fail' | 'skip' = 'fail') => {
     if (isSubmitting || !draft.startsAt || !draft.selectionKey || !draft.title.trim()) return;
     if (!effectiveOpenEnded && (!draft.endsAt || draft.endsAt <= draft.startsAt)) return;
+    // Инвалидируем запоздавшие ответы живой проверки доступности, чтобы они не стёрли 409-баннер серии.
+    availSeqRef.current += 1;
     try {
       if (booking) {
         const patch = buildUpdateBookingPayload({
@@ -270,6 +269,7 @@ export function useBookingForm({
       onClose();
     } catch (err) {
       if (err instanceof ApiError && err.code === ErrorCode.RESOURCE_BOOKING_CONFLICT) {
+        availSeqRef.current += 1;
         const d = err.details as
           | {
               conflicts?: ResourceBookingConflict[];

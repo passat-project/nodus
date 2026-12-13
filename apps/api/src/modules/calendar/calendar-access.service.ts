@@ -37,18 +37,12 @@ export function parseResourceTypeForm(raw: unknown): AttributeForm {
 
 /** Проверяет, имеет ли пользователь глобальное право управления всеми ресурсами. */
 export function hasCalendarManageAll(user: AuthUser): boolean {
-  return (
-    user.permissions.includes(Permission.CALENDAR_MANAGE_ALL) ||
-    user.permissions.includes(Permission.CORE_ADMIN)
-  );
+  return user.permissions.includes(Permission.CALENDAR_MANAGE_ALL);
 }
 
 /** Проверяет, имеет ли пользователь право настройки типов ресурсов в Автоматизации. */
 export function hasWorkflowManage(user: AuthUser): boolean {
-  return (
-    user.permissions.includes(Permission.WORKFLOW_MANAGE) ||
-    user.permissions.includes(Permission.CORE_ADMIN)
-  );
+  return user.permissions.includes(Permission.WORKFLOW_MANAGE);
 }
 
 /**
@@ -122,6 +116,13 @@ export class CalendarAccessService {
     return [...new Set([...byRoles, ...byDepts, ...activeDirect])];
   }
 
+  /** Возвращает только активных пользователей из переданного набора ID. */
+  async filterActiveUserIds(userIds: readonly string[], tx?: TransactionClient): Promise<string[]> {
+    const unique = [...new Set(userIds)];
+    if (unique.length === 0) return [];
+    return this.users.filterActiveUserIds(unique, tx);
+  }
+
   /** Может ли актёр видеть скрытые детали (`hideDetails`) конкретной брони. */
   canSeeDetails(input: {
     actor: ResourceAccessActor;
@@ -142,12 +143,67 @@ export class CalendarAccessService {
   }
 
   /**
+   * Вычисляет видимость приватных деталей строки бронирования (`hideDetails`):
+   * для дочерней брони (водителя) проверка идёт по родительской броне,
+   * чтобы менеджер дочернего типа без прав на родительский тип не видел чужие детали.
+   */
+  canSeeRowDetails(input: {
+    actor: ResourceAccessActor;
+    row: {
+      holderUserId: string;
+      createdById: string;
+      resource: { ownerUserId: string | null; type: { accessJson: unknown } };
+      linkedParentBooking?: {
+        holderUserId: string;
+        createdById: string;
+        resource: { ownerUserId: string | null; type: { accessJson: unknown } };
+      } | null;
+    };
+    activeChildOwnerId?: string | null;
+  }): boolean {
+    const parent = input.row.linkedParentBooking;
+    if (parent) {
+      return this.canSeeDetails({
+        actor: input.actor,
+        viewer: this.viewerFor(parent.resource.type.accessJson, input.actor),
+        holderUserId: parent.holderUserId,
+        createdById: parent.createdById,
+        resourceOwnerId: parent.resource.ownerUserId,
+        linkedResourceOwnerId: input.row.resource.ownerUserId,
+      });
+    }
+    return this.canSeeDetails({
+      actor: input.actor,
+      viewer: this.viewerFor(input.row.resource.type.accessJson, input.actor),
+      holderUserId: input.row.holderUserId,
+      createdById: input.row.createdById,
+      resourceOwnerId: input.row.resource.ownerUserId,
+      linkedResourceOwnerId: input.activeChildOwnerId ?? null,
+    });
+  }
+
+  /**
+   * Может ли актёр мутировать бронь (редактировать, отменять, возвращать, Р7).
+   * Владелец связанного ресурса (водитель) намеренно исключён: он видит детали рейса,
+   * но не вправе менять, отменять или закрывать чужую родительскую бронь автомобиля.
+   */
+  canManageBooking(input: {
+    actor: ResourceAccessActor;
+    viewer: ResourceTypeViewerAccess;
+    holderUserId: string;
+    createdById: string;
+    resourceOwnerId: string | null;
+  }): boolean {
+    if (input.actor.canManageAll || input.viewer.canManageResources) return true;
+    const uid = input.actor.userId;
+    return input.holderUserId === uid || input.createdById === uid || input.resourceOwnerId === uid;
+  }
+
+  /**
    * Может ли актёр утверждать/отклонять заявку (`decide`, Р7).
-   * Если основной тип требует согласования (`requiresApproval !== false`), утверждать вправе
-   * только `calendar.manage_all`, `manageResources` основного типа или `resourceOwnerId` основного
-   * ресурса (`linkedResourceOwnerId` не может обходить ответственного за основной ресурс).
-   * Если согласования требует только связанный тип (`requiresApproval === false && linkedRequiresApproval`),
-   * право решения есть у `linkedResourceOwnerId` и `linkedViewer.canManageResources`.
+   * Безусловное право есть только у `calendar.manage_all`.
+   * Для каждого контура с `requiresApproval` требуется право управления типом или `ownerUserId`;
+   * если согласования требуют оба контура (основной и связанный), право должно быть на оба.
    */
   canDecide(input: {
     actor: ResourceAccessActor;
@@ -158,15 +214,16 @@ export class CalendarAccessService {
     linkedRequiresApproval?: boolean;
     linkedViewer?: ResourceTypeViewerAccess | null;
   }): boolean {
-    if (input.actor.canManageAll || input.viewer.canManageResources) return true;
+    if (input.actor.canManageAll) return true;
     const uid = input.actor.userId;
     const mainNeeds = input.requiresApproval ?? true;
-    if (mainNeeds) {
-      return input.resourceOwnerId === uid;
-    }
-    if (input.linkedRequiresApproval) {
-      return Boolean(input.linkedViewer?.canManageResources) || input.linkedResourceOwnerId === uid;
-    }
-    return input.resourceOwnerId === uid;
+    const linkedNeeds = Boolean(input.linkedRequiresApproval);
+    const canMain = input.viewer.canManageResources || input.resourceOwnerId === uid;
+    const canLinked =
+      Boolean(input.linkedViewer?.canManageResources) || input.linkedResourceOwnerId === uid;
+    if (mainNeeds && linkedNeeds) return canMain && canLinked;
+    if (mainNeeds) return canMain;
+    if (linkedNeeds) return canLinked;
+    return canMain;
   }
 }

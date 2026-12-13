@@ -195,6 +195,13 @@ export class ResourceBookingNotificationsHandler {
     }
 
     if (eventType === RESOURCE_EVENTS.BOOKING_UPDATED) {
+      if (payload.approvalRequested && payload.status === 'pending') {
+        const approvalRecipients = await this.resolveApprovalRecipients(ownerIds, payload);
+        const approvalPreview = buildPreview(payload, 'Запрос на согласование');
+        for (const userId of approvalRecipients) {
+          addNotice(userId, 'resource.booking_approval_requested', approvalPreview);
+        }
+      }
       const updatedPreview = buildPreview(payload, 'Бронирование изменено');
       for (const ownerId of ownerIds) {
         addNotice(ownerId, 'resource.booking_assigned_owner', updatedPreview);
@@ -228,16 +235,20 @@ export class ResourceBookingNotificationsHandler {
   }
 
   /**
-   * Определяет адресатов согласования: ответственные ресурсов → менеджеры типа
-   * (`approvalManagerUserIds`) → держатели глобального права `calendar.manage_all`.
+   * Определяет адресатов согласования: при наличии точного списка `approvalManagerUserIds`
+   * от модуля `calendar` использует именно его (иначе fallback на держателей `calendar.manage_all`);
+   * если поле не передано (легаси-событие), берёт ответственных ресурса → держателей `calendar.manage_all`.
    */
   private async resolveApprovalRecipients(
     ownerIds: readonly string[],
     payload: ResourceBookingEventPayload,
   ): Promise<string[]> {
-    if (ownerIds.length > 0) return [...ownerIds];
-    const typeManagers = nonEmptyUnique(payload.approvalManagerUserIds ?? []);
-    if (typeManagers.length > 0) return typeManagers;
+    if (payload.approvalManagerUserIds !== undefined) {
+      const explicit = nonEmptyUnique(payload.approvalManagerUserIds);
+      if (explicit.length > 0) return explicit;
+    } else if (ownerIds.length > 0) {
+      return [...ownerIds];
+    }
     if (!this.membership) return [];
     const holders = await this.membership.holdersOf(Permission.CALENDAR_MANAGE_ALL);
     return nonEmptyUnique(holders.map((holder) => holder.id));

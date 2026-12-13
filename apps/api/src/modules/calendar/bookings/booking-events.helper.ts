@@ -81,10 +81,15 @@ export function buildBookingCancelledPayload(
 export function buildBookingUpdatedPayload(
   fresh: BookingWithRelations,
   occurrencesCount: number,
+  opts?: { approvalRequested?: boolean; approvalManagerUserIds?: string[] },
 ): ResourceBookingEventPayload {
   return {
     ...baseBookingPayload(fresh, activeChildOf(fresh)?.resource.ownerUserId ?? null),
     occurrencesCount: Math.max(1, occurrencesCount),
+    ...(opts?.approvalRequested ? { approvalRequested: true } : {}),
+    ...(opts?.approvalManagerUserIds !== undefined
+      ? { approvalManagerUserIds: opts.approvalManagerUserIds }
+      : {}),
   };
 }
 
@@ -122,7 +127,7 @@ export function pickRefsForValues(
   return out;
 }
 
-/** Проверяет право `canSeeDetails` (правка/отмена) на каждое затрагиваемое вхождение серии. */
+/** Проверяет право `canManageBooking` (правка/отмена) на каждое затрагиваемое вхождение серии. */
 export function assertCanManageTargets(
   targets: readonly BookingWithRelations[],
   actor: ResourceAccessActor,
@@ -131,14 +136,12 @@ export function assertCanManageTargets(
 ): void {
   for (const item of targets) {
     const itemViewer = access.viewerFor(item.resource.type.accessJson, actor);
-    const itemChild = activeChildOf(item);
-    const allowed = access.canSeeDetails({
+    const allowed = access.canManageBooking({
       actor,
       viewer: itemViewer,
       holderUserId: item.holderUserId,
       createdById: item.createdById,
       resourceOwnerId: item.resource.ownerUserId,
-      linkedResourceOwnerId: itemChild?.resource.ownerUserId ?? null,
     });
     if (!allowed) throw new DomainException(ErrorCode.FORBIDDEN, errorMessage);
   }
@@ -202,7 +205,10 @@ export function mapLinkedParentSummary(
   };
 }
 
-/** Вычисляет fallback-получателей уведомления о согласовании, когда у ресурса нет `ownerUserId`. */
+/**
+ * Вычисляет точный список активных получателей уведомления о согласовании по каждому
+ * контуру с `requiresApproval`: активный `ownerUserId` этого контура, иначе менеджеры его типа.
+ */
 export async function resolvePendingApprovalManagers(input: {
   first: BookingWithRelations;
   type: { requiresApproval: boolean; accessJson: unknown };
@@ -212,13 +218,42 @@ export async function resolvePendingApprovalManagers(input: {
 }): Promise<string[] | undefined> {
   if (input.first.status !== 'pending') return undefined;
   const childOwnerId = activeChildOf(input.first)?.resource.ownerUserId ?? null;
-  if (input.type.requiresApproval && !input.first.resource.ownerUserId) {
-    return input.access.resolveApprovalManagerUserIds(input.type.accessJson, input.tx);
+  const ownerCandidates = [
+    input.type.requiresApproval ? input.first.resource.ownerUserId : null,
+    input.linkedType?.requiresApproval ? childOwnerId : null,
+  ].filter((v): v is string => Boolean(v));
+  const activeOwners = new Set(
+    ownerCandidates.length > 0
+      ? await input.access.filterActiveUserIds(ownerCandidates, input.tx)
+      : [],
+  );
+  const recipients = new Set<string>();
+  if (input.type.requiresApproval) {
+    const mainOwner = input.first.resource.ownerUserId;
+    if (mainOwner && activeOwners.has(mainOwner)) {
+      recipients.add(mainOwner);
+    } else {
+      for (const id of await input.access.resolveApprovalManagerUserIds(
+        input.type.accessJson,
+        input.tx,
+      )) {
+        recipients.add(id);
+      }
+    }
   }
-  if (input.linkedType?.requiresApproval && !childOwnerId) {
-    return input.access.resolveApprovalManagerUserIds(input.linkedType.accessJson, input.tx);
+  if (input.linkedType?.requiresApproval) {
+    if (childOwnerId && activeOwners.has(childOwnerId)) {
+      recipients.add(childOwnerId);
+    } else {
+      for (const id of await input.access.resolveApprovalManagerUserIds(
+        input.linkedType.accessJson,
+        input.tx,
+      )) {
+        recipients.add(id);
+      }
+    }
   }
-  return undefined;
+  return [...recipients];
 }
 
 /** Проверяет права актёра и допустимость режима создания брони (`POST /resources/bookings`). */

@@ -61,13 +61,13 @@ describe('Хелперы calendar-access.service', () => {
     expect(parseResourceTypeForm('broken')).toEqual({ fields: [] });
   });
 
-  it('hasCalendarManageAll и hasWorkflowManage проверяют профильные права и CORE_ADMIN', () => {
+  it('hasCalendarManageAll и hasWorkflowManage проверяют строго профильные права без CORE_ADMIN', () => {
     expect(hasCalendarManageAll(makeUser([Permission.CALENDAR_MANAGE_ALL]))).toBe(true);
-    expect(hasCalendarManageAll(makeUser([Permission.CORE_ADMIN]))).toBe(true);
+    expect(hasCalendarManageAll(makeUser([Permission.CORE_ADMIN]))).toBe(false);
     expect(hasCalendarManageAll(makeUser([Permission.WORKFLOW_MANAGE]))).toBe(false);
 
     expect(hasWorkflowManage(makeUser([Permission.WORKFLOW_MANAGE]))).toBe(true);
-    expect(hasWorkflowManage(makeUser([Permission.CORE_ADMIN]))).toBe(true);
+    expect(hasWorkflowManage(makeUser([Permission.CORE_ADMIN]))).toBe(false);
     expect(hasWorkflowManage(makeUser([Permission.CALENDAR_MANAGE_ALL]))).toBe(false);
   });
 });
@@ -231,7 +231,17 @@ describe('CalendarAccessService', () => {
     expect(
       service.canDecide({ ...baseInput, linkedResourceOwnerId: USER_ID, requiresApproval: true }),
     ).toBe(false);
-    // Но если согласования требует только связанный тип — его владелец вправе утверждать.
+    // Если согласования требует только связанный тип — менеджер основного типа не может его утвердить.
+    expect(
+      service.canDecide({
+        ...baseInput,
+        viewer: { canBook: true, canManageResources: true },
+        requiresApproval: false,
+        linkedRequiresApproval: true,
+        linkedViewer: { canBook: true, canManageResources: false },
+      }),
+    ).toBe(false);
+    // Но владелец связанного типа вправе утверждать, когда согласование нужно только на связанный тип.
     expect(
       service.canDecide({
         ...baseInput,
@@ -240,5 +250,65 @@ describe('CalendarAccessService', () => {
         linkedRequiresApproval: true,
       }),
     ).toBe(true);
+    // Если оба контура требуют согласования — нужны права на оба (одного владельца авто недостаточно).
+    expect(
+      service.canDecide({
+        ...baseInput,
+        resourceOwnerId: USER_ID,
+        linkedResourceOwnerId: OTHER_ID,
+        requiresApproval: true,
+        linkedRequiresApproval: true,
+      }),
+    ).toBe(false);
+  });
+
+  it('canManageBooking исключает владельца связанного ресурса, а canSeeRowDetails наследует приватность родителя', () => {
+    const service = new CalendarAccessService({} as never, {} as never, {} as never);
+    const baseViewer: ResourceTypeViewerAccess = { canBook: true, canManageResources: false };
+    expect(
+      service.canManageBooking({
+        actor: makeActor(),
+        viewer: baseViewer,
+        holderUserId: OTHER_ID,
+        createdById: OTHER_ID,
+        resourceOwnerId: OTHER_ID,
+      }),
+    ).toBe(false);
+    expect(
+      service.canManageBooking({
+        actor: makeActor(),
+        viewer: baseViewer,
+        holderUserId: OTHER_ID,
+        createdById: OTHER_ID,
+        resourceOwnerId: USER_ID,
+      }),
+    ).toBe(true);
+
+    // Менеджер дочернего типа «Водители» без прав на родительский тип «Автомобили» не видит приватные детали.
+    const driverManagerCanSee = service.canSeeRowDetails({
+      actor: makeActor(),
+      row: {
+        holderUserId: OTHER_ID,
+        createdById: OTHER_ID,
+        resource: {
+          ownerUserId: OTHER_ID,
+          type: {
+            accessJson: {
+              book: { mode: 'all' },
+              manageResources: { mode: 'all' },
+            },
+          },
+        },
+        linkedParentBooking: {
+          holderUserId: OTHER_ID,
+          createdById: OTHER_ID,
+          resource: {
+            ownerUserId: OTHER_ID,
+            type: { accessJson: RESTRICTED_RESOURCE_TYPE_ACCESS },
+          },
+        },
+      },
+    });
+    expect(driverManagerCanSee).toBe(false);
   });
 });

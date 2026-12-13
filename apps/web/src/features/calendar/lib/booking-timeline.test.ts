@@ -102,4 +102,43 @@ describe('booking-timeline — преобразование часового п�
     const roomRow = groups[0]!.rows.find((r) => r.resource.id === MOCK_RESOURCE_IDS.confHall11)!;
     expect(roomRow.bars).toHaveLength(0);
   });
+
+  it('в масштабе «День» раскладывает непересекающиеся брони ресурса в одну дорожку lane=0', () => {
+    const store = new ResourcesMockStore();
+    const types = store.listTypes(ADMIN);
+    const resources = store.listResources(ADMIN);
+    const timeline = buildTimeline('day', '2026-12-16');
+
+    const b1 = store.createBooking(ADMIN, {
+      selection: { mode: 'resource', resourceId: MOCK_RESOURCE_IDS.confHall11 },
+      startsAt: minskDateTimeToIso('2026-12-16', '09:00'),
+      endsAt: minskDateTimeToIso('2026-12-16', '10:00'),
+      title: 'Утренняя планёрка',
+    }).booking;
+    const b2 = store.createBooking(ADMIN, {
+      selection: { mode: 'resource', resourceId: MOCK_RESOURCE_IDS.confHall11 },
+      startsAt: minskDateTimeToIso('2026-12-16', '10:00'),
+      endsAt: minskDateTimeToIso('2026-12-16', '11:30'),
+      title: 'Встреча встык',
+    }).booking;
+    const b3 = store.createBooking(ADMIN, {
+      selection: { mode: 'resource', resourceId: MOCK_RESOURCE_IDS.confHall11 },
+      startsAt: minskDateTimeToIso('2026-12-16', '14:00'),
+      endsAt: minskDateTimeToIso('2026-12-16', '15:00'),
+      title: 'Дневное совещание',
+    }).booking;
+
+    const groups = buildResourceTimelineGroups({
+      types,
+      resources,
+      bookings: [b1, b2, b3],
+      timeline,
+      today: '2026-12-16',
+      selectedTypeId: MOCK_RESOURCE_TYPE_IDS.meetingRooms,
+    });
+    const roomRow = groups[0]!.rows.find((r) => r.resource.id === MOCK_RESOURCE_IDS.confHall11)!;
+    expect(roomRow.bars).toHaveLength(3);
+    expect(roomRow.laneCount).toBe(1);
+    expect(roomRow.bars.every((bar) => bar.lane === 0)).toBe(true);
+  });
 });

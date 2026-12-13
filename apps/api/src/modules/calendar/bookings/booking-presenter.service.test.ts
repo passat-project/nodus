@@ -35,6 +35,8 @@ describe('BookingPresenterService', () => {
     resolveActor: vi.fn(),
     viewerFor: vi.fn(),
     canSeeDetails: vi.fn(),
+    canSeeRowDetails: vi.fn(),
+    canManageBooking: vi.fn(),
     canDecide: vi.fn(),
   };
   const bookingsRepo = { findOverlappingActive: vi.fn(), findBusyInRange: vi.fn() };
@@ -167,10 +169,9 @@ describe('BookingPresenterService', () => {
       },
     ];
     users.findRefs.mockResolvedValue([{ id: USER_ID, displayName: 'Я', avatarUrl: null }]);
-    access.canSeeDetails
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(true)
-      .mockReturnValueOnce(false);
+    access.canSeeRowDetails.mockReturnValueOnce(false).mockReturnValueOnce(true);
+    access.canManageBooking.mockReturnValueOnce(false).mockReturnValueOnce(true);
+    access.canSeeDetails.mockReturnValueOnce(false);
     access.canDecide.mockReturnValueOnce(true);
     cfRegistry.refsMany.mockResolvedValue([
       { id: 'ref-1', label: 'Ref 1' },
@@ -196,7 +197,8 @@ describe('BookingPresenterService', () => {
     });
     expect(second?.customFieldRefs).toEqual([{ id: 'ref-1', label: 'Ref 1' }]);
 
-    access.canSeeDetails.mockReturnValueOnce(false);
+    access.canSeeRowDetails.mockReturnValueOnce(false);
+    access.canManageBooking.mockReturnValueOnce(false);
     const one = await presenter.presentOne(rows[0] as never, makeUser());
     expect(one.id).toBe('b1');
   });
@@ -223,7 +225,7 @@ describe('BookingPresenterService', () => {
       },
     ]);
     users.findRefs.mockResolvedValue([{ id: OTHER_ID, displayName: 'Коллега', avatarUrl: null }]);
-    access.canSeeDetails.mockReturnValue(false);
+    access.canSeeRowDetails.mockReturnValue(false);
     resourcesRepo.findAll.mockResolvedValue([
       { id: RES_1, name: 'Переговорная', status: 'available', quantity: 1 },
       { id: RES_2, name: 'Проектор', status: 'available', quantity: 1 },

@@ -47,18 +47,18 @@ export function BookingCard({ bookingId }: { bookingId: string }) {
   const t = ui.calendar.bookingCard;
   useReadEntityNotifications('resource_booking', bookingId);
 
-  const { data: booking, isLoading, isError } = useResourceBooking(bookingId);
-  const { data: types = [] } = useResourceTypes({ includeArchived: true });
-  const { data: resources = [] } = useResources({ includeArchived: true });
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejectMode, setRejectMode] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+
+  const { data: booking, isLoading, isError, isPlaceholderData } = useResourceBooking(bookingId);
+  const { data: types = [] } = useResourceTypes({ includeArchived: true, enabled: editOpen });
+  const { data: resources = [] } = useResources({ includeArchived: true }, { enabled: editOpen });
   const { data: definitions = [] } = useCustomFieldDefinitions('resource');
 
   const decide = useDecideResourceBooking();
   const returnBooking = useReturnResourceBooking();
   const cancelBooking = useCancelResourceBooking();
-
-  const [rejectReason, setRejectReason] = useState('');
-  const [rejectMode, setRejectMode] = useState(false);
-  const [editOpen, setEditOpen] = useState(false);
 
   // Сбрасываем локальные состояния при переключении карточки в стеке без размонтирования.
   useEffect(() => {
@@ -84,8 +84,12 @@ export function BookingCard({ bookingId }: { bookingId: string }) {
     );
   }
 
+  // Во время переключения `bookingId` в стеке (placeholderData) блокируем мутации, чтобы не задеть предыдущую бронь.
+  const isStaleBooking = isPlaceholderData || booking.id !== bookingId;
+
   /** Утверждает или отклоняет заявку на бронирование. */
   const handleDecide = async (decision: 'approve' | 'reject') => {
+    if (isStaleBooking) return;
     try {
       await decide.mutateAsync({
         id: booking.id,
@@ -101,6 +105,7 @@ export function BookingCard({ bookingId }: { bookingId: string }) {
 
   /** Фиксирует досрочный возврат ресурса. */
   const handleReturn = async () => {
+    if (isStaleBooking) return;
     try {
       await returnBooking.mutateAsync(booking.id);
       toast.success(t.returnedSuccess);
@@ -111,6 +116,7 @@ export function BookingCard({ bookingId }: { bookingId: string }) {
 
   /** Отменяет бронь (одиночную или выбранный охват серии). */
   const handleCancel = async (scope: ResourceBookingScope = 'this') => {
+    if (isStaleBooking) return;
     try {
       await cancelBooking.mutateAsync({ id: booking.id, body: { scope } });
       toast.success(t.cancelledSuccess);
@@ -142,7 +148,7 @@ export function BookingCard({ bookingId }: { bookingId: string }) {
             <Button
               type="button"
               size="default"
-              disabled={decide.isPending}
+              disabled={isStaleBooking || decide.isPending}
               onClick={() => void handleDecide('approve')}
             >
               <Check className="size-4" />
@@ -160,7 +166,7 @@ export function BookingCard({ bookingId }: { bookingId: string }) {
                   type="button"
                   variant="destructive"
                   size="default"
-                  disabled={decide.isPending}
+                  disabled={isStaleBooking || decide.isPending}
                   onClick={() => void handleDecide('reject')}
                 >
                   {t.reject}
@@ -179,6 +185,7 @@ export function BookingCard({ bookingId }: { bookingId: string }) {
                 type="button"
                 variant="ghost"
                 size="default"
+                disabled={isStaleBooking}
                 onClick={() => setRejectMode(true)}
               >
                 <X className="size-4" />
@@ -198,7 +205,7 @@ export function BookingCard({ bookingId }: { bookingId: string }) {
               <Button
                 type="button"
                 size="default"
-                disabled={returnBooking.isPending}
+                disabled={isStaleBooking || returnBooking.isPending}
                 onClick={() => void handleReturn()}
               >
                 <RotateCcw className="size-4" />
@@ -210,6 +217,7 @@ export function BookingCard({ bookingId }: { bookingId: string }) {
                 type="button"
                 variant="ghost"
                 size="default"
+                disabled={isStaleBooking}
                 onClick={() => setEditOpen(true)}
               >
                 <Pencil className="size-4" />
@@ -226,7 +234,7 @@ export function BookingCard({ bookingId }: { bookingId: string }) {
                     type="button"
                     variant="ghost"
                     size="default"
-                    disabled={cancelBooking.isPending}
+                    disabled={isStaleBooking || cancelBooking.isPending}
                   >
                     <Trash2 className="size-4" />
                     <span>{t.cancelAction}</span>
@@ -249,7 +257,7 @@ export function BookingCard({ bookingId }: { bookingId: string }) {
                 type="button"
                 variant="ghost"
                 size="default"
-                disabled={cancelBooking.isPending}
+                disabled={isStaleBooking || cancelBooking.isPending}
                 onClick={() => void handleCancel('this')}
               >
                 <Trash2 className="size-4" />

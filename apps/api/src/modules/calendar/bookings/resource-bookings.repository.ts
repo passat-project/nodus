@@ -6,9 +6,13 @@ import type { Prisma } from '../../../generated/prisma/client.js';
 
 type DbClient = PrismaService | TransactionClient;
 
+import {
+  executeBatchBookingUpdate,
+  type BatchBookingUpdateRow,
+} from './booking-batch-update.helper.js';
 import { BOOKING_INCLUDE, activeChildOf, type BookingWithRelations } from './booking-include.js';
 
-export { BOOKING_INCLUDE, activeChildOf, type BookingWithRelations };
+export { BOOKING_INCLUDE, activeChildOf, type BatchBookingUpdateRow, type BookingWithRelations };
 
 /**
  * Репозиторий бронирований и серий (`resource_bookings`, `resource_booking_series`, #470).
@@ -106,6 +110,18 @@ export class ResourceBookingsRepository {
             type: { select: { accessJson: true } },
           },
         },
+        linkedParentBooking: {
+          select: {
+            holderUserId: true,
+            createdById: true,
+            resource: {
+              select: {
+                ownerUserId: true,
+                type: { select: { accessJson: true } },
+              },
+            },
+          },
+        },
       },
       orderBy: [{ startsAt: 'asc' }, { slotIndex: 'asc' }],
     });
@@ -200,6 +216,23 @@ export class ResourceBookingsRepository {
     tx: TransactionClient,
   ): Promise<BookingWithRelations> {
     return tx.resourceBooking.create({ data, include: BOOKING_INCLUDE });
+  }
+
+  /** Батчевое обновление списка броней одним SQL-запросом (без N+1 в сериях). */
+  async batchUpdateBookings(
+    rows: readonly BatchBookingUpdateRow[],
+    tx: TransactionClient,
+  ): Promise<void> {
+    await executeBatchBookingUpdate(rows, tx);
+  }
+
+  /** Батчевая отмена указанных броней по их ID (например, снятие дочерних броней серии). */
+  async cancelManyByIds(ids: readonly string[], tx: TransactionClient): Promise<void> {
+    if (ids.length === 0) return;
+    await tx.resourceBooking.updateMany({
+      where: { id: { in: [...ids] } },
+      data: { status: 'cancelled' },
+    });
   }
 
   /** Обновляет бронь ресурса без загрузки тяжёлого `BOOKING_INCLUDE`. */

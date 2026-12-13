@@ -67,6 +67,7 @@ describe('ResourcesService', () => {
     countActiveNowByResource: vi.fn(),
     findActiveFutureBookings: vi.fn(),
     findOverlappingPastBookings: vi.fn(),
+    findMaxActiveSlotIndex: vi.fn(),
     applySlotRepack: vi.fn(),
     cancelBookingsWithChildren: vi.fn(),
   };
@@ -92,6 +93,7 @@ describe('ResourcesService', () => {
     access.viewerFor.mockReturnValue({ canBook: true, canManageResources: true });
     repo.countActive.mockResolvedValue(1);
     repo.findOverlappingPastBookings.mockResolvedValue([]);
+    repo.findMaxActiveSlotIndex.mockResolvedValue(2);
     repo.countActiveNowByResource.mockResolvedValue(new Map([[RES_ID, 1]]));
     users.findRefs.mockResolvedValue([{ id: OWNER_ID, displayName: 'Водитель', avatarUrl: null }]);
     events.emit.mockResolvedValue(undefined);
@@ -188,13 +190,22 @@ describe('ResourcesService', () => {
     });
 
     repo.findActiveFutureBookings.mockResolvedValueOnce([{ id: 'b1', startsAt: t1, endsAt: t2 }]);
+    repo.findOverlappingPastBookings.mockResolvedValueOnce([{ id: 'b-past', slotIndex: 0 }]);
+    repo.findMaxActiveSlotIndex.mockResolvedValueOnce(2);
     repo.update.mockResolvedValueOnce(makeResourceRow({ quantity: 2, ownerUserId: null }));
     const res = await service.update(makeUser(), RES_ID, {
       quantity: 2,
       status: 'maintenance',
       unavailableUntil: null,
     });
-    expect(repo.applySlotRepack).toHaveBeenCalledWith([{ id: 'b1', slotIndex: 0 }], txObj);
+    expect(repo.applySlotRepack).toHaveBeenCalledWith(
+      [
+        { id: 'b-past', slotIndex: 3 },
+        { id: 'b1', slotIndex: 0 },
+      ],
+      txObj,
+      2,
+    );
     expect(res.quantity).toBe(2);
   });
 
