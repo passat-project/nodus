@@ -11,13 +11,25 @@ import { api } from '../../../shared/api-client.js';
 import { reportKeys } from '../../../shared/api/reports-keys.js';
 
 const TREE_SECTIONS: readonly ReportSection[] = ['shared', 'personal', 'templates'];
+const SLOW_NETWORK_TYPES = new Set(['slow-2g', '2g']);
+
+/** Проверяет, что браузер не экономит трафик и не сидит на 2G (защита от лишних hover-префетчей). */
+export function allowsNetworkPrefetch(): boolean {
+  if (typeof navigator === 'undefined') return true;
+  const conn = (
+    navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }
+  ).connection;
+  if (!conn) return true;
+  return !conn.saveData && !SLOW_NETWORK_TYPES.has(conn.effectiveType ?? '');
+}
 
 /**
  * Прогревает детальный документ одного отчёта в кэш TanStack Query (#1466):
- * вызывается при наведении/фокусе на строку дерева и в фоновом прогреве раздела,
- * чтобы переключение отчётов происходило мгновенно без мерцания и скелетонов.
+ * вызывается при наведении (после intent-задержки) / фокусе на строку дерева и в фоновом
+ * прогреве раздела, чтобы переключение отчётов происходило мгновенно без мерцания и скелетонов.
  */
 export function prefetchReportDetail(queryClient: QueryClient, id: string): Promise<void> {
+  if (!allowsNetworkPrefetch()) return Promise.resolve();
   return queryClient
     .prefetchQuery({
       queryKey: reportKeys.detail(id),

@@ -242,7 +242,6 @@ export const WidgetFrame = memo(function WidgetFrame({
         hasViewMenu={hasViewMenu}
         supportsDrilldown={supportsDrilldown}
         hasExportXlsx={Boolean(runtime.exportXlsx && body)}
-        onDragHandlePointerDown={undefined}
         onDrilldown={() => triggerDrilldown()}
         onExportPng={() => exportPngRef.current?.()}
         onExportXlsx={() =>

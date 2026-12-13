@@ -13,6 +13,7 @@ import {
 export function ReportItemContextMenu({
   report,
   section,
+  canMoveToRoot,
   onToggleFavorite,
   onDuplicateReport,
   onRenameReport,
@@ -23,6 +24,8 @@ export function ReportItemContextMenu({
 }: {
   report: ReportSummary;
   section: ReportSection;
+  /** Совпадает с серверным правилом `assertCanMoveReportFolder` (исключает 403 при клике). */
+  canMoveToRoot: boolean;
   onToggleFavorite: (report: ReportSummary) => void;
   onDuplicateReport: (report: ReportSummary) => void;
   onRenameReport: (report: ReportSummary) => void;
@@ -55,7 +58,7 @@ export function ReportItemContextMenu({
             {ui.reports.tree.share}
           </ContextMenuItem>
         ) : null}
-        {report.canEdit && report.folderId ? (
+        {canMoveToRoot && report.folderId ? (
           <ContextMenuItem onSelect={() => onMoveReportToFolder(report, null)}>
             <Folder className="size-4" />
             {ui.reports.tree.moveToRoot}

@@ -84,26 +84,28 @@ export function DashboardGrid({
     const reducedMotion =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const gridBox = gridEl.getBoundingClientRect();
     const layoutChanged =
       prevSignatureRef.current !== '' && prevSignatureRef.current !== layoutSignature;
     prevSignatureRef.current = layoutSignature;
 
-    const nodes = gridEl.querySelectorAll<HTMLElement>('[data-grid-item-id]');
-    const nextBoxes = new Map<string, { left: number; top: number }>();
+    const nodes = Array.from(gridEl.querySelectorAll<HTMLElement>('[data-grid-item-id]')).filter(
+      (el) => Boolean(el.dataset.gridItemId) && el.dataset.gridItemId !== draggingId,
+    );
 
+    // Фаза 1 (write): отменяем незавершённые анимации до замера, исключая read-write thrashing.
     for (const el of nodes) {
-      const id = el.dataset.gridItemId;
-      if (!id || id === draggingId) continue;
-
-      // Отменяем незавершённые FLIP-анимации перед замером, чтобы getBoundingClientRect()
-      // вернул точную целевую позицию в сетке, а не промежуточный кадр transform.
       if (typeof el.getAnimations === 'function') {
         for (const anim of el.getAnimations()) anim.cancel();
       }
+    }
 
-      // Координаты считаются относительно контейнера сетки, а не viewport — поэтому скролл
-      // страницы никогда не вызывает ложную FLIP-анимацию («подпрыгивание всего дашборда»).
+    // Фаза 2 (read): один проход замеров относительно контейнера сетки (без прыжков после скролла).
+    const gridBox = gridEl.getBoundingClientRect();
+    const nextBoxes = new Map<string, { left: number; top: number }>();
+    const toAnimate: { el: HTMLElement; dx: number; dy: number }[] = [];
+
+    for (const el of nodes) {
+      const id = el.dataset.gridItemId!;
       const box = el.getBoundingClientRect();
       const relLeft = box.left - gridBox.left;
       const relTop = box.top - gridBox.top;
@@ -120,15 +122,17 @@ export function DashboardGrid({
         const dx = prev.left - relLeft;
         const dy = prev.top - relTop;
         if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
-          el.animate(
-            [
-              { transform: `translate3d(${dx}px, ${dy}px, 0)` },
-              { transform: 'translate3d(0, 0, 0)' },
-            ],
-            { duration: 180, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
-          );
+          toAnimate.push({ el, dx, dy });
         }
       }
+    }
+
+    // Фаза 3 (write): запускаем WAAPI FLIP-анимации пакетом после всех чтений геометрии.
+    for (const { el, dx, dy } of toAnimate) {
+      el.animate(
+        [{ transform: `translate3d(${dx}px, ${dy}px, 0)` }, { transform: 'translate3d(0, 0, 0)' }],
+        { duration: 180, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+      );
     }
 
     prevBoxesRef.current = nextBoxes;

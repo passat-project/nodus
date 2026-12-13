@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import { useDraggable, useDroppable } from '@dnd-kit/core';
 import { ChevronDown, ChevronRight, Folder, FolderOpen, Star } from 'lucide-react';
 import { type ReportFolder, type ReportSection, type ReportSummary } from '@nodus/contracts';
@@ -5,6 +6,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { WIDGET_ICON_MAP } from '../../../shared/dashboard/index.js';
 import { ReportFolderContextMenu, ReportItemContextMenu } from './report-tree-context-menu.js';
+import { canMoveReport, useReportHoverPrefetch } from './report-tree-dnd.js';
 
 /** Базовый левый отступ дерева в пикселях (1-в-1 с эталоном `KbTreeBranchView`). */
 const TREE_BASE_PAD_PX = 6;
@@ -16,6 +18,7 @@ export interface ReportTreeNodeActions {
   section: ReportSection;
   selectedReportId: string | undefined;
   hasAnyFolders: boolean;
+  isTreeDragging?: boolean;
   canCreateReport: boolean;
   canCreateFolder: boolean;
   onSelectReport: (id: string) => void;
@@ -60,14 +63,21 @@ function ReportTreeRowView({
 }) {
   const Icon = WIDGET_ICON_MAP[report.icon] ?? WIDGET_ICON_MAP.chart;
   const isActive = report.id === actions.selectedReportId;
+  const canMoveToRoot = canMoveReport(report, actions.canCreateFolder);
   // Слот под шеврон гарантирует, что иконка дочернего отчёта стоит строго правее иконки папки.
   const reserveSlot = !flatSection && (actions.hasAnyFolders || depth > 0);
   const padLeft = reserveSlot ? TREE_BASE_PAD_PX + depth * TREE_INDENT_PX : 10;
+  const { schedule: scheduleHoverPrefetch, cancel: cancelHoverPrefetch } = useReportHoverPrefetch(
+    report.id,
+    actions.onPrefetchReport,
+    actions.isTreeDragging,
+  );
 
   return (
     <ReportItemContextMenu
       report={report}
       section={actions.section}
+      canMoveToRoot={canMoveToRoot}
       onToggleFavorite={actions.onToggleFavorite}
       onDuplicateReport={actions.onDuplicateReport}
       onRenameReport={actions.onRenameReport}
@@ -91,9 +101,15 @@ function ReportTreeRowView({
           {...dragAttributes}
           {...dragListeners}
           style={{ paddingLeft: `${padLeft}px` }}
-          onClick={() => actions.onSelectReport(report.id)}
-          onMouseEnter={() => actions.onPrefetchReport?.(report.id)}
-          onFocus={() => actions.onPrefetchReport?.(report.id)}
+          onClick={() => {
+            cancelHoverPrefetch();
+            actions.onSelectReport(report.id);
+          }}
+          onMouseEnter={scheduleHoverPrefetch}
+          onMouseLeave={cancelHoverPrefetch}
+          onFocus={() => {
+            if (!actions.isTreeDragging) actions.onPrefetchReport?.(report.id);
+          }}
           title={report.title}
           className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left select-none"
         >
@@ -112,8 +128,8 @@ function ReportTreeRowView({
 
 /** Обёртка с `@dnd-kit` только для узлов основного дерева (не для плоских секций «Избранное» / «Поделились со мной»). */
 function DraggableReportTreeRow(props: ReportTreeRowProps) {
-  const { report } = props;
-  const dndEnabled = report.canEdit;
+  const { report, actions } = props;
+  const dndEnabled = canMoveReport(report, actions.canCreateFolder);
   const {
     attributes,
     listeners,
@@ -121,10 +137,13 @@ function DraggableReportTreeRow(props: ReportTreeRowProps) {
     isDragging,
   } = useDraggable({ id: `report:${report.id}`, disabled: !dndEnabled });
   const { setNodeRef: setDropRef, isOver } = useDroppable({ id: `report:${report.id}` });
-  const setRowRef = (el: HTMLDivElement | null) => {
-    setDragRef(el);
-    setDropRef(el);
-  };
+  const setRowRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      setDragRef(el);
+      setDropRef(el);
+    },
+    [setDragRef, setDropRef],
+  );
   return (
     <ReportTreeRowView
       {...props}
@@ -193,10 +212,13 @@ function ReportTreeFolderItem({
     isDragging,
   } = useDraggable({ id: `folder:${folder.id}`, disabled: !actions.canCreateFolder });
   const { setNodeRef: setDropRef, isOver } = useDroppable({ id: `folder:${folder.id}` });
-  const setRowRef = (el: HTMLDivElement | null) => {
-    setDragRef(el);
-    setDropRef(el);
-  };
+  const setRowRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      setDragRef(el);
+      setDropRef(el);
+    },
+    [setDragRef, setDropRef],
+  );
 
   return (
     <div>

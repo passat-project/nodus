@@ -92,7 +92,6 @@ export function WidgetFrameHeader({
   hasViewMenu,
   supportsDrilldown,
   hasExportXlsx,
-  onDragHandlePointerDown,
   onDrilldown,
   onExportPng,
   onExportXlsx,
@@ -106,14 +105,12 @@ export function WidgetFrameHeader({
   hasViewMenu: boolean;
   supportsDrilldown: boolean;
   hasExportXlsx: boolean;
-  onDragHandlePointerDown?: (event: React.PointerEvent<HTMLElement>) => void;
   onDrilldown: () => void;
   onExportPng: () => void;
   onExportXlsx: () => void;
 }) {
   return (
     <header
-      onPointerDown={onDragHandlePointerDown}
       title={isEditing ? ui.home.dashboard.widgetDragHint : undefined}
       className={cn(
         'flex shrink-0 items-start justify-between gap-2',

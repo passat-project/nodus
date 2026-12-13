@@ -48,7 +48,10 @@ function readWidth(): number {
   return Number.isFinite(raw) && raw >= MIN_WIDTH && raw <= MAX_WIDTH ? raw : DEFAULT_WIDTH;
 }
 
-export type ReportTreePaneProps = Omit<ReportTreeNodeActions, 'hasAnyFolders'> & {
+export type ReportTreePaneProps = Omit<
+  ReportTreeNodeActions,
+  'hasAnyFolders' | 'isTreeDragging'
+> & {
   tree: ReportTreeResponse | undefined;
   loading: boolean;
 };
@@ -122,7 +125,11 @@ export function ReportTreePane(props: ReportTreePaneProps) {
     [folderIds, ownReports],
   );
 
-  const nodeActions: ReportTreeNodeActions = { ...props, hasAnyFolders };
+  const nodeActions: ReportTreeNodeActions = {
+    ...props,
+    hasAnyFolders,
+    isTreeDragging: Boolean(activeDragId),
+  };
 
   const activeDragMeta = useMemo(() => {
     if (!activeDragId) return null;

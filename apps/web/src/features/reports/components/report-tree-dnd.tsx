@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useRef } from 'react';
 import { useDroppable } from '@dnd-kit/core';
 import { BarChart3, Folder } from 'lucide-react';
 import {
@@ -53,6 +54,41 @@ export function filterReportTreeGroups(
 /** Идентификаторы зон сброса в корень дерева отчётов (1-в-1 с `KbTree`). */
 export const REPORT_TREE_ROOT_DROP_ID = 'report-drop-root';
 export const REPORT_TREE_ROOT_BOTTOM_DROP_ID = 'report-drop-root-bottom';
+
+/** Задержка hover-префетча отчёта (мс): защищает от залпа запросов при быстром проходе курсора. */
+const HOVER_PREFETCH_DELAY_MS = 100;
+
+/** Единое правило права переноса отчёта по папкам (1-в-1 с серверным `assertCanMoveReportFolder`). */
+export function canMoveReport(report: ReportSummary, canCreateFolder: boolean): boolean {
+  return report.canEdit && !report.sharedWithMe && (report.canShare || canCreateFolder);
+}
+
+/** Хук отложенного hover-префетча с отменой при уходе курсора, клике, активном DnD и unmount. */
+export function useReportHoverPrefetch(
+  reportId: string,
+  onPrefetchReport: ((id: string) => void) | undefined,
+  isTreeDragging: boolean | undefined,
+) {
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancel = useCallback(() => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+  useEffect(() => cancel, [cancel]);
+
+  const schedule = useCallback(() => {
+    if (!onPrefetchReport || isTreeDragging) return;
+    cancel();
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      onPrefetchReport(reportId);
+    }, HOVER_PREFETCH_DELAY_MS);
+  }, [cancel, isTreeDragging, onPrefetchReport, reportId]);
+
+  return { schedule, cancel };
+}
 
 /** Разбирает событие сброса DnD в дереве отчётов и возвращает целевое действие переноса. */
 export function resolveReportTreeDrop(params: {

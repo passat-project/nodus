@@ -292,8 +292,10 @@ export function useGridPointerInteraction(
           limits?.minW,
           limits?.minH,
         );
-        previewRef.current = nextLayout;
-        setPreviewLayout(nextLayout);
+        if (previewRef.current === null || !layoutsEqual(nextLayout, previewRef.current)) {
+          previewRef.current = nextLayout;
+          setPreviewLayout(nextLayout);
+        }
       }
     };
 
