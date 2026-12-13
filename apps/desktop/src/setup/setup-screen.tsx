@@ -124,11 +124,12 @@ export function SetupScreen() {
     };
   }, [retry]);
 
-  // Слушатель появления сети `online`: активен, пока экран на офлайн-заглушке
-  // или выполняет стартовое подключение, и не сбрасывается во время `retrying`.
+  // Слушатель появления сети `online`: активен только на офлайн-заглушке и во
+  // время автоповтора `retry()` (но не во время ручного `connect()` формы ввода).
   useEffect(() => {
-    const watchOnline = state.status === 'offline' || state.status === 'connecting' || retrying;
+    const watchOnline = state.status === 'offline' || retrying;
     if (!watchOnline) {
+      clearOnlineTimer();
       if (state.status === 'ready' || state.status === 'idle') {
         retryAttemptRef.current = 0;
         retryOnFinishRef.current = false;
