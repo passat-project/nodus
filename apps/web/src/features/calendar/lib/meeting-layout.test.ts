@@ -10,7 +10,7 @@ import {
   pickerDate,
   pickerIso,
 } from './meeting-draft.js';
-import { proposedInterval, selectedSlots, timeBlocks } from './meeting-layout.js';
+import { proposedInterval, selectedSlots, timeBlocks, workdaysInterval } from './meeting-layout.js';
 
 const day = '2028-02-29';
 const slot = (minute: number, length: number): MeetingItem => ({
@@ -64,7 +64,7 @@ describe('Сетка встреч по времени Минска', () => {
     expect(moveStart(period, slotAt(day, 720).startsAt)).toEqual(slotAt(day, 720));
     expect(pickerIso(pickerDate(period.startsAt))).toBe(period.startsAt);
     const body = meetingDraft(period);
-    expect(availabilityRequest(body)).toBeNull();
+    expect(availabilityRequest(body)).toMatchObject({ ...period, userIds: [], resources: [] });
     expect(availabilityRequest({ ...body, attendeeIds: ['guest'] })).toMatchObject({
       ...period,
       userIds: ['guest'],
@@ -72,5 +72,15 @@ describe('Сетка встреч по времени Минска', () => {
     expect(
       availabilityRequest({ ...body, attendeeIds: ['guest'], ...slotAt(day, 600, 20 * 1440) }),
     ).toBeNull();
+  });
+
+  it('протяжка по дням месяца даёт рабочие часы первой и последней даты в любом направлении', () => {
+    const trip = { startsAt: '2028-02-28T06:00:00.000Z', endsAt: '2028-03-02T15:00:00.000Z' };
+    expect(workdaysInterval('2028-02-28', '2028-03-02')).toEqual(trip);
+    expect(workdaysInterval('2028-03-02', '2028-02-28')).toEqual(trip);
+    expect(workdaysInterval(day, day)).toEqual({
+      startsAt: '2028-02-29T06:00:00.000Z',
+      endsAt: '2028-02-29T15:00:00.000Z',
+    });
   });
 });

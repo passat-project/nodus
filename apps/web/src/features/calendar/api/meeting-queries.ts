@@ -123,11 +123,15 @@ export function useMeetingAvailability(body: MeetingAvailabilityBody | null) {
     enabled: !!body && ready,
     gcTime: 0,
     retry: false,
+    placeholderData: keepPreviousData,
   });
-  // При смене времени/участников ключ новый. При фоновом обновлении сохраняем шкалу,
-  // но до ответа блокируем подсказки свободных окон.
+  // Пока идёт пересчёт, шкала держит прежние интервалы и не мигает, а подсказки окон
+  // и вывод о конфликте ждут ответа именно на текущий запрос.
+  const failed = !!body && ready && result.isError;
   return {
-    ...result,
-    data: ready && !result.isError ? result.data : undefined,
+    data: body && !failed ? result.data : undefined,
+    stale: !ready || result.isPlaceholderData || !result.data,
+    failed,
+    refetch: result.refetch,
   };
 }

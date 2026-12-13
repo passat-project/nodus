@@ -1,5 +1,6 @@
 import type { MeetingInterval, MeetingItem } from '@nodus/contracts';
 
+import { WORK_END_TIME, WORK_START_TIME } from '../../../shared/ui/timeline/timeline-hours.js';
 import { minskDateTimeToIso } from './booking-timeline.js';
 import { slotAt } from './meeting-calendar.js';
 
@@ -46,6 +47,15 @@ export function timeBlocks(date: string, items: MeetingItem[]): TimeBlock[] {
 export function selectedSlots(date: string, first: number, last: number) {
   const from = Math.min(first, last);
   return slotAt(date, from, Math.max(first, last) + 30 - from);
+}
+
+/** Протяжка по дням месяца: с начала рабочего дня первой даты до конца рабочего дня последней. */
+export function workdaysInterval(first: string, last: string): MeetingInterval {
+  const [from, to] = first <= last ? [first, last] : [last, first];
+  return {
+    startsAt: minskDateTimeToIso(from, WORK_START_TIME),
+    endsAt: minskDateTimeToIso(to, WORK_END_TIME),
+  };
 }
 
 export function proposedInterval(

@@ -1,5 +1,5 @@
-import { ChevronDown, ChevronRight, Plus } from 'lucide-react';
-import { useState } from 'react';
+import { Check, ChevronRight } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import {
   ui,
   type CreateMeetingBody,
@@ -7,7 +7,7 @@ import {
   type Resource,
   type ResourceType,
 } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
+import { CountBadge } from '@nodus/ui/components/count-badge';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useResourceBookings } from '../../../../shared/calendar/calendar-api.js';
@@ -20,28 +20,35 @@ import { resourceIconOf } from '../../lib/resource-visual.js';
 
 const t = ui.calendar.meetings;
 
+/**
+ * Выбор ресурсов в одном окне постоянного размера: слева типы, справа ресурсы выбранного типа.
+ * Каталог из десятков типов не превращается в длинную ленту, а поиск идёт сразу по всем.
+ */
 export function MeetingResourcePicker({
   resources,
   types,
   draft,
   meeting,
-  add,
+  toggle,
+  children,
 }: {
   resources: Resource[];
   types: ResourceType[];
   draft: CreateMeetingBody;
   meeting?: Meeting;
-  add: (resource: Resource, type: ResourceType) => void;
+  toggle: (resource: Resource, type: ResourceType) => void;
+  children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const [expanded, setExpanded] = useState<string[]>([]);
+  const [typeId, setTypeId] = useState<string | null>(null);
   const valid = draft.startsAt < draft.endsAt;
   const bookings = useResourceBookings(
     { from: draft.startsAt, to: draft.endsAt },
     { enabled: open && valid },
   );
-  const selected = new Set(draft.resources.flatMap((r) => [r.resourceId, r.linkedResourceId]));
+  const picked = new Set(draft.resources.map((r) => r.resourceId));
+  const linked = new Set(draft.resources.map((r) => r.linkedResourceId));
   const exclude = new Set<string>();
   for (const previous of meeting?.resources ?? []) {
     if (previous.bookingId) exclude.add(previous.bookingId);
@@ -58,7 +65,7 @@ export function MeetingResourcePicker({
         (r) =>
           r.typeId === type.id &&
           bookingAllowed(r, types) &&
-          !selected.has(r.id) &&
+          !linked.has(r.id) &&
           `${type.name} ${r.name} ${r.subtitle ?? ''}`.toLowerCase().includes(query),
       ),
     }))
@@ -66,6 +73,7 @@ export function MeetingResourcePicker({
     .sort(
       (a, b) => Number(b.type.code === 'meeting_rooms') - Number(a.type.code === 'meeting_rooms'),
     );
+  const active = groups.find(({ type }) => type.id === typeId) ?? groups[0];
   return (
     <EntityPickerPopover
       open={open}
@@ -73,86 +81,81 @@ export function MeetingResourcePicker({
         setOpen(v);
         if (!v) setSearch('');
       }}
-      width="inline"
       triggerAriaLabel={t.addResource}
       searchValue={search}
       onSearchChange={setSearch}
       searchPlaceholder={t.searchResource}
-      isEmpty={!groups.length}
+      isEmpty={!active}
       emptyText={t.noResources}
-      trigger={
-        <Button type="button" variant="ghost">
-          <Plus data-icon="inline-start" />
-          {t.addResource}
-        </Button>
-      }
+      trigger={children}
     >
-      {groups.map(({ type, items }) => {
-        const rooms = type.code === 'meeting_rooms';
-        const show = rooms || expanded.includes(type.id) || !!query;
-        const Icon = resourceIconOf(type.icon);
-        const Chevron = show ? ChevronDown : ChevronRight;
-        const heading = (
-          <>
-            <Icon className="size-[0.8rem] shrink-0" />
-            {type.name}
-          </>
-        );
-        return (
-          <div className="flex flex-col gap-0.5" key={type.id}>
-            {rooms || query ? (
-              <span className="flex min-h-6 items-center gap-2 px-2 text-label font-semibold text-muted-foreground">
-                {heading}
-              </span>
-            ) : (
-              <EntityPickerOption
-                aria-expanded={show}
-                className="text-label font-semibold"
-                onSelect={() =>
-                  setExpanded((prev) =>
-                    show ? prev.filter((id) => id !== type.id) : [...prev, type.id],
-                  )
-                }
-              >
-                {heading}
-                <Chevron className="ml-auto size-[0.8rem] shrink-0" />
-              </EntityPickerOption>
-            )}
-            {show
-              ? items.map((resource) => {
-                  const free = (used.get(resource.id)?.size ?? 0) < resource.quantity;
-                  return (
-                    <EntityPickerOption
-                      key={resource.id}
-                      onSelect={() => {
-                        add(resource, type);
-                        setOpen(false);
-                        setSearch('');
-                      }}
-                    >
-                      <span className="flex min-w-0 flex-1 flex-col gap-0.5 break-words">
-                        <span>{resource.name}</span>
-                        {resource.subtitle ? (
-                          <span className="text-xs text-muted-foreground">{resource.subtitle}</span>
-                        ) : null}
-                      </span>
-                      {known ? (
-                        <span
-                          className={cn(
-                            'text-xs font-medium',
-                            free ? 'text-success' : 'text-danger',
-                          )}
-                        >
-                          {free ? t.resourceFree : t.resourceBusy}
-                        </span>
-                      ) : null}
-                    </EntityPickerOption>
-                  );
-                })
-              : null}
+      {active ? (
+        <div className="flex min-h-0 flex-1 gap-1.5" data-resource-picker>
+          <div
+            role="group"
+            aria-label={t.resourceTypes}
+            className="flex w-[42%] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border/60 pr-1.5"
+            data-no-scrollbar
+          >
+            {groups.map(({ type }) => {
+              const Icon = resourceIconOf(type.icon);
+              const count = resources.filter(
+                (r) => r.typeId === type.id && picked.has(r.id),
+              ).length;
+              const current = type.id === active.type.id;
+              return (
+                <EntityPickerOption
+                  key={type.id}
+                  selected={current}
+                  className={cn(current && 'bg-accent text-foreground')}
+                  onSelect={() => setTypeId(type.id)}
+                >
+                  <Icon className="size-[0.8rem] shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 break-words">{type.name}</span>
+                  {count ? <CountBadge count={count} tone="primary" size="xs" /> : null}
+                  <ChevronRight className="size-[0.8rem] shrink-0 text-muted-foreground" />
+                </EntityPickerOption>
+              );
+            })}
           </div>
-        );
-      })}
+          <div
+            role="group"
+            aria-label={active.type.name}
+            className="flex min-w-0 flex-1 flex-col gap-0.5 overflow-y-auto"
+            data-no-scrollbar
+          >
+            {active.items.map((resource) => {
+              const on = picked.has(resource.id);
+              const free = (used.get(resource.id)?.size ?? 0) < resource.quantity;
+              return (
+                <EntityPickerOption
+                  key={resource.id}
+                  selected={on}
+                  onSelect={() => toggle(resource, active.type)}
+                >
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5 break-words">
+                    <span>{resource.name}</span>
+                    {resource.subtitle ? (
+                      <span className="text-xs text-muted-foreground">{resource.subtitle}</span>
+                    ) : null}
+                  </span>
+                  {known ? (
+                    <span
+                      className={cn(
+                        'shrink-0 text-xs font-medium',
+                        free ? 'text-success' : 'text-danger',
+                      )}
+                    >
+                      {free ? t.resourceFree : t.resourceBusy}
+                    </span>
+                  ) : null}
+                  {on ? <Check className="size-[0.8rem] shrink-0" strokeWidth={1.75} /> : null}
+                </EntityPickerOption>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
     </EntityPickerPopover>
   );
 }

@@ -115,12 +115,11 @@ it('занятость учитывает подтверждённое отсу�
   });
 });
 
-it('переговорные сразу в списке, автомобиль раскрывает водителя и обязательную форму; обе брони привязаны', async () => {
+it('переговорные сразу в списке, автомобили открываются по типу; водитель, обязательная форма и обе брони привязаны', async () => {
   const submit = form();
   fireEvent.click(await screen.findByLabelText(t.addResource));
   expect(screen.queryByRole('option', { name: /VW Transporter/ })).toBeNull();
   fireEvent.click(await screen.findByRole('option', { name: /Конференц-зал/ }));
-  fireEvent.click(screen.getByLabelText(t.addResource));
   fireEvent.click(screen.getByRole('option', { name: 'Автомобили' }));
   fireEvent.click(screen.getByRole('option', { name: /VW Transporter/ }));
   const address = await screen.findByText(/Куда \(адрес\)/);
@@ -129,9 +128,9 @@ it('переговорные сразу в списке, автомобиль р
     target: { value: 'ул. Инженерная, 1' },
   });
   expect(screen.getByText(t.anyFree)).toBeTruthy();
-  fireEvent.click(screen.getByRole('switch', { name: /Со связанным ресурсом/ }));
+  fireEvent.click(screen.getByRole('checkbox', { name: /Со связанным ресурсом/ }));
   expect(screen.getByText(t.selfDrive)).toBeTruthy();
-  fireEvent.click(screen.getByRole('switch', { name: /Со связанным ресурсом/ }));
+  fireEvent.click(screen.getByRole('checkbox', { name: /Со связанным ресурсом/ }));
   await screen.findAllByText(t.resourceFree);
   expect(submit.disabled).toBe(false);
   fireEvent.click(submit);
@@ -166,10 +165,12 @@ it('принимает ссылку в описании, взаимоисклю�
   const submit = form();
   const description = 'Согласуем выезд\nhttps://meet.example.com/1';
   fireEvent.change(screen.getByLabelText(t.description), { target: { value: description } });
-  fireEvent.click(screen.getByRole('switch', { name: /Личное/ }));
-  fireEvent.click(screen.getByRole('switch', { name: /Событие компании/ }));
-  expect(screen.getByRole('switch', { name: /Личное/ }).getAttribute('aria-checked')).toBe('false');
-  fireEvent.click(screen.getByRole('switch', { name: t.allDay }));
+  fireEvent.click(screen.getByRole('checkbox', { name: /Личное/ }));
+  fireEvent.click(screen.getByRole('checkbox', { name: /Событие компании/ }));
+  expect(screen.getByRole('checkbox', { name: /Личное/ }).getAttribute('aria-checked')).toBe(
+    'false',
+  );
+  fireEvent.click(screen.getByRole('checkbox', { name: t.allDay }));
   fireEvent.click(screen.getByLabelText(t.addReminder));
   fireEvent.click(submit);
   await waitFor(() => expect(onSaved).toHaveBeenCalled());

@@ -5,9 +5,10 @@ import { Textarea } from '@nodus/ui/components/textarea';
 
 import { useModuleEnabled } from '../../../../shared/api/module-available.js';
 import { useAuthStore } from '../../../../shared/auth-store.js';
-import { PanelField, SwitchRow } from '../../../../shared/ui/panel/panel-kit.js';
+import { PanelField } from '../../../../shared/ui/panel/panel-kit.js';
 import { ProjectPicker } from '../../../../shared/ui/project-picker.js';
 import type { PatchMeeting } from '../../lib/meeting-draft.js';
+import { CheckRow } from './check-row.js';
 
 export function MeetingOptions({
   draft,
@@ -27,6 +28,7 @@ export function MeetingOptions({
     <>
       <PanelField label={t.description}>
         <Textarea
+          className="max-h-32"
           value={draft.description ?? ''}
           maxLength={MEETING_LIMITS.description}
           aria-label={t.description}
@@ -51,14 +53,14 @@ export function MeetingOptions({
       ) : null}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {canPublish ? (
-          <SwitchRow
+          <CheckRow
             title={t.companyEvent}
             hint={t.companyHint}
             checked={draft.isCompanyEvent}
             onChange={(checked) => patch({ isCompanyEvent: checked, visibility: 'default' })}
           />
         ) : null}
-        <SwitchRow
+        <CheckRow
           title={t.private}
           hint={t.privateHint}
           checked={draft.visibility === 'private'}

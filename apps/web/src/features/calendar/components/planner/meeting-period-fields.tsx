@@ -18,7 +18,7 @@ import {
 
 import { localIsoDay } from '../../../../shared/lib/local-day.js';
 import { DateTimePicker } from '../../../../shared/ui/date-time-picker.js';
-import { PanelField, SwitchRow } from '../../../../shared/ui/panel/panel-kit.js';
+import { PanelField } from '../../../../shared/ui/panel/panel-kit.js';
 import { isoToMinskParts, minskDateTimeToIso } from '../../lib/booking-timeline.js';
 import {
   allDayRange,
@@ -27,9 +27,15 @@ import {
   pickerIso,
   type PatchMeeting,
 } from '../../lib/meeting-draft.js';
+import { CheckRow } from './check-row.js';
 
 const t = ui.calendar.meetings;
 const fmt = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
+const shortDate = new Intl.DateTimeFormat('ru-RU', {
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+});
 
 function Boundary({
   label,
@@ -120,7 +126,7 @@ export function MeetingPeriodFields({
         />
       </div>
       <div className="grid grid-cols-1 items-center gap-3 sm:grid-cols-2">
-        <SwitchRow
+        <CheckRow
           title={t.allDay}
           checked={allDay}
           onChange={(checked) => {
@@ -141,31 +147,28 @@ export function MeetingPeriodFields({
           }}
         />
         {!single ? (
-          <Select value={recurrence?.frequency ?? 'none'} onValueChange={selectFrequency}>
-            <SelectTrigger className="h-8 w-full" aria-label={t.repeat}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent position="popper">
-              <SelectGroup>
-                <SelectItem value="none">{t.frequency.none}</SelectItem>
-                {recurrenceFrequencySchema.options.map((v) => (
-                  <SelectItem key={v} value={v}>
-                    {t.frequency[v]}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        ) : null}
-        {recurrence && !single ? (
-          <div className="sm:col-start-2">
-            <PanelField label={t.repeatUntil}>
+          <div className="flex min-w-0 items-center gap-2">
+            <Select value={recurrence?.frequency ?? 'none'} onValueChange={selectFrequency}>
+              <SelectTrigger className="h-8 min-w-0 flex-1" aria-label={t.repeat}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                <SelectGroup>
+                  <SelectItem value="none">{t.frequency.none}</SelectItem>
+                  {recurrenceFrequencySchema.options.map((v) => (
+                    <SelectItem key={v} value={v}>
+                      {t.frequency[v]}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            {recurrence ? (
               <DateTimePicker
                 withTime={false}
-                format="full"
                 minDate={day}
                 ariaLabel={t.repeatUntil}
-                placeholder={t.noEnd}
+                clearLabel={t.noEnd}
                 value={recurrence.until ? pickerDate(recurrence.until) : null}
                 onChange={(date) =>
                   patch({
@@ -175,8 +178,17 @@ export function MeetingPeriodFields({
                     },
                   })
                 }
-              />
-            </PanelField>
+              >
+                <button
+                  type="button"
+                  className="flex h-8 shrink-0 items-center rounded-lg border border-input px-2.5 text-sm tabular-nums hover:bg-accent/40"
+                >
+                  {recurrence.until
+                    ? t.untilDate(shortDate.format(pickerDate(recurrence.until)))
+                    : t.noEndShort}
+                </button>
+              </DateTimePicker>
+            ) : null}
           </div>
         ) : null}
       </div>

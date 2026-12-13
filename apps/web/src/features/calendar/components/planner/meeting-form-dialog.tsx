@@ -27,13 +27,14 @@ import { useAuthStore } from '../../../../shared/auth-store.js';
 import { useResources, useResourceTypes } from '../../../../shared/calendar/calendar-api.js';
 import { useMeetingMutation } from '../../api/meeting-mutations.js';
 import { useMeetingAvailability } from '../../api/meeting-queries.js';
+import { availabilityRows } from '../../lib/availability-rows.js';
 import {
   availabilityRequest,
   meetingDraft,
   missingResourceField,
   type PatchMeeting,
 } from '../../lib/meeting-draft.js';
-import { AvailabilityStrip } from './availability-strip.js';
+import { AvailabilityPanel } from './availability-panel.js';
 import { MeetingGuests } from './meeting-guests.js';
 import { MeetingOptions } from './meeting-options.js';
 import { MeetingPeriodFields } from './meeting-period-fields.js';
@@ -77,21 +78,26 @@ export function MeetingFormDialog({
     setDraft((previous) => ({ ...previous, ...value }));
   };
   function toggle(id: string, user?: UserRef) {
+    const invited = draft.attendeeIds.includes(id);
+    if (!invited && draft.attendeeIds.length >= MEETING_LIMITS.guests) {
+      toast.error(t.guestLimit(MEETING_LIMITS.guests));
+      return;
+    }
     if (user) setNames((prev) => new Map(prev).set(id, user));
     patch({
-      attendeeIds: draft.attendeeIds.includes(id)
+      attendeeIds: invited
         ? draft.attendeeIds.filter((item) => item !== id)
         : [...draft.attendeeIds, id],
     });
   }
+  const organizerId = meeting?.organizer.id ?? me?.id ?? '';
 
   const single = !!meeting?.recurrence && scope === 'this';
   const invalidDate = draft.startsAt >= draft.endsAt;
   const invalidRepeat =
     !single && draft.recurrence?.until && draft.recurrence.until < draft.startsAt;
-  const busy = availability.data?.resources.some(
-    (r) => !r.available || r.linked?.available === false,
-  );
+  const checked = availability.stale ? undefined : availability.data;
+  const busy = checked?.resources.some((r) => !r.available || r.linked?.available === false);
   const issue = invalidDate ? t.invalidPeriod : invalidRepeat ? t.invalidRepeat : null;
   const canSkip = !!draft.recurrence && !single && (busy || conflict);
   const disabled =
@@ -138,7 +144,7 @@ export function MeetingFormDialog({
       }}
     >
       <DialogContent
-        className="flex h-[min(44rem,88dvh)] flex-col overflow-hidden sm:max-w-xl"
+        className="flex h-[min(44rem,92dvh)] flex-col overflow-hidden sm:max-w-xl xl:max-w-[min(64rem,calc(100%_-_2rem))]"
         aria-describedby={undefined}
         showCloseButton={false}
         onInteractOutside={(e) => e.preventDefault()}
@@ -149,90 +155,70 @@ export function MeetingFormDialog({
             <X />
           </Button>
         </DialogHeader>
-        <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-x-hidden overflow-y-auto px-0.5 py-0.5 [&>*]:shrink-0">
-          <Input
-            className="h-8"
-            value={draft.title}
-            onChange={(e) => patch({ title: e.target.value })}
-            aria-label={t.meetingName}
-            placeholder={t.nameHint}
-            maxLength={MEETING_LIMITS.title}
-          />
-          {meeting?.recurrence ? <ScopePicker value={scope} onChange={setScope} /> : null}
-          <MeetingPeriodFields draft={draft} patch={patch} single={single} />
-          <MeetingGuests
-            draft={draft}
-            names={names}
-            organizerId={meeting?.organizer.id ?? me?.id ?? ''}
-            availability={availability.data}
-            toggle={toggle}
-          />
-          <MeetingResources
-            draft={draft}
-            patch={patch}
-            catalog={{ types, resources }}
-            availability={availability.data}
-            meeting={meeting}
-          />
-          {request ? (
-            availability.data ? (
-              <AvailabilityStrip
-                draft={draft}
-                data={availability.data}
-                refreshing={availability.isFetching}
-                names={names}
-                catalog={resources}
-                onPick={patch}
-              />
-            ) : (
-              <div
-                className="flex min-h-16 items-center gap-2 text-sm text-muted-foreground"
-                aria-live="polite"
-              >
-                {availability.isError ? (
-                  <>
-                    {t.checkError}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      onClick={() => void availability.refetch()}
-                    >
-                      {t.retry}
-                    </Button>
-                  </>
-                ) : (
-                  t.checking
-                )}
-              </div>
-            )
-          ) : !invalidDate && (draft.attendeeIds.length || draft.resources.length) ? (
-            <p className="text-xs text-muted-foreground">{t.outOfRange}</p>
-          ) : null}
-          <MeetingReminders
-            minutes={draft.reminderMinutes}
-            onChange={(reminderMinutes) => patch({ reminderMinutes })}
-          />
-          <MeetingOptions draft={draft} patch={patch} />
-        </div>
-        {issue || busy || conflict ? (
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto xl:flex-row xl:overflow-hidden">
           <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-1 text-label text-danger"
+            className="flex min-w-0 shrink-0 flex-col gap-3.5 px-0.5 py-0.5 xl:w-[28rem] xl:overflow-y-auto [&>*]:shrink-0"
+            data-meeting-fields
           >
-            {issue ?? t.resourceConflict}
-            {canSkip && !issue ? (
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={disabled}
-                onClick={() => submit('skip')}
-              >
-                {t.skip}
-              </Button>
-            ) : null}
+            <Input
+              className="h-8"
+              value={draft.title}
+              onChange={(e) => patch({ title: e.target.value })}
+              aria-label={t.meetingName}
+              placeholder={t.nameHint}
+              maxLength={MEETING_LIMITS.title}
+            />
+            {meeting?.recurrence ? <ScopePicker value={scope} onChange={setScope} /> : null}
+            <MeetingPeriodFields draft={draft} patch={patch} single={single} />
+            <MeetingGuests draft={draft} names={names} organizerId={organizerId} toggle={toggle} />
+            <MeetingResources
+              draft={draft}
+              patch={patch}
+              catalog={{ types, resources }}
+              meeting={meeting}
+            />
+            <MeetingReminders
+              minutes={draft.reminderMinutes}
+              onChange={(reminderMinutes) => patch({ reminderMinutes })}
+            />
+            <MeetingOptions draft={draft} patch={patch} />
           </div>
-        ) : null}
-        <DialogFooter>
+          <AvailabilityPanel
+            draft={draft}
+            rows={availabilityRows(
+              draft,
+              organizerId,
+              names,
+              { types, resources },
+              availability.data,
+            )}
+            data={availability.data}
+            stale={availability.stale}
+            failed={availability.failed}
+            limited={!request && !invalidDate}
+            retry={() => void availability.refetch()}
+            onPick={patch}
+          />
+        </div>
+        <DialogFooter className="sm:items-center">
+          {issue || busy || conflict ? (
+            <div
+              role="alert"
+              className="order-last flex min-w-0 flex-wrap items-center gap-x-2 text-label text-danger sm:order-none sm:mr-auto"
+            >
+              {issue ?? t.resourceConflict}
+              {canSkip && !issue ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={disabled}
+                  onClick={() => submit('skip')}
+                >
+                  {t.skip}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
           <Button type="button" variant="ghost" onClick={onClose}>
             {t.cancel}
           </Button>

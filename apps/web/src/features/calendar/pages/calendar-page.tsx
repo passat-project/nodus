@@ -10,6 +10,7 @@ import { useUpdateResourceBooking } from '../../../shared/calendar/calendar-api.
 import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import type { DragEdge } from '../../../shared/ui/timeline/drag-math.js';
+import { WORK_END_TIME, WORK_START_TIME } from '../../../shared/ui/timeline/timeline-hours.js';
 import { periodLabel } from '../../../shared/ui/timeline/timeline-scale.js';
 import { useTimelineGestures } from '../../../shared/ui/timeline/use-timeline-gestures.js';
 import { useResourceWindow } from '../api/use-resource-window.js';
@@ -122,8 +123,8 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
       endDate: string,
       time?: { startTime: string; endTime: string },
     ) => {
-      const startsAt = minskDateTimeToIso(startDate, time?.startTime ?? '09:00');
-      const endsAt = minskDateTimeToIso(endDate, time?.endTime ?? '18:00');
+      const startsAt = minskDateTimeToIso(startDate, time?.startTime ?? WORK_START_TIME);
+      const endsAt = minskDateTimeToIso(endDate, time?.endTime ?? WORK_END_TIME);
       setBookingPrefill({ resourceId, startsAt, endsAt });
       setBookingOpen(true);
     },

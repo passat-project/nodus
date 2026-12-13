@@ -89,7 +89,6 @@ export function availabilityRequest(
   draft: CreateMeetingBody,
   meeting?: Meeting,
 ): MeetingAvailabilityBody | null {
-  if (!draft.attendeeIds.length && !draft.resources.length) return null;
   const { startsAt, endsAt } = draft;
   const first = isoToMinskParts(startsAt).date;
   const from = minskDateTimeToIso(first, '00:00');

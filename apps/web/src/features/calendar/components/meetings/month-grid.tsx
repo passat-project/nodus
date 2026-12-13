@@ -1,17 +1,32 @@
 import { Plus } from 'lucide-react';
-import { ui } from '@nodus/contracts';
+import { calendarDayCount, ui } from '@nodus/contracts';
 import { CountBadge } from '@nodus/ui/components/count-badge';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { periodLabel } from '../../../../shared/ui/timeline/timeline-scale.js';
 import type { CalendarControls, CalendarDay } from '../../lib/meeting-calendar.js';
+import { workdaysInterval } from '../../lib/meeting-layout.js';
 import { DayAgenda } from './day-agenda.js';
+import { useMonthRange } from './use-month-range.js';
 
 export function MonthGrid({ days, calendar }: { days: CalendarDay[]; calendar: CalendarControls }) {
+  const gesture = useMonthRange(({ from, to }) =>
+    calendar.create(from, workdaysInterval(from, to)),
+  );
+  const { range } = gesture;
   return (
-    <div className="min-h-0 flex-1 overflow-auto border-t border-border" data-meeting-month>
+    <div
+      className="min-h-0 flex-1 overflow-auto border-t border-border"
+      data-meeting-month
+      onClickCapture={(e) => {
+        if (gesture.consumeClick()) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }}
+    >
       <div
-        className="grid min-h-full grid-cols-7 md:min-w-[710px]"
+        className={cn('grid min-h-full grid-cols-7 md:min-w-[710px]', range && 'select-none')}
         style={{
           gridTemplateRows: `2rem repeat(${days.length / 7}, minmax(min(7rem, 16vw), 1fr))`,
         }}
@@ -29,9 +44,12 @@ export function MonthGrid({ days, calendar }: { days: CalendarDay[]; calendar: C
           const outside = calendar.anchor.slice(0, 7) !== day.date.slice(0, 7);
           const label = periodLabel('day', day.date);
           const count = day.events.length + day.deadlines.length + day.birthdays.length;
+          const picked = !!range && range.from <= day.date && day.date <= range.to;
           return (
             <div
               key={day.date}
+              data-month-day={day.date}
+              onPointerEnter={() => gesture.enter(day.date)}
               className={cn(
                 'group/day relative min-w-0 border-b border-border/70',
                 i % 7 !== 6 && 'border-r',
@@ -59,8 +77,9 @@ export function MonthGrid({ days, calendar }: { days: CalendarDay[]; calendar: C
               <div className="hidden md:block">
                 <button
                   type="button"
-                  className="absolute inset-0 hover:bg-accent/25"
+                  className={cn('absolute inset-0', !range && 'hover:bg-accent/25')}
                   aria-label={ui.calendar.meetings.newAt(label)}
+                  onPointerDown={(e) => gesture.start(e, day.date)}
                   onClick={() => calendar.create(day.date)}
                 >
                   <Plus className="absolute top-2 right-2 size-[0.8rem] text-muted-foreground opacity-0 group-hover/day:opacity-100 focus-visible:opacity-100" />
@@ -81,6 +100,22 @@ export function MonthGrid({ days, calendar }: { days: CalendarDay[]; calendar: C
                 <div className="relative">
                   <DayAgenda day={day} month />
                 </div>
+                {picked && range ? (
+                  <div
+                    data-month-picked
+                    className={cn(
+                      'pointer-events-none absolute inset-0 z-10 border-y border-primary bg-primary/15',
+                      (day.date === range.from || i % 7 === 0) && 'rounded-l-md border-l',
+                      (day.date === range.to || i % 7 === 6) && 'rounded-r-md border-r',
+                    )}
+                  >
+                    {day.date === gesture.head ? (
+                      <span className="absolute top-1 right-1 rounded-md bg-primary px-1.5 text-xs tabular-nums text-primary-foreground">
+                        {ui.calendar.meetings.days(calendarDayCount(range.from, range.to))}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             </div>
           );

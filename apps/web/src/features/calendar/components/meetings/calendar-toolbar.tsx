@@ -32,7 +32,7 @@ const shortDay = new Intl.DateTimeFormat('ru-RU', {
   timeZone: 'UTC',
 });
 
-function CalendarPeriod({ calendar, compact }: { calendar: CalendarControls; compact: boolean }) {
+function CalendarPeriod({ calendar }: { calendar: CalendarControls }) {
   const { anchor, view, navigate } = calendar;
   const label =
     view === 'list'
@@ -43,7 +43,7 @@ function CalendarPeriod({ calendar, compact }: { calendar: CalendarControls; com
       : periodLabel(view, anchor);
   return (
     <div
-      className="flex min-w-0 flex-1 items-center gap-0.5 tabular-nums @min-[840px]/bar:w-[14rem] @min-[840px]/bar:flex-none @min-[1040px]/bar:w-[17rem]"
+      className="flex min-w-0 flex-1 items-center gap-0.5 tabular-nums @min-[840px]/bar:w-[13rem] @min-[840px]/bar:flex-none"
       data-calendar-period
     >
       <Button
@@ -56,13 +56,7 @@ function CalendarPeriod({ calendar, compact }: { calendar: CalendarControls; com
       >
         <ChevronLeft />
       </Button>
-      <div
-        className={
-          compact
-            ? 'flex min-w-0 flex-1 [&_span]:whitespace-normal'
-            : 'flex min-w-0 flex-1 [&_span]:whitespace-normal [&_span]:text-base [&_span]:font-semibold'
-        }
-      >
+      <div className="flex min-w-0 flex-1 [&_span]:whitespace-normal">
         <TimelinePeriodPicker
           scale={view === 'list' ? 'week' : view}
           anchor={anchor}
@@ -115,7 +109,7 @@ export function CalendarToolbar({
       <span className="hidden @min-[485px]/bar:inline">{ui.common.create}</span>
     </Button>
   );
-  const period = <CalendarPeriod calendar={calendar} compact={compact} />;
+  const period = <CalendarPeriod calendar={calendar} />;
   const actions = (
     <div className="ml-auto flex shrink-0 items-center gap-1">
       {calendar.view === 'list' && !compact ? (
