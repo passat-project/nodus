@@ -87,6 +87,10 @@ vi.mock('../../shared/api/kb-available.js', () => ({
   kbAvailable: () => true,
 }));
 
+vi.mock('../../shared/api/calendar-available.js', () => ({
+  calendarAvailable: () => true,
+}));
+
 vi.mock('../../features/assistant/model/use-assistant-enabled.js', () => ({
   useAssistantEnabled: () => true,
 }));
@@ -144,6 +148,9 @@ describe('MobileMenuPage', () => {
 
     fireEvent.click(screen.getByText(ui.mobile.menu.crm));
     expect(mockNavigate).toHaveBeenCalledWith({ to: '/crm' });
+
+    fireEvent.click(screen.getByText(ui.mobile.menu.calendar));
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/calendar', search: {} });
 
     fireEvent.click(screen.getByRole('switch'));
     expect(mockToggleTheme).toHaveBeenCalledTimes(1);

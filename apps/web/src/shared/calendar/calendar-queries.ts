@@ -1,4 +1,11 @@
-import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
+import { useContext } from 'react';
+import {
+  QueryClient,
+  QueryClientContext,
+  keepPreviousData,
+  useMutation,
+  useQuery,
+} from '@tanstack/react-query';
 import type {
   ListResourceBookingsQuery,
   ListResourceBookingsResponse,
@@ -24,21 +31,28 @@ function buildSearch(params: Record<string, string | boolean | undefined>): stri
   return str ? `?${str}` : '';
 }
 
+/** Запасной клиент для изолированных unit-тестов без QueryClientProvider (`enabled: false`). */
+const FALLBACK_QUERY_CLIENT = new QueryClient();
+
 /** Список типов ресурсов (`GET /resources/types`). */
 export function useResourceTypes(options?: { includeArchived?: boolean; enabled?: boolean }) {
+  const client = useContext(QueryClientContext);
   const includeArchived = options?.includeArchived ?? false;
-  return useQuery({
-    queryKey: calendarKeys.types(includeArchived),
-    queryFn: async () => {
-      const res = await api<ListResourceTypesResponse>(
-        `/resources/types${buildSearch({ includeArchived: includeArchived ? true : undefined })}`,
-      );
-      return res.items;
+  return useQuery(
+    {
+      queryKey: calendarKeys.types(includeArchived),
+      queryFn: async () => {
+        const res = await api<ListResourceTypesResponse>(
+          `/resources/types${buildSearch({ includeArchived: includeArchived ? true : undefined })}`,
+        );
+        return res.items;
+      },
+      enabled: Boolean(client) && (options?.enabled ?? true),
+      placeholderData: keepPreviousData,
+      staleTime: 60_000,
     },
-    enabled: options?.enabled ?? true,
-    placeholderData: keepPreviousData,
-    staleTime: 60_000,
-  });
+    client ?? FALLBACK_QUERY_CLIENT,
+  );
 }
 
 /** Список ресурсов компании (`GET /resources`). */

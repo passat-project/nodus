@@ -61,7 +61,7 @@ describe('parseApiMockEnv (#48)', () => {
       ]),
     );
     // Новые домены — в конце списка: буквальные маршруты писем остаются первыми.
-    expect(API_MOCK_DOMAINS.slice(-11)).toEqual([
+    expect(API_MOCK_DOMAINS.slice(-12)).toEqual([
       'custom-fields',
       'dictionaries',
       'crm',
@@ -73,6 +73,7 @@ describe('parseApiMockEnv (#48)', () => {
       'absences',
       'kb',
       'reports',
+      'calendar',
     ]);
   });
 
