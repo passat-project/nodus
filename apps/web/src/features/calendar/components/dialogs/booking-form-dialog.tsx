@@ -70,6 +70,8 @@ export function BookingFormDialog({
               value={draft.customFields[def.id]}
               refs={draft.customFieldRefs}
               variant="form"
+              autoFocus={false}
+              commitOnChange
               onCommit={(val, refs) => {
                 const next = { ...draft.customFields };
                 if (val === null) delete next[def.id];
@@ -96,6 +98,7 @@ export function BookingFormDialog({
       <DialogContent
         className="flex max-w-xl flex-col md:h-[min(42rem,88vh)]"
         showCloseButton={false}
+        onOpenAutoFocus={(e) => e.preventDefault()}
         onInteractOutside={(e) => e.preventDefault()}
       >
         <DialogHeader>
