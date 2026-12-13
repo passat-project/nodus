@@ -1,5 +1,6 @@
 import { useDroppable } from '@dnd-kit/core';
 import { Plus } from 'lucide-react';
+import { useMemo } from 'react';
 import { calendarDayCount, ui, type MeetingSummary } from '@nodus/contracts';
 import { CountBadge } from '@nodus/ui/components/count-badge';
 import { cn } from '@nodus/ui/lib/utils';
@@ -27,7 +28,7 @@ export function MonthDay({
   const { range } = select;
   const today = calendar.today === day.date;
   const outside = calendar.anchor.slice(0, 7) !== day.date.slice(0, 7);
-  const label = periodLabel('day', day.date);
+  const label = useMemo(() => periodLabel('day', day.date), [day.date]);
   const count = day.events.length + day.deadlines.length + day.birthdays.length;
   const picked = !!range && range.from <= day.date && day.date <= range.to;
   return (
