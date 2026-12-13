@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   RESOURCE_EVENTS,
@@ -12,6 +12,12 @@ import { TransactionRunner } from '../../../core/database/transaction-runner.js'
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { CalendarAccessService } from '../calendar-access.service.js';
+import {
+  cleanupDetachedBookingsTx,
+  lockResourcesAndMeetingEventsTx,
+} from '../meetings/meeting-resources-detach.helper.js';
+import { MeetingResourcesSyncService } from '../meetings/meeting-resources-sync.service.js';
+import { CalendarRemindersService } from '../reminders/calendar-reminders.service.js';
 import { ResourcesRepository } from '../resources/resources.repository.js';
 import {
   assertCanManageTargets,
@@ -36,6 +42,8 @@ export class ResourceBookingActionsService {
     private readonly presenter: BookingPresenterService,
     private readonly txRunner: TransactionRunner,
     private readonly events: EventBus,
+    @Optional() private readonly meetingResourcesSync?: MeetingResourcesSyncService,
+    @Optional() private readonly reminders?: CalendarRemindersService,
   ) {}
 
   /** Согласование или отклонение заявки (`POST /resources/bookings/:id/decide`, Р7). */
@@ -49,6 +57,12 @@ export class ResourceBookingActionsService {
       const initial = await this.bookingsRepo.findById(id, tx);
       if (!initial) throw new DomainException(ErrorCode.NOT_FOUND, 'Бронирование не найдено');
       const initialChild = activeChildOf(initial);
+      await lockResourcesAndMeetingEventsTx(
+        tx,
+        [initial],
+        this.resourcesRepo,
+        this.meetingResourcesSync,
+      );
       await this.bookingsRepo.lockBookingsForUpdate(
         initialChild ? [initial.id, initialChild.id] : [initial.id],
         tx,
@@ -84,30 +98,18 @@ export class ResourceBookingActionsService {
       if (!allowed) throw new DomainException(ErrorCode.FORBIDDEN, 'Нет прав на согласование');
 
       const nextStatus = body.decision === 'approve' ? 'confirmed' : 'rejected';
-      const now = new Date();
-      await this.bookingsRepo.updateBookingLight(
-        current.id,
-        {
-          status: nextStatus,
-          decidedById: user.id,
-          decidedAt: now,
-          decisionReason: body.reason ?? null,
-        },
-        tx,
-      );
-      if (child) {
-        await this.bookingsRepo.updateBookingLight(
-          child.id,
-          {
-            status: nextStatus,
-            decidedById: user.id,
-            decidedAt: now,
-            decisionReason: body.reason ?? null,
-          },
-          tx,
-        );
-      }
+      const decisionPatch = {
+        status: nextStatus,
+        decidedById: user.id,
+        decidedAt: new Date(),
+        decisionReason: body.reason ?? null,
+      };
+      await this.bookingsRepo.updateBookingLight(current.id, decisionPatch, tx);
+      if (child) await this.bookingsRepo.updateBookingLight(child.id, decisionPatch, tx);
       const fresh = (await this.bookingsRepo.findById(current.id, tx))!;
+      if (nextStatus === 'rejected') {
+        await this.detachMeetingBookings(tx, [current], user.id, body.reason ?? null);
+      }
       await this.events.emit(
         tx,
         RESOURCE_EVENTS.BOOKING_STATUS_CHANGED,
@@ -132,6 +134,12 @@ export class ResourceBookingActionsService {
       const initial = await this.bookingsRepo.findById(id, tx);
       if (!initial) throw new DomainException(ErrorCode.NOT_FOUND, 'Бронирование не найдено');
       const initialChild = activeChildOf(initial);
+      await lockResourcesAndMeetingEventsTx(
+        tx,
+        [initial],
+        this.resourcesRepo,
+        this.meetingResourcesSync,
+      );
       await this.bookingsRepo.lockBookingsForUpdate(
         initialChild ? [initial.id, initialChild.id] : [initial.id],
         tx,
@@ -182,6 +190,7 @@ export class ResourceBookingActionsService {
         );
       }
       const fresh = (await this.bookingsRepo.findById(current.id, tx))!;
+      await this.reminders?.cancelForBookingsTx(tx, [current.id]);
       await this.events.emit(
         tx,
         RESOURCE_EVENTS.BOOKING_STATUS_CHANGED,
@@ -210,22 +219,17 @@ export class ResourceBookingActionsService {
       const initial = await this.bookingsRepo.findById(id, tx);
       if (!initial) throw new DomainException(ErrorCode.NOT_FOUND, 'Бронирование не найдено');
       const now = new Date();
-      const preTargets =
-        scope !== 'this' && initial.seriesId
-          ? await this.bookingsRepo.findSeriesTargets(
-              initial.seriesId,
-              initial.id,
-              scope === 'following' ? initial.startsAt : null,
-              now,
-              tx,
-            )
-          : [initial];
-      const lockIds: string[] = [];
-      for (const t of preTargets) {
-        lockIds.push(t.id);
+      const preTargets = await this.resolveCancelTargets(initial, scope, now, tx);
+      await lockResourcesAndMeetingEventsTx(
+        tx,
+        preTargets,
+        this.resourcesRepo,
+        this.meetingResourcesSync,
+      );
+      const lockIds = preTargets.flatMap((t) => {
         const c = activeChildOf(t);
-        if (c) lockIds.push(c.id);
-      }
+        return c ? [t.id, c.id] : [t.id];
+      });
       await this.bookingsRepo.lockBookingsForUpdate(lockIds, tx);
 
       const current = await this.bookingsRepo.findById(id, tx);
@@ -242,30 +246,19 @@ export class ResourceBookingActionsService {
           'Бронирование уже завершено или отменено',
         );
       }
-      const targets =
-        scope !== 'this' && current.seriesId
-          ? await this.bookingsRepo.findSeriesTargets(
-              current.seriesId,
-              current.id,
-              scope === 'following' ? current.startsAt : null,
-              now,
-              tx,
-            )
-          : [current];
+      const targets = await this.resolveCancelTargets(current, scope, now, tx);
 
       // Проверяем права на КАЖДОЕ затрагиваемое вхождение серии (при `any_in_type` ресурсы могут различаться).
       assertCanManageTargets(targets, actor, this.access, 'Нет прав на отмену брони');
 
-      const cancelledCount = await this.resourcesRepo.cancelBookingsWithChildren(
-        targets.map((t) => t.id),
-        tx,
-      );
-      if (cancelledCount === 0) {
+      const targetIds = targets.map((t) => t.id);
+      const cancelledCount = await this.resourcesRepo.cancelBookingsWithChildren(targetIds, tx);
+      if (cancelledCount === 0)
         throw new DomainException(
           ErrorCode.RESOURCE_BOOKING_INVALID_STATE,
           'Бронирование уже завершено или отменено',
         );
-      }
+      await this.detachMeetingBookings(tx, targets, user.id, body.reason ?? null);
       const child = activeChildOf(current);
       const fresh = (await this.bookingsRepo.findById(current.id, tx))!;
       await this.events.emit(
@@ -282,5 +275,39 @@ export class ResourceBookingActionsService {
       return fresh;
     });
     return this.presenter.presentOne(updated, user, actor);
+  }
+
+  /** Возвращает целевые брони серии для отмены (`this | following | all`). */
+  private resolveCancelTargets(
+    row: Parameters<typeof cleanupDetachedBookingsTx>[1][number],
+    scope: 'this' | 'following' | 'all',
+    now: Date,
+    tx: Parameters<typeof cleanupDetachedBookingsTx>[0],
+  ) {
+    if (scope === 'this' || !row.seriesId) return Promise.resolve([row]);
+    return this.bookingsRepo.findSeriesTargets(
+      row.seriesId,
+      row.id,
+      scope === 'following' ? row.startsAt : null,
+      now,
+      tx,
+    );
+  }
+
+  /** Снимает `booking_return_due` и отцепляет от встреч отменённые/отклонённые брони. */
+  private detachMeetingBookings(
+    tx: Parameters<typeof cleanupDetachedBookingsTx>[0],
+    targets: Parameters<typeof cleanupDetachedBookingsTx>[1],
+    actorId: string,
+    reason: string | null,
+  ) {
+    return cleanupDetachedBookingsTx(
+      tx,
+      targets,
+      actorId,
+      reason,
+      this.reminders,
+      this.meetingResourcesSync,
+    );
   }
 }

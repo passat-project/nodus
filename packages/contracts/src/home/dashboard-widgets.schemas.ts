@@ -44,13 +44,14 @@ export const dashboardPeriodSchema = z.enum([
 ]);
 export type DashboardPeriod = z.infer<typeof dashboardPeriodSchema>;
 
-/** Домен-источник данных в кросс-модульном реестре BI-провайдеров (11 доменов). */
+/** Домен-источник данных в кросс-модульном реестре BI-провайдеров. */
 export const dashboardSourceKindSchema = z.enum([
   'tasks',
   'projects',
   'correspondence',
   'directory',
   'absences',
+  'calendar',
   'chat',
   'registries',
   'workflows',
@@ -238,6 +239,11 @@ export const dashboardWidgetSchema = z.discriminatedUnion('kind', [
     kind: z.literal('absences_today'),
     showUpcoming: z.boolean(),
     limit: z.number().int().min(3).max(20),
+  }),
+  z.object({
+    ...baseWidgetFields,
+    kind: z.literal('calendar_today'),
+    showResourceBookings: z.boolean().optional(),
   }),
   z.object({
     ...baseWidgetFields,

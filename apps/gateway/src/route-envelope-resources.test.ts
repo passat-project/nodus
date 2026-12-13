@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Server } from 'socket.io';
-import { RESOURCE_EVENTS, type RealtimeEnvelope } from '@nodus/contracts';
+import { CALENDAR_EVENTS, RESOURCE_EVENTS, type RealtimeEnvelope } from '@nodus/contracts';
 
 import type { MembershipStore } from './membership.ts';
-import { PRESENCE_ROOM } from './rooms.ts';
+import { PRESENCE_ROOM, userRoom } from './rooms.ts';
 import { routeEnvelope } from './route-envelope.ts';
 
 /** Создаёт мок Socket.IO сервера, собирающий отправленные события для проверки тестов. */
@@ -170,5 +170,102 @@ describe('routeEnvelope — resource.* (#470)', () => {
         typeId: 'rt-2',
       });
     }
+  });
+
+  it('resource.booking_return_due НЕ рассылается в PRESENCE_ROOM даже при наличии typeId', async () => {
+    const { io, emitted } = makeIo();
+    await routeEnvelope(
+      io,
+      store,
+      makeEnvelope(RESOURCE_EVENTS.BOOKING_RETURN_DUE, {
+        bookingId: 'bk-due',
+        resourceId: 'res-due',
+        typeId: 'rt-due',
+        resourceName: 'Тепловизор',
+        holderUserId: 'u-1',
+        endsAt: '2026-12-15T10:00:00Z',
+      }),
+    );
+    expect(emitted).toHaveLength(0);
+  });
+});
+
+describe('routeEnvelope — calendar.* (#471)', () => {
+  const store = {} as MembershipStore;
+
+  it('calendar.event_changed для личной/командной встречи уходит строго в user-комнаты audience', async () => {
+    const { io, emitted } = makeIo();
+    await routeEnvelope(
+      io,
+      store,
+      makeEnvelope(CALENDAR_EVENTS.EVENT_CHANGED, {
+        eventId: 'ev-1',
+        change: 'updated',
+        isCompanyEvent: false,
+        audience: ['u-1', 'u-2'],
+        secretTitle: 'Не должно утечь',
+      }),
+    );
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]!.room).toEqual([userRoom('u-1'), userRoom('u-2')]);
+    const out = emitted[0]!.data as RealtimeEnvelope;
+    expect(out.payload).toEqual({ eventId: 'ev-1', change: 'updated', isCompanyEvent: false });
+  });
+
+  it('calendar.event_changed для события компании (или снятия флага) уходит в PRESENCE_ROOM без actorId', async () => {
+    const { io, emitted } = makeIo();
+    await routeEnvelope(
+      io,
+      store,
+      makeEnvelope(CALENDAR_EVENTS.EVENT_CHANGED, {
+        eventId: 'ev-2',
+        change: 'updated',
+        isCompanyEvent: false,
+        wasCompanyEvent: true,
+        audience: ['u-1'],
+      }),
+    );
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]!.room).toBe(PRESENCE_ROOM);
+    const out = emitted[0]!.data as RealtimeEnvelope;
+    expect(out.actorId).toBeUndefined();
+    expect(out.payload).toEqual({ eventId: 'ev-2', change: 'updated', isCompanyEvent: false });
+  });
+
+  it('calendar.event_changed с change=rsvp для события компании уходит адресно в audience (без шторма)', async () => {
+    const { io, emitted } = makeIo();
+    await routeEnvelope(
+      io,
+      store,
+      makeEnvelope(CALENDAR_EVENTS.EVENT_CHANGED, {
+        eventId: 'ev-rsvp',
+        change: 'rsvp',
+        isCompanyEvent: true,
+        audience: ['org-1', 'actor-1'],
+      }),
+    );
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]!.room).toEqual([userRoom('org-1'), userRoom('actor-1')]);
+    const out = emitted[0]!.data as RealtimeEnvelope;
+    expect(out.actorId).toBe('u-actor-secret');
+  });
+
+  it('остальные calendar.* события gateway игнорирует', async () => {
+    const { io, emitted } = makeIo();
+    for (const type of [
+      CALENDAR_EVENTS.INVITED,
+      CALENDAR_EVENTS.EVENT_UPDATED,
+      CALENDAR_EVENTS.EVENT_CANCELLED,
+      CALENDAR_EVENTS.RSVP_CHANGED,
+      CALENDAR_EVENTS.REMINDER_TRIGGERED,
+      CALENDAR_EVENTS.RESOURCE_DETACHED,
+    ]) {
+      await routeEnvelope(
+        io,
+        store,
+        makeEnvelope(type, { eventId: 'ev-3', recipientIds: ['u-1'] }),
+      );
+    }
+    expect(emitted).toHaveLength(0);
   });
 });

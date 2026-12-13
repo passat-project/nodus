@@ -16,6 +16,7 @@ export const RESOURCE_EVENTS = {
   BOOKING_UPDATED: 'resource.booking_updated',
   BOOKING_STATUS_CHANGED: 'resource.booking_status_changed',
   BOOKING_CANCELLED: 'resource.booking_cancelled',
+  BOOKING_RETURN_DUE: 'resource.booking_return_due',
 } as const;
 
 export type ResourceEventType = (typeof RESOURCE_EVENTS)[keyof typeof RESOURCE_EVENTS];
@@ -79,3 +80,15 @@ export const resourceBookingEventPayloadSchema = z
   })
   .strict();
 export type ResourceBookingEventPayload = z.infer<typeof resourceBookingEventPayloadSchema>;
+
+/** Персональное напоминание держателю, не событие инвалидации Ганта. */
+export const resourceReturnDuePayloadSchema = z
+  .object({
+    bookingId: z.uuid(),
+    resourceId: z.uuid(),
+    resourceName: z.string(),
+    holderUserId: z.uuid(),
+    endsAt: z.iso.datetime(),
+  })
+  .strict();
+export type ResourceReturnDuePayload = z.infer<typeof resourceReturnDuePayloadSchema>;

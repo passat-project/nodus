@@ -1,6 +1,16 @@
 import type { InjectionToken } from '@nestjs/common';
+import type { AbsenceType, AuthUser } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+
+export interface AbsenceInterval {
+  userId: string;
+  type: AbsenceType;
+  startDate: string;
+  endDate: string | null;
+  startTime: string | null;
+  endTime: string | null;
+}
 
 /**
  * Read-порт модуля «Отсутствия» (ADR-0012, ADR-0057, #38 п.13):
@@ -20,6 +30,15 @@ export interface AbsencesReader {
     tx?: TransactionClient,
     now?: Date,
   ): Promise<Set<string>>;
+
+  /** Только оформленные периоды, без комментариев, заместителей и закрытых причин. */
+  listWindowForUsers(
+    userIds: readonly string[],
+    fromDate: string,
+    toDate: string,
+    actor: AuthUser,
+    tx?: TransactionClient,
+  ): Promise<AbsenceInterval[]>;
 }
 
 export const ABSENCES_READER: InjectionToken = 'ABSENCES_READER';

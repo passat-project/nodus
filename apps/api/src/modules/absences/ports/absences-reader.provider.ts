@@ -1,11 +1,18 @@
 import { Injectable } from '@nestjs/common';
-import { absenceCovers } from '@nodus/contracts';
+import {
+  Permission,
+  absenceCovers,
+  canSeeAbsenceDetails,
+  publicAbsenceType,
+  type AuthUser,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import { companyDate } from '../../../core/time/company-time.js';
+import { AbsenceAccessService } from '../absence-access.service.js';
 import { AbsencesRepository } from '../absences.repository.js';
-import type { AbsencesReader } from './absences-reader.port.js';
+import type { AbsenceInterval, AbsencesReader } from './absences-reader.port.js';
 
 /**
  * Реализация read-порта `ABSENCES_READER` (#38 п.13, ADR-0057):
@@ -18,7 +25,31 @@ export class AbsencesReaderProvider implements AbsencesReader {
   constructor(
     private readonly absences: AbsencesRepository,
     private readonly featureFlags: FeatureFlagService,
+    private readonly access: AbsenceAccessService,
   ) {}
+
+  async listWindowForUsers(
+    userIds: readonly string[],
+    fromDate: string,
+    toDate: string,
+    actor: AuthUser,
+    tx?: TransactionClient,
+  ): Promise<AbsenceInterval[]> {
+    if (!userIds.length || !actor.permissions.includes(Permission.DIRECTORY_READ)) return [];
+    if (!(await this.featureFlags.isEnabled('absences'))) return [];
+    const [rows, scope] = await Promise.all([
+      this.absences.findWindow(fromDate, toDate, { userIds, status: 'confirmed' }, tx),
+      this.access.scopeOf(actor),
+    ]);
+    return rows.map(({ userId, type, startDate, endDate, startTime, endTime }) => ({
+      userId,
+      type: publicAbsenceType(type, canSeeAbsenceDetails(scope, userId)),
+      startDate,
+      endDate,
+      startTime,
+      endTime,
+    }));
+  }
 
   async absentUserIdsNow(
     userIds?: readonly string[],

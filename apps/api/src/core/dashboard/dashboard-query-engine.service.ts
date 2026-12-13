@@ -59,6 +59,8 @@ export function resolveQuerySource(query: WidgetQueryBody): DashboardSourceKind 
       return 'absences';
     case 'birthdays':
       return 'directory';
+    case 'calendar_today':
+      return 'calendar';
     case 'pivot':
     case 'table':
       return entityToSourceKind(query.builderQuery.entity);
@@ -79,16 +81,30 @@ export function resolveQuerySource(query: WidgetQueryBody): DashboardSourceKind 
 @Injectable()
 export class DashboardQueryEngineService {
   private widgetEpoch = 0;
+  /** Per-source счётчик эпох: не даёт `inFlight`-запросу записать устаревший снимок после частичного сброса. */
+  private readonly sourceEpochs = new Map<DashboardSourceKind, number>();
   private readonly widgetCache = new Map<string, { value: WidgetQueryResult; expiresAt: number }>();
   private readonly widgetInFlight = new Map<string, Promise<WidgetQueryResult>>();
 
   constructor(private readonly registry: DashboardSourceRegistry) {}
 
-  /** Сброс кэша виджетов (при смене прав, состава проектов, отсутствий или отчётов). */
-  invalidateWidgetCache(): void {
-    this.widgetEpoch += 1;
-    this.widgetCache.clear();
-    this.widgetInFlight.clear();
+  /** Сброс кэша виджетов целиком или только для конкретного `sourceKind` (не вымывает BI-агрегаты). */
+  invalidateWidgetCache(sourceKind?: DashboardSourceKind): void {
+    if (!sourceKind) {
+      this.widgetEpoch += 1;
+      this.sourceEpochs.clear();
+      this.widgetCache.clear();
+      this.widgetInFlight.clear();
+      return;
+    }
+    this.sourceEpochs.set(sourceKind, (this.sourceEpochs.get(sourceKind) ?? 0) + 1);
+    const prefix = `${sourceKind}:`;
+    for (const key of this.widgetCache.keys()) {
+      if (key.startsWith(prefix)) this.widgetCache.delete(key);
+    }
+    for (const key of this.widgetInFlight.keys()) {
+      if (key.includes(`:${prefix}`)) this.widgetInFlight.delete(key);
+    }
   }
 
   /** Каталог доступных BI-источников, готовых метрик и открытых каналов новостей. */
@@ -197,7 +213,7 @@ export class DashboardQueryEngineService {
     const sortedPerms = [...actor.permissions].sort().join(',');
     // Хэшируем query через SHA-256, чтобы длинные запросы не раздували RAM строками ключей Map (AppSec #1466).
     const queryHash = createHash('sha256').update(JSON.stringify(query)).digest('hex');
-    const cacheKey = `${actor.id}:${sortedPerms}:${queryHash}`;
+    const cacheKey = `${sourceKind}:${actor.id}:${sortedPerms}:${queryHash}`;
     const now = Date.now();
     const cached = this.widgetCache.get(cacheKey);
     if (cached && cached.expiresAt > now) {
@@ -205,13 +221,19 @@ export class DashboardQueryEngineService {
     }
 
     const epochAtStart = this.widgetEpoch;
-    const inflightKey = `${epochAtStart}:${cacheKey}`;
+    const sourceEpochAtStart = this.sourceEpochs.get(sourceKind) ?? 0;
+    const inflightKey = `${epochAtStart}:${sourceEpochAtStart}:${cacheKey}`;
     const inflight = this.widgetInFlight.get(inflightKey);
     if (inflight) return inflight;
 
     const request = runProvider()
       .then((value) => {
-        if (this.widgetEpoch === epochAtStart && value.status !== 'timeout') {
+        const currentSourceEpoch = this.sourceEpochs.get(sourceKind) ?? 0;
+        if (
+          this.widgetEpoch === epochAtStart &&
+          currentSourceEpoch === sourceEpochAtStart &&
+          value.status !== 'timeout'
+        ) {
           if (this.widgetCache.size >= CACHE_MAX_ENTRIES) {
             const oldest = this.widgetCache.keys().next().value;
             if (oldest !== undefined) this.widgetCache.delete(oldest);
@@ -221,7 +243,9 @@ export class DashboardQueryEngineService {
         return value;
       })
       .finally(() => {
-        this.widgetInFlight.delete(inflightKey);
+        if (this.widgetInFlight.get(inflightKey) === request) {
+          this.widgetInFlight.delete(inflightKey);
+        }
       });
     this.widgetInFlight.set(inflightKey, request);
     return request;

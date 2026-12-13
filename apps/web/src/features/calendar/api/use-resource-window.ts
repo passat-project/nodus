@@ -1,0 +1,58 @@
+import { useMemo } from 'react';
+
+import {
+  useResourceBookings,
+  useResources,
+  useResourceTypes,
+} from '../../../shared/calendar/calendar-api.js';
+import { buildTimeline, shiftPeriod } from '../../../shared/ui/timeline/timeline-scale.js';
+import type { ResourcesViewState } from '../lib/calendar-view-state.js';
+import { resourceWindow, warmBookingNeighbors } from './calendar-prefetch.js';
+import { useCalendarWindow, useWarmCalendarWindows } from './use-calendar-window.js';
+
+export function useResourceWindow(target: ResourcesViewState, userId?: string) {
+  const typesQuery = useResourceTypes();
+  const resourcesQuery = useResources();
+  const bookingsQuery = useResourceBookings(resourceWindow(target, userId));
+  const waiting = !!(
+    typesQuery.isPending ||
+    resourcesQuery.isPending ||
+    bookingsQuery.isPending ||
+    bookingsQuery.isPlaceholderData
+  );
+  const failed = !!(typesQuery.isError || resourcesQuery.isError || bookingsQuery.isError);
+  const current = useMemo(
+    () => ({
+      view: target,
+      bookings: bookingsQuery.data ?? [],
+      types: typesQuery.data ?? [],
+      resources: resourcesQuery.data ?? [],
+    }),
+    [target, bookingsQuery.data, typesQuery.data, resourcesQuery.data],
+  );
+  const { frame, holding, cold, slow } = useCalendarWindow(current, userId ?? '', waiting, failed);
+  const scale = frame.view.scale === 'list' ? 'week' : frame.view.scale;
+  const timeline = useMemo(
+    () => buildTimeline(scale, frame.view.anchor),
+    [scale, frame.view.anchor],
+  );
+  useWarmCalendarWindows(
+    waiting || failed || !userId ? null : JSON.stringify([target, userId]),
+    (client) => warmBookingNeighbors(client, target, userId!),
+  );
+  return {
+    ...frame,
+    timeline,
+    slow,
+    failed,
+    holding,
+    cold,
+    shift: (dir: -1 | 1) =>
+      shiftPeriod(target.scale === 'list' ? 'week' : target.scale, target.anchor, dir),
+    retry: () => {
+      if (typesQuery.isError) void typesQuery.refetch();
+      if (resourcesQuery.isError) void resourcesQuery.refetch();
+      if (bookingsQuery.isError) void bookingsQuery.refetch();
+    },
+  };
+}

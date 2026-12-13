@@ -169,6 +169,14 @@ export function createWidgetTemplate(
         showUpcoming: true,
         limit: 8,
       };
+    case 'calendar_today':
+      return {
+        id,
+        kind: 'calendar_today',
+        title: t.calendar_today.title,
+        layout: { x: 0, y, w: 4, h: 6 },
+        showResourceBookings: true,
+      };
     case 'birthdays':
       return {
         id,

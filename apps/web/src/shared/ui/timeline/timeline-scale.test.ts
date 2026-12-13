@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildTimeline, dayIndexOf, periodLabel, periodOf, shiftPeriod } from './timeline-scale.js';
+import {
+  buildTimeline,
+  dayIndexOf,
+  periodLabel,
+  periodLabelSamples,
+  periodOf,
+  rangeLabel,
+  shiftPeriod,
+} from './timeline-scale.js';
 
 describe('periodOf / shiftPeriod (#1097)', () => {
   it('день, неделя, месяц и год — целыми календарными периодами', () => {
@@ -19,13 +27,31 @@ describe('periodOf / shiftPeriod (#1097)', () => {
     expect(shiftPeriod('year', '2026-06-30', -1)).toBe('2025-06-01');
   });
 
-  it('подписи периода (включая неделю на стыке месяцев и годов)', () => {
+  it('подписи периода: неделя на стыке месяцев и годов пишется цифрами, чтобы не обрезаться', () => {
     expect(periodLabel('month', '2026-12-10')).toBe('Декабрь 2026');
-    expect(periodLabel('week', '2026-12-10')).toBe('7 – 13 декабря 2026');
-    expect(periodLabel('week', '2026-12-02')).toBe('30 ноября – 6 декабря 2026');
-    expect(periodLabel('week', '2026-12-30')).toBe('28 декабря 2026 – 3 января 2027');
-    expect(periodLabel('day', '2026-12-10')).toBe('10 декабря 2026 г.');
+    expect(periodLabel('week', '2026-12-10')).toBe('7–13 декабря 2026');
+    expect(periodLabel('week', '2026-12-02')).toBe('30.11.26–06.12.26');
+    expect(periodLabel('week', '2026-12-30')).toBe('28.12.26–03.01.27');
+    expect(periodLabel('day', '2026-12-10')).toBe('10 декабря 2026');
     expect(periodLabel('year', '2026-12-10')).toBe('2026');
+  });
+
+  it('произвольный диапазон: внутри месяца словами, иначе цифрами, один день — датой', () => {
+    expect(rangeLabel('2026-01-30', '2026-02-28')).toBe('30.01.26–28.02.26');
+    expect(rangeLabel('2026-09-01', '2026-09-30')).toBe('1–30 сентября 2026');
+    expect(rangeLabel('2026-09-05', '2026-09-05')).toBe('5 сентября 2026');
+  });
+
+  it('образцы ширины покрывают любую подпись своего масштаба', () => {
+    const longest = (scale: 'day' | 'week' | 'month' | 'year') =>
+      Math.max(...periodLabelSamples(scale, '2026-06-15').map((label) => label.length));
+    for (let month = 1; month <= 12; month += 1) {
+      const anchor = `2026-${String(month).padStart(2, '0')}-27`;
+      for (const scale of ['day', 'week', 'month', 'year'] as const)
+        expect(periodLabel(scale, anchor).length).toBeLessThanOrEqual(longest(scale));
+    }
+    expect(periodLabelSamples('month', '2026-06-15')).toContain('Сентябрь 2026');
+    expect(periodLabelSamples('week', '2026-06-15')).toContain('30.11.26–06.12.26');
   });
 });
 

@@ -394,11 +394,20 @@
       "isPinned": false
     },
     {
+      "id": "00000000-0000-4000-8000-00000000bb10",
+      "parentId": "00000000-0000-4000-8000-00000000bb00",
+      "kind": "page",
+      "title": "Встречи, приглашения и занятость сотрудников",
+      "sortOrder": 0,
+      "isPinned": false,
+      "file": "calendar/meetings.md"
+    },
+    {
       "id": "00000000-0000-4000-8000-00000000bb11",
       "parentId": "00000000-0000-4000-8000-00000000bb00",
       "kind": "page",
       "title": "Ресурсы компании: переговорные, автомобили и техника",
-      "sortOrder": 0,
+      "sortOrder": 1,
       "isPinned": false,
       "file": "calendar/resources.md"
     }

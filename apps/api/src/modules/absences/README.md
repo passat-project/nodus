@@ -104,5 +104,6 @@ status_not_allowed | time_pair | time_range | time_multi_day`),
 
 ## Read-порт отсутствий (`ABSENCES_READER`, #38)
 
+- `listWindowForUsers(userIds, fromDate, toDate, actor, tx?)` для планировщика встреч: только оформленные периоды в окне, включая часы. Закрытые причины маскируются по области зрителя; без `directory.read` или при выключенных «Отсутствиях» список пуст.
 - Модуль экспортирует `AbsencesPortsModule` (`absences-ports.module.ts`, `ports/absences-reader.{port,provider}.ts`) с токеном `ABSENCES_READER` и методом `absentUserIdsNow(userIds, tx?)`.
 - Потребитель — `ProjectRoleResolverService` модуля `projects` (источник роли «присутствующий сотрудник подразделения», ADR-0065 п.10): проверяет пересечение текущей даты с незакрытыми отсутствиями `absences` без прямого импорта таблиц (I3).

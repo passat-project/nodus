@@ -28,6 +28,8 @@ import { ProjectStaffingProvider } from './ports/project-staffing.provider.js';
 import { TaskProjectReaderProvider } from './ports/task-project-reader.provider.js';
 import { TASK_REF_READER } from './ports/task-ref-reader.port.js';
 import { TaskRefReaderProvider } from './ports/task-ref-reader.provider.js';
+import { TASK_DEADLINE_READER } from './ports/task-deadline-reader.port.js';
+import { TaskDeadlineReaderProvider } from './ports/task-deadline-reader.provider.js';
 import { TASK_ORIGIN_READER } from './ports/task-origin-reader.port.js';
 import { TaskOriginReaderProvider } from './ports/task-origin-reader.provider.js';
 import { TASK_VIEWER_READER } from './ports/task-viewer.port.js';
@@ -99,6 +101,7 @@ import { WORKFLOW_TASK_CREATOR } from '../../core/ports/workflow-step-target.por
     ProjectStaffingProvider,
     TaskRefReaderProvider,
     { provide: TASK_REF_READER, useExisting: TaskRefReaderProvider },
+    { provide: TASK_DEADLINE_READER, useClass: TaskDeadlineReaderProvider },
     // Задачи, созданные из записи (#463): письмо читает связь «поручение ←
     // письмо» из record_origins только портом (I3), видимость — та же, что у
     // карточки/списков задач.
@@ -137,6 +140,7 @@ import { WORKFLOW_TASK_CREATOR } from '../../core/ports/workflow-step-target.por
     CUSTOM_FIELD_VALUES_READER,
     TASK_PROJECT_READER,
     TASK_REF_READER,
+    TASK_DEADLINE_READER,
     TASK_ORIGIN_READER,
     TASK_VIEWER_READER,
     TASK_FORMULA_VALUES,

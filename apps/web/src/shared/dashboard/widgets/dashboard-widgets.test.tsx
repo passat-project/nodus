@@ -4,6 +4,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { DashboardWidget, WidgetQueryPayload } from '@nodus/contracts';
 
 import { ChartWidget } from './chart-widget.js';
+import { CalendarTodayWidget } from './calendar-today-widget.js';
+import { registerCardBridge } from '../../lib/card-bridge.js';
 import {
   AbsencesTodayWidget,
   BannerWidget,
@@ -37,6 +39,52 @@ const baseLayout = { x: 0, y: 0, w: 4, h: 4 };
 
 /** Юнит-тесты рендера всех BI- и корпоративных виджетов Главной (#1201). */
 describe('Dashboard widgets (#1201)', () => {
+  it('виджет календаря открывает конкретный день серии, бронь или весь раздел', () => {
+    const open = vi.fn();
+    const release = registerCardBridge(open);
+    const time = {
+      startsAt: '2032-04-01T12:00:00Z',
+      endsAt: '2032-04-01T13:00:00Z',
+      allDay: false,
+    };
+    const data = {
+      kind: 'calendar_today' as const,
+      activeResourceBookingsCount: 1,
+      pendingInvitesCount: 1,
+    };
+    const page = render(
+      <CalendarTodayWidget
+        isEditing={false}
+        data={{
+          ...data,
+          items: [
+            {
+              ...time,
+              id: 'm',
+              kind: 'meeting',
+              title: 'Встреча',
+              occurrenceStart: time.startsAt,
+              rsvpStatus: 'pending',
+              locationLabel: 'Зал',
+            },
+            { ...time, id: 'b', kind: 'booking', title: 'Выезд' },
+          ],
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByText('Встреча'));
+    expect(open).toHaveBeenCalledWith(
+      { kind: 'meeting', id: 'm', occurrenceStart: time.startsAt },
+      undefined,
+    );
+    fireEvent.click(screen.getByText('Выезд'));
+    expect(open).toHaveBeenCalledWith({ kind: 'booking', id: 'b' }, undefined);
+    page.rerender(<CalendarTodayWidget isEditing={false} data={{ ...data, items: [] }} />);
+    expect(screen.getByText('На сегодня встреч нет')).toBeTruthy();
+    fireEvent.click(screen.getByText('Открыть календарь'));
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/calendar', search: {} });
+    release();
+  });
   it('KpiWidget отображает число, дельту и переходит по внутренней ссылке в режиме просмотра', () => {
     const widget: Extract<DashboardWidget, { kind: 'kpi' }> = {
       id: 'k1',

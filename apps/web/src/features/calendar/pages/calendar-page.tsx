@@ -6,23 +6,16 @@ import { toast } from 'sonner';
 import { ModuleAccessMatrix } from '../../../shared/access/module-access-matrix.js';
 import { ApiError } from '../../../shared/api-client.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
-import {
-  useResourceBookings,
-  useResources,
-  useResourceTypes,
-  useUpdateResourceBooking,
-} from '../../../shared/calendar/calendar-api.js';
+import { useUpdateResourceBooking } from '../../../shared/calendar/calendar-api.js';
 import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
-import { localIsoDay } from '../../../shared/lib/local-day.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import type { DragEdge } from '../../../shared/ui/timeline/drag-math.js';
-import {
-  buildTimeline,
-  periodLabel,
-  shiftPeriod,
-  type TimelineScale,
-} from '../../../shared/ui/timeline/timeline-scale.js';
+import { WORK_END_TIME, WORK_START_TIME } from '../../../shared/ui/timeline/timeline-hours.js';
+import { periodLabel } from '../../../shared/ui/timeline/timeline-scale.js';
 import { useTimelineGestures } from '../../../shared/ui/timeline/use-timeline-gestures.js';
+import { useResourceWindow } from '../api/use-resource-window.js';
+import { CalendarLoadStatus } from '../components/calendar-load-status.js';
+import { CalendarTabs } from '../components/calendar-tabs.js';
 import { BookingChangeDialog } from '../components/dialogs/booking-change-dialog.js';
 import {
   BookingFormDialog,
@@ -35,23 +28,32 @@ import { ResourcesLegend } from '../components/gantt/resources-legend.js';
 import { ResourcesListView } from '../components/gantt/resources-list-view.js';
 import { ResourcesToolbar } from '../components/gantt/resources-toolbar.js';
 import { buildBookingDragProposal, type BookingDragProposal } from '../lib/booking-drag.js';
-import { buildResourceTimelineGroups, minskDateTimeToIso } from '../lib/booking-timeline.js';
+import {
+  buildResourceTimelineGroups,
+  isoToMinskParts,
+  minskDateTimeToIso,
+} from '../lib/booking-timeline.js';
 import {
   parseResourcesView,
   resourcesViewSearch,
   type ResourcesViewState,
 } from '../lib/calendar-view-state.js';
+import { MeetingsPage } from './meetings-page.js';
 
 /**
  * Страница раздела «Календарь» (#470, §4c):
  * - `?tab=access` → `<ModuleAccessMatrix module="calendar" />` (ADR-0034);
- * - по умолчанию (`?tab=resources`) → диаграмма Ганта ресурсов компании;
- * - на мобильном PWA по умолчанию открывается вид «Список».
+ * - `?tab=resources` → диаграмма Ганта (список на телефоне);
+ * - по умолчанию → неделя встреч.
  */
 export function CalendarPage() {
   const search = useSearch({ strict: false }) as Record<string, unknown>;
-  if (search.tab === 'access') return <ModuleAccessMatrix module="calendar" />;
-  return <ResourcesScheduleView search={search} />;
+  const panel = (id: string) => {
+    if (id === 'access') return <ModuleAccessMatrix module="calendar" />;
+    if (id === 'resources') return <ResourcesScheduleView search={search} />;
+    return <MeetingsPage search={search} />;
+  };
+  return <CalendarTabs tab={search.tab} renderPanel={panel} />;
 }
 
 /** Рабочее пространство вкладки «Календарь → Ресурсы». */
@@ -59,50 +61,28 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
   const isMobile = useIsMobile();
   const navigate = useNavigate();
   const me = useAuthStore((s) => s.user);
-  const today = localIsoDay(new Date()) ?? new Date().toISOString().slice(0, 10);
+  const today = isoToMinskParts(new Date().toISOString()).date;
 
   const defaultScale = isMobile ? 'list' : 'day';
-  const view = useMemo(
+  const target = useMemo(
     () => parseResourcesView(search, today, defaultScale),
     [search, today, defaultScale],
   );
   const setView = useCallback(
     (patch: Partial<ResourcesViewState>) => {
-      const next = { ...view, ...patch };
+      const next = { ...target, ...patch };
       void navigate({
         to: '/calendar',
         replace: true,
         search: (prev) => resourcesViewSearch(prev, next, today, defaultScale),
       });
     },
-    [navigate, today, view, defaultScale],
+    [navigate, today, target, defaultScale],
   );
 
-  const timelineScale: TimelineScale = view.scale === 'list' ? 'week' : view.scale;
-  const timeline = useMemo(
-    () => buildTimeline(timelineScale, view.anchor),
-    [timelineScale, view.anchor],
-  );
-  const windowFrom = useMemo(() => minskDateTimeToIso(timeline.from, '00:00'), [timeline.from]);
-  const windowTo = useMemo(() => {
-    const endMs = Date.parse(minskDateTimeToIso(timeline.to, '23:59')) + 60_000;
-    return new Date(endMs).toISOString();
-  }, [timeline.to]);
-
-  const typesQuery = useResourceTypes();
-  const resourcesQuery = useResources();
-  const bookingsQuery = useResourceBookings({
-    from: windowFrom,
-    to: windowTo,
-    ...(view.typeId ? { typeId: view.typeId } : {}),
-    ...(view.preset === 'my_bookings' && me?.id ? { holderUserId: me.id } : {}),
-    ...(view.preset === 'my_trips' && me?.id ? { ownerUserId: me.id } : {}),
-  });
+  const schedule = useResourceWindow(target, me?.id);
+  const { view, timeline, types, resources, bookings } = schedule;
   const updateBooking = useUpdateResourceBooking();
-
-  const types = useMemo(() => typesQuery.data ?? [], [typesQuery.data]);
-  const resources = useMemo(() => resourcesQuery.data ?? [], [resourcesQuery.data]);
-  const bookings = useMemo(() => bookingsQuery.data ?? [], [bookingsQuery.data]);
 
   const canManageAny = types.some((item) => item.viewer.canManageResources);
   const canBookAny = types.some((item) => item.viewer.canBook);
@@ -143,8 +123,8 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
       endDate: string,
       time?: { startTime: string; endTime: string },
     ) => {
-      const startsAt = minskDateTimeToIso(startDate, time?.startTime ?? '09:00');
-      const endsAt = minskDateTimeToIso(endDate, time?.endTime ?? '18:00');
+      const startsAt = minskDateTimeToIso(startDate, time?.startTime ?? WORK_START_TIME);
+      const endsAt = minskDateTimeToIso(endDate, time?.endTime ?? WORK_END_TIME);
       setBookingPrefill({ resourceId, startsAt, endsAt });
       setBookingOpen(true);
     },
@@ -193,7 +173,8 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
     [pendingDrag, committingDrag],
   );
 
-  const periodText = periodLabel(timelineScale, view.anchor);
+  const periodText = periodLabel(timeline.scale, view.anchor);
+  const shift = (dir: -1 | 1) => setView({ anchor: schedule.shift(dir) });
 
   return (
     <div className="relative flex h-full min-h-0 flex-col" data-calendar-resources-page>
@@ -225,13 +206,15 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
         }}
       />
 
-      {view.scale === 'list' ? (
+      <CalendarLoadStatus slow={schedule.slow} failed={schedule.failed} retry={schedule.retry} />
+      {schedule.cold || (schedule.failed && !schedule.holding) ? null : view.scale === 'list' ? (
         <ResourcesListView
           bookings={bookings}
           anchor={view.anchor}
           periodText={periodText}
           onPickDate={(anchor) => setView({ anchor })}
-          onShiftPeriod={(dir) => setView({ anchor: shiftPeriod(timelineScale, view.anchor, dir) })}
+          onShiftPeriod={shift}
+          pending={schedule.holding}
           onOpenBooking={(id) => openCardViaBridge({ kind: 'booking', id })}
         />
       ) : (
@@ -244,12 +227,9 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
             periodText={periodText}
             gesture={gestures.gesture}
             preview={preview}
-            isLoading={typesQuery.isLoading || resourcesQuery.isLoading}
-            isFetching={bookingsQuery.isPlaceholderData}
+            pending={schedule.holding}
             onPickDate={(anchor) => setView({ anchor })}
-            onShiftPeriod={(dir) =>
-              setView({ anchor: shiftPeriod(timelineScale, view.anchor, dir) })
-            }
+            onShiftPeriod={shift}
             onOpenBooking={(id) => {
               if (!consumeClick()) openCardViaBridge({ kind: 'booking', id });
             }}

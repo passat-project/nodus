@@ -28,6 +28,7 @@
 
 ## Правила использования модулями
 
+- `UserProfileReader.findBirthdaysInRange` отдаёт годовщины активных сотрудников в календарном окне (не дату рождения) и подписанные аватары. Потребитель проверяет `directory.read`; правило для 29 февраля общее с Главной (`time/next-birthday.ts`).
 - Транзакция: `this.txRunner.run(async (tx) => { …repo…; await this.eventBus.emit(tx, 'task.created', {...}) })`.
 - Обработчик события: `events/<событие>.handler.ts` в модуле-подписчике, `static readonly eventType`, идемпотентен; регистрация — автоматически при bootstrap (DiscoveryService).
 - Валидация: `@UsePipes(new ZodValidationPipe(schemaИзContracts))` на маршруте.

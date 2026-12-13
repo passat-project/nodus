@@ -74,51 +74,75 @@ export function shiftPeriod(scale: TimelineScale, anchor: string, direction: -1 
   return iso(Math.floor(index / 12), (index % 12) + 1, 1);
 }
 
+/** Кэшированные форматы дат ru-RU в UTC (избегают сотен повторных аллокаций `toLocaleDateString`). */
+const monthLongFmt = new Intl.DateTimeFormat('ru-RU', { month: 'long', timeZone: 'UTC' });
+const monthShortFmt = new Intl.DateTimeFormat('ru-RU', { month: 'short', timeZone: 'UTC' });
+const longDateFmt = new Intl.DateTimeFormat('ru-RU', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+
 /** Название месяца с заглавной буквы: «Декабрь». */
 export function monthName(year: number, month: number): string {
-  const name = new Date(Date.UTC(year, month - 1, 1)).toLocaleDateString('ru-RU', {
-    month: 'long',
-    timeZone: 'UTC',
-  });
+  const name = monthLongFmt.format(new Date(Date.UTC(year, month - 1, 1)));
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
 /** Короткое название месяца: «дек» (без точки). */
 export function monthShortName(year: number, month: number): string {
-  return new Date(Date.UTC(year, month - 1, 1))
-    .toLocaleDateString('ru-RU', { month: 'short', timeZone: 'UTC' })
-    .replace('.', '');
+  return monthShortFmt.format(new Date(Date.UTC(year, month - 1, 1))).replace('.', '');
 }
 
-/** Подпись периода в шапке: «Декабрь 2026», «30 ноября – 6 декабря 2026», «2026». */
+/** Дата словами без «г.»: «10 декабря 2026». */
+function longDate(date: string): string {
+  return longDateFmt.format(new Date(`${date}T00:00:00.000Z`)).replace(/\s*г\.$/, '');
+}
+
+/** Дата цифрами с двузначным годом: «30.11.26». */
+const numericDate = (date: string): string =>
+  `${date.slice(8, 10)}.${date.slice(5, 7)}.${date.slice(2, 4)}`;
+
+/**
+ * Подпись диапазона дат одной короткой строкой: внутри месяца — «7–13 декабря 2026»,
+ * на стыке месяцев или лет — цифрами «30.11.26–06.12.26». Тире без пробелов: длинная
+ * запись с двумя названиями месяцев не помещалась между стрелками периода и обрезалась,
+ * а с пробелами подпись не влезала в строку на телефоне.
+ */
+export function rangeLabel(from: string, to: string): string {
+  if (from === to) return longDate(from);
+  if (from.slice(0, 7) !== to.slice(0, 7))
+    return ui.common.dayRange(numericDate(from), numericDate(to));
+  return ui.common.dayRange(Number(from.slice(8, 10)), longDate(to));
+}
+
+/** Подпись периода в шапке: «10 декабря 2026», «7–13 декабря 2026», «Декабрь 2026», «2026». */
 export function periodLabel(scale: TimelineScale, anchor: string): string {
   const { year, month } = parts(anchor);
-  if (scale === 'day') {
-    return new Date(`${anchor}T00:00:00.000Z`).toLocaleDateString('ru-RU', {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-      timeZone: 'UTC',
-    });
-  }
+  if (scale === 'day') return longDate(anchor);
   if (scale === 'week') {
     const { from, to } = periodOf('week', anchor);
-    const fromParts = parts(from);
-    const toParts = parts(to);
-    const sameYear = fromParts.year === toParts.year;
-    const sameMonth = sameYear && fromParts.month === toParts.month;
-    const format = (date: string, withMonth: boolean) =>
-      new Date(`${date}T00:00:00.000Z`).toLocaleDateString('ru-RU', {
-        day: 'numeric',
-        ...(withMonth ? { month: 'long' } : {}),
-        timeZone: 'UTC',
-      });
-    const left = sameYear ? format(from, !sameMonth) : `${format(from, true)} ${fromParts.year}`;
-    const right = `${format(to, true)} ${toParts.year}`;
-    return ui.common.weekRange(left, right);
+    return rangeLabel(from, to);
   }
   if (scale === 'year') return String(year);
   return `${monthName(year, month)} ${year}`;
+}
+
+/**
+ * Самые широкие подписи масштаба в году опорной даты. По ним резервируется место между
+ * стрелками периода: кнопки не сдвигаются при листании, а подпись никогда не обрезается.
+ */
+export function periodLabelSamples(scale: TimelineScale, anchor: string): string[] {
+  const { year } = parts(anchor);
+  if (scale === 'year') return [String(year)];
+  const months = Array.from({ length: 12 }, (_, index) => index + 1);
+  if (scale === 'month') return months.map((month) => `${monthName(year, month)} ${year}`);
+  if (scale === 'day') return months.map((month) => longDate(iso(year, month, 28)));
+  return [
+    ...months.map((month) => rangeLabel(iso(year, month, 20), iso(year, month, 26))),
+    rangeLabel(iso(year, 11, 30), iso(year, 12, 6)),
+  ];
 }
 
 /** Шкала периода: дни по порядку и месяцы с их положением на шкале. */

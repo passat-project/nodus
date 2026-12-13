@@ -1,5 +1,5 @@
 import { HttpResponse, http } from 'msw';
-import type { Notification } from '@nodus/contracts';
+import { readNotificationsBySourceBodySchema, type Notification } from '@nodus/contracts';
 
 import { demoBackgroundBulk, demoNotifications } from './notification-mock-data.js';
 
@@ -170,6 +170,17 @@ export const notificationsHandlers = [
       dndStart: (body.dndStart as string) ?? '22:00',
       dndEnd: (body.dndEnd as string) ?? '08:00',
     });
+  }),
+
+  http.post('/api/v1/notifications/read-by-source', async ({ request }) => {
+    const { sourceId, sourceType } = readNotificationsBySourceBodySchema.parse(
+      await request.json(),
+    );
+    const items = unreadOf(await demoJournal(request)).filter(
+      (item) => item.sourceId === sourceId && item.sourceType === sourceType,
+    );
+    for (const item of items) readIds.add(item.id);
+    return HttpResponse.json({ read: items.length });
   }),
 
   http.post('/api/v1/notifications/:id/read', async ({ params, request }) => {

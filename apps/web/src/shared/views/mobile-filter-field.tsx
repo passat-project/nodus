@@ -140,7 +140,7 @@ export function MobileFilterField<T>({
               selected ? 'font-medium text-foreground' : 'text-muted-foreground',
             )}
           >
-            {selected ? selected.label : ui.filters.any}
+            {selected ? selected.label : (def.placeholder ?? ui.filters.any)}
           </span>
           {selected && selected.avatarUrl !== undefined ? (
             <AbsenceBadge userId={selected.value} />

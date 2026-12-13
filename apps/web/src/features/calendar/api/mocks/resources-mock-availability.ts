@@ -83,7 +83,12 @@ export function checkMockAvailability(
     let linkedId: string | null = null;
     if (input.withLinked && type?.linkedResourceTypeId) {
       const linkedCandidates = input.linkedResourceId
-        ? state.resources.filter((r) => r.id === input.linkedResourceId && r.status === 'available')
+        ? state.resources.filter(
+            (r) =>
+              r.id === input.linkedResourceId &&
+              r.typeId === type.linkedResourceTypeId &&
+              r.status === 'available',
+          )
         : state.resources.filter(
             (r) => r.typeId === type.linkedResourceTypeId && r.status === 'available',
           );

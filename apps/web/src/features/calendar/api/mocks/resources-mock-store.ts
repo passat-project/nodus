@@ -54,6 +54,15 @@ export {
 export class ResourcesMockStore {
   private state = createInitialResourcesState();
 
+  /** Запись встречи и всех парных броней должна либо пройти целиком, либо не менять Гант. */
+  bookForMeeting<T>(write: (draft: ResourcesMockStore) => T): T {
+    const draft = new ResourcesMockStore();
+    draft.state = structuredClone(this.state);
+    const result = write(draft);
+    this.state = draft.state;
+    return result;
+  }
+
   /** Сбрасывает хранилище к исходным демо-данным. */
   reset(): void {
     this.state = createInitialResourcesState();
@@ -237,8 +246,8 @@ export class ResourcesMockStore {
   }
 
   /** Создание бронирования. */
-  createBooking(actor: MockActor, body: CreateResourceBookingBody) {
-    return createMockBooking(this.state, actor, body);
+  createBooking(actor: MockActor, body: CreateResourceBookingBody, eventId?: string) {
+    return createMockBooking(this.state, actor, body, eventId);
   }
 
   /** Редактирование бронирования. */

@@ -1,9 +1,11 @@
 # Модуль `calendar`
 
-Единый модуль календаря портала (#470, эпик #475, ADR-0067): на текущей фазе реализует подсистему ресурсов компании (переговорные, автомобили, водители, техника и инвентарь), а также закладывает основу для встреч и корпоративных событий (#471). Не-ядровой модуль за фичефлагом `calendar` (I10).
+Единый модуль календаря портала (#470, #471, эпик #475, ADR-0067): реализует **встречи и события компании** (`/api/v1/calendar/*`, вкладка «Календарь») и **ресурсы компании** (`/api/v1/resources/*`, вкладка «Ресурсы»). Не-ядровой модуль за фичефлагом `calendar` (I10).
 
 ## Контракты (`@nodus/contracts`)
 
+- `calendar/meeting.schemas.ts`, `calendar/meeting-query.schemas.ts` — встречи, RSVP (`pending | accepted | tentative | declined`), приватность (`default | private`), мульти-привязка ресурсов (1..10), проверка занятости с отсутствиями, слои дедлайнов задач и дней рождения, общий чат серии (`POST /calendar/events/:id/chat`).
+- `events/calendar-events.ts` — каталог `CALENDAR_EVENTS` (`calendar.event_changed` в WS + 6 уведомлений `calendar.invited / event_updated / event_cancelled / rsvp_changed / reminder_triggered / resource_detached`).
 - `calendar/resource-type.schemas.ts` — схемы типов ресурсов, правил (`allowOpenEnded`, `allowQuantityPool`, `requiresApproval`, `linkedResourceTypeId`, `linkedResourceOptional`), формы на Атрибутах (`form`) и лимитов (`RESOURCE_TYPE_LIMITS`).
 - `calendar/resource-access.ts` — матрица доступа типа (`book`, `manageResources`) и единый резолвер прав `resolveResourceTypeViewerAccess` (для API, Web и MSW).
 - `calendar/resource.schemas.ts` — паспорта ресурсов, статусы (`available | maintenance | archived`), количественный пул (`1..50`) и подсчёт доступных единиц (`availableNow`).
@@ -13,19 +15,21 @@
 
 ## Модель данных и целостность (`apps/api/prisma/models/calendar.prisma`)
 
-- Таблицы: `resource_types`, `resources`, `resource_booking_series`, `resource_bookings`.
+- Таблицы: `resource_types`, `resources`, `resource_booking_series`, `resource_bookings` (с `event_id` и `event_occurrence_start`), `calendar_events`, `calendar_event_attendees`, `calendar_event_exceptions`, `calendar_reminders`.
+- **Повторения и напоминания (#471):** модель Master + Exceptions (`this | following | all`, `FOR UPDATE` для `override_rsvp_json`), 4-шаговый протокол локов `resources → calendar_events → resource_bookings` против deadlock, надёжные напоминания в `calendar_reminders` + минутный BullMQ sweeper (`FOR UPDATE SKIP LOCKED`, `UNIQUE(idempotency_key)`), включая `resource.booking_return_due` за 24 ч для броней ≥ 2 дней.
+- **Виджет Главной (`dashboard/calendar-dashboard.provider.ts`):** источник `calendar` для `calendar_today` (до 5 ближайших встреч и срочных броней на сегодня + счётчики).
 - **Защита от двойного бронирования:** расширение `btree_gist` и ограничение `resource_bookings_no_overlap_excl` (`EXCLUDE USING gist` по `(resource_id, slot_index, tstzrange(starts_at, COALESCE(ends_at, 'infinity'), '[)')) WHERE status IN ('pending', 'confirmed')`).
 - **Порядок блокировок:** транзакция бронирования блокирует задействованные ресурсы в детерминированном порядке `ORDER BY id ASC FOR UPDATE` (исключает deadlock при парной брони «Автомобиль + Водитель»).
 - **Стартовый каталог:** 4 системных типа (`meeting_rooms`, `vehicles`, `drivers`, `equipment`) и 4 атрибута для формы автомобилей создаются миграцией `20261228100000_calendar_resources_core` с защитой ручных правок (`customized_at`, ADR-0021); демо-ресурсы сеются через `prisma/seed-calendar.ts`.
 
 ## Порты и межмодульная связность (I3, ADR-0012)
 
-- **`CalendarPortsModule` (`calendar-ports.module.ts`):** экспортирует read-порт `RESOURCE_TYPE_READER` (`ports/resource-type-reader.{port,provider}.ts`) для `CustomFieldsModule` — проверка привязок `target_kind = 'resource_type'`, подсчёт использования атрибута в бронях и синхронная очистка слотов в `form_json` при удалении атрибута (работает даже при выключенном флаге `calendar`).
-- **Уведомления (`NotificationsModule`):** читает только доменные outbox-события `RESOURCE_EVENTS` без импорта `CalendarPortsModule`.
-- **WebSocket-шлюз (`apps/gateway/src/route-envelope.ts`):** пропускает только обезличенные идентификаторы (`{ typeId, change }`, `{ resourceId, typeId, change }`, `{ bookingId, resourceId, typeId }`) без `title` и `hideDetails`.
+- **`CalendarPortsModule` (`calendar-ports.module.ts`):** экспортирует `RESOURCE_TYPE_READER` для `CustomFieldsModule` и `CALENDAR_PRIVACY_READER` для `WebPushPrivacyService` (`NotificationsModule`, fail-closed маскировка личных встреч на экране блокировки).
+- **Потребляемые порты:** `ABSENCES_READER` (только `confirmed` с маскировкой), `TASK_DEADLINE_READER`, `USER_PROFILE_READER` (дни рождения без года рождения), `MEETING_CHAT_PORT` (`ChatMeetingPortsModule`, общий групповой чат серии).
+- **WebSocket-шлюз (`apps/gateway/src/route-envelope.ts` / `route-resource-event.ts`):** `calendar.event_changed` (`isCompanyEvent || wasCompanyEvent` → `PRESENCE_ROOM`, остальные → `audience`), `RESOURCE_BROADCAST_EVENTS` (без персонального `resource.booking_return_due`).
 
 ## Права и лимиты
 
-- Глобальные права каталога (`Permission`): `calendar.manage_all` (полное управление типами, ресурсами и согласованиями) и `calendar.company_events` (задел для #471).
+- Глобальные права каталога (`Permission`): `calendar.manage_all` (полное управление типами, ресурсами, согласованиями и не-личными встречами) и `calendar.company_events` (публикация и редактирование общих «Событий компании»).
 - Права по типам: `book` (создание/редактирование/отмена своих броней) и `manageResources` (ведение паспортов ресурсов без доступа к «Автоматизации»).
 - Лимиты: типов ≤ 100, ресурсов ≤ 500, единиц в пуле `1..50`, окно запроса броней ≤ 400 дней, горизонт повторения ≤ 180 дней и ≤ 100 записей.

@@ -100,7 +100,12 @@ export class AbsencesRepository {
   async findWindow(
     from: string,
     to: string,
-    filter: { userId?: string; type?: AbsenceType } = {},
+    filter: {
+      userId?: string;
+      userIds?: readonly string[];
+      type?: AbsenceType;
+      status?: AbsenceStatus;
+    } = {},
     tx?: TransactionClient,
   ): Promise<AbsenceRecord[]> {
     const rows = await (tx ?? this.prisma).absence.findMany({
@@ -108,6 +113,8 @@ export class AbsencesRepository {
         startDate: { lte: toDate(to) },
         OR: [{ endDate: null }, { endDate: { gte: toDate(from) } }],
         ...(filter.userId ? { userId: filter.userId } : {}),
+        ...(filter.userIds ? { userId: { in: [...filter.userIds] } } : {}),
+        ...(filter.status ? { status: filter.status } : {}),
         ...(filter.type ? { type: filter.type } : {}),
       },
       orderBy: [{ startDate: 'asc' }, { id: 'asc' }],

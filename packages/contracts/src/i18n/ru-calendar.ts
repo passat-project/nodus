@@ -1,10 +1,14 @@
+import { meetingStrings } from './ru-meetings.js';
+
 /**
  * Русские UI-строки раздела «Календарь → Ресурсы» и вкладки «Автоматизация → Ресурсы» (#470, I15).
  * Все подписи строго на русском деловом языке, без троеточий в плейсхолдерах.
  */
 export const calendarStrings = {
+  meetings: meetingStrings,
   /** Вкладки раздела «Календарь». */
   tabs: {
+    calendar: 'Календарь',
     resources: 'Ресурсы',
   },
   /** Вкладка «Автоматизация → Ресурсы» (настройка типов ресурсов и их каталога). */
@@ -114,8 +118,6 @@ export const calendarStrings = {
     presetMyBookings: 'Мои брони',
     presetMyTrips: 'Мои поездки',
     today: 'Сегодня',
-    prevPeriod: 'Предыдущий период',
-    nextPeriod: 'Следующий период',
     scales: {
       day: 'День',
       week: 'Неделя',

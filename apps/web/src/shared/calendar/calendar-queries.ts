@@ -3,6 +3,7 @@ import {
   QueryClient,
   QueryClientContext,
   keepPreviousData,
+  queryOptions,
   useMutation,
   useQuery,
 } from '@tanstack/react-query';
@@ -34,30 +35,34 @@ function buildSearch(params: Record<string, string | boolean | undefined>): stri
 /** Запасной клиент для изолированных unit-тестов без QueryClientProvider (`enabled: false`). */
 const FALLBACK_QUERY_CLIENT = new QueryClient();
 
+export function resourceTypesOptions(includeArchived = false) {
+  return queryOptions({
+    queryKey: calendarKeys.types(includeArchived),
+    queryFn: async () => {
+      const res = await api<ListResourceTypesResponse>(
+        `/resources/types${buildSearch({ includeArchived: includeArchived ? true : undefined })}`,
+      );
+      return res.items;
+    },
+    staleTime: 60_000,
+  });
+}
+
 /** Список типов ресурсов (`GET /resources/types`). */
 export function useResourceTypes(options?: { includeArchived?: boolean; enabled?: boolean }) {
   const client = useContext(QueryClientContext);
-  const includeArchived = options?.includeArchived ?? false;
   return useQuery(
     {
-      queryKey: calendarKeys.types(includeArchived),
-      queryFn: async () => {
-        const res = await api<ListResourceTypesResponse>(
-          `/resources/types${buildSearch({ includeArchived: includeArchived ? true : undefined })}`,
-        );
-        return res.items;
-      },
+      ...resourceTypesOptions(options?.includeArchived),
       enabled: Boolean(client) && (options?.enabled ?? true),
       placeholderData: keepPreviousData,
-      staleTime: 60_000,
     },
     client ?? FALLBACK_QUERY_CLIENT,
   );
 }
 
-/** Список ресурсов компании (`GET /resources`). */
-export function useResources(filter?: ListResourcesQuery, options?: { enabled?: boolean }) {
-  return useQuery({
+export function resourcesOptions(filter?: ListResourcesQuery) {
+  return queryOptions({
     queryKey: calendarKeys.resources(filter),
     queryFn: async () => {
       const qs = buildSearch({
@@ -69,18 +74,21 @@ export function useResources(filter?: ListResourcesQuery, options?: { enabled?: 
       const res = await api<ListResourcesResponse>(`/resources${qs}`);
       return res.items;
     },
-    enabled: options?.enabled ?? true,
-    placeholderData: keepPreviousData,
     staleTime: 30_000,
   });
 }
 
-/** Список бронирований ресурсов за временное окно (`GET /resources/bookings`). */
-export function useResourceBookings(
-  filter: ListResourceBookingsQuery,
-  options?: { enabled?: boolean },
-) {
+/** Список ресурсов компании (`GET /resources`). */
+export function useResources(filter?: ListResourcesQuery, options?: { enabled?: boolean }) {
   return useQuery({
+    ...resourcesOptions(filter),
+    enabled: options?.enabled ?? true,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function resourceBookingsOptions(filter: ListResourceBookingsQuery) {
+  return queryOptions({
     queryKey: calendarKeys.bookings(filter),
     queryFn: async () => {
       const qs = buildSearch({
@@ -95,9 +103,20 @@ export function useResourceBookings(
       const res = await api<ListResourceBookingsResponse>(`/resources/bookings${qs}`);
       return res.items;
     },
+    staleTime: 15_000,
+    gcTime: 5 * 60_000,
+  });
+}
+
+/** Список бронирований ресурсов за временное окно (`GET /resources/bookings`). */
+export function useResourceBookings(
+  filter: ListResourceBookingsQuery,
+  options?: { enabled?: boolean },
+) {
+  return useQuery({
+    ...resourceBookingsOptions(filter),
     enabled: options?.enabled ?? true,
     placeholderData: keepPreviousData,
-    staleTime: 15_000,
   });
 }
 

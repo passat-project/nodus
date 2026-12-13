@@ -170,7 +170,7 @@ describe('CalendarPage (Календарь → Ресурсы)', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mockSearch = { date: '2026-12-15', scale: 'day' };
+    mockSearch = { tab: 'resources', date: '2026-12-15', scale: 'day' };
     globalThis.ResizeObserver ??= class {
       observe() {}
       unobserve() {}
@@ -215,8 +215,8 @@ describe('CalendarPage (Календарь → Ресурсы)', () => {
     expect(mockNavigate).toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: t.presetMyBookings }));
     fireEvent.click(screen.getByRole('button', { name: t.presetMyTrips }));
-    fireEvent.click(screen.getByLabelText(t.prevPeriod));
-    fireEvent.click(screen.getByLabelText(t.nextPeriod));
+    fireEvent.click(screen.getByLabelText(ui.absences.prevPeriod));
+    fireEvent.click(screen.getByLabelText(ui.absences.nextPeriod));
     fireEvent.click(screen.getByRole('button', { name: t.today }));
 
     // Переключение масштаба через Select.
@@ -246,7 +246,7 @@ describe('CalendarPage (Календарь → Ресурсы)', () => {
 
   it('рендерит ResourcesListView в масштабе list и открывает бронь по клику на строку', () => {
     const { types, resources, bookings } = buildCalendarFixtures();
-    mockSearch = { date: '2026-12-15', scale: 'list' };
+    mockSearch = { tab: 'resources', date: '2026-12-15', scale: 'list' };
     mockUseTypes.mockReturnValue({ data: types, isLoading: false });
     mockUseResources.mockReturnValue({ data: resources, isLoading: false });
     mockUseBookings.mockReturnValue({ data: bookings, isPlaceholderData: false });

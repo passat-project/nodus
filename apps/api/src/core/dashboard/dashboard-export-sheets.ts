@@ -112,6 +112,8 @@ export function widgetKindLabel(kind: DashboardWidget['kind']): string {
       return 'Отсутствия';
     case 'birthdays':
       return 'Дни рождения';
+    case 'calendar_today':
+      return 'Сегодня в календаре';
     case 'banner':
       return 'Баннер';
     case 'markdown':

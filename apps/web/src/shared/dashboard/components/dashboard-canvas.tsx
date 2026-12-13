@@ -1,4 +1,5 @@
 import { Plus } from 'lucide-react';
+import { useMemo } from 'react';
 import {
   ui,
   type DashboardDocument,
@@ -8,6 +9,8 @@ import {
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { calendarAvailableForModules } from '../../api/calendar-available.js';
+import { useAuthStore } from '../../auth-store.js';
 import { removeCrossFilter } from '../model/cross-filter.js';
 import {
   DashboardRuntimeProvider,
@@ -116,7 +119,15 @@ export function DashboardCanvas({
     onResetDocument,
   });
 
-  const { editor, activeDoc, activeWidgets } = state;
+  const { editor, activeDoc } = state;
+  const calendarEnabled = useAuthStore((s) => calendarAvailableForModules(s.user?.modules));
+  const activeWidgets = useMemo(
+    () =>
+      calendarEnabled
+        ? state.activeWidgets
+        : state.activeWidgets.filter((widget) => widget.kind !== 'calendar_today'),
+    [calendarEnabled, state.activeWidgets],
+  );
   const headerNode = renderHeader?.(state.headerActions);
 
   const canvasBody = (
@@ -243,6 +254,7 @@ export function DashboardCanvas({
           onOpenChange={state.setCatalogOpen}
           onPick={editor.addWidget}
           allowCompanyWidgets={runtime.allowCompanyWidgets ?? true}
+          allowCalendar={calendarEnabled && runtime.queryPrefix === 'home'}
         />
 
         <DashboardDialogs

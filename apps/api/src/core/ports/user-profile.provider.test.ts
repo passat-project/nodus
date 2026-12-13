@@ -3,6 +3,29 @@ import { describe, expect, it, vi } from 'vitest';
 import { IMMUTABLE_MEDIA_BUCKET_SECONDS } from '../crypto/signed-url.service.js';
 import { UserProfileProvider } from './user-profile.provider.js';
 
+it('передаёт только годовщину, в том числе после смены года и для 29 февраля', async () => {
+  const findMany = vi.fn().mockResolvedValue([
+    { id: '1', displayName: 'Ян', birthDate: new Date('1988-02-29'), avatarFileId: 'photo' },
+    { id: '2', displayName: 'Анна', birthDate: new Date('1999-12-31'), avatarFileId: null },
+    { id: '3', displayName: 'Олег', birthDate: new Date('1999-12-30'), avatarFileId: null },
+  ]);
+  const provider = new UserProfileProvider(
+    { user: { findMany } } as never,
+    {
+      fileContentUrl: () => '/signed',
+    } as never,
+  );
+  expect(await provider.findBirthdaysInRange('2026-12-31', '2027-03-01')).toEqual([
+    { date: '2026-12-31', user: { id: '2', displayName: 'Анна', avatarUrl: null } },
+    { date: '2027-03-01', user: { id: '1', displayName: 'Ян', avatarUrl: '/signed' } },
+  ]);
+  expect(findMany).toHaveBeenCalledWith(
+    expect.objectContaining({
+      where: { status: 'active', birthDate: { not: null } },
+    }),
+  );
+});
+
 describe('UserProfileProvider.listActiveIds (#434)', () => {
   it('снимок активных сотрудников — стабильный порядок ФИО → id', async () => {
     const findMany = vi.fn(async () => [{ id: 'u1' }, { id: 'u2' }]);

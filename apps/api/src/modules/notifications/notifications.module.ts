@@ -4,6 +4,7 @@ import { ROLE_MEMBERSHIP_READER } from '../../core/ports/role-membership.port.js
 import { RoleMembershipProvider } from '../../core/ports/role-membership.provider.js';
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
+import { CalendarPortsModule } from '../calendar/calendar-ports.module.js';
 import { ChatPortsModule } from '../chat/chat-ports.module.js';
 import { CorrespondencePortsModule } from '../correspondence/correspondence-ports.module.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
@@ -51,6 +52,7 @@ import {
   TaskStageNotifyHandler,
   TaskUpdatedNotifyHandler,
 } from './events/task-events.handler.js';
+import { CalendarNotificationsHandler } from './events/calendar-notifications.handler.js';
 import { FileStorageNoticeHandler } from './events/file-storage-notice.handler.js';
 import { ResourceBookingNotificationsHandler } from './events/resource-booking-notifications.handler.js';
 import { WorkflowStepNoticeHandler } from './events/workflow-step-notice.handler.js';
@@ -85,7 +87,13 @@ import { WebPushWorker } from './web-push.worker.js';
  * чат жив.
  */
 @Module({
-  imports: [ChatPortsModule, TasksPortsModule, CorrespondencePortsModule, ProjectsPortsModule],
+  imports: [
+    CalendarPortsModule,
+    ChatPortsModule,
+    TasksPortsModule,
+    CorrespondencePortsModule,
+    ProjectsPortsModule,
+  ],
   controllers: [NotificationsController, WebPushController],
   providers: [
     // Профили сотрудников: read-порт ADR-0012 (users — core-shared); провайдер
@@ -152,6 +160,8 @@ import { WebPushWorker } from './web-push.worker.js';
     FileStorageNoticeHandler,
     // Уведомления о бронировании ресурсов (#470): resource.booking_*.
     ResourceBookingNotificationsHandler,
+    // Уведомления о встречах календаря (#471): calendar.*.
+    CalendarNotificationsHandler,
     // Снят с задачи — её уведомления уходят (#311; состав — read-порт задач).
     TaskAccessLostWriter,
     TaskParticipantsAccessLostHandler,

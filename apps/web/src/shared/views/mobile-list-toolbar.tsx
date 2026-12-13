@@ -1,15 +1,19 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Search, SlidersHorizontal, X } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { CountBadge } from '@nodus/ui/components/count-badge';
+import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
 import type { FilterPanelExt } from './filter-panel.js';
 import { filterValueLabel, type FilterFieldDef } from './list-filters.js';
 import { MobileFilterSheet } from './mobile-filter-panel.js';
 import type { FilterPreset, ListToolbarState } from './use-list-toolbar.js';
+import type { ListSearchAssist } from './list-toolbar.js';
 
 export interface MobileListToolbarProps<T> {
+  searchAssist?: ListSearchAssist;
+  searchPlaceholder?: string;
   /** Состояние поиска и фильтров. */
   toolbar: ListToolbarState;
   /** Реестр полей фильтра. */
@@ -43,6 +47,8 @@ export interface MobileListToolbarProps<T> {
  * - панель фильтров открывается полноширинной одноколоночной шторкой `MobileFilterSheet`.
  */
 export function MobileListToolbar<T>({
+  searchAssist,
+  searchPlaceholder,
   toolbar,
   defs,
   activeDefs,
@@ -56,6 +62,7 @@ export function MobileListToolbar<T>({
   className,
 }: MobileListToolbarProps<T>) {
   const [panelOpen, setPanelOpen] = useState(false);
+  const anchorRef = useRef<HTMLDivElement>(null);
 
   const secondaryContent =
     mobileSecondary !== undefined ? (
@@ -75,57 +82,94 @@ export function MobileListToolbar<T>({
       <div className={cn('flex items-center gap-2 px-3 pt-2', showSecondRow ? 'pb-1.5' : 'pb-2')}>
         {mobileInlineStart ? <div className="max-w-[46%] shrink-0">{mobileInlineStart}</div> : null}
 
-        <div
-          className={cn(
-            'flex h-10 min-w-0 flex-1 items-center gap-1.5 rounded-xl border border-input bg-background/50 pr-1 pl-3 transition-colors',
-            'focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/30',
-          )}
-        >
-          <Search className="pointer-events-none size-4 shrink-0 text-muted-foreground" />
-          <input
-            value={toolbar.query}
-            onChange={(e) => toolbar.setQuery(e.target.value)}
-            placeholder={ui.common.search}
-            aria-label={ui.common.search}
-            className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground md:text-sm"
-          />
-          {toolbar.query ? (
-            <button
-              type="button"
-              data-compact-btn=""
-              onClick={() => toolbar.setQuery('')}
-              aria-label={ui.filters.reset}
-              className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground active:bg-accent active:text-foreground"
-            >
-              <X className="size-4" strokeWidth={1.75} />
-            </button>
-          ) : null}
-          {hasPanel ? (
-            <button
-              type="button"
-              data-compact-btn=""
-              onClick={() => setPanelOpen(true)}
-              aria-label={ui.mobile.sheet.filtersTitle}
-              aria-expanded={panelOpen}
+        <Popover open={searchAssist?.open ?? false} onOpenChange={searchAssist?.onOpenChange}>
+          <PopoverAnchor asChild>
+            <div
+              ref={anchorRef}
               className={cn(
-                'relative flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors',
-                activeDefs.length > 0
-                  ? 'bg-primary/15 text-primary'
-                  : 'text-muted-foreground active:bg-accent active:text-foreground',
+                'flex h-10 min-w-0 flex-1 items-center gap-1.5 rounded-xl border border-input bg-background/50 pr-1 pl-3 transition-colors',
+                searchAssist && '@container/search',
+                'focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/30',
               )}
             >
-              <SlidersHorizontal className="size-4" strokeWidth={1.75} />
-              {activeDefs.length > 0 ? (
-                <CountBadge
-                  count={activeDefs.length}
-                  tone="primary"
-                  size="xs"
-                  className="absolute -top-0.5 -right-0.5"
-                />
+              <Search className="pointer-events-none size-4 shrink-0 text-muted-foreground" />
+              {searchAssist?.prefix}
+              <input
+                role={searchAssist ? 'combobox' : undefined}
+                aria-expanded={searchAssist?.open}
+                aria-controls={searchAssist?.open ? searchAssist.listId : undefined}
+                aria-activedescendant={searchAssist?.activeId}
+                onKeyDown={searchAssist?.onKeyDown}
+                value={toolbar.query}
+                onChange={(e) => {
+                  toolbar.setQuery(e.target.value);
+                  searchAssist?.onOpenChange(!!e.target.value.trim());
+                }}
+                onClick={() => {
+                  if (toolbar.query.trim()) searchAssist?.onOpenChange(true);
+                }}
+                placeholder={searchAssist ? searchPlaceholder : ui.common.search}
+                aria-label={searchAssist ? searchPlaceholder : ui.common.search}
+                className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground md:text-sm"
+              />
+              {toolbar.query ? (
+                <button
+                  type="button"
+                  data-compact-btn=""
+                  onClick={() => {
+                    toolbar.setQuery('');
+                    searchAssist?.onOpenChange(false);
+                  }}
+                  aria-label={ui.filters.reset}
+                  className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground active:bg-accent active:text-foreground"
+                >
+                  <X className="size-4" strokeWidth={1.75} />
+                </button>
               ) : null}
-            </button>
+              {hasPanel ? (
+                <button
+                  type="button"
+                  data-compact-btn=""
+                  onClick={() => {
+                    searchAssist?.onOpenChange(false);
+                    setPanelOpen(true);
+                  }}
+                  aria-label={ui.mobile.sheet.filtersTitle}
+                  aria-expanded={panelOpen}
+                  className={cn(
+                    'relative flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors',
+                    activeDefs.length > 0
+                      ? 'bg-primary/15 text-primary'
+                      : 'text-muted-foreground active:bg-accent active:text-foreground',
+                  )}
+                >
+                  <SlidersHorizontal className="size-4" strokeWidth={1.75} />
+                  {activeDefs.length > 0 ? (
+                    <CountBadge
+                      count={activeDefs.length}
+                      tone="primary"
+                      size="xs"
+                      className="absolute -top-0.5 -right-0.5"
+                    />
+                  ) : null}
+                </button>
+              ) : null}
+            </div>
+          </PopoverAnchor>
+          {searchAssist ? (
+            <PopoverContent
+              mobileSheet={false}
+              className="w-(--radix-popover-trigger-width) p-0"
+              onOpenAutoFocus={(e) => e.preventDefault()}
+              onCloseAutoFocus={(e) => e.preventDefault()}
+              onInteractOutside={(e) => {
+                if (anchorRef.current?.contains(e.target as Node)) e.preventDefault();
+              }}
+            >
+              {searchAssist.panel}
+            </PopoverContent>
           ) : null}
-        </div>
+        </Popover>
       </div>
 
       {/* Вторая непереносимая полоса: пикеры раздела и/или съёмные чипы активных фильтров */}

@@ -1,6 +1,7 @@
 import {
   BarChart3,
   Cake,
+  CalendarDays,
   CalendarOff,
   FileText,
   Gauge,
@@ -38,6 +39,7 @@ const CATALOG_ITEMS: readonly CatalogItem[] = [
   { kind: 'banner', icon: Megaphone, group: 'content' },
   { kind: 'news_feed', icon: Newspaper, group: 'company' },
   { kind: 'absences_today', icon: CalendarOff, group: 'company' },
+  { kind: 'calendar_today', icon: CalendarDays, group: 'company' },
   { kind: 'birthdays', icon: Cake, group: 'company' },
 ];
 
@@ -47,10 +49,11 @@ interface WidgetCatalogDialogProps {
   onPick: (kind: DashboardWidgetKind) => void;
   /** Скрывать корпоративные ленты в проектном контексте, чтобы не смешивать уровни. */
   allowCompanyWidgets?: boolean;
+  allowCalendar?: boolean;
 }
 
 /**
- * Диалог каталога виджетов (#1201, #1466): все 11 видов виджетов (BI-аналитика,
+ * Диалог каталога виджетов (#1201, #1466): виды виджетов (BI-аналитика,
  * медиа/контент, корпоративные блоки). Фиксированная высота исключает скачки окна.
  */
 export function WidgetCatalogDialog({
@@ -58,11 +61,14 @@ export function WidgetCatalogDialog({
   onOpenChange,
   onPick,
   allowCompanyWidgets = true,
+  allowCalendar = false,
 }: WidgetCatalogDialogProps) {
   const biItems = CATALOG_ITEMS.filter((i) => i.group === 'bi');
   const contentItems = CATALOG_ITEMS.filter((i) => i.group === 'content');
   const companyItems = allowCompanyWidgets
-    ? CATALOG_ITEMS.filter((i) => i.group === 'company')
+    ? CATALOG_ITEMS.filter(
+        (i) => i.group === 'company' && (allowCalendar || i.kind !== 'calendar_today'),
+      )
     : [];
 
   const renderGroup = (title: string, items: readonly CatalogItem[]) => {

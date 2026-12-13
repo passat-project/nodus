@@ -15,8 +15,24 @@ const CALENDAR_BOOKING_CREATE =
   'создание брони проверяет per-type право book и запрет чужого holderUserId без manageResources/calendar.manage_all (#470)';
 const CALENDAR_BOOKING_MUTATE =
   'правка/возврат/отмена/согласование брони проверяют владение, ownerUserId, manageResources и calendar.manage_all в сервисе (#470)';
+const CALENDAR_MEETINGS_READ =
+  'свои встречи и события компании видны участникам/всем; чужие события маскируются в opaqueBusy, приватные — 404/canAdminCancel в сервисе (#471)';
+const CALENDAR_MEETINGS_WRITE =
+  'любой сотрудник создаёт/редактирует свои встречи; события компании — calendar.company_events, чужие — calendar.manage_all в сервисе (#471)';
+const CALENDAR_MEETINGS_LAYERS =
+  'опциональные слои календаря: задачи фильтруются visibleTasksWhere(mine), дни рождения — проверка directory.read и без года рождения в сервисе (#471)';
 
 export const CALENDAR_WITHOUT_PERMISSION: Record<string, string> = {
+  'GET /calendar/events': CALENDAR_MEETINGS_READ,
+  'POST /calendar/events': CALENDAR_MEETINGS_WRITE,
+  'GET /calendar/events/:id': CALENDAR_MEETINGS_READ,
+  'PATCH /calendar/events/:id': CALENDAR_MEETINGS_WRITE,
+  'POST /calendar/events/:id/cancel': CALENDAR_MEETINGS_WRITE,
+  'POST /calendar/events/:id/rsvp': CALENDAR_MEETINGS_READ,
+  'POST /calendar/events/:id/chat': CALENDAR_MEETINGS_READ,
+  'POST /calendar/availability': CALENDAR_MEETINGS_READ,
+  'GET /calendar/layers/task-deadlines': CALENDAR_MEETINGS_LAYERS,
+  'GET /calendar/layers/birthdays': CALENDAR_MEETINGS_LAYERS,
   'GET /resources/types': CALENDAR_READ,
   'GET /resources': CALENDAR_READ,
   'POST /resources': CALENDAR_RESOURCE_MANAGE,

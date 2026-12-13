@@ -11,6 +11,7 @@ import {
 } from '../model/cross-filter.js';
 import { useDashboardRuntime, useDashboardWidgetQuery } from '../model/dashboard-runtime.js';
 import { ChartWidget } from './chart-widget.js';
+import { CalendarTodayWidget } from './calendar-today-widget.js';
 import {
   AbsencesTodayWidget,
   BannerWidget,
@@ -123,6 +124,9 @@ export const WidgetFrame = memo(function WidgetFrame({
     }
     if (widget.kind === 'media') {
       return <MediaWidget widget={widget} isEditing={isEditing} />;
+    }
+    if (widget.kind === 'calendar_today' && query.data?.data?.kind === 'calendar_today') {
+      return <CalendarTodayWidget data={query.data.data} isEditing={isEditing} />;
     }
 
     const fallback = renderWidgetStatusFallback({

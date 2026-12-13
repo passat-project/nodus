@@ -1,0 +1,82 @@
+import {
+  ErrorCode,
+  ui,
+  type AuthUser,
+  type ConversationListItem,
+  type MeetingChatBody,
+} from '@nodus/contracts';
+
+import type { TransactionRunner } from '../../../core/database/transaction-runner.js';
+import { DomainException } from '../../../core/errors/domain-exception.js';
+import type { MeetingChatPort } from '../../chat/ports/meeting-chat.port.js';
+import { resolveTargetOccurrence } from './meeting-occurrence.helper.js';
+import type { MeetingsRepository } from './meetings.repository.js';
+import { buildMeetingCardUrl, formatMeetingChatWhen } from './meetings-write.helpers.js';
+
+/**
+ * «Обсудить в чате» (`POST /calendar/events/:id/chat`):
+ * - запрещает открытие чата для отменённых вхождений и отказавшихся (`declined`) участников;
+ * - сериализует создание общего чата серии по корню (`lockEventForUpdate(rootId)`) с привязкой
+ *   `conversation_id` ДО отправки вводного сообщения (защита от TOCTOU-дублей и утечки в Web Push).
+ */
+export async function openMeetingSeriesChat(
+  deps: {
+    repo: MeetingsRepository;
+    txRunner: TransactionRunner;
+    meetingChat?: MeetingChatPort;
+  },
+  user: AuthUser,
+  id: string,
+  body: MeetingChatBody,
+): Promise<ConversationListItem> {
+  if (!deps.meetingChat) {
+    throw new DomainException(ErrorCode.NOT_FOUND, 'Модуль чата отключён');
+  }
+  const event = await deps.repo.findById(id);
+  if (!event) {
+    throw new DomainException(ErrorCode.CALENDAR_EVENT_NOT_FOUND, ui.calendar.meetings.missing);
+  }
+  const occ = resolveTargetOccurrence(event, body.occurrenceStart);
+  const actorAttendee = occ?.attendees.find((a) => a.userId === user.id);
+  // Общий чат серии доступен только участникам мастер-события: разовый гость одного дня (`scope: 'this'`)
+  // не может ни создать/захватить чат серии, ни получить доступ к истории переписки всей приватной серии.
+  const isMasterMember =
+    event.organizerId === user.id || event.attendees.some((a) => a.userId === user.id);
+  if (
+    !occ ||
+    occ.cancelledAt ||
+    !actorAttendee ||
+    actorAttendee.status === 'declined' ||
+    !isMasterMember
+  ) {
+    throw new DomainException(ErrorCode.CALENDAR_EVENT_NOT_FOUND, ui.calendar.meetings.missing);
+  }
+
+  const rootId = event.seriesRootId ?? event.id;
+  const existingConversationId =
+    event.conversationId ??
+    (await deps.repo.findSeriesConversationId(event.id, event.seriesRootId));
+  // Состав общего чата серии собираем строго по активным участникам мастер-события (без разовых гостей дня).
+  const activeMemberIds = [
+    event.organizerId,
+    ...event.attendees.filter((a) => a.rsvpStatus !== 'declined').map((a) => a.userId),
+  ];
+  const introText = `${ui.calendar.meetings.chatIntro(occ.title, formatMeetingChatWhen(occ))}\n${buildMeetingCardUrl(event.id, occ.occurrenceStart)}`;
+
+  return deps.meetingChat.openOrCreateMeetingGroup({
+    existingConversationId,
+    actorId: user.id,
+    allowAutoJoinActor: isMasterMember,
+    title: occ.title,
+    memberIds: activeMemberIds,
+    introText,
+    claimSeriesConversation: (createdId) =>
+      deps.txRunner.run(async (tx) => {
+        await deps.repo.lockEventForUpdate(rootId, tx);
+        const winner = await deps.repo.findSeriesConversationId(event.id, event.seriesRootId, tx);
+        if (winner) return { conversationId: winner, claimed: false };
+        await deps.repo.attachSeriesConversation(event.id, event.seriesRootId, createdId, tx);
+        return { conversationId: createdId, claimed: true };
+      }),
+  });
+}

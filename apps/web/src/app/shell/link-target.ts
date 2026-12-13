@@ -70,7 +70,7 @@ export function resolveLinkTarget(href: string, base: string): LinkTarget {
   if (url.origin !== baseOrigin) return { kind: 'external', url: url.href };
 
   // parseCardStack уже отбрасывает не-UUID id (#908): второй проверки нет.
-  const cards = parseCardStack(url.searchParams.get('cards') ?? undefined);
+  const cards = parseCardStack(url.searchParams.get('cards'), url.searchParams.get('occ'));
   if (cards.length > 0) return { kind: 'cards', cards };
   const internal = internalRouteOf(url);
   return internal === null ? { kind: 'default' } : { kind: 'internal', url: internal };

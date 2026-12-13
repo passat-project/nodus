@@ -52,6 +52,7 @@ function profiles(): UserProfileReader {
     searchByDisplayName: vi.fn(async () => []),
     filterActiveUserIds: vi.fn(async (ids: string[]) => ids.filter((id) => id !== U3)),
     listActiveIds: vi.fn(async () => []),
+    findBirthdaysInRange: vi.fn(async () => []),
   };
 }
 

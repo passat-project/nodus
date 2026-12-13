@@ -38,10 +38,11 @@
     `components/widget-drilldown-drawer.tsx`):** клик по элементу графика/рейтинга/сводной
     фильтрует соседние виджеты или открывает выдвижную панель записей
     (`POST /home/widgets/drilldown`) с переходом в карточки (`openDashboardEntityCard`);
-  - **Каталог виджетов (`widgets/`):** все 11 видов (`kpi`, `chart` — 15 типов
+  - **Каталог виджетов (`widgets/`):** 12 видов (`kpi`, `chart` — 15 типов
     Apache ECharts, `leaderboard`, `pivot`, `table`, `markdown`, `media` — 3 режима
-    `single` | `carousel` | `grid`, `news_feed`, `absences_today`, `birthdays`,
+    `single` | `carousel` | `grid`, `news_feed`, `absences_today`, `birthdays`, `calendar_today`,
     `banner`) в общей рамке `widget-frame.tsx`.
+  - **Сегодня в календаре** (`calendar_today`, размер от 3×4): до пяти встреч и срочных броней, счётчик приглашений, переход к конкретной встрече или брони. При отключённом `calendar` скрыт. Ключ `homeKeys.widgetQuery()` позволяет обновлять расписание без перезагрузки остальных графиков.
 - **Слой данных и медиа:** `api/home-dashboard-api.ts` (`homeKeys` в
   `shared/api/home-keys.ts`) — загрузка документа (`GET /home/dashboard`),
   источников (`GET /home/sources`), схемы конструктора (`useHomeBuilderSchema`),

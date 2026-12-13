@@ -6,6 +6,7 @@
 
 ## Модель (ADR-0008, ADR-0020, ADR-0024)
 
+- `TASK_DEADLINE_READER` отдаёт в календарь до 200 крайних сроков открытых задач своего участия с учётом скрытых проектов. Участие только в сборе отметок не добавляет срок; при выключенном модуле список пуст.
 - `Task` хранит `typeId + workflowId + stageId` — **plain UUID без FK** (типы, маршруты и стадии принадлежат «Процессам»; целостность держится архивацией, а не удалением) — и денормализует `systemState`, `spentMinutes`, `checklistDone/Total` в той же транзакции; `commentsCount` — пересчётом по событиям `chat.message_sent|message_deleted` (`events/comments-count.handler.ts`, read-порт чата, #252).
 - `Task.nodeId` — узел структуры проекта (#467, ADR-0030 «Дополнение»): plain UUID без FK (дерево — сущность модуля проектов, канон `projectId`, I3); null — «Без узла». Валидация привязки — read-порт `PROJECT_READER.assertNodeAllowed(projectId, nodeId)` (узел этого проекта, иначе 422 без оракула; архивный проект — 400, дерево заморожено); в одном патче со сменой `projectId` узел СБРАСЫВАЕТСЯ (узел старого проекта не переносится — событие несёт `nodeId/previousNodeId`). Меняется из дерева проекта и bulk `set_node`, не в карточке.
 - `TaskParticipant` (coexecutor | observer), `TaskChecklistItem`, `TaskRelation`, `TimeEntry`, `TaskResult`. Таблицы БД `TaskPersonalPlacement` (`task_personal_placements`) и `workflows.kind = personal` остаются до drop-миграции #439.

@@ -106,7 +106,7 @@ export function useMessageToTask() {
       title: (firstLine || ui.chat.toTaskUntitled).slice(0, 200),
       description: messageTaskDescription(text, sourceMessageUrl),
       sourceMessageId: message.id,
-      sourceMessageUrl,
+      source: { kind: 'message', url: sourceMessageUrl },
       contextLabel: ui.taskCreate.contextFromMessage,
       ...(projectId ? { projectId } : {}),
     });

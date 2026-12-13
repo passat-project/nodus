@@ -2,6 +2,7 @@
 export interface CardBridgeRef {
   kind: string;
   id: string;
+  occurrenceStart?: string;
 }
 
 /** Rect источника в координатах вьюпорта — откуда «растёт» карточка

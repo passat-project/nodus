@@ -2,7 +2,7 @@ import { useCallback, useMemo } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { isMobileViewport } from '../../shared/lib/use-mobile.js';
 
-import { parseCardStack, sameCard, serializeCardStack, type CardRef } from './card-stack.js';
+import { cardStackSearch, parseCardStack, sameCard, type CardRef } from './card-stack.js';
 import { useShellStore } from './shell-store.js';
 import type { SourceRect } from './slider-panel.js';
 
@@ -12,7 +12,8 @@ import type { SourceRect } from './slider-panel.js';
  *  не перерисовывает AppShell, RightRail и CardStackHost. */
 export function useCardStack(): CardRef[] {
   const cards = useSearch({ strict: false, select: (s) => s.cards });
-  return useMemo(() => parseCardStack(cards), [cards]);
+  const occ = useSearch({ strict: false, select: (s) => s.occ });
+  return useMemo(() => parseCardStack(cards, occ), [cards, occ]);
 }
 
 /** Открыть карточку ПОВЕРХ стека (push + запись в истории: «назад» браузера
@@ -28,10 +29,10 @@ export function useOpenCard(): (ref: CardRef, sourceRect?: SourceRect) => void {
         to: '.',
         state: isMobileViewport() ? (prev) => ({ ...prev, nodusMobileCard: true }) : undefined,
         search: (prev) => {
-          const stack = parseCardStack(prev.cards);
+          const stack = parseCardStack(prev.cards, prev.occ);
           const top = stack[stack.length - 1];
           if (top && sameCard(top, ref)) return prev;
-          return { ...prev, cards: serializeCardStack([...stack, ref]) };
+          return cardStackSearch(prev, [...stack, ref]);
         },
       });
     },
@@ -51,13 +52,13 @@ export function useOpenCards(): (refs: readonly CardRef[]) => void {
       void navigate({
         to: '.',
         search: (prev) => {
-          const stack = parseCardStack(prev.cards);
+          const stack = parseCardStack(prev.cards, prev.occ);
           const next = [...stack];
           for (const ref of refs) {
             const top = next[next.length - 1];
             if (!top || !sameCard(top, ref)) next.push(ref);
           }
-          return { ...prev, cards: serializeCardStack(next) };
+          return cardStackSearch(prev, next);
         },
       });
     },
@@ -78,11 +79,11 @@ export function useReplaceTopCard(): (ref: CardRef) => void {
         to: '.',
         replace: true,
         search: (prev) => {
-          const stack = parseCardStack(prev.cards);
+          const stack = parseCardStack(prev.cards, prev.occ);
           if (stack.length === 0) return prev;
           const top = stack[stack.length - 1];
           if (top && sameCard(top, ref)) return prev;
-          return { ...prev, cards: serializeCardStack([...stack.slice(0, -1), ref]) };
+          return cardStackSearch(prev, [...stack.slice(0, -1), ref]);
         },
       });
     },
@@ -101,10 +102,7 @@ export function useCloseCard(): () => void {
     void navigate({
       to: '.',
       replace: true,
-      search: (prev) => ({
-        ...prev,
-        cards: serializeCardStack(parseCardStack(prev.cards).slice(0, -1)),
-      }),
+      search: (prev) => cardStackSearch(prev, parseCardStack(prev.cards, prev.occ).slice(0, -1)),
     });
   }, [navigate]);
 }

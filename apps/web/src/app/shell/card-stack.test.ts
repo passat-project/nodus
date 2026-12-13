@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   cardRefFromString,
   cardRefToString,
+  cardStackSearch,
   isCardId,
   parseCardStack,
   sameCard,
@@ -19,6 +20,19 @@ const EMPLOYEE = '30000000-0000-4000-8000-000000000005';
 const OTHER_TASK = '30000000-0000-4000-8000-000000000006';
 
 describe('card-stack: (де)сериализация стека карточек в URL', () => {
+  it('дата встречи переживает открытие брони поверх и уходит с закрытием встречи', () => {
+    const occ = '2026-12-14T09:00:00.000Z';
+    const search = { tab: 'resources', cards: `meeting:${TASK},booking:${PROJECT}`, occ };
+    const stack = parseCardStack(search.cards, search.occ);
+    expect(stack[0]).toEqual({ kind: 'meeting', id: TASK, occurrenceStart: occ });
+    expect(cardStackSearch(search, stack.slice(0, 1))).toEqual({
+      ...search,
+      cards: `meeting:${TASK}`,
+    });
+    expect(cardStackSearch(search, [])).toEqual({ tab: 'resources', cards: undefined });
+    expect(parseCardStack(search.cards, 'не дата')[0]).toEqual({ kind: 'meeting', id: TASK });
+  });
+
   it('cardRefToString / cardRefFromString — обратимы', () => {
     const ref = { kind: 'task' as const, id: TASK };
     expect(cardRefFromString(cardRefToString(ref))).toEqual(ref);

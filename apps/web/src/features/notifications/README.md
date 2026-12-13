@@ -20,6 +20,7 @@ read-курсору не всплывает и из журнала (`dispatched`
 
 ## Состав
 
+- `model/open-notification.ts`: `calendar_event` ведёт в карточку встречи с ответом на приглашение, `resource_booking` — в карточку брони. Текущая вкладка сохраняется. Для обоих источников предусмотрено прочтение по открытию карточки.
 - `api/notifications-api.ts` — query-хуки (`useNotifications`,
   `useInfiniteNotifications` с курсорной пагинацией `nextCursor` и поиском
   `?q=`, сводка, настройки DND), оптимистичная мутация `useReadNotification`

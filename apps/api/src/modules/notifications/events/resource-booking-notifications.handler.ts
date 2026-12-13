@@ -4,6 +4,7 @@ import {
   Permission,
   RESOURCE_EVENTS,
   resourceBookingEventPayloadSchema,
+  resourceReturnDuePayloadSchema,
   type DomainEvent,
   type ResourceBookingEventPayload,
 } from '@nodus/contracts';
@@ -26,7 +27,8 @@ type ResourceBookingNotificationKind =
   | 'resource.booking_assigned_owner'
   | 'resource.booking_approval_requested'
   | 'resource.booking_decision'
-  | 'resource.booking_cancelled_by_other';
+  | 'resource.booking_cancelled_by_other'
+  | 'resource.booking_return_due';
 
 /** Сформированная запись уведомления для конкретного получателя. */
 interface ResourceBookingNotice {
@@ -88,6 +90,7 @@ export class ResourceBookingNotificationsHandler {
     RESOURCE_EVENTS.BOOKING_UPDATED,
     RESOURCE_EVENTS.BOOKING_STATUS_CHANGED,
     RESOURCE_EVENTS.BOOKING_CANCELLED,
+    RESOURCE_EVENTS.BOOKING_RETURN_DUE,
   ] as const;
 
   constructor(
@@ -105,6 +108,10 @@ export class ResourceBookingNotificationsHandler {
   /** Обрабатывает событие бронирования и пишет уведомления получателям в одной транзакции. */
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     if (!(await this.featureFlags.isEnabled('notifications'))) return;
+    if (event.type === RESOURCE_EVENTS.BOOKING_RETURN_DUE) {
+      await this.handleReturnDue(event);
+      return;
+    }
     const parsed = resourceBookingEventPayloadSchema.safeParse(event.payload);
     if (!parsed.success) {
       this.logger?.warn(
@@ -146,6 +153,55 @@ export class ResourceBookingNotificationsHandler {
         repo: this.repo,
         eventBus: this.eventBus,
         actorId: event.actorId ?? null,
+        actorName: null,
+        sourceType: 'resource_booking',
+        aggregateId: payload.bookingId,
+      });
+    });
+  }
+
+  /** Доставляет держателю брони напоминание о скором сроке возврата (`resource.booking_return_due`). */
+  private async handleReturnDue(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    const parsed = resourceReturnDuePayloadSchema.safeParse(event.payload);
+    if (!parsed.success) {
+      this.logger?.warn(
+        { eventId: event.id, err: parsed.error },
+        'notifications: некорректный payload resource.booking_return_due',
+      );
+      return;
+    }
+    const payload = parsed.data;
+    const preview = `${payload.resourceName} · Скоро срок возврата`.slice(0, PREVIEW_MAX);
+    await this.txRunner.run(async (tx) => {
+      const created = await this.repo.createFromEvent(
+        [
+          {
+            id: randomUUID(),
+            user_id: payload.holderUserId,
+            priority: KIND_PRIORITY['resource.booking_return_due'],
+            kind: 'resource.booking_return_due',
+            source_type: 'resource_booking',
+            source_id: payload.bookingId,
+            source_seq: 0n,
+            actor_id: null,
+            preview,
+            urgent_text: null,
+            conversation_id: null,
+            conversation_title: null,
+            message_id: null,
+            thread_root_id: null,
+            event_id: event.id,
+          },
+        ],
+        tx,
+      );
+      await dispatchCreatedNotifications({
+        tx,
+        created,
+        service: this.notifications,
+        repo: this.repo,
+        eventBus: this.eventBus,
+        actorId: null,
         actorName: null,
         sourceType: 'resource_booking',
         aggregateId: payload.bookingId,
