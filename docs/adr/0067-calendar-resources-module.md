@@ -17,10 +17,10 @@
 
 1. **Единый модуль `calendar` (за фичефлагом `calendar`, I10):**
    - Ресурсы компании (#470) и будущие корпоративные/личные встречи (#471) живут в одном модуле (`apps/api/src/modules/calendar/`, `apps/web/src/features/calendar/`).
-   - Задел для #471 заложен без лишней связности: в `resource_types` предусмотрен флаг `bookable_in_meeting`, в `resource_bookings` — `event_id` (plain UUID без FK), а в каталоге прав — `calendar.manage_all` и `calendar.company_events`.
+   - Задел для #471 заложен без лишней связности: в `resource_bookings` предусмотрен `event_id` (plain UUID с неуникальным индексом — позволяет привязывать к одному событию календаря 1 или несколько любых доступных по `canBook` ресурсов + связанные пары вроде «Автомобиль + Водитель»), системный тип `meeting_rooms` всегда идёт первым в каталоге и пикере, а в каталоге прав уже есть `calendar.manage_all` и `calendar.company_events`. Искусственный флаг `bookable_in_meeting` осознанно удалён по вердикту владельца (2026-12-13).
 
 2. **Собственные таблицы `resource_types` и `resources` вместо `dictionaries` (с соблюдением I15):**
-   - `resource_types` несёт поведение и настройки (масштаб Ганта по умолчанию `default_scale`, `allow_open_ended`, `allow_quantity_pool`, `bookable_in_meeting`, `requires_approval`, связь `linked_resource_type_id` + `linked_resource_optional`, конструктор формы `form_json` на портальных Атрибутах через `field_bindings.target_kind = 'resource_type'` и матрицу доступа `access_json`).
+   - `resource_types` несёт поведение и настройки (масштаб Ганта по умолчанию `default_scale`, `allow_open_ended`, `allow_quantity_pool`, `requires_approval`, связь `linked_resource_type_id` + `linked_resource_optional`, конструктор формы `form_json` на портальных Атрибутах через `field_bindings.target_kind = 'resource_type'` и матрицу доступа `access_json`).
    - `resources` хранит паспорт ресурса (`subtitle`, `description`, `color`, `quantity` 1..50, `owner_user_id`, `status`: `available | maintenance | archived`, `status_reason`, `unavailable_until`).
    - Принцип I15 сохранён: типы и ресурсы создаются, редактируются и архивируются в UI без правок кода («Автоматизация → Ресурсы» и «Календарь → Ресурсы»), адресуются по UUID, а 4 стартовых типа (`meeting_rooms`, `vehicles`, `drivers`, `equipment`) засеваются идемпотентной миграцией с защитой ручных правок (`customized_at`, паттерн ADR-0021).
 

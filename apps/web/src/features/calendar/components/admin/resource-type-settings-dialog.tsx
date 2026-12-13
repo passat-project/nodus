@@ -50,7 +50,6 @@ function rulesFromType(type: ResourceType): ResourceTypeRulesDraft {
     defaultScale: type.defaultScale,
     allowOpenEnded: type.allowOpenEnded,
     allowQuantityPool: type.allowQuantityPool,
-    bookableInMeeting: type.bookableInMeeting,
     requiresApproval: type.requiresApproval,
     linkedResourceTypeId: type.linkedResourceTypeId,
     linkedResourceOptional: type.linkedResourceOptional,

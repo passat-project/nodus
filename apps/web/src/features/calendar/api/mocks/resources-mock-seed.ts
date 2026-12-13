@@ -88,7 +88,6 @@ function seedType(
     defaultScale: 'day',
     allowOpenEnded: false,
     allowQuantityPool: false,
-    bookableInMeeting: false,
     requiresApproval: false,
     linkedResourceTypeId: null,
     linkedResourceOptional: true,
@@ -139,7 +138,6 @@ export function createInitialResourcesState(): MockResourcesState {
       icon: 'DoorOpen',
       color: 'emerald',
       sortOrder: 1,
-      bookableInMeeting: true,
       resourcesCount: 2,
     }),
     seedType(now, {

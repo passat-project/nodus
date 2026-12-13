@@ -14,7 +14,6 @@ function activeRuleBadges(type: ResourceType): string[] {
   if (type.allowOpenEnded) badges.push(t.ruleOpenEnded);
   if (type.allowQuantityPool) badges.push(t.rulePool);
   if (type.requiresApproval) badges.push(t.ruleApproval);
-  if (type.bookableInMeeting) badges.push(t.ruleMeeting);
   return badges;
 }
 

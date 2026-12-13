@@ -24,8 +24,6 @@ model ResourceType {
   allowOpenEnded         Boolean   @default(false) @map("allow_open_ended")
   /// Разрешён ли количественный пул (quantity > 1) на ресурсах этого типа.
   allowQuantityPool      Boolean   @default(false) @map("allow_quantity_pool")
-  /// Доступен ли тип для выбора переговорной во встречах (#471).
-  bookableInMeeting      Boolean   @default(false) @map("bookable_in_meeting")
   /// Требует ли бронь подтверждения ответственным (pending → confirmed/rejected).
   requiresApproval       Boolean   @default(false) @map("requires_approval")
   /// Связанный тип ресурса (например, Автомобили → Водители); CHECK <> id в миграции.

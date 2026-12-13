@@ -19,7 +19,6 @@ CREATE TABLE "resource_types" (
     "default_scale" VARCHAR(16) NOT NULL DEFAULT 'day',
     "allow_open_ended" BOOLEAN NOT NULL DEFAULT false,
     "allow_quantity_pool" BOOLEAN NOT NULL DEFAULT false,
-    "bookable_in_meeting" BOOLEAN NOT NULL DEFAULT false,
     "requires_approval" BOOLEAN NOT NULL DEFAULT false,
     "linked_resource_type_id" UUID,
     "linked_resource_optional" BOOLEAN NOT NULL DEFAULT true,
@@ -192,14 +191,14 @@ ON CONFLICT ("role_id", "permission") DO NOTHING;
 -- Порядок вставки: drivers до vehicles, чтобы vehicles сразу ссылался на drivers.
 INSERT INTO "resource_types" (
     "id", "code", "name", "icon", "color", "default_scale",
-    "allow_open_ended", "allow_quantity_pool", "bookable_in_meeting", "requires_approval",
+    "allow_open_ended", "allow_quantity_pool", "requires_approval",
     "linked_resource_type_id", "linked_resource_optional",
     "sort_order", "created_at", "updated_at"
 )
 VALUES (
     '47000000-0000-4000-8000-000000000003'::uuid,
     'drivers', 'Водители', 'UserCheck', 'amber', 'day',
-    false, false, false, false,
+    false, false, false,
     NULL, true,
     3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 )
@@ -207,7 +206,7 @@ ON CONFLICT ("code") DO NOTHING;
 
 INSERT INTO "resource_types" (
     "id", "code", "name", "icon", "color", "default_scale",
-    "allow_open_ended", "allow_quantity_pool", "bookable_in_meeting", "requires_approval",
+    "allow_open_ended", "allow_quantity_pool", "requires_approval",
     "linked_resource_type_id", "linked_resource_optional",
     "sort_order", "created_at", "updated_at"
 )
@@ -215,21 +214,21 @@ VALUES
 (
     '47000000-0000-4000-8000-000000000001'::uuid,
     'meeting_rooms', 'Переговорные', 'DoorOpen', 'emerald', 'day',
-    false, false, true, false,
+    false, false, false,
     NULL, true,
     1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 ),
 (
     '47000000-0000-4000-8000-000000000002'::uuid,
     'vehicles', 'Автомобили', 'Car', 'blue', 'day',
-    false, false, false, false,
+    false, false, false,
     (SELECT "id" FROM "resource_types" WHERE "code" = 'drivers' LIMIT 1), true,
     2, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 ),
 (
     '47000000-0000-4000-8000-000000000004'::uuid,
     'equipment', 'Техника и инвентарь', 'Package', 'violet', 'month',
-    true, true, false, false,
+    true, true, false,
     NULL, true,
     4, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 )

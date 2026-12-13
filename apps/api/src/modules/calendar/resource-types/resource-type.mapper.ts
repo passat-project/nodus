@@ -35,7 +35,6 @@ export function mapResourceTypeToDto(
     defaultScale: row.defaultScale as ResourceType['defaultScale'],
     allowOpenEnded: row.allowOpenEnded,
     allowQuantityPool: row.allowQuantityPool,
-    bookableInMeeting: row.bookableInMeeting,
     requiresApproval: row.requiresApproval,
     linkedResourceTypeId: row.linkedResourceTypeId,
     linkedResourceOptional: row.linkedResourceOptional,
@@ -62,7 +61,6 @@ export function buildResourceTypeUpdateData(
     ...(body.defaultScale !== undefined ? { defaultScale: body.defaultScale } : {}),
     ...(body.allowOpenEnded !== undefined ? { allowOpenEnded: body.allowOpenEnded } : {}),
     ...(body.allowQuantityPool !== undefined ? { allowQuantityPool: body.allowQuantityPool } : {}),
-    ...(body.bookableInMeeting !== undefined ? { bookableInMeeting: body.bookableInMeeting } : {}),
     ...(body.requiresApproval !== undefined ? { requiresApproval: body.requiresApproval } : {}),
     ...(body.linkedResourceTypeId !== undefined
       ? { linkedResourceTypeId: body.linkedResourceTypeId }

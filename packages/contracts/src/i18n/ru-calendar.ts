@@ -37,7 +37,6 @@ export const calendarStrings = {
     ruleOpenEnded: 'До возврата',
     rulePool: 'Пул',
     ruleApproval: 'Согласование',
-    ruleMeeting: 'Встречи',
     ruleDefault: 'Стандартный',
     accessSummaryAll: 'Все сотрудники',
     accessSummaryRestricted: 'Ограничен',
@@ -56,9 +55,6 @@ export const calendarStrings = {
       allowOpenEndedHint: 'Позволяет брать ресурс без даты возврата (техника, инвентарь)',
       allowQuantityPool: 'Количественный пул (до 50 шт.)',
       allowQuantityPoolHint: 'Позволяет задавать количество единиц одного ресурса',
-      bookableInMeeting: 'Можно выбирать как место встречи',
-      bookableInMeetingHint:
-        'Ресурсы этого типа появятся в выборе переговорной при создании встречи',
       requiresApproval: 'Требует подтверждения ответственным',
       requiresApprovalHint: 'Новые брони приходят в статусе «На согласовании»',
       linkedResourceType: 'Связанный ресурс-пул',

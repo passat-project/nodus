@@ -101,7 +101,6 @@ export class ResourcesMockStore {
       defaultScale: body.defaultScale ?? 'day',
       allowOpenEnded: body.allowOpenEnded ?? false,
       allowQuantityPool: body.allowQuantityPool ?? false,
-      bookableInMeeting: body.bookableInMeeting ?? false,
       requiresApproval: body.requiresApproval ?? false,
       linkedResourceTypeId: body.linkedResourceTypeId ?? null,
       linkedResourceOptional: body.linkedResourceOptional ?? true,

@@ -42,7 +42,6 @@ function makeType(): ResourceType {
     defaultScale: 'day',
     allowOpenEnded: false,
     allowQuantityPool: false,
-    bookableInMeeting: true,
     requiresApproval: false,
     linkedResourceTypeId: null,
     linkedResourceOptional: true,

@@ -4,7 +4,7 @@
 
 ## Контракты (`@nodus/contracts`)
 
-- `calendar/resource-type.schemas.ts` — схемы типов ресурсов, правил (`allowOpenEnded`, `allowQuantityPool`, `bookableInMeeting`, `requiresApproval`, `linkedResourceTypeId`, `linkedResourceOptional`), формы на Атрибутах (`form`) и лимитов (`RESOURCE_TYPE_LIMITS`).
+- `calendar/resource-type.schemas.ts` — схемы типов ресурсов, правил (`allowOpenEnded`, `allowQuantityPool`, `requiresApproval`, `linkedResourceTypeId`, `linkedResourceOptional`), формы на Атрибутах (`form`) и лимитов (`RESOURCE_TYPE_LIMITS`).
 - `calendar/resource-access.ts` — матрица доступа типа (`book`, `manageResources`) и единый резолвер прав `resolveResourceTypeViewerAccess` (для API, Web и MSW).
 - `calendar/resource.schemas.ts` — паспорта ресурсов, статусы (`available | maintenance | archived`), количественный пул (`1..50`) и подсчёт доступных единиц (`availableNow`).
 - `calendar/resource-booking.schemas.ts` — бронирования, режим выбора («конкретный» / «Любой свободный» `any_in_type`), проверка доступности, конфликты, предложенные свободные окна, парные брони, возврат ресурса и области правки/отмены серии (`this | following | all`).

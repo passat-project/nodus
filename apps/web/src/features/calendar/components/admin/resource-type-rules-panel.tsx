@@ -22,7 +22,6 @@ export interface ResourceTypeRulesDraft {
   defaultScale: ResourceTypeDefaultScale;
   allowOpenEnded: boolean;
   allowQuantityPool: boolean;
-  bookableInMeeting: boolean;
   requiresApproval: boolean;
   linkedResourceTypeId: string | null;
   linkedResourceOptional: boolean;
@@ -139,13 +138,6 @@ export function ResourceTypeRulesPanel({
           checked={draft.allowQuantityPool}
           disabled={readOnly}
           onChange={(allowQuantityPool) => onChange({ allowQuantityPool })}
-        />
-        <SwitchRow
-          title={f.bookableInMeeting}
-          hint={f.bookableInMeetingHint}
-          checked={draft.bookableInMeeting}
-          disabled={readOnly}
-          onChange={(bookableInMeeting) => onChange({ bookableInMeeting })}
         />
         <SwitchRow
           title={f.requiresApproval}
