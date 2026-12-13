@@ -4,6 +4,7 @@ import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog
 import type { FieldBindingTargetReader } from '../../projects/ports/field-binding-targets.port.js';
 import type { RegistryReader } from '../../registries/ports/registry-reader.port.js';
 import type { ResourceTypeReader } from '../../calendar/ports/resource-type-reader.port.js';
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 
 /** Вид цели привязки из пути API (`PUT/DELETE .../bindings/:kind/:targetId`). */
@@ -33,6 +34,7 @@ export async function assertTargetsBindable(
     allowArchived?: ReadonlySet<string>;
     registries?: RegistryReader;
     resourceTypes?: ResourceTypeReader;
+    tx?: TransactionClient;
   } = {},
 ): Promise<void> {
   const unique = [...new Set(targetIds)];
@@ -46,8 +48,25 @@ export async function assertTargetsBindable(
         { targetIds: unique },
       );
     }
-    for (const targetId of unique) {
-      await opts.resourceTypes.assertBindable(targetId);
+    const refs = await opts.resourceTypes.listRefs(unique, opts.tx);
+    const known = new Map(refs.map((ref) => [ref.id, ref]));
+    const missing = unique.filter((id) => !known.has(id));
+    if (missing.length > 0) {
+      throw new DomainException(
+        ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
+        'Нельзя привязать атрибут к несуществующему типу ресурса',
+        { targetIds: missing },
+      );
+    }
+    const invalid = unique.filter(
+      (id) => known.get(id)?.archivedAt !== null && !opts.allowArchived?.has(id),
+    );
+    if (invalid.length > 0) {
+      throw new DomainException(
+        ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
+        'Нельзя привязать атрибут к архивному типу ресурса',
+        { targetIds: invalid },
+      );
     }
     return;
   }
@@ -91,6 +110,20 @@ export async function assertTargetsBindable(
     throw DomainException.notFound(
       kind === 'project-type' ? 'Project type not found' : 'Node kind not found',
       { targetIds: missing },
+    );
+  }
+}
+
+/** Счётчик нельзя привязывать к типам ресурсов (#470): бросает 422 CUSTOM_FIELD_BINDING_INVALID. */
+export function assertNoCounterResourceBindings(
+  type: string,
+  resourceTypeIds: readonly string[] | undefined,
+): void {
+  if (type === 'counter' && (resourceTypeIds?.length ?? 0) > 0) {
+    throw new DomainException(
+      ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
+      'Счётчик нельзя привязать к типу ресурса',
+      { reason: 'counter_resource_type', resourceTypeIds },
     );
   }
 }

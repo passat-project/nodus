@@ -66,6 +66,8 @@ export type ResourceTypeViewerAccess = z.infer<typeof resourceTypeViewerAccessSc
 export interface ResourceAccessActor {
   userId: string;
   departmentId: string | null;
+  /** Цепочка активных управленческих подразделений сотрудника (сам отдел + предки). */
+  departmentIds?: readonly string[];
   roleIds: readonly string[];
   /** Глобальное право `calendar.manage_all`. */
   canManageAll: boolean;
@@ -78,7 +80,11 @@ export function matchesResourceAccessRule(
 ): boolean {
   if (rule.mode === 'all') return true;
   if (rule.userIds.includes(actor.userId)) return true;
-  if (actor.departmentId !== null && rule.departmentIds.includes(actor.departmentId)) {
+  if (actor.departmentIds && actor.departmentIds.length > 0) {
+    if (actor.departmentIds.some((deptId) => rule.departmentIds.includes(deptId))) {
+      return true;
+    }
+  } else if (actor.departmentId !== null && rule.departmentIds.includes(actor.departmentId)) {
     return true;
   }
   return actor.roleIds.some((roleId) => rule.roleIds.includes(roleId));

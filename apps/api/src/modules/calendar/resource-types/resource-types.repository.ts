@@ -42,6 +42,11 @@ export class ResourceTypesRepository {
     return this.db(tx).resourceType.findUnique({ where: { id } });
   }
 
+  /** Подсчёт неархивных типов ресурсов для контроля лимита каталога. */
+  async countActive(tx?: TransactionClient): Promise<number> {
+    return this.db(tx).resourceType.count({ where: { archivedAt: null } });
+  }
+
   /** Подсчёт неархивных ресурсов по каждому типу (одним `groupBy`, без N+1). */
   async countActiveResourcesByType(tx?: TransactionClient): Promise<Map<string, number>> {
     const rows = await this.db(tx).resource.groupBy({

@@ -13,14 +13,19 @@ import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { CalendarAccessService } from '../calendar-access.service.js';
 import { ResourcesRepository } from '../resources/resources.repository.js';
+import {
+  assertCanManageTargets,
+  buildBookingCancelledPayload,
+  buildBookingStatusChangedPayload,
+} from './booking-events.helper.js';
 import { BookingPresenterService } from './booking-presenter.service.js';
-import { ResourceBookingsRepository } from './resource-bookings.repository.js';
+import { ResourceBookingsRepository, activeChildOf } from './resource-bookings.repository.js';
 
 /**
  * Сервис переходов жизненного цикла бронирований (#470, Р3/Р7):
- * - `decide` (`approve` / `reject` по матрице прав Р7);
+ * - `decide` (`approve` / `reject` по матрице прав Р7 с `FOR UPDATE` от TOCTOU);
  * - `returnBooking` (`confirmed && startsAt <= now()`, `GREATEST(now(), startsAt + 1m)`);
- * - `cancel` (`scope: 'this' | 'following' | 'all'`, синхронная отмена дочерней брони).
+ * - `cancel` (`scope: 'this' | 'following' | 'all'`, проверка прав на каждое вхождение серии).
  */
 @Injectable()
 export class ResourceBookingActionsService {
@@ -40,7 +45,14 @@ export class ResourceBookingActionsService {
     body: DecideResourceBookingBody,
   ): Promise<ResourceBooking> {
     const actor = await this.access.resolveActor(user);
-    const updated = await this.txRunner.run(async (tx) => {
+    const updated = await this.txRunner.runRetryable(async (tx) => {
+      const initial = await this.bookingsRepo.findById(id, tx);
+      if (!initial) throw new DomainException(ErrorCode.NOT_FOUND, 'Бронирование не найдено');
+      const initialChild = activeChildOf(initial);
+      await this.bookingsRepo.lockBookingsForUpdate(
+        initialChild ? [initial.id, initialChild.id] : [initial.id],
+        tx,
+      );
       const current = await this.bookingsRepo.findById(id, tx);
       if (!current) throw new DomainException(ErrorCode.NOT_FOUND, 'Бронирование не найдено');
       if (current.linkedParentBookingId !== null) {
@@ -56,18 +68,24 @@ export class ResourceBookingActionsService {
         );
       }
       const viewer = this.access.viewerFor(current.resource.type.accessJson, actor);
-      const child = current.linkedChildBookings[0] ?? null;
+      const child = activeChildOf(current);
+      const linkedViewer = child
+        ? this.access.viewerFor(child.resource.type.accessJson, actor)
+        : null;
       const allowed = this.access.canDecide({
         actor,
         viewer,
         resourceOwnerId: current.resource.ownerUserId,
         linkedResourceOwnerId: child?.resource.ownerUserId ?? null,
+        requiresApproval: current.resource.type.requiresApproval,
+        linkedRequiresApproval: child?.resource.type.requiresApproval ?? false,
+        linkedViewer,
       });
       if (!allowed) throw new DomainException(ErrorCode.FORBIDDEN, 'Нет прав на согласование');
 
       const nextStatus = body.decision === 'approve' ? 'confirmed' : 'rejected';
       const now = new Date();
-      const fresh = await this.bookingsRepo.updateBooking(
+      await this.bookingsRepo.updateBookingLight(
         current.id,
         {
           status: nextStatus,
@@ -78,7 +96,7 @@ export class ResourceBookingActionsService {
         tx,
       );
       if (child) {
-        await this.bookingsRepo.updateBooking(
+        await this.bookingsRepo.updateBookingLight(
           child.id,
           {
             status: nextStatus,
@@ -89,29 +107,17 @@ export class ResourceBookingActionsService {
           tx,
         );
       }
+      const fresh = (await this.bookingsRepo.findById(current.id, tx))!;
       await this.events.emit(
         tx,
         RESOURCE_EVENTS.BOOKING_STATUS_CHANGED,
-        {
-          bookingId: fresh.id,
-          seriesId: fresh.seriesId,
-          resourceId: fresh.resourceId,
-          resourceName: fresh.resource.name,
-          typeId: fresh.resource.typeId,
-          holderUserId: fresh.holderUserId,
-          createdById: fresh.createdById,
-          resourceOwnerId: fresh.resource.ownerUserId,
+        buildBookingStatusChangedPayload(fresh, {
           linkedResourceOwnerId: child?.resource.ownerUserId ?? null,
-          title: fresh.title,
-          startsAt: fresh.startsAt.toISOString(),
-          endsAt: fresh.endsAt ? fresh.endsAt.toISOString() : null,
-          status: nextStatus,
           fromStatus: 'pending',
           toStatus: nextStatus,
           decidedById: user.id,
           reason: body.reason ?? null,
-          hideDetails: fresh.hideDetails,
-        },
+        }),
         { actorId: user.id, aggregateType: 'resource_booking', aggregateId: fresh.id },
       );
       return fresh;
@@ -122,7 +128,14 @@ export class ResourceBookingActionsService {
   /** Досрочный возврат ресурса («Вернуть»; только `confirmed && startsAt <= now()`, Р3/Р7). */
   async returnBooking(user: AuthUser, id: string): Promise<ResourceBooking> {
     const actor = await this.access.resolveActor(user);
-    const updated = await this.txRunner.run(async (tx) => {
+    const updated = await this.txRunner.runRetryable(async (tx) => {
+      const initial = await this.bookingsRepo.findById(id, tx);
+      if (!initial) throw new DomainException(ErrorCode.NOT_FOUND, 'Бронирование не найдено');
+      const initialChild = activeChildOf(initial);
+      await this.bookingsRepo.lockBookingsForUpdate(
+        initialChild ? [initial.id, initialChild.id] : [initial.id],
+        tx,
+      );
       const current = await this.bookingsRepo.findById(id, tx);
       if (!current) throw new DomainException(ErrorCode.NOT_FOUND, 'Бронирование не найдено');
       if (current.linkedParentBookingId !== null) {
@@ -132,7 +145,7 @@ export class ResourceBookingActionsService {
         );
       }
       const viewer = this.access.viewerFor(current.resource.type.accessJson, actor);
-      const child = current.linkedChildBookings[0] ?? null;
+      const child = activeChildOf(current);
       const canReturn = this.access.canSeeDetails({
         actor,
         viewer,
@@ -153,39 +166,28 @@ export class ResourceBookingActionsService {
 
       const minEnd = new Date(current.startsAt.getTime() + 60_000);
       const closedEnd = now > minEnd ? now : minEnd;
-      const fresh = await this.bookingsRepo.updateBooking(
+      await this.bookingsRepo.updateBookingLight(
         current.id,
         { status: 'returned', endsAt: closedEnd, returnedAt: now, returnedById: user.id },
         tx,
       );
       if (child) {
-        await this.bookingsRepo.updateBooking(
+        await this.bookingsRepo.updateBookingLight(
           child.id,
           { status: 'returned', endsAt: closedEnd, returnedAt: now, returnedById: user.id },
           tx,
         );
       }
+      const fresh = (await this.bookingsRepo.findById(current.id, tx))!;
       await this.events.emit(
         tx,
         RESOURCE_EVENTS.BOOKING_STATUS_CHANGED,
-        {
-          bookingId: fresh.id,
-          seriesId: fresh.seriesId,
-          resourceId: fresh.resourceId,
-          resourceName: fresh.resource.name,
-          typeId: fresh.resource.typeId,
-          holderUserId: fresh.holderUserId,
-          createdById: fresh.createdById,
-          resourceOwnerId: fresh.resource.ownerUserId,
+        buildBookingStatusChangedPayload(fresh, {
           linkedResourceOwnerId: child?.resource.ownerUserId ?? null,
-          title: fresh.title,
-          startsAt: fresh.startsAt.toISOString(),
-          endsAt: closedEnd.toISOString(),
-          status: 'returned',
           fromStatus: 'confirmed',
           toStatus: 'returned',
-          hideDetails: fresh.hideDetails,
-        },
+          endsAtIso: closedEnd.toISOString(),
+        }),
         { actorId: user.id, aggregateType: 'resource_booking', aggregateId: fresh.id },
       );
       return fresh;
@@ -201,7 +203,28 @@ export class ResourceBookingActionsService {
   ): Promise<ResourceBooking> {
     const actor = await this.access.resolveActor(user);
     const scope = body.scope ?? 'this';
-    const updated = await this.txRunner.run(async (tx) => {
+    const updated = await this.txRunner.runRetryable(async (tx) => {
+      const initial = await this.bookingsRepo.findById(id, tx);
+      if (!initial) throw new DomainException(ErrorCode.NOT_FOUND, 'Бронирование не найдено');
+      const now = new Date();
+      const preTargets =
+        scope !== 'this' && initial.seriesId
+          ? await this.bookingsRepo.findSeriesTargets(
+              initial.seriesId,
+              initial.id,
+              scope === 'following' ? initial.startsAt : null,
+              now,
+              tx,
+            )
+          : [initial];
+      const lockIds: string[] = [];
+      for (const t of preTargets) {
+        lockIds.push(t.id);
+        const c = activeChildOf(t);
+        if (c) lockIds.push(c.id);
+      }
+      await this.bookingsRepo.lockBookingsForUpdate(lockIds, tx);
+
       const current = await this.bookingsRepo.findById(id, tx);
       if (!current) throw new DomainException(ErrorCode.NOT_FOUND, 'Бронирование не найдено');
       if (current.linkedParentBookingId !== null) {
@@ -216,55 +239,41 @@ export class ResourceBookingActionsService {
           'Бронирование уже завершено или отменено',
         );
       }
-      const viewer = this.access.viewerFor(current.resource.type.accessJson, actor);
-      const child = current.linkedChildBookings[0] ?? null;
-      const canCancel = this.access.canSeeDetails({
-        actor,
-        viewer,
-        holderUserId: current.holderUserId,
-        createdById: current.createdById,
-        resourceOwnerId: current.resource.ownerUserId,
-        linkedResourceOwnerId: child?.resource.ownerUserId ?? null,
-      });
-      if (!canCancel) throw new DomainException(ErrorCode.FORBIDDEN, 'Нет прав на отмену брони');
-
       const targets =
         scope !== 'this' && current.seriesId
           ? await this.bookingsRepo.findSeriesTargets(
               current.seriesId,
+              current.id,
               scope === 'following' ? current.startsAt : null,
-              new Date(),
+              now,
               tx,
             )
           : [current];
 
-      await this.resourcesRepo.cancelBookingsWithChildren(
+      // Проверяем права на КАЖДОЕ затрагиваемое вхождение серии (при `any_in_type` ресурсы могут различаться).
+      assertCanManageTargets(targets, actor, this.access, 'Нет прав на отмену брони');
+
+      const cancelledCount = await this.resourcesRepo.cancelBookingsWithChildren(
         targets.map((t) => t.id),
         tx,
       );
+      if (cancelledCount === 0) {
+        throw new DomainException(
+          ErrorCode.RESOURCE_BOOKING_INVALID_STATE,
+          'Бронирование уже завершено или отменено',
+        );
+      }
+      const child = activeChildOf(current);
       const fresh = (await this.bookingsRepo.findById(current.id, tx))!;
       await this.events.emit(
         tx,
         RESOURCE_EVENTS.BOOKING_CANCELLED,
-        {
-          bookingId: fresh.id,
-          seriesId: fresh.seriesId,
+        buildBookingCancelledPayload(fresh, {
           occurrencesCount: targets.length,
-          resourceId: fresh.resourceId,
-          resourceName: fresh.resource.name,
-          typeId: fresh.resource.typeId,
-          holderUserId: fresh.holderUserId,
-          createdById: fresh.createdById,
-          resourceOwnerId: fresh.resource.ownerUserId,
           linkedResourceOwnerId: child?.resource.ownerUserId ?? null,
-          title: fresh.title,
-          startsAt: fresh.startsAt.toISOString(),
-          endsAt: fresh.endsAt ? fresh.endsAt.toISOString() : null,
-          status: 'cancelled',
           cancelledById: user.id,
           reason: body.reason ?? null,
-          hideDetails: fresh.hideDetails,
-        },
+        }),
         { actorId: user.id, aggregateType: 'resource_booking', aggregateId: fresh.id },
       );
       return fresh;

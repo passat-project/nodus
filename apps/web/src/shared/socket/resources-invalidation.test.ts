@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { RESOURCE_EVENTS } from '@nodus/contracts';
 
 import { calendarKeys } from '../calendar/calendar-keys.js';
+import { customFieldsKeys } from '../custom-fields/queries.js';
 import { pushResourceKeys } from './resources-invalidation.js';
 
 describe('resources-invalidation: WS-инвалидация кэша ресурсов и броней', () => {
@@ -14,6 +15,7 @@ describe('resources-invalidation: WS-инвалидация кэша ресур�
 
     expect(pushResourceKeys(batcher, RESOURCE_EVENTS.TYPE_CHANGED, { typeId: 't1' })).toBe(true);
     expect(push).toHaveBeenCalledWith(calendarKeys.typesRoot(), 'list');
+    expect(push).toHaveBeenCalledWith(customFieldsKeys.all, 'list');
 
     push.mockClear();
     expect(pushResourceKeys(batcher, RESOURCE_EVENTS.BOOKING_CREATED, { bookingId: 'b1' })).toBe(
@@ -21,6 +23,6 @@ describe('resources-invalidation: WS-инвалидация кэша ресур�
     );
     expect(push).toHaveBeenCalledWith(calendarKeys.bookingsRoot(), 'list');
     expect(push).toHaveBeenCalledWith(calendarKeys.resourcesRoot(), 'list');
-    expect(push).toHaveBeenCalledWith(calendarKeys.booking('b1'), 'feed');
+    expect(push).toHaveBeenCalledWith(calendarKeys.bookingDetailRoot(), 'feed');
   });
 });

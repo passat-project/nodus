@@ -128,6 +128,7 @@ export function useArchiveResource() {
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: calendarKeys.resourcesRoot() });
       void qc.invalidateQueries({ queryKey: calendarKeys.bookingsRoot() });
+      void qc.invalidateQueries({ queryKey: calendarKeys.bookingDetailRoot() });
       void qc.invalidateQueries({ queryKey: calendarKeys.typesRoot() });
     },
   });

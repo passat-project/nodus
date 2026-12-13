@@ -129,7 +129,7 @@ describe('ResourceTypesTab (Автоматизация → Ресурсы)', () 
     // Правка имени, иконки, цвета и переключателя во вкладке «Правила».
     const nameInput = screen.getByPlaceholderText(t.fields.namePlaceholder);
     fireEvent.change(nameInput, { target: { value: 'Переговорные VIP' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Car' }));
+    fireEvent.click(screen.getByRole('button', { name: ui.calendar.icons.Car }));
     fireEvent.click(screen.getByTitle('Синий'));
     const switches = screen.getAllByRole('switch');
     fireEvent.click(switches[0]!);

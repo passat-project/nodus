@@ -36,12 +36,25 @@ export function checkMockAvailability(
     sel.mode === 'resource'
       ? state.resources.filter((r) => r.id === sel.resourceId && r.status === 'available')
       : state.resources.filter((r) => r.typeId === sel.typeId && r.status === 'available');
+  const excludeIds = new Set<string>();
+  if (input.excludeBookingId) {
+    excludeIds.add(input.excludeBookingId);
+    for (const item of state.bookings) {
+      if (
+        item.linkedParentBookingId === input.excludeBookingId &&
+        (item.status === 'pending' || item.status === 'confirmed')
+      ) {
+        excludeIds.add(item.id);
+      }
+    }
+  }
+  const excludeList = [...excludeIds];
   const conflicts: ResourceBookingConflict[] = [];
   const collect = (res: Resource) => {
     for (const item of state.bookings) {
       if (
         item.resourceId !== res.id ||
-        item.id === input.excludeBookingId ||
+        excludeIds.has(item.id) ||
         (item.status !== 'pending' && item.status !== 'confirmed') ||
         !intervalsOverlap(item.startsAt, item.endsAt, input.startsAt, input.endsAt)
       ) {
@@ -62,9 +75,7 @@ export function checkMockAvailability(
     }
   };
   for (const candidate of candidates) {
-    if (
-      findFreeSlot(state, candidate, input.startsAt, input.endsAt, input.excludeBookingId) === null
-    ) {
+    if (findFreeSlot(state, candidate, input.startsAt, input.endsAt, excludeList) === null) {
       collect(candidate);
       continue;
     }
@@ -77,7 +88,7 @@ export function checkMockAvailability(
             (r) => r.typeId === type.linkedResourceTypeId && r.status === 'available',
           );
       const freeLinked = linkedCandidates.find(
-        (lr) => findFreeSlot(state, lr, input.startsAt, input.endsAt) !== null,
+        (lr) => findFreeSlot(state, lr, input.startsAt, input.endsAt, excludeList) !== null,
       );
       if (!freeLinked) {
         for (const lr of linkedCandidates) collect(lr);

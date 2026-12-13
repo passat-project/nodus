@@ -1,5 +1,5 @@
 import { CalendarCheck2, Check, Pencil, RotateCcw, Trash2, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ui, type ResourceBookingScope, type ResourceBookingStatus } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -50,7 +50,7 @@ export function BookingCard({ bookingId }: { bookingId: string }) {
   const { data: booking, isLoading, isError } = useResourceBooking(bookingId);
   const { data: types = [] } = useResourceTypes({ includeArchived: true });
   const { data: resources = [] } = useResources({ includeArchived: true });
-  const { data: definitions = [] } = useCustomFieldDefinitions();
+  const { data: definitions = [] } = useCustomFieldDefinitions('resource');
 
   const decide = useDecideResourceBooking();
   const returnBooking = useReturnResourceBooking();
@@ -59,6 +59,13 @@ export function BookingCard({ bookingId }: { bookingId: string }) {
   const [rejectReason, setRejectReason] = useState('');
   const [rejectMode, setRejectMode] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+
+  // Сбрасываем локальные состояния при переключении карточки в стеке без размонтирования.
+  useEffect(() => {
+    setRejectReason('');
+    setRejectMode(false);
+    setEditOpen(false);
+  }, [bookingId]);
 
   if (isLoading && !booking) {
     return (
@@ -85,6 +92,7 @@ export function BookingCard({ bookingId }: { bookingId: string }) {
         body: { decision, reason: decision === 'reject' ? rejectReason.trim() || null : null },
       });
       setRejectMode(false);
+      setRejectReason('');
       toast.success(decision === 'approve' ? t.approvedSuccess : t.rejectedSuccess);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : ui.common.saveError);

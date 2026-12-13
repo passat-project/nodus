@@ -1,15 +1,22 @@
-import type {
-  ResourceAccessActor,
-  ResourceType,
-  ResourceTypeViewerAccess,
-  UpdateResourceTypeBody,
+import {
+  ErrorCode,
+  formSlots,
+  type AttributeForm,
+  type ResourceAccessActor,
+  type ResourceType,
+  type ResourceTypeViewerAccess,
+  type UpdateResourceTypeBody,
 } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { DomainException } from '../../../core/errors/domain-exception.js';
 import type {
   Prisma,
   ResourceType as PrismaResourceType,
 } from '../../../generated/prisma/client.js';
+import type { CustomFieldRegistry } from '../../custom-fields/ports/custom-field-registry.port.js';
 import { parseResourceTypeAccess, parseResourceTypeForm } from '../calendar-access.service.js';
+import type { ResourceTypesRepository } from './resource-types.repository.js';
 
 /** Преобразует запись Prisma в контрактный DTO `ResourceType`. */
 export function mapResourceTypeToDto(
@@ -70,6 +77,92 @@ export function buildResourceTypeUpdateData(
     ...(body.sortOrder !== undefined ? { sortOrder: body.sortOrder } : {}),
     customizedAt: existingCustomizedAt ?? new Date(),
   };
+}
+
+/** Проверяет, является ли ошибка нарушением уникальности Prisma (`P2002`). */
+export function isUniqueViolation(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'code' in err &&
+    (err as { code?: unknown }).code === 'P2002'
+  );
+}
+
+/**
+ * Проверяет состав слотов формы типа ресурса под уже взятым `lockRegistry(tx)` (#470):
+ * - запрещает несуществующие в реестре `fieldId`;
+ * - запрещает глобальные переменные компании (`isCompany`) и счётчики (`counter`);
+ * - запрещает формульные слоты (`formula != null`).
+ */
+export async function assertValidResourceTypeForm(
+  form: AttributeForm,
+  cfRegistry: CustomFieldRegistry,
+  tx: TransactionClient,
+): Promise<void> {
+  const slots = formSlots(form);
+  if (slots.length === 0) return;
+  for (const slot of slots) {
+    if ('formula' in slot && (slot as { formula?: unknown }).formula != null) {
+      throw new DomainException(
+        ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
+        'Формулы не поддерживаются в форме бронирования ресурса',
+        { fieldId: slot.fieldId },
+      );
+    }
+  }
+  const defs = await cfRegistry.definitions({}, tx);
+  const defMap = new Map(defs.map((d) => [d.id, d]));
+  const invalidIds: string[] = [];
+  for (const slot of slots) {
+    const def = defMap.get(slot.fieldId);
+    if (!def || def.isCompany || def.type === 'counter') {
+      invalidIds.push(slot.fieldId);
+    }
+  }
+  if (invalidIds.length > 0) {
+    throw new DomainException(
+      ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
+      'Форма типа ресурса содержит недопустимый или отсутствующий атрибут',
+      { fieldIds: invalidIds },
+    );
+  }
+}
+
+/** Проверяет, что `linkedResourceTypeId` указывает на живой тип и не образует цикл (глубина ≤ 16). */
+export async function assertValidLinkedResourceType(
+  repo: ResourceTypesRepository,
+  currentId: string | null,
+  linkedId: string | null | undefined,
+  tx: TransactionClient,
+): Promise<void> {
+  if (!linkedId) return;
+  if (currentId && linkedId === currentId) {
+    throw new DomainException(
+      ErrorCode.VALIDATION_FAILED,
+      'Тип ресурса не может ссылаться сам на себя',
+    );
+  }
+  const target = await repo.findById(linkedId, tx);
+  if (!target || target.archivedAt !== null) {
+    throw new DomainException(
+      ErrorCode.VALIDATION_FAILED,
+      'Связанный тип ресурса не найден или находится в архиве',
+    );
+  }
+  let cursor: string | null = target.linkedResourceTypeId;
+  const visited = new Set<string>([linkedId]);
+  while (cursor) {
+    if (cursor === currentId || visited.has(cursor) || visited.size >= 16) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_FAILED,
+        'Обнаружена циклическая или слишком глубокая связь между типами ресурсов',
+      );
+    }
+    visited.add(cursor);
+    const next = await repo.findById(cursor, tx);
+    cursor = next?.linkedResourceTypeId ?? null;
+  }
 }
 
 /** Реэкспорт типа контекста актёра для удобства сервисов типов ресурсов. */

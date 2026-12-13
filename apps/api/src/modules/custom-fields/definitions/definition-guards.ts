@@ -12,13 +12,15 @@ import {
   SystemDictionary,
 } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { DictionaryReader } from '../../dictionaries/ports/dictionary-reader.port.js';
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
 import type { FieldBindingTargetReader } from '../../projects/ports/field-binding-targets.port.js';
 import type { RegistryReader } from '../../registries/ports/registry-reader.port.js';
 import type { ResourceTypeReader } from '../../calendar/ports/resource-type-reader.port.js';
-import { assertTargetsBindable } from './binding-targets.js';
+import { assertNoCounterResourceBindings, assertTargetsBindable } from './binding-targets.js';
+export { assertNoCounterResourceBindings };
 import type { FieldDefinitionRow } from './definition.mapper.js';
 import type { DefinitionsRepository } from './definitions.repository.js';
 import type { CustomFieldValueValidator } from '../values/value-validator.js';
@@ -54,8 +56,10 @@ export async function assertBindingsUsable(
   },
   opts: {
     allowArchivedProcessTypeIds?: ReadonlySet<string>;
+    allowArchivedResourceTypeIds?: ReadonlySet<string>;
     registries?: RegistryReader;
     resourceTypes?: ResourceTypeReader;
+    tx?: TransactionClient;
   } = {},
 ): Promise<void> {
   await assertTargetsBindable(catalog, targets, 'process-type', bindings.processTypeIds, {
@@ -72,22 +76,12 @@ export async function assertBindingsUsable(
   }
   if (bindings.resourceTypeIds && bindings.resourceTypeIds.length > 0) {
     await assertTargetsBindable(catalog, targets, 'resource-type', bindings.resourceTypeIds, {
+      ...(opts.allowArchivedResourceTypeIds
+        ? { allowArchived: opts.allowArchivedResourceTypeIds }
+        : {}),
       resourceTypes: opts.resourceTypes,
+      tx: opts.tx,
     });
-  }
-}
-
-/** Счётчик нельзя привязывать к типам ресурсов (#470): бросает 422 CUSTOM_FIELD_BINDING_INVALID. */
-export function assertNoCounterResourceBindings(
-  type: string,
-  resourceTypeIds: readonly string[] | undefined,
-): void {
-  if (type === 'counter' && (resourceTypeIds?.length ?? 0) > 0) {
-    throw new DomainException(
-      ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
-      'Счётчик нельзя привязать к типу ресурса',
-      { reason: 'counter_resource_type', resourceTypeIds },
-    );
   }
 }
 
@@ -311,15 +305,21 @@ export async function assertUpdateAllowed(
         { reason: 'company' },
       );
     }
-    // Архивный тип процесса, уже привязанный к атрибуту, не блокирует
-    // сохранение полного набора: снять его можно, оставить — тоже (#646).
+    // Архивный тип процесса или ресурса, уже привязанный к атрибуту, не блокирует
+    // сохранение полного набора: снять его можно, оставить — тоже (#646, #470).
     const allowArchivedProcessTypeIds = new Set(
       current.bindings
         .filter((binding) => binding.targetKind === 'process_type')
         .map((binding) => binding.targetId),
     );
+    const allowArchivedResourceTypeIds = new Set(
+      current.bindings
+        .filter((binding) => binding.targetKind === 'resource_type')
+        .map((binding) => binding.targetId),
+    );
     await assertBindingsUsable(ctx.catalog, ctx.targets, dto.bindings, {
       allowArchivedProcessTypeIds,
+      allowArchivedResourceTypeIds,
       registries: ctx.registries,
       resourceTypes: ctx.resourceTypes,
     });

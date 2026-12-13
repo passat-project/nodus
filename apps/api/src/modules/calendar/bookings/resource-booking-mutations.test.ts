@@ -11,6 +11,7 @@ import { ResourceBookingUpdateService } from './resource-booking-update.service.
 /** Константы тестовых идентификаторов. */
 const USER_ID = '00000000-0000-4000-8000-000000000001';
 const TYPE_ID = '00000000-0000-4000-8000-000000000011';
+const OTHER_TYPE_ID = '00000000-0000-4000-8000-000000000012';
 const RES_1 = '00000000-0000-4000-8000-000000000101';
 const RES_2 = '00000000-0000-4000-8000-000000000102';
 const BOOKING_ID = '00000000-0000-4000-8000-000000000201';
@@ -46,7 +47,16 @@ function makeBooking(patch: Record<string, unknown> = {}) {
       name: 'Авто',
       typeId: TYPE_ID,
       ownerUserId: null,
-      type: { id: TYPE_ID, accessJson: DEFAULT_RESOURCE_TYPE_ACCESS, formJson: { fields: [] } },
+      type: {
+        id: TYPE_ID,
+        accessJson: DEFAULT_RESOURCE_TYPE_ACCESS,
+        formJson: { fields: [] },
+        requiresApproval: false,
+        allowOpenEnded: false,
+        linkedResourceTypeId: null,
+        linkedResourceOptional: true,
+        archivedAt: null,
+      },
     },
     linkedChildBookings: [],
     ...patch,
@@ -57,13 +67,17 @@ describe('ResourceBookingUpdateService', () => {
   const bookingsRepo = {
     findById: vi.fn(),
     findSeriesTargets: vi.fn(),
-    findOverlappingActive: vi.fn(),
-    updateBooking: vi.fn(),
+    findBusyInRange: vi.fn(),
+    lockBookingsForUpdate: vi.fn(),
+    shiftSlotsTemporarily: vi.fn(),
+    updateBookingLight: vi.fn(),
+    createManyBookings: vi.fn(),
   };
-  const resourcesRepo = { findById: vi.fn(), lockByIdsForUpdate: vi.fn() };
+  const resourcesRepo = { findById: vi.fn(), findAll: vi.fn(), lockByIdsForUpdate: vi.fn() };
+  const typesRepo = { findById: vi.fn() };
   const access = { resolveActor: vi.fn(), viewerFor: vi.fn(), canSeeDetails: vi.fn() };
   const presenter = { presentOne: vi.fn(), buildConflictReport: vi.fn() };
-  const txObj = { resourceType: { findUnique: vi.fn() } };
+  const txObj = {};
   const txRunner = {
     runRetryable: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(txObj)),
   };
@@ -76,23 +90,32 @@ describe('ResourceBookingUpdateService', () => {
     access.resolveActor.mockResolvedValue({
       userId: USER_ID,
       departmentId: null,
+      departmentIds: [],
       roleIds: [],
       canManageAll: false,
     });
     access.viewerFor.mockReturnValue({ canBook: true, canManageResources: false });
     access.canSeeDetails.mockReturnValue(true);
     resourcesRepo.findById.mockResolvedValue({ id: RES_1, typeId: TYPE_ID, status: 'available' });
-    txObj.resourceType.findUnique.mockResolvedValue({
+    resourcesRepo.findAll.mockResolvedValue([]);
+    typesRepo.findById.mockResolvedValue({
       id: TYPE_ID,
       allowOpenEnded: false,
+      accessJson: DEFAULT_RESOURCE_TYPE_ACCESS,
       formJson: { fields: [] },
+      linkedResourceTypeId: null,
+      linkedResourceOptional: true,
+      archivedAt: null,
     });
     resourcesRepo.lockByIdsForUpdate.mockResolvedValue([
-      { id: RES_1, quantity: 1 },
-      { id: RES_2, quantity: 1 },
+      { id: RES_1, quantity: 1, status: 'available' },
+      { id: RES_2, quantity: 1, status: 'available' },
     ]);
-    bookingsRepo.findOverlappingActive.mockResolvedValue([]);
-    bookingsRepo.updateBooking.mockResolvedValue(makeBooking());
+    bookingsRepo.lockBookingsForUpdate.mockResolvedValue([]);
+    bookingsRepo.shiftSlotsTemporarily.mockResolvedValue(undefined);
+    bookingsRepo.findBusyInRange.mockResolvedValue([]);
+    bookingsRepo.updateBookingLight.mockResolvedValue(undefined);
+    bookingsRepo.createManyBookings.mockResolvedValue(undefined);
     cfRegistry.prepareUpdate.mockResolvedValue({ next: { k: 'v' } });
     presenter.presentOne.mockImplementation(async (row: { id: string }) => ({ id: row.id }));
     presenter.buildConflictReport.mockResolvedValue({
@@ -103,6 +126,7 @@ describe('ResourceBookingUpdateService', () => {
     service = new ResourceBookingUpdateService(
       bookingsRepo as never,
       resourcesRepo as never,
+      typesRepo as never,
       access as never,
       presenter as never,
       txRunner as never,
@@ -111,7 +135,7 @@ describe('ResourceBookingUpdateService', () => {
     );
   });
 
-  it('update проверяет 404, связанную бронь, статус, права, ресурс и бессрочность', async () => {
+  it('update проверяет 404, связанную бронь, статус, смену типа, права, ресурс и бессрочность', async () => {
     bookingsRepo.findById.mockResolvedValueOnce(null);
     await expect(service.update(makeUser(), BOOKING_ID, { title: 'А' })).rejects.toMatchObject({
       code: ErrorCode.NOT_FOUND,
@@ -122,28 +146,36 @@ describe('ResourceBookingUpdateService', () => {
       code: ErrorCode.RESOURCE_LINKED_BOOKING_MANAGED_BY_PARENT,
     });
 
-    bookingsRepo.findById.mockResolvedValueOnce(makeBooking({ status: 'cancelled' }));
+    bookingsRepo.findById.mockResolvedValue(makeBooking({ status: 'cancelled' }));
     await expect(service.update(makeUser(), BOOKING_ID, {})).rejects.toMatchObject({
       code: ErrorCode.RESOURCE_BOOKING_INVALID_STATE,
     });
 
-    bookingsRepo.findById.mockResolvedValueOnce(makeBooking());
+    // Перенос брони на ресурс другого типа запрещён (security-access #1).
+    bookingsRepo.findById.mockResolvedValue(makeBooking());
+    resourcesRepo.findById.mockResolvedValueOnce({
+      id: RES_2,
+      typeId: OTHER_TYPE_ID,
+      status: 'available',
+    });
+    await expect(
+      service.update(makeUser(), BOOKING_ID, { resourceId: RES_2 }),
+    ).rejects.toMatchObject({
+      code: ErrorCode.VALIDATION_FAILED,
+    });
+
     access.canSeeDetails.mockReturnValueOnce(false);
     await expect(service.update(makeUser(), BOOKING_ID, {})).rejects.toMatchObject({
       code: ErrorCode.FORBIDDEN,
     });
 
-    bookingsRepo.findById.mockResolvedValueOnce(makeBooking());
-    resourcesRepo.findById.mockResolvedValueOnce({
-      id: RES_1,
-      typeId: TYPE_ID,
-      status: 'maintenance',
-    });
+    resourcesRepo.lockByIdsForUpdate.mockResolvedValueOnce([
+      { id: RES_1, quantity: 1, status: 'maintenance' },
+    ]);
     await expect(service.update(makeUser(), BOOKING_ID, {})).rejects.toMatchObject({
       code: ErrorCode.RESOURCE_UNAVAILABLE,
     });
 
-    bookingsRepo.findById.mockResolvedValueOnce(makeBooking());
     await expect(service.update(makeUser(), BOOKING_ID, { endsAt: null })).rejects.toMatchObject({
       code: ErrorCode.RESOURCE_OPEN_ENDED_NOT_ALLOWED,
     });
@@ -154,7 +186,11 @@ describe('ResourceBookingUpdateService', () => {
       id: CHILD_ID,
       resourceId: RES_2,
       status: 'confirmed',
-      resource: { name: 'Водитель', ownerUserId: null },
+      resource: {
+        name: 'Водитель',
+        ownerUserId: null,
+        type: { accessJson: DEFAULT_RESOURCE_TYPE_ACCESS, requiresApproval: false },
+      },
     };
     const row = makeBooking({ seriesId: 's1', linkedChildBookings: [child] });
     bookingsRepo.findById.mockResolvedValue(row);
@@ -170,8 +206,8 @@ describe('ResourceBookingUpdateService', () => {
       customFields: { k: 'v' },
     });
     expect(res).toEqual({ id: BOOKING_ID });
-    expect(bookingsRepo.findSeriesTargets).toHaveBeenCalledTimes(1);
-    expect(bookingsRepo.updateBooking).toHaveBeenCalledTimes(2);
+    expect(bookingsRepo.findSeriesTargets).toHaveBeenCalledTimes(2);
+    expect(bookingsRepo.updateBookingLight).toHaveBeenCalledTimes(2);
     expect(cfRegistry.prepareUpdate).toHaveBeenCalledTimes(1);
     expect(events.emit).toHaveBeenCalledWith(
       txObj,
@@ -181,9 +217,50 @@ describe('ResourceBookingUpdateService', () => {
     );
   });
 
+  it('update поддерживает снятие связанной брони (`withLinked: false`)', async () => {
+    const child = {
+      id: CHILD_ID,
+      resourceId: RES_2,
+      status: 'confirmed',
+      resource: {
+        name: 'Водитель',
+        ownerUserId: null,
+        type: { accessJson: DEFAULT_RESOURCE_TYPE_ACCESS, requiresApproval: false },
+      },
+    };
+    const row = makeBooking({ linkedChildBookings: [child] });
+    bookingsRepo.findById.mockResolvedValue(row);
+    typesRepo.findById.mockResolvedValue({
+      id: TYPE_ID,
+      allowOpenEnded: false,
+      accessJson: DEFAULT_RESOURCE_TYPE_ACCESS,
+      formJson: { fields: [] },
+      linkedResourceTypeId: OTHER_TYPE_ID,
+      linkedResourceOptional: true,
+      archivedAt: null,
+    });
+
+    await service.update(makeUser(), BOOKING_ID, { withLinked: false });
+    expect(bookingsRepo.updateBookingLight).toHaveBeenCalledWith(
+      CHILD_ID,
+      { status: 'cancelled' },
+      txObj,
+    );
+  });
+
   it('update обрабатывает конфликт слота, 23P01 и неверный интервал', async () => {
     const row = makeBooking({
-      linkedChildBookings: [{ id: CHILD_ID, resourceId: RES_2, resource: { ownerUserId: null } }],
+      linkedChildBookings: [
+        {
+          id: CHILD_ID,
+          resourceId: RES_2,
+          status: 'confirmed',
+          resource: {
+            ownerUserId: null,
+            type: { accessJson: DEFAULT_RESOURCE_TYPE_ACCESS, requiresApproval: false },
+          },
+        },
+      ],
     });
     bookingsRepo.findById.mockResolvedValue(row);
 
@@ -194,17 +271,21 @@ describe('ResourceBookingUpdateService', () => {
       }),
     ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_FAILED });
 
-    bookingsRepo.findOverlappingActive.mockResolvedValueOnce([{ resourceId: RES_1, slotIndex: 0 }]);
+    bookingsRepo.findBusyInRange.mockResolvedValueOnce([
+      { resourceId: RES_1, startsAt: row.startsAt, endsAt: row.endsAt, slotIndex: 0 },
+    ]);
     await expect(service.update(makeUser(), BOOKING_ID, { title: 'Х' })).rejects.toMatchObject({
       code: ErrorCode.RESOURCE_BOOKING_CONFLICT,
     });
 
-    bookingsRepo.findOverlappingActive.mockResolvedValueOnce([{ resourceId: RES_2, slotIndex: 0 }]);
+    bookingsRepo.findBusyInRange.mockResolvedValueOnce([
+      { resourceId: RES_2, startsAt: row.startsAt, endsAt: row.endsAt, slotIndex: 0 },
+    ]);
     await expect(service.update(makeUser(), BOOKING_ID, { title: 'Х' })).rejects.toMatchObject({
       code: ErrorCode.RESOURCE_BOOKING_CONFLICT,
     });
 
-    bookingsRepo.updateBooking.mockRejectedValueOnce({ code: '23P01' });
+    bookingsRepo.updateBookingLight.mockRejectedValueOnce({ code: '23P01' });
     await expect(service.update(makeUser(), BOOKING_ID, { title: 'Х' })).rejects.toMatchObject({
       code: ErrorCode.RESOURCE_BOOKING_CONFLICT,
     });

@@ -1,0 +1,173 @@
+import { RESOURCE_EVENTS, type Resource, type UserRef } from '@nodus/contracts';
+
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { EventBus } from '../../../core/events/event-bus.js';
+import type { Resource as PrismaResource } from '../../../generated/prisma/client.js';
+import type { ResourcesRepository } from './resources.repository.js';
+
+/** Преобразует запись Prisma в DTO `Resource` с `owner`, `availableNow` и `canManage`. */
+export function mapResourceToDto(
+  row: PrismaResource,
+  owner: UserRef | null,
+  activeBookingsCount: number,
+  canManage: boolean,
+): Resource {
+  return {
+    id: row.id,
+    typeId: row.typeId,
+    name: row.name,
+    subtitle: row.subtitle,
+    description: row.description,
+    color: row.color,
+    quantity: row.quantity,
+    ownerUserId: row.ownerUserId,
+    owner,
+    status: row.status as Resource['status'],
+    statusReason: row.statusReason,
+    unavailableUntil: row.unavailableUntil ? row.unavailableUntil.toISOString() : null,
+    archivedAt: row.archivedAt ? row.archivedAt.toISOString() : null,
+    sortOrder: row.sortOrder,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    activeBookingsCount,
+    availableNow: Math.max(0, row.quantity - activeBookingsCount),
+    canManage,
+  };
+}
+
+/** Тип строки, возвращаемой `ResourcesRepository.findActiveFutureBookings`. */
+export type ActiveFutureBookingRow = Awaited<
+  ReturnType<ResourcesRepository['findActiveFutureBookings']>
+>[number];
+
+/** Группирует массив элементов по ключу (сохраняя порядок первого вхождения). */
+function groupByKey<T>(items: readonly T[], keyOf: (item: T) => string): T[][] {
+  const map = new Map<string, T[]>();
+  for (const item of items) {
+    const key = keyOf(item);
+    const list = map.get(key) ?? [];
+    list.push(item);
+    map.set(key, list);
+  }
+  return [...map.values()];
+}
+
+/**
+ * Отменяет активные/будущие брони архивируемого ресурса и эмитит агрегированные события
+ * по сериям (1 событие на серию/одиночную бронь вместо шторма по каждому вхождению, #470).
+ * Для дочерних броней (например, архивация водителя):
+ * - если связанный ресурс обязателен (`linkedResourceOptional === false`) — отменяет и родителя;
+ * - если опционален — снимает дочернюю бронь и эмитит `BOOKING_UPDATED` по родителю.
+ */
+export async function cancelAndEmitResourceArchiveBookings(input: {
+  repo: ResourcesRepository;
+  events: EventBus;
+  tx: TransactionClient;
+  existing: PrismaResource;
+  activeFuture: readonly ActiveFutureBookingRow[];
+  actorId: string;
+}): Promise<void> {
+  const { repo, events, tx, existing, activeFuture, actorId } = input;
+  if (activeFuture.length === 0) return;
+
+  const directParents = activeFuture.filter((b) => b.linkedParentBookingId === null);
+  const childRows = activeFuture.filter((b) => b.linkedParentBookingId !== null);
+
+  const mandatoryParents: NonNullable<ActiveFutureBookingRow['linkedParentBooking']>[] = [];
+  const optionalParents: NonNullable<ActiveFutureBookingRow['linkedParentBooking']>[] = [];
+  for (const child of childRows) {
+    const parent = child.linkedParentBooking;
+    if (!parent || (parent.status !== 'pending' && parent.status !== 'confirmed')) continue;
+    if (parent.resource.type.linkedResourceOptional === false) {
+      mandatoryParents.push(parent);
+    } else {
+      optionalParents.push(parent);
+    }
+  }
+
+  const cancelIds = [...activeFuture.map((b) => b.id), ...mandatoryParents.map((p) => p.id)];
+  await repo.cancelBookingsWithChildren(cancelIds, tx);
+
+  // 1. Агрегированные события отмены по прямым родительским броням архивируемого ресурса.
+  for (const group of groupByKey(directParents, (b) => b.seriesId ?? b.id)) {
+    const first = group[0]!;
+    await events.emit(
+      tx,
+      RESOURCE_EVENTS.BOOKING_CANCELLED,
+      {
+        bookingId: first.id,
+        seriesId: first.seriesId,
+        occurrencesCount: group.length,
+        resourceId: existing.id,
+        resourceName: existing.name,
+        typeId: existing.typeId,
+        holderUserId: first.holderUserId,
+        createdById: first.createdById,
+        resourceOwnerId: existing.ownerUserId,
+        linkedResourceOwnerId: first.linkedChildBookings[0]?.resource.ownerUserId ?? null,
+        title: first.title,
+        startsAt: first.startsAt.toISOString(),
+        endsAt: first.endsAt ? first.endsAt.toISOString() : null,
+        status: 'cancelled',
+        cancelledById: actorId,
+        hideDetails: first.hideDetails,
+      },
+      { actorId, aggregateType: 'resource_booking', aggregateId: first.id },
+    );
+  }
+
+  // 2. Агрегированные отмены родительских броней с обязательным связанным ресурсом.
+  for (const group of groupByKey(mandatoryParents, (p) => p.seriesId ?? p.id)) {
+    const first = group[0]!;
+    await events.emit(
+      tx,
+      RESOURCE_EVENTS.BOOKING_CANCELLED,
+      {
+        bookingId: first.id,
+        seriesId: first.seriesId,
+        occurrencesCount: group.length,
+        resourceId: first.resourceId,
+        resourceName: first.resource.name,
+        typeId: first.resource.typeId,
+        holderUserId: first.holderUserId,
+        createdById: first.createdById,
+        resourceOwnerId: first.resource.ownerUserId,
+        linkedResourceOwnerId: existing.ownerUserId,
+        title: first.title,
+        startsAt: first.startsAt.toISOString(),
+        endsAt: first.endsAt ? first.endsAt.toISOString() : null,
+        status: 'cancelled',
+        cancelledById: actorId,
+        hideDetails: first.hideDetails,
+      },
+      { actorId, aggregateType: 'resource_booking', aggregateId: first.id },
+    );
+  }
+
+  // 3. Уведомление держателям родительских броней с опциональным связанным ресурсом о снятии ресурса.
+  for (const group of groupByKey(optionalParents, (p) => p.seriesId ?? p.id)) {
+    const first = group[0]!;
+    await events.emit(
+      tx,
+      RESOURCE_EVENTS.BOOKING_UPDATED,
+      {
+        bookingId: first.id,
+        seriesId: first.seriesId,
+        occurrencesCount: group.length,
+        resourceId: first.resourceId,
+        resourceName: first.resource.name,
+        typeId: first.resource.typeId,
+        holderUserId: first.holderUserId,
+        createdById: first.createdById,
+        resourceOwnerId: first.resource.ownerUserId,
+        linkedResourceOwnerId: existing.ownerUserId,
+        title: first.title,
+        startsAt: first.startsAt.toISOString(),
+        endsAt: first.endsAt ? first.endsAt.toISOString() : null,
+        status: first.status,
+        hideDetails: first.hideDetails,
+      },
+      { actorId, aggregateType: 'resource_booking', aggregateId: first.id },
+    );
+  }
+}

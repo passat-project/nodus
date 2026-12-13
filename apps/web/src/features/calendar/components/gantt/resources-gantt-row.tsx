@@ -10,7 +10,8 @@ import {
 } from '@nodus/ui/components/dropdown-menu';
 import { cn } from '@nodus/ui/lib/utils';
 
-import type { DragEdge } from '../../../../shared/ui/timeline/drag-math.js';
+import { applyDrag, type DragEdge } from '../../../../shared/ui/timeline/drag-math.js';
+import { clipBar } from '../../../../shared/ui/timeline/timeline-bars.js';
 import {
   BAR_HEIGHT,
   RESOURCE_COLUMN_CLASS,
@@ -18,16 +19,45 @@ import {
   barTop,
   rowHeight,
 } from '../../../../shared/ui/timeline/timeline-geometry.js';
-import { DAY_SLOTS } from '../../../../shared/ui/timeline/timeline-hours.js';
+import { DAY_SLOTS, applyTimeDrag } from '../../../../shared/ui/timeline/timeline-hours.js';
 import type { Timeline } from '../../../../shared/ui/timeline/timeline-scale.js';
 import type { TimelineGesture } from '../../../../shared/ui/timeline/use-timeline-gestures.js';
-import type { ResourceTimelineRow } from '../../lib/booking-timeline.js';
+import type { ResourceRowBar, ResourceTimelineRow } from '../../lib/booking-timeline.js';
 import { ResourceBookingBar } from './resource-booking-bar.js';
+
+/** Вычисляет предпросмотр полосы бронирования во время перетаскивания/растяжения (#470). */
+function previewResourceBar(
+  item: ResourceRowBar,
+  gesture: TimelineGesture | null,
+  timeline: Timeline,
+  today: string,
+): ResourceRowBar | null {
+  if (gesture?.kind !== 'bar' || gesture.itemId !== item.booking.id) return item;
+  if (gesture.unit === 'slot') {
+    const time = gesture.settled
+      ? {
+          startTime: gesture.settled.startTime ?? item.startTime,
+          endTime: gesture.settled.endTime ?? item.endTime,
+        }
+      : applyTimeDrag(
+          { startTime: item.startTime, endTime: item.endTime },
+          gesture.edge,
+          gesture.delta,
+        );
+    return { ...item, startTime: time.startTime, endTime: time.endTime };
+  }
+  const period =
+    gesture.settled ??
+    applyDrag({ startDate: item.startDate, endDate: item.endDate }, gesture.edge, gesture.delta);
+  const bar = clipBar(period, timeline, today);
+  return bar ? { ...item, startDate: period.startDate, endDate: period.endDate, bar } : null;
+}
 
 /** Одна строка ресурса на диаграмме Ганта (левая ячейка `w-64` + дорожка с полосами). */
 export function ResourcesGanttRow({
   row,
   timeline,
+  today,
   gesture,
   onOpenBooking,
   onEditResource,
@@ -36,6 +66,7 @@ export function ResourcesGanttRow({
 }: {
   row: ResourceTimelineRow;
   timeline: Timeline;
+  today: string;
   gesture: TimelineGesture | null;
   onOpenBooking: (bookingId: string) => void;
   onEditResource: (resource: Resource) => void;
@@ -103,7 +134,7 @@ export function ResourcesGanttRow({
                 <MoreHorizontal className="size-4" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-auto min-w-44">
+            <DropdownMenuContent align="end" className="w-auto min-w-48">
               <DropdownMenuItem onClick={() => onEditResource(resource)}>
                 {t.editResource}
               </DropdownMenuItem>
@@ -120,23 +151,31 @@ export function ResourcesGanttRow({
           canDragCreate && 'cursor-cell',
         )}
       >
-        {bars.map((item) => (
-          <ResourceBookingBar
-            key={item.booking.id}
-            item={item}
-            typeColor={type.color}
-            resourceColor={resource.color}
-            dayCount={timeline.dayCount}
-            scale={timeline.scale}
-            dragging={gesture?.kind === 'bar' && gesture.itemId === item.booking.id}
-            onOpen={onOpenBooking}
-            onDragStart={
-              item.booking.permissions.canEdit && item.booking.endsAt !== null
-                ? (edge, ev) => onBarDragStart(resource.id, item.booking.id, edge, ev)
-                : undefined
-            }
-          />
-        ))}
+        {bars.map((rawItem) => {
+          const item = previewResourceBar(rawItem, gesture, timeline, today);
+          if (!item) return null;
+          const canDragBar =
+            item.booking.permissions.canEdit &&
+            item.booking.endsAt !== null &&
+            (timeline.scale !== 'day' || item.startDate === item.endDate);
+          return (
+            <ResourceBookingBar
+              key={item.booking.id}
+              item={item}
+              typeColor={type.color}
+              resourceColor={resource.color}
+              dayCount={timeline.dayCount}
+              scale={timeline.scale}
+              dragging={gesture?.kind === 'bar' && gesture.itemId === item.booking.id}
+              onOpen={onOpenBooking}
+              onDragStart={
+                canDragBar
+                  ? (edge, ev) => onBarDragStart(resource.id, item.booking.id, edge, ev)
+                  : undefined
+              }
+            />
+          );
+        })}
 
         {selection ? (
           <div

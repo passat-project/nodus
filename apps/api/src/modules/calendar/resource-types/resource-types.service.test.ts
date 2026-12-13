@@ -7,8 +7,6 @@ import {
   type AuthUser,
 } from '@nodus/contracts';
 
-import { ResourceTypesController } from './resource-types.controller.js';
-import { ResourceTypesRepository } from './resource-types.repository.js';
 import { ResourceTypesService } from './resource-types.service.js';
 
 /** Идентификаторы для тестовых типов ресурсов и полей. */
@@ -59,6 +57,7 @@ describe('ResourceTypesService', () => {
   const repo = {
     findAll: vi.fn(),
     findById: vi.fn(),
+    countActive: vi.fn(),
     countActiveResourcesByType: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
@@ -73,7 +72,11 @@ describe('ResourceTypesService', () => {
   const txObj = { tag: 'tx' };
   const txRunner = { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(txObj)) };
   const events = { emit: vi.fn() };
-  const cfRegistry = { lockRegistry: vi.fn(), syncPlaceBindings: vi.fn() };
+  const cfRegistry = {
+    lockRegistry: vi.fn(),
+    definitions: vi.fn(),
+    syncPlaceBindings: vi.fn(),
+  };
   let service: ResourceTypesService;
 
   beforeEach(() => {
@@ -81,13 +84,19 @@ describe('ResourceTypesService', () => {
     access.resolveActor.mockResolvedValue({
       userId: USER_ID,
       departmentId: null,
+      departmentIds: [],
       roleIds: [],
       canManageAll: true,
     });
     access.viewerFor.mockReturnValue({ canBook: true, canManageResources: true });
+    repo.countActive.mockResolvedValue(4);
     repo.countActiveResourcesByType.mockResolvedValue(new Map([[TYPE_A, 3]]));
     events.emit.mockResolvedValue(undefined);
     cfRegistry.lockRegistry.mockResolvedValue(undefined);
+    cfRegistry.definitions.mockResolvedValue([
+      { id: FIELD_1, type: 'text', isCompany: false },
+      { id: FIELD_2, type: 'text', isCompany: false },
+    ]);
     cfRegistry.syncPlaceBindings.mockResolvedValue(undefined);
     service = new ResourceTypesService(
       repo as never,
@@ -141,6 +150,23 @@ describe('ResourceTypesService', () => {
     });
     repo.create.mockRejectedValueOnce(new Error('db_down'));
     await expect(service.create(makeUser(), { name: 'Авто' })).rejects.toThrow('db_down');
+
+    // Невалидный атрибут (counter или неизвестный UUID) в форме отклоняется 422.
+    cfRegistry.definitions.mockResolvedValueOnce([
+      { id: FIELD_1, type: 'counter', isCompany: false },
+    ]);
+    await expect(
+      service.create(makeUser(), {
+        name: 'Счётчик',
+        form: { fields: [{ fieldId: FIELD_1, state: 'required' }] },
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.CUSTOM_FIELD_BINDING_INVALID });
+
+    // Превышение лимита каталога типов отклоняется.
+    repo.countActive.mockResolvedValueOnce(100);
+    await expect(service.create(makeUser(), { name: 'Лишний' })).rejects.toMatchObject({
+      code: ErrorCode.VALIDATION_FAILED,
+    });
   });
 
   it('assertValidLinkedType отклоняет архив, самоссылку и циклы', async () => {
@@ -246,83 +272,5 @@ describe('ResourceTypesService', () => {
     repo.update.mockResolvedValueOnce(makeRow({ archivedAt: null }));
     const restored = await service.restore(makeUser(), TYPE_A);
     expect(restored.archivedAt).toBeNull();
-  });
-});
-
-describe('ResourceTypesController', () => {
-  it('делегирует все 5 методов в ResourceTypesService', async () => {
-    const svc = {
-      list: vi.fn().mockResolvedValue({ items: [] }),
-      create: vi.fn().mockResolvedValue({ id: TYPE_A }),
-      update: vi.fn().mockResolvedValue({ id: TYPE_A }),
-      archive: vi.fn().mockResolvedValue({ id: TYPE_A }),
-      restore: vi.fn().mockResolvedValue({ id: TYPE_A }),
-    };
-    const ctrl = new ResourceTypesController(svc as never);
-    const user = makeUser();
-
-    await ctrl.list({}, user);
-    await ctrl.create({ name: 'Авто' }, user);
-    await ctrl.update(TYPE_A, { name: 'Авто 2' }, user);
-    await ctrl.archive(TYPE_A, user);
-    await ctrl.restore(TYPE_A, user);
-
-    expect(svc.list).toHaveBeenCalledWith(user, false);
-    expect(svc.create).toHaveBeenCalledWith(user, { name: 'Авто' });
-    expect(svc.update).toHaveBeenCalledWith(user, TYPE_A, { name: 'Авто 2' });
-    expect(svc.archive).toHaveBeenCalledWith(user, TYPE_A);
-    expect(svc.restore).toHaveBeenCalledWith(user, TYPE_A);
-  });
-});
-
-describe('ResourceTypesRepository', () => {
-  const prisma = {
-    resourceType: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
-    resource: { groupBy: vi.fn(), findFirst: vi.fn() },
-    resourceBooking: { findFirst: vi.fn() },
-    $queryRaw: vi.fn(),
-  };
-
-  it('выполняет запросы к PrismaService и tx', async () => {
-    vi.clearAllMocks();
-    const repo = new ResourceTypesRepository(prisma as never);
-    prisma.resourceType.findMany.mockResolvedValue([]);
-    prisma.resourceType.findUnique.mockResolvedValue(null);
-    prisma.resource.groupBy.mockResolvedValue([{ typeId: TYPE_A, _count: { _all: 4 } }]);
-    prisma.resourceType.create.mockResolvedValue(makeRow());
-    prisma.resourceType.update.mockResolvedValue(makeRow());
-    prisma.resource.findFirst.mockResolvedValueOnce({ id: 'r1' }).mockResolvedValueOnce(null);
-    prisma.resourceBooking.findFirst.mockResolvedValueOnce({ id: 'b1' });
-    prisma.$queryRaw.mockResolvedValueOnce([{ count: 5n }]).mockResolvedValueOnce([]);
-
-    await repo.findAll({ includeArchived: false, ids: [TYPE_A] });
-    await repo.findById(TYPE_A);
-    expect(await repo.countActiveResourcesByType()).toEqual(new Map([[TYPE_A, 4]]));
-    await repo.create({ id: TYPE_A, name: 'А', createdById: USER_ID });
-    await repo.update(TYPE_A, { name: 'Б' });
-    expect(await repo.hasActiveResources(TYPE_A)).toBe(true);
-    expect(await repo.hasPoolResources(TYPE_A)).toBe(false);
-    expect(await repo.hasActiveOpenEndedBookings(TYPE_A)).toBe(true);
-    expect(await repo.countBookingsWithField(FIELD_1)).toBe(5);
-    expect(await repo.countBookingsWithField(FIELD_1)).toBe(0);
-
-    const tx = {
-      resourceType: {
-        findMany: vi.fn().mockResolvedValue([
-          {
-            id: TYPE_A,
-            formJson: { fields: [{ kind: 'field', fieldId: FIELD_1, state: 'required' }] },
-          },
-          {
-            id: TYPE_B,
-            formJson: { fields: [{ kind: 'field', fieldId: FIELD_2, state: 'optional' }] },
-          },
-        ]),
-        update: vi.fn().mockResolvedValue(makeRow()),
-      },
-    };
-    const touched = await repo.removeFieldFromForms(FIELD_1, [TYPE_A, TYPE_B], tx as never);
-    expect(touched).toEqual([TYPE_A]);
-    expect(tx.resourceType.update).toHaveBeenCalledTimes(1);
   });
 });

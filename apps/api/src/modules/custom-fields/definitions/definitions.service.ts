@@ -267,8 +267,14 @@ export class DefinitionsService {
               .filter((binding) => binding.targetKind === 'process_type')
               .map((binding) => binding.targetId),
           ),
+          allowArchivedResourceTypeIds: new Set(
+            fresh.bindings
+              .filter((binding) => binding.targetKind === 'resource_type')
+              .map((binding) => binding.targetId),
+          ),
           registries: this.registries,
           resourceTypes: this.resourceTypes,
+          tx,
         });
       }
       // Счётчик (#630): условия после выдач заморожены, привязки достижимы,

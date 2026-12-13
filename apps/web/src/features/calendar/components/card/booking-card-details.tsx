@@ -114,7 +114,7 @@ export function BookingCardDetails({
         </div>
       ) : null}
 
-      {booking.decisionReason ? (
+      {!booking.detailsHidden && booking.decisionReason ? (
         <div className="flex flex-col gap-1">
           <NodeLabel label={t.fieldDecisionReason} />
           <p className="text-sm text-foreground">{booking.decisionReason}</p>

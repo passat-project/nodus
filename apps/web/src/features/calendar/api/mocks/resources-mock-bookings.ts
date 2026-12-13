@@ -24,14 +24,18 @@ export function findFreeSlot(
   resource: Resource,
   startsAt: string,
   endsAt: string | null,
-  excludeBookingId?: string,
+  excludeBookingIds?: string | readonly string[],
 ): number | null {
+  const excluded =
+    typeof excludeBookingIds === 'string'
+      ? new Set([excludeBookingIds])
+      : new Set(excludeBookingIds ?? []);
   const usedSlots = new Set(
     state.bookings
       .filter(
         (b) =>
           b.resourceId === resource.id &&
-          b.id !== excludeBookingId &&
+          !excluded.has(b.id) &&
           (b.status === 'pending' || b.status === 'confirmed') &&
           intervalsOverlap(b.startsAt, b.endsAt, startsAt, endsAt),
       )
@@ -63,6 +67,7 @@ export function presentMockBooking(
     ...b,
     title: detailsHidden ? null : b.title,
     comment: detailsHidden ? null : b.comment,
+    decisionReason: detailsHidden ? null : b.decisionReason,
     customFields: detailsHidden ? {} : b.customFields,
     customFieldRefs: detailsHidden ? [] : b.customFieldRefs,
     detailsHidden,

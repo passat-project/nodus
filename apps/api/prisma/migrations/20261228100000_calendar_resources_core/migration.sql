@@ -148,16 +148,18 @@ CREATE TABLE "resource_bookings" (
     ) WHERE ("status" IN ('pending', 'confirmed'))
 );
 
-CREATE INDEX "resource_bookings_resource_id_idx" ON "resource_bookings"("resource_id");
 CREATE INDEX "resource_bookings_series_id_idx" ON "resource_bookings"("series_id");
 CREATE INDEX "resource_bookings_event_id_idx" ON "resource_bookings"("event_id");
 CREATE INDEX "resource_bookings_linked_parent_booking_id_idx" ON "resource_bookings"("linked_parent_booking_id");
-CREATE INDEX "resource_bookings_holder_user_id_idx" ON "resource_bookings"("holder_user_id");
 CREATE INDEX "resource_bookings_resource_id_starts_at_idx" ON "resource_bookings"("resource_id", "starts_at");
 CREATE INDEX "resource_bookings_holder_user_id_starts_at_idx" ON "resource_bookings"("holder_user_id", "starts_at");
 CREATE INDEX "resource_bookings_active_status_ends_at_idx"
     ON "resource_bookings"("status", "ends_at")
     WHERE "status" IN ('pending', 'confirmed');
+-- Индекс под оконный запрос диаграммы Ганта (`findInWindow`: включает `'returned'`).
+CREATE INDEX "resource_bookings_window_idx"
+    ON "resource_bookings"("ends_at" NULLS FIRST, "starts_at")
+    WHERE "status" NOT IN ('cancelled', 'rejected');
 CREATE INDEX "resource_bookings_custom_fields_gin"
     ON "resource_bookings" USING GIN ("custom_fields" jsonb_path_ops);
 
@@ -243,9 +245,11 @@ DECLARE
     v_rec RECORD;
     v_found_id UUID;
     v_found_type TEXT;
+    v_found_is_company BOOLEAN;
     v_alt_name TEXT;
     v_alt_id UUID;
     v_alt_type TEXT;
+    v_alt_is_company BOOLEAN;
     v_field_id UUID;
 BEGIN
     SELECT "id", "customized_at", COALESCE("form_json"->'fields', '[]'::jsonb)
@@ -268,13 +272,16 @@ BEGIN
         ORDER BY ord
     LOOP
         v_field_id := NULL;
-        SELECT "id", "type"
-          INTO v_found_id, v_found_type
+        v_found_id := NULL;
+        v_found_type := NULL;
+        v_found_is_company := false;
+        SELECT "id", "type", "is_company"
+          INTO v_found_id, v_found_type, v_found_is_company
           FROM "field_definitions"
          WHERE lower(btrim("name")) = lower(btrim(v_rec.base_name))
          LIMIT 1;
 
-        IF v_found_id IS NOT NULL AND v_found_type = v_rec.want_type THEN
+        IF v_found_id IS NOT NULL AND v_found_type = v_rec.want_type AND NOT v_found_is_company THEN
             v_field_id := v_found_id;
         ELSIF v_found_id IS NULL THEN
             v_field_id := gen_random_uuid();
@@ -285,15 +292,18 @@ BEGIN
                 v_rec.base_name, '{}'::jsonb, 100 + v_rec.ord, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
             );
         ELSE
-            -- Коллизия имени с другим типом: пробуем суффикс « (поездка)».
+            -- Коллизия имени с другим типом или глобальной переменной (`is_company = true`): пробуем суффикс « (поездка)».
             v_alt_name := v_rec.base_name || ' (поездка)';
-            SELECT "id", "type"
-              INTO v_alt_id, v_alt_type
+            v_alt_id := NULL;
+            v_alt_type := NULL;
+            v_alt_is_company := false;
+            SELECT "id", "type", "is_company"
+              INTO v_alt_id, v_alt_type, v_alt_is_company
               FROM "field_definitions"
              WHERE lower(btrim("name")) = lower(btrim(v_alt_name))
              LIMIT 1;
 
-            IF v_alt_id IS NOT NULL AND v_alt_type = v_rec.want_type THEN
+            IF v_alt_id IS NOT NULL AND v_alt_type = v_rec.want_type AND NOT v_alt_is_company THEN
                 v_field_id := v_alt_id;
             ELSIF v_alt_id IS NULL THEN
                 v_field_id := gen_random_uuid();

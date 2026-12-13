@@ -54,7 +54,12 @@ function makeBooking(patch: Record<string, unknown> = {}) {
 }
 
 describe('ResourceBookingActionsService', () => {
-  const bookingsRepo = { findById: vi.fn(), updateBooking: vi.fn(), findSeriesTargets: vi.fn() };
+  const bookingsRepo = {
+    findById: vi.fn(),
+    lockBookingsForUpdate: vi.fn(),
+    updateBookingLight: vi.fn(),
+    findSeriesTargets: vi.fn(),
+  };
   const resourcesRepo = { cancelBookingsWithChildren: vi.fn() };
   const access = {
     resolveActor: vi.fn(),
@@ -64,7 +69,9 @@ describe('ResourceBookingActionsService', () => {
   };
   const presenter = { presentOne: vi.fn() };
   const txObj = { tag: 'tx' };
-  const txRunner = { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(txObj)) };
+  const txRunner = {
+    runRetryable: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(txObj)),
+  };
   const events = { emit: vi.fn() };
   let service: ResourceBookingActionsService;
 
@@ -73,12 +80,16 @@ describe('ResourceBookingActionsService', () => {
     access.resolveActor.mockResolvedValue({
       userId: USER_ID,
       departmentId: null,
+      departmentIds: [],
       roleIds: [],
       canManageAll: false,
     });
     access.viewerFor.mockReturnValue({ canBook: true, canManageResources: true });
     access.canDecide.mockReturnValue(true);
     access.canSeeDetails.mockReturnValue(true);
+    bookingsRepo.lockBookingsForUpdate.mockResolvedValue([]);
+    bookingsRepo.updateBookingLight.mockResolvedValue(undefined);
+    resourcesRepo.cancelBookingsWithChildren.mockResolvedValue(1);
     presenter.presentOne.mockImplementation(async (row: { id: string }) => ({ id: row.id }));
     events.emit.mockResolvedValue(undefined);
     service = new ResourceBookingActionsService(
@@ -92,14 +103,14 @@ describe('ResourceBookingActionsService', () => {
   });
 
   it('decide утверждает/отклоняет pending-бронь с дочерней или бросает 403/409', async () => {
-    bookingsRepo.findById.mockResolvedValueOnce(makeBooking({ status: 'confirmed' }));
+    bookingsRepo.findById.mockResolvedValue(makeBooking({ status: 'confirmed' }));
     await expect(
       service.decide(makeUser(), BOOKING_ID, { decision: 'approve' }),
     ).rejects.toMatchObject({
       code: ErrorCode.RESOURCE_BOOKING_INVALID_STATE,
     });
 
-    bookingsRepo.findById.mockResolvedValueOnce(makeBooking({ status: 'pending' }));
+    bookingsRepo.findById.mockResolvedValue(makeBooking({ status: 'pending' }));
     access.canDecide.mockReturnValueOnce(false);
     await expect(
       service.decide(makeUser(), BOOKING_ID, { decision: 'reject' }),
@@ -111,14 +122,17 @@ describe('ResourceBookingActionsService', () => {
       id: CHILD_ID,
       resourceId: RES_2,
       status: 'pending',
-      resource: { ownerUserId: null },
+      resource: {
+        ownerUserId: null,
+        type: { accessJson: DEFAULT_RESOURCE_TYPE_ACCESS, requiresApproval: false },
+      },
     };
-    bookingsRepo.findById.mockResolvedValueOnce(
-      makeBooking({ status: 'pending', linkedChildBookings: [child] }),
-    );
-    bookingsRepo.updateBooking.mockResolvedValue(makeBooking({ status: 'confirmed' }));
+    bookingsRepo.findById
+      .mockResolvedValueOnce(makeBooking({ status: 'pending', linkedChildBookings: [child] }))
+      .mockResolvedValueOnce(makeBooking({ status: 'pending', linkedChildBookings: [child] }))
+      .mockResolvedValueOnce(makeBooking({ status: 'confirmed', linkedChildBookings: [child] }));
     await service.decide(makeUser(), BOOKING_ID, { decision: 'approve', reason: 'Ок' });
-    expect(bookingsRepo.updateBooking).toHaveBeenCalledTimes(2);
+    expect(bookingsRepo.updateBookingLight).toHaveBeenCalledTimes(2);
     expect(events.emit).toHaveBeenCalledWith(
       txObj,
       RESOURCE_EVENTS.BOOKING_STATUS_CHANGED,
@@ -128,13 +142,13 @@ describe('ResourceBookingActionsService', () => {
   });
 
   it('returnBooking возвращает активную бронь или бросает 403/409 для будущей', async () => {
-    bookingsRepo.findById.mockResolvedValueOnce(makeBooking());
+    bookingsRepo.findById.mockResolvedValue(makeBooking());
     access.canSeeDetails.mockReturnValueOnce(false);
     await expect(service.returnBooking(makeUser(), BOOKING_ID)).rejects.toMatchObject({
       code: ErrorCode.FORBIDDEN,
     });
 
-    bookingsRepo.findById.mockResolvedValueOnce(
+    bookingsRepo.findById.mockResolvedValue(
       makeBooking({ startsAt: new Date(Date.now() + 600_000) }),
     );
     await expect(service.returnBooking(makeUser(), BOOKING_ID)).rejects.toMatchObject({
@@ -145,12 +159,17 @@ describe('ResourceBookingActionsService', () => {
       id: CHILD_ID,
       resourceId: RES_2,
       status: 'confirmed',
-      resource: { ownerUserId: null },
+      resource: {
+        ownerUserId: null,
+        type: { accessJson: DEFAULT_RESOURCE_TYPE_ACCESS, requiresApproval: false },
+      },
     };
-    bookingsRepo.findById.mockResolvedValueOnce(makeBooking({ linkedChildBookings: [child] }));
-    bookingsRepo.updateBooking.mockResolvedValue(makeBooking({ status: 'returned' }));
+    bookingsRepo.findById
+      .mockResolvedValueOnce(makeBooking({ linkedChildBookings: [child] }))
+      .mockResolvedValueOnce(makeBooking({ linkedChildBookings: [child] }))
+      .mockResolvedValueOnce(makeBooking({ status: 'returned', linkedChildBookings: [child] }));
     await service.returnBooking(makeUser(), BOOKING_ID);
-    expect(bookingsRepo.updateBooking).toHaveBeenCalledTimes(2);
+    expect(bookingsRepo.updateBookingLight).toHaveBeenCalledTimes(2);
     expect(events.emit).toHaveBeenCalledWith(
       txObj,
       RESOURCE_EVENTS.BOOKING_STATUS_CHANGED,
@@ -160,12 +179,12 @@ describe('ResourceBookingActionsService', () => {
   });
 
   it('cancel отменяет одиночную бронь или серию (all) и проверяет 403/409', async () => {
-    bookingsRepo.findById.mockResolvedValueOnce(makeBooking({ status: 'returned' }));
+    bookingsRepo.findById.mockResolvedValue(makeBooking({ status: 'returned' }));
     await expect(service.cancel(makeUser(), BOOKING_ID, {})).rejects.toMatchObject({
       code: ErrorCode.RESOURCE_BOOKING_INVALID_STATE,
     });
 
-    bookingsRepo.findById.mockResolvedValueOnce(makeBooking());
+    bookingsRepo.findById.mockResolvedValue(makeBooking());
     access.canSeeDetails.mockReturnValueOnce(false);
     await expect(service.cancel(makeUser(), BOOKING_ID, {})).rejects.toMatchObject({
       code: ErrorCode.FORBIDDEN,
@@ -173,7 +192,8 @@ describe('ResourceBookingActionsService', () => {
 
     const seriesRow = makeBooking({ seriesId: 's1' });
     bookingsRepo.findById.mockResolvedValue(seriesRow);
-    bookingsRepo.findSeriesTargets.mockResolvedValueOnce([seriesRow, makeBooking({ id: 'b3' })]);
+    bookingsRepo.findSeriesTargets.mockResolvedValue([seriesRow, makeBooking({ id: 'b3' })]);
+    resourcesRepo.cancelBookingsWithChildren.mockResolvedValueOnce(2);
     await service.cancel(makeUser(), BOOKING_ID, { scope: 'all', reason: 'Отмена' });
     expect(resourcesRepo.cancelBookingsWithChildren).toHaveBeenCalledWith(
       [BOOKING_ID, 'b3'],

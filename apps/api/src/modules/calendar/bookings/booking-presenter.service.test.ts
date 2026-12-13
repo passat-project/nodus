@@ -79,7 +79,7 @@ describe('BookingPresenterService', () => {
         customFields: { [FIELD_ID]: 'ref-1' },
         decidedById: null,
         decidedAt: null,
-        decisionReason: null,
+        decisionReason: 'Скрытая причина',
         returnedAt: null,
         returnedById: null,
         createdAt: now,
@@ -95,6 +95,7 @@ describe('BookingPresenterService', () => {
             accessJson: DEFAULT_RESOURCE_TYPE_ACCESS,
             color: 'blue',
             formJson: {},
+            requiresApproval: true,
           },
         },
         series: { id: 's1', recurrenceJson: { freq: 'daily', interval: 1 } },
@@ -104,7 +105,11 @@ describe('BookingPresenterService', () => {
             id: 'b-child',
             resourceId: RES_2,
             status: 'pending',
-            resource: { name: 'Водитель', ownerUserId: USER_ID },
+            resource: {
+              name: 'Водитель',
+              ownerUserId: USER_ID,
+              type: { accessJson: DEFAULT_RESOURCE_TYPE_ACCESS, requiresApproval: false },
+            },
           },
         ],
       },
@@ -175,6 +180,7 @@ describe('BookingPresenterService', () => {
     const [first, second] = await presenter.presentMany(rows as never, makeUser());
     expect(first?.detailsHidden).toBe(true);
     expect(first?.title).toBeNull();
+    expect(first?.decisionReason).toBeNull();
     expect(first?.customFields).toEqual({});
     expect(first?.holder.displayName).toBe('Сотрудник');
     expect(first?.permissions).toEqual({

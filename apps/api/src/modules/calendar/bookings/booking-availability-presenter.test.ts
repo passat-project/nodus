@@ -25,7 +25,11 @@ const makeActor = (canManageAll = false): ResourceAccessActor => ({
 });
 
 describe('BookingAvailabilityService', () => {
-  const bookingsRepo = { findOverlappingActive: vi.fn(), findBusyInRange: vi.fn() };
+  const bookingsRepo = {
+    findOverlappingActive: vi.fn(),
+    findBusyInRange: vi.fn(),
+    findActiveChildIds: vi.fn().mockResolvedValue([]),
+  };
   const resourcesRepo = { findById: vi.fn(), findAll: vi.fn() };
   const typesRepo = { findById: vi.fn() };
   const access = {
@@ -96,12 +100,14 @@ describe('BookingAvailabilityService', () => {
     resourcesRepo.findById
       .mockResolvedValueOnce({ id: RES_1, typeId: TYPE_1, status: 'available' })
       .mockResolvedValueOnce({ id: RES_2, typeId: 'other-type', status: 'available' });
-    typesRepo.findById.mockResolvedValueOnce({
-      id: TYPE_1,
-      archivedAt: null,
-      linkedResourceTypeId: TYPE_2,
-      linkedResourceOptional: true,
-    });
+    typesRepo.findById
+      .mockResolvedValueOnce({
+        id: TYPE_1,
+        archivedAt: null,
+        linkedResourceTypeId: TYPE_2,
+        linkedResourceOptional: true,
+      })
+      .mockResolvedValueOnce({ id: TYPE_2, archivedAt: null });
     await expect(
       service.resolveCandidates({ mode: 'resource', resourceId: RES_1 }, true, RES_2),
     ).rejects.toMatchObject({
@@ -111,12 +117,14 @@ describe('BookingAvailabilityService', () => {
     resourcesRepo.findById
       .mockResolvedValueOnce({ id: RES_1, typeId: TYPE_1, status: 'available' })
       .mockResolvedValueOnce({ id: RES_2, typeId: TYPE_2, status: 'archived' });
-    typesRepo.findById.mockResolvedValueOnce({
-      id: TYPE_1,
-      archivedAt: null,
-      linkedResourceTypeId: TYPE_2,
-      linkedResourceOptional: true,
-    });
+    typesRepo.findById
+      .mockResolvedValueOnce({
+        id: TYPE_1,
+        archivedAt: null,
+        linkedResourceTypeId: TYPE_2,
+        linkedResourceOptional: true,
+      })
+      .mockResolvedValueOnce({ id: TYPE_2, archivedAt: null });
     await expect(
       service.resolveCandidates({ mode: 'resource', resourceId: RES_1 }, true, RES_2),
     ).rejects.toMatchObject({
@@ -128,12 +136,14 @@ describe('BookingAvailabilityService', () => {
       typeId: TYPE_1,
       status: 'available',
     });
-    typesRepo.findById.mockResolvedValueOnce({
-      id: TYPE_1,
-      archivedAt: null,
-      linkedResourceTypeId: TYPE_2,
-      linkedResourceOptional: true,
-    });
+    typesRepo.findById
+      .mockResolvedValueOnce({
+        id: TYPE_1,
+        archivedAt: null,
+        linkedResourceTypeId: TYPE_2,
+        linkedResourceOptional: true,
+      })
+      .mockResolvedValueOnce({ id: TYPE_2, archivedAt: null });
     resourcesRepo.findAll.mockResolvedValueOnce([{ id: RES_2 }]);
     const ok = await service.resolveCandidates({ mode: 'resource', resourceId: RES_1 }, true, null);
     expect(ok).toMatchObject({ primaryIds: [RES_1], linkedIds: [RES_2] });
@@ -174,6 +184,7 @@ describe('BookingAvailabilityService', () => {
       suggestedSlots: [],
     });
 
+    bookingsRepo.findActiveChildIds.mockResolvedValueOnce(['ex-child']);
     resourcesRepo.findAll.mockResolvedValueOnce([{ id: RES_1, status: 'available', quantity: 1 }]);
     bookingsRepo.findOverlappingActive.mockResolvedValueOnce([{ resourceId: RES_1, slotIndex: 0 }]);
     presenter.buildConflictReport.mockResolvedValueOnce({
@@ -186,6 +197,9 @@ describe('BookingAvailabilityService', () => {
       endsAt: null,
       excludeBookingId: 'ex-1',
     });
+    expect(bookingsRepo.findOverlappingActive).toHaveBeenCalledWith(
+      expect.objectContaining({ excludeBookingIds: ['ex-1', 'ex-child'] }),
+    );
     expect(conflict.available).toBe(false);
     expect(conflict.conflicts).toHaveLength(1);
   });

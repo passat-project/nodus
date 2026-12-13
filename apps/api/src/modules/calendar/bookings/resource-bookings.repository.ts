@@ -6,51 +6,9 @@ import type { Prisma } from '../../../generated/prisma/client.js';
 
 type DbClient = PrismaService | TransactionClient;
 
-/** Стандартный `include` для загрузки брони с ресурсом, типом, серией и связанными бронями. */
-export const BOOKING_INCLUDE = {
-  resource: {
-    select: {
-      id: true,
-      name: true,
-      typeId: true,
-      color: true,
-      ownerUserId: true,
-      type: { select: { id: true, accessJson: true, color: true, formJson: true } },
-    },
-  },
-  series: { select: { id: true, recurrenceJson: true } },
-  linkedParentBooking: {
-    select: {
-      id: true,
-      resourceId: true,
-      title: true,
-      hideDetails: true,
-      holderUserId: true,
-      createdById: true,
-      resource: {
-        select: {
-          name: true,
-          ownerUserId: true,
-          type: { select: { accessJson: true } },
-        },
-      },
-    },
-  },
-  linkedChildBookings: {
-    take: 1,
-    select: {
-      id: true,
-      resourceId: true,
-      status: true,
-      resource: { select: { name: true, ownerUserId: true } },
-    },
-  },
-} satisfies Prisma.ResourceBookingInclude;
+import { BOOKING_INCLUDE, activeChildOf, type BookingWithRelations } from './booking-include.js';
 
-/** Полная запись бронирования с подключёнными связями Prisma. */
-export type BookingWithRelations = Prisma.ResourceBookingGetPayload<{
-  include: typeof BOOKING_INCLUDE;
-}>;
+export { BOOKING_INCLUDE, activeChildOf, type BookingWithRelations };
 
 /**
  * Репозиторий бронирований и серий (`resource_bookings`, `resource_booking_series`, #470).
@@ -153,12 +111,12 @@ export class ResourceBookingsRepository {
     });
   }
 
-  /** Все активные брони указанных ресурсов в окне `[from, to]` (для расчёта `suggestedSlots`). */
+  /** Все активные брони указанных ресурсов в окне `[from, to)` (для `suggestedSlots` и раскладки серий). */
   async findBusyInRange(
     resourceIds: readonly string[],
     from: Date,
-    to: Date,
-    excludeBookingId?: string,
+    to: Date | null,
+    excludeBookingIds?: readonly string[],
     tx?: TransactionClient,
   ) {
     if (resourceIds.length === 0) return [];
@@ -166,12 +124,57 @@ export class ResourceBookingsRepository {
       where: {
         resourceId: { in: [...resourceIds] },
         status: { in: ['pending', 'confirmed'] },
-        ...(excludeBookingId ? { id: { not: excludeBookingId } } : {}),
-        startsAt: { lt: to },
+        ...(excludeBookingIds && excludeBookingIds.length > 0
+          ? { id: { notIn: [...excludeBookingIds] } }
+          : {}),
+        ...(to !== null ? { startsAt: { lt: to } } : {}),
         OR: [{ endsAt: null }, { endsAt: { gt: from } }],
       },
       select: { resourceId: true, startsAt: true, endsAt: true, slotIndex: true },
     });
+  }
+
+  /** Возвращает ID активных дочерних броней для указанных родительских броней. */
+  async findActiveChildIds(
+    parentIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<string[]> {
+    if (parentIds.length === 0) return [];
+    const rows = await this.db(tx).resourceBooking.findMany({
+      where: {
+        linkedParentBookingId: { in: [...parentIds] },
+        status: { in: ['pending', 'confirmed'] },
+      },
+      select: { id: true },
+    });
+    return rows.map((r) => r.id);
+  }
+
+  /** Захватывает строки броней в детерминированном порядке `ORDER BY id ASC FOR UPDATE` (TOCTOU). */
+  async lockBookingsForUpdate(
+    ids: readonly string[],
+    tx: TransactionClient,
+  ): Promise<Array<{ id: string; status: string; resource_id: string }>> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return [];
+    return tx.$queryRaw<Array<{ id: string; status: string; resource_id: string }>>`
+      SELECT "id", "status", "resource_id"
+        FROM "resource_bookings"
+       WHERE "id" = ANY(${unique}::uuid[])
+       ORDER BY "id" ASC
+         FOR UPDATE
+    `;
+  }
+
+  /** Временно сдвигает `slot_index` на `+1000` для безопасного сдвига серий без `23P01`. */
+  async shiftSlotsTemporarily(ids: readonly string[], tx: TransactionClient): Promise<void> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return;
+    await tx.$executeRaw`
+      UPDATE "resource_bookings"
+         SET "slot_index" = "slot_index" + 1000
+       WHERE "id" = ANY(${unique}::uuid[])
+    `;
   }
 
   /** Создаёт метаданные серии повторяющихся броней. */
@@ -182,7 +185,16 @@ export class ResourceBookingsRepository {
     return tx.resourceBookingSeries.create({ data });
   }
 
-  /** Создаёт бронь ресурса. */
+  /** Батчевая вставка броней без тяжёлого `include` (исключает N+1 на сериях до 100 вхождений). */
+  async createManyBookings(
+    data: readonly Prisma.ResourceBookingCreateManyInput[],
+    tx: TransactionClient,
+  ): Promise<void> {
+    if (data.length === 0) return;
+    await tx.resourceBooking.createMany({ data: [...data] });
+  }
+
+  /** Создаёт одну бронь ресурса со связями. */
   async createBooking(
     data: Prisma.ResourceBookingUncheckedCreateInput,
     tx: TransactionClient,
@@ -190,7 +202,16 @@ export class ResourceBookingsRepository {
     return tx.resourceBooking.create({ data, include: BOOKING_INCLUDE });
   }
 
-  /** Обновляет бронь ресурса. */
+  /** Обновляет бронь ресурса без загрузки тяжёлого `BOOKING_INCLUDE`. */
+  async updateBookingLight(
+    id: string,
+    data: Prisma.ResourceBookingUncheckedUpdateInput,
+    tx: TransactionClient,
+  ): Promise<void> {
+    await tx.resourceBooking.update({ where: { id }, data });
+  }
+
+  /** Обновляет бронь ресурса со связями. */
   async updateBooking(
     id: string,
     data: Prisma.ResourceBookingUncheckedUpdateInput,
@@ -199,9 +220,10 @@ export class ResourceBookingsRepository {
     return tx.resourceBooking.update({ where: { id }, data, include: BOOKING_INCLUDE });
   }
 
-  /** Загружает будущие/активные родительские брони серии для `scope: 'following' | 'all'`. */
+  /** Загружает активные/будущие родительские брони серии для `scope: 'following' | 'all'`, гарантируя включение `currentId`. */
   async findSeriesTargets(
     seriesId: string,
+    currentId: string,
     minStartsAt: Date | null,
     now: Date,
     tx: TransactionClient,
@@ -212,7 +234,13 @@ export class ResourceBookingsRepository {
         seriesId,
         linkedParentBookingId: null,
         status: { in: ['pending', 'confirmed'] },
-        startsAt: { gte: floor },
+        OR: [
+          { id: currentId },
+          {
+            startsAt: { gte: floor },
+            OR: [{ endsAt: null }, { endsAt: { gt: now } }],
+          },
+        ],
       },
       include: BOOKING_INCLUDE,
       orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],

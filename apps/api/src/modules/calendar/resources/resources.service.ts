@@ -3,12 +3,12 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   ErrorCode,
   RESOURCE_EVENTS,
+  RESOURCE_LIMITS,
   type AuthUser,
   type CreateResourceBody,
   type ListResourcesQuery,
   type Resource,
   type UpdateResourceBody,
-  type UserRef,
 } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
@@ -18,10 +18,13 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
-import type { Resource as PrismaResource } from '../../../generated/prisma/client.js';
 import { CalendarAccessService } from '../calendar-access.service.js';
 import { repackIntervals } from '../bookings/booking-conflict.helpers.js';
 import { ResourceTypesRepository } from '../resource-types/resource-types.repository.js';
+import {
+  cancelAndEmitResourceArchiveBookings,
+  mapResourceToDto,
+} from './resources-archive.helper.js';
 import { ResourcesRepository } from './resources.repository.js';
 
 /**
@@ -39,36 +42,6 @@ export class ResourcesService {
     private readonly events: EventBus,
     @Inject(USER_PROFILE_READER) private readonly users: UserProfileReader,
   ) {}
-
-  /** Преобразует запись Prisma в DTO `Resource` с `owner`, `availableNow` и `canManage`. */
-  private toDto(
-    row: PrismaResource,
-    owner: UserRef | null,
-    activeBookingsCount: number,
-    canManage: boolean,
-  ): Resource {
-    return {
-      id: row.id,
-      typeId: row.typeId,
-      name: row.name,
-      subtitle: row.subtitle,
-      description: row.description,
-      color: row.color,
-      quantity: row.quantity,
-      ownerUserId: row.ownerUserId,
-      owner,
-      status: row.status as Resource['status'],
-      statusReason: row.statusReason,
-      unavailableUntil: row.unavailableUntil ? row.unavailableUntil.toISOString() : null,
-      archivedAt: row.archivedAt ? row.archivedAt.toISOString() : null,
-      sortOrder: row.sortOrder,
-      createdAt: row.createdAt.toISOString(),
-      updatedAt: row.updatedAt.toISOString(),
-      activeBookingsCount,
-      availableNow: Math.max(0, row.quantity - activeBookingsCount),
-      canManage,
-    };
-  }
 
   /** Список ресурсов компании с расчётом текущей занятости и прав редактирования. */
   async list(user: AuthUser, query: ListResourcesQuery): Promise<{ items: Resource[] }> {
@@ -101,7 +74,7 @@ export class ResourcesService {
         const canManage = type
           ? this.access.viewerFor(type.accessJson, actor).canManageResources
           : actor.canManageAll;
-        return this.toDto(
+        return mapResourceToDto(
           row,
           row.ownerUserId ? (ownerMap.get(row.ownerUserId) ?? null) : null,
           activeCounts.get(row.id) ?? 0,
@@ -130,6 +103,13 @@ export class ResourcesService {
         throw new DomainException(
           ErrorCode.RESOURCE_QUANTITY_NOT_ALLOWED,
           'Количественный пул отключён для этого типа ресурса',
+        );
+      }
+      if ((await this.repo.countActive(tx)) >= RESOURCE_LIMITS.maxResources) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_FAILED,
+          'Достигнут лимит количества ресурсов в каталоге',
+          { limit: RESOURCE_LIMITS.maxResources },
         );
       }
       const row = await this.repo.create(
@@ -161,7 +141,7 @@ export class ResourcesService {
     const owner = created.ownerUserId
       ? ((await this.users.findRefs([created.ownerUserId]))[0] ?? null)
       : null;
-    return this.toDto(created, owner, 0, true);
+    return mapResourceToDto(created, owner, 0, true);
   }
 
   /** Редактирование ресурса (включая переупаковку слотов при уменьшении `quantity`, Р3). */
@@ -186,7 +166,8 @@ export class ResourcesService {
           );
         }
         if (body.quantity < existing.quantity) {
-          const activeFuture = await this.repo.findActiveFutureBookings(id, new Date(), tx);
+          const now = new Date();
+          const activeFuture = await this.repo.findActiveFutureBookings(id, now, tx);
           const { requiredLanes, assignments } = repackIntervals(activeFuture);
           if (requiredLanes > body.quantity) {
             throw new DomainException(
@@ -195,7 +176,24 @@ export class ResourcesService {
               { requiredLanes, requestedQuantity: body.quantity },
             );
           }
-          await this.repo.applySlotRepack(assignments, tx);
+          // Прошлые завершившиеся брони (`endsAt <= now`), пересекающие длинные/бессрочные
+          // текущие выдачи, выводим на слоты `>= body.quantity`, чтобы не нарушить `EXCLUDE USING gist`.
+          const pastAssignments: Array<{ id: string; slotIndex: number }> = [];
+          if (activeFuture.length > 0) {
+            const minFutureStart = activeFuture[0]!.startsAt;
+            const pastOverlapping = await this.repo.findOverlappingPastBookings(
+              id,
+              minFutureStart,
+              now,
+              tx,
+            );
+            for (const past of pastOverlapping) {
+              if (past.slotIndex < body.quantity) {
+                pastAssignments.push({ id: past.id, slotIndex: body.quantity + past.slotIndex });
+              }
+            }
+          }
+          await this.repo.applySlotRepack([...pastAssignments, ...assignments], tx);
         }
       }
 
@@ -230,7 +228,7 @@ export class ResourcesService {
     const owner = updated.ownerUserId
       ? ((await this.users.findRefs([updated.ownerUserId]))[0] ?? null)
       : null;
-    return this.toDto(updated, owner, activeNow, true);
+    return mapResourceToDto(updated, owner, activeNow, true);
   }
 
   /** Архивация ресурса (409 при активных/будущих бронях без `cancelFutureBookings: true`). */
@@ -256,33 +254,14 @@ export class ResourcesService {
       }
 
       if (activeFuture.length > 0) {
-        await this.repo.cancelBookingsWithChildren(
-          activeFuture.map((b) => b.id),
+        await cancelAndEmitResourceArchiveBookings({
+          repo: this.repo,
+          events: this.events,
           tx,
-        );
-        for (const b of activeFuture) {
-          if (b.linkedParentBookingId !== null) continue;
-          await this.events.emit(
-            tx,
-            RESOURCE_EVENTS.BOOKING_CANCELLED,
-            {
-              bookingId: b.id,
-              resourceId: existing.id,
-              resourceName: existing.name,
-              typeId: existing.typeId,
-              holderUserId: b.holderUserId,
-              createdById: b.createdById,
-              resourceOwnerId: existing.ownerUserId,
-              title: b.title,
-              startsAt: b.startsAt.toISOString(),
-              endsAt: b.endsAt ? b.endsAt.toISOString() : null,
-              status: 'cancelled',
-              cancelledById: user.id,
-              hideDetails: b.hideDetails,
-            },
-            { actorId: user.id, aggregateType: 'resource_booking', aggregateId: b.id },
-          );
-        }
+          existing,
+          activeFuture,
+          actorId: user.id,
+        });
       }
 
       const row = await this.repo.update(id, { status: 'archived', archivedAt: new Date() }, tx);
@@ -298,6 +277,6 @@ export class ResourcesService {
     const owner = updated.ownerUserId
       ? ((await this.users.findRefs([updated.ownerUserId]))[0] ?? null)
       : null;
-    return this.toDto(updated, owner, 0, true);
+    return mapResourceToDto(updated, owner, 0, true);
   }
 }

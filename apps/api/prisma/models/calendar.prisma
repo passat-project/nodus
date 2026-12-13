@@ -153,11 +153,9 @@ model ResourceBooking {
   linkedParentBooking ResourceBooking?       @relation("BookingLink", fields: [linkedParentBookingId], references: [id], onDelete: Cascade)
   linkedChildBookings ResourceBooking[]      @relation("BookingLink")
 
-  @@index([resourceId])
   @@index([seriesId])
   @@index([eventId])
   @@index([linkedParentBookingId])
-  @@index([holderUserId])
   @@index([resourceId, startsAt])
   @@index([holderUserId, startsAt])
   @@map("resource_bookings")

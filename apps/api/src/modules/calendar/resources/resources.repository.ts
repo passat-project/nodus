@@ -57,6 +57,11 @@ export class ResourcesRepository {
     return this.db(tx).resource.findUnique({ where: { id } });
   }
 
+  /** Подсчёт неархивных ресурсов для контроля лимита каталога. */
+  async countActive(tx?: TransactionClient): Promise<number> {
+    return this.db(tx).resource.count({ where: { status: { not: 'archived' } } });
+  }
+
   /** Создание ресурса. */
   async create(
     data: Prisma.ResourceUncheckedCreateInput,
@@ -127,6 +132,7 @@ export class ResourcesRepository {
       orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
       select: {
         id: true,
+        seriesId: true,
         startsAt: true,
         endsAt: true,
         slotIndex: true,
@@ -136,14 +142,61 @@ export class ResourcesRepository {
         title: true,
         hideDetails: true,
         linkedParentBookingId: true,
+        linkedChildBookings: {
+          where: { status: { in: ['pending', 'confirmed'] } },
+          take: 1,
+          select: { id: true, resource: { select: { ownerUserId: true } } },
+        },
+        linkedParentBooking: {
+          select: {
+            id: true,
+            resourceId: true,
+            seriesId: true,
+            holderUserId: true,
+            createdById: true,
+            title: true,
+            startsAt: true,
+            endsAt: true,
+            status: true,
+            hideDetails: true,
+            resource: {
+              select: {
+                name: true,
+                typeId: true,
+                ownerUserId: true,
+                type: { select: { linkedResourceOptional: true } },
+              },
+            },
+          },
+        },
       },
     });
   }
 
   /**
-   * Двухфазная переупаковка `slot_index` без временного нарушения `EXCLUDE USING gist` (Р3):
-   * 1) сдвигаем все переназначаемые слоты на `+1000`;
-   * 2) выставляем компактные индексы `0 .. newQuantity - 1`.
+   * Прошлые брони ресурса (`endsAt <= now`), которые по времени пересекаются с длинными
+   * или бессрочными текущими выдачами (`endsAt > minStart`): их слоты участвуют в `EXCLUDE USING gist`.
+   */
+  async findOverlappingPastBookings(
+    resourceId: string,
+    minStart: Date,
+    now: Date,
+    tx: TransactionClient,
+  ): Promise<Array<{ id: string; slotIndex: number }>> {
+    return tx.resourceBooking.findMany({
+      where: {
+        resourceId,
+        status: { in: ['pending', 'confirmed'] },
+        endsAt: { lte: now, gt: minStart },
+      },
+      select: { id: true, slotIndex: true },
+    });
+  }
+
+  /**
+   * Двухфазная батчевая переупаковка `slot_index` без временного нарушения `EXCLUDE USING gist` (Р3):
+   * 1) сдвигаем все переназначаемые слоты на `+1000` одним запросом;
+   * 2) выставляем целевые индексы одним батчевым `UPDATE ... FROM unnest(...)`.
    */
   async applySlotRepack(
     assignments: ReadonlyArray<{ id: string; slotIndex: number }>,
@@ -151,28 +204,33 @@ export class ResourcesRepository {
   ): Promise<void> {
     if (assignments.length === 0) return;
     const ids = assignments.map((a) => a.id);
+    const slots = assignments.map((a) => a.slotIndex);
     await tx.$executeRaw`
       UPDATE "resource_bookings"
          SET "slot_index" = "slot_index" + 1000
        WHERE "id" = ANY(${ids}::uuid[])
     `;
-    for (const item of assignments) {
-      await tx.resourceBooking.update({
-        where: { id: item.id },
-        data: { slotIndex: item.slotIndex },
-      });
-    }
+    await tx.$executeRaw`
+      UPDATE "resource_bookings" AS rb
+         SET "slot_index" = v.slot_index
+        FROM (
+          SELECT unnest(${ids}::uuid[]) AS id,
+                 unnest(${slots}::smallint[]) AS slot_index
+        ) AS v
+       WHERE rb."id" = v.id
+    `;
   }
 
   /** Отменяет указанные брони и их дочерние связанные брони (например, водителя) в одной tx. */
-  async cancelBookingsWithChildren(ids: readonly string[], tx: TransactionClient): Promise<void> {
-    if (ids.length === 0) return;
-    await tx.resourceBooking.updateMany({
+  async cancelBookingsWithChildren(ids: readonly string[], tx: TransactionClient): Promise<number> {
+    if (ids.length === 0) return 0;
+    const res = await tx.resourceBooking.updateMany({
       where: {
         OR: [{ id: { in: [...ids] } }, { linkedParentBookingId: { in: [...ids] } }],
         status: { in: ['pending', 'confirmed'] },
       },
       data: { status: 'cancelled' },
     });
+    return res.count;
   }
 }

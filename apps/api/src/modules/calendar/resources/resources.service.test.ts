@@ -7,8 +7,6 @@ import {
   type AuthUser,
 } from '@nodus/contracts';
 
-import { ResourcesController } from './resources.controller.js';
-import { ResourcesRepository } from './resources.repository.js';
 import { ResourcesService } from './resources.service.js';
 
 /** Идентификаторы для тестовых ресурсов, типов и пользователей. */
@@ -62,11 +60,13 @@ describe('ResourcesService', () => {
   const repo = {
     findAll: vi.fn(),
     findById: vi.fn(),
+    countActive: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
     lockByIdsForUpdate: vi.fn(),
     countActiveNowByResource: vi.fn(),
     findActiveFutureBookings: vi.fn(),
+    findOverlappingPastBookings: vi.fn(),
     applySlotRepack: vi.fn(),
     cancelBookingsWithChildren: vi.fn(),
   };
@@ -90,6 +90,8 @@ describe('ResourcesService', () => {
       canManageAll: true,
     });
     access.viewerFor.mockReturnValue({ canBook: true, canManageResources: true });
+    repo.countActive.mockResolvedValue(1);
+    repo.findOverlappingPastBookings.mockResolvedValue([]);
     repo.countActiveNowByResource.mockResolvedValue(new Map([[RES_ID, 1]]));
     users.findRefs.mockResolvedValue([{ id: OWNER_ID, displayName: 'Водитель', avatarUrl: null }]);
     events.emit.mockResolvedValue(undefined);
@@ -204,6 +206,7 @@ describe('ResourcesService', () => {
     const active = [
       {
         id: 'b1',
+        seriesId: null,
         startsAt: new Date('2026-12-05T09:00:00.000Z'),
         endsAt: null,
         holderUserId: USER_ID,
@@ -211,9 +214,12 @@ describe('ResourcesService', () => {
         title: 'Поездка',
         hideDetails: false,
         linkedParentBookingId: null,
+        linkedChildBookings: [],
+        linkedParentBooking: null,
       },
       {
         id: 'b-child',
+        seriesId: null,
         startsAt: new Date('2026-12-05T09:00:00.000Z'),
         endsAt: null,
         holderUserId: USER_ID,
@@ -221,6 +227,8 @@ describe('ResourcesService', () => {
         title: 'Дочерняя',
         hideDetails: false,
         linkedParentBookingId: 'b1',
+        linkedChildBookings: [],
+        linkedParentBooking: null,
       },
     ];
     repo.findActiveFutureBookings.mockResolvedValueOnce(active);
@@ -247,76 +255,5 @@ describe('ResourcesService', () => {
       expect.any(Object),
     );
     expect(archived.status).toBe('archived');
-  });
-});
-
-describe('ResourcesController', () => {
-  it('делегирует все 4 метода в ResourcesService', async () => {
-    const svc = {
-      list: vi.fn().mockResolvedValue({ items: [] }),
-      create: vi.fn().mockResolvedValue({ id: RES_ID }),
-      update: vi.fn().mockResolvedValue({ id: RES_ID }),
-      archive: vi.fn().mockResolvedValue({ id: RES_ID }),
-    };
-    const ctrl = new ResourcesController(svc as never);
-    const user = makeUser();
-
-    await ctrl.list({}, user);
-    await ctrl.create({ typeId: TYPE_ID, name: 'Авто' }, user);
-    await ctrl.update(RES_ID, { name: 'Авто 2' }, user);
-    await ctrl.archive(RES_ID, {}, user);
-
-    expect(svc.list).toHaveBeenCalledWith(user, {});
-    expect(svc.create).toHaveBeenCalledWith(user, { typeId: TYPE_ID, name: 'Авто' });
-    expect(svc.update).toHaveBeenCalledWith(user, RES_ID, { name: 'Авто 2' });
-    expect(svc.archive).toHaveBeenCalledWith(user, RES_ID, false);
-  });
-});
-
-describe('ResourcesRepository', () => {
-  it('выполняет запросы каталога, блокировок FOR UPDATE и переупаковки слотов', async () => {
-    const prisma = {
-      resource: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
-      $queryRaw: vi.fn(),
-    };
-    const repo = new ResourcesRepository(prisma as never);
-    prisma.resource.findMany.mockResolvedValue([]);
-    prisma.resource.findUnique.mockResolvedValue(null);
-    prisma.resource.create.mockResolvedValue(makeResourceRow());
-    prisma.resource.update.mockResolvedValue(makeResourceRow());
-    prisma.$queryRaw.mockResolvedValue([{ resource_id: RES_ID, count: 2n }]);
-
-    await repo.findAll({
-      typeId: TYPE_ID,
-      status: 'available',
-      ownerUserId: OWNER_ID,
-      ids: [RES_ID],
-    });
-    await repo.findById(RES_ID);
-    await repo.create({ id: RES_ID, typeId: TYPE_ID, name: 'А', createdById: USER_ID });
-    await repo.update(RES_ID, { name: 'Б' });
-    expect(await repo.countActiveNowByResource([], new Date())).toEqual(new Map());
-    expect(await repo.countActiveNowByResource([RES_ID], new Date())).toEqual(
-      new Map([[RES_ID, 2]]),
-    );
-
-    const tx = {
-      $queryRaw: vi.fn().mockResolvedValue([{ id: RES_ID }]),
-      $executeRaw: vi.fn().mockResolvedValue(1),
-      resourceBooking: {
-        findMany: vi.fn().mockResolvedValue([]),
-        update: vi.fn(),
-        updateMany: vi.fn(),
-      },
-    };
-    expect(await repo.lockByIdsForUpdate([], tx as never)).toEqual([]);
-    expect(await repo.lockByIdsForUpdate([RES_ID, RES_ID], tx as never)).toEqual([{ id: RES_ID }]);
-    await repo.findActiveFutureBookings(RES_ID, new Date(), tx as never);
-    await repo.applySlotRepack([], tx as never);
-    await repo.applySlotRepack([{ id: 'b1', slotIndex: 0 }], tx as never);
-    await repo.cancelBookingsWithChildren([], tx as never);
-    await repo.cancelBookingsWithChildren(['b1'], tx as never);
-    expect(tx.resourceBooking.update).toHaveBeenCalledTimes(1);
-    expect(tx.resourceBooking.updateMany).toHaveBeenCalledTimes(1);
   });
 });

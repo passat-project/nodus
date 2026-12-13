@@ -84,6 +84,28 @@ describe.skipIf(!process.env.DATABASE_URL)(
       expect(seriesItems).toHaveLength(2);
       expect(seriesItems.every((x) => x.title === 'Дейли (обновлено)')).toBe(true);
 
+      // Сдвиг ежедневной серии вперёд на +1 день (`scope: 'all'`) проходит без самоконфликта 23P01.
+      const shiftSeries = await cal.createBooking(cal.user, {
+        selection: { mode: 'resource', resourceId: room.id },
+        startsAt: '2033-02-01T07:00:00.000Z',
+        endsAt: '2033-02-01T08:00:00.000Z',
+        title: 'Сдвиг серии',
+        recurrence: { frequency: 'daily', interval: 1, count: 3 },
+      });
+      const shifted = await cal.fx.api(
+        cal.user,
+        'PATCH',
+        `/resources/bookings/${shiftSeries.booking.id}`,
+        {
+          body: {
+            scope: 'all',
+            startsAt: '2033-02-02T07:00:00.000Z',
+            endsAt: '2033-02-02T08:00:00.000Z',
+          },
+        },
+      );
+      expect(shifted.status).toBe(200);
+
       // `cancel` с `scope: 'all'` отменяет все будущие вхождения серии.
       const cancelAll = await cal.fx.api(
         cal.user,

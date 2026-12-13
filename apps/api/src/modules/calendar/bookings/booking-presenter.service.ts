@@ -23,7 +23,13 @@ import { CalendarAccessService } from '../calendar-access.service.js';
 import { ResourcesRepository } from '../resources/resources.repository.js';
 import { computeSuggestedSlots } from './booking-conflict.helpers.js';
 import {
+  indexRefsById,
+  mapLinkedParentSummary,
+  pickRefsForValues,
+} from './booking-events.helper.js';
+import {
   ResourceBookingsRepository,
+  activeChildOf,
   type BookingWithRelations,
 } from './resource-bookings.repository.js';
 
@@ -60,32 +66,38 @@ export class BookingPresenterService {
     const visibleCfValues: Record<string, CustomFieldValue>[] = [];
     const rowVisibility = rows.map((row) => {
       const viewer = this.access.viewerFor(row.resource.type.accessJson, resolvedActor);
-      const child = row.linkedChildBookings[0] ?? null;
+      const activeChild = activeChildOf(row);
+      const displayChild = activeChild ?? row.linkedChildBookings[0] ?? null;
       const canSee = this.access.canSeeDetails({
         actor: resolvedActor,
         viewer,
         holderUserId: row.holderUserId,
         createdById: row.createdById,
         resourceOwnerId: row.resource.ownerUserId,
-        linkedResourceOwnerId: child?.resource.ownerUserId ?? null,
+        linkedResourceOwnerId: activeChild?.resource.ownerUserId ?? null,
       });
       const detailsHidden = row.hideDetails && !canSee;
       const rawCf = (row.customFields ?? {}) as Record<string, CustomFieldValue>;
       if (!detailsHidden && Object.keys(rawCf).length > 0) {
         visibleCfValues.push(rawCf);
       }
-      return { viewer, child, canSee, detailsHidden, rawCf };
+      return { viewer, activeChild, displayChild, canSee, detailsHidden, rawCf };
     });
 
     const allRefs: CustomFieldRef[] =
       visibleCfValues.length > 0 ? await this.cfRegistry.refsMany(visibleCfValues, user, tx) : [];
+    const refsById = indexRefsById(allRefs);
     const nowMs = Date.now();
 
     return rows.map((row, index) => {
-      const { viewer, child, canSee, detailsHidden, rawCf } = rowVisibility[index]!;
+      const { viewer, activeChild, displayChild, canSee, detailsHidden, rawCf } =
+        rowVisibility[index]!;
       const isChild = row.linkedParentBookingId !== null;
       const isActive = row.status === 'pending' || row.status === 'confirmed';
       const started = row.startsAt.getTime() <= nowMs;
+      const linkedViewer = activeChild
+        ? this.access.viewerFor(activeChild.resource.type.accessJson, resolvedActor)
+        : null;
       const canDecide =
         !isChild &&
         row.status === 'pending' &&
@@ -93,33 +105,13 @@ export class BookingPresenterService {
           actor: resolvedActor,
           viewer,
           resourceOwnerId: row.resource.ownerUserId,
-          linkedResourceOwnerId: child?.resource.ownerUserId ?? null,
+          linkedResourceOwnerId: activeChild?.resource.ownerUserId ?? null,
+          requiresApproval: row.resource.type.requiresApproval,
+          linkedRequiresApproval: activeChild?.resource.type.requiresApproval ?? false,
+          linkedViewer,
         });
 
-      const parentRow = row.linkedParentBooking;
-      let linkedParentBooking: ResourceBooking['linkedParentBooking'] = null;
-      if (parentRow) {
-        const parentViewer = this.access.viewerFor(
-          parentRow.resource.type.accessJson,
-          resolvedActor,
-        );
-        const canSeeParent = this.access.canSeeDetails({
-          actor: resolvedActor,
-          viewer: parentViewer,
-          holderUserId: parentRow.holderUserId,
-          createdById: parentRow.createdById,
-          resourceOwnerId: parentRow.resource.ownerUserId,
-          linkedResourceOwnerId: row.resource.ownerUserId,
-        });
-        const parentHidden = parentRow.hideDetails && !canSeeParent;
-        linkedParentBooking = {
-          id: parentRow.id,
-          resourceId: parentRow.resourceId,
-          resourceName: parentRow.resource.name,
-          title: parentHidden ? null : parentRow.title,
-          detailsHidden: parentHidden,
-        };
-      }
+      const linkedParentBooking = mapLinkedParentSummary(row, resolvedActor, this.access);
 
       const parsedRecurrence = row.series?.recurrenceJson
         ? recurrenceRuleSchema.safeParse(row.series.recurrenceJson)
@@ -130,8 +122,8 @@ export class BookingPresenterService {
         avatarUrl: null,
       };
 
-      // Отдаём только те customFieldRefs, чьи значения реально относятся к этой видимой брони.
-      const rowRefs = detailsHidden ? [] : filterRefsForValues(allRefs, rawCf);
+      // Отдаём только те customFieldRefs, чьи значения реально относятся к этой видимой брони (O(кол-во ссылок)).
+      const rowRefs = detailsHidden ? [] : pickRefsForValues(refsById, rawCf);
 
       return {
         id: row.id,
@@ -142,13 +134,13 @@ export class BookingPresenterService {
         seriesId: row.seriesId,
         eventId: row.eventId,
         linkedParentBookingId: row.linkedParentBookingId,
-        linkedChildBooking: child
+        linkedChildBooking: displayChild
           ? {
-              id: child.id,
-              resourceId: child.resourceId,
-              resourceName: child.resource.name,
-              ownerUserId: child.resource.ownerUserId,
-              status: child.status as ResourceBooking['status'],
+              id: displayChild.id,
+              resourceId: displayChild.resourceId,
+              resourceName: displayChild.resource.name,
+              ownerUserId: displayChild.resource.ownerUserId,
+              status: displayChild.status as ResourceBooking['status'],
             }
           : null,
         linkedParentBooking,
@@ -167,7 +159,7 @@ export class BookingPresenterService {
         customFieldRefs: rowRefs,
         decidedById: row.decidedById,
         decidedAt: row.decidedAt ? row.decidedAt.toISOString() : null,
-        decisionReason: row.decisionReason,
+        decisionReason: detailsHidden ? null : row.decisionReason,
         returnedAt: row.returnedAt ? row.returnedAt.toISOString() : null,
         returnedById: row.returnedById,
         recurrence: parsedRecurrence?.success ? parsedRecurrence.data : null,
@@ -255,7 +247,7 @@ export class BookingPresenterService {
         allIds,
         new Date(input.startsAt.getTime() - 86_400_000),
         rangeEnd,
-        input.excludeBookingIds?.[0],
+        input.excludeBookingIds,
       ),
     ]);
     const busyByRes = new Map<
@@ -290,21 +282,4 @@ export class BookingPresenterService {
     });
     return { conflicts, suggestedSlots };
   }
-}
-
-/** Оставляет только те `customFieldRefs`, чьи ID реально встречаются в значениях данной брони. */
-function filterRefsForValues(
-  allRefs: readonly CustomFieldRef[],
-  values: Readonly<Record<string, CustomFieldValue>>,
-): CustomFieldRef[] {
-  if (allRefs.length === 0) return [];
-  const referencedIds = new Set<string>();
-  for (const val of Object.values(values)) {
-    if (typeof val === 'string') referencedIds.add(val);
-    else if (Array.isArray(val)) {
-      for (const item of val) if (typeof item === 'string') referencedIds.add(item);
-    }
-  }
-  if (referencedIds.size === 0) return [];
-  return allRefs.filter((ref) => referencedIds.has(ref.id));
 }

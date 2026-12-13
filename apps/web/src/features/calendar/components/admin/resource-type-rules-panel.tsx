@@ -111,13 +111,14 @@ export function ResourceTypeRulesPanel({
           <div className="flex flex-col gap-1.5">
             <span className="text-sm font-medium text-foreground">{f.icon}</span>
             <div className="flex flex-wrap gap-1.5">
-              {RESOURCE_ICON_LIST.map(({ name: iconName, Icon }) => (
+              {RESOURCE_ICON_LIST.map(({ name: iconName, label: iconLabel, Icon }) => (
                 <button
                   key={iconName}
                   type="button"
                   disabled={readOnly}
                   onClick={() => onChange({ icon: iconName })}
-                  aria-label={iconName}
+                  aria-label={iconLabel}
+                  title={iconLabel}
                   className={cn(
                     'flex size-8 items-center justify-center rounded-lg border transition-colors',
                     draft.icon === iconName

@@ -41,9 +41,9 @@ export function BookingFormDialog({
   onClose: () => void;
 }) {
   const t = ui.calendar.bookingDialog;
-  const { data: usersPage } = useActiveUsersList();
+  const { data: usersPage } = useActiveUsersList({ enabled: open });
   const users = usersPage?.items ?? [];
-  const { data: definitions = [] } = useCustomFieldDefinitions();
+  const { data: definitions = [] } = useCustomFieldDefinitions('resource', open);
 
   const form = useBookingForm({ open, booking, prefill, types, resources, onClose });
   const { selectedType, draft, patch } = form;

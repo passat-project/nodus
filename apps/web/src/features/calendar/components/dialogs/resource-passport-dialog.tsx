@@ -34,7 +34,7 @@ export function ResourcePassportDialog({
   onClose: () => void;
 }) {
   const t = ui.calendar.resourceDialog;
-  const { data: usersPage } = useActiveUsersList();
+  const { data: usersPage } = useActiveUsersList({ enabled: open });
   const users = usersPage?.items ?? [];
   const createResource = useCreateResource();
   const updateResource = useUpdateResource();
@@ -169,6 +169,7 @@ export function ResourcePassportDialog({
                 type="button"
                 variant="destructive"
                 size="default"
+                disabled={archiveResource.isPending}
                 onClick={() => void handleArchive(true)}
               >
                 {t.archiveConfirmCancelBookings}

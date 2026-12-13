@@ -1,5 +1,5 @@
-import { Archive, MoreHorizontal, Plus, RotateCcw } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { Plus } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   isFieldFormSlot,
   isFormDecor,
@@ -9,13 +9,6 @@ import {
   type ResourceTypeAccess,
 } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@nodus/ui/components/dropdown-menu';
-import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
 
 import { ApiError } from '../../../../shared/api-client.js';
@@ -34,14 +27,13 @@ import {
 import type { BuilderValue } from '../../../../shared/forms/builder/builder-model.js';
 import { ResourceTypeAccessPanel } from './resource-type-access-panel.js';
 import { ResourceTypeCreateDialog } from './resource-type-create-dialog.js';
+import { ResourceTypeEditorHeader, type TypeEditorTab } from './resource-type-editor-header.js';
 import { ResourceTypeFormPanel } from './resource-type-form-panel.js';
 import {
   ResourceTypeRulesPanel,
   type ResourceTypeRulesDraft,
 } from './resource-type-rules-panel.js';
 import { ResourceTypesSidebar } from './resource-types-sidebar.js';
-
-type TypeEditorTab = 'rules' | 'form' | 'access';
 
 /** Собирает черновик правил из серверного DTO типа ресурса. */
 function rulesFromType(type: ResourceType): ResourceTypeRulesDraft {
@@ -101,19 +93,39 @@ export function ResourceTypesTab() {
   });
   const [accessDraft, setAccessDraft] = useState<ResourceTypeAccess | null>(null);
   const [dirty, setDirty] = useState(false);
+  const dirtyRef = useRef(false);
+  dirtyRef.current = dirty;
+  const syncedTypeIdRef = useRef<string | null>(null);
+  const syncedUpdatedAtRef = useRef<string | null>(null);
 
+  const activeTypeId = activeType?.id ?? null;
+  const activeTypeUpdatedAt = activeType?.updatedAt ?? null;
+  const activeTypeRef = useRef(activeType);
+  activeTypeRef.current = activeType;
+
+  // Синхронизируем черновик при смене типа или при серверном обновлении, когда нет несохранённых правок.
   useEffect(() => {
-    if (!activeType) {
+    const current = activeTypeRef.current;
+    if (!current) {
+      syncedTypeIdRef.current = null;
+      syncedUpdatedAtRef.current = null;
       setRulesDraft(null);
       setAccessDraft(null);
       setDirty(false);
       return;
     }
-    setRulesDraft(rulesFromType(activeType));
-    setFormDraft(attributeToBuilder(activeType.form.fields));
-    setAccessDraft(activeType.access);
-    setDirty(false);
-  }, [activeType]);
+    const typeSwitched = syncedTypeIdRef.current !== current.id;
+    const serverChangedWhileClean =
+      !dirtyRef.current && syncedUpdatedAtRef.current !== current.updatedAt;
+    if (typeSwitched || serverChangedWhileClean) {
+      syncedTypeIdRef.current = current.id;
+      syncedUpdatedAtRef.current = current.updatedAt;
+      setRulesDraft(rulesFromType(current));
+      setFormDraft(attributeToBuilder(current.form.fields));
+      setAccessDraft(current.access);
+      setDirty(false);
+    }
+  }, [activeTypeId, activeTypeUpdatedAt]);
 
   const isArchived = activeType?.archivedAt !== null;
 
@@ -183,80 +195,18 @@ export function ResourceTypesTab() {
       <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
         {activeType && rulesDraft && accessDraft ? (
           <>
-            <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border px-4">
-              <div className="flex min-w-0 items-center gap-4">
-                <h2 className="shrink-0 text-base font-semibold text-foreground">
-                  {activeType.name}
-                </h2>
-                <nav className="flex items-center gap-1" aria-label={t.title}>
-                  {(['rules', 'form', 'access'] as const).map((tabKey) => (
-                    <button
-                      key={tabKey}
-                      type="button"
-                      onClick={() => setActiveTab(tabKey)}
-                      className={cn(
-                        'rounded-lg px-3 py-1.5 text-sm whitespace-nowrap transition-colors',
-                        activeTab === tabKey
-                          ? 'bg-accent font-medium text-foreground'
-                          : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground',
-                      )}
-                    >
-                      {t.tabs[tabKey]}
-                    </button>
-                  ))}
-                </nav>
-              </div>
-
-              <div className="flex shrink-0 items-center gap-2">
-                {isArchived ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="default"
-                    disabled={restoreType.isPending}
-                    onClick={() => void handleRestore()}
-                  >
-                    <RotateCcw className="size-4" />
-                    <span>{t.restoreType}</span>
-                  </Button>
-                ) : (
-                  <>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          aria-label={ui.common.rowMenu}
-                        >
-                          <MoreHorizontal className="size-4" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-auto min-w-48">
-                        <DropdownMenuItem onClick={() => void handleArchive()}>
-                          <Archive className="size-4" />
-                          <span>{t.archiveType}</span>
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                    <Button
-                      type="button"
-                      size="default"
-                      disabled={!dirty || !rulesDraft.name.trim() || updateType.isPending}
-                      onClick={() => void handleSave()}
-                    >
-                      {ui.common.save}
-                    </Button>
-                  </>
-                )}
-              </div>
-            </div>
-
-            {isArchived ? (
-              <div className="flex items-center border-b border-border bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
-                {t.archivedBanner}
-              </div>
-            ) : null}
+            <ResourceTypeEditorHeader
+              activeType={activeType}
+              activeTab={activeTab}
+              isArchived={isArchived}
+              canSave={dirty && Boolean(rulesDraft.name.trim())}
+              isSaving={updateType.isPending}
+              isRestoring={restoreType.isPending}
+              onSelectTab={setActiveTab}
+              onSave={handleSave}
+              onArchive={handleArchive}
+              onRestore={handleRestore}
+            />
 
             {activeTab === 'rules' ? (
               <ResourceTypeRulesPanel

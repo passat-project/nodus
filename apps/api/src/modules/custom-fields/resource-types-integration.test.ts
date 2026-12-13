@@ -3,7 +3,6 @@ import type { CreateCustomFieldBody, CustomFieldDefinition } from '@nodus/contra
 import { ErrorCode } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
-import { DomainException } from '../../core/errors/domain-exception.js';
 import { assertTargetsBindable, bindingRowKind } from './definitions/binding-targets.js';
 import { CounterRuleService } from './definitions/counter-rule.service.js';
 import { cleanRemovedFormSlots } from './definitions/definition-form-cleanup.js';
@@ -26,6 +25,16 @@ const ACTOR_ID = '00000000-0000-4000-8000-000000000709';
 const TX = {} as TransactionClient;
 const NOW = new Date('2026-12-13T10:00:00.000Z');
 const noop = async () => undefined;
+const RT_REFS = [
+  { id: RT_1, name: 'Авто', icon: 'Car', color: 'blue', archivedAt: null },
+  { id: RT_2, name: 'Архив', icon: 'Box', color: 'slate', archivedAt: '2026-01-01T00:00:00Z' },
+];
+const makeRtPort = () => ({
+  listRefs: vi.fn(async (ids?: readonly string[]) =>
+    RT_REFS.filter((r) => !ids || ids.includes(r.id)),
+  ),
+  removeFieldFromForms: vi.fn(noop),
+});
 
 /** Создаёт базовую строку определения для моков. */
 const makeRow = (over: Record<string, unknown> = {}) => ({
@@ -133,17 +142,18 @@ describe('интеграция типов ресурсов в custom-fields (#47
   it('binding-targets, definition-guards, mapper и cleanRemovedFormSlots работают с resource_type', async () => {
     expect(bindingRowKind('resource-type')).toBe('resource_type');
 
-    const resourceTypes = {
-      assertBindable: vi.fn(async (id: string) => {
-        if (id !== RT_1) throw new DomainException(ErrorCode.CUSTOM_FIELD_BINDING_INVALID, 'Архив');
-      }),
-      removeFieldFromForms: vi.fn(noop),
-    };
+    const resourceTypes = makeRtPort();
     const { catalog, targets, definitions } = makeService(resourceTypes);
 
     await expect(
       assertTargetsBindable(catalog as never, targets as never, 'resource-type', [RT_1], {
         resourceTypes: resourceTypes as never,
+      }),
+    ).resolves.toBeUndefined();
+    await expect(
+      assertTargetsBindable(catalog as never, targets as never, 'resource-type', [RT_2], {
+        resourceTypes: resourceTypes as never,
+        allowArchived: new Set([RT_2]),
       }),
     ).resolves.toBeUndefined();
     await expect(
@@ -219,7 +229,7 @@ describe('интеграция типов ресурсов в custom-fields (#47
     );
     expect(() => assertNoCounterResourceBindings('text', [RT_1])).not.toThrow();
 
-    const resourceTypes = { assertBindable: vi.fn(noop), removeFieldFromForms: vi.fn(noop) };
+    const resourceTypes = makeRtPort();
     const { service, bindingService, definitions } = makeService(resourceTypes);
     const bindings = {
       processTypeIds: [],
@@ -256,7 +266,7 @@ describe('интеграция типов ресурсов в custom-fields (#47
   });
 
   it('DefinitionsBindingService.unbind и DefinitionsService.remove очищают формы типов ресурсов', async () => {
-    const resourceTypes = { assertBindable: vi.fn(noop), removeFieldFromForms: vi.fn(noop) };
+    const resourceTypes = makeRtPort();
     const { service, bindingService, definitions } = makeService(resourceTypes);
 
     await bindingService.bind(FIELD_ID, 'resource-type', RT_1, ACTOR_ID);

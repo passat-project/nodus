@@ -39,34 +39,36 @@ export function BookingFormFields({
     <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-x-hidden overflow-y-auto pr-1">
       <div className="flex flex-col gap-1.5">
         <label className="text-sm font-medium text-foreground">{t.resourceLabel}</label>
-        <Select value={draft.selectionKey} onValueChange={(v) => patch({ selectionKey: v })}>
+        <Select value={draft.selectionKey} onValueChange={form.selectResource}>
           <SelectTrigger className="h-8 w-full">
             <SelectValue placeholder={t.resourcePlaceholder} />
           </SelectTrigger>
           <SelectContent position="popper">
-            {form.bookableTypes.map((type) => {
-              const items = form.availableResources.filter((r) => r.typeId === type.id);
-              if (items.length === 0) return null;
-              return (
-                <SelectGroup key={type.id}>
-                  <SelectLabel>{type.name}</SelectLabel>
-                  {!form.isEdit && items.length > 1 ? (
-                    <SelectItem value={`${ANY_IN_TYPE_PREFIX}${type.id}`}>
-                      {t.anyFreeOption(type.name)}
-                    </SelectItem>
-                  ) : null}
-                  {items.map((res) => (
-                    <SelectItem key={res.id} value={res.id}>
-                      {res.name}
-                      {res.subtitle ? ` · ${res.subtitle}` : ''}
-                      {res.quantity > 1
-                        ? ` (${ui.calendar.resources.availableOf(res.availableNow, res.quantity)})`
-                        : ''}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              );
-            })}
+            {form.bookableTypes
+              .filter((type) => !form.isEdit || type.id === form.bookingTypeId)
+              .map((type) => {
+                const items = form.availableResources.filter((r) => r.typeId === type.id);
+                if (items.length === 0) return null;
+                return (
+                  <SelectGroup key={type.id}>
+                    <SelectLabel>{type.name}</SelectLabel>
+                    {!form.isEdit && items.length > 1 ? (
+                      <SelectItem value={`${ANY_IN_TYPE_PREFIX}${type.id}`}>
+                        {t.anyFreeOption(type.name)}
+                      </SelectItem>
+                    ) : null}
+                    {items.map((res) => (
+                      <SelectItem key={res.id} value={res.id}>
+                        {res.name}
+                        {res.subtitle ? ` · ${res.subtitle}` : ''}
+                        {res.quantity > 1
+                          ? ` (${ui.calendar.resources.availableOf(res.availableNow, res.quantity)})`
+                          : ''}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                );
+              })}
           </SelectContent>
         </Select>
       </div>
@@ -179,6 +181,7 @@ export function BookingFormFields({
           conflicts={form.conflicts}
           suggestedSlots={form.suggestedSlots}
           canSkipSeries={!form.isEdit && draft.recurrenceFreq !== RECURRENCE_NONE}
+          isSubmitting={form.isSubmitting}
           onPickSlot={form.pickSlot}
           onSkipAndSubmit={() => void form.submit('skip')}
         />

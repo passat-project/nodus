@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ui, type Resource } from '@nodus/contracts';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { NodeLabel } from '@nodus/ui/components/node-label';
@@ -71,6 +71,12 @@ export function ResourcesGantt({
     onBarCommit: onBarDragCommit,
     onCreate: onCreateRange,
   });
+  const { settle: settleGestures } = gestures;
+
+  // Сбрасываем settled-предпросмотр жеста после прихода обновлённых броней с сервера/кэша.
+  useEffect(() => {
+    settleGestures();
+  }, [groups, settleGestures]);
 
   const empty = !isLoading && groups.every((g) => g.rows.length === 0);
 
@@ -165,6 +171,7 @@ export function ResourcesGantt({
                             key={row.resource.id}
                             row={row}
                             timeline={timeline}
+                            today={today}
                             gesture={
                               gestures.gesture?.rowId === row.resource.id ? gestures.gesture : null
                             }

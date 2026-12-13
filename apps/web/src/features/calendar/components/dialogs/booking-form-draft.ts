@@ -1,9 +1,13 @@
-import type {
-  CustomFieldRef,
-  CustomFieldValue,
-  RecurrenceFrequency,
-  Resource,
-  ResourceBooking,
+import {
+  isFieldFormSlot,
+  type CreateResourceBookingBody,
+  type CustomFieldRef,
+  type CustomFieldValue,
+  type RecurrenceFrequency,
+  type Resource,
+  type ResourceBooking,
+  type ResourceType,
+  type UpdateResourceBookingBody,
 } from '@nodus/contracts';
 
 /** Префикс выбора «Любой свободный» в типе ресурса. */
@@ -100,5 +104,120 @@ export function buildInitialDraft(
     hideDetails: false,
     customFields: {},
     customFieldRefs: [],
+  };
+}
+
+/** Возвращает ID типа ресурса для заданного `selectionKey`. */
+export function resolveTypeIdForSelection(
+  selectionKey: string,
+  resources: readonly Resource[],
+): string | null {
+  if (selectionKey.startsWith(ANY_IN_TYPE_PREFIX)) {
+    return selectionKey.slice(ANY_IN_TYPE_PREFIX.length);
+  }
+  return resources.find((r) => r.id === selectionKey)?.typeId ?? null;
+}
+
+/** Оставляет в кастомных атрибутах только слоты текущего типа ресурса (защита от 422 при смене типа). */
+export function filterCustomFieldsForType(
+  values: Readonly<Record<string, CustomFieldValue>>,
+  selectedType: ResourceType | null,
+): Record<string, CustomFieldValue> {
+  const allowed = new Set(
+    (selectedType?.form.fields ?? []).filter(isFieldFormSlot).map((s) => s.fieldId),
+  );
+  const out: Record<string, CustomFieldValue> = {};
+  for (const [fid, val] of Object.entries(values)) {
+    if (allowed.has(fid)) out[fid] = val;
+  }
+  return out;
+}
+
+/** Собирает патч кастомных атрибутов для `PATCH`: очищенные ключи передаются явно как `null`. */
+export function buildCustomFieldsPatch(
+  booking: ResourceBooking,
+  draftValues: Readonly<Record<string, CustomFieldValue>>,
+  selectedType: ResourceType | null,
+): Record<string, CustomFieldValue | null> {
+  const filtered = filterCustomFieldsForType(draftValues, selectedType);
+  const allowed = new Set(
+    (selectedType?.form.fields ?? []).filter(isFieldFormSlot).map((s) => s.fieldId),
+  );
+  const patch: Record<string, CustomFieldValue | null> = { ...filtered };
+  for (const oldKey of Object.keys(booking.customFields)) {
+    if (allowed.has(oldKey) && !(oldKey in filtered)) patch[oldKey] = null;
+  }
+  return patch;
+}
+
+/** Собирает тело `POST /resources/bookings` из черновика формы. */
+export function buildCreateBookingPayload(input: {
+  draft: BookingFormDraft;
+  selection: CreateResourceBookingBody['selection'];
+  selectedType: ResourceType | null;
+  effectiveOpenEnded: boolean;
+  effectiveWithLinked: boolean;
+  canPickHolder: boolean;
+  meId: string;
+  conflictPolicy: 'fail' | 'skip';
+}): CreateResourceBookingBody {
+  const { draft, selection, selectedType, effectiveOpenEnded, effectiveWithLinked } = input;
+  const linkedId =
+    effectiveWithLinked && draft.linkedResourceId !== LINKED_ANY ? draft.linkedResourceId : null;
+  return {
+    selection,
+    startsAt: draft.startsAt!.toISOString(),
+    endsAt: effectiveOpenEnded ? null : draft.endsAt!.toISOString(),
+    withLinked: effectiveWithLinked,
+    linkedResourceId: linkedId,
+    ...(input.canPickHolder && draft.holderUserId && draft.holderUserId !== input.meId
+      ? { holderUserId: draft.holderUserId }
+      : {}),
+    title: draft.title.trim(),
+    comment: draft.comment.trim() || null,
+    hideDetails: draft.hideDetails,
+    customFields: filterCustomFieldsForType(draft.customFields, selectedType),
+    recurrence:
+      !effectiveOpenEnded && draft.recurrenceFreq !== RECURRENCE_NONE
+        ? {
+            frequency: draft.recurrenceFreq,
+            interval: 1,
+            until: draft.recurrenceUntil ? draft.recurrenceUntil.toISOString() : null,
+          }
+        : null,
+    conflictPolicy: input.conflictPolicy,
+  };
+}
+
+/** Собирает тело `PATCH /resources/bookings/:id` из черновика формы. */
+export function buildUpdateBookingPayload(input: {
+  booking: ResourceBooking;
+  draft: BookingFormDraft;
+  selection: CreateResourceBookingBody['selection'];
+  selectedType: ResourceType | null;
+  hasLinkedType: boolean;
+  effectiveOpenEnded: boolean;
+  effectiveWithLinked: boolean;
+}): UpdateResourceBookingBody {
+  const {
+    booking,
+    draft,
+    selection,
+    selectedType,
+    hasLinkedType,
+    effectiveOpenEnded,
+    effectiveWithLinked,
+  } = input;
+  const linkedId =
+    effectiveWithLinked && draft.linkedResourceId !== LINKED_ANY ? draft.linkedResourceId : null;
+  return {
+    resourceId: selection.mode === 'resource' ? selection.resourceId : undefined,
+    startsAt: draft.startsAt!.toISOString(),
+    endsAt: effectiveOpenEnded ? null : draft.endsAt!.toISOString(),
+    ...(hasLinkedType ? { withLinked: effectiveWithLinked, linkedResourceId: linkedId } : {}),
+    title: draft.title.trim(),
+    comment: draft.comment.trim() || null,
+    hideDetails: draft.hideDetails,
+    customFields: buildCustomFieldsPatch(booking, draft.customFields, selectedType),
   };
 }

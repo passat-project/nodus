@@ -134,7 +134,7 @@ export class UserProfileProvider implements UserProfileReader {
     return rows.map((row) => row.id);
   }
 
-  /** Батчевый поиск активных сотрудников набора подразделений с учётом вложенных поддеревьев (#1466). */
+  /** Батчевый поиск активных сотрудников набора управленческих подразделений и их поддеревьев (#1466). */
   async findIdsByDepartments(
     departmentIds: readonly string[],
     tx?: TransactionClient,
@@ -145,11 +145,11 @@ export class UserProfileProvider implements UserProfileReader {
       WITH RECURSIVE subtree(id, depth) AS (
         SELECT d.id, 0
         FROM departments d
-        WHERE d.id = ANY(${unique}::uuid[]) AND d.is_active
+        WHERE d.id = ANY(${unique}::uuid[]) AND d.is_active AND d.kind = 'management'
         UNION ALL
         SELECT child.id, s.depth + 1
         FROM departments child JOIN subtree s ON child.parent_id = s.id
-        WHERE s.depth < 32 AND child.is_active
+        WHERE s.depth < 32 AND child.is_active AND child.kind = 'management'
       )
       SELECT DISTINCT u.id::text AS id
       FROM users u

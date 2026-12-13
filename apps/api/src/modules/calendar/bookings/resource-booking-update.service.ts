@@ -11,21 +11,27 @@ import {
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
-import type { Prisma } from '../../../generated/prisma/client.js';
 import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
 import { CalendarAccessService, parseResourceTypeForm } from '../calendar-access.service.js';
+import { ResourceTypesRepository } from '../resource-types/resource-types.repository.js';
 import { ResourcesRepository } from '../resources/resources.repository.js';
 import {
   assertRequiredFormSlots,
   bookingConflictException,
-  findFirstFreeSlot,
   isExclusionViolation,
 } from './booking-conflict.helpers.js';
+import { assertCanManageTargets, buildBookingUpdatedPayload } from './booking-events.helper.js';
 import { BookingPresenterService } from './booking-presenter.service.js';
-import { ResourceBookingsRepository } from './resource-bookings.repository.js';
+import { groupBusyByResource } from './booking-slot-picker.helper.js';
+import {
+  applyPlannedUpdates,
+  planTargetsSlots,
+  resolveUpdateLinkedIntent,
+} from './resource-booking-update.helper.js';
+import { ResourceBookingsRepository, activeChildOf } from './resource-bookings.repository.js';
 
 /** Внутренний сигнал конфликта при редактировании брони (для расчёта `conflicts` вне tx). */
 class UpdateConflictSignal extends Error {
@@ -41,14 +47,15 @@ class UpdateConflictSignal extends Error {
 
 /**
  * Сервис редактирования бронирований и серий (`PATCH /resources/bookings/:id`, #470, Р3/Р4).
- * Поддерживает `scope: 'this' | 'following' | 'all'`, синхронное зеркалирование на дочернюю
- * бронь связанного ресурса (водителя) и перехват `23P01` с маскировкой конфликтов.
+ * Поддерживает `scope: 'this' | 'following' | 'all'`, смену/снятие связанного ресурса (`withLinked`),
+ * `FOR UPDATE`-блокировку ресурсов и броней, 2-фазный сдвиг серий вперёд и маскировку `409 conflicts`.
  */
 @Injectable()
 export class ResourceBookingUpdateService {
   constructor(
     private readonly bookingsRepo: ResourceBookingsRepository,
     private readonly resourcesRepo: ResourcesRepository,
+    private readonly typesRepo: ResourceTypesRepository,
     private readonly access: CalendarAccessService,
     private readonly presenter: BookingPresenterService,
     private readonly txRunner: TransactionRunner,
@@ -76,75 +83,105 @@ export class ResourceBookingUpdateService {
 
     try {
       const updated = await this.txRunner.runRetryable(async (tx) => {
-        const current = await this.bookingsRepo.findById(id, tx);
-        if (!current) throw new DomainException(ErrorCode.NOT_FOUND, 'Бронирование не найдено');
-        if (current.linkedParentBookingId !== null) {
+        const initial = await this.bookingsRepo.findById(id, tx);
+        if (!initial) throw new DomainException(ErrorCode.NOT_FOUND, 'Бронирование не найдено');
+        if (initial.linkedParentBookingId !== null) {
           throw new DomainException(
             ErrorCode.RESOURCE_LINKED_BOOKING_MANAGED_BY_PARENT,
             'Связанная бронь управляется через родительское бронирование',
           );
         }
+
+        const now = new Date();
+        const preTargets =
+          scope !== 'this' && initial.seriesId
+            ? await this.bookingsRepo.findSeriesTargets(
+                initial.seriesId,
+                initial.id,
+                scope === 'following' ? initial.startsAt : null,
+                now,
+                tx,
+              )
+            : [initial];
+
+        const targetResId = body.resourceId ?? initial.resourceId;
+        const targetRes = await this.resourcesRepo.findById(targetResId, tx);
+        if (!targetRes) throw new DomainException(ErrorCode.NOT_FOUND, 'Ресурс не найден');
+        if (targetRes.typeId !== initial.resource.typeId) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_FAILED,
+            'Нельзя перенести бронирование на ресурс другого типа',
+          );
+        }
+        const targetType = await this.typesRepo.findById(targetRes.typeId, tx);
+        if (!targetType || targetType.archivedAt !== null) {
+          throw new DomainException(ErrorCode.NOT_FOUND, 'Тип ресурса не найден или в архиве');
+        }
+        const targetViewer = this.access.viewerFor(targetType.accessJson, actor);
+        if (
+          body.resourceId &&
+          body.resourceId !== initial.resourceId &&
+          !targetViewer.canBook &&
+          !targetViewer.canManageResources &&
+          !actor.canManageAll
+        ) {
+          throw new DomainException(
+            ErrorCode.FORBIDDEN,
+            'Нет прав на перенос брони на этот ресурс',
+          );
+        }
+
+        const linkedIntent = await resolveUpdateLinkedIntent({
+          body,
+          targetType,
+          actor,
+          access: this.access,
+          typesRepo: this.typesRepo,
+          resourcesRepo: this.resourcesRepo,
+          tx,
+        });
+
+        // 1. Детерминированные FOR UPDATE локи: сперва ресурсы, затем брони (защита от TOCTOU и deadlock).
+        const resLockIds = new Set<string>([targetResId]);
+        const bookingLockIds: string[] = [];
+        for (const item of preTargets) {
+          resLockIds.add(item.resourceId);
+          bookingLockIds.push(item.id);
+          const c = activeChildOf(item);
+          if (c) {
+            resLockIds.add(c.resourceId);
+            bookingLockIds.push(c.id);
+          }
+        }
+        if (linkedIntent.mode === 'set') {
+          for (const cid of linkedIntent.candidateIds) resLockIds.add(cid);
+        }
+        const lockedRows = await this.resourcesRepo.lockByIdsForUpdate([...resLockIds], tx);
+        const lockedMap = new Map(lockedRows.map((r) => [r.id, r]));
+        await this.bookingsRepo.lockBookingsForUpdate(bookingLockIds, tx);
+
+        // 2. Перечитываем состояние ПОСЛЕ захвата локов (защита от гонок с cancel/archive/maintenance).
+        const current = await this.bookingsRepo.findById(id, tx);
+        if (!current) throw new DomainException(ErrorCode.NOT_FOUND, 'Бронирование не найдено');
         if (current.status !== 'pending' && current.status !== 'confirmed') {
           throw new DomainException(
             ErrorCode.RESOURCE_BOOKING_INVALID_STATE,
             'Нельзя редактировать завершённое или отменённое бронирование',
           );
         }
-
-        const viewer = this.access.viewerFor(current.resource.type.accessJson, actor);
-        const child = current.linkedChildBookings[0] ?? null;
-        const canEdit = this.access.canSeeDetails({
-          actor,
-          viewer,
-          holderUserId: current.holderUserId,
-          createdById: current.createdById,
-          resourceOwnerId: current.resource.ownerUserId,
-          linkedResourceOwnerId: child?.resource.ownerUserId ?? null,
-        });
-        if (!canEdit) throw new DomainException(ErrorCode.FORBIDDEN, 'Нет прав на правку брони');
-
         const targets =
           scope !== 'this' && current.seriesId
             ? await this.bookingsRepo.findSeriesTargets(
                 current.seriesId,
+                current.id,
                 scope === 'following' ? current.startsAt : null,
-                new Date(),
+                now,
                 tx,
               )
             : [current];
 
-        const targetResId = body.resourceId ?? current.resourceId;
-        const targetRes = await this.resourcesRepo.findById(targetResId, tx);
-        if (!targetRes) throw new DomainException(ErrorCode.NOT_FOUND, 'Ресурс не найден');
-        if (targetRes.status !== 'available') {
-          throw new DomainException(ErrorCode.RESOURCE_UNAVAILABLE, 'Ресурс временно недоступен');
-        }
-        const targetType = await tx.resourceType.findUnique({ where: { id: targetRes.typeId } });
-        if (!targetType) throw new DomainException(ErrorCode.NOT_FOUND, 'Тип ресурса не найден');
-        if (body.endsAt === null && !targetType.allowOpenEnded) {
-          throw new DomainException(
-            ErrorCode.RESOURCE_OPEN_ENDED_NOT_ALLOWED,
-            'Бессрочная выдача запрещена для этого типа ресурса',
-          );
-        }
-
-        const lockIds = new Set<string>([targetResId]);
-        for (const item of targets) {
-          lockIds.add(item.resourceId);
-          const itemChild = item.linkedChildBookings[0];
-          if (itemChild) lockIds.add(itemChild.resourceId);
-        }
-        const lockedRows = await this.resourcesRepo.lockByIdsForUpdate([...lockIds], tx);
-        const lockedMap = new Map(lockedRows.map((r) => [r.id, r]));
-
-        const startDeltaMs =
-          body.startsAt !== undefined ? Date.parse(body.startsAt) - current.startsAt.getTime() : 0;
-        const newDurationMs =
-          body.startsAt !== undefined && body.endsAt !== undefined && body.endsAt !== null
-            ? Date.parse(body.endsAt) - Date.parse(body.startsAt)
-            : body.endsAt !== undefined && body.endsAt !== null
-              ? Date.parse(body.endsAt) - current.startsAt.getTime()
-              : null;
+        // 3. Проверяем права на КАЖДОЕ вхождение серии (при `any_in_type` ресурсы/владельцы могут различаться).
+        assertCanManageTargets(targets, actor, this.access, 'Нет прав на правку брони');
 
         let preparedCf: Record<string, CustomFieldValue> | undefined;
         if (body.customFields !== undefined) {
@@ -161,119 +198,68 @@ export class ResourceBookingUpdateService {
           preparedCf = next;
         }
 
-        for (const item of targets) {
-          const nextStart =
-            scope === 'this' && body.startsAt !== undefined
-              ? new Date(body.startsAt)
-              : new Date(item.startsAt.getTime() + startDeltaMs);
-          let nextEnd: Date | null;
-          if (body.endsAt === null) nextEnd = null;
-          else if (scope === 'this' && body.endsAt !== undefined) nextEnd = new Date(body.endsAt);
-          else if (newDurationMs !== null) nextEnd = new Date(nextStart.getTime() + newDurationMs);
-          else if (item.endsAt) nextEnd = new Date(item.endsAt.getTime() + startDeltaMs);
-          else nextEnd = null;
+        // 4. Один запрос занятости на весь диапазон серии, исключая все изменяемые брони и их активных детей.
+        const excludeIds: string[] = [];
+        for (const t of targets) {
+          excludeIds.push(t.id);
+          const c = activeChildOf(t);
+          if (c) excludeIds.push(c.id);
+        }
+        const checkResIds = [...resLockIds];
+        const startDeltaMs =
+          body.startsAt !== undefined ? Date.parse(body.startsAt) - current.startsAt.getTime() : 0;
+        const firstStartMs = Math.min(
+          targets[0]!.startsAt.getTime(),
+          targets[0]!.startsAt.getTime() + startDeltaMs,
+        );
+        const busyRows = await this.bookingsRepo.findBusyInRange(
+          checkResIds,
+          new Date(firstStartMs - 86_400_000),
+          null,
+          excludeIds,
+          tx,
+        );
+        const busyByRes = groupBusyByResource(busyRows);
 
-          if (nextEnd !== null && nextEnd <= nextStart) {
-            throw new DomainException(
-              ErrorCode.VALIDATION_FAILED,
-              'Окончание должно быть позже начала',
-            );
-          }
-
-          const itemChild = item.linkedChildBookings[0] ?? null;
-          const excludeIds = itemChild ? [item.id, itemChild.id] : [item.id];
-          const checkResourceIds = itemChild ? [targetResId, itemChild.resourceId] : [targetResId];
+        const planned = planTargetsSlots({
+          targets,
+          current,
+          body,
+          scope,
+          targetResId,
+          allowOpenEnded: targetType.allowOpenEnded,
+          linkedIntent,
+          lockedMap,
+          busyByRes,
+          onConflict: (startsAt, endsAt, resourceIds) => {
+            conflictRef.current = { startsAt, endsAt, resourceIds, excludeIds };
+            throw new UpdateConflictSignal(startsAt, endsAt, resourceIds, excludeIds);
+          },
+        });
+        if (planned.length > 0) {
+          const p0 = planned[0]!;
           conflictRef.current = {
-            startsAt: nextStart,
-            endsAt: nextEnd,
-            resourceIds: checkResourceIds,
+            startsAt: p0.nextStart,
+            endsAt: p0.nextEnd,
+            resourceIds: checkResIds,
             excludeIds,
           };
-
-          const overlapping = await this.bookingsRepo.findOverlappingActive(
-            {
-              resourceIds: checkResourceIds,
-              startsAt: nextStart,
-              endsAt: nextEnd,
-              excludeBookingIds: excludeIds,
-            },
-            tx,
-          );
-          const usedPrimary = new Set(
-            overlapping.filter((o) => o.resourceId === targetResId).map((o) => o.slotIndex),
-          );
-          const primarySlot = findFirstFreeSlot(lockedMap.get(targetResId)!.quantity, usedPrimary);
-          if (primarySlot === null) {
-            throw new UpdateConflictSignal(nextStart, nextEnd, checkResourceIds, excludeIds);
-          }
-
-          let childSlot: number | null = null;
-          if (itemChild) {
-            const usedChild = new Set(
-              overlapping
-                .filter((o) => o.resourceId === itemChild.resourceId)
-                .map((o) => o.slotIndex),
-            );
-            childSlot = findFirstFreeSlot(lockedMap.get(itemChild.resourceId)!.quantity, usedChild);
-            if (childSlot === null) {
-              throw new UpdateConflictSignal(nextStart, nextEnd, checkResourceIds, excludeIds);
-            }
-          }
-
-          await this.bookingsRepo.updateBooking(
-            item.id,
-            {
-              resourceId: targetResId,
-              startsAt: nextStart,
-              endsAt: nextEnd,
-              slotIndex: primarySlot,
-              ...(body.title !== undefined ? { title: body.title.trim() } : {}),
-              ...(body.comment !== undefined ? { comment: body.comment } : {}),
-              ...(body.hideDetails !== undefined ? { hideDetails: body.hideDetails } : {}),
-              ...(preparedCf !== undefined
-                ? { customFields: preparedCf as unknown as Prisma.InputJsonValue }
-                : {}),
-            },
-            tx,
-          );
-
-          if (itemChild && childSlot !== null) {
-            await this.bookingsRepo.updateBooking(
-              itemChild.id,
-              {
-                startsAt: nextStart,
-                endsAt: nextEnd,
-                slotIndex: childSlot,
-                ...(body.title !== undefined ? { title: body.title.trim() } : {}),
-                ...(body.comment !== undefined ? { comment: body.comment } : {}),
-                ...(body.hideDetails !== undefined ? { hideDetails: body.hideDetails } : {}),
-              },
-              tx,
-            );
-          }
         }
+
+        await applyPlannedUpdates({
+          bookingsRepo: this.bookingsRepo,
+          tx,
+          planned,
+          targetResId,
+          body,
+          preparedCf,
+        });
 
         const fresh = (await this.bookingsRepo.findById(current.id, tx))!;
         await this.events.emit(
           tx,
           RESOURCE_EVENTS.BOOKING_UPDATED,
-          {
-            bookingId: fresh.id,
-            seriesId: fresh.seriesId,
-            occurrencesCount: targets.length,
-            resourceId: fresh.resourceId,
-            resourceName: fresh.resource.name,
-            typeId: fresh.resource.typeId,
-            holderUserId: fresh.holderUserId,
-            createdById: fresh.createdById,
-            resourceOwnerId: fresh.resource.ownerUserId,
-            linkedResourceOwnerId: fresh.linkedChildBookings[0]?.resource.ownerUserId ?? null,
-            title: fresh.title,
-            startsAt: fresh.startsAt.toISOString(),
-            endsAt: fresh.endsAt ? fresh.endsAt.toISOString() : null,
-            status: fresh.status,
-            hideDetails: fresh.hideDetails,
-          },
+          buildBookingUpdatedPayload(fresh, targets.length),
           { actorId: user.id, aggregateType: 'resource_booking', aggregateId: fresh.id },
         );
         return fresh;
@@ -281,18 +267,13 @@ export class ResourceBookingUpdateService {
 
       return this.presenter.presentOne(updated, user, actor);
     } catch (err) {
-      if (err instanceof UpdateConflictSignal) {
-        const report = await this.presenter.buildConflictReport({
-          candidateResourceIds: err.resourceIds,
-          startsAt: err.startsAt,
-          endsAt: err.endsAt,
-          excludeBookingIds: err.excludeIds,
-          actor,
-        });
-        throw bookingConflictException(report.conflicts, report.suggestedSlots);
-      }
-      if (isExclusionViolation(err) && conflictRef.current) {
-        const ctx = conflictRef.current;
+      const ctx =
+        err instanceof UpdateConflictSignal
+          ? err
+          : isExclusionViolation(err)
+            ? conflictRef.current
+            : null;
+      if (ctx) {
         const report = await this.presenter.buildConflictReport({
           candidateResourceIds: ctx.resourceIds,
           startsAt: ctx.startsAt,

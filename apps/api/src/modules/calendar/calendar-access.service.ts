@@ -65,17 +65,29 @@ export class CalendarAccessService {
     @Inject(USER_PROFILE_READER) private readonly users: UserProfileReader,
   ) {}
 
-  /** Собирает контекст актёра для вычисления per-type прав доступа. */
+  /** Собирает контекст актёра для вычисления per-type прав доступа (цепочка управленческих отделов). */
   async resolveActor(user: AuthUser, tx?: TransactionClient): Promise<ResourceAccessActor> {
     const canManageAll = hasCalendarManageAll(user);
     if (canManageAll) {
-      return { userId: user.id, departmentId: null, roleIds: [], canManageAll: true };
+      return {
+        userId: user.id,
+        departmentId: null,
+        departmentIds: [],
+        roleIds: [],
+        canManageAll: true,
+      };
     }
-    const [roleIds, departmentId] = await Promise.all([
+    const [roleIds, departmentIds] = await Promise.all([
       this.roles.effectiveRoleIds(user.id, tx),
-      this.org.departmentOf(user.id, tx),
+      this.org.departmentAncestorIds(user.id, tx),
     ]);
-    return { userId: user.id, departmentId, roleIds, canManageAll: false };
+    return {
+      userId: user.id,
+      departmentId: departmentIds[0] ?? null,
+      departmentIds,
+      roleIds,
+      canManageAll: false,
+    };
   }
 
   /** Вычисляет права зрителя на конкретный тип ресурса. */
@@ -129,15 +141,32 @@ export class CalendarAccessService {
     );
   }
 
-  /** Может ли актёр утверждать/отклонять заявку (`decide`, Р7). */
+  /**
+   * Может ли актёр утверждать/отклонять заявку (`decide`, Р7).
+   * Если основной тип требует согласования (`requiresApproval !== false`), утверждать вправе
+   * только `calendar.manage_all`, `manageResources` основного типа или `resourceOwnerId` основного
+   * ресурса (`linkedResourceOwnerId` не может обходить ответственного за основной ресурс).
+   * Если согласования требует только связанный тип (`requiresApproval === false && linkedRequiresApproval`),
+   * право решения есть у `linkedResourceOwnerId` и `linkedViewer.canManageResources`.
+   */
   canDecide(input: {
     actor: ResourceAccessActor;
     viewer: ResourceTypeViewerAccess;
     resourceOwnerId: string | null;
     linkedResourceOwnerId?: string | null;
+    requiresApproval?: boolean;
+    linkedRequiresApproval?: boolean;
+    linkedViewer?: ResourceTypeViewerAccess | null;
   }): boolean {
     if (input.actor.canManageAll || input.viewer.canManageResources) return true;
     const uid = input.actor.userId;
-    return input.resourceOwnerId === uid || input.linkedResourceOwnerId === uid;
+    const mainNeeds = input.requiresApproval ?? true;
+    if (mainNeeds) {
+      return input.resourceOwnerId === uid;
+    }
+    if (input.linkedRequiresApproval) {
+      return Boolean(input.linkedViewer?.canManageResources) || input.linkedResourceOwnerId === uid;
+    }
+    return input.resourceOwnerId === uid;
   }
 }

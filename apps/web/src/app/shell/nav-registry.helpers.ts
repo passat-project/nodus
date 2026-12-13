@@ -3,7 +3,7 @@ import { permissionsOfModule, ui, type AccessModule, type Permission } from '@no
 
 import { resolveEmployeesTab } from '../../features/directory/lib/employees-tab.js';
 import { absencesAvailable } from '../../shared/api/absences-available.js';
-import { calendarAvailable } from '../../shared/api/calendar-available.js';
+import { calendarAvailableForModules } from '../../shared/api/calendar-available.js';
 import { reportsAvailableForModules } from '../../shared/api/reports-available.js';
 import type { NavModuleDef, NavTabDef } from './nav-registry.types.js';
 
@@ -106,7 +106,7 @@ export const CALENDAR_NAV_MODULE: NavModuleDef = {
   to: '/calendar',
   label: ui.nav.calendar,
   icon: CalendarDays,
-  enabled: calendarAvailable,
+  enabled: calendarAvailableForModules,
   tabs: [
     {
       id: 'resources',

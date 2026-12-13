@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ui, type ResourceType } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -31,6 +31,13 @@ export function ResourceTypeCreateDialog({
   const [name, setName] = useState('');
   const [icon, setIcon] = useState('Box');
   const [color, setColor] = useState('blue');
+
+  useEffect(() => {
+    if (!open) return;
+    setName('');
+    setIcon('Box');
+    setColor('blue');
+  }, [open]);
 
   /** Отправка формы создания типа ресурса. */
   const handleSubmit = async () => {
@@ -72,12 +79,13 @@ export function ResourceTypeCreateDialog({
           <div className="flex flex-col gap-1.5">
             <span className="text-sm font-medium text-foreground">{t.fields.icon}</span>
             <div className="flex flex-wrap gap-1.5">
-              {RESOURCE_ICON_LIST.map(({ name: iconName, Icon }) => (
+              {RESOURCE_ICON_LIST.map(({ name: iconName, label: iconLabel, Icon }) => (
                 <button
                   key={iconName}
                   type="button"
                   onClick={() => setIcon(iconName)}
-                  aria-label={iconName}
+                  aria-label={iconLabel}
+                  title={iconLabel}
                   className={cn(
                     'flex size-8 items-center justify-center rounded-lg border transition-colors',
                     icon === iconName

@@ -157,7 +157,7 @@ describe('calendar-queries и calendarKeys', () => {
 
     push.mockClear();
     expect(pushResourceKeys({ push } as never, RESOURCE_EVENTS.BOOKING_CANCELLED, {})).toBe(true);
-    expect(push).toHaveBeenCalledWith(calendarKeys.bookingDetailRoot(), 'list');
+    expect(push).toHaveBeenCalledWith(calendarKeys.bookingDetailRoot(), 'feed');
   });
 
   it('useResourceTypes работает изолированно без провайдера и с QueryClientProvider', async () => {

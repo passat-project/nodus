@@ -21,8 +21,10 @@ import {
 import {
   ANY_IN_TYPE_PREFIX,
   LINKED_ANY,
-  RECURRENCE_NONE,
+  buildCreateBookingPayload,
   buildInitialDraft,
+  buildUpdateBookingPayload,
+  resolveTypeIdForSelection,
   type BookingDialogPrefill,
   type BookingFormDraft,
 } from './booking-form-draft.js';
@@ -75,6 +77,10 @@ export function useBookingForm({
   );
   const availableRef = useRef(availableResources);
   availableRef.current = availableResources;
+  const bookingRef = useRef(booking);
+  bookingRef.current = booking;
+  const prefillRef = useRef(prefill);
+  prefillRef.current = prefill;
 
   const [draft, setDraft] = useState<BookingFormDraft>(() =>
     buildInitialDraft(booking, prefill, availableResources, meId),
@@ -88,23 +94,54 @@ export function useBookingForm({
     [],
   );
 
+  // Сбрасываем черновик ТОЛЬКО при открытии диалога или смене `booking?.id` (защита от сброса при refetch/WS).
+  const prevOpenRef = useRef(false);
+  const prevBookingIdRef = useRef<string | null>(null);
+  const bookingId = booking?.id ?? null;
   useEffect(() => {
-    if (!open) return;
-    setConflicts([]);
-    setSuggestedSlots([]);
-    setDraft(buildInitialDraft(booking, prefill, availableRef.current, meId));
-  }, [open, booking, prefill, meId]);
-
-  const selectedType = useMemo(() => {
-    if (draft.selectionKey.startsWith(ANY_IN_TYPE_PREFIX)) {
-      return (
-        types.find((item) => item.id === draft.selectionKey.slice(ANY_IN_TYPE_PREFIX.length)) ??
-        null
+    if (!open) {
+      prevOpenRef.current = false;
+      return;
+    }
+    const justOpened = !prevOpenRef.current;
+    const bookingChanged = prevBookingIdRef.current !== bookingId;
+    if (justOpened || bookingChanged) {
+      prevOpenRef.current = true;
+      prevBookingIdRef.current = bookingId;
+      setConflicts([]);
+      setSuggestedSlots([]);
+      setDraft(
+        buildInitialDraft(bookingRef.current, prefillRef.current, availableRef.current, meId),
       );
     }
-    const res = resources.find((r) => r.id === draft.selectionKey);
-    return types.find((item) => item.id === res?.typeId) ?? null;
+  }, [open, bookingId, meId]);
+
+  const selectedType = useMemo(() => {
+    const typeId = resolveTypeIdForSelection(draft.selectionKey, resources);
+    return typeId ? (types.find((item) => item.id === typeId) ?? null) : null;
   }, [draft.selectionKey, resources, types]);
+
+  /** Смена ресурса/типа с очисткой несовместимых кастомных атрибутов и связанного ресурса. */
+  const selectResource = useCallback(
+    (nextKey: string) => {
+      setDraft((prev) => {
+        const prevTypeId = resolveTypeIdForSelection(prev.selectionKey, resources);
+        const nextTypeId = resolveTypeIdForSelection(nextKey, resources);
+        if (prevTypeId === nextTypeId) return { ...prev, selectionKey: nextKey };
+        const prevType = types.find((item) => item.id === prevTypeId);
+        const nextType = types.find((item) => item.id === nextTypeId);
+        const linkedChanged = prevType?.linkedResourceTypeId !== nextType?.linkedResourceTypeId;
+        return {
+          ...prev,
+          selectionKey: nextKey,
+          customFields: {},
+          customFieldRefs: [],
+          ...(linkedChanged ? { linkedResourceId: LINKED_ANY } : {}),
+        };
+      });
+    },
+    [resources, types],
+  );
 
   const linkedType = useMemo(
     () =>
@@ -136,10 +173,23 @@ export function useBookingForm({
     [draft.selectionKey],
   );
 
+  // Счётчик поколений защищает от гонки запоздавших ответов `POST /resources/availability`.
+  const availSeqRef = useRef(0);
   const excludeBookingId = booking?.id;
   useEffect(() => {
-    if (!open || !draft.selectionKey || !draft.startsAt) return;
-    if (!effectiveOpenEnded && (!draft.endsAt || draft.endsAt <= draft.startsAt)) return;
+    availSeqRef.current += 1;
+    const seq = availSeqRef.current;
+    if (!open || !draft.selectionKey || !draft.startsAt) {
+      setConflicts([]);
+      setSuggestedSlots([]);
+      return;
+    }
+    if (!effectiveOpenEnded && (!draft.endsAt || draft.endsAt <= draft.startsAt)) {
+      setConflicts([]);
+      setSuggestedSlots([]);
+      return;
+    }
+    let cancelled = false;
     const timer = window.setTimeout(() => {
       runCheckAvail(
         {
@@ -155,13 +205,17 @@ export function useBookingForm({
         },
         {
           onSuccess: (res) => {
+            if (cancelled || seq !== availSeqRef.current) return;
             setConflicts(res.available ? [] : res.conflicts);
             setSuggestedSlots(res.available ? [] : res.suggestedSlots);
           },
         },
       );
     }, 250);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [
     open,
     draft.selectionKey,
@@ -175,53 +229,38 @@ export function useBookingForm({
     runCheckAvail,
   ]);
 
+  const isSubmitting = createBooking.isPending || updateBooking.isPending;
+
   /** Отправка формы создания или редактирования бронирования. */
   const submit = async (conflictPolicy: 'fail' | 'skip' = 'fail') => {
-    if (!draft.startsAt || !draft.selectionKey || !draft.title.trim()) return;
+    if (isSubmitting || !draft.startsAt || !draft.selectionKey || !draft.title.trim()) return;
     if (!effectiveOpenEnded && (!draft.endsAt || draft.endsAt <= draft.startsAt)) return;
-    const linkedId =
-      effectiveWithLinked && draft.linkedResourceId !== LINKED_ANY ? draft.linkedResourceId : null;
     try {
       if (booking) {
-        await updateBooking.mutateAsync({
-          id: booking.id,
-          patch: {
-            resourceId: selectionObj.mode === 'resource' ? selectionObj.resourceId : undefined,
-            startsAt: draft.startsAt.toISOString(),
-            endsAt: effectiveOpenEnded ? null : draft.endsAt!.toISOString(),
-            withLinked: effectiveWithLinked,
-            linkedResourceId: linkedId,
-            title: draft.title.trim(),
-            comment: draft.comment.trim() || null,
-            hideDetails: draft.hideDetails,
-            customFields: draft.customFields,
-          },
+        const patch = buildUpdateBookingPayload({
+          booking,
+          draft,
+          selection: selectionObj,
+          selectedType,
+          hasLinkedType: Boolean(linkedType),
+          effectiveOpenEnded,
+          effectiveWithLinked,
         });
+        await updateBooking.mutateAsync({ id: booking.id, patch });
         toast.success(t.updatedSuccess);
       } else {
-        const res = await createBooking.mutateAsync({
-          selection: selectionObj,
-          startsAt: draft.startsAt.toISOString(),
-          endsAt: effectiveOpenEnded ? null : draft.endsAt!.toISOString(),
-          withLinked: effectiveWithLinked,
-          linkedResourceId: linkedId,
-          ...(canPickHolder && draft.holderUserId && draft.holderUserId !== meId
-            ? { holderUserId: draft.holderUserId }
-            : {}),
-          title: draft.title.trim(),
-          comment: draft.comment.trim() || null,
-          hideDetails: draft.hideDetails,
-          customFields: draft.customFields,
-          recurrence:
-            !effectiveOpenEnded && draft.recurrenceFreq !== RECURRENCE_NONE
-              ? {
-                  frequency: draft.recurrenceFreq,
-                  interval: 1,
-                  until: draft.recurrenceUntil ? draft.recurrenceUntil.toISOString() : null,
-                }
-              : null,
-          conflictPolicy,
-        });
+        const res = await createBooking.mutateAsync(
+          buildCreateBookingPayload({
+            draft,
+            selection: selectionObj,
+            selectedType,
+            effectiveOpenEnded,
+            effectiveWithLinked,
+            canPickHolder,
+            meId,
+            conflictPolicy,
+          }),
+        );
         toast.success(
           res.createdCount > 1 || res.skippedDates.length > 0
             ? t.createdSeriesSuccess(res.createdCount, res.skippedDates.length)
@@ -247,11 +286,8 @@ export function useBookingForm({
 
   /** Подстановка предложенного свободного слота из баннера конфликта. */
   const pickSlot = (slot: ResourceBookingSuggestedSlot) => {
-    patch({
-      selectionKey: slot.resourceId,
-      startsAt: new Date(slot.startsAt),
-      endsAt: new Date(slot.endsAt),
-    });
+    selectResource(slot.resourceId);
+    patch({ startsAt: new Date(slot.startsAt), endsAt: new Date(slot.endsAt) });
     setConflicts([]);
   };
 
@@ -259,12 +295,13 @@ export function useBookingForm({
     Boolean(draft.selectionKey && draft.startsAt && draft.title.trim()) &&
     (effectiveOpenEnded ||
       Boolean(draft.endsAt && draft.startsAt && draft.endsAt > draft.startsAt)) &&
-    !createBooking.isPending &&
-    !updateBooking.isPending;
+    !isSubmitting;
 
   return {
     me,
     isEdit: Boolean(booking),
+    bookingTypeId: booking?.resourceTypeId ?? null,
+    isSubmitting,
     bookableTypes,
     availableResources,
     selectedType,
@@ -272,6 +309,7 @@ export function useBookingForm({
     linkedResources,
     draft,
     patch,
+    selectResource,
     canPickHolder,
     effectiveOpenEnded,
     effectiveWithLinked,

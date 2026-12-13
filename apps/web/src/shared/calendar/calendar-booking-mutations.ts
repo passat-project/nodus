@@ -44,10 +44,10 @@ function rollbackBookingCache(
   if (ctx.prevDetail) qc.setQueryData(calendarKeys.booking(ctx.id), ctx.prevDetail);
 }
 
-/** Инвалидирует затронутые ключи после завершения мутации брони. */
-function settleBookingCache(qc: QueryClient, id?: string) {
+/** Инвалидирует затронутые ключи после завершения мутации брони (вкл. связанные и серийные карточки). */
+function settleBookingCache(qc: QueryClient) {
   void qc.invalidateQueries({ queryKey: calendarKeys.bookingsRoot() });
-  if (id) void qc.invalidateQueries({ queryKey: calendarKeys.booking(id) });
+  void qc.invalidateQueries({ queryKey: calendarKeys.bookingDetailRoot() });
   void qc.invalidateQueries({ queryKey: calendarKeys.resourcesRoot() });
 }
 
@@ -78,7 +78,7 @@ export function useUpdateResourceBooking() {
         ...(patch.resourceId !== undefined ? { resourceId: patch.resourceId } : {}),
       })),
     onError: (_err, _vars, ctx) => rollbackBookingCache(qc, ctx),
-    onSettled: (_data, _err, { id }) => settleBookingCache(qc, id),
+    onSettled: () => settleBookingCache(qc),
   });
 }
 
@@ -94,7 +94,7 @@ export function useDecideResourceBooking() {
         status: body.decision === 'approve' ? 'confirmed' : 'rejected',
       })),
     onError: (_err, _vars, ctx) => rollbackBookingCache(qc, ctx),
-    onSettled: (_data, _err, { id }) => settleBookingCache(qc, id),
+    onSettled: () => settleBookingCache(qc),
   });
 }
 
@@ -109,7 +109,7 @@ export function useReturnResourceBooking() {
       return patchBookingCache(qc, id, (b) => ({ ...b, status: 'returned', returnedAt: nowIso }));
     },
     onError: (_err, _vars, ctx) => rollbackBookingCache(qc, ctx),
-    onSettled: (_data, _err, id) => settleBookingCache(qc, id),
+    onSettled: () => settleBookingCache(qc),
   });
 }
 
@@ -124,6 +124,6 @@ export function useCancelResourceBooking() {
       }),
     onMutate: ({ id }) => patchBookingCache(qc, id, (b) => ({ ...b, status: 'cancelled' })),
     onError: (_err, _vars, ctx) => rollbackBookingCache(qc, ctx),
-    onSettled: (_data, _err, { id }) => settleBookingCache(qc, id),
+    onSettled: () => settleBookingCache(qc),
   });
 }

@@ -104,25 +104,35 @@ export function buildResourceTimelineGroups(input: {
         const start = isoToMinskParts(booking.startsAt);
         // Полуоткрытый интервал `[startsAt, endsAt)`: если конец ровно в 00:00 следующего дня, считаем предыдущий день.
         let endDate: string | null = null;
-        let endTime: string | null = null;
+        let exactEnd: { date: string; time: string } | null = null;
         if (booking.endsAt !== null) {
           const endMs = Date.parse(booking.endsAt);
           const adjustedEnd = isoToMinskParts(new Date(endMs - 1).toISOString());
-          const exactEnd = isoToMinskParts(booking.endsAt);
+          exactEnd = isoToMinskParts(booking.endsAt);
           endDate = adjustedEnd.date < start.date ? start.date : adjustedEnd.date;
-          endTime = exactEnd.date === start.date ? exactEnd.time : '20:00';
         }
         const bar = clipBar({ startDate: start.date, endDate }, input.timeline, input.today, {
           extendOpenToWindowEnd: booking.endsAt === null,
         });
         if (!bar) continue;
+        // В масштабе «День» обрезаем многодневные брони по границам просматриваемого дня `timeline.from`.
+        const dayViewStart =
+          input.timeline.scale === 'day' && start.date < input.timeline.from ? '08:00' : start.time;
+        let dayViewEnd: string | null = null;
+        if (exactEnd !== null) {
+          if (input.timeline.scale === 'day') {
+            dayViewEnd = exactEnd.date > input.timeline.from ? '20:00' : exactEnd.time;
+          } else {
+            dayViewEnd = exactEnd.date === start.date ? exactEnd.time : '20:00';
+          }
+        }
         clipped.push({
           booking,
           bar,
           startDate: start.date,
           endDate,
-          startTime: start.time,
-          endTime,
+          startTime: dayViewStart,
+          endTime: dayViewEnd,
         });
       }
 

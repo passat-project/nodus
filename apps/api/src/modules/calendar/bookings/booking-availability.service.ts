@@ -58,6 +58,7 @@ export class BookingAvailabilityService {
       throw new DomainException(ErrorCode.NOT_FOUND, 'Тип ресурса не найден');
     }
 
+    let linkedType = null;
     let linkedIds: string[] = [];
     if (type.linkedResourceTypeId && !type.linkedResourceOptional && !withLinked) {
       throw new DomainException(
@@ -66,6 +67,13 @@ export class BookingAvailabilityService {
       );
     }
     if (withLinked && type.linkedResourceTypeId) {
+      linkedType = await this.typesRepo.findById(type.linkedResourceTypeId, tx);
+      if (!linkedType || linkedType.archivedAt !== null) {
+        throw new DomainException(
+          ErrorCode.RESOURCE_UNAVAILABLE,
+          'Связанный тип ресурса не найден или находится в архиве',
+        );
+      }
       if (linkedResourceId) {
         const lRes = await this.resourcesRepo.findById(linkedResourceId, tx);
         if (!lRes || lRes.typeId !== type.linkedResourceTypeId) {
@@ -86,7 +94,7 @@ export class BookingAvailabilityService {
         linkedIds = lList.map((r) => r.id);
       }
     }
-    return { type, primaryIds, linkedIds };
+    return { type, linkedType, primaryIds, linkedIds };
   }
 
   /** Живая проверка доступности ресурса и связанного ресурса (`POST /resources/availability`). */
@@ -107,13 +115,19 @@ export class BookingAvailabilityService {
     );
     const needLinked = Boolean(body.withLinked && type.linkedResourceTypeId);
     const allIds = [...new Set([...primaryIds, ...linkedIds])];
+    // При редактировании парной брони исключаем и родительскую, и её активную дочернюю бронь (#470).
+    let excludeIds: string[] | undefined;
+    if (body.excludeBookingId) {
+      const childIds = await this.bookingsRepo.findActiveChildIds([body.excludeBookingId]);
+      excludeIds = [body.excludeBookingId, ...childIds];
+    }
     const [resources, overlapping] = await Promise.all([
       this.resourcesRepo.findAll({ ids: allIds }),
       this.bookingsRepo.findOverlappingActive({
         resourceIds: allIds,
         startsAt,
         endsAt,
-        excludeBookingIds: body.excludeBookingId ? [body.excludeBookingId] : undefined,
+        excludeBookingIds: excludeIds,
       }),
     ]);
     const resMap = new Map(resources.map((r) => [r.id, r]));
@@ -158,7 +172,7 @@ export class BookingAvailabilityService {
       linkedCandidateIds: needLinked ? linkedIds : [],
       startsAt,
       endsAt,
-      excludeBookingIds: body.excludeBookingId ? [body.excludeBookingId] : undefined,
+      excludeBookingIds: excludeIds,
       actor,
     });
     return {

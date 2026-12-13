@@ -4,6 +4,7 @@ import {
   DEFAULT_RESOURCE_TYPE_ACCESS,
   ErrorCode,
   RESOURCE_EVENTS,
+  RESOURCE_TYPE_LIMITS,
   formSlots,
   type AuthUser,
   type CreateResourceTypeBody,
@@ -12,10 +13,7 @@ import {
   type UpdateResourceTypeBody,
 } from '@nodus/contracts';
 
-import {
-  TransactionRunner,
-  type TransactionClient,
-} from '../../../core/database/transaction-runner.js';
+import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import type {
@@ -32,18 +30,14 @@ import {
   hasWorkflowManage,
   parseResourceTypeForm,
 } from '../calendar-access.service.js';
-import { buildResourceTypeUpdateData, mapResourceTypeToDto } from './resource-type.mapper.js';
+import {
+  assertValidLinkedResourceType,
+  assertValidResourceTypeForm,
+  buildResourceTypeUpdateData,
+  isUniqueViolation,
+  mapResourceTypeToDto,
+} from './resource-type.mapper.js';
 import { ResourceTypesRepository } from './resource-types.repository.js';
-
-/** Проверяет, является ли ошибка нарушением уникальности Prisma (`P2002`). */
-function isUniqueViolation(err: unknown): boolean {
-  return (
-    typeof err === 'object' &&
-    err !== null &&
-    'code' in err &&
-    (err as { code?: unknown }).code === 'P2002'
-  );
-}
 
 /**
  * Сервис управления типами ресурсов (`Автоматизация → Ресурсы`, #470, Р2/Р5/Р7).
@@ -84,51 +78,25 @@ export class ResourceTypesService {
     };
   }
 
-  /** Проверяет, что `linkedResourceTypeId` указывает на живой тип и не образует цикл. */
-  private async assertValidLinkedType(
-    currentId: string | null,
-    linkedId: string | null | undefined,
-    tx: TransactionClient,
-  ): Promise<void> {
-    if (!linkedId) return;
-    if (currentId && linkedId === currentId) {
-      throw new DomainException(
-        ErrorCode.VALIDATION_FAILED,
-        'Тип ресурса не может ссылаться сам на себя',
-      );
-    }
-    const target = await this.repo.findById(linkedId, tx);
-    if (!target || target.archivedAt !== null) {
-      throw new DomainException(
-        ErrorCode.VALIDATION_FAILED,
-        'Связанный тип ресурса не найден или находится в архиве',
-      );
-    }
-    // Проверяем отсутствие цикла (глубина ≤ 16).
-    let cursor: string | null = target.linkedResourceTypeId;
-    const visited = new Set<string>([linkedId]);
-    while (cursor) {
-      if (cursor === currentId || visited.has(cursor)) {
-        throw new DomainException(
-          ErrorCode.VALIDATION_FAILED,
-          'Обнаружена циклическая связь между типами ресурсов',
-        );
-      }
-      visited.add(cursor);
-      const next = await this.repo.findById(cursor, tx);
-      cursor = next?.linkedResourceTypeId ?? null;
-    }
-  }
-
   /** Создание типа ресурса (`WORKFLOW_MANAGE`). */
   async create(user: AuthUser, body: CreateResourceTypeBody): Promise<ResourceType> {
     const actor = await this.access.resolveActor(user);
     const created = await this.txRunner.run(async (tx) => {
-      await this.assertValidLinkedType(null, body.linkedResourceTypeId, tx);
+      if ((await this.repo.countActive(tx)) >= RESOURCE_TYPE_LIMITS.maxTypes) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_FAILED,
+          'Достигнут лимит количества типов ресурсов',
+          { limit: RESOURCE_TYPE_LIMITS.maxTypes },
+        );
+      }
+      await assertValidLinkedResourceType(this.repo, null, body.linkedResourceTypeId, tx);
       const form = body.form ?? { fields: [] };
       const fieldIds = formSlots(form).map((s) => s.fieldId);
       const id = randomUUID();
-      if (fieldIds.length > 0) await this.cfRegistry.lockRegistry(tx);
+      if (fieldIds.length > 0) {
+        await this.cfRegistry.lockRegistry(tx);
+        await assertValidResourceTypeForm(form, this.cfRegistry, tx);
+      }
 
       let row: PrismaResourceType;
       try {
@@ -186,7 +154,7 @@ export class ResourceTypesService {
       if (!existing) throw new DomainException(ErrorCode.NOT_FOUND, 'Тип ресурса не найден');
 
       if (body.linkedResourceTypeId !== undefined) {
-        await this.assertValidLinkedType(id, body.linkedResourceTypeId, tx);
+        await assertValidLinkedResourceType(this.repo, id, body.linkedResourceTypeId, tx);
       }
       if (body.allowQuantityPool === false && (await this.repo.hasPoolResources(id, tx))) {
         throw new DomainException(
@@ -203,6 +171,7 @@ export class ResourceTypesService {
 
       if (body.form !== undefined) {
         await this.cfRegistry.lockRegistry(tx);
+        await assertValidResourceTypeForm(body.form, this.cfRegistry, tx);
         const prevIds = new Set(
           formSlots(parseResourceTypeForm(existing.formJson)).map((s) => s.fieldId),
         );

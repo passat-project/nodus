@@ -104,6 +104,7 @@ export class DefinitionsBindingService {
       await assertTargetsBindable(this.catalog, this.targets, kind, [targetId], {
         registries: this.registries,
         resourceTypes: this.resourceTypes,
+        tx,
       });
       await this.definitions.bindTarget(id, bindingRowKind(kind), targetId, tx);
       return this.afterChange(tx, id, actorId);

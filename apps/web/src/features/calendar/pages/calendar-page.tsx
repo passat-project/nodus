@@ -62,9 +62,10 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
   const me = useAuthStore((s) => s.user);
   const today = localIsoDay(new Date()) ?? new Date().toISOString().slice(0, 10);
 
+  const defaultScale = isMobile ? 'list' : 'day';
   const view = useMemo(
-    () => parseResourcesView(search, today, isMobile ? 'list' : 'day'),
-    [search, today, isMobile],
+    () => parseResourcesView(search, today, defaultScale),
+    [search, today, defaultScale],
   );
   const setView = useCallback(
     (patch: Partial<ResourcesViewState>) => {
@@ -72,10 +73,10 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
       void navigate({
         to: '/calendar',
         replace: true,
-        search: (prev) => resourcesViewSearch(prev, next, today),
+        search: (prev) => resourcesViewSearch(prev, next, today, defaultScale),
       });
     },
-    [navigate, today, view],
+    [navigate, today, view, defaultScale],
   );
 
   const timelineScale: TimelineScale = view.scale === 'list' ? 'week' : view.scale;
@@ -159,6 +160,8 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
       let nextPeriod: GesturePeriod;
 
       if (unit === 'slot') {
+        // Многодневную бронь нельзя перетаскивать по часовой шкале одного дня.
+        if (startParts.date !== endParts.date) return null;
         const nextTime = applyTimeDrag(
           { startTime: startParts.time, endTime: endParts.time },
           edge,

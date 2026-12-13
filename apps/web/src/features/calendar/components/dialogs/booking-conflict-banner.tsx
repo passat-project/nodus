@@ -13,12 +13,14 @@ export function BookingConflictBanner({
   conflicts,
   suggestedSlots,
   canSkipSeries,
+  isSubmitting = false,
   onPickSlot,
   onSkipAndSubmit,
 }: {
   conflicts: readonly ResourceBookingConflict[];
   suggestedSlots: readonly ResourceBookingSuggestedSlot[];
   canSkipSeries: boolean;
+  isSubmitting?: boolean;
   onPickSlot: (slot: ResourceBookingSuggestedSlot) => void;
   onSkipAndSubmit?: () => void;
 }) {
@@ -75,7 +77,13 @@ export function BookingConflictBanner({
 
       {canSkipSeries && onSkipAndSubmit ? (
         <div>
-          <Button type="button" variant="ghost" size="default" onClick={onSkipAndSubmit}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="default"
+            disabled={isSubmitting}
+            onClick={onSkipAndSubmit}
+          >
             {t.conflictSkipButton}
           </Button>
         </div>

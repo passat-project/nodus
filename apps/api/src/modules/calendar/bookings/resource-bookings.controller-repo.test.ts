@@ -83,7 +83,7 @@ describe('ResourceBookingsRepository', () => {
       excludeBookingIds: [BOOKING_ID],
     });
     expect(await repo.findBusyInRange([], new Date(), new Date())).toEqual([]);
-    await repo.findBusyInRange([RES_1], new Date(), new Date(), BOOKING_ID);
+    await repo.findBusyInRange([RES_1], new Date(), new Date(), [BOOKING_ID]);
     expect(await repo.bulkRemoveCustomField('cf-1')).toBe(2);
 
     const tx = {
@@ -99,6 +99,7 @@ describe('ResourceBookingsRepository', () => {
     await repo.updateBooking(BOOKING_ID, {}, tx as never);
     await repo.findSeriesTargets(
       's1',
+      BOOKING_ID,
       new Date('2099-01-01T00:00:00.000Z'),
       new Date('2026-01-01T00:00:00.000Z'),
       tx as never,

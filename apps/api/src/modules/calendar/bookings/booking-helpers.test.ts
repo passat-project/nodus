@@ -13,7 +13,7 @@ import {
 import {
   buildBookingCreatedPayload,
   expandBookingOccurrences,
-  persistBookingOccurrence,
+  persistBookingBatch,
   pickFreeResourcePair,
 } from './booking-slot-picker.helper.js';
 
@@ -220,16 +220,16 @@ describe('booking-slot-picker.helper', () => {
     expect(noLinked.linked).toBeNull();
   });
 
-  it('persistBookingOccurrence создаёт серию, родительскую и дочернюю бронь', async () => {
+  it('persistBookingBatch создаёт серию и батчем вставляет родительские и дочерние брони', async () => {
     const repo = {
       createSeries: vi.fn().mockResolvedValue({ id: 's1' }),
-      createBooking: vi.fn().mockResolvedValue({ id: 'b1' }),
+      createManyBookings: vi.fn().mockResolvedValue(undefined),
     };
     const tx = { tag: 'tx' } as never;
     const occStart = new Date('2026-12-10T08:00:00.000Z');
     const occEnd = new Date('2026-12-10T09:00:00.000Z');
 
-    const res = await persistBookingOccurrence(repo as never, tx, {
+    const res = await persistBookingBatch(repo as never, tx, {
       body: {
         selection: { mode: 'resource', resourceId: RES_1 },
         title: '  Совещание  ',
@@ -239,18 +239,22 @@ describe('booking-slot-picker.helper', () => {
       },
       userId: USER_ID,
       holderUserId: USER_ID,
-      occStart,
-      occEnd,
-      primary: { id: RES_1, slot: 0, ownerUserId: USER_ID },
-      linked: { id: RES_2, slot: 0, ownerUserId: null },
-      status: 'pending',
-      seriesId: null,
+      planned: [
+        {
+          occStart,
+          occEnd,
+          primary: { id: RES_1, slot: 0, ownerUserId: USER_ID },
+          linked: { id: RES_2, slot: 0, ownerUserId: null },
+          status: 'pending',
+        },
+      ],
       preparedFields: { [FIELD_ID]: 'значение' },
     });
 
     expect(res.seriesId).toBeTruthy();
+    expect(res.firstParentId).toBeTruthy();
     expect(repo.createSeries).toHaveBeenCalledTimes(1);
-    expect(repo.createBooking).toHaveBeenCalledTimes(2);
+    expect(repo.createManyBookings).toHaveBeenCalledTimes(2);
   });
 
   it('buildBookingCreatedPayload собирает payload с linkedResourceOwnerId и approvalManagerUserIds', () => {
@@ -265,7 +269,7 @@ describe('booking-slot-picker.helper', () => {
       status: 'pending',
       hideDetails: true,
       resource: { name: 'Авто', typeId: 't1', ownerUserId: 'o1' },
-      linkedChildBookings: [{ resource: { ownerUserId: 'o2' } }],
+      linkedChildBookings: [{ status: 'pending', resource: { ownerUserId: 'o2' } }],
     };
     const payload = buildBookingCreatedPayload(row as never, {
       seriesId: 's1',

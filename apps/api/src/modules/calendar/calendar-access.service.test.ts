@@ -75,7 +75,7 @@ describe('Хелперы calendar-access.service', () => {
 describe('CalendarAccessService', () => {
   it('resolveActor возвращает canManageAll без запросов в роли и оргструктуру для админа', async () => {
     const roles = { effectiveRoleIds: vi.fn(), memberIdsOfRoles: vi.fn() };
-    const org = { departmentOf: vi.fn() };
+    const org = { departmentAncestorIds: vi.fn() };
     const users = {
       listActiveIds: vi.fn(),
       findIdsByDepartments: vi.fn(),
@@ -87,16 +87,17 @@ describe('CalendarAccessService', () => {
     expect(actor).toEqual({
       userId: USER_ID,
       departmentId: null,
+      departmentIds: [],
       roleIds: [],
       canManageAll: true,
     });
     expect(roles.effectiveRoleIds).not.toHaveBeenCalled();
-    expect(org.departmentOf).not.toHaveBeenCalled();
+    expect(org.departmentAncestorIds).not.toHaveBeenCalled();
   });
 
-  it('resolveActor загружает роли и отдел обычного сотрудника с передачей tx', async () => {
+  it('resolveActor загружает роли и цепочку отделов обычного сотрудника с передачей tx', async () => {
     const roles = { effectiveRoleIds: vi.fn().mockResolvedValue(['r1', 'r2']) };
-    const org = { departmentOf: vi.fn().mockResolvedValue('dept-9') };
+    const org = { departmentAncestorIds: vi.fn().mockResolvedValue(['dept-9', 'dept-root']) };
     const users = {};
     const tx = { tag: 'tx' } as never;
     const service = new CalendarAccessService(roles as never, org as never, users as never);
@@ -105,11 +106,12 @@ describe('CalendarAccessService', () => {
     expect(actor).toEqual({
       userId: USER_ID,
       departmentId: 'dept-9',
+      departmentIds: ['dept-9', 'dept-root'],
       roleIds: ['r1', 'r2'],
       canManageAll: false,
     });
     expect(roles.effectiveRoleIds).toHaveBeenCalledWith(USER_ID, tx);
-    expect(org.departmentOf).toHaveBeenCalledWith(USER_ID, tx);
+    expect(org.departmentAncestorIds).toHaveBeenCalledWith(USER_ID, tx);
   });
 
   it('viewerFor вычисляет права зрителя по accessJson', () => {
@@ -207,7 +209,7 @@ describe('CalendarAccessService', () => {
     expect(service.canSeeDetails({ ...baseInput, linkedResourceOwnerId: USER_ID })).toBe(true);
   });
 
-  it('canDecide допускает админа, менеджера типа и владельцев основного/связанного ресурса', () => {
+  it('canDecide не даёт владельцу связанного ресурса обходить согласование основного типа', () => {
     const service = new CalendarAccessService({} as never, {} as never, {} as never);
     const baseViewer: ResourceTypeViewerAccess = { canBook: true, canManageResources: false };
     const baseInput = {
@@ -225,6 +227,18 @@ describe('CalendarAccessService', () => {
       service.canDecide({ ...baseInput, viewer: { canBook: true, canManageResources: true } }),
     ).toBe(true);
     expect(service.canDecide({ ...baseInput, resourceOwnerId: USER_ID })).toBe(true);
-    expect(service.canDecide({ ...baseInput, linkedResourceOwnerId: USER_ID })).toBe(true);
+    // При requiresApproval основного типа водитель не может обойти ответственного за основной ресурс.
+    expect(
+      service.canDecide({ ...baseInput, linkedResourceOwnerId: USER_ID, requiresApproval: true }),
+    ).toBe(false);
+    // Но если согласования требует только связанный тип — его владелец вправе утверждать.
+    expect(
+      service.canDecide({
+        ...baseInput,
+        linkedResourceOwnerId: USER_ID,
+        requiresApproval: false,
+        linkedRequiresApproval: true,
+      }),
+    ).toBe(true);
   });
 });

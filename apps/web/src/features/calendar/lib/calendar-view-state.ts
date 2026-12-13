@@ -39,15 +39,16 @@ export function parseResourcesView(
   return { scale, anchor, typeId, preset };
 }
 
-/** Собирает search-параметры адреса без мусора (дефолты опускаются). */
+/** Собирает search-параметры адреса без мусора (дефолты опускаются относительно `defaultScale`). */
 export function resourcesViewSearch(
   prev: Record<string, unknown>,
   next: ResourcesViewState,
   today: string,
+  defaultScale: ResourceViewScale = 'day',
 ): Record<string, unknown> {
   return {
     ...prev,
-    scale: next.scale === 'day' ? undefined : next.scale,
+    scale: next.scale === defaultScale ? undefined : next.scale,
     date: next.anchor === today ? undefined : next.anchor,
     type: next.typeId ?? undefined,
     preset: next.preset === 'all' ? undefined : next.preset,

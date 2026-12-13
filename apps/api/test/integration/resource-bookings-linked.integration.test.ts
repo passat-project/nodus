@@ -65,6 +65,20 @@ describe.skipIf(!process.env.DATABASE_URL)(
       expect(childId).toBeTruthy();
       expect(created.booking.linkedChildBooking?.resourceId).toBe(driver.id);
 
+      // Проверка доступности при редактировании парной брони исключает и дочернюю бронь водителя.
+      const availSelf = await cal.fx.api(cal.user, 'POST', '/resources/availability', {
+        body: {
+          selection: { mode: 'resource', resourceId: car.id },
+          startsAt: '2032-08-01T07:00:00.000Z',
+          endsAt: '2032-08-01T09:00:00.000Z',
+          withLinked: true,
+          linkedResourceId: driver.id,
+          excludeBookingId: created.booking.id,
+        },
+      });
+      expect(availSelf.status).toBe(200);
+      expect(((await availSelf.json()) as { available: boolean }).available).toBe(true);
+
       // Прямая правка или отмена дочерней брони запрещены → 409 RESOURCE_LINKED_BOOKING_MANAGED_BY_PARENT.
       const patchChild = await cal.fx.api(cal.admin, 'PATCH', `/resources/bookings/${childId}`, {
         body: { title: 'Попытка' },

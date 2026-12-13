@@ -210,7 +210,8 @@ describe('BookingCard (карточка бронирования)', () => {
     expect(screen.getByText(t.hiddenPlaceholder)).toBeTruthy();
     expect(screen.queryByText('Взять документы')).toBeNull();
     expect(screen.getByText(t.linkedManagedHint)).toBeTruthy();
-    expect(screen.getByText('Согласовано')).toBeTruthy();
+    // При `detailsHidden=true` причина решения также скрыта от посторонних.
+    expect(screen.queryByText('Согласовано')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'VW Transporter' }));
     expect(mockOpenCard).toHaveBeenCalledWith({ kind: 'booking', id: 'parent-99' });

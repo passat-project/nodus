@@ -47,9 +47,9 @@ describe('ResourceBookingsService', () => {
   const bookingsRepo = {
     findInWindow: vi.fn(),
     findById: vi.fn(),
-    findOverlappingActive: vi.fn(),
+    findBusyInRange: vi.fn(),
     createSeries: vi.fn(),
-    createBooking: vi.fn(),
+    createManyBookings: vi.fn(),
   };
   const resourcesRepo = { lockByIdsForUpdate: vi.fn() };
   const availability = { resolveCandidates: vi.fn() };
@@ -88,6 +88,7 @@ describe('ResourceBookingsService', () => {
         formJson: { fields: [] },
         accessJson: DEFAULT_RESOURCE_TYPE_ACCESS,
       },
+      linkedType: null,
       primaryIds: [RES_1],
       linkedIds: [],
     });
@@ -101,7 +102,8 @@ describe('ResourceBookingsService', () => {
         owner_user_id: null,
       },
     ]);
-    bookingsRepo.findOverlappingActive.mockResolvedValue([]);
+    bookingsRepo.findBusyInRange.mockResolvedValue([]);
+    bookingsRepo.createManyBookings.mockResolvedValue(undefined);
     cfRegistry.prepareCreate.mockResolvedValue({});
     presenter.presentOne.mockImplementation(async (row: { id: string }) => ({ id: row.id }));
     presenter.buildConflictReport.mockResolvedValue({
@@ -197,6 +199,12 @@ describe('ResourceBookingsService', () => {
         formJson: { fields: [] },
         accessJson: DEFAULT_RESOURCE_TYPE_ACCESS,
       },
+      linkedType: {
+        id: 't2',
+        requiresApproval: false,
+        accessJson: DEFAULT_RESOURCE_TYPE_ACCESS,
+        archivedAt: null,
+      },
       primaryIds: [RES_1],
       linkedIds: [RES_2],
     });
@@ -219,7 +227,6 @@ describe('ResourceBookingsService', () => {
       },
     ]);
     const row = makeBookingRow({ status: 'pending' });
-    bookingsRepo.createBooking.mockResolvedValue(row);
     bookingsRepo.findById.mockResolvedValueOnce(row);
 
     const res = await service.create(makeUser(), {
@@ -230,6 +237,7 @@ describe('ResourceBookingsService', () => {
       withLinked: true,
     });
     expect(res.createdCount).toBe(1);
+    expect(bookingsRepo.createManyBookings).toHaveBeenCalledTimes(2);
     expect(events.emit).toHaveBeenCalledWith(
       txObj,
       RESOURCE_EVENTS.BOOKING_CREATED,
@@ -238,10 +246,14 @@ describe('ResourceBookingsService', () => {
     );
 
     // Серия из 2 вхождений с conflictPolicy='skip': первое занято, второе свободно.
-    bookingsRepo.findOverlappingActive
-      .mockResolvedValueOnce([{ resourceId: RES_1, slotIndex: 0 }])
-      .mockResolvedValueOnce([]);
-    bookingsRepo.createBooking.mockResolvedValue(makeBookingRow({ seriesId: 's1' }));
+    bookingsRepo.findBusyInRange.mockResolvedValueOnce([
+      {
+        resourceId: RES_1,
+        startsAt: new Date('2026-12-10T08:00:00.000Z'),
+        endsAt: new Date('2026-12-10T09:00:00.000Z'),
+        slotIndex: 0,
+      },
+    ]);
     bookingsRepo.findById.mockResolvedValueOnce(makeBookingRow({ seriesId: 's1' }));
     const skipped = await service.create(makeUser(), {
       selection: { mode: 'resource', resourceId: RES_1 },
@@ -262,25 +274,33 @@ describe('ResourceBookingsService', () => {
       startsAt: '2026-12-10T08:00:00.000Z',
       endsAt: '2026-12-10T09:00:00.000Z',
     };
+    const busy = [
+      {
+        resourceId: RES_1,
+        startsAt: new Date('2026-12-10T08:00:00.000Z'),
+        endsAt: new Date('2026-12-10T09:00:00.000Z'),
+        slotIndex: 0,
+      },
+    ];
 
-    bookingsRepo.findOverlappingActive.mockResolvedValueOnce([{ resourceId: RES_1, slotIndex: 0 }]);
+    bookingsRepo.findBusyInRange.mockResolvedValueOnce(busy);
     await expect(service.create(makeUser(), body)).rejects.toMatchObject({
       code: ErrorCode.RESOURCE_BOOKING_CONFLICT,
     });
 
-    bookingsRepo.findOverlappingActive.mockResolvedValueOnce([{ resourceId: RES_1, slotIndex: 0 }]);
+    bookingsRepo.findBusyInRange.mockResolvedValueOnce(busy);
     await expect(
       service.create(makeUser(), { ...body, conflictPolicy: 'skip' }),
     ).rejects.toMatchObject({
       code: ErrorCode.RESOURCE_BOOKING_CONFLICT,
     });
 
-    bookingsRepo.createBooking.mockRejectedValueOnce({ code: '23P01' });
+    bookingsRepo.createManyBookings.mockRejectedValueOnce({ code: '23P01' });
     await expect(service.create(makeUser(), body)).rejects.toMatchObject({
       code: ErrorCode.RESOURCE_BOOKING_CONFLICT,
     });
 
-    bookingsRepo.createBooking.mockRejectedValueOnce(new Error('unexpected'));
+    bookingsRepo.createManyBookings.mockRejectedValueOnce(new Error('unexpected'));
     await expect(service.create(makeUser(), body)).rejects.toThrow('unexpected');
   });
 });
