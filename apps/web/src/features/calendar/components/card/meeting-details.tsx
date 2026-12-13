@@ -1,18 +1,12 @@
-import {
-  ArrowUpRight,
-  CalendarClock,
-  FolderKanban,
-  ListChecks,
-  Repeat2,
-  Video,
-} from 'lucide-react';
-import { ui, meetingUrlSchema, type Meeting, type MeetingInterval } from '@nodus/contracts';
+import { ArrowUpRight, CalendarClock, FolderKanban, ListChecks, Repeat2 } from 'lucide-react';
+import { ui, type Meeting, type MeetingInterval } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { NodeChip } from '@nodus/ui/components/node-chip';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useProjectsList } from '../../../../shared/api/projects-list.js';
+import { LinkifiedText } from '../../../../shared/chat/message-text.js';
 import { openCardViaBridge } from '../../../../shared/lib/card-bridge.js';
 import { withoutPatronymic } from '../../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
@@ -135,19 +129,11 @@ export function MeetingDetails({ meeting }: { meeting: Meeting }) {
       </section>
       {meeting.description ? (
         <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">
-          {meeting.description}
+          <LinkifiedText text={meeting.description} />
         </p>
       ) : null}
-      {meeting.meetingUrl || project || meeting.taskId ? (
+      {project || meeting.taskId ? (
         <div className="flex flex-wrap items-center gap-1">
-          {meeting.meetingUrl && meetingUrlSchema.safeParse(meeting.meetingUrl).success ? (
-            <Button variant="ghost" asChild>
-              <a href={meeting.meetingUrl} target="_blank" rel="noopener noreferrer">
-                <Video data-icon="inline-start" />
-                {t.join}
-              </a>
-            </Button>
-          ) : null}
           {project ? (
             <Button
               type="button"

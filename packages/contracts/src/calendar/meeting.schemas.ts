@@ -12,7 +12,6 @@ import {
 export const MEETING_LIMITS = {
   title: 200,
   description: 10_000,
-  url: 500,
   guests: 30,
   resources: 10,
   reminders: 3,
@@ -24,11 +23,6 @@ export const MEETING_LIMITS = {
 export const meetingRsvpSchema = z.enum(['pending', 'accepted', 'tentative', 'declined']);
 export type MeetingRsvp = z.infer<typeof meetingRsvpSchema>;
 export const meetingVisibilitySchema = z.enum(['default', 'private']);
-export const meetingUrlSchema = z
-  .string()
-  .trim()
-  .max(MEETING_LIMITS.url)
-  .pipe(z.url({ protocol: /^https?$/ }));
 
 export const meetingIntervalSchema = z
   .object({
@@ -72,7 +66,6 @@ const reminders = z
 const fields = {
   title,
   description: z.string().trim().max(MEETING_LIMITS.description).nullable(),
-  meetingUrl: meetingUrlSchema.nullable(),
   ...meetingIntervalSchema.shape,
   allDay: z.boolean(),
   recurrence: recurrenceRuleSchema.nullable(),

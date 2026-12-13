@@ -144,7 +144,6 @@ export class MeetingsMockStore {
         a.user.id === actor.id || series.organizer.id === actor.id ? a : { ...a, comment: null },
       ),
       description: body.description,
-      meetingUrl: body.meetingUrl,
       projectId: body.projectId,
       taskId: body.taskId,
       recurrence: body.recurrence,

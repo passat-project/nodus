@@ -31,9 +31,8 @@ const release = registerCardBridge(open);
 const base: CreateMeetingBody = {
   ...meetingDraft(slotAt('2032-04-21', 600)),
   title: 'Итоги совета',
-  description: 'Согласовать чертежи',
+  description: 'Согласовать чертежи\nhttps://meet.example.org/12\nfile:///test',
   attendeeIds: [currentAuthUser.id],
-  meetingUrl: 'https://meet.example.org/12',
 };
 let client: QueryClient;
 
@@ -83,7 +82,7 @@ it('отвечает только за выбранный день, коммен
     recurrence: { frequency: 'daily', interval: 1, count: 3 },
   });
   await mount(event);
-  expect(screen.getByRole('link', { name: t.join }).getAttribute('href')).toBe(base.meetingUrl);
+  expect(screen.getByRole('link').getAttribute('href')).toBe('https://meet.example.org/12');
   fireEvent.click(screen.getByText(t.answer.declined));
   fireEvent.change(screen.getByLabelText(t.declineReason), {
     target: { value: 'Совпадает с выездом' },

@@ -54,7 +54,6 @@ export function seedMeetings() {
         projectId: null,
         taskId: null,
         reminderMinutes: [15],
-        meetingUrl: null,
         ...extra,
       },
       id,

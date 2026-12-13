@@ -34,7 +34,6 @@ const body = {
   title: 'Собеседование',
   description: null,
   allDay: false,
-  meetingUrl: 'https://meet.example.org/x',
   recurrence: null,
   visibility: 'default',
   reminderMinutes: [15],
@@ -55,8 +54,6 @@ describe('Договорённости календаря встреч', () => {
       { reminderMinutes: [5, 10, 15, 60] },
       { endsAt: startsAt },
       { visibility: 'private', isCompanyEvent: true },
-      { meetingUrl: 'javascript:alert(1)' },
-      { meetingUrl: 'file:///test' },
     ])
       expect(createMeetingBodySchema.safeParse({ ...body, ...patch }).success).toBe(false);
   });

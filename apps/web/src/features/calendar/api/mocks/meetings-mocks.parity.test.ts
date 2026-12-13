@@ -37,7 +37,6 @@ const car = {
 const body: CreateMeetingBody = {
   title: 'Совещание',
   description: null,
-  meetingUrl: null,
   startsAt: start,
   endsAt: end,
   allDay: false,

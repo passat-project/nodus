@@ -42,21 +42,18 @@ export function timeBlocks(date: string, items: MeetingItem[]): TimeBlock[] {
   return blocks;
 }
 
-export type TimeGesture =
-  | { mode: 'create'; date: string; minute: number }
-  | { mode: 'move' | 'resize'; period: MeetingInterval };
+/** Протяжка включает обе ячейки. Координата конца не зависит от места нажатия внутри первой. */
+export function selectedSlots(date: string, first: number, last: number) {
+  const from = Math.min(first, last);
+  return slotAt(date, from, Math.max(first, last) + 30 - from);
+}
 
 export function proposedInterval(
-  gesture: TimeGesture,
+  gesture: { mode: 'move' | 'resize'; period: MeetingInterval },
   days: number,
   minutes: number,
 ): MeetingInterval {
   const delta = Math.round(minutes / 15) * 15;
-  if (gesture.mode === 'create') {
-    const from = Math.max(0, gesture.minute + Math.min(0, delta));
-    const to = Math.min(1440, gesture.minute + Math.max(15, delta));
-    return slotAt(gesture.date, from, to - from);
-  }
   const step = (days * 1440 + delta) * 60_000;
   const start = Date.parse(gesture.period.startsAt);
   const end = Date.parse(gesture.period.endsAt);

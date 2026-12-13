@@ -32,7 +32,6 @@ export function meetingDraft(
     description: meeting?.description ?? null,
     visibility: meeting?.visibility ?? 'default',
     isCompanyEvent: meeting?.isCompanyEvent ?? false,
-    meetingUrl: meeting?.meetingUrl ?? null,
     reminderMinutes: meeting?.reminderMinutes ?? [15],
     projectId: meeting?.projectId ?? null,
     taskId: meeting?.taskId ?? null,

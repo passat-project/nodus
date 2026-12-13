@@ -10,7 +10,7 @@ import {
   pickerDate,
   pickerIso,
 } from './meeting-draft.js';
-import { proposedInterval, timeBlocks } from './meeting-layout.js';
+import { proposedInterval, selectedSlots, timeBlocks } from './meeting-layout.js';
 
 const day = '2028-02-29';
 const slot = (minute: number, length: number): MeetingItem => ({
@@ -56,9 +56,9 @@ describe('Сетка встреч по времени Минска', () => {
 
   it('протяжка, перенос с округлением и нижняя граница растяжения', () => {
     const period = slotAt(day, 600);
-    expect(proposedInterval({ mode: 'create', date: day, minute: 600 }, 0, 48)).toEqual(
-      slotAt(day, 600, 45),
-    );
+    expect(selectedSlots(day, 600, 630)).toEqual(slotAt(day, 600, 60));
+    expect(selectedSlots(day, 630, 600)).toEqual(slotAt(day, 600, 60));
+    expect(selectedSlots(day, 1410, 1410)).toEqual(slotAt(day, 1410, 30));
     expect(proposedInterval({ mode: 'move', period }, 1, 13)).toEqual(slotAt('2028-03-01', 615));
     expect(proposedInterval({ mode: 'resize', period }, 0, -120)).toEqual(slotAt(day, 600, 15));
     expect(moveStart(period, slotAt(day, 720).startsAt)).toEqual(slotAt(day, 720));

@@ -4,7 +4,6 @@ import {
   ErrorCode,
   MEETING_LIMITS,
   createMeetingBodySchema,
-  meetingUrlSchema,
   ui,
   type CreateMeetingBody,
   type Meeting,
@@ -90,17 +89,10 @@ export function MeetingFormDialog({
   const invalidDate = draft.startsAt >= draft.endsAt;
   const invalidRepeat =
     !single && draft.recurrence?.until && draft.recurrence.until < draft.startsAt;
-  const invalidUrl = draft.meetingUrl && !meetingUrlSchema.safeParse(draft.meetingUrl).success;
   const busy = availability.data?.resources.some(
     (r) => !r.available || r.linked?.available === false,
   );
-  const issue = invalidDate
-    ? t.invalidPeriod
-    : invalidRepeat
-      ? t.invalidRepeat
-      : invalidUrl
-        ? t.invalidUrl
-        : null;
+  const issue = invalidDate ? t.invalidPeriod : invalidRepeat ? t.invalidRepeat : null;
   const canSkip = !!draft.recurrence && !single && (busy || conflict);
   const disabled =
     !draft.title.trim() ||
@@ -220,7 +212,7 @@ export function MeetingFormDialog({
             minutes={draft.reminderMinutes}
             onChange={(reminderMinutes) => patch({ reminderMinutes })}
           />
-          <MeetingOptions draft={draft} patch={patch} invalidUrl={!!invalidUrl} />
+          <MeetingOptions draft={draft} patch={patch} />
         </div>
         {issue || busy || conflict ? (
           <div

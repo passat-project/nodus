@@ -1,5 +1,6 @@
+import { FolderKanban } from 'lucide-react';
 import { MEETING_LIMITS, Permission, ui, type CreateMeetingBody } from '@nodus/contracts';
-import { Input } from '@nodus/ui/components/input';
+import { Button } from '@nodus/ui/components/button';
 import { Textarea } from '@nodus/ui/components/textarea';
 
 import { useModuleEnabled } from '../../../../shared/api/module-available.js';
@@ -11,11 +12,9 @@ import type { PatchMeeting } from '../../lib/meeting-draft.js';
 export function MeetingOptions({
   draft,
   patch,
-  invalidUrl,
 }: {
   draft: CreateMeetingBody;
   patch: PatchMeeting;
-  invalidUrl: boolean;
 }) {
   const t = ui.calendar.meetings;
   const projects = useModuleEnabled('projects', 'projects');
@@ -26,29 +25,6 @@ export function MeetingOptions({
   );
   return (
     <>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <PanelField label={t.call}>
-          <Input
-            className="h-8"
-            type="url"
-            inputMode="url"
-            aria-label={t.call}
-            aria-invalid={invalidUrl}
-            maxLength={MEETING_LIMITS.url}
-            value={draft.meetingUrl ?? ''}
-            onChange={(e) => patch({ meetingUrl: e.target.value || null })}
-          />
-        </PanelField>
-        {projects ? (
-          <PanelField label={t.project}>
-            <ProjectPicker
-              value={draft.projectId ?? undefined}
-              ariaLabel={t.project}
-              onChange={(id) => patch({ projectId: id ?? null })}
-            />
-          </PanelField>
-        ) : null}
-      </div>
       <PanelField label={t.description}>
         <Textarea
           value={draft.description ?? ''}
@@ -58,6 +34,21 @@ export function MeetingOptions({
           onChange={(e) => patch({ description: e.target.value || null })}
         />
       </PanelField>
+      {projects ? (
+        <ProjectPicker
+          value={draft.projectId ?? undefined}
+          ariaLabel={draft.projectId ? t.project : t.linkProject}
+          width={draft.projectId ? 'field' : 'inline'}
+          onChange={(id) => patch({ projectId: id ?? null })}
+        >
+          {!draft.projectId ? (
+            <Button type="button" variant="ghost" className="self-start text-muted-foreground">
+              <FolderKanban data-icon="inline-start" />
+              {t.linkProject}
+            </Button>
+          ) : undefined}
+        </ProjectPicker>
+      ) : null}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {canPublish ? (
           <SwitchRow

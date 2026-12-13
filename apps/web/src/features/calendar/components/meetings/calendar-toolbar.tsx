@@ -43,7 +43,7 @@ function CalendarPeriod({ calendar, compact }: { calendar: CalendarControls; com
       : periodLabel(view, anchor);
   return (
     <div
-      className="flex min-w-0 items-center gap-0.5 tabular-nums md:shrink-0"
+      className="flex min-w-0 flex-1 items-center gap-0.5 tabular-nums @min-[840px]/bar:w-[14rem] @min-[840px]/bar:flex-none @min-[1040px]/bar:w-[17rem]"
       data-calendar-period
     >
       <Button
@@ -59,8 +59,8 @@ function CalendarPeriod({ calendar, compact }: { calendar: CalendarControls; com
       <div
         className={
           compact
-            ? 'min-w-0 [&_span]:whitespace-normal'
-            : 'whitespace-nowrap [&_span]:text-base [&_span]:font-semibold'
+            ? 'flex min-w-0 flex-1 [&_span]:whitespace-normal'
+            : 'flex min-w-0 flex-1 [&_span]:whitespace-normal [&_span]:text-base [&_span]:font-semibold'
         }
       >
         <TimelinePeriodPicker

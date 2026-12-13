@@ -146,14 +146,26 @@ it('переговорные сразу в списке, автомобиль р
   ]);
 });
 
-it('защищает от неверной ссылки, взаимоисключает личное и общее, сохраняет день и напоминания', async () => {
+it('проект выбирается только по желанию и попадает в сохранённую встречу', async () => {
+  useAuthStore.setState({ user: { ...currentAuthUser, modules: ['calendar', 'projects'] } });
+  const project = { id: crypto.randomUUID(), name: 'Проект корпуса', code: null, color: 'blue' };
+  server.use(
+    http.get('/api/v1/projects', () => HttpResponse.json({ items: [project], nextCursor: null })),
+  );
   const submit = form();
-  fireEvent.change(screen.getByLabelText(t.call), { target: { value: 'file:///test' } });
-  expect(submit.disabled).toBe(true);
-  fireEvent.change(screen.getByLabelText(t.call), {
-    target: { value: 'https://meet.example.com/1' },
-  });
-  fireEvent.change(screen.getByLabelText(t.description), { target: { value: 'Согласуем выезд' } });
+  expect(submit.disabled).toBe(false);
+  expect(screen.queryByLabelText(t.project)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: t.linkProject }));
+  fireEvent.click(await screen.findByRole('option', { name: /Проект корпуса/ }));
+  expect(screen.getByLabelText(t.project).textContent).toContain(project.name);
+  fireEvent.click(submit);
+  await waitFor(() => expect(onSaved.mock.calls[0]?.[0].projectId).toBe(project.id));
+});
+
+it('принимает ссылку в описании, взаимоисключает личное и общее, сохраняет день и напоминания', async () => {
+  const submit = form();
+  const description = 'Согласуем выезд\nhttps://meet.example.com/1';
+  fireEvent.change(screen.getByLabelText(t.description), { target: { value: description } });
   fireEvent.click(screen.getByRole('switch', { name: /Личное/ }));
   fireEvent.click(screen.getByRole('switch', { name: /Событие компании/ }));
   expect(screen.getByRole('switch', { name: /Личное/ }).getAttribute('aria-checked')).toBe('false');
@@ -168,7 +180,7 @@ it('защищает от неверной ссылки, взаимоисклю�
     allDay: true,
     startsAt: '2032-02-29T21:00:00.000Z',
     endsAt: '2032-03-01T21:00:00.000Z',
-    description: 'Согласуем выезд',
+    description,
     reminderMinutes: [15, 60],
   });
 });

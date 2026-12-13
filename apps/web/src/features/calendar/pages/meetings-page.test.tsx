@@ -189,6 +189,12 @@ it('поиск открывает стандартные фильтры: сво�
   expect(screen.queryByTitle('Отдел')).toBeNull();
 });
 
+it('в режиме дня шапка подписана полной датой без сокращения дня недели', async () => {
+  search = { date: '2026-12-13', view: 'day' };
+  mount();
+  expect(await screen.findByRole('heading', { name: 'Воскресенье, 13 декабря 2026' })).toBeTruthy();
+});
+
 it('в списке клик по строке открывает то же вхождение', async () => {
   search.view = 'list';
   mount();

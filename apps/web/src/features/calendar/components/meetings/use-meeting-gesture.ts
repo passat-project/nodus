@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import type { MeetingInterval, MeetingSummary } from '@nodus/contracts';
 
-import { proposedInterval } from '../../lib/meeting-layout.js';
+import { proposedInterval, selectedSlots } from '../../lib/meeting-layout.js';
 
 export type MeetingChange = { item: MeetingSummary; interval: MeetingInterval };
 type Gesture =
@@ -21,6 +21,7 @@ export function useMeetingGesture(onCreate: (date: string, interval: MeetingInte
     const track = event.currentTarget.closest<HTMLElement>('[data-meeting-track]');
     if (!track) return;
     const rect = track.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
     const scroll = track.closest<HTMLElement>('[data-meeting-hours]');
     const initial = scroll?.scrollTop ?? 0;
     const { clientX, clientY, pointerId } = event;
@@ -29,25 +30,45 @@ export function useMeetingGesture(onCreate: (date: string, interval: MeetingInte
     dispose.current = () => controller.abort();
     const options = { signal: controller.signal };
     let proposed: MeetingInterval | undefined;
+    let pointer = { x: clientX, y: clientY };
+    function update() {
+      const dx = pointer.x - clientX;
+      const dy = pointer.y - clientY + (scroll?.scrollTop ?? 0) - initial;
+      let next: MeetingInterval;
+      if (gesture.mode === 'create') {
+        // Отсчёт от полуночи, а не от точки захвата внутри ячейки. При прокрутке ось едет под курсором.
+        const index = Math.max(
+          0,
+          Math.min(47, Math.floor(((clientY + dy - rect.top) * 48) / rect.height)),
+        );
+        const last = index * 30;
+        if (!proposed && last === gesture.minute && Math.abs(dy) < 5) return;
+        next = selectedSlots(gesture.date, gesture.minute, last);
+      } else {
+        if (!proposed && Math.hypot(dx, dy) < 5) return;
+        const dayDelta = Math.floor((pointer.x - rect.left) / rect.width);
+        next = proposedInterval(gesture, dayDelta, (dy / rect.height) * 1440);
+      }
+      if (proposed?.startsAt === next.startsAt && proposed.endsAt === next.endsAt) return;
+      proposed = next;
+      setPreview(proposed);
+    }
     function move(e: globalThis.PointerEvent) {
       if (e.pointerId !== pointerId) return;
-      const dx = e.clientX - clientX;
-      const dy = e.clientY - clientY + (scroll?.scrollTop ?? 0) - initial;
-      if (!proposed && Math.hypot(dx, dy) < 5) return;
-      const dayDelta = Math.floor((e.clientX - rect.left) / rect.width);
-      const minutes = (dy / rect.height) * 1440;
-      proposed = proposedInterval(gesture, dayDelta, minutes);
-      setPreview(proposed);
+      pointer = { x: e.clientX, y: e.clientY };
+      update();
     }
     function cancel() {
       controller.abort();
       setPreview(null);
     }
     window.addEventListener('pointermove', move, options);
+    scroll?.addEventListener('scroll', update, options);
     window.addEventListener(
       'pointerup',
       (e) => {
         if (e.pointerId !== pointerId) return;
+        move(e);
         cancel();
         if (!proposed) return;
         suppress.current = true;

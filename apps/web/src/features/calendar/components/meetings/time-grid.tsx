@@ -21,6 +21,18 @@ import { useMeetingGesture } from './use-meeting-gesture.js';
 const hours = Array.from({ length: 24 }, (_, hour) => hour);
 const slots = Array.from({ length: 48 }, (_, i) => i * 30);
 const t = ui.calendar.meetings;
+const fullDate = new Intl.DateTimeFormat('ru-RU', {
+  weekday: 'long',
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+
+function dayTitle(day: string) {
+  const text = fullDate.format(new Date(day)).replace(/\s+г\.$/, '');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
 
 function Preview({ date, interval }: { date: string; interval: MeetingInterval }) {
   const midnight = Date.parse(minskDateTimeToIso(date, '00:00'));
@@ -107,36 +119,42 @@ export function TimeGrid({
                   key={day.date}
                   className={cn(
                     'min-w-0 border-l border-border/75',
-                    day.weekend && 'bg-muted/40',
-                    current && 'bg-primary/[0.04]',
+                    inWeek && day.weekend && 'bg-muted/40',
+                    inWeek && current && 'bg-primary/[0.04]',
                   )}
                 >
                   <div className="flex h-11 items-center justify-center">
-                    <button
-                      type="button"
-                      aria-label={periodLabel('day', day.date)}
-                      aria-current={current ? 'date' : undefined}
-                      className="flex items-center gap-1.5 rounded-lg px-1.5 py-0.5 hover:bg-accent"
-                      onClick={() => calendar.navigate(day.date, 'day')}
-                    >
-                      <span
-                        className={cn(
-                          'text-label font-medium text-muted-foreground',
-                          current && 'text-primary',
-                        )}
+                    {!inWeek ? (
+                      <h2 className="px-2 text-center text-base font-semibold tabular-nums">
+                        {dayTitle(day.date)}
+                      </h2>
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label={periodLabel('day', day.date)}
+                        aria-current={current ? 'date' : undefined}
+                        className="flex items-center gap-1.5 rounded-lg px-1.5 py-0.5 hover:bg-accent"
+                        onClick={() => calendar.navigate(day.date, 'day')}
                       >
-                        {name}
-                      </span>
-                      <span
-                        className={cn(
-                          'inline-flex size-[1.6rem] items-center justify-center rounded-lg optical-center text-base font-semibold tabular-nums',
-                          day.weekend && 'text-muted-foreground',
-                          current && 'bg-primary text-primary-foreground',
-                        )}
-                      >
-                        {Number(day.date.slice(-2))}
-                      </span>
-                    </button>
+                        <span
+                          className={cn(
+                            'text-label font-medium text-muted-foreground',
+                            current && 'text-primary',
+                          )}
+                        >
+                          {name}
+                        </span>
+                        <span
+                          className={cn(
+                            'inline-flex items-center justify-center optical-center text-base font-semibold tabular-nums',
+                            day.weekend && 'text-muted-foreground',
+                            current && 'text-primary',
+                          )}
+                        >
+                          {Number(day.date.slice(-2))}
+                        </span>
+                      </button>
+                    )}
                   </div>
                   <DayAgenda day={day} />
                 </div>
@@ -192,7 +210,8 @@ export function TimeGrid({
                       `${periodLabel('day', day.date)}, ${minutesToTime(minute)}`,
                     )}
                     className={cn(
-                      'block w-full hover:bg-primary/[0.055] focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
+                      'block w-full focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
+                      !gesture.preview && 'hover:bg-primary/[0.055]',
                       minute % 60 === 0
                         ? 'border-t border-border/75'
                         : 'border-t border-dashed border-border/35',
