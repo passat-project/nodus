@@ -1,8 +1,12 @@
 import type { Absence, UserListItem } from '@nodus/contracts';
 
 import type { DepartmentOption } from '../../../shared/api/departments-list.js';
-import { assignLanes, clipBar, type TimelineBar } from './timeline-bars.js';
-import type { Timeline } from './timeline-scale.js';
+import {
+  assignLanes,
+  clipBar,
+  type TimelineBar,
+} from '../../../shared/ui/timeline/timeline-bars.js';
+import type { Timeline } from '../../../shared/ui/timeline/timeline-scale.js';
 
 /** Сотрудник и его отсутствия за окно графика — единица фильтрации и строка. */
 export interface AbsenceSubject {

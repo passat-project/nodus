@@ -1,4 +1,5 @@
 export * from './health/health-response.schema.js';
+export * from './shared/calendar-date.js';
 export * from './time/company-time.js';
 export * from './counters/counter-thresholds.js';
 export * from './errors/error-codes.js';

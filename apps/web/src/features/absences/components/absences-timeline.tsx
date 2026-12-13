@@ -17,13 +17,13 @@ import {
   STICKY_CELL_CLASS,
   TRACK_OFFSET_CLASS,
   rowHeight,
-} from '../lib/timeline-geometry.js';
+} from '../../../shared/ui/timeline/timeline-geometry.js';
 import type { TimelineGroup } from '../lib/timeline-rows.js';
-import type { Timeline } from '../lib/timeline-scale.js';
-import type { TimelineGesture } from '../lib/use-timeline-gestures.js';
+import type { Timeline } from '../../../shared/ui/timeline/timeline-scale.js';
+import type { TimelineGesture } from '../../../shared/ui/timeline/use-timeline-gestures.js';
 import type { VacationDays } from '../lib/vacation-days.js';
-import { TimelineBackdrop } from './timeline-backdrop.js';
-import { TimelineHeader } from './timeline-header.js';
+import { TimelineBackdrop } from '../../../shared/ui/timeline/timeline-backdrop.js';
+import { TimelineHeader } from '../../../shared/ui/timeline/timeline-header.js';
 import { TimelineRowView, type RowPreview, type TimelineRowHandlers } from './timeline-row.js';
 
 /** Строки-заглушки на время первой загрузки (высота — как у строки графика). */
@@ -216,7 +216,7 @@ export function AbsencesTimeline({
                             vacationByUser ? (vacationByUser.get(row.user.id) ?? null) : null
                           }
                           vacationPlan={vacationByUser !== null}
-                          gesture={gesture?.userId === row.user.id ? gesture : null}
+                          gesture={gesture?.rowId === row.user.id ? gesture : null}
                           preview={preview?.userId === row.user.id ? preview : null}
                           handlers={handlers}
                         />

@@ -9,6 +9,7 @@ import {
   ROW_PADDING,
   barTop,
   rowHeight,
+  timelineColumnClasses,
 } from './timeline-geometry.js';
 
 describe('геометрия графика (#1097)', () => {
@@ -27,5 +28,13 @@ describe('геометрия графика (#1097)', () => {
 
   it('шапка постоянной высоты: строки дней и месяцев складываются', () => {
     expect(HEADER_MONTH_HEIGHT + HEADER_DAY_HEIGHT).toBe(HEADER_HEIGHT);
+  });
+
+  it('параметризует ширину левой колонки и смещение трека (w-56 / w-64)', () => {
+    expect(timelineColumnClasses()).toEqual({ columnClass: 'w-56', trackOffsetClass: 'left-56' });
+    expect(timelineColumnClasses('w-64')).toEqual({
+      columnClass: 'w-64',
+      trackOffsetClass: 'left-64',
+    });
   });
 });

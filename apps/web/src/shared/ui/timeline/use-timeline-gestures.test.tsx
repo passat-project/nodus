@@ -11,7 +11,7 @@ const timeline = buildTimeline('month', TODAY);
 /** Дорожка с известной шириной: jsdom сам размеров не считает. */
 const track = () => {
   const element = document.createElement('div');
-  element.setAttribute('data-absence-track', '');
+  element.setAttribute('data-timeline-track', '');
   document.body.append(element);
   element.getBoundingClientRect = () =>
     ({

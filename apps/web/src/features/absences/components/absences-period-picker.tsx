@@ -6,7 +6,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { localDay } from '../../../shared/absences/absence-status-store.js';
 import { DateTimePicker } from '../../../shared/ui/date-time-picker.js';
-import type { TimelineScale } from '../lib/timeline-scale.js';
+import type { TimelineScale } from '../../../shared/ui/timeline/timeline-scale.js';
 
 const MONTHS = Array.from({ length: 12 }, (_, index) => index + 1);
 

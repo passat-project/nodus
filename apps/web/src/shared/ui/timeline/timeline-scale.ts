@@ -1,8 +1,9 @@
-import { absenceDayCount, absenceDayNumber, shiftAbsenceDate, ui } from '@nodus/contracts';
+import { calendarDayCount, calendarDayNumber, shiftCalendarDate, ui } from '@nodus/contracts';
 
-/** Масштаб графика: период целиком вписан в ширину экрана. */
+/** Масштаб таймлайна: период целиком вписан в ширину экрана. */
 export type TimelineScale = 'day' | 'week' | 'month' | 'year';
 
+/** Описание одного дня на временной шкале таймлайна. */
 export interface TimelineDay {
   date: string;
   index: number;
@@ -10,20 +11,22 @@ export interface TimelineDay {
   day: number;
   /** День недели: 0 — воскресенье, 1 — понедельник. */
   weekday: number;
-  /** Суббота или воскресенье (производственный календарь РБ — #445). */
+  /** Суббота или воскресенье. */
   weekend: boolean;
 }
 
+/** Описание месяца и его диапазона колонок на шкале таймлайна. */
 export interface TimelineMonth {
   key: string;
-  /** Полное название: «Декабрь» — месяц и квартал. */
+  /** Полное название: «Декабрь». */
   label: string;
-  /** Короткое: «дек» — год, где на месяц приходится узкая колонка. */
+  /** Короткое название: «дек» (для годового масштаба). */
   shortLabel: string;
   startIndex: number;
   span: number;
 }
 
+/** Построенная временная шкала выбранного масштаба и периода. */
 export interface Timeline {
   scale: TimelineScale;
   from: string;
@@ -33,9 +36,12 @@ export interface Timeline {
   months: TimelineMonth[];
 }
 
+/** Дополнение числа ведущим нулём до двух знаков. */
 const pad = (value: number): string => String(value).padStart(2, '0');
+/** Сборка календарной даты `YYYY-MM-DD`. */
 const iso = (year: number, month: number, day: number): string =>
   `${year}-${pad(month)}-${pad(day)}`;
+/** Извлечение года и месяца из строки `YYYY-MM-DD`. */
 const parts = (date: string): { year: number; month: number } => ({
   year: Number(date.slice(0, 4)),
   month: Number(date.slice(5, 7)),
@@ -44,15 +50,15 @@ const parts = (date: string): { year: number; month: number } => ({
 const lastDay = (year: number, month: number): number =>
   new Date(Date.UTC(year, month, 0)).getUTCDate();
 
-/** Границы периода, в который попадает опорная дата. */
+/** Границы периода, в который попадает опорная дата `anchor`. */
 export function periodOf(scale: TimelineScale, anchor: string): { from: string; to: string } {
   const { year, month } = parts(anchor);
   if (scale === 'day') return { from: anchor, to: anchor };
   if (scale === 'week') {
     // Неделя — с понедельника по воскресенье (производственный календарь).
     const weekday = new Date(`${anchor}T00:00:00.000Z`).getUTCDay();
-    const from = shiftAbsenceDate(anchor, -((weekday + 6) % 7));
-    return { from, to: shiftAbsenceDate(from, 6) };
+    const from = shiftCalendarDate(anchor, -((weekday + 6) % 7));
+    return { from, to: shiftCalendarDate(from, 6) };
   }
   if (scale === 'year') return { from: iso(year, 1, 1), to: iso(year, 12, 31) };
   return { from: iso(year, month, 1), to: iso(year, month, lastDay(year, month)) };
@@ -60,8 +66,8 @@ export function periodOf(scale: TimelineScale, anchor: string): { from: string; 
 
 /** Опорная дата соседнего периода: шаг — день, неделя, месяц или год. */
 export function shiftPeriod(scale: TimelineScale, anchor: string, direction: -1 | 1): string {
-  if (scale === 'day') return shiftAbsenceDate(anchor, direction);
-  if (scale === 'week') return shiftAbsenceDate(anchor, direction * 7);
+  if (scale === 'day') return shiftCalendarDate(anchor, direction);
+  if (scale === 'week') return shiftCalendarDate(anchor, direction * 7);
   const { year, month } = parts(anchor);
   const step = scale === 'year' ? 12 : 1;
   const index = year * 12 + (month - 1) + direction * step;
@@ -109,7 +115,7 @@ export function periodLabel(scale: TimelineScale, anchor: string): string {
       });
     const left = sameYear ? format(from, !sameMonth) : `${format(from, true)} ${fromParts.year}`;
     const right = `${format(to, true)} ${toParts.year}`;
-    return ui.absences.weekRange(left, right);
+    return ui.common.weekRange(left, right);
   }
   if (scale === 'year') return String(year);
   return `${monthName(year, month)} ${year}`;
@@ -118,11 +124,11 @@ export function periodLabel(scale: TimelineScale, anchor: string): string {
 /** Шкала периода: дни по порядку и месяцы с их положением на шкале. */
 export function buildTimeline(scale: TimelineScale, anchor: string): Timeline {
   const { from, to } = periodOf(scale, anchor);
-  const dayCount = absenceDayCount(from, to);
+  const dayCount = calendarDayCount(from, to);
   const days: TimelineDay[] = [];
   const months: TimelineMonth[] = [];
   for (let index = 0; index < dayCount; index += 1) {
-    const date = shiftAbsenceDate(from, index);
+    const date = shiftCalendarDate(from, index);
     const weekday = new Date(`${date}T00:00:00.000Z`).getUTCDay();
     days.push({
       date,
@@ -148,5 +154,5 @@ export function buildTimeline(scale: TimelineScale, anchor: string): Timeline {
 
 /** Положение даты на шкале в днях от начала (может выходить за края). */
 export function dayIndexOf(timeline: Timeline, date: string): number {
-  return absenceDayNumber(date) - absenceDayNumber(timeline.from);
+  return calendarDayNumber(date) - calendarDayNumber(timeline.from);
 }

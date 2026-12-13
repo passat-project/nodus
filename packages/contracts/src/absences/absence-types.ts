@@ -1,6 +1,12 @@
 import { z } from 'zod';
 
 import type { StageColor } from '../workflows/workflow-primitives.schemas.js';
+import {
+  calendarDateOf,
+  calendarDayCount,
+  calendarDayNumber,
+  shiftCalendarDate,
+} from '../shared/calendar-date.js';
 
 /**
  * Причины отсутствия сотрудника (#1097) — закрытый системный каталог, а не
@@ -97,26 +103,17 @@ export function publicAbsenceType(type: AbsenceType, canSeeRestricted: boolean):
   return ABSENCE_TYPES[type].restricted && !canSeeRestricted ? 'other' : type;
 }
 
-/** Номер календарного дня `YYYY-MM-DD` (UTC-счётчик без DST-скачков). */
-export function absenceDayNumber(date: string): number {
-  return Math.round(Date.parse(`${date}T00:00:00.000Z`) / 86_400_000);
-}
+/** Номер календарного дня `YYYY-MM-DD` (алиас общей `calendarDayNumber`). */
+export const absenceDayNumber = calendarDayNumber;
 
-/** Календарный день по номеру — обратная к `absenceDayNumber`. */
-export function absenceDateOf(dayNumber: number): string {
-  return new Date(dayNumber * 86_400_000).toISOString().slice(0, 10);
-}
+/** Календарный день по номеру (алиас общей `calendarDateOf`). */
+export const absenceDateOf = calendarDateOf;
 
-/** Сдвиг даты на `days` календарных дней. */
-export function shiftAbsenceDate(date: string, days: number): string {
-  return absenceDateOf(absenceDayNumber(date) + days);
-}
+/** Сдвиг даты на `days` календарных дней (алиас общей `shiftCalendarDate`). */
+export const shiftAbsenceDate = shiftCalendarDate;
 
-/** Календарных дней в периоде включительно; открытый период считается до `until`. */
-export function absenceDayCount(startDate: string, endDate: string | null, until?: string): number {
-  const end = endDate ?? until ?? startDate;
-  return Math.max(0, absenceDayNumber(end) - absenceDayNumber(startDate) + 1);
-}
+/** Календарных дней в периоде включительно (алиас общей `calendarDayCount`). */
+export const absenceDayCount = calendarDayCount;
 
 /** Период покрывает день (открытый — всё, начиная с начала). */
 export function absenceCovers(

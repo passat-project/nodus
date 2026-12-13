@@ -1,11 +1,9 @@
-import { DAY_END_HOUR, DAY_HOURS, DAY_START_HOUR } from '../lib/timeline-hours.js';
-import { dayIndexOf, type Timeline } from '../lib/timeline-scale.js';
+import { DAY_END_HOUR, DAY_HOURS, DAY_START_HOUR } from './timeline-hours.js';
+import { dayIndexOf, type Timeline } from './timeline-scale.js';
 
 /**
- * Фон области шкалы (#1097) — ОДИН слой на высоту строк графика: сетка ячеек,
- * выходные, границы месяцев и подсветка текущей колонки (час в «Дне», день в
- * «Неделе»/«Месяце», месяц в «Годе»). Не ячейками в каждой строке: при 170
- * сотрудниках это десятки тысяч узлов; строки несут только полосы.
+ * Фон области шкалы таймлайна (#1097, #470) — единый слой на высоту всех строк:
+ * сетка ячеек, выходные, границы месяцев и подсветка текущей колонки.
  */
 export function TimelineBackdrop({
   timeline,
@@ -14,14 +12,13 @@ export function TimelineBackdrop({
 }: {
   timeline: Timeline;
   today: string;
-  /** Текущий час (0..23) для подсветки колонки в масштабе «День» (#1171). */
+  /** Текущий час (0..23) для подсветки колонки в масштабе «День». */
   currentHour?: number | null;
 }) {
   const { scale, dayCount } = timeline;
   const dayWidth = 100 / dayCount;
   const todayIndex = dayIndexOf(timeline, today);
   const todayVisible = todayIndex >= 0 && todayIndex < dayCount;
-  // День — часовая сетка рабочего окна (11 внутренних разделителей, без линии на 100%).
   if (scale === 'day') {
     const weekend = timeline.days[0]?.weekend ?? false;
     const hourVisible =
@@ -33,7 +30,6 @@ export function TimelineBackdrop({
       <div className="pointer-events-none absolute inset-0" aria-hidden>
         {weekend ? <div className="absolute inset-0 bg-foreground/[0.03]" /> : null}
         {hourVisible ? (
-          // В «Дне» подсвечиваем только колонку текущего часа в рабочем окне 08:00–20:00.
           <div
             data-today-line
             className="absolute inset-y-0 bg-primary/[0.07]"
@@ -83,8 +79,6 @@ export function TimelineBackdrop({
       ))}
       {scale === 'year' ? (
         currentMonth ? (
-          // В масштабе «Год» подсвечиваем колонку текущего месяца целиком,
-          // а не 2-пиксельную ниточку одного дня (#1171).
           <div
             data-today-line
             className="absolute inset-y-0 bg-primary/[0.05]"

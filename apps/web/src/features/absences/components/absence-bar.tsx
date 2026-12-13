@@ -1,5 +1,4 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
-import type { KeyboardEvent, PointerEvent } from 'react';
+import type { PointerEvent } from 'react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -8,26 +7,15 @@ import {
   type AbsencePeriodSteps,
 } from '../../../shared/absences/absence-text.js';
 import { ABSENCE_ICONS, absenceTone } from '../../../shared/absences/absence-visual.js';
-import type { DragEdge } from '../lib/drag-math.js';
-import { BAR_HEIGHT, barTop } from '../lib/timeline-geometry.js';
-import type { TimelineScale } from '../lib/timeline-scale.js';
+import type { DragEdge } from '../../../shared/ui/timeline/drag-math.js';
+import { TimelineBarFrame } from '../../../shared/ui/timeline/timeline-bar-frame.js';
+import { DAY_HOURS, hourOf, rawHourOf } from '../../../shared/ui/timeline/timeline-hours.js';
+import type { TimelineScale } from '../../../shared/ui/timeline/timeline-scale.js';
 import type { RowBar } from '../lib/timeline-rows.js';
-import { DAY_HOURS, DAY_START_HOUR, hourOf } from '../lib/timeline-hours.js';
-
-const HANDLE =
-  'absolute inset-y-0 w-1.5 cursor-ew-resize opacity-0 transition-opacity group-hover/bar:opacity-100 group-focus-visible/bar:opacity-100 bg-current/30';
-
-/** Сырое положение времени `HH:MM` относительно начала рабочего окна 08:00 (без клампа). */
-function rawHourOf(time: string): number {
-  const [hours = '0', minutes = '0'] = time.split(':');
-  return Number(hours) + Number(minutes) / 60 - DAY_START_HOUR;
-}
 
 /**
  * Адаптивная подпись периода внутри `@container`: чем шире полоса или фантом
- * протяжки, тем подробнее формат даты (`6` → `06.04` → `06.04–22.04` →
- * `6–22 апреля`, #1171). Пороги взяты с запасом под моноширинный шрифт и
- * внутренние отступы, чтобы первые три ступени никогда не обрезались в «…».
+ * протяжки, тем подробнее формат даты (`6` → `06.04` → `06.04–22.04` → `6–22 апреля`).
  */
 export function AdaptivePeriodLabel({
   steps,
@@ -57,13 +45,8 @@ export function AdaptivePeriodLabel({
 }
 
 /**
- * Полоса отсутствия на графике (#1097): тон и значок причины, подпись
- * «Отпуск · 10–24 декабря». Запланированный отпуск («по графику») — пунктирной
- * рамкой без заливки; край, уходящий за окно шкалы, — без скругления;
- * прошедшее приглушено. В режиме «График отпусков» причина очевидна, поэтому
- * иконка и слово «Отпуск» уступают место адаптивным датам (`20` → `20.04` →
- * `20.04–03.05` → полный диапазон). Клик или Enter открывает окно отсутствия;
- * у записи, которую можно править, полоса тянется мышью и двигается стрелками.
+ * Полоса отсутствия на графике (#1097) поверх общей оболочки `TimelineBarFrame`:
+ * тон и значок причины, адаптивная подпись периода, пунктир для плана отпусков.
  */
 export function AbsenceBar({
   item,
@@ -82,7 +65,7 @@ export function AbsenceBar({
   today: string;
   /** Дневной масштаб: полоса частичного дня встаёт по часам. */
   scale: TimelineScale;
-  /** Режим «График отпусков»: на графике только отпуска — показываем даты вместо пальмы/слова. */
+  /** Режим «График отпусков»: на графике только отпуска — показываем даты вместо иконки. */
   vacationPlan?: boolean;
   employeeName: string;
   /** Полоса сейчас перетаскивается — показывает будущие даты. */
@@ -98,11 +81,8 @@ export function AbsenceBar({
   const periodSteps = formatAbsencePeriodSteps(absence.startDate, absence.endDate, today, absence);
   const period = periodSteps.full;
   const shortLabel = ui.absences.typesShort[absence.type];
-  // Длинные названия («Командировка», «Гособязанности») требуют больше места,
-  // чтобы не обрезаться до «Командир…» и не сталкиваться с датой (#1171).
   const longType = shortLabel.length > 7;
   const fullLabel = ui.absences.types[absence.type];
-  const draggable = Boolean(onDragStart);
   const partialInDay = scale === 'day' && Boolean(absence.startTime && absence.endTime);
   const dayClippedStart =
     partialInDay && absence.startTime ? rawHourOf(absence.startTime) < 0 : false;
@@ -114,65 +94,34 @@ export function AbsenceBar({
   const dayEnd = partialInDay && absence.endTime ? hourOf(absence.endTime) : DAY_HOURS;
   const dayWidthPct = Math.max(1.5, ((dayEnd - dayStart) / DAY_HOURS) * 100);
   const dayLeftPct = Math.min(100 - dayWidthPct, (dayStart / DAY_HOURS) * 100);
-
-  function onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
-    if (!onNudge || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
-    if (event.shiftKey && (bar.clippedEnd || bar.openEnded)) return;
-    event.preventDefault();
-    onNudge(event.shiftKey ? 'end' : 'move', event.key === 'ArrowLeft' ? -1 : 1);
-  }
+  const leftPct = partialInDay ? dayLeftPct : (bar.startIndex / dayCount) * 100;
+  const widthPct = partialInDay
+    ? dayWidthPct
+    : ((bar.endIndex - bar.startIndex + 1) / dayCount) * 100;
 
   return (
-    <button
-      type="button"
-      data-absence-bar={absence.id}
-      onClick={() => onOpen(absence.id)}
-      onKeyDown={onKeyDown}
-      onPointerDown={draggable ? (event) => onDragStart?.('move', event) : undefined}
-      aria-label={ui.absences.barLabel(employeeName, fullLabel, period)}
-      aria-keyshortcuts={
-        onNudge ? 'ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight' : undefined
-      }
+    <TimelineBarFrame
+      leftPct={leftPct}
+      widthPct={widthPct}
+      lane={lane}
+      clippedStart={clippedStart}
+      clippedEnd={clippedEnd}
+      openEnded={bar.openEnded}
+      dragging={dragging}
+      canDragStart={!bar.clippedStart}
+      canDragEnd={!bar.clippedEnd && !bar.openEnded}
+      ariaLabel={ui.absences.barLabel(employeeName, fullLabel, period)}
       title={`${fullLabel} · ${period}`}
-      style={{
-        ...(partialInDay
-          ? {
-              left: `${dayLeftPct}%`,
-              width: `${dayWidthPct}%`,
-            }
-          : {
-              left: `${(bar.startIndex / dayCount) * 100}%`,
-              width: `${((bar.endIndex - bar.startIndex + 1) / dayCount) * 100}%`,
-            }),
-        top: barTop(lane),
-        height: BAR_HEIGHT,
-        // Открытый период (болезнь без даты выхода) не обрывается обрезком:
-        // правый край тает — `min(14px, 40%)` сохраняет видимость узких полос в годе.
-        ...(bar.openEnded && !bar.clippedEnd
-          ? {
-              maskImage: 'linear-gradient(to right, #000 calc(100% - min(14px, 40%)), transparent)',
-            }
-          : {}),
-      }}
+      dataAttr={{ 'data-absence-bar': absence.id }}
       className={cn(
-        'group/bar @container absolute min-w-1 overflow-hidden border text-left text-xs transition-colors select-none',
-        'focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none',
         absenceTone(absence.type).chip,
         planned ? 'border-dashed bg-transparent' : 'hover:border-input',
-        clippedStart ? 'rounded-l-none border-l-0' : 'rounded-l-md',
-        clippedEnd || bar.openEnded ? 'rounded-r-none border-r-0' : 'rounded-r-md',
         past && !dragging && 'opacity-60',
-        draggable && (dragging ? 'cursor-grabbing' : 'cursor-grab'),
-        dragging && 'z-10 border-ring',
       )}
+      onClick={() => onOpen(absence.id)}
+      onDragStart={onDragStart}
+      onNudge={onNudge}
     >
-      {clippedStart ? (
-        <ChevronLeft
-          aria-hidden
-          className="absolute top-1/2 left-0.5 size-3 -translate-y-1/2 opacity-70 @max-[1.75rem]:hidden"
-          strokeWidth={2}
-        />
-      ) : null}
       {vacationPlan ? (
         <span
           className={cn(
@@ -230,35 +179,6 @@ export function AbsenceBar({
           </span>
         </span>
       )}
-      {/* Запись продолжается за краем окна (следующий месяц, год, до/после рабочего окна):
-          шеврон говорит «дальше», а не «тут закончилось и обрезалось». */}
-      {clippedEnd && !bar.openEnded ? (
-        <ChevronRight
-          aria-hidden
-          className="absolute top-1/2 right-0.5 size-3 -translate-y-1/2 opacity-70 @max-[1.75rem]:hidden"
-          strokeWidth={2}
-        />
-      ) : null}
-      {draggable && !bar.clippedStart ? (
-        <span
-          aria-hidden
-          className={cn(HANDLE, 'left-0')}
-          onPointerDown={(event) => {
-            event.stopPropagation();
-            onDragStart?.('start', event);
-          }}
-        />
-      ) : null}
-      {draggable && !bar.clippedEnd && !bar.openEnded ? (
-        <span
-          aria-hidden
-          className={cn(HANDLE, 'right-0')}
-          onPointerDown={(event) => {
-            event.stopPropagation();
-            onDragStart?.('end', event);
-          }}
-        />
-      ) : null}
-    </button>
+    </TimelineBarFrame>
   );
 }

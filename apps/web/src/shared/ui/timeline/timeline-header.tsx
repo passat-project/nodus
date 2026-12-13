@@ -1,21 +1,19 @@
 import { cn } from '@nodus/ui/lib/utils';
 
-import { HEADER_DAY_HEIGHT, HEADER_HEIGHT, HEADER_MONTH_HEIGHT } from '../lib/timeline-geometry.js';
-import { DAY_HOURS, DAY_HOUR_LABELS } from '../lib/timeline-hours.js';
-import type { Timeline } from '../lib/timeline-scale.js';
+import { HEADER_DAY_HEIGHT, HEADER_HEIGHT, HEADER_MONTH_HEIGHT } from './timeline-geometry.js';
+import { DAY_HOURS, DAY_HOUR_LABELS } from './timeline-hours.js';
+import type { Timeline } from './timeline-scale.js';
 
+/** Сокращённые названия дней недели (воскресенье = 0). */
 const WEEKDAY = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
 
 /**
- * Шапка шкалы графика (#1097) — строгая таблица: границы сверху и снизу,
- * вертикальные линии между ячейками, подписи по центру своей колонки.
- *
- * Нарезка по масштабу (сверка с flair HR и mtime: в квартале колонки остаются
- * ДНЯМИ, а шапка показывает месяцы и номера недель):
- * - день и неделя — дни с днём недели;
- * - месяц — числа дней;
- * - квартал — месяцы сверху, номера недель (понедельники) снизу;
- * - год — месяцы во всю высоту шапки, без пустой нижней половины.
+ * Шапка временной шкалы таймлайна (#1097, #470) — строгая таблица:
+ * границы сверху и снизу, вертикальные линии между ячейками, подписи по центру.
+ * - `day` — часы рабочего окна 08:00–20:00;
+ * - `week` — дни с сокращённым днём недели;
+ * - `month` — числа дней;
+ * - `year` — месяцы во всю высоту шапки.
  */
 export function TimelineHeader({
   timeline,
@@ -24,7 +22,7 @@ export function TimelineHeader({
 }: {
   timeline: Timeline;
   today: string;
-  /** Текущий час (0..23) — подсвечивается в шапке масштаба «День», если открыт сегодня (#1171). */
+  /** Текущий час (0..23) — подсвечивается в шапке масштаба «День», если открыт сегодня. */
   currentHour?: number | null;
 }) {
   const { scale } = timeline;

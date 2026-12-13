@@ -8,7 +8,7 @@ import {
   buildTimelineGroups,
   departmentScope,
 } from './timeline-rows.js';
-import { buildTimeline } from './timeline-scale.js';
+import { buildTimeline } from '../../../shared/ui/timeline/timeline-scale.js';
 
 const dept = (id: string, name: string, depth: number): DepartmentOption => ({
   id,

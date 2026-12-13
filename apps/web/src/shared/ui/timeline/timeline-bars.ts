@@ -1,6 +1,6 @@
 import { dayIndexOf, type Timeline } from './timeline-scale.js';
 
-/** Полоса отсутствия на шкале: индексы дней внутри окна, включительно. */
+/** Полоса на шкале: индексы дней внутри окна, включительно. */
 export interface TimelineBar {
   startIndex: number;
   endIndex: number;
@@ -13,16 +13,25 @@ export interface TimelineBar {
 
 /**
  * Часть периода, попавшая в окно шкалы; `null` — период окна не задевает.
- * Открытый период (болезнь без даты выхода) рисуется до сегодняшнего дня —
- * дальше никто не знает; если сегодня раньше начала — один день начала.
+ * Открытый период (болезнь или бессрочная выдача ресурса) рисуется до
+ * сегодняшнего дня (или до правого края, если `extendOpenToWindowEnd = true`);
+ * если сегодня раньше начала — один день начала.
  */
 export function clipBar(
   period: { startDate: string; endDate: string | null },
   timeline: Timeline,
   today: string,
+  options?: { extendOpenToWindowEnd?: boolean },
 ): TimelineBar | null {
   const openEnded = period.endDate === null;
-  const end = period.endDate ?? (today > period.startDate ? today : period.startDate);
+  const openEndAnchor = options?.extendOpenToWindowEnd
+    ? timeline.to > period.startDate
+      ? timeline.to
+      : period.startDate
+    : today > period.startDate
+      ? today
+      : period.startDate;
+  const end = period.endDate ?? openEndAnchor;
   const start = dayIndexOf(timeline, period.startDate);
   const finish = dayIndexOf(timeline, end);
   const last = timeline.dayCount - 1;
@@ -32,16 +41,16 @@ export function clipBar(
     endIndex: Math.min(last, finish),
     clippedStart: start < 0,
     // Открытый период за правым краем окна тоже «уходит дальше».
-    clippedEnd: finish > last || (openEnded && today > timeline.to),
+    clippedEnd:
+      finish > last || (openEnded && !options?.extendOpenToWindowEnd && today > timeline.to),
     openEnded,
   };
 }
 
 /**
- * Раскладка пересекающихся полос одного сотрудника по дорожкам (отпуск и
- * больничный в одни дни идут друг под другом): жадно по началу — полоса
- * занимает первую дорожку, где предыдущая уже закончилась. Возвращает номер
- * дорожки для каждой полосы (в порядке входа) и число дорожек.
+ * Раскладка пересекающихся полос одной строки по дорожкам: жадно по началу —
+ * полоса занимает первую дорожку, где предыдущая уже закончилась.
+ * Возвращает номер дорожки для каждой полосы (в порядке входа) и число дорожек.
  */
 export function assignLanes(bars: readonly Pick<TimelineBar, 'startIndex' | 'endIndex'>[]): {
   lanes: number[];

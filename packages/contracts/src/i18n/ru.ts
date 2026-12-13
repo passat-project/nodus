@@ -118,6 +118,8 @@ export const ui = {
     timeLabel: 'Время',
     timePlaceholder: 'ЧЧ:ММ',
     pickYear: 'Выбрать год',
+    /** Формат диапазона дат в шапке таймлайна (общий для отсутствий и ресурсов). */
+    weekRange: (from: string, to: string): string => `${from} – ${to}`,
     prevMonth: 'Предыдущий месяц',
     nextMonth: 'Следующий месяц',
     prevYears: 'Предыдущие годы',
