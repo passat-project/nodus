@@ -1,4 +1,4 @@
-import { Inject, Injectable, forwardRef } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
   ErrorCode,
   RESOURCE_EVENTS,
@@ -16,6 +16,7 @@ import {
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
 import { CalendarAccessService, parseResourceTypeForm } from '../calendar-access.service.js';
+import { CalendarRemindersService } from '../reminders/calendar-reminders.service.js';
 import { ResourceTypesRepository } from '../resource-types/resource-types.repository.js';
 import { ResourcesRepository } from '../resources/resources.repository.js';
 import { applyPlannedUpdates } from './booking-batch-update.helper.js';
@@ -72,6 +73,7 @@ export class ResourceBookingUpdateService {
     private readonly events: EventBus,
     @Inject(forwardRef(() => CUSTOM_FIELD_REGISTRY))
     private readonly cfRegistry: CustomFieldRegistry,
+    @Optional() private readonly reminders?: CalendarRemindersService,
   ) {}
 
   /** Редактирует одиночное бронирование или будущие/активные вхождения серии. */
@@ -268,6 +270,16 @@ export class ResourceBookingUpdateService {
         });
 
         const fresh = (await this.bookingsRepo.findById(current.id, tx))!;
+        if (this.reminders) {
+          for (const p of planned)
+            await this.reminders.syncBookingReturnReminderTx(tx, {
+              id: p.item.id,
+              holderUserId: p.item.holderUserId,
+              startsAt: p.nextStart,
+              endsAt: p.nextEnd,
+              status: p.nextStatus,
+            });
+        }
         const firstPendingPlan = planned.find((p) => p.resetDecision) ?? null;
         const approvalRequested = firstPendingPlan !== null;
         let approvalManagers: string[] | undefined;

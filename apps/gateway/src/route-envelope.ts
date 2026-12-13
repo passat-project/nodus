@@ -17,7 +17,7 @@ import {
 
 import type { MembershipStore } from './membership.ts';
 import { routeNotificationDispatchBatch } from './route-notification-batch.ts';
-import { routeResourceEvent } from './route-resource-event.ts';
+import { routeCalendarEvent, routeResourceEvent } from './route-resource-event.ts';
 import {
   emitToUserRooms as emitToUsers,
   routeTaskEvent,
@@ -269,6 +269,12 @@ export async function routeEnvelope(
   // Ресурсы (#470): строгий whitelist payload без утечки hideDetails в presence.
   if (envelope.type.startsWith('resource.')) {
     routeResourceEvent(io, envelope, payload);
+    return;
+  }
+
+  // Календарь встреч (#471 Р7): только `calendar.event_changed` (событие компании → presence, остальные → audience).
+  if (envelope.type.startsWith('calendar.')) {
+    routeCalendarEvent(io, envelope, payload);
     return;
   }
 

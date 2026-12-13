@@ -6,7 +6,10 @@ import { ROLE_MEMBERSHIP_READER } from '../../core/ports/role-membership.port.js
 import { RoleMembershipProvider } from '../../core/ports/role-membership.provider.js';
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
+import { AbsencesPortsModule } from '../absences/absences-ports.module.js';
+import { ChatMeetingPortsModule } from '../chat/ports/meeting-chat-ports.module.js';
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
+import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
 import { BookingAvailabilityService } from './bookings/booking-availability.service.js';
 import { BookingPresenterService } from './bookings/booking-presenter.service.js';
 import { ResourceBookingActionsService } from './bookings/resource-booking-actions.service.js';
@@ -16,7 +19,19 @@ import { ResourceBookingsRepository } from './bookings/resource-bookings.reposit
 import { ResourceBookingsService } from './bookings/resource-bookings.service.js';
 import { CalendarAccessService } from './calendar-access.service.js';
 import { CalendarPortsModule } from './calendar-ports.module.js';
+import { CalendarDashboardProvider } from './dashboard/calendar-dashboard.provider.js';
 import { ResourceBookingFieldDeletedHandler } from './events/resource-booking-field-deleted.handler.js';
+import { AvailabilityService } from './meetings/availability.service.js';
+import { MeetingResourcesSyncService } from './meetings/meeting-resources-sync.service.js';
+import { MeetingUpdateService } from './meetings/meeting-update.service.js';
+import { MeetingsController } from './meetings/meetings.controller.js';
+import { MeetingsQueryService } from './meetings/meetings-query.service.js';
+import { MeetingsRepository } from './meetings/meetings.repository.js';
+import { MeetingsService } from './meetings/meetings.service.js';
+import { CalendarRemindersQueue } from './reminders/calendar-reminders.queue.js';
+import { CalendarRemindersRepository } from './reminders/calendar-reminders.repository.js';
+import { CalendarRemindersService } from './reminders/calendar-reminders.service.js';
+import { CalendarRemindersWorker } from './reminders/calendar-reminders.worker.js';
 import { ResourceTypesController } from './resource-types/resource-types.controller.js';
 import { ResourceTypesService } from './resource-types/resource-types.service.js';
 import { ResourcesController } from './resources/resources.controller.js';
@@ -31,8 +46,19 @@ import { ResourcesService } from './resources/resources.service.js';
  * сегменты маршрутизатора Fastify матчились первыми.
  */
 @Module({
-  imports: [CalendarPortsModule, forwardRef(() => CustomFieldsPortsModule)],
-  controllers: [ResourceTypesController, ResourceBookingsController, ResourcesController],
+  imports: [
+    CalendarPortsModule,
+    AbsencesPortsModule,
+    TasksPortsModule,
+    ChatMeetingPortsModule,
+    forwardRef(() => CustomFieldsPortsModule),
+  ],
+  controllers: [
+    MeetingsController,
+    ResourceTypesController,
+    ResourceBookingsController,
+    ResourcesController,
+  ],
   providers: [
     RoleMembershipProvider,
     { provide: ROLE_MEMBERSHIP_READER, useExisting: RoleMembershipProvider },
@@ -51,6 +77,17 @@ import { ResourcesService } from './resources/resources.service.js';
     ResourceBookingUpdateService,
     ResourceBookingActionsService,
     ResourceBookingFieldDeletedHandler,
+    CalendarRemindersRepository,
+    CalendarRemindersService,
+    CalendarRemindersQueue,
+    CalendarRemindersWorker,
+    MeetingsRepository,
+    MeetingResourcesSyncService,
+    MeetingsQueryService,
+    AvailabilityService,
+    MeetingUpdateService,
+    MeetingsService,
+    CalendarDashboardProvider,
   ],
   exports: [CalendarPortsModule],
 })

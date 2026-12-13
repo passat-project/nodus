@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   RESOURCE_EVENTS,
@@ -12,6 +12,8 @@ import { TransactionRunner } from '../../../core/database/transaction-runner.js'
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { CalendarAccessService } from '../calendar-access.service.js';
+import { MeetingResourcesSyncService } from '../meetings/meeting-resources-sync.service.js';
+import { CalendarRemindersService } from '../reminders/calendar-reminders.service.js';
 import { ResourcesRepository } from '../resources/resources.repository.js';
 import {
   assertCanManageTargets,
@@ -36,6 +38,8 @@ export class ResourceBookingActionsService {
     private readonly presenter: BookingPresenterService,
     private readonly txRunner: TransactionRunner,
     private readonly events: EventBus,
+    @Optional() private readonly meetingResourcesSync?: MeetingResourcesSyncService,
+    @Optional() private readonly reminders?: CalendarRemindersService,
   ) {}
 
   /** Согласование или отклонение заявки (`POST /resources/bookings/:id/decide`, Р7). */
@@ -108,6 +112,16 @@ export class ResourceBookingActionsService {
         );
       }
       const fresh = (await this.bookingsRepo.findById(current.id, tx))!;
+      if (nextStatus === 'rejected') {
+        await this.reminders?.cancelForBookingsTx(tx, [current.id]);
+        if (current.eventId)
+          await this.meetingResourcesSync?.handleBookingsDetachedTx(
+            tx,
+            [current],
+            user.id,
+            body.reason ?? null,
+          );
+      }
       await this.events.emit(
         tx,
         RESOURCE_EVENTS.BOOKING_STATUS_CHANGED,
@@ -182,6 +196,7 @@ export class ResourceBookingActionsService {
         );
       }
       const fresh = (await this.bookingsRepo.findById(current.id, tx))!;
+      await this.reminders?.cancelForBookingsTx(tx, [current.id]);
       await this.events.emit(
         tx,
         RESOURCE_EVENTS.BOOKING_STATUS_CHANGED,
@@ -220,6 +235,18 @@ export class ResourceBookingActionsService {
               tx,
             )
           : [initial];
+      // При связи со встречей держим единый порядок локов `resources → calendar_events → bookings` (Р3).
+      if (preTargets.some((t) => Boolean(t.eventId))) {
+        const resIds = [
+          ...new Set(
+            preTargets.flatMap((t) => {
+              const c = activeChildOf(t);
+              return c ? [t.resourceId, c.resourceId] : [t.resourceId];
+            }),
+          ),
+        ];
+        await this.resourcesRepo.lockByIdsForUpdate(resIds, tx);
+      }
       const lockIds: string[] = [];
       for (const t of preTargets) {
         lockIds.push(t.id);
@@ -256,16 +283,21 @@ export class ResourceBookingActionsService {
       // Проверяем права на КАЖДОЕ затрагиваемое вхождение серии (при `any_in_type` ресурсы могут различаться).
       assertCanManageTargets(targets, actor, this.access, 'Нет прав на отмену брони');
 
-      const cancelledCount = await this.resourcesRepo.cancelBookingsWithChildren(
-        targets.map((t) => t.id),
-        tx,
-      );
-      if (cancelledCount === 0) {
+      const targetIds = targets.map((t) => t.id);
+      const cancelledCount = await this.resourcesRepo.cancelBookingsWithChildren(targetIds, tx);
+      if (cancelledCount === 0)
         throw new DomainException(
           ErrorCode.RESOURCE_BOOKING_INVALID_STATE,
           'Бронирование уже завершено или отменено',
         );
-      }
+      await this.reminders?.cancelForBookingsTx(tx, targetIds);
+      if (targets.some((t) => Boolean(t.eventId)))
+        await this.meetingResourcesSync?.handleBookingsDetachedTx(
+          tx,
+          targets,
+          user.id,
+          body.reason ?? null,
+        );
       const child = activeChildOf(current);
       const fresh = (await this.bookingsRepo.findById(current.id, tx))!;
       await this.events.emit(

@@ -1,6 +1,10 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 
 import {
+  CALENDAR_PRIVACY_READER,
+  type CalendarPrivacyReader,
+} from '../calendar/ports/calendar-privacy-reader.port.js';
+import {
   CHAT_MEMBERSHIP_READER,
   type ChatMembershipReader,
 } from '../chat/membership-reader.port.js';
@@ -31,6 +35,9 @@ export class WebPushPrivacyService {
     @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
     @Optional() @Inject(CHAT_MEMBERSHIP_READER) private readonly chatReader?: ChatMembershipReader,
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChatReader?: TaskChatReader,
+    @Optional()
+    @Inject(CALENDAR_PRIVACY_READER)
+    private readonly calendarPrivacyReader?: CalendarPrivacyReader,
   ) {}
 
   /** Возвращает `true`, если текст уведомления нельзя показывать открыто на экране блокировки. */
@@ -46,6 +53,9 @@ export class WebPushPrivacyService {
       }
       if (row.source_type === 'task') {
         return await this.isRestrictedTask(row.source_id);
+      }
+      if (row.source_type === 'calendar_event') {
+        return await this.isPrivateCalendarEvent(row.source_id);
       }
       if (row.conversation_id) {
         return await this.isRestrictedConversation(row.conversation_id);
@@ -87,6 +97,12 @@ export class WebPushPrivacyService {
       if (publicProjectId === null) return true;
     }
     return this.isSecretProject(projectId);
+  }
+
+  /** Проверяет приватность встречи календаря; при отсутствии порта — fail-closed (`true`). */
+  private async isPrivateCalendarEvent(eventId: string): Promise<boolean> {
+    if (!this.calendarPrivacyReader) return true;
+    return this.calendarPrivacyReader.isPrivateEvent(eventId);
   }
 
   /**

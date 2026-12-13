@@ -196,6 +196,8 @@ export function expandRecurrence(input: {
   const maxReturned = window ? RECURRENCE_MAX_WINDOW_OCCURRENCES : RECURRENCE_MAX_OCCURRENCES;
   const interval = Math.max(1, input.rule.interval ?? 1);
   const origin = toZonedParts(startDate, timeZone);
+  // Сохраняем долю секунды `startsAt`, чтобы первое вхождение серии с ненулевыми мс не отсекалось `candidateMs < startMs`.
+  const originMs = startDate.getUTCMilliseconds();
 
   const occurrences: RecurrenceOccurrence[] = [];
   let horizonClipped = false;
@@ -213,10 +215,11 @@ export function expandRecurrence(input: {
       horizonClipped = true;
       return false;
     }
-    const candidateMs = zonedPartsToUtcMs(
-      { year, month, day, hour: origin.hour, minute: origin.minute, second: origin.second },
-      timeZone,
-    );
+    const candidateMs =
+      zonedPartsToUtcMs(
+        { year, month, day, hour: origin.hour, minute: origin.minute, second: origin.second },
+        timeZone,
+      ) + originMs;
     if (candidateMs < startMs) return true;
     if (candidateMs > untilMs) {
       if (!input.rule.until || Date.parse(input.rule.until) > horizonMs) {

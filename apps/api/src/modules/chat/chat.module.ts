@@ -114,6 +114,8 @@ import { FavoriteCardMapper } from './favorites/favorite-card.mapper.js';
 import { FavoritesRepository } from './favorites/favorites.repository.js';
 import { FavoriteSourcesRepository } from './favorites/favorite-sources.repository.js';
 import { FavoritesService } from './favorites/favorites.service.js';
+import { MEETING_CHAT_PORT } from './ports/meeting-chat.port.js';
+import { MeetingChatProvider } from './ports/meeting-chat.provider.js';
 import { PollsController } from './polls/polls.controller.js';
 import { PollExportService } from './polls/poll-export.service.js';
 import { PollOptionsService } from './polls/poll-options.service.js';
@@ -333,6 +335,10 @@ import { ChatStorageUsageContributor } from './storage-usage.provider.js';
     // «Хранилище» (#1238): классификация вложений/стикеров/превью + синхронизация чатов при удалении/восстановлении.
     ChatStorageUsageContributor,
     ...STORAGE_CHAT_PROVIDERS,
+    // Общий групповой чат серии встреч календаря (#471, ADR-0012).
+    MeetingChatProvider,
+    { provide: MEETING_CHAT_PORT, useExisting: MeetingChatProvider },
   ],
+  exports: [MEETING_CHAT_PORT],
 })
 export class ChatModule {}

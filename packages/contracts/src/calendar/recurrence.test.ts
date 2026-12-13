@@ -114,4 +114,16 @@ describe('recurrence: чистый экспандер повторений (Euro
     });
     expect(badUntil.success).toBe(false);
   });
+
+  it('сохраняет миллисекунды startsAt и не отсекает первое вхождение серии', () => {
+    const res = expandRecurrence({
+      startsAt: '2026-12-20T09:15:30.482Z',
+      durationMinutes: 60,
+      rule: { frequency: 'daily', interval: 1, count: 2 },
+    });
+    expect(res.occurrences).toEqual([
+      { startsAt: '2026-12-20T09:15:30.482Z', endsAt: '2026-12-20T10:15:30.482Z' },
+      { startsAt: '2026-12-21T09:15:30.482Z', endsAt: '2026-12-21T10:15:30.482Z' },
+    ]);
+  });
 });

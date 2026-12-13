@@ -28,7 +28,7 @@
   `ownerId = 'default'`. Это позволяет медиа-виджетам Главной загружать и отдавать
   изображения даже при выключенном модуле `reports` (I10).
 
-## Провайдеры источников (`DashboardSourceRegistry`, 11 доменов)
+## Провайдеры источников (`DashboardSourceRegistry`, 12 доменов)
 
 Каждый доменный модуль-владелец регистрирует своего провайдера с instance-маркером `dashboardSourceKind`:
 
@@ -43,9 +43,10 @@
 - `kb` (`kb/dashboard/kb-dashboard.provider.ts`) — статьи Базы знаний (`kb_pages`) по статусам и разделам строго в рамках видимости пространств `KbAccessService`.
 - `registries` (`registries/dashboard/registries-dashboard.provider.ts`) — агрегации, Pivot, мини-таблицы и drill-down по строкам операционных реестров (`registry_rows`) строго в рамках видимых актёру реестров.
 - `workflows` (`workflows/dashboard/workflows-dashboard.provider.ts`) — переходы маршрутов и SLA (`transition_records`) по доступным задачам, письмам и проектам.
+- `calendar` (`calendar/dashboard/calendar-dashboard.provider.ts`) — виджет «Сегодня в календаре» (`calendar_today`): до 5 ближайших встреч (без `declined`) и срочных броней дня, счётчики непринятых приглашений и активных броней (#471).
 
 ## События и ошибки
 
 - Событие `home.dashboard_updated` (`HOME_BROADCAST_EVENTS`, без `audience`) — рассылается gateway в `presence`, клиенты обновляют кэш Главной без F5.
-- Подписчик `HomeWidgetCacheInvalidatorHandler` (`events/home-widget-cache-invalidator.handler.ts`, #1431, #1466) — мгновенно сбрасывает 10-секундный кэш BI-виджетов (`DashboardQueryEngineService`) при событиях `project.*` (`created`, `updated`, `participants_changed`, `roster_synced`), `task.*` (`updated`, `participants_changed`, `assigned`, `type_changed`, `deleted`), `correspondence.*` (`letter_updated`, `letter_participants_changed`, `letter_deleted`), `workflow.type_updated`, `directory.*` (`user_updated/deactivated/activated/deleted`, `department_updated/deleted`, `role_deleted/permissions_changed/members_changed/access_changed`), `absence.*` (`created`, `updated`, `deleted`), `report.*` (`updated`, `deleted`, `access_changed`), `kb.*` (`space_access_changed`, `space_archived`, `space_restored`) и `registry.*` (`updated`, `archived`).
+- Подписчик `HomeWidgetCacheInvalidatorHandler` (`events/home-widget-cache-invalidator.handler.ts`, #1431, #1466) — мгновенно сбрасывает 10-секундный кэш BI-виджетов (`DashboardQueryEngineService`) при событиях `project.*` (`created`, `updated`, `participants_changed`, `roster_synced`), `task.*` (`updated`, `participants_changed`, `assigned`, `type_changed`, `deleted`), `correspondence.*` (`letter_updated`, `letter_participants_changed`, `letter_deleted`), `workflow.type_updated`, `directory.*` (`user_updated/deactivated/activated/deleted`, `department_updated/deleted`, `role_deleted/permissions_changed/members_changed/access_changed`), `absence.*` (`created`, `updated`, `deleted`), `report.*` (`updated`, `deleted`, `access_changed`), `kb.*` (`space_access_changed`, `space_archived`, `space_restored`), `registry.*` (`updated`, `archived`), `calendar.*` (`event_changed`, `rsvp_changed`) и `resource.booking_*` (`created`, `updated`, `status_changed`, `cancelled`).
 - Ошибка `409 HOME_DASHBOARD_REVISION_CONFLICT` (`details.currentRevision`) — конкурентное сохранение устаревшей ревизии.
