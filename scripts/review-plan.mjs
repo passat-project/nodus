@@ -2,80 +2,25 @@ import { execFileSync } from 'node:child_process';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 
+import * as r from './lib/review-plan-rules.mjs';
+
+export { parseDiffContent, parseNumstat } from './lib/review-plan-rules.mjs';
+
 /**
  * Детерминированный диспетчер валидации Nodus (`pnpm review:plan`).
- * По `git diff` определяет уровень риска и обязательный состав параллельных
- * субагентов-валидаторов, чтобы главный агент не гадал, кого запускать.
+ * По `git diff` (список файлов + контент изменённых строк) определяет уровень риска
+ * и точный обязательный состав параллельных субагентов-валидаторов.
  */
 
-const TRIVIAL_MAX_LINES = 30;
-const TRIVIAL_MAX_FILES = 3;
-const PERF_AUTO_LINES = 100;
-const HEAVY_MIN_LINES = 500;
-const HEAVY_MIN_FILES = 20;
-const MEGA_MIN_LINES = 2000;
-const MEGA_MIN_FILES = 40;
-const MAX_SAMPLE_FILES = 5;
-
-/** Шаблоны классификации файлов и поверхностей риска для 6 валидаторов. */
-const TEST_FILE_RE =
-  /(?:^|\/)(?:__tests__|tests|mocks)\/|\.(?:test|spec)\.(?:[cm]?[jt]sx?)$|\.stories\.[jt]sx?$/;
-const GUARD_TEST_RE = /(?:rbac-inventory|feature-flag-inventory|guard)\.test\.ts$/;
-const DOCS_ONLY_RE = /^(?:docs\/|README\.md$|CHANGELOG\.md$)|\.md$/;
-const PROCESS_CANON_RE =
-  /^(?:AGENTS\.md|CONTRIBUTING\.md|docs\/process\/|\.agents\/(?:agents|skills)\/|\.zcode\/(?:agents|skills|commands)\/)/;
-const STYLE_OR_ASSET_RE = /\.(?:css|scss|svg|png|jpe?g|webp|ico|woff2?|ttf)$|^docs\/pr-assets\//;
-const UI_VISUAL_RE = /^(?:apps\/web\/src|packages\/ui\/src)\/.*\.(?:[jt]sx?|css|scss|svg)$/;
-const I18N_ONLY_RE = /^packages\/contracts\/src\/i18n\//;
-const RUNTIME_CODE_RE = /^apps\/(?:api|web|gateway|desktop)\/src\//;
-const FRONTEND_LOGIC_RE = /^apps\/(?:web|desktop)\/src\/.*\.[cm]?[jt]sx?$/;
-const ACCESS_SURFACE_RE =
-  /^apps\/gateway\/src\/|^apps\/api\/src\/core\/guards\/|^apps\/api\/src\/(?:rbac|feature-flag)-inventory\.test\.ts$|^apps\/api\/src\/.*(?:(?:\.|-)sql(?:[.-][^/]+)?|(?:middleware|tools))\.ts$|^apps\/api\/src\/modules\/[^/]+\/.*(?:controller|guard|service|handler|listener|processor|worker|provider|helper|policy|access|permission|role|visibility|audience|share).*\.ts$/;
-const APPSEC_SURFACE_RE =
-  /^pnpm-lock\.yaml$|^pnpm-workspace\.yaml$|^infra\/|(?:^|\/)Dockerfile(?:\.|$)|^docker-compose|^compose.*\.ya?ml$|^\.env\.example$|^\.github\/workflows\/|^packages\/formula-engine\/src\/|^apps\/api\/src\/core\/(?:auth|crypto|http|media|storage)\/|^apps\/api\/src\/modules\/(?:auth|files)\/|^apps\/api\/src\/.*(?:middleware|(?:\.|-)sql|csv|xlsx|excel|controller|dto|schema|link-preview|signed-url|export|upload|mail|imap|smtp|webhook|onlyoffice|gotenberg|ocr|stt|mcp).*\.ts$|^packages\/contracts\/src\/(?!i18n\/)|^apps\/web\/src\/.*(?:rich-text|markdown|sanitiz|echarts|chart|upload|media|preview|embed|formula|export|csv|xlsx).*\.[jt]sx?$/;
-const DATA_DB_SURFACE_RE =
-  /^apps\/api\/prisma\/|^apps\/api\/src\/core\/(?:database|events|redis)\/|^apps\/api\/src\/.*(?:repository|service|processor|worker|handler|cache|outbox|idempotency|audit|(?:\.|-)sql|(?:\.|-)queue|(?:\.|-)job).*\.ts$/;
-const PERF_SURFACE_RE =
-  /^apps\/gateway\/src\/|^apps\/api\/src\/core\/(?:redis|media|events|storage)\/|^apps\/api\/src\/.*(?:processor|worker|cache|stream|export|files|(?:\.|-)queue|(?:\.|-)job).*\.ts$|^apps\/web\/src\/.*(?:ws|socket|invalidation|notification-sink|echarts|chart|table|kanban|virtual|media|upload|export|lazy).*\.[jt]sx?$|^apps\/web\/package\.json$|^apps\/web\/vite\.config\./;
-
-/** Нормализует путь из вывода `git diff --numstat` (снимает кавычки и разворачивает rename-синтаксис к целевому пути). */
-function normalizeGitPath(rawPath) {
-  let clean = rawPath.trim().replaceAll('\\', '/');
-  if (clean.startsWith('"') && clean.endsWith('"')) {
-    clean = clean.slice(1, -1);
-  }
-  if (clean.includes(' => ')) {
-    clean = clean.includes('{')
-      ? clean.replace(/\{[^{}]*? => ([^{}]*?)\}/g, '$1').replaceAll('//', '/')
-      : clean.split(' => ').pop().trim();
-  }
-  return clean;
-}
-
-/** Разбирает вывод `git diff --numstat` в массив записей `{ path, additions, deletions, isBinary }`. */
-export function parseNumstat(rawOutput) {
-  if (!rawOutput || !rawOutput.trim()) return [];
-  const entries = [];
-  for (const line of rawOutput.split(/\r?\n/)) {
-    const parts = line.split('\t');
-    if (parts.length < 3) continue;
-    const [addRaw, delRaw, ...pathParts] = parts;
-    const isBinary = addRaw === '-' || delRaw === '-';
-    entries.push({
-      path: normalizeGitPath(pathParts.join('\t')),
-      additions: isBinary ? 0 : Number.parseInt(addRaw, 10) || 0,
-      deletions: isBinary ? 0 : Number.parseInt(delRaw, 10) || 0,
-      isBinary,
-    });
-  }
-  return entries;
-}
-
 /** Проверяет, является ли файл чисто тестовым (охранные inventory/guard-тесты — исключение). */
-const isTestOnlyFile = (p) => TEST_FILE_RE.test(p) && !GUARD_TEST_RE.test(p);
+const isTestOnlyFile = (p) => r.TEST_FILE_RE.test(p) && !r.GUARD_TEST_RE.test(p);
 
-/** Проверяет, относится ли файл к обычным docs вне канона процесса. */
-const isPlainDocFile = (p) => DOCS_ONLY_RE.test(p) && !PROCESS_CANON_RE.test(p);
+/** Проверяет, относится ли файл к обычным docs вне канона процесса и `docs/pr-assets/`. */
+const isPlainDocFile = (p) =>
+  r.DOCS_ONLY_RE.test(p) && !r.PROCESS_CANON_RE.test(p) && !r.PR_ASSETS_RE.test(p);
+
+/** Дедуплицирует пути с сохранением порядка первого попадания. */
+const uniquePaths = (list) => [...new Set(list)];
 
 /** Собирает затронутые API-модули и Web-фичи с признаком обновления их `README.md`. */
 function collectTouchedModules(paths) {
@@ -94,44 +39,79 @@ function collectTouchedModules(paths) {
 /** Вычисляет уровень риска ветки по числу продуктовых файлов, строк и поверхностей. */
 function computeRiskTier({ needCodeReviewer, productCount, productLines, hasSensitive }) {
   if (!needCodeReviewer) return 'docs-only';
-  if (productCount > MEGA_MIN_FILES || productLines > MEGA_MIN_LINES) return 'mega';
-  if (productCount > HEAVY_MIN_FILES || productLines > HEAVY_MIN_LINES) return 'heavy';
-  if (productCount <= TRIVIAL_MAX_FILES && productLines <= TRIVIAL_MAX_LINES && !hasSensitive) {
+  if (productCount > r.MEGA_MIN_FILES || productLines > r.MEGA_MIN_LINES) return 'mega';
+  if (productCount > r.HEAVY_MIN_FILES || productLines > r.HEAVY_MIN_LINES) return 'heavy';
+  if (productCount <= r.TRIVIAL_MAX_FILES && productLines <= r.TRIVIAL_MAX_LINES && !hasSensitive) {
     return 'trivial';
   }
   return 'standard';
 }
 
-/** Вычисляет детерминированный план валидации по списку записей диффа. */
-export function buildReviewPlan(entries) {
+/** Вычисляет детерминированный план валидации по списку записей диффа и (опционально) его контенту. */
+export function buildReviewPlan(entries, contentByFile) {
+  const hasPatch = contentByFile instanceof Map;
+  const hasMarker = (filePath, re) =>
+    (contentByFile?.get(filePath) ?? []).some((line) => re.test(line));
+
   const paths = entries.map((e) => e.path);
   const additions = entries.reduce((sum, e) => sum + e.additions, 0);
   const deletions = entries.reduce((sum, e) => sum + e.deletions, 0);
   const productEntries = entries.filter(
-    (e) => !isTestOnlyFile(e.path) && !DOCS_ONLY_RE.test(e.path) && !STYLE_OR_ASSET_RE.test(e.path),
+    (e) =>
+      !isTestOnlyFile(e.path) && !r.DOCS_ONLY_RE.test(e.path) && !r.STYLE_OR_ASSET_RE.test(e.path),
   );
+  const productPaths = productEntries.map((e) => e.path);
   const productLines = productEntries.reduce((sum, e) => sum + e.additions + e.deletions, 0);
   const runtimeLines = productEntries
-    .filter((e) => RUNTIME_CODE_RE.test(e.path))
+    .filter((e) => r.RUNTIME_CODE_RE.test(e.path))
     .reduce((sum, e) => sum + e.additions + e.deletions, 0);
 
-  const hasProcessCanon = paths.some((p) => PROCESS_CANON_RE.test(p));
+  const hasProcessCanon = paths.some((p) => r.PROCESS_CANON_RE.test(p));
+  const prAssetsHits = paths.filter((p) => r.PR_ASSETS_RE.test(p));
   const needCodeReviewer = entries.some((e) => !isPlainDocFile(e.path)) || hasProcessCanon;
-  const pick = (re) => productEntries.filter((e) => re.test(e.path)).map((e) => e.path);
 
-  const accessHits = pick(ACCESS_SURFACE_RE);
-  const appsecHits = pick(APPSEC_SURFACE_RE);
-  const dataDbHits = pick(DATA_DB_SURFACE_RE);
-  const perfDirectHits = pick(PERF_SURFACE_RE);
-  const frontendHits = productEntries
-    .filter((e) => FRONTEND_LOGIC_RE.test(e.path) && !I18N_ONLY_RE.test(e.path))
-    .map((e) => e.path);
+  const accessHits = uniquePaths(
+    productPaths.filter((p) => {
+      if (r.ACCESS_DIRECT_RE.test(p)) return true;
+      if (!r.API_MODULE_CODE_RE.test(p)) return false;
+      return hasPatch ? hasMarker(p, r.ACCESS_CONTENT_RE) : r.ACCESS_FALLBACK_RE.test(p);
+    }),
+  );
+
+  const appsecHits = uniquePaths([
+    ...prAssetsHits,
+    ...productPaths.filter((p) => {
+      if (r.APPSEC_DIRECT_RE.test(p)) return true;
+      if (!hasPatch) return false;
+      if (hasMarker(p, r.APPSEC_CONTENT_RE)) return true;
+      return r.SERVER_CODE_RE.test(p) && hasMarker(p, r.APPSEC_SERVER_FETCH_RE);
+    }),
+  ]);
+
+  const dataDbHits = uniquePaths(
+    productPaths.filter((p) => {
+      if (r.DATA_DB_DIRECT_RE.test(p)) return true;
+      if (!r.API_CODE_RE.test(p)) return false;
+      return hasPatch ? hasMarker(p, r.DATA_DB_CONTENT_RE) : r.DATA_DB_FALLBACK_RE.test(p);
+    }),
+  );
+
+  const perfHits = uniquePaths(
+    productPaths.filter((p) => {
+      if (r.PERF_DIRECT_RE.test(p)) return true;
+      return hasPatch && r.RUNTIME_CODE_RE.test(p) && hasMarker(p, r.PERF_CONTENT_RE);
+    }),
+  );
+
+  const frontendHits = productPaths.filter(
+    (p) => r.FRONTEND_LOGIC_RE.test(p) && !r.I18N_ONLY_RE.test(p),
+  );
 
   const reviewers = [];
   const skipped = [];
   const register = (name, enabled, reason, sampleFiles = []) => {
     if (enabled)
-      reviewers.push({ name, reason, sampleFiles: sampleFiles.slice(0, MAX_SAMPLE_FILES) });
+      reviewers.push({ name, reason, sampleFiles: sampleFiles.slice(0, r.MAX_SAMPLE_FILES) });
     else skipped.push({ name, reason });
   };
 
@@ -149,7 +129,7 @@ export function buildReviewPlan(entries) {
     'security-access-reviewer',
     accessHits.length > 0,
     accessHits.length > 0
-      ? `затронуты модули/гварды/gateway контроля доступа (${accessHits.length} ф.)`
+      ? `затронуты маршруты, права, гварды или видимость данных (${accessHits.length} ф.)`
       : 'поверхность контроля доступа не затронута',
     accessHits,
   );
@@ -157,7 +137,7 @@ export function buildReviewPlan(entries) {
     'security-appsec-reviewer',
     appsecHits.length > 0,
     appsecHits.length > 0
-      ? `затронута AppSec-поверхность: входы/файлы/auth/конфиги/зависимости (${appsecHits.length} ф.)`
+      ? `затронута AppSec-поверхность: raw SQL/файлы/auth/SSRF/конфиги/pr-assets (${appsecHits.length} ф.)`
       : 'AppSec-поверхность не затронута',
     appsecHits,
   );
@@ -169,16 +149,16 @@ export function buildReviewPlan(entries) {
       : 'слой БД, миграций, транзакций и воркеров не затронут',
     dataDbHits,
   );
-  const needPerf = perfDirectHits.length > 0 || runtimeLines > PERF_AUTO_LINES;
+  const needPerf = perfHits.length > 0 || runtimeLines > r.PERF_AUTO_LINES;
   register(
     'perf-reliability-reviewer',
     needPerf,
-    perfDirectHits.length > 0
-      ? `затронуты горячие пути: WS/кэши/медиа/воркеры/графики/бандл (${perfDirectHits.length} ф.)`
-      : runtimeLines > PERF_AUTO_LINES
-        ? `объём runtime-диффа ${runtimeLines} строк (> ${PERF_AUTO_LINES})`
-        : 'горячие пути не затронуты и runtime-дифф небольшой',
-    perfDirectHits,
+    perfHits.length > 0
+      ? `затронуты горячие пути или подписки/observers/стримы (${perfHits.length} ф.)`
+      : runtimeLines > r.PERF_AUTO_LINES
+        ? `крупный runtime-дифф ${runtimeLines} строк (> ${r.PERF_AUTO_LINES})`
+        : 'горячие пути и маркеры утечек не затронуты, объём runtime-диффа ниже порога',
+    perfHits,
   );
   register(
     'frontend-state-reviewer',
@@ -199,7 +179,7 @@ export function buildReviewPlan(entries) {
   const userFacingTouched = paths.some(
     (p) => !isTestOnlyFile(p) && /^apps\/(?:web\/src\/features|desktop\/src)\//.test(p),
   );
-  const uiSnapshotsRequired = paths.some((p) => !isTestOnlyFile(p) && UI_VISUAL_RE.test(p));
+  const uiSnapshotsRequired = paths.some((p) => !isTestOnlyFile(p) && r.UI_VISUAL_RE.test(p));
 
   return {
     summary: {
@@ -216,6 +196,7 @@ export function buildReviewPlan(entries) {
     skipped,
     reminders: {
       uiSnapshotsRequired,
+      prAssetsTouched: prAssetsHits.length > 0,
       guideCheckRequired: userFacingTouched && !guideUpdated,
       lockfileTouched: paths.some((p) => p === 'pnpm-lock.yaml' || p === 'pnpm-workspace.yaml'),
       touchedModules: collectTouchedModules(paths),
@@ -243,9 +224,9 @@ export function formatReviewPlanText(plan, meta) {
   if (reviewers.length === 0) {
     lines.push('  - валидация субагентами не требуется (docs-only без канона процесса)');
   } else {
-    for (const r of reviewers) {
-      const sample = r.sampleFiles.length > 0 ? ` [${r.sampleFiles.join(', ')}]` : '';
-      lines.push(`  - ${r.name} — ${r.reason}${sample}`);
+    for (const rev of reviewers) {
+      const sample = rev.sampleFiles.length > 0 ? ` [${rev.sampleFiles.join(', ')}]` : '';
+      lines.push(`  - ${rev.name} — ${rev.reason}${sample}`);
     }
   }
   if (skipped.length > 0) {
@@ -255,6 +236,11 @@ export function formatReviewPlanText(plan, meta) {
   const notes = [];
   if (reminders.uiSnapshotsRequired)
     notes.push('UI веба затронут → приложи эталонные кадры light+dark в issue.');
+  if (reminders.prAssetsTouched) {
+    notes.push(
+      'Затронуты docs/pr-assets/ → проверь, что на скриншотах только синтетические данные без реальных ФИО и фото сотрудников (репо публичный).',
+    );
+  }
   if (reminders.guideCheckRequired) {
     notes.push(
       'docs/guide/ не обновлён → проверь, изменилось ли видимое поведение (пропуск = блокер).',
@@ -296,17 +282,34 @@ function parseArgs(argv) {
   return opts;
 }
 
-/** Точка входа CLI: снимает `git diff --numstat --no-renames` и печатает детерминированный план валидации. */
+/** Точка входа CLI: снимает `numstat` и `diff -U0` и печатает точный план валидации. */
 function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const diffBase = ['-c', 'core.quotepath=false', 'diff', '--no-renames', '--numstat'];
-  const gitArgs = opts.staged
-    ? [...diffBase, '--cached']
+  const rangeArgs = opts.staged
+    ? ['--cached']
     : opts.working
-      ? [...diffBase, opts.base]
-      : [...diffBase, `${opts.base}...${opts.head}`];
-  const raw = execFileSync('git', gitArgs, { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 });
-  const plan = buildReviewPlan(parseNumstat(raw));
+      ? [opts.base]
+      : [`${opts.base}...${opts.head}`];
+  const gitOpts = { encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 };
+  const rawNumstat = execFileSync(
+    'git',
+    ['-c', 'core.quotepath=false', 'diff', '--no-renames', '--numstat', ...rangeArgs],
+    gitOpts,
+  );
+  const rawPatch = execFileSync(
+    'git',
+    [
+      '-c',
+      'core.quotepath=false',
+      'diff',
+      '--no-renames',
+      '--unified=0',
+      '--no-color',
+      ...rangeArgs,
+    ],
+    gitOpts,
+  );
+  const plan = buildReviewPlan(r.parseNumstat(rawNumstat), r.parseDiffContent(rawPatch));
   const rangeLabel = opts.staged
     ? 'staged'
     : opts.working
