@@ -1,4 +1,5 @@
 import { absencesStrings } from './ru-absences.js';
+import { calendarStrings } from './ru-calendar.js';
 import { accessStrings } from './ru-access.js';
 import { desktopStrings } from './ru-desktop.js';
 import { assistantStrings } from './ru-assistant.js';
@@ -201,6 +202,7 @@ export const ui = {
     crm: 'CRM',
     counterparties: 'Контрагенты',
     projects: 'Проекты',
+    calendar: 'Календарь',
     chat: 'Мессенджер',
     company: 'Компания',
     reports: 'Отчёты',
@@ -267,6 +269,8 @@ export const ui = {
   nodeKinds: nodeKindsStrings,
   automation: automationStrings,
   absences: absencesStrings,
+  /** Раздел «Календарь» и ресурсы компании (#470, эпик #475). */
+  calendar: calendarStrings,
   access: accessStrings,
   customFields: customFieldsStrings,
   /** Настройки портала (#558, эпик #869): файловые серверы и будущие разделы. */

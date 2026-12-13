@@ -21,6 +21,7 @@ export const formsStrings = {
       folder: 'Окно папки',
       project: 'Окно проекта',
       registry: 'Окно строки реестра',
+      resource: 'Форма бронирования',
     },
     edit: 'Редактировать окно',
     view: 'Посмотреть окно',

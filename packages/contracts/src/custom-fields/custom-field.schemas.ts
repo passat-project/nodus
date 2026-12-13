@@ -29,6 +29,7 @@ export const customFieldModuleSchema = z.enum([
   'project',
   'node',
   'registry',
+  'resource',
   'company',
   'employee',
 ]);
@@ -115,6 +116,8 @@ export const customFieldBindingsSchema = z
     nodeKindIds: z.array(z.uuid()).max(200),
     /** Реестры (#636: колонки и формы строк реестров). */
     registryIds: z.array(z.uuid()).max(200).default([]),
+    /** Типы ресурсов (#470: опциональные поля формы бронирования). */
+    resourceTypeIds: z.array(z.uuid()).max(200).default([]),
     /** Карточка сотрудника (#814) — место использования без цели: атрибут
      *  появляется у всех сотрудников, значение у каждого своё и вводится
      *  вручную. Один атрибут может стоять и здесь, и в местах-записях:
@@ -129,6 +132,7 @@ export const EMPTY_CUSTOM_FIELD_BINDINGS: CustomFieldBindings = {
   projectTypeIds: [],
   nodeKindIds: [],
   registryIds: [],
+  resourceTypeIds: [],
   employeeCard: false,
 };
 
@@ -139,16 +143,23 @@ export function isEmployeeOnlyCard(definition: {
   bindings: Pick<
     CustomFieldBindings,
     'employeeCard' | 'processTypeIds' | 'projectTypeIds' | 'nodeKindIds'
-  > & { registryIds?: readonly string[] };
+  > & { registryIds?: readonly string[]; resourceTypeIds?: readonly string[] };
 }): boolean {
-  const { employeeCard, processTypeIds, projectTypeIds, nodeKindIds, registryIds } =
-    definition.bindings;
+  const {
+    employeeCard,
+    processTypeIds,
+    projectTypeIds,
+    nodeKindIds,
+    registryIds,
+    resourceTypeIds,
+  } = definition.bindings;
   return (
     employeeCard &&
     processTypeIds.length === 0 &&
     projectTypeIds.length === 0 &&
     nodeKindIds.length === 0 &&
-    (registryIds?.length ?? 0) === 0
+    (registryIds?.length ?? 0) === 0 &&
+    (resourceTypeIds?.length ?? 0) === 0
   );
 }
 
@@ -262,6 +273,8 @@ export const customFieldUsageSchema = z.object({
     employee: z.number().int().min(0),
     /** Строки реестров (#636): значения в `registry_rows.custom_fields`. */
     registryRow: z.number().int().min(0).default(0),
+    /** Бронирования ресурсов (#470): значения в `resource_bookings.custom_fields`. */
+    resourceBooking: z.number().int().min(0).default(0),
   }),
   /** Формы, где атрибут стоит слотом: формы создания типов процессов
    *  (`task`/`letter`), формы типов проектов, формы видов папок и формы реестров.
@@ -271,7 +284,14 @@ export const customFieldUsageSchema = z.object({
   forms: z.array(
     z
       .object({
-        kind: z.enum(['task', 'letter', 'project_type', 'node_kind', 'registry_kind']),
+        kind: z.enum([
+          'task',
+          'letter',
+          'project_type',
+          'node_kind',
+          'registry_kind',
+          'resource_type',
+        ]),
         name: z.string().min(1),
         draft: z.boolean(),
       })
@@ -286,6 +306,9 @@ export const customFieldUsageSchema = z.object({
     projectTypes: z.array(z.object({ id: z.uuid(), name: z.string().min(1) }).strict()),
     nodeKinds: z.array(z.object({ id: z.uuid(), name: z.string().min(1) }).strict()),
     registries: z.array(z.object({ id: z.uuid(), name: z.string().min(1) }).strict()).default([]),
+    resourceTypes: z
+      .array(z.object({ id: z.uuid(), name: z.string().min(1) }).strict())
+      .default([]),
     /** Карточка сотрудника отмечена в «Где используется». */
     employeeCard: z.boolean(),
   }),
@@ -403,6 +426,7 @@ export const customFieldBindingKindSchema = z.enum([
   'project-type',
   'node-kind',
   'registry-kind',
+  'resource-type',
 ]);
 export type CustomFieldBindingKind = z.infer<typeof customFieldBindingKindSchema>;
 

@@ -22,6 +22,7 @@ export const mobileStrings = {
     sectionWork: 'Работа и компания',
     sectionApp: 'Приложение',
     projects: 'Проекты',
+    calendar: 'Календарь',
     kb: 'База знаний',
     employees: 'Сотрудники',
     absences: 'Отсутствия',

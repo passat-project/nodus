@@ -475,6 +475,26 @@ export const ErrorCode = {
   STORAGE_REINDEX_IN_PROGRESS: 'STORAGE_REINDEX_IN_PROGRESS',
   /** Повторное уведомление тому же сотруднику об объёме файлов чаще раза в сутки (429; #1238). */
   STORAGE_NOTIFY_RATE_LIMITED: 'STORAGE_NOTIFY_RATE_LIMITED',
+  /** Тип ресурса с таким названием уже существует (409; #470). */
+  RESOURCE_TYPE_NAME_TAKEN: 'RESOURCE_TYPE_NAME_TAKEN',
+  /** Тип ресурса используется (есть живые ресурсы, пулы или бессрочные брони; 409; #470). */
+  RESOURCE_TYPE_IN_USE: 'RESOURCE_TYPE_IN_USE',
+  /** Ресурс недоступен для бронирования (на обслуживании или в архиве; 409; #470). */
+  RESOURCE_UNAVAILABLE: 'RESOURCE_UNAVAILABLE',
+  /** Нельзя уменьшить количество единиц: в активных бронях занято больше слотов (409; #470). */
+  RESOURCE_CAPACITY_IN_USE: 'RESOURCE_CAPACITY_IN_USE',
+  /** У ресурса есть активные или будущие бронирования — подтвердите их отмену (409; #470). */
+  RESOURCE_HAS_ACTIVE_BOOKINGS: 'RESOURCE_HAS_ACTIVE_BOOKINGS',
+  /** Выбранное время ресурса (или связанного водителя) уже занято (409; #470). */
+  RESOURCE_BOOKING_CONFLICT: 'RESOURCE_BOOKING_CONFLICT',
+  /** Недопустимый переход статуса брони (например, возврат будущей или отменённой; 409; #470). */
+  RESOURCE_BOOKING_INVALID_STATE: 'RESOURCE_BOOKING_INVALID_STATE',
+  /** Связанная дочерняя бронь (водителя) управляется только через основную бронь (409; #470). */
+  RESOURCE_LINKED_BOOKING_MANAGED_BY_PARENT: 'RESOURCE_LINKED_BOOKING_MANAGED_BY_PARENT',
+  /** Для этого типа ресурсов запрещена бессрочная выдача «До возврата» (422; #470). */
+  RESOURCE_OPEN_ENDED_NOT_ALLOWED: 'RESOURCE_OPEN_ENDED_NOT_ALLOWED',
+  /** Для этого типа ресурсов запрещено указывать количество больше 1 (422; #470). */
+  RESOURCE_QUANTITY_NOT_ALLOWED: 'RESOURCE_QUANTITY_NOT_ALLOWED',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
