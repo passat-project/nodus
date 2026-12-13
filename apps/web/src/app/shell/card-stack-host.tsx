@@ -38,6 +38,13 @@ const LazyKbProjectTab = lazy(() =>
   })),
 );
 
+/** Карточка бронирования ресурса грузится ленивым чанком (#470). */
+const LazyBookingCard = lazy(() =>
+  import('../../features/calendar/components/card/booking-card.js').then((m) => ({
+    default: m.BookingCard,
+  })),
+);
+
 /**
  * Хост стека карточек сущностей (ADR-0009): читает стек из `?cards=` и
  * рендерит слайдеры ПО ПОРЯДКУ стека (DOM-порядок = z-порядок: верхняя
@@ -278,6 +285,14 @@ function CardStackEntry({
     case 'counterparty':
       return (
         <CounterpartyEntry id={cardRef.id} source={source} onClose={onClose} dormant={dormant} />
+      );
+    case 'booking':
+      // Компактная сущность без чата и вкладок открывается в центральном Dialog (`max-w-lg`),
+      // а не в полноэкранном SliderPanel (вердикт 13.12.2026, эталон — `AbsenceDialog`).
+      return (
+        <Suspense fallback={null}>
+          <LazyBookingCard bookingId={cardRef.id} open={!dormant} onClose={onClose} />
+        </Suspense>
       );
     case 'messenger':
       return <MessengerEntry id={cardRef.id} source={source} onClose={onClose} dormant={dormant} />;

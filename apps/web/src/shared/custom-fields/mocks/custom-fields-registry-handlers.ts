@@ -44,7 +44,16 @@ export const registryHandlers = [
     // Неизвестный модуль — 400, как у серверной схемы (не «весь реестр»).
     if (
       module !== null &&
-      !['company', 'task', 'letter', 'project', 'node', 'employee'].includes(module)
+      ![
+        'company',
+        'task',
+        'letter',
+        'project',
+        'node',
+        'registry',
+        'resource',
+        'employee',
+      ].includes(module)
     ) {
       return error(ErrorCode.VALIDATION_FAILED, 'Unknown module', 400);
     }
@@ -64,6 +73,10 @@ export const registryHandlers = [
             return entry.bindings.projectTypeIds.length > 0;
           case 'node':
             return entry.bindings.nodeKindIds.length > 0;
+          case 'registry':
+            return entry.bindings.registryIds.length > 0;
+          case 'resource':
+            return entry.bindings.resourceTypeIds.length > 0;
           default:
             return true;
         }
@@ -139,6 +152,7 @@ export const registryHandlers = [
           projectTypeIds: [],
           nodeKindIds: [],
           registryIds: [],
+          resourceTypeIds: [],
           employeeCard: false,
         }
       : {
@@ -146,6 +160,7 @@ export const registryHandlers = [
           projectTypeIds: body.bindings?.projectTypeIds ?? [],
           nodeKindIds: body.bindings?.nodeKindIds ?? [],
           registryIds: body.bindings?.registryIds ?? [],
+          resourceTypeIds: body.bindings?.resourceTypeIds ?? [],
           employeeCard: body.bindings?.employeeCard ?? false,
         };
     const targetError = (kind: 'process-type' | 'project-type' | 'node-kind', targetId: string) => {

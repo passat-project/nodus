@@ -311,6 +311,19 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.STORAGE_FILE_PROTECTED]: HttpStatus.CONFLICT,
   [ErrorCode.STORAGE_REINDEX_IN_PROGRESS]: HttpStatus.CONFLICT,
   [ErrorCode.STORAGE_NOTIFY_RATE_LIMITED]: HttpStatus.TOO_MANY_REQUESTS,
+  // Календарь и ресурсы компании (#470): конфликты имени/использования/занятости/
+  // перехода статуса и родительской брони — 409; запрет бессрочной выдачи
+  // и количества > 1 для типа ресурса — 422.
+  [ErrorCode.RESOURCE_TYPE_NAME_TAKEN]: HttpStatus.CONFLICT,
+  [ErrorCode.RESOURCE_TYPE_IN_USE]: HttpStatus.CONFLICT,
+  [ErrorCode.RESOURCE_UNAVAILABLE]: HttpStatus.CONFLICT,
+  [ErrorCode.RESOURCE_CAPACITY_IN_USE]: HttpStatus.CONFLICT,
+  [ErrorCode.RESOURCE_HAS_ACTIVE_BOOKINGS]: HttpStatus.CONFLICT,
+  [ErrorCode.RESOURCE_BOOKING_CONFLICT]: HttpStatus.CONFLICT,
+  [ErrorCode.RESOURCE_BOOKING_INVALID_STATE]: HttpStatus.CONFLICT,
+  [ErrorCode.RESOURCE_LINKED_BOOKING_MANAGED_BY_PARENT]: HttpStatus.CONFLICT,
+  [ErrorCode.RESOURCE_OPEN_ENDED_NOT_ALLOWED]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.RESOURCE_QUANTITY_NOT_ALLOWED]: HttpStatus.UNPROCESSABLE_ENTITY,
 };
 
 /** Код для HTTP-исключений Nest/Fastify (400 у нас — всегда валидация входа). */

@@ -6,19 +6,22 @@ import { AbsenceBadge } from '../../../shared/absences/absence-badge.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { formatAbsencePeriodSteps } from '../../../shared/absences/absence-text.js';
 import { withoutPatronymic } from '../../../shared/lib/format.js';
-import { applyDrag, type DragEdge } from '../lib/drag-math.js';
-import { clipBar } from '../lib/timeline-bars.js';
+import { applyDrag, type DragEdge } from '../../../shared/ui/timeline/drag-math.js';
+import { clipBar } from '../../../shared/ui/timeline/timeline-bars.js';
 import {
   BAR_HEIGHT,
   EMPLOYEE_COLUMN_CLASS,
   STICKY_CELL_CLASS,
   barTop,
   rowHeight,
-} from '../lib/timeline-geometry.js';
-import { DAY_SLOTS, applyTimeDrag } from '../lib/timeline-hours.js';
+} from '../../../shared/ui/timeline/timeline-geometry.js';
+import { DAY_SLOTS, applyTimeDrag } from '../../../shared/ui/timeline/timeline-hours.js';
 import type { RowBar, TimelineRow } from '../lib/timeline-rows.js';
-import type { Timeline } from '../lib/timeline-scale.js';
-import type { GesturePeriod, TimelineGesture } from '../lib/use-timeline-gestures.js';
+import type { Timeline } from '../../../shared/ui/timeline/timeline-scale.js';
+import type {
+  GesturePeriod,
+  TimelineGesture,
+} from '../../../shared/ui/timeline/use-timeline-gestures.js';
 import type { VacationDays } from '../lib/vacation-days.js';
 import { AbsenceBar, AdaptivePeriodLabel } from './absence-bar.js';
 
@@ -59,7 +62,7 @@ function previewBar(
     const bar = clipBar(period, timeline, today);
     return bar ? { ...item, absence: { ...item.absence, ...period, ...timePatch }, bar } : null;
   }
-  if (gesture?.kind !== 'bar' || gesture.absenceId !== item.absence.id) return item;
+  if (gesture?.kind !== 'bar' || gesture.itemId !== item.absence.id) return item;
   // Отпущенная полоса держит конечные даты/время: данные могут уже прийти — второй
   // раз сдвиг не применяется.
   if (gesture.unit === 'slot') {

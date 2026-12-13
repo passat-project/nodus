@@ -3,6 +3,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { ui } from '@nodus/contracts';
 
 import { AutomationPage } from '../features/automation/pages/automation-page.js';
+import { ResourceTypesTab } from '../features/calendar/components/admin/resource-types-tab.js';
 import { useIsMobile } from '../shared/lib/use-mobile.js';
 import { DesktopOnlyPlaceholder } from '../shared/ui/desktop-only-placeholder.js';
 import { useArchiveNodeKind } from '../features/projects/node-kinds/api/node-kinds-api.js';
@@ -70,6 +71,7 @@ export function AutomationRoute() {
         renderProjectTypeCreate={renderProjectTypeCreate}
         renderProcessTypeCreate={renderProcessTypeCreate}
         renderKindCreate={renderKindCreate}
+        renderResourcesTab={() => <ResourceTypesTab />}
         onArchiveProject={(id, archived) => archiveProject.mutate({ id, archived })}
         onArchiveNodeKind={(id, archived) => archiveKind.mutate({ id, archived })}
       />

@@ -5,6 +5,7 @@ import { ORG_STRUCTURE_READER } from '../../core/ports/org-structure.port.js';
 import { OrgStructureProvider } from '../../core/ports/org-structure.provider.js';
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
+import { CalendarPortsModule } from '../calendar/calendar-ports.module.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { RegistriesPortsModule } from '../registries/registries-ports.module.js';
 import { CrmPortsModule } from '../crm/crm-ports.module.js';
@@ -60,6 +61,7 @@ import { FormulaValuesService } from './formulas/formula-values.service.js';
     CrmPortsModule,
     forwardRef(() => ProjectsPortsModule),
     forwardRef(() => RegistriesPortsModule),
+    forwardRef(() => CalendarPortsModule),
     forwardRef(() => TasksPortsModule),
     forwardRef(() => CorrespondencePortsModule),
     forwardRef(() => WorkflowsPortsModule),

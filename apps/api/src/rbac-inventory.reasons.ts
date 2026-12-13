@@ -1,3 +1,4 @@
+import { CALENDAR_WITHOUT_PERMISSION } from './rbac-inventory.calendar.js';
 import { KB_WITHOUT_PERMISSION } from './rbac-inventory.kb-reasons.js';
 import { PROJECTS_WITHOUT_PERMISSION } from './rbac-inventory.projects.js';
 import { REGISTRIES_WITHOUT_PERMISSION } from './rbac-inventory.registries.js';
@@ -295,6 +296,7 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   ...REGISTRIES_WITHOUT_PERMISSION,
   ...REPORTS_WITHOUT_PERMISSION,
   ...WORKFLOWS_WITHOUT_PERMISSION,
+  ...CALENDAR_WITHOUT_PERMISSION,
 };
 
 /** Публичные маршруты (`@Public`: без аутентификации вообще) — реэкспорт по I5. */

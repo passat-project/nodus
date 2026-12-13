@@ -52,9 +52,19 @@ export class DefinitionsQueryService {
         actor,
       );
     }
-    if (module === 'project' || module === 'node' || module === 'registry') {
-      const kind =
-        module === 'project' ? 'project_type' : module === 'node' ? 'node_kind' : 'registry_kind';
+    if (
+      module === 'project' ||
+      module === 'node' ||
+      module === 'registry' ||
+      module === 'resource'
+    ) {
+      const kindMap = {
+        project: 'project_type',
+        node: 'node_kind',
+        registry: 'registry_kind',
+        resource: 'resource_type',
+      } as const;
+      const kind = kindMap[module];
       return this.mapper.toDtos(
         rows.filter((row) => row.bindings.some((b) => b.targetKind === kind)),
         undefined,

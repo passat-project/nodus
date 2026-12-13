@@ -35,6 +35,7 @@ const def = (id: string, number: number, name: string, nodeKindIds: string[] = [
       projectTypeIds: [],
       nodeKindIds,
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: false,
     },
     sortOrder: number,

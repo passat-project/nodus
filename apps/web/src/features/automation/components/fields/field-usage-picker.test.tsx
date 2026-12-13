@@ -54,12 +54,16 @@ vi.mock('../../../../shared/api/projects-list.js', () => ({
 vi.mock('../../api/automation-api.js', () => ({
   useProcessTypes: () => ({ data: fixtures.processTypes }),
 }));
+vi.mock('../../../../shared/calendar/calendar-api.js', () => ({
+  useResourceTypes: () => ({ data: [] }),
+}));
 
 const EMPTY: CustomFieldBindings = {
   processTypeIds: [],
   projectTypeIds: [],
   nodeKindIds: [],
   registryIds: [],
+  resourceTypeIds: [],
   employeeCard: false,
 };
 
@@ -136,6 +140,7 @@ describe('пикер «Где используется» (#631)', () => {
       projectTypeIds: [],
       nodeKindIds: [],
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: false,
     });
   });
@@ -180,6 +185,7 @@ describe('пикер «Где используется» (#631)', () => {
       projectTypeIds: [],
       nodeKindIds: [],
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: false,
     });
   });

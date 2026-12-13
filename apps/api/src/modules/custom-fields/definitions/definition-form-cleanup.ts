@@ -1,6 +1,7 @@
 import type { CustomFieldBindings } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { ResourceTypeReader } from '../../calendar/ports/resource-type-reader.port.js';
 import type { FieldBindingFormCleaner } from '../../projects/ports/field-binding-form-cleaner.port.js';
 import type { RegistryReader } from '../../registries/ports/registry-reader.port.js';
 import type { ProcessTypeFormCleaner } from '../../workflows/ports/process-type-form-cleaner.port.js';
@@ -19,6 +20,7 @@ export async function cleanRemovedFormSlots(
   tx: TransactionClient,
   processTypeCleaner?: ProcessTypeFormCleaner,
   registries?: RegistryReader,
+  resourceTypes?: ResourceTypeReader,
 ): Promise<void> {
   const removed = current.bindings.filter(
     (binding) =>
@@ -39,6 +41,13 @@ export async function cleanRemovedFormSlots(
     .map((b) => b.targetId);
   if (removedRegistries.length > 0 && registries) {
     await registries.removeFieldFromForms(current.id, removedRegistries, tx);
+  }
+  const nextResourceTypeIds = next.resourceTypeIds ?? [];
+  const removedResourceTypes = current.bindings
+    .filter((b) => b.targetKind === 'resource_type' && !nextResourceTypeIds.includes(b.targetId))
+    .map((b) => b.targetId);
+  if (removedResourceTypes.length > 0 && resourceTypes) {
+    await resourceTypes.removeFieldFromForms(current.id, removedResourceTypes, tx);
   }
   const removedProcessTypes = current.bindings.some(
     (b) => b.targetKind === 'process_type' && !next.processTypeIds.includes(b.targetId),

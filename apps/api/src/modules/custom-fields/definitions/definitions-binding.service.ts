@@ -29,6 +29,10 @@ import {
   REGISTRY_READER,
   type RegistryReader,
 } from '../../registries/ports/registry-reader.port.js';
+import {
+  RESOURCE_TYPE_READER,
+  type ResourceTypeReader,
+} from '../../calendar/ports/resource-type-reader.port.js';
 import { DefinitionMapper, type FieldDefinitionRow } from './definition.mapper.js';
 import { emitDefinitionChanged } from './definition-events.js';
 import {
@@ -65,6 +69,9 @@ export class DefinitionsBindingService {
     @Optional()
     @Inject(forwardRef(() => REGISTRY_READER))
     private readonly registries?: RegistryReader,
+    @Optional()
+    @Inject(forwardRef(() => RESOURCE_TYPE_READER))
+    private readonly resourceTypes?: ResourceTypeReader,
   ) {
     this.logger.setContext(DefinitionsBindingService.name);
   }
@@ -77,8 +84,10 @@ export class DefinitionsBindingService {
   ): Promise<CustomFieldDefinition> {
     const definition = await this.require(id);
     assertNotCompany(definition, kind, targetId);
+    assertCounterBindingAllowed(definition, kind, targetId);
     await assertTargetsBindable(this.catalog, this.targets, kind, [targetId], {
       registries: this.registries,
+      resourceTypes: this.resourceTypes,
     });
     return this.txRunner.run(async (tx) => {
       // Перечитываем под локом реестра (#646): конкурентное удаление между
@@ -87,12 +96,15 @@ export class DefinitionsBindingService {
       const fresh = await this.definitions.findById(id, tx);
       if (!fresh) throw DomainException.notFound('Custom field not found', { definitionId: id });
       assertNotCompany(fresh, kind, targetId);
+      assertCounterBindingAllowed(fresh, kind, targetId);
       // Повторная проверка цели ПОД локом (#646): между внешней проверкой и
       // записью цель могли удалить/архивировать — привязка-сирота или
       // FK-ошибка вместо 404/422. Лок реестра сериализует с определением,
       // а справочники мест читаются заново.
       await assertTargetsBindable(this.catalog, this.targets, kind, [targetId], {
         registries: this.registries,
+        resourceTypes: this.resourceTypes,
+        tx,
       });
       await this.definitions.bindTarget(id, bindingRowKind(kind), targetId, tx);
       return this.afterChange(tx, id, actorId);
@@ -125,6 +137,8 @@ export class DefinitionsBindingService {
         await this.processTypeCleaner.removeFieldFromCreationForms(id, actorId, tx, keep);
       } else if (rowKind === 'registry_kind') {
         await this.registries?.removeFieldFromForms(id, [targetId], tx);
+      } else if (rowKind === 'resource_type') {
+        await this.resourceTypes?.removeFieldFromForms(id, [targetId], tx);
       } else {
         await this.formCleaner.removeFieldFromForm(
           { kind: rowKind, id: targetId },
@@ -173,6 +187,21 @@ function assertNotCompany(
     throw new DomainException(
       ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
       'Company variable cannot have bindings',
+      { targetKind: kind, targetId },
+    );
+  }
+}
+
+/** Запрещает точечную привязку атрибута-счётчика к типу ресурса (#470). */
+function assertCounterBindingAllowed(
+  definition: FieldDefinitionRow,
+  kind: BindingTargetKind,
+  targetId: string,
+): void {
+  if (definition.type === 'counter' && kind === 'resource-type') {
+    throw new DomainException(
+      ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
+      'Счётчик нельзя привязать к типу ресурса',
       { targetKind: kind, targetId },
     );
   }

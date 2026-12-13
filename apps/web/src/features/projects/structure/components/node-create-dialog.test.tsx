@@ -38,6 +38,7 @@ function definition(
       projectTypeIds: [],
       nodeKindIds: [KIND_ID],
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: false,
     },
     sortOrder: 0,

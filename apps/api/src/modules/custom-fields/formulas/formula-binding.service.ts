@@ -14,6 +14,7 @@ import {
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { DefinitionMapper, type FieldDefinitionRow } from '../definitions/definition.mapper.js';
+import type { BindingRowKind } from '../definitions/binding-targets.js';
 import { emitDefinitionChanged } from '../definitions/definition-events.js';
 import { DefinitionsRepository } from '../definitions/definitions.repository.js';
 import { FORMULA_ENGINE, type FormulaEngine } from '../ports/formula-engine.port.js';
@@ -85,7 +86,7 @@ export class FormulaBindingService {
       const ast = formulas[binding.targetId] ?? null;
       await this.definitions.setBindingFormula(
         row.id,
-        binding.targetKind as 'process_type' | 'project_type' | 'node_kind',
+        binding.targetKind as BindingRowKind,
         binding.targetId,
         ast as never,
         tx,
@@ -139,7 +140,7 @@ export class FormulaBindingService {
       await this.definitions.lockRegistry(tx);
       const updated = await this.definitions.setBindingFormula(
         definitionId,
-        binding.targetKind as 'process_type' | 'project_type' | 'node_kind',
+        binding.targetKind as BindingRowKind,
         targetId,
         ast as never,
         tx,
@@ -170,6 +171,13 @@ export class FormulaBindingService {
         return 'node';
       case 'registry_kind':
         return 'registry_row';
+      case 'resource_type':
+        // Формулы мест для типов ресурсов запрещены (#470): значения задаются вручную при бронировании.
+        throw new DomainException(
+          ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
+          'Формулы мест не поддерживаются для типов ресурсов',
+          { targetId },
+        );
       case 'process_type': {
         const type = await this.catalog.typeById(targetId);
         return type?.category === 'letter' ? 'letter' : 'task';

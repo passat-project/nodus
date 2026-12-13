@@ -183,17 +183,20 @@ export function bindingsOf(
   const projectTypeIds: string[] = [];
   const nodeKindIds: string[] = [];
   const registryIds: string[] = [];
+  const resourceTypeIds: string[] = [];
   for (const binding of row.bindings) {
     if (binding.targetKind === 'process_type') processTypeIds.push(binding.targetId);
     else if (binding.targetKind === 'project_type') projectTypeIds.push(binding.targetId);
     else if (binding.targetKind === 'node_kind') nodeKindIds.push(binding.targetId);
     else if (binding.targetKind === 'registry_kind') registryIds.push(binding.targetId);
+    else if (binding.targetKind === 'resource_type') resourceTypeIds.push(binding.targetId);
   }
   return {
     processTypeIds: processTypeIds.sort(),
     projectTypeIds: projectTypeIds.sort(),
     nodeKindIds: nodeKindIds.sort(),
     registryIds: registryIds.sort(),
+    resourceTypeIds: resourceTypeIds.sort(),
     employeeCard: row.employeeCard,
   };
 }

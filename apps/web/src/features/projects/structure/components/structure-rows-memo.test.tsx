@@ -62,6 +62,7 @@ const NODE_ATTRIBUTE: CustomFieldDefinition = {
     projectTypeIds: [],
     nodeKindIds: [NODE_KIND],
     registryIds: [],
+    resourceTypeIds: [],
     employeeCard: false,
   },
   sortOrder: 0,

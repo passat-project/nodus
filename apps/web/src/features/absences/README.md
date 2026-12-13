@@ -54,16 +54,16 @@
 
 ## Слои и файлы
 
-| Что                                                       | Где                                                                             |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| Контракты (каталог причин, схемы, период, права, события) | `packages/contracts/src/absences/`                                              |
-| API (`/absences`: окно, `current`, `scope`, CRUD)         | `apps/api/src/modules/absences/`                                                |
-| Общий слой статуса и значков                              | `apps/web/src/shared/absences/`                                                 |
-| Моки домена `absences` (демо-мир)                         | `shared/mocks/absences-mock-model.ts`, `api/mocks/`                             |
-| Экран                                                     | `pages/absences-page.tsx` → `lib/use-absence-board.ts` (данные) + `components/` |
-| Геометрия шкалы, полос, строк                             | `lib/timeline-scale.ts`, `timeline-bars.ts`, `timeline-rows.ts`                 |
-| Жесты (перенос, срок, протяжка)                           | `lib/use-timeline-gestures.ts`, `drag-math.ts`                                  |
-| Форма окна                                                | `lib/absence-form.ts` + `components/absence-form-*.tsx`                         |
+| Что                                                       | Где                                                                                                                                   |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Контракты (каталог причин, схемы, период, права, события) | `packages/contracts/src/absences/`                                                                                                    |
+| API (`/absences`: окно, `current`, `scope`, CRUD)         | `apps/api/src/modules/absences/`                                                                                                      |
+| Общий слой статуса и значков                              | `apps/web/src/shared/absences/`                                                                                                       |
+| Моки домена `absences` (демо-мир)                         | `shared/mocks/absences-mock-model.ts`, `api/mocks/`                                                                                   |
+| Экран                                                     | `pages/absences-page.tsx` → `lib/use-absence-board.ts` (данные) + `components/`                                                       |
+| Геометрия шкалы, полос, строк                             | `shared/ui/timeline/` (`timeline-scale.ts`, `timeline-bars.ts`, `timeline-hours.ts`, `timeline-geometry.ts`) + `lib/timeline-rows.ts` |
+| Жесты (перенос, срок, протяжка)                           | `shared/ui/timeline/` (`use-timeline-gestures.ts`, `drag-math.ts`)                                                                    |
+| Форма окна                                                | `lib/absence-form.ts` + `components/absence-form-*.tsx`                                                                               |
 
 Данные экрана собирает `useAbsenceBoard`: сотрудники и подразделения, записи
 окна шкалы, область ведения зрителя (`/absences/scope`), фильтры, готовые

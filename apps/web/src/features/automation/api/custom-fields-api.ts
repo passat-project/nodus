@@ -170,7 +170,9 @@ function bindingListOf(definition: CustomFieldDefinition, kind: CustomFieldBindi
       ? bindings.projectTypeIds
       : kind === 'registry-kind'
         ? bindings.registryIds
-        : bindings.nodeKindIds;
+        : kind === 'resource-type'
+          ? bindings.resourceTypeIds
+          : bindings.nodeKindIds;
 }
 
 function withBindingList(
@@ -186,6 +188,7 @@ function withBindingList(
       projectTypeIds: kind === 'project-type' ? list : bindings.projectTypeIds,
       nodeKindIds: kind === 'node-kind' ? list : bindings.nodeKindIds,
       registryIds: kind === 'registry-kind' ? list : bindings.registryIds,
+      resourceTypeIds: kind === 'resource-type' ? list : bindings.resourceTypeIds,
       employeeCard: bindings.employeeCard,
     },
   };

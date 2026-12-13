@@ -21,6 +21,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 
 import { PrismaClient } from '../src/generated/prisma/client.js';
 import { GRANTED_ADMIN_PERMISSIONS } from './all-permissions.js';
+import { seedCalendarResources } from './seed-calendar.js';
 import { seedNewsChannelAndDemoProject } from './seed-demo-project.js';
 import { seedFormulaWorld } from './seed-formulas.js';
 import { seedKb } from './seed-kb.js';
@@ -308,7 +309,15 @@ async function main(): Promise<void> {
   // ADR-0020), здесь — только флаг. Веб ходит в моки, пока домен tasks в
   // VITE_API_MOCK (#311 переключает).
   // Флаги модулей портала (свежая установка; на проде доезжают миграциями).
-  for (const key of ['tasks', 'crm', 'absences', 'correspondence', 'projects', 'reports']) {
+  for (const key of [
+    'tasks',
+    'crm',
+    'absences',
+    'correspondence',
+    'projects',
+    'reports',
+    'calendar',
+  ]) {
     await prisma.featureFlag.upsert({
       where: { key },
       update: {},
@@ -332,6 +341,9 @@ async function main(): Promise<void> {
 
   // Стартовая корпоративная БЗ «Руководство по Nodus» и проектная БЗ (#1208).
   await seedKb(prisma);
+
+  // Демо-ресурсы компании для модуля «Календарь → Ресурсы» (#470).
+  await seedCalendarResources(prisma, admin.id, head.id);
 
   const users = await prisma.user.count();
   const departments = await prisma.department.count();

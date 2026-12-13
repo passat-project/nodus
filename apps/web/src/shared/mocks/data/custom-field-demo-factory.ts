@@ -45,6 +45,7 @@ export function definition(
       projectTypeIds: bindings.projectTypeIds ?? [],
       nodeKindIds: bindings.nodeKindIds ?? [],
       registryIds: bindings.registryIds ?? [],
+      resourceTypeIds: bindings.resourceTypeIds ?? [],
       employeeCard: bindings.employeeCard ?? false,
     },
     sortOrder: 0,

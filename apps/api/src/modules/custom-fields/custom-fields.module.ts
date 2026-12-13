@@ -1,9 +1,10 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 
 import { ORG_STRUCTURE_READER } from '../../core/ports/org-structure.port.js';
 import { OrgStructureProvider } from '../../core/ports/org-structure.provider.js';
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
+import { CalendarPortsModule } from '../calendar/calendar-ports.module.js';
 import { DirectoryPortsModule } from '../directory/directory-ports.module.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { RegistriesPortsModule } from '../registries/registries-ports.module.js';
@@ -46,6 +47,7 @@ import { CustomFieldValueValidator } from './values/value-validator.js';
     WorkflowsPortsModule,
     ProjectsPortsModule,
     RegistriesPortsModule,
+    forwardRef(() => CalendarPortsModule),
     CustomFieldsPortsModule,
     DirectoryPortsModule,
   ],

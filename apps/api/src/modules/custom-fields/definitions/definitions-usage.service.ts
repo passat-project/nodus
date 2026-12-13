@@ -26,6 +26,10 @@ import {
   type RegistryReader,
 } from '../../registries/ports/registry-reader.port.js';
 import {
+  RESOURCE_TYPE_READER,
+  type ResourceTypeReader,
+} from '../../calendar/ports/resource-type-reader.port.js';
+import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
@@ -57,6 +61,7 @@ export class DefinitionsUsageService {
     @Inject(FIELD_BINDING_TARGET_READER) private readonly targets: FieldBindingTargetReader,
     private readonly formulaCells: FormulaCellsRepository,
     @Optional() @Inject(REGISTRY_READER) private readonly registries?: RegistryReader,
+    @Optional() @Inject(RESOURCE_TYPE_READER) private readonly resourceTypes?: ResourceTypeReader,
   ) {}
 
   async usage(definition: FieldDefinitionRow): Promise<CustomFieldUsage> {
@@ -68,14 +73,17 @@ export class DefinitionsUsageService {
       projectCount,
       nodeCount,
       registryRowCount,
+      resourceBookingCount,
       processForms,
       projectForms,
       registryForms,
+      resourceForms,
       workflows,
       processTypes,
       projectTypes,
       nodeKinds,
       registryRefs,
+      resourceTypeRefs,
       ownCells,
       typeDefaults,
       windowSlots,
@@ -86,15 +94,24 @@ export class DefinitionsUsageService {
       this.projectUsage.countValues('project', definition.id),
       this.projectUsage.countValues('node', definition.id),
       this.registries ? this.registries.countRowsWithField(definition.id) : Promise.resolve(0),
+      this.resourceTypes
+        ? this.resourceTypes.countBookingsWithField(definition.id)
+        : Promise.resolve(0),
       this.workflows.creationFormsUsingField(definition.id),
       this.projectUsage.formsUsingField(definition.id),
       this.registries ? this.registries.listFormsUsingField(definition.id) : Promise.resolve([]),
+      this.resourceTypes
+        ? this.resourceTypes.listFormsUsingField(definition.id)
+        : Promise.resolve([]),
       this.workflows.workflowsUsingField(definition.id),
       this.catalog.typeRefs(bindings.processTypeIds),
       this.targets.projectTypes(),
       this.targets.nodeKinds(),
       this.registries && bindings.registryIds.length > 0
         ? this.registries.listRefs(bindings.registryIds)
+        : Promise.resolve([]),
+      this.resourceTypes && bindings.resourceTypeIds.length > 0
+        ? this.resourceTypes.listRefs(bindings.resourceTypeIds)
         : Promise.resolve([]),
       this.formulaCells.countByFieldId(definition.id),
       this.formulaCells.countTypeDefaults(definition.id),
@@ -116,12 +133,18 @@ export class DefinitionsUsageService {
         node: nodeCount,
         employee: 0,
         registryRow: registryRowCount,
+        resourceBooking: resourceBookingCount,
       },
       forms: [
         ...processForms,
         ...projectForms,
         ...registryForms.map((f) => ({
           kind: 'registry_kind' as const,
+          name: f.name,
+          draft: false,
+        })),
+        ...resourceForms.map((f) => ({
+          kind: 'resource_type' as const,
           name: f.name,
           draft: false,
         })),
@@ -132,6 +155,7 @@ export class DefinitionsUsageService {
         projectTypes: nameById(projectTypes, bindings.projectTypeIds),
         nodeKinds: nameById(nodeKinds, bindings.nodeKindIds),
         registries: nameById(registryRefs, bindings.registryIds),
+        resourceTypes: nameById(resourceTypeRefs, bindings.resourceTypeIds),
         employeeCard: bindings.employeeCard,
       },
       companyValue: definition.companyValue !== null,

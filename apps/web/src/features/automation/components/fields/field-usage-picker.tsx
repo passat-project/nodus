@@ -11,6 +11,8 @@ import { cn } from '@nodus/ui/lib/utils';
 import { useNodeKinds } from '../../../../shared/api/node-kinds.js';
 import { useProjectTypes } from '../../../../shared/api/projects-list.js';
 import { useRegistries } from '../../../../shared/registries/api/registries-api.js';
+import { useResourceTypes } from '../../../../shared/calendar/calendar-api.js';
+import { calendarAvailable } from '../../../../shared/api/calendar-available.js';
 import { useProcessTypes } from '../../api/automation-api.js';
 import { BindingFormulaDialog } from './binding-formula-dialog.js';
 import { Group, Mark, type DescribeTarget, type Target } from './field-usage-group.js';
@@ -72,6 +74,10 @@ export function FieldUsagePicker({
   const { data: projectTypes } = useProjectTypes(true);
   const { data: nodeKinds } = useNodeKinds();
   const { data: registries } = useRegistries({ includeArchived: true });
+  const { data: resourceTypes } = useResourceTypes({
+    includeArchived: true,
+    enabled: calendarAvailable(),
+  });
 
   const label = (name: string, archived: boolean) =>
     archived ? `${name} (${ui.customFields.bind.archived})` : name;
@@ -99,6 +105,9 @@ export function FieldUsagePicker({
   const registryTargets: Target[] = (registries ?? [])
     .filter((reg) => reg.archivedAt === null || bindings.registryIds.includes(reg.id))
     .map((reg) => ({ id: reg.id, name: label(reg.name, reg.archivedAt !== null) }));
+  const resourceTypeTargets: Target[] = (resourceTypes ?? [])
+    .filter((type) => type.archivedAt === null || bindings.resourceTypeIds.includes(type.id))
+    .map((type) => ({ id: type.id, name: label(type.name, type.archivedAt !== null) }));
 
   const toggleList = (current: string[], all: readonly Target[]): string[] => {
     const set = new Set(current);
@@ -115,11 +124,12 @@ export function FieldUsagePicker({
     current.includes(id) ? current.filter((x) => x !== id) : [...current, id];
 
   const groups: Array<{
-    key: FormulaHostKind;
+    key: FormulaHostKind | 'resource_type';
     label: string;
     targets: readonly Target[];
     selected: string[];
-    list: 'processTypeIds' | 'projectTypeIds' | 'nodeKindIds' | 'registryIds';
+    list: 'processTypeIds' | 'projectTypeIds' | 'nodeKindIds' | 'registryIds' | 'resourceTypeIds';
+    formulasAllowed: boolean;
   }> = [
     {
       key: 'task',
@@ -127,6 +137,7 @@ export function FieldUsagePicker({
       targets: taskTypes,
       selected: bindings.processTypeIds.filter((id) => taskTypes.some((t) => t.id === id)),
       list: 'processTypeIds',
+      formulasAllowed: true,
     },
     {
       key: 'letter',
@@ -134,6 +145,7 @@ export function FieldUsagePicker({
       targets: letterTypes,
       selected: bindings.processTypeIds.filter((id) => letterTypes.some((t) => t.id === id)),
       list: 'processTypeIds',
+      formulasAllowed: true,
     },
     {
       key: 'project',
@@ -141,6 +153,7 @@ export function FieldUsagePicker({
       targets: types,
       selected: bindings.projectTypeIds,
       list: 'projectTypeIds',
+      formulasAllowed: true,
     },
     {
       key: 'node',
@@ -148,6 +161,7 @@ export function FieldUsagePicker({
       targets: kinds,
       selected: bindings.nodeKindIds,
       list: 'nodeKindIds',
+      formulasAllowed: true,
     },
     {
       key: 'registry_row',
@@ -155,9 +169,24 @@ export function FieldUsagePicker({
       targets: registryTargets,
       selected: bindings.registryIds,
       list: 'registryIds',
+      formulasAllowed: true,
     },
+    ...(calendarAvailable()
+      ? [
+          {
+            key: 'resource_type' as const,
+            label: ui.customFields.bind.groupResourceTypes,
+            targets: resourceTypeTargets,
+            selected: bindings.resourceTypeIds,
+            list: 'resourceTypeIds' as const,
+            formulasAllowed: false,
+          },
+        ]
+      : []),
   ];
-  const shown = onlyGroups ? groups.filter((group) => onlyGroups.includes(group.key)) : groups;
+  const shown = onlyGroups
+    ? groups.filter((group) => group.key !== 'resource_type' && onlyGroups.includes(group.key))
+    : groups;
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -182,17 +211,19 @@ export function FieldUsagePicker({
               onChange({ ...bindings, [group.list]: toggleOne(bindings[group.list], id) })
             }
             disabled={disabled}
-            allowFormulas={allowFormulas}
-            onEditFormula={(target) =>
-              setFormulaTarget({ target, hostKind: group.key as FormulaHostKind })
-            }
+            allowFormulas={allowFormulas && group.formulasAllowed}
+            onEditFormula={(target) => {
+              if (group.key !== 'resource_type') {
+                setFormulaTarget({ target, hostKind: group.key });
+              }
+            }}
             describe={
-              describeTarget
+              describeTarget && group.key !== 'resource_type'
                 ? (targetId, on) => describeTarget(group.key as FormulaHostKind, targetId, on)
                 : undefined
             }
             action={
-              targetAction
+              targetAction && group.key !== 'resource_type'
                 ? (targetId) => targetAction(group.key as FormulaHostKind, targetId)
                 : undefined
             }

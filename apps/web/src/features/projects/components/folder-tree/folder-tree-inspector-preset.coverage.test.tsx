@@ -115,6 +115,7 @@ function makeDef(
       projectTypeIds: [],
       nodeKindIds: boundKinds,
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: false,
     },
     sortOrder: 0,

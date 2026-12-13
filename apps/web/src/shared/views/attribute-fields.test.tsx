@@ -25,6 +25,15 @@ const PROJECT_TYPE = '41000000-0000-4000-8000-000000000001';
 const NODE_KIND = '44000000-0000-4000-8000-000000000001';
 const FIELD = '55000000-0000-4000-8000-000000000001';
 
+const EMPTY_BINDINGS = {
+  processTypeIds: [] as string[],
+  projectTypeIds: [] as string[],
+  nodeKindIds: [] as string[],
+  registryIds: [] as string[],
+  resourceTypeIds: [] as string[],
+  employeeCard: false,
+};
+
 function definition(
   extra: Partial<CustomFieldDefinition> = {},
   type: CustomFieldType = 'text',
@@ -42,13 +51,7 @@ function definition(
     reportIndexed: false,
     isCompany: false,
     companyValue: null,
-    bindings: {
-      processTypeIds: [],
-      projectTypeIds: [],
-      nodeKindIds: [],
-      registryIds: [],
-      employeeCard: false,
-    },
+    bindings: { ...EMPTY_BINDINGS },
     sortOrder: 0,
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
@@ -57,26 +60,14 @@ function definition(
 }
 
 const taskAttribute = definition({
-  bindings: {
-    processTypeIds: [TASK_TYPE],
-    projectTypeIds: [],
-    nodeKindIds: [],
-    registryIds: [],
-    employeeCard: false,
-  },
+  bindings: { ...EMPTY_BINDINGS, processTypeIds: [TASK_TYPE] },
   processCategories: ['task'],
 });
 const letterAttribute = definition(
   {
     id: '55000000-0000-4000-8000-000000000002',
     name: 'Шифр объекта',
-    bindings: {
-      processTypeIds: [LETTER_TYPE],
-      projectTypeIds: [],
-      nodeKindIds: [],
-      registryIds: [],
-      employeeCard: false,
-    },
+    bindings: { ...EMPTY_BINDINGS, processTypeIds: [LETTER_TYPE] },
     processCategories: ['letter'],
   },
   'text',
@@ -84,24 +75,12 @@ const letterAttribute = definition(
 const nodeAttribute = definition({
   id: '55000000-0000-4000-8000-000000000003',
   name: 'Код',
-  bindings: {
-    processTypeIds: [],
-    projectTypeIds: [],
-    nodeKindIds: [NODE_KIND],
-    registryIds: [],
-    employeeCard: false,
-  },
+  bindings: { ...EMPTY_BINDINGS, nodeKindIds: [NODE_KIND] },
 });
 const projectAttribute = definition({
   id: '55000000-0000-4000-8000-000000000004',
   name: 'Шифр',
-  bindings: {
-    processTypeIds: [],
-    projectTypeIds: [PROJECT_TYPE],
-    nodeKindIds: [],
-    registryIds: [],
-    employeeCard: false,
-  },
+  bindings: { ...EMPTY_BINDINGS, projectTypeIds: [PROJECT_TYPE] },
 });
 const companyVariable = definition({
   id: '55000000-0000-4000-8000-000000000005',
@@ -160,6 +139,7 @@ describe('attributeFieldDefs: какие атрибуты становятся �
         projectTypeIds: [],
         nodeKindIds: [],
         registryIds: [],
+        resourceTypeIds: [],
         employeeCard: false,
       },
     });

@@ -52,7 +52,10 @@ export interface SearchableCustomAttrsResult {
  * сотрудников действуют на всех сразу и привязок не имеют. id у него нет.
  */
 export type RegistryTarget =
-  | { kind: 'process_type' | 'project_type' | 'node_kind' | 'registry_kind'; id: string }
+  | {
+      kind: 'process_type' | 'project_type' | 'node_kind' | 'registry_kind' | 'resource_type';
+      id: string;
+    }
   | { kind: 'employee' };
 
 /** Записываемое место (слоты форм бывают только у типов/видов). */

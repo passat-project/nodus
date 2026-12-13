@@ -36,6 +36,7 @@ const DEFINITION: CustomFieldDefinition = {
     projectTypeIds: [],
     nodeKindIds: [],
     registryIds: [],
+    resourceTypeIds: [],
     employeeCard: true,
   },
   requiredOnInvite: true,

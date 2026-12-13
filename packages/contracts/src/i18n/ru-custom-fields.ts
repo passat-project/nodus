@@ -81,6 +81,7 @@ export const customFieldsStrings = {
     project: 'Проекты',
     node: 'Папки',
     registry: 'Реестры',
+    resource: 'Ресурсы',
     company: 'Глобальные',
     employee: 'Сотрудники',
   },
@@ -91,6 +92,7 @@ export const customFieldsStrings = {
     project: 'Проекты',
     node: 'Папки',
     registry: 'Реестры',
+    resource: 'Ресурсы',
     employee: 'Сотрудники',
   },
   /** Блок «Атрибуты» карточки сущности. */
@@ -245,6 +247,7 @@ export const customFieldsStrings = {
       project_type: 'Проекты',
       node_kind: 'Папки',
       registry_kind: 'Реестры',
+      resource_type: 'Ресурсы',
     },
     /** Пометка непубликуемого черновика формы создания (Review Focus §9). */
     draft: 'черновик',
@@ -262,6 +265,7 @@ export const customFieldsStrings = {
       counterparty: ['контрагент', 'контрагента', 'контрагентов'],
       employee: ['сотрудник', 'сотрудника', 'сотрудников'],
       registryRow: ['строка реестра', 'строки реестра', 'строк реестра'],
+      resourceBooking: ['бронь ресурса', 'брони ресурса', 'броней ресурса'],
     },
     valuesNone: 'Значений нет',
     workflowsNone: 'В маршрутах не используется',
@@ -336,6 +340,7 @@ export const customFieldsStrings = {
     groupLetterTypes: 'Письма',
     groupProjectTypes: 'Проекты',
     groupNodeKinds: 'Папки',
+    groupResourceTypes: 'Ресурсы',
     /** Карточка сотрудника (#814): место использования без раскрытия. */
     employeeCard: 'Карточка сотрудника',
     /** Счётчик в карточке сотрудника недоступен (#814). */

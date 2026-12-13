@@ -42,6 +42,7 @@ function definition(extra: Partial<CustomFieldDefinition> = {}): CustomFieldDefi
       projectTypeIds: [],
       nodeKindIds: [],
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: false,
     },
     sortOrder: 0,
@@ -70,7 +71,16 @@ function hook<T>(qc: QueryClient, fn: () => T) {
 }
 
 const usage: CustomFieldUsage = {
-  values: { task: 3, letter: 0, counterparty: 0, project: 1, node: 0, employee: 0, registryRow: 0 },
+  values: {
+    task: 3,
+    letter: 0,
+    counterparty: 0,
+    project: 1,
+    node: 0,
+    employee: 0,
+    registryRow: 0,
+    resourceBooking: 0,
+  },
   forms: [{ kind: 'task', name: 'Стандартный', draft: false }],
   workflows: [],
   bindings: {
@@ -78,6 +88,7 @@ const usage: CustomFieldUsage = {
     projectTypes: [],
     nodeKinds: [],
     registries: [],
+    resourceTypes: [],
     employeeCard: false,
   },
   companyValue: false,

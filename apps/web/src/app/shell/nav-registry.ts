@@ -15,10 +15,12 @@ import { resolveLettersTab } from '../../features/correspondence/lib/letters-tab
 import { employeesTabSearch } from '../../features/directory/lib/employees-tab.js';
 import { absencesAvailable } from '../../shared/api/absences-available.js';
 import { assistantAvailable } from '../../shared/api/assistant-available.js';
+import { calendarAvailable } from '../../shared/api/calendar-available.js';
 import { kbAvailable } from '../../shared/api/kb-available.js';
 import { isModuleEnabledFor } from '../../shared/api/module-available.js';
 import { registriesAvailable } from '../../shared/api/registries-available.js';
 import {
+  CALENDAR_NAV_MODULE,
   REPORTS_NAV_MODULE,
   accessTab,
   companyTab,
@@ -137,6 +139,7 @@ export const NAV_MODULES: NavModuleDef[] = [
     enabled: (modules) => isModuleEnabledFor('projects', 'projects', modules),
     tabs: [{ id: 'list', label: ui.tasks.viewList, search: {}, isActive: () => true }],
   },
+  CALENDAR_NAV_MODULE,
   {
     id: 'chat',
     page: 'chat',
@@ -256,6 +259,14 @@ export const NAV_MODULES: NavModuleDef[] = [
         enabled: registriesAvailable,
         isActive: (s) => s.get('tab') === 'registries',
       },
+      {
+        id: 'resources',
+        label: ui.automation.tabResources,
+        search: { tab: 'resources' },
+        enabled: calendarAvailable,
+        permission: Permission.WORKFLOW_MANAGE,
+        isActive: (s) => s.get('tab') === 'resources',
+      },
       ...accessTab('automation'),
     ],
   },
@@ -266,9 +277,7 @@ export const NAV_MODULES: NavModuleDef[] = [
     label: ui.nav.settings,
     icon: SlidersHorizontal,
     exact: true,
-    // Техническая страница «Настройки портала» (#558, эпик #869): входа в
-    // рейке нет (её открывает меню «Настройки»), но разделы — такие же
-    // вкладки топбара, как у модулей: «Файловые серверы» и «Права доступа».
+    // Техническая страница «Настройки портала» (#558, #869): вне рейки, вкладки в топбаре.
     rail: false,
     tabs: [
       {
@@ -279,7 +288,6 @@ export const NAV_MODULES: NavModuleDef[] = [
         isActive: (s) => (s.get('tab') ?? 'file-servers') === 'file-servers',
       },
       {
-        // «Хранилище» (#1238): диск сервера, SILO, БД, корзина 30 дн. и очистка.
         id: 'storage',
         label: ui.portalSettings.sections.storage,
         search: { tab: 'storage' },
@@ -287,8 +295,6 @@ export const NAV_MODULES: NavModuleDef[] = [
         isActive: (s) => s.get('tab') === 'storage',
       },
       {
-        // ИИ-агент (#894): провайдеры моделей, ключи, дефолт и правила.
-        // Флаг модуля (I10) скрывает вкладку, когда ассистент выключен.
         id: 'ai',
         label: ui.portalSettings.sections.ai,
         search: { tab: 'ai' },

@@ -34,6 +34,7 @@ function field(id: string, name: string, requiredOnInvite: boolean): CustomField
       projectTypeIds: [],
       nodeKindIds: [],
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: true,
     },
     requiredOnInvite,

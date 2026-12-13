@@ -1,6 +1,7 @@
 import {
   BookOpen,
   BriefcaseBusiness,
+  CalendarDays,
   CalendarOff,
   ChevronRight,
   CircleHelp,
@@ -19,6 +20,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { LATEST_RELEASE } from '../../features/whats-new/model/releases.js';
 import { isUnseen, useWhatsNewStore } from '../../features/whats-new/model/whats-new-store.js';
 import { absencesAvailable } from '../../shared/api/absences-available.js';
+import { calendarAvailable } from '../../shared/api/calendar-available.js';
 import { kbAvailable } from '../../shared/api/kb-available.js';
 import { useModuleEnabled } from '../../shared/api/module-available.js';
 import { useAuthStore } from '../../shared/auth-store.js';
@@ -48,6 +50,7 @@ export function MobileMenuPage() {
   const crmEnabled = useModuleEnabled('crm', 'crm');
   const kbEnabled = kbAvailable();
   const absencesEnabled = absencesAvailable();
+  const calendarEnabled = calendarAvailable();
 
   const latestWhatsNew = LATEST_RELEASE;
   const unseenWhatsNew = useWhatsNewStore((s) =>
@@ -82,6 +85,14 @@ export function MobileMenuPage() {
   };
 
   const workItems = [
+    calendarEnabled
+      ? {
+          id: 'calendar',
+          icon: CalendarDays,
+          label: ui.mobile.menu.calendar,
+          onClick: () => goTo('/calendar', {}),
+        }
+      : null,
     kbEnabled
       ? {
           id: 'kb',

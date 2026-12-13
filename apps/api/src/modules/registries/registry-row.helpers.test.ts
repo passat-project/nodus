@@ -38,6 +38,7 @@ function def(
       projectTypeIds: [],
       nodeKindIds: [],
       registryIds: [REG_ID],
+      resourceTypeIds: [],
       employeeCard: false,
     },
     sortOrder: 0,

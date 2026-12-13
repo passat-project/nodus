@@ -17,7 +17,7 @@ import type { DepartmentOption } from '../../../shared/api/departments-list.js';
 import { AbsencesDepartmentMenu } from './absences-department-menu.js';
 import { ABSENCE_FILTER_PRESETS } from '../lib/absence-filter-fields.js';
 import type { AbsenceSubject } from '../lib/timeline-rows.js';
-import type { TimelineScale } from '../lib/timeline-scale.js';
+import type { TimelineScale } from '../../../shared/ui/timeline/timeline-scale.js';
 
 const SCALE_OPTIONS: readonly { value: TimelineScale; label: string }[] = [
   { value: 'day', label: ui.absences.scaleDay },

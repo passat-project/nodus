@@ -1,4 +1,5 @@
 import { absencesStrings } from './ru-absences.js';
+import { calendarStrings } from './ru-calendar.js';
 import { accessStrings } from './ru-access.js';
 import { desktopStrings } from './ru-desktop.js';
 import { assistantStrings } from './ru-assistant.js';
@@ -118,6 +119,8 @@ export const ui = {
     timeLabel: 'Время',
     timePlaceholder: 'ЧЧ:ММ',
     pickYear: 'Выбрать год',
+    /** Формат диапазона дат в шапке таймлайна (общий для отсутствий и ресурсов). */
+    weekRange: (from: string, to: string): string => `${from} – ${to}`,
     prevMonth: 'Предыдущий месяц',
     nextMonth: 'Следующий месяц',
     prevYears: 'Предыдущие годы',
@@ -199,6 +202,7 @@ export const ui = {
     crm: 'CRM',
     counterparties: 'Контрагенты',
     projects: 'Проекты',
+    calendar: 'Календарь',
     chat: 'Мессенджер',
     company: 'Компания',
     reports: 'Отчёты',
@@ -265,6 +269,8 @@ export const ui = {
   nodeKinds: nodeKindsStrings,
   automation: automationStrings,
   absences: absencesStrings,
+  /** Раздел «Календарь» и ресурсы компании (#470, эпик #475). */
+  calendar: calendarStrings,
   access: accessStrings,
   customFields: customFieldsStrings,
   /** Настройки портала (#558, эпик #869): файловые серверы и будущие разделы. */

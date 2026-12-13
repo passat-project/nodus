@@ -34,6 +34,7 @@ function definition(extra: Partial<CustomFieldDefinition> = {}): CustomFieldDefi
       projectTypeIds: [],
       nodeKindIds: [],
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: false,
     },
     processCategories: ['task'],

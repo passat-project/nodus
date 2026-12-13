@@ -7,6 +7,7 @@ import {
 } from '@nodus/contracts';
 
 import { lettersKeys } from '../api/letters-keys.js';
+import { calendarKeys } from '../calendar/calendar-keys.js';
 import { customFieldsKeys } from '../custom-fields/queries.js';
 import { dictionariesKeys } from '../dictionaries/keys.js';
 import { nodeKindsKeys } from '../api/node-kinds.js';
@@ -45,10 +46,12 @@ export function pushCustomFieldKeys(
   if (!CATALOG_EVENTS.has(type)) return false;
   batcher.push(customFieldsKeys.all, 'list');
   batcher.push(dictionariesKeys.all, 'list');
-  // Удаление атрибута чистит слоты форм типов проектов и видов папок
-  // (#646): каталоги перечитываются, иначе форма покажет удалённый слот.
+  // Удаление атрибута чистит слоты форм типов проектов, видов папок и типов ресурсов
+  // (#646, #470): каталоги и открытые карточки броней перечитываются.
   batcher.push(projectsKeys.types(), 'list');
   batcher.push(nodeKindsKeys.all, 'list');
+  batcher.push(calendarKeys.typesRoot(), 'list');
+  batcher.push(calendarKeys.bookingDetailRoot(), 'list');
   // Новое поле/вариант меняет карточку и строки списков (значения и подписи).
   batcher.push(tasksKeys.detailsAll(), 'list');
   batcher.push(tasksKeys.listPages(), 'list');

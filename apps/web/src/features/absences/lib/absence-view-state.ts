@@ -1,4 +1,4 @@
-import { periodOf, type TimelineScale } from './timeline-scale.js';
+import { periodOf, type TimelineScale } from '../../../shared/ui/timeline/timeline-scale.js';
 
 /** Вид графика, который живёт в адресе: его можно переслать и вернуть по F5. */
 export interface AbsenceViewState {

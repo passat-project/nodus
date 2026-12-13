@@ -30,6 +30,10 @@ export const PAGE_IMPORTS = {
       default: m.CounterpartiesPage,
     })),
   projects: () => import('./tasks-route.js').then((m) => ({ default: m.ProjectsRoute })),
+  calendar: () =>
+    import('../features/calendar/pages/calendar-page.js').then((m) => ({
+      default: m.CalendarPage,
+    })),
   chat: () => import('../features/chat/pages/chat-page.js').then((m) => ({ default: m.ChatPage })),
   company: () => import('./company-route.js').then((m) => ({ default: m.CompanyRoute })),
   reports: () => import('./reports-route.js').then((m) => ({ default: m.ReportsRoute })),
@@ -54,6 +58,7 @@ const PAGE_BY_SEGMENT: Record<string, PageImportKey> = {
   '/letters': 'letters',
   '/crm': 'crm',
   '/projects': 'projects',
+  '/calendar': 'calendar',
   '/chat': 'chat',
   '/company': 'company',
   '/reports': 'reports',

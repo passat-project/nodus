@@ -71,6 +71,10 @@ export const notificationsStrings = {
     'project.action_required': 'Проект ждёт вашего действия',
     'project.stage_changed': 'Стадия проекта изменена',
     'file.storage_notice': 'Большой объём файлов в хранилище',
+    'resource.booking_assigned_owner': 'Бронирование вашего ресурса',
+    'resource.booking_approval_requested': 'Запрос на согласование брони',
+    'resource.booking_decision': 'Решение по бронированию',
+    'resource.booking_cancelled_by_other': 'Бронирование отменено',
   } satisfies Record<NotificationKind, string>,
   /** Заголовок окна Центра уведомлений (#1199). */
   centerTitle: 'Уведомления',

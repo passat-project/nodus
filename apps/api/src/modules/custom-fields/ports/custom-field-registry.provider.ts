@@ -330,6 +330,8 @@ function boundTo(target: RegistryTarget): (definition: CustomFieldDefinition) =>
         return definition.bindings.nodeKindIds.includes(target.id);
       case 'registry_kind':
         return definition.bindings.registryIds.includes(target.id);
+      case 'resource_type':
+        return definition.bindings.resourceTypeIds.includes(target.id);
       case 'employee':
         return definition.bindings.employeeCard;
     }

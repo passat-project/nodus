@@ -26,6 +26,7 @@ describe('реестр навигации: вкладка «Права дост�
       'processes',
       'fields',
       'registries',
+      'resources',
       'access',
     ]);
     const access = automation.tabs.at(-1)!;

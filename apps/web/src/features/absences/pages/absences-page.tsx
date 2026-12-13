@@ -20,11 +20,18 @@ import {
   parseAbsenceView,
   type AbsenceViewState,
 } from '../lib/absence-view-state.js';
-import type { DragEdge } from '../lib/drag-math.js';
-import { buildDragCommit } from '../lib/timeline-hours.js';
-import { buildTimeline, periodLabel, shiftPeriod } from '../lib/timeline-scale.js';
+import type { DragEdge } from '../../../shared/ui/timeline/drag-math.js';
+import { buildDragCommit } from '../lib/absence-drag-commit.js';
+import {
+  buildTimeline,
+  periodLabel,
+  shiftPeriod,
+} from '../../../shared/ui/timeline/timeline-scale.js';
 import { useAbsenceBoard } from '../lib/use-absence-board.js';
-import { useTimelineGestures, type GesturePeriod } from '../lib/use-timeline-gestures.js';
+import {
+  useTimelineGestures,
+  type GesturePeriod,
+} from '../../../shared/ui/timeline/use-timeline-gestures.js';
 
 /**
  * Вкладка «Отсутствия» раздела «Компания» (#1097, #1239): график — сотрудники
@@ -119,6 +126,7 @@ export function AbsencesPage() {
   }, [pending]);
   const gestures = useTimelineGestures({
     timeline,
+    trackAttr: 'data-absence-track',
     onBarCommit: commitDrag,
     onCreate: openCreate,
     holdPreview: () => pendingRef.current,

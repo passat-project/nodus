@@ -26,10 +26,12 @@ description: "Канон UI Nodus — тема «Инструмент» (node-ba
 - **Плоско:** без текстур, градиентов и translate-«приподниманий» (исключения: `.chat-wallpaper` на корнях лент чата по ADR-0040 и `.search-smart-frame` в результатах Умного поиска Ctrl+K, 05.12.2026). Тени (`frame-shadow`, `slider-shadow`) — ТОЛЬКО в светлой теме; в тёмной — `none`.
 - **Один чистый скролл на зону:** в диалогах и встроенных редакторах не допускаются двойные вертикальные и паразитные горизонтальные скроллбары (`overflow-x-hidden`, проверяй `scrollWidth <= clientWidth`).
 
-### 4. Закон встроенных редакторов, единых пикеров и штатных таблиц
-- **Без лишних вложенных модалок (03.12.2026):** редактор формы, состава колонок или вкладок внутри окна настроек встраивается прямо в раздел (слева компактный лист/список, справа палитра в том же тоне `bg-muted/20` с `NodeLabel` без отдельного `border-b`-заголовка).
-- **Единый стандарт пикеров сущностей (02.12.2026):** в фильтрах и формах — наши комбобоксы с поиском (`ProjectPicker`, `PeoplePicker`, `filter-combobox`), а не голые `<Select>`; триггер `h-8 w-full rounded-lg border border-input px-2.5` с иконкой и очисткой; поповер `w-[var(--radix-popover-trigger-width)]` (в карточке `w-[22rem]`), поиск сверху без троеточий → список → `+ Создать` снизу.
-- **Штатные таблицы и матрицы прав:** все списки и таблицы строятся на `DataTable` (`shared/views/data-table.tsx`) с `rowMenu` слева, `ListToolbar`, px-треками (`fit-columns.ts`, никакого `fr`), drag-реордером колонок и шестерёнкой настроек. Таблицы прав доступа (`AccessMatrix` в `shared/access/access-matrix.tsx`) всегда закрываются нижней границей `border-b border-border/60` (без `last:border-b-0`), чтобы короткая таблица не висела в воздухе, а ось контура модулей с вкладкой «Права доступа» или сплит-окном всегда идёт во всю ширину на всех вкладках модуля (`isSplitWindowPathIn`).
+### 4. Закон встроенных редакторов, штатных примитивов и габаритов окон
+- **Разделы Автоматизации и штатные примитивы (13.12.2026, детали — `references/dialogs-and-layouts.md` §2):** сущности с записями («Реестры») → сплит `bg-card` + таблица + `⚙`; чистые каталоги типов («Атрибуты», «Типы ресурсов») → одна `DataTable` + `ListToolbar` (фильтр архивных внутри поиска, без боковой панели и верхних вкладок настроек). Внутри окон — только `PanelField`, `SwitchRow` (без «бордера в бордере»), `IconPickPopover`, `ColorSwatchRow` и доступ по `RegistryAccessEditor`; в таблицах/фильтрах без цветных кружочков. Перенос полос на таймлайнах — только через подтверждение «Было → Станет» (`AbsenceChangeDialog` / `BookingChangeDialog`).
+- **Компактный `Dialog`, не `SliderPanel` для лёгких сущностей (13.12.2026):** сущности без чата и вкладок (отсутствия, брони) открываются в `Dialog max-w-lg` по контенту (`AbsenceDialog` / `BookingCard`), а не в пустом полноэкранном `SliderPanel`.
+- **Без вложенных модалок (03.12.2026):** редактор формы/колонок/вкладок встраивается в раздел окна (слева лист, справа палитра `bg-muted/20` с `NodeLabel` без `border-b`).
+- **Пикеры сущностей (02.12.2026):** `ProjectPicker`, `PeoplePicker`, `filter-combobox` (`h-8`, без троеточий в поиске).
+- **Таблицы и права:** `DataTable` (`rowMenu` слева, `ListToolbar`, px-треки `fit-columns.ts`); `AccessMatrix` закрывается `border-b border-border/60`; ось контура модулей с «Правами доступа» — во всю ширину (`isSplitWindowPathIn`).
 
 ### 5. Закон визуальной самопроверки глазами (`light` + `dark`) и обратное правило зеркала
 - На новом/существенно переделанном UI сними эталонные кадры **в обеих темах** на `:4173`, **открой каждый кадр глазами через `read_file`** и проверь DOM-инварианты (`scrollWidth <= clientWidth`, `Δx = 0px`, `Δh = 0px`). Эталонные кадры приложи в `docs/pr-assets/<issue>/` и в отчёт issue → **стоп до живого вердикта владельца ДО push/PR**.
@@ -60,6 +62,7 @@ description: "Канон UI Nodus — тема «Инструмент» (node-ba
 | Полоса вкладок карточки (`h-10`) и колонка данных | `apps/web/src/shared/ui/entity-card/card-tab-strip.tsx`, `apps/web/src/shared/ui/entity-card/card-data-column.tsx` |
 | Карточка проекта с вкладками и «+» | `apps/web/src/features/projects/components/project-card.tsx` |
 | Карточки задачи и письма | `apps/web/src/features/tasks/components/task-card.tsx`, `apps/web/src/features/correspondence/components/card/letter-card.tsx` |
+| Компактное окно просмотра/правки лёгкой сущности (без чата/вкладок) | `apps/web/src/features/absences/components/absence-dialog.tsx`, `apps/web/src/features/calendar/components/card/booking-card.tsx` |
 | Выпадающий пикер сущности | `apps/web/src/shared/ui/project-picker.tsx`, `apps/web/src/shared/ui/people-picker.tsx` |
 | Список типов процессов с группами | `apps/web/src/features/automation/components/processes/unified-type-list.tsx` |
 

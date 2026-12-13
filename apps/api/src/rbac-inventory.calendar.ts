@@ -1,0 +1,33 @@
+/**
+ * Причины отсутствия `@RequirePermissions` на маршрутах модуля `calendar` (#470, Р7):
+ * - чтение каталога типов, ресурсов, доступности и броней доступно всем авторизованным
+ *   (с маскировкой приватных броней `hideDetails` в `BookingPresenterService`);
+ * - мутации типов защищены `@RequirePermissions(Permission.WORKFLOW_MANAGE)`;
+ * - мутации ресурсов и броней проверяют per-type ACL (`book` / `manageResources`),
+ *   владение (`holderUserId`/`createdById`/`ownerUserId`) и глобальное право
+ *   `calendar.manage_all` внутри сервисов (I8).
+ */
+const CALENDAR_READ =
+  'каталог типов, ресурсов и диаграмма Ганта видны всем авторизованным; приватные брони маскируются hideDetails в сервисе (#470)';
+const CALENDAR_RESOURCE_MANAGE =
+  'управление ресурсом проверяет per-type право manageResources или calendar.manage_all в сервисе (#470)';
+const CALENDAR_BOOKING_CREATE =
+  'создание брони проверяет per-type право book и запрет чужого holderUserId без manageResources/calendar.manage_all (#470)';
+const CALENDAR_BOOKING_MUTATE =
+  'правка/возврат/отмена/согласование брони проверяют владение, ownerUserId, manageResources и calendar.manage_all в сервисе (#470)';
+
+export const CALENDAR_WITHOUT_PERMISSION: Record<string, string> = {
+  'GET /resources/types': CALENDAR_READ,
+  'GET /resources': CALENDAR_READ,
+  'POST /resources': CALENDAR_RESOURCE_MANAGE,
+  'PATCH /resources/:id': CALENDAR_RESOURCE_MANAGE,
+  'POST /resources/:id/archive': CALENDAR_RESOURCE_MANAGE,
+  'POST /resources/availability': CALENDAR_READ,
+  'GET /resources/bookings': CALENDAR_READ,
+  'POST /resources/bookings': CALENDAR_BOOKING_CREATE,
+  'GET /resources/bookings/:id': CALENDAR_READ,
+  'PATCH /resources/bookings/:id': CALENDAR_BOOKING_MUTATE,
+  'POST /resources/bookings/:id/decide': CALENDAR_BOOKING_MUTATE,
+  'POST /resources/bookings/:id/return': CALENDAR_BOOKING_MUTATE,
+  'POST /resources/bookings/:id/cancel': CALENDAR_BOOKING_MUTATE,
+};

@@ -146,6 +146,17 @@ NotificationPriority>` не даст собрать код без строки.
   `kind: 'rule_disabled'` (источник — маршрут, `source_id = workflowId`) и
   кладёт `rule_id` — по нему клиент открывает тип процесса → вкладку
   «Правила» с выбранным правилом. Владельца нет — уведомления нет.
+- **Ресурсы и бронирования (#470)**: `events/resource-booking-notifications.handler.ts`
+  (`ResourceBookingNotificationsHandler`) подписан на `resource.booking_created`,
+  `resource.booking_updated`, `resource.booking_status_changed` и
+  `resource.booking_cancelled` (источник `sourceType: 'resource_booking'`,
+  `sourceId: bookingId`). Выпускает 4 вида уведомлений: `resource.approval_requested`
+  (приоритет **high** — ответственному, либо `approvalManagerUserIds` при отсутствии
+  `ownerUserId`), `resource.assigned_owner` (**medium** — ответственному и водителю),
+  `resource.decision` (**medium** — держателю о подтверждении/отклонении с причиной)
+  и `resource.cancelled_by_other` (**medium** — держателю/ответственному при отмене
+  другим пользователем). При `hideDetails: true` тема бронирования не попадает в превью;
+  для повторяющихся серий отправляется одно сводное уведомление с `occurrencesCount`.
 - **Чистка удалённого сообщения (#267)**: `chat.message_deleted` → строки
   журнала об этом сообщении удаляются у всех получателей (любое удаление —
   надгробие/бесследно, read/unread; удалённое до прочтения физически не

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ui, type Absence, type UserListItem } from '@nodus/contracts';
 
-import { buildTimeline } from '../lib/timeline-scale.js';
+import { buildTimeline } from '../../../shared/ui/timeline/timeline-scale.js';
 import type { TimelineGroup } from '../lib/timeline-rows.js';
 import { AbsencesTimeline } from './absences-timeline.js';
 
@@ -227,7 +227,7 @@ describe('график отсутствий (#1097)', () => {
 
   it('протяжка: фантомная ячейка с датами и с часами в дневном масштабе', () => {
     renderTimeline({
-      gesture: { kind: 'create', userId: 'u1', fromIndex: 6, toIndex: 9 },
+      gesture: { kind: 'create', rowId: 'u1', fromIndex: 6, toIndex: 9 },
     });
     const ghost = document.querySelector('[data-absence-selection]');
     expect(ghost?.textContent).toMatch(/7–10 декабря/);
@@ -236,7 +236,7 @@ describe('график отсутствий (#1097)', () => {
       timeline: buildTimeline('day', TODAY),
       gesture: {
         kind: 'create',
-        userId: 'u1',
+        rowId: 'u1',
         fromIndex: 0,
         toIndex: 0,
         fromSlot: 14,

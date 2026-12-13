@@ -21,7 +21,7 @@ import {
 } from './absence-filter-fields.js';
 import type { AbsenceViewState } from './absence-view-state.js';
 import { buildSubjects, buildTimelineGroups } from './timeline-rows.js';
-import { periodOf, type Timeline } from './timeline-scale.js';
+import { periodOf, type Timeline } from '../../../shared/ui/timeline/timeline-scale.js';
 import { vacationDays, type VacationDays } from './vacation-days.js';
 
 const NO_USERS: UserListItem[] = [];

@@ -5,7 +5,7 @@ import { cleanup, renderHook } from '@testing-library/react';
 import type { Absence, AbsenceManageScope, UserListItem } from '@nodus/contracts';
 
 import { useAbsenceBoard } from './use-absence-board.js';
-import { buildTimeline } from './timeline-scale.js';
+import { buildTimeline } from '../../../shared/ui/timeline/timeline-scale.js';
 
 const TODAY = '2026-12-10';
 const timeline = buildTimeline('month', TODAY);

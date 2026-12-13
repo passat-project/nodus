@@ -103,6 +103,10 @@ export const Permission = {
   REPORTS_MANAGE_SHARED: 'reports.manage_shared',
   /** Управлять всеми общими отчётами, папками и шаблонами (кроме чужих личных и секретных проектов, #1466). */
   REPORTS_MANAGE_ALL: 'reports.manage_all',
+  /** Управлять всеми ресурсами и бронированиями компании независимо от правил типов (#470). */
+  CALENDAR_MANAGE_ALL: 'calendar.manage_all',
+  /** Создавать и редактировать общекорпоративные события календаря (#471, задел #470). */
+  CALENDAR_COMPANY_EVENTS: 'calendar.company_events',
 } as const;
 
 export type Permission = (typeof Permission)[keyof typeof Permission];

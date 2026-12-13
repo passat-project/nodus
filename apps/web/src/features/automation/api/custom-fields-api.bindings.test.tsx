@@ -42,6 +42,7 @@ function definition(extra: Partial<CustomFieldDefinition> = {}): CustomFieldDefi
       projectTypeIds: [],
       nodeKindIds: [],
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: false,
     },
     sortOrder: 0,
@@ -57,6 +58,7 @@ const BINDINGS_TWO = {
   projectTypeIds: [],
   nodeKindIds: [],
   registryIds: [],
+  resourceTypeIds: [],
   employeeCard: false,
 };
 
@@ -147,6 +149,7 @@ describe('useBindFieldTarget / useUnbindFieldTarget (Р3)', () => {
               projectTypeIds: [TYPE_PROJECT],
               nodeKindIds: [],
               registryIds: [],
+              resourceTypeIds: [],
               employeeCard: false,
             },
           }),
@@ -179,6 +182,7 @@ describe('useBindFieldTarget / useUnbindFieldTarget (Р3)', () => {
               projectTypeIds: [],
               nodeKindIds: [],
               registryIds: [],
+              resourceTypeIds: [],
               employeeCard: false,
             },
           }),
@@ -216,6 +220,7 @@ describe('useSetCompanyValue (Р7)', () => {
         projectTypeIds: [],
         nodeKindIds: [],
         registryIds: [],
+        resourceTypeIds: [],
         employeeCard: false,
       },
     });

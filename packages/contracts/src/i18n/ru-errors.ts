@@ -248,4 +248,18 @@ export const errorMessages: Record<ErrorCode, string> = {
     'Обновление индекса хранилища уже выполняется — подождите немного',
   [ErrorCode.STORAGE_NOTIFY_RATE_LIMITED]:
     'Уведомление этому сотруднику уже отправлялось в последние 24 часа',
+  [ErrorCode.RESOURCE_TYPE_NAME_TAKEN]: 'Тип ресурса с таким названием уже существует',
+  [ErrorCode.RESOURCE_TYPE_IN_USE]:
+    'Тип ресурса используется активными ресурсами или открытыми бронями',
+  [ErrorCode.RESOURCE_UNAVAILABLE]: 'Ресурс сейчас недоступен для бронирования',
+  [ErrorCode.RESOURCE_CAPACITY_IN_USE]:
+    'Нельзя уменьшить количество: в активных бронях занято больше единиц',
+  [ErrorCode.RESOURCE_HAS_ACTIVE_BOOKINGS]: 'У ресурса есть активные или будущие бронирования',
+  [ErrorCode.RESOURCE_BOOKING_CONFLICT]: 'Выбранное время уже занято другим бронированием',
+  [ErrorCode.RESOURCE_BOOKING_INVALID_STATE]: 'Это действие недоступно для текущего статуса брони',
+  [ErrorCode.RESOURCE_LINKED_BOOKING_MANAGED_BY_PARENT]:
+    'Связанное бронирование можно изменять только из основной брони',
+  [ErrorCode.RESOURCE_OPEN_ENDED_NOT_ALLOWED]:
+    'Для этого типа ресурсов нельзя оформлять бессрочную выдачу',
+  [ErrorCode.RESOURCE_QUANTITY_NOT_ALLOWED]: 'Для этого типа ресурсов отключён количественный пул',
 };

@@ -12,12 +12,15 @@ import {
   SystemDictionary,
 } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { DictionaryReader } from '../../dictionaries/ports/dictionary-reader.port.js';
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
 import type { FieldBindingTargetReader } from '../../projects/ports/field-binding-targets.port.js';
 import type { RegistryReader } from '../../registries/ports/registry-reader.port.js';
-import { assertTargetsBindable } from './binding-targets.js';
+import type { ResourceTypeReader } from '../../calendar/ports/resource-type-reader.port.js';
+import { assertNoCounterResourceBindings, assertTargetsBindable } from './binding-targets.js';
+export { assertNoCounterResourceBindings };
 import type { FieldDefinitionRow } from './definition.mapper.js';
 import type { DefinitionsRepository } from './definitions.repository.js';
 import type { CustomFieldValueValidator } from '../values/value-validator.js';
@@ -49,8 +52,15 @@ export async function assertBindingsUsable(
     projectTypeIds: readonly string[];
     nodeKindIds: readonly string[];
     registryIds?: readonly string[];
+    resourceTypeIds?: readonly string[];
   },
-  opts: { allowArchivedProcessTypeIds?: ReadonlySet<string>; registries?: RegistryReader } = {},
+  opts: {
+    allowArchivedProcessTypeIds?: ReadonlySet<string>;
+    allowArchivedResourceTypeIds?: ReadonlySet<string>;
+    registries?: RegistryReader;
+    resourceTypes?: ResourceTypeReader;
+    tx?: TransactionClient;
+  } = {},
 ): Promise<void> {
   await assertTargetsBindable(catalog, targets, 'process-type', bindings.processTypeIds, {
     ...(opts.allowArchivedProcessTypeIds
@@ -64,6 +74,15 @@ export async function assertBindingsUsable(
       registries: opts.registries,
     });
   }
+  if (bindings.resourceTypeIds && bindings.resourceTypeIds.length > 0) {
+    await assertTargetsBindable(catalog, targets, 'resource-type', bindings.resourceTypeIds, {
+      ...(opts.allowArchivedResourceTypeIds
+        ? { allowArchived: opts.allowArchivedResourceTypeIds }
+        : {}),
+      resourceTypes: opts.resourceTypes,
+      tx: opts.tx,
+    });
+  }
 }
 
 const EMPTY_BINDINGS: CustomFieldBindings = {
@@ -71,6 +90,7 @@ const EMPTY_BINDINGS: CustomFieldBindings = {
   projectTypeIds: [],
   nodeKindIds: [],
   registryIds: [],
+  resourceTypeIds: [],
   employeeCard: false,
 };
 
@@ -85,6 +105,7 @@ export function createBindings(dto: CreateCustomFieldBody): CustomFieldBindings 
       requested.projectTypeIds.length > 0 ||
       requested.nodeKindIds.length > 0 ||
       (requested.registryIds?.length ?? 0) > 0 ||
+      (requested.resourceTypeIds?.length ?? 0) > 0 ||
       requested.employeeCard);
   if (bound) {
     throw new DomainException(
@@ -105,6 +126,7 @@ export async function replaceBindings(
     projectTypeIds: readonly string[];
     nodeKindIds: readonly string[];
     registryIds?: readonly string[];
+    resourceTypeIds?: readonly string[];
   },
   tx: Parameters<DefinitionsRepository['replaceTargets']>[3],
 ): Promise<void> {
@@ -112,6 +134,7 @@ export async function replaceBindings(
   await definitions.replaceTargets(id, 'project_type', bindings.projectTypeIds, tx);
   await definitions.replaceTargets(id, 'node_kind', bindings.nodeKindIds, tx);
   await definitions.replaceTargets(id, 'registry_kind', bindings.registryIds ?? [], tx);
+  await definitions.replaceTargets(id, 'resource_type', bindings.resourceTypeIds ?? [], tx);
 }
 
 /** Статическое умолчание проверяется тем же валидатором, что и значения:
@@ -223,6 +246,7 @@ export async function assertUpdateAllowed(
     catalog: ProcessCatalogReader;
     targets: FieldBindingTargetReader;
     registries?: RegistryReader;
+    resourceTypes?: ResourceTypeReader;
   },
   id: string,
   current: FieldDefinitionRow,
@@ -268,6 +292,11 @@ export async function assertUpdateAllowed(
       registryId: currentSettings.registryId,
     },
   );
+  const effectiveResourceTypeIds =
+    dto.bindings !== undefined
+      ? dto.bindings.resourceTypeIds
+      : current.bindings.filter((b) => b.targetKind === 'resource_type').map((b) => b.targetId);
+  assertNoCounterResourceBindings(nextType, effectiveResourceTypeIds);
   if (dto.bindings !== undefined) {
     if (current.isCompany) {
       throw new DomainException(
@@ -276,16 +305,23 @@ export async function assertUpdateAllowed(
         { reason: 'company' },
       );
     }
-    // Архивный тип процесса, уже привязанный к атрибуту, не блокирует
-    // сохранение полного набора: снять его можно, оставить — тоже (#646).
+    // Архивный тип процесса или ресурса, уже привязанный к атрибуту, не блокирует
+    // сохранение полного набора: снять его можно, оставить — тоже (#646, #470).
     const allowArchivedProcessTypeIds = new Set(
       current.bindings
         .filter((binding) => binding.targetKind === 'process_type')
         .map((binding) => binding.targetId),
     );
+    const allowArchivedResourceTypeIds = new Set(
+      current.bindings
+        .filter((binding) => binding.targetKind === 'resource_type')
+        .map((binding) => binding.targetId),
+    );
     await assertBindingsUsable(ctx.catalog, ctx.targets, dto.bindings, {
       allowArchivedProcessTypeIds,
+      allowArchivedResourceTypeIds,
       registries: ctx.registries,
+      resourceTypes: ctx.resourceTypes,
     });
   }
   if (nextDefault?.kind === 'static') {

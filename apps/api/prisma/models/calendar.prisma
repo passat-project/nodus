@@ -1,0 +1,160 @@
+// ===== Модуль calendar — ресурсы компании и бронирования (#470, эпик #475, ADR-0067) =====
+// Типы ресурсов настраиваются в «Автоматизация → Ресурсы», сами ресурсы и диаграмма Ганта
+// живут в «Календарь → Ресурсы». Пользователи (createdById, ownerUserId, holderUserId,
+// decidedById, returnedById) и будущие встречи (eventId из #471) — plain UUID без FK (I3).
+
+/// Тип ресурса компании (Переговорные, Автомобили, Водители, Техника и пользовательские типы).
+model ResourceType {
+  id                     String    @id @default(uuid()) @db.Uuid
+  /// Системный код (meeting_rooms | vehicles | drivers | equipment) либо null для пользовательских типов.
+  code                   String?   @unique
+  /// Дата первой ручной правки админом (паттерн ADR-0021: после правки каталог тип не перезаписывает).
+  customizedAt           DateTime? @map("customized_at") @db.Timestamptz()
+  /// Ревизия стартового каталога.
+  catalogRevision        Int       @default(1) @map("catalog_revision")
+  /// Название типа ресурса (уникально среди неархивных по lower(btrim(name))).
+  name                   String    @db.VarChar(100)
+  /// Имя иконки lucide-react из белого списка.
+  icon                   String    @default("Box") @db.VarChar(40)
+  /// Ключ акцентного цвета палитры Nodus.
+  color                  String    @default("slate") @db.VarChar(24)
+  /// Масштаб Ганта по умолчанию: day | week | month.
+  defaultScale           String    @default("day") @map("default_scale") @db.VarChar(16)
+  /// Разрешена ли бессрочная выдача «До возврата» (endsAt = null).
+  allowOpenEnded         Boolean   @default(false) @map("allow_open_ended")
+  /// Разрешён ли количественный пул (quantity > 1) на ресурсах этого типа.
+  allowQuantityPool      Boolean   @default(false) @map("allow_quantity_pool")
+  /// Требует ли бронь подтверждения ответственным (pending → confirmed/rejected).
+  requiresApproval       Boolean   @default(false) @map("requires_approval")
+  /// Связанный тип ресурса (например, Автомобили → Водители); CHECK <> id в миграции.
+  linkedResourceTypeId   String?   @map("linked_resource_type_id") @db.Uuid
+  /// Можно ли бронировать основной ресурс без связанного («Поеду сам»).
+  linkedResourceOptional Boolean   @default(true) @map("linked_resource_optional")
+  /// Конструктор формы бронирования на портальных Атрибутах (`{ fields: [...] }`).
+  formJson               Json      @default("{\"fields\":[]}") @map("form_json")
+  /// Матрица прав доступа типа (`book` и `manageResources`).
+  accessJson             Json      @default("{\"book\":{\"mode\":\"all\"},\"manageResources\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]}}") @map("access_json")
+  sortOrder              Int       @default(0) @map("sort_order")
+  archivedAt             DateTime? @map("archived_at") @db.Timestamptz()
+  /// Автор создания типа — plain UUID без FK (I3).
+  createdById            String?   @map("created_by_id") @db.Uuid
+  createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt              DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  linkedResourceType ResourceType?  @relation("ResourceTypeLink", fields: [linkedResourceTypeId], references: [id], onDelete: SetNull)
+  linkedFromTypes    ResourceType[] @relation("ResourceTypeLink")
+  resources          Resource[]
+
+  @@index([linkedResourceTypeId])
+  @@index([archivedAt, sortOrder])
+  @@map("resource_types")
+}
+
+/// Конкретный ресурс компании (комната, автомобиль, водитель, ноутбук, пул обогревателей).
+model Resource {
+  id               String    @id @default(uuid()) @db.Uuid
+  typeId           String    @map("type_id") @db.Uuid
+  name             String    @db.VarChar(120)
+  /// Краткие характеристики в подписи строки Ганта (например, «2 этаж · 12 чел. · ТВ/ВКС»).
+  subtitle         String?   @db.VarChar(160)
+  description      String?
+  /// Индивидуальный цвет (null → наследуется от типа).
+  color            String?   @db.VarChar(24)
+  /// Количество идентичных единиц ресурса (1..50; CHECK в миграции).
+  quantity         Int       @default(1) @db.SmallInt
+  /// Ответственный за ресурс / водитель (plain UUID без FK, I3).
+  ownerUserId      String?   @map("owner_user_id") @db.Uuid
+  /// Статус ресурса: available | maintenance | archived.
+  status           String    @default("available") @db.VarChar(24)
+  statusReason     String?   @map("status_reason") @db.VarChar(300)
+  unavailableUntil DateTime? @map("unavailable_until") @db.Timestamptz()
+  archivedAt       DateTime? @map("archived_at") @db.Timestamptz()
+  sortOrder        Int       @default(0) @map("sort_order")
+  createdById      String?   @map("created_by_id") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  type          ResourceType            @relation(fields: [typeId], references: [id], onDelete: Restrict)
+  bookings      ResourceBooking[]
+  primarySeries ResourceBookingSeries[] @relation("SeriesPrimaryResource")
+  linkedSeries  ResourceBookingSeries[] @relation("SeriesLinkedResource")
+
+  @@index([typeId])
+  @@index([ownerUserId])
+  @@index([typeId, status, sortOrder])
+  @@map("resources")
+}
+
+/// Метаданные серии повторяющихся бронирований ресурса (горизонт до 180 дней / ≤ 100 вхождений).
+model ResourceBookingSeries {
+  id               String    @id @default(uuid()) @db.Uuid
+  resourceId       String    @map("resource_id") @db.Uuid
+  linkedResourceId String?   @map("linked_resource_id") @db.Uuid
+  holderUserId     String    @map("holder_user_id") @db.Uuid
+  createdById      String    @map("created_by_id") @db.Uuid
+  /// Правило повторения (`RecurrenceRule` из `@nodus/contracts`).
+  recurrenceJson   Json      @map("recurrence_json")
+  timezone         String    @default("Europe/Minsk") @db.VarChar(64)
+  startsAt         DateTime  @map("starts_at") @db.Timestamptz()
+  /// Длительность одного вхождения в минутах (CHECK > 0).
+  durationMinutes  Int       @map("duration_minutes")
+  untilAt          DateTime? @map("until_at") @db.Timestamptz()
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  resource       Resource          @relation("SeriesPrimaryResource", fields: [resourceId], references: [id], onDelete: Restrict)
+  linkedResource Resource?         @relation("SeriesLinkedResource", fields: [linkedResourceId], references: [id], onDelete: Restrict)
+  bookings       ResourceBooking[]
+
+  @@index([resourceId])
+  @@index([linkedResourceId])
+  @@index([holderUserId])
+  @@map("resource_booking_series")
+}
+
+/// Бронирование или временное владение ресурсом (с защитой EXCLUDE USING gist в PostgreSQL).
+model ResourceBooking {
+  id                    String    @id @default(uuid()) @db.Uuid
+  resourceId            String    @map("resource_id") @db.Uuid
+  seriesId              String?   @map("series_id") @db.Uuid
+  /// Задел #471: ссылка на встречу календаря (plain UUID без FK, I3).
+  eventId               String?   @map("event_id") @db.Uuid
+  /// Родительская бронь для дочерней брони связанного ресурса (например, Водитель → Автомобиль).
+  linkedParentBookingId String?   @map("linked_parent_booking_id") @db.Uuid
+  /// Держатель ресурса / инициатор поездки (plain UUID без FK, I3).
+  holderUserId          String    @map("holder_user_id") @db.Uuid
+  /// Кто создал запись бронирования (plain UUID без FK, I3).
+  createdById           String    @map("created_by_id") @db.Uuid
+  title                 String    @db.VarChar(200)
+  comment               String?
+  startsAt              DateTime  @map("starts_at") @db.Timestamptz()
+  /// Конец полуоткрытого интервала `[startsAt, endsAt)`; null только при allow_open_ended.
+  endsAt                DateTime? @map("ends_at") @db.Timestamptz()
+  /// Номер слота внутри количественного пула (`0 .. quantity - 1`; CHECK >= 0).
+  slotIndex             Int       @default(0) @map("slot_index") @db.SmallInt
+  /// Статус жизненного цикла: pending | confirmed | returned | rejected | cancelled.
+  status                String    @default("confirmed") @db.VarChar(24)
+  /// Скрывать ли тему, комментарий и кастомные атрибуты от посторонних.
+  hideDetails           Boolean   @default(false) @map("hide_details")
+  /// Значения портальных кастомных атрибутов по форме типа ресурса (GIN jsonb_path_ops).
+  customFields          Json      @default("{}") @map("custom_fields")
+  decidedById           String?   @map("decided_by_id") @db.Uuid
+  decidedAt             DateTime? @map("decided_at") @db.Timestamptz()
+  decisionReason        String?   @map("decision_reason") @db.VarChar(500)
+  returnedAt            DateTime? @map("returned_at") @db.Timestamptz()
+  returnedById          String?   @map("returned_by_id") @db.Uuid
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  resource            Resource               @relation(fields: [resourceId], references: [id], onDelete: Restrict)
+  series              ResourceBookingSeries? @relation(fields: [seriesId], references: [id], onDelete: SetNull)
+  linkedParentBooking ResourceBooking?       @relation("BookingLink", fields: [linkedParentBookingId], references: [id], onDelete: Cascade)
+  linkedChildBookings ResourceBooking[]      @relation("BookingLink")
+
+  @@index([seriesId])
+  @@index([eventId])
+  @@index([linkedParentBookingId])
+  @@index([resourceId, startsAt])
+  @@index([holderUserId, startsAt])
+  @@map("resource_bookings")
+}

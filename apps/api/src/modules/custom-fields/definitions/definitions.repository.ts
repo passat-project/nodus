@@ -4,6 +4,7 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { CustomFieldValue } from '@nodus/contracts';
+import type { BindingRowKind } from './binding-targets.js';
 import type { FieldDefinitionRow } from './definition.mapper.js';
 import { ensureFieldBindingConfigs } from './definitions-bindings.helpers.js';
 
@@ -173,7 +174,7 @@ export class DefinitionsRepository {
   /** Привязка к месту — идемпотентна: повтор не ошибка (Р3). */
   async bindTarget(
     definitionId: string,
-    targetKind: 'process_type' | 'project_type' | 'node_kind' | 'registry_kind',
+    targetKind: BindingRowKind,
     targetId: string,
     tx: TransactionClient,
   ): Promise<void> {
@@ -190,7 +191,7 @@ export class DefinitionsRepository {
    *  разрешено всегда, опубликованные маршруты не блокируются). */
   async unbindTarget(
     definitionId: string,
-    targetKind: 'process_type' | 'project_type' | 'node_kind' | 'registry_kind',
+    targetKind: BindingRowKind,
     targetId: string,
     tx: TransactionClient,
   ): Promise<boolean> {
@@ -204,7 +205,7 @@ export class DefinitionsRepository {
    *  null — формулы нет. Привязки нет — false (404 на уровне сервиса). */
   async setBindingFormula(
     definitionId: string,
-    targetKind: 'process_type' | 'project_type' | 'node_kind' | 'registry_kind',
+    targetKind: BindingRowKind,
     targetId: string,
     ast: Prisma.InputJsonValue | null,
     tx: TransactionClient,
@@ -220,7 +221,7 @@ export class DefinitionsRepository {
    *  `bindings`, формы вида/типа: слот И ЕСТЬ привязка — Р3/Р10). */
   async replaceTargets(
     definitionId: string,
-    targetKind: 'process_type' | 'project_type' | 'node_kind' | 'registry_kind',
+    targetKind: BindingRowKind,
     targetIds: readonly string[],
     tx: TransactionClient,
   ): Promise<void> {
@@ -245,7 +246,7 @@ export class DefinitionsRepository {
    *  трогаются. Один вызов на запись формы (форма и привязки — одна
    *  операция в транзакции записи формы). */
   async syncTargets(
-    targetKind: 'project_type' | 'node_kind' | 'registry_kind',
+    targetKind: Exclude<BindingRowKind, 'process_type'>,
     targetId: string,
     fieldIds: readonly string[],
     removedFieldIds: readonly string[],
@@ -265,11 +266,11 @@ export class DefinitionsRepository {
 
   /**
    * Копирует привязки атрибутов с одного места на другое (`project_type`, `node_kind`,
-   * `registry_kind`) вместе с формулами привязки (`defaultFormula`) и автонумерацией
-   * (`numberOnCreate`) — зеркало `ProcessTypesRepository.copyTypeBindings`.
+   * `registry_kind`, `resource_type`) вместе с формулами привязки (`defaultFormula`)
+   * и автонумерацией (`numberOnCreate`) — зеркало `ProcessTypesRepository.copyTypeBindings`.
    */
   async copyBindings(
-    targetKind: 'project_type' | 'node_kind' | 'registry_kind',
+    targetKind: Exclude<BindingRowKind, 'process_type'>,
     fromTargetId: string,
     toTargetId: string,
     tx?: TransactionClient,
@@ -298,7 +299,7 @@ export class DefinitionsRepository {
    *  #464): добавляет недостающие строки в `field_bindings`, существующие
    *  и ручные привязки не трогает. */
   async ensureBindings(
-    targetKind: 'process_type' | 'project_type' | 'node_kind' | 'registry_kind',
+    targetKind: BindingRowKind,
     targetId: string,
     fieldIds: readonly string[],
     tx?: TransactionClient,
@@ -312,7 +313,7 @@ export class DefinitionsRepository {
 
   /** Идемпотентная привязка атрибутов с опциональными `numberOnCreate` и `defaultFormula` (#557). */
   async ensureBindingConfigs(
-    targetKind: 'process_type' | 'project_type' | 'node_kind' | 'registry_kind',
+    targetKind: BindingRowKind,
     targetId: string,
     configs: readonly { fieldId: string; numberOnCreate?: boolean; defaultFormula?: unknown }[],
     tx?: TransactionClient,

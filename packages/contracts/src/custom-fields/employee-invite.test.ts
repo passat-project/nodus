@@ -24,6 +24,7 @@ function field(overrides: {
       projectTypeIds: [],
       nodeKindIds: [],
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: overrides.employeeCard ?? true,
     },
   };

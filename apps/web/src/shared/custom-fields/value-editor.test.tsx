@@ -72,6 +72,7 @@ function definition(type: CustomFieldDefinition['type']) {
       projectTypeIds: [],
       nodeKindIds: [],
       registryIds: [],
+      resourceTypeIds: [],
       employeeCard: false,
     },
     sortOrder: 0,
