@@ -39,4 +39,20 @@ describe('taskModeWhere (#438)', () => {
     expect(parts).toHaveLength(2);
     expect(parts[1]).toEqual({ actionHolders: { some: { userId: 'u-1' } } });
   });
+
+  it('my_overdue строит 1:1 условие со счётчиком counters.overdue (без наблюдателей и чужих задач, #1511)', () => {
+    const now = new Date('2026-12-15T00:00:00Z');
+    const parts = taskModeWhere(viewer, 'u-1', { mode: 'my_overdue', scope: 'mine' }, now);
+    expect(parts).toHaveLength(2);
+    expect(parts[1]).toEqual({
+      systemState: { in: ['backlog', 'active', 'paused'] },
+      deadline: { lt: now },
+      OR: [
+        { assigneeId: 'u-1' },
+        { creatorId: 'u-1' },
+        { participants: { some: { userId: 'u-1', role: 'coexecutor' } } },
+        { actionHolders: { some: { userId: 'u-1' } } },
+      ],
+    });
+  });
 });

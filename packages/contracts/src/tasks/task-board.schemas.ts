@@ -64,7 +64,7 @@ export const taskCountersSchema = z.object({
 export type TaskCounters = z.infer<typeof taskCountersSchema>;
 
 /** Режим экрана «Задачи» (#438): единый переключатель для канбана и списка. */
-export const taskListModeSchema = z.enum(['my_actions', 'all_mine', 'all']);
+export const taskListModeSchema = z.enum(['my_actions', 'all_mine', 'all', 'my_overdue']);
 export type TaskListMode = z.infer<typeof taskListModeSchema>;
 
 /** Состояние активного раунда коллективного нажатия на карточке канбана (#1360). */

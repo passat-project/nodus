@@ -1,12 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import {
-  EMPTY_UNREAD_BUCKETS,
-  ui,
-  type ConversationListItem,
-  type ProjectMessengerItem,
-  type UserListItem,
-} from '@nodus/contracts';
+import { ui, type ConversationListItem, type UserListItem } from '@nodus/contracts';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 
 import { api } from '../../../shared/api-client.js';
@@ -32,16 +26,16 @@ import type { CreateConversationKind } from './chat-create-dialog.js';
 import { ChatSettings } from './chat-settings.js';
 import { ChatWorkspace } from './chat-workspace.js';
 import { MessengerSidebar } from './messenger-sidebar.js';
+import { useMessengerProjectSelection } from './messenger-project-selection.js';
 import { ProjectSpace } from './project-space/project-space.js';
 import { useExternalMessengerTab } from './use-external-messenger-tab.js';
 
 export type ChatTab = MessengerTabId;
 
 /**
- * ЕДИНОЕ тело мессенджера для `/chat` и полноэкранной карточки `messenger:<id>` (#456):
- * 4 рабочие вкладки (`Чаты | Проекты | Задачи | Письма`) + `Настройка`,
- * кнопка `+` строго на «Чатах» и «Задачах» (В4), автоскрытие завершённых и
- * полное пространство проекта (`ProjectList` + `ProjectSpace`).
+ * ЕДИНОЕ тело мессенджера для `/chat` и полноэкранной карточки `messenger:<id>` (#456, #1510):
+ * 2 рабочих потока (`Чаты | Проекты`) + `Настройка`, 1-клик фильтр непрочитанных,
+ * пространство проекта и виртуальный проект «Без проекта».
  */
 export function MessengerBody({
   tab,
@@ -67,19 +61,19 @@ export function MessengerBody({
   const isMobile = useIsMobile();
   const { data: unread } = useChatUnreadSummary();
   const [query, setQuery] = useState('');
+  const [unreadOnly, setUnreadOnly] = useState(false);
   const [includeClosed, setIncludeClosed] = useState(false);
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [prevTab, setPrevTab] = useState<ChatTab>(tab);
   if (prevTab !== tab) {
     setPrevTab(tab);
     setIncludeClosed(false);
+    setUnreadOnly(false);
     setQuery('');
   }
 
   const search = useDebouncedValue(isMobile ? '' : query.trim(), 250);
   const { data, isError } = useConversations();
-  const scope = tab === 'tasks' ? 'tasks' : tab === 'letters' ? 'letters' : 'chats';
-  const tabQuery = useScopedConversations(scope, search, includeClosed);
+  const tabQuery = useScopedConversations('chats', search, false, unreadOnly);
   const tabItems = useMemo(
     () => tabQuery.data?.pages.flatMap((p) => p.items) ?? [],
     [tabQuery.data],
@@ -88,6 +82,7 @@ export function MessengerBody({
     tab === 'projects' ? search : '',
     includeClosed,
     tab === 'projects',
+    unreadOnly,
   );
   const projectItems = useMemo(
     () => projectsQuery.data?.pages.flatMap((p) => p.items) ?? [],
@@ -97,7 +92,6 @@ export function MessengerBody({
   const meId = useAuthStore((s) => s.user?.id);
   const [createKind, setCreateKind] = useState<CreateConversationKind | null>(null);
   const q = isMobile ? '' : query.trim().toLowerCase();
-  // Полный справочник нужен только при живом поиске коллег (≥2 символов на вкладке «Чаты», #1431).
   const { data: usersData } = useActiveUsersList({ enabled: tab === 'chats' && q.length >= 2 });
   const queryClient = useQueryClient();
 
@@ -164,45 +158,17 @@ export function MessengerBody({
   );
   useExternalMessengerTab(active, onTabChange);
 
-  // Внешняя навигация в беседу проекта (прыжок из поиска/уведомлений/обратных ссылок, Р11 #1395):
-  // при смене целевой `conversationId` проект целевой беседы имеет приоритет над `selectedProjectId`.
-  const lastNavTargetRef = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (!conversationId || !active?.project) return;
-    const navKey = `${conversationId}:${threadRootId ?? ''}`;
-    if (lastNavTargetRef.current === navKey) return;
-    lastNavTargetRef.current = navKey;
-    setSelectedProjectId(active.project.id);
-  }, [active?.project, conversationId, threadRootId]);
-
-  const activeProject = useMemo<ProjectMessengerItem | null>(() => {
-    if (selectedProjectId) {
-      const found = projectItems.find((p) => p.id === selectedProjectId);
-      if (found) return found;
-    }
-    if (active?.project) {
-      const byConv = projectItems.find((p) => p.id === active.project?.id);
-      if (byConv) return byConv;
-      // Если проект ещё не на загруженной странице списка — собираем синтетический элемент,
-      // чтобы `ProjectSpace` открылся сразу без потери прыжка.
-      if (!selectedProjectId || selectedProjectId === active.project.id) {
-        return {
-          id: active.project.id,
-          name: active.project.name,
-          code: active.project.code ?? null,
-          color: active.project.color,
-          closed: false,
-          hasFolders: active.type === 'project_node' || Boolean(active.node),
-          pinned: false,
-          muted: false,
-          unread: { ...EMPTY_UNREAD_BUCKETS },
-          lastActivityAt: null,
-          lastPreview: null,
-        };
-      }
-    }
-    return isMobile ? null : (projectItems[0] ?? null);
-  }, [active?.node, active?.project, active?.type, isMobile, projectItems, selectedProjectId]);
+  const { activeProject, targetSpaceId, selectProject, clearSelection } =
+    useMessengerProjectSelection({
+      tab,
+      conversationId,
+      threadRootId,
+      active,
+      projectItems,
+      projectsLoading: projectsQuery.isLoading,
+      isFiltered: Boolean(search) || unreadOnly,
+      isMobile,
+    });
 
   const hostNavigation = useMemo(
     () => ({
@@ -228,8 +194,10 @@ export function MessengerBody({
   const isProjectsTab = tab === 'projects';
   const showList = !isMobile || (isProjectsTab ? !activeProject : !active);
   const showWorkspace = !isMobile || (isProjectsTab ? Boolean(activeProject) : Boolean(active));
-  const workTab: MessengerWorkTabId =
-    tab === 'projects' || tab === 'tasks' || tab === 'letters' ? tab : 'chats';
+  const workTab: MessengerWorkTabId = isProjectsTab ? 'projects' : 'chats';
+  const targetMatchesActiveSpace =
+    Boolean(activeProject) &&
+    (targetSpaceId === activeProject?.id || active?.project?.id === activeProject?.id);
 
   return (
     <ChatHostNavigationContext.Provider value={hostNavigation}>
@@ -244,6 +212,7 @@ export function MessengerBody({
             unread={unread}
             query={query}
             search={search}
+            unreadOnly={unreadOnly}
             includeClosed={includeClosed}
             conversationId={conversationId}
             activeProjectId={activeProject?.id}
@@ -258,12 +227,13 @@ export function MessengerBody({
             peopleMatches={peopleMatches}
             createKind={createKind}
             onQueryChange={setQuery}
+            onToggleUnreadOnly={() => setUnreadOnly((v) => !v)}
             onToggleIncludeClosed={() => setIncludeClosed((v) => !v)}
             onTabChange={onTabChange}
             onSelectConversation={onSelectConversation}
             onRevealAndOpen={(conv) => void revealAndOpen(conv)}
             onOpenDirectChat={(uid) => void openDirectChat(uid)}
-            onSelectProject={(project) => setSelectedProjectId(project.id)}
+            onSelectProject={selectProject}
             onLoadMore={() =>
               void (isProjectsTab ? projectsQuery.fetchNextPage() : tabQuery.fetchNextPage())
             }
@@ -277,12 +247,17 @@ export function MessengerBody({
               <ProjectSpace
                 key={activeProject.id}
                 project={activeProject}
-                targetConversationId={
-                  active?.project?.id === activeProject.id ? conversationId : undefined
+                targetConversationId={targetMatchesActiveSpace ? conversationId : undefined}
+                targetConversation={targetMatchesActiveSpace ? active : null}
+                targetThreadRootId={targetMatchesActiveSpace ? threadRootId : null}
+                onBackToList={
+                  isMobile
+                    ? () => {
+                        clearSelection();
+                        onBackToList?.();
+                      }
+                    : undefined
                 }
-                targetConversation={active?.project?.id === activeProject.id ? active : null}
-                targetThreadRootId={active?.project?.id === activeProject.id ? threadRootId : null}
-                onBackToList={isMobile ? () => setSelectedProjectId(null) : undefined}
               />
             ) : (
               <div className="flex flex-1 items-center justify-center">

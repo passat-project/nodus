@@ -10,6 +10,10 @@ import {
   type RoleMembershipReader,
 } from '../../../core/ports/role-membership.port.js';
 import {
+  COUNTERPARTY_READER,
+  type CounterpartyReader,
+} from '../../crm/ports/counterparty-reader.port.js';
+import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
@@ -41,6 +45,7 @@ export class LetterChatReaderProvider implements LetterChatReader {
     @Optional() private readonly eventBus?: EventBus,
     @Optional() private readonly flags?: FeatureFlagService,
     @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
+    @Optional() @Inject(COUNTERPARTY_READER) private readonly counterparties?: CounterpartyReader,
   ) {}
 
   async roster(letterId: string): Promise<LetterChatRoster | null> {
@@ -111,17 +116,54 @@ export class LetterChatReaderProvider implements LetterChatReader {
 
   async refs(ids: readonly string[]): Promise<LetterRef[]> {
     if (ids.length === 0) return [];
-    const rows = await this.letters.refs(ids);
+    const rows = this.prisma
+      ? await this.prisma.letter.findMany({
+          where: { id: { in: [...ids] } },
+          select: {
+            id: true,
+            regNumber: true,
+            subject: true,
+            typeId: true,
+            counterpartyId: true,
+            responseDeadline: true,
+            stageId: true,
+          },
+        })
+      : (await this.letters.refs(ids)).map((r) => ({
+          ...r,
+          counterpartyId: null as string | null,
+          responseDeadline: null as Date | null,
+          stageId: '' as string,
+        }));
     const typeIds = [...new Set(rows.map((r) => r.typeId))];
-    const types =
-      this.catalog && typeIds.length > 0
-        ? new Map((await this.catalog.typeRefs(typeIds)).map((t) => [t.id, t]))
-        : new Map();
+    const cpIds = [
+      ...new Set(rows.map((r) => r.counterpartyId).filter((v): v is string => Boolean(v))),
+    ];
+    const stageIds = [...new Set(rows.map((r) => r.stageId).filter(Boolean))];
+    const [typeList, cpList, stageList] = await Promise.all([
+      this.catalog && typeIds.length > 0 ? this.catalog.typeRefs(typeIds) : Promise.resolve([]),
+      this.counterparties && cpIds.length > 0
+        ? this.counterparties.refs(cpIds)
+        : Promise.resolve([]),
+      this.catalog && stageIds.length > 0
+        ? this.catalog.stagesByIds(stageIds)
+        : Promise.resolve([]),
+    ]);
+    const types = new Map(typeList.map((t) => [t.id, t]));
+    const cps = new Map(cpList.map((c) => [c.id, c.name]));
+    const stages = new Map(stageList.map((s) => [s.id, s.name]));
     return rows.map((r) => ({
       id: r.id,
       regNumber: r.regNumber,
       subject: r.subject,
       ...(types.has(r.typeId) ? { type: types.get(r.typeId) } : {}),
+      ...(r.counterpartyId && cps.has(r.counterpartyId)
+        ? { counterpartyName: cps.get(r.counterpartyId) }
+        : {}),
+      ...(r.responseDeadline
+        ? { responseDeadline: r.responseDeadline.toISOString().slice(0, 10) }
+        : {}),
+      ...(r.stageId && stages.has(r.stageId) ? { stageName: stages.get(r.stageId) } : {}),
     }));
   }
 
@@ -222,14 +264,24 @@ export class LetterChatReaderProvider implements LetterChatReader {
     };
   }
 
-  async visibleLetterIdsInProject(viewer: LetterViewer, projectId: string): Promise<string[]> {
+  async visibleLetterIdsInProject(
+    viewer: LetterViewer,
+    projectId: string,
+    onlyIds?: readonly string[],
+  ): Promise<string[]> {
     if (!this.prisma) return [];
+    if (onlyIds !== undefined && onlyIds.length === 0) return [];
     if (this.flags && !(await this.flags.isEnabled('correspondence'))) return [];
     const rows = await this.prisma.letter.findMany({
-      where: { projectId, deletedAt: null },
+      where: {
+        projectId,
+        deletedAt: null,
+        ...(onlyIds ? { id: { in: [...onlyIds] } } : {}),
+      },
       select: {
         id: true,
         direction: true,
+        systemState: true,
         registeredAt: true,
         confidential: true,
         createdBy: true,
@@ -237,6 +289,7 @@ export class LetterChatReaderProvider implements LetterChatReader {
         addresseeId: true,
         executorId: true,
         resolverId: true,
+        signedById: true,
         participants: { select: { userId: true } },
       },
     });

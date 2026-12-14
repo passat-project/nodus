@@ -194,4 +194,17 @@ describe('routeEnvelope (дополнительные домены: стикер
     );
     expect(calls.map((c) => c.room)).toEqual([`conv:${CONV}`]);
   });
+
+  it('chat.user_state_changed (#1511): маршрутизируется строго в личную комнату userId', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    await routeEnvelope(
+      io,
+      store,
+      envelope('chat.user_state_changed', { userId: USER_A, conversationId: CONV }),
+    );
+    expect(calls.map((c) => [c.type, c.room])).toEqual([
+      ['chat.user_state_changed', `user:${USER_A}`],
+    ]);
+  });
 });

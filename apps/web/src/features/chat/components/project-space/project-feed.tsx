@@ -1,6 +1,6 @@
 import { ArrowDownIcon, ArrowUpIcon, Megaphone, MessageSquare, Zap } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ui, type ProjectFeedCard } from '@nodus/contracts';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { NO_PROJECT_SPACE_ID, ui, type ProjectFeedCard } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { CountBadge } from '@nodus/ui/components/count-badge';
 import { Empty, EmptyDescription, EmptyTitle } from '@nodus/ui/components/empty';
@@ -10,58 +10,17 @@ import { useProjectFeed } from '../../../../shared/chat/project-space-queries.js
 import { hasAnyUnread } from '../../../../shared/chat/priority-count-badge.js';
 import { useFeedViewportRead } from '../../../../shared/chat/use-viewport-read.js';
 import { ProjectFeedCardView } from './project-feed-card.js';
+import { pickNearestUnreadCard, type UnreadFeedDirection } from './project-feed-nav.helper.js';
 
-/** Направление стрелки навигации к ближайшей непрочитанной карточке «Ленты». */
-type UnreadFeedDirection = 'up' | 'down';
-
-/** Выбирает ближайшую к текущему экрану непрочитанную карточку и направление стрелки (канон #1297). */
-function pickNearestUnreadCard(
-  unreadCards: readonly ProjectFeedCard[],
-  activeCardId: string | null,
-  viewport: HTMLElement | null,
-): { card: ProjectFeedCard; direction: UnreadFeedDirection } | null {
-  if (unreadCards.length === 0) return null;
-  // Приоритет: срочные молнии → важные (красные) → обычные; при открытой карточке предпочитаем следующую.
-  const urgent = unreadCards.filter((c) => c.unread.urgent > 0);
-  const important = unreadCards.filter((c) => c.unread.important > 0);
-  const base = urgent.length > 0 ? urgent : important.length > 0 ? important : unreadCards;
-  const others = activeCardId ? base.filter((c) => c.id !== activeCardId) : base;
-  const pool = others.length > 0 ? others : base;
-
-  const vpRect = viewport ? viewport.getBoundingClientRect() : null;
-  let best: { card: ProjectFeedCard; direction: UnreadFeedDirection; distance: number } | null =
-    null;
-
-  for (const card of pool) {
-    let direction: UnreadFeedDirection = 'up';
-    let distance = Number.POSITIVE_INFINITY;
-    const el = viewport?.querySelector<HTMLElement>(`[data-feed-card-id="${CSS.escape(card.id)}"]`);
-    if (el && vpRect) {
-      const rect = el.getBoundingClientRect();
-      if (rect.bottom <= vpRect.top + 8) {
-        direction = 'up';
-        distance = vpRect.top - rect.bottom;
-      } else if (rect.top >= vpRect.bottom - 8) {
-        direction = 'down';
-        distance = rect.top - vpRect.bottom;
-      } else {
-        direction = 'up';
-        distance = 0;
-      }
-    }
-    if (!best || distance < best.distance) best = { card, direction, distance };
-  }
-
-  return best ? { card: best.card, direction: best.direction } : null;
-}
+/** Допуск в пикселях, в пределах которого считаем пользователя находящимся у дна ленты (#1511). */
+const BOTTOM_PIN_THRESHOLD_PX = 36;
 
 /**
- * Общая «Лента» проекта (#456, В2):
+ * Общая «Лента» проекта и пространства «Без проекта» (#456, #1510, #1511):
  * - честная хронология активности снизу вверх (`ASC`), **без поля ввода**;
- * - 1 ветка = 1 компактная карточка `ProjectFeedCardView`;
- * - автопрочтение постов Канала (`channel_post` с `rootSeq`) через `useFeedViewportRead`;
- * - кнопка-стрелка по центру снизу 1-в-1 с Каналом (#1297): динамическое направление `↑`/`↓`,
- *   приоритет важных/красных, по клику прокрутка + вспышка `.message-flash` + открытие справа.
+ * - честная автоподклейка к низу (`pinnedToBottomRef` + `ResizeObserver` на контейнере карточек),
+ *   чтобы догрузка превью/изменение высоты пузырей не оставляли ленту недокрученной;
+ * - автопрочтение постов Канала (`channel_post` с `rootSeq`) через `useFeedViewportRead`.
  */
 export function ProjectFeed({
   projectId,
@@ -78,13 +37,18 @@ export function ProjectFeed({
   onOpenDiscussion: (card: ProjectFeedCard) => void;
   onSwitchTab: (tab: 'channel' | 'general') => void;
 }) {
+  const isVirtual = projectId === NO_PROJECT_SPACE_ID;
   const viewportRef = useRef<HTMLDivElement>(null);
-  const initialScrolledRef = useRef<string | null>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const pinnedToBottomRef = useRef(true);
+  const loadingOlderRef = useRef(false);
+  const prevScrollHeightRef = useRef(0);
+  const prevPagesCountRef = useRef(0);
   const feedQuery = useProjectFeed(projectId);
+  const pagesCount = feedQuery.data?.pages.length ?? 0;
 
   const cards = useMemo(() => {
     const pages = feedQuery.data?.pages ?? [];
-    // Страницы грузятся назад в историю; разворачиваем в честный ASC (свежее внизу).
     const flat = [...pages].reverse().flatMap((page) => page.items);
     const seen = new Set<string>();
     return flat.filter((item) => {
@@ -94,14 +58,62 @@ export function ProjectFeed({
     });
   }, [feedQuery.data]);
 
-  // При первом открытии проекта прокручиваем «Ленту» в самый низ (к свежему).
+  // Сброс флага приклейки к дну при переключении проекта.
   useEffect(() => {
-    if (feedQuery.isLoading || cards.length === 0) return;
-    if (initialScrolledRef.current === projectId) return;
-    initialScrolledRef.current = projectId;
-    const el = viewportRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [cards.length, feedQuery.isLoading, projectId]);
+    pinnedToBottomRef.current = true;
+    loadingOlderRef.current = false;
+    prevPagesCountRef.current = 0;
+  }, [projectId]);
+
+  // Поддерживаем приклейку к самому низу при изменении карточек или догружаем историю без скачка.
+  useLayoutEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp || feedQuery.isLoading || cards.length === 0) return;
+    if (loadingOlderRef.current) {
+      // Компенсируем скролл только когда реально доехала новая страница истории (WS-обновление 1-й страницы не сбивает флаг).
+      if (pagesCount > prevPagesCountRef.current) {
+        const delta = vp.scrollHeight - prevScrollHeightRef.current;
+        if (delta > 0) vp.scrollTop += delta;
+        prevPagesCountRef.current = pagesCount;
+        loadingOlderRef.current = false;
+      }
+      return;
+    }
+    prevPagesCountRef.current = pagesCount;
+    if (pinnedToBottomRef.current) {
+      vp.scrollTop = vp.scrollHeight;
+    }
+  }, [cards, feedQuery.isLoading, pagesCount, projectId]);
+
+  // ResizeObserver на внутреннем списке карточек: если пользователь у дна и высота пузыря
+  // выросла (дорисовался шрифт, перенос строк или новая строка в превью) — держим низ ровно.
+  useEffect(() => {
+    const vp = viewportRef.current;
+    const content = contentRef.current;
+    if (!vp || !content || typeof ResizeObserver === 'undefined') return;
+    const keepAtBottom = () => {
+      if (pinnedToBottomRef.current && !loadingOlderRef.current) {
+        vp.scrollTop = vp.scrollHeight;
+      }
+    };
+    const ro = new ResizeObserver(keepAtBottom);
+    ro.observe(content);
+    ro.observe(vp);
+    return () => ro.disconnect();
+  }, [cards.length, projectId]);
+
+  // Отслеживаем ручной скролл пользователя: ушёл вверх — отцепляем от дна; вернулся — снова клеим.
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+    const onScroll = () => {
+      if (loadingOlderRef.current) return;
+      const distFromBottom = vp.scrollHeight - vp.scrollTop - vp.clientHeight;
+      pinnedToBottomRef.current = distFromBottom <= BOTTOM_PIN_THRESHOLD_PX;
+    };
+    vp.addEventListener('scroll', onScroll, { passive: true });
+    return () => vp.removeEventListener('scroll', onScroll);
+  }, [cards.length, projectId]);
 
   // Автопрочтение полностью видимых постов Канала в «Ленте» (ADR-0038).
   const channelPostRows = useMemo(
@@ -154,9 +166,24 @@ export function ProjectFeed({
     };
   }, [cards.length, syncDirection, unreadCards.length]);
 
+  function handleLoadOlder() {
+    pinnedToBottomRef.current = false;
+    loadingOlderRef.current = true;
+    prevPagesCountRef.current = pagesCount;
+    prevScrollHeightRef.current = viewportRef.current?.scrollHeight ?? 0;
+    const clearIfUnchanged = (nextLen?: number) => {
+      if ((nextLen ?? 0) <= prevPagesCountRef.current) loadingOlderRef.current = false;
+    };
+    void feedQuery
+      .fetchNextPage()
+      .then((res) => clearIfUnchanged(res.isError ? 0 : res.data?.pages.length))
+      .catch(() => clearIfUnchanged(0));
+  }
+
   function jumpToUnread() {
     const target = pickNearestUnreadCard(unreadCards, activeCardId, viewportRef.current);
     if (!target) return;
+    pinnedToBottomRef.current = false;
     const el = viewportRef.current?.querySelector<HTMLElement>(
       `[data-feed-card-id="${CSS.escape(target.card.id)}"]`,
     );
@@ -179,23 +206,38 @@ export function ProjectFeed({
     return (
       <div className="flex h-full items-center justify-center bg-chat-zone chat-wallpaper p-6">
         <Empty>
-          <EmptyTitle>{ui.chat.projectSpace.feedEmptyTitle}</EmptyTitle>
-          <EmptyDescription>{ui.chat.projectSpace.feedEmptyHint}</EmptyDescription>
-          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-            <Button
-              type="button"
-              variant="default"
-              size="sm"
-              onClick={() => onSwitchTab('general')}
-            >
-              <MessageSquare className="size-4" strokeWidth={1.75} />
-              {ui.chat.projectSpace.feedOpenGeneral}
-            </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={() => onSwitchTab('channel')}>
-              <Megaphone className="size-4" strokeWidth={1.75} />
-              {ui.chat.projectSpace.feedOpenChannel}
-            </Button>
-          </div>
+          <EmptyTitle>
+            {isVirtual
+              ? ui.chat.projectSpace.noProjectFeedEmptyTitle
+              : ui.chat.projectSpace.feedEmptyTitle}
+          </EmptyTitle>
+          <EmptyDescription>
+            {isVirtual
+              ? ui.chat.projectSpace.noProjectFeedEmptyHint
+              : ui.chat.projectSpace.feedEmptyHint}
+          </EmptyDescription>
+          {!isVirtual ? (
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
+                onClick={() => onSwitchTab('general')}
+              >
+                <MessageSquare className="size-4" strokeWidth={1.75} />
+                {ui.chat.projectSpace.feedOpenGeneral}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => onSwitchTab('channel')}
+              >
+                <Megaphone className="size-4" strokeWidth={1.75} />
+                {ui.chat.projectSpace.feedOpenChannel}
+              </Button>
+            </div>
+          ) : null}
         </Empty>
       </div>
     );
@@ -209,7 +251,7 @@ export function ProjectFeed({
         ref={viewportRef}
         className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto py-4 pr-4 pl-4 @[480px]:pr-16"
       >
-        <div className="mt-auto flex flex-col gap-3">
+        <div ref={contentRef} className="mt-auto flex flex-col gap-3">
           {feedQuery.hasNextPage ? (
             <div className="flex justify-center pb-1">
               <Button
@@ -217,7 +259,7 @@ export function ProjectFeed({
                 variant="ghost"
                 size="sm"
                 disabled={feedQuery.isFetchingNextPage}
-                onClick={() => void feedQuery.fetchNextPage()}
+                onClick={handleLoadOlder}
               >
                 {ui.chat.projectSpace.feedLoadOlder}
               </Button>
@@ -234,9 +276,6 @@ export function ProjectFeed({
         </div>
       </div>
 
-      {/* Единая с Чатом и Каналом (#1297) квадратная кнопка навигации в правом нижнем углу:
-          при срочном сообщении — крупная фирменная молния вместо стрелки и счётчика;
-          иначе — динамическая стрелка ↑/↓ и счётчик (красный/серый) сверху. */}
       {unreadCards.length > 0 ? (
         <Button
           type="button"

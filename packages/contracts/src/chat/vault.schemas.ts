@@ -46,6 +46,8 @@ const vaultItemBaseSchema = z.object({
   author: userRefSchema,
   /** Момент сообщения — ось витрины (новые сверху). */
   createdAt: z.iso.datetime(),
+  /** Подпись ветки-источника для агрегированной витрины «О проекте» (#1510). */
+  sourceLabel: z.string().nullable().optional(),
 });
 
 /** Элемент-вложение (image|video|audio|document): DTO вложения как в ленте. */
@@ -100,6 +102,12 @@ export const listConversationVaultQuerySchema = cursorQuerySchema.extend({
   threadRootId: z.uuid().optional(),
 });
 export type ListConversationVaultQuery = z.infer<typeof listConversationVaultQuerySchema>;
+
+/** Параметры агрегированной витрины проекта (`GET /chat/projects/:projectId/attachments`, #1510). */
+export const listProjectVaultQuerySchema = cursorQuerySchema.extend({
+  type: vaultItemTypeSchema,
+});
+export type ListProjectVaultQuery = z.infer<typeof listProjectVaultQuerySchema>;
 
 /** Ответ витрины: страница элементов ОДНОГО типа + счётчики всех категорий
  *  (сводка панели; счётчики — денормализованные stats, «сколько всего»). */

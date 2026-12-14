@@ -59,7 +59,7 @@ export function ConversationAvatar({
       ? directPeer(conversation, meId)
       : null;
   return (
-    <span className={cn('relative shrink-0', className)}>
+    <span className={cn('relative inline-flex shrink-0 items-center justify-center', className)}>
       {notes ? (
         <NotesGlyph className="size-full" />
       ) : isEntityTile ? (

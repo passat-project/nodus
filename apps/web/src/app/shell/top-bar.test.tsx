@@ -117,20 +117,16 @@ describe('Плашка обновления портала в топбаре (#1
 });
 
 describe('Счётчики вкладок топбара для Мессенджера и Корреспонденции (#1416)', () => {
-  it('отображает 4-уровневые счётчики вкладок Мессенджера', () => {
+  it('отображает 4-уровневые счётчики 2 рабочих вкладок Мессенджера (#1510)', () => {
     mockPathname = '/chat';
     mockChatUnread = {
       total: { urgent: 0, important: 1, normal: 2, quiet: 0 },
       chats: { urgent: 0, important: 1, normal: 0, quiet: 0 },
       projects: { urgent: 0, important: 0, normal: 2, quiet: 0 },
-      tasks: { urgent: 0, important: 0, normal: 3, quiet: 0 },
-      letters: { urgent: 0, important: 0, normal: 4, quiet: 0 },
     };
     render(<TopBar />);
     expect(screen.getByText('1')).toBeTruthy();
     expect(screen.getByText('2')).toBeTruthy();
-    expect(screen.getByText('3')).toBeTruthy();
-    expect(screen.getByText('4')).toBeTruthy();
   });
 
   it('отображает 4-уровневые счётчики вкладок Корреспонденции (Входящие и Исходящие)', () => {

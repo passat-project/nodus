@@ -100,6 +100,7 @@
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
+  --color-badge-muted: var(--badge-muted);
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
@@ -253,6 +254,8 @@
   --secondary: #edebe8;
   --secondary-foreground: #43454a;
   --muted: #edebe8;
+  /* Непрозрачная подложка серых счётчиков (на аватарках RightRail не просвечивает, #1511). */
+  --badge-muted: #edebe8;
   --muted-foreground: #6b6d72;
   --accent: #e7e5e1;
   --accent-foreground: #26272a;
@@ -445,6 +448,8 @@
   --secondary: #17171a;
   --secondary-foreground: #c9c9c6;
   --muted: #141416;
+  /* Плотная непрозрачная плашка серых счётчиков в тёмной теме (без просвечивания аватарок, #1511). */
+  --badge-muted: #323236;
   --muted-foreground: #8a8a8e;
   --accent: #1b1b1f;
   --accent-foreground: #e8e8e6;
@@ -584,6 +589,96 @@
    вердикт владельца 14.09.2026). Структура — ступенями тона и формы. */
 @utility frame-shadow {
   box-shadow: var(--frame-shadow);
+}
+
+@keyframes urgent-ring-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Вращающийся ободок срочной аватарки в правой рейке (#1511):
+   - в светлой теме: 2-слойный jewel-эффект (Apple/Stripe light mode) — чёткое насыщенное
+     сине-индигово-фиолетовое кольцо (`--file-doc` / `--primary` / `--file-media`, без белого!)
+     плюс живое вращающееся размытое цветное свечение снаружи;
+   - в тёмной теме: неоновый `--primary` с ярким бегущим бликом и мягким свечением.
+   Вращается только GPU-слой (`transform: rotate`), без layout/paint. */
+@utility urgent-avatar-ring {
+  position: relative;
+  isolation: isolate;
+  &::after {
+    content: '';
+    position: absolute;
+    inset: -4px;
+    z-index: 0;
+    border-radius: 9999px;
+    background: conic-gradient(
+      from 0deg,
+      var(--primary) 0deg,
+      color-mix(in oklch, var(--primary) 50%, var(--file-doc) 50%) 90deg,
+      var(--primary) 180deg,
+      color-mix(in oklch, var(--primary) 50%, var(--file-media) 50%) 270deg,
+      var(--primary) 360deg
+    );
+    filter: blur(6px);
+    opacity: 0.65;
+    animation: urgent-ring-spin 3.2s linear infinite;
+  }
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: 9999px;
+    background: conic-gradient(
+      from 0deg,
+      var(--primary) 0deg,
+      color-mix(in oklch, var(--primary) 55%, var(--file-doc) 45%) 90deg,
+      var(--primary-hover) 180deg,
+      color-mix(in oklch, var(--primary) 55%, var(--file-media) 45%) 270deg,
+      var(--primary) 360deg
+    );
+    animation: urgent-ring-spin 3.2s linear infinite;
+  }
+  [data-theme='dark'] & {
+    overflow: hidden;
+    box-shadow:
+      0 0 12px 0 color-mix(in oklch, var(--primary) 62%, transparent),
+      0 0 4px 0 color-mix(in oklch, var(--primary) 80%, transparent);
+    &::after {
+      display: none;
+    }
+    &::before {
+      inset: -35%;
+      border-radius: 0;
+      background: conic-gradient(
+        from 0deg,
+        var(--primary-hover) 0deg,
+        var(--primary) 110deg,
+        color-mix(in oklch, var(--primary) 60%, var(--primary-foreground) 40%) 180deg,
+        var(--primary) 250deg,
+        var(--primary-hover) 360deg
+      );
+      /* Задаём только длительность (без shorthand `animation`), чтобы
+         `@media (prefers-reduced-motion: reduce)` с меньшей специфичностью
+         гарантированно отключал `animation-name` в тёмной теме (#1511). */
+      animation-duration: 2.2s;
+    }
+  }
+  /* Когда правая рейка скрыта (`aria-hidden="true"` на экране /chat),
+     ставим GPU-анимацию ободка на паузу, чтобы не тратить ресурсы вхолостую. */
+  [aria-hidden='true'] & {
+    &::before,
+    &::after {
+      animation-play-state: paused;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    &::before,
+    &::after {
+      animation: none;
+    }
+  }
 }
 
 /* Тонкая фиолетово-индиго градиентная окантовка окна Ctrl+K в результатах Умного поиска (#1259, #1264):

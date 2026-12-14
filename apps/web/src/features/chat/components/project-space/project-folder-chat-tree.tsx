@@ -129,7 +129,7 @@ export function ProjectFolderChatTree({
                   {node.code}
                 </span>
               ) : null}
-              <span className="min-w-0 flex-1 truncate text-sm font-medium">{label}</span>
+              <span className="min-w-0 truncate text-sm font-medium">{label}</span>
               {hasUnread && summary ? (
                 <PriorityCountBadge unread={summary.unread} size="xs" />
               ) : summary && summary.messageCount > 0 ? (

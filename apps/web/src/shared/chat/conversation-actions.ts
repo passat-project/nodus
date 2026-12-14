@@ -8,7 +8,7 @@ import type {
   TaskResultCreateBody,
   ThreadWatchResult,
 } from '@nodus/contracts';
-import { stripMentionTokens, ui } from '@nodus/contracts';
+import { NO_PROJECT_SPACE_ID, stripMentionTokens, ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 
 import { api } from '../api-client.js';
@@ -18,6 +18,7 @@ import { tasksKeys } from '../api/tasks-keys.js';
 import { cachedConversation } from './chat-queries.js';
 import { chatKeys } from './chat-keys.js';
 import { invalidateConversationLists } from './conversation-list-invalidation.js';
+import { affectedProjectSpaceIds, conversationRowKeys } from './conversation-rows.js';
 import { messageTaskDescription } from './message-task-description.js';
 import { chatMessageUrl } from './messenger-nav.js';
 
@@ -33,7 +34,25 @@ export function useUpdateConversation() {
   return useMutation({
     mutationFn: ({ id, body }: { id: string; body: ConversationUpdateBody }) =>
       api<ConversationListItem>(`/chat/conversations/${id}`, { method: 'PATCH', body }),
-    onSuccess: () => {
+    onSuccess: (updated, vars) => {
+      queryClient.setQueryData(chatKeys.conversation(vars.id), updated);
+      for (const key of conversationRowKeys(queryClient, vars.id)) {
+        void queryClient.invalidateQueries({ queryKey: key });
+      }
+      if (updated.project?.id || updated.type === 'task' || updated.type === 'letter') {
+        for (const spaceId of affectedProjectSpaceIds(queryClient, vars.id, updated)) {
+          void queryClient.invalidateQueries({ queryKey: chatKeys.projectFeed(spaceId) });
+          void queryClient.invalidateQueries({ queryKey: chatKeys.projectSpaceSummary(spaceId) });
+          void queryClient.invalidateQueries({
+            queryKey: chatKeys.projectConversationsPrefix(spaceId),
+          });
+          if (spaceId !== NO_PROJECT_SPACE_ID && updated.type === 'project_node') {
+            void queryClient.invalidateQueries({
+              queryKey: chatKeys.projectNodesSummary(spaceId),
+            });
+          }
+        }
+      }
       void invalidateConversationLists(queryClient);
     },
   });

@@ -36,19 +36,10 @@ const b = (normal: number, important = 0, urgent = 0): UnreadBuckets => ({
   quiet: 0,
 });
 
-const summary = (
-  chats = 0,
-  tasks = 0,
-  letters = 0,
-  projects = 0,
-  important = 0,
-  urgent = 0,
-): ChatUnreadSummary => ({
+const summary = (chats = 0, projects = 0, important = 0, urgent = 0): ChatUnreadSummary => ({
   chats: b(chats, important, urgent),
   projects: b(projects),
-  tasks: b(tasks),
-  letters: b(letters),
-  total: b(chats + projects + tasks + letters, important, urgent),
+  total: b(chats + projects, important, urgent),
 });
 
 const receipt = (
@@ -93,7 +84,7 @@ describe('цепочка бейджа непрочитанных', () => {
         { id: OTHER, type: 'direct', project: null, unreadCount: 0, unread: b(0), snoozed: false },
       ],
     });
-    qc.setQueryData(chatKeys.unreadSummary(), summary(0, 0, 0, 0, 3));
+    qc.setQueryData(chatKeys.unreadSummary(), summary(0, 0, 3));
 
     const { unmount } = renderHook(() => useUnreadTitle(), { wrapper: withClient(qc) });
     await waitFor(() => expect(document.title).toBe('(3) Nodus'));
@@ -129,7 +120,7 @@ describe('цепочка бейджа непрочитанных', () => {
     window.nodusDesktop = { setUnreadBadge } as unknown as Window['nodusDesktop'];
 
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    qc.setQueryData(chatKeys.unreadSummary(), summary(10, 0, 0, 0, 2));
+    qc.setQueryData(chatKeys.unreadSummary(), summary(10, 0, 2));
     qc.setQueryData(tasksKeys.counters(), {
       actionRequired: 3,
       buckets: { urgent: 0, important: 3, normal: 7, quiet: 0 },

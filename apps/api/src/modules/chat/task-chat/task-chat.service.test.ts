@@ -20,7 +20,7 @@ function setup(opts: {
   const repo = {
     find: vi.fn().mockResolvedValue(opts.existing === false ? null : CONV),
     findOrCreate: vi.fn().mockResolvedValue({ id: CONV, created: true }),
-    syncEntityState: vi.fn().mockResolvedValue(false),
+    syncEntityState: vi.fn().mockResolvedValue({ changed: false, previousProjectId: null }),
     unmuteMember: vi.fn(),
     lock: vi.fn(),
     members: vi.fn().mockResolvedValue(opts.current ?? []),

@@ -73,6 +73,9 @@ export const CHAT_EVENTS = {
   // Администратор переместил в корзину, восстановил или удалил вложение беседы (#1238):
   // открытый чат обновляет вложение на заглушку (или оживляет при восстановлении) без F5.
   ATTACHMENTS_PURGED: 'chat.attachments_purged',
+  // Изменились личные настройки участника (pinned/muted/snoozed/hidden/following) на беседе
+  // или проекте (#1511): gateway доставляет только в user-комнату владельца для синхронизации вкладок.
+  USER_STATE_CHANGED: 'chat.user_state_changed',
 } as const;
 
 export const chatConversationCreatedPayloadSchema = z.object({
@@ -108,6 +111,8 @@ export const chatConversationUpdatedPayloadSchema = z.object({
   /** Ссылка беседы письма изменилась (тема или номер после регистрации,
    *  #55): клиенты рефечат список — подпись «Чатов задач и писем». */
   letterChanged: z.boolean().optional(),
+  /** Привязка или статус задачи беседы изменились (например, перенос в проект, #1510). */
+  taskChanged: z.boolean().optional(),
 });
 export type ChatConversationUpdatedPayload = z.infer<typeof chatConversationUpdatedPayloadSchema>;
 
@@ -418,3 +423,12 @@ export const chatAttachmentsPurgedPayloadSchema = z.object({
   fileIds: z.array(z.uuid()).min(1),
 });
 export type ChatAttachmentsPurgedPayload = z.infer<typeof chatAttachmentsPurgedPayloadSchema>;
+
+/** Личное состояние пользователя в беседе или проекте изменилось (#1511):
+ *  gateway шлёт строго в user-комнату `userId`, чтобы другие вкладки обновили счётчики и списки без F5. */
+export const chatUserStateChangedPayloadSchema = z.object({
+  userId: z.uuid(),
+  conversationId: z.uuid().optional(),
+  projectId: z.uuid().optional(),
+});
+export type ChatUserStateChangedPayload = z.infer<typeof chatUserStateChangedPayloadSchema>;

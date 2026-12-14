@@ -118,6 +118,7 @@ export function VaultRow({
   messageId,
   threadRootId,
   onOpen,
+  onJump,
   downloadUrl,
 }: {
   icon: ReactNode;
@@ -127,10 +128,12 @@ export function VaultRow({
   messageId: string;
   threadRootId: string | null;
   onOpen?: () => void;
+  /** Переопределение перехода к сообщению (например, для агрегированной витрины проекта #1510). */
+  onJump?: () => void;
   downloadUrl?: string;
 }) {
   const vaultJump = useVaultJump();
-  const jump = () => vaultJump(conversationId, messageId, threadRootId);
+  const jump = () => (onJump ? onJump() : vaultJump(conversationId, messageId, threadRootId));
   return (
     <button
       type="button"
@@ -193,6 +196,7 @@ export function VaultLinkCard({
   conversationId,
   messageId,
   threadRootId,
+  onJump,
 }: {
   url: string;
   /** Снимок кэша превью (#212): готовое — заголовок/миниатюра вместо голого
@@ -203,9 +207,11 @@ export function VaultLinkCard({
   conversationId: string;
   messageId: string;
   threadRootId: string | null;
+  /** Переопределение перехода к сообщению (агрегированная витрина проекта #1510). */
+  onJump?: () => void;
 }) {
   const vaultJump = useVaultJump();
-  const jump = () => vaultJump(conversationId, messageId, threadRootId);
+  const jump = () => (onJump ? onJump() : vaultJump(conversationId, messageId, threadRootId));
   let domain = url;
   try {
     domain = new URL(url).host;

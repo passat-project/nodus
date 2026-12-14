@@ -163,19 +163,10 @@ export const NAV_MODULES: NavModuleDef[] = [
         id: 'projects',
         label: ui.chat.tabProjects,
         search: { tab: 'projects' },
-        isActive: (s) => s.get('tab') === 'projects',
-      },
-      {
-        id: 'tasks',
-        label: ui.chat.tabTasks,
-        search: { tab: 'tasks' },
-        isActive: (s) => s.get('tab') === 'tasks',
-      },
-      {
-        id: 'letters',
-        label: ui.chat.tabLetters,
-        search: { tab: 'letters' },
-        isActive: (s) => s.get('tab') === 'letters',
+        isActive: (s) => {
+          const tab = s.get('tab');
+          return tab === 'projects' || tab === 'tasks' || tab === 'letters';
+        },
       },
       {
         id: 'settings',

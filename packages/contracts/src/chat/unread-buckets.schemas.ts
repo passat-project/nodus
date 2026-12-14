@@ -21,19 +21,15 @@ export const unreadBucketsSchema = z.object({
 
 export type UnreadBuckets = z.infer<typeof unreadBucketsSchema>;
 
-/** Сводка непрочитанных по вкладкам мессенджера (#456, В1):
- *  каждый срез несёт раскладку `{ important, normal, quiet }`.
- *  `total` на левой рейке дедуплицирован (одно сообщение считается ровно один раз). */
+/** Сводка непрочитанных по вкладкам мессенджера (#456, #1510):
+ *  две рабочие вкладки `chats` и `projects` без пересечений.
+ *  `total` на левой рейке математически равен `chats + projects`. */
 export const chatUnreadSummarySchema = z.object({
   /** Вкладка «Чаты»: личные, группы и непроектные каналы. */
   chats: unreadBucketsSchema,
-  /** Вкладка «Проекты»: все ветки проектов (`project_id IS NOT NULL`). */
+  /** Вкладка «Проекты»: все ветки проектов пользователя и виртуальное пространство «Без проекта». */
   projects: unreadBucketsSchema,
-  /** Вкладка «Задачи»: `type = 'task'`. */
-  tasks: unreadBucketsSchema,
-  /** Вкладка «Письма»: `type = 'letter'`. */
-  letters: unreadBucketsSchema,
-  /** Итог на левой рейке «Мессенджер» без двойного счёта проектных задач/писем. */
+  /** Итог на левой рейке «Мессенджер» без двойного счёта (`chats + projects`). */
   total: unreadBucketsSchema,
 });
 export type ChatUnreadSummary = z.infer<typeof chatUnreadSummarySchema>;
@@ -50,6 +46,28 @@ export const EMPTY_UNREAD_BUCKETS: UnreadBuckets = {
 export function totalUnreadBuckets(buckets: UnreadBuckets | null | undefined): number {
   if (!buckets) return 0;
   return buckets.urgent + buckets.important + buckets.normal + buckets.quiet;
+}
+
+/** Проверяет наличие «действенных» непрочитанных (`urgent`, `important` или `normal` без тихих переходов). */
+export function hasActionableUnread(buckets: UnreadBuckets | null | undefined): boolean {
+  if (!buckets) return false;
+  return buckets.urgent > 0 || buckets.important > 0 || buckets.normal > 0;
+}
+
+/**
+ * Числовой ранг приоритета непрочитанных для сортировки рабочей очереди
+ * «Проектов», «Задач» и «Писем» (#1510):
+ * - 3 — есть срочные молнии (`urgent`);
+ * - 2 — есть важные (`important`: `@упоминания`, ответы, наблюдаемые треды);
+ * - 1 — есть обычные рабочие (`normal`);
+ * - 0 — только тихие точки или всё прочитано.
+ */
+export function unreadPriorityRank(buckets: UnreadBuckets | null | undefined): number {
+  if (!buckets) return 0;
+  if (buckets.urgent > 0) return 3;
+  if (buckets.important > 0) return 2;
+  if (buckets.normal > 0) return 1;
+  return 0;
 }
 
 /** Суммирует два набора счётчиков непрочитанных покомпонентно. */

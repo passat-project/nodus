@@ -24,12 +24,10 @@ type RowOverrides = Partial<Omit<ConversationListItem, 'lastMessage'>> & { lastS
 
 const b = (normal: number): UnreadBuckets => ({ urgent: 0, important: 0, normal, quiet: 0 });
 
-const summary = (chats = 0, tasks = 0, letters = 0, projects = 0): ChatUnreadSummary => ({
+const summary = (chats = 0, projects = 0): ChatUnreadSummary => ({
   chats: b(chats),
   projects: b(projects),
-  tasks: b(tasks),
-  letters: b(letters),
-  total: b(chats + projects + tasks + letters),
+  total: b(chats + projects),
 });
 
 /** Строка списка бесед; lastSeq — seq последнего сообщения (остальное DTO не важно). */
@@ -136,7 +134,7 @@ describe('applyReadReceipt — число непрочитанного из от
     expect(client.getQueryData(chatKeys.byTask('t-1'))).toMatchObject(expected);
   });
 
-  it('сущность (беседа задачи) вычитается из tasks, snoozed-беседа сводку не трогает', async () => {
+  it('сущность (беседа задачи) вычитается из projects, snoozed-беседа сводку не трогает', async () => {
     const task = clientWithList(row(OTHER, { type: 'task' }));
     task.setQueryData(chatKeys.unreadSummary(), summary(0, 8));
     await applyReadReceipt(task, OTHER, receipt(2, 16));
@@ -148,14 +146,65 @@ describe('applyReadReceipt — число непрочитанного из от
     expect(snoozed.getQueryData(chatKeys.unreadSummary())).toEqual(summary(0));
   });
 
-  it('строки нет в кэше — сводка переспрашивается, списки — нет', async () => {
+  it('строки нет в кэше — переспрашиваются сводка и кэш проектов (#1511)', async () => {
     const client = new QueryClient();
     const invalidate = vi.spyOn(client, 'invalidateQueries');
 
     await applyReadReceipt(client, CONV, receipt(0, 20));
 
-    expect(invalidate).toHaveBeenCalledTimes(1);
-    expect(invalidate.mock.calls[0]?.[0]).toMatchObject({ queryKey: chatKeys.unreadSummary() });
+    expect(invalidate).toHaveBeenCalledWith(
+      expect.objectContaining({ queryKey: chatKeys.unreadSummary() }),
+    );
+    expect(invalidate).toHaveBeenCalledWith(
+      expect.objectContaining({ queryKey: chatKeys.projectsLists() }),
+    );
+  });
+
+  it('патчит строку задачи в кэше ProjectSpace (projectConversations) без фолбэк-инвалидации всего куста (#1511)', async () => {
+    const client = new QueryClient();
+    const projId = '00000000-0000-4000-8000-000000000077';
+    client.setQueryData(chatKeys.projectConversations(projId, 'task'), {
+      pages: [
+        {
+          items: [
+            row(CONV, {
+              type: 'task',
+              project: { id: projId, name: 'П', code: null, color: 'blue' },
+            }),
+          ],
+          nextCursor: null,
+        },
+      ],
+      pageParams: [null],
+    });
+    client.setQueryData(chatKeys.unreadSummary(), summary(0, 8));
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+
+    await applyReadReceipt(client, CONV, receipt(0, 20));
+    expect(client.getQueryData(chatKeys.unreadSummary())).toEqual(summary(0, 0));
+    expect(invalidate).toHaveBeenCalledWith(
+      expect.objectContaining({ queryKey: chatKeys.projectsLists() }),
+    );
+    expect(invalidate).toHaveBeenCalledWith(
+      expect.objectContaining({ queryKey: chatKeys.projectSpaceSummary(projId) }),
+    );
+    expect(invalidate).toHaveBeenCalledWith(
+      expect.objectContaining({ queryKey: chatKeys.projectFeed(projId) }),
+    );
+    expect(invalidate).toHaveBeenCalledWith(
+      expect.objectContaining({ queryKey: chatKeys.projectNodesSummary(projId) }),
+    );
+    // Повторное собственное WS-эхо для того же upToSeq не вызывает повторный фолбэк-рефетч.
+    const emptyClient = new QueryClient();
+    await applyReadReceipt(emptyClient, CONV, receipt(0, 20));
+    const echoInv = vi.spyOn(emptyClient, 'invalidateQueries');
+    applyOwnReadEvent(emptyClient, {
+      conversationId: CONV,
+      upToSeq: 20,
+      unreadCount: 0,
+      unread: b(0),
+    });
+    expect(echoInv).not.toHaveBeenCalled();
   });
 
   it('без летящих запросов перезапросов нет', async () => {
@@ -205,8 +254,10 @@ describe('applyOwnReadEvent — прочтение на другом устро�
     applyOwnReadEvent(client, { conversationId: CONV, upToSeq: 16, lastSeq: 20, unreadCount: 4 });
 
     expect(listRow(client)).toMatchObject({ unreadCount: 9, myLastReadSeq: 16 });
-    // Число из события отстало от кэша — список и сводка переспрашиваются префиксом.
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.conversations() });
+    // Число из события отстало от кэша — точечно переспрашиваем списки бесед без сноса find-or-create (#1051).
+    expect(invalidate).toHaveBeenCalledWith(
+      expect.objectContaining({ queryKey: chatKeys.conversations(), exact: true }),
+    );
   });
 
   it('без unreadCount в событии двигаем только курсор, список и сводку перечитываем', () => {
@@ -216,7 +267,9 @@ describe('applyOwnReadEvent — прочтение на другом устро�
     applyOwnReadEvent(client, { conversationId: CONV, upToSeq: 16 });
 
     expect(listRow(client)).toMatchObject({ unreadCount: 8, myLastReadSeq: 16 });
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.conversations() });
+    expect(invalidate).toHaveBeenCalledWith(
+      expect.objectContaining({ queryKey: chatKeys.conversations(), exact: true }),
+    );
   });
 
   it('летящий список отменяется и переспрашивается — старый ответ не ложится (#771)', async () => {

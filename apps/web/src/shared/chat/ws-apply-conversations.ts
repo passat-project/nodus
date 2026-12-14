@@ -8,7 +8,11 @@ import type {
 
 import { api } from '../api-client.js';
 import { chatKeys } from './chat-keys.js';
-import { cachedConversation, conversationRowKeys } from './conversation-rows.js';
+import {
+  cachedConversation,
+  conversationRowKeys,
+  isProjectConversationsKey,
+} from './conversation-rows.js';
 import { isSystemLogKind } from './system-log-collapse.js';
 
 /** Патчи списка бесед по read/sent-событиям и защита от гонки рефетча:
@@ -42,19 +46,24 @@ function updateConversationCaches(
     return items === old.items ? old : { ...old, items };
   });
 
-  // Все scoped-вкладки (chats, tasks, letters, all) включая поиск и фильтры (#1403).
+  // Все scoped-вкладки (chats, tasks, letters, all) и списки задач/писем внутри пространств проектов (#1403, #1510).
+  const patchInfinite = (old: InfiniteData<Paginated<ConversationListItem>> | undefined) => {
+    if (!old) return old;
+    let changed = false;
+    const pages = old.pages.map((page) => {
+      const items = patchList(page.items);
+      if (items !== page.items) changed = true;
+      return items === page.items ? page : { ...page, items };
+    });
+    return changed ? { ...old, pages } : old;
+  };
   queryClient.setQueriesData<InfiniteData<Paginated<ConversationListItem>>>(
     { queryKey: [...chatKeys.conversations(), 'scope'] },
-    (old) => {
-      if (!old) return old;
-      let changed = false;
-      const pages = old.pages.map((page) => {
-        const items = patchList(page.items);
-        if (items !== page.items) changed = true;
-        return items === page.items ? page : { ...page, items };
-      });
-      return changed ? { ...old, pages } : old;
-    },
+    patchInfinite,
+  );
+  queryClient.setQueriesData<InfiniteData<Paginated<ConversationListItem>>>(
+    { predicate: (q) => isProjectConversationsKey(q.queryKey) },
+    patchInfinite,
   );
 
   queryClient.setQueriesData<Paginated<ConversationListItem>>(
@@ -67,10 +76,16 @@ function updateConversationCaches(
   );
 
   for (const key of conversationRowKeys(queryClient, conversationId)) {
-    queryClient.setQueryData<ConversationListItem>(key, (old) => {
+    queryClient.setQueryData<
+      ConversationListItem | { conversation: ConversationListItem; node: unknown }
+    >(key, (old) => {
       if (!old) return old;
       found = true;
-      return mapRow(old);
+      if ('conversation' in old && old.conversation) {
+        const next = mapRow(old.conversation);
+        return next === old.conversation ? old : { ...old, conversation: next };
+      }
+      return mapRow(old as ConversationListItem);
     });
   }
   return found;
@@ -268,7 +283,7 @@ export function readerRefFromCache(
   userId: string,
 ): ConversationListItem['membersPreview'][number] | null {
   const conv = cachedConversation(queryClient, conversationId);
-  return conv?.membersPreview.find((ref) => ref.id === userId) ?? null;
+  return conv?.membersPreview?.find((ref) => ref.id === userId) ?? null;
 }
 
 /** Применяет чужую квитанцию `chat.message_read` к одному сообщению в кэше ленты/треда (#1026, #1516). */

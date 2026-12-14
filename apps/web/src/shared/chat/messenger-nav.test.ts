@@ -97,9 +97,9 @@ describe('messenger-nav', () => {
     takeMessengerConversation(CONV);
   });
 
-  it('вкладка внешнего открытия: задачи → tasks, письма → letters, проекты → projects, остальное → chats (#456)', () => {
-    expect(messengerTabForType('task')).toBe('tasks');
-    expect(messengerTabForType('letter')).toBe('letters');
+  it('вкладка внешнего открытия: задачи/письма/проекты → projects, остальное → chats (#456, #1510)', () => {
+    expect(messengerTabForType('task')).toBe('projects');
+    expect(messengerTabForType('letter')).toBe('projects');
     expect(messengerTabForType('project_chat')).toBe('projects');
     expect(messengerTabForType('project_node')).toBe('projects');
     expect(messengerTabForType('project_channel', true)).toBe('projects');
@@ -108,10 +108,10 @@ describe('messenger-nav', () => {
     expect(messengerTabForType('project_channel')).toBe('chats');
   });
 
-  it('адрес беседы несёт вкладку потока и тред (#1062, #456)', () => {
-    expect(chatConversationUrl(CONV, { type: 'task' })).toBe(`/chat/${CONV}?tab=tasks`);
+  it('адрес беседы несёт вкладку потока и тред (#1062, #1510)', () => {
+    expect(chatConversationUrl(CONV, { type: 'task' })).toBe(`/chat/${CONV}?tab=projects`);
     expect(chatConversationUrl(CONV, { type: 'letter', threadRootId: THREAD })).toBe(
-      `/chat/${CONV}?tab=letters&thread=${THREAD}`,
+      `/chat/${CONV}?tab=projects&thread=${THREAD}`,
     );
     expect(chatConversationUrl(CONV, { type: 'direct' })).toBe(`/chat/${CONV}`);
     expect(chatConversationUrl(CONV, { type: 'group', threadRootId: THREAD })).toBe(
@@ -119,33 +119,33 @@ describe('messenger-nav', () => {
     );
   });
 
-  it('адрес сообщения (#863): беседа + вкладка + тред + message', () => {
+  it('адрес сообщения (#863, #1510): беседа + вкладка + тред + message', () => {
     const MSG = '00000000-0000-4000-8000-0000000000a1';
     expect(chatMessageUrl(CONV, MSG)).toBe(`/chat/${CONV}?message=${MSG}`);
     expect(chatMessageUrl(CONV, MSG, { type: 'task' })).toBe(
-      `/chat/${CONV}?tab=tasks&message=${MSG}`,
+      `/chat/${CONV}?tab=projects&message=${MSG}`,
     );
     expect(chatMessageUrl(CONV, MSG, { type: 'group', threadRootId: THREAD })).toBe(
       `/chat/${CONV}?thread=${THREAD}&message=${MSG}`,
     );
   });
 
-  it('search вкладки: задачи → tab=tasks, письма → tab=letters, остальные → без параметра (#1062, #456)', () => {
-    expect(messengerTabSearch('task')).toEqual({ tab: 'tasks' });
-    expect(messengerTabSearch('letter')).toEqual({ tab: 'letters' });
+  it('search вкладки: задачи/письма/проекты → tab=projects, остальные → без параметра (#1062, #1510)', () => {
+    expect(messengerTabSearch('task')).toEqual({ tab: 'projects' });
+    expect(messengerTabSearch('letter')).toEqual({ tab: 'projects' });
     expect(messengerTabSearch('project_chat')).toEqual({ tab: 'projects' });
     expect(messengerTabSearch('direct')).toEqual({});
     expect(messengerTabSearch(undefined)).toEqual({});
   });
 
-  it('resolveChatTab: явный ?tab= главнее, без него — тип беседы (#1062, #456)', () => {
-    expect(resolveChatTab('tasks', 'direct')).toBe('tasks');
+  it('resolveChatTab: явный ?tab= главнее, устаревшие tasks/letters → projects (#1062, #1510)', () => {
+    expect(resolveChatTab('tasks', 'direct')).toBe('projects');
     expect(resolveChatTab('projects', 'direct')).toBe('projects');
-    expect(resolveChatTab('letters', 'direct')).toBe('letters');
+    expect(resolveChatTab('letters', 'direct')).toBe('projects');
     expect(resolveChatTab('settings', 'task')).toBe('settings');
     expect(resolveChatTab('chats', 'task')).toBe('chats');
-    expect(resolveChatTab(undefined, 'task')).toBe('tasks');
-    expect(resolveChatTab(undefined, 'letter')).toBe('letters');
+    expect(resolveChatTab(undefined, 'task')).toBe('projects');
+    expect(resolveChatTab(undefined, 'letter')).toBe('projects');
     expect(resolveChatTab(undefined, 'direct')).toBe('chats');
     expect(resolveChatTab(undefined, undefined)).toBe('chats');
   });

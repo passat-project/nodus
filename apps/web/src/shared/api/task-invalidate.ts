@@ -109,22 +109,36 @@ function columnMatchesStage(
   );
 }
 
+/** Признак колонки доски «Просрочено» (`board:my_overdue` или `board:my_overdue|...`, #1511). */
+export function isMyOverdueKanbanKey(queryKey: readonly unknown[]): boolean {
+  const scope = queryKey[2];
+  return (
+    typeof scope === 'string' &&
+    (scope === 'board:my_overdue' || scope.startsWith('board:my_overdue|'))
+  );
+}
+
 /** Точечно перезапрашивает колонки канбана, в кэше которых лежит любая из
  *  переданных задач, а также (если передана) целевую колонку новой стадии
- *  (#1441): снимает/ставит замочек и показывает карточку в новой колонке
- *  сразу после мутации, а метка `recently` гасит дубль от WS-эха. */
+ *  (#1441) и при `includeMyOverdue` — колонки кэшированных досок `board:my_overdue`
+ *  (#1511): снимает/ставит замочек и показывает карточку сразу после мутации,
+ *  а метка `recently` гасит дубль от WS-эха. */
 export function invalidateKanbanColumnsHolding(
   queryClient: QueryClient,
   taskIds: readonly string[],
   targetStage?: { id?: string; systemState?: string },
+  includeMyOverdue = false,
 ): void {
-  if (taskIds.length === 0 && !targetStage) return;
+  if (taskIds.length === 0 && !targetStage && !includeMyOverdue) return;
   const targets = new Set(taskIds);
   for (const query of queryClient.getQueryCache().findAll({ queryKey: tasksKeys.kanbanAll() })) {
     const page = query.state.data as Paginated<TaskListItem> | undefined;
     const holds = page?.items?.some((item) => targets.has(item.id)) ?? false;
-    const isTarget = columnMatchesStage(stageIdOfColumnKey(query.queryKey), targetStage);
-    if (holds || isTarget) {
+    const stageId = stageIdOfColumnKey(query.queryKey);
+    const isTarget = columnMatchesStage(stageId, targetStage);
+    const isOverdueBoard =
+      includeMyOverdue && stageId !== null && isMyOverdueKanbanKey(query.queryKey);
+    if (holds || isTarget || isOverdueBoard) {
       void invalidateNow(queryClient, query.queryKey);
     }
   }
@@ -157,7 +171,7 @@ export function invalidateAfterTaskMutation(
   void invalidateNow(queryClient, tasksKeys.actions(taskId));
   void invalidateNow(queryClient, tasksKeys.history(taskId));
   queryClient.removeQueries({ queryKey: ['tasks', 'card-more-actions', taskId] });
-  invalidateKanbanColumnsHolding(queryClient, [taskId]);
+  invalidateKanbanColumnsHolding(queryClient, [taskId], undefined, Boolean(effects.deadline));
   if (effects.deadline) {
     void invalidateNow(queryClient, tasksKeys.stages());
   }

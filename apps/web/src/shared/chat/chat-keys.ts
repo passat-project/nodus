@@ -38,28 +38,70 @@ export const chatKeys = {
     [...chatKeys.conversations(), 'project-node', projectId, nodeId] as const,
   /** Одиночная беседа по id (панель `ОБСУЖДЕНИЕ` в «Ленте», вкл. `readOnly`, #456). */
   conversation: (id: string) => [...chatKeys.conversations(), 'item', id] as const,
-  /** Список проектов-участий вкладки «Проекты» (#456). */
-  projects: (search?: string, includeClosed?: boolean) =>
-    search || includeClosed
+  /** Префикс списков проектов вкладки «Проекты» (не задевает `space-summary`/`feed`/`conversations` других проектов). */
+  projectsLists: () => [...chatKeys.all, 'projects', 'list'] as const,
+  /** Список проектов-участий и «Без проекта» вкладки «Проекты» (#456, #1510). */
+  projects: (search?: string, includeClosed?: boolean, unreadOnly?: boolean) =>
+    search || includeClosed || unreadOnly
       ? ([
           ...chatKeys.all,
           'projects',
-          { ...(search ? { search } : {}), ...(includeClosed ? { includeClosed: true } : {}) },
+          'list',
+          {
+            ...(search ? { search } : {}),
+            ...(includeClosed ? { includeClosed: true } : {}),
+            ...(unreadOnly ? { unreadOnly: true } : {}),
+          },
         ] as const)
-      : ([...chatKeys.all, 'projects'] as const),
+      : ([...chatKeys.all, 'projects', 'list'] as const),
+  /** Сводка непрочитанных вкладок «Задачи»/«Письма» и состояния пространства (#1510). */
+  projectSpaceSummary: (projectId: string) =>
+    [...chatKeys.all, 'projects', projectId, 'space-summary'] as const,
+  /** Префикс списков задач и писем внутри конкретного проекта (#1510). */
+  projectConversationsPrefix: (projectId: string) =>
+    [...chatKeys.all, 'projects', projectId, 'conversations'] as const,
+  /** Список задач или писем внутри проекта либо «Без проекта» (#1510). */
+  projectConversations: (
+    projectId: string,
+    kind: 'task' | 'letter',
+    search?: string,
+    includeClosed?: boolean,
+    unreadOnly?: boolean,
+  ) =>
+    [
+      ...chatKeys.all,
+      'projects',
+      projectId,
+      'conversations',
+      kind,
+      {
+        ...(search ? { search } : {}),
+        ...(includeClosed ? { includeClosed: true } : {}),
+        ...(unreadOnly ? { unreadOnly: true } : {}),
+      },
+    ] as const,
   /** Общая «Лента» проекта (`ASC`, курсор назад, #456). */
   projectFeed: (projectId: string) => [...chatKeys.all, 'projects', projectId, 'feed'] as const,
   /** Сводка живых папок проекта для дерева вкладки «Папки» (#456). */
   projectNodesSummary: (projectId: string) =>
     [...chatKeys.all, 'projects', projectId, 'nodes-summary'] as const,
-  /** Вкладка мессенджера (#252, #456): серверный фильтр типа, поиск и флаг завершённых. */
-  scoped: (scope: ConversationScope, search?: string, includeClosed?: boolean) =>
-    search || includeClosed
+  /** Вкладка мессенджера (#252, #456, #1510): серверный фильтр типа, поиск, завершённые и непрочитанные. */
+  scoped: (
+    scope: ConversationScope,
+    search?: string,
+    includeClosed?: boolean,
+    unreadOnly?: boolean,
+  ) =>
+    search || includeClosed || unreadOnly
       ? ([
           ...chatKeys.conversations(),
           'scope',
           scope,
-          { ...(search ? { search } : {}), ...(includeClosed ? { includeClosed: true } : {}) },
+          {
+            ...(search ? { search } : {}),
+            ...(includeClosed ? { includeClosed: true } : {}),
+            ...(unreadOnly ? { unreadOnly: true } : {}),
+          },
         ] as const)
       : ([...chatKeys.conversations(), 'scope', scope] as const),
   /** Поиск бесед для пикеров (пересылка, #956): один запрос, без пагинации. */

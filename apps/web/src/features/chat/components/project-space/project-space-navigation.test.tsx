@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -62,6 +62,26 @@ vi.mock('../../../../shared/chat/project-space-queries.js', () => ({
   useSendFirstNodeMessage: () => ({ mutate: vi.fn(), isPending: false }),
   useFollowConversation: () => ({ mutate: vi.fn(), isPending: false }),
   useProjectFeed: () => ({ data: { pages: [{ items: [], nextCursor: null }] }, isLoading: false }),
+  useProjectSpaceSummary: () => ({
+    data: {
+      tasksUnread: { ...EMPTY_UNREAD_BUCKETS },
+      lettersUnread: { ...EMPTY_UNREAD_BUCKETS },
+      hasLetters: true,
+      membersCount: 3,
+      pinned: false,
+      muted: false,
+    },
+  }),
+  useProjectSpaceConversations: () => ({
+    data: { pages: [{ items: [], nextCursor: null }] },
+    isLoading: false,
+    hasNextPage: false,
+    isFetchingNextPage: false,
+    fetchNextPage: vi.fn(),
+  }),
+  useConversationById: (id: string | null) => ({
+    data: id ? ({ id, type: 'task', title: 'Целевая задача' } as ConversationListItem) : null,
+  }),
 }));
 vi.mock('../../../../shared/chat/channel-view.js', () => ({
   ChannelView: ({
@@ -92,8 +112,25 @@ vi.mock('../../../../shared/chat/chat-side-panel.js', () => ({
       toggle-side
     </button>
   ),
-  ChatSidePanel: ({ open }: { open: boolean }) => (
-    <div data-testid="side-panel">{open ? 'open' : 'closed'}</div>
+}));
+vi.mock('./project-side-panel.js', () => ({
+  ProjectSidePanel: ({
+    open,
+    onJumpConversation,
+  }: {
+    open: boolean;
+    onJumpConversation?: (convId: string, msgId: string, threadId: string | null) => void;
+  }) => (
+    <div data-testid="side-panel">
+      {open ? 'open' : 'closed'}
+      <button
+        type="button"
+        data-testid="jump-general"
+        onClick={() => onJumpConversation?.('conv-gen', 'm-1', null)}
+      >
+        jump-general
+      </button>
+    </div>
   ),
 }));
 vi.mock('../../../../shared/chat/chat-composer.js', () => ({
@@ -183,5 +220,41 @@ describe('ProjectSpace — внешняя навигация по targetConversa
 
     renderWithQuery(<ProjectSpace project={PROJECT} targetConversationId="conv-n1" />);
     expect(screen.getByTestId('conv-pane').textContent).toBe('conv-n1');
+  });
+
+  it('переключает вкладку на «Задачи» при targetConversation.type === task (#1510)', () => {
+    const taskConv = {
+      id: 'conv-t1',
+      type: 'task',
+      title: 'Сделать расчёт',
+    } as ConversationListItem;
+    renderWithQuery(
+      <ProjectSpace
+        project={PROJECT}
+        targetConversationId="conv-t1"
+        targetConversation={taskConv}
+      />,
+    );
+    expect(screen.getByTestId('conv-pane').textContent).toBe('conv-t1');
+  });
+
+  it('локальный прыжок из боковой панели не откатывается на внешний targetConversationId после сброса localJump (#1510)', () => {
+    const taskConv = {
+      id: 'conv-t1',
+      type: 'task',
+      title: 'Внешняя задача',
+    } as ConversationListItem;
+    renderWithQuery(
+      <ProjectSpace
+        project={PROJECT}
+        targetConversationId="conv-t1"
+        targetConversation={taskConv}
+      />,
+    );
+    expect(screen.getByTestId('conv-pane').textContent).toBe('conv-t1');
+
+    fireEvent.click(screen.getByTestId('jump-general'));
+    // После применения localJump и setLocalJump(null) активным остаётся «Общий чат», отката на conv-t1 нет.
+    expect(screen.getByTestId('conv-pane').textContent).toBe('conv-gen');
   });
 });

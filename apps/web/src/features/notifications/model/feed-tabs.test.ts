@@ -77,14 +77,17 @@ describe('feed-tabs: кастомные фильтры', () => {
 });
 
 describe('feed-tabs: правила защиты и резолв', () => {
-  it('«Все» нельзя скрыть: скрытые системные фильтруются только urgent/mentions', () => {
+  it('«Все» нельзя скрыть: скрытые системные фильтруются только urgent/high/mentions', () => {
     const tabs = resolveTabs([], ['all', 'urgent']);
-    expect(tabs.map((t) => t.id)).toEqual(['all', 'mentions']);
+    expect(tabs.map((t) => t.id)).toEqual(['all', 'high', 'mentions']);
+    const highTab = tabs.find((t) => t.id === 'high')!;
+    expect(highTab.match(notif('chat.mention', 'high'))).toBe(true);
+    expect(highTab.match(notif('urgent.message', 'urgent'))).toBe(false);
   });
 
   it('скрытые системные исчезают; кастомные идут после системных', () => {
     const tabs = resolveTabs([TAB_POSTS], ['mentions']);
-    expect(tabs.map((t) => t.id)).toEqual(['all', 'urgent', 't1']);
+    expect(tabs.map((t) => t.id)).toEqual(['all', 'urgent', 'high', 't1']);
   });
 
   it('ensureActiveTab: удалённая/скрытая активная → «Все»', () => {

@@ -25,6 +25,11 @@ export const vaultKeys = {
     [...vaultKeys.all, 'list', conversationId, type, threadRootId] as const,
   /** Счётчики категорий (панель-профиль, реф Telegram). */
   counts: (conversationId: string) => [...vaultKeys.all, 'counts', conversationId] as const,
+  /** Агрегированная витрина проекта («О проекте», #1510). */
+  projectList: (projectId: string, type: VaultItemType) =>
+    [...vaultKeys.all, 'project-list', projectId, type] as const,
+  /** Агрегированные счётчики витрины проекта (#1510). */
+  projectCounts: (projectId: string) => [...vaultKeys.all, 'project-counts', projectId] as const,
 };
 
 /** Источники «Избранного» (панель чата «Избранное», Ф3). */
@@ -60,6 +65,32 @@ export function useConversationVault(
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
     enabled,
+  });
+}
+
+/** Агрегированные счётчики витрины по всем доступным веткам проекта («О проекте», #1510). */
+export function useProjectVaultCounts(projectId: string, enabled = true) {
+  return useQuery({
+    queryKey: vaultKeys.projectCounts(projectId),
+    queryFn: () => api<VaultCounts>(`/chat/projects/${projectId}/attachments/counts`),
+    enabled: enabled && projectId.length > 0,
+  });
+}
+
+/** Страницы агрегированной витрины проекта (фото/видео/аудио/файлы/ссылки, #1510). */
+export function useProjectVault(projectId: string, type: VaultItemType, enabled = true) {
+  return useInfiniteQuery({
+    queryKey: vaultKeys.projectList(projectId, type),
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams({ type, limit: '60' });
+      if (pageParam) params.set('cursor', pageParam as string);
+      return api<ConversationVaultPage>(
+        `/chat/projects/${projectId}/attachments?${params.toString()}`,
+      );
+    },
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.nextCursor,
+    enabled: enabled && projectId.length > 0,
   });
 }
 

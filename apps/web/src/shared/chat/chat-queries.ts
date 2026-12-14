@@ -128,21 +128,23 @@ export function useScopedConversations(
   scope: ConversationScope,
   search?: string,
   includeClosed = false,
+  unreadOnly = false,
 ) {
   const qc = useQueryClient();
   const socketConnected = useSocketStatusStore((s) => s.connected);
   const query = search?.trim() ?? '';
-  const key = chatKeys.scoped(scope, query || undefined, includeClosed);
+  const key = chatKeys.scoped(scope, query || undefined, includeClosed, unreadOnly);
   return useInfiniteQuery({
     queryKey: key,
     queryFn: ({ pageParam }) => {
       const q = query ? `&search=${encodeURIComponent(query)}&limit=100` : '';
       const closed = includeClosed ? '&includeClosed=true' : '';
+      const unread = unreadOnly ? '&unreadOnly=true' : '';
       const cursor = pageParam ? `&cursor=${pageParam}` : '';
       return fetchSafeConversationPage(
         qc,
         key,
-        `/chat/conversations?scope=${scope}${q}${closed}${cursor}`,
+        `/chat/conversations?scope=${scope}${q}${closed}${unread}${cursor}`,
       );
     },
     initialPageParam: null as string | null,

@@ -18,9 +18,9 @@ import { ConversationList } from './conversation-list.js';
 import { ProjectList } from './project-space/project-list.js';
 
 export interface MobileMessengerListsProps {
-  /** Текущая рабочая вкладка (`chats` | `projects` | `tasks` | `letters`, #456). */
+  /** Текущая рабочая вкладка (`chats` | `projects`, #1510). */
   tab: MessengerWorkTabId;
-  /** Сводка непрочитанных по всем 4 вкладкам. */
+  /** Сводка непрочитанных по 2 рабочим вкладкам (`chats` + `projects` = `total`). */
   unread?: ChatUnreadSummary;
   /** Идентификатор выбранной беседы (для подсветки строки). */
   activeId?: string;
@@ -42,7 +42,7 @@ function MobileScopeConversationList({
   showClosedToggle,
   onSelect,
 }: {
-  scope: 'chats' | 'tasks' | 'letters';
+  scope: 'chats';
   activeId?: string;
   emptyLabel: string;
   showClosedToggle?: boolean;
@@ -99,7 +99,7 @@ function MobileProjectsTabList({
 }
 
 /**
- * Бесшовный мобильный пейджер 4 списков мессенджера (`Чаты | Проекты | Задачи | Письма`, #456).
+ * Бесшовный мобильный пейджер 2 списков мессенджера (`Чаты | Проекты`, #456, #1510).
  */
 export function MobileMessengerLists({
   tab,
@@ -118,8 +118,6 @@ export function MobileMessengerLists({
         label: ui.mobile.chat.projects,
         badge: totalUnreadBuckets(unread?.projects),
       },
-      { id: 'tasks', label: ui.mobile.chat.tasks, badge: totalUnreadBuckets(unread?.tasks) },
-      { id: 'letters', label: ui.mobile.chat.letters, badge: totalUnreadBuckets(unread?.letters) },
     ],
     [unread],
   );
@@ -130,7 +128,7 @@ export function MobileMessengerLists({
       tabs={tabs}
       activeId={tab}
       onTabChange={(tabId) => {
-        if (tabId === 'chats' || tabId === 'projects' || tabId === 'tasks' || tabId === 'letters') {
+        if (tabId === 'chats' || tabId === 'projects') {
           onTabChange(tabId);
         }
       }}
@@ -140,28 +138,6 @@ export function MobileMessengerLists({
             <MobileProjectsTabList
               activeProjectId={activeProjectId}
               onSelectProject={onSelectProject}
-            />
-          );
-        }
-        if (tabId === 'tasks') {
-          return (
-            <MobileScopeConversationList
-              scope="tasks"
-              activeId={activeId}
-              emptyLabel={ui.chat.taskChatsEmpty}
-              showClosedToggle
-              onSelect={onSelect}
-            />
-          );
-        }
-        if (tabId === 'letters') {
-          return (
-            <MobileScopeConversationList
-              scope="letters"
-              activeId={activeId}
-              emptyLabel={ui.chat.projectSpace.lettersChatsEmpty}
-              showClosedToggle
-              onSelect={onSelect}
             />
           );
         }

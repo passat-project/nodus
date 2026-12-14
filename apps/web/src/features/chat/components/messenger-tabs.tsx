@@ -11,7 +11,7 @@ import type { ChatTab } from './messenger-body.js';
 const CHAT_TABS = NAV_MODULES.find((m) => m.id === 'chat')?.tabs ?? [];
 
 /**
- * Вкладки ПОЛНОЭКРАННОЙ карточки мессенджера (`Чаты | Проекты | Задачи | Письма | Настройка`, #456):
+ * Вкладки ПОЛНОЭКРАННОЙ карточки мессенджера (`Чаты | Проекты | Настройка`, #456, #1510):
  * единый реестр `NAV_MODULES`, порты `data-tab-port` для контура и `TabUnreadBadge` по `UnreadBuckets`.
  */
 export function MessengerTabs({
@@ -26,13 +26,11 @@ export function MessengerTabs({
     if (!unread) return undefined;
     if (id === 'chats') return unread.chats;
     if (id === 'projects') return unread.projects;
-    if (id === 'tasks') return unread.tasks;
-    if (id === 'letters') return unread.letters;
     return undefined;
   };
 
   const unreadKey = unread
-    ? `${unread.chats.urgent}:${unread.chats.important}:${unread.chats.normal}:${unread.chats.quiet}|${unread.projects.urgent}:${unread.projects.important}:${unread.projects.normal}:${unread.projects.quiet}|${unread.tasks.urgent}:${unread.tasks.important}:${unread.tasks.normal}:${unread.tasks.quiet}|${unread.letters.urgent}:${unread.letters.important}:${unread.letters.normal}:${unread.letters.quiet}`
+    ? `${unread.chats.urgent}:${unread.chats.important}:${unread.chats.normal}:${unread.chats.quiet}|${unread.projects.urgent}:${unread.projects.important}:${unread.projects.normal}:${unread.projects.quiet}`
     : '';
 
   useEffect(() => {

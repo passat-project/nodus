@@ -67,8 +67,6 @@ export function TopBar() {
     if (moduleId === 'chat' && unread) {
       if (tabId === 'chats') return unread.chats;
       if (tabId === 'projects') return unread.projects;
-      if (tabId === 'tasks') return unread.tasks;
-      if (tabId === 'letters') return unread.letters;
       return undefined;
     }
     if (moduleId === 'letters' && letterCounters) {
@@ -104,7 +102,7 @@ export function TopBar() {
   // иначе точка фокуса и вспышка застревают на прежнем подмодуле (баг #91).
   const activeTabId = tabs.find((t) => t.isActive(search, permissions, pathname))?.id ?? null;
   const unreadKey = unread
-    ? `${unread.chats.urgent}:${unread.chats.important}:${unread.chats.normal}:${unread.chats.quiet}|${unread.projects.urgent}:${unread.projects.important}:${unread.projects.normal}:${unread.projects.quiet}|${unread.tasks.urgent}:${unread.tasks.important}:${unread.tasks.normal}:${unread.tasks.quiet}|${unread.letters.urgent}:${unread.letters.important}:${unread.letters.normal}:${unread.letters.quiet}`
+    ? `${unread.chats.urgent}:${unread.chats.important}:${unread.chats.normal}:${unread.chats.quiet}|${unread.projects.urgent}:${unread.projects.important}:${unread.projects.normal}:${unread.projects.quiet}`
     : '';
   const lettersBucketsKey = letterCounters
     ? `${letterCounters.newBuckets.important}:${letterCounters.newBuckets.normal}|${letterCounters.incomingBuckets.important}:${letterCounters.incomingBuckets.normal}:${letterCounters.incomingBuckets.quiet}|${letterCounters.outgoingBuckets.important}:${letterCounters.outgoingBuckets.normal}:${letterCounters.outgoingBuckets.quiet}`

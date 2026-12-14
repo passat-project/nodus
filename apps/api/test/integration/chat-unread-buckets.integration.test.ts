@@ -146,13 +146,10 @@ describe.skipIf(!process.env.DATABASE_URL)(
       const summary = chatUnreadSummarySchema.parse(
         await (await env.fx.api(env.bob, 'GET', '/chat/conversations/unread-summary')).json(),
       );
+      expect(summary.chats).toEqual({ urgent: 0, important: 0, normal: 0, quiet: 0 });
       expect(summary.projects).toEqual({ urgent: 1, important: 1, normal: 1, quiet: 1 });
-      expect(summary.tasks).toEqual({ urgent: 1, important: 0, normal: 0, quiet: 1 });
-      // Дедуп `total`: urgent=1, quiet=1 (задача НЕ посчитана дважды!).
-      expect(summary.total.urgent).toBe(1);
-      expect(summary.total.important).toBe(1);
-      expect(summary.total.normal).toBe(1);
-      expect(summary.total.quiet).toBe(1);
+      // Дедуп `total`: chats + projects === total (0 дублей, #1510).
+      expect(summary.total).toEqual({ urgent: 1, important: 1, normal: 1, quiet: 1 });
 
       // Чтение задачи сбрасывает её бакеты в 0.
       const readRes = readConversationResultSchema.parse(

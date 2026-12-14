@@ -11,6 +11,7 @@ export interface ProjectListAggregateRow {
   projectId: string;
   pinned: boolean;
   muted: boolean;
+  hasLetters: boolean;
   unread: UnreadBuckets;
   lastActivityAt: Date | null;
 }
@@ -60,6 +61,7 @@ export class ProjectSpaceRepository {
         project_id: string;
         pinned: boolean;
         muted: boolean;
+        has_letters: boolean;
         unread_urgent: number;
         unread_important: number;
         unread_normal: number;
@@ -71,11 +73,12 @@ export class ProjectSpaceRepository {
         c.project_id,
         COALESCE(BOOL_OR(cm.pinned) FILTER (WHERE c.type IN ('project_chat', 'project_channel')), false) AS pinned,
         COALESCE(BOOL_AND(cm.muted) FILTER (WHERE c.type IN ('project_chat', 'project_channel')), false) AS muted,
+        COALESCE(BOOL_OR(NOT cm.hidden AND c.type = 'letter'), false) AS has_letters,
         COALESCE(SUM(ub.unread_urgent) FILTER (WHERE NOT cm.hidden AND NOT cm.snoozed), 0)::int AS unread_urgent,
         COALESCE(SUM(ub.unread_important) FILTER (WHERE NOT cm.hidden AND NOT cm.snoozed), 0)::int AS unread_important,
         COALESCE(SUM(ub.unread_normal) FILTER (WHERE NOT cm.hidden AND NOT cm.snoozed), 0)::int AS unread_normal,
         COALESCE(SUM(ub.unread_quiet) FILTER (WHERE NOT cm.hidden AND NOT cm.snoozed), 0)::int AS unread_quiet,
-        MAX(lm.created_at) AS last_activity_at
+        MAX(lm.created_at) FILTER (WHERE NOT cm.hidden) AS last_activity_at
       FROM conversation_members cm
       JOIN conversations c ON c.id = cm.conversation_id
       ${UNREAD_BUCKETS_LATERAL(userId)}
@@ -99,6 +102,7 @@ export class ProjectSpaceRepository {
         projectId: r.project_id,
         pinned: r.pinned,
         muted: r.muted,
+        hasLetters: r.has_letters,
         unread: {
           urgent: r.unread_urgent,
           important: r.unread_important,
@@ -157,6 +161,7 @@ export class ProjectSpaceRepository {
         LIMIT 1
       ) lm ON true
       WHERE cm.user_id = ${userId}::uuid
+        AND NOT cm.hidden
         AND c.project_id = ANY(${[...projectIds]}::uuid[])
       ORDER BY c.project_id, lm.created_at DESC, lm.id DESC
     `);
@@ -239,25 +244,32 @@ export class ProjectSpaceRepository {
     }));
   }
 
-  /** Обновляет `pinned` / `muted` на `project_chat` и `project_channel` проекта в одной tx. */
+  /** Обновляет `pinned` (на Канал + Общий чат) и `muted` (на ВСЕ беседы проекта, #1510) в одной tx. */
   async setProjectPinMute(
     tx: TransactionClient,
     projectId: string,
     userId: string,
     patch: { pinned?: boolean; muted?: boolean },
   ): Promise<{ pinned: boolean; muted: boolean }> {
-    const sets: Prisma.Sql[] = [];
-    if (patch.pinned !== undefined) sets.push(Prisma.sql`pinned = ${patch.pinned}`);
-    if (patch.muted !== undefined) sets.push(Prisma.sql`muted = ${patch.muted}`);
-    if (sets.length > 0) {
+    if (patch.pinned !== undefined) {
       await tx.$executeRaw(Prisma.sql`
         UPDATE conversation_members cm
-        SET ${Prisma.join(sets, ', ')}, updated_at = now()
+        SET pinned = ${patch.pinned}, updated_at = now()
         FROM conversations c
         WHERE cm.conversation_id = c.id
           AND cm.user_id = ${userId}::uuid
           AND c.project_id = ${projectId}::uuid
           AND c.type IN ('project_chat', 'project_channel')
+      `);
+    }
+    if (patch.muted !== undefined) {
+      await tx.$executeRaw(Prisma.sql`
+        UPDATE conversation_members cm
+        SET muted = ${patch.muted}, updated_at = now()
+        FROM conversations c
+        WHERE cm.conversation_id = c.id
+          AND cm.user_id = ${userId}::uuid
+          AND c.project_id = ${projectId}::uuid
       `);
     }
     const rows = await tx.$queryRaw<Array<{ pinned: boolean; muted: boolean }>>(Prisma.sql`

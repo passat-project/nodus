@@ -79,6 +79,12 @@ export const taskRefSchema = z.object({
   title: z.string().min(1),
   /** Тип задачи (иконка и цвет) для отображения в списке чатов (#1407). */
   type: processTypeRefSchema.optional(),
+  /** Ответственный исполнитель задачи (для списка задач в мессенджере проекта, #1510). */
+  assignee: userRefSchema.nullable().optional(),
+  /** Срок задачи ISO (для списка задач в мессенджере проекта, #1510). */
+  dueDate: z.string().nullable().optional(),
+  /** Название текущей стадии задачи (для списка задач в мессенджере проекта, #1510). */
+  stageName: z.string().nullable().optional(),
 });
 
 export type TaskRef = z.infer<typeof taskRefSchema>;
@@ -418,8 +424,9 @@ export const listTasksQuerySchema = cursorQuerySchema.extend({
   /** mine — задачи, где я постановщик/ответственный/соисполнитель/наблюдатель;
    *  all — всё, что мне видно (подчинённые по оргструктуре, task.view_all). */
   scope: z.enum(['mine', 'all']).default('mine'),
-  /** Режим экрана «Задачи» (#438): `my_actions` (требует моего действия),
-   *  `all_mine` (все мои), `all` (все доступные). При передаче важнее `scope`. */
+  /** Режим экрана «Задачи» (#438, #1511): `my_actions` (требует моего действия),
+   *  `all_mine` (все мои), `all` (все доступные), `my_overdue` (мои просроченные, 1:1 с `counters.overdue`).
+   *  При передаче важнее `scope`. */
   mode: taskListModeSchema.optional(),
   /** Уточнение «моих» по роли («делаю», «поручил», «помогаю», «наблюдаю»);
    *  `decider` — задачи, где я держатель шага (#433), серверный фильтр. */

@@ -18,7 +18,7 @@ import {
  */
 export function useExternalMessengerTab(
   active: { id: string; type: string; project?: { id: string } | null } | null | undefined,
-  onTabChange: ((tab: 'chats' | 'projects' | 'tasks' | 'letters') => void) | undefined,
+  onTabChange: ((tab: 'chats' | 'projects') => void) | undefined,
 ): void {
   const [tick, setTick] = useState(0);
   // Подписка — случай «карточка этой беседы уже открыта»: openCard на той же

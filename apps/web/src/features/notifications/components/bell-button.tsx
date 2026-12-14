@@ -1,20 +1,20 @@
 import { Bell } from 'lucide-react';
-import { ui } from '@nodus/contracts';
+import { ui, type UnreadBuckets } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { CountBadge } from '@nodus/ui/components/count-badge';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { PriorityCountBadge, hasAnyUnread } from '../../../shared/chat/priority-count-badge.js';
 import { useNotificationSummary } from '../api/notifications-api.js';
 import { useNotificationDetailStore } from '../model/detail-store.js';
 
 /**
- * Кнопка-колокольчик глобальных утилит (#1199): единая точка входа в Центр
+ * Кнопка-колокольчик глобальных утилит (#1199, #1511): единая точка входа в Центр
  * уведомлений и в топбаре, и в шапке любой открытой карточки сущности.
- * Индикация «число + точка» (ADR-0016/0017):
- * - красное число — непрочитанные важные/высокие/средние (`attention`);
- * - тихая точка — когда важных нет, но есть непрочитанный низкий приоритет.
- * `iconClassName` — размер глифа: на телефоне шапка передаёт `size-5`, чтобы колокольчик
- * совпадал с лупой поиска (#1283); по умолчанию — десктопные 16px.
+ * Единая с мессенджером 4-уровневая шкала (`PriorityCountBadge`):
+ * - `urgent` → фирменная молния;
+ * - `high` → красный счётчик количества важных;
+ * - `medium` → серый счётчик количества обычных (когда важных 0);
+ * - `low` → тихая точка (когда выше 0).
  */
 export function NotificationsBellButton({
   className,
@@ -23,8 +23,21 @@ export function NotificationsBellButton({
   const summary = useNotificationSummary();
   const centerOpen = useNotificationDetailStore((s) => s.centerOpen);
   const toggleCenter = useNotificationDetailStore((s) => s.toggleCenter);
-  const attentionCount = summary.data?.attention ?? 0;
-  const lowCount = summary.data?.low ?? 0;
+  const unread: UnreadBuckets | null = summary.data
+    ? {
+        urgent: summary.data.urgent,
+        important: summary.data.high,
+        normal: summary.data.medium,
+        quiet: summary.data.low,
+      }
+    : null;
+  const hasUnread = hasAnyUnread(unread);
+  const isDotOnly =
+    unread !== null &&
+    unread.urgent === 0 &&
+    unread.important === 0 &&
+    unread.normal === 0 &&
+    unread.quiet > 0;
 
   return (
     <Button
@@ -41,16 +54,19 @@ export function NotificationsBellButton({
       )}
     >
       <Bell className={iconClassName} strokeWidth={1.75} />
-      {attentionCount > 0 ? (
-        <CountBadge
-          count={attentionCount}
+      {hasUnread && unread ? (
+        <PriorityCountBadge
+          unread={unread}
           size="xs"
-          tone="danger"
-          className="absolute -top-1 -right-1"
+          className={cn(
+            'absolute',
+            unread.urgent > 0
+              ? 'top-0 right-0'
+              : isDotOnly
+                ? 'top-2 right-2'
+                : '-top-0.5 -right-0.5',
+          )}
         />
-      ) : null}
-      {attentionCount === 0 && lowCount > 0 ? (
-        <span className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-muted-foreground" />
       ) : null}
     </Button>
   );

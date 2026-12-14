@@ -123,7 +123,8 @@ export const UNREAD_BUCKETS_LATERAL = (userId: string): Prisma.Sql => {
         )::int END AS unread_quiet
       FROM messages um
       WHERE NOT cm.snoozed
-        AND (c.last_seq > cm.last_read_seq
+        AND (c.type = 'project_channel'
+             OR c.last_seq > cm.last_read_seq
              OR (c.last_edited_at IS NOT NULL
                  AND (cm.last_read_at IS NULL OR c.last_edited_at > cm.last_read_at)))
         AND um.conversation_id = c.id
@@ -131,16 +132,24 @@ export const UNREAD_BUCKETS_LATERAL = (userId: string): Prisma.Sql => {
         AND um.kind <> 'system'
         AND um.deleted_at IS NULL
         AND NOT um.obliterated
-        AND (um.seq > cm.last_read_seq
-             OR (um.edited_at IS NOT NULL
-                 AND (cm.last_read_at IS NULL OR um.edited_at > cm.last_read_at)))
-        AND (c.type <> 'project_channel'
-             OR um.thread_root_id IS NULL
-             OR EXISTS (
-               SELECT 1 FROM thread_participants tp
-               WHERE tp.thread_root_id = um.thread_root_id
-                 AND tp.user_id = ${userId}::uuid
-                 AND um.seq > tp.last_read_seq))
+        AND (
+          CASE
+            WHEN c.type = 'project_channel' AND um.thread_root_id IS NULL THEN
+              um.seq > cm.last_feed_read_seq
+              OR (um.edited_at IS NOT NULL
+                  AND (cm.last_feed_read_at IS NULL OR um.edited_at > cm.last_feed_read_at))
+            WHEN c.type = 'project_channel' AND um.thread_root_id IS NOT NULL THEN
+              EXISTS (
+                SELECT 1 FROM thread_participants tp
+                WHERE tp.thread_root_id = um.thread_root_id
+                  AND tp.user_id = ${userId}::uuid
+                  AND um.seq > tp.last_read_seq)
+            ELSE
+              um.seq > cm.last_read_seq
+              OR (um.edited_at IS NOT NULL
+                  AND (cm.last_read_at IS NULL OR um.edited_at > cm.last_read_at))
+          END
+        )
     ) ub ON true
   `;
 };
@@ -152,7 +161,7 @@ const LIST_COLUMNS = (userId: string): Prisma.Sql => Prisma.sql`
     c.last_message_at,
     ${ACTIVITY_EXPR(userId)} AS last_activity_at,
     cm.role, cm.pinned, cm.muted, cm.snoozed, cm.hidden, cm.following,
-    cm.last_read_seq AS my_last_read_seq,
+    CASE WHEN c.type = 'project_channel' THEN cm.last_feed_read_seq ELSE cm.last_read_seq END AS my_last_read_seq,
     d.text AS draft_text, d.revision AS draft_revision, d.updated_at AS draft_updated_at,
     (ub.unread_urgent + ub.unread_important + ub.unread_normal + ub.unread_quiet)::int AS unread_count,
     ub.unread_urgent, ub.unread_important, ub.unread_normal, ub.unread_quiet,
@@ -245,7 +254,7 @@ export const LIST_SELECT = (userId: string, extraSelect: Prisma.Sql = Prisma.emp
   ${LAST_MESSAGE_JOIN}
 `;
 
-/** Строка беседы для читателя без членства (#433, #456): без непрочитанных, черновика и закрепления. */
+/** Строка беседы для читателя без членства (#433, #456, #1511): без непрочитанных, черновика и закрепления. */
 export const LIST_SELECT_AS_READER = (userId: string, conversationId: string): Prisma.Sql =>
   Prisma.sql`
   ${LIST_COLUMNS(userId)}
@@ -253,6 +262,7 @@ export const LIST_SELECT_AS_READER = (userId: string, conversationId: string): P
     SELECT ${userId}::uuid AS user_id, 'member'::text AS role, false AS pinned,
            false AS muted, false AS snoozed, false AS hidden, false AS following,
            COALESCE((SELECT c2.last_seq FROM conversations c2 WHERE c2.id = ${conversationId}::uuid), 0)::bigint AS last_read_seq,
+           COALESCE((SELECT c2.last_seq FROM conversations c2 WHERE c2.id = ${conversationId}::uuid), 0)::bigint AS last_feed_read_seq,
            'infinity'::timestamptz AS last_read_at
   ) cm
   JOIN conversations c ON c.id = ${conversationId}::uuid

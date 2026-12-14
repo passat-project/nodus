@@ -1,17 +1,13 @@
+import { Pin } from 'lucide-react';
 import { useMemo } from 'react';
-import type { ConversationListItem } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { ui, type ConversationListItem } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
-import { CountBadge } from '@nodus/ui/components/count-badge';
 
 import { useConversations } from '../../features/chat/api/chat-api.js';
-import {
-  conversationTitle,
-  isNotesConversation,
-  sortByActivity,
-} from '../../features/chat/lib/conversations.js';
+import { conversationTitle, isNotesConversation } from '../../features/chat/lib/conversations.js';
 import { useAuthStore } from '../../shared/auth-store.js';
 import { conversationAvatarUrl, directPeer } from '../../shared/chat/conversations.js';
+import { PriorityCountBadge, hasAnyUnread } from '../../shared/chat/priority-count-badge.js';
 import { UserPresenceDot } from '../../shared/socket/presence-dot.js';
 import { NotesGlyph } from '../../shared/ui/notes-glyph.js';
 import { PersonAvatar } from '../../shared/ui/person-avatar.js';
@@ -29,6 +25,36 @@ import { useCardStack, useOpenCard, useReplaceTopCard } from './use-card-stack.j
  *  вместе с ней). */
 export const EDGE_W_COLLAPSED = uiPx(40);
 
+/** Приоритетная сортировка экспресс-рейки (#1511):
+ *  «Избранное» всегда сверху → закреплённые → срочные → важные (красные) →
+ *  обычные (серые) → тихие (точка) → прочитанные; внутри яруса — по активности. */
+function sortRightRail(
+  conversations: ConversationListItem[],
+  meId: string | null | undefined,
+): ConversationListItem[] {
+  const tierOf = (c: ConversationListItem): number => {
+    if (isNotesConversation(c, meId)) return 0;
+    if (c.pinned) return 1;
+    if (!c.snoozed && (c.unread?.urgent ?? 0) > 0) return 2;
+    if (!c.snoozed && (c.unread?.important ?? 0) > 0) return 3;
+    if (!c.snoozed && (c.unread?.normal ?? 0) > 0) return 4;
+    if (!c.snoozed && (c.unread?.quiet ?? 0) > 0) return 5;
+    return 6;
+  };
+  const activityAt = (c: ConversationListItem): string | null =>
+    c.lastActivityAt ?? c.lastMessage?.createdAt ?? null;
+  return [...conversations].sort((a, b) => {
+    const diff = tierOf(a) - tierOf(b);
+    if (diff !== 0) return diff;
+    const ta = activityAt(a);
+    const tb = activityAt(b);
+    if (ta === null && tb === null) return 0;
+    if (ta === null) return 1;
+    if (tb === null) return -1;
+    return tb.localeCompare(ta);
+  });
+}
+
 /** Маркеры типа беседы на аватарках полосы УБРАНЫ (вердикт владельца
  *  15.09.2026: «закрывают почти 30 процентов аватарки»); тип читается
  *  названием и аватаркой, как в экспресс-панели Битрикс24. */
@@ -42,8 +68,20 @@ function ChatRailRow({
   onOpen: (conversationId: string, sourceRect: SourceRect) => void;
 }) {
   const notes = isNotesConversation(conversation, meId);
-  const unread = conversation.unreadCount > 0 && !conversation.snoozed;
+  const showUnread = !conversation.snoozed && hasAnyUnread(conversation.unread);
+  const hasUrgent = showUnread && (conversation.unread?.urgent ?? 0) > 0;
   const peer = conversation.type === 'direct' && !notes ? directPeer(conversation, meId) : null;
+  const avatar = notes ? (
+    <NotesGlyph className="size-7" />
+  ) : (
+    <PersonAvatar
+      name={conversationTitle(conversation, meId)}
+      avatarUrl={conversationAvatarUrl(conversation, meId)}
+      className="size-7"
+      // Подсказку уже несёт строка — второй title на аватарке не нужен.
+      title=""
+    />
+  );
 
   return (
     <button
@@ -52,29 +90,39 @@ function ChatRailRow({
       // Подсказка на всей строке (#728): в свёрнутой полосе названия не видно,
       // и владелец просил, чтобы при наведении читались имя и фамилия.
       title={conversationTitle(conversation, meId)}
-      className="flex w-full shrink-0 items-center gap-2.5 rounded-md px-1.5 py-1 text-left hover:bg-accent"
+      className="flex h-10 w-full shrink-0 items-center justify-center rounded-md text-left hover:bg-accent"
     >
-      <span className="relative shrink-0">
-        {notes ? (
-          <NotesGlyph className="size-7" />
+      <span className="relative inline-flex shrink-0 items-center justify-center">
+        {hasUrgent ? (
+          <span
+            data-slot="urgent-avatar-ring"
+            role="status"
+            aria-label={ui.chat.projectSpace.urgentUnreadHint}
+            className="urgent-avatar-ring inline-flex aspect-square items-center justify-center rounded-full p-[4px]"
+          >
+            <span className="relative z-10 inline-flex rounded-full ring-[1.5px] ring-[var(--edge-solid)] dark:ring-background">
+              {avatar}
+            </span>
+          </span>
         ) : (
-          <PersonAvatar
-            name={conversationTitle(conversation, meId)}
-            avatarUrl={conversationAvatarUrl(conversation, meId)}
-            className="size-7"
-            // Подсказку уже несёт строка — второй title на аватарке не нужен.
-            title=""
-          />
+          avatar
         )}
-        {/* Разведение углов по модели Битрикс24 (вердикт 03.12.2026, #1225):
-            непрочитанные — маленькая цифра в правом ВЕРХНЕМ углу, компактная
-            точка присутствия (7 px) — в правом НИЖНЕМ (оба видны одновременно). */}
-        {unread ? (
-          <CountBadge
-            count={conversation.unreadCount}
+        {/* Закреплённый чат: мини-скрепка в левом верхнем углу (не пересекается со счётчиком и онлайном). */}
+        {conversation.pinned && !notes ? (
+          <span
+            aria-label={ui.chat.convMenuPin}
+            className="absolute -top-1 -left-1 inline-flex size-3.5 items-center justify-center rounded-full bg-background text-muted-foreground"
+          >
+            <Pin className="size-2.5" strokeWidth={2} />
+          </span>
+        ) : null}
+        {/* Разведение углов по модели Битрикс24 (#1225, #1511):
+            срочные — только жирный фиолетово-индиго градиентный ободок без счётчика;
+            остальные — 3 уровня (красный / плотный серый / тихая точка). */}
+        {!hasUrgent && showUnread ? (
+          <PriorityCountBadge
+            unread={conversation.unread}
             size="xs"
-            tone="danger"
-            aria-label={`${conversation.unreadCount} ${ui.chat.unreadHint}`}
             className="absolute -top-1 -right-1 ring-[1.5px] ring-background"
           />
         ) : null}
@@ -85,9 +133,10 @@ function ChatRailRow({
 }
 
 /**
- * Служебная полоса = ЭКСПРЕСС-МЕССЕНДЖЕР (вердикт владельца 15.09.2026):
- * ВСЕ беседы мессенджера КРОМЕ чатов задач, порядок — как в списке мессенджера
- * (sortByActivity), непрочитанные — счётчиком на аватарке. Клик —
+ * Служебная полоса = ЭКСПРЕСС-МЕССЕНДЖЕР (вердикт владельца 15.09.2026, #1511):
+ * ВСЕ беседы мессенджера КРОМЕ чатов задач и писем, порядок — `sortRightRail`
+ * («Избранное» → закреплённые → срочные → красные → серые → тихие → прочитанные),
+ * непрочитанные — 4-уровневый индикатор на аватарке (вращающийся ободок для срочных). Клик —
  * ПОЛНОЭКРАННАЯ карточка мессенджера поверх текущего стека (подменяет открытую).
  * На самом модуле мессенджер (/chat) полоса скрыта — правило `useRailHidden`.
  * Свой СКРЫТЫЙ скролл (data-no-scrollbar). Полоса живёт ЗА ПРЕДЕЛАМИ мягкой
@@ -113,17 +162,12 @@ export function RightRail() {
     else openCard(ref, sourceRect);
   }
 
-  // Экспресс-лента: все беседы КРОМЕ чатов задач; закреплённые сверху, затем
-  // по активности (O(1) Set черновиков + useMemo, #1431).
+  // Экспресс-лента: все беседы КРОМЕ чатов задач и писем; «Избранное» → закрепы → приоритет уведомлений (#1511).
   const chats = useMemo(() => {
     const items = data?.items ?? [];
     const railChats = items.filter((c) => c.type !== 'task' && c.type !== 'letter');
-    const draftIds = new Set<string>();
-    for (const c of railChats) {
-      if (c.draft?.text) draftIds.add(c.id);
-    }
-    return sortByActivity(railChats, (id) => draftIds.has(id));
-  }, [data?.items]);
+    return sortRightRail(railChats, me?.id);
+  }, [data?.items, me?.id]);
 
   return (
     <aside

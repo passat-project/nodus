@@ -149,8 +149,6 @@ export const chatStrings = {
   membersCountMany: 'участников',
   tabChats: 'Чаты',
   tabProjects: projectSpaceChatStrings.tabProjects,
-  tabTasks: projectSpaceChatStrings.tabTasks,
-  tabLetters: projectSpaceChatStrings.tabLetters,
   tabTaskChats: 'Задачи',
   taskChat: 'Чат задачи',
   readOnlyChat: 'Чат доступен только для чтения — вы решающий по шагу',

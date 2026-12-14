@@ -81,8 +81,13 @@ export interface LetterChatReader {
     letterId: string,
   ): Promise<{ projectId: string | null; closed: boolean } | null>;
 
-  /** Видимые актору живые письма в проекте (для общей «Ленты» проекта, I8, #456). */
-  visibleLetterIdsInProject?(viewer: LetterViewer, projectId: string): Promise<string[]>;
+  /** Видимые актору живые письма в проекте (для общей «Ленты» и витрины проекта, I8, #456, #1510).
+   *  Опциональный `onlyIds` сужает выборку до конкретных кандидатов. */
+  visibleLetterIdsInProject?(
+    viewer: LetterViewer,
+    projectId: string,
+    onlyIds?: readonly string[],
+  ): Promise<string[]>;
 
   /** Батч метаданных писем для карточек «Ленты» проекта (#456). */
   letterFeedMeta?(letterIds: readonly string[]): Promise<LetterFeedMeta[]>;

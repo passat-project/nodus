@@ -1,7 +1,14 @@
-import { CHAT_EVENTS } from '@nodus/contracts';
+import type { QueryClient } from '@tanstack/react-query';
+import { CHAT_EVENTS, NO_PROJECT_SPACE_ID } from '@nodus/contracts';
 
 import { lettersKeys } from '../api/letters-keys.js';
 import { chatKeys } from '../chat/chat-keys.js';
+import {
+  activeProjectSpaceIds,
+  affectedProjectSpaceIds,
+  cachedConversation,
+  conversationRowKeys,
+} from '../chat/conversation-rows.js';
 import { favoriteKeys } from '../chat/favorites-api.js';
 import { stickerKeys } from '../chat/sticker-api.js';
 import { vaultKeys } from '../chat/vault-api.js';
@@ -15,6 +22,7 @@ import type { EchoAwareBatcher } from './echo-batcher.js';
  */
 export function dispatchChatMetaInvalidation(
   batcher: EchoAwareBatcher,
+  queryClient: QueryClient,
   eventType: string,
   payload: Record<string, unknown>,
 ): boolean {
@@ -63,6 +71,15 @@ export function dispatchChatMetaInvalidation(
         batcher.push(chatKeys.messages(conversationId), 'feed');
         batcher.push(vaultKeys.counts(conversationId), 'feed');
         batcher.push([...vaultKeys.all, 'list', conversationId], 'feed');
+        const projectId = cachedConversation(queryClient, conversationId)?.project?.id ?? null;
+        if (projectId) {
+          batcher.push(vaultKeys.projectCounts(projectId), 'list');
+          batcher.push([...vaultKeys.all, 'project-list', projectId], 'list');
+        } else {
+          // Редкая очистка файла администратором при неизвестной беседе: обновляем только проектные витрины.
+          batcher.push([...vaultKeys.all, 'project-counts'], 'list');
+          batcher.push([...vaultKeys.all, 'project-list'], 'list');
+        }
       }
       batcher.push(favoriteKeys.all, 'feed');
       if (Array.isArray(payload.fileIds)) {
@@ -72,7 +89,101 @@ export function dispatchChatMetaInvalidation(
       }
       return true;
     }
+    case 'chat.project_activity': {
+      // Живая активность в неконфиденциальной ветке проекта (#456, #1510):
+      // точечно обновляем список проектов и ключи затронутого `projectId` без ковровой инвалидации витрин/unreadSummary.
+      const projectId = typeof payload.projectId === 'string' ? payload.projectId : null;
+      batcher.push(chatKeys.projectsLists(), 'list');
+      if (projectId) {
+        batcher.push(chatKeys.projectFeed(projectId), 'list');
+        batcher.push(chatKeys.projectNodesSummary(projectId), 'list');
+        batcher.push(chatKeys.projectSpaceSummary(projectId), 'list');
+        batcher.push(chatKeys.projectConversationsPrefix(projectId), 'list');
+      }
+      return true;
+    }
+    case CHAT_EVENTS.USER_STATE_CHANGED: {
+      // Синхронизация личных настроек (muted/pinned/snoozed/hidden/following) между вкладками (#1511).
+      const projectId = typeof payload.projectId === 'string' ? payload.projectId : null;
+      const conversationId =
+        typeof payload.conversationId === 'string' ? payload.conversationId : null;
+      batcher.push(chatKeys.unreadSummary(), 'list');
+      batcher.push(chatKeys.conversations(), 'list');
+      batcher.push(chatKeys.projectsLists(), 'list');
+      if (projectId) {
+        batcher.push(chatKeys.byProject(projectId), 'list');
+        batcher.push(chatKeys.byProjectChat(projectId), 'list');
+        batcher.push([...chatKeys.conversations(), 'project-node', projectId], 'list');
+        batcher.push(chatKeys.projectFeed(projectId), 'list');
+        batcher.push(chatKeys.projectSpaceSummary(projectId), 'list');
+        batcher.push(chatKeys.projectConversationsPrefix(projectId), 'list');
+        batcher.push(chatKeys.projectNodesSummary(projectId), 'list');
+      }
+      if (conversationId) {
+        batcher.push(chatKeys.conversation(conversationId), 'list');
+        for (const key of conversationRowKeys(queryClient, conversationId)) {
+          batcher.push(key, 'list');
+        }
+        const cached = cachedConversation(queryClient, conversationId);
+        for (const spaceId of affectedProjectSpaceIds(queryClient, conversationId, cached)) {
+          batcher.push(chatKeys.projectFeed(spaceId), 'list');
+          batcher.push(chatKeys.projectSpaceSummary(spaceId), 'list');
+          batcher.push(chatKeys.projectConversationsPrefix(spaceId), 'list');
+          if (spaceId !== NO_PROJECT_SPACE_ID && (!cached || cached.type === 'project_node')) {
+            batcher.push(chatKeys.projectNodesSummary(spaceId), 'list');
+          }
+        }
+      }
+      return true;
+    }
     default:
       return false;
+  }
+}
+
+/** Точечная инвалидация витрины беседы и (при известном проекте) агрегированной витрины проекта (PERF-14). */
+export function pushVaultInvalidation(
+  batcher: EchoAwareBatcher,
+  queryClient: QueryClient,
+  conversationId: string | null,
+  includeProjectVault = true,
+  fallbackAllProjects = false,
+): void {
+  if (!conversationId) return;
+  batcher.push(vaultKeys.counts(conversationId), 'feed');
+  batcher.push([...vaultKeys.all, 'list', conversationId], 'feed');
+  if (!includeProjectVault) return;
+  const projectId = cachedConversation(queryClient, conversationId)?.project?.id ?? null;
+  if (projectId) {
+    batcher.push(vaultKeys.projectCounts(projectId), 'list');
+    batcher.push([...vaultKeys.all, 'project-list', projectId], 'list');
+  } else if (fallbackAllProjects) {
+    batcher.push([...vaultKeys.all, 'project-counts'], 'list');
+    batcher.push([...vaultKeys.all, 'project-list'], 'list');
+  }
+}
+
+/** Точечная инвалидация пространств проектов и «Без проекта» при `chat.message_sent` (#1510, #1511).
+ *  Покрывает внепроектные задачи/письма, сторонних наблюдателей открытых проектов в `no-project`
+ *  и конфиденциальные задачи/письма внутри проекта (по которым сервер не шлёт `chat.project_activity`). */
+export function pushProjectMessageSent(
+  batcher: EchoAwareBatcher,
+  queryClient: QueryClient,
+  conversationId: string,
+  cached: ReturnType<typeof cachedConversation>,
+): void {
+  if (!cached || cached.project !== null || cached.type === 'task' || cached.type === 'letter') {
+    batcher.push(chatKeys.projectsLists(), 'list');
+    const spaceIds = new Set(affectedProjectSpaceIds(queryClient, conversationId, cached));
+    // Если беседа ещё не в кэше (например, новая/конфиденциальная задача открытого проекта без `chat.project_activity`),
+    // точечно обновляем активное сейчас в UI пространство проекта (≤ 1).
+    if (!cached) {
+      for (const id of activeProjectSpaceIds(queryClient)) spaceIds.add(id);
+    }
+    for (const spaceId of spaceIds) {
+      batcher.push(chatKeys.projectSpaceSummary(spaceId), 'list');
+      batcher.push(chatKeys.projectConversationsPrefix(spaceId), 'list');
+      batcher.push(chatKeys.projectFeed(spaceId), 'list');
+    }
   }
 }

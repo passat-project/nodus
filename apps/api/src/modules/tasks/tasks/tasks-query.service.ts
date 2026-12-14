@@ -142,10 +142,11 @@ export class TasksQueryService {
     const viewer = await this.viewer(user);
     const me = user.id;
     const order = this.order(q);
-    const modeWhere = taskModeWhere(viewer, me, q);
+    const now = new Date();
+    const modeWhere = taskModeWhere(viewer, me, q, now);
     if (q.role === 'decider') modeWhere.push({ id: { in: [...(viewer.deciderTaskIds ?? [])] } });
     const { rows, sortKeys } = await this.reads.list(
-      { AND: [...modeWhere, ...this.reads.feedFilters(q, me, new Date())] },
+      { AND: [...modeWhere, ...this.reads.feedFilters(q, me, now)] },
       order,
       q.limit,
       me,
@@ -331,8 +332,8 @@ export class TasksQueryService {
     return buildTaskBranch(id, viewer, this.reads, this.catalog);
   }
 
-  /** Каталог стадий со счётчиками (#378, #438): поддерживает режим экрана
-   *  (`my_actions`/`all_mine`/`all`), уточнение роли, проект, тип и срез «Итог». */
+  /** Каталог стадий со счётчиками (#378, #438, #1511): поддерживает режим экрана
+   *  (`my_actions`/`all_mine`/`all`/`my_overdue`), уточнение роли, проект, тип и срез «Итог». */
   async stages(user: AuthUser, q: TaskStagesQuery): Promise<TaskStageWithCount[]> {
     const viewer = await this.viewer(user);
     const now = new Date();

@@ -82,7 +82,14 @@ export function sortByActivity(
   conversations: ConversationListItem[],
   hasDraft?: (conversationId: string) => boolean,
 ): ConversationListItem[] {
-  const rank = (c: ConversationListItem) => (c.pinned ? 0 : (hasDraft?.(c.id) ?? false) ? 1 : 2);
+  /** Порядок в «Чатах» и `RightRail` (#1510): закреплённые → срочные с молнией (`urgent`) →
+   *  черновики → честная хронология (обычная личка не прыгает после прочтения). */
+  const rank = (c: ConversationListItem) => {
+    if (c.pinned) return 0;
+    if (!c.snoozed && (c.unread?.urgent ?? 0) > 0) return 1;
+    if (hasDraft?.(c.id) ?? false) return 2;
+    return 3;
+  };
   // Ключ активности — lastActivityAt (сообщения ИЛИ звезда «Избранного»,
   // #215): сервер считает GREATEST(last_message_at, последняя закладка);
   // превью-поле lastMessage отстаёт (звезда не создаёт сообщение) —

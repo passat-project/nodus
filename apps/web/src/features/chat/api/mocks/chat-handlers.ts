@@ -2,6 +2,7 @@ import {
   EMPTY_UNREAD_BUCKETS,
   ErrorCode,
   addUnreadBuckets,
+  hasActionableUnread,
   saveConversationDraftBodySchema,
   totalUnreadBuckets,
   type ConversationListItem,
@@ -43,6 +44,7 @@ const conversationHandlers = [
     const scope = params.get('scope') ?? 'all';
     const search = params.get('search') ?? '';
     const includeClosed = params.get('includeClosed') === 'true';
+    const unreadOnly = params.get('unreadOnly') === 'true';
     const trimmedSearch = search.trim();
     const viewerId = getMockActor().id;
     const isTask = (c: ConversationListItem) => c.type === 'task';
@@ -71,10 +73,11 @@ const conversationHandlers = [
         !includeClosed &&
         (scope === 'tasks' || scope === 'letters') &&
         c.entityClosed &&
-        totalUnreadBuckets(c.unread) === 0
+        !hasActionableUnread(c.unread)
       ) {
         continue;
       }
+      if (unreadOnly && (c.snoozed || totalUnreadBuckets(c.unread) === 0)) continue;
       const match =
         trimmedSearch === '' ? null : classifyConversationSearchMatch(c, trimmedSearch, viewerId);
       if (trimmedSearch !== '' && match === null) continue;
@@ -98,25 +101,23 @@ const conversationHandlers = [
     });
   }),
 
-  /** Сводка непрочитанных по 4 вкладкам + дедуплицированный `total` для рейки (#456, В1). */
+  /** Сводка непрочитанных по 2 рабочим потокам (`chats`, `projects`) и `total` без пересечений (#1510). */
   http.get('/api/v1/chat/conversations/unread-summary', () => {
     const visible = demoConversations.filter(
       (c) => !c.readOnly && !hiddenConversations.has(c.id) && !c.snoozed,
     );
     const sum = (items: ConversationListItem[]): UnreadBuckets =>
       items.reduce((acc, c) => addUnreadBuckets(acc, c.unread), { ...EMPTY_UNREAD_BUCKETS });
-    const isProjectManaged = (c: ConversationListItem) =>
+    const isProjectStream = (c: ConversationListItem) =>
+      c.type === 'task' ||
+      c.type === 'letter' ||
       c.type === 'project_chat' ||
       c.type === 'project_node' ||
       (c.type === 'project_channel' && c.project !== null);
-    const chats = sum(
-      visible.filter((c) => c.type !== 'task' && c.type !== 'letter' && !isProjectManaged(c)),
-    );
-    const projects = sum(visible.filter((c) => c.project !== null));
-    const tasks = sum(visible.filter((c) => c.type === 'task'));
-    const letters = sum(visible.filter((c) => c.type === 'letter'));
-    const total = sum(visible);
-    return HttpResponse.json({ chats, projects, tasks, letters, total });
+    const chats = sum(visible.filter((c) => !isProjectStream(c)));
+    const projects = sum(visible.filter((c) => isProjectStream(c)));
+    const total = addUnreadBuckets(chats, projects);
+    return HttpResponse.json({ chats, projects, total });
   }),
 
   /** Чат задачи (#252): find-or-create беседы `type='task'` по задаче;

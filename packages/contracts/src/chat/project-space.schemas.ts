@@ -8,10 +8,17 @@ import { processTypeIconSchema } from '../workflows/process-type.schemas.js';
 import { unreadBucketsSchema } from './unread-buckets.schemas.js';
 
 /**
- * Контракты пространства проекта в мессенджере (#456): вкладка «Проекты»,
- * общая «Лента» объекта, ленивые чаты папок (`project_node`), подписка
- * «Следить» и сводка папок с перепиской.
+ * Контракты пространства проекта в мессенджере (#456, #1510): вкладка «Проекты»,
+ * виртуальное пространство «Без проекта», общая «Лента», вкладки «Задачи» и «Письма»,
+ * ленивые чаты папок (`project_node`), подписка «Следить» и сводка вкладок.
  */
+
+/** Идентификатор виртуального пространства «Без проекта» во вкладке «Проекты» (#1510). */
+export const NO_PROJECT_SPACE_ID = 'no-project' as const;
+
+/** Идентификатор пространства проекта: UUID реального проекта либо виртуальный `no-project`. */
+export const projectSpaceIdSchema = z.union([z.uuid(), z.literal(NO_PROJECT_SPACE_ID)]);
+export type ProjectSpaceId = z.infer<typeof projectSpaceIdSchema>;
 
 /** Краткая ссылка на папку структуры проекта в контексте её беседы (`project_node`). */
 export const projectNodeChatRefSchema = z.object({
@@ -57,7 +64,9 @@ export type ProjectMessengerPreview = z.infer<typeof projectMessengerPreviewSche
 
 /** Строка списка вкладки «Проекты» в мессенджере (`GET /chat/projects`). */
 export const projectMessengerItemSchema = z.object({
-  id: z.uuid(),
+  id: projectSpaceIdSchema,
+  /** Признак виртуального пространства «Без проекта» (задачи/письма без проекта и вне проектов пользователя). */
+  virtual: z.literal('no_project').optional(),
   name: z.string().min(1),
   code: z.string().nullable(),
   color: projectColorSchema,
@@ -67,6 +76,10 @@ export const projectMessengerItemSchema = z.object({
   closed: z.boolean(),
   /** У проекта есть хотя бы одна папка в структуре (скрывает вкладку «Папки» при false). */
   hasFolders: z.boolean(),
+  /** У пользователя есть видимые письма в этом пространстве (скрывает вкладку «Письма» при false, #1510). */
+  hasLetters: z.boolean().optional(),
+  /** Число участников реального проекта (для панели «О проекте», #1510). */
+  membersCount: z.number().int().min(0).optional(),
   pinned: z.boolean(),
   muted: z.boolean(),
   unread: unreadBucketsSchema,
@@ -79,9 +92,31 @@ export type ProjectMessengerItem = z.infer<typeof projectMessengerItemSchema>;
 export const listProjectMessengerQuerySchema = cursorQuerySchema.extend({
   search: z.string().trim().min(1).max(128).optional(),
   /** Показать завершённые/архивные проекты с нулём непрочитанных. */
-  includeClosed: z.coerce.boolean().optional().default(false),
+  includeClosed: z.stringbool().optional().default(false),
+  /** Показать только проекты с непрочитанными сообщениями (1-клик фильтр, #1510). */
+  unreadOnly: z.stringbool().optional().default(false),
 });
 export type ListProjectMessengerQuery = z.infer<typeof listProjectMessengerQuerySchema>;
+
+/** Параметры списка задач/писем внутри пространства проекта (`GET /chat/projects/:projectId/conversations`). */
+export const listProjectConversationsQuerySchema = cursorQuerySchema.extend({
+  kind: z.enum(['task', 'letter']),
+  search: z.string().trim().min(1).max(128).optional(),
+  includeClosed: z.stringbool().optional().default(false),
+  unreadOnly: z.stringbool().optional().default(false),
+});
+export type ListProjectConversationsQuery = z.infer<typeof listProjectConversationsQuerySchema>;
+
+/** Сводка вкладок и состояния пространства проекта (`GET /chat/projects/:projectId/space-summary`, #1510). */
+export const projectSpaceSummarySchema = z.object({
+  tasksUnread: unreadBucketsSchema,
+  lettersUnread: unreadBucketsSchema,
+  hasLetters: z.boolean(),
+  membersCount: z.number().int().min(0),
+  pinned: z.boolean(),
+  muted: z.boolean(),
+});
+export type ProjectSpaceSummary = z.infer<typeof projectSpaceSummarySchema>;
 
 /** Настройка закрепления и звука проекта в мессенджере (`PATCH /chat/projects/:projectId`). */
 export const patchProjectMessengerBodySchema = z
@@ -161,6 +196,8 @@ export const projectFeedCardSchema = z.object({
   canJoin: z.boolean(),
   /** Личные непрочитанные по ветке (строго нули при `!isMember || !following`). */
   unread: unreadBucketsSchema,
+  /** Короткая подпись открытого проекта для наблюдательских задач/писем внутри «Без проекта» (#1510). */
+  projectLabel: z.string().nullable().optional(),
 });
 export type ProjectFeedCard = z.infer<typeof projectFeedCardSchema>;
 

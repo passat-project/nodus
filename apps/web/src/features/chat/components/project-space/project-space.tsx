@@ -1,45 +1,44 @@
-import { ArrowLeft, FolderTree, LayoutList, Megaphone, MessageSquare } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   EMPTY_UNREAD_BUCKETS,
+  NO_PROJECT_SPACE_ID,
   addUnreadBuckets,
+  totalUnreadBuckets,
   ui,
   type ConversationListItem,
   type ProjectFeedCard,
   type ProjectMessengerItem,
 } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 
-import { useOpenCard } from '../../../../app/shell/use-card-stack.js';
 import { ChannelView } from '../../../../shared/chat/channel-view.js';
 import { useProjectConversation } from '../../../../shared/chat/chat-queries.js';
-import { ChatPanelToggle, ChatSidePanel } from '../../../../shared/chat/chat-side-panel.js';
 import { ConversationPane } from '../../../../shared/chat/conversation-pane.js';
+import { requestMessageJump } from '../../../../shared/chat/jump-store.js';
 import {
+  useConversationById,
   useProjectChatConversation,
   useProjectNodesSummary,
+  useProjectSpaceSummary,
 } from '../../../../shared/chat/project-space-queries.js';
 import {
   CardTabStrip,
   CardTabStripAppearContext,
-  type CardTabDef,
 } from '../../../../shared/ui/entity-card/card-tab-strip.js';
-import { ProjectIdentityIcon } from '../../../../shared/ui/project-identity-icon.js';
-import { OpenCardButton } from '../open-card-button.js';
 import { ProjectDiscussionSplit } from './project-discussion-drawer.js';
+import { ProjectEntityConversationsTab } from './project-entity-conversations-tab.js';
 import { ProjectFeed } from './project-feed.js';
 import { ProjectFoldersTab } from './project-folders-tab.js';
+import { ProjectSidePanel, type ProjectSidePanelView } from './project-side-panel.js';
+import { ProjectSpaceHeader, buildProjectSpaceTabs } from './project-space-header.js';
 import { useProjectSpaceTargetNav } from './use-project-space-target-nav.js';
 
-export type ProjectSpaceTabId = 'feed' | 'channel' | 'general' | 'folders';
+export type ProjectSpaceTabId = 'feed' | 'channel' | 'general' | 'folders' | 'tasks' | 'letters';
 
 /**
- * Рабочая область выбранного проекта во вкладке «Проекты» мессенджера (#456):
- * - верхний бар `h-14` (маркер + название + шифр + «Открыть проект» + тоггл `ChatSidePanel`);
- * - постоянная полоса `CardTabStrip h-10` (`Лента | Канал | Общий чат | Папки`,
- *   «Папки» скрыта при `!project.hasFolders`, стартовая вкладка — всегда `Лента`);
- * - полновысотная боковая панель `ChatSidePanel` сиблингом справа.
+ * Рабочая область выбранного проекта или «Без проекта» во вкладке «Проекты» (#456, #1510):
+ * шапка `ProjectSpaceHeader`, полоса вкладок `CardTabStrip h-10` и единая боковая панель
+ * `ProjectSidePanel` (поиск по проекту + общая панель «О проекте»).
  */
 export function ProjectSpace({
   project,
@@ -49,27 +48,45 @@ export function ProjectSpace({
   onBackToList,
 }: {
   project: ProjectMessengerItem;
-  /** Целевая беседа внешней навигации (прыжок из поиска/уведомлений/обратных ссылок, Р11 #1395). */
   targetConversationId?: string;
-  /** Загруженная мета-информация целевой беседы (для мгновенного выбора вкладки/папки). */
   targetConversation?: ConversationListItem | null;
-  /** Целевой тред канала при прыжке в ответ на пост. */
   targetThreadRootId?: string | null;
-  /** Возврат к списку проектов на мобильном. */
   onBackToList?: () => void;
 }) {
-  const openCard = useOpenCard();
+  const isVirtual = project.id === NO_PROJECT_SPACE_ID || project.virtual === 'no_project';
   const [activeTab, setActiveTab] = useState<ProjectSpaceTabId>('feed');
   const [activeFeedCard, setActiveFeedCard] = useState<ProjectFeedCard | null>(null);
   const [channelThreadId, setChannelThreadId] = useState<string | null>(null);
-  const [activeFolderConv, setActiveFolderConv] = useState<ConversationListItem | null>(null);
-  const [activeFolderNodeId, setActiveFolderNodeId] = useState<string | null>(null);
-  const [targetNodeId, setTargetNodeId] = useState<string | null>(null);
+  const [subTarget, setSubTarget] = useState<{
+    tab: 'folders' | 'tasks' | 'letters';
+    id: string;
+    nonce: number;
+  } | null>(null);
+  const jumpSeqRef = useRef(0);
+  const [localJump, setLocalJump] = useState<{
+    conversationId: string;
+    threadRootId: string | null;
+    nonce: number;
+  } | null>(null);
   const [sidePanelOpen, setSidePanelOpen] = useState(false);
+  const [sidePanelView, setSidePanelView] = useState<ProjectSidePanelView>('files');
 
-  const { data: channelConv } = useProjectConversation(project.id, true);
-  const { data: generalConv } = useProjectChatConversation(project.id, true);
-  const { data: nodesSummary } = useProjectNodesSummary(project.id, project.hasFolders);
+  // Смена внешнего deep-link сбрасывает незавершённый локальный прыжок, чтобы не перекрывать навигацию.
+  useEffect(() => {
+    setLocalJump(null);
+  }, [targetConversationId, targetThreadRootId]);
+
+  const { data: channelConv } = useProjectConversation(project.id, !isVirtual);
+  const { data: generalConv } = useProjectChatConversation(project.id, !isVirtual);
+  const { data: nodesSummary } = useProjectNodesSummary(
+    project.id,
+    !isVirtual && project.hasFolders,
+  );
+  const { data: spaceSummary } = useProjectSpaceSummary(project.id, true);
+  const { data: localJumpConv } = useConversationById(
+    localJump?.conversationId ?? null,
+    Boolean(localJump),
+  );
 
   const handleNavChannel = useCallback((threadId: string | null) => {
     setActiveTab('channel');
@@ -80,22 +97,34 @@ export function ProjectSpace({
     setActiveTab('general');
     setActiveFeedCard(null);
   }, []);
-  const handleNavFolder = useCallback((nodeId: string) => {
-    setActiveTab('folders');
+  const selectSub = useCallback((tab: 'folders' | 'tasks' | 'letters', id: string) => {
+    setActiveTab(tab);
     setActiveFeedCard(null);
-    setTargetNodeId(nodeId);
+    setSubTarget((prev) => ({ tab, id, nonce: (prev?.nonce ?? 0) + 1 }));
   }, []);
+  const handleNavFolder = useCallback((id: string) => selectSub('folders', id), [selectSub]);
+  const handleNavTask = useCallback((id: string) => selectSub('tasks', id), [selectSub]);
+  const handleNavLetter = useCallback((id: string) => selectSub('letters', id), [selectSub]);
+  const handleJumpApplied = useCallback(() => setLocalJump(null), []);
+  const localJumpTarget = useMemo(
+    () => (localJump ? { ...localJump, conversation: localJumpConv ?? null } : null),
+    [localJump, localJumpConv],
+  );
 
   useProjectSpaceTargetNav({
     targetConversationId,
     targetConversation,
     targetThreadRootId,
+    localJump: localJumpTarget,
     channelConvId: channelConv?.id,
     generalConvId: generalConv?.id,
     nodesSummary,
     onSelectChannel: handleNavChannel,
     onSelectGeneral: handleNavGeneral,
     onSelectFolder: handleNavFolder,
+    onSelectTask: handleNavTask,
+    onSelectLetter: handleNavLetter,
+    onLocalJumpApplied: handleJumpApplied,
   });
 
   const foldersUnread = useMemo(
@@ -105,60 +134,47 @@ export function ProjectSpace({
       }),
     [nodesSummary],
   );
+  const tasksUnread = spaceSummary?.tasksUnread ?? EMPTY_UNREAD_BUCKETS;
+  const lettersUnread = spaceSummary?.lettersUnread ?? EMPTY_UNREAD_BUCKETS;
+  const showLettersTab =
+    Boolean(spaceSummary?.hasLetters || project.hasLetters) ||
+    totalUnreadBuckets(lettersUnread) > 0;
 
-  const tabs = useMemo<CardTabDef[]>(() => {
-    const base: CardTabDef[] = [
-      {
-        id: 'feed',
-        label: ui.chat.projectSpace.spaceTabFeed,
-        icon: <LayoutList className="size-4 shrink-0" strokeWidth={1.75} />,
-      },
-      {
-        id: 'channel',
-        label: ui.chat.projectSpace.spaceTabChannel,
-        icon: <Megaphone className="size-4 shrink-0" strokeWidth={1.75} />,
-        unread: channelConv?.unread,
-      },
-      {
-        id: 'general',
-        label: ui.chat.projectSpace.spaceTabGeneral,
-        icon: <MessageSquare className="size-4 shrink-0" strokeWidth={1.75} />,
-        unread: generalConv?.unread,
-      },
-    ];
-    if (project.hasFolders) {
-      base.push({
-        id: 'folders',
-        label: ui.chat.projectSpace.spaceTabFolders,
-        icon: <FolderTree className="size-4 shrink-0" strokeWidth={1.75} />,
-        unread: foldersUnread,
-      });
-    }
-    return base;
-  }, [channelConv?.unread, foldersUnread, generalConv?.unread, project.hasFolders]);
+  const tabs = useMemo(
+    () =>
+      buildProjectSpaceTabs({
+        isVirtual,
+        hasFolders: project.hasFolders,
+        showLettersTab,
+        channelUnread: channelConv?.unread,
+        generalUnread: generalConv?.unread,
+        foldersUnread,
+        tasksUnread,
+        lettersUnread,
+      }),
+    [
+      channelConv?.unread,
+      foldersUnread,
+      generalConv?.unread,
+      isVirtual,
+      lettersUnread,
+      project.hasFolders,
+      showLettersTab,
+      tasksUnread,
+    ],
+  );
 
-  const effectiveTab: ProjectSpaceTabId =
-    activeTab === 'folders' && !project.hasFolders ? 'feed' : activeTab;
+  const effectiveTab: ProjectSpaceTabId = tabs.some((t) => t.id === activeTab) ? activeTab : 'feed';
 
-  // Активная беседа и цель «Обратных ссылок» для `ChatSidePanel` (Р10 #1395):
-  // в «Папках» при выбранной папке — строго её беседа (без fallback на чат проекта, чтобы
-  // пустая папка показывала свои обратные ссылки); в остальных вкладках — цель проекта.
-  const folderSelected = effectiveTab === 'folders' && activeFolderNodeId !== null;
-  const sideConversation = folderSelected
-    ? activeFolderConv
-    : effectiveTab === 'channel'
-      ? (channelConv ?? null)
-      : (generalConv ?? channelConv ?? null);
-  const sideBacklinkTarget = folderSelected
-    ? { kind: 'project_node' as const, id: activeFolderNodeId }
-    : { kind: 'project' as const, id: project.id };
-  const hasSidePanel = sideConversation !== null || sideBacklinkTarget !== null;
+  const handleJumpConversation = useCallback(
+    (convId: string, messageId: string, threadId: string | null) => {
+      if (messageId) requestMessageJump(convId, messageId, threadId);
+      jumpSeqRef.current += 1;
+      setLocalJump({ conversationId: convId, threadRootId: threadId, nonce: jumpSeqRef.current });
+    },
+    [],
+  );
 
-  function handleToggleFeedCard(card: ProjectFeedCard) {
-    setActiveFeedCard((prev) => (prev?.id === card.id ? null : card));
-  }
-
-  /** Полоса вкладок `h-10` (border-box ровно 40px) — в «Ленте» и «Канале» живёт в левой колонке, чтобы шапка правой панели стояла с ней на одной линии. `CardTabStripAppearContext = false` отключает fade при смене веток, чтобы вкладки не мигали. */
   const tabsBar = (
     <div className="h-10 shrink-0 border-b border-border bg-card">
       <CardTabStripAppearContext value={false}>
@@ -176,59 +192,35 @@ export function ProjectSpace({
     </div>
   );
 
+  const emptyPane = (title: string) => (
+    <div className="flex min-h-0 flex-1 items-center justify-center bg-chat-zone p-6">
+      <Empty>
+        <EmptyTitle>{title}</EmptyTitle>
+      </Empty>
+    </div>
+  );
+
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Шапка проекта h-14 — на одной горизонтали с шапкой списка слева. */}
-        <div className="flex h-14 shrink-0 items-center gap-3 border-b border-border bg-card px-4">
-          {onBackToList ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={onBackToList}
-              aria-label={ui.common.back}
-              className="-ml-2 shrink-0 md:hidden"
-            >
-              <ArrowLeft className="size-4" strokeWidth={1.75} />
-            </Button>
-          ) : null}
-          <ProjectIdentityIcon
-            color={project.color}
-            icon={project.icon}
-            className="size-8 rounded-lg"
-            iconClassName="size-4"
-          />
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <h2 className="truncate text-sm font-semibold text-foreground" title={project.name}>
-                {project.name}
-              </h2>
-              {project.code ? (
-                <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
-                  {project.code}
-                </span>
-              ) : null}
-              {project.closed ? (
-                <span className="inline-flex h-5 shrink-0 items-center rounded bg-muted px-1.5 text-[11px] leading-none font-medium text-muted-foreground">
-                  {ui.chat.projectSpace.closedProjectBadge}
-                </span>
-              ) : null}
-            </div>
-          </div>
+        <ProjectSpaceHeader
+          project={project}
+          isVirtual={isVirtual}
+          sidePanelOpen={sidePanelOpen}
+          sidePanelView={sidePanelView}
+          onToggleSearch={() => {
+            const close = sidePanelOpen && sidePanelView === 'search';
+            setSidePanelOpen(!close);
+            if (!close) setSidePanelView('search');
+          }}
+          onToggleAbout={() => {
+            const close = sidePanelOpen && sidePanelView !== 'search';
+            setSidePanelOpen(!close);
+            if (!close) setSidePanelView('files');
+          }}
+          onBackToList={onBackToList}
+        />
 
-          <div className="ml-auto flex shrink-0 items-center gap-2">
-            <OpenCardButton
-              label={ui.chat.openProject}
-              onClick={() => openCard({ kind: 'project', id: project.id })}
-            />
-            {hasSidePanel ? (
-              <ChatPanelToggle open={sidePanelOpen} onToggle={() => setSidePanelOpen((v) => !v)} />
-            ) : null}
-          </div>
-        </div>
-
-        {/* Тело активной вкладки пространства проекта. */}
         <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
           {effectiveTab === 'feed' ? (
             <ProjectDiscussionSplit
@@ -241,7 +233,9 @@ export function ProjectSpace({
                 projectId={project.id}
                 channelConversationId={channelConv?.id ?? null}
                 activeCardId={activeFeedCard?.id ?? null}
-                onToggleDiscussion={handleToggleFeedCard}
+                onToggleDiscussion={(card) =>
+                  setActiveFeedCard((prev) => (prev?.id === card.id ? null : card))
+                }
                 onOpenDiscussion={setActiveFeedCard}
                 onSwitchTab={(target) => setActiveTab(target)}
               />
@@ -259,11 +253,7 @@ export function ProjectSpace({
             ) : (
               <div className="flex h-full min-w-0 flex-1 flex-col">
                 {tabsBar}
-                <div className="flex min-h-0 flex-1 items-center justify-center bg-chat-zone p-6">
-                  <Empty>
-                    <EmptyTitle>{ui.projects.noChannel}</EmptyTitle>
-                  </Empty>
-                </div>
+                {emptyPane(ui.projects.noChannel)}
               </div>
             )
           ) : effectiveTab === 'general' ? (
@@ -279,34 +269,40 @@ export function ProjectSpace({
                   />
                 </div>
               ) : (
-                <div className="flex min-h-0 flex-1 items-center justify-center bg-chat-zone p-6">
-                  <Empty>
-                    <EmptyTitle>{ui.projects.noChat}</EmptyTitle>
-                  </Empty>
-                </div>
+                emptyPane(ui.projects.noChat)
               )}
             </div>
-          ) : (
+          ) : effectiveTab === 'folders' ? (
             <ProjectFoldersTab
               projectId={project.id}
               header={tabsBar}
-              targetNodeId={targetNodeId}
-              onActiveConversationChange={setActiveFolderConv}
-              onActiveNodeChange={setActiveFolderNodeId}
+              targetNodeId={subTarget?.tab === 'folders' ? subTarget.id : null}
+              targetNonce={subTarget?.tab === 'folders' ? subTarget.nonce : 0}
+            />
+          ) : (
+            <ProjectEntityConversationsTab
+              key={effectiveTab}
+              projectId={project.id}
+              kind={effectiveTab === 'letters' ? 'letter' : 'task'}
+              header={tabsBar}
+              targetConversationId={subTarget?.tab === effectiveTab ? subTarget.id : null}
+              targetNonce={subTarget?.tab === effectiveTab ? subTarget.nonce : 0}
             />
           )}
         </div>
       </div>
 
-      {hasSidePanel ? (
-        <ChatSidePanel
-          conversationId={sideConversation?.id ?? null}
-          conversation={sideConversation}
-          backlinkTarget={sideBacklinkTarget}
+      {!isVirtual ? (
+        <ProjectSidePanel
+          project={project}
+          membersConversation={generalConv ?? channelConv ?? null}
+          membersCount={spaceSummary?.membersCount ?? project.membersCount ?? 0}
+          muted={spaceSummary?.muted ?? project.muted}
           open={sidePanelOpen}
+          view={sidePanelView}
+          onViewChange={setSidePanelView}
           onClose={() => setSidePanelOpen(false)}
-          title={folderSelected ? ui.chat.entityMentions.aboutFolder : ui.chat.aboutProject}
-          headerClass="h-14"
+          onJumpConversation={handleJumpConversation}
         />
       ) : null}
     </div>

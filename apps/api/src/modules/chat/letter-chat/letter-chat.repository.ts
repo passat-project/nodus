@@ -35,13 +35,18 @@ export class LetterChatRepository {
     return { id: raced, created: false };
   }
 
-  /** Обновляет `project_id` и `entity_closed` беседы письма (#456). Возвращает true, если строка изменилась. */
+  /** Обновляет `project_id` и `entity_closed` беседы письма (#456, #1510).
+   *  Блокирует строку беседы `FOR UPDATE` и возвращает факт изменения и прежний `project_id`. */
   async syncEntityState(
     tx: TransactionClient,
     conversationId: string,
     projectId: string | null,
     entityClosed: boolean,
-  ): Promise<boolean> {
+  ): Promise<{ changed: boolean; previousProjectId: string | null }> {
+    const before = await tx.$queryRaw<{ project_id: string | null }[]>(Prisma.sql`
+      SELECT project_id FROM conversations WHERE id = ${conversationId}::uuid FOR UPDATE
+    `);
+    const previousProjectId = before[0]?.project_id ?? null;
     const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
       UPDATE conversations
       SET project_id = ${projectId}::uuid, entity_closed = ${entityClosed}, updated_at = now()
@@ -49,7 +54,7 @@ export class LetterChatRepository {
         AND (project_id IS DISTINCT FROM ${projectId}::uuid OR entity_closed IS DISTINCT FROM ${entityClosed})
       RETURNING id
     `);
-    return rows.length > 0;
+    return { changed: rows.length > 0, previousProjectId };
   }
 
   /** Снимает `muted = false` при явном присоединении к обсуждению письма (`POST /join`, #456). */

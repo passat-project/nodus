@@ -67,12 +67,14 @@ export class TasksExtService {
     this.assertFields(ext, ctx);
 
     const stages = buildStageFlagIndex(stageFlags);
-    // Режим экрана (#438): my_actions = task_action_holders ∩ все видимые;
+    // Режим экрана (#438, #1511): my_actions = task_action_holders ∩ все видимые;
+    // my_overdue = 1:1 с counters.overdue (просрочка без наблюдателей и чужих задач);
     // all_mine без узкой роли включает также видимые задачи, где я держатель шага.
     const isMyActions = q.mode === 'my_actions';
+    const isMyOverdue = q.mode === 'my_overdue';
     const includeActionHoldersInMine = q.mode === 'all_mine' && !q.role;
     const scope: 'mine' | 'all' =
-      isMyActions || q.mode === 'all' || q.role === 'decider'
+      isMyActions || isMyOverdue || q.mode === 'all' || q.role === 'decider'
         ? 'all'
         : q.mode === 'all_mine'
           ? 'mine'
@@ -90,6 +92,28 @@ export class TasksExtService {
         Prisma.sql`EXISTS (
           SELECT 1 FROM task_action_holders h
           WHERE h.task_id = t.id AND h.user_id = ${user.id}::uuid
+        )`,
+      );
+    }
+    if (isMyOverdue) {
+      const now = new Date();
+      whereParts.push(
+        Prisma.sql`(
+          t.system_state IN ('backlog', 'active', 'paused')
+          AND t.deadline IS NOT NULL
+          AND t.deadline < ${now}
+          AND (
+            t.assignee_id = ${user.id}::uuid
+            OR t.creator_id = ${user.id}::uuid
+            OR EXISTS (
+              SELECT 1 FROM task_participants tp
+              WHERE tp.task_id = t.id AND tp.user_id = ${user.id}::uuid AND tp.role = 'coexecutor'
+            )
+            OR EXISTS (
+              SELECT 1 FROM task_action_holders h
+              WHERE h.task_id = t.id AND h.user_id = ${user.id}::uuid
+            )
+          )
         )`,
       );
     }

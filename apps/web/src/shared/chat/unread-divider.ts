@@ -41,7 +41,7 @@ export function effectiveReadSeq(
  * «пишу, и плашка мелькает», #845). Удалённые тоже пропускаются.
  */
 export function findFirstUnreadId(
-  items: readonly DividerMessage[],
+  items: readonly (DividerMessage & { kind?: string })[],
   readSeq: number | null,
   meId?: string,
 ): string | null {
@@ -50,6 +50,7 @@ export function findFirstUnreadId(
     (message) =>
       message.seq > readSeq &&
       !message.deletedAt &&
+      message.kind !== 'system' &&
       (meId === undefined || message.author.id !== meId),
   );
   return first?.id ?? null;
