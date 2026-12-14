@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { mergeStorageUsage } from '../../../core/ports/storage-usage.registry.js';
 import { classifyFileCategory, extractFileExtension } from './storage-category.util.js';
-import { parseSafeStorageCursor } from './storage-owners.util.js';
+import { fileOrderSql, parseSafeStorageCursor, trashOrderSql } from './storage-owners.util.js';
 import { classifyDatabaseTable } from './storage-system-metrics.service.js';
 
 const FILE_ID_1 = '55000000-0000-4000-8000-000000000101';
@@ -53,5 +53,23 @@ describe('StorageAdmin helpers (#1238)', () => {
     expect(merged.source).toBe('letter');
     expect(merged.locked).toBe(true);
     expect(merged.confidential).toBe(true);
+  });
+
+  it('формирует SQL-сортировки fileOrderSql и trashOrderSql для всех поддерживаемых направлений', () => {
+    const fileSorts = [
+      'totalBytes:desc',
+      'totalBytes:asc',
+      'createdAt:desc',
+      'createdAt:asc',
+      'name:asc',
+      'name:desc',
+    ] as const;
+    for (const sort of fileSorts) {
+      expect(fileOrderSql(sort).sql).toContain('fo.id ASC');
+    }
+    const trashSorts = ['deletedAt:desc', 'deletedAt:asc', 'totalBytes:desc'] as const;
+    for (const sort of trashSorts) {
+      expect(trashOrderSql(sort).sql).toContain('fo.id ASC');
+    }
   });
 });

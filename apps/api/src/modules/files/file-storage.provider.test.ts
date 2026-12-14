@@ -1,6 +1,7 @@
 import { Readable } from 'node:stream';
 
 import { describe, expect, it, vi } from 'vitest';
+import { FILE_EVENTS } from '@nodus/contracts';
 
 import { FileStorageProvider } from './file-storage.provider.js';
 
@@ -33,14 +34,34 @@ describe('FileStorageProvider.getDerivative (#464)', () => {
       }),
     };
     const contentBlobs = {
-      storeStream: vi.fn(),
+      storeStream: vi.fn(async () => ({
+        blob: { id: 'b-new', storageKey: 'files/blobs/aa/aa/h-b-new', size: 12 },
+        size: 12,
+      })),
       finalizeDeletingBlobs: vi.fn(async () => ({ deletedBlobs: 0, failed: false })),
     };
     const trashRepo = {
-      collectAndDeleteInTx: vi.fn(),
+      collectAndDeleteInTx: vi.fn(async () => ({
+        deletingBlobs: [{ id: 'b-1', storageKey: 'files/blobs/aa/aa/h-b-1', size: 100 }],
+        legacyKeys: ['files/old'],
+        deletedIds: ['f-1'],
+        allDeletedIds: ['f-1', 'f-1-child'],
+        freedBytes: 100,
+      })),
+      trashFiles: vi.fn(async () => ({
+        affectedIds: ['f-1'],
+        allIds: ['f-1', 'f-1-child'],
+        freedBytes: 100,
+      })),
+      restoreFiles: vi.fn(async () => ({
+        affectedIds: ['f-1'],
+        allIds: ['f-1', 'f-1-child'],
+        restoredBytes: 100,
+      })),
       invalidateMetaCache: vi.fn(),
     };
     const txRunner = { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})) };
+    const eventBus = { emit: vi.fn(async () => undefined) };
     const provider = new FileStorageProvider(
       driver as never,
       repository as never,
@@ -49,8 +70,18 @@ describe('FileStorageProvider.getDerivative (#464)', () => {
       contentBlobs as never,
       trashRepo as never,
       txRunner as never,
+      eventBus as never,
     );
-    return { provider, driver, repository, derivatives, contentBlobs, trashRepo, txRunner };
+    return {
+      provider,
+      driver,
+      repository,
+      derivatives,
+      contentBlobs,
+      trashRepo,
+      txRunner,
+      eventBus,
+    };
   }
 
   it('отдаёт готовую PDF-производную с именем <basename>.pdf', async () => {
@@ -89,5 +120,42 @@ describe('FileStorageProvider.getDerivative (#464)', () => {
     expect(await ctx.provider.get('f-bad')).toBeNull();
     expect(await ctx.provider.getDerivative('f-bad', 'pdf')).toBeNull();
     expect(ctx.driver.get).not.toHaveBeenCalled();
+  });
+
+  it('remove / trash / restore / purgePermanently / finalizeDeletingBlobs соблюдают порядок БД→SILO и сброс кэша (#1504)', async () => {
+    const ctx = makeProvider();
+
+    await ctx.provider.remove(['f-1']);
+    expect(ctx.trashRepo.collectAndDeleteInTx).toHaveBeenCalledWith(
+      expect.anything(),
+      ['f-1'],
+      expect.objectContaining({ onlyRoots: false }),
+    );
+    expect(ctx.eventBus.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      FILE_EVENTS.TEXT_PURGED,
+      { fileIds: ['f-1', 'f-1-child'] },
+      expect.anything(),
+    );
+    expect(ctx.trashRepo.invalidateMetaCache).toHaveBeenCalledWith(['f-1', 'f-1-child']);
+    expect(ctx.contentBlobs.finalizeDeletingBlobs).toHaveBeenCalledWith(
+      [{ id: 'b-1', storageKey: 'files/blobs/aa/aa/h-b-1', size: 100 }],
+      ['files/old'],
+    );
+
+    const trashed = await ctx.provider.trash(['f-1'], {
+      deletedBy: 'u-1',
+      reason: 'admin_cleanup',
+    });
+    expect(trashed).toEqual({ affectedCount: 1, freedBytes: 100, affectedIds: ['f-1'] });
+
+    const restored = await ctx.provider.restore(['f-1'], 'u-1');
+    expect(restored).toEqual({ affectedCount: 1, restoredBytes: 100, affectedIds: ['f-1'] });
+
+    const purged = await ctx.provider.purgePermanently(['f-1'], 'u-1', { onlyTrashed: true });
+    expect(purged).toEqual({ affectedCount: 1, freedBytes: 100, affectedIds: ['f-1'] });
+
+    await ctx.provider.finalizeDeletingBlobs([], ['files/x']);
+    expect(ctx.contentBlobs.finalizeDeletingBlobs).toHaveBeenLastCalledWith([], ['files/x']);
   });
 });
