@@ -90,6 +90,7 @@ export function buildGatePlan(
       label: 'pnpm format:check (full)',
       cmd: 'pnpm',
       args: ['format:check'],
+      phase: 'static',
     });
   } else if (prettierFiles.length > 0) {
     steps.push({
@@ -97,13 +98,20 @@ export function buildGatePlan(
       label: `prettier --check (${prettierFiles.length} изменённых ф.)`,
       cmd: 'pnpm',
       args: ['exec', 'prettier', '--check', ...prettierFiles],
+      phase: 'static',
     });
   }
 
   // 2. ESLint: полный при правке конфигов/full, иначе быстрый точечный с `--max-warnings 0`
   // и авто-эскалацией в полный `pnpm lint` (храповик I5), если в затронутом файле есть warning.
   if (needFullLint) {
-    steps.push({ id: 'lint', label: 'pnpm lint (full)', cmd: 'pnpm', args: ['lint'] });
+    steps.push({
+      id: 'lint',
+      label: 'pnpm lint (full)',
+      cmd: 'pnpm',
+      args: ['lint'],
+      phase: 'static',
+    });
   } else if (lintFiles.length > 0) {
     steps.push({
       id: 'lint',
@@ -111,23 +119,26 @@ export function buildGatePlan(
       cmd: 'pnpm',
       args: ['exec', 'eslint', '--max-warnings', '0', ...lintFiles],
       escalateWarningsToFullLint: true,
+      phase: 'static',
     });
   }
 
-  // 3. Typecheck: только по затронутым пакетам (или целиком при --full).
+  // 3. Typecheck: `--continue` показывает ошибки сразу во всех пакетах за 1 прогон.
   if (full) {
     steps.push({
       id: 'typecheck',
       label: 'pnpm typecheck (full)',
       cmd: 'pnpm',
-      args: ['typecheck'],
+      args: ['exec', 'turbo', 'typecheck', '--continue'],
+      phase: 'static',
     });
   } else if (turboFilters.length > 0) {
     steps.push({
       id: 'typecheck',
       label: `turbo typecheck (${turboFilters.map((f) => f.replace('--filter=', '')).join(', ')})`,
       cmd: 'pnpm',
-      args: ['exec', 'turbo', 'typecheck', ...turboFilters],
+      args: ['exec', 'turbo', 'typecheck', '--continue', ...turboFilters],
+      phase: 'static',
     });
   }
 
@@ -141,7 +152,8 @@ export function buildGatePlan(
     });
   }
 
-  // 5. Тесты с покрытием по затронутым пакетам + обязательный `diff-coverage` (≥ 80%).
+  // 5. Тесты с покрытием: `--concurrency=1` исключает CPU-драку между Vitest-пулами `api` и `web`
+  // на локальном Windows-хосте (убирает ложные таймауты тайминговых тестов).
   const coverageFilters = turboFilters.filter((f) => f !== '--filter=@nodus/desktop');
   const hasTsSourceDiff = files.some((f) => /^(?:apps|packages)\/.*\.tsx?$/.test(f));
   if (full) {
@@ -149,7 +161,7 @@ export function buildGatePlan(
       id: 'test:coverage',
       label: 'pnpm test:coverage (full)',
       cmd: 'pnpm',
-      args: ['test:coverage'],
+      args: ['exec', 'turbo', 'test:coverage', '--concurrency=1'],
     });
     if (hasTsSourceDiff) {
       steps.push({
@@ -164,7 +176,7 @@ export function buildGatePlan(
       id: 'test:coverage',
       label: `turbo test:coverage (${coverageFilters.map((f) => f.replace('--filter=', '')).join(', ')})`,
       cmd: 'pnpm',
-      args: ['exec', 'turbo', 'test:coverage', ...coverageFilters],
+      args: ['exec', 'turbo', 'test:coverage', '--concurrency=1', ...coverageFilters],
     });
     if (hasTsSourceDiff) {
       steps.push({

@@ -134,10 +134,16 @@ export class ResourcesService {
         },
         tx,
       );
+      const affectsApproval = type.requiresApproval && Boolean(row.ownerUserId);
       await this.events.emit(
         tx,
         RESOURCE_EVENTS.CHANGED,
-        { resourceId: row.id, typeId: row.typeId, change: 'created' },
+        {
+          resourceId: row.id,
+          typeId: row.typeId,
+          change: 'created',
+          ...(affectsApproval ? { affectsApproval: true } : {}),
+        },
         { actorId: user.id, aggregateType: 'resource', aggregateId: row.id },
       );
       return row;
@@ -222,10 +228,18 @@ export class ResourcesService {
         },
         tx,
       );
+      const ownerChanged =
+        body.ownerUserId !== undefined && body.ownerUserId !== existing.ownerUserId;
+      const affectsApproval = type.requiresApproval && ownerChanged;
       await this.events.emit(
         tx,
         RESOURCE_EVENTS.CHANGED,
-        { resourceId: row.id, typeId: row.typeId, change: 'updated' },
+        {
+          resourceId: row.id,
+          typeId: row.typeId,
+          change: 'updated',
+          ...(affectsApproval ? { affectsApproval: true } : {}),
+        },
         { actorId: user.id, aggregateType: 'resource', aggregateId: row.id },
       );
       const counts = await this.repo.countActiveNowByResource([id], new Date(), tx);
@@ -274,10 +288,17 @@ export class ResourcesService {
       }
 
       const row = await this.repo.update(id, { status: 'archived', archivedAt: new Date() }, tx);
+      const affectsApproval =
+        type.requiresApproval && (Boolean(existing.ownerUserId) || activeFuture.length > 0);
       await this.events.emit(
         tx,
         RESOURCE_EVENTS.CHANGED,
-        { resourceId: row.id, typeId: row.typeId, change: 'archived' },
+        {
+          resourceId: row.id,
+          typeId: row.typeId,
+          change: 'archived',
+          ...(affectsApproval ? { affectsApproval: true } : {}),
+        },
         { actorId: user.id, aggregateType: 'resource', aggregateId: row.id },
       );
       return row;

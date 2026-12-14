@@ -201,21 +201,18 @@ describe('CalendarPage (Календарь → Ресурсы)', () => {
 
     renderPage();
 
-    // Тулбар: заголовок, главная кнопка, выпадающий фильтр типов, пресеты и «Сегодня».
-    const typeMenuBtn = screen.getByRole('button', { name: `${t.typeMenu}: ${t.allTypes}` });
-    expect(typeMenuBtn).toBeTruthy();
-    expect(screen.getByRole('button', { name: t.presetMyBookings })).toBeTruthy();
-    expect(screen.getByRole('button', { name: t.presetMyTrips })).toBeTruthy();
+    // Тулбар: единая строка поиска и фильтров ListToolbar, главная кнопка, «Добавить ресурс» и «Сегодня».
+    const searchInput = screen.getByPlaceholderText(t.searchPlaceholder);
+    expect(searchInput).toBeTruthy();
     expect(screen.getByRole('button', { name: t.addResource })).toBeTruthy();
     expect(screen.getByRole('button', { name: t.bookResource })).toBeTruthy();
 
-    // Открытие выпадающего списка типов и выбор «Автомобили» обновляет параметры URL.
-    fireEvent.click(typeMenuBtn);
-    const carButtons = await screen.findAllByRole('button', { name: /Автомобили/ });
-    fireEvent.click(carButtons[carButtons.length - 1]!);
-    expect(mockNavigate).toHaveBeenCalled();
+    // Открытие панели фильтра по клику на поле поиска показывает пресеты «Мои брони» и «Мои поездки».
+    fireEvent.click(searchInput);
+    expect(await screen.findByRole('button', { name: t.presetMyBookings })).toBeTruthy();
+    expect(screen.getByRole('button', { name: t.presetMyTrips })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: t.presetMyBookings }));
-    fireEvent.click(screen.getByRole('button', { name: t.presetMyTrips }));
+    fireEvent.click(screen.getByRole('button', { name: t.presetAll }));
     fireEvent.click(screen.getByLabelText(ui.absences.prevPeriod));
     fireEvent.click(screen.getByLabelText(ui.absences.nextPeriod));
     fireEvent.click(screen.getByRole('button', { name: t.today }));

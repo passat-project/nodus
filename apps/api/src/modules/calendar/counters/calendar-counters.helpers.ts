@@ -1,5 +1,9 @@
 import {
   EMPTY_UNREAD_BUCKETS,
+  expandRecurrence,
+  type MeetingInterval,
+  type MeetingRsvp,
+  type RecurrenceRule,
   type ResourceAccessActor,
   type UnreadBuckets,
 } from '@nodus/contracts';
@@ -7,16 +11,57 @@ import {
 import type { BookingWithRelations } from '../bookings/booking-include.js';
 import type { CalendarAccessService } from '../calendar-access.service.js';
 import {
-  expandBaseIntervals,
+  parseOverrideRsvp,
+  parseRecurrenceRule,
   resolveOccurrence,
   type ResolvedOccurrence,
 } from '../meetings/meeting-occurrence.helper.js';
 import type { CalendarEventWithRelations } from '../meetings/meetings.repository.js';
 
-/** Горизонт поиска ближайшего неотвеченного вхождения повторяющейся серии (366 дней вперёд). */
+/** Первичное быстрое окно разворота серий (14 дней — покрывает 99% реальных приглашений). */
+const INVITATION_SHORT_HORIZON_MS = 14 * 86_400_000;
+/** Полный горизонт поиска ближайшего неотвеченного вхождения повторяющейся серии (366 дней вперёд). */
 const INVITATION_HORIZON_MS = 366 * 86_400_000;
 /** Запас назад, чтобы учитывать уже начавшиеся, но ещё не завершённые встречи (`endsAt > now`). */
 const INVITATION_LOOKBACK_MS = 24 * 3_600_000;
+
+/** Узкий срез исключения встречи, достаточный для проверки статуса приглашения пользователя. */
+export interface InvitationCounterExceptionSlice {
+  occurrenceStart: Date;
+  isCancelled: boolean;
+  overrideStartsAt: Date | null;
+  overrideEndsAt: Date | null;
+  overrideIsCompanyEvent: boolean | null;
+  overrideAttendeesSet: boolean;
+  overrideAttendeeIds: string[];
+  overrideRsvpJson: unknown;
+}
+
+/** Узкий срез встречи для быстрого расчёта счётчика без тяжёлых TEXT/JSONB-полей. */
+export interface InvitationCounterEventSlice {
+  id: string;
+  organizerId: string;
+  startsAt: Date;
+  endsAt: Date;
+  timezone: string;
+  isCompanyEvent: boolean;
+  recurrenceJson: unknown;
+  cancelledAt: Date | null;
+  attendees: Array<{ userId: string; rsvpStatus: string }>;
+  exceptions: InvitationCounterExceptionSlice[];
+}
+
+/** Область полномочий актёра на согласование заявок ресурсов (для SQL-фильтрации очереди). */
+export interface ReviewAuthorityScope {
+  /** Имеет ли актёр вообще право согласовывать хотя бы один активный ресурс. */
+  canReview: boolean;
+  /** Полное право `calendar.manage_all` (видит все активные заявки). */
+  canManageAll: boolean;
+  /** Идентификатор текущего пользователя (`ownerUserId`). */
+  userId: string;
+  /** Активные типы с `requiresApproval = true`, где у актёра есть `canManageResources`. */
+  manageableTypeIds: string[];
+}
 
 /** Минимальный срез брони ресурса для проверки права `canDecide` и расчёта счётчика заявок. */
 export interface PendingApprovalBookingSlice {
@@ -44,66 +89,201 @@ export interface PendingApprovalBookingSlice {
   }>;
 }
 
+/** Результат быстрого поиска ближайшего неотвеченного периода встречи. */
+interface MatchedPendingPeriod {
+  period: MeetingInterval;
+  effectiveStartsAtIso: string;
+  effectiveStartsAtMs: number;
+}
+
+/**
+ * Быстро проверяет за O(1), является ли конкретный базовый период актуальным неотвеченным
+ * личным приглашением пользователя, без полного `resolveOccurrence` и повторных Zod-парсов.
+ */
+function matchPeriodForUser(
+  event: InvitationCounterEventSlice,
+  period: MeetingInterval,
+  ex: InvitationCounterExceptionSlice | undefined,
+  baseStatus: MeetingRsvp | null,
+  userId: string,
+  nowMs: number,
+): MatchedPendingPeriod | null {
+  if (ex?.isCancelled) return null;
+  const isCompanyEvent = ex?.overrideIsCompanyEvent ?? event.isCompanyEvent;
+  if (isCompanyEvent) return null;
+
+  const effectiveEndsAtMs = ex?.overrideEndsAt
+    ? ex.overrideEndsAt.getTime()
+    : Date.parse(period.endsAt);
+  if (effectiveEndsAtMs <= nowMs) return null;
+
+  // Участник должен входить в состав вхождения (базовый или переопределённый исключением).
+  if (ex?.overrideAttendeesSet) {
+    if (!ex.overrideAttendeeIds.includes(userId)) return null;
+  } else if (baseStatus === null) {
+    return null;
+  }
+
+  const overrideRsvp = parseOverrideRsvp(ex?.overrideRsvpJson);
+  const status: MeetingRsvp = overrideRsvp[userId]?.status ?? baseStatus ?? 'pending';
+  if (status !== 'pending') return null;
+
+  const effectiveStartsAtIso = ex?.overrideStartsAt
+    ? ex.overrideStartsAt.toISOString()
+    : period.startsAt;
+  return {
+    period,
+    effectiveStartsAtIso,
+    effectiveStartsAtMs: Date.parse(effectiveStartsAtIso),
+  };
+}
+
+/** Разворачивает базовые интервалы серии в заданном окне по заранее распарсенному правилу. */
+function expandIntervalsForRule(
+  event: InvitationCounterEventSlice,
+  rule: RecurrenceRule,
+  fromMs: number,
+  toMs: number,
+): MeetingInterval[] {
+  const durationMinutes = Math.max(
+    1,
+    Math.round((event.endsAt.getTime() - event.startsAt.getTime()) / 60_000),
+  );
+  return expandRecurrence({
+    startsAt: event.startsAt.toISOString(),
+    durationMinutes,
+    rule,
+    timezone: event.timezone,
+    window: { from: new Date(fromMs).toISOString(), to: new Date(toMs).toISOString() },
+  }).occurrences;
+}
+
+/**
+ * Находит ближайшее будущее неотвеченное вхождение встречи с минимальным CPU (#1495):
+ * - индексирует `exceptions` в `Map` один раз на событие (`O(E)`);
+ * - парсит `recurrenceRule` один раз на событие;
+ * - разворачивает серию ступенчато (сначала 14 дней, fallback на 366 дней только при пустом результате);
+ * - останавливается на первом подходящем базовом вхождении, сравнивая с перенесёнными исключениями.
+ */
+function findNextPendingPeriod(
+  event: InvitationCounterEventSlice,
+  userId: string,
+  now: Date,
+): MatchedPendingPeriod | null {
+  if (event.cancelledAt || event.organizerId === userId) return null;
+  const nowMs = now.getTime();
+  const baseRow = event.attendees.find((a) => a.userId === userId);
+  const baseStatus = (baseRow?.rsvpStatus as MeetingRsvp | undefined) ?? null;
+
+  const exByStart = new Map<string, InvitationCounterExceptionSlice>();
+  for (const ex of event.exceptions) {
+    exByStart.set(ex.occurrenceStart.toISOString(), ex);
+  }
+
+  const rule = parseRecurrenceRule(event.recurrenceJson);
+  if (!rule) {
+    const period: MeetingInterval = {
+      startsAt: event.startsAt.toISOString(),
+      endsAt: event.endsAt.toISOString(),
+    };
+    return matchPeriodForUser(
+      event,
+      period,
+      exByStart.get(period.startsAt),
+      baseStatus,
+      userId,
+      nowMs,
+    );
+  }
+
+  // Сначала проверим перенесённые/переопределённые исключения, чьё окончание в будущем —
+  // среди них может быть перенос из прошлого или на более раннюю дату, чем базовый слот.
+  let bestException: MatchedPendingPeriod | null = null;
+  for (const [stamp, ex] of exByStart) {
+    if (ex.isCancelled || !ex.overrideEndsAt || ex.overrideEndsAt.getTime() <= nowMs) continue;
+    const matched = matchPeriodForUser(
+      event,
+      { startsAt: stamp, endsAt: ex.overrideEndsAt.toISOString() },
+      ex,
+      baseStatus,
+      userId,
+      nowMs,
+    );
+    if (
+      matched &&
+      (!bestException || matched.effectiveStartsAtMs < bestException.effectiveStartsAtMs)
+    ) {
+      bestException = matched;
+    }
+  }
+
+  const fromMs = nowMs - INVITATION_LOOKBACK_MS;
+  const horizons = [nowMs + INVITATION_SHORT_HORIZON_MS, nowMs + INVITATION_HORIZON_MS];
+
+  for (const toMs of horizons) {
+    const periods = expandIntervalsForRule(event, rule, fromMs, toMs);
+    let bestBase: MatchedPendingPeriod | null = null;
+    for (const period of periods) {
+      // Если уже найдено подходящее вхождение и текущий базовый слот без переноса не раньше него —
+      // можно сразу остановиться (исключения с переносом назад уже учтены в `bestException`).
+      const ex = exByStart.get(period.startsAt);
+      if (
+        bestBase &&
+        !ex?.overrideStartsAt &&
+        Date.parse(period.startsAt) >= bestBase.effectiveStartsAtMs
+      ) {
+        break;
+      }
+      const matched = matchPeriodForUser(event, period, ex, baseStatus, userId, nowMs);
+      if (matched && (!bestBase || matched.effectiveStartsAtMs < bestBase.effectiveStartsAtMs)) {
+        bestBase = matched;
+        if (!ex?.overrideStartsAt) break;
+      }
+    }
+    if (bestBase || (bestException && bestException.effectiveStartsAtMs <= toMs)) {
+      return pickEarlier(bestBase, bestException);
+    }
+  }
+
+  return bestException;
+}
+
+/** Выбирает более раннее из двух найденных вхождений. */
+function pickEarlier(
+  a: MatchedPendingPeriod | null,
+  b: MatchedPendingPeriod | null,
+): MatchedPendingPeriod | null {
+  if (!a) return b;
+  if (!b) return a;
+  return a.effectiveStartsAtMs <= b.effectiveStartsAtMs ? a : b;
+}
+
+/**
+ * Возвращает ISO-время начала ближайшего будущего неотвеченного приглашения пользователя
+ * для быстрого расчёта `GET /calendar/counters` без сборки полного `ResolvedOccurrence`.
+ */
+export function findNextPendingInvitationStart(
+  event: InvitationCounterEventSlice,
+  userId: string,
+  now: Date,
+): string | null {
+  return findNextPendingPeriod(event, userId, now)?.effectiveStartsAtIso ?? null;
+}
+
 /**
  * Находит ближайшее будущее неотвеченное (`pending`) вхождение встречи для пользователя (#1495):
  * - повторяющаяся серия сворачивается ровно в 1 ближайшую строку (а не 52);
  * - прошедшие встречи (`endsAt <= now`), отменённые вхождения и «События компании» исключаются;
- * - сам организатор никогда не получает собственную встречу в «Приглашения».
+ * - `resolveOccurrence` вызывается ровно один раз для найденного ближайшего вхождения.
  */
 export function findNextPendingInvitation(
   event: CalendarEventWithRelations,
   userId: string,
   now: Date,
 ): ResolvedOccurrence | null {
-  if (event.cancelledAt || event.organizerId === userId) return null;
-  const nowMs = now.getTime();
-
-  if (!event.recurrenceJson) {
-    if (event.endsAt.getTime() <= nowMs) return null;
-    const occ = resolveOccurrence(event, {
-      startsAt: event.startsAt.toISOString(),
-      endsAt: event.endsAt.toISOString(),
-    });
-    return isPendingInvitationForUser(occ, userId, nowMs) ? occ : null;
-  }
-
-  const window = {
-    from: new Date(nowMs - INVITATION_LOOKBACK_MS).toISOString(),
-    to: new Date(nowMs + INVITATION_HORIZON_MS).toISOString(),
-  };
-  const periods = expandBaseIntervals(event, window);
-  const seen = new Set(periods.map((p) => p.startsAt));
-  // Учитываем вхождения, перенесённые в будущее из прошлого или за пределы базового правила.
-  for (const ex of event.exceptions) {
-    const stamp = ex.occurrenceStart.toISOString();
-    if (
-      !seen.has(stamp) &&
-      !ex.isCancelled &&
-      ex.overrideEndsAt &&
-      ex.overrideEndsAt.getTime() > nowMs
-    ) {
-      periods.push({ startsAt: stamp, endsAt: ex.overrideEndsAt.toISOString() });
-    }
-  }
-
-  const resolved = periods
-    .map((p) => resolveOccurrence(event, p))
-    .filter((occ) => isPendingInvitationForUser(occ, userId, nowMs))
-    .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
-
-  return resolved[0] ?? null;
-}
-
-/** Проверяет, является ли конкретное вхождение актуальным неотвеченным личным приглашением. */
-function isPendingInvitationForUser(
-  occ: ResolvedOccurrence,
-  userId: string,
-  nowMs: number,
-): boolean {
-  if (occ.cancelledAt || occ.isCompanyEvent) return false;
-  if (Date.parse(occ.endsAt) <= nowMs) return false;
-  const att = occ.attendees.find((a) => a.userId === userId);
-  return att?.status === 'pending';
+  const matched = findNextPendingPeriod(event, userId, now);
+  if (!matched) return null;
+  return resolveOccurrence(event, matched.period);
 }
 
 /** Проверяет, попадает ли приглашение в красный (срочный) уровень — ≤ 1 рабочего дня до начала. */

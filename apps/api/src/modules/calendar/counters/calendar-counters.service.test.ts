@@ -115,6 +115,7 @@ describe('CalendarCountersService, Repository и helpers (#1495)', () => {
     });
 
     const repo = {
+      findCandidateInvitationSlices: vi.fn(async () => [mondayUrgent, nextWeekNormal]),
       findCandidateInvitationEvents: vi.fn(async () => [mondayUrgent, nextWeekNormal]),
       findApprovalTypes: vi.fn(async () => []),
       hasOwnedApprovalResource: vi.fn(async () => false),
@@ -194,6 +195,7 @@ describe('CalendarCountersService, Repository и helpers (#1495)', () => {
     };
 
     const repo = {
+      findCandidateInvitationSlices: vi.fn(async () => []),
       findCandidateInvitationEvents: vi.fn(async () => []),
       findApprovalTypes: vi.fn(async () => []),
       hasOwnedApprovalResource: vi.fn(async () => true),
@@ -239,13 +241,26 @@ describe('CalendarCountersService, Repository и helpers (#1495)', () => {
       resourceBooking: { findMany: vi.fn(async () => []) },
     };
     const realRepo = new CalendarCountersRepository(prismaMock as never);
+    const scopeRegular = {
+      canReview: true,
+      canManageAll: false,
+      userId: USER_ID,
+      manageableTypeIds: ['t-1'],
+    };
+    const scopeAdmin = {
+      canReview: true,
+      canManageAll: true,
+      userId: USER_ID,
+      manageableTypeIds: [],
+    };
     expect(await realRepo.findApprovalTypes()).toEqual([]);
     expect(await realRepo.hasOwnedApprovalResource(USER_ID)).toBe(false);
     expect(await realRepo.findResourceNames([])).toEqual([]);
     expect(await realRepo.findResourceNames([ROOM_ID])).toEqual([]);
+    expect(await realRepo.findCandidateInvitationSlices(USER_ID, now)).toEqual([]);
     expect(await realRepo.findCandidateInvitationEvents(USER_ID, now)).toEqual([]);
-    expect(await realRepo.findPendingApprovalSlices(now)).toEqual([]);
-    expect(await realRepo.findPendingApprovalFullRows(now)).toEqual([]);
+    expect(await realRepo.findPendingApprovalSlices(now, scopeRegular)).toEqual([]);
+    expect(await realRepo.findPendingApprovalFullRows(now, scopeAdmin)).toEqual([]);
 
     expect(buildCalendarBuckets(0, 0)).toEqual({ urgent: 0, important: 0, normal: 0, quiet: 0 });
     expect(

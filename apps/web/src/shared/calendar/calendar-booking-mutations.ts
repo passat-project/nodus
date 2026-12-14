@@ -155,7 +155,7 @@ export function useCancelResourceBooking() {
         method: 'POST',
         body: body ?? {},
       }),
-    onMutate: ({ id }) => patchBookingCache(qc, id, (b) => ({ ...b, status: 'cancelled' })),
+    onMutate: ({ id }) => patchBookingCache(qc, id, (b) => ({ ...b, status: 'cancelled' }), true),
     onError: (_err, _vars, ctx) => rollbackBookingCache(qc, ctx),
     onSettled: () => settleBookingCache(qc),
   });

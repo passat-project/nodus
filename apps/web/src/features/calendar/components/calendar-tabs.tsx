@@ -1,16 +1,12 @@
 import { useNavigate } from '@tanstack/react-router';
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { ui } from '@nodus/contracts';
 
+import { useCalendarCounters } from '../../../shared/api/calendar-counters.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { MobileTabPager } from '../../../shared/ui/entity-card/mobile-tab-pager.js';
 
-const tabs = [
-  { id: 'calendar', label: ui.calendar.tabs.calendar },
-  { id: 'resources', label: ui.calendar.tabs.resources },
-  { id: 'access', label: ui.access.tab },
-];
-
+/** Контейнер вкладок раздела «Календарь»: на мобильном рендерит свайп-вкладки со счётчиками (#1495). */
 export function CalendarTabs({
   tab,
   renderPanel,
@@ -20,7 +16,16 @@ export function CalendarTabs({
 }) {
   const mobile = useIsMobile();
   const navigate = useNavigate();
+  const { data: counters } = useCalendarCounters();
   const active = tab === 'resources' || tab === 'access' ? tab : 'calendar';
+  const tabs = useMemo(
+    () => [
+      { id: 'calendar', label: ui.calendar.tabs.calendar, unread: counters?.invitations },
+      { id: 'resources', label: ui.calendar.tabs.resources, unread: counters?.requests },
+      { id: 'access', label: ui.access.tab },
+    ],
+    [counters?.invitations, counters?.requests],
+  );
   if (!mobile) return renderPanel(active);
   return (
     <MobileTabPager

@@ -1,5 +1,6 @@
 import { CalendarDays, ClipboardCheck, Plus } from 'lucide-react';
-import { ui, type ResourceType, type UnreadBuckets } from '@nodus/contracts';
+import { useMemo } from 'react';
+import { ui, type Resource, type ResourceType, type UnreadBuckets } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
   Select,
@@ -10,48 +11,46 @@ import {
 } from '@nodus/ui/components/select';
 
 import { PriorityCountBadge, hasAnyUnread } from '../../../../shared/chat/priority-count-badge.js';
-
-import type { ResourcePreset, ResourceViewScale } from '../../lib/calendar-view-state.js';
-import { ResourcesTypeMenu } from './resources-type-menu.js';
+import { ListToolbar } from '../../../../shared/views/list-toolbar.js';
+import type { FilterPreset, ListToolbarState } from '../../../../shared/views/use-list-toolbar.js';
+import type { ResourceViewScale } from '../../lib/calendar-view-state.js';
+import { resourceFilters } from '../../lib/resource-filters.js';
 
 const SCALES: readonly ResourceViewScale[] = ['day', 'week', 'month', 'year', 'list'];
 
 /**
- * Шапка `h-14` экрана «Календарь → Ресурсы» (#470) — одна строка по эталону `AbsencesToolbar`:
- * слева — заголовок «Ресурсы», главная кнопка «Забронировать», выпадающий фильтр типов
- * (`ResourcesTypeMenu`, как «Подразделение» в графике отсутствий) и пресеты;
- * справа — «Добавить ресурс», «Сегодня» и выбор масштаба. Листание периода и календарь
- * находятся в угловой ячейке диаграммы Ганта, как в графике отсутствий.
+ * Шапка `h-14` экрана «Календарь → Ресурсы» (#470, #1495) — единый стандарт `ListToolbar`:
+ * слева — главная кнопка «Забронировать»;
+ * в центре — строка поиска и фильтров (тип ресурса, «Мои брони» / «Мои поездки», статус брони, ответственный);
+ * справа — «Заявки» (для ответственных), «Добавить ресурс», «Сегодня» и выбор масштаба.
  */
 export function ResourcesToolbar({
+  toolbar,
+  builtinPresets,
   types,
-  selectedTypeId,
-  preset,
+  resources,
   scale,
   canManageAny,
   canBookAny,
   showDriverPreset,
   canReviewRequests = false,
   requestsUnread,
-  onSelectType,
-  onPreset,
   onToday,
   onScale,
   onAddResource,
   onCreateBooking,
   onOpenRequests,
 }: {
+  toolbar: ListToolbarState;
+  builtinPresets: FilterPreset[];
   types: readonly ResourceType[];
-  selectedTypeId: string | null;
-  preset: ResourcePreset;
+  resources: readonly Resource[];
   scale: ResourceViewScale;
   canManageAny: boolean;
   canBookAny: boolean;
   showDriverPreset: boolean;
   canReviewRequests?: boolean;
   requestsUnread?: UnreadBuckets;
-  onSelectType: (typeId: string | null) => void;
-  onPreset: (preset: ResourcePreset) => void;
   onToday: () => void;
   onScale: (scale: ResourceViewScale) => void;
   onAddResource: () => void;
@@ -59,112 +58,99 @@ export function ResourcesToolbar({
   onOpenRequests?: () => void;
 }) {
   const t = ui.calendar.resources;
-  const activeTypes = types.filter((item) => item.archivedAt === null);
+  const defs = useMemo(
+    () => resourceFilters({ types, resources, showDriverPreset }),
+    [types, resources, showDriverPreset],
+  );
+
+  const bookBtn = canBookAny ? (
+    <Button
+      type="button"
+      onClick={onCreateBooking}
+      aria-label={t.bookResource}
+      title={t.bookResource}
+    >
+      <Plus data-icon="inline-start" />
+      <span className="hidden @min-[485px]/bar:inline">{t.bookResource}</span>
+    </Button>
+  ) : null;
+
+  const actions = (
+    <div className="ml-auto flex shrink-0 items-center gap-1">
+      {canReviewRequests && onOpenRequests ? (
+        <Button
+          type="button"
+          variant="ghost"
+          aria-label={ui.calendar.requests.button}
+          title={ui.calendar.requests.button}
+          className="gap-1.5 px-2"
+          data-open-resource-requests-btn
+          onClick={onOpenRequests}
+        >
+          <ClipboardCheck className="size-[0.8rem] shrink-0" />
+          <span className="hidden @min-[680px]/bar:inline">{ui.calendar.requests.button}</span>
+          {hasAnyUnread(requestsUnread) ? (
+            <PriorityCountBadge unread={requestsUnread} size="sm" />
+          ) : null}
+        </Button>
+      ) : null}
+      {canManageAny ? (
+        <Button
+          type="button"
+          variant="ghost"
+          className="px-2"
+          onClick={onAddResource}
+          aria-label={t.addResource}
+          title={t.addResource}
+        >
+          <Plus data-icon="inline-start" />
+          <span className="hidden @min-[980px]/bar:inline">{t.addResource}</span>
+        </Button>
+      ) : null}
+
+      <Button
+        type="button"
+        variant="ghost"
+        className="px-2"
+        onClick={onToday}
+        aria-label={t.today}
+        title={t.today}
+      >
+        <CalendarDays className="size-[0.8rem] @min-[540px]/bar:hidden" />
+        <span className="hidden @min-[540px]/bar:inline">{t.today}</span>
+      </Button>
+
+      <Select value={scale} onValueChange={(v) => onScale(v as ResourceViewScale)}>
+        <SelectTrigger
+          className="h-8 w-auto shrink-0 @min-[900px]/bar:w-28"
+          aria-label={t.scaleLabel}
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent position="popper">
+          {SCALES.map((s) => (
+            <SelectItem key={s} value={s}>
+              {t.scales[s]}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
 
   return (
-    <div
-      className="@container flex h-14 shrink-0 items-center gap-3 pr-4 pl-6 max-md:h-auto max-md:px-2 max-md:py-1"
-      data-resources-toolbar
-    >
-      <h1 className="hidden shrink-0 text-xl font-semibold text-balance text-foreground @min-[850px]:block">
-        {ui.calendar.tabs.resources}
-      </h1>
-
-      <div className="flex min-w-0 flex-1 items-center gap-2 max-md:flex-wrap max-md:gap-1">
-        {canBookAny ? (
-          <Button
-            type="button"
-            onClick={onCreateBooking}
-            aria-label={t.bookResource}
-            title={t.bookResource}
-          >
-            <Plus data-icon="inline-start" />
-            <span className="hidden @min-[800px]:inline max-md:@min-[360px]:inline">
-              {t.bookResource}
-            </span>
-          </Button>
-        ) : null}
-
-        <div className="flex items-center gap-1 max-md:order-last max-md:w-full">
-          <ResourcesTypeMenu types={activeTypes} value={selectedTypeId} onChange={onSelectType} />
-
-          <Button
-            type="button"
-            variant={preset === 'my_bookings' ? 'secondary' : 'ghost'}
-            aria-pressed={preset === 'my_bookings'}
-            onClick={() => onPreset(preset === 'my_bookings' ? 'all' : 'my_bookings')}
-            className="shrink-0 max-md:px-2"
-          >
-            {t.presetMyBookings}
-          </Button>
-
-          {showDriverPreset ? (
-            <Button
-              type="button"
-              variant={preset === 'my_trips' ? 'secondary' : 'ghost'}
-              aria-pressed={preset === 'my_trips'}
-              onClick={() => onPreset(preset === 'my_trips' ? 'all' : 'my_trips')}
-              className="shrink-0 max-md:px-2"
-            >
-              {t.presetMyTrips}
-            </Button>
-          ) : null}
-        </div>
-        <div className="ml-auto flex shrink-0 items-center gap-1.5 max-md:gap-0">
-          {canReviewRequests && onOpenRequests ? (
-            <Button
-              type="button"
-              variant="ghost"
-              aria-label={ui.calendar.requests.button}
-              title={ui.calendar.requests.button}
-              className="gap-1.5"
-              data-open-resource-requests-btn
-              onClick={onOpenRequests}
-            >
-              <ClipboardCheck className="size-[0.8rem] shrink-0" />
-              <span className="hidden @min-[900px]:inline">{ui.calendar.requests.button}</span>
-              {hasAnyUnread(requestsUnread) ? (
-                <PriorityCountBadge unread={requestsUnread} size="sm" />
-              ) : null}
-            </Button>
-          ) : null}
-          {canManageAny ? (
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={onAddResource}
-              aria-label={t.addResource}
-              title={t.addResource}
-            >
-              <Plus data-icon="inline-start" />
-              <span className="hidden @min-[68rem]:inline">{t.addResource}</span>
-            </Button>
-          ) : null}
-
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={onToday}
-            aria-label={t.today}
-            title={t.today}
-          >
-            <CalendarDays className="size-[0.8rem] @min-[58rem]:hidden" />
-            <span className="hidden @min-[58rem]:inline">{t.today}</span>
-          </Button>
-
-          <Select value={scale} onValueChange={(v) => onScale(v as ResourceViewScale)}>
-            <SelectTrigger className="ml-1 h-8 w-28 shrink-0" aria-label={t.scaleLabel}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent position="popper">
-              {SCALES.map((s) => (
-                <SelectItem key={s} value={s}>
-                  {t.scales[s]}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+    <div className="@container/bar shrink-0" data-resources-toolbar>
+      <div className="flex min-w-0 items-center gap-3 md:h-14 md:pr-4 md:pl-3">
+        <ListToolbar
+          className="min-w-0 flex-1 px-0"
+          toolbar={toolbar}
+          defs={defs}
+          builtinPresets={builtinPresets}
+          searchPlaceholder={t.searchPlaceholder}
+          left={bookBtn}
+          mobileInlineStart={bookBtn}
+          right={actions}
+        />
       </div>
     </div>
   );

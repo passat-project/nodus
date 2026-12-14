@@ -1,20 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearch } from '@tanstack/react-router';
+import { useSearch } from '@tanstack/react-router';
 import { ui, type Resource } from '@nodus/contracts';
 import { toast } from 'sonner';
 
 import { ModuleAccessMatrix } from '../../../shared/access/module-access-matrix.js';
 import { ApiError } from '../../../shared/api-client.js';
-import { useCalendarCounters } from '../../../shared/api/calendar-counters.js';
-import { useAuthStore } from '../../../shared/auth-store.js';
 import { useUpdateResourceBooking } from '../../../shared/calendar/calendar-api.js';
 import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
-import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import type { DragEdge } from '../../../shared/ui/timeline/drag-math.js';
 import { WORK_END_TIME, WORK_START_TIME } from '../../../shared/ui/timeline/timeline-hours.js';
 import { periodLabel } from '../../../shared/ui/timeline/timeline-scale.js';
 import { useTimelineGestures } from '../../../shared/ui/timeline/use-timeline-gestures.js';
-import { useResourceWindow } from '../api/use-resource-window.js';
 import { CalendarLoadStatus } from '../components/calendar-load-status.js';
 import { CalendarTabs } from '../components/calendar-tabs.js';
 import { BookingChangeDialog } from '../components/dialogs/booking-change-dialog.js';
@@ -30,17 +26,9 @@ import { ResourcesLegend } from '../components/gantt/resources-legend.js';
 import { ResourcesListView } from '../components/gantt/resources-list-view.js';
 import { ResourcesToolbar } from '../components/gantt/resources-toolbar.js';
 import { buildBookingDragProposal, type BookingDragProposal } from '../lib/booking-drag.js';
-import {
-  buildResourceTimelineGroups,
-  isoToMinskParts,
-  minskDateTimeToIso,
-} from '../lib/booking-timeline.js';
-import {
-  parseResourcesView,
-  resourcesViewSearch,
-  type ResourcesViewState,
-} from '../lib/calendar-view-state.js';
+import { minskDateTimeToIso } from '../lib/booking-timeline.js';
 import { MeetingsPage } from './meetings-page.js';
+import { useResourcesSchedule } from './use-resources-schedule.js';
 
 /**
  * Страница раздела «Календарь» (#470, §4c):
@@ -60,50 +48,23 @@ export function CalendarPage() {
 
 /** Рабочее пространство вкладки «Календарь → Ресурсы». */
 function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) {
-  const isMobile = useIsMobile();
-  const navigate = useNavigate();
-  const me = useAuthStore((s) => s.user);
-  const today = isoToMinskParts(new Date().toISOString()).date;
-
-  const defaultScale = isMobile ? 'list' : 'day';
-  const target = useMemo(
-    () => parseResourcesView(search, today, defaultScale),
-    [search, today, defaultScale],
-  );
-  const setView = useCallback(
-    (patch: Partial<ResourcesViewState>) => {
-      const next = { ...target, ...patch };
-      void navigate({
-        to: '/calendar',
-        replace: true,
-        search: (prev) => resourcesViewSearch(prev, next, today, defaultScale),
-      });
-    },
-    [navigate, today, target, defaultScale],
-  );
-
-  const schedule = useResourceWindow(target, me?.id);
+  const {
+    today,
+    toolbar,
+    visiblePresets,
+    schedule,
+    setView,
+    canManageAny,
+    canBookAny,
+    showDriverPreset,
+    canReviewRequests,
+    requestsUnread,
+    filtered,
+    isFiltered,
+    groups,
+  } = useResourcesSchedule(search);
   const { view, timeline, types, resources, bookings } = schedule;
   const updateBooking = useUpdateResourceBooking();
-
-  const canManageAny = types.some((item) => item.viewer.canManageResources);
-  const canBookAny = types.some((item) => item.viewer.canBook);
-  const showDriverPreset = resources.some((r) => r.ownerUserId === me?.id);
-  const { data: counters } = useCalendarCounters();
-  const canReviewRequests = counters?.canReviewRequests === true;
-
-  const groups = useMemo(
-    () =>
-      buildResourceTimelineGroups({
-        types,
-        resources,
-        bookings,
-        timeline,
-        today,
-        selectedTypeId: view.typeId,
-      }),
-    [types, resources, bookings, timeline, today, view.typeId],
-  );
 
   const [passportOpen, setPassportOpen] = useState(false);
   const [editingResource, setEditingResource] = useState<Resource | null>(null);
@@ -184,24 +145,17 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
   return (
     <div className="relative flex h-full min-h-0 flex-col" data-calendar-resources-page>
       <ResourcesToolbar
+        toolbar={toolbar}
+        builtinPresets={visiblePresets}
         types={types}
-        selectedTypeId={view.typeId}
-        preset={view.preset}
+        resources={resources}
         scale={view.scale}
         canManageAny={canManageAny}
         canBookAny={canBookAny}
         showDriverPreset={showDriverPreset}
         canReviewRequests={canReviewRequests}
-        requestsUnread={counters?.requests}
+        requestsUnread={requestsUnread}
         onOpenRequests={() => setRequestsOpen(true)}
-        onSelectType={(typeId) => {
-          const picked = types.find((item) => item.id === typeId);
-          setView({
-            typeId,
-            ...(picked && view.scale !== 'list' ? { scale: picked.defaultScale } : {}),
-          });
-        }}
-        onPreset={(preset) => setView({ preset })}
         onToday={() => setView({ anchor: today })}
         onScale={(scale) => setView({ scale })}
         onAddResource={() => {
@@ -217,7 +171,7 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
       <CalendarLoadStatus slow={schedule.slow} failed={schedule.failed} retry={schedule.retry} />
       {schedule.cold || (schedule.failed && !schedule.holding) ? null : view.scale === 'list' ? (
         <ResourcesListView
-          bookings={bookings}
+          bookings={filtered.bookings}
           anchor={view.anchor}
           periodText={periodText}
           onPickDate={(anchor) => setView({ anchor })}
@@ -236,6 +190,7 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
             gesture={gestures.gesture}
             preview={preview}
             pending={schedule.holding}
+            filtered={isFiltered}
             onPickDate={(anchor) => setView({ anchor })}
             onShiftPeriod={shift}
             onOpenBooking={(id) => {

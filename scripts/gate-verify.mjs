@@ -194,6 +194,9 @@ function main() {
     `=== pnpm gate:verify (${plan.mode}, ${headSha.slice(0, 9)}, шагов: ${plan.steps.length}) ===`,
   );
   for (const step of plan.steps) {
+    // Быстрые статические шаги (`format:check`, `lint`, `typecheck`) добегают ВСЕ,
+    // чтобы за один прогон показать все ошибки; перед тяжёлыми шагами останавливаемся.
+    if (!allPassed && step.phase !== 'static') break;
     if (step.affectsDist && liveStackActive) {
       checks.push({
         id: step.id,
@@ -212,12 +215,13 @@ function main() {
     checks.push(result);
     if (result.status !== 'pass') {
       allPassed = false;
-      break;
+      if (step.phase !== 'static') break;
     }
   }
 
   if (!allPassed) {
-    console.error('\n❌ pnpm gate:verify провален — штамп не записан.');
+    const failedIds = checks.filter((c) => c.status === 'fail').map((c) => c.id);
+    console.error(`\n❌ pnpm gate:verify провален (${failedIds.join(', ')}) — штамп не записан.`);
     process.exit(1);
   }
 

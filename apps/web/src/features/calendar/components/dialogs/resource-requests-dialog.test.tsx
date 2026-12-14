@@ -113,6 +113,18 @@ describe('ResourceRequestsDialog (#1495)', () => {
       }),
     );
 
+    // Отклонение по Enter и сохранность черновика при одобрении другой строки.
+    fireEvent.click(screen.getByRole('button', { name: ui.calendar.requests.reject }));
+    const input2 = screen.getByLabelText(ui.calendar.bookingCard.rejectReasonPlaceholder);
+    fireEvent.change(input2, { target: { value: 'Нет водителя' } });
+    fireEvent.keyDown(input2, { key: 'Enter' });
+    await waitFor(() =>
+      expect(mockDecideAsync).toHaveBeenLastCalledWith({
+        id: BOOKING.id,
+        body: { decision: 'reject', reason: 'Нет водителя' },
+      }),
+    );
+
     fireEvent.click(screen.getByText('Skoda Octavia'));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(mockOpenCard).toHaveBeenCalledWith({ kind: 'booking', id: BOOKING.id });

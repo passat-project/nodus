@@ -62,7 +62,7 @@ export function TopBar() {
   // Подписка на список активных модулей: включение/выключение флагов (I10)
   // обновляет состав вкладок топбара (`absences`, `kb`, `registries`, `ai`).
   useAuthStore((s) => s.user?.modules);
-  /** Единый 4-уровневый счётчик вкладки топбара для Мессенджера (#456) и Корреспонденции (#1416). */
+  /** Единый 4-уровневый счётчик вкладки топбара для Мессенджера (#456), Корреспонденции (#1416) и Календаря (#1495). */
   const tabUnread = (moduleId: string | undefined, tabId: string) => {
     if (moduleId === 'chat' && unread) {
       if (tabId === 'chats') return unread.chats;

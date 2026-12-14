@@ -76,7 +76,7 @@ export function dispatchDomainInvalidation(
     }
     return;
   }
-  if (pushCalendarKeys(batcher, envelope.type, payload, queryClient)) return;
+  if (pushCalendarKeys(batcher, envelope.type, payload, queryClient, envelope.actorId)) return;
   if (envelope.type.startsWith('task.')) {
     pushTaskKeys(batcher, queryClient, envelope.type, payload);
   } else if (pushLetterKeys(batcher, queryClient, envelope)) {

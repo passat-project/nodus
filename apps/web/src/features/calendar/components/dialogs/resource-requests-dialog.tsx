@@ -26,26 +26,30 @@ export function ResourceRequestsDialog({ open, onClose }: { open: boolean; onClo
   const cardText = ui.calendar.bookingCard;
   const { data, isLoading, isError, refetch } = useResourceApprovalRequests(open);
   const decide = useDecideResourceBooking();
-  const [rejectingId, setRejectingId] = useState<string | null>(null);
-  const [reason, setReason] = useState('');
+  const [rejectDraft, setRejectDraft] = useState<{ id: string; reason: string } | null>(null);
 
   const items = data?.items ?? [];
   const hasUrgent = items.some((item) => item.urgent);
 
   const handleClose = () => {
-    setRejectingId(null);
-    setReason('');
+    setRejectDraft(null);
     onClose();
   };
 
-  const handleDecide = async (booking: ResourceBooking, decision: 'approve' | 'reject') => {
+  const handleDecide = async (
+    booking: ResourceBooking,
+    decision: 'approve' | 'reject',
+    reasonText?: string,
+  ) => {
     try {
       await decide.mutateAsync({
         id: booking.id,
-        body: { decision, reason: decision === 'reject' ? reason.trim() || null : null },
+        body: {
+          decision,
+          reason: decision === 'reject' ? (reasonText ?? '').trim() || null : null,
+        },
       });
-      setRejectingId(null);
-      setReason('');
+      setRejectDraft((cur) => (cur?.id === booking.id ? null : cur));
       toast.success(decision === 'approve' ? cardText.approvedSuccess : cardText.rejectedSuccess);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : ui.common.saveError);
@@ -62,7 +66,13 @@ export function ResourceRequestsDialog({ open, onClose }: { open: boolean; onClo
       <DialogContent
         aria-describedby={undefined}
         showCloseButton={false}
-        onInteractOutside={rejectingId !== null ? (e) => e.preventDefault() : undefined}
+        onInteractOutside={rejectDraft !== null ? (e) => e.preventDefault() : undefined}
+        onEscapeKeyDown={(e) => {
+          if (rejectDraft !== null) {
+            e.preventDefault();
+            setRejectDraft(null);
+          }
+        }}
         className="flex max-h-[82vh] max-w-2xl flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
         data-calendar-requests-dialog
       >
@@ -107,7 +117,7 @@ export function ResourceRequestsDialog({ open, onClose }: { open: boolean; onClo
           ) : (
             <ul className="flex flex-col gap-2.5" data-resource-requests-list>
               {items.map(({ booking, urgent }) => {
-                const isRejecting = rejectingId === booking.id;
+                const isRejecting = rejectDraft?.id === booking.id;
                 const period = `${formatDateTimeShort(booking.startsAt)} — ${
                   booking.endsAt
                     ? formatDateTimeShort(booking.endsAt)
@@ -169,26 +179,31 @@ export function ResourceRequestsDialog({ open, onClose }: { open: boolean; onClo
                           autoFocus
                           aria-label={cardText.rejectReasonPlaceholder}
                           placeholder={cardText.rejectReasonPlaceholder}
-                          value={reason}
+                          value={rejectDraft.reason}
                           maxLength={500}
                           className="h-8 min-w-40 flex-1 bg-card"
-                          onChange={(e) => setReason(e.target.value)}
-                        />
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          onClick={() => {
-                            setRejectingId(null);
-                            setReason('');
+                          onChange={(e) =>
+                            setRejectDraft((cur) =>
+                              cur?.id === booking.id
+                                ? { id: booking.id, reason: e.target.value }
+                                : cur,
+                            )
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !decide.isPending) {
+                              e.preventDefault();
+                              void handleDecide(booking, 'reject', rejectDraft.reason);
+                            }
                           }}
-                        >
+                        />
+                        <Button type="button" variant="ghost" onClick={() => setRejectDraft(null)}>
                           {ui.common.cancel}
                         </Button>
                         <Button
                           type="button"
                           variant="destructive"
                           disabled={decide.isPending}
-                          onClick={() => void handleDecide(booking, 'reject')}
+                          onClick={() => void handleDecide(booking, 'reject', rejectDraft.reason)}
                         >
                           {t.rejectSubmit}
                         </Button>
@@ -207,10 +222,7 @@ export function ResourceRequestsDialog({ open, onClose }: { open: boolean; onClo
                           type="button"
                           variant="ghost"
                           disabled={decide.isPending}
-                          onClick={() => {
-                            setRejectingId(booking.id);
-                            setReason('');
-                          }}
+                          onClick={() => setRejectDraft({ id: booking.id, reason: '' })}
                         >
                           <X data-icon="inline-start" />
                           {t.reject}

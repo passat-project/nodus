@@ -33,15 +33,13 @@ const CHOICES = [
 export function InvitationsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { data, isLoading, isError, refetch } = useCalendarInvitations(open);
   const respond = useMeetingMutation();
-  const [decliningKey, setDecliningKey] = useState<string | null>(null);
-  const [reason, setReason] = useState('');
+  const [declineDraft, setDeclineDraft] = useState<{ key: string; reason: string } | null>(null);
 
   const items = data?.items ?? [];
   const hasUrgent = items.some((item) => item.urgent);
 
   const handleClose = () => {
-    setDecliningKey(null);
-    setReason('');
+    setDeclineDraft(null);
     onClose();
   };
 
@@ -51,6 +49,7 @@ export function InvitationsDialog({ open, onClose }: { open: boolean; onClose: (
     scope: ReplyScope,
     comment?: string,
   ) => {
+    const rowKey = `${item.eventId}:${item.occurrenceStart}`;
     respond.mutate(
       {
         kind: 'rsvp',
@@ -64,8 +63,7 @@ export function InvitationsDialog({ open, onClose }: { open: boolean; onClose: (
       },
       {
         onSuccess: () => {
-          setDecliningKey(null);
-          setReason('');
+          setDeclineDraft((cur) => (cur?.key === rowKey ? null : cur));
         },
       },
     );
@@ -81,7 +79,13 @@ export function InvitationsDialog({ open, onClose }: { open: boolean; onClose: (
       <DialogContent
         aria-describedby={undefined}
         showCloseButton={false}
-        onInteractOutside={decliningKey !== null ? (e) => e.preventDefault() : undefined}
+        onInteractOutside={declineDraft !== null ? (e) => e.preventDefault() : undefined}
+        onEscapeKeyDown={(e) => {
+          if (declineDraft !== null) {
+            e.preventDefault();
+            setDeclineDraft(null);
+          }
+        }}
         className="flex max-h-[82vh] max-w-2xl flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
         data-calendar-invitations-dialog
       >
@@ -127,7 +131,7 @@ export function InvitationsDialog({ open, onClose }: { open: boolean; onClose: (
             <ul className="flex flex-col gap-2.5" data-invitations-list>
               {items.map((item) => {
                 const rowKey = `${item.eventId}:${item.occurrenceStart}`;
-                const isDeclining = decliningKey === rowKey;
+                const isDeclining = declineDraft?.key === rowKey;
                 return (
                   <li
                     key={rowKey}
@@ -190,19 +194,22 @@ export function InvitationsDialog({ open, onClose }: { open: boolean; onClose: (
                           autoFocus
                           aria-label={t.declineReason}
                           placeholder={t.declineReason}
-                          value={reason}
+                          value={declineDraft.reason}
                           maxLength={300}
                           className="h-8 min-w-40 flex-1 bg-card"
-                          onChange={(e) => setReason(e.target.value)}
-                        />
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          onClick={() => {
-                            setDecliningKey(null);
-                            setReason('');
+                          onChange={(e) =>
+                            setDeclineDraft((cur) =>
+                              cur?.key === rowKey ? { key: rowKey, reason: e.target.value } : cur,
+                            )
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !item.repeating && !respond.isPending) {
+                              e.preventDefault();
+                              submitAnswer(item, 'declined', 'this', declineDraft.reason);
+                            }
                           }}
-                        >
+                        />
+                        <Button type="button" variant="ghost" onClick={() => setDeclineDraft(null)}>
                           {t.cancel}
                         </Button>
                         <ScopeButton
@@ -211,7 +218,9 @@ export function InvitationsDialog({ open, onClose }: { open: boolean; onClose: (
                           repeating={item.repeating}
                           question={t.seriesReply}
                           scopes={REPLY_SCOPES}
-                          onPick={(scope) => submitAnswer(item, 'declined', scope, reason)}
+                          onPick={(scope) =>
+                            submitAnswer(item, 'declined', scope, declineDraft.reason)
+                          }
                         >
                           {t.reply}
                         </ScopeButton>
@@ -228,8 +237,7 @@ export function InvitationsDialog({ open, onClose }: { open: boolean; onClose: (
                             scopes={REPLY_SCOPES}
                             onPick={(scope) => {
                               if (status === 'declined') {
-                                setDecliningKey(rowKey);
-                                setReason('');
+                                setDeclineDraft({ key: rowKey, reason: '' });
                               } else {
                                 submitAnswer(item, status, scope);
                               }

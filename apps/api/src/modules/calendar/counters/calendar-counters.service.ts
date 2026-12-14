@@ -23,8 +23,10 @@ import {
   buildCalendarBuckets,
   canActorDecideBooking,
   findNextPendingInvitation,
+  findNextPendingInvitationStart,
   isApprovalRequestUrgent,
   isInvitationUrgent,
+  type ReviewAuthorityScope,
 } from './calendar-counters.helpers.js';
 import { CalendarCountersRepository } from './calendar-counters.repository.js';
 
@@ -59,24 +61,24 @@ export class CalendarCountersService {
       COUNTER_THRESHOLDS.RESOURCE_BOOKING_STALE_HOURS,
     );
 
-    const [candidateEvents, canReviewRequests] = await Promise.all([
-      this.repo.findCandidateInvitationEvents(user.id, now),
-      this.hasAnyReviewAuthority(actor),
+    const [candidateEvents, reviewScope] = await Promise.all([
+      this.repo.findCandidateInvitationSlices(user.id, now),
+      this.resolveReviewScope(actor),
     ]);
 
     let invTotal = 0;
     let invUrgent = 0;
     for (const event of candidateEvents) {
-      const next = findNextPendingInvitation(event, user.id, now);
-      if (!next) continue;
+      const nextStartsAt = findNextPendingInvitationStart(event, user.id, now);
+      if (!nextStartsAt) continue;
       invTotal += 1;
-      if (isInvitationUrgent(next.startsAt, inviteSoonEnd)) invUrgent += 1;
+      if (isInvitationUrgent(nextStartsAt, inviteSoonEnd)) invUrgent += 1;
     }
     const invitations = buildCalendarBuckets(invUrgent, invTotal);
 
     let requests = { ...EMPTY_UNREAD_BUCKETS };
-    if (canReviewRequests) {
-      const pendingRows = await this.repo.findPendingApprovalSlices(now);
+    if (reviewScope.canReview) {
+      const pendingRows = await this.repo.findPendingApprovalSlices(now, reviewScope);
       let reqTotal = 0;
       let reqUrgent = 0;
       for (const row of pendingRows) {
@@ -91,7 +93,7 @@ export class CalendarCountersService {
       buckets: addUnreadBuckets(invitations, requests),
       invitations,
       requests,
-      canReviewRequests,
+      canReviewRequests: reviewScope.canReview,
     };
   }
 
@@ -112,10 +114,17 @@ export class CalendarCountersService {
 
     if (matched.length === 0) return { items: [] };
 
+    // Исключаем ресурсы, пропущенные по conflictPolicy ('skip') или откреплённые/отклонённые.
+    const activeResourceIdsByOcc = matched.map((occ) =>
+      occ.resources
+        .filter(
+          (r) =>
+            !occ.skippedResourceIds.has(r.resourceId) && !occ.detachedResourceIds.has(r.resourceId),
+        )
+        .map((r) => r.resourceId),
+    );
     const organizerIds = [...new Set(matched.map((occ) => occ.event.organizerId))];
-    const resourceIds = [
-      ...new Set(matched.flatMap((occ) => occ.resources.map((r) => r.resourceId))),
-    ];
+    const resourceIds = [...new Set(activeResourceIdsByOcc.flat())];
     const [organizerRefs, resourceRows] = await Promise.all([
       this.users.findRefs(organizerIds),
       this.repo.findResourceNames(resourceIds),
@@ -124,7 +133,7 @@ export class CalendarCountersService {
     const organizerMap = new Map(organizerRefs.map((u) => [u.id, u]));
     const resourceNameMap = new Map(resourceRows.map((r) => [r.id, r.name]));
 
-    const items: CalendarInvitationItem[] = matched.map((occ) => {
+    const items: CalendarInvitationItem[] = matched.map((occ, index) => {
       const organizer = organizerMap.get(occ.event.organizerId) ?? {
         id: occ.event.organizerId,
         displayName: 'Сотрудник',
@@ -132,8 +141,8 @@ export class CalendarCountersService {
       };
       const resourceNames = [
         ...new Set(
-          occ.resources
-            .map((r) => resourceNameMap.get(r.resourceId))
+          (activeResourceIdsByOcc[index] ?? [])
+            .map((resourceId) => resourceNameMap.get(resourceId))
             .filter((name): name is string => Boolean(name)),
         ),
       ];
@@ -163,8 +172,8 @@ export class CalendarCountersService {
     now = new Date(),
   ): Promise<ResourceApprovalRequestsResponse> {
     const actor = await this.access.resolveActor(user);
-    const canReview = await this.hasAnyReviewAuthority(actor);
-    if (!canReview) return { items: [], canReview: false };
+    const reviewScope = await this.resolveReviewScope(actor);
+    if (!reviewScope.canReview) return { items: [], canReview: false };
 
     const soonEnd = workdayDeadlineCutoff(
       now,
@@ -172,7 +181,7 @@ export class CalendarCountersService {
     ).endUtc;
     const staleCutoff = staleThresholdCutoff(now, COUNTER_THRESHOLDS.RESOURCE_BOOKING_STALE_HOURS);
 
-    const rows = await this.repo.findPendingApprovalFullRows(now);
+    const rows = await this.repo.findPendingApprovalFullRows(now, reviewScope);
     const allowed = rows.filter((row) => canActorDecideBooking(this.access, actor, row));
     if (allowed.length === 0) return { items: [], canReview: true };
 
@@ -186,16 +195,31 @@ export class CalendarCountersService {
     };
   }
 
-  /** Проверяет, имеет ли пользователь право согласовывать хотя бы один ресурс с `requiresApproval`. */
-  private async hasAnyReviewAuthority(actor: ResourceAccessActor): Promise<boolean> {
-    if (actor.canManageAll) return true;
+  /**
+   * Вычисляет область полномочий актёра для SQL-фильтрации очереди заявок:
+   * при отсутствии прав (`canReview = false`) запросы к `resource_bookings` не выполняются.
+   */
+  private async resolveReviewScope(actor: ResourceAccessActor): Promise<ReviewAuthorityScope> {
+    if (actor.canManageAll) {
+      return {
+        canReview: true,
+        canManageAll: true,
+        userId: actor.userId,
+        manageableTypeIds: [],
+      };
+    }
     const [approvalTypes, ownedApprovalResource] = await Promise.all([
       this.repo.findApprovalTypes(),
       this.repo.hasOwnedApprovalResource(actor.userId),
     ]);
-    if (ownedApprovalResource) return true;
-    return approvalTypes.some(
-      (type) => this.access.viewerFor(type.accessJson, actor).canManageResources,
-    );
+    const manageableTypeIds = approvalTypes
+      .filter((type) => this.access.viewerFor(type.accessJson, actor).canManageResources)
+      .map((type) => type.id);
+    return {
+      canReview: ownedApprovalResource || manageableTypeIds.length > 0,
+      canManageAll: false,
+      userId: actor.userId,
+      manageableTypeIds,
+    };
   }
 }

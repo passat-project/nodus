@@ -114,11 +114,16 @@ export const calendarStrings = {
   /** Экран «Календарь → Ресурсы» (диаграмма Ганта и список). */
   resources: {
     gridLabel: 'Календарь ресурсов компании',
+    searchPlaceholder: 'Поиск ресурсов и бронирований',
     allTypes: 'Все типы',
     typeMenu: 'Тип ресурса',
     scaleLabel: 'Масштаб графика',
+    presetAll: 'Все ресурсы',
     presetMyBookings: 'Мои брони',
     presetMyTrips: 'Мои поездки',
+    filterScope: 'Показать',
+    filterStatus: 'Статус брони',
+    filterOwner: 'Ответственный',
     today: 'Сегодня',
     scales: {
       day: 'День',

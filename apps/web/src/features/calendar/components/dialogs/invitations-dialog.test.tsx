@@ -86,6 +86,57 @@ describe('InvitationsDialog (#1495)', () => {
     });
   });
 
+  it('сохраняет черновик причины отказа при ответе на другую строку, поддерживает Enter и Escape', () => {
+    const second: CalendarInvitationItem = {
+      ...ITEM,
+      eventId: '99999999-9999-4999-8999-999999999999',
+      title: 'Вторая встреча',
+    };
+    mockUseInvitations.mockReturnValue({
+      data: { items: [ITEM, second] },
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    });
+    mockMutate.mockImplementation((_vars, opts?: { onSuccess?: () => void }) => {
+      opts?.onSuccess?.();
+    });
+    const onClose = vi.fn();
+    render(<InvitationsDialog open onClose={onClose} />);
+
+    // Открываем причину отказа в первой строке и вводим текст.
+    fireEvent.click(
+      screen.getAllByRole('button', { name: ui.calendar.meetings.answer.declined })[0]!,
+    );
+    const input = screen.getByLabelText(ui.calendar.meetings.declineReason) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'Командировка' } });
+
+    // Ответ «Приду» по второй строке НЕ должен сбрасывать черновик первой.
+    fireEvent.click(
+      screen.getAllByRole('button', { name: ui.calendar.meetings.answer.accepted })[0]!,
+    );
+    expect(
+      (screen.getByLabelText(ui.calendar.meetings.declineReason) as HTMLInputElement).value,
+    ).toBe('Командировка');
+
+    // Enter отправляет отказ по первой строке с текстом причины.
+    fireEvent.keyDown(screen.getByLabelText(ui.calendar.meetings.declineReason), { key: 'Enter' });
+    expect(mockMutate).toHaveBeenLastCalledWith(
+      {
+        kind: 'rsvp',
+        id: ITEM.eventId,
+        body: {
+          status: 'declined',
+          occurrenceStart: ITEM.occurrenceStart,
+          scope: 'this',
+          comment: 'Командировка',
+        },
+      },
+      expect.any(Object),
+    );
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it('показывает пустое состояние, когда неотвеченных приглашений нет', () => {
     mockUseInvitations.mockReturnValue({
       data: { items: [] },
