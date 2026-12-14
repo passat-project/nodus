@@ -14,7 +14,6 @@ import {
   VOICE_HOLD_IDLE_STATE,
   VOICE_HOLD_LOCK_PX,
   VOICE_HOLD_TAP_MS,
-  clamp01,
   vibrateHold,
   type VoiceHoldBinding,
   type VoiceHoldGesture,
@@ -90,16 +89,12 @@ export function useVoiceHold({
       phase: gesture.locked ? 'locked' : 'holding',
       cancelArmed: !gesture.locked && gesture.leftPx >= VOICE_HOLD_CANCEL_PX,
       lockArmed: gesture.locked,
-      cancelProgress: gesture.locked ? 0 : clamp01(gesture.leftPx / VOICE_HOLD_CANCEL_PX),
-      lockProgress: clamp01(gesture.upPx / VOICE_HOLD_LOCK_PX),
     };
     const prev = stateRef.current;
     if (
       prev.phase !== next.phase ||
       prev.cancelArmed !== next.cancelArmed ||
-      prev.lockArmed !== next.lockArmed ||
-      Math.abs(prev.cancelProgress - next.cancelProgress) > 0.02 ||
-      Math.abs(prev.lockProgress - next.lockProgress) > 0.02
+      prev.lockArmed !== next.lockArmed
     ) {
       applyState(next);
     }
@@ -189,7 +184,7 @@ export function useVoiceHold({
     [finalize],
   );
 
-  const onBlur = useCallback(() => {
+  const onAbort = useCallback(() => {
     if (gestureRef.current) finalize(true);
   }, [finalize]);
 
@@ -199,9 +194,9 @@ export function useVoiceHold({
       onMove,
       onUp,
       onCancel,
-      onBlur,
+      onAbort,
     });
-  }, [detach, onBlur, onCancel, onMove, onUp]);
+  }, [detach, onAbort, onCancel, onMove, onUp]);
 
   const onPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLElement>) => {

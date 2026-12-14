@@ -42,7 +42,7 @@ describe('VoiceRecordingRow & VoiceDraftBanner (#1172)', () => {
     expect(screen.getByText('Замок')).toBeTruthy();
 
     rerender(<VoiceHoldHints cancelArmed={false} lockArmed />);
-    expect(screen.getByText('Отпустите — отправить')).toBeTruthy();
+    expect(screen.getByText('Можно отпустить')).toBeTruthy();
 
     render(
       <VoiceRecordingRow

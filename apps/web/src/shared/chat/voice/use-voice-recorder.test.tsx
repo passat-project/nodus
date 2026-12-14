@@ -139,6 +139,30 @@ describe('useVoiceRecorder', () => {
     expect(result.current.durationMs).toBe(0);
   });
 
+  it('отмена во время getUserMedia не включает запись после позднего старта', async () => {
+    let resolveStart: (() => void) | undefined;
+    mockEngine.start.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveStart = resolve;
+        }),
+    );
+    const { result } = renderHook(() => useVoiceRecorder('conv-race'));
+    let pending!: Promise<boolean>;
+    act(() => {
+      pending = result.current.start();
+    });
+    act(() => {
+      result.current.discard();
+    });
+    await act(async () => {
+      resolveStart?.();
+      expect(await pending).toBe(false);
+    });
+    expect(result.current.mode).toBe('idle');
+    expect(result.current.draft).toBeNull();
+  });
+
   it('pause с пустым результатом сбрасывает черновик; ошибки микрофона показывают профильные тосты', async () => {
     const { result } = renderHook(() => useVoiceRecorder('conv-2'));
 

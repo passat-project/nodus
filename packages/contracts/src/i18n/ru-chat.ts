@@ -233,6 +233,7 @@ export const chatStrings = {
   voiceHoldLock: 'Замок',
   voiceHoldReleaseSend: 'Отпустите — отправить',
   voiceHoldReleaseCancel: 'Отпустите — отменить',
+  voiceHoldReleaseLock: 'Можно отпустить',
   voiceHoldHint: 'Удерживайте кнопку микрофона для записи',
   quoteBubble: 'Цитировать выделенное',
   // Автопрогрузка истории (#307, модель Telegram).

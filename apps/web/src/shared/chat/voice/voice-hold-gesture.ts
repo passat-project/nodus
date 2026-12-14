@@ -19,18 +19,12 @@ export interface VoiceHoldState {
   cancelArmed: boolean;
   /** Запись закреплена свайпом вверх. */
   lockArmed: boolean;
-  /** 0..1 для визуального приближения к порогу отмены. */
-  cancelProgress: number;
-  /** 0..1 для визуального приближения к замку. */
-  lockProgress: number;
 }
 
 export const VOICE_HOLD_IDLE_STATE: VoiceHoldState = {
   phase: 'idle',
   cancelArmed: false,
   lockArmed: false,
-  cancelProgress: 0,
-  lockProgress: 0,
 };
 
 export interface VoiceHoldGesture {
@@ -54,12 +48,6 @@ export interface VoiceHoldBinding {
   enabled: boolean;
   state: VoiceHoldState;
   handlers: VoiceHoldHandlers;
-}
-
-export function clamp01(value: number): number {
-  if (value <= 0) return 0;
-  if (value >= 1) return 1;
-  return value;
 }
 
 /** Короткая тактильная отдача жеста; на iOS API нет — молча пропускаем. */

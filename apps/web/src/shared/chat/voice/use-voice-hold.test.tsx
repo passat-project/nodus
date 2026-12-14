@@ -112,7 +112,6 @@ describe('useVoiceHold (#1301)', () => {
     });
 
     expect(result.current.state.cancelArmed).toBe(true);
-    expect(result.current.state.cancelProgress).toBe(1);
 
     act(() => {
       window.dispatchEvent(pointerEvent('pointerup', { pointerId: 1 }));
@@ -249,27 +248,5 @@ describe('useVoiceHold (#1301)', () => {
     await flush();
     unmount();
     expect(callbacks.onDiscard).toHaveBeenCalledTimes(1);
-  });
-
-  it('прогресс жеста растёт до порогов и не срабатывает раньше', async () => {
-    const callbacks = makeCallbacks();
-    const { result } = renderHook(() => useVoiceHold({ enabled: true, ...callbacks }));
-
-    act(() => result.current.handlers.onPointerDown(downEvent()));
-    await flush();
-    act(() => {
-      window.dispatchEvent(
-        pointerEvent('pointermove', {
-          pointerId: 1,
-          clientX: 300 - VOICE_HOLD_CANCEL_PX / 2,
-          clientY: 600 - VOICE_HOLD_LOCK_PX / 2,
-        }),
-      );
-    });
-
-    expect(result.current.state.cancelArmed).toBe(false);
-    expect(result.current.state.phase).toBe('holding');
-    expect(result.current.state.cancelProgress).toBeCloseTo(0.5, 1);
-    expect(result.current.state.lockProgress).toBeCloseTo(0.5, 1);
   });
 });

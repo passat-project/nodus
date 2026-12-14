@@ -8,22 +8,31 @@ export interface VoiceHoldWindowHandlers {
   onMove: (event: PointerEvent) => void;
   onUp: (event: PointerEvent) => void;
   onCancel: (event: PointerEvent) => void;
-  onBlur: () => void;
+  /** Системный сбой/уход из приложения/Esc — жест не должен зависнуть. */
+  onAbort: () => void;
 }
 
 export function bindVoiceHoldWindowListeners({
   onMove,
   onUp,
   onCancel,
-  onBlur,
+  onAbort,
 }: VoiceHoldWindowHandlers): () => void {
   const menu = (event: Event) => event.preventDefault();
   const select = (event: Event) => event.preventDefault();
+  const visibility = () => {
+    if (document.visibilityState === 'hidden') onAbort();
+  };
+  const keydown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') onAbort();
+  };
 
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
   window.addEventListener('pointercancel', onCancel);
-  window.addEventListener('blur', onBlur);
+  window.addEventListener('blur', onAbort);
+  window.addEventListener('keydown', keydown);
+  document.addEventListener('visibilitychange', visibility);
   window.addEventListener('contextmenu', menu);
   window.addEventListener('selectstart', select);
 
@@ -31,7 +40,9 @@ export function bindVoiceHoldWindowListeners({
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', onUp);
     window.removeEventListener('pointercancel', onCancel);
-    window.removeEventListener('blur', onBlur);
+    window.removeEventListener('blur', onAbort);
+    window.removeEventListener('keydown', keydown);
+    document.removeEventListener('visibilitychange', visibility);
     window.removeEventListener('contextmenu', menu);
     window.removeEventListener('selectstart', select);
   };

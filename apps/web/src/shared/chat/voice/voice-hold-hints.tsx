@@ -36,10 +36,14 @@ export function VoiceHoldHints({
         aria-live="polite"
         className={cn(
           'min-w-0 text-center leading-tight transition-colors',
-          cancelArmed ? 'text-destructive' : 'text-foreground',
+          cancelArmed ? 'text-destructive' : lockArmed ? 'text-info' : 'text-foreground',
         )}
       >
-        {cancelArmed ? ui.chat.voiceHoldReleaseCancel : ui.chat.voiceHoldReleaseSend}
+        {cancelArmed
+          ? ui.chat.voiceHoldReleaseCancel
+          : lockArmed
+            ? ui.chat.voiceHoldReleaseLock
+            : ui.chat.voiceHoldReleaseSend}
       </span>
 
       <span

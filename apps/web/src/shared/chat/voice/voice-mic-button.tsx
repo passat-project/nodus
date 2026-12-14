@@ -41,7 +41,6 @@ export function VoiceMicButton({
       )}
       aria-label={ui.chat.voiceRecordStart}
       title={ui.chat.voiceRecordStart}
-      data-voice-hold={holding ? 'active' : undefined}
       onClick={holdEnabled ? hold.handlers.onClick : onStart}
       onPointerDown={holdEnabled ? hold.handlers.onPointerDown : undefined}
       onContextMenu={holdEnabled ? hold.handlers.onContextMenu : undefined}
