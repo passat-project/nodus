@@ -86,7 +86,8 @@ export function VoiceMiniPlayer({
       role="region"
       aria-label={ui.chat.voiceMiniPlayerLabel}
       className={cn(
-        'relative flex h-10 shrink-0 items-center gap-1.5 border-b border-border bg-card px-2.5 md:gap-2 md:px-3 max-md:h-11',
+        // Оверлей под баром беседы: не сдвигает ленту и фон чата при появлении и скрытии (#1519).
+        'absolute inset-x-0 top-full z-10 flex h-10 items-center gap-1.5 border-b border-border bg-card px-2.5 md:gap-2 md:px-3 max-md:h-11',
         className,
       )}
     >

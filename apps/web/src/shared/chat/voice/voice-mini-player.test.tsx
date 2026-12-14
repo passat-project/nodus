@@ -62,6 +62,9 @@ describe('VoiceMiniPlayer', () => {
     rerender(<VoiceMiniPlayer onJumpOutside={onJumpOutside} />);
 
     expect(screen.getByText('Иван Петров')).toBeTruthy();
+    const playerRegion = screen.getByRole('region', { name: ui.chat.voiceMiniPlayerLabel });
+    expect(playerRegion.className).toContain('absolute');
+    expect(playerRegion.className).toContain('top-full');
 
     // Пауза по клику
     const toggleSpy = vi.spyOn(useVoicePlayerStore.getState(), 'toggle');

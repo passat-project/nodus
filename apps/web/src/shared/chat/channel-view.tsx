@@ -166,15 +166,17 @@ export function ChannelView({
       {open && !side ? (
         <div className="flex h-full min-w-0 flex-1 flex-col">
           {header}
-          {measured ? (
-            <ThreadPane
-              key={threadRootId}
-              conversationId={conversationId}
-              threadRootId={threadRootId}
-              variant="drill"
-              onClose={onCloseThread}
-            />
-          ) : null}
+          <div className="relative z-0 min-h-0 min-w-0 flex-1">
+            {measured ? (
+              <ThreadPane
+                key={threadRootId}
+                conversationId={conversationId}
+                threadRootId={threadRootId}
+                variant="drill"
+                onClose={onCloseThread}
+              />
+            ) : null}
+          </div>
         </div>
       ) : (
         <>
@@ -183,7 +185,7 @@ export function ChannelView({
               (вердикт владельца 15.09.2026). */}
           <div className="flex h-full min-w-0 flex-1 flex-col">
             {header}
-            <div className="min-h-0 min-w-0 flex-1">
+            <div className="relative z-0 min-h-0 min-w-0 flex-1">
               <ThreadFeed
                 conversationId={conversationId}
                 onOpenThread={onOpenThread}
