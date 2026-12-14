@@ -1,10 +1,31 @@
 import { HardDrive } from 'lucide-react';
 import { ui, type StorageOverviewResponse } from '@nodus/contracts';
+import { Skeleton } from '@nodus/ui/components/skeleton';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { formatStorageBytes } from '../../../shared/lib/format.js';
 
 const strings = ui.portalSettings.storage;
+
+/** Скелетон загрузки верхней аналитики раздела «Хранилище» (#1238). */
+export function StorageOverviewSkeleton({ collapsed }: { collapsed: boolean }) {
+  return (
+    <div className="shrink-0 space-y-3 px-6 pb-3 @[1900px]/storage:px-4 @[1900px]/storage:py-3.5">
+      <div className="grid grid-cols-4 gap-3 @[1900px]/storage:grid-cols-2">
+        {[0, 1, 2, 3].map((i) => (
+          <Skeleton key={i} className="h-24 w-full rounded-xl" />
+        ))}
+      </div>
+      {!collapsed ? (
+        <div className="grid grid-cols-3 gap-3 @[1900px]/storage:grid-cols-1 @[2500px]/storage:grid-cols-2">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-[188px] w-full rounded-xl" />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 /** Цвет полосы заполнения диска по порогам: < 75% success, 75–85% warning, ≥ 85% danger. */
 export function diskToneClass(usedPercent: number): string {
@@ -19,12 +40,14 @@ export function diskToneClass(usedPercent: number): string {
  */
 export function StorageOverviewCollapsedBar({
   data,
+  onOpenSiloStats,
   onOpenTrash,
 }: {
   data: StorageOverviewResponse;
+  onOpenSiloStats: () => void;
   onOpenTrash: () => void;
 }) {
-  const reclaimableBytes = data.silo.trashBytes + data.silo.unusedBytes;
+  const reclaimableBytes = data.silo.reclaimableTrashBytes + data.silo.unusedBytes;
 
   return (
     <div className="shrink-0 px-6 pb-3">
@@ -52,12 +75,16 @@ export function StorageOverviewCollapsedBar({
           )}
         </div>
         <span className="h-3.5 w-px bg-border/70" aria-hidden />
-        <span className="whitespace-nowrap font-mono text-xs text-muted-foreground tabular-nums">
+        <button
+          type="button"
+          onClick={onOpenSiloStats}
+          className="whitespace-nowrap font-mono text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline tabular-nums"
+        >
           {strings.kpi.siloTitle}:{' '}
           <strong className="font-medium text-foreground">
             {formatStorageBytes(data.silo.totalBytes)}
           </strong>
-        </span>
+        </button>
         <span className="whitespace-nowrap font-mono text-xs text-muted-foreground tabular-nums">
           {strings.kpi.dbTitle}:{' '}
           <strong className="font-medium text-foreground">

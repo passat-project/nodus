@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { registerModalLayer } from '../../../shared/attention/modal-layers.js';
 import { safeLocalSet } from '../../../shared/lib/safe-storage.js';
 
 import { useCircuitAxisY } from '../../../app/shell/use-circuit-axis.js';
@@ -140,6 +141,13 @@ export function AssistantPanel() {
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
   }
+
+  // Пока панель ИИ-ассистента открыта поверх рабочей области, чат под ней не
+  // должен молча прочитывать входящие и глушить попапы (#1516).
+  useEffect(() => {
+    if (!enabled || !open || !paneRef.current) return;
+    return registerModalLayer(paneRef.current);
+  }, [enabled, open]);
 
   if (!enabled) return null;
 

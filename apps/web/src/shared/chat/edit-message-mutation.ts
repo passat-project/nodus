@@ -33,16 +33,17 @@ export function useEditMessage(conversationId: string, draftScope?: string) {
     onMutate: async (vars) => {
       await qc.cancelQueries({ queryKey: chatKeys.messages(conversationId) });
       const snapshot = snapshotMessages(qc, conversationId);
-      // «Повторный пуш прочитавшим» (решение #41): editedAt + сброс readAt —
-      // галочки read→sent видны сразу (модель поведения до WS M13). Состав
-      // вложений (#188): окно дало оптимистичный список — применяем ДО
-      // ответа сервера (I4).
+      // «Повторный пуш прочитавшим» (решение #41, #1516): editedAt + сброс readAt
+      // и readBy — галочки read→sent, «Просмотрено» и ПКМ «Кто просмотрел»
+      // сбрасываются синхронно до ответа сервера (I4). Состав вложений (#188):
+      // окно дало оптимистичный список — применяем ДО ответа сервера.
       mapMessage(qc, conversationId, vars.messageId, (m) => ({
         ...m,
         text: vars.text,
         ...(vars.textFormat !== undefined ? { textFormat: vars.textFormat } : {}),
         editedAt: new Date().toISOString(),
         readAt: null,
+        readBy: [],
         ...(vars.optimisticAttachments !== undefined
           ? { attachments: vars.optimisticAttachments }
           : {}),

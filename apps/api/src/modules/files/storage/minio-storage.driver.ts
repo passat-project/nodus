@@ -1,16 +1,27 @@
 import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
 import * as Minio from 'minio';
-import { Transform, type Readable } from 'node:stream';
-import { ErrorCode } from '@nodus/contracts';
+import type { Readable } from 'node:stream';
 
-import { DomainException } from '../../../core/errors/domain-exception.js';
 import { FILES_CONFIG, type FilesConfig } from '../files.config.js';
 import type { ByteRange } from '../content-range.js';
+import {
+  assertRemoveObjectsSucceeded,
+  putCheckedStream,
+  SILO_MULTIPART_PART_SIZE,
+  sizeMismatchError,
+} from './minio-storage-stream.util.js';
 
+/** Результат потоковой записи объекта в SILO. */
 export interface PutResult {
   etag: string | null;
-  /** Фактически прожитые байты (сверка с заявленным size — провайдером). */
+  /** Фактически прочитанные байты (сверка с заявленным size). */
   bytes: number;
+}
+
+/** Результат потоковой записи объекта в SILO с одновременным SHA-256 (#1504). */
+export interface PutWithHashResult extends PutResult {
+  /** SHA-256 содержимого в нижнем регистре (64 hex-символа). */
+  sha256: string;
 }
 
 /** Незавершённая multipart-загрузка бакета (#715). */
@@ -48,6 +59,7 @@ export class MinioStorageDriver implements OnModuleInit {
       useSSL: config.useSSL,
       accessKey: config.accessKey,
       secretKey: config.secretKey,
+      partSize: SILO_MULTIPART_PART_SIZE,
     });
   }
 
@@ -61,39 +73,77 @@ export class MinioStorageDriver implements OnModuleInit {
     }
   }
 
-  async put(key: string, size: number, mime: string, content: Readable): Promise<PutResult> {
-    let bytes = 0;
-    const counted = content.pipe(
-      new Transform({
-        transform(chunk: Buffer, _encoding, callback) {
-          bytes += chunk.length;
-          callback(null, chunk);
-        },
-      }),
-    );
-    try {
-      const info = await this.client.putObject(this.config.bucket, key, counted, size, {
+  /** Записывает поток или готовый буфер в бакет SILO с контролем заявленного размера. */
+  async put(
+    key: string,
+    size: number,
+    mime: string,
+    content: Readable | Buffer,
+  ): Promise<PutResult> {
+    if (Buffer.isBuffer(content)) {
+      if (content.length !== size) throw sizeMismatchError(size, content.length);
+      const info = await this.client.putObject(this.config.bucket, key, content, size, {
         'Content-Type': mime,
       });
-      return { etag: info.etag ?? null, bytes };
-    } catch (error) {
-      // Файлы > 64 МиБ идут multipart-путём, а SDK инициирует такую загрузку
-      // ДО чтения тела и НЕ отменяет её при обрыве: без явного abort в
-      // хранилище навсегда остаются залитые части (ключ — UUID, «продолжение»
-      // по нему невозможно, DeleteObject их не видит; #713, security-ревью).
-      await this.abortIncomplete(key);
-      // Обрыв/подмена размера часто валит сам SDK (Content-Length не сойдётся)
-      // — переводим в доменную ошибку по счётчику, объект подчищаем.
-      if (bytes !== size) {
-        await this.remove([key]).catch(() => undefined);
-        throw new DomainException(
-          ErrorCode.FILE_SIZE_MISMATCH,
-          'Streamed bytes do not match declared size',
-          { declared: size, streamed: bytes },
-        );
-      }
-      throw error;
+      return { etag: info.etag ?? null, bytes: content.length };
     }
+    const { etag, bytes } = await this.putInternal(key, size, mime, content, false);
+    return { etag, bytes };
+  }
+
+  /**
+   * Записывает поток в бакет SILO без буферизации в RAM, одновременно вычисляя
+   * целофайловый SHA-256 в одном `Transform`-проходе (#1504, ADR-0068).
+   */
+  async putWithHash(
+    key: string,
+    size: number,
+    mime: string,
+    content: Readable,
+  ): Promise<PutWithHashResult> {
+    const { etag, bytes, sha256 } = await this.putInternal(key, size, mime, content, true);
+    return { etag, bytes, sha256: sha256! };
+  }
+
+  /**
+   * Выполняет серверное копирование объекта внутри того же бакета SILO (S3 `CopyObject`)
+   * без перегона байтов через Node.js (#1504). Сырой путь без ручного `encodeURIComponent`:
+   * `minio@8` сам экранирует `sourceBucketNameAndObjectName` через `uriResourceEscape`.
+   */
+  async copy(sourceKey: string, targetKey: string): Promise<{ etag: string | null }> {
+    const info = await this.client.copyObject(
+      this.config.bucket,
+      targetKey,
+      `/${this.config.bucket}/${sourceKey}`,
+    );
+    const etag = 'etag' in info ? (info.etag ?? null) : (info.Etag ?? null);
+    return { etag };
+  }
+
+  /**
+   * Внутренняя реализация `put`/`putWithHash`: контролирует размер, считает SHA-256,
+   * защищает от `uncaughtException`/зависания стрима и отделяет `FILE_SIZE_MISMATCH` от S3-сбоев.
+   */
+  private putInternal(
+    key: string,
+    size: number,
+    mime: string,
+    content: Readable,
+    computeHash: boolean,
+  ): Promise<PutResult & { sha256?: string }> {
+    return putCheckedStream({
+      client: this.client,
+      bucket: this.config.bucket,
+      key,
+      size,
+      mime,
+      content,
+      computeHash,
+      onCleanupError: async (failedKey) => {
+        await this.abortIncomplete(failedKey);
+        await this.remove([failedKey]).catch(() => undefined);
+      },
+    });
   }
 
   /**
@@ -157,9 +207,11 @@ export class MinioStorageDriver implements OnModuleInit {
     );
   }
 
+  /** Удаляет объекты из SILO и проверяет массив частичных ошибок S3 `DeleteObjects`. */
   async remove(keys: string[]): Promise<void> {
     if (keys.length === 0) return;
-    await this.client.removeObjects(this.config.bucket, keys);
+    const results = await this.client.removeObjects(this.config.bucket, keys);
+    assertRemoveObjectsSucceeded(results);
   }
 
   /**

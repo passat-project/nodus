@@ -144,3 +144,71 @@ export async function seedTestLettersWithFiles(
   });
   return { regularFileId, confFileId };
 }
+
+/** Создаёт 2-версионный файл для живой проверки `POST /admin/storage/cleanup/prune-versions` (#1504). */
+export async function seedVersionedFileForPrune(
+  fx: ChatTestFixture<'alice' | 'bob'>,
+  ownerId: string,
+  bucket: string,
+  createdFileIds: string[],
+): Promise<string> {
+  const fileId = randomUUID();
+  createdFileIds.push(fileId);
+  await fx.prisma.fileObject.create({
+    data: {
+      id: fileId,
+      ownerId,
+      bucket,
+      key: `files/${fileId}-v2`,
+      version: 2,
+      name: `ver-prune-${fx.runId}.docx`,
+      mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      size: 512,
+      versions: {
+        create: [
+          { version: 1, key: `files/${fileId}-v1`, size: 256, mime: 'application/octet-stream' },
+          { version: 2, key: `files/${fileId}-v2`, size: 512, mime: 'application/octet-stream' },
+        ],
+      },
+    },
+  });
+  return fileId;
+}
+
+/** Создаёт пару записей корзины (просроченная 35 дн. и свежая 5 дн.) для теста sweeper. */
+export async function seedExpiredAndFreshTrash(
+  fx: ChatTestFixture<'alice' | 'bob'>,
+  ownerId: string,
+  createdFileIds: string[],
+): Promise<{ oldId: string; freshId: string }> {
+  const oldId = randomUUID();
+  const freshId = randomUUID();
+  createdFileIds.push(oldId, freshId);
+  await fx.prisma.fileObject.createMany({
+    data: [
+      {
+        id: oldId,
+        ownerId,
+        bucket: 'nodus',
+        key: `files/${oldId}`,
+        name: `old-trash-${fx.runId}.bin`,
+        mime: 'application/octet-stream',
+        size: 1024,
+        deletedAt: new Date(Date.now() - 35 * 86_400_000),
+        deletedReason: 'admin_cleanup',
+      },
+      {
+        id: freshId,
+        ownerId,
+        bucket: 'nodus',
+        key: `files/${freshId}`,
+        name: `fresh-trash-${fx.runId}.bin`,
+        mime: 'application/octet-stream',
+        size: 1024,
+        deletedAt: new Date(Date.now() - 5 * 86_400_000),
+        deletedReason: 'admin_cleanup',
+      },
+    ],
+  });
+  return { oldId, freshId };
+}

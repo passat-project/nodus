@@ -179,6 +179,9 @@ test.describe('живой чат: две сессии (#104)', () => {
     await pageB.goto(`/chat/${conversationId}`);
     await expect(pageA.getByText(TITLE).first()).toBeVisible();
     await expect(pageB.getByText(TITLE).first()).toBeVisible();
+    // Подтверждаем реальное взаимодействие B с окном после холодной загрузки
+    // страницы (#1516: пассивное окно без ввода не читает сообщения).
+    await pageB.locator('[data-slot="message-scroller-viewport"]').click();
 
     // «Печатает…»: A набирает — индикатор в шапке беседы у B.
     const composer = pageA.getByRole('textbox', { name: /Написать сообщение/i });
@@ -365,8 +368,11 @@ test.describe('живой чат: две сессии (#104)', () => {
     await expect(rowA.getByLabel('отправлено')).toBeVisible();
     await expect(rowA.getByLabel('просмотрено')).toBeHidden();
 
-    // B возвращается (фокус = активность) и смотрит: видимое дочитывается.
+    // B возвращается: пассивный focus без реального ввода НЕ читает (#1516),
+    // а прокрутка колесом (осмысленное действие) дочитывает видимое.
     await pageB.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await pageA.waitForTimeout(1_000);
+    await expect(rowA.getByLabel('просмотрено')).toBeHidden();
     await pageB.mouse.wheel(0, 10_000);
     await expect(rowA.getByLabel('просмотрено')).toBeVisible({ timeout: 10_000 });
 

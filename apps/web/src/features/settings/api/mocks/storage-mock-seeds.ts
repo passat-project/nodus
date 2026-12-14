@@ -3,12 +3,14 @@ import type { StorageFileCategory, StorageSource } from '@nodus/contracts';
 const GB = 1024 * 1024 * 1024;
 const MB = 1024 * 1024;
 
-/** Дополнительные параметры мок-файла (версии, производные, дубли). */
+/** Дополнительные параметры мок-файла (версии, производные, дубли, CAS-группа). */
 export interface MockFileOpts {
   versionsBytes?: number;
   derivativesBytes?: number;
   versionCount?: number;
   dup?: boolean;
+  /** Идентификатор общего контентного блоба для симуляции CAS-дедупликации (#1504). */
+  sharedGroup?: string;
 }
 
 /** Компактное описание одной строки мок-файла «Хранилища» (#1238). */
@@ -75,7 +77,7 @@ export const MOCK_FILE_SEEDS: readonly MockFileSeed[] = [
     'group_chat',
     'Архитектура — обсуждение',
     28,
-    { dup: true },
+    { dup: true, sharedGroup: 'render-facade-final' },
   ],
   [
     5,
@@ -88,7 +90,7 @@ export const MOCK_FILE_SEEDS: readonly MockFileSeed[] = [
     'direct_chat',
     'Личный чат',
     26,
-    { dup: true },
+    { dup: true, sharedGroup: 'render-facade-final' },
   ],
   [
     6,

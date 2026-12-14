@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 
-import { isWindowAttentive } from '../attention/attention-store.js';
+import { isUserActive } from '../attention/attention-store.js';
+import { isModalLayerOpen } from '../attention/modal-layers.js';
+import { useSurfaceVisible } from '../lib/surface-visibility.js';
 import { useScrollEndStore } from './scroll-end-store.js';
 
 /** Минимум, который нужен догону: идентификатор строки и её автор. Шире
@@ -32,6 +34,21 @@ export interface FollowItem {
  * на прирост высоты, пока пользователь у низа: низ стоит неподвижно до
  * отрисовки, последующий scrollToEnd примитива приходит в ту же точку.
  */
+
+/** Проверяет, имеет ли лента право на автопрокрутку/удержание низа (#1516). */
+export function canAutoFollowFeed(surfaceVisible: boolean, ignoreModalLayer = false): boolean {
+  return isUserActive() && surfaceVisible && (ignoreModalLayer || !isModalLayerOpen());
+}
+
+/** Хук-ссылка на актуальное право автодогона/удержания низа ленты без ре-рендеров (#1516). */
+export function useCanAutoFollowRef(ignoreModalLayer = false): RefObject<() => boolean> {
+  const surfaceVisible = useSurfaceVisible();
+  const visibleRef = useRef(surfaceVisible);
+  visibleRef.current = surfaceVisible;
+  const checkRef = useRef<() => boolean>(() => false);
+  checkRef.current = () => canAutoFollowFeed(visibleRef.current, ignoreModalLayer);
+  return checkRef;
+}
 
 /** Порог «у низа»: чуть шире 8px примитива — субпиксельные остатки скролла. */
 export const NEAR_BOTTOM_PX = 32;
@@ -75,6 +92,7 @@ export function useIncomingFollow({
   viewportRef,
   enabled,
   compensateGrowth = true,
+  ignoreModalLayer = false,
 }: {
   scope: string;
   items: readonly FollowItem[];
@@ -88,8 +106,14 @@ export function useIncomingFollow({
    *  преппенда ведёт ОДИН хозяин геометрии (`useFeedWindow` с `pinBottom`),
    *  иначе оба сдвигали бы `scrollTop` при догрузке у низа короткой ленты. */
   compensateGrowth?: boolean;
+  /** Истина для самой модальной/оверлей-панели (например, лента ИИ-ассистента),
+   *  которая сама регистрируется в `modal-layers` (#1516). */
+  ignoreModalLayer?: boolean;
 }): void {
   const atBottomRef = useRef(true);
+  const surfaceVisible = useSurfaceVisible();
+  const surfaceVisibleRef = useRef(surfaceVisible);
+  surfaceVisibleRef.current = surfaceVisible;
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -135,12 +159,18 @@ export function useIncomingFollow({
     if (!prev || prev.id === last.id) return;
     if (last.author.id === meId) return;
     if (!atBottomRef.current) return;
-    // Фон/трей/бездействие (#770): лента не дёргается под ушедшим
-    // пользователем — новые сообщения копятся внизу со стрелкой, как в
-    // Telegram. Возврат внимания ничего не «прокручивает» сам.
-    if (!isWindowAttentive()) return;
+    // Фон/трей/бездействие/модалка/скрытая вкладка (#770, #1516): лента не
+    // дёргается и не уезжает в конец под ушедшим пользователем — новые сообщения
+    // копятся ниже сгиба со стрелкой, как в Telegram.
+    if (
+      !isUserActive() ||
+      !surfaceVisibleRef.current ||
+      (!ignoreModalLayer && isModalLayerOpen())
+    ) {
+      return;
+    }
     useScrollEndStore.getState().request(scope, 'auto');
-  }, [items, meId, scope, enabled]);
+  }, [items, meId, scope, enabled, ignoreModalLayer]);
 
   // Pre-paint компенсация роста ленты (раунд 5): после КАЖДОГО рендера, до
   // отрисовки кадра. Высоту помним всегда (и вне enabled — фаза якоря), но
@@ -156,8 +186,14 @@ export function useIncomingFollow({
     const prev = prevScrollHeightRef.current;
     prevScrollHeightRef.current = height;
     if (!enabled || prev === null || !atBottomRef.current) return;
-    // В фоне компенсация = тот же догон: не удерживаем низ под ушедшим.
-    if (!isWindowAttentive()) return;
+    // В фоне/простое/под модалкой компенсация = тот же догон: не удерживаем низ.
+    if (
+      !isUserActive() ||
+      !surfaceVisibleRef.current ||
+      (!ignoreModalLayer && isModalLayerOpen())
+    ) {
+      return;
+    }
     const delta = height - prev;
     if (delta > 0) viewport.scrollTop += delta;
   });

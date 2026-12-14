@@ -35,7 +35,7 @@ describe('PriorityCountBadge (#456, В1)', () => {
     render(<PriorityCountBadge unread={{ urgent: 0, important: 0, normal: 7, quiet: 3 }} />);
     const badge = screen.getByText('7').closest('[data-slot="count-badge"]');
     expect(badge).not.toBeNull();
-    expect(badge?.className).toContain('bg-muted');
+    expect(badge?.className).toContain('bg-badge-muted');
   });
 
   it('показывает тихую точку при 0 срочных, важных и обычных', () => {

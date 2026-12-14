@@ -658,6 +658,9 @@ pub fn get_shell_info(app: AppHandle) -> ShellInfo {
 /// монтирования слушателя).
 #[tauri::command]
 pub fn shell_ready(app: AppHandle) {
+    // Синхронизируем фактическую видимость и фокус главного окна сразу после
+    // монтирования слушателей портала (#1516 — защита от F5/перезагрузки в трее).
+    crate::sync_shell_attention(&app);
     if let Some(link) = portal::take_pending_deep_link(&app) {
         route_deep_link(&app, &link);
     }

@@ -367,27 +367,39 @@ pub(crate) fn reclaim_now(app: &AppHandle, reason: &'static str, pre_theft: Opti
     }
 }
 
-/// Проверка фокуса с фонового потока (сторож, события создания окон).
-pub(crate) fn reclaim(app: &AppHandle, reason: &'static str) {
+/// Проверка фокуса с фонового потока с известным прежним foreground (#709, #1516):
+/// если попап украл фокус у чужой программы с задержкой (на первом кадре WebView2),
+/// `pre_theft` вернёт фокус ей, а не вытащит главное окно Nodus на передний план.
+pub(crate) fn reclaim_with_pre_theft(
+    app: &AppHandle,
+    reason: &'static str,
+    pre_theft: Option<isize>,
+) {
     let app = app.clone();
     if let Err(e) = app.clone().run_on_main_thread(move || {
-        reclaim_now(&app, reason, None);
+        reclaim_now(&app, reason, pre_theft);
     }) {
         log::warn!("проверка фокуса не поставлена в очередь: {e}");
     }
 }
 
+/// Проверка фокуса с фонового потока без прежнего foreground.
+pub(crate) fn reclaim(app: &AppHandle, reason: &'static str) {
+    reclaim_with_pre_theft(app, reason, None);
+}
+
 /// Сторож на 2 с после создания/показа попапа: кража фокуса асинхронна
 /// (контроллер WebView2, первый кадр, навигация мини-UI) — одной проверки
-/// в момент `show()` не хватает (#709).
-pub(crate) fn arm_guard(app: &AppHandle, reason: &'static str) {
+/// в момент `show()` не хватает (#709). Передача `pre_theft` не даёт сторожу
+/// активировать `main`, если пользователь в этот момент был в чужом приложении (#1516).
+pub(crate) fn arm_guard(app: &AppHandle, reason: &'static str, pre_theft: Option<isize>) {
     let app = app.clone();
     let spawned = std::thread::Builder::new()
         .name("focus-guard".into())
         .spawn(move || {
             for _ in 0..GUARD_TICKS {
                 std::thread::sleep(Duration::from_millis(GUARD_TICK_MS));
-                reclaim(&app, reason);
+                reclaim_with_pre_theft(&app, reason, pre_theft);
             }
         });
     if let Err(e) = spawned {

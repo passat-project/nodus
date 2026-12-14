@@ -7,13 +7,28 @@ import type { AuditRepository } from '../../../core/audit/audit.repository.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { FileAccessRegistry } from '../../../core/ports/file-access.registry.js';
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
-import type { MinioStorageDriver } from '../storage/minio-storage.driver.js';
 import type { OfficeSessionsStore } from './office-sessions.store.js';
 import { parseHttpUrl } from './office-url.js';
 
 /** Потолок скачивания собранной копии из кэша DS (#182): с избытком покрывает
  *  офисные документы (лимит загрузки вложений — 100 МБ), защищает память api. */
 const SAVE_DOWNLOAD_CAP_BYTES = 128 * 1024 * 1024;
+
+/** Тело колбэка документ-сервера (протокол DS, не наш контракт):
+ *  api.onlyoffice.com/docs/docs-api/usage-api/callback-handler/. */
+export interface OfficeCallbackBody {
+  status: number;
+  key: string;
+  url?: string;
+  filetype?: string;
+  users?: string[];
+  actions?: { type: number; userid: string }[];
+  lastsave?: string;
+  forcesavetype?: number;
+  notmodified?: boolean;
+  /** JWT в теле (при JWT_IN_BODY у DS); обычно токен приходит в заголовке. */
+  token?: string;
+}
 
 /** Итог проверки состава редакторов документа для колбэка сохранения. */
 export type OfficeEditorCheck =
@@ -109,20 +124,18 @@ export function toInternalOfficeUrl(internalUrl: string, url: string): string {
 }
 
 /**
- * Скачивание собранного файла из кэша DS с подменой origin на внутренний адрес
- * и проверкой потолка размера (#182).
+ * Скачивание собранного файла из кэша DS с подменой origin на внутренний адрес,
+ * проверкой потолка размера (#182) и вычислением SHA-256 для CAS (#1504).
+ * Запись в SILO выполняется отдельно через `ContentBlobService.stageBufferForCommit`.
  */
 export async function downloadOfficeSave(opts: {
   internalUrl: string;
   url: string;
-  key: string;
-  mime: string;
   fileName: string;
-  driver: MinioStorageDriver;
   logger: PinoLogger;
-}): Promise<{ bytes: number }> {
+}): Promise<{ body: Buffer; bytes: number; sha256: string }> {
   const internal = toInternalOfficeUrl(opts.internalUrl, opts.url);
-  const response = await fetch(internal);
+  const response = await fetch(internal, { signal: AbortSignal.timeout(60_000) });
   if (!response.ok || !response.body) {
     throw new Error(`Office save download failed (${response.status}) for ${opts.fileName}`);
   }
@@ -139,8 +152,9 @@ export async function downloadOfficeSave(opts: {
     }
     chunks.push(chunk as Buffer);
   }
-  const body = Buffer.concat(chunks);
-  const { bytes } = await opts.driver.put(opts.key, body.length, opts.mime, Readable.from([body]));
+  const body = Buffer.concat(chunks, total);
+  const bytes = body.length;
+  const sha256 = createHash('sha256').update(body).digest('hex');
   if (declared >= 0 && bytes !== declared) {
     opts.logger.warn(
       { fileName: opts.fileName, declared, bytes },
@@ -153,7 +167,7 @@ export async function downloadOfficeSave(opts: {
       'Office save DS cache signature differs from body md5 (informational)',
     );
   }
-  return { bytes };
+  return { body, bytes, sha256 };
 }
 
 /** lastsave колбэка → мс (bigint для file_versions.source_lastsave). */

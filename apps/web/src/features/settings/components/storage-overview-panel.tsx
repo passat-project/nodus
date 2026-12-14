@@ -7,7 +7,6 @@ import {
   type StorageSource,
 } from '@nodus/contracts';
 import { NodeLabel } from '@nodus/ui/components/node-label';
-import { Skeleton } from '@nodus/ui/components/skeleton';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { EChartsCanvas, useEChartsThemePalette } from '../../../shared/charts/echarts-canvas.js';
@@ -17,7 +16,11 @@ import {
   buildMonthlyGrowthOption,
   buildSourceDonutOption,
 } from './storage-chart-options.js';
-import { diskToneClass, StorageOverviewCollapsedBar } from './storage-overview-collapsed.js';
+import {
+  diskToneClass,
+  StorageOverviewCollapsedBar,
+  StorageOverviewSkeleton,
+} from './storage-overview-collapsed.js';
 
 const strings = ui.portalSettings.storage;
 
@@ -36,6 +39,8 @@ export function StorageOverviewPanel({
   activeCategory,
   onSelectSource,
   onSelectCategory,
+  onOpenFiles,
+  onOpenSiloStats,
   onOpenTrash,
   onOpenCleanup,
 }: {
@@ -46,6 +51,8 @@ export function StorageOverviewPanel({
   activeCategory?: StorageFileCategory;
   onSelectSource: (source: StorageSource) => void;
   onSelectCategory: (category: StorageFileCategory) => void;
+  onOpenFiles: () => void;
+  onOpenSiloStats: () => void;
   onOpenTrash: () => void;
   onOpenCleanup: () => void;
 }) {
@@ -71,37 +78,32 @@ export function StorageOverviewPanel({
   );
 
   if (isLoading && !data) {
-    return (
-      <div className="shrink-0 space-y-3 px-6 pb-3 @[1900px]/storage:px-4 @[1900px]/storage:py-3.5">
-        <div className="grid grid-cols-4 gap-3 @[1900px]/storage:grid-cols-2">
-          {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-24 w-full rounded-xl" />
-          ))}
-        </div>
-        {!collapsed ? (
-          <div className="grid grid-cols-3 gap-3 @[1900px]/storage:grid-cols-1 @[2500px]/storage:grid-cols-2">
-            {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className="h-[188px] w-full rounded-xl" />
-            ))}
-          </div>
-        ) : null}
-      </div>
-    );
+    return <StorageOverviewSkeleton collapsed={collapsed} />;
   }
 
   if (!data) return null;
 
-  const reclaimableBytes = data.silo.trashBytes + data.silo.unusedBytes;
+  const reclaimableBytes = data.silo.reclaimableTrashBytes + data.silo.unusedBytes;
 
   if (collapsed) {
-    return <StorageOverviewCollapsedBar data={data} onOpenTrash={onOpenTrash} />;
+    return (
+      <StorageOverviewCollapsedBar
+        data={data}
+        onOpenSiloStats={onOpenSiloStats}
+        onOpenTrash={onOpenTrash}
+      />
+    );
   }
 
   return (
     <div className="shrink-0 space-y-3 px-6 pb-3 @[1900px]/storage:px-4 @[1900px]/storage:py-3.5">
       {/* Полоса 4 KPI-карточек (на широких экранах ≥1900px — сетка 2×2 в правой панели). */}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4 @[1900px]/storage:grid-cols-2">
-        <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border/70 bg-card px-4 py-2.5 @[1900px]/storage:px-3 @[2500px]/storage:px-4">
+        <button
+          type="button"
+          onClick={onOpenFiles}
+          className="flex flex-col justify-between gap-1.5 rounded-xl border border-border/70 bg-card px-4 py-2.5 text-left transition-colors hover:bg-accent/30 @[1900px]/storage:px-3 @[2500px]/storage:px-4"
+        >
           <div className="flex items-center justify-between gap-2">
             <NodeLabel label={strings.kpi.diskTitle} />
             <HardDrive
@@ -153,9 +155,13 @@ export function StorageOverviewPanel({
           ) : (
             <div className="text-xs text-muted-foreground">{strings.kpi.diskUnavailable}</div>
           )}
-        </div>
+        </button>
 
-        <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border/70 bg-card px-4 py-2.5 @[1900px]/storage:px-3 @[2500px]/storage:px-4">
+        <button
+          type="button"
+          onClick={onOpenSiloStats}
+          className="flex flex-col justify-between gap-1.5 rounded-xl border border-border/70 bg-card px-4 py-2.5 text-left transition-colors hover:bg-accent/30 @[1900px]/storage:px-3 @[2500px]/storage:px-4"
+        >
           <div className="flex items-center justify-between gap-2">
             <NodeLabel label={strings.kpi.siloTitle} />
             <FolderArchive
@@ -169,7 +175,8 @@ export function StorageOverviewPanel({
               {formatStorageBytes(data.silo.totalBytes)}
             </span>
             <span className="whitespace-nowrap font-mono text-xs text-muted-foreground tabular-nums">
-              {data.silo.activeCount} {plural(data.silo.activeCount, strings.kpi.filesWord)}
+              {data.silo.uniqueActiveCount}{' '}
+              {plural(data.silo.uniqueActiveCount, strings.kpi.filesWord)}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-xs text-muted-foreground tabular-nums">
@@ -180,7 +187,7 @@ export function StorageOverviewPanel({
               {strings.kpi.siloDerivatives}: {formatStorageBytes(data.silo.derivativesBytes)}
             </span>
           </div>
-        </div>
+        </button>
 
         <button
           type="button"
@@ -231,12 +238,20 @@ export function StorageOverviewPanel({
               {formatStorageBytes(reclaimableBytes)}
             </span>
             <span className="whitespace-nowrap font-mono text-xs text-muted-foreground tabular-nums">
-              {data.silo.trashCount} {plural(data.silo.trashCount, strings.kpi.filesWord)}
+              {data.silo.uniqueTrashCount}{' '}
+              {plural(data.silo.uniqueTrashCount, strings.kpi.filesWord)}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-xs text-muted-foreground tabular-nums">
-            <span className="whitespace-nowrap">
-              {strings.kpi.trashLabel}: {formatStorageBytes(data.silo.trashBytes)}
+            <span
+              className="whitespace-nowrap"
+              title={
+                data.silo.trashBytes > data.silo.reclaimableTrashBytes
+                  ? `${strings.kpi.siloLogical}: ${formatStorageBytes(data.silo.trashBytes)}`
+                  : undefined
+              }
+            >
+              {strings.kpi.trashLabel}: {formatStorageBytes(data.silo.reclaimableTrashBytes)}
             </span>
             <span className="whitespace-nowrap">
               {strings.kpi.unusedLabel}: {formatStorageBytes(data.silo.unusedBytes)}

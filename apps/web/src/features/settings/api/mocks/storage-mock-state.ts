@@ -16,7 +16,11 @@ import {
   MOCK_DATABASE_STATS,
   MOCK_MONTHLY_GROWTH,
 } from './storage-mock-aux.js';
-import { createInitialMockFiles, MOCK_OWNERS } from './storage-mock-data.js';
+import {
+  createInitialMockFiles,
+  MOCK_FILE_SHARED_GROUPS,
+  MOCK_OWNERS,
+} from './storage-mock-data.js';
 
 const DISK_TOTAL_BYTES = 512 * 1024 * 1024 * 1024;
 const DISK_SYSTEM_OVERHEAD_BYTES = 48 * 1024 * 1024 * 1024;
@@ -106,7 +110,76 @@ export function buildMockOverview(): StorageOverviewResponse {
     cleanup.unclaimedAndExports.bytes +
     cleanup.staleAvatarsAndPreviews.bytes +
     (cleanup.s3Orphans?.orphanBytes ?? 0);
-  const siloTotal = activeBytes + versionsBytes + derivativesBytes + trashBytes;
+  const logicalBytes = activeBytes + versionsBytes + derivativesBytes + trashBytes;
+  // Физический объём SILO учитывает каждый общий CAS-блоб ровно один раз (#1504).
+  const seenGroups = new Set<string>();
+  let physicalActiveOriginals = 0;
+  let uniqueBlobsCount = 0;
+  for (const f of files) {
+    const group = MOCK_FILE_SHARED_GROUPS.get(f.id);
+    if (group) {
+      if (!seenGroups.has(group)) {
+        seenGroups.add(group);
+        physicalActiveOriginals += f.size;
+        uniqueBlobsCount += 1;
+      }
+    } else {
+      physicalActiveOriginals += f.size;
+      uniqueBlobsCount += 1;
+    }
+  }
+  const activeGroups = new Set(seenGroups);
+  const uniqueActiveCount = uniqueBlobsCount;
+  let reclaimableTrashBytes = 0;
+  let uniqueTrashCount = 0;
+  const seenTrashGroups = new Set<string>();
+  for (const t of trash) {
+    const group = MOCK_FILE_SHARED_GROUPS.get(t.id);
+    if (group) {
+      if (!seenTrashGroups.has(group)) {
+        seenTrashGroups.add(group);
+        uniqueTrashCount += 1;
+        if (!activeGroups.has(group)) {
+          reclaimableTrashBytes += t.totalBytes;
+          uniqueBlobsCount += 1;
+        }
+      }
+    } else {
+      uniqueTrashCount += 1;
+      reclaimableTrashBytes += t.totalBytes;
+      uniqueBlobsCount += 1;
+    }
+  }
+  const byGroup = new Map<string, StorageFileRow[]>();
+  for (const f of files) {
+    const g = MOCK_FILE_SHARED_GROUPS.get(f.id);
+    if (!g) continue;
+    const arr = byGroup.get(g) ?? [];
+    arr.push(f);
+    byGroup.set(g, arr);
+  }
+  const topSavedFiles = [...byGroup.values()]
+    .filter((g) => g.length > 1)
+    .map((g) => {
+      const sorted = [...g].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      const first = sorted[0]!;
+      return {
+        id: first.id,
+        name: first.name,
+        mime: first.mime,
+        category: first.category,
+        copyCount: g.length,
+        physicalBytes: first.size,
+        savedBytes: (g.length - 1) * first.size,
+      };
+    })
+    .sort((a, b) => b.savedBytes - a.savedBytes)
+    .slice(0, 5);
+  const siloTotal =
+    physicalActiveOriginals + versionsBytes + derivativesBytes + reclaimableTrashBytes;
+  const savedBytes = Math.max(0, logicalBytes - siloTotal);
+  const savedPercent =
+    logicalBytes > 0 ? Number(((savedBytes / logicalBytes) * 100).toFixed(1)) : 0;
   const diskUsed = Math.min(
     DISK_TOTAL_BYTES,
     DISK_SYSTEM_OVERHEAD_BYTES + MOCK_DATABASE_STATS.totalBytes + siloTotal,
@@ -138,6 +211,13 @@ export function buildMockOverview(): StorageOverviewResponse {
     },
     silo: {
       totalBytes: siloTotal,
+      logicalBytes,
+      savedBytes,
+      savedPercent,
+      uniqueBlobsCount,
+      uniqueActiveCount,
+      uniqueTrashCount,
+      reclaimableTrashBytes,
       activeBytes,
       versionsBytes,
       derivativesBytes,
@@ -146,6 +226,7 @@ export function buildMockOverview(): StorageOverviewResponse {
       activeCount: files.length,
       trashCount: trash.length,
       oldVersionsCount: cleanup.oldVersions.count,
+      topSavedFiles,
     },
     database: MOCK_DATABASE_STATS,
     backup: {
@@ -169,4 +250,34 @@ export function buildMockOverview(): StorageOverviewResponse {
     })),
     indexedAt,
   };
+}
+
+/** Считает реально освобождаемый физический объём при удалении записей корзины в MSW (#1504). */
+export function calcMockPurgeFreedBytes(
+  targets: readonly StorageTrashRow[],
+  remainingTrash: readonly StorageTrashRow[],
+): number {
+  const liveGroups = new Set<string>();
+  for (const f of storageMockWorld.files) {
+    const g = MOCK_FILE_SHARED_GROUPS.get(f.id);
+    if (g) liveGroups.add(g);
+  }
+  for (const t of remainingTrash) {
+    const g = MOCK_FILE_SHARED_GROUPS.get(t.id);
+    if (g) liveGroups.add(g);
+  }
+  const freedGroups = new Set<string>();
+  let freedBytes = 0;
+  for (const t of targets) {
+    const g = MOCK_FILE_SHARED_GROUPS.get(t.id);
+    if (g) {
+      if (!liveGroups.has(g) && !freedGroups.has(g)) {
+        freedGroups.add(g);
+        freedBytes += t.totalBytes;
+      }
+    } else {
+      freedBytes += t.totalBytes;
+    }
+  }
+  return freedBytes;
 }

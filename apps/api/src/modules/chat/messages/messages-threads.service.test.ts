@@ -211,6 +211,7 @@ describe('MessagesService: трэды раунда 3', () => {
     it('threadRootId двигает watermark трэда вместе с watermark беседы', async () => {
       conversations.findLastSeq.mockResolvedValue(10n);
       repo.advanceReadCursor.mockResolvedValue({ advanced: true, lastReadAt: null });
+      threadReads.advance.mockResolvedValue({ advanced: true, lastReadAt: null });
       repo.findByIdInConversation.mockResolvedValue(
         makeMessage({ id: ROOT, seq: 2n, threadRootId: null }),
       );
@@ -219,7 +220,10 @@ describe('MessagesService: трэды раунда 3', () => {
       // #971: квитанция треда пишет «Просмотрено» ответов треда и НЕ двигает
       // курсор ленты — «Просмотрено» ленты канала не пересекает границу треда.
       expect(threadReads.advance).toHaveBeenCalledWith(ROOT, ME, 8n, TX);
-      expect(repo.advanceReadCursor).toHaveBeenCalledWith(CONV, ME, 8n, TX, { feed: false });
+      expect(repo.advanceReadCursor).toHaveBeenCalledWith(CONV, ME, 8n, TX, {
+        feed: false,
+        threadRootId: ROOT,
+      });
     });
 
     it('квитанция ленты (без threadRootId) двигает и курсор ленты', async () => {

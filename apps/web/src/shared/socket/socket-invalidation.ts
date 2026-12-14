@@ -11,6 +11,7 @@ import { wasInvalidatedRecently } from '../api/task-invalidate.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { conversationRowKeys } from '../chat/conversation-rows.js';
 import { cachedConversation } from '../chat/chat-queries.js';
+import { pruneRemovedReader } from '../chat/ws-apply-conversations.js';
 import {
   invalidateConversationLists,
   isConversationListsKey,
@@ -352,21 +353,22 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           pushRows(batcher, conversationId, 'feed');
           return;
         case 'chat.member_removed':
-        case 'chat.member_role_changed':
-          if (aboutMe(batcher, payload, conversationId, envelope.type === 'chat.member_removed'))
-            return;
+        case 'chat.member_role_changed': {
+          const removed = envelope.type === 'chat.member_removed';
+          if (aboutMe(batcher, payload, conversationId, removed)) return;
           batcher.push(chatKeys.conversations(), 'list');
           if (conversationId) batcher.push(chatKeys.members(conversationId), 'feed');
+          // При исключении другого участника локально убираем его из `readBy` (#1051, #1516).
+          if (removed && conversationId && typeof payload.userId === 'string') {
+            pruneRemovedReader(queryClient, conversationId, payload.userId);
+          }
           pushRows(batcher, conversationId, 'feed');
           return;
+        }
         case 'chat.attachment_updated': {
-          // Новая версия файла из сохранения ONLYOFFICE (#182): лента —
-          // снапшотные DTO вложений рефечатся, а файловые ключи (сессия
-          // просмотрщика) инвалидируются — версия подхватывается без F5.
+          // Новая версия файла из сохранения ONLYOFFICE (#182): лента и файловые ключи перечитываются без F5.
           push(batcher, conversationId, 'messages');
-          if (typeof payload.fileId === 'string') {
-            batcher.push(['files', payload.fileId], 'feed');
-          }
+          if (typeof payload.fileId === 'string') batcher.push(['files', payload.fileId], 'feed');
           return;
         }
         default:

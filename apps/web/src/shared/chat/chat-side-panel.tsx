@@ -1,5 +1,5 @@
 import { ArrowLeft, Info, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ConversationListItem, VaultItemType } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -16,6 +16,7 @@ import { useFavorites } from './favorites-api.js';
 import { NotesSourcesPane, type NotesSourceId } from './notes-sources-pane.js';
 import { VaultWindow } from './vault-window.js';
 
+import { registerModalLayer } from '../attention/modal-layers.js';
 import { useAuthStore } from '../auth-store.js';
 import { usePanelExpanded } from '../lib/panel-expanded.js';
 import { useIsMobile } from '../lib/use-mobile.js';
@@ -163,8 +164,18 @@ export function ChatSidePanel({
     setBacklinksOpen(false);
   }, [conversationId, effectiveBacklinkTarget?.id, effectiveBacklinkTarget?.kind, open, view]);
 
+  const panelRef = useRef<HTMLDivElement>(null);
+  // На мобильном боковая панель «О чате / Участники / Поиск» полноэкранно
+  // накрывает ленту (`absolute inset-0 z-30`) — пока она открыта, чат под ней
+  // не должен читать входящие (#1516).
+  useEffect(() => {
+    if (!isMobile || !columnOpen || !panelRef.current) return;
+    return registerModalLayer(panelRef.current);
+  }, [isMobile, columnOpen]);
+
   return (
     <div
+      ref={panelRef}
       aria-hidden={!columnOpen}
       inert={!columnOpen}
       className={cn(

@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { NO_PROJECT_SPACE_ID, ui } from '@nodus/contracts';
+import { NO_PROJECT_SPACE_ID, ui, type ConversationListItem } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { Input } from '@nodus/ui/components/input';
@@ -27,6 +27,7 @@ import {
   useProjectSpaceConversations,
 } from '../../../../shared/chat/project-space-queries.js';
 import { hasOpenPopperLayer } from '../../../../shared/lib/overlay-layers.js';
+import { SurfaceVisibilityProvider } from '../../../../shared/lib/surface-visibility.js';
 import { useDebouncedValue } from '../../../../shared/lib/use-debounced-value.js';
 import { openTaskCreate } from '../../../../shared/tasks/task-create-store.js';
 import {
@@ -154,15 +155,27 @@ export function ProjectEntityConversationsTab({
     return () => window.removeEventListener('keydown', onKey, true);
   }, [activeConversation]);
 
+  const ps = ui.chat.projectSpace;
+  const isTask = kind === 'task';
   const emptyTitle = unreadOnly
-    ? ui.chat.projectSpace.unreadOnlyEmpty
+    ? ps.unreadOnlyEmpty
     : search.length > 0
-      ? kind === 'task'
-        ? ui.chat.projectSpace.projectTasksSearchEmpty
-        : ui.chat.projectSpace.projectLettersSearchEmpty
-      : kind === 'task'
-        ? ui.chat.projectSpace.projectTasksEmpty
-        : ui.chat.projectSpace.projectLettersEmpty;
+      ? isTask
+        ? ps.projectTasksSearchEmpty
+        : ps.projectLettersSearchEmpty
+      : isTask
+        ? ps.projectTasksEmpty
+        : ps.projectLettersEmpty;
+  const searchPlaceholder = isTask ? ps.searchTasksPlaceholder : ps.searchLettersPlaceholder;
+
+  const renderDiscussion = (conv: ConversationListItem, drill: boolean) => (
+    <ProjectEntityDiscussionPane
+      conversation={conv}
+      kind={kind}
+      drill={drill}
+      onClose={() => setSelectedId(null)}
+    />
+  );
 
   return (
     <div ref={containerRef} className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -175,11 +188,7 @@ export function ProjectEntityConversationsTab({
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={
-                kind === 'task'
-                  ? ui.chat.projectSpace.searchTasksPlaceholder
-                  : ui.chat.projectSpace.searchLettersPlaceholder
-              }
+              placeholder={searchPlaceholder}
               aria-label={ui.common.search}
               className={cn('h-8 pl-8 text-sm', query ? 'pr-24' : 'pr-[4.75rem]')}
             />
@@ -263,7 +272,7 @@ export function ProjectEntityConversationsTab({
                 className={cn('size-4 transition-transform', includeClosed && 'rotate-180')}
                 strokeWidth={1.75}
               />
-              {includeClosed ? ui.chat.projectSpace.hideClosed : ui.chat.projectSpace.showClosed}
+              {includeClosed ? ps.hideClosed : ps.showClosed}
             </Button>
           </div>
         ) : null}
@@ -272,12 +281,7 @@ export function ProjectEntityConversationsTab({
       {drillOpen && activeConversation ? (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {header}
-          <ProjectEntityDiscussionPane
-            conversation={activeConversation}
-            kind={kind}
-            drill
-            onClose={() => setSelectedId(null)}
-          />
+          {renderDiscussion(activeConversation, true)}
         </div>
       ) : null}
 
@@ -307,17 +311,14 @@ export function ProjectEntityConversationsTab({
         )}
       >
         {measured && shownConv ? (
-          <div
-            style={{ width: dragging ? '100%' : effW }}
-            className="flex h-full shrink-0 flex-col"
-          >
-            <ProjectEntityDiscussionPane
-              conversation={shownConv}
-              kind={kind}
-              drill={false}
-              onClose={() => setSelectedId(null)}
-            />
-          </div>
+          <SurfaceVisibilityProvider visible={side}>
+            <div
+              style={{ width: dragging ? '100%' : effW }}
+              className="flex h-full shrink-0 flex-col"
+            >
+              {renderDiscussion(shownConv, false)}
+            </div>
+          </SurfaceVisibilityProvider>
         ) : null}
       </div>
     </div>

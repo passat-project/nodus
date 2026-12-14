@@ -5,20 +5,29 @@ import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@nodus/ui/components/dialog';
 import { toast } from 'sonner';
 
-import { formatStorageBytes } from '../../../shared/lib/format.js';
+import { formatStorageBytes, plural } from '../../../shared/lib/format.js';
 import { BulkIsland, bulkActionClass } from '../../../shared/views/bulk-island.js';
 import { DataTable, type DataTableField } from '../../../shared/views/data-table.js';
 import { useRowSelection } from '../../../shared/views/use-row-selection.js';
 import { useTrashStorageFiles } from '../api/storage.js';
-import { StorageFileDetailsDialog } from './storage-notify-dialog.js';
+import { StorageFileDetailsDialog } from './storage-file-details-dialog.js';
 
 const strings = ui.portalSettings.storage;
 
+interface TrashConfirmState {
+  ids: string[];
+  includeAllCopies: boolean;
+  bytes: number;
+  placesCount: number;
+}
+
 /**
- * Таблица активных файлов (разделы «Все файлы» и «Личные чаты», #1238):
+ * Таблица активных физических файлов (разделы «Все файлы» и «Личные чаты», #1238, #1504):
+ * - одна строка = один физический файл на диске SILO;
  * - официальные письма (`locked === true`) не имеют чекбокса и не удаляются;
- * - клик по строке открывает только метаданные (без скачивания, В1);
- * - при выборе чекбоксами всплывает штатный `BulkIsland` с объёмом к освобождению.
+ * - клик по строке открывает просторное окно «Сведения о файле» со списком всех мест загрузки;
+ * - массовое удаление из таблицы убирает все привязки выбранных файлов (`includeAllCopies: true`),
+ *   чтобы очистка корзины гарантированно освобождала указанный объём на диске.
  */
 export function StorageFilesView({
   viewKey,
@@ -34,6 +43,8 @@ export function StorageFilesView({
   serverSort,
   onServerSortCycle,
   onNotifyUser,
+  externalDetailsFile,
+  onClearExternalDetailsFile,
 }: {
   viewKey: string;
   columns: DataTableField<StorageFileRow>[];
@@ -48,17 +59,24 @@ export function StorageFilesView({
   serverSort: StorageFilesSort;
   onServerSortCycle: (fieldId: string) => void;
   onNotifyUser: (target: { userId: string; displayName: string }) => void;
+  externalDetailsFile?: StorageFileRow | null;
+  onClearExternalDetailsFile?: () => void;
 }) {
   const trashMutation = useTrashStorageFiles();
-  const [confirmIds, setConfirmIds] = useState<string[] | null>(null);
+  const [confirmState, setConfirmState] = useState<TrashConfirmState | null>(null);
   const [detailsFile, setDetailsFile] = useState<StorageFileRow | null>(null);
+
+  const activeDetailsFile = detailsFile ?? externalDetailsFile ?? null;
+  const closeDetails = () => {
+    setDetailsFile(null);
+    onClearExternalDetailsFile?.();
+  };
 
   const selectableKeys = useMemo(
     () => rows.filter((row) => !row.locked).map((row) => row.id),
     [rows],
   );
   const selection = useRowSelection(selectableKeys);
-
   const rowById = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
 
   const selectedBytes = useMemo(() => {
@@ -69,22 +87,33 @@ export function StorageFilesView({
     return total;
   }, [selection.selected, rowById]);
 
-  const confirmBytes = useMemo(() => {
-    if (!confirmIds) return 0;
-    return confirmIds.reduce((sum, id) => sum + (rowById.get(id)?.totalBytes ?? 0), 0);
-  }, [confirmIds, rowById]);
-
   const [sortField, sortDir] = serverSort.split(':') as [string, 'asc' | 'desc'];
 
+  function openGroupTrashConfirm(ids: string[]) {
+    let bytes = 0;
+    let placesCount = 0;
+    for (const id of ids) {
+      const row = rowById.get(id);
+      if (row) {
+        bytes += row.totalBytes;
+        placesCount += row.copyCount;
+      }
+    }
+    setConfirmState({ ids, includeAllCopies: true, bytes, placesCount });
+  }
+
   async function handleConfirmTrash() {
-    if (!confirmIds || confirmIds.length === 0) return;
+    if (!confirmState || confirmState.ids.length === 0) return;
     try {
-      const res = await trashMutation.mutateAsync(confirmIds);
-      for (const id of confirmIds) selection.deselect(id);
+      const res = await trashMutation.mutateAsync({
+        ids: confirmState.ids,
+        includeAllCopies: confirmState.includeAllCopies,
+      });
+      for (const id of confirmState.ids) selection.deselect(id);
       toast.success(
         `${strings.toasts.trashed}: ${res.affectedCount} (${formatStorageBytes(res.freedBytes)})`,
       );
-      setConfirmIds(null);
+      setConfirmState(null);
     } catch {
       toast.error(strings.toasts.actionError);
     }
@@ -122,23 +151,36 @@ export function StorageFilesView({
             label: strings.actions.fileDetails,
             onSelect: () => setDetailsFile(row),
           },
-          {
-            id: 'notify',
-            icon: <Bell className="size-4" strokeWidth={1.75} />,
-            label: strings.actions.notifyUser,
-            onSelect: () =>
-              onNotifyUser({ userId: row.owner.id, displayName: row.owner.displayName }),
-          },
+          ...(row.owners.length === 1
+            ? [
+                {
+                  id: 'notify',
+                  icon: <Bell className="size-4" strokeWidth={1.75} />,
+                  label: strings.actions.notifyUser,
+                  onSelect: () =>
+                    onNotifyUser({ userId: row.owner.id, displayName: row.owner.displayName }),
+                },
+              ]
+            : []),
           ...(row.locked
             ? []
             : [
                 {
                   id: 'trash',
                   icon: <Trash2 className="size-4" strokeWidth={1.75} />,
-                  label: strings.actions.moveToTrash,
+                  label:
+                    row.copyCount > 1
+                      ? strings.actions.moveAllToTrash
+                      : strings.actions.moveToTrash,
                   danger: true,
                   separatorBefore: true,
-                  onSelect: () => setConfirmIds([row.id]),
+                  onSelect: () =>
+                    setConfirmState({
+                      ids: [row.id],
+                      includeAllCopies: true,
+                      bytes: row.totalBytes,
+                      placesCount: row.copyCount,
+                    }),
                 },
               ]),
         ]}
@@ -157,7 +199,7 @@ export function StorageFilesView({
         <button
           type="button"
           className={bulkActionClass}
-          onClick={() => setConfirmIds([...selection.selected])}
+          onClick={() => openGroupTrashConfirm([...selection.selected])}
         >
           <Trash2 className="size-4" strokeWidth={1.75} />
           {strings.actions.moveToTrash}
@@ -165,26 +207,37 @@ export function StorageFilesView({
       </BulkIsland>
 
       <StorageFileDetailsDialog
-        file={detailsFile}
-        onClose={() => setDetailsFile(null)}
-        onMoveToTrash={(file) => setConfirmIds([file.id])}
+        file={activeDetailsFile}
+        onClose={closeDetails}
+        onMoveAllToTrash={(file) =>
+          setConfirmState({
+            ids: [file.id],
+            includeAllCopies: true,
+            bytes: file.totalBytes,
+            placesCount: file.copyCount,
+          })
+        }
+        onNotifyUser={onNotifyUser}
       />
 
-      {confirmIds ? (
-        <Dialog open onOpenChange={(open) => !open && setConfirmIds(null)}>
-          <DialogContent className="max-w-md" aria-describedby={undefined}>
+      {confirmState ? (
+        <Dialog open onOpenChange={(open) => !open && setConfirmState(null)}>
+          <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
             <DialogTitle>{strings.dialogs.trashTitle}</DialogTitle>
             <DialogDescription className="text-sm text-muted-foreground">
               {strings.dialogs.trashDesc}
             </DialogDescription>
             <div className="rounded-lg bg-muted/40 px-3 py-2 font-mono text-sm text-foreground tabular-nums">
-              {strings.actions.selectedPrefix}: {confirmIds.length} ·{' '}
-              {strings.actions.freedEstimate} {formatStorageBytes(confirmBytes)}
+              {strings.actions.selectedPrefix}: {confirmState.ids.length}
+              {confirmState.placesCount > confirmState.ids.length
+                ? ` (${confirmState.placesCount} ${plural(confirmState.placesCount, strings.badges.placesWord)})`
+                : ''}{' '}
+              · {strings.actions.freedEstimate} {formatStorageBytes(confirmState.bytes)}
             </div>
             <div className="flex items-center justify-end gap-2 pt-2">
               <Button
                 variant="ghost"
-                onClick={() => setConfirmIds(null)}
+                onClick={() => setConfirmState(null)}
                 disabled={trashMutation.isPending}
               >
                 {ui.common.cancel}

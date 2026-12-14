@@ -8,6 +8,7 @@ function makeFileRow(overrides: Partial<FileObjectRow> = {}): FileObjectRow {
     ownerId: '00000000-0000-4000-8000-000000000002',
     bucket: 'nodus-files',
     key: 'files/f1',
+    blobId: null,
     version: 1,
     name: 'avatar.webp',
     mime: 'image/webp',
@@ -43,7 +44,8 @@ describe('FilesRepository LRU-кэш метаданных (#1431)', () => {
     expect(await repo.findById(infectedRow.id)).toEqual(infectedRow);
     expect(findFirst).toHaveBeenCalledTimes(3);
 
-    // Сохранение новой версии сбрасывает кэш метаданных.
+    // saveVersion НЕ сбрасывает metaCache до COMMIT (фикс F3): кэш сбрасывается
+    // вызывающим сервисом явно через invalidateMetaCache строго после транзакции.
     const tx = {
       fileVersion: { create: vi.fn(async () => ({ id: 'v2', version: 2 })) },
       fileObject: { update: vi.fn(async () => cleanRow) },
@@ -52,17 +54,18 @@ describe('FilesRepository LRU-кэш метаданных (#1431)', () => {
       fileObjectId: cleanRow.id,
       version: 2,
       key: 'files/f1-v2',
+      blobId: '00000000-0000-4000-8000-0000000000b2',
       size: 2048,
       mime: 'image/webp',
       sourceKey: 's',
       sourceLastsave: null,
     });
     await repo.findById(cleanRow.id);
-    expect(findFirst).toHaveBeenCalledTimes(4);
+    expect(findFirst).toHaveBeenCalledTimes(3);
 
-    // Удаление файлов также сбрасывает кэш.
-    await repo.deleteMany([cleanRow.id]);
+    // Пост-коммитный сброс metaCache заставляет прочитать свежую строку из БД.
+    repo.invalidateMetaCache([cleanRow.id]);
     await repo.findById(cleanRow.id);
-    expect(findFirst).toHaveBeenCalledTimes(5);
+    expect(findFirst).toHaveBeenCalledTimes(4);
   });
 });

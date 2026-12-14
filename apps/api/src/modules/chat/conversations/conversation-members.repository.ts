@@ -120,6 +120,24 @@ export class ConversationMembersRepository {
       DELETE FROM conversation_drafts
       WHERE conversation_id = ${conversationId}::uuid AND user_id = ${userId}::uuid
     `);
+    // Чистим подписки и квитанции тредов беседы строго в глобальном порядке
+    // блокировок (`conversation_members` → `thread_participants` → `thread_reads`),
+    // чтобы не плодить ABBA-deadlock с `readConversation` и не воскрешать
+    // «Просмотрено» при повторном возвращении участника (#1516).
+    await client.$executeRaw(Prisma.sql`
+      DELETE FROM thread_participants
+      WHERE user_id = ${userId}::uuid
+        AND thread_root_id IN (
+          SELECT id FROM messages WHERE conversation_id = ${conversationId}::uuid
+        )
+    `);
+    await client.$executeRaw(Prisma.sql`
+      DELETE FROM thread_reads
+      WHERE user_id = ${userId}::uuid
+        AND thread_root_id IN (
+          SELECT id FROM messages WHERE conversation_id = ${conversationId}::uuid
+        )
+    `);
     return true;
   }
 

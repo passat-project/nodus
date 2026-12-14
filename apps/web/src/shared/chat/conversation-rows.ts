@@ -22,7 +22,7 @@ const isRow = (data: unknown): data is ConversationListItem =>
   !('items' in data) &&
   !('pages' in data);
 
-/** Извлекает `ConversationListItem` из одиночной строки или обёртки `{ conversation, node }` (`byProjectNode`). */
+/** Извлекает `ConversationListItem` из одиночной строки или обёртки `{ conversation, node }` (`byProjectNode`, #456, #1516). */
 export function extractSingleRow(data: unknown): ConversationListItem | undefined {
   if (isRow(data)) return data;
   if (typeof data === 'object' && data !== null && 'conversation' in data) {
@@ -60,7 +60,7 @@ export function cachedConversation(
     | Paginated<ConversationListItem>
     | InfiniteData<Paginated<ConversationListItem>>
     | ConversationListItem
-    | { conversation: ConversationListItem }
+    | { conversation: ConversationListItem | null }
     | undefined;
   const sources = [
     ...queryClient.getQueriesData<Cached>({ queryKey: chatKeys.conversations() }),

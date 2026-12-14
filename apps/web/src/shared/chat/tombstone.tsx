@@ -91,12 +91,13 @@ export function TombstoneBubble({
               </span>
             ) : null}
             {/* Надгробие + время: та же пара призрак+булавка (стабильная
-                модель Telegram, раунд 10 — как у живых сообщений). */}
+                модель Telegram, раунд 10 — как у живых сообщений), без галочек
+                прочтения (#1516). */}
             <span className="-mt-[3px] flex flex-wrap items-center gap-x-1.5">
               <MessageTombstone mine={mine} />
-              <MetaGhost message={message} mine={mine} />
+              <MetaGhost message={message} mine={mine} noReceipts />
             </span>
-            <MetaPin message={message} mine={mine} />
+            <MetaPin message={message} mine={mine} noReceipts />
           </BubbleContent>
         </Bubble>
       </MessageContent>

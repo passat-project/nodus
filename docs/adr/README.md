@@ -65,7 +65,7 @@ ADR — это **одно конкретное архитектурное реш
 | [0010](0010-extension-interfaces-with-first-consumer.md) | Точки расширения: интерфейс появляется с первым модулем-потребителем | Принят | 2026-09-15 |
 | [0011](0011-ui-scale-and-fixed-px-typography.md) | Масштаб UI ×1.25 rem-геометрия + фиксированные px-типографика | Принят | 2026-09-21 |
 | [0012](0012-cross-module-read-ports.md) | Кросс-модульное чтение справочных данных: read-порты в core | Принят | 2026-09-24 |
-| [0013](0013-files-storage-phase1.md) | Файловое хранилище фазы 1: S3-движок SILO, multipart через api, подписанные ссылки отдачи | Принят | 2026-09-28 |
+| [0013](0013-files-storage-phase1.md) | Файловое хранилище фазы 1: S3-движок SILO, multipart через api, подписанные ссылки отдачи | Принят; дополнен ADR-0068 | 2026-09-28 |
 | [0014](0014-office-viewer-onlyoffice.md) | Движок просмотра офисных вложений: ONLYOFFICE Docs CE (JS API + JWT) | Принят | 2026-09-28 |
 | [0015](0015-chat-thumbnail-derivatives.md) | Серверные превью вложений чата: sharp + BullMQ-воркер, WebP-дериваты max-edge 800 | Принят | 2026-09-29 |
 | [0016](0016-notifications-tiers-journal-ack.md) | Уведомления: ярусы, журнал доставок, ознакомление | Предложен | 2026-10-01 |
@@ -119,3 +119,4 @@ ADR — это **одно конкретное архитектурное реш
 | [0064](0064-web-push-notifications.md) | Web Push уведомления для мобильного PWA: `web-push`, Declarative Web Push (`8030`), BullMQ, SSRF-allowlist и fail-closed приватность (#1283) | Принят | 2026-12-07 |
 | [0065](0065-project-scheme-tree-triggers-instance.md) | Схема проекта: дерево папок типа, карточки работ, триггеры и кнопки, своя схема у проекта, роли проекта | Принят | 2026-12-08 |
 | [0067](0067-calendar-resources-module.md) | Единый модуль `calendar`: ресурсы компании в `resource_types`/`resources`, `EXCLUDE USING gist` + `slot_index`, whitelist WS-gateway (#470) | Принят | 2026-12-13 |
+| [0068](0068-files-content-addressable-dedup.md) | Контентная дедупликация файлов в SILO (CAS): `FileBlob` (SHA-256), поколенческие ключи `files/blobs/...`, inline/staging загрузка, CoW ONLYOFFICE и аналитика экономии (#1504) | Принят | 2026-12-14 |

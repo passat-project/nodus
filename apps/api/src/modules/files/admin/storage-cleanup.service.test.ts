@@ -1,28 +1,34 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { AuthUser } from '@nodus/contracts';
+import { Permission, type AuthUser } from '@nodus/contracts';
 
 import type { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import type { StorageUsageRegistry } from '../../../core/ports/storage-usage.registry.js';
 import type { FileStorageProvider } from '../file-storage.provider.js';
 import type { FilesVersionsPruneRepository } from '../storage/files-versions-prune.repository.js';
-import type { MinioStorageDriver } from '../storage/minio-storage.driver.js';
 import { StorageCleanupService } from './storage-cleanup.service.js';
 import type { StorageIndexService } from './storage-index.service.js';
 import type { StorageOverviewRepository } from './storage-overview.repository.js';
 import type { StorageS3OrphansService } from './storage-s3-orphans.service.js';
 
-const ACTOR = { id: '00000000-0000-4000-8000-000000000001' } as AuthUser;
+const ACTOR = {
+  id: '00000000-0000-4000-8000-000000000001',
+  permissions: [Permission.PORTAL_SETTINGS_MANAGE, Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL],
+} as AuthUser;
 
 /** Собирает StorageCleanupService с моками зависимостей для модульных тестов (#1238). */
 function makeService() {
   const overviewRepo = {
-    sumBytesByFileIds: vi.fn().mockResolvedValue({ count: 2, bytes: 1024 }),
+    sumReclaimableBytesByFileIds: vi.fn().mockResolvedValue({ count: 2, bytes: 1024 }),
   } as unknown as StorageOverviewRepository;
   const versionsPrune = {
     summarizeOldVersions: vi.fn().mockResolvedValue({ count: 3, bytes: 4096 }),
-    pruneOldVersionsInTx: vi
-      .fn()
-      .mockResolvedValue({ keys: ['files/v1', 'files/v2'], affectedCount: 2, freedBytes: 3000 }),
+    pruneOldVersionsInTx: vi.fn().mockResolvedValue({
+      deletingBlobs: [{ id: 'b-v1', storageKey: 'files/blobs/aa/bb/h-b-v1', size: 2000 }],
+      legacyKeys: ['files/v2'],
+      affectedCount: 2,
+      fetchedRoots: 1,
+      freedBytes: 3000,
+    }),
   } as unknown as FilesVersionsPruneRepository;
   const s3Orphans = {
     getLastScanSummary: vi.fn().mockResolvedValue({ count: 0, bytes: 0, lastScanAt: null }),
@@ -39,10 +45,8 @@ function makeService() {
   } as unknown as StorageIndexService;
   const storage = {
     purgePermanently: vi.fn().mockResolvedValue({ affectedCount: 1, freedBytes: 2048 }),
+    finalizeDeletingBlobs: vi.fn().mockResolvedValue(undefined),
   } as unknown as FileStorageProvider;
-  const driver = {
-    remove: vi.fn().mockResolvedValue(undefined),
-  } as unknown as MinioStorageDriver;
   const usageRegistry = {
     collectCleanupCandidates: vi.fn().mockResolvedValue({
       unclaimedAndExports: ['f1'],
@@ -66,7 +70,6 @@ function makeService() {
     s3Orphans,
     indexService,
     storage,
-    driver,
     usageRegistry,
     txRunner,
   );
@@ -76,17 +79,19 @@ function makeService() {
     s3Orphans,
     indexService,
     storage,
-    driver,
     usageRegistry,
   };
 }
 
 describe('StorageCleanupService (#1238)', () => {
-  it('pruneOldVersions удаляет старые ключи в S3 и запускает переиндексацию', async () => {
-    const { service, driver, indexService } = makeService();
+  it('pruneOldVersions финализирует CAS-блобы и legacy-ключи через storage и запускает переиндексацию', async () => {
+    const { service, storage, indexService } = makeService();
     const res = await service.pruneOldVersions();
     expect(res).toEqual({ affectedCount: 2, freedBytes: 3000 });
-    expect(driver.remove).toHaveBeenCalledWith(['files/v1', 'files/v2']);
+    expect(storage.finalizeDeletingBlobs).toHaveBeenCalledWith(
+      [{ id: 'b-v1', storageKey: 'files/blobs/aa/bb/h-b-v1', size: 2000 }],
+      ['files/v2'],
+    );
     expect(indexService.reindexAll).toHaveBeenCalledWith({ silentIfBusy: true });
   });
 
@@ -94,7 +99,10 @@ describe('StorageCleanupService (#1238)', () => {
     const { service, storage, usageRegistry } = makeService();
     const res = await service.cleanupUnclaimedAndExports(ACTOR);
     expect(usageRegistry.runCleanup).toHaveBeenCalledWith('unclaimed-and-exports');
-    expect(storage.purgePermanently).toHaveBeenCalledWith(['f-safe'], ACTOR.id);
+    expect(storage.purgePermanently).toHaveBeenCalledWith(['f-safe'], ACTOR.id, {
+      reportExcludeConfidential: false,
+      isConfidentialRootIds: undefined,
+    });
     expect(res).toEqual({ affectedCount: 1, freedBytes: 2048 });
   });
 
@@ -122,5 +130,50 @@ describe('StorageCleanupService (#1238)', () => {
     expect(purged).toEqual({ affectedCount: 1, freedBytes: 512 });
     expect(s3Orphans.scan).toHaveBeenCalledTimes(1);
     expect(s3Orphans.purgeOrphans).toHaveBeenCalledTimes(1);
+  });
+
+  it('pruneOldVersions(false) передаёт must-be-fresh beforePrune и пропускает confidential-файлы в skippedIds', async () => {
+    const { service, versionsPrune, usageRegistry } = makeService();
+    vi.mocked(usageRegistry.inspectFileIds).mockResolvedValueOnce(
+      new Map([
+        [
+          'f-open',
+          {
+            fileId: 'f-open',
+            source: 'group_chat',
+            contextId: null,
+            contextLabel: null,
+            locked: false,
+            confidential: false,
+          },
+        ],
+        [
+          'f-conf',
+          {
+            fileId: 'f-conf',
+            source: 'letter',
+            contextId: null,
+            contextLabel: null,
+            locked: true,
+            confidential: true,
+          },
+        ],
+      ]),
+    );
+    let filtered: string[] = [];
+    vi.mocked(versionsPrune.pruneOldVersionsInTx).mockImplementationOnce(async (_tx, opts) => {
+      filtered = opts?.beforePrune ? await opts.beforePrune(['f-open', 'f-conf']) : [];
+      return {
+        deletingBlobs: [],
+        legacyKeys: [],
+        affectedCount: 1,
+        fetchedRoots: 2,
+        freedBytes: 100,
+      };
+    });
+
+    const res = await service.pruneOldVersions(false);
+    expect(filtered).toEqual(['f-open']);
+    expect(res).toEqual({ affectedCount: 1, freedBytes: 100 });
   });
 });

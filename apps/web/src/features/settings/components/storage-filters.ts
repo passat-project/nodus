@@ -20,7 +20,6 @@ export const STORAGE_FILE_PRESETS: FilterPreset[] = [
   { id: 'video', name: strings.categories.video, state: { category: 'video' } },
   { id: 'archives', name: strings.categories.archive, state: { category: 'archive' } },
   { id: 'older-6m', name: strings.toolbar.age6Months, state: { olderDays: '180' } },
-  { id: 'duplicates', name: strings.toolbar.duplicatesOnly, state: { duplicates: '1' } },
 ];
 
 /** Встроенные пресеты панели фильтров 30-дневной корзины. */
@@ -104,13 +103,6 @@ export function buildStorageFilterDefs(
         { value: '180', label: strings.toolbar.age6Months },
         { value: '365', label: strings.toolbar.age12Months },
       ],
-      match: PASS,
-    },
-    {
-      id: 'duplicates',
-      label: strings.toolbar.duplicatesOnly,
-      type: 'select',
-      options: [{ value: '1', label: strings.toolbar.duplicatesOnly }],
       match: PASS,
     },
     {

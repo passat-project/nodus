@@ -2,14 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode, FILE_EVENTS, Permission, type AuthUser } from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
-import { mergeStorageUsage } from '../../../core/ports/storage-usage.registry.js';
 import { StorageAdminService } from './storage-admin.service.js';
-import { classifyFileCategory, extractFileExtension } from './storage-category.util.js';
-import { parseSafeStorageCursor } from './storage-owners.util.js';
-import {
-  classifyDatabaseTable,
-  StorageSystemMetricsService,
-} from './storage-system-metrics.service.js';
+import { StorageSystemMetricsService } from './storage-system-metrics.service.js';
 
 const ADMIN_NO_CONF: AuthUser = {
   id: '55000000-0000-4000-8000-000000000001',
@@ -65,7 +59,7 @@ function buildService(overrides?: {
         return { affectedCount: finalIds.length, freedBytes: 1024, affectedIds: finalIds };
       },
     ),
-    removeKeysBestEffort: vi.fn(async () => undefined),
+    finalizeDeletingBlobs: vi.fn(async () => undefined),
   };
   let batchIdx = 0;
   const trashRepo = {
@@ -74,11 +68,13 @@ function buildService(overrides?: {
       return next.filter((id) => !skipIds.includes(id));
     }),
     collectAndDeleteInTx: vi.fn(async (_tx: unknown, ids: string[]) => ({
-      keys: ids.map((id) => `files/${id}`),
+      deletingBlobs: [],
+      legacyKeys: ids.map((id) => `files/${id}`),
       deletedIds: ids,
       allDeletedIds: ids,
       freedBytes: ids.length * 512,
     })),
+    invalidateMetaCache: vi.fn(),
   };
   const usageRegistry = {
     inspectFileIds: vi.fn(async () => overrides?.usageMap ?? new Map()),
@@ -88,6 +84,42 @@ function buildService(overrides?: {
   const overviewRepo = {
     readUserTotals: vi.fn(async () => ({ totalBytes: 5_000_000, directBytes: 4_000_000 })),
     listUsers: vi.fn(async () => ({ items: [], nextCursor: null, totalCount: 0 })),
+    readOverviewAggregates: vi.fn(async () => ({
+      activeCount: 10,
+      activeBytes: 10_000,
+      versionsBytes: 2_000,
+      derivativesBytes: 1_000,
+      trashCount: 2,
+      trashBytes: 3_000,
+      physicalTotalBytes: 12_000,
+      uniqueBlobsCount: 6,
+      reclaimableTrashBytes: 1_500,
+      bySource: [],
+      byCategory: [],
+      monthlyGrowth: [],
+      topUsers: [],
+      indexedAt: '2026-12-14T10:00:00.000Z',
+    })),
+  };
+  const metrics = {
+    readDiskStats: vi.fn(async () => ({
+      available: true,
+      totalBytes: 100_000,
+      usedBytes: 20_000,
+      freeBytes: 80_000,
+      usedPercent: 20,
+      mountPath: '/',
+    })),
+    readDatabaseStats: vi.fn(async () => ({ totalBytes: 1000, groups: [] })),
+    readBackupStatus: vi.fn(async () => null),
+  };
+  const cleanupService = {
+    summary: vi.fn(async () => ({
+      oldVersions: { count: 1, bytes: 500 },
+      unclaimedAndExports: { count: 0, bytes: 0 },
+      staleAvatarsAndPreviews: { count: 0, bytes: 0 },
+      s3Orphans: null,
+    })),
   };
   const indexService = {
     ensureIndexPopulated: vi.fn(async () => undefined),
@@ -104,9 +136,9 @@ function buildService(overrides?: {
   const service = new StorageAdminService(
     overviewRepo as never,
     {} as never,
-    {} as never,
+    cleanupService as never,
     indexService as never,
-    {} as never,
+    metrics as never,
     storage as never,
     trashRepo as never,
     usageRegistry as never,
@@ -117,53 +149,7 @@ function buildService(overrides?: {
   return { service, storage, trashRepo, overviewRepo, eventBus };
 }
 
-describe('StorageAdminService & helpers (#1238)', () => {
-  it('классифицирует расширения, категории файлов и безопасно ограничивает курсор', () => {
-    expect(extractFileExtension('Облёт_4K.MP4')).toBe('mp4');
-    expect(extractFileExtension('README')).toBe('');
-    expect(classifyFileCategory('Облёт.mp4', 'video/mp4')).toBe('video');
-    expect(classifyFileCategory('Сканирование.e57', 'application/octet-stream')).toBe('pdf_cad');
-    expect(classifyFileCategory('Смета.xlsx', 'application/octet-stream')).toBe('office');
-    expect(classifyFileCategory('Архив.7z', 'application/octet-stream')).toBe('archive');
-    expect(parseSafeStorageCursor('25')).toBe(25);
-    expect(parseSafeStorageCursor('99999999999999999999')).toBe(0);
-    expect(parseSafeStorageCursor('999999')).toBe(100_000);
-    expect(parseSafeStorageCursor('-5')).toBe(0);
-  });
-
-  it('группирует таблицы PostgreSQL по 6 подсистемам', () => {
-    expect(classifyDatabaseTable('search_chunks')).toBe('search');
-    expect(classifyDatabaseTable('file_text_pages')).toBe('ocr');
-    expect(classifyDatabaseTable('message_attachments')).toBe('chat');
-    expect(classifyDatabaseTable('tasks')).toBe('tasks_projects');
-    expect(classifyDatabaseTable('letters')).toBe('correspondence');
-    expect(classifyDatabaseTable('audit_logs')).toBe('system');
-  });
-
-  it('приоритетная склейка mergeStorageUsage сохраняет замок официального письма и confidential', () => {
-    const merged = mergeStorageUsage(
-      {
-        fileId: FILE_ID_1,
-        source: 'direct_chat',
-        contextId: null,
-        contextLabel: 'Личный чат',
-        locked: false,
-        confidential: false,
-      },
-      {
-        fileId: FILE_ID_1,
-        source: 'letter',
-        contextId: 'l-1',
-        contextLabel: 'Письмо Вх-10',
-        locked: true,
-        confidential: true,
-      },
-    );
-    expect(merged.source).toBe('letter');
-    expect(merged.locked).toBe(true);
-    expect(merged.confidential).toBe(true);
-  });
-
+describe('StorageAdminService (#1238, #1504)', () => {
   it('отклоняет перемещение официального письма в корзину с 409 STORAGE_FILE_PROTECTED внутри tx', async () => {
     const { service } = buildService({
       usageMap: new Map([
@@ -253,7 +239,24 @@ describe('StorageAdminService & helpers (#1238)', () => {
       { fileIds: [FILE_ID_2] },
       expect.anything(),
     );
-    expect(storage.removeKeysBestEffort).toHaveBeenCalledWith([`files/${FILE_ID_2}`]);
+    expect(trashRepo.invalidateMetaCache).toHaveBeenCalledWith([FILE_ID_2]);
+    expect(storage.finalizeDeletingBlobs).toHaveBeenCalledWith([], [`files/${FILE_ID_2}`]);
+  });
+
+  it('overview считает физический объём SILO, экономию (savedBytes/savedPercent) и reclaimableTrashBytes (#1504)', async () => {
+    const { service, overviewRepo } = buildService();
+    const res = await service.overview(ADMIN_WITH_CONF);
+    expect(overviewRepo.readOverviewAggregates).toHaveBeenCalledWith(true);
+    // logical = 10000 + 2000 + 1000 + 3000 = 16000; physical = 12000 → saved = 4000 (25%)
+    expect(res.silo.totalBytes).toBe(12_000);
+    expect(res.silo.logicalBytes).toBe(16_000);
+    expect(res.silo.savedBytes).toBe(4_000);
+    expect(res.silo.savedPercent).toBe(25);
+    expect(res.silo.uniqueBlobsCount).toBe(6);
+    expect(res.silo.reclaimableTrashBytes).toBe(1_500);
+
+    await service.overview(ADMIN_NO_CONF);
+    expect(overviewRepo.readOverviewAggregates).toHaveBeenLastCalledWith(false);
   });
 
   it('notifyUser использует точечный readUserTotals и троттлит повторный запрос (429)', async () => {

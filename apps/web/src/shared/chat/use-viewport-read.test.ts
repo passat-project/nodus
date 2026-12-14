@@ -39,4 +39,19 @@ describe('maxSeenSeq (геометрия просмотренности)', () =>
     expect(maxSeenSeq([], fold)).toBe(null);
     expect(maxSeenSeq([{ seq: 1, bottom: 900 }], fold)).toBe(null);
   });
+
+  it('строки с seq <= 0 (оптимистичные) и с нулевой геометрией игнорируются (#1516)', () => {
+    expect(maxSeenSeq([{ seq: 0, bottom: 100, width: 300, height: 40 }], fold)).toBe(null);
+    expect(maxSeenSeq([{ seq: -1, bottom: 100, width: 300, height: 40 }], fold)).toBe(null);
+    expect(maxSeenSeq([{ seq: 5, bottom: 0, width: 0, height: 0 }], 0)).toBe(null);
+    expect(
+      maxSeenSeq(
+        [
+          { seq: 0, bottom: 100, width: 300, height: 40 },
+          { seq: 4, bottom: 200, width: 300, height: 40 },
+        ],
+        fold,
+      ),
+    ).toBe(4);
+  });
 });

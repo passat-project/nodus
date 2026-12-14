@@ -11,7 +11,7 @@ import {
 
 import { flushSync } from 'react-dom';
 
-import { isWindowAttentive } from '../attention/attention-store.js';
+import { useCanAutoFollowRef } from './use-incoming-follow.js';
 import { applySpacer, type FeedWindowView, type WindowState } from './feed-window-blocks.js';
 import {
   EMPTY_RANGE,
@@ -143,6 +143,7 @@ export function useFeedWindow({
   const pinnedAtBottom = useRef(true);
   const pinBottomRef = useRef(pinBottom);
   pinBottomRef.current = pinBottom;
+  const canAutoFollow = useCanAutoFollowRef();
   const latest = useRef<FeedList>({ blocks, keys, keyIndex, blockOfMessage, range: EMPTY_RANGE });
   /** Стартовый хвост на сейчас (блоков). */
   const tailCount = useCallback(
@@ -286,12 +287,8 @@ export function useFeedWindow({
       applySpacer(bottomSpacerRef.current, bottom, gap);
 
       if (!skipShift) {
-        const pin =
-          pinBottomRef.current &&
-          wasPinnedAtBottom &&
-          !isFeedPinSuppressed(viewport) &&
-          !isScrollAnimating(viewport) &&
-          isWindowAttentive();
+        const ready = pinBottomRef.current && wasPinnedAtBottom && canAutoFollow.current();
+        const pin = ready && !isFeedPinSuppressed(viewport) && !isScrollAnimating(viewport);
         applyScrollShift(viewport, shift, pin, previous?.scrollTop ?? null);
       }
 
@@ -299,7 +296,7 @@ export function useFeedWindow({
       const anchor = capture(offsets, header);
       snapshot.current = { offsets, header, anchor, scrollTop: viewport.scrollTop };
     },
-    [capture, scope, trackFollow, viewportRef],
+    [canAutoFollow, capture, scope, trackFollow, viewportRef],
   );
 
   /** Окно по цели: прыжок, место чтения, дотяжка перелёта (feed-window-navigation.ts). */

@@ -17,6 +17,7 @@ describe('FileOcrService', () => {
     ownerId: '22222222-2222-4222-8222-222222222222',
     bucket: 'nodus',
     key: 'files/letter.pdf',
+    blobId: null as string | null,
     version: 1,
     name: 'letter.pdf',
     mime: 'application/pdf',
@@ -33,9 +34,9 @@ describe('FileOcrService', () => {
     recognizePdfPages: ReturnType<typeof vi.fn>;
     inspectPdfPages: ReturnType<typeof vi.fn>;
   };
-  let files: { findById: ReturnType<typeof vi.fn> };
+  let files: { findById: ReturnType<typeof vi.fn>; findBlobSha256: ReturnType<typeof vi.fn> };
   let pagesRepo: {
-    findReadyDuplicateBySha256: ReturnType<typeof vi.fn>;
+    findReadyDuplicatesBySha256: ReturnType<typeof vi.fn>;
     upsertPages: ReturnType<typeof vi.fn>;
     findByFileVersion: ReturnType<typeof vi.fn>;
     saveExtractSummary: ReturnType<typeof vi.fn>;
@@ -59,9 +60,9 @@ describe('FileOcrService', () => {
       recognizePdfPages: vi.fn(),
       inspectPdfPages: vi.fn(),
     };
-    files = { findById: vi.fn(async () => fileRow) };
+    files = { findById: vi.fn(async () => fileRow), findBlobSha256: vi.fn(async () => null) };
     pagesRepo = {
-      findReadyDuplicateBySha256: vi.fn(async () => null),
+      findReadyDuplicatesBySha256: vi.fn(async () => []),
       upsertPages: vi.fn(async () => undefined),
       findByFileVersion: vi.fn(async () => []),
       saveExtractSummary: vi.fn(async () => undefined),
@@ -94,41 +95,6 @@ describe('FileOcrService', () => {
       txRunner as never,
       eventBus as never,
       logger as never,
-    );
-  });
-
-  it('дедуплицирует одинаковый скан по SHA-256 без вызова OCR и эмитит file.text_extracted', async () => {
-    pagesRepo.findReadyDuplicateBySha256.mockResolvedValueOnce({
-      fileId: 'other-file',
-      version: 1,
-      kind: 'pdf',
-      totalPages: 1,
-      pages: [
-        {
-          page: 1,
-          text: 'Распознанный договор',
-          source: 'ocr',
-          confidence: 0.96,
-          ocrStatus: 'ready',
-        },
-      ],
-    });
-
-    await service.processTriage({
-      kind: 'triage',
-      fileId: fileRow.id,
-      version: 1,
-      sourceKind: 'letter',
-    });
-
-    expect(extractAttachmentText).not.toHaveBeenCalled();
-    expect(queue.enqueueChunk).not.toHaveBeenCalled();
-    expect(pagesRepo.upsertPages).toHaveBeenCalledOnce();
-    expect(eventBus.emit).toHaveBeenCalledWith(
-      expect.anything(),
-      FILE_EVENTS.TEXT_EXTRACTED,
-      expect.objectContaining({ fileId: fileRow.id, version: 1 }),
-      expect.objectContaining({ aggregateType: 'file', aggregateId: fileRow.id }),
     );
   });
 

@@ -5,6 +5,7 @@ import type {
   StorageMonthlyPoint,
   StorageSource,
   StorageSourceBucket,
+  StorageTopSavedFile,
   StorageTopUser,
   StorageUserRow,
   StorageUsersQuery,
@@ -17,6 +18,10 @@ import {
 } from '../../../core/ports/user-profile.port.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { loadStorageOwners, parseSafeStorageCursor } from './storage-owners.util.js';
+import {
+  readLiveSiloStats,
+  sumReclaimableBytesByFileIdsQuery,
+} from './storage-silo-stats.repository.js';
 
 /**
  * Аналитический репозиторий сводки `/overview` и среза «По сотрудникам» (#1238).
@@ -29,64 +34,53 @@ export class StorageOverviewRepository {
     @Inject(USER_PROFILE_READER) private readonly userProfiles: UserProfileReader,
   ) {}
 
-  /** Агрегаты для верхней панели `/overview` (SILO, источники, категории, рост 6 мес, топ-6). */
-  async readOverviewAggregates(): Promise<{
+  /** Агрегаты для верхней панели `/overview` (live SILO, источники, категории, рост 6 мес, топ-6). */
+  async readOverviewAggregates(canViewConfidential = true): Promise<{
     activeCount: number;
+    uniqueActiveCount: number;
     activeBytes: number;
     versionsBytes: number;
     derivativesBytes: number;
     trashCount: number;
+    uniqueTrashCount: number;
     trashBytes: number;
+    physicalTotalBytes: number;
+    uniqueBlobsCount: number;
+    reclaimableTrashBytes: number;
+    topSavedFiles: StorageTopSavedFile[];
     bySource: StorageSourceBucket[];
     byCategory: StorageCategoryBucket[];
     monthlyGrowth: StorageMonthlyPoint[];
     topUsers: StorageTopUser[];
     indexedAt: string | null;
   }> {
-    const [activeAgg, trashAgg, sourceRows, catRows, monthRows, topRows, lastIdx] =
-      await Promise.all([
-        this.prisma.$queryRaw<
-          Array<{
-            cnt: bigint;
-            activeBytes: bigint;
-            versionsBytes: bigint;
-            derivativesBytes: bigint;
-          }>
-        >(Prisma.sql`
-          SELECT
-            COUNT(*)::bigint AS cnt,
-            COALESCE(SUM(fo.size), 0)::bigint AS "activeBytes",
-            COALESCE(SUM(fui.versions_bytes), 0)::bigint AS "versionsBytes",
-            COALESCE(SUM(fui.derivatives_bytes), 0)::bigint AS "derivativesBytes"
-          FROM file_objects fo
-          LEFT JOIN file_usage_index fui ON fui.file_id = fo.id
-          WHERE fo.deleted_at IS NULL AND fo.derived_from IS NULL
-        `),
-        this.prisma.$queryRaw<Array<{ cnt: bigint; bytes: bigint }>>(Prisma.sql`
-          SELECT
-            COUNT(*)::bigint AS cnt,
-            COALESCE(SUM(COALESCE(fui.total_bytes, fo.size)), 0)::bigint AS bytes
-          FROM file_objects fo
-          LEFT JOIN file_usage_index fui ON fui.file_id = fo.id
-          WHERE fo.deleted_at IS NOT NULL AND fo.derived_from IS NULL
-        `),
-        this.prisma.$queryRaw<Array<{ source: string; bytes: bigint; cnt: bigint }>>(Prisma.sql`
+    const confClause = canViewConfidential ? Prisma.empty : Prisma.sql`AND NOT fui.confidential`;
+    // Fail-closed для monthlyGrowth: неиндексированные файлы не раскрываются без права confidential.
+    const confMonthClause = canViewConfidential
+      ? Prisma.empty
+      : Prisma.sql`AND fui.file_id IS NOT NULL AND NOT fui.confidential`;
+    // Выполняем группами по 2-3 запроса, чтобы `/overview` не исчерпывал общий пул PG (max=20).
+    const liveSilo = await readLiveSiloStats(this.prisma, canViewConfidential);
+    const [sourceRows, catRows] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ source: string; bytes: bigint; cnt: bigint }>>(Prisma.sql`
           SELECT fui.source, COALESCE(SUM(fui.total_bytes), 0)::bigint AS bytes, COUNT(*)::bigint AS cnt
           FROM file_usage_index fui
           INNER JOIN file_objects fo ON fo.id = fui.file_id
-          WHERE fo.deleted_at IS NULL
+          WHERE fo.deleted_at IS NULL ${confClause}
           GROUP BY fui.source
           ORDER BY bytes DESC
         `),
-        this.prisma.$queryRaw<Array<{ category: string; bytes: bigint; cnt: bigint }>>(Prisma.sql`
+      this.prisma.$queryRaw<Array<{ category: string; bytes: bigint; cnt: bigint }>>(Prisma.sql`
           SELECT fui.category, COALESCE(SUM(fui.total_bytes), 0)::bigint AS bytes, COUNT(*)::bigint AS cnt
           FROM file_usage_index fui
           INNER JOIN file_objects fo ON fo.id = fui.file_id
-          WHERE fo.deleted_at IS NULL
+          WHERE fo.deleted_at IS NULL ${confClause}
           GROUP BY fui.category
           ORDER BY bytes DESC
         `),
-        this.prisma.$queryRaw<Array<{ month: string; addedBytes: bigint; cnt: bigint }>>(Prisma.sql`
+    ]);
+    const [monthRows, topRows, lastIdx] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ month: string; addedBytes: bigint; cnt: bigint }>>(Prisma.sql`
           SELECT
             to_char(date_trunc('month', fo.created_at), 'YYYY-MM') AS month,
             COALESCE(SUM(COALESCE(fui.total_bytes, fo.size)), 0)::bigint AS "addedBytes",
@@ -95,12 +89,13 @@ export class StorageOverviewRepository {
           LEFT JOIN file_usage_index fui ON fui.file_id = fo.id
           WHERE fo.derived_from IS NULL
             AND fo.created_at >= date_trunc('month', NOW()) - INTERVAL '5 months'
+            ${confMonthClause}
           GROUP BY 1
           ORDER BY 1 ASC
         `),
-        this.prisma.$queryRaw<
-          Array<{ ownerId: string; totalBytes: bigint; directBytes: bigint; cnt: bigint }>
-        >(Prisma.sql`
+      this.prisma.$queryRaw<
+        Array<{ ownerId: string; totalBytes: bigint; directBytes: bigint; cnt: bigint }>
+      >(Prisma.sql`
           SELECT
             fui.owner_id AS "ownerId",
             COALESCE(SUM(fui.total_bytes), 0)::bigint AS "totalBytes",
@@ -108,13 +103,13 @@ export class StorageOverviewRepository {
             COUNT(*)::bigint AS cnt
           FROM file_usage_index fui
           INNER JOIN file_objects fo ON fo.id = fui.file_id
-          WHERE fo.deleted_at IS NULL
+          WHERE fo.deleted_at IS NULL ${confClause}
           GROUP BY fui.owner_id
           ORDER BY "totalBytes" DESC
           LIMIT 6
         `),
-        this.prisma.fileUsageIndex.aggregate({ _max: { indexedAt: true } }),
-      ]);
+      this.prisma.fileUsageIndex.aggregate({ _max: { indexedAt: true } }),
+    ]);
 
     const owners = await loadStorageOwners(
       this.userProfiles,
@@ -134,12 +129,7 @@ export class StorageOverviewRepository {
     });
 
     return {
-      activeCount: Number(activeAgg[0]?.cnt ?? 0),
-      activeBytes: Number(activeAgg[0]?.activeBytes ?? 0),
-      versionsBytes: Number(activeAgg[0]?.versionsBytes ?? 0),
-      derivativesBytes: Number(activeAgg[0]?.derivativesBytes ?? 0),
-      trashCount: Number(trashAgg[0]?.cnt ?? 0),
-      trashBytes: Number(trashAgg[0]?.bytes ?? 0),
+      ...liveSilo,
       bySource: sourceRows.map((r) => ({
         source: r.source as StorageSource,
         bytes: Number(r.bytes),
@@ -280,15 +270,11 @@ export class StorageOverviewRepository {
     };
   }
 
-  /** Суммарный вес указанного набора `fileIds` (для счётчиков раздела «Уборка»). */
-  async sumBytesByFileIds(fileIds: readonly string[]): Promise<{ count: number; bytes: number }> {
-    if (fileIds.length === 0) return { count: 0, bytes: 0 };
-    const unique = [...new Set(fileIds)];
-    const rows = await this.prisma.$queryRaw<Array<{ cnt: bigint; bytes: bigint }>>(Prisma.sql`
-      SELECT COUNT(*)::bigint AS cnt, COALESCE(SUM(size), 0)::bigint AS bytes
-      FROM file_objects
-      WHERE id = ANY(${unique}::uuid[]) AND deleted_at IS NULL
-    `);
-    return { count: Number(rows[0]?.cnt ?? 0), bytes: Number(rows[0]?.bytes ?? 0) };
+  /** Реально освобождаемый объём указанного набора `fileIds` для раздела «Уборка» (#1504, C2). */
+  sumReclaimableBytesByFileIds(
+    fileIds: readonly string[],
+    canViewConfidential = true,
+  ): Promise<{ count: number; bytes: number }> {
+    return sumReclaimableBytesByFileIdsQuery(this.prisma, fileIds, canViewConfidential);
   }
 }

@@ -43,8 +43,8 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_NOACTIVATE,
-    SWP_NOCOPYBITS, SWP_NOZORDER, WS_EX_TRANSPARENT,
+    GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos,
+    GWL_EXSTYLE, SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOZORDER, WS_EX_TRANSPARENT,
 };
 
 use crate::bridge;
@@ -714,6 +714,12 @@ fn create_window(app: &AppHandle) {
         (f64::from(x) / scale, f64::from(y) / scale)
     });
     let height = state().height.clamp(MIN_H, MAX_H);
+    // Запоминаем активное окно до создания WebView2, чтобы сторож фокуса не
+    // выдернул `main` на передний план при работе в другой программе (#1516).
+    let pre_theft = {
+        let fg = unsafe { GetForegroundWindow().0 as isize };
+        (fg != 0).then_some(fg)
+    };
     let mut builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
         .title("Nodus")
         .decorations(false)
@@ -763,8 +769,8 @@ fn create_window(app: &AppHandle) {
             start_hit_poller(state().hwnd);
             crate::bridge::apply_ui_theme(&win);
             log::info!("timer-widget: окно создано (показ после popup_ready)");
-            crate::focus::reclaim(app, "создание плашки таймера");
-            crate::focus::arm_guard(app, "сторож после создания плашки");
+            crate::focus::reclaim_with_pre_theft(app, "создание плашки таймера", pre_theft);
+            crate::focus::arm_guard(app, "сторож после создания плашки", pre_theft);
             reposition(app);
             // Страховка ready-gate (#305): вебвью не поднялся — считать
             // готовым принудительно, таймер важнее одного некрасивого кадра.

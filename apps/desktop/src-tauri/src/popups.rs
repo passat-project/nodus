@@ -356,6 +356,12 @@ pub(crate) fn build_popup_window(
     height: f64,
     position: Option<(f64, f64)>,
 ) -> Option<WebviewWindow> {
+    // Захватываем активное окно ДО создания WebView2, чтобы сторож фокуса
+    // при поздней краже вернул фокус чужой программе, а не поднял `main` (#1516).
+    let pre_theft = {
+        let fg = foreground_hwnd();
+        (fg != 0).then_some(fg)
+    };
     let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .title("Nodus")
         .decorations(false)
@@ -399,8 +405,8 @@ pub(crate) fn build_popup_window(
             p.hwnd = handle.0 as isize;
         }
     }
-    crate::focus::reclaim(app, "создание попапа");
-    crate::focus::arm_guard(app, "сторож после создания");
+    crate::focus::reclaim_with_pre_theft(app, "создание попапа", pre_theft);
+    crate::focus::arm_guard(app, "сторож после создания", pre_theft);
     Some(win)
 }
 
@@ -488,11 +494,12 @@ pub(crate) fn show_without_activation(win: &WebviewWindow, label: &str) {
         }
         crate::focus::log_snapshot(win.app_handle(), &label, "показ");
         // `previous` — foreground ДО показа: единственный достоверный ответ на
-        // «откуда украли клавиатуру» (поле ответа или портал), иначе возврат
-        // выдернул бы каретку не оттуда.
-        crate::focus::reclaim_now(win.app_handle(), "показ попапа", Some(previous.0 as isize));
+        // «откуда украли клавиатуру» (поле ответа, портал или чужое приложение),
+        // иначе возврат/сторож выдернули бы фокус в `main` (#709, #1516).
+        let pre_theft = (!previous.0.is_null()).then_some(previous.0 as isize);
+        crate::focus::reclaim_now(win.app_handle(), "показ попапа", pre_theft);
+        crate::focus::arm_guard(win.app_handle(), "сторож после показа", pre_theft);
     });
-    crate::focus::arm_guard(&app, "сторож после показа");
 }
 
 /// Куда вернуть фокус после сворачивания/закрытия попапа. Возврат — ТОЛЬКО

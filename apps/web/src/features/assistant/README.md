@@ -86,6 +86,10 @@ var(--border)`) в ОБЕИХ темах (вердикт 17.11.2026: не бел
   скрыта правилом `useRailHidden`.
 - Карточки-слайдеры и просмотрщик вложений геометрию не меняют: ассистент —
   оверлей, канон «чат — буфер сужений» к нему не применяется.
+- При открытии `AssistantPanel` регистрируется в общем реестре модальных слоёв
+  (`shared/attention/modal-layers.ts`, #1516), чтобы открытый фоновый чат под
+  панелью не прочитывал входящие сообщения и не прокручивался вниз; собственная
+  лента `AssistantFeed` передаёт `ignoreModalLayer: true` в `useIncomingFollow`.
 
 ## Сессии
 
@@ -146,10 +150,10 @@ sticky-аватар) + `ChatMessageItem` (пузыри bubble-*, хвосты, �
 - `model/assistant-work-log.ts` — хронология хода работы (реплики и вызовы по
   шагам), счёт действий, длительность строкой.
 - `model/use-assistant-context.ts` — контекст экрана (раздел, открытая карточка).
-- `components/assistant-panel.tsx` — плавающий лист, drag границы.
+- `components/assistant-panel.tsx` — плавающий лист, drag границы, регистрация в `modal-layers`.
 - `components/assistant-body.tsx` — шапка сессии, лента, композер.
 - `components/assistant-session-picker.tsx` — поповер выбора сессий.
-- `components/assistant-feed.tsx` — канон-лента, глиф ассистента.
+- `components/assistant-feed.tsx` — канон-лента, глиф ассистента (`ignoreModalLayer: true` для догона).
 - `components/assistant-markdown.tsx` — Markdown ответа (ADR-0045): GFM,
   санитайзер, без изображений, кнопка «Копировать».
 - `components/assistant-card-link.ts` — разбор внутреннего `?cards=kind:<uuid>`

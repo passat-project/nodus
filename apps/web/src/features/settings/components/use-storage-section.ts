@@ -39,7 +39,6 @@ export interface StorageSearchParams {
   category?: StorageFileCategory;
   minBytes?: number;
   olderDays?: number;
-  duplicates?: boolean;
   reason?: StorageDeleteReason;
   sort?: StorageFilesSort;
 }
@@ -64,7 +63,6 @@ function filterStateToSearchPatch(
     category: str('category') as StorageFileCategory | undefined,
     minBytes: num('minBytes'),
     olderDays: num('olderDays'),
-    duplicates: str('duplicates') === '1' ? true : undefined,
   };
 }
 
@@ -85,6 +83,7 @@ export function useStorageSectionState() {
     null,
   );
   const [emptyTrashOpen, setEmptyTrashOpen] = useState(false);
+  const [siloStatsOpen, setSiloStatsOpen] = useState(false);
 
   const patchSearch = useCallback(
     (patch: Partial<StorageSearchParams>) => {
@@ -113,7 +112,6 @@ export function useStorageSectionState() {
               category: undefined,
               minBytes: undefined,
               olderDays: undefined,
-              duplicates: undefined,
             }
           : {}),
       });
@@ -134,7 +132,6 @@ export function useStorageSectionState() {
       category: search.category,
       minBytes: search.minBytes,
       olderDays: search.olderDays,
-      duplicatesOnly: search.duplicates,
       sort: fileSort,
     },
     section === 'files' || section === 'direct',
@@ -199,7 +196,6 @@ export function useStorageSectionState() {
     if (search.category) f.category = search.category;
     if (search.minBytes) f.minBytes = String(search.minBytes);
     if (search.olderDays) f.olderDays = String(search.olderDays);
-    if (search.duplicates) f.duplicates = '1';
     if (search.ownerId) f.ownerId = search.ownerId;
     return f;
   }, [section, search]);
@@ -270,6 +266,8 @@ export function useStorageSectionState() {
     setNotifyTarget,
     emptyTrashOpen,
     setEmptyTrashOpen,
+    siloStatsOpen,
+    setSiloStatsOpen,
     patchSearch,
     onSection,
     overviewQuery,

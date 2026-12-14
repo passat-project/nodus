@@ -1,9 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type {
-  StorageDeleteReason,
   StorageFileCategory,
   StorageFileRow,
   StorageFilesQuery,
+  StorageFileUsagesResponse,
   StorageSource,
   StorageTrashQuery,
   StorageTrashRow,
@@ -16,20 +16,21 @@ import {
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
 import { Prisma } from '../../../generated/prisma/client.js';
-import { STORAGE_TRASH_RETENTION_DAYS } from '../storage/files-trash.repository.js';
-import { classifyFileCategory, extractFileExtension } from './storage-category.util.js';
+import { extractFileExtension } from './storage-category.util.js';
+import { expandGroupFileIdsQuery, listFileUsagesQuery } from './storage-group-query.repository.js';
 import {
   fallbackStorageOwner,
+  fileOrderSql,
   loadStorageOwners,
   parseSafeStorageCursor,
 } from './storage-owners.util.js';
-
-const DAY_MS = 86_400_000;
+import { listTrashQuery } from './storage-trash-query.repository.js';
 
 /**
- * Репозиторий табличных выборок реестра файлов и 30-дневной корзины (#1238).
- * Конструктивная приватность: ни один метод не формирует URL содержимого файлов,
- * а без права `correspondence.view_confidential` конфиденциальные письма скрываются в SQL.
+ * Репозиторий сгруппированных табличных выборок реестра файлов и 30-дневной корзины (#1238, #1504):
+ * одна строка = один физический файл на диске (`COALESCE(blob_id, id)`).
+ * Конструктивная приватность: ни один метод не формирует URL содержимого, а без права
+ * `correspondence.view_confidential` конфиденциальные письма скрываются в SQL (fail-closed).
  */
 @Injectable()
 export class StorageQueryRepository {
@@ -38,7 +39,7 @@ export class StorageQueryRepository {
     @Inject(USER_PROFILE_READER) private readonly userProfiles: UserProfileReader,
   ) {}
 
-  /** Реестр активных файлов (только метаданные, без URL; скрывает `confidential` без права). */
+  /** Реестр активных физических файлов (1 строка = 1 файл в SILO; скрывает `confidential` без права). */
   async listFiles(
     query: StorageFilesQuery,
     canViewConfidential: boolean,
@@ -48,71 +49,98 @@ export class StorageQueryRepository {
     totalCount: number;
     totalBytes: number;
   }> {
-    const conditions: Prisma.Sql[] = [Prisma.sql`fo.deleted_at IS NULL`];
+    const baseConditions: Prisma.Sql[] = [
+      Prisma.sql`fo.deleted_at IS NULL`,
+      Prisma.sql`fo.derived_from IS NULL`,
+    ];
     if (!canViewConfidential) {
-      conditions.push(Prisma.sql`NOT fui.confidential`);
+      baseConditions.push(Prisma.sql`NOT fui.confidential`);
     }
+
+    const matchConditions: Prisma.Sql[] = [...baseConditions];
     if (query.ownerId) {
-      conditions.push(Prisma.sql`fui.owner_id = ${query.ownerId}::uuid`);
+      matchConditions.push(Prisma.sql`fui.owner_id = ${query.ownerId}::uuid`);
     }
     if (query.source) {
-      conditions.push(Prisma.sql`fui.source = ${query.source}`);
+      matchConditions.push(Prisma.sql`fui.source = ${query.source}`);
     }
     if (query.category) {
-      conditions.push(Prisma.sql`fui.category = ${query.category}`);
-    }
-    if (query.minBytes !== undefined && query.minBytes > 0) {
-      conditions.push(Prisma.sql`fui.total_bytes >= ${BigInt(query.minBytes)}`);
-    }
-    if (query.olderDays !== undefined && query.olderDays > 0) {
-      conditions.push(
-        Prisma.sql`fo.created_at <= NOW() - make_interval(days => ${query.olderDays})`,
-      );
-    }
-    const dupConfJoin = canViewConfidential
-      ? Prisma.empty
-      : Prisma.sql`INNER JOIN file_usage_index fui2 ON fui2.file_id = fo2.id AND NOT fui2.confidential`;
-    if (query.duplicatesOnly) {
-      conditions.push(Prisma.sql`
-        EXISTS (
-          SELECT 1 FROM file_objects fo2
-          ${dupConfJoin}
-          WHERE fo2.id <> fo.id
-            AND fo2.deleted_at IS NULL
-            AND fo2.derived_from IS NULL
-            AND fo2.size = fo.size
-            AND lower(fo2.name) = lower(fo.name)
-        )
-      `);
+      matchConditions.push(Prisma.sql`fui.category = ${query.category}`);
     }
     if (query.q && query.q.trim().length > 0) {
       const pattern = `%${escapeLikePattern(query.q.trim())}%`;
       const matchedUsers = await this.userProfiles.searchByDisplayName(query.q.trim(), 50);
       const matchedIds = matchedUsers.map((u) => u.id);
       if (matchedIds.length > 0) {
-        conditions.push(Prisma.sql`(
+        matchConditions.push(Prisma.sql`(
           fo.name ILIKE ${pattern} ESCAPE '\\'
           OR COALESCE(fui.context_label, '') ILIKE ${pattern} ESCAPE '\\'
           OR fui.owner_id = ANY(${matchedIds}::uuid[])
         )`);
       } else {
-        conditions.push(Prisma.sql`(
+        matchConditions.push(Prisma.sql`(
           fo.name ILIKE ${pattern} ESCAPE '\\'
           OR COALESCE(fui.context_label, '') ILIKE ${pattern} ESCAPE '\\'
         )`);
       }
     }
 
-    const where = Prisma.join(conditions, ' AND ');
+    const groupConditions: Prisma.Sql[] = [Prisma.sql`TRUE`];
+    if (query.minBytes !== undefined && query.minBytes > 0) {
+      groupConditions.push(Prisma.sql`g."totalBytes" >= ${BigInt(query.minBytes)}`);
+    }
+    if (query.olderDays !== undefined && query.olderDays > 0) {
+      groupConditions.push(
+        Prisma.sql`g."createdAt" <= NOW() - make_interval(days => ${query.olderDays})`,
+      );
+    }
+
+    const baseWhere = Prisma.join(baseConditions, ' AND ');
+    const matchWhere = Prisma.join(matchConditions, ' AND ');
+    const groupWhere = Prisma.join(groupConditions, ' AND ');
     const orderBy = fileOrderSql(query.sort);
     const offset = parseSafeStorageCursor(query.cursor);
 
-    const [totals, rows] = await Promise.all([
-      this.prisma.$queryRaw<Array<{ cnt: bigint; sumBytes: bigint }>>(Prisma.sql`
-        SELECT COUNT(*)::bigint AS cnt, COALESCE(SUM(fui.total_bytes), 0)::bigint AS "sumBytes"
+    const groupedCte = Prisma.sql`
+      WITH matched_keys AS (
+        SELECT DISTINCT COALESCE(fo.blob_id::text, fo.id::text) AS gkey
         FROM file_usage_index fui
         INNER JOIN file_objects fo ON fo.id = fui.file_id
-        WHERE ${where}
+        WHERE ${matchWhere}
+      ),
+      grouped AS (
+        SELECT
+          (ARRAY_AGG(fo.id ORDER BY fo.created_at ASC, fo.id ASC))[1] AS id,
+          (ARRAY_AGG(fo.name ORDER BY fo.created_at ASC, fo.id ASC))[1] AS name,
+          (ARRAY_AGG(fo.mime ORDER BY fo.created_at ASC, fo.id ASC))[1] AS mime,
+          MAX(fo.size)::int AS size,
+          MIN(fo.created_at) AS "createdAt",
+          (ARRAY_AGG(fui.owner_id ORDER BY fo.created_at ASC, fo.id ASC))[1] AS "ownerId",
+          ARRAY_AGG(DISTINCT fui.owner_id ORDER BY fui.owner_id) AS "ownerIds",
+          (ARRAY_AGG(fui.source ORDER BY fo.created_at ASC, fo.id ASC))[1] AS source,
+          ARRAY_AGG(DISTINCT fui.source ORDER BY fui.source) AS sources,
+          (ARRAY_AGG(fui.category ORDER BY fo.created_at ASC, fo.id ASC))[1] AS category,
+          CASE WHEN COUNT(*) = 1 THEN MAX(fui.context_label) ELSE NULL END AS "contextLabel",
+          BOOL_OR(fui.locked) AS locked,
+          MAX(fui.versions_bytes)::bigint AS "versionsBytes",
+          MAX(fui.derivatives_bytes)::bigint AS "derivativesBytes",
+          MAX(fui.total_bytes)::bigint AS "totalBytes",
+          MAX(fui.version_count)::int AS "versionCount",
+          COUNT(*)::int AS "copyCount"
+        FROM file_usage_index fui
+        INNER JOIN file_objects fo ON fo.id = fui.file_id
+        INNER JOIN matched_keys mk ON mk.gkey = COALESCE(fo.blob_id::text, fo.id::text)
+        WHERE ${baseWhere}
+        GROUP BY COALESCE(fo.blob_id::text, fo.id::text)
+      )
+    `;
+
+    const [totals, rows] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ cnt: bigint; sumBytes: bigint }>>(Prisma.sql`
+        ${groupedCte}
+        SELECT COUNT(*)::bigint AS cnt, COALESCE(SUM(g."totalBytes"), 0)::bigint AS "sumBytes"
+        FROM grouped g
+        WHERE ${groupWhere}
       `),
       this.prisma.$queryRaw<
         Array<{
@@ -122,7 +150,9 @@ export class StorageQueryRepository {
           size: number;
           createdAt: Date;
           ownerId: string;
+          ownerIds: string[];
           source: string;
+          sources: string[];
           category: string;
           contextLabel: string | null;
           locked: boolean;
@@ -130,63 +160,54 @@ export class StorageQueryRepository {
           derivativesBytes: bigint;
           totalBytes: bigint;
           versionCount: number;
-          isDup: boolean;
+          copyCount: number;
         }>
       >(Prisma.sql`
-        SELECT
-          fo.id, fo.name, fo.mime, fo.size, fo.created_at AS "createdAt",
-          fui.owner_id AS "ownerId", fui.source, fui.category,
-          fui.context_label AS "contextLabel", fui.locked,
-          fui.versions_bytes AS "versionsBytes",
-          fui.derivatives_bytes AS "derivativesBytes",
-          fui.total_bytes AS "totalBytes",
-          fui.version_count AS "versionCount",
-          EXISTS (
-            SELECT 1 FROM file_objects fo2
-            ${dupConfJoin}
-            WHERE fo2.id <> fo.id AND fo2.deleted_at IS NULL AND fo2.derived_from IS NULL
-              AND fo2.size = fo.size AND lower(fo2.name) = lower(fo.name)
-          ) AS "isDup"
-        FROM file_usage_index fui
-        INNER JOIN file_objects fo ON fo.id = fui.file_id
-        WHERE ${where}
+        ${groupedCte}
+        SELECT g.*
+        FROM grouped g
+        WHERE ${groupWhere}
         ORDER BY ${orderBy}
         LIMIT ${query.limit} OFFSET ${offset}
       `),
     ]);
 
-    const owners = await loadStorageOwners(
-      this.userProfiles,
-      rows.map((r) => r.ownerId),
-    );
+    const allOwnerIds = rows.flatMap((r) => [r.ownerId, ...(r.ownerIds ?? [])]);
+    const owners = await loadStorageOwners(this.userProfiles, allOwnerIds);
     const totalCount = Number(totals[0]?.cnt ?? 0);
     const totalBytes = Number(totals[0]?.sumBytes ?? 0);
     const nextCursor = offset + rows.length < totalCount ? String(offset + rows.length) : null;
 
-    const items: StorageFileRow[] = rows.map((r) => ({
-      id: r.id,
-      name: r.name,
-      extension: extractFileExtension(r.name),
-      mime: r.mime,
-      category: r.category as StorageFileCategory,
-      size: r.size,
-      versionsBytes: Number(r.versionsBytes),
-      derivativesBytes: Number(r.derivativesBytes),
-      totalBytes: Number(r.totalBytes),
-      versionCount: r.versionCount,
-      source: r.source as StorageSource,
-      contextLabel: r.contextLabel,
-      owner: owners.get(r.ownerId) ?? fallbackStorageOwner(r.ownerId),
-      createdAt: r.createdAt.toISOString(),
-      locked: r.locked,
-      isDuplicateCandidate: r.isDup,
-    }));
+    const items: StorageFileRow[] = rows.map((r) => {
+      const uniqueOwnerIds = r.ownerIds?.length ? r.ownerIds : [r.ownerId];
+      const uniqueSources = (r.sources?.length ? r.sources : [r.source]) as StorageSource[];
+      return {
+        id: r.id,
+        name: r.name,
+        extension: extractFileExtension(r.name),
+        mime: r.mime,
+        category: r.category as StorageFileCategory,
+        size: r.size,
+        versionsBytes: Number(r.versionsBytes),
+        derivativesBytes: Number(r.derivativesBytes),
+        totalBytes: Number(r.totalBytes),
+        versionCount: r.versionCount,
+        source: r.source as StorageSource,
+        sources: uniqueSources,
+        contextLabel: r.contextLabel,
+        owner: owners.get(r.ownerId) ?? fallbackStorageOwner(r.ownerId),
+        owners: uniqueOwnerIds.map((uid) => owners.get(uid) ?? fallbackStorageOwner(uid)),
+        createdAt: r.createdAt.toISOString(),
+        locked: r.locked,
+        copyCount: Math.max(1, Number(r.copyCount ?? 1)),
+      };
+    });
 
     return { items, nextCursor, totalCount, totalBytes };
   }
 
-  /** Реестр файлов в единой 30-дневной корзине. */
-  async listTrash(
+  /** Реестр файлов в единой 30-дневной корзине (1 строка = 1 физический файл в корзине). */
+  listTrash(
     query: StorageTrashQuery,
     canViewConfidential: boolean,
   ): Promise<{
@@ -195,128 +216,20 @@ export class StorageQueryRepository {
     totalCount: number;
     totalBytes: number;
   }> {
-    const conditions: Prisma.Sql[] = [
-      Prisma.sql`fo.deleted_at IS NOT NULL`,
-      Prisma.sql`fo.derived_from IS NULL`,
-    ];
-    if (!canViewConfidential) {
-      // Fail-closed: неиндексированный файл не раскрывается без права (предварительно доиндексируется).
-      conditions.push(Prisma.sql`fui.file_id IS NOT NULL AND NOT fui.confidential`);
-    }
-    if (query.reason) {
-      conditions.push(Prisma.sql`fo.deleted_reason = ${query.reason}`);
-    }
-    if (query.q && query.q.trim().length > 0) {
-      const pattern = `%${escapeLikePattern(query.q.trim())}%`;
-      conditions.push(Prisma.sql`fo.name ILIKE ${pattern} ESCAPE '\\'`);
-    }
-
-    const where = Prisma.join(conditions, ' AND ');
-    const orderBy = trashOrderSql(query.sort);
-    const offset = parseSafeStorageCursor(query.cursor);
-
-    const [totals, rows] = await Promise.all([
-      this.prisma.$queryRaw<Array<{ cnt: bigint; sumBytes: bigint }>>(Prisma.sql`
-        SELECT
-          COUNT(*)::bigint AS cnt,
-          COALESCE(SUM(COALESCE(fui.total_bytes, fo.size)), 0)::bigint AS "sumBytes"
-        FROM file_objects fo
-        LEFT JOIN file_usage_index fui ON fui.file_id = fo.id
-        WHERE ${where}
-      `),
-      this.prisma.$queryRaw<
-        Array<{
-          id: string;
-          name: string;
-          mime: string;
-          size: number;
-          ownerId: string;
-          deletedAt: Date;
-          deletedBy: string | null;
-          deletedReason: string | null;
-          source: string | null;
-          category: string | null;
-          contextLabel: string | null;
-          totalBytes: bigint | null;
-        }>
-      >(Prisma.sql`
-        SELECT
-          fo.id, fo.name, fo.mime, fo.size, fo.owner_id AS "ownerId",
-          fo.deleted_at AS "deletedAt", fo.deleted_by AS "deletedBy",
-          fo.deleted_reason AS "deletedReason",
-          fui.source, fui.category, fui.context_label AS "contextLabel",
-          fui.total_bytes AS "totalBytes"
-        FROM file_objects fo
-        LEFT JOIN file_usage_index fui ON fui.file_id = fo.id
-        WHERE ${where}
-        ORDER BY ${orderBy}
-        LIMIT ${query.limit} OFFSET ${offset}
-      `),
-    ]);
-
-    const userIds = [
-      ...rows.map((r) => r.ownerId),
-      ...rows.map((r) => r.deletedBy).filter((id): id is string => id !== null),
-    ];
-    const owners = await loadStorageOwners(this.userProfiles, userIds);
-    const totalCount = Number(totals[0]?.cnt ?? 0);
-    const totalBytes = Number(totals[0]?.sumBytes ?? 0);
-    const nextCursor = offset + rows.length < totalCount ? String(offset + rows.length) : null;
-    const nowMs = Date.now();
-
-    const items: StorageTrashRow[] = rows.map((r) => {
-      const expiresMs = r.deletedAt.getTime() + STORAGE_TRASH_RETENTION_DAYS * DAY_MS;
-      const daysLeft = Math.max(0, Math.ceil((expiresMs - nowMs) / DAY_MS));
-      const reason = (r.deletedReason ?? 'admin_cleanup') as StorageDeleteReason;
-      return {
-        id: r.id,
-        name: r.name,
-        extension: extractFileExtension(r.name),
-        mime: r.mime,
-        category: (r.category ?? classifyFileCategory(r.name, r.mime)) as StorageFileCategory,
-        size: r.size,
-        totalBytes: Number(r.totalBytes ?? r.size),
-        source: (r.source ?? 'orphan') as StorageSource,
-        contextLabel: r.contextLabel,
-        owner: owners.get(r.ownerId) ?? fallbackStorageOwner(r.ownerId),
-        deletedAt: r.deletedAt.toISOString(),
-        deletedByName: r.deletedBy ? (owners.get(r.deletedBy)?.displayName ?? null) : null,
-        deletedReason: reason,
-        expiresAt: new Date(expiresMs).toISOString(),
-        daysLeft,
-      };
-    });
-
-    return { items, nextCursor, totalCount, totalBytes };
+    return listTrashQuery(this.prisma, this.userProfiles, query, canViewConfidential);
   }
-}
 
-function fileOrderSql(sort: StorageFilesQuery['sort']): Prisma.Sql {
-  switch (sort) {
-    case 'totalBytes:asc':
-      return Prisma.sql`fui.total_bytes ASC, fo.id ASC`;
-    case 'createdAt:desc':
-      return Prisma.sql`fo.created_at DESC, fo.id ASC`;
-    case 'createdAt:asc':
-      return Prisma.sql`fo.created_at ASC, fo.id ASC`;
-    case 'name:asc':
-      return Prisma.sql`lower(fo.name) ASC, fo.id ASC`;
-    case 'name:desc':
-      return Prisma.sql`lower(fo.name) DESC, fo.id ASC`;
-    case 'totalBytes:desc':
-    default:
-      return Prisma.sql`fui.total_bytes DESC, fo.id ASC`;
+  /** Список всех видимых активных привязок физического файла для окна «Сведения о файле». */
+  listFileUsages(fileId: string, canViewConfidential: boolean): Promise<StorageFileUsagesResponse> {
+    return listFileUsagesQuery(this.prisma, this.userProfiles, fileId, canViewConfidential);
   }
-}
 
-function trashOrderSql(sort: StorageTrashQuery['sort']): Prisma.Sql {
-  switch (sort) {
-    case 'deletedAt:asc':
-      return Prisma.sql`fo.deleted_at ASC, fo.id ASC`;
-    case 'totalBytes:desc':
-      return Prisma.sql`COALESCE(fui.total_bytes, fo.size) DESC, fo.id ASC`;
-    case 'deletedAt:desc':
-    default:
-      return Prisma.sql`fo.deleted_at DESC, fo.id ASC`;
+  /** Расширяет ID до всех видимых привязок тех же физических файлов (для удаления/восстановления группой). */
+  expandGroupFileIds(
+    fileIds: readonly string[],
+    onlyTrashed: boolean,
+    canViewConfidential: boolean,
+  ): Promise<string[]> {
+    return expandGroupFileIdsQuery(this.prisma, fileIds, onlyTrashed, canViewConfidential);
   }
 }

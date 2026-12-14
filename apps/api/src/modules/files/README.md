@@ -79,18 +79,20 @@ fileAccessContext` (`chat`, `letter`), DiscoveryService находит его с
   (`events/letter-received.handler.ts`) ставит офисные вложения в очередь
   PDF-копий — тяжёлая работа вне HTTP-запроса.
 - `file_objects`/`file_versions` — только через `FilesRepository`.
-- **Админ-модуль «Хранилище» (`admin/`, #1238):** 16 маршрутов `/api/v1/admin/storage/*` под `portal.settings.manage` (без фичефлага, ядро). Проекция `file_usage_index` строится через `StorageUsageRegistry` (`core/ports/storage-usage.registry.ts`, 5 контрибьюторов: `chat`, `correspondence`, `kb`, `directory`, `views`). Единая 30-дневная корзина (`FilesTrashRepository`, `FilesTrashPurgeJob`/`Sweeper`), сжатие версий ONLYOFFICE (`FilesVersionsPruneRepository`), 2-шаговая сверка сирот бакета SILO (`StorageS3OrphansService`), метрики диска/PostgreSQL/бэкапа (`StorageSystemMetricsService`). Официальные письма защищены (`409 STORAGE_FILE_PROTECTED`), конфиденциальные скрыты без `correspondence.view_confidential`, ссылки контента в админ-API отсутствуют.
+- **Админ-модуль «Хранилище» (`admin/`, #1238):** 17 маршрутов `/api/v1/admin/storage/*` под `portal.settings.manage` (без фичефлага, ядро). Проекция `file_usage_index` строится через `StorageUsageRegistry` (`core/ports/storage-usage.registry.ts`, 5 контрибьюторов: `chat`, `correspondence`, `kb`, `directory`, `views`). Единая 30-дневная корзина (`FilesTrashRepository`, `FilesTrashPurgeJob`/`Sweeper`), сжатие версий ONLYOFFICE (`FilesVersionsPruneRepository`), 2-шаговая сверка сирот бакета SILO (`StorageS3OrphansService`), метрики диска/PostgreSQL/бэкапа (`StorageSystemMetricsService`). Официальные письма защищены (`409 STORAGE_FILE_PROTECTED`), конфиденциальные скрыты без `correspondence.view_confidential`, ссылки контента в админ-API отсутствуют.
 
 ## Механика
 
-- **Загрузка** (потребитель вызывает порт): стрим → `putObject` в бакет
-  `nodus-files` (ключ `files/{fileId}`), счётчик байт сверяется с заявленным
-  `size` — расхождение = `FILE_SIZE_MISMATCH`, объект удаляется. Затем
-  `file_objects` + `file_versions` (v1) в БД. Потолок хранилища — 200 МБ
+- **Загрузка** (потребитель вызывает порт `FILE_STORAGE`): стрим → `ContentBlobService`
+  (см. раздел «Контентная дедупликация CAS» ниже; физические ключи
+  `files/blobs/<aa>/<bb>/<sha256>-<blobId>`, временные `files/staging/<uploadId>`;
+  legacy-ключи `files/{fileId}` поддерживаются на чтение и удаление для обратной совместимости).
+  Счётчик байт сверяется с заявленным `size` — расхождение = `FILE_SIZE_MISMATCH`,
+  объект удаляется. Затем `file_objects` + `file_versions` (v1) в БД. Потолок хранилища — 200 МБ
   (`STORAGE_MAX_FILE_BYTES` + лимит busboy в main.ts).
-  **Порог 64 МиБ** (#713): клиент хранилища до `partSize` буферизует файл и
-  делает один PUT, больше — multipart-загрузку (её список и части требуют
-  `s3:ListBucketMultipartUploads`/`s3:ListMultipartUploadParts` в политике
+  **Порог multipart `partSize = 5 МиБ`** (`SILO_MULTIPART_PART_SIZE`, #713, #1504): клиент хранилища
+  до 5 МиБ буферизует файл и делает один PUT, свыше 5 МиБ — multipart-загрузку частями по 5 МиБ
+  (её список и части требуют `s3:ListBucketMultipartUploads`/`s3:ListMultipartUploadParts` в политике
   учётки). При сбое `put` отменяет незавершённую загрузку
   (`removeIncompleteUpload`) — иначе брошенные части не убирает никто.
 - **Отдача**: `GET /api/v1/files/:id/content?exp&sig[&v=N]` — `@Public`,
@@ -192,11 +194,12 @@ fileAccessContext` (`chat`, `letter`), DiscoveryService находит его с
   Параллельные сохранения (AUD-015) сериализуются замком строки файла:
   `FOR UPDATE` — ПЕРВЫЙ шаг транзакции версии, по свежей строке считаются
   номер версии, устаревший ключ и дедуп (загрузка объекта остаётся вне
-  транзакции). Объект каждой попытки — по уникальному ключу
-  `files/{id}/v{N}-{uuid}`: два колбэка не пишут один объект, содержимое
-  версии всегда соответствует её строке; `N` в ключе — снимок до замка,
-  авторитетный номер — `file_versions.version` (читатели берут `key` строки,
-  не шаблон). Откат транзакции/дедуп удаляют объект попытки (компенсация);
+  транзакции). Copy-on-Write CAS (#1504): новый снимок сохраняется через
+  `ContentBlobService.stageBufferForCommit` в поколенческий ключ
+  `files/blobs/<aa>/<bb>/<sha256>-<blobId>` (или переиспользует существующий `active`-блоб),
+  не затрагивая старый блоб других копий файла; два колбэка не перезаписывают один объект,
+  а читатели берут `key` строки версии. Откат транзакции/дедуп удаляют неиспользованный
+  собственный кандидат (компенсация);
   нарушение unique(fileObjectId,version) (P2002) трактуется как «уже
   сохранено» и подтверждается.
   **Деактивация сотрудника (#356):** открытые сессии правки регистрируются
@@ -222,8 +225,8 @@ fileAccessContext` (`chat`, `letter`), DiscoveryService находит его с
   `nodus-api` с политикой только на свой бакет (клиент форка — `mcli`,
   mc-совместимый): объекты + `HeadBucket`/`Location` + `ListBucket` и
   `ListBucketMultipartUploads`/`ListMultipartUploadParts` (последние три
-  bucket-level, но узкие — ARN одного бакета; нужны клиенту для загрузок
-  > 64 МиБ, #713); root-креды api не получает. Дрейф политики ловит страж
+  bucket-level, но узкие — ARN одного бакета; нужны клиенту для multipart-загрузок
+  > 5 МиБ, #713, #1504); root-креды api не получает. Дрейф политики ловит страж
   > `scripts/lib/storage-policy.test.mjs` (шаг `pnpm test:scripts`).
 - **Уборка**: брошенные загрузки (неотправленные >48 ч) снимает потребитель
   (chat — при следующей загрузке владельца); незавершённые multipart-загрузки
@@ -269,8 +272,52 @@ csv/tsv) намеренно НЕ конвертятся (спека: PDF-про�
 его же читает DTO-маппер чата для `pdfUrl`). Отдача — `GET /files/:id/
 derivative/pdf` по подписи (ресурс `${id}:deriv:pdf`, выдаётся в DTO без
 похода в БД; неготовая — 404). PNG-иконка первой страницы отложена: стек не
-даёт (Gotenberg конвертит только в PDF). Уборка: `findForRemoval` сносит
-производные и дериваты вместе с оригиналом (без сирот, #156).
+даёт (Gotenberg конвертит только в PDF). Уборка: `FilesTrashRepository.collectAndDeleteInTx`
+сносит производные и дериваты вместе с оригиналом и переводит осиротевшие CAS-блобы
+в `deleting` без сирот (#156, #1504).
+
+## Контентная дедупликация CAS (`file_blobs`, ADR-0068, #1504)
+
+Все загрузки через `FILE_STORAGE.save`, сохранения ONLYOFFICE и PDF-производные
+идут через `ContentBlobService` + `FileBlobsRepository`:
+
+- **Поколенческие ключи:** `files/blobs/<aa>/<bb>/<sha256>-<blobId>` (в SILO —
+  `Content-Type: application/octet-stream`, клиентский MIME отдаётся из БД) и
+  временный `files/staging/<uploadId>`. Уникальный `<blobId>` исключает гонку
+  между `DeleteObject` старого поколения и новой загрузкой того же `sha256`.
+- **Двухуровневая загрузка (`storeStream`):** `<= 4 MiB` (в рамках глобального
+  бюджета `64 MiB` на процесс) — однопроходный буфер + SHA-256 (дубль = `0` S3 IO);
+  `> 4 MiB` или при исчерпании RAM-бюджета — потоковый `MinioStorageDriver.putWithHash`
+  (`partSize = 5 MiB`) в `files/staging/<uploadId>` → при дубле привязка без
+  `CopyObject`, иначе серверный `CopyObject` и гарантированное удаление staging в `finally`.
+- **Порядок блокировок и удаление:** строго `file_objects (ORDER BY id) → file_blobs (ORDER BY id)`.
+  После удаления строк вызывается `markOrphanedBlobsDeletingInTx` (`NOT EXISTS` по
+  3 таблицам → `state = 'deleting'`), затем после `COMMIT` — сброс `metaCache` (с эпохой
+  `metaCacheEpoch` против `inFlight`-гонки) и fail-soft `finalizeDeletingBlobs` (`driver.remove`
+  с проверкой массива частичных ошибок S3 → `DELETE FROM file_blobs WHERE id = ANY(...) AND state = 'deleting'`).
+  Ночной `FilesTrashPurgeSweeper` дочищает зависшие `deleting` (> 5 мин, с `skipIds`) и `files/staging/*` (> 2 ч, с лимитом).
+- **Изоляция PDF/OCR-донорства и анти-оракул:** Gotenberg получает обезличенное имя `document.<ext>`,
+  донорство PDF ограничено совпадением `owner_id` (0 межпользовательских оракулов `/CreationDate`
+  и секретных проектов), OCR проверяет `isTextDenied(donor.fileId)` до 5 кандидатов с фильтром `kind`,
+  а все 6 путей админки «Хранилище» при отсутствии `correspondence.view_confidential` считают
+  CAS-метрики и отчётные `freedBytes` строго по видимому неконфиденциальному срезу.
+- **Контракт для внешнего мигратора Bitrix24 (`#682`, `D:\NodusMigration\import-to-prod.mjs`):**
+  1. Посчитать `sha256` (нижний регистр, 64 hex) и `size` файла из кэша коллектора.
+  2. `SELECT id, storage_key FROM file_blobs WHERE bucket = $bucket AND sha256 = $sha256 AND state = 'active' LIMIT 1`.
+     Если строка найдена — **пропустить заливку в SILO** и сразу создать `file_objects` + `file_versions` с `blob_id = id`, `key = storage_key`.
+  3. Если не найдена — сгенерировать `newId = randomUUID()`, залить объект в SILO по ключу
+     `files/blobs/${sha256.slice(0,2)}/${sha256.slice(2,4)}/${sha256}-${newId}` (`Content-Type: application/octet-stream`),
+     выполнить:
+     ```sql
+     INSERT INTO file_blobs (id, bucket, sha256, storage_key, size, state, created_at, updated_at)
+     VALUES ($newId, $bucket, $sha256, $storageKey, $size, 'active', NOW(), NOW())
+     ON CONFLICT (bucket, sha256) WHERE state = 'active' DO NOTHING
+     RETURNING id, storage_key;
+     ```
+     Если `RETURNING` пуст (параллельный воркер успел вставить раньше) — перечитать `id, storage_key`
+     победителя из `file_blobs WHERE bucket = $bucket AND sha256 = $sha256 AND state = 'active'`
+     и **удалить свой лишний объект** `...-${newId}` из SILO (чтобы не копить сирот).
+  4. Вставить `file_objects` и `file_versions (v1)` с `blob_id` и `key = storage_key` победителя.
 
 ## События и аудит
 

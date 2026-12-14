@@ -7,28 +7,66 @@ import { FileTextService } from '../text/file-text.service.js';
 import { FileOcrService } from './file-ocr.service.js';
 import { getFileOcrConfig } from './file-ocr.config.js';
 
-describe('Закалка OCR, FileText и FileStorage (#1264)', () => {
-  it('FileStorageProvider.remove удаляет строки БД в finally даже при падении MinIO', async () => {
-    const driver = {
-      remove: vi.fn(async () => {
-        throw new Error('MinIO timeout');
+describe('Закалка OCR, FileText и FileStorage (#1264, #1504)', () => {
+  it('FileStorageProvider.remove удаляет БД → публикует TEXT_PURGED → fail-soft чистит SILO после COMMIT', async () => {
+    const order: string[] = [];
+    const contentBlobs = {
+      finalizeDeletingBlobs: vi.fn(async () => {
+        order.push('finalizeDeletingBlobs');
+        return { deletedBlobs: 0, failed: true };
       }),
     };
-    const repository = {
-      findForRemoval: vi.fn(async () => ({ keys: ['files/f1'], ids: ['f1'] })),
-      deleteMany: vi.fn(async () => undefined),
+    const trashRepo = {
+      collectAndDeleteInTx: vi.fn(async () => {
+        order.push('collectAndDeleteInTx');
+        return {
+          deletingBlobs: [{ id: 'b1', storageKey: 'files/blobs/aa/bb/h-b1', size: 100 }],
+          legacyKeys: ['files/f1'],
+          deletedIds: ['f1'],
+          allDeletedIds: ['f1'],
+          freedBytes: 100,
+        };
+      }),
+      invalidateMetaCache: vi.fn(() => {
+        order.push('invalidateMetaCache');
+      }),
+    };
+    const txRunner = {
+      run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({ tx: 1 })),
+    };
+    const eventBus = {
+      emit: vi.fn(async () => {
+        order.push('eventBus.emit');
+      }),
     };
     const provider = new FileStorageProvider(
-      driver as never,
-      repository as never,
       {} as never,
-      {
-        bucket: 'nodus-files',
-      } as never,
+      {} as never,
+      {} as never,
+      { bucket: 'nodus-files' } as never,
+      contentBlobs as never,
+      trashRepo as never,
+      txRunner as never,
+      eventBus as never,
     );
 
-    await expect(provider.remove(['f1'])).rejects.toThrow('MinIO timeout');
-    expect(repository.deleteMany).toHaveBeenCalledWith(['f1']);
+    await expect(provider.remove(['f1'])).resolves.toBeUndefined();
+    expect(trashRepo.collectAndDeleteInTx).toHaveBeenCalledWith({ tx: 1 }, ['f1'], {
+      onlyRoots: false,
+      onlyTrashed: false,
+    });
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      { tx: 1 },
+      'file.text_purged',
+      { fileIds: ['f1'] },
+      expect.objectContaining({ actorId: null }),
+    );
+    expect(order).toEqual([
+      'collectAndDeleteInTx',
+      'eventBus.emit',
+      'invalidateMetaCache',
+      'finalizeDeletingBlobs',
+    ]);
   });
 
   it('FileTextPagesRepository.markExtractFailed создаёт запись через upsert и findExtractTotalPages сверяет версию', async () => {
@@ -104,7 +142,7 @@ describe('Закалка OCR, FileText и FileStorage (#1264)', () => {
   it('FileOcrService помечает картинку с невалидными magic bytes как skipped без постановки chunk', async () => {
     const pagesRepo = {
       lockFile: vi.fn(async () => ({ version: 1, deletedAt: null, scanStatus: 'clean' })),
-      findReadyDuplicateBySha256: vi.fn(async () => null),
+      findReadyDuplicatesBySha256: vi.fn(async () => []),
       findByFileVersion: vi.fn(async () => []),
       upsertPages: vi.fn(async () => undefined),
       saveExtractSummary: vi.fn(async () => undefined),
@@ -152,7 +190,7 @@ describe('Закалка OCR, FileText и FileStorage (#1264)', () => {
     const pngMagic = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
     const pagesRepo = {
       lockFile: vi.fn(async () => ({ version: 1, deletedAt: null, scanStatus: 'clean' })),
-      findReadyDuplicateBySha256: vi.fn(async () => null),
+      findReadyDuplicatesBySha256: vi.fn(async () => []),
       findByFileVersion: vi
         .fn()
         // 1-й прогон (готовая картинка): один вызов в persistImageTriageTx → allDone = true

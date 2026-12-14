@@ -217,4 +217,80 @@ describe('ConversationViewsLine (#102 раунд 2)', () => {
     ]);
     expect(screen.queryByText('Просмотрено:')).toBeNull();
   });
+
+  it('системные логи не перехватывают lastOwn и не вырезают читателя (#1516)', () => {
+    renderLine('group', [
+      msg({
+        id: 'm0',
+        seq: 1,
+        readBy: [{ id: 'u1', displayName: 'Анна Первая', avatarUrl: null }],
+      }),
+      msg({
+        id: 'sys-mine',
+        seq: 2,
+        kind: 'system',
+        author: { id: 'me', displayName: 'Я', avatarUrl: null },
+        readBy: [],
+      }),
+      msg({
+        id: 'sys-u1',
+        seq: 3,
+        kind: 'task_transition',
+        author: { id: 'u1', displayName: 'Анна Первая', avatarUrl: null },
+      }),
+    ]);
+    expect(screen.getByText('Просмотрено:')).toBeTruthy();
+    expect(screen.getByText('Анна Первая')).toBeTruthy();
+  });
+
+  it('direct: под чужим ответом собеседника и в «Заметках» метка скрыта (#1516)', () => {
+    const readAt = new Date().toISOString();
+    const { rerender } = renderLine('direct', [
+      msg({ id: 'm1', seq: 1, readAt }),
+      msg({
+        id: 'm2',
+        seq: 2,
+        author: { id: 'u1', displayName: 'Анна Первая', avatarUrl: null },
+      }),
+    ]);
+    expect(screen.queryByText(/Просмотрено:/)).toBeNull();
+
+    // «Заметки» с собой (membersPreview = только я, membersCount = 1) — без метки.
+    const notesConv = {
+      ...conv('direct'),
+      membersPreview: [{ id: 'me', displayName: 'Я', avatarUrl: null }],
+      membersCount: 1,
+    } as ConversationListItem;
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <ConversationViewsLine
+          conversationId="conv-1"
+          conversation={notesConv}
+          messages={[msg({ id: 'm1', seq: 1, readAt })]}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByText(/Просмотрено:/)).toBeNull();
+  });
+
+  it('беседа, переданная пропом (вне топ-50 списка), отображает «Просмотрено» (#1516)', () => {
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ConversationViewsLine
+          conversationId="conv-task"
+          conversation={{ ...conv('group'), id: 'conv-task' }}
+          messages={[
+            msg({
+              id: 'm1',
+              conversationId: 'conv-task',
+              seq: 1,
+              readBy: [{ id: 'u1', displayName: 'Анна Первая', avatarUrl: null }],
+            }),
+          ]}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText('Просмотрено:')).toBeTruthy();
+    expect(screen.getByText('Анна Первая')).toBeTruthy();
+  });
 });
