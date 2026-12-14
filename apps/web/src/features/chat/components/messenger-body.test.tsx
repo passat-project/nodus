@@ -81,14 +81,14 @@ function mount(
   );
 }
 
-describe('MessengerBody (#719)', () => {
-  it('внешнее открытие беседы задачи переключает вкладку на «Чаты задач и писем»', () => {
+describe('MessengerBody (#719, #1510)', () => {
+  it('внешнее открытие беседы задачи переключает вкладку на «Проекты»', () => {
     stageMessengerConversation(ids.conv);
     const onTabChange = vi.fn();
 
     mount(onTabChange);
 
-    expect(onTabChange).toHaveBeenCalledWith('tasks');
+    expect(onTabChange).toHaveBeenCalledWith('projects');
   });
 
   it('выбор строки списка передаёт хост-тип беседы (#1062)', () => {

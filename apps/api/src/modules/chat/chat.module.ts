@@ -77,8 +77,12 @@ import { ProjectNodeChatRepository } from './project-node-chat/project-node-chat
 import { ProjectNodeChatService } from './project-node-chat/project-node-chat.service.js';
 import { ProjectFeedRepository } from './project-space/project-feed.repository.js';
 import { ProjectSpaceController } from './project-space/project-space.controller.js';
+import { ProjectSpaceEntitiesRepository } from './project-space/project-space-entities.repository.js';
+import { ProjectSpaceEntitiesService } from './project-space/project-space-entities.service.js';
 import { ProjectSpaceRepository } from './project-space/project-space.repository.js';
 import { ProjectSpaceService } from './project-space/project-space.service.js';
+import { ProjectVaultRepository } from './project-space/project-vault.repository.js';
+import { ProjectVaultService } from './project-space/project-vault.service.js';
 import { TaskChatController } from './task-chat/task-chat.controller.js';
 import {
   TaskAssignedChatHandler,
@@ -319,8 +323,12 @@ import { ChatStorageUsageContributor } from './storage-usage.provider.js';
     ProjectNodeDeletedChatHandler,
     // Пространство проекта и ленивые чаты папок (#456).
     ProjectSpaceRepository,
+    ProjectSpaceEntitiesRepository,
     ProjectFeedRepository,
     ProjectSpaceService,
+    ProjectSpaceEntitiesService,
+    ProjectVaultRepository,
+    ProjectVaultService,
     ProjectNodeChatRepository,
     ProjectNodeChatService,
     // Чат письма (#55, Р10): беседа type=letter, состав = адресат + участники.

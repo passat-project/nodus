@@ -2,10 +2,11 @@ import { Search, X } from 'lucide-react';
 import { useState } from 'react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { CountBadge } from '@nodus/ui/components/count-badge';
 import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
 import { Input } from '@nodus/ui/components/input';
 import { cn } from '@nodus/ui/lib/utils';
+
+import { PriorityCountBadge } from '../../../shared/chat/priority-count-badge.js';
 
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
@@ -69,7 +70,14 @@ export function NotificationsCenterDialog() {
   const loading =
     mode === 'unread' ? attention.isLoading && !attention.data : history.isLoading && !history.data;
 
-  const attentionCount = summary.data?.attention ?? 0;
+  const summaryBuckets = summary.data
+    ? {
+        urgent: summary.data.urgent,
+        important: summary.data.high,
+        normal: summary.data.medium,
+        quiet: summary.data.low,
+      }
+    : undefined;
 
   return (
     <Dialog
@@ -107,9 +115,7 @@ export function NotificationsCenterDialog() {
                 <span className="text-base font-semibold text-foreground">
                   {ui.notifications.centerTitle}
                 </span>
-                {attentionCount > 0 ? (
-                  <CountBadge count={attentionCount} size="sm" tone="danger" />
-                ) : null}
+                {summaryBuckets ? <PriorityCountBadge unread={summaryBuckets} size="sm" /> : null}
               </div>
 
               <div className="order-3 w-full md:order-2 md:w-auto">

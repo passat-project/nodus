@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type {
   ConversationListItem,
   ConversationPermissions,
@@ -25,7 +25,9 @@ import {
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import {
   PROJECT_CHAT_READER,
+  PROJECT_READER,
   type ProjectChatReader,
+  type ProjectReader,
 } from '../../projects/ports/project-reader.port.js';
 import { MessageDtoMapper } from '../messages/message-dto.mapper.js';
 import type { ConversationListRow } from './conversations-list.select.js';
@@ -33,6 +35,8 @@ import type { MemberRow } from './conversations.repository.js';
 
 export interface ConversationItemContext {
   viewerId: string;
+  /** Права зрителя для проверки видимости секретных проектов (`ProjectReader.refsFor`, #1510). */
+  viewerPermissions?: readonly string[];
   /** Участники этой беседы (превью, курсоры для readAt lastMessage). */
   members: MemberRow[];
   /** Профили участников (маппер доберёт недостающее сам). */
@@ -53,6 +57,7 @@ export class ConversationItemMapper {
     @Inject(TASK_CHAT_READER) private readonly tasks: TaskChatReader,
     @Inject(LETTER_CHAT_READER) private readonly letters: LetterChatReader,
     @Inject(PROJECT_CHAT_READER) private readonly projects: ProjectChatReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
   ) {}
 
   async toItem(
@@ -90,13 +95,36 @@ export class ConversationItemMapper {
         (ref) => [ref.id, ref],
       ),
     );
-    // Ссылка на проект канала (#52 Р8): имя — read-порт проектов
-    // (членство в беседе уже гарантирует видимость — фильтр не нужен).
-    const projectRefs = new Map<string, ProjectRef>(
-      (
-        await this.projects.refs(rows.flatMap((row) => (row.project_id ? [row.project_id] : [])))
-      ).map((ref) => [ref.id, ref]),
-    );
+    // Ссылка на проект (#52 Р8, #1510): фильтруем по видимости для зрителя через `ProjectReader.refsFor`,
+    // чтобы секретные проекты не утекали в `GET/PATCH /chat/conversations*` у участников писем/задач.
+    // При отсутствии `projectReader` (изолированные тесты) — fail-closed для `task`/`letter`.
+    const allProjectIds = [
+      ...new Set(rows.flatMap((row) => (row.project_id ? [row.project_id] : []))),
+    ];
+    let projectRefs: Map<string, ProjectRef>;
+    if (allProjectIds.length === 0) {
+      projectRefs = new Map();
+    } else if (this.projectReader?.refsFor) {
+      const visible = await this.projectReader.refsFor(
+        { id: ctx.viewerId, permissions: ctx.viewerPermissions ?? [] },
+        allProjectIds,
+      );
+      projectRefs = new Map(visible.map((ref) => [ref.id, ref]));
+    } else {
+      const ownProjectIds = [
+        ...new Set(
+          rows.flatMap((row) =>
+            row.project_id && row.type !== 'task' && row.type !== 'letter' ? [row.project_id] : [],
+          ),
+        ),
+      ];
+      projectRefs = new Map(
+        (ownProjectIds.length > 0 ? await this.projects.refs(ownProjectIds) : []).map((ref) => [
+          ref.id,
+          ref,
+        ]),
+      );
+    }
     // Ссылка на письмо беседы письма (#55): номер и тема — read-порт
     // корреспонденции (у незарегистрированного номера нет, тема может пустой).
     const letterRefs = new Map<string, LetterRef>(
@@ -141,7 +169,10 @@ export class ConversationItemMapper {
             : null,
         visibility: (row.visibility as ConversationListItem['visibility']) ?? null,
         description: row.description,
-        project: row.project_id ? (projectRefs.get(row.project_id) ?? null) : null,
+        project:
+          row.project_id && (this.projectReader || (row.type !== 'task' && row.type !== 'letter'))
+            ? (projectRefs.get(row.project_id) ?? null)
+            : null,
         ...(row.node_id ? { node: nodeRefs.get(row.node_id) ?? null } : {}),
         task: row.task_id ? (taskRefs.get(row.task_id) ?? null) : null,
         letter: row.letter_id ? (letterRefs.get(row.letter_id) ?? null) : null,

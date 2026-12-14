@@ -1,4 +1,4 @@
-import { Plus, Search, X } from 'lucide-react';
+import { Search, X } from 'lucide-react';
 import {
   ui,
   type ChatUnreadSummary,
@@ -6,39 +6,29 @@ import {
   type ProjectMessengerItem,
   type UserListItem,
 } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 import { cn } from '@nodus/ui/lib/utils';
 
 import type { MessengerTabId, MessengerWorkTabId } from '../../../shared/chat/messenger-nav.js';
-import { MobileFab } from '../../../shared/ui/mobile-fab.js';
-import { openTaskCreate } from '../../../shared/tasks/task-create-store.js';
 import { ChatCreateDialog, type CreateConversationKind } from './chat-create-dialog.js';
 import { ChatCreateTrigger } from './chat-create-trigger.js';
 import { ConversationList } from './conversation-list.js';
 import { MessengerPeopleMatches } from './messenger-people-matches.js';
 import { MobileMessengerLists } from './mobile-messenger-lists.js';
 import { ProjectList } from './project-space/project-list.js';
+import { UnreadFilterToggle } from './unread-filter-toggle.js';
 
 /** Плейсхолдер строки поиска без троеточий для текущей вкладки мессенджера. */
 function searchPlaceholderFor(tab: MessengerTabId): string {
-  if (tab === 'projects') return ui.chat.projectSpace.searchProjectsPlaceholder;
-  if (tab === 'tasks') return ui.chat.projectSpace.searchTasksPlaceholder;
-  if (tab === 'letters') return ui.chat.projectSpace.searchLettersPlaceholder;
-  return ui.common.searchPlaceholder;
-}
-
-/** Текст пустого состояния для списка бесед текущей вкладки. */
-function emptyLabelFor(tab: MessengerTabId): string {
-  if (tab === 'tasks') return ui.chat.taskChatsEmpty;
-  if (tab === 'letters') return ui.chat.projectSpace.lettersChatsEmpty;
-  return ui.common.empty;
+  return tab === 'projects'
+    ? ui.chat.projectSpace.searchProjectsPlaceholder
+    : ui.common.searchPlaceholder;
 }
 
 /**
- * Левая колонка мессенджера (вынесена из `messenger-body.tsx`, I5):
- * шапка `h-14` с поиском и кнопкой `+` строго на «Чатах» и «Задачах» (В4),
- * мобильный 4-вкладочный пейджер, список проектов или список бесед.
+ * Левая колонка мессенджера (#456, #1510):
+ * шапка `h-14` с поиском, 1-клик кнопкой «Только непрочитанные» внутри инпута
+ * и кнопкой `+` на вкладке «Чаты»; мобильный 2-вкладочный пейджер (`Чаты | Проекты`).
  */
 export function MessengerSidebar({
   tab,
@@ -47,6 +37,7 @@ export function MessengerSidebar({
   unread,
   query,
   search,
+  unreadOnly,
   includeClosed,
   conversationId,
   activeProjectId,
@@ -59,6 +50,7 @@ export function MessengerSidebar({
   peopleMatches,
   createKind,
   onQueryChange,
+  onToggleUnreadOnly,
   onToggleIncludeClosed,
   onTabChange,
   onSelectConversation,
@@ -74,6 +66,7 @@ export function MessengerSidebar({
   unread?: ChatUnreadSummary;
   query: string;
   search: string;
+  unreadOnly: boolean;
   includeClosed: boolean;
   conversationId?: string;
   activeProjectId?: string;
@@ -86,6 +79,7 @@ export function MessengerSidebar({
   peopleMatches: UserListItem[];
   createKind: CreateConversationKind | null;
   onQueryChange: (value: string) => void;
+  onToggleUnreadOnly: () => void;
   onToggleIncludeClosed: () => void;
   onTabChange?: (tab: MessengerTabId) => void;
   onSelectConversation: (conversationId: string, type?: string) => void;
@@ -129,34 +123,23 @@ export function MessengerSidebar({
               onChange={(e) => onQueryChange(e.target.value)}
               placeholder={searchPlaceholderFor(tab)}
               aria-label={ui.common.search}
-              className="h-8 pr-7 pl-8 text-sm"
+              className={cn('h-8 pl-8 text-sm', query ? 'pr-24' : 'pr-[4.75rem]')}
             />
-            {query ? (
-              <button
-                type="button"
-                onClick={() => onQueryChange('')}
-                aria-label={ui.filters.reset}
-                className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
-              >
-                <X className="size-4" strokeWidth={1.75} />
-              </button>
-            ) : null}
+            <div className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5">
+              {query ? (
+                <button
+                  type="button"
+                  onClick={() => onQueryChange('')}
+                  aria-label={ui.filters.reset}
+                  className="flex size-6 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                >
+                  <X className="size-3.5" strokeWidth={1.75} />
+                </button>
+              ) : null}
+              <UnreadFilterToggle active={unreadOnly} onToggle={onToggleUnreadOnly} />
+            </div>
           </div>
-          {tab === 'chats' ? (
-            <ChatCreateTrigger onSelectKind={onCreateKindChange} />
-          ) : tab === 'tasks' ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="ml-1.5 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
-              aria-label={ui.tasks.createTask}
-              title={ui.tasks.createTask}
-              onClick={() => openTaskCreate()}
-            >
-              <Plus className="size-4" strokeWidth={1.75} />
-            </Button>
-          ) : null}
+          {tab === 'chats' ? <ChatCreateTrigger onSelectKind={onCreateKindChange} /> : null}
         </div>
       ) : null}
 
@@ -182,6 +165,7 @@ export function MessengerSidebar({
             activeProjectId={activeProjectId}
             includeClosed={includeClosed}
             searching={search.length > 0}
+            unreadOnly={unreadOnly}
             onToggleIncludeClosed={onToggleIncludeClosed}
             onSelect={onSelectProject}
           />
@@ -195,10 +179,7 @@ export function MessengerSidebar({
               isFetchingNextPage={isFetchingNextPage}
               onLoadMore={onLoadMore}
               activeId={conversationId}
-              emptyLabel={emptyLabelFor(tab)}
-              showClosedToggle={(tab === 'tasks' || tab === 'letters') && search.length === 0}
-              includeClosed={includeClosed}
-              onToggleIncludeClosed={onToggleIncludeClosed}
+              emptyLabel={unreadOnly ? ui.chat.projectSpace.unreadOnlyEmpty : ui.common.empty}
               onSelect={(conversation) =>
                 conversation.hidden
                   ? onRevealAndOpen(conversation)
@@ -209,12 +190,8 @@ export function MessengerSidebar({
         )
       ) : null}
 
-      {isMobile ? (
-        tab === 'chats' ? (
-          <ChatCreateTrigger variant="fab" onSelectKind={onCreateKindChange} />
-        ) : tab === 'tasks' ? (
-          <MobileFab label={ui.tasks.createTask} onClick={() => openTaskCreate()} />
-        ) : null
+      {isMobile && tab === 'chats' ? (
+        <ChatCreateTrigger variant="fab" onSelectKind={onCreateKindChange} />
       ) : null}
     </aside>
   );

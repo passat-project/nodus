@@ -166,12 +166,12 @@ describe('createRealtimeInvalidator (коалесцинг, раунд 3)', () =>
     const { client, invalidateQueries } = fakeQueryClient();
     const invalidator = createRealtimeInvalidator(client as never);
 
-    // Без upToSeq/unreadCount точное число неизвестно — список и сводка перечитываются префиксом, лента нет.
+    // Без upToSeq/unreadCount точное число неизвестно — точечно перечитываются списки без сноса find-or-create (#1051).
     invalidator.handle(envelope('chat.message_read', { conversationId: CONV, userId: ME }));
     flushWindows();
-    expect(invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ['chat', 'conversations'],
-    });
+    expect(invalidateQueries).toHaveBeenCalledWith(
+      expect.objectContaining({ queryKey: ['chat', 'conversations'], exact: true }),
+    );
     expect(invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ['chat', 'messages', CONV] });
 
     vi.mocked(desktopDismissPopups).mockClear();
@@ -230,7 +230,7 @@ describe('createRealtimeInvalidator (коалесцинг, раунд 3)', () =>
       JSON.stringify((c[0] as { queryKey: unknown[] }).queryKey),
     );
     expect(keys).toContain('["chat","conversations"]');
-    expect(keys).toContain('["chat","projects"]');
+    expect(keys).toContain('["chat","projects","list"]');
     expect(keys).toHaveLength(5);
     invalidator.dispose();
     vi.useRealTimers();
@@ -306,6 +306,35 @@ describe('createRealtimeInvalidator (коалесцинг, раунд 3)', () =>
     expect(keys).toContain(JSON.stringify(['tasks', 'stages']));
     expect(keys).toContain(JSON.stringify(['tasks', 'kanban']));
     expect(keys).toContain(JSON.stringify(['tasks', 'list-pages']));
+    invalidator.dispose();
+    vi.useRealTimers();
+  });
+
+  it('chat.user_state_changed для папки (byProjectNode): обновляет строку папки, дерево папок и Ленту (#1511)', () => {
+    vi.useFakeTimers();
+    const { client, invalidateQueries } = fakeQueryClient();
+    const nodeKey = ['chat', 'conversations', 'project-node', 'p-1', 'n-1'];
+    const nodeData = {
+      conversation: { id: CONV, type: 'project_node', project: { id: 'p-1' } },
+      node: { id: 'n-1' },
+    };
+    client.getQueryCache.mockReturnValue({
+      findAll: vi.fn().mockReturnValue([{ queryKey: nodeKey, state: { data: nodeData } }]),
+    } as never);
+    (client.getQueriesData as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+      (filter: { queryKey?: unknown[] }) =>
+        filter?.queryKey?.[1] === 'conversations' ? [[nodeKey, nodeData]] : [],
+    );
+    const invalidator = createRealtimeInvalidator(client as never);
+    invalidator.handle(
+      envelope('chat.user_state_changed', { userId: 'u-1', conversationId: CONV }),
+    );
+    flushWindows();
+    const keys = invalidateQueries.mock.calls.map((c) => JSON.stringify(c[0].queryKey));
+    expect(keys).toContain(JSON.stringify(nodeKey));
+    expect(keys).toContain(JSON.stringify(['chat', 'projects', 'p-1', 'feed']));
+    expect(keys).toContain(JSON.stringify(['chat', 'projects', 'p-1', 'nodes-summary']));
+    expect(keys).toContain(JSON.stringify(['chat', 'projects', 'p-1', 'space-summary']));
     invalidator.dispose();
     vi.useRealTimers();
   });

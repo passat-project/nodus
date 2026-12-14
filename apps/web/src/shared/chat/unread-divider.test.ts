@@ -4,10 +4,10 @@ import type { ChatMessage } from '@nodus/contracts';
 import { findFirstUnreadId } from './unread-divider.js';
 
 /**
- * Граница «Непрочитанные сообщения» (#845): плашка встаёт ОДИН раз на
+ * Граница «Непрочитанные сообщения» (#845, #1511): плашка встаёт ОДИН раз на
  * открытии над первым непрочитанным и живёт в ленте, пока открыт диалог
- * (модель Telegram `UnreadBar::freezed`). Живые watermark/`unreadCount` её
- * не двигают — иначе вставка/удаление строки дёргали бы ленту.
+ * (модель Telegram `UnreadBar::freezed`). Системные логи (`kind: 'system'`)
+ * не учитываются в счётчиках и границей не становятся.
  */
 
 const ME = 'me';
@@ -21,6 +21,7 @@ function message(
     id: `m-${seq}`,
     conversationId: 'conv-1',
     seq,
+    kind: 'text',
     clientMessageId: null,
     author: { id: authorId, displayName: authorId, avatarUrl: null },
     text: `сообщение ${seq}`,
@@ -77,5 +78,24 @@ describe('findFirstUnreadId', () => {
 
   it('в ленте нет ничего после знака — границы нет', () => {
     expect(findFirstUnreadId(items, 13)).toBeNull();
+  });
+
+  it('пропускает системные логи (kind=system) и ставит плашку над реальным сообщением (#1511)', () => {
+    const withSystem = [
+      message(9),
+      message(10),
+      message(11, { kind: 'system', text: 'Изменён статус задачи' }),
+      message(12, { kind: 'text', text: 'Живое сообщение' }),
+    ];
+    expect(findFirstUnreadId(withSystem, 10, ME)).toBe('m-12');
+  });
+
+  it('возвращает null, если после прочитанного знака есть только системные логи (#1511)', () => {
+    const onlySystem = [
+      message(10),
+      message(11, { kind: 'system' }),
+      message(12, { kind: 'system' }),
+    ];
+    expect(findFirstUnreadId(onlySystem, 10, ME)).toBeNull();
   });
 });

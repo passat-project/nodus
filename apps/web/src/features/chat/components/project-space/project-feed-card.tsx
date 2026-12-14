@@ -135,6 +135,14 @@ export function ProjectFeedCardView({
           >
             {card.title}
           </span>
+          {card.projectLabel ? (
+            <span
+              className="inline-flex h-5 max-w-44 shrink-0 items-center truncate rounded bg-muted px-1.5 text-[11px] leading-none font-medium text-muted-foreground"
+              title={card.projectLabel}
+            >
+              {card.projectLabel}
+            </span>
+          ) : null}
           {card.entityStatus ? (
             <span className="inline-flex h-5 shrink-0 items-center rounded bg-muted px-1.5 text-[11px] leading-none font-medium text-muted-foreground">
               {card.entityStatus}

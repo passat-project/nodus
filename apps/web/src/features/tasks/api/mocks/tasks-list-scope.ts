@@ -81,6 +81,19 @@ export function filterDemoTasksByScope(
     filtered = filtered.filter(
       (t) => t.stage.systemState !== 'closed' && t.assignee?.id === params.actorId,
     );
+  } else if (params.mode === 'my_overdue') {
+    const now = Date.now();
+    filtered = filtered.filter(
+      (t) =>
+        (t.stage.systemState === 'backlog' ||
+          t.stage.systemState === 'active' ||
+          t.stage.systemState === 'paused') &&
+        t.deadline !== null &&
+        Date.parse(t.deadline) < now &&
+        (t.assignee?.id === params.actorId ||
+          t.creator.id === params.actorId ||
+          t.participants.some((p) => p.id === params.actorId)),
+    );
   } else if (params.mode === 'all_mine' && !params.role) {
     filtered = filtered.filter(
       (t) =>

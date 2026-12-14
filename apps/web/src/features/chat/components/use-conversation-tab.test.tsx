@@ -23,21 +23,21 @@ function mount(id: string) {
   );
 }
 
-describe('useConversationTab (#1062)', () => {
-  it('F5-восстановление: тип беседы разрешился — вкладка «Чаты задач и писем»', () => {
+describe('useConversationTab (#1062, #1510)', () => {
+  it('F5-восстановление: тип беседы разрешился — вкладка «Проекты»', () => {
     h.conversation = undefined;
     const { result, rerender } = mount('c-task');
     expect(result.current[0]).toBe('chats');
 
     h.conversation = { id: 'c-task', type: 'task' };
     rerender({ conversationId: 'c-task' });
-    expect(result.current[0]).toBe('tasks');
+    expect(result.current[0]).toBe('projects');
   });
 
   it('ручной выбор не перебивается, пока беседа та же', () => {
     h.conversation = { id: 'c-task', type: 'task' };
     const { result, rerender } = mount('c-task');
-    expect(result.current[0]).toBe('tasks');
+    expect(result.current[0]).toBe('projects');
 
     act(() => result.current[1]('chats'));
     expect(result.current[0]).toBe('chats');
@@ -58,6 +58,6 @@ describe('useConversationTab (#1062)', () => {
 
     h.conversation = { id: 'c-letter', type: 'letter' };
     rerender({ conversationId: 'c-letter' });
-    expect(result.current[0]).toBe('letters');
+    expect(result.current[0]).toBe('projects');
   });
 });

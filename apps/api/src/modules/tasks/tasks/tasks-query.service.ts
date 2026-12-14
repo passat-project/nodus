@@ -142,10 +142,11 @@ export class TasksQueryService {
     const viewer = await this.viewer(user);
     const me = user.id;
     const order = this.order(q);
-    const modeWhere = taskModeWhere(viewer, me, q);
+    const now = new Date();
+    const modeWhere = taskModeWhere(viewer, me, q, now);
     if (q.role === 'decider') modeWhere.push({ id: { in: [...(viewer.deciderTaskIds ?? [])] } });
     const { rows, sortKeys } = await this.reads.list(
-      { AND: [...modeWhere, ...this.reads.feedFilters(q, me, new Date())] },
+      { AND: [...modeWhere, ...this.reads.feedFilters(q, me, now)] },
       order,
       q.limit,
       me,

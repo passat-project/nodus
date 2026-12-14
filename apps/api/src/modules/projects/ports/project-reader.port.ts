@@ -195,7 +195,7 @@ export interface ProjectReader {
   isProjectTypeActive?(typeId: string): Promise<boolean>;
 }
 
-/** Краткое состояние проекта-участия для вкладки «Проекты» мессенджера (#456). */
+/** Краткое состояние проекта-участия для вкладки «Проекты» мессенджера (#456, #1510). */
 export interface ProjectChatUserState {
   id: string;
   name: string;
@@ -205,6 +205,8 @@ export interface ProjectChatUserState {
   icon?: string;
   closed: boolean;
   hasFolders: boolean;
+  /** Число уникальных участников проекта (для панели «О проекте», #1510). */
+  membersCount?: number;
 }
 
 /**

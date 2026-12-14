@@ -17,6 +17,13 @@ const URGENT_ICON_SIZES: Record<CountBadgeSize, string> = {
   md: 'size-[18px]',
 };
 
+/** Фиксированные literal-px размеры тихой точки (`quiet`): золотая середина (не раздувается до 10px при `--ui-scale: 1.25`, #1511). */
+const QUIET_DOT_SIZES: Record<CountBadgeSize, string> = {
+  xs: 'size-[7px]',
+  sm: 'size-[8px]',
+  md: 'size-[8px]',
+};
+
 /** Проверяет, есть ли хоть одно непрочитанное сообщение в любом уровне важности. */
 export function hasAnyUnread(unread: UnreadBuckets | null | undefined): boolean {
   if (!unread) return false;
@@ -75,7 +82,8 @@ export function PriorityCountBadge({
         aria-label={ui.chat.projectSpace.quietUnreadHint}
         title={ui.chat.projectSpace.quietUnreadHint}
         className={cn(
-          'inline-block size-2 shrink-0 rounded-full bg-muted-foreground/55 dark:bg-foreground/45',
+          'inline-block shrink-0 rounded-full bg-muted-foreground/55 dark:bg-foreground/45',
+          QUIET_DOT_SIZES[size],
           className,
         )}
       />

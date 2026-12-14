@@ -16,6 +16,7 @@ import type {
   ProjectMessengerItem,
   ProjectNodeConversationResult,
   ProjectNodesSummary,
+  ProjectSpaceSummary,
   SendMessageBody,
   SendProjectNodeMessageResult,
 } from '@nodus/contracts';
@@ -70,17 +71,23 @@ export function useConversationById(id: string | null, enabled = true) {
   });
 }
 
-/** Список проектов-участий во вкладке «Проекты» мессенджера (`GET /chat/projects`). */
-export function useMessengerProjects(search?: string, includeClosed = false, enabled = true) {
+/** Список проектов-участий и «Без проекта» во вкладке «Проекты» мессенджера (`GET /chat/projects`). */
+export function useMessengerProjects(
+  search?: string,
+  includeClosed = false,
+  enabled = true,
+  unreadOnly = false,
+) {
   const chatEnabled = useModuleEnabled('chat', 'chat');
   const socketConnected = useSocketStatusStore((s) => s.connected);
   const query = search?.trim() ?? '';
   return useInfiniteQuery({
-    queryKey: chatKeys.projects(query || undefined, includeClosed),
+    queryKey: chatKeys.projects(query || undefined, includeClosed, unreadOnly),
     queryFn: ({ pageParam }) => {
       const params = new URLSearchParams();
       if (query) params.set('search', query);
       if (includeClosed) params.set('includeClosed', 'true');
+      if (unreadOnly) params.set('unreadOnly', 'true');
       if (pageParam) params.set('cursor', pageParam);
       const qs = params.toString();
       return api<Paginated<ProjectMessengerItem>>(`/chat/projects${qs ? `?${qs}` : ''}`);
@@ -88,6 +95,57 @@ export function useMessengerProjects(search?: string, includeClosed = false, ena
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
     enabled: chatEnabled && enabled,
+    refetchInterval: spacePoll(socketConnected),
+    refetchIntervalInBackground: false,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Сводка непрочитанных вкладок «Задачи»/«Письма», числа участников и `pinned`/`muted` (#1510). */
+export function useProjectSpaceSummary(projectId: string, enabled = true) {
+  const chatEnabled = useModuleEnabled('chat', 'chat');
+  const socketConnected = useSocketStatusStore((s) => s.connected);
+  return useQuery({
+    queryKey: chatKeys.projectSpaceSummary(projectId),
+    queryFn: () => api<ProjectSpaceSummary>(`/chat/projects/${projectId}/space-summary`),
+    enabled: chatEnabled && enabled && projectId.length > 0,
+    refetchInterval: spacePoll(socketConnected),
+    refetchIntervalInBackground: false,
+  });
+}
+
+/** Список задач или писем внутри проекта либо «Без проекта» (`GET /chat/projects/:id/conversations`, #1510). */
+export function useProjectSpaceConversations(
+  projectId: string,
+  kind: 'task' | 'letter',
+  opts: { search?: string; includeClosed?: boolean; unreadOnly?: boolean; enabled?: boolean } = {},
+) {
+  const chatEnabled = useModuleEnabled('chat', 'chat');
+  const socketConnected = useSocketStatusStore((s) => s.connected);
+  const query = opts.search?.trim() ?? '';
+  const includeClosed = opts.includeClosed ?? false;
+  const unreadOnly = opts.unreadOnly ?? false;
+  return useInfiniteQuery({
+    queryKey: chatKeys.projectConversations(
+      projectId,
+      kind,
+      query || undefined,
+      includeClosed,
+      unreadOnly,
+    ),
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams({ kind });
+      if (query) params.set('search', query);
+      if (includeClosed) params.set('includeClosed', 'true');
+      if (unreadOnly) params.set('unreadOnly', 'true');
+      if (pageParam) params.set('cursor', pageParam);
+      return api<Paginated<ConversationListItem>>(
+        `/chat/projects/${projectId}/conversations?${params.toString()}`,
+      );
+    },
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.nextCursor,
+    enabled: chatEnabled && (opts.enabled ?? true) && projectId.length > 0,
     refetchInterval: spacePoll(socketConnected),
     refetchIntervalInBackground: false,
     placeholderData: keepPreviousData,
@@ -164,7 +222,7 @@ export function useSendFirstNodeMessage(projectId: string, nodeId: string) {
       );
       void queryClient.invalidateQueries({ queryKey: chatKeys.projectNodesSummary(projectId) });
       void queryClient.invalidateQueries({ queryKey: chatKeys.projectFeed(projectId) });
-      void queryClient.invalidateQueries({ queryKey: [...chatKeys.all, 'projects'] });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.projectsLists() });
       invalidateConversationLists(queryClient);
     },
   });
@@ -191,7 +249,7 @@ export function useFollowConversation(projectId?: string) {
           queryKey: [...chatKeys.conversations(), 'project-node', projectId],
         });
       }
-      void queryClient.invalidateQueries({ queryKey: [...chatKeys.all, 'projects'] });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.projectsLists() });
       invalidateConversationLists(queryClient);
     },
   });
@@ -209,8 +267,12 @@ export function useJoinConversation(projectId?: string) {
       queryClient.setQueryData(chatKeys.conversation(conversation.id), conversation);
       if (projectId) {
         void queryClient.invalidateQueries({ queryKey: chatKeys.projectFeed(projectId) });
+        void queryClient.invalidateQueries({ queryKey: chatKeys.projectSpaceSummary(projectId) });
+        void queryClient.invalidateQueries({
+          queryKey: chatKeys.projectConversationsPrefix(projectId),
+        });
       }
-      void queryClient.invalidateQueries({ queryKey: [...chatKeys.all, 'projects'] });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.projectsLists() });
       invalidateConversationLists(queryClient);
     },
   });
@@ -226,9 +288,22 @@ export function usePatchMessengerProject() {
         body,
       }),
     onSuccess: (_data, vars) => {
-      void queryClient.invalidateQueries({ queryKey: [...chatKeys.all, 'projects'] });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.projectsLists() });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.projectFeed(vars.projectId) });
+      void queryClient.invalidateQueries({
+        queryKey: chatKeys.projectSpaceSummary(vars.projectId),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: chatKeys.projectConversationsPrefix(vars.projectId),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: chatKeys.projectNodesSummary(vars.projectId),
+      });
       void queryClient.invalidateQueries({ queryKey: chatKeys.byProject(vars.projectId) });
       void queryClient.invalidateQueries({ queryKey: chatKeys.byProjectChat(vars.projectId) });
+      void queryClient.invalidateQueries({
+        queryKey: [...chatKeys.conversations(), 'project-node', vars.projectId],
+      });
       invalidateConversationLists(queryClient);
     },
   });

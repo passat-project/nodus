@@ -59,8 +59,8 @@ afterEach(() => {
 
 /** #1062: средний клик в оболочке открывает новую вкладку сразу на списке
  *  своей вкладки — адрес несёт `?tab=tasks` для чата задачи. */
-describe('ConversationList — вкладка новой вкладки портала (#1062)', () => {
-  it('средний клик по чату задачи: ?tab=tasks в адресе', () => {
+describe('ConversationList — вкладка новой вкладки портала (#1062, #1510)', () => {
+  it('средний клик по чату задачи: ?tab=projects в адресе', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const wrapper = ({ children }: { children: ReactNode }) =>
       createElement(QueryClientProvider, { client }, children);
@@ -70,6 +70,6 @@ describe('ConversationList — вкладка новой вкладки порт
     );
     const row = container.querySelector('button[data-row]')!;
     fireEvent(row, new MouseEvent('auxclick', { button: 1, bubbles: true }));
-    expect(openInNewTab).toHaveBeenCalledWith('/chat/c-task?tab=tasks', { focus: false });
+    expect(openInNewTab).toHaveBeenCalledWith('/chat/c-task?tab=projects', { focus: false });
   });
 });

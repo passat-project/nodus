@@ -1,0 +1,325 @@
+import { ChevronDown, Plus, Search, X } from 'lucide-react';
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { NO_PROJECT_SPACE_ID, ui } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
+import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
+import { Input } from '@nodus/ui/components/input';
+import { cn } from '@nodus/ui/lib/utils';
+
+import {
+  isSideBySide,
+  MIN_THREAD_W,
+  THREAD_DEFAULT_W,
+  THREAD_MAX_W,
+  threadMaxW,
+  threadWidth,
+} from '../../../../shared/chat/channel-layout.js';
+import {
+  useConversationById,
+  useProjectSpaceConversations,
+} from '../../../../shared/chat/project-space-queries.js';
+import { hasOpenPopperLayer } from '../../../../shared/lib/overlay-layers.js';
+import { useDebouncedValue } from '../../../../shared/lib/use-debounced-value.js';
+import { openTaskCreate } from '../../../../shared/tasks/task-create-store.js';
+import {
+  DRAWER_WIDTH_TRANSITION,
+  usePresenceValue,
+} from '../../../../shared/ui/panel/drawer-motion.js';
+import { usePaneWidth } from '../../../../shared/ui/use-pane-width.js';
+import { useInfiniteSentinel } from '../../../../shared/views/use-infinite-sentinel.js';
+import { UnreadFilterToggle } from '../unread-filter-toggle.js';
+import { ProjectEntityDiscussionPane } from './project-entity-discussion-pane.js';
+import { ProjectEntityRow } from './project-entity-row.js';
+
+/**
+ * Вкладки «Задачи» и «Письма» внутри пространства проекта и «Без проекта» (#1510):
+ * - механика сплита 1-в-1 с вкладкой «Папки» (`ResizeObserver`, `usePaneWidth`, мобильный drill-down);
+ * - слева локальный поиск + 1-клик фильтр «Только непрочитанные» + кнопка `+` создания задачи;
+ * - справа выдвижная панель чата `ProjectEntityDiscussionPane`.
+ */
+export function ProjectEntityConversationsTab({
+  projectId,
+  kind,
+  header,
+  targetConversationId,
+  targetNonce = 0,
+}: {
+  projectId: string;
+  kind: 'task' | 'letter';
+  header?: ReactNode;
+  targetConversationId?: string | null;
+  targetNonce?: number;
+}) {
+  const isVirtual = projectId === NO_PROJECT_SPACE_ID;
+  const containerRef = useRef<HTMLDivElement>(null);
+  const paneRef = useRef<HTMLDivElement>(null);
+  const listScrollRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const [containerW, setContainerW] = useState(0);
+  const [measured, setMeasured] = useState(false);
+  const [containerMoving, setContainerMoving] = useState(false);
+  const settleTimer = useRef(0);
+
+  const [query, setQuery] = useState('');
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const [includeClosed, setIncludeClosed] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(targetConversationId ?? null);
+
+  const appliedTargetRef = useRef<string | null>(
+    targetConversationId ? `${targetConversationId}:${targetNonce}` : null,
+  );
+  useEffect(() => {
+    const key = targetConversationId ? `${targetConversationId}:${targetNonce}` : null;
+    if (!key || appliedTargetRef.current === key) return;
+    appliedTargetRef.current = key;
+    setSelectedId(targetConversationId!);
+  }, [targetConversationId, targetNonce]);
+
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onResize = () => {
+      setContainerW(el.clientWidth);
+      setMeasured(true);
+      setContainerMoving(true);
+      window.clearTimeout(settleTimer.current);
+      settleTimer.current = window.setTimeout(() => setContainerMoving(false), 150);
+    };
+    onResize();
+    const ro = new ResizeObserver(onResize);
+    ro.observe(el);
+    return () => (ro.disconnect(), window.clearTimeout(settleTimer.current));
+  }, []);
+
+  const search = useDebouncedValue(query.trim(), 250);
+  const listQuery = useProjectSpaceConversations(projectId, kind, {
+    search,
+    includeClosed,
+    unreadOnly,
+  });
+  const items = useMemo(
+    () => listQuery.data?.pages.flatMap((page) => page.items) ?? [],
+    [listQuery.data],
+  );
+  useInfiniteSentinel(listScrollRef, sentinelRef, {
+    hasNextPage: listQuery.hasNextPage,
+    isFetchingNextPage: listQuery.isFetchingNextPage,
+    onLoadMore: () => void listQuery.fetchNextPage(),
+  });
+
+  const selectedInList = useMemo(
+    () => (selectedId ? (items.find((c) => c.id === selectedId) ?? null) : null),
+    [items, selectedId],
+  );
+  const fallbackQuery = useConversationById(selectedId, Boolean(selectedId) && !selectedInList);
+  const activeConversation = selectedInList ?? fallbackQuery.data ?? null;
+
+  const maxW = containerW ? threadMaxW(containerW) : THREAD_MAX_W;
+  const { width, onDividerDown, dragging } = usePaneWidth({
+    storeKey: 'nodus-thread-w-v2',
+    defaultW: THREAD_DEFAULT_W,
+    minW: MIN_THREAD_W,
+    maxW,
+    paneRef,
+  });
+
+  const open = activeConversation !== null;
+  const side = open && isSideBySide(containerW);
+  const effW = threadWidth(width, containerW || THREAD_MAX_W);
+  const shownConv = usePresenceValue(side ? activeConversation : null);
+  const drillOpen = open && measured && !side;
+
+  useEffect(() => {
+    if (!activeConversation) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || hasOpenPopperLayer()) return;
+      const dialogs = document.querySelectorAll('[role="dialog"]');
+      if (dialogs.length > 0) {
+        const top = dialogs[dialogs.length - 1];
+        const mine = containerRef.current?.closest('[role="dialog"]') ?? null;
+        if (top !== mine) return;
+      }
+      e.preventDefault();
+      setSelectedId(null);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [activeConversation]);
+
+  const emptyTitle = unreadOnly
+    ? ui.chat.projectSpace.unreadOnlyEmpty
+    : search.length > 0
+      ? kind === 'task'
+        ? ui.chat.projectSpace.projectTasksSearchEmpty
+        : ui.chat.projectSpace.projectLettersSearchEmpty
+      : kind === 'task'
+        ? ui.chat.projectSpace.projectTasksEmpty
+        : ui.chat.projectSpace.projectLettersEmpty;
+
+  return (
+    <div ref={containerRef} className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col bg-card', drillOpen && 'hidden')}>
+        {header}
+
+        <div className="flex shrink-0 items-center gap-1.5 border-b border-border/60 px-3 py-2">
+          <div className="relative min-w-0 flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={
+                kind === 'task'
+                  ? ui.chat.projectSpace.searchTasksPlaceholder
+                  : ui.chat.projectSpace.searchLettersPlaceholder
+              }
+              aria-label={ui.common.search}
+              className={cn('h-8 pl-8 text-sm', query ? 'pr-24' : 'pr-[4.75rem]')}
+            />
+            <div className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5">
+              {query ? (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  aria-label={ui.filters.reset}
+                  className="flex size-6 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                >
+                  <X className="size-3.5" strokeWidth={1.75} />
+                </button>
+              ) : null}
+              <UnreadFilterToggle active={unreadOnly} onToggle={() => setUnreadOnly((v) => !v)} />
+            </div>
+          </div>
+          {kind === 'task' ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={ui.tasks.createTask}
+              title={ui.tasks.createTask}
+              onClick={() => openTaskCreate(isVirtual ? {} : { projectId })}
+              className="shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <Plus className="size-4" strokeWidth={1.75} />
+            </Button>
+          ) : null}
+        </div>
+
+        <div
+          ref={listScrollRef}
+          data-no-scrollbar
+          className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto py-1"
+        >
+          {listQuery.isLoading ? (
+            <div className="flex flex-col gap-1.5 p-2">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <div key={i} className="h-[72px] animate-pulse rounded-lg bg-muted/40" />
+              ))}
+            </div>
+          ) : items.length === 0 ? (
+            <div className="flex flex-1 items-center justify-center p-6">
+              <Empty>
+                <EmptyTitle>{emptyTitle}</EmptyTitle>
+              </Empty>
+            </div>
+          ) : (
+            items.map((conversation, index) => (
+              <Fragment key={conversation.id}>
+                {index > 0 ? (
+                  <div aria-hidden data-sep className="mx-4 border-t border-border/50" />
+                ) : null}
+                <ProjectEntityRow
+                  conversation={conversation}
+                  active={conversation.id === selectedId}
+                  compact={side}
+                  showProjectName={isVirtual}
+                  onSelect={(item) => setSelectedId(item.id)}
+                />
+              </Fragment>
+            ))
+          )}
+
+          {listQuery.hasNextPage ? <div ref={sentinelRef} aria-hidden className="h-px" /> : null}
+        </div>
+
+        {/* Закреплённый подвал переключения завершённых: всегда у нижнего края, не парит в воздухе (#1510). */}
+        {search.length === 0 ? (
+          <div className="shrink-0 border-t border-border/60 bg-card px-2 py-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setIncludeClosed((v) => !v)}
+              className="w-full justify-start text-muted-foreground active:translate-y-0"
+            >
+              <ChevronDown
+                className={cn('size-4 transition-transform', includeClosed && 'rotate-180')}
+                strokeWidth={1.75}
+              />
+              {includeClosed ? ui.chat.projectSpace.hideClosed : ui.chat.projectSpace.showClosed}
+            </Button>
+          </div>
+        ) : null}
+      </div>
+
+      {drillOpen && activeConversation ? (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {header}
+          <ProjectEntityDiscussionPane
+            conversation={activeConversation}
+            kind={kind}
+            drill
+            onClose={() => setSelectedId(null)}
+          />
+        </div>
+      ) : null}
+
+      <div
+        className={cn('relative w-px shrink-0 bg-border transition-opacity', !side && 'opacity-0')}
+      >
+        {side ? (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={ui.common.resizePanel}
+            title={ui.common.resizePanel}
+            onPointerDown={onDividerDown}
+            className="absolute inset-y-0 left-0 z-10 w-3 cursor-col-resize"
+          />
+        ) : null}
+      </div>
+
+      <div
+        ref={paneRef}
+        aria-hidden={!side}
+        inert={!side}
+        style={{ width: side ? effW : 0 }}
+        className={cn(
+          'relative flex h-full shrink-0 overflow-hidden',
+          !dragging && !containerMoving && DRAWER_WIDTH_TRANSITION,
+        )}
+      >
+        {measured && shownConv ? (
+          <div
+            style={{ width: dragging ? '100%' : effW }}
+            className="flex h-full shrink-0 flex-col"
+          >
+            <ProjectEntityDiscussionPane
+              conversation={shownConv}
+              kind={kind}
+              drill={false}
+              onClose={() => setSelectedId(null)}
+            />
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}

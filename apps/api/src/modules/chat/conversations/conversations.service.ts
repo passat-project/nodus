@@ -24,6 +24,10 @@ import {
 } from '../../../core/ports/user-profile.port.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { ConversationItemMapper } from './conversation-item.mapper.js';
+import {
+  executeRemoveConversationAvatar,
+  executeSetConversationAvatar,
+} from './conversation-avatar.helper.js';
 import { requireConversationAction } from './conversation-guards.js';
 import {
   executeCreateGroupConversation,
@@ -79,32 +83,28 @@ export class ConversationsService {
   ) {}
 
   list(
-    userId: string,
-    query: Omit<ListConversationsQuery, 'scope' | 'includeClosed'> &
-      Partial<Pick<ListConversationsQuery, 'scope' | 'includeClosed'>>,
+    actorOrUserId: string | { id: string; permissions: readonly string[] },
+    query: Omit<ListConversationsQuery, 'scope' | 'includeClosed' | 'unreadOnly'> &
+      Partial<Pick<ListConversationsQuery, 'scope' | 'includeClosed' | 'unreadOnly'>>,
   ): Promise<Paginated<ConversationListItem>> {
-    return executeListConversations(
-      {
-        repo: this.repo,
-        items: this.items,
-        userProfiles: this.userProfiles,
-        taskChat: this.taskChat,
-        letterChat: this.letterChat,
-      },
-      userId,
-      query,
-    );
+    const deps = {
+      repo: this.repo,
+      items: this.items,
+      userProfiles: this.userProfiles,
+      taskChat: this.taskChat,
+      letterChat: this.letterChat,
+    };
+    return executeListConversations(deps, actorOrUserId, query);
   }
 
-  /** Сводка непрочитанных по вкладкам мессенджера: точная сумма по всем
-   *  беседам (см. unreadSummaryForUser — список пагинирован). */
-  async unreadSummary(userId: string): Promise<ChatUnreadSummary> {
+  /** Сводка непрочитанных по вкладкам мессенджера: точная сумма по всем беседам. */
+  unreadSummary(userId: string): Promise<ChatUnreadSummary> {
     return this.repo.unreadSummaryForUser(userId);
   }
 
   /** Создание группы/канала: создатель owner, участники member (мок: без них). */
   async create(userId: string, body: CreateConversationBody): Promise<ConversationListItem> {
-    const conversationId = await executeCreateGroupConversation(
+    const id = await executeCreateGroupConversation(
       {
         writes: this.writes,
         txRunner: this.txRunner,
@@ -114,7 +114,7 @@ export class ConversationsService {
       userId,
       body,
     );
-    return this.getItemOrThrow(conversationId, userId);
+    return this.getItemOrThrow(id, userId);
   }
 
   /** Find-or-create direct (включая «Избранное» с собой); 404 — нет такого
@@ -150,17 +150,21 @@ export class ConversationsService {
     return { item: await this.getItemOrThrow(result.id, userId), created: result.created };
   }
 
-  /** Персональные настройки (pinned/muted/snoozed/hidden) — только член. */
+  /** Персональные настройки (pinned/muted/snoozed/hidden) — только член; эмитит WS для других вкладок (#1511). */
   async patch(
-    userId: string,
+    actorOrUserId: string | { id: string; permissions: readonly string[] },
     conversationId: string,
     patch: { pinned?: boolean; muted?: boolean; snoozed?: boolean; hidden?: boolean },
   ): Promise<ConversationListItem> {
+    const userId = typeof actorOrUserId === 'string' ? actorOrUserId : actorOrUserId.id;
     if (!(await this.repo.findMembership(conversationId, userId))) {
       throw DomainException.notFound('Conversation not found');
     }
-    await this.memberships.updateMemberSettings(conversationId, userId, patch);
-    return this.getItemOrThrow(conversationId, userId);
+    await this.txRunner.run(async (tx) => {
+      await this.memberships.updateMemberSettings(conversationId, userId, patch, tx);
+      await this.emitUserState(tx, userId, conversationId);
+    });
+    return this.getItemOrThrow(conversationId, actorOrUserId);
   }
 
   /** PUT черновика: пустой текст = удаление; revision растит сервер (LWW). */
@@ -179,61 +183,35 @@ export class ConversationsService {
   }
 
   /** Переименование (#186): право changeInfo матрицы (группы и каналы). */
-  updateInfo(
-    userId: string,
-    conversationId: string,
-    body: { title: string },
-  ): Promise<ConversationListItem> {
-    return this.mutateInfo(
-      userId,
-      conversationId,
-      (tx) => this.writes.updateTitle(conversationId, body.title, tx),
-      { title: body.title },
-    );
+  updateInfo(userId: string, conversationId: string, body: { title: string }) {
+    const apply = (tx: Parameters<Parameters<TransactionRunner['run']>[0]>[0]) =>
+      this.writes.updateTitle(conversationId, body.title, tx);
+    return this.mutateInfo(userId, conversationId, apply, { title: body.title });
   }
 
   /** Установка/смена аватара беседы (#186, #1238 F2): обработка sharp ДО tx, фиксация + outbox в tx. */
-  async setAvatar(
+  setAvatar(
     userId: string,
     conversationId: string,
     input: { name: string; size: number },
     content: Readable,
-  ): Promise<ConversationListItem> {
-    await requireConversationAction(this.repo, conversationId, userId, 'changeInfo', [
-      'group',
-      'project_channel',
-    ]);
-    const prevAvatarFileId = await this.writes.findAvatarFileId?.(conversationId);
-    const { fileId } = await this.avatars.process(
-      { ownerId: userId, name: input.name, size: input.size },
-      content,
-    );
-    const updated = await this.mutateInfo(
-      userId,
-      conversationId,
-      (tx) => this.writes.updateAvatar(conversationId, fileId, tx),
-      { avatarChanged: true, avatarAction: 'set' },
-      true,
-    );
-    if (prevAvatarFileId && prevAvatarFileId !== fileId) {
-      await this.storage?.trashAvatar?.(prevAvatarFileId, userId).catch(() => undefined);
-    }
-    return updated;
+  ) {
+    return executeSetConversationAvatar(this.avatarDeps(), userId, conversationId, input, content);
   }
 
   /** Убрать аватар беседы (заглушка из инициалов, #186, #1238 F2). */
-  async removeAvatar(userId: string, conversationId: string): Promise<ConversationListItem> {
-    const prevAvatarFileId = await this.writes.findAvatarFileId?.(conversationId);
-    const updated = await this.mutateInfo(
-      userId,
-      conversationId,
-      (tx) => this.writes.updateAvatar(conversationId, null, tx),
-      { avatarChanged: true, avatarAction: 'removed' },
-    );
-    if (prevAvatarFileId) {
-      await this.storage?.trashAvatar?.(prevAvatarFileId, userId).catch(() => undefined);
-    }
-    return updated;
+  removeAvatar(userId: string, conversationId: string) {
+    return executeRemoveConversationAvatar(this.avatarDeps(), userId, conversationId);
+  }
+
+  private avatarDeps() {
+    return {
+      repo: this.repo,
+      writes: this.writes,
+      avatars: this.avatars,
+      storage: this.storage,
+      mutateInfo: this.mutateInfo.bind(this),
+    };
   }
 
   private async mutateInfo(
@@ -264,18 +242,24 @@ export class ConversationsService {
     return this.getItemOrThrow(conversationId, actorOrUserId);
   }
 
-  /** Переключение подписки «Следить» на чат папки `project_node` (`POST /follow`, #456). */
+  /** Переключение подписки «Следить» на чат папки `project_node` (`POST /follow`, #456, #1511).
+   *  Запись `following` и outbox-событие `chat.user_state_changed` выполняются в одной транзакции (I9). */
   setFollowing(
     userId: string,
     conversationId: string,
     following: boolean,
   ): Promise<FollowConversationResult> {
-    return executeFollowToggle(
-      { conversations: this.repo, memberships: this.memberships },
-      userId,
-      conversationId,
-      following,
-    );
+    return this.txRunner.run(async (tx) => {
+      const result = await executeFollowToggle(
+        { conversations: this.repo, memberships: this.memberships },
+        userId,
+        conversationId,
+        following,
+        tx,
+      );
+      await this.emitUserState(tx, userId, conversationId);
+      return result;
+    });
   }
 
   /** Присоединение участника проекта к открытой задаче/письму из «Ленты» (`POST /join`, #456). */
@@ -300,8 +284,7 @@ export class ConversationsService {
     return this.getItemOrThrow(conversationId, actor);
   }
 
-  /** Может ли пользователь читать беседу как решающий (#433): только беседа
-   *  задачи и только если он держатель её текущего шага. */
+  /** Может ли пользователь читать беседу как решающий (#433). */
   async canReadAsDecider(conversationId: string, userId: string): Promise<boolean> {
     const taskId = await this.repo.findTaskId(conversationId);
     return taskId !== null && (await this.taskChat.isDecider(taskId, userId));
@@ -311,31 +294,44 @@ export class ConversationsService {
     conversationId: string,
     actorOrUserId: string | { id: string; permissions: readonly string[] },
   ): Promise<ConversationListItem> {
+    const deps = {
+      conversations: this.repo,
+      projects: this.projects,
+      taskChat: this.taskChat,
+      letterChat: this.letterChat,
+    };
     const { row, viewerId } = await loadReadableConversationRow(
-      {
-        conversations: this.repo,
-        projects: this.projects,
-        taskChat: this.taskChat,
-        letterChat: this.letterChat,
-      },
+      deps,
       conversationId,
       actorOrUserId,
     );
     const members = await this.repo.listMembers([conversationId]);
-    return this.items.toItem(row, { viewerId, members });
+    const viewerPermissions =
+      typeof actorOrUserId === 'string' ? undefined : actorOrUserId.permissions;
+    return this.items.toItem(row, { viewerId, viewerPermissions, members });
   }
 
-  private async emitUpdated(
+  private emitUserState(
+    tx: Parameters<Parameters<TransactionRunner['run']>[0]>[0],
+    userId: string,
+    conversationId: string,
+  ) {
+    const meta = { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId };
+    return this.eventBus.emit(tx, CHAT_EVENTS.USER_STATE_CHANGED, { userId, conversationId }, meta);
+  }
+
+  private emitUpdated(
     tx: Parameters<Parameters<TransactionRunner['run']>[0]>[0],
     conversationId: string,
     actorId: string,
     changes: { title?: string; avatarChanged?: boolean; avatarAction?: 'set' | 'removed' },
-  ): Promise<void> {
-    await this.eventBus.emit(
+  ) {
+    const meta = { actorId, aggregateType: 'conversation', aggregateId: conversationId };
+    return this.eventBus.emit(
       tx,
       CHAT_EVENTS.CONVERSATION_UPDATED,
       { conversationId, ...changes },
-      { actorId, aggregateType: 'conversation', aggregateId: conversationId },
+      meta,
     );
   }
 }

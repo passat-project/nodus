@@ -17,7 +17,6 @@ import {
 } from '../chat/conversation-list-invalidation.js';
 import { favoriteKeys } from '../chat/favorites-api.js';
 import { notifyGalleryMessageDeleted } from '../chat/media-lightbox-store.js';
-import { vaultKeys } from '../chat/vault-api.js';
 import {
   applyAttachmentPreviewEvent,
   applyLinkPreviewEvent,
@@ -37,7 +36,11 @@ import {
   dispatchDomainInvalidation,
   handleAboutMeMembership,
 } from './socket-domain-invalidation.js';
-import { dispatchChatMetaInvalidation } from './socket-invalidation-chat-meta.js';
+import {
+  dispatchChatMetaInvalidation,
+  pushProjectMessageSent,
+  pushVaultInvalidation,
+} from './socket-invalidation-chat-meta.js';
 
 /**
  * Роутер WS-событий → инвалидации (#104: сервер — единственная истина).
@@ -99,12 +102,9 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
     else batcher.push(chatKeys.pins(conversationId), 'feed');
   }
 
-  /** Точечная инвалидация витрины только для затронутой беседы (PERF-14). */
-  function pushVault(batcher: EchoAwareBatcher, conversationId: string | null): void {
-    if (!conversationId) return;
-    batcher.push(vaultKeys.counts(conversationId), 'feed');
-    batcher.push([...vaultKeys.all, 'list', conversationId], 'feed');
-  }
+  /** Точечная инвалидация витрины беседы и (опционально) агрегированной витрины проекта. */
+  const pushVault = (b: EchoAwareBatcher, cid: string | null, proj = true, fb = false) =>
+    pushVaultInvalidation(b, queryClient, cid, proj, fb);
 
   /** Одиночные строки этой беседы в кэше (карточки/личка) — живые счётчики. */
   function pushRows(
@@ -152,7 +152,13 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           const applied = applySentMessage(queryClient, payload as never);
           if (!applied) push(batcher, conversationId, 'messages');
           const msgDto = payload.message as
-            | { kind?: string; replyToId?: string | null; reply?: { author?: unknown } | null }
+            | {
+                kind?: string;
+                text?: string;
+                attachments?: unknown[];
+                replyToId?: string | null;
+                reply?: { author?: unknown } | null;
+              }
             | undefined;
           const isSystemKind = msgDto?.kind === 'system';
           const isRegularMessage =
@@ -167,26 +173,31 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           push(batcher, conversationId, 'states');
           const own = isOwnEvent(envelope.actorId ?? null);
           if (!own) pushRows(batcher, conversationId);
-          // Витрина #211 (PERF-14): инвалидируем точечно по беседе.
-          pushVault(batcher, conversationId);
+          // Витрина #211 (PERF-14): одиночную витрину обновляем точечно; проектную — только при наличии вложений/ссылок.
+          const mayTouchVault =
+            !msgDto ||
+            (Array.isArray(msgDto.attachments) && msgDto.attachments.length > 0) ||
+            (typeof msgDto.text === 'string' && /https?:\/\//i.test(msgDto.text));
+          pushVault(batcher, conversationId, mayTouchVault);
           // #1431: если корневое сообщение с DTO однозначно классифицировано и пропатчило
           // известную беседу в кэше, не устраиваем шторм GET /chat/conversations на 170 человек —
-          // для чужих обновляем только лёгкую сводку непрочитанных; для новых бесед, без DTO или
-          // при цитате с неизвестным автором (`replyToId` без `reply.author`) — полный рефетч списка.
+          // для чужих обновляем только лёгкую сводку непрочитанных; для отложенной (`snoozed`),
+          // новой беседы, без DTO или при цитате без автора — рефетч списка (#1511).
           const isAmbiguousReply = Boolean(msgDto?.replyToId && !msgDto.reply?.author);
           const isRootWithDto =
             Boolean(msgDto) &&
             !isAmbiguousReply &&
             (payload.threadRootId === null || payload.threadRootId === undefined);
-          const knownInCache =
-            conversationId !== null &&
-            cachedConversation(queryClient, conversationId) !== undefined;
+          const cached = conversationId
+            ? cachedConversation(queryClient, conversationId)
+            : undefined;
           if (conversationId) {
-            if (isRootWithDto && knownInCache) {
+            if (isRootWithDto && cached !== undefined && !(!own && cached.snoozed)) {
               if (!own) batcher.push(chatKeys.unreadSummary(), 'list');
             } else {
               batcher.push(chatKeys.conversations(), 'list');
             }
+            pushProjectMessageSent(batcher, queryClient, conversationId, cached);
           }
           // Индикатор «Новое в чате» в журнале писем (#465): при чужом сообщении
           // в беседе письма обновляем активный список (счётчик раздела не меняется).
@@ -249,8 +260,8 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
             }
           }
           push(batcher, conversationId, 'messages');
-          // Витрина #211 (PERF-14): правка меняет состав/ссылки, удаление гасит.
-          pushVault(batcher, conversationId);
+          // Витрина #211 (PERF-14): правка меняет состав/ссылки, удаление гасит (включая проектную витрину).
+          pushVault(batcher, conversationId, true, true);
           // Карточки избранного — живые ссылки на оригинал (#171): правка
           // отражается в карточке, удаление гасит её в надгробие.
           batcher.push(favoriteKeys.all, 'feed');
@@ -335,17 +346,6 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           batcher.push(chatKeys.conversations(), 'list');
           pushRows(batcher, conversationId);
           return;
-        case 'chat.project_activity': {
-          // Живая активность в неконфиденциальной ветке проекта (#456):
-          // коалесцированное обновление списка проектов, «Ленты» и сводки папок.
-          const projectId = typeof payload.projectId === 'string' ? payload.projectId : null;
-          batcher.push([...chatKeys.all, 'projects'], 'list');
-          if (projectId) {
-            batcher.push(chatKeys.projectFeed(projectId), 'list');
-            batcher.push(chatKeys.projectNodesSummary(projectId), 'list');
-          }
-          return;
-        }
         case 'chat.member_added':
           batcher.push(chatKeys.conversations(), 'list');
           if (conversationId) batcher.push(chatKeys.members(conversationId), 'feed');
@@ -370,7 +370,7 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           return;
         }
         default:
-          if (dispatchChatMetaInvalidation(batcher, envelope.type, payload)) return;
+          if (dispatchChatMetaInvalidation(batcher, queryClient, envelope.type, payload)) return;
           // Доменные события задач, писем, каталогов, реестров и процессов (I5).
           dispatchDomainInvalidation(batcher, queryClient, envelope, payload);
           return;

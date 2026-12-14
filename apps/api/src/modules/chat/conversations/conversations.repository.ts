@@ -47,6 +47,8 @@ interface ListOpts {
    *  tasks — задачи, letters — письма; all — без фильтра; direct — только личные. */
   scope?: 'all' | 'chats' | 'tasks' | 'letters' | 'direct';
   includeClosed?: boolean;
+  /** Показать только беседы с непрочитанными сообщениями (1-клик фильтр, #1510). */
+  unreadOnly?: boolean;
 }
 
 /**
@@ -101,14 +103,20 @@ export class ConversationsRepository {
     } else if (opts.scope === 'direct') {
       conditions.push(Prisma.sql`c.type = 'direct'`);
     }
-    // Автоскрытие завершённых задач/писем при 0 непрочитанных (#456, Р5).
+    // Автоскрытие завершённых задач/писем при отсутствии действенных непрочитанных
+    // (#456, #1511: тихие переходы статусов `unread_quiet` не должны удерживать закрытую задачу).
     if (
       (opts.scope === 'tasks' || opts.scope === 'letters') &&
       !opts.includeClosed &&
       opts.searchTitle === undefined
     ) {
       conditions.push(
-        Prisma.sql`(c.entity_closed = false OR (ub.unread_urgent + ub.unread_important + ub.unread_normal + ub.unread_quiet) > 0)`,
+        Prisma.sql`(c.entity_closed = false OR (ub.unread_urgent + ub.unread_important + ub.unread_normal) > 0)`,
+      );
+    }
+    if (opts.unreadOnly) {
+      conditions.push(
+        Prisma.sql`NOT cm.snoozed AND (ub.unread_urgent + ub.unread_important + ub.unread_normal + ub.unread_quiet) > 0`,
       );
     }
     // Ось сортировки = выдаваемая last_activity_at (#215: «Избранное» живёт

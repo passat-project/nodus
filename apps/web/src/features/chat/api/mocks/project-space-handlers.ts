@@ -1,7 +1,11 @@
 import {
   EMPTY_UNREAD_BUCKETS,
   ErrorCode,
+  NO_PROJECT_SPACE_ID,
+  addUnreadBuckets,
+  hasActionableUnread,
   patchProjectMessengerBodySchema,
+  totalUnreadBuckets,
   type ConversationListItem,
 } from '@nodus/contracts';
 import { http, HttpResponse } from 'msw';
@@ -198,6 +202,85 @@ export const projectSpaceHandlers = [
       );
     }
     return HttpResponse.json({ items: buildMockProjectNodesSummary(access.row.id) });
+  }),
+
+  /** Сводка непрочитанных вкладок «Задачи»/«Письма» и участников для `ProjectSpace` (#1510). */
+  http.get('/api/v1/chat/projects/:projectId/space-summary', ({ params }) => {
+    const projectId = String(params.projectId);
+    const isVirtual = projectId === NO_PROJECT_SPACE_ID;
+    if (!isVirtual && !checkProjectAccess(projectId)) {
+      return HttpResponse.json(
+        { code: ErrorCode.NOT_FOUND, message: 'Project not found' },
+        { status: 404 },
+      );
+    }
+    const matching = demoConversations.filter((c) => {
+      if (c.readOnly || c.snoozed) return false;
+      if (c.type !== 'task' && c.type !== 'letter') return false;
+      return isVirtual ? c.project === null : c.project?.id === projectId;
+    });
+    const tasksUnread = matching
+      .filter((c) => c.type === 'task')
+      .reduce((acc, c) => addUnreadBuckets(acc, c.unread), { ...EMPTY_UNREAD_BUCKETS });
+    const lettersUnread = matching
+      .filter((c) => c.type === 'letter')
+      .reduce((acc, c) => addUnreadBuckets(acc, c.unread), { ...EMPTY_UNREAD_BUCKETS });
+    const roster = isVirtual ? null : demoProjectRoster(projectId);
+    const membersCount = roster ? new Set([roster.managerId, ...roster.memberIds]).size : 0;
+    return HttpResponse.json({
+      tasksUnread,
+      lettersUnread,
+      hasLetters: matching.some((c) => c.type === 'letter'),
+      membersCount,
+      pinned: false,
+      muted: false,
+    });
+  }),
+
+  /** Список задач/писем внутри проекта либо «Без проекта» (#1510). */
+  http.get('/api/v1/chat/projects/:projectId/conversations', ({ params, request }) => {
+    const projectId = String(params.projectId);
+    const isVirtual = projectId === NO_PROJECT_SPACE_ID;
+    if (!isVirtual && !checkProjectAccess(projectId)) {
+      return HttpResponse.json(
+        { code: ErrorCode.NOT_FOUND, message: 'Project not found' },
+        { status: 404 },
+      );
+    }
+    const url = new URL(request.url);
+    const kind = url.searchParams.get('kind') === 'letter' ? 'letter' : 'task';
+    const includeClosed = url.searchParams.get('includeClosed') === 'true';
+    const unreadOnly = url.searchParams.get('unreadOnly') === 'true';
+    const items = demoConversations.filter((c) => {
+      if (c.readOnly || c.type !== kind) return false;
+      if (isVirtual ? c.project !== null : c.project?.id !== projectId) return false;
+      if (!includeClosed && c.entityClosed && !hasActionableUnread(c.unread)) return false;
+      if (unreadOnly && (c.snoozed || totalUnreadBuckets(c.unread) === 0)) return false;
+      return true;
+    });
+    return HttpResponse.json({ items, nextCursor: null });
+  }),
+
+  /** Счётчики агрегированной витрины проекта (#1510). */
+  http.get('/api/v1/chat/projects/:projectId/attachments/counts', ({ params }) => {
+    if (!checkProjectAccess(String(params.projectId))) {
+      return HttpResponse.json(
+        { code: ErrorCode.NOT_FOUND, message: 'Project not found' },
+        { status: 404 },
+      );
+    }
+    return HttpResponse.json({ image: 0, video: 0, audio: 0, document: 0, link: 0 });
+  }),
+
+  /** Агрегированная витрина вложений проекта (#1510). */
+  http.get('/api/v1/chat/projects/:projectId/attachments', ({ params }) => {
+    if (!checkProjectAccess(String(params.projectId))) {
+      return HttpResponse.json(
+        { code: ErrorCode.NOT_FOUND, message: 'Project not found' },
+        { status: 404 },
+      );
+    }
+    return HttpResponse.json({ items: [], nextCursor: null });
   }),
 
   /** Одиночная беседа по id (панель `ОБСУЖДЕНИЕ`, вкл. `readOnly`; после буквальных маршрутов). */

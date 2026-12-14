@@ -57,6 +57,8 @@ export const DOMAIN_EVENTS = [
   CHAT_EVENTS.VOICE_TRANSCRIBED,
   // Сигнал живой активности в неконфиденциальной ветке проекта (#456).
   CHAT_EVENTS.PROJECT_ACTIVITY,
+  // Синхронизация личных настроек беседы/проекта (muted/pinned/snoozed/hidden/following) между вкладками (#1511).
+  CHAT_EVENTS.USER_STATE_CHANGED,
   // Обновление обратных ссылок сущностей (#1395): инвалидация кэша без F5.
   CHAT_EVENTS.BACKLINKS_CHANGED,
   // Очистка вложений администратором хранилища (#1238): лента и витрина чата

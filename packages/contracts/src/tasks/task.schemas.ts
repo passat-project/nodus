@@ -79,6 +79,12 @@ export const taskRefSchema = z.object({
   title: z.string().min(1),
   /** Тип задачи (иконка и цвет) для отображения в списке чатов (#1407). */
   type: processTypeRefSchema.optional(),
+  /** Ответственный исполнитель задачи (для списка задач в мессенджере проекта, #1510). */
+  assignee: userRefSchema.nullable().optional(),
+  /** Срок задачи ISO (для списка задач в мессенджере проекта, #1510). */
+  dueDate: z.string().nullable().optional(),
+  /** Название текущей стадии задачи (для списка задач в мессенджере проекта, #1510). */
+  stageName: z.string().nullable().optional(),
 });
 
 export type TaskRef = z.infer<typeof taskRefSchema>;

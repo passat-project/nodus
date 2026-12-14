@@ -32,6 +32,7 @@ const PRIORITY_LABEL: Record<NotificationPriority, string> = {
 /** Скрываемые системные вкладки («Все» защищена — не предлагается). */
 const HIDABLE_SYSTEM: Array<{ id: SystemTabId; label: string }> = [
   { id: 'urgent', label: ui.notifications.pillUrgent },
+  { id: 'high', label: ui.notifications.pillHigh },
   { id: 'mentions', label: ui.notifications.pillMentions },
 ];
 

@@ -55,10 +55,16 @@ export function useTasksPages(
   const query = search?.trim() ?? '';
   const extActive = ext !== undefined && hasListExtParams(ext);
   const extKey = extActive ? JSON.stringify(ext) : undefined;
-  const isMode = scopeOrMode === 'my_actions' || scopeOrMode === 'all_mine';
+  const isMode =
+    scopeOrMode === 'my_actions' || scopeOrMode === 'all_mine' || scopeOrMode === 'my_overdue';
   const mode: TaskListMode | undefined = isMode ? scopeOrMode : undefined;
   const scope: 'mine' | 'all' =
-    scopeOrMode === 'all' || scopeOrMode === 'my_actions' || role === 'decider' ? 'all' : 'mine';
+    scopeOrMode === 'all' ||
+    scopeOrMode === 'my_actions' ||
+    scopeOrMode === 'my_overdue' ||
+    role === 'decider'
+      ? 'all'
+      : 'mine';
   return useInfiniteQuery({
     queryKey: [
       ...tasksKeys.listPages(

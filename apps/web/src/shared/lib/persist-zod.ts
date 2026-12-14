@@ -70,8 +70,8 @@ export const chatPrefsEnvelopeSchema = z.object({
   align: z.enum(['one', 'both']).catch('one'),
 });
 
-/** Вкладки-фильтры ленты уведомлений (#189): кастомные вкладки + скрытые
- *  системные. «Все» скрывать нельзя — схема принимает только urgent/mentions;
+/** Вкладки-фильтры ленты уведомлений (#189, #1511): кастомные вкладки + скрытые
+ *  системные. «Все» скрывать нельзя — схема принимает только urgent/high/mentions;
  *  сломанная вкладка отбрасывается целиком (.catch), соседние выживают. */
 export const notificationTabsEnvelopeSchema = z.object({
   custom: z
@@ -84,7 +84,7 @@ export const notificationTabsEnvelopeSchema = z.object({
       }),
     )
     .catch([]),
-  hiddenSystem: z.array(z.enum(['urgent', 'mentions'])).catch([]),
+  hiddenSystem: z.array(z.enum(['urgent', 'high', 'mentions'])).catch([]),
 });
 
 /** Черновики композера (#87): текст + сериализуемый контекст reply/edit.

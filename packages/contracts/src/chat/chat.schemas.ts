@@ -19,6 +19,8 @@ export {
   unreadBucketsSchema,
   EMPTY_UNREAD_BUCKETS,
   totalUnreadBuckets,
+  hasActionableUnread,
+  unreadPriorityRank,
   addUnreadBuckets,
   type UnreadBuckets,
 } from './unread-buckets.schemas.js';
@@ -433,12 +435,14 @@ export type CreateConversationBody = z.infer<typeof createConversationBodySchema
 
 export const listConversationsQuerySchema = cursorQuerySchema.extend({
   search: z.string().trim().min(1).max(128).optional(),
-  /** Вкладка мессенджера (#252, #456): chats — личные, группы и общие каналы;
+  /** Вкладка мессенджера (#252, #456, #1510): chats — личные, группы и общие каналы;
    *  tasks — чаты задач; letters — чаты писем; all — всё (пикеры);
    *  direct — только личные беседы (точечный поиск собеседника). */
   scope: z.enum(['all', 'chats', 'tasks', 'letters', 'direct']).default('all'),
   /** Показать завершённые сущности даже при нуле непрочитанных (#456). */
-  includeClosed: z.coerce.boolean().optional().default(false),
+  includeClosed: z.stringbool().optional().default(false),
+  /** Показать только беседы с непрочитанными сообщениями (1-клик фильтр, #1510). */
+  unreadOnly: z.stringbool().optional().default(false),
 });
 
 export type ListConversationsQuery = z.infer<typeof listConversationsQuerySchema>;
@@ -553,15 +557,4 @@ export const forwardMessagesBodySchema = z.object({
 });
 export type ForwardMessagesBody = z.infer<typeof forwardMessagesBodySchema>;
 
-export {
-  batchDeleteMessagesBodySchema,
-  threadStateSchema,
-  threadStateListSchema,
-  threadWatchResultSchema,
-  voiceListenedResultSchema,
-  type BatchDeleteMessagesBody,
-  type ThreadState,
-  type ThreadStateList,
-  type ThreadWatchResult,
-  type VoiceListenedResult,
-} from './thread-state.schemas.js';
+export * from './thread-state.schemas.js';

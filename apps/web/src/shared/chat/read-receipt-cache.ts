@@ -9,6 +9,55 @@ import type {
 } from '@nodus/contracts';
 
 import { chatKeys } from './chat-keys.js';
+import { invalidateConversationLists } from './conversation-list-invalidation.js';
+import {
+  affectedProjectSpaceIds,
+  extractSingleRow,
+  invalidateProjectSpaceDerived,
+  invalidateProjectSpaceReadFallback,
+  isProjectConversationsKey,
+} from './conversation-rows.js';
+
+/** Окно подавления повторного фолбэк-рефетча от собственного WS-эха `chat.message_read` (изолировано на `QueryClient`). */
+const RECENT_RECEIPT_MS = 3_000;
+const recentReceiptsByClient = new WeakMap<
+  QueryClient,
+  Map<string, { upToSeq: number; at: number }>
+>();
+
+function recordRecentReceipt(
+  queryClient: QueryClient,
+  conversationId: string,
+  upToSeq: number,
+): void {
+  let map = recentReceiptsByClient.get(queryClient);
+  if (!map) {
+    map = new Map();
+    recentReceiptsByClient.set(queryClient, map);
+  }
+  const now = Date.now();
+  map.set(conversationId, { upToSeq, at: now });
+  if (map.size > 64) {
+    for (const [id, entry] of map) {
+      if (now - entry.at > RECENT_RECEIPT_MS) map.delete(id);
+    }
+  }
+}
+
+function isRecentReceiptEcho(
+  queryClient: QueryClient,
+  conversationId: string,
+  upToSeq: number,
+): boolean {
+  const map = recentReceiptsByClient.get(queryClient);
+  const entry = map?.get(conversationId);
+  if (!entry) return false;
+  if (Date.now() - entry.at > RECENT_RECEIPT_MS) {
+    map?.delete(conversationId);
+    return false;
+  }
+  return entry.upToSeq >= upToSeq;
+}
 
 /**
  * Подтверждение квитанции просмотров в кэше (#1127): число непрочитанного
@@ -32,12 +81,15 @@ import { chatKeys } from './chat-keys.js';
 type Cached =
   | Paginated<ConversationListItem>
   | InfiniteData<Paginated<ConversationListItem>>
-  | ConversationListItem;
+  | ConversationListItem
+  | { conversation: ConversationListItem; node: unknown };
 
-/** Строки любой формы кэша куста: список, бесконечные вкладки, одиночная строка. */
+/** Строки любой формы кэша куста: список, бесконечные вкладки, одиночная строка и обёртка `byProjectNode`. */
 function itemsOf(data: Cached): ConversationListItem[] {
   if ('pages' in data) return data.pages.flatMap((page) => page.items);
-  return 'items' in data ? data.items : [data];
+  if ('items' in data) return data.items;
+  const single = extractSingleRow(data);
+  return single ? [single] : [];
 }
 
 function replaceItems(data: Cached, items: ConversationListItem[]): Cached {
@@ -52,7 +104,11 @@ function replaceItems(data: Cached, items: ConversationListItem[]): Cached {
       }),
     };
   }
-  return 'items' in data ? { ...data, items } : (items[0] as Cached);
+  if ('items' in data) return { ...data, items };
+  if ('conversation' in data) {
+    return items[0] ? { ...data, conversation: items[0] } : data;
+  }
+  return (items[0] as Cached) ?? data;
 }
 
 /** Число квитанции применимо: копия не опередила её ни отметкой чтения, ни сообщениями. */
@@ -89,52 +145,55 @@ function subtractBuckets(
   };
 }
 
-/** Сводка 4 вкладок и дедуплицированного `total` — точной разницей по бакетам (#456). */
+/** Сводка 2 непересекающихся вкладок (`chats` + `projects` = `total`) — точной разницей по бакетам (#456, #1510). */
 function adjustSummary(
   queryClient: QueryClient,
   before: ConversationListItem,
   after: UnreadBuckets,
+  movedForward = false,
 ): void {
-  if (before.snoozed) return;
   const prev = before.unread;
   const changed =
     prev.urgent !== after.urgent ||
     prev.important !== after.important ||
     prev.normal !== after.normal ||
     prev.quiet !== after.quiet;
-  if (!changed) return;
   const isProjectManaged =
     before.type === 'project_chat' ||
     before.type === 'project_node' ||
     (before.type === 'project_channel' && before.project != null);
   const inChats = before.type !== 'task' && before.type !== 'letter' && !isProjectManaged;
-  const inProjects = before.project != null;
-  const inTasks = before.type === 'task';
-  const inLetters = before.type === 'letter';
+  const inProjects = !inChats;
 
-  queryClient.setQueryData<ChatUnreadSummary>(chatKeys.unreadSummary(), (old) => {
-    if (!old) return old;
-    return {
-      chats: inChats ? subtractBuckets(old.chats, prev, after) : old.chats,
-      projects: inProjects ? subtractBuckets(old.projects, prev, after) : old.projects,
-      tasks: inTasks ? subtractBuckets(old.tasks, prev, after) : old.tasks,
-      letters: inLetters ? subtractBuckets(old.letters, prev, after) : old.letters,
-      total: subtractBuckets(old.total, prev, after),
-    };
-  });
-
-  if (before.project) {
-    void queryClient.invalidateQueries({ queryKey: [...chatKeys.all, 'projects'] });
-    void queryClient.invalidateQueries({ queryKey: chatKeys.projectFeed(before.project.id) });
-    void queryClient.invalidateQueries({
-      queryKey: chatKeys.projectNodesSummary(before.project.id),
+  if (changed && !before.snoozed) {
+    queryClient.setQueryData<ChatUnreadSummary>(chatKeys.unreadSummary(), (old) => {
+      if (!old) return old;
+      return {
+        chats: inChats ? subtractBuckets(old.chats, prev, after) : old.chats,
+        projects: inProjects ? subtractBuckets(old.projects, prev, after) : old.projects,
+        total: subtractBuckets(old.total, prev, after),
+      };
     });
   }
+
+  if (inProjects && (changed || movedForward)) {
+    void queryClient.invalidateQueries({ queryKey: chatKeys.projectsLists() });
+    for (const spaceId of affectedProjectSpaceIds(queryClient, before.id, before)) {
+      invalidateProjectSpaceDerived(queryClient, spaceId);
+    }
+  }
+}
+
+/** Предикат всех кэшей бесед: `chatKeys.conversations()` + списки задач/писем пространств проектов. */
+function isConversationRowCache(queryKey: readonly unknown[]): boolean {
+  const bush = chatKeys.conversations();
+  const inBush = queryKey.length >= bush.length && bush.every((seg, i) => queryKey[i] === seg);
+  return inBush || isProjectConversationsKey(queryKey);
 }
 
 /**
  * Провести подтверждение квитанции по всем копиям строки в кэше куста бесед
- * (список, вкладки, поиск, одиночные строки) и по сводке непрочитанного.
+ * (список, вкладки, поиск, одиночные строки, задачи/письма в `ProjectSpace`) и по сводке.
  * Отменённые летящие перезапросы переспрашиваются в конце.
  */
 export async function applyReadReceipt(
@@ -142,17 +201,20 @@ export async function applyReadReceipt(
   conversationId: string,
   receipt: ReadConversationResult,
 ): Promise<void> {
-  const bush = chatKeys.conversations();
-  const flying = queryClient.getQueryCache().findAll({ queryKey: bush, fetchStatus: 'fetching' });
+  recordRecentReceipt(queryClient, conversationId, receipt.upToSeq);
+  const filter = {
+    predicate: (q: { queryKey: readonly unknown[] }) => isConversationRowCache(q.queryKey),
+  };
+  const flying = queryClient.getQueryCache().findAll({ ...filter, fetchStatus: 'fetching' });
   await Promise.all(
     flying.map((query) => queryClient.cancelQueries({ queryKey: query.queryKey, exact: true })),
   );
 
   const counted = queryClient
-    .getQueriesData<Cached>({ queryKey: bush })
+    .getQueriesData<Cached>(filter)
     .flatMap(([, data]) => (data ? itemsOf(data) : []))
     .find((row) => row.id === conversationId && countsFor(row, receipt));
-  queryClient.setQueriesData<Cached>({ queryKey: bush }, (data) => {
+  queryClient.setQueriesData<Cached>(filter, (data) => {
     if (!data) return data;
     const items = itemsOf(data);
     if (!items.some((row) => row.id === conversationId)) return data;
@@ -161,8 +223,19 @@ export async function applyReadReceipt(
       items.map((row) => (row.id === conversationId ? withReceipt(row, receipt) : row)),
     );
   });
-  if (counted) adjustSummary(queryClient, counted, receipt.unread);
-  else void queryClient.invalidateQueries({ queryKey: chatKeys.unreadSummary() });
+  if (counted) {
+    adjustSummary(
+      queryClient,
+      counted,
+      receipt.unread,
+      receipt.upToSeq > (counted.myLastReadSeq ?? 0),
+    );
+  } else {
+    // Беседа не нашлась в кэше (например, открыта из «Ленты» проекта): точечно перечитываем сводку, список проектов и производные «Ленты»/папок.
+    void queryClient.invalidateQueries({ queryKey: chatKeys.unreadSummary() });
+    void queryClient.invalidateQueries({ queryKey: chatKeys.projectsLists() });
+    invalidateProjectSpaceReadFallback(queryClient, conversationId);
+  }
 
   if (flying.length > 0) {
     await Promise.all(
@@ -186,18 +259,15 @@ export function applyOwnReadEvent(
   >,
 ): boolean {
   const { conversationId, upToSeq, unreadCount, unread, lastSeq } = payload;
-  const bush = chatKeys.conversations();
   if (typeof upToSeq !== 'number') {
-    void queryClient.invalidateQueries({ queryKey: bush });
+    invalidateConversationLists(queryClient);
     return true;
   }
-  // Верхняя граница известных серверу сообщений на момент расчёта unreadCount:
-  // при частичном прочтении (upToSeq < lastSeq) остаток валиден, пока кэш не
-  // знает сообщений новее lastSeq.
   const knownSeq = lastSeq ?? upToSeq;
-  // Квитанция с другого устройства обгоняет летящий список: ответ, начатый
-  // до неё, вернул бы старый курсор/счётчик — отменяем и переспрашиваем.
-  const flying = queryClient.getQueryCache().findAll({ queryKey: bush, fetchStatus: 'fetching' });
+  const filter = {
+    predicate: (q: { queryKey: readonly unknown[] }) => isConversationRowCache(q.queryKey),
+  };
+  const flying = queryClient.getQueryCache().findAll({ ...filter, fetchStatus: 'fetching' });
   if (flying.length > 0) {
     void Promise.all(
       flying.map((query) => queryClient.cancelQueries({ queryKey: query.queryKey, exact: true })),
@@ -210,7 +280,7 @@ export function applyOwnReadEvent(
     );
   }
   const counted = queryClient
-    .getQueriesData<Cached>({ queryKey: bush })
+    .getQueriesData<Cached>(filter)
     .flatMap(([, data]) => (data ? itemsOf(data) : []))
     .find(
       (row) =>
@@ -219,7 +289,7 @@ export function applyOwnReadEvent(
         (row.lastMessage?.seq ?? 0) <= knownSeq,
     );
 
-  queryClient.setQueriesData<Cached>({ queryKey: bush }, (data) => {
+  queryClient.setQueriesData<Cached>(filter, (data) => {
     if (!data) return data;
     const items = itemsOf(data);
     if (!items.some((row) => row.id === conversationId)) return data;
@@ -240,7 +310,12 @@ export function applyOwnReadEvent(
     );
   });
 
-  if (counted && unread !== undefined) adjustSummary(queryClient, counted, unread);
-  else void queryClient.invalidateQueries({ queryKey: bush });
+  if (counted && unread !== undefined) {
+    adjustSummary(queryClient, counted, unread, upToSeq > (counted.myLastReadSeq ?? 0));
+  } else if (!isRecentReceiptEcho(queryClient, conversationId, upToSeq)) {
+    // Без сноса find-or-create ключей `by-project`/`by-task`/`by-letter` (#1051) и без дубля собственного эха.
+    invalidateConversationLists(queryClient);
+    invalidateProjectSpaceReadFallback(queryClient, conversationId);
+  }
   return true;
 }

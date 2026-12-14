@@ -37,12 +37,16 @@ export class ConversationMembersRepository {
     `);
   }
 
-  /** Гашение snoozed при своей отправке/пересылке (мок-семантика). */
-  async unsnooze(conversationId: string, userId: string, tx?: TransactionClient): Promise<void> {
+  /**
+   * Снимает «Посмотреть позже» (`snoozed`) у ВСЕХ участников беседы при новом
+   * сообщении или пересылке (контракт `chat.schemas.ts`: счётчик скрыт до нового
+   * сообщения; #1511 — раньше снимался только у отправителя).
+   */
+  async unsnooze(conversationId: string, _userId: string, tx?: TransactionClient): Promise<void> {
     const client = this.client(tx);
     await client.$executeRaw(Prisma.sql`
       UPDATE conversation_members SET snoozed = false, updated_at = now()
-      WHERE conversation_id = ${conversationId}::uuid AND user_id = ${userId}::uuid AND snoozed
+      WHERE conversation_id = ${conversationId}::uuid AND snoozed
     `);
   }
 

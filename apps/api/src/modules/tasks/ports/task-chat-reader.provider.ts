@@ -7,6 +7,10 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 import { EventBus } from '../../../core/events/event-bus.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import {
+  USER_PROFILE_READER,
+  type UserProfileReader,
+} from '../../../core/ports/user-profile.port.js';
+import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
@@ -30,6 +34,7 @@ export class TaskChatReaderProvider implements TaskChatReader {
     @Optional() private readonly eventBus?: EventBus,
     @Optional() private readonly flags?: FeatureFlagService,
     @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
+    @Optional() @Inject(USER_PROFILE_READER) private readonly userProfiles?: UserProfileReader,
   ) {}
 
   async roster(taskId: string): Promise<TaskChatRoster | null> {
@@ -52,15 +57,28 @@ export class TaskChatReaderProvider implements TaskChatReader {
     if (taskIds.length === 0) return [];
     const rows = await this.reads.findRefs(taskIds);
     const typeIds = [...new Set(rows.map((r) => r.typeId))];
-    const types =
-      this.catalog && typeIds.length > 0
-        ? new Map((await this.catalog.typeRefs(typeIds)).map((t) => [t.id, t]))
-        : new Map();
+    const assigneeIds = [...new Set(rows.map((r) => r.assigneeId).filter(Boolean))];
+    const stageIds = [...new Set(rows.map((r) => r.stageId).filter(Boolean))];
+    const [typeList, userList, stageList] = await Promise.all([
+      this.catalog && typeIds.length > 0 ? this.catalog.typeRefs(typeIds) : Promise.resolve([]),
+      this.userProfiles && assigneeIds.length > 0
+        ? this.userProfiles.findRefs(assigneeIds)
+        : Promise.resolve([]),
+      this.catalog && stageIds.length > 0
+        ? this.catalog.stagesByIds(stageIds)
+        : Promise.resolve([]),
+    ]);
+    const types = new Map(typeList.map((t) => [t.id, t]));
+    const users = new Map(userList.map((u) => [u.id, u]));
+    const stages = new Map(stageList.map((s) => [s.id, s.name]));
     return rows.map((r) => ({
       id: r.id,
       number: r.number,
       title: r.title,
       ...(types.has(r.typeId) ? { type: types.get(r.typeId) } : {}),
+      ...(r.assigneeId && users.has(r.assigneeId) ? { assignee: users.get(r.assigneeId) } : {}),
+      ...(r.deadline ? { dueDate: r.deadline.toISOString() } : {}),
+      ...(r.stageId && stages.has(r.stageId) ? { stageName: stages.get(r.stageId) } : {}),
     }));
   }
 
@@ -143,13 +161,19 @@ export class TaskChatReaderProvider implements TaskChatReader {
   async visibleTaskIdsInProject(
     actor: { id: string; permissions: readonly string[] },
     projectId: string,
+    onlyIds?: readonly string[],
   ): Promise<string[]> {
     if (!this.prisma) return [];
+    if (onlyIds !== undefined && onlyIds.length === 0) return [];
     if (this.flags && !(await this.flags.isEnabled('tasks'))) return [];
     const viewer = await this.viewers.resolve(actor);
     const rows = await this.prisma.task.findMany({
       where: {
-        AND: [visibleTasksWhere(viewer, 'all'), { projectId, deletedAt: null }],
+        AND: [
+          visibleTasksWhere(viewer, 'all'),
+          { projectId, deletedAt: null },
+          ...(onlyIds ? [{ id: { in: [...onlyIds] } }] : []),
+        ],
       },
       select: { id: true },
     });

@@ -65,11 +65,11 @@ afterEach(() => {
 });
 
 describe('ChatPage — вкладка по типу беседы (#1062)', () => {
-  it('deep-link на чат задачи без ?tab: вкладка «Чаты задач», адрес нормализован', async () => {
+  it('deep-link на чат задачи без ?tab: вкладка «Проекты», адрес нормализован (#1510)', async () => {
     h.conversation = { id: 'c-task', type: 'task' };
     mount();
 
-    expect(h.tabs.at(-1)).toBe('tasks');
+    expect(h.tabs.at(-1)).toBe('projects');
     await waitFor(() => expect(h.navigate).toHaveBeenCalledTimes(1));
     const call = h.navigate.mock.calls[0]![0] as {
       replace?: boolean;
@@ -79,7 +79,7 @@ describe('ChatPage — вкладка по типу беседы (#1062)', () =>
     // Прочие параметры (стек карточек) сохраняются.
     expect(call.search({ cards: 'messenger:c-task' })).toEqual({
       cards: 'messenger:c-task',
-      tab: 'tasks',
+      tab: 'projects',
     });
   });
 
@@ -115,7 +115,7 @@ describe('ChatPage — вкладка по типу беседы (#1062)', () =>
       call.search({ cards: 'messenger:c-next', thread: 'old', tab: 'chats', message: 'm-1' }),
     ).toEqual({
       cards: 'messenger:c-next',
-      tab: 'letters',
+      tab: 'projects',
     });
 
     act(() => h.bodyProps.onSelectConversation('c-direct', 'direct'));
@@ -156,7 +156,7 @@ describe('ChatPage — вкладка по типу беседы (#1062)', () =>
     };
     expect(call.search({ cards: 'messenger:x', tab: 'chats', message: 'm-1' })).toEqual({
       cards: 'messenger:x',
-      tab: 'letters',
+      tab: 'projects',
       thread: 'root-1',
     });
 

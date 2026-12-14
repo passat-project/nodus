@@ -77,10 +77,12 @@ export interface TaskChatReader {
     taskId: string,
   ): Promise<{ projectId: string | null; closed: boolean } | null>;
 
-  /** Видимые актору живые задачи в проекте (для общей «Ленты» проекта, I8, #456). */
+  /** Видимые актору живые задачи в проекте (для общей «Ленты» и витрины проекта, I8, #456, #1510).
+   *  Опциональный `onlyIds` сужает проверку до конкретных кандидатов (например, бесед с вложениями). */
   visibleTaskIdsInProject?(
     actor: { id: string; permissions: readonly string[] },
     projectId: string,
+    onlyIds?: readonly string[],
   ): Promise<string[]>;
 
   /** Батч метаданных задач для карточек «Ленты» проекта (#456). */

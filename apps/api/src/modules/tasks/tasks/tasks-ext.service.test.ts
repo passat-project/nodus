@@ -99,5 +99,16 @@ describe('TasksExtService и TasksExtRepository.feedFiltersSql (#438)', () => {
     } as ListTasksQuery);
     const thirdWhere = (repo.page.mock.calls[2]?.[0] as { strings: string[] }).strings.join('?');
     expect(thirdWhere).toContain('t.id IN');
+
+    // 4. mode=my_overdue → 1:1 со счётчиком counters.overdue (open + deadline < now + личная ответственность).
+    await service.list(USER, {
+      scope: 'mine',
+      mode: 'my_overdue',
+      limit: 20,
+    } as ListTasksQuery);
+    const fourthWhere = (repo.page.mock.calls[3]?.[0] as { strings: string[] }).strings.join('?');
+    expect(fourthWhere).toContain("t.system_state IN ('backlog', 'active', 'paused')");
+    expect(fourthWhere).toContain('t.deadline <');
+    expect(fourthWhere).toContain('t.creator_id =');
   });
 });

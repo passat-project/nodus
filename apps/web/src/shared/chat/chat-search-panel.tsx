@@ -36,14 +36,18 @@ const TOP_N = 8;
  */
 export function ChatSearchPanel({
   conversationId,
+  projectId,
   isFavorites,
   active,
   overFiles,
   onBack,
   onClose,
+  onJumpConversation,
   className,
 }: {
   conversationId: string;
+  /** Режим поиска по всем сообщениям проекта (лупа в шапке `ProjectSpace`, #1510). */
+  projectId?: string | null;
   /** Витрина «Избранного» (беседа с собой): поиск по записям и карточкам. */
   isFavorites: boolean;
   /** Вид активен (панель в режиме поиска): фокус строки без autoFocus. */
@@ -52,18 +56,25 @@ export function ChatSearchPanel({
   overFiles: boolean;
   onBack: () => void;
   onClose: () => void;
+  /** Переход в конкретную беседу проекта при клике по результату проектного поиска (#1510). */
+  onJumpConversation?: (
+    conversationId: string,
+    messageId: string,
+    threadRootId: string | null,
+  ) => void;
   className?: string;
 }) {
-  const [prevConversationId, setPrevConversationId] = useState(conversationId);
+  const scopeId = projectId ? `project:${projectId}` : conversationId;
+  const [prevScopeId, setPrevScopeId] = useState(scopeId);
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<NotesFilter>('all');
   const [labels, setLabels] = useState<string[]>([]);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Синхронный сброс при смене беседы: старый запрос не улетает в чужую беседу до эффекта (#1264).
-  if (prevConversationId !== conversationId) {
-    setPrevConversationId(conversationId);
+  // Синхронный сброс при смене беседы или проекта: старый запрос не улетает в чужую область (#1264).
+  if (prevScopeId !== scopeId) {
+    setPrevScopeId(scopeId);
     setQ('');
     setFilter('all');
     setLabels([]);
@@ -79,12 +90,12 @@ export function ChatSearchPanel({
       inputRef.current?.focus({ preventScroll: true });
     }, 230);
     return () => window.clearTimeout(timer);
-  }, [active, conversationId]);
+  }, [active, scopeId]);
 
   const { data: labelList } = useFavoriteLabels();
   const allLabels = labelList?.items ?? [];
 
-  const messagesQuery = useConversationMessages(conversationId);
+  const messagesQuery = useConversationMessages(projectId ? '' : conversationId);
   const messages = useMemo(
     () => (messagesQuery.data?.items ?? []).filter((m) => !m.deletedAt),
     [messagesQuery.data],
@@ -98,35 +109,35 @@ export function ChatSearchPanel({
     () => (favoritesQuery.data?.pages ?? []).flatMap((page) => page.items),
     [favoritesQuery.data],
   );
-  const needle = (prevConversationId === conversationId ? q : '').trim();
+  const needle = (prevScopeId === scopeId ? q : '').trim();
   const canSearchQuery = needle.length >= SEARCH_LIMITS.queryMin;
-  // Debounce 250 мс с привязкой к conversationId и мгновенным сбросом при очистке/закрытии (#1264):
+  // Debounce 250 мс с привязкой к scopeId и мгновенным сбросом при очистке/закрытии (#1264):
   // при быстром «очистил → ввёл новое» или смене чата старый запрос не «всплывает».
   const debouncedScoped = useDebouncedValue(
-    active && canSearchQuery ? `${conversationId}\0${needle}` : '',
+    active && canSearchQuery ? `${scopeId}\0${needle}` : '',
     250,
     { immediateWhenEmpty: true },
   );
-  const debounced = debouncedScoped.startsWith(`${conversationId}\0`)
-    ? debouncedScoped.slice(conversationId.length + 1)
+  const debounced = debouncedScoped.startsWith(`${scopeId}\0`)
+    ? debouncedScoped.slice(scopeId.length + 1)
     : '';
-  // Поиск сообщений беседы: единый контур /search + conversationId.
+  // Поиск сообщений беседы или всего проекта: единый контур /search.
   const messageSearchRequest = useMemo<SearchRequest>(
     () => ({
       q: debounced,
       mode: 'instant',
       types: ['message'],
-      conversationId,
+      ...(projectId ? { projectId } : { conversationId }),
       sort: 'newest',
       limit: SEARCH_PAGE_SIZE,
     }),
-    [debounced, conversationId],
+    [debounced, conversationId, projectId],
   );
   const messageSearch = useSearchHits(messageSearchRequest, {
     enabled:
       !isFavorites &&
       active &&
-      Boolean(conversationId) &&
+      Boolean(projectId || conversationId) &&
       canSearchQuery &&
       debounced.length >= SEARCH_LIMITS.queryMin,
   });
@@ -170,14 +181,15 @@ export function ChatSearchPanel({
     return [];
   }, [isFavorites, messages, cards, filter, labels, needle]);
 
-  // Сообщения — в порядке `newest` сервера; сниппет с маркерами подсветки и проверкой беседы.
+  // Сообщения — в порядке `newest` сервера; сниппет с маркерами подсветки и проверкой области.
   const messageResults = useMemo<SearchHit[]>(() => {
     if (isFavorites || !canSearchQuery) return [];
     return messageHits.flatMap((hit) =>
-      hit.type === 'message' && hit.meta.conversationId === conversationId
+      hit.type === 'message' && (Boolean(projectId) || hit.meta.conversationId === conversationId)
         ? [
             {
               id: hit.meta.messageId,
+              conversationId: hit.meta.conversationId,
               kind: 'message' as const,
               author: hit.meta.authorName ?? ui.chat.searchUnknownAuthor,
               snippet: hit.snippet,
@@ -189,17 +201,19 @@ export function ChatSearchPanel({
           ]
         : [],
     );
-  }, [isFavorites, canSearchQuery, messageHits, favoriteIds, conversationId]);
+  }, [isFavorites, canSearchQuery, messageHits, favoriteIds, conversationId, projectId]);
 
   const shown = isFavorites ? results : messageResults;
 
   const filtersActive = filter !== 'all' || labels.length > 0;
 
-  function jump(entry: { id: string; threadRootId: string | null }) {
-    // Классический прыжок с подсветкой: лента/витрина скроллятся к
-    // messageId, вспышка — штатная (jump-store + JumpResponder хоста).
-    // На телефоне панель поиска полноэкранная — сразу закрываем её (#1283).
-    useJumpStore.getState().request(conversationId, entry.id, entry.threadRootId);
+  function jump(entry: { id: string; conversationId?: string; threadRootId: string | null }) {
+    const targetConversationId = entry.conversationId ?? conversationId;
+    if (projectId && onJumpConversation) {
+      onJumpConversation(targetConversationId, entry.id, entry.threadRootId);
+    } else {
+      useJumpStore.getState().request(targetConversationId, entry.id, entry.threadRootId);
+    }
     if (isTouchOrMobile()) onClose();
   }
 
@@ -240,7 +254,11 @@ export function ChatSearchPanel({
             ref={inputRef}
             value={q}
             placeholder={
-              isFavorites ? ui.chat.searchPlaceholder : ui.chat.searchMessagesPlaceholder
+              isFavorites
+                ? ui.chat.searchPlaceholder
+                : projectId
+                  ? ui.chat.projectSpace.searchProjectMessagesPlaceholder
+                  : ui.chat.searchMessagesPlaceholder
             }
             aria-label={isFavorites ? ui.chat.searchMessages : ui.chat.searchMessagesPlaceholder}
             onChange={(event) => setQ(event.target.value)}

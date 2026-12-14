@@ -1,11 +1,14 @@
-import type { TaskListMode, TaskStagesQuery } from '@nodus/contracts';
+import { statesOfPhase, type TaskListMode, type TaskStagesQuery } from '@nodus/contracts';
 
 import type { Prisma } from '../../../generated/prisma/client.js';
 import { visibleTasksWhere, type Viewer } from '../access/task-visibility.js';
 
 /**
- * Условие видимости и среза режима экрана «Задачи» (#438):
+ * Условие видимости и среза режима экрана «Задачи» (#438, #1511):
  * - `my_actions`: видимые задачи ∩ держатель в `task_action_holders`;
+ * - `my_overdue`: 1:1 со счётчиком `GET /tasks/counters.overdue` (открытая просроченная
+ *   задача, где пользователь — исполнитель, постановщик, соисполнитель или держатель шага,
+ *   без наблюдателей и чужих задач);
  * - `all_mine` без узкой роли: моё участие ∪ (видимые ∩ держатель шага), чтобы
  *   согласующий (например, в «Переработке») сразу видел заявку в «Все мои»;
  * - `all` или `role=decider`: все доступные;
@@ -15,11 +18,13 @@ export function taskModeWhere(
   viewer: Viewer,
   userId: string,
   q: { mode?: TaskListMode; role?: string; scope: 'mine' | 'all' },
+  now: Date = new Date(),
 ): Prisma.TaskWhereInput[] {
   const isMyActions = q.mode === 'my_actions';
+  const isMyOverdue = q.mode === 'my_overdue';
   const includeHoldersInMine = q.mode === 'all_mine' && !q.role;
   const scope: 'mine' | 'all' =
-    isMyActions || q.mode === 'all' || q.role === 'decider'
+    isMyActions || isMyOverdue || q.mode === 'all' || q.role === 'decider'
       ? 'all'
       : q.mode === 'all_mine'
         ? 'mine'
@@ -36,17 +41,29 @@ export function taskModeWhere(
     : visibleTasksWhere(viewer, scope);
   const parts: Prisma.TaskWhereInput[] = [base];
   if (isMyActions) parts.push({ actionHolders: { some: { userId } } });
+  if (isMyOverdue) {
+    parts.push({
+      systemState: { in: statesOfPhase('open') },
+      deadline: { lt: now },
+      OR: [
+        { assigneeId: userId },
+        { creatorId: userId },
+        { participants: { some: { userId, role: 'coexecutor' } } },
+        { actionHolders: { some: { userId } } },
+      ],
+    });
+  }
   return parts;
 }
 
-/** Собирает Prisma-фильтр для счётчиков стадий экрана «Задачи» (#378, #438). */
+/** Собирает Prisma-фильтр для счётчиков стадий экрана «Задачи» (#378, #438, #1511). */
 export function taskStagesWhere(
   viewer: Viewer,
   userId: string,
   q: TaskStagesQuery,
   now: Date,
 ): Prisma.TaskWhereInput {
-  const and: Prisma.TaskWhereInput[] = taskModeWhere(viewer, userId, q);
+  const and: Prisma.TaskWhereInput[] = taskModeWhere(viewer, userId, q, now);
   if (q.role === 'decider') {
     and.push({ id: { in: [...(viewer.deciderTaskIds ?? [])] } });
   } else if (q.role === 'assignee') {

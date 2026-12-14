@@ -9,7 +9,7 @@ import { ui } from '@nodus/contracts';
  * скрыть; кастомные — переименовать/удалить. Чистые функции — unit-покрыты.
  */
 
-export const SYSTEM_TAB_IDS = ['all', 'urgent', 'mentions'] as const;
+export const SYSTEM_TAB_IDS = ['all', 'urgent', 'high', 'mentions'] as const;
 export type SystemTabId = (typeof SYSTEM_TAB_IDS)[number];
 
 /** Вкладка «Все» — единственная незакрываемая (спека #189). */
@@ -34,12 +34,14 @@ export interface FeedTab {
 const SYSTEM_MATCHERS: Record<SystemTabId, (n: Notification) => boolean> = {
   all: () => true,
   urgent: (n) => n.priority === 'urgent',
+  high: (n) => n.priority === 'high',
   mentions: (n) => n.kind === 'chat.mention',
 };
 
 const SYSTEM_LABELS: Record<SystemTabId, string> = {
   all: ui.notifications.pillAll,
   urgent: ui.notifications.pillUrgent,
+  high: ui.notifications.pillHigh,
   mentions: ui.notifications.pillMentions,
 };
 

@@ -77,14 +77,14 @@ export class ConversationsController {
   @ApiOkResponse({ standardSchema: paginatedSchema(conversationListItemSchema) })
   @ApiErrors(400, 401)
   list(
-    @GetUser() user: { id: string },
+    @GetUser() user: AuthUser,
     @Query({
       schema: listConversationsQuerySchema,
       pipes: [new ZodValidationPipe(listConversationsQuerySchema)],
     })
     query: ListConversationsQuery,
   ): Promise<Paginated<ConversationListItem>> {
-    return this.conversations.list(user.id, query);
+    return this.conversations.list(user, query);
   }
 
   /** Сводка непрочитанных для вкладок мессенджера: точная сумма по всем
@@ -192,7 +192,7 @@ export class ConversationsController {
   @ApiErrors(400, 401, 403, 404)
   @ApiIdempotencyKey()
   patch(
-    @GetUser() user: { id: string },
+    @GetUser() user: AuthUser,
     @Param('id', new ZodValidationPipe(uuidSchema)) id: string,
     @Body({
       schema: conversationUpdateBodySchema,
@@ -200,7 +200,7 @@ export class ConversationsController {
     })
     dto: ConversationUpdateBody,
   ): Promise<ConversationListItem> {
-    return this.conversations.patch(user.id, id, dto);
+    return this.conversations.patch(user, id, dto);
   }
 
   @Put(':id/draft')

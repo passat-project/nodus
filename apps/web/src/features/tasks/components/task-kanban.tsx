@@ -92,7 +92,9 @@ export function TaskKanban({
   const columns = useMemo(() => {
     if (!stagesReady || !rawStages) return [];
     return isAllTypes
-      ? buildSystemStateColumns(rawStages, { hideEmptyClosed: mode === 'my_actions' })
+      ? buildSystemStateColumns(rawStages, {
+          hideEmptyClosed: mode === 'my_actions' || mode === 'my_overdue',
+        })
       : mergeKanbanColumns(rawStages, { hideEmpty: false });
   }, [stagesReady, rawStages, isAllTypes, mode]);
   const axis = useMemo(() => mergedColumnAxis(columns), [columns]);

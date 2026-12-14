@@ -180,6 +180,7 @@ export function useTaskFilterDefs({
         type: 'select',
         options: [
           { value: 'my_actions', label: ui.tasks.presetAttention },
+          { value: 'my_overdue', label: ui.tasks.summaryOverdue },
           { value: 'all', label: ui.tasks.scopeAll },
         ],
         match: () => true,

@@ -34,18 +34,18 @@ describe('useExternalMessengerTab (#719)', () => {
     expect(onTabChange).not.toHaveBeenCalled();
 
     rerender({ current: { id: TASK, type: 'task' } });
-    expect(onTabChange).toHaveBeenCalledWith('tasks');
+    expect(onTabChange).toHaveBeenCalledWith('projects');
 
     rerender({ current: { id: TASK, type: 'task' } });
     expect(onTabChange).toHaveBeenCalledTimes(1);
   });
 
-  it('чат письма — «Письма», личный/групповой — «Чаты»', () => {
+  it('чат письма — «Проекты», личный/групповой — «Чаты» (#1510)', () => {
     const onTabChange = vi.fn();
     stageMessengerConversation(LETTER);
     const letter = renderTab(undefined, onTabChange);
     letter.rerender({ current: { id: LETTER, type: 'letter' } });
-    expect(onTabChange).toHaveBeenLastCalledWith('letters');
+    expect(onTabChange).toHaveBeenLastCalledWith('projects');
 
     stageMessengerConversation(DIRECT);
     const direct = renderTab(undefined, onTabChange);
@@ -91,6 +91,6 @@ describe('useExternalMessengerTab (#719)', () => {
 
     stageMessengerConversation(DORMANT);
     rerender({ active: { id: DORMANT, type: 'task' }, handler: onTabChange });
-    expect(onTabChange).toHaveBeenCalledWith('tasks');
+    expect(onTabChange).toHaveBeenCalledWith('projects');
   });
 });

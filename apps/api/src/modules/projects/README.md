@@ -252,9 +252,9 @@ TEXT COLLATE "C" (канон 20261016180000, ключи — `core/lib/fractional
   `nodeKindOf(projectId, nodeId)` (вид папки задачи, #665).
   Выключенный флаг — нейтрален.
 - `PROJECT_CHAT_READER` (потребитель: chat): `roster`/`canView`/`canPost`/
-  `refs`, а также расширение #456 (`userProjectStates`, `nodeInfo`, `nodeRefs`,
+  `refs`, а также расширение #456/#1510 (`userProjectStates` c `membersCount`, `nodeInfo`, `nodeRefs`,
   `projectStatus`, `lockNodeStructureForChat`) для вкладки «Проекты», общей
-  «Ленты» и ленивых чатов папок `project_node`. `roster(projectId, tx?)`
+  «Ленты», панели «О проекте» и ленивых чатов папок `project_node`. `roster(projectId, tx?)`
   принимает соединение транзакции (AUD-022, #866). Выключенный флаг — нейтрален.
 - `CHAT_NODE_READER` (живёт в изолированном `ChatNodePortsModule` без циклов DI,
   #456): `hasLiveMessages(nodeId, tx)` — используется в `ProjectStructureService.remove`

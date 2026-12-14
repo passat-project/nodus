@@ -70,7 +70,7 @@ describe('ChatProfilePane — копирование ссылки (#1062)', () =
     );
     fireEvent.click(screen.getByRole('button', { name: /Копировать ссылку/ }));
     await waitFor(() =>
-      expect(h.copy).toHaveBeenCalledWith(`${window.location.origin}/chat/c-task?tab=tasks`),
+      expect(h.copy).toHaveBeenCalledWith(`${window.location.origin}/chat/c-task?tab=projects`),
     );
   });
 });

@@ -26,4 +26,53 @@ describe('запрет хранения текста для бесед писе�
     expect(denied.has(deletedId)).toBe(true);
     expect(denied.has(missingId)).toBe(true);
   });
+
+  it('visibleLetterIdsInProject скрывает черновик исходящего письма от канцелярии вне участников (#1510)', async () => {
+    const draftId = '00000000-0000-4000-8000-000000000321';
+    const regId = '00000000-0000-4000-8000-000000000322';
+    const findMany = vi.fn().mockResolvedValue([
+      {
+        id: draftId,
+        direction: 'outgoing',
+        systemState: 'backlog',
+        registeredAt: null,
+        confidential: false,
+        createdBy: 'author-1',
+        registrarId: null,
+        addresseeId: null,
+        executorId: null,
+        resolverId: null,
+        signedById: null,
+        participants: [],
+      },
+      {
+        id: regId,
+        direction: 'incoming',
+        systemState: 'active',
+        registeredAt: new Date(),
+        confidential: false,
+        createdBy: 'author-1',
+        registrarId: 'clerk-1',
+        addresseeId: 'boss-1',
+        executorId: null,
+        resolverId: null,
+        signedById: null,
+        participants: [],
+      },
+    ]);
+    const provider = new LetterChatReaderProvider({} as never, undefined, {
+      letter: { findMany },
+    } as never);
+    const visible = await provider.visibleLetterIdsInProject(
+      { id: 'clerk-2', permissions: ['correspondence.register'] },
+      'proj-1',
+      [draftId, regId],
+    );
+    expect(visible).toEqual([regId]);
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({ systemState: true, signedById: true }),
+      }),
+    );
+  });
 });

@@ -160,15 +160,18 @@ export class ProjectFeedRepository {
             AND um.kind <> 'system'
             AND um.deleted_at IS NULL
             AND NOT um.obliterated
-            AND (um.seq > cm.last_read_seq
-                 OR (um.edited_at IS NOT NULL
-                     AND (cm.last_read_at IS NULL OR um.edited_at > cm.last_read_at)))
-            AND (um.id = m.id
-                 OR EXISTS (
-                   SELECT 1 FROM thread_participants tp
-                   WHERE tp.thread_root_id = m.id
-                     AND tp.user_id = ${userId}::uuid
-                     AND um.seq > tp.last_read_seq))
+            AND (
+              (um.id = m.id
+               AND (um.seq > cm.last_feed_read_seq
+                    OR (um.edited_at IS NOT NULL
+                        AND (cm.last_feed_read_at IS NULL OR um.edited_at > cm.last_feed_read_at))))
+              OR (um.id <> m.id
+                  AND EXISTS (
+                    SELECT 1 FROM thread_participants tp
+                    WHERE tp.thread_root_id = m.id
+                      AND tp.user_id = ${userId}::uuid
+                      AND um.seq > tp.last_read_seq))
+            )
         ) ub ON true
         WHERE c.type = 'project_channel'
           AND c.project_id = ${projectId}::uuid

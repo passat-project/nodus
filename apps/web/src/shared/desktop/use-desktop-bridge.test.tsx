@@ -51,7 +51,7 @@ describe('useDesktopBridge — попап оболочки (#1062)', () => {
 
     act(() => h.handlers!.onOpenConversation({ conversationId: 'c-task', threadRootId: 't-1' }));
 
-    const url = '/chat/c-task?tab=tasks&thread=t-1';
+    const url = '/chat/c-task?tab=projects&thread=t-1';
     expect(h.openOrFocusTab).toHaveBeenCalledWith(url, '/chat');
     expect(h.navigate).toHaveBeenCalledWith({ href: url });
   });

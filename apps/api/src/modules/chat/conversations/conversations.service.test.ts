@@ -412,10 +412,21 @@ describe('ConversationsService', () => {
 
       const item = await service.patch('me-1', 'conv-1', { pinned: true, muted: true });
 
-      expect(repo.updateMemberSettings).toHaveBeenCalledWith('conv-1', 'me-1', {
-        pinned: true,
-        muted: true,
-      });
+      expect(repo.updateMemberSettings).toHaveBeenCalledWith(
+        'conv-1',
+        'me-1',
+        {
+          pinned: true,
+          muted: true,
+        },
+        'tx-handle',
+      );
+      expect(eventBus.emit).toHaveBeenCalledWith(
+        'tx-handle',
+        CHAT_EVENTS.USER_STATE_CHANGED,
+        { userId: 'me-1', conversationId: 'conv-1' },
+        { actorId: 'me-1', aggregateType: 'conversation', aggregateId: 'conv-1' },
+      );
       expect(item).toEqual({ id: 'conv-1' });
     });
 

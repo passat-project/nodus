@@ -26,6 +26,10 @@ export const CHAT_POLL_ROUTE_REASONS: Record<string, string> = {
   'POST /chat/conversations/by-project/:projectId/nodes/:nodeId/messages': PROJECT_SPACE_MEMBERSHIP,
   'GET /chat/projects': PROJECT_SPACE_MEMBERSHIP,
   'PATCH /chat/projects/:projectId': PROJECT_SPACE_MEMBERSHIP,
+  'GET /chat/projects/:projectId/space-summary': PROJECT_SPACE_MEMBERSHIP,
+  'GET /chat/projects/:projectId/conversations': PROJECT_SPACE_MEMBERSHIP,
   'GET /chat/projects/:projectId/feed': PROJECT_SPACE_MEMBERSHIP,
   'GET /chat/projects/:projectId/nodes-summary': PROJECT_SPACE_MEMBERSHIP,
+  'GET /chat/projects/:projectId/attachments': PROJECT_SPACE_MEMBERSHIP,
+  'GET /chat/projects/:projectId/attachments/counts': PROJECT_SPACE_MEMBERSHIP,
 };

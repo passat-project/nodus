@@ -157,7 +157,7 @@ export function useConversationBlocks({
           messageIds: seg.collapsed ? undefined : seg.runs.flatMap((r) => r.items.map((m) => m.id)),
           spacingBefore: newDay ? undefined : 'series',
           node: seg.collapsed ? (
-            <MessageScrollerItem>
+            <MessageScrollerItem messageId={seg.last.id}>
               <SystemLogCollapseRow
                 count={seg.count}
                 authors={seg.authors}

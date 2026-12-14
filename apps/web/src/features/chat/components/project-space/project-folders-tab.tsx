@@ -41,6 +41,7 @@ export function ProjectFoldersTab({
   projectId,
   header,
   targetNodeId,
+  targetNonce = 0,
   onActiveConversationChange,
   onActiveNodeChange,
 }: {
@@ -49,6 +50,8 @@ export function ProjectFoldersTab({
   header?: ReactNode;
   /** Целевая папка внешней навигации (прыжок из поиска/обратных ссылок, Р11 #1395). */
   targetNodeId?: string | null;
+  /** Монотонный счётчик локальных прыжков для повторного открытия той же папки (#1510). */
+  targetNonce?: number;
   onActiveConversationChange?: (conversation: ConversationListItem | null) => void;
   /** Колбэк активного идентификатора папки (работает и для пустой папки без `conversationId`). */
   onActiveNodeChange?: (nodeId: string | null) => void;
@@ -92,13 +95,17 @@ export function ProjectFoldersTab({
   const summaryQuery = useProjectNodesSummary(projectId);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(targetNodeId ?? null);
 
-  // Внешняя навигация в конкретную папку (Р11 #1395): синхронизируем только при смене `targetNodeId`.
-  const appliedTargetNodeRef = useRef<string | null>(targetNodeId ?? null);
+  // Внешняя и локальная навигация в конкретную папку (Р11 #1395, #1510): повторный прыжок с новым nonce открывает панель снова.
+  const appliedTargetNodeRef = useRef<string | null>(
+    targetNodeId ? `${targetNodeId}:${targetNonce}` : null,
+  );
   useEffect(() => {
-    if (!targetNodeId || appliedTargetNodeRef.current === targetNodeId) return;
-    appliedTargetNodeRef.current = targetNodeId;
+    if (!targetNodeId) return;
+    const key = `${targetNodeId}:${targetNonce}`;
+    if (appliedTargetNodeRef.current === key) return;
+    appliedTargetNodeRef.current = key;
     setSelectedNodeId(targetNodeId);
-  }, [targetNodeId]);
+  }, [targetNodeId, targetNonce]);
 
   const summaryByNodeId = useMemo(
     () => new Map((summaryQuery.data?.items ?? []).map((item) => [item.nodeId, item])),

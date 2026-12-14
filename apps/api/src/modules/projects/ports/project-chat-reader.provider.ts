@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { ProjectNodeChatRef, ProjectRef } from '@nodus/contracts';
 
+import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
@@ -69,7 +70,7 @@ export class ProjectChatReaderProvider implements ProjectChatReader {
     if (!(await this.enabled())) return [];
     const ids = await this.projects.participantProjectIds(userId);
     if (ids.length === 0) return [];
-    const [rows, refs, folderCounts] = await Promise.all([
+    const [rows, refs, folderCounts, memberCounts] = await Promise.all([
       this.prisma.project.findMany({
         where: { id: { in: ids } },
         select: {
@@ -88,11 +89,19 @@ export class ProjectChatReaderProvider implements ProjectChatReader {
         where: { projectId: { in: ids } },
         _count: { _all: true },
       }),
+      // Считаем уникальных участников на стороне PostgreSQL, не выгружая пары (project_id, user_id) в Node.js.
+      this.prisma.$queryRaw<{ project_id: string; cnt: number }[]>(Prisma.sql`
+        SELECT project_id, COUNT(DISTINCT user_id)::int AS cnt
+        FROM project_participants
+        WHERE project_id = ANY(${ids}::uuid[])
+        GROUP BY project_id
+      `),
     ]);
     const refMap = new Map(refs.map((r) => [r.id, r]));
     const withFolders = new Set(
       folderCounts.filter((c) => c._count._all > 0).map((c) => c.projectId),
     );
+    const membersCountByProject = new Map(memberCounts.map((row) => [row.project_id, row.cnt]));
     return rows.map((row) => ({
       id: row.id,
       name: row.name,
@@ -101,6 +110,7 @@ export class ProjectChatReaderProvider implements ProjectChatReader {
       icon: row.type.icon,
       closed: isProjectClosed(row),
       hasFolders: withFolders.has(row.id),
+      membersCount: membersCountByProject.get(row.id) ?? 0,
     }));
   }
 

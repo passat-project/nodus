@@ -84,7 +84,8 @@ export class TasksQueryRepository {
       and.push({
         OR: [
           { title: { contains: needle, mode: 'insensitive' } },
-          ...(Number.isSafeInteger(n) && n > 0 ? [{ number: n }] : []),
+          // Верхняя граница INT4 (PostgreSQL integer) предотвращает 500 при поиске длинных чисел (УНП/телефон).
+          ...(Number.isSafeInteger(n) && n > 0 && n <= 2_147_483_647 ? [{ number: n }] : []),
         ],
       });
     }
@@ -258,7 +259,15 @@ export class TasksQueryRepository {
   findRefs(taskIds: string[]) {
     return this.prisma.task.findMany({
       where: { id: { in: taskIds } },
-      select: { id: true, number: true, title: true, typeId: true },
+      select: {
+        id: true,
+        number: true,
+        title: true,
+        typeId: true,
+        assigneeId: true,
+        deadline: true,
+        stageId: true,
+      },
     });
   }
 
@@ -273,7 +282,8 @@ export class TasksQueryRepository {
         deletedAt: null,
         OR: [
           { title: { contains: needle, mode: 'insensitive' } },
-          ...(Number.isSafeInteger(n) && n > 0 ? [{ number: n }] : []),
+          // Верхняя граница INT4 (PostgreSQL integer) предотвращает 500 при поиске длинных чисел (УНП/телефон).
+          ...(Number.isSafeInteger(n) && n > 0 && n <= 2_147_483_647 ? [{ number: n }] : []),
         ],
       },
       orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],

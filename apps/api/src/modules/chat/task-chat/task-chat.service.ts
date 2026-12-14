@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { CHAT_EVENTS } from '@nodus/contracts';
 
 import {
@@ -7,6 +7,10 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import {
+  PROJECT_CHAT_READER,
+  type ProjectChatReader,
+} from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { TaskChatRepository } from './task-chat.repository.js';
 
@@ -25,6 +29,7 @@ export class TaskChatService {
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
     @Inject(TASK_CHAT_READER) private readonly tasks: TaskChatReader,
+    @Optional() @Inject(PROJECT_CHAT_READER) private readonly projects?: ProjectChatReader,
   ) {}
 
   /** Привести беседу задачи к составу задачи; null — задачи нет (удалена):
@@ -70,9 +75,13 @@ export class TaskChatService {
         await this.removeMembers(tx, id, current, actorId);
         return null;
       }
-      const entityChanged = entity
+      const syncRes = entity
         ? await this.repo.syncEntityState(tx, id, entity.projectId, entity.closed)
-        : false;
+        : null;
+      const entityChanged =
+        typeof syncRes === 'boolean' ? syncRes : Boolean(syncRes && syncRes.changed);
+      const previousProjectId =
+        syncRes && typeof syncRes === 'object' ? syncRes.previousProjectId : null;
       const currentSet = new Set(current);
       const desired = new Set(roster.members.map((m) => m.userId));
       const added = await this.repo.addMembers(
@@ -118,6 +127,16 @@ export class TaskChatService {
           { conversationId: id, taskChanged: true },
           meta,
         );
+        if (entity && previousProjectId !== entity.projectId) {
+          await this.emitTransferProjectActivity(
+            tx,
+            id,
+            previousProjectId,
+            entity.projectId,
+            [...desired],
+            actorId,
+          );
+        }
       }
       await this.removeMembers(
         tx,
@@ -129,20 +148,24 @@ export class TaskChatService {
     });
   }
 
-  /** Обновляет `project_id` и `entity_closed` существующей беседы задачи без пересинхронизации ролей (#456). */
+  /** Обновляет `project_id` и `entity_closed` существующей беседы задачи без пересинхронизации ролей (#456, #1510). */
   async syncEntityState(taskId: string, actorId: string | null): Promise<void> {
     const entity = this.tasks.projectIdAndClosed
       ? await this.tasks.projectIdAndClosed(taskId)
       : null;
+    const nextProjectId = entity?.projectId ?? null;
     await this.txRunner.run(async (tx) => {
       const id = await this.repo.find(tx, taskId);
       if (!id) return;
-      const changed = await this.repo.syncEntityState(
+      const syncResult = await this.repo.syncEntityState(
         tx,
         id,
-        entity?.projectId ?? null,
+        nextProjectId,
         entity ? entity.closed : true,
       );
+      const changed = typeof syncResult === 'boolean' ? syncResult : syncResult.changed;
+      const previousProjectId =
+        typeof syncResult === 'boolean' ? null : syncResult.previousProjectId;
       if (changed) {
         await this.eventBus.emit(
           tx,
@@ -150,8 +173,48 @@ export class TaskChatService {
           { conversationId: id, taskChanged: true },
           { actorId, aggregateType: 'conversation', aggregateId: id },
         );
+        // При переносе задачи между проектами уведомляем только пересечение участников беседы и проекта (fail-closed для секретных проектов).
+        if (previousProjectId !== nextProjectId) {
+          const members = await this.repo.members(tx, id);
+          await this.emitTransferProjectActivity(
+            tx,
+            id,
+            previousProjectId,
+            nextProjectId,
+            members,
+            actorId,
+          );
+        }
       }
     });
+  }
+
+  /** Шлёт `chat.project_activity` затронутым проектам при переносе задачи, фильтруя аудиторию ростером проекта (без утечки секретных проектов). */
+  private async emitTransferProjectActivity(
+    tx: TransactionClient,
+    conversationId: string,
+    previousProjectId: string | null,
+    nextProjectId: string | null,
+    members: readonly string[],
+    actorId: string | null,
+  ): Promise<void> {
+    if (!this.projects || members.length === 0) return;
+    const affected = [previousProjectId, nextProjectId].filter(
+      (pid): pid is string => pid !== null,
+    );
+    for (const pid of affected) {
+      const roster = await this.projects.roster(pid, tx);
+      if (!roster) continue;
+      const projectMembers = new Set([roster.managerId, ...roster.memberIds]);
+      const audience = members.filter((uid) => projectMembers.has(uid));
+      if (audience.length === 0) continue;
+      await this.eventBus.emit(
+        tx,
+        CHAT_EVENTS.PROJECT_ACTIVITY,
+        { projectId: pid, conversationId, audience },
+        { actorId, aggregateType: 'project', aggregateId: pid },
+      );
+    }
   }
 
   private async removeMembers(

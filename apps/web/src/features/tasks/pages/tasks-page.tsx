@@ -139,15 +139,18 @@ function TasksSection({
         filterRole === 'observer'
       ? filterRole
       : undefined;
-  // Серверный охват «Все доступные» (#438) и «Требует внимания» (#1416).
+  // Серверный охват «Все доступные» (#438), «Требует внимания» (#1416) и «Просрочено» 1:1 со счётчиком (#1511).
   const allAvailableActive = toolbar.filters.scope === 'all';
   const attentionActive = toolbar.filters.scope === 'my_actions';
+  const overdueActive = toolbar.filters.scope === 'my_overdue';
   const deciderActive = toolbar.filters.role === 'decider';
   const effectiveMode: TaskListMode = allAvailableActive
     ? 'all'
     : attentionActive
       ? 'my_actions'
-      : mode;
+      : overdueActive
+        ? 'my_overdue'
+        : mode;
   const { data: taskCounters } = useTaskCounters();
   const filterTypeId =
     typeof toolbar.filters.type === 'string' && toolbar.filters.type.length > 0
@@ -178,9 +181,11 @@ function TasksSection({
     };
   }, [allTypeStages]);
 
-  /** Переключение личного режима сбрасывает фильтр-чип «Все доступные» / «Требует внимания». */
+  /** Переключение личного режима сбрасывает фильтр-чип «Все доступные» / «Требует внимания» / «Просрочено». */
   const handleChangeMode = (next: TaskListMode) => {
-    if (allAvailableActive || attentionActive) toolbar.setFilter('scope', undefined);
+    if (allAvailableActive || attentionActive || overdueActive) {
+      toolbar.setFilter('scope', undefined);
+    }
     onChangeMode(next);
   };
   // Серверный поиск (#956): журнал и колонки пагинированы — клиентский
@@ -216,7 +221,6 @@ function TasksSection({
     () => ({ ...ext.params, filter: split.predicates }),
     [ext.params, split.predicates],
   );
-  const overdueActive = toolbar.filters.overdue === 'yes';
 
   // Сохранённые виды журнала (#435): личные, применение — как пресет (фильтры
   // в панель, сортировка/группировка/итоги/колонки — в свои механики).
@@ -291,8 +295,8 @@ function TasksSection({
       ? { field: ext.sort[0].field, dir: ext.sort[0].dir }
       : null;
 
-  // Взаимоисключающие быстрые переключатели в шапке (#1416, модель Битрикс24):
-  // «Требует внимания» (`my_actions`) и «Просрочено» (`overdue`).
+  // Взаимоисключающие быстрые переключатели в шапке (#1416, #1511, модель Битрикс24):
+  // «Требует внимания» (`my_actions`) и «Просрочено» (`my_overdue`, строго 1:1 со счётчиком).
   const toggleAttention = () => {
     if (attentionActive) {
       toolbar.setFilter('scope', undefined);
@@ -304,10 +308,12 @@ function TasksSection({
   };
   const toggleOverdue = () => {
     if (overdueActive) {
-      toolbar.setFilter('overdue', undefined);
+      toolbar.setFilter('scope', undefined);
     } else {
-      const next: FilterState = { ...toolbar.filters, overdue: 'yes' };
-      if (next.scope === 'my_actions') delete next.scope;
+      const next: FilterState = { ...toolbar.filters, scope: 'my_overdue' };
+      delete next.overdue;
+      delete next.role;
+      onChangeRole(undefined);
       toolbar.setFilters(next);
     }
   };

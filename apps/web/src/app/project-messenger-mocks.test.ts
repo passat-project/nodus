@@ -45,12 +45,8 @@ describe('MSW-паритет пространства проекта в месс
 
     const summaryRaw = await (await fetch(`${API}/chat/conversations/unread-summary`)).json();
     const summary = chatUnreadSummarySchema.parse(summaryRaw);
-    const sumImportant =
-      summary.chats.important +
-      summary.projects.important +
-      summary.tasks.important +
-      summary.letters.important;
-    expect(summary.total.important).toBeLessThanOrEqual(sumImportant);
+    const sumImportant = summary.chats.important + summary.projects.important;
+    expect(summary.total.important).toBe(sumImportant);
     expect(summary.projects.urgent).toBeGreaterThanOrEqual(1);
   });
 

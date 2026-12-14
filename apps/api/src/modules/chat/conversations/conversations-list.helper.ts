@@ -42,10 +42,13 @@ export interface ListConversationsDeps {
 /** Выполняет поиск, пагинацию и гидратацию страницы списка бесед пользователя. */
 export async function executeListConversations(
   deps: ListConversationsDeps,
-  userId: string,
-  query: Omit<ListConversationsQuery, 'scope' | 'includeClosed'> &
-    Partial<Pick<ListConversationsQuery, 'scope' | 'includeClosed'>>,
+  actorOrUserId: string | { id: string; permissions: readonly string[] },
+  query: Omit<ListConversationsQuery, 'scope' | 'includeClosed' | 'unreadOnly'> &
+    Partial<Pick<ListConversationsQuery, 'scope' | 'includeClosed' | 'unreadOnly'>>,
 ): Promise<Paginated<ConversationListItem>> {
+  const userId = typeof actorOrUserId === 'string' ? actorOrUserId : actorOrUserId.id;
+  const viewerPermissions =
+    typeof actorOrUserId === 'string' ? undefined : actorOrUserId.permissions;
   let searchTitle: string | undefined;
   let searchUserIds: string[] | undefined;
   let searchTaskIds: string[] | undefined;
@@ -71,6 +74,7 @@ export async function executeListConversations(
     searchLetterIds,
     scope: query.scope,
     includeClosed: query.includeClosed,
+    unreadOnly: query.unreadOnly,
   });
   const hasMore = rows.length > query.limit;
   const page = hasMore ? rows.slice(0, query.limit) : rows;
@@ -78,7 +82,12 @@ export async function executeListConversations(
   const ids = [...new Set(members.map((m) => m.userId))];
   const refs = new Map<string, UserRef>();
   for (const ref of await deps.userProfiles.findRefs(ids)) refs.set(ref.id, ref);
-  const items = await deps.items.toItems(page, { viewerId: userId, members, refs });
+  const items = await deps.items.toItems(page, {
+    viewerId: userId,
+    viewerPermissions,
+    members,
+    refs,
+  });
   const last = page.at(-1);
   return {
     items,

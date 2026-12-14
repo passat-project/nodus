@@ -21,8 +21,6 @@ export function MobileChatFilterPills({
   }> = [
     { id: 'chats', label: ui.mobile.chat.all, buckets: unread?.chats },
     { id: 'projects', label: ui.mobile.chat.projects, buckets: unread?.projects },
-    { id: 'tasks', label: ui.mobile.chat.tasks, buckets: unread?.tasks },
-    { id: 'letters', label: ui.mobile.chat.letters, buckets: unread?.letters },
   ];
 
   return (

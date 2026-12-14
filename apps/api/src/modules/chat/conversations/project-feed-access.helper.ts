@@ -108,11 +108,12 @@ export async function executeFollowToggle(
   userId: string,
   conversationId: string,
   following: boolean,
+  tx?: import('../../../core/database/transaction-runner.js').TransactionClient,
 ): Promise<FollowConversationResult> {
-  if (!(await deps.conversations.findMembership(conversationId, userId))) {
+  if (!(await deps.conversations.findMembership(conversationId, userId, tx))) {
     throw DomainException.notFound('Conversation not found');
   }
-  const conv = await deps.conversations.findTypeAndPermissions(conversationId);
+  const conv = await deps.conversations.findTypeAndPermissions(conversationId, tx);
   if (!conv) throw DomainException.notFound('Conversation not found');
   if (conv.type !== 'project_node') {
     throw new DomainException(
@@ -120,7 +121,7 @@ export async function executeFollowToggle(
       'Following toggle is supported only for project folder chats',
     );
   }
-  await deps.memberships.setFollowing(conversationId, userId, following);
+  await deps.memberships.setFollowing(conversationId, userId, following, tx);
   return { following };
 }
 

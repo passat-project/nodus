@@ -90,6 +90,12 @@ export const letterRefSchema = z.object({
   subject: z.string().nullable(),
   /** Тип письма (иконка и цвет) для отображения в списке чатов (#1408). */
   type: processTypeRefSchema.optional(),
+  /** Название контрагента письма (для списка писем в мессенджере проекта, #1510). */
+  counterpartyName: z.string().nullable().optional(),
+  /** Срок ответа по письму YYYY-MM-DD (для списка писем в мессенджере проекта, #1510). */
+  responseDeadline: z.string().nullable().optional(),
+  /** Название текущей стадии письма (для списка писем в мессенджере проекта, #1510). */
+  stageName: z.string().nullable().optional(),
 });
 export type LetterRef = z.infer<typeof letterRefSchema>;
 

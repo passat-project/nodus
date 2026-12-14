@@ -1,14 +1,12 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import {
-  EMPTY_UNREAD_BUCKETS,
-  totalUnreadBuckets,
+  CHAT_EVENTS,
   type ListProjectFeedQuery,
   type ListProjectMessengerQuery,
   type Paginated,
   type PatchProjectMessengerBody,
   type PatchProjectMessengerResult,
-  type ProjectColor,
   type ProjectFeedCard,
   type ProjectMessengerItem,
   type ProjectMessengerPreview,
@@ -18,6 +16,7 @@ import {
 } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
+import { EventBus } from '../../../core/events/event-bus.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
 import {
@@ -31,7 +30,9 @@ import {
 } from '../../correspondence/ports/letter-chat-reader.port.js';
 import {
   PROJECT_CHAT_READER,
+  PROJECT_READER,
   type ProjectChatReader,
+  type ProjectReader,
 } from '../../projects/ports/project-reader.port.js';
 import {
   TASK_CHAT_READER,
@@ -45,10 +46,12 @@ import {
   buildProjectListPreview,
   type FeedCardMetadataMaps,
 } from './project-space.mappers.js';
+import { ProjectSpaceEntitiesRepository } from './project-space-entities.repository.js';
+import { buildSortedProjectCandidates } from './project-space-list.helper.js';
 import { ProjectSpaceRepository, type ProjectLastPreviewRow } from './project-space.repository.js';
 
 const feedCursorSchema = z.object({ at: z.iso.datetime(), id: z.string().uuid() });
-const projectsCursorSchema = z.object({ offset: z.number().int().min(0) });
+const projectsCursorSchema = z.object({ offset: z.number().int().min(0).max(100_000) });
 
 /** Актор-пользователь для проверок видимости в пространстве проекта. */
 export interface ProjectSpaceActor {
@@ -72,16 +75,18 @@ export class ProjectSpaceService {
     @Inject(USER_PROFILE_READER) private readonly userProfiles: UserProfileReader,
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
     @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
+    @Optional() private readonly entitiesRepo?: ProjectSpaceEntitiesRepository,
+    @Optional() private readonly eventBus?: EventBus,
+    @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
   ) {}
 
-  /** Список проектов-участий для вкладки «Проекты» (`GET /chat/projects`). */
+  /** Список проектов-участий + виртуального «Без проекта» для вкладки «Проекты» (`GET /chat/projects`). */
   async listProjects(
     actor: ProjectSpaceActor,
     query: ListProjectMessengerQuery,
   ): Promise<Paginated<ProjectMessengerItem>> {
     const states = (await this.projects.userProjectStates?.(actor.id)) ?? [];
-    if (states.length === 0) return { items: [], nextCursor: null };
-
+    const memberProjectIds = states.map((s) => s.id);
     const needle = query.search?.trim().toLowerCase();
     const filtered = needle
       ? states.filter(
@@ -90,63 +95,49 @@ export class ProjectSpaceService {
             (p.code?.toLowerCase().includes(needle) ?? false),
         )
       : states;
-    if (filtered.length === 0) return { items: [], nextCursor: null };
 
     const ids = filtered.map((p) => p.id);
-    const [aggregates, previews] = await Promise.all([
+    // Скрытые секретные проекты исключаем из задач «Без проекта» (fail-closed при отсутствии ProjectReader).
+    const hiddenTaskProjectIds = this.projectReader?.viewScopeFor
+      ? (await this.projectReader.viewScopeFor(actor)).hiddenProjectIds
+      : null;
+    const [aggregates, previews, noProjectAgg] = await Promise.all([
       this.repo.projectListAggregates(actor.id, ids),
       this.repo.projectLastPreviews(actor.id, ids),
+      this.entitiesRepo
+        ? this.entitiesRepo.noProjectAggregate(actor.id, memberProjectIds, hiddenTaskProjectIds)
+        : null,
     ]);
 
-    const visible = filtered.filter((p) => {
-      if (query.includeClosed || needle) return true;
-      const agg = aggregates.get(p.id);
-      return !p.closed || (agg ? totalUnreadBuckets(agg.unread) : 0) > 0;
-    });
-
-    visible.sort((a, b) => {
-      const aggA = aggregates.get(a.id);
-      const aggB = aggregates.get(b.id);
-      const pinDiff = Number(aggB?.pinned ?? false) - Number(aggA?.pinned ?? false);
-      if (pinDiff !== 0) return pinDiff;
-      const timeA = aggA?.lastActivityAt?.getTime() ?? -1;
-      const timeB = aggB?.lastActivityAt?.getTime() ?? -1;
-      if (timeA !== timeB) return timeB - timeA;
-      return a.name.localeCompare(b.name, 'ru');
+    const candidates = buildSortedProjectCandidates({
+      projects: filtered,
+      aggregates,
+      previews,
+      noProjectAgg,
+      query,
+      needle,
     });
 
     const offset = query.cursor ? decodeCursor(query.cursor, projectsCursorSchema).offset : 0;
-    const page = visible.slice(offset, offset + query.limit);
+    const page = candidates.slice(offset, offset + query.limit);
     const nextCursor =
-      offset + query.limit < visible.length ? encodeCursor({ offset: offset + query.limit }) : null;
+      offset + query.limit < candidates.length
+        ? encodeCursor({ offset: offset + query.limit })
+        : null;
 
     const previewMap = await this.hydrateListPreviews(
-      page
-        .map((p) => previews.get(p.id))
-        .filter((v): v is ProjectLastPreviewRow => v !== undefined),
+      page.flatMap((c) => (c.previewRow ? [c.previewRow] : [])),
     );
-
-    const items: ProjectMessengerItem[] = page.map((p) => {
-      const agg = aggregates.get(p.id);
-      return {
-        id: p.id,
-        name: p.name,
-        code: p.code,
-        color: p.color as ProjectColor,
-        ...(p.icon ? { icon: p.icon as ProjectMessengerItem['icon'] } : {}),
-        closed: p.closed,
-        hasFolders: p.hasFolders,
-        pinned: agg?.pinned ?? false,
-        muted: agg?.muted ?? false,
-        unread: agg?.unread ?? { ...EMPTY_UNREAD_BUCKETS },
-        lastActivityAt: agg?.lastActivityAt ? agg.lastActivityAt.toISOString() : null,
-        lastPreview: previewMap.get(p.id) ?? null,
-      };
-    });
-    return { items, nextCursor };
+    return {
+      items: page.map((c) => ({
+        ...c.item,
+        lastPreview: previewMap.get(c.item.id) ?? null,
+      })),
+      nextCursor,
+    };
   }
 
-  /** Закрепление и звук проекта на `project_chat` и `project_channel` одновременно. */
+  /** Закрепление (`project_chat`+`project_channel`) и отключение звука всех бесед проекта (#1510). */
   async patchProject(
     actor: ProjectSpaceActor,
     projectId: string,
@@ -154,7 +145,18 @@ export class ProjectSpaceService {
   ): Promise<PatchProjectMessengerResult> {
     await this.assertProjectMember(projectId, actor);
     await this.projectChat.syncAll(projectId, actor.id);
-    return this.txRunner.run((tx) => this.repo.setProjectPinMute(tx, projectId, actor.id, body));
+    return this.txRunner.run(async (tx) => {
+      const result = await this.repo.setProjectPinMute(tx, projectId, actor.id, body);
+      if (this.eventBus) {
+        await this.eventBus.emit(
+          tx,
+          CHAT_EVENTS.USER_STATE_CHANGED,
+          { userId: actor.id, projectId },
+          { actorId: actor.id, aggregateType: 'project', aggregateId: projectId },
+        );
+      }
+      return result;
+    });
   }
 
   /** Общая «Лента» проекта (`GET /chat/projects/:projectId/feed`): `ASC` (свежее внизу). */

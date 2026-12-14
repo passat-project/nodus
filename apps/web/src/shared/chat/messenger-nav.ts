@@ -111,21 +111,23 @@ export function subscribeMessengerConversation(fn: () => void): () => void {
   return () => conversationListeners.delete(fn);
 }
 
-export type MessengerWorkTabId = 'chats' | 'projects' | 'tasks' | 'letters';
+export type MessengerWorkTabId = 'chats' | 'projects';
 export type MessengerTabId = MessengerWorkTabId | 'settings';
 
-/** Вкладка мессенджера для внешнего открытия беседы (#456): 4 рабочих потока. */
+/** Вкладка мессенджера для внешнего открытия беседы (#456, #1510):
+ *  2 рабочих потока — «Чаты» (личные, группы, непроектные каналы) и «Проекты»
+ *  (проектные ветки + все задачи/письма, включая виртуальный «Без проекта»). */
 export function messengerTabForType(type: string, hasProject = false): MessengerWorkTabId {
-  if (type === 'task') return 'tasks';
-  if (type === 'letter') return 'letters';
-  if (type === 'project_chat' || type === 'project_node') return 'projects';
+  if (type === 'task' || type === 'letter' || type === 'project_chat' || type === 'project_node') {
+    return 'projects';
+  }
   if (type === 'project_channel' && hasProject) return 'projects';
   return 'chats';
 }
 
 /**
- * Адрес беседы со вкладкой по её типу (#1062, #456): внешние входы несут
- * `?tab=tasks|letters|projects`, чтобы страница с первого кадра открывала нужный поток.
+ * Адрес беседы со вкладкой по её типу (#1062, #456, #1510): внешние входы несут
+ * `?tab=projects` для проектных веток, задач и писем.
  */
 export function chatConversationUrl(
   conversationId: string,
@@ -154,7 +156,7 @@ export function chatMessageUrl(
   return `${base}${base.includes('?') ? '&' : '?'}message=${messageId}`;
 }
 
-/** Search-параметры вкладки для навигации к беседе по её типу (#1062, #456). */
+/** Search-параметры вкладки для навигации к беседе по её типу (#1062, #456, #1510). */
 export function messengerTabSearch(
   type: string | null | undefined,
   hasProject = false,
@@ -165,22 +167,20 @@ export function messengerTabSearch(
 }
 
 /**
- * Вкладка страницы `/chat` (#1062, #456): явный `?tab=` главнее, без него —
- * по типу уже разрешённой беседы, до разрешения — «Чаты».
+ * Вкладка страницы `/chat` (#1062, #456, #1510): явный `?tab=` главнее
+ * (устаревшие `?tab=tasks` и `?tab=letters` мягко приводятся к `projects`),
+ * без него — по типу уже разрешённой беседы, до разрешения — «Чаты».
  */
 export function resolveChatTab(
   searchTab: string | undefined,
   conversationType: string | null | undefined,
   hasProject = false,
 ): MessengerTabId {
-  if (
-    searchTab === 'chats' ||
-    searchTab === 'projects' ||
-    searchTab === 'tasks' ||
-    searchTab === 'letters' ||
-    searchTab === 'settings'
-  ) {
+  if (searchTab === 'chats' || searchTab === 'projects' || searchTab === 'settings') {
     return searchTab;
+  }
+  if (searchTab === 'tasks' || searchTab === 'letters') {
+    return 'projects';
   }
   return conversationType ? messengerTabForType(conversationType, hasProject) : 'chats';
 }

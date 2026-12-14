@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   EMPTY_UNREAD_BUCKETS,
+  NO_PROJECT_SPACE_ID,
   type ConversationListItem,
   type NodeKind,
   type ProjectMessengerItem,
@@ -64,6 +65,24 @@ vi.mock('../../../../shared/chat/project-space-queries.js', () => ({
   useSendFirstNodeMessage: () => ({ mutate: mocks.sendFirstMutate, isPending: false }),
   useFollowConversation: () => ({ mutate: mocks.followMutate, isPending: false }),
   useProjectFeed: () => ({ data: { pages: [{ items: [], nextCursor: null }] }, isLoading: false }),
+  useProjectSpaceSummary: () => ({
+    data: {
+      tasksUnread: { ...EMPTY_UNREAD_BUCKETS, normal: 1 },
+      lettersUnread: { ...EMPTY_UNREAD_BUCKETS },
+      hasLetters: true,
+      membersCount: 4,
+      pinned: false,
+      muted: false,
+    },
+  }),
+  useProjectSpaceConversations: () => ({
+    data: { pages: [{ items: [], nextCursor: null }] },
+    isLoading: false,
+    hasNextPage: false,
+    isFetchingNextPage: false,
+    fetchNextPage: vi.fn(),
+  }),
+  useConversationById: () => ({ data: null }),
 }));
 vi.mock('../../../../shared/chat/channel-view.js', () => ({
   ChannelView: ({ conversationId, header }: { conversationId: string; header?: ReactNode }) => (
@@ -84,8 +103,10 @@ vi.mock('../../../../shared/chat/chat-side-panel.js', () => ({
       toggle-side
     </button>
   ),
-  ChatSidePanel: ({ open }: { open: boolean }) => (
-    <div data-testid="side-panel">{open ? 'open' : 'closed'}</div>
+}));
+vi.mock('./project-side-panel.js', () => ({
+  ProjectSidePanel: ({ open, view }: { open: boolean; view: string }) => (
+    <div data-testid="side-panel">{open ? `open:${view}` : 'closed'}</div>
   ),
 }));
 vi.mock('../../../../shared/chat/chat-composer.js', () => ({
@@ -141,7 +162,7 @@ describe('ProjectSpace, ProjectFoldersTab & ProjectFolderChatTree (#456)', () =>
     wrap(<ProjectSpace project={project} onBackToList={vi.fn()} />);
 
     fireEvent.click(screen.getByText('toggle-side'));
-    expect(screen.getByTestId('side-panel').textContent).toBe('open');
+    expect(screen.getByTestId('side-panel').textContent).toBe('open:files');
 
     fireEvent.click(screen.getByRole('tab', { name: /Канал/ }));
     expect(screen.getByTestId('channel-view').textContent).toBe('conv-ch');
@@ -152,9 +173,28 @@ describe('ProjectSpace, ProjectFoldersTab & ProjectFolderChatTree (#456)', () =>
     fireEvent.click(screen.getByRole('tab', { name: /Папки/ }));
     expect(screen.getByRole('tree')).toBeTruthy();
 
+    expect(screen.getByRole('tab', { name: /Задачи/ })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /Письма/ })).toBeTruthy();
+
     cleanup();
     wrap(<ProjectSpace project={{ ...project, hasFolders: false }} />);
     expect(screen.queryByRole('tab', { name: /Папки/ })).toBeNull();
+
+    cleanup();
+    wrap(
+      <ProjectSpace
+        project={{
+          ...project,
+          id: NO_PROJECT_SPACE_ID,
+          virtual: 'no_project',
+          name: 'Без проекта',
+        }}
+      />,
+    );
+    expect(screen.queryByRole('tab', { name: /Канал/ })).toBeNull();
+    expect(screen.queryByRole('tab', { name: /Общий чат/ })).toBeNull();
+    expect(screen.getByRole('tab', { name: /Лента/ })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /Задачи/ })).toBeTruthy();
   });
 
   it('ProjectFoldersTab & ProjectFolderChatTree: дерево, ленивое 1-е сообщение, Следить и закрытие', () => {

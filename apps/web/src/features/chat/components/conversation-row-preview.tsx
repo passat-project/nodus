@@ -49,7 +49,14 @@ function blockPreviewFallback(message: ChatMessage): string {
  * удалённое сообщение / текст последнего сообщения / превью блока / тип вложения.
  * На мобильной ширине и десктопе текст занимает до 2 строк (канон Bitrix24 / Telegram, #456).
  */
-export function ConversationRowPreview({ conversation }: { conversation: ConversationListItem }) {
+export function ConversationRowPreview({
+  conversation,
+  singleLine = false,
+}: {
+  conversation: ConversationListItem;
+  /** Компактный однострочный режим без фиксированной высоты в 2 строки (список задач/писем #1510). */
+  singleLine?: boolean;
+}) {
   const meId = useAuthStore((s) => s.user?.id);
   const typing = useTypingStore((s) => s.entries[conversation.id] ?? null);
   const typingAlive = typing !== null && typing.expiresAt > Date.now() && typing.userId !== meId;
@@ -60,7 +67,13 @@ export function ConversationRowPreview({ conversation }: { conversation: Convers
         ? ui.chat.typing
         : `${withoutPatronymic(name)} ${ui.chat.typing}`;
     return (
-      <span className="h-[2.7em] truncate text-[13px] leading-[1.35] italic text-info md:h-[2.8em] md:text-xs md:leading-[1.4]">
+      <span
+        className={
+          singleLine
+            ? 'min-w-0 flex-1 truncate text-xs leading-5 italic text-info'
+            : 'h-[2.7em] truncate text-[13px] leading-[1.35] italic text-info md:h-[2.8em] md:text-xs md:leading-[1.4]'
+        }
+      >
         {label}
       </span>
     );
@@ -68,7 +81,13 @@ export function ConversationRowPreview({ conversation }: { conversation: Convers
   const preview = conversation.draft?.text || '';
   if (preview) {
     return (
-      <span className="line-clamp-2 h-[2.7em] break-words text-[13px] leading-[1.35] md:h-[2.8em] md:text-xs md:leading-[1.4]">
+      <span
+        className={
+          singleLine
+            ? 'min-w-0 flex-1 truncate text-xs leading-5'
+            : 'line-clamp-2 h-[2.7em] break-words text-[13px] leading-[1.35] md:h-[2.8em] md:text-xs md:leading-[1.4]'
+        }
+      >
         <span className="font-medium text-destructive">{ui.chat.draftLabel}:</span>{' '}
         {stripRichTextToPlain(preview)}
       </span>
@@ -88,8 +107,15 @@ export function ConversationRowPreview({ conversation }: { conversation: Convers
             : stripMentionTokens(last.text)) ||
           blockPreviewFallback(last) ||
           attachFallback;
+  if (singleLine && !text) return null;
   return (
-    <span className="line-clamp-2 h-[2.7em] break-words text-[13px] leading-[1.35] text-muted-foreground md:h-[2.8em] md:text-xs md:leading-[1.4]">
+    <span
+      className={
+        singleLine
+          ? 'min-w-0 flex-1 truncate text-xs leading-5 text-muted-foreground'
+          : 'line-clamp-2 h-[2.7em] break-words text-[13px] leading-[1.35] text-muted-foreground md:h-[2.8em] md:text-xs md:leading-[1.4]'
+      }
+    >
       <InlineEntityText text={text} passive />
     </span>
   );

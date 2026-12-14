@@ -375,13 +375,14 @@ export async function routeEnvelope(
     }
     return;
   }
-  // Избранное (#171) и статус прослушивания голосовых (#1172): личное
-  // состояние — только user-комната владельца, другим участникам не шлём.
+  // Избранное (#171), прослушивание голосовых (#1172) и личные настройки
+  // беседы/проекта (#1511): личное состояние — только user-комната владельца.
   if (
     envelope.type === 'chat.favorite_added' ||
     envelope.type === 'chat.favorite_removed' ||
     envelope.type === 'chat.favorite_updated' ||
-    envelope.type === 'chat.voice_listened'
+    envelope.type === 'chat.voice_listened' ||
+    envelope.type === CHAT_EVENTS.USER_STATE_CHANGED
   ) {
     if (typeof payload.userId === 'string') {
       io.to(userRoom(payload.userId)).emit(envelope.type, envelope);

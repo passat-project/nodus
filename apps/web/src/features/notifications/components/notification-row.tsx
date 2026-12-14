@@ -12,14 +12,7 @@ import { formatCount, type NotificationGroup } from '../model/group-notification
 import { rowSourceRect } from '../model/open-notification.js';
 import type { SourceRect } from '../../../app/shell/slider-panel.js';
 
-/** Метка приоритета строки (E11: контраст в обеих темах — семантические токены). */
-const PRIORITY_CLASS: Record<NotificationPriority, string> = {
-  urgent: 'bg-danger',
-  high: 'bg-info',
-  medium: 'bg-warning',
-  low: 'bg-muted-foreground/50',
-};
-
+/** Человеческие подписи 4 уровней важности (единый словарь с мессенджером, #1511). */
 const PRIORITY_LABEL: Record<NotificationPriority, string> = {
   urgent: ui.notifications.priorityUrgent,
   high: ui.notifications.priorityHigh,
@@ -27,13 +20,63 @@ const PRIORITY_LABEL: Record<NotificationPriority, string> = {
   low: ui.notifications.priorityLow,
 };
 
+/**
+ * Единая с мессенджером маркировка важности строки Центра уведомлений (#1511):
+ * - `urgent` → фирменная молния `primary` + чип «Срочно»;
+ * - `high` → красный маркер + чип «Важно» (`danger`);
+ * - `medium` → спокойный нейтральный маркер «Обычное»;
+ * - `low` → тихая приглушённая точка «Тихое».
+ */
 function PriorityMark({ priority, muted }: { priority: NotificationPriority; muted?: boolean }) {
   const label = PRIORITY_LABEL[priority];
+  if (priority === 'urgent') {
+    return (
+      <span
+        data-priority="urgent"
+        title={label}
+        aria-label={label}
+        className={cn(
+          'inline-flex h-4.5 shrink-0 items-center gap-0.5 rounded px-1.5 text-[11px] leading-none font-medium',
+          muted ? 'bg-muted text-muted-foreground' : 'bg-primary/12 text-primary',
+        )}
+      >
+        <Zap className="size-3 shrink-0" fill="currentColor" strokeWidth={0} aria-hidden />
+        {label}
+      </span>
+    );
+  }
+  if (priority === 'high') {
+    return (
+      <span
+        data-priority="high"
+        title={label}
+        aria-label={label}
+        className={cn(
+          'inline-flex h-4.5 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] leading-none font-medium',
+          muted ? 'bg-muted text-muted-foreground' : 'bg-danger/12 text-danger',
+        )}
+      >
+        <span
+          className={cn(
+            'inline-block size-1.5 shrink-0 rounded-full',
+            muted ? 'bg-muted-foreground/40' : 'bg-danger',
+          )}
+          aria-hidden
+        />
+        {label}
+      </span>
+    );
+  }
   return (
     <span
+      data-priority={priority}
       className={cn(
-        'inline-flex h-1.5 w-1.5 shrink-0 rounded-full',
-        muted ? 'bg-muted-foreground/30' : PRIORITY_CLASS[priority],
+        'inline-flex size-1.5 shrink-0 rounded-full',
+        muted
+          ? 'bg-muted-foreground/30'
+          : priority === 'medium'
+            ? 'bg-muted-foreground/70'
+            : 'bg-muted-foreground/35',
       )}
       title={label}
       aria-label={label}
@@ -46,11 +89,9 @@ function kindTitle(kind: Notification['kind']): string {
 }
 
 /**
- * Строка Центра уведомлений (#100, #1199): кто (аватар) · что (выжимка) ·
- * где (источник) · когда + метка приоритета. Чистая сводка со ссылками:
- * клик сразу открывает карточку-источник (чат/задача/письмо), а срочное и
- * безисточниковое — встроенный ридер внутри окна Центра. Прочитанные записи
- * в режиме «История» (`read=true`) отображаются спокойно-приглушёнными.
+ * Строка Центра уведомлений (#100, #1199, #1511): кто (аватар) · что (выжимка) ·
+ * где (источник) · когда + единая 4-уровневая метка важности (`Срочно`/`Важно`/
+ * `Обычное`/`Тихое`). Прочитанные записи в «Истории» приглушены.
  */
 export function NotificationRow({
   group,
@@ -59,7 +100,6 @@ export function NotificationRow({
 }: {
   group: NotificationGroup;
   onOpen: (item: Notification, sourceRect?: SourceRect) => void;
-  /** true — запись уже прочитана (отображается в режиме «История»). */
   read?: boolean;
 }) {
   const item = group.latest;
@@ -119,8 +159,8 @@ export function NotificationRow({
                   <MessageSquareReply className="size-3 shrink-0" strokeWidth={1.75} />
                 ) : item.priority === 'urgent' ? (
                   <Zap
-                    className="size-3 shrink-0 text-danger"
-                    strokeWidth={1.75}
+                    className="size-3 shrink-0 text-primary"
+                    strokeWidth={0}
                     fill="currentColor"
                   />
                 ) : item.priority === 'medium' ? (
