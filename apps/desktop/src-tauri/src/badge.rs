@@ -1,11 +1,11 @@
 //! Бейдж непрочитанных на панели задач Windows и в системном трее (#1425).
 //!
 //! Поддерживает ровно два старших уровня (решение владельца 14.12.2026):
-//! - `Urgent` — фирменный индиго (`--primary`) + белая молния без цифр;
-//! - `Important` — красный счётчик (`1..99`, `9+` в трее / `99+` на панели задач).
+//! - `Urgent` — чистая красная молния (`#E5484D`) без фоновой плашки и без цифр;
+//! - `Important` — компактный красный скруглённый квадрат/прямоугольник со счётчиком
+//!   (стиль Битрикс24 и плитки Nodus — без лишних полей круга).
 //!
 //! Серые (`normal`) и тихие (`quiet`) события бейдж не зажигают.
-//!
 //! Последнее состояние кэшируется в `ShellState.inner.badge`, чтобы гарантированно
 //! восстанавливать оверлей после скрытия/показа из трея, фокуса, `shell_ready` и
 //! перезапуска `explorer.exe` (`TaskbarCreated`).
@@ -16,13 +16,11 @@ use tauri::{AppHandle, Manager};
 use crate::state::ShellState;
 use crate::{tray_menu, updates};
 
-/// Красный тон `destructive` для важных событий (`important`).
+/// Красный тон `destructive` для важных событий (`important`) и срочной молнии (`urgent`).
 const BADGE_RED: [u8; 4] = [229, 72, 77, 255];
-/// Фирменный индиго `--primary` (чуть ярче для контраста поверх тёмной плитки Nodus).
-const BADGE_PRIMARY: [u8; 4] = [94, 106, 210, 255];
-/// Чистый белый для глифов цифр и молнии.
+/// Чистый белый для глифов цифр.
 const BADGE_WHITE: [u8; 4] = [255, 255, 255, 255];
-/// Тонкая тёмно-синяя отсечка вокруг бейджа в трее, отделяющая заливку от плитки логотипа.
+/// Тонкая тёмно-синяя отсечка вокруг бейджа/молнии, отделяющая знак от плитки логотипа.
 const TRAY_CUTOUT: [u8; 4] = [14, 22, 38, 235];
 
 /// Приоритет бейджа оболочки (#1425): только два старших уровня.
@@ -134,7 +132,7 @@ impl Rgba {
     }
 }
 
-/// Сглаженный скруглённый прямоугольник (капсула/круг) через знаковое расстояние (SDF).
+/// Сглаженный скруглённый прямоугольник/квадрат через знаковое расстояние (SDF).
 fn fill_rounded_rect(
     buf: &mut Rgba,
     x0: f32,
@@ -169,7 +167,7 @@ fn fill_rounded_rect(
     }
 }
 
-/// Проверка попадания точки в выпуклый/простой полигон (алгоритм чётности луча).
+/// Проверка попадания точки в простой полигон (алгоритм чётности луча).
 fn point_in_polygon(px: f32, py: f32, poly: &[(f32, f32)]) -> bool {
     let mut inside = false;
     let n = poly.len();
@@ -187,16 +185,15 @@ fn point_in_polygon(px: f32, py: f32, poly: &[(f32, f32)]) -> bool {
     inside
 }
 
-/// Чёткий белый глиф молнии (нормализованный силуэт Zap) с 4×4 суперсэмплингом.
+/// Чёткий глиф молнии (нормализованный силуэт Zap) с 4×4 суперсэмплингом.
 fn draw_lightning(buf: &mut Rgba, cx: f32, cy: f32, height: f32, color: [u8; 4]) {
-    // Нормализованные координаты молнии в квадрате [-0.5..0.5] × [-0.5..0.5].
     const ZAP_POLY: [(f32, f32); 6] = [
-        (0.14, -0.50),  // верхний острый пик
-        (-0.38, 0.06),  // левый уступ
-        (-0.02, 0.06),  // внутренний левый излом
-        (-0.14, 0.50),  // нижний острый пик
-        (0.38, -0.06),  // правый уступ
-        (0.02, -0.06),  // внутренний правый излом
+        (0.14, -0.50),
+        (-0.38, 0.06),
+        (-0.02, 0.06),
+        (-0.14, 0.50),
+        (0.38, -0.06),
+        (0.02, -0.06),
     ];
     let scaled: Vec<(f32, f32)> = ZAP_POLY
         .iter()
@@ -271,9 +268,8 @@ fn counter_glyphs(count: u32, compact_overflow: bool) -> Vec<&'static str> {
     }
 }
 
-/// Значок-оверлей панели задач Windows (24×24): Windows уменьшает его до 16×16
-/// в правом-нижнем углу кнопки окна, поэтому занимаем почти всю площадь холста
-/// ради максимальной читаемости цифр и молнии.
+/// Значок-оверлей панели задач Windows (24×24): компактный скруглённый квадрат/
+/// прямоугольник в стиле плитки Nodus и счётчиков портала (без пустых полей круга).
 pub fn overlay_icon(state: BadgeState) -> Image<'static> {
     let size = 24u32;
     let mut buf = Rgba::new(size, size);
@@ -281,20 +277,22 @@ pub fn overlay_icon(state: BadgeState) -> Image<'static> {
     let cy = 12.0;
     match state.priority {
         BadgePriority::Urgent => {
-            fill_rounded_rect(&mut buf, 1.0, 1.0, 23.0, 23.0, 11.0, BADGE_PRIMARY);
-            draw_lightning(&mut buf, cx, cy, 15.0, BADGE_WHITE);
+            // Чистая красная молния без фонового квадрата (тонкая тёмная отсечка
+            // сохраняет чёткий силуэт поверх плитки Nodus в обеих темах Windows).
+            draw_lightning(&mut buf, cx, cy, 22.0, TRAY_CUTOUT);
+            draw_lightning(&mut buf, cx, cy, 19.0, BADGE_RED);
         }
         BadgePriority::Important => {
             let glyphs = counter_glyphs(state.count, false);
             if glyphs.len() == 1 {
-                fill_rounded_rect(&mut buf, 2.0, 2.0, 22.0, 22.0, 10.0, BADGE_RED);
+                fill_rounded_rect(&mut buf, 3.0, 2.0, 21.0, 22.0, 5.0, BADGE_RED);
                 draw_glyphs(&mut buf, cx, cy, &glyphs, 2, 2);
             } else if glyphs.len() == 2 {
-                fill_rounded_rect(&mut buf, 1.0, 3.0, 23.0, 21.0, 9.0, BADGE_RED);
+                fill_rounded_rect(&mut buf, 1.0, 3.0, 23.0, 21.0, 5.0, BADGE_RED);
                 draw_glyphs(&mut buf, cx, cy, &glyphs, 2, 2);
             } else {
-                // `99+`: компактный межзнаковый зазор 1px в широкой капсуле.
-                fill_rounded_rect(&mut buf, 0.5, 3.5, 23.5, 20.5, 8.5, BADGE_RED);
+                // `99+`: компактный межзнаковый зазор 1px в прямоугольной плашке.
+                fill_rounded_rect(&mut buf, 0.5, 3.5, 23.5, 20.5, 4.5, BADGE_RED);
                 draw_glyphs(&mut buf, cx, cy, &glyphs, 2, 1);
             }
         }
@@ -302,39 +300,36 @@ pub fn overlay_icon(state: BadgeState) -> Image<'static> {
     buf.into_image()
 }
 
-/// Иконка системного трея (32×32) с компактным бейджем в правом-нижнем углу
-/// (паттерн Битрикс24, #1425): высота бейджа ~17 px (половина иконки трея),
-/// тонкая тёмная отсечка отделяет заливку от плитки логотипа, верх и левая часть
-/// гексагонального знака Nodus остаются полностью узнаваемыми.
+/// Иконка системного трея (32×32) с компактным скруглённым квадратиком в
+/// правом-нижнем углу (паттерн Битрикс24, #1425): высота 14 px (~43% иконки),
+/// минимальное поле вокруг цифры (2 px) — логотип Nodus остаётся открытым.
 pub fn tray_icon_with_badge(state: BadgeState) -> Image<'static> {
     let mut buf = Rgba::from_image(base_icon());
-    let y0 = 14.0;
-    let y1 = 31.5;
+    let y0 = 18.0;
+    let y1 = 32.0;
     let cy = (y0 + y1) * 0.5;
+    let radius = 3.0;
     match state.priority {
         BadgePriority::Urgent => {
-            let x0 = 14.0;
-            let x1 = 31.5;
-            let r = (y1 - y0) * 0.5;
-            fill_rounded_rect(&mut buf, x0 - 1.0, y0 - 1.0, x1 + 0.5, y1 + 0.5, r + 1.0, TRAY_CUTOUT);
-            fill_rounded_rect(&mut buf, x0, y0, x1, y1, r, BADGE_PRIMARY);
-            draw_lightning(&mut buf, (x0 + x1) * 0.5, cy, 12.5, BADGE_WHITE);
+            // Чистая красная молния в правом-нижнем углу без фоновой плашки (#1425).
+            draw_lightning(&mut buf, 24.5, 23.5, 19.0, TRAY_CUTOUT);
+            draw_lightning(&mut buf, 24.5, 23.5, 16.0, BADGE_RED);
         }
         BadgePriority::Important => {
             let glyphs = counter_glyphs(state.count, true);
-            let r = (y1 - y0) * 0.5;
             if glyphs.len() == 1 {
-                let x0 = 14.0;
-                let x1 = 31.5;
-                fill_rounded_rect(&mut buf, x0 - 1.0, y0 - 1.0, x1 + 0.5, y1 + 0.5, r + 1.0, TRAY_CUTOUT);
-                fill_rounded_rect(&mut buf, x0, y0, x1, y1, r, BADGE_RED);
+                // Одна цифра (6×10 px) в компактном квадратике 12×14 px (отступ 2–3 px).
+                let x0 = 19.0;
+                let x1 = 32.0;
+                fill_rounded_rect(&mut buf, x0 - 1.0, y0 - 1.0, x1, y1, radius + 1.0, TRAY_CUTOUT);
+                fill_rounded_rect(&mut buf, x0, y0, x1, y1, radius, BADGE_RED);
                 draw_glyphs(&mut buf, (x0 + x1) * 0.5, cy, &glyphs, 2, 1);
             } else {
-                // Двузначное число (`10..99`) или `9+`: компактная капсула высотой 17.5px.
-                let x0 = 10.5;
-                let x1 = 31.5;
-                fill_rounded_rect(&mut buf, x0 - 1.0, y0 - 1.0, x1 + 0.5, y1 + 0.5, r + 1.0, TRAY_CUTOUT);
-                fill_rounded_rect(&mut buf, x0, y0, x1, y1, r, BADGE_RED);
+                // Две цифры (`10..99`) или `9+` (13×10 px) в компактной плашке 18×14 px.
+                let x0 = 13.5;
+                let x1 = 32.0;
+                fill_rounded_rect(&mut buf, x0 - 1.0, y0 - 1.0, x1, y1, radius + 1.0, TRAY_CUTOUT);
+                fill_rounded_rect(&mut buf, x0, y0, x1, y1, radius, BADGE_RED);
                 draw_glyphs(&mut buf, (x0 + x1) * 0.5, cy, &glyphs, 2, 1);
             }
         }
@@ -538,9 +533,9 @@ mod tests {
     }
 
     /// Композитный PNG-лист для визуальной самопроверки глазами (#1425):
-    /// показывает панель задач (плитка 32×32 + оверлей 16×16 как в Windows) и
-    /// системный трей (32×32) в 4× масштабе на светлом (`#F3F3F3`) и тёмном
-    /// (`#1C1C1C`) фоне панели задач Windows.
+    /// показывает панель задач и компактный трей в 3× масштабе + реальном 1×
+    /// размере трея Windows (20×20) на светлом и тёмном фоне, а также сравнение
+    /// вариантов молнии (квадратик с заливкой vs чистая молния без заливки).
     #[test]
     fn пишем_png_превью_в_target() {
         let target = std::env::var("CARGO_TARGET_DIR").unwrap_or_else(|_| "target".into());
@@ -586,7 +581,6 @@ mod tests {
             ),
         ];
 
-        // Сохраняем одиночные PNG (оверлей + трей) для быстрой инспекции.
         for (name, st) in cases {
             if let Some(s) = st {
                 let ov = overlay_icon(s);
@@ -601,15 +595,6 @@ mod tests {
                     .unwrap();
             }
         }
-
-        // Композитный лист: 4 строки (Light Taskbar, Dark Taskbar, Light Tray, Dark Tray) × 6 кейсов в 3×.
-        let scale = 3u32;
-        let cell = 32 * scale + 24;
-        let cols = cases.len() as u32;
-        let rows = 4u32;
-        let mut sheet = Rgba::new(cols * cell + 24, rows * cell + 24);
-        let light_bg = [243, 243, 243, 255];
-        let dark_bg = [28, 28, 28, 255];
 
         let blit_scaled = |dst: &mut Rgba, src: &Image<'static>, ox: i32, oy: i32, mult: u32| {
             let w = src.width();
@@ -627,6 +612,14 @@ mod tests {
                 }
             }
         };
+
+        let scale = 3u32;
+        let cell = 32 * scale + 24;
+        let cols = cases.len() as u32;
+        let rows = 4u32;
+        let mut sheet = Rgba::new(cols * cell + 24, rows * cell + 24);
+        let light_bg = [243, 243, 243, 255];
+        let dark_bg = [32, 32, 32, 255];
 
         for row in 0..rows {
             let bg = if row % 2 == 0 { light_bg } else { dark_bg };
@@ -647,7 +640,6 @@ mod tests {
                     let base = base_icon();
                     blit_scaled(&mut sheet, &base, ox, oy, scale);
                     if let Some(s) = st {
-                        // Windows рисует 24×24 оверлей уменьшенным до ~16×16 в правом-нижнем углу 32×32 кнопки.
                         let ov = overlay_icon(s);
                         let ov_img = image::RgbaImage::from_raw(
                             ov.width(),
@@ -657,16 +649,17 @@ mod tests {
                         .unwrap();
                         let resized = image::imageops::resize(
                             &ov_img,
-                            18,
-                            18,
+                            16,
+                            16,
                             image::imageops::FilterType::Lanczos3,
                         );
-                        let ov18 = Image::new_owned(resized.into_raw(), 18, 18);
+                        let ov16 = Image::new_owned(resized.into_raw(), 16, 16);
+                        // Windows 11 рисует оверлей в правом-верхнем углу кнопки панели задач.
                         blit_scaled(
                             &mut sheet,
-                            &ov18,
+                            &ov16,
                             ox + (16 * scale) as i32,
-                            oy + (16 * scale) as i32,
+                            oy,
                             scale,
                         );
                     }
