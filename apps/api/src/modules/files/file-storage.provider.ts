@@ -239,6 +239,7 @@ export class FileStorageProvider implements FileStorage {
       onlyTrashed?: boolean;
       beforeMutate?: (tx: TransactionClient, lockedIds: string[]) => Promise<string[]>;
       reportExcludeConfidential?: boolean;
+      isConfidentialRootIds?: (tx: TransactionClient, rootIds: string[]) => Promise<Set<string>>;
     },
   ): Promise<{ affectedCount: number; freedBytes: number; affectedIds: string[] }> {
     const res = await this.txRunner.run(async (tx) => {
@@ -249,6 +250,9 @@ export class FileStorageProvider implements FileStorage {
           ? (lockedIds) => opts.beforeMutate!(tx, lockedIds)
           : undefined,
         reportExcludeConfidential: opts?.reportExcludeConfidential,
+        isConfidentialRootIds: opts?.isConfidentialRootIds
+          ? (rootIds) => opts.isConfidentialRootIds!(tx, rootIds)
+          : undefined,
       });
       if (collected.deletedIds.length > 0 && this.eventBus) {
         await this.eventBus.emit(

@@ -169,4 +169,84 @@ describe('MinioStorageDriver & minio-storage-stream.util (#1504)', () => {
     await expect(driver.remove(['files/busy'])).rejects.toThrow('files/busy:SlowDown');
     expect(() => assertRemoveObjectsSucceeded([])).not.toThrow();
   });
+
+  it('для size <= 5 MiB (readAsBuffer) обрыв источника вызывает counter.destroy(err) и НЕ запускает HTTP PUT в SILO', async () => {
+    const uploaded = vi.fn();
+    const driver = driverWith({
+      putObject: (_b: string, _k: string, body: Readable) =>
+        new Promise((resolve, reject) => {
+          // Имитация minio@8 readAsBuffer(body) → uploadBuffer
+          const chunks: Buffer[] = [];
+          body.on('data', (c: Buffer) => chunks.push(c));
+          body.on('error', reject);
+          body.on('end', () => {
+            uploaded(Buffer.concat(chunks));
+            resolve({ etag: '"orphan"' });
+          });
+        }),
+      removeIncompleteUpload: vi.fn(async () => true),
+      removeObjects: vi.fn(async () => []),
+    });
+
+    const broken = new PassThrough();
+    queueMicrotask(() => {
+      broken.write(Buffer.alloc(1024));
+      broken.destroy(new Error('ECONNRESET'));
+    });
+
+    await expect(
+      driver.putWithHash(
+        'files/staging/small-err',
+        4 * 1024 * 1024,
+        'application/octet-stream',
+        broken,
+      ),
+    ).rejects.toMatchObject({ code: 'FILE_SIZE_MISMATCH' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(uploaded).not.toHaveBeenCalled();
+  });
+
+  it('для size > 5 MiB при раннем обрыве до pipe(chunkier) фоновый uploadStream завершается и запускает пост-комплишн уборку', async () => {
+    const removeObjects = vi.fn(async () => []);
+    const removeIncompleteUpload = vi.fn(async () => true);
+    let bgSettled = false;
+
+    const driver = driverWith({
+      putObject: async (_b: string, _k: string, body: Readable) => {
+        // Имитация асинхронных findUploadId + initiateNewMultipartUpload до body.pipe(chunkier)
+        await new Promise((r) => setTimeout(r, 25));
+        await new Promise<void>((resolve, reject) => {
+          const chunkier = new PassThrough();
+          body.pipe(chunkier).on('error', reject);
+          chunkier.on('end', resolve);
+          chunkier.resume();
+        });
+        bgSettled = true;
+        return { etag: '"late"' };
+      },
+      removeIncompleteUpload,
+      removeObjects,
+    });
+
+    const broken = new PassThrough();
+    queueMicrotask(() => {
+      broken.write(Buffer.alloc(128));
+      broken.destroy(new Error('ECONNRESET'));
+    });
+
+    await expect(
+      driver.putWithHash(
+        'files/staging/late-mp',
+        SILO_MULTIPART_PART_SIZE + 1024,
+        'application/octet-stream',
+        broken,
+      ),
+    ).rejects.toMatchObject({ code: 'FILE_SIZE_MISMATCH' });
+
+    await new Promise((r) => setTimeout(r, 60));
+    expect(bgSettled).toBe(true);
+    // Уборка вызвана и первично в catch, и повторно после позднего завершения фонового uploadStream.
+    expect(removeObjects.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(removeIncompleteUpload.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
 });

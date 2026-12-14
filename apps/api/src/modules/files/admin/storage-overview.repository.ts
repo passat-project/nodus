@@ -51,9 +51,10 @@ export class StorageOverviewRepository {
     indexedAt: string | null;
   }> {
     const confClause = canViewConfidential ? Prisma.empty : Prisma.sql`AND NOT fui.confidential`;
+    // Fail-closed для monthlyGrowth: неиндексированные файлы не раскрываются без права confidential.
     const confMonthClause = canViewConfidential
       ? Prisma.empty
-      : Prisma.sql`AND (fui.file_id IS NULL OR NOT fui.confidential)`;
+      : Prisma.sql`AND fui.file_id IS NOT NULL AND NOT fui.confidential`;
     // Выполняем группами по 2-3 запроса, чтобы `/overview` не исчерпывал общий пул PG (max=20).
     const liveSilo = await readLiveSiloStats(this.prisma, canViewConfidential);
     const [sourceRows, catRows] = await Promise.all([

@@ -142,7 +142,7 @@ export class StorageQueryRepository {
           ORDER BY ${orderBy}
           LIMIT ${query.limit} OFFSET ${offset}
         ),
-        enriched AS (
+        enriched AS MATERIALIZED (
           SELECT
             p.*,
             CASE

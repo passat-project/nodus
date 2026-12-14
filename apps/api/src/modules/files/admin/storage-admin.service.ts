@@ -36,6 +36,7 @@ import { FilesTrashRepository } from '../storage/files-trash.repository.js';
 import { StorageCleanupService } from './storage-cleanup.service.js';
 import { StorageIndexService } from './storage-index.service.js';
 import { StorageOverviewRepository } from './storage-overview.repository.js';
+import { findConfidentialRootIds } from './storage-owners.util.js';
 import { StorageQueryRepository } from './storage-query.repository.js';
 import { buildStorageSiloStats } from './storage-silo-stats.repository.js';
 import { StorageSystemMetricsService } from './storage-system-metrics.service.js';
@@ -136,17 +137,29 @@ export class StorageAdminService {
 
   /** Восстановление файлов из 30-дневной корзины с проверкой конфиденциальности под `FOR UPDATE`. */
   async restoreFiles(fileIds: string[], actor: AuthUser): Promise<StorageMutationResult> {
+    const canViewConf = this.canViewConfidential(actor);
     const res = await this.storage.restore(fileIds, actor.id, {
-      beforeMutate: (tx, lockedIds) => this.assertCanViewConfidentialFiles(lockedIds, actor, tx),
+      beforeMutate: async (tx, lockedIds) => {
+        if (
+          !canViewConf &&
+          (await findConfidentialRootIds(this.usageRegistry, lockedIds, tx)).size > 0
+        ) {
+          throw DomainException.forbidden('Confidential files cannot be modified');
+        }
+      },
     });
     return { affectedCount: res.affectedCount, freedBytes: res.restoredBytes };
   }
 
   /** Физическое удаление выбранных файлов из корзины (`onlyTrashed: true`, проверка под `FOR UPDATE`). */
   async purgeFiles(fileIds: string[], actor: AuthUser): Promise<StorageMutationResult> {
+    const canViewConf = this.canViewConfidential(actor);
     const res = await this.storage.purgePermanently(fileIds, actor.id, {
       onlyTrashed: true,
-      reportExcludeConfidential: !this.canViewConfidential(actor),
+      reportExcludeConfidential: !canViewConf,
+      isConfidentialRootIds: !canViewConf
+        ? (tx, ids) => findConfidentialRootIds(this.usageRegistry, ids, tx)
+        : undefined,
       beforeMutate: async (tx, lockedIds) => {
         await this.assertCanMutateFiles(lockedIds, actor, tx);
         return lockedIds;
@@ -196,6 +209,9 @@ export class StorageAdminService {
           onlyTrashed: true,
           onlyRoots: true,
           reportExcludeConfidential: !canViewConf,
+          isConfidentialRootIds: !canViewConf
+            ? (rootIds) => findConfidentialRootIds(this.usageRegistry, rootIds, tx)
+            : undefined,
         });
         if (collected.deletedIds.length > 0) {
           await this.eventBus.emit(
@@ -229,27 +245,21 @@ export class StorageAdminService {
   cleanupSummary(actor: AuthUser): Promise<StorageCleanupSummary> {
     return this.cleanupService.summary(this.canViewConfidential(actor));
   }
-
   pruneOldVersions(actor: AuthUser): Promise<StorageMutationResult> {
     return this.cleanupService.pruneOldVersions(this.canViewConfidential(actor));
   }
-
   cleanupUnclaimedAndExports(actor: AuthUser): Promise<StorageMutationResult> {
     return this.cleanupService.cleanupUnclaimedAndExports(actor);
   }
-
   cleanupStaleAvatarsAndPreviews(actor: AuthUser): Promise<StorageMutationResult> {
     return this.cleanupService.cleanupStaleAvatarsAndPreviews(actor);
   }
-
   scanS3Orphans(): Promise<StorageS3ScanResult> {
     return this.cleanupService.scanS3Orphans();
   }
-
   purgeS3Orphans(): Promise<StorageMutationResult> {
     return this.cleanupService.purgeS3Orphans();
   }
-
   reindex(): Promise<StorageReindexResponse> {
     return this.indexService.reindexAll();
   }
@@ -331,21 +341,6 @@ export class StorageAdminService {
         { protectedIds },
         409,
       );
-    }
-  }
-
-  /** Проверка права `correspondence.view_confidential` при восстановлении из корзины. */
-  private async assertCanViewConfidentialFiles(
-    fileIds: readonly string[],
-    actor: AuthUser,
-    tx?: TransactionClient,
-  ): Promise<void> {
-    if (this.canViewConfidential(actor)) return;
-    const usages = await this.usageRegistry.inspectFileIds(fileIds, tx);
-    for (const rec of usages.values()) {
-      if (rec.confidential) {
-        throw DomainException.forbidden('Confidential files cannot be modified');
-      }
     }
   }
 }

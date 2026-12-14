@@ -19,6 +19,7 @@ import {
 const MAX_PRUNE_VERSION_BATCHES = 50;
 import { StorageIndexService } from './storage-index.service.js';
 import { StorageOverviewRepository } from './storage-overview.repository.js';
+import { findConfidentialRootIds } from './storage-owners.util.js';
 import { StorageS3OrphansService } from './storage-s3-orphans.service.js';
 
 /**
@@ -46,15 +47,20 @@ export class StorageCleanupService {
       this.usageRegistry.collectCleanupCandidates(),
       this.s3Orphans.getLastScanSummary(),
     ]);
+    let unclaimedIds = candidates.unclaimedAndExports;
+    let staleIds = candidates.staleAvatarsAndPreviews;
+    if (!canViewConfidential) {
+      // Must-be-fresh отсев конфиденциальных кандидатов без скрытия свежих открытых unclaimed.
+      const allIds = [...new Set([...unclaimedIds, ...staleIds])];
+      if (allIds.length > 0) {
+        const confSet = await findConfidentialRootIds(this.usageRegistry, allIds);
+        unclaimedIds = unclaimedIds.filter((id) => !confSet.has(id));
+        staleIds = staleIds.filter((id) => !confSet.has(id));
+      }
+    }
     const [unclaimedAndExports, staleAvatarsAndPreviews] = await Promise.all([
-      this.overviewRepo.sumReclaimableBytesByFileIds(
-        candidates.unclaimedAndExports,
-        canViewConfidential,
-      ),
-      this.overviewRepo.sumReclaimableBytesByFileIds(
-        candidates.staleAvatarsAndPreviews,
-        canViewConfidential,
-      ),
+      this.overviewRepo.sumReclaimableBytesByFileIds(unclaimedIds, canViewConfidential),
+      this.overviewRepo.sumReclaimableBytesByFileIds(staleIds, canViewConfidential),
     ]);
     return {
       oldVersions,
@@ -64,15 +70,31 @@ export class StorageCleanupService {
     };
   }
 
-  /** Батчевая уборка промежуточных версий ONLYOFFICE (LIMIT 200 на транзакцию, до 50 пачек). */
+  /** Батчевая уборка промежуточных версий ONLYOFFICE (LIMIT 200 на tx, must-be-fresh защита confidential). */
   async pruneOldVersions(canViewConfidential = true): Promise<StorageMutationResult> {
     let affectedCount = 0;
     let freedBytes = 0;
+    const skippedIds: string[] = [];
     for (let batch = 0; batch < MAX_PRUNE_VERSION_BATCHES; batch++) {
       const res = await this.txRunner.run((tx) =>
         this.versionsPrune.pruneOldVersionsInTx(tx, {
           batchLimit: PRUNE_VERSIONS_BATCH_LIMIT,
           reportExcludeConfidential: !canViewConfidential,
+          skipIds: skippedIds,
+          beforePrune: !canViewConfidential
+            ? async (lockedIds) => {
+                const confSet = await findConfidentialRootIds(this.usageRegistry, lockedIds, tx);
+                const safe: string[] = [];
+                for (const id of lockedIds) {
+                  if (confSet.has(id)) skippedIds.push(id);
+                  else safe.push(id);
+                }
+                return safe;
+              }
+            : undefined,
+          isConfidentialRootIds: !canViewConfidential
+            ? (rootIds) => findConfidentialRootIds(this.usageRegistry, rootIds, tx)
+            : undefined,
         }),
       );
       if (res.fetchedRoots === 0) break;
@@ -124,6 +146,9 @@ export class StorageCleanupService {
     if (safeIds.length === 0) return { affectedCount: 0, freedBytes: 0 };
     const res = await this.storage.purgePermanently(safeIds, actor.id, {
       reportExcludeConfidential: !canViewConf,
+      isConfidentialRootIds: !canViewConf
+        ? (tx, rootIds) => findConfidentialRootIds(this.usageRegistry, rootIds, tx)
+        : undefined,
     });
     return { affectedCount: res.affectedCount, freedBytes: res.freedBytes };
   }

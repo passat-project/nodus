@@ -1,5 +1,7 @@
 import type { StorageFilesQuery, StorageOwnerRef, StorageTrashQuery } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { StorageUsageRegistry } from '../../../core/ports/storage-usage.registry.js';
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 
@@ -96,4 +98,22 @@ export function duplicatesOnlySql(dupConfJoin: Prisma.Sql): Prisma.Sql {
         AND lower(fo2.name) = lower(fo.name)
     ))
   )`;
+}
+
+/**
+ * Must-be-fresh проверка конфиденциальности корневых `rootIds` через `StorageUsageRegistry`:
+ * используется анти-оракулом `freedBytes` и в `pruneOldVersions`/`cleanup/summary` для `!canViewConfidential`.
+ */
+export async function findConfidentialRootIds(
+  usageRegistry: StorageUsageRegistry,
+  rootIds: readonly string[],
+  tx?: TransactionClient,
+): Promise<Set<string>> {
+  const res = new Set<string>();
+  if (rootIds.length === 0) return res;
+  const usages = await usageRegistry.inspectFileIds(rootIds, tx);
+  for (const [id, rec] of usages) {
+    if (rec.confidential) res.add(id);
+  }
+  return res;
 }

@@ -282,13 +282,58 @@ export class FileBlobsRepository {
    * Возвращает суммарный размер `active`-блобов из `blobIds`, на которые после удаления
    * больше не осталось неконфиденциальных ссылок (анти-оракул `freedBytes` для админа
    * без `correspondence.view_confidential`; сами физические блобы при этом НЕ удаляются).
+   * При передаче `isConfidentialRootIds` выполняет must-be-fresh проверку всех оставшихся
+   * корней `COALESCE(fo.derived_from, fo.id)` (закрывает неиндексированные файлы и миниатюры);
+   * иначе использует fail-closed проверку `EXISTS (... NOT fui.confidential)` по корню.
    */
   async sumBytesWithoutVisibleRefsInTx(
     tx: TransactionClient,
     blobIds: Iterable<string>,
+    isConfidentialRootIds?: (rootIds: string[]) => Promise<Set<string>>,
   ): Promise<number> {
     const ids = [...new Set(blobIds)].filter(Boolean);
     if (ids.length === 0) return 0;
+
+    if (isConfidentialRootIds) {
+      const refRows = await tx.$queryRaw<
+        Array<{ blob_id: string; size: bigint; root_id: string }>
+      >(Prisma.sql`
+        WITH refs AS (
+          SELECT fo.blob_id, COALESCE(fo.derived_from, fo.id) AS root_id
+          FROM file_objects fo
+          WHERE fo.blob_id = ANY(${ids}::uuid[])
+          UNION
+          SELECT fv.blob_id, COALESCE(fo.derived_from, fo.id) AS root_id
+          FROM file_versions fv
+          INNER JOIN file_objects fo ON fo.id = fv.file_object_id
+          WHERE fv.blob_id = ANY(${ids}::uuid[])
+          UNION
+          SELECT fd.blob_id, COALESCE(fo.derived_from, fo.id) AS root_id
+          FROM file_derivatives fd
+          INNER JOIN file_objects fo ON fo.id = fd.file_object_id
+          WHERE fd.blob_id = ANY(${ids}::uuid[])
+        )
+        SELECT fb.id AS blob_id, fb.size, r.root_id
+        FROM file_blobs fb
+        INNER JOIN refs r ON r.blob_id = fb.id
+        WHERE fb.id = ANY(${ids}::uuid[]) AND fb.state = 'active'
+      `);
+      if (refRows.length === 0) return 0;
+      const rootIds = [...new Set(refRows.map((r) => r.root_id))];
+      const confidentialRoots = await isConfidentialRootIds(rootIds);
+      const byBlob = new Map<string, { size: number; hasVisible: boolean }>();
+      for (const r of refRows) {
+        const entry = byBlob.get(r.blob_id) ?? { size: Number(r.size), hasVisible: false };
+        if (!confidentialRoots.has(r.root_id)) entry.hasVisible = true;
+        byBlob.set(r.blob_id, entry);
+      }
+      let extraBytes = 0;
+      for (const entry of byBlob.values()) {
+        if (!entry.hasVisible) extraBytes += entry.size;
+      }
+      return extraBytes;
+    }
+
     const rows = await tx.$queryRaw<Array<{ bytes: bigint }>>(Prisma.sql`
       SELECT COALESCE(SUM(fb.size), 0)::bigint AS bytes
       FROM file_blobs fb
@@ -297,19 +342,19 @@ export class FileBlobsRepository {
         AND NOT EXISTS (
           SELECT 1 FROM file_objects fo
           WHERE fo.blob_id = fb.id
-            AND NOT EXISTS (SELECT 1 FROM file_usage_index fui WHERE fui.file_id = fo.id AND fui.confidential)
+            AND EXISTS (SELECT 1 FROM file_usage_index fui WHERE fui.file_id = COALESCE(fo.derived_from, fo.id) AND NOT fui.confidential)
         )
         AND NOT EXISTS (
           SELECT 1 FROM file_versions fv
           INNER JOIN file_objects fo ON fo.id = fv.file_object_id
           WHERE fv.blob_id = fb.id
-            AND NOT EXISTS (SELECT 1 FROM file_usage_index fui WHERE fui.file_id = fo.id AND fui.confidential)
+            AND EXISTS (SELECT 1 FROM file_usage_index fui WHERE fui.file_id = COALESCE(fo.derived_from, fo.id) AND NOT fui.confidential)
         )
         AND NOT EXISTS (
           SELECT 1 FROM file_derivatives fd
           INNER JOIN file_objects fo ON fo.id = fd.file_object_id
           WHERE fd.blob_id = fb.id
-            AND NOT EXISTS (SELECT 1 FROM file_usage_index fui WHERE fui.file_id = fo.id AND fui.confidential)
+            AND EXISTS (SELECT 1 FROM file_usage_index fui WHERE fui.file_id = COALESCE(fo.derived_from, fo.id) AND NOT fui.confidential)
         )
     `);
     return Number(rows[0]?.bytes ?? 0);

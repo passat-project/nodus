@@ -16,17 +16,21 @@ export interface LiveSiloStats {
   reclaimableTrashBytes: number;
 }
 
-/** SQL-предикат скрытия конфиденциальных файлов для админа без `correspondence.view_confidential`. */
+/**
+ * Fail-closed SQL-предикат видимости файла для админа без `correspondence.view_confidential`:
+ * проверяет корень `COALESCE(alias.derived_from, alias.id)` в `file_usage_index` (дочерние
+ * `body_pdf` и WebP-миниатюры наследуют гриф родителя, а неиндексированные файлы скрыты).
+ */
 function visibleFileClause(alias: 'fo' | 'p' | 'fo2', canViewConfidential: boolean): Prisma.Sql {
   if (canViewConfidential) return Prisma.empty;
   switch (alias) {
     case 'p':
-      return Prisma.sql`AND NOT EXISTS (SELECT 1 FROM file_usage_index fui_v WHERE fui_v.file_id = p.id AND fui_v.confidential)`;
+      return Prisma.sql`AND EXISTS (SELECT 1 FROM file_usage_index fui_v WHERE fui_v.file_id = COALESCE(p.derived_from, p.id) AND NOT fui_v.confidential)`;
     case 'fo2':
-      return Prisma.sql`AND NOT EXISTS (SELECT 1 FROM file_usage_index fui_v WHERE fui_v.file_id = fo2.id AND fui_v.confidential)`;
+      return Prisma.sql`AND EXISTS (SELECT 1 FROM file_usage_index fui_v WHERE fui_v.file_id = COALESCE(fo2.derived_from, fo2.id) AND NOT fui_v.confidential)`;
     case 'fo':
     default:
-      return Prisma.sql`AND NOT EXISTS (SELECT 1 FROM file_usage_index fui_v WHERE fui_v.file_id = fo.id AND fui_v.confidential)`;
+      return Prisma.sql`AND EXISTS (SELECT 1 FROM file_usage_index fui_v WHERE fui_v.file_id = COALESCE(fo.derived_from, fo.id) AND NOT fui_v.confidential)`;
   }
 }
 
@@ -230,7 +234,7 @@ export async function sumReclaimableBytesByFileIdsQuery(
   >(Prisma.sql`
     WITH target_roots AS (
       SELECT fo.id FROM file_objects fo
-      WHERE fo.id = ANY(${unique}::uuid[]) AND fo.deleted_at IS NULL ${visFo}
+      WHERE fo.id = ANY(${unique}::uuid[]) AND fo.deleted_at IS NULL
     ),
     target_all AS (
       SELECT id FROM target_roots

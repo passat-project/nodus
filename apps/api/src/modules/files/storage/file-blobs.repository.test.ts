@@ -125,4 +125,24 @@ describe('FileBlobsRepository (#1504)', () => {
     expect(await repo.deleteDeletingByIds([BLOB_ID, BLOB_ID, WINNER_ID])).toBe(2);
     expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
   });
+
+  it('sumBytesWithoutVisibleRefsInTx с must-be-fresh isConfidentialRootIds засчитывает только блобы со скрытыми ссылками', async () => {
+    const repo = new FileBlobsRepository({} as never);
+    const tx = {
+      $queryRaw: vi.fn().mockResolvedValueOnce([
+        // BLOB_ID удерживается ТОЛЬКО конфиденциальным корнем (например, дочерней миниатюрой derived_from)
+        { blob_id: BLOB_ID, size: 4096n, root_id: 'root-secret' },
+        // WINNER_ID удерживается и конфиденциальным, и открытым файлом → 0 extraBytes
+        { blob_id: WINNER_ID, size: 8192n, root_id: 'root-secret' },
+        { blob_id: WINNER_ID, size: 8192n, root_id: 'root-public' },
+      ]),
+    };
+
+    const extra = await repo.sumBytesWithoutVisibleRefsInTx(
+      tx as never,
+      [BLOB_ID, WINNER_ID],
+      async (roots) => new Set(roots.filter((id) => id === 'root-secret')),
+    );
+    expect(extra).toBe(4096);
+  });
 });

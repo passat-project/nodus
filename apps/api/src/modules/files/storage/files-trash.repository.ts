@@ -222,6 +222,8 @@ export class FilesTrashRepository {
       beforeMutate?: (lockedIds: string[]) => Promise<string[]>;
       /** Для админа без `correspondence.view_confidential`: не палить удержание блоба скрытым письмом в `freedBytes`. */
       reportExcludeConfidential?: boolean;
+      /** Must-be-fresh проверка конфиденциальных корней (закрывает неиндексированные файлы и миниатюры). */
+      isConfidentialRootIds?: (rootIds: string[]) => Promise<Set<string>>;
     },
   ): Promise<CollectAndDeleteResult> {
     const empty: CollectAndDeleteResult = {
@@ -294,7 +296,11 @@ export class FilesTrashRepository {
     if (opts?.reportExcludeConfidential && candidateBlobIds.size > deletingBlobs.length) {
       const deletedSet = new Set(deletingBlobs.map((b) => b.id));
       const retained = [...candidateBlobIds].filter((id) => !deletedSet.has(id));
-      freedBytes += await this.blobsRepo.sumBytesWithoutVisibleRefsInTx(tx, retained);
+      freedBytes += await this.blobsRepo.sumBytesWithoutVisibleRefsInTx(
+        tx,
+        retained,
+        opts.isConfidentialRootIds,
+      );
     }
     for (const legacySize of legacyKeySizes.values()) freedBytes += legacySize;
 

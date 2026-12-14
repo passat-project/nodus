@@ -101,6 +101,7 @@ describe('StorageCleanupService (#1238)', () => {
     expect(usageRegistry.runCleanup).toHaveBeenCalledWith('unclaimed-and-exports');
     expect(storage.purgePermanently).toHaveBeenCalledWith(['f-safe'], ACTOR.id, {
       reportExcludeConfidential: false,
+      isConfidentialRootIds: undefined,
     });
     expect(res).toEqual({ affectedCount: 1, freedBytes: 2048 });
   });
@@ -129,5 +130,50 @@ describe('StorageCleanupService (#1238)', () => {
     expect(purged).toEqual({ affectedCount: 1, freedBytes: 512 });
     expect(s3Orphans.scan).toHaveBeenCalledTimes(1);
     expect(s3Orphans.purgeOrphans).toHaveBeenCalledTimes(1);
+  });
+
+  it('pruneOldVersions(false) передаёт must-be-fresh beforePrune и пропускает confidential-файлы в skippedIds', async () => {
+    const { service, versionsPrune, usageRegistry } = makeService();
+    vi.mocked(usageRegistry.inspectFileIds).mockResolvedValueOnce(
+      new Map([
+        [
+          'f-open',
+          {
+            fileId: 'f-open',
+            source: 'group_chat',
+            contextId: null,
+            contextLabel: null,
+            locked: false,
+            confidential: false,
+          },
+        ],
+        [
+          'f-conf',
+          {
+            fileId: 'f-conf',
+            source: 'letter',
+            contextId: null,
+            contextLabel: null,
+            locked: true,
+            confidential: true,
+          },
+        ],
+      ]),
+    );
+    let filtered: string[] = [];
+    vi.mocked(versionsPrune.pruneOldVersionsInTx).mockImplementationOnce(async (_tx, opts) => {
+      filtered = opts?.beforePrune ? await opts.beforePrune(['f-open', 'f-conf']) : [];
+      return {
+        deletingBlobs: [],
+        legacyKeys: [],
+        affectedCount: 1,
+        fetchedRoots: 2,
+        freedBytes: 100,
+      };
+    });
+
+    const res = await service.pruneOldVersions(false);
+    expect(filtered).toEqual(['f-open']);
+    expect(res).toEqual({ affectedCount: 1, freedBytes: 100 });
   });
 });

@@ -40,12 +40,13 @@ export class FilesVersionsPruneRepository {
   async summarizeOldVersions(
     canViewConfidential = true,
   ): Promise<{ count: number; bytes: number }> {
+    // Fail-closed по корню COALESCE(derived_from, id): скрывает неиндексированные и дочерние конфиденциальные файлы.
     const confFo = canViewConfidential
       ? Prisma.empty
-      : Prisma.sql`AND NOT EXISTS (SELECT 1 FROM file_usage_index fui WHERE fui.file_id = fo.id AND fui.confidential)`;
+      : Prisma.sql`AND EXISTS (SELECT 1 FROM file_usage_index fui WHERE fui.file_id = COALESCE(fo.derived_from, fo.id) AND NOT fui.confidential)`;
     const confFo2 = canViewConfidential
       ? Prisma.empty
-      : Prisma.sql`AND NOT EXISTS (SELECT 1 FROM file_usage_index fui2 WHERE fui2.file_id = fo2.id AND fui2.confidential)`;
+      : Prisma.sql`AND EXISTS (SELECT 1 FROM file_usage_index fui2 WHERE fui2.file_id = COALESCE(fo2.derived_from, fo2.id) AND NOT fui2.confidential)`;
     const [countRows, casRows, legacyRows] = await Promise.all([
       this.prisma.$queryRaw<Array<{ cnt: bigint }>>(Prisma.sql`
         SELECT COUNT(*)::bigint AS cnt
@@ -143,7 +144,15 @@ export class FilesVersionsPruneRepository {
    */
   async pruneOldVersionsInTx(
     tx: TransactionClient,
-    opts?: { batchLimit?: number; reportExcludeConfidential?: boolean },
+    opts?: {
+      batchLimit?: number;
+      reportExcludeConfidential?: boolean;
+      skipIds?: readonly string[];
+      /** Must-be-fresh фильтр кандидатов под тем же `FOR UPDATE` (исключает конфиденциальные файлы). */
+      beforePrune?: (lockedIds: string[]) => Promise<string[]>;
+      /** Must-be-fresh проверка оставшихся ссылок на блобы для анти-оракула `freedBytes`. */
+      isConfidentialRootIds?: (rootIds: string[]) => Promise<Set<string>>;
+    },
   ): Promise<PruneOldVersionsResult> {
     const empty: PruneOldVersionsResult = {
       deletingBlobs: [],
@@ -154,8 +163,12 @@ export class FilesVersionsPruneRepository {
     };
     const limit = opts?.batchLimit ?? PRUNE_VERSIONS_BATCH_LIMIT;
     const confClause = opts?.reportExcludeConfidential
-      ? Prisma.sql`AND NOT EXISTS (SELECT 1 FROM file_usage_index fui WHERE fui.file_id = fo.id AND fui.confidential)`
+      ? Prisma.sql`AND EXISTS (SELECT 1 FROM file_usage_index fui WHERE fui.file_id = fo.id AND NOT fui.confidential)`
       : Prisma.empty;
+    const skipClause =
+      opts?.skipIds && opts.skipIds.length > 0
+        ? Prisma.sql`AND NOT (fo.id = ANY(${[...opts.skipIds]}::uuid[]))`
+        : Prisma.empty;
 
     // Полусоединение EXISTS (без DISTINCT) валидно с FOR UPDATE в PostgreSQL 18.
     const candidates = await tx.$queryRaw<Array<{ id: string; version: number; key: string }>>(
@@ -165,6 +178,7 @@ export class FilesVersionsPruneRepository {
         WHERE fo.deleted_at IS NULL
           AND fo.derived_from IS NULL
           ${confClause}
+          ${skipClause}
           AND EXISTS (
             SELECT 1 FROM file_versions fv
             WHERE fv.file_object_id = fo.id AND fv.version < fo.version
@@ -176,7 +190,13 @@ export class FilesVersionsPruneRepository {
     );
     if (candidates.length === 0) return empty;
 
-    const fileIds = candidates.map((c) => c.id);
+    let fileIds = candidates.map((c) => c.id);
+    if (opts?.beforePrune) {
+      fileIds = await opts.beforePrune(fileIds);
+      if (fileIds.length === 0) {
+        return { ...empty, fetchedRoots: candidates.length };
+      }
+    }
     const currentKeyByFileId = new Map(candidates.map((c) => [c.id, c.key]));
 
     // Батчевая выборка всех старых версий и производных без N+1 цикла (фикс N2).
@@ -251,7 +271,11 @@ export class FilesVersionsPruneRepository {
     if (opts?.reportExcludeConfidential && candidateBlobIds.size > deletingBlobs.length) {
       const deletedSet = new Set(deletingBlobs.map((b) => b.id));
       const retained = [...candidateBlobIds].filter((id) => !deletedSet.has(id));
-      freedBytes += await this.blobsRepo.sumBytesWithoutVisibleRefsInTx(tx, retained);
+      freedBytes += await this.blobsRepo.sumBytesWithoutVisibleRefsInTx(
+        tx,
+        retained,
+        opts.isConfidentialRootIds,
+      );
     }
     for (const legacySize of legacyKeySizes.values()) freedBytes += legacySize;
 

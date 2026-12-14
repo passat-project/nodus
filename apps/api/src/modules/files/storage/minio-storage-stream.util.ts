@@ -92,7 +92,9 @@ export async function putCheckedStream(opts: {
   let sizeOverflow = false;
   let streamError: Error | null = null;
   let settled = false;
+  let putSettled = false;
   let rejectStream!: (err: Error) => void;
+  const isMultipart = size > SILO_MULTIPART_PART_SIZE;
   const hash: Hash | null = computeHash ? createHash('sha256') : null;
 
   const streamFailPromise = new Promise<never>((_resolve, reject) => {
@@ -104,6 +106,18 @@ export async function putCheckedStream(opts: {
     rejectStream(err);
   };
 
+  // Для <= 5 MiB (readAsBuffer) destroy(err) обрывает putObject ДО HTTP PUT; для > 5 MiB (uploadStream)
+  // закрываем counter.end() без необработанного 'error' на body (minio вешает listener только на chunkier).
+  const terminateCounter = (target: Transform, err: Error) => {
+    content.unpipe(target);
+    failStream(err);
+    if (isMultipart) {
+      if (!target.writableEnded) target.end();
+    } else if (!target.destroyed) {
+      target.destroy(err);
+    }
+  };
+
   const counter = new Transform({
     transform(chunk: Buffer, _encoding, callback) {
       bytes += chunk.length;
@@ -112,9 +126,7 @@ export async function putCheckedStream(opts: {
         // Дренируем источник, чтобы `@fastify/multipart` не завис в ожидании EOF.
         content.unpipe(counter);
         content.resume();
-        failStream(sizeMismatchError(size, bytes));
-        // Закрываем Transform чисто (без error на chunkier), чтобы не ронять процесс.
-        counter.end();
+        terminateCounter(counter, sizeMismatchError(size, bytes));
         callback();
         return;
       }
@@ -132,28 +144,31 @@ export async function putCheckedStream(opts: {
 
   const onSourceError = (err: Error) => {
     streamError = err;
-    content.unpipe(counter);
-    failStream(err);
-    counter.end();
+    terminateCounter(counter, err);
   };
   const onSourceClose = () => {
     if (!content.readableEnded && !streamEnded && !sizeOverflow && streamError === null) {
       const err = new Error('Upload source stream closed prematurely');
       streamError = err;
-      content.unpipe(counter);
-      failStream(err);
-      counter.end();
+      terminateCounter(counter, err);
     }
   };
   content.on('error', onSourceError);
   content.on('close', onSourceClose);
 
   const counted = content.pipe(counter);
+  const putPromise = client.putObject(bucket, key, counted, size, { 'Content-Type': mime });
+  // Подавляем вторичный unhandledRejection и отслеживаем settlement фонового putObject.
+  const putDone = putPromise.then(
+    () => {
+      putSettled = true;
+    },
+    () => {
+      putSettled = true;
+    },
+  );
 
   try {
-    const putPromise = client.putObject(bucket, key, counted, size, { 'Content-Type': mime });
-    // Подавляем вторичный unhandledRejection, если streamFailPromise выиграет гонку первым.
-    putPromise.catch(() => undefined);
     const info = await Promise.race([putPromise, streamFailPromise]);
     if (bytes !== size) {
       throw sizeMismatchError(size, bytes);
@@ -165,6 +180,11 @@ export async function putCheckedStream(opts: {
     };
   } catch (error) {
     await onCleanupError(key);
+    // Если фоновый putObject (initiateNewMultipartUpload / completeMultipartUpload) завершится позже,
+    // повторно снимаем поздно созданный uploadId / объект, не оставляя сирот до ночного sweeper.
+    if (!putSettled) {
+      void putDone.then(() => onCleanupError(key)).catch(() => undefined);
+    }
     if (error instanceof DomainException) throw error;
     const mismatch =
       sizeOverflow ||
@@ -178,7 +198,17 @@ export async function putCheckedStream(opts: {
     content.off('error', onSourceError);
     content.off('close', onSourceClose);
     content.unpipe(counter);
-    if (!counter.destroyed) counter.destroy();
+    if (!counter.destroyed) {
+      if (putSettled || !isMultipart) {
+        counter.destroy();
+      } else {
+        // Не разрушаем counter до settlement multipart uploadStream: поздний pipe(chunkier)
+        // должен получить EOF (end) и освободить память V8.
+        void putDone.finally(() => {
+          if (!counter.destroyed) counter.destroy();
+        });
+      }
+    }
     if (!content.readableEnded && !content.destroyed) content.resume();
   }
 }
