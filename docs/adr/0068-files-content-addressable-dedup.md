@@ -43,7 +43,7 @@
 
 ### 6. Честная аналитика экрана «Хранилище» без оракула
 - `GET /api/v1/admin/storage/overview` считает физический объём SILO (`active` блобы + уникальные legacy-ключи), live-логический объём по `file_objects`/`file_versions`/`file_derivatives`, экономию (`savedBytes`, `savedPercent`), `uniqueBlobsCount` и `reclaimableTrashBytes`.
-- Для администратора без права `correspondence.view_confidential` все срезы (`overview`, `files` `sharedCopiesCount`/`duplicatesOnly`, `cleanup/summary`, а также отчётные `freedBytes` в `trash/purge`, `trash/empty`, `cleanup/prune-versions`, `cleanup/unclaimed-and-exports`) рассчитываются строго по неконфиденциальному срезу (0 оракула конфиденциальных писем; фактическое удаление в SILO при этом всегда защищает конфиденциальные ссылки).
+- Для администратора без права `correspondence.view_confidential` все срезы (`overview` включая `topSavedFiles`, сгруппированные `files`/`trash`, `files/:id/usages`, `cleanup/summary`, а также отчётные `freedBytes` в `trash/purge`, `trash/empty`, `cleanup/prune-versions`, `cleanup/unclaimed-and-exports`) рассчитываются строго по неконфиденциальному срезу (0 оракула конфиденциальных писем; фактическое удаление в SILO при этом всегда защищает конфиденциальные ссылки).
 
 ## Последствия
 
