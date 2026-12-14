@@ -129,21 +129,52 @@ export function buildMockOverview(): StorageOverviewResponse {
     }
   }
   const activeGroups = new Set(seenGroups);
+  const uniqueActiveCount = uniqueBlobsCount;
   let reclaimableTrashBytes = 0;
+  let uniqueTrashCount = 0;
   const seenTrashGroups = new Set<string>();
   for (const t of trash) {
     const group = MOCK_FILE_SHARED_GROUPS.get(t.id);
     if (group) {
-      if (!activeGroups.has(group) && !seenTrashGroups.has(group)) {
+      if (!seenTrashGroups.has(group)) {
         seenTrashGroups.add(group);
-        reclaimableTrashBytes += t.totalBytes;
-        uniqueBlobsCount += 1;
+        uniqueTrashCount += 1;
+        if (!activeGroups.has(group)) {
+          reclaimableTrashBytes += t.totalBytes;
+          uniqueBlobsCount += 1;
+        }
       }
     } else {
+      uniqueTrashCount += 1;
       reclaimableTrashBytes += t.totalBytes;
       uniqueBlobsCount += 1;
     }
   }
+  const byGroup = new Map<string, StorageFileRow[]>();
+  for (const f of files) {
+    const g = MOCK_FILE_SHARED_GROUPS.get(f.id);
+    if (!g) continue;
+    const arr = byGroup.get(g) ?? [];
+    arr.push(f);
+    byGroup.set(g, arr);
+  }
+  const topSavedFiles = [...byGroup.values()]
+    .filter((g) => g.length > 1)
+    .map((g) => {
+      const sorted = [...g].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      const first = sorted[0]!;
+      return {
+        id: first.id,
+        name: first.name,
+        mime: first.mime,
+        category: first.category,
+        copyCount: g.length,
+        physicalBytes: first.size,
+        savedBytes: (g.length - 1) * first.size,
+      };
+    })
+    .sort((a, b) => b.savedBytes - a.savedBytes)
+    .slice(0, 5);
   const siloTotal =
     physicalActiveOriginals + versionsBytes + derivativesBytes + reclaimableTrashBytes;
   const savedBytes = Math.max(0, logicalBytes - siloTotal);
@@ -184,6 +215,8 @@ export function buildMockOverview(): StorageOverviewResponse {
       savedBytes,
       savedPercent,
       uniqueBlobsCount,
+      uniqueActiveCount,
+      uniqueTrashCount,
       reclaimableTrashBytes,
       activeBytes,
       versionsBytes,
@@ -193,6 +226,7 @@ export function buildMockOverview(): StorageOverviewResponse {
       activeCount: files.length,
       trashCount: trash.length,
       oldVersionsCount: cleanup.oldVersions.count,
+      topSavedFiles,
     },
     database: MOCK_DATABASE_STATS,
     backup: {

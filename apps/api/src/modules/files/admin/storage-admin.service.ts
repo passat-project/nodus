@@ -1,13 +1,13 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { Redis } from 'ioredis';
 import {
-  ErrorCode,
   FILE_EVENTS,
   Permission,
   type AuthUser,
   type StorageCleanupSummary,
   type StorageFilesQuery,
   type StorageFilesResponse,
+  type StorageFileUsagesResponse,
   type StorageMutationResult,
   type StorageNotifyUserResponse,
   type StorageOverviewResponse,
@@ -36,13 +36,14 @@ import { FilesTrashRepository } from '../storage/files-trash.repository.js';
 import { StorageCleanupService } from './storage-cleanup.service.js';
 import { StorageIndexService } from './storage-index.service.js';
 import { StorageOverviewRepository } from './storage-overview.repository.js';
-import { findConfidentialRootIds } from './storage-owners.util.js';
+import {
+  assertCanMutateStorageFiles,
+  assertStorageNotifyThrottle,
+  findConfidentialRootIds,
+} from './storage-owners.util.js';
 import { StorageQueryRepository } from './storage-query.repository.js';
 import { buildStorageSiloStats } from './storage-silo-stats.repository.js';
 import { StorageSystemMetricsService } from './storage-system-metrics.service.js';
-
-const NOTIFY_THROTTLE_TTL_SEC = 24 * 3600;
-const NOTIFY_KEY_PREFIX = 'nodus:storage:notify:';
 
 /**
  * Основной сервис вкладки «Настройки портала → Хранилище» (#1238):
@@ -116,6 +117,12 @@ export class StorageAdminService {
     return this.queryRepo.listFiles(query, this.canViewConfidential(actor));
   }
 
+  /** Список всех видимых активных мест использования физического файла (#1504). */
+  async listFileUsages(fileId: string, actor: AuthUser): Promise<StorageFileUsagesResponse> {
+    await this.indexService.ensureIndexPopulated();
+    return this.queryRepo.listFileUsages(fileId, this.canViewConfidential(actor));
+  }
+
   async listTrash(query: StorageTrashQuery, actor: AuthUser): Promise<StorageTrashResponse> {
     const canView = this.canViewConfidential(actor);
     if (!canView) {
@@ -126,8 +133,15 @@ export class StorageAdminService {
   }
 
   /** Перемещение файлов в 30-дневную корзину с must-be-fresh проверкой под `FOR UPDATE`. */
-  async trashFiles(fileIds: string[], actor: AuthUser): Promise<StorageMutationResult> {
-    const res = await this.storage.trash(fileIds, {
+  async trashFiles(
+    fileIds: string[],
+    actor: AuthUser,
+    includeAllCopies = false,
+  ): Promise<StorageMutationResult> {
+    const targetIds = includeAllCopies
+      ? await this.queryRepo.expandGroupFileIds(fileIds, false, this.canViewConfidential(actor))
+      : fileIds;
+    const res = await this.storage.trash(targetIds, {
       deletedBy: actor.id,
       reason: 'admin_cleanup',
       beforeMutate: (tx, lockedIds) => this.assertCanMutateFiles(lockedIds, actor, tx),
@@ -136,9 +150,16 @@ export class StorageAdminService {
   }
 
   /** Восстановление файлов из 30-дневной корзины с проверкой конфиденциальности под `FOR UPDATE`. */
-  async restoreFiles(fileIds: string[], actor: AuthUser): Promise<StorageMutationResult> {
+  async restoreFiles(
+    fileIds: string[],
+    actor: AuthUser,
+    includeAllCopies = false,
+  ): Promise<StorageMutationResult> {
     const canViewConf = this.canViewConfidential(actor);
-    const res = await this.storage.restore(fileIds, actor.id, {
+    const targetIds = includeAllCopies
+      ? await this.queryRepo.expandGroupFileIds(fileIds, true, canViewConf)
+      : fileIds;
+    const res = await this.storage.restore(targetIds, actor.id, {
       beforeMutate: async (tx, lockedIds) => {
         if (
           !canViewConf &&
@@ -152,9 +173,16 @@ export class StorageAdminService {
   }
 
   /** Физическое удаление выбранных файлов из корзины (`onlyTrashed: true`, проверка под `FOR UPDATE`). */
-  async purgeFiles(fileIds: string[], actor: AuthUser): Promise<StorageMutationResult> {
+  async purgeFiles(
+    fileIds: string[],
+    actor: AuthUser,
+    includeAllCopies = false,
+  ): Promise<StorageMutationResult> {
     const canViewConf = this.canViewConfidential(actor);
-    const res = await this.storage.purgePermanently(fileIds, actor.id, {
+    const targetIds = includeAllCopies
+      ? await this.queryRepo.expandGroupFileIds(fileIds, true, canViewConf)
+      : fileIds;
+    const res = await this.storage.purgePermanently(targetIds, actor.id, {
       onlyTrashed: true,
       reportExcludeConfidential: !canViewConf,
       isConfidentialRootIds: !canViewConf
@@ -273,7 +301,7 @@ export class StorageAdminService {
     const refs = await this.userProfiles.findRefs([userId]);
     if (refs.length === 0) throw DomainException.notFound('User not found');
 
-    await this.assertNotifyThrottle(userId, actor.id);
+    await assertStorageNotifyThrottle(userId, actor.id, this.redis, this.notifyMemoryThrottle);
 
     const totals = await this.overviewRepo.readUserTotals(userId);
     await this.txRunner.run(async (tx) => {
@@ -293,54 +321,17 @@ export class StorageAdminService {
     return { sent: true };
   }
 
-  /** Проверяет 24-часовой троттлинг уведомлений через Redis или локальный fallback-кэш. */
-  private async assertNotifyThrottle(userId: string, actorId: string): Promise<void> {
-    let blocked: boolean;
-    if (this.redis) {
-      const ok = await this.redis.set(
-        `${NOTIFY_KEY_PREFIX}${userId}`,
-        actorId,
-        'EX',
-        NOTIFY_THROTTLE_TTL_SEC,
-        'NX',
-      );
-      blocked = ok !== 'OK';
-    } else {
-      const prev = this.notifyMemoryThrottle.get(userId) ?? 0;
-      blocked = Date.now() - prev < NOTIFY_THROTTLE_TTL_SEC * 1000;
-      if (!blocked) this.notifyMemoryThrottle.set(userId, Date.now());
-    }
-    if (blocked) {
-      throw new DomainException(
-        ErrorCode.STORAGE_NOTIFY_RATE_LIMITED,
-        'User was already notified within the last 24 hours',
-        undefined,
-        429,
-      );
-    }
-  }
-
   /** Must-be-fresh проверка защиты официальных писем (409) и конфиденциальности (403) внутри `tx`. */
-  private async assertCanMutateFiles(
+  private assertCanMutateFiles(
     fileIds: readonly string[],
     actor: AuthUser,
     tx?: TransactionClient,
   ): Promise<void> {
-    const usages = await this.usageRegistry.inspectFileIds(fileIds, tx);
-    const protectedIds: string[] = [];
-    for (const [id, rec] of usages) {
-      if (rec.locked) protectedIds.push(id);
-      if (rec.confidential && !this.canViewConfidential(actor)) {
-        throw DomainException.forbidden('Confidential files cannot be modified');
-      }
-    }
-    if (protectedIds.length > 0) {
-      throw new DomainException(
-        ErrorCode.STORAGE_FILE_PROTECTED,
-        'Official correspondence files are protected from deletion',
-        { protectedIds },
-        409,
-      );
-    }
+    return assertCanMutateStorageFiles(
+      this.usageRegistry,
+      fileIds,
+      this.canViewConfidential(actor),
+      tx,
+    );
   }
 }

@@ -70,7 +70,7 @@ export function StorageTrashView({
 
   async function handleRestore(ids: string[]) {
     try {
-      const res = await restoreMutation.mutateAsync(ids);
+      const res = await restoreMutation.mutateAsync({ ids, includeAllCopies: true });
       for (const id of ids) selection.deselect(id);
       toast.success(`${strings.toasts.restored}: ${res.affectedCount}`);
     } catch {
@@ -81,7 +81,7 @@ export function StorageTrashView({
   async function handleConfirmPurge() {
     if (!purgeIds || purgeIds.length === 0) return;
     try {
-      const res = await purgeMutation.mutateAsync(purgeIds);
+      const res = await purgeMutation.mutateAsync({ ids: purgeIds, includeAllCopies: true });
       for (const id of purgeIds) selection.deselect(id);
       toast.success(
         `${strings.toasts.purged}: ${res.affectedCount} (${formatStorageBytes(res.freedBytes)})`,

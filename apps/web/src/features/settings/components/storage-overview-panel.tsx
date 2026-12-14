@@ -36,6 +36,7 @@ export function StorageOverviewPanel({
   activeCategory,
   onSelectSource,
   onSelectCategory,
+  onOpenSiloStats,
   onOpenTrash,
   onOpenCleanup,
 }: {
@@ -46,6 +47,7 @@ export function StorageOverviewPanel({
   activeCategory?: StorageFileCategory;
   onSelectSource: (source: StorageSource) => void;
   onSelectCategory: (category: StorageFileCategory) => void;
+  onOpenSiloStats: () => void;
   onOpenTrash: () => void;
   onOpenCleanup: () => void;
 }) {
@@ -94,7 +96,13 @@ export function StorageOverviewPanel({
   const reclaimableBytes = data.silo.reclaimableTrashBytes + data.silo.unusedBytes;
 
   if (collapsed) {
-    return <StorageOverviewCollapsedBar data={data} onOpenTrash={onOpenTrash} />;
+    return (
+      <StorageOverviewCollapsedBar
+        data={data}
+        onOpenSiloStats={onOpenSiloStats}
+        onOpenTrash={onOpenTrash}
+      />
+    );
   }
 
   return (
@@ -155,7 +163,11 @@ export function StorageOverviewPanel({
           )}
         </div>
 
-        <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border/70 bg-card px-4 py-2.5 @[1900px]/storage:px-3 @[2500px]/storage:px-4">
+        <button
+          type="button"
+          onClick={onOpenSiloStats}
+          className="flex flex-col justify-between gap-1.5 rounded-xl border border-border/70 bg-card px-4 py-2.5 text-left transition-colors hover:bg-accent/30 @[1900px]/storage:px-3 @[2500px]/storage:px-4"
+        >
           <div className="flex items-center justify-between gap-2">
             <NodeLabel label={strings.kpi.siloTitle} />
             <FolderArchive
@@ -169,30 +181,19 @@ export function StorageOverviewPanel({
               {formatStorageBytes(data.silo.totalBytes)}
             </span>
             <span className="whitespace-nowrap font-mono text-xs text-muted-foreground tabular-nums">
-              {data.silo.activeCount} {plural(data.silo.activeCount, strings.kpi.filesWord)}
+              {data.silo.uniqueActiveCount}{' '}
+              {plural(data.silo.uniqueActiveCount, strings.kpi.filesWord)}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-xs text-muted-foreground tabular-nums">
-            {data.silo.savedBytes > 0 ? (
-              <span
-                className="whitespace-nowrap font-medium text-success"
-                title={`${strings.kpi.siloLogical}: ${formatStorageBytes(data.silo.logicalBytes)} · ${strings.kpi.siloVersions}: ${formatStorageBytes(data.silo.versionsBytes)} · ${strings.kpi.siloDerivatives}: ${formatStorageBytes(data.silo.derivativesBytes)}`}
-              >
-                {strings.kpi.siloSaved} {formatStorageBytes(data.silo.savedBytes)} (
-                {data.silo.savedPercent}%)
-              </span>
-            ) : (
-              <>
-                <span className="whitespace-nowrap">
-                  {strings.kpi.siloVersions}: {formatStorageBytes(data.silo.versionsBytes)}
-                </span>
-                <span className="whitespace-nowrap">
-                  {strings.kpi.siloDerivatives}: {formatStorageBytes(data.silo.derivativesBytes)}
-                </span>
-              </>
-            )}
+            <span className="whitespace-nowrap">
+              {strings.kpi.siloVersions}: {formatStorageBytes(data.silo.versionsBytes)}
+            </span>
+            <span className="whitespace-nowrap">
+              {strings.kpi.siloDerivatives}: {formatStorageBytes(data.silo.derivativesBytes)}
+            </span>
           </div>
-        </div>
+        </button>
 
         <button
           type="button"
@@ -243,7 +244,8 @@ export function StorageOverviewPanel({
               {formatStorageBytes(reclaimableBytes)}
             </span>
             <span className="whitespace-nowrap font-mono text-xs text-muted-foreground tabular-nums">
-              {data.silo.trashCount} {plural(data.silo.trashCount, strings.kpi.filesWord)}
+              {data.silo.uniqueTrashCount}{' '}
+              {plural(data.silo.uniqueTrashCount, strings.kpi.filesWord)}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-xs text-muted-foreground tabular-nums">

@@ -19,9 +19,11 @@ export function diskToneClass(usedPercent: number): string {
  */
 export function StorageOverviewCollapsedBar({
   data,
+  onOpenSiloStats,
   onOpenTrash,
 }: {
   data: StorageOverviewResponse;
+  onOpenSiloStats: () => void;
   onOpenTrash: () => void;
 }) {
   const reclaimableBytes = data.silo.reclaimableTrashBytes + data.silo.unusedBytes;
@@ -52,20 +54,16 @@ export function StorageOverviewCollapsedBar({
           )}
         </div>
         <span className="h-3.5 w-px bg-border/70" aria-hidden />
-        <span className="whitespace-nowrap font-mono text-xs text-muted-foreground tabular-nums">
+        <button
+          type="button"
+          onClick={onOpenSiloStats}
+          className="whitespace-nowrap font-mono text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline tabular-nums"
+        >
           {strings.kpi.siloTitle}:{' '}
           <strong className="font-medium text-foreground">
             {formatStorageBytes(data.silo.totalBytes)}
           </strong>
-          {data.silo.savedBytes > 0 ? (
-            <span
-              className="ml-1.5 text-success"
-              title={`${strings.kpi.siloSaved} ${formatStorageBytes(data.silo.savedBytes)} (${data.silo.savedPercent}%)`}
-            >
-              (−{formatStorageBytes(data.silo.savedBytes)})
-            </span>
-          ) : null}
-        </span>
+        </button>
         <span className="whitespace-nowrap font-mono text-xs text-muted-foreground tabular-nums">
           {strings.kpi.dbTitle}:{' '}
           <strong className="font-medium text-foreground">

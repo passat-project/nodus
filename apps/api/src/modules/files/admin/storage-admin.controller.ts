@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Header, HttpCode, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   Permission,
@@ -6,6 +16,7 @@ import {
   storageFileIdsBodySchema,
   storageFilesQuerySchema,
   storageFilesResponseSchema,
+  storageFileUsagesResponseSchema,
   storageMutationResultSchema,
   storageNotifyUserBodySchema,
   storageNotifyUserResponseSchema,
@@ -21,6 +32,7 @@ import {
   type StorageFileIdsBody,
   type StorageFilesQuery,
   type StorageFilesResponse,
+  type StorageFileUsagesResponse,
   type StorageMutationResult,
   type StorageNotifyUserBody,
   type StorageNotifyUserResponse,
@@ -80,7 +92,9 @@ export class StorageAdminController {
 
   @Get('files')
   @Header('Cache-Control', 'no-store')
-  @ApiOperation({ summary: 'Реестр активных файлов (только метаданные, без ссылок скачивания)' })
+  @ApiOperation({
+    summary: 'Реестр активных физических файлов (только метаданные, без ссылок скачивания)',
+  })
   @ApiOkResponse({ standardSchema: storageFilesResponseSchema })
   @ApiErrors(400, 401, 403)
   files(
@@ -92,6 +106,18 @@ export class StorageAdminController {
     @GetUser() actor: AuthUser,
   ): Promise<StorageFilesResponse> {
     return this.service.listFiles(query, actor);
+  }
+
+  @Get('files/:id/usages')
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({ summary: 'Список всех видимых мест использования физического файла' })
+  @ApiOkResponse({ standardSchema: storageFileUsagesResponseSchema })
+  @ApiErrors(400, 401, 403, 404)
+  fileUsages(
+    @Param('id', ParseUUIDPipe) id: string,
+    @GetUser() actor: AuthUser,
+  ): Promise<StorageFileUsagesResponse> {
+    return this.service.listFileUsages(id, actor);
   }
 
   @Post('files/trash')
@@ -109,7 +135,7 @@ export class StorageAdminController {
     body: StorageFileIdsBody,
     @GetUser() actor: AuthUser,
   ): Promise<StorageMutationResult> {
-    return this.service.trashFiles(body.ids, actor);
+    return this.service.trashFiles(body.ids, actor, Boolean(body.includeAllCopies));
   }
 
   @Get('trash')
@@ -143,7 +169,7 @@ export class StorageAdminController {
     body: StorageFileIdsBody,
     @GetUser() actor: AuthUser,
   ): Promise<StorageMutationResult> {
-    return this.service.restoreFiles(body.ids, actor);
+    return this.service.restoreFiles(body.ids, actor, Boolean(body.includeAllCopies));
   }
 
   @Post('trash/purge')
@@ -161,7 +187,7 @@ export class StorageAdminController {
     body: StorageFileIdsBody,
     @GetUser() actor: AuthUser,
   ): Promise<StorageMutationResult> {
-    return this.service.purgeFiles(body.ids, actor);
+    return this.service.purgeFiles(body.ids, actor, Boolean(body.includeAllCopies));
   }
 
   @Post('trash/empty')

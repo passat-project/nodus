@@ -5,6 +5,7 @@ import type {
   StorageMonthlyPoint,
   StorageSource,
   StorageSourceBucket,
+  StorageTopSavedFile,
   StorageTopUser,
   StorageUserRow,
   StorageUsersQuery,
@@ -36,14 +37,17 @@ export class StorageOverviewRepository {
   /** Агрегаты для верхней панели `/overview` (live SILO, источники, категории, рост 6 мес, топ-6). */
   async readOverviewAggregates(canViewConfidential = true): Promise<{
     activeCount: number;
+    uniqueActiveCount: number;
     activeBytes: number;
     versionsBytes: number;
     derivativesBytes: number;
     trashCount: number;
+    uniqueTrashCount: number;
     trashBytes: number;
     physicalTotalBytes: number;
     uniqueBlobsCount: number;
     reclaimableTrashBytes: number;
+    topSavedFiles: StorageTopSavedFile[];
     bySource: StorageSourceBucket[];
     byCategory: StorageCategoryBucket[];
     monthlyGrowth: StorageMonthlyPoint[];

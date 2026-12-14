@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   ErrorCode,
   storageFilesResponseSchema,
+  storageFileUsagesResponseSchema,
   storageMutationResultSchema,
   storageOverviewResponseSchema,
   storageTrashResponseSchema,
@@ -276,16 +277,29 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.STORAGE_ACCESS_KEY)(
       const qName = `q=${encodeURIComponent(openName)}`;
       const noConfList = await queryFiles(adminNoConf, qName);
       expect(noConfList.items).toHaveLength(1);
-      expect(noConfList.items[0]?.sharedCopiesCount).toBe(1);
-      expect(noConfList.items[0]?.isDuplicateCandidate).toBe(false);
+      expect(noConfList.items[0]?.copyCount).toBe(1);
+      expect(noConfList.items[0]?.locked).toBe(false);
       expect(JSON.stringify(noConfList)).not.toContain(sha);
-      expect((await queryFiles(adminNoConf, `duplicatesOnly=true&${qName}`)).items).toHaveLength(0);
 
-      // Админ С правом correspondence.view_confidential видит оба файла и sharedCopiesCount === 2.
-      const withConfList = await queryFiles(adminWithConf, `duplicatesOnly=true&${qName}`);
+      // Список привязок /usages скрывает конфиденциальное письмо от adminNoConf и показывает оба для adminWithConf.
+      const noConfUsages = storageFileUsagesResponseSchema.parse(
+        await (
+          await fx.api(adminNoConf, 'GET', `/admin/storage/files/${openFileId}/usages`)
+        ).json(),
+      );
+      expect(noConfUsages.totalCount).toBe(1);
+      const withConfUsages = storageFileUsagesResponseSchema.parse(
+        await (
+          await fx.api(adminWithConf, 'GET', `/admin/storage/files/${openFileId}/usages`)
+        ).json(),
+      );
+      expect(withConfUsages.totalCount).toBe(2);
+
+      // Админ С правом correspondence.view_confidential видит 1 сгруппированную строку с copyCount === 2 и locked === true.
+      const withConfList = await queryFiles(adminWithConf, qName);
       expect(withConfList.items).toHaveLength(1);
-      expect(withConfList.items[0]?.sharedCopiesCount).toBe(2);
-      expect(withConfList.items[0]?.isDuplicateCandidate).toBe(true);
+      expect(withConfList.items[0]?.copyCount).toBe(2);
+      expect(withConfList.items[0]?.locked).toBe(true);
 
       // Overview честно показывает экономию места для adminWithConf, а для adminNoConf скрывает confidential.
       const ovWithConf = storageOverviewResponseSchema.parse(

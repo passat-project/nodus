@@ -1,19 +1,24 @@
-import type { StorageSiloStats } from '@nodus/contracts';
+import type { StorageTopSavedFile } from '@nodus/contracts';
 
 import type { PrismaService } from '../../../core/database/prisma.service.js';
 import { Prisma } from '../../../generated/prisma/client.js';
+import { readTopSavedFilesQuery } from './storage-group-query.repository.js';
+export { buildStorageSiloStats } from './storage-owners.util.js';
 
 /** Live-сводка логических и физических объёмов бакета SILO (#1504, ADR-0068). */
 export interface LiveSiloStats {
   activeCount: number;
+  uniqueActiveCount: number;
   activeBytes: number;
   versionsBytes: number;
   derivativesBytes: number;
   trashCount: number;
+  uniqueTrashCount: number;
   trashBytes: number;
   physicalTotalBytes: number;
   uniqueBlobsCount: number;
   reclaimableTrashBytes: number;
+  topSavedFiles: StorageTopSavedFile[];
 }
 
 /**
@@ -53,18 +58,23 @@ export async function readLiveSiloStats(
     prisma.$queryRaw<
       Array<{
         cnt: bigint;
+        uniqueCnt: bigint;
         activeBytes: bigint;
         versionsBytes: bigint;
         derivativesBytes: bigint;
       }>
     >(Prisma.sql`
       WITH live_roots AS (
-        SELECT COUNT(*)::bigint AS cnt, COALESCE(SUM(fo.size), 0)::bigint AS bytes
+        SELECT
+          COUNT(*)::bigint AS cnt,
+          COUNT(DISTINCT COALESCE(fo.blob_id::text, fo.id::text))::bigint AS "uniqueCnt",
+          COALESCE(SUM(fo.size), 0)::bigint AS bytes
         FROM file_objects fo
         WHERE fo.deleted_at IS NULL AND fo.derived_from IS NULL ${visFo}
       )
       SELECT
         (SELECT cnt FROM live_roots) AS cnt,
+        (SELECT "uniqueCnt" FROM live_roots) AS "uniqueCnt",
         (SELECT bytes FROM live_roots) AS "activeBytes",
         (
           SELECT COALESCE(SUM(fv.size), 0)::bigint
@@ -86,14 +96,18 @@ export async function readLiveSiloStats(
           )
         )::bigint AS "derivativesBytes"
     `),
-    prisma.$queryRaw<Array<{ cnt: bigint; bytes: bigint }>>(Prisma.sql`
+    prisma.$queryRaw<Array<{ cnt: bigint; uniqueCnt: bigint; bytes: bigint }>>(Prisma.sql`
       WITH trashed_roots AS (
-        SELECT COUNT(*)::bigint AS cnt, COALESCE(SUM(fo.size), 0)::bigint AS bytes
+        SELECT
+          COUNT(*)::bigint AS cnt,
+          COUNT(DISTINCT COALESCE(fo.blob_id::text, fo.id::text))::bigint AS "uniqueCnt",
+          COALESCE(SUM(fo.size), 0)::bigint AS bytes
         FROM file_objects fo
         WHERE fo.deleted_at IS NOT NULL AND fo.derived_from IS NULL ${visFo}
       )
       SELECT
         (SELECT cnt FROM trashed_roots) AS cnt,
+        (SELECT "uniqueCnt" FROM trashed_roots) AS "uniqueCnt",
         (
           (SELECT bytes FROM trashed_roots) +
           (
@@ -135,8 +149,8 @@ export async function readLiveSiloStats(
         )
       )`;
 
-  // Этап 2: физический объём SILO и реально освобождаемый объём корзины (индексные NOT EXISTS).
-  const [physicalAgg, reclaimTrashAgg] = await Promise.all([
+  // Этап 2: физический объём SILO, реально освобождаемая корзина и топ-5 экономии.
+  const [physicalAgg, reclaimTrashAgg, topSavedFiles] = await Promise.all([
     prisma.$queryRaw<Array<{ blobsCount: bigint; blobsBytes: bigint; legacyBytes: bigint }>>(
       Prisma.sql`
         WITH visible_blobs AS (
@@ -199,20 +213,24 @@ export async function readLiveSiloStats(
         ) AS "casBytes",
         (SELECT COALESCE(SUM(size), 0)::bigint FROM dedup_trash_legacy) AS "legacyBytes"
     `),
+    readTopSavedFilesQuery(prisma, canViewConfidential),
   ]);
 
   return {
     activeCount: Number(activeAgg[0]?.cnt ?? 0),
+    uniqueActiveCount: Number(activeAgg[0]?.uniqueCnt ?? 0),
     activeBytes: Number(activeAgg[0]?.activeBytes ?? 0),
     versionsBytes: Number(activeAgg[0]?.versionsBytes ?? 0),
     derivativesBytes: Number(activeAgg[0]?.derivativesBytes ?? 0),
     trashCount: Number(trashAgg[0]?.cnt ?? 0),
+    uniqueTrashCount: Number(trashAgg[0]?.uniqueCnt ?? 0),
     trashBytes: Number(trashAgg[0]?.bytes ?? 0),
     physicalTotalBytes:
       Number(physicalAgg[0]?.blobsBytes ?? 0) + Number(physicalAgg[0]?.legacyBytes ?? 0),
     uniqueBlobsCount: Number(physicalAgg[0]?.blobsCount ?? 0),
     reclaimableTrashBytes:
       Number(reclaimTrashAgg[0]?.casBytes ?? 0) + Number(reclaimTrashAgg[0]?.legacyBytes ?? 0),
+    topSavedFiles,
   };
 }
 
@@ -286,34 +304,5 @@ export async function sumReclaimableBytesByFileIdsQuery(
   return {
     count: Number(rows[0]?.cnt ?? 0),
     bytes: Number(rows[0]?.casBytes ?? 0) + Number(rows[0]?.legacyBytes ?? 0),
-  };
-}
-
-/** Собирает секцию `silo` ответа `/overview` с расчётом логического объёма и экономии CAS (#1504). */
-export function buildStorageSiloStats(
-  agg: LiveSiloStats,
-  oldVersionsCount: number,
-  unusedBytes: number,
-): StorageSiloStats {
-  const logicalBytes = agg.activeBytes + agg.versionsBytes + agg.derivativesBytes + agg.trashBytes;
-  const totalBytes = agg.physicalTotalBytes;
-  const savedBytes = Math.max(0, logicalBytes - totalBytes);
-  const savedPercent =
-    logicalBytes > 0 ? Number(((savedBytes / logicalBytes) * 100).toFixed(1)) : 0;
-  return {
-    totalBytes,
-    logicalBytes,
-    savedBytes,
-    savedPercent,
-    uniqueBlobsCount: agg.uniqueBlobsCount,
-    reclaimableTrashBytes: agg.reclaimableTrashBytes,
-    activeBytes: agg.activeBytes,
-    versionsBytes: agg.versionsBytes,
-    derivativesBytes: agg.derivativesBytes,
-    trashBytes: agg.trashBytes,
-    unusedBytes,
-    activeCount: agg.activeCount,
-    trashCount: agg.trashCount,
-    oldVersionsCount,
   };
 }

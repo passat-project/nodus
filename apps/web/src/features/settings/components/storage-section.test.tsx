@@ -205,25 +205,42 @@ describe('StorageSection (#1238)', () => {
     });
   });
 
-  it('показывает экономию CAS в карточке SILO, бейдж ×2 у общих файлов и валидирует моки по zod-схемам (#1504)', async () => {
+  it('открывает сводку SILO по клику на карточку, группирует общие файлы в 1 строку и валидирует моки (#1504)', async () => {
     // Инварианты моков MSW соответствуют новым контрактам CAS.
     const overview = storageOverviewResponseSchema.parse(buildMockOverview());
     expect(overview.silo.logicalBytes).toBeGreaterThan(overview.silo.totalBytes);
     expect(overview.silo.savedBytes).toBe(overview.silo.logicalBytes - overview.silo.totalBytes);
     expect(overview.silo.savedPercent).toBeGreaterThan(0);
+    expect(overview.silo.topSavedFiles.length).toBeGreaterThan(0);
     const filesParsed = storageFilesResponseSchema.parse({
       items: storageMockWorld.files,
       nextCursor: null,
       totalCount: storageMockWorld.files.length,
       totalBytes: storageMockWorld.files.reduce((s, f) => s + f.totalBytes, 0),
     });
-    expect(filesParsed.items.some((f) => f.sharedCopiesCount >= 2)).toBe(true);
+    expect(filesParsed.items.some((f) => f.copyCount >= 2)).toBe(true);
 
     renderStorage('files');
     await waitFor(() => {
-      expect(screen.getAllByText('×2').length).toBeGreaterThanOrEqual(2);
+      expect(screen.getAllByText(/· 2 места/).length).toBeGreaterThanOrEqual(1);
     });
-    expect(screen.getByText(new RegExp(ui.portalSettings.storage.kpi.siloSaved, 'i'))).toBeTruthy();
+
+    // Клик по карточке «Файлы SILO» открывает окно подробной статистики экономии и состава SILO.
+    const siloCard = screen.getByText(ui.portalSettings.storage.kpi.siloTitle).closest('button')!;
+    fireEvent.click(siloCard);
+    await waitFor(() => {
+      expect(screen.getByText(ui.portalSettings.storage.dialogs.siloStatsTitle)).toBeTruthy();
+      expect(screen.getByText(ui.portalSettings.storage.dialogs.siloTopSavedTitle)).toBeTruthy();
+    });
+
+    // Клик по файлу из топа экономии переходит в «Сведения о файле» с таблицей всех мест загрузки.
+    const topFile = overview.silo.topSavedFiles[0]!;
+    const topButtons = screen.getAllByText(topFile.name);
+    fireEvent.click(topButtons[topButtons.length - 1]!.closest('button')!);
+    await waitFor(() => {
+      expect(screen.getByText(ui.portalSettings.storage.dialogs.detailsFirstLoaded)).toBeTruthy();
+      expect(screen.getByText(ui.portalSettings.storage.dialogs.detailsUsageNameCol)).toBeTruthy();
+    });
   });
 
   it('в диалоге «Очистить корзину» показывает пояснение про общие копии и формулировку «до X» (#1504)', async () => {

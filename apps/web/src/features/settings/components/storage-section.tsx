@@ -1,6 +1,6 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Trash2 } from 'lucide-react';
-import { ui } from '@nodus/contracts';
+import { ui, type StorageFileRow, type StorageTopSavedFile } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
@@ -11,6 +11,7 @@ import { StorageFilesView } from './storage-files-view.js';
 import { StorageHeader } from './storage-header.js';
 import { StorageNotifyUserDialog } from './storage-notify-dialog.js';
 import { StorageOverviewPanel } from './storage-overview-panel.js';
+import { StorageSiloStatsDialog } from './storage-silo-stats-dialog.js';
 import { buildStorageTrashColumns } from './storage-trash-columns.js';
 import { STORAGE_TRASH_VIEW_KEY, StorageTrashView } from './storage-trash-view.js';
 import {
@@ -30,6 +31,7 @@ const strings = ui.portalSettings.storage;
  */
 export function StorageSection() {
   const s = useStorageSectionState();
+  const [externalDetailsFile, setExternalDetailsFile] = useState<StorageFileRow | null>(null);
 
   const fileCols = useMemo(() => storageFileColumns(), []);
   const trashCols = useMemo(() => buildStorageTrashColumns(), []);
@@ -39,9 +41,23 @@ export function StorageSection() {
   );
 
   const trashTotalCount =
-    s.trashQuery.data?.pages[0]?.totalCount ?? s.overviewQuery.data?.silo.trashCount ?? 0;
+    s.trashQuery.data?.pages[0]?.totalCount ?? s.overviewQuery.data?.silo.uniqueTrashCount ?? 0;
   const trashTotalBytes =
-    s.trashQuery.data?.pages[0]?.totalBytes ?? s.overviewQuery.data?.silo.trashBytes ?? 0;
+    s.trashQuery.data?.pages[0]?.totalBytes ??
+    s.overviewQuery.data?.silo.reclaimableTrashBytes ??
+    0;
+
+  /** Переход из топа экономии в окне SILO к «Сведениям о файле». */
+  const handleSelectTopSavedFile = (item: StorageTopSavedFile) => {
+    s.setSiloStatsOpen(false);
+    const existing = s.fileRows.find((r) => r.id === item.id);
+    if (existing) {
+      if (s.section !== 'files' && s.section !== 'direct') s.onSection('files');
+      setExternalDetailsFile(existing);
+      return;
+    }
+    s.patchSearch({ section: 'files', q: item.name });
+  };
 
   const headerCount =
     s.section === 'files' || s.section === 'direct'
@@ -174,6 +190,8 @@ export function StorageSection() {
                 serverSort={s.fileSort}
                 onServerSortCycle={s.handleCycleFileSort}
                 onNotifyUser={s.setNotifyTarget}
+                externalDetailsFile={externalDetailsFile}
+                onClearExternalDetailsFile={() => setExternalDetailsFile(null)}
               />
             )}
           </div>
@@ -204,11 +222,19 @@ export function StorageSection() {
                 category: s.search.category === cat ? undefined : cat,
               })
             }
+            onOpenSiloStats={() => s.setSiloStatsOpen(true)}
             onOpenTrash={() => s.onSection('trash')}
             onOpenCleanup={() => s.onSection('cleanup')}
           />
         </div>
       </div>
+
+      <StorageSiloStatsDialog
+        open={s.siloStatsOpen}
+        silo={s.overviewQuery.data?.silo}
+        onClose={() => s.setSiloStatsOpen(false)}
+        onSelectTopFile={handleSelectTopSavedFile}
+      />
 
       <StorageNotifyUserDialog
         target={s.notifyTarget}
