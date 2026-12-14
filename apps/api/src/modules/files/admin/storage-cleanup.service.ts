@@ -1,15 +1,22 @@
 import { Injectable } from '@nestjs/common';
-import type {
-  AuthUser,
-  StorageCleanupSummary,
-  StorageMutationResult,
-  StorageS3ScanResult,
+import {
+  Permission,
+  type AuthUser,
+  type StorageCleanupSummary,
+  type StorageMutationResult,
+  type StorageS3ScanResult,
 } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { StorageUsageRegistry } from '../../../core/ports/storage-usage.registry.js';
 import { FileStorageProvider } from '../file-storage.provider.js';
-import { FilesVersionsPruneRepository } from '../storage/files-versions-prune.repository.js';
+import {
+  FilesVersionsPruneRepository,
+  PRUNE_VERSIONS_BATCH_LIMIT,
+} from '../storage/files-versions-prune.repository.js';
+
+/** Максимум батчей прореживания промежуточных версий за один HTTP-вызов. */
+const MAX_PRUNE_VERSION_BATCHES = 50;
 import { StorageIndexService } from './storage-index.service.js';
 import { StorageOverviewRepository } from './storage-overview.repository.js';
 import { StorageS3OrphansService } from './storage-s3-orphans.service.js';
@@ -32,16 +39,22 @@ export class StorageCleanupService {
     private readonly txRunner: TransactionRunner,
   ) {}
 
-  /** Сводка кандидатов безопасной 1-кликовой уборки. */
-  async summary(): Promise<StorageCleanupSummary> {
-    const [oldVersions, candidates, s3Orphans] = await Promise.all([
-      this.versionsPrune.summarizeOldVersions(),
+  /** Сводка кандидатов безопасной 1-кликовой уборки (с учётом видимости `canViewConfidential`). */
+  async summary(canViewConfidential = true): Promise<StorageCleanupSummary> {
+    const oldVersions = await this.versionsPrune.summarizeOldVersions(canViewConfidential);
+    const [candidates, s3Orphans] = await Promise.all([
       this.usageRegistry.collectCleanupCandidates(),
       this.s3Orphans.getLastScanSummary(),
     ]);
     const [unclaimedAndExports, staleAvatarsAndPreviews] = await Promise.all([
-      this.overviewRepo.sumReclaimableBytesByFileIds(candidates.unclaimedAndExports),
-      this.overviewRepo.sumReclaimableBytesByFileIds(candidates.staleAvatarsAndPreviews),
+      this.overviewRepo.sumReclaimableBytesByFileIds(
+        candidates.unclaimedAndExports,
+        canViewConfidential,
+      ),
+      this.overviewRepo.sumReclaimableBytesByFileIds(
+        candidates.staleAvatarsAndPreviews,
+        canViewConfidential,
+      ),
     ]);
     return {
       oldVersions,
@@ -51,26 +64,39 @@ export class StorageCleanupService {
     };
   }
 
-  /** Уборка промежуточных версий ONLYOFFICE (оставляет текущую версию каждого документа). */
-  async pruneOldVersions(): Promise<StorageMutationResult> {
-    const res = await this.txRunner.run((tx) => this.versionsPrune.pruneOldVersionsInTx(tx));
-    await this.storage.finalizeDeletingBlobs(res.deletingBlobs, res.legacyKeys);
-    if (res.affectedCount > 0) {
+  /** Батчевая уборка промежуточных версий ONLYOFFICE (LIMIT 200 на транзакцию, до 50 пачек). */
+  async pruneOldVersions(canViewConfidential = true): Promise<StorageMutationResult> {
+    let affectedCount = 0;
+    let freedBytes = 0;
+    for (let batch = 0; batch < MAX_PRUNE_VERSION_BATCHES; batch++) {
+      const res = await this.txRunner.run((tx) =>
+        this.versionsPrune.pruneOldVersionsInTx(tx, {
+          batchLimit: PRUNE_VERSIONS_BATCH_LIMIT,
+          reportExcludeConfidential: !canViewConfidential,
+        }),
+      );
+      if (res.fetchedRoots === 0) break;
+      await this.storage.finalizeDeletingBlobs(res.deletingBlobs, res.legacyKeys);
+      affectedCount += res.affectedCount;
+      freedBytes += res.freedBytes;
+      if (res.fetchedRoots < PRUNE_VERSIONS_BATCH_LIMIT) break;
+    }
+    if (affectedCount > 0) {
       await this.indexService.reindexAll({ silentIfBusy: true });
     }
-    return { affectedCount: res.affectedCount, freedBytes: res.freedBytes };
+    return { affectedCount, freedBytes };
   }
 
   /** Уборка брошенных непривязанных загрузок чата (>48 ч) и просроченных выгрузок CSV. */
   async cleanupUnclaimedAndExports(actor: AuthUser): Promise<StorageMutationResult> {
     const fileIds = await this.usageRegistry.runCleanup('unclaimed-and-exports');
-    return this.purgeSafeIds(fileIds, actor.id);
+    return this.purgeSafeIds(fileIds, actor);
   }
 
   /** Уборка устаревшего кэша картинок превью ссылок. */
   async cleanupStaleAvatarsAndPreviews(actor: AuthUser): Promise<StorageMutationResult> {
     const fileIds = await this.usageRegistry.runCleanup('stale-avatars-and-previews');
-    return this.purgeSafeIds(fileIds, actor.id);
+    return this.purgeSafeIds(fileIds, actor);
   }
 
   /** Шаг 1 сверки физического бакета SILO. */
@@ -83,16 +109,22 @@ export class StorageCleanupService {
     return this.s3Orphans.purgeOrphans();
   }
 
-  /** Must-be-fresh проверка перед физическим удалением: защищает официальные письма. */
+  /** Must-be-fresh проверка перед физическим удалением: защищает официальные письма и анти-оракул. */
   private async purgeSafeIds(
     fileIds: readonly string[],
-    actorId: string,
+    actor: AuthUser,
   ): Promise<StorageMutationResult> {
     if (fileIds.length === 0) return { affectedCount: 0, freedBytes: 0 };
+    const canViewConf = actor.permissions.includes(Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL);
     const fresh = await this.usageRegistry.inspectFileIds(fileIds);
-    const safeIds = fileIds.filter((id) => !fresh.get(id)?.locked);
+    const safeIds = fileIds.filter((id) => {
+      const rec = fresh.get(id);
+      return !rec?.locked && (canViewConf || !rec?.confidential);
+    });
     if (safeIds.length === 0) return { affectedCount: 0, freedBytes: 0 };
-    const res = await this.storage.purgePermanently(safeIds, actorId);
+    const res = await this.storage.purgePermanently(safeIds, actor.id, {
+      reportExcludeConfidential: !canViewConf,
+    });
     return { affectedCount: res.affectedCount, freedBytes: res.freedBytes };
   }
 }

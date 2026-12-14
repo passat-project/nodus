@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { AuthUser } from '@nodus/contracts';
+import { Permission, type AuthUser } from '@nodus/contracts';
 
 import type { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import type { StorageUsageRegistry } from '../../../core/ports/storage-usage.registry.js';
@@ -10,7 +10,10 @@ import type { StorageIndexService } from './storage-index.service.js';
 import type { StorageOverviewRepository } from './storage-overview.repository.js';
 import type { StorageS3OrphansService } from './storage-s3-orphans.service.js';
 
-const ACTOR = { id: '00000000-0000-4000-8000-000000000001' } as AuthUser;
+const ACTOR = {
+  id: '00000000-0000-4000-8000-000000000001',
+  permissions: [Permission.PORTAL_SETTINGS_MANAGE, Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL],
+} as AuthUser;
 
 /** Собирает StorageCleanupService с моками зависимостей для модульных тестов (#1238). */
 function makeService() {
@@ -23,6 +26,7 @@ function makeService() {
       deletingBlobs: [{ id: 'b-v1', storageKey: 'files/blobs/aa/bb/h-b-v1', size: 2000 }],
       legacyKeys: ['files/v2'],
       affectedCount: 2,
+      fetchedRoots: 1,
       freedBytes: 3000,
     }),
   } as unknown as FilesVersionsPruneRepository;
@@ -95,7 +99,9 @@ describe('StorageCleanupService (#1238)', () => {
     const { service, storage, usageRegistry } = makeService();
     const res = await service.cleanupUnclaimedAndExports(ACTOR);
     expect(usageRegistry.runCleanup).toHaveBeenCalledWith('unclaimed-and-exports');
-    expect(storage.purgePermanently).toHaveBeenCalledWith(['f-safe'], ACTOR.id);
+    expect(storage.purgePermanently).toHaveBeenCalledWith(['f-safe'], ACTOR.id, {
+      reportExcludeConfidential: false,
+    });
     expect(res).toEqual({ affectedCount: 1, freedBytes: 2048 });
   });
 

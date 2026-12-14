@@ -137,8 +137,8 @@ describe('MinioStorageDriver: putWithHash и copy (#1504)', () => {
 
   it('putWithHash для пустого файла (0 байт) возвращает EMPTY_CONTENT_SHA256', async () => {
     const driver = driverWith({
-      putObject: async (_b: string, _k: string, stream: Readable) => {
-        await drainStream(stream);
+      putObject: async (_b: string, _k: string, body: Readable | Buffer) => {
+        if (!Buffer.isBuffer(body)) await drainStream(body);
         return { etag: '"empty"' };
       },
     });

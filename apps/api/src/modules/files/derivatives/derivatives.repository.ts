@@ -46,8 +46,9 @@ export class DerivativesRepository {
     fileObjectId: string,
     version: number,
     kind: string,
+    tx?: TransactionClient,
   ): Promise<FileDerivativeRow | null> {
-    return this.prisma.fileDerivative.findUnique({
+    return (tx ?? this.prisma).fileDerivative.findUnique({
       where: { fileObjectId_version_kind: { fileObjectId, version, kind } },
     });
   }
@@ -124,13 +125,15 @@ export class DerivativesRepository {
 
   /**
    * Ищет до `limit` готовых CAS-производных с тем же `source_sha256` у живых
-   * незаражённых файлов (исключая `excludeFileId`). Фильтрацию `isTextDenied`
-   * выполняет вызывающий сервис под транзакцией (ADR-0050).
+   * незаражённых файлов того же владельца `ownerId` (исключая `excludeFileId`).
+   * Ограничение по `ownerId` исключает межпользовательский оракул `/CreationDate` и утечку
+   * из секретных проектов/личных чатов; `isTextDenied` перепроверяется в `tx` (ADR-0050).
    */
   async findReadyCandidatesBySourceSha256(
     sourceSha256: string,
     kind: string,
     excludeFileId: string,
+    ownerId: string,
     limit = 5,
   ): Promise<DerivativeDonorCandidate[]> {
     const rows = await this.prisma.$queryRaw<
@@ -152,6 +155,7 @@ export class DerivativesRepository {
         AND fd.blob_id IS NOT NULL
         AND fd.key IS NOT NULL
         AND fd.file_object_id <> ${excludeFileId}::uuid
+        AND fo.owner_id = ${ownerId}::uuid
         AND fo.deleted_at IS NULL
         AND fo.scan_status <> 'infected'
         AND fb.state = 'active'

@@ -69,3 +69,31 @@ export function trashOrderSql(sort: StorageTrashQuery['sort']): Prisma.Sql {
       return Prisma.sql`fo.deleted_at DESC, fo.id ASC`;
   }
 }
+
+/**
+ * SQL-предикат фильтра «Дубликаты» (`duplicatesOnly=true`, #1504):
+ * два раздельных EXISTS — CAS-ветка идёт по индексу `file_objects_blob_id_idx` (без O(N²) Seq Scan),
+ * legacy-ветка (`blob_id IS NULL`) использует fallback по имени и размеру.
+ */
+export function duplicatesOnlySql(dupConfJoin: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`(
+    (fo.blob_id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM file_objects fo2
+      ${dupConfJoin}
+      WHERE fo2.blob_id = fo.blob_id
+        AND fo2.id <> fo.id
+        AND fo2.deleted_at IS NULL
+        AND fo2.derived_from IS NULL
+    ))
+    OR (fo.blob_id IS NULL AND EXISTS (
+      SELECT 1 FROM file_objects fo2
+      ${dupConfJoin}
+      WHERE fo2.blob_id IS NULL
+        AND fo2.id <> fo.id
+        AND fo2.deleted_at IS NULL
+        AND fo2.derived_from IS NULL
+        AND fo2.size = fo.size
+        AND lower(fo2.name) = lower(fo.name)
+    ))
+  )`;
+}

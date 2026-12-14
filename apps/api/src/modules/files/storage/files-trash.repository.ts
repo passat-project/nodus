@@ -220,6 +220,8 @@ export class FilesTrashRepository {
       onlyTrashed?: boolean;
       onlyRoots?: boolean;
       beforeMutate?: (lockedIds: string[]) => Promise<string[]>;
+      /** Для админа без `correspondence.view_confidential`: не палить удержание блоба скрытым письмом в `freedBytes`. */
+      reportExcludeConfidential?: boolean;
     },
   ): Promise<CollectAndDeleteResult> {
     const empty: CollectAndDeleteResult = {
@@ -289,6 +291,11 @@ export class FilesTrashRepository {
     const deletingBlobs = await this.blobsRepo.markOrphanedBlobsDeletingInTx(tx, candidateBlobIds);
 
     let freedBytes = deletingBlobs.reduce((acc, b) => acc + b.size, 0);
+    if (opts?.reportExcludeConfidential && candidateBlobIds.size > deletingBlobs.length) {
+      const deletedSet = new Set(deletingBlobs.map((b) => b.id));
+      const retained = [...candidateBlobIds].filter((id) => !deletedSet.has(id));
+      freedBytes += await this.blobsRepo.sumBytesWithoutVisibleRefsInTx(tx, retained);
+    }
     for (const legacySize of legacyKeySizes.values()) freedBytes += legacySize;
 
     return {

@@ -250,7 +250,7 @@ describe('ContentBlobService (#1504)', () => {
     blobsRepo.deleteDeletingByIds.mockResolvedValue(1);
 
     const out = await service.cleanupStuckDeletingBatch(5, 100);
-    expect(out).toEqual({ scanned: 2, deleted: 1 });
+    expect(out).toEqual({ scanned: 2, deleted: 1, failedIds: ['b2'] });
     expect(blobsRepo.deleteDeletingByIds).toHaveBeenCalledWith(['b1']);
   });
 

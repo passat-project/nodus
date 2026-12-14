@@ -283,7 +283,10 @@ export class FileOcrService {
     await markOcrJobFailedTx(this.persistDeps(), job, reason);
   }
 
-  /** Копирует готовый OCR-результат от донора с тем же SHA-256 (с проверкой приватности ADR-0050). */
+  /**
+   * Копирует готовый OCR-результат от первого неконфиденциального донора с тем же SHA-256
+   * и типом `kind`, перепроверяя приватность и донора, и целевого файла (ADR-0050).
+   */
   private async tryReuseDuplicate(
     file: FileObjectRow,
     kind: 'pdf' | 'docx' | 'image',
@@ -291,7 +294,14 @@ export class FileOcrService {
     sourceKind: FileOcrTriageJobData['sourceKind'],
     logMessage: string,
   ): Promise<boolean> {
-    const dup = await this.pagesRepo.findReadyDuplicateBySha256(sha256, file.id);
+    const candidates = await this.pagesRepo.findReadyDuplicatesBySha256(sha256, file.id, kind, 5);
+    let dup = null;
+    for (const c of candidates) {
+      if (!(await this.accessRegistry.isTextDenied(c.fileId))) {
+        dup = c;
+        break;
+      }
+    }
     if (!dup) return false;
     if (await this.abortIfDenied(file.id)) return true;
     const rawCopied = cloneDuplicatePages(dup.pages);

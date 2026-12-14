@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { FILE_EVENTS } from '@nodus/contracts';
 
 import { FileStorageProvider } from './file-storage.provider.js';
+import { FilesRepository } from './files.repository.js';
 
 describe('FileStorageProvider.getDerivative (#464)', () => {
   function makeProvider() {
@@ -157,5 +158,41 @@ describe('FileStorageProvider.getDerivative (#464)', () => {
 
     await ctx.provider.finalizeDeletingBlobs([], ['files/x']);
     expect(ctx.contentBlobs.finalizeDeletingBlobs).toHaveBeenLastCalledWith([], ['files/x']);
+  });
+
+  it('FilesRepository.metaCacheEpoch не кэширует устаревший in-flight снимок после invalidateMetaCache (#1504)', async () => {
+    let resolveFirst!: (val: unknown) => void;
+    const staleRow = {
+      id: 'f-race',
+      ownerId: 'u-1',
+      bucket: 'nodus',
+      key: 'files/blobs/aa/bb/h-1',
+      blobId: 'b-1',
+      version: 1,
+      name: 'doc.docx',
+      mime: 'application/pdf',
+      size: 100,
+      scanStatus: 'clean',
+      derivedFrom: null,
+      createdAt: new Date(),
+    };
+    const prisma = {
+      fileObject: {
+        findFirst: vi
+          .fn()
+          .mockImplementationOnce(() => new Promise((r) => (resolveFirst = r)))
+          .mockResolvedValueOnce(null),
+      },
+    };
+    const repo = new FilesRepository(prisma as never);
+    const inFlight = repo.findById('f-race');
+    // Конкурентное удаление сбрасывает кэш, пока findFirst ещё не вернулся.
+    repo.invalidateMetaCache(['f-race']);
+    resolveFirst(staleRow);
+    await inFlight;
+
+    // Повторный вызов НЕ должен получить залипшую строку из кэша — идёт в БД и видит null.
+    expect(await repo.findById('f-race')).toBeNull();
+    expect(prisma.fileObject.findFirst).toHaveBeenCalledTimes(2);
   });
 });

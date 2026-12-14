@@ -111,12 +111,8 @@ export class ContentBlobService {
     }
     const candidateId = randomUUID();
     const candidateKey = buildBlobStorageKey(sha256, candidateId);
-    await this.driver.put(
-      candidateKey,
-      body.length,
-      CAS_STORAGE_CONTENT_TYPE,
-      Readable.from([body]),
-    );
+    // Передаём Buffer напрямую без обёртки Readable.from — избегаем повторного копирования в RAM.
+    await this.driver.put(candidateKey, body.length, CAS_STORAGE_CONTENT_TYPE, body);
     return {
       sha256,
       size: body.length,
@@ -164,11 +160,13 @@ export class ContentBlobService {
   cleanupStuckDeletingBatch(
     olderThanMinutes = 5,
     limit = 100,
-  ): Promise<{ scanned: number; deleted: number }> {
+    skipIds: readonly string[] = [],
+  ): Promise<{ scanned: number; deleted: number; failedIds: string[] }> {
     return cleanupStuckDeletingBatchOp(
       { driver: this.driver, blobsRepo: this.blobsRepo, logger: this.logger },
       olderThanMinutes,
       limit,
+      skipIds,
     );
   }
 

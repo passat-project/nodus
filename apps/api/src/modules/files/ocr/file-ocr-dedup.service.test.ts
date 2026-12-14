@@ -31,7 +31,7 @@ describe('FileOcrService — дедупликация по SHA-256 (#1504)', () 
 
   let files: { findById: ReturnType<typeof vi.fn>; findBlobSha256: ReturnType<typeof vi.fn> };
   let pagesRepo: {
-    findReadyDuplicateBySha256: ReturnType<typeof vi.fn>;
+    findReadyDuplicatesBySha256: ReturnType<typeof vi.fn>;
     upsertPages: ReturnType<typeof vi.fn>;
     findByFileVersion: ReturnType<typeof vi.fn>;
     saveExtractSummary: ReturnType<typeof vi.fn>;
@@ -41,6 +41,7 @@ describe('FileOcrService — дедупликация по SHA-256 (#1504)', () 
     lockFile: ReturnType<typeof vi.fn>;
   };
   let driver: { get: ReturnType<typeof vi.fn> };
+  let accessRegistry: { isTextDenied: ReturnType<typeof vi.fn<(id: string) => Promise<boolean>>> };
   let queue: { enqueueChunk: ReturnType<typeof vi.fn> };
   let eventBus: { emit: ReturnType<typeof vi.fn> };
   let service: FileOcrService;
@@ -49,7 +50,7 @@ describe('FileOcrService — дедупликация по SHA-256 (#1504)', () 
     extractAttachmentText.mockReset();
     files = { findById: vi.fn(async () => fileRow), findBlobSha256: vi.fn(async () => null) };
     pagesRepo = {
-      findReadyDuplicateBySha256: vi.fn(async () => null),
+      findReadyDuplicatesBySha256: vi.fn(async () => []),
       upsertPages: vi.fn(async () => undefined),
       findByFileVersion: vi.fn(async () => []),
       saveExtractSummary: vi.fn(async () => undefined),
@@ -59,6 +60,7 @@ describe('FileOcrService — дедупликация по SHA-256 (#1504)', () 
       lockFile: vi.fn(async () => ({ version: 1, deletedAt: null, scanStatus: 'clean' })),
     };
     driver = { get: vi.fn(async () => Readable.from([Buffer.from('%PDF-1.7 test')])) };
+    accessRegistry = { isTextDenied: vi.fn<(id: string) => Promise<boolean>>(async () => false) };
     queue = { enqueueChunk: vi.fn(async () => undefined) };
     eventBus = { emit: vi.fn(async () => undefined) };
     const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -68,7 +70,7 @@ describe('FileOcrService — дедупликация по SHA-256 (#1504)', () 
       files as never,
       pagesRepo as never,
       driver as never,
-      { isTextDenied: vi.fn(async () => false) } as never,
+      accessRegistry as never,
       queue as never,
       { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})) } as never,
       eventBus as never,
@@ -83,15 +85,17 @@ describe('FileOcrService — дедупликация по SHA-256 (#1504)', () 
       blobId: '00000000-0000-4000-8000-0000000000b1',
     });
     files.findBlobSha256.mockResolvedValueOnce(casSha);
-    pagesRepo.findReadyDuplicateBySha256.mockResolvedValueOnce({
-      fileId: 'donor-file',
-      version: 1,
-      kind: 'pdf',
-      totalPages: 1,
-      pages: [
-        { page: 1, text: 'Готовый OCR', source: 'ocr', confidence: 0.95, ocrStatus: 'ready' },
-      ],
-    });
+    pagesRepo.findReadyDuplicatesBySha256.mockResolvedValueOnce([
+      {
+        fileId: 'donor-file',
+        version: 1,
+        kind: 'pdf',
+        totalPages: 1,
+        pages: [
+          { page: 1, text: 'Готовый OCR', source: 'ocr', confidence: 0.95, ocrStatus: 'ready' },
+        ],
+      },
+    ]);
 
     await service.processTriage({
       kind: 'triage',
@@ -101,7 +105,13 @@ describe('FileOcrService — дедупликация по SHA-256 (#1504)', () 
     });
 
     expect(driver.get).not.toHaveBeenCalled();
-    expect(pagesRepo.findReadyDuplicateBySha256).toHaveBeenCalledWith(casSha, fileRow.id);
+    expect(pagesRepo.findReadyDuplicatesBySha256).toHaveBeenCalledWith(
+      casSha,
+      fileRow.id,
+      'pdf',
+      5,
+    );
+    expect(accessRegistry.isTextDenied).toHaveBeenCalledWith('donor-file');
     expect(pagesRepo.upsertPages).toHaveBeenCalledTimes(1);
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),
@@ -111,22 +121,67 @@ describe('FileOcrService — дедупликация по SHA-256 (#1504)', () 
     );
   });
 
-  it('дедуплицирует одинаковый скан по SHA-256 без вызова OCR и эмитит file.text_extracted', async () => {
-    pagesRepo.findReadyDuplicateBySha256.mockResolvedValueOnce({
-      fileId: 'other-file',
-      version: 1,
-      kind: 'pdf',
-      totalPages: 1,
-      pages: [
-        {
-          page: 1,
-          text: 'Распознанный договор',
-          source: 'ocr',
-          confidence: 0.96,
-          ocrStatus: 'ready',
-        },
-      ],
+  it('пропускает конфиденциального донора (isTextDenied=true) и берёт следующего открытого (ADR-0050)', async () => {
+    const casSha = 'e'.repeat(64);
+    files.findById.mockResolvedValueOnce({
+      ...fileRow,
+      blobId: '00000000-0000-4000-8000-0000000000b2',
     });
+    files.findBlobSha256.mockResolvedValueOnce(casSha);
+    pagesRepo.findReadyDuplicatesBySha256.mockResolvedValueOnce([
+      {
+        fileId: 'secret-donor',
+        version: 1,
+        kind: 'pdf',
+        totalPages: 1,
+        pages: [{ page: 1, text: 'Секрет', source: 'ocr', confidence: 0.99, ocrStatus: 'ready' }],
+      },
+      {
+        fileId: 'public-donor',
+        version: 1,
+        kind: 'pdf',
+        totalPages: 1,
+        pages: [{ page: 1, text: 'Открытый', source: 'ocr', confidence: 0.95, ocrStatus: 'ready' }],
+      },
+    ]);
+    accessRegistry.isTextDenied.mockImplementation((id: string) =>
+      Promise.resolve(id === 'secret-donor'),
+    );
+
+    await service.processTriage({
+      kind: 'triage',
+      fileId: fileRow.id,
+      version: 1,
+      sourceKind: 'document',
+    });
+
+    expect(driver.get).not.toHaveBeenCalled();
+    expect(pagesRepo.upsertPages).toHaveBeenCalledWith(
+      fileRow.id,
+      1,
+      [expect.objectContaining({ text: 'Открытый' })],
+      expect.anything(),
+    );
+  });
+
+  it('дедуплицирует одинаковый скан по SHA-256 без вызова OCR и эмитит file.text_extracted', async () => {
+    pagesRepo.findReadyDuplicatesBySha256.mockResolvedValueOnce([
+      {
+        fileId: 'other-file',
+        version: 1,
+        kind: 'pdf',
+        totalPages: 1,
+        pages: [
+          {
+            page: 1,
+            text: 'Распознанный договор',
+            source: 'ocr',
+            confidence: 0.96,
+            ocrStatus: 'ready',
+          },
+        ],
+      },
+    ]);
 
     await service.processTriage({
       kind: 'triage',

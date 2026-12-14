@@ -58,8 +58,8 @@ export class StorageAdminController {
   @ApiOperation({ summary: 'Сводка диска сервера, SILO, БД PostgreSQL, бэкапа и графиков' })
   @ApiOkResponse({ standardSchema: storageOverviewResponseSchema })
   @ApiErrors(401, 403)
-  overview(): Promise<StorageOverviewResponse> {
-    return this.service.overview();
+  overview(@GetUser() actor: AuthUser): Promise<StorageOverviewResponse> {
+    return this.service.overview(actor);
   }
 
   @Get('users')
@@ -180,8 +180,8 @@ export class StorageAdminController {
   @ApiOperation({ summary: 'Сводка 4 сценариев безопасной уборки' })
   @ApiOkResponse({ standardSchema: storageCleanupSummarySchema })
   @ApiErrors(401, 403)
-  cleanupSummary(): Promise<StorageCleanupSummary> {
-    return this.service.cleanupSummary();
+  cleanupSummary(@GetUser() actor: AuthUser): Promise<StorageCleanupSummary> {
+    return this.service.cleanupSummary(actor);
   }
 
   @Post('cleanup/prune-versions')
@@ -191,8 +191,8 @@ export class StorageAdminController {
   @ApiOkResponse({ standardSchema: storageMutationResultSchema })
   @ApiErrors(401, 403)
   @ApiIdempotencyKey()
-  pruneVersions(): Promise<StorageMutationResult> {
-    return this.service.pruneOldVersions();
+  pruneVersions(@GetUser() actor: AuthUser): Promise<StorageMutationResult> {
+    return this.service.pruneOldVersions(actor);
   }
 
   @Post('cleanup/unclaimed-and-exports')

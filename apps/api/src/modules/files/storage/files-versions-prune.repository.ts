@@ -12,15 +12,19 @@ export interface PruneOldVersionsResult {
   /** Физические ключи legacy-версий/дериватов (`blob_id IS NULL`), подлежащие удалению. */
   legacyKeys: string[];
   affectedCount: number;
-  /** Реальные физически освобождаемые байты на диске SILO. */
+  /** Сколько корневых `file_objects` обработано в этом батче (для остановки цикла). */
+  fetchedRoots: number;
+  /** Реальные физически освобождаемые байты (с учётом видимости `canViewConfidential`). */
   freedBytes: number;
 }
 
+/** Размер одного батча корневых `file_objects` при прореживании версий. */
+export const PRUNE_VERSIONS_BATCH_LIMIT = 200;
+
 /**
  * Репозиторий сжатия промежуточных версий ONLYOFFICE (#1238, #1504):
- * лочит `file_objects` через `ORDER BY id FOR UPDATE OF fo` (тот же замок,
- * что `OfficeCallbackService.lockForSave`), выполняет батчевую очистку без N+1 (фикс N2)
- * и переводит освободившиеся CAS-блобы в `state = 'deleting'`.
+ * лочит батч `file_objects` через `EXISTS (...) ORDER BY fo.id LIMIT ... FOR UPDATE SKIP LOCKED`,
+ * выполняет батчевую очистку без N+1 (фикс N2) и переводит освободившиеся CAS-блобы в `deleting`.
  */
 @Injectable()
 export class FilesVersionsPruneRepository {
@@ -30,11 +34,18 @@ export class FilesVersionsPruneRepository {
   ) {}
 
   /**
-   * Считает число удаляемых промежуточных версий ONLYOFFICE и реальный физически
-   * освобождаемый объём (уникальные `blob_id` старых версий/дериватов, не удерживаемые
-   * актуальными строками, плюс уникальные legacy-ключи без `blob_id`).
+   * Считает число удаляемых промежуточных версий ONLYOFFICE и реально освобождаемый объём
+   * (при `!canViewConfidential` исключает конфиденциальные файлы и их ссылки на блобы).
    */
-  async summarizeOldVersions(): Promise<{ count: number; bytes: number }> {
+  async summarizeOldVersions(
+    canViewConfidential = true,
+  ): Promise<{ count: number; bytes: number }> {
+    const confFo = canViewConfidential
+      ? Prisma.empty
+      : Prisma.sql`AND NOT EXISTS (SELECT 1 FROM file_usage_index fui WHERE fui.file_id = fo.id AND fui.confidential)`;
+    const confFo2 = canViewConfidential
+      ? Prisma.empty
+      : Prisma.sql`AND NOT EXISTS (SELECT 1 FROM file_usage_index fui2 WHERE fui2.file_id = fo2.id AND fui2.confidential)`;
     const [countRows, casRows, legacyRows] = await Promise.all([
       this.prisma.$queryRaw<Array<{ cnt: bigint }>>(Prisma.sql`
         SELECT COUNT(*)::bigint AS cnt
@@ -43,6 +54,7 @@ export class FilesVersionsPruneRepository {
         WHERE fo.deleted_at IS NULL
           AND fo.derived_from IS NULL
           AND fv.version < fo.version
+          ${confFo}
       `),
       // Уникальные CAS-блобы, используемые только старыми версиями/дериватами живых корневых файлов.
       this.prisma.$queryRaw<Array<{ bytes: bigint }>>(Prisma.sql`
@@ -54,6 +66,7 @@ export class FilesVersionsPruneRepository {
             AND fo.derived_from IS NULL
             AND fv.version < fo.version
             AND fv.blob_id IS NOT NULL
+            ${confFo}
           UNION
           SELECT DISTINCT fd.blob_id AS id
           FROM file_derivatives fd
@@ -62,22 +75,25 @@ export class FilesVersionsPruneRepository {
             AND fo.derived_from IS NULL
             AND fd.version < fo.version
             AND fd.blob_id IS NOT NULL
+            ${confFo}
         )
         SELECT COALESCE(SUM(fb.size), 0)::bigint AS bytes
         FROM file_blobs fb
         INNER JOIN old_blob_ids ob ON ob.id = fb.id
         WHERE fb.state = 'active'
-          AND NOT EXISTS (SELECT 1 FROM file_objects fo2 WHERE fo2.blob_id = fb.id)
+          AND NOT EXISTS (SELECT 1 FROM file_objects fo2 WHERE fo2.blob_id = fb.id ${confFo2})
           AND NOT EXISTS (
             SELECT 1 FROM file_versions fv2
             INNER JOIN file_objects fo2 ON fo2.id = fv2.file_object_id
             WHERE fv2.blob_id = fb.id
+              ${confFo2}
               AND NOT (fo2.deleted_at IS NULL AND fo2.derived_from IS NULL AND fv2.version < fo2.version)
           )
           AND NOT EXISTS (
             SELECT 1 FROM file_derivatives fd2
             INNER JOIN file_objects fo2 ON fo2.id = fd2.file_object_id
             WHERE fd2.blob_id = fb.id
+              ${confFo2}
               AND NOT (fo2.deleted_at IS NULL AND fo2.derived_from IS NULL AND fd2.version < fo2.version)
           )
       `),
@@ -92,6 +108,7 @@ export class FilesVersionsPruneRepository {
             AND fv.version < fo.version
             AND fv.blob_id IS NULL
             AND fv.key <> fo.key
+            ${confFo}
           GROUP BY fv.key
           UNION ALL
           SELECT fd.key, MAX(fd.size)::bigint AS size
@@ -103,6 +120,7 @@ export class FilesVersionsPruneRepository {
             AND fd.blob_id IS NULL
             AND fd.key IS NOT NULL
             AND fd.key <> fo.key
+            ${confFo}
           GROUP BY fd.key
         ),
         dedup_legacy AS (
@@ -120,27 +138,40 @@ export class FilesVersionsPruneRepository {
 
   /**
    * Батчево удаляет промежуточные версии (`version < file_objects.version`) и их старые
-   * производные под `ORDER BY id FOR UPDATE OF fo` (фикс N2), затем переводит осиротевшие
-   * CAS-блобы в `state = 'deleting'` в каноническом порядке `file_objects → file_blobs`.
+   * производные для не более `batchLimit` корневых файлов под `EXISTS (...) FOR UPDATE SKIP LOCKED`,
+   * затем переводит осиротевшие CAS-блобы в `state = 'deleting'` в порядке `file_objects → file_blobs`.
    */
-  async pruneOldVersionsInTx(tx: TransactionClient): Promise<PruneOldVersionsResult> {
+  async pruneOldVersionsInTx(
+    tx: TransactionClient,
+    opts?: { batchLimit?: number; reportExcludeConfidential?: boolean },
+  ): Promise<PruneOldVersionsResult> {
     const empty: PruneOldVersionsResult = {
       deletingBlobs: [],
       legacyKeys: [],
       affectedCount: 0,
+      fetchedRoots: 0,
       freedBytes: 0,
     };
+    const limit = opts?.batchLimit ?? PRUNE_VERSIONS_BATCH_LIMIT;
+    const confClause = opts?.reportExcludeConfidential
+      ? Prisma.sql`AND NOT EXISTS (SELECT 1 FROM file_usage_index fui WHERE fui.file_id = fo.id AND fui.confidential)`
+      : Prisma.empty;
 
+    // Полусоединение EXISTS (без DISTINCT) валидно с FOR UPDATE в PostgreSQL 18.
     const candidates = await tx.$queryRaw<Array<{ id: string; version: number; key: string }>>(
       Prisma.sql`
-        SELECT DISTINCT fo.id, fo.version, fo.key
+        SELECT fo.id, fo.version, fo.key
         FROM file_objects fo
-        INNER JOIN file_versions fv ON fv.file_object_id = fo.id
         WHERE fo.deleted_at IS NULL
           AND fo.derived_from IS NULL
-          AND fv.version < fo.version
+          ${confClause}
+          AND EXISTS (
+            SELECT 1 FROM file_versions fv
+            WHERE fv.file_object_id = fo.id AND fv.version < fo.version
+          )
         ORDER BY fo.id
-        FOR UPDATE OF fo
+        LIMIT ${limit}
+        FOR UPDATE SKIP LOCKED
       `,
     );
     if (candidates.length === 0) return empty;
@@ -217,12 +248,18 @@ export class FilesVersionsPruneRepository {
 
     const deletingBlobs = await this.blobsRepo.markOrphanedBlobsDeletingInTx(tx, candidateBlobIds);
     let freedBytes = deletingBlobs.reduce((acc, b) => acc + b.size, 0);
+    if (opts?.reportExcludeConfidential && candidateBlobIds.size > deletingBlobs.length) {
+      const deletedSet = new Set(deletingBlobs.map((b) => b.id));
+      const retained = [...candidateBlobIds].filter((id) => !deletedSet.has(id));
+      freedBytes += await this.blobsRepo.sumBytesWithoutVisibleRefsInTx(tx, retained);
+    }
     for (const legacySize of legacyKeySizes.values()) freedBytes += legacySize;
 
     return {
       deletingBlobs,
       legacyKeys: [...legacyKeySizes.keys()],
       affectedCount: oldVersions.length,
+      fetchedRoots: candidates.length,
       freedBytes,
     };
   }

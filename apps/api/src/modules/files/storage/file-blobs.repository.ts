@@ -249,9 +249,16 @@ export class FileBlobsRepository {
 
   /**
    * Выбирает пачку зависших блобов в `state = 'deleting'` старше `olderThanMinutes`
-   * для ночной страховочной дочистки (вне долгой транзакции БД).
+   * для ночной страховочной дочистки (вне долгой транзакции БД); `skipIds` исключает
+   * head-of-line блокировку проблемными ключами между пачками прогона.
    */
-  async findStuckDeleting(olderThanMinutes: number, limit: number): Promise<DeletingBlobRef[]> {
+  async findStuckDeleting(
+    olderThanMinutes: number,
+    limit: number,
+    skipIds: readonly string[] = [],
+  ): Promise<DeletingBlobRef[]> {
+    const skipClause =
+      skipIds.length > 0 ? Prisma.sql`AND NOT (id = ANY(${[...skipIds]}::uuid[]))` : Prisma.empty;
     const rows = await this.prisma.$queryRaw<
       Array<{ id: string; storage_key: string; size: bigint }>
     >(Prisma.sql`
@@ -260,6 +267,7 @@ export class FileBlobsRepository {
       WHERE state = 'deleting'
         AND orphaned_at IS NOT NULL
         AND orphaned_at < NOW() - make_interval(mins => ${olderThanMinutes})
+        ${skipClause}
       ORDER BY orphaned_at ASC, id ASC
       LIMIT ${limit}
     `);
@@ -268,5 +276,42 @@ export class FileBlobsRepository {
       storageKey: row.storage_key,
       size: Number(row.size),
     }));
+  }
+
+  /**
+   * Возвращает суммарный размер `active`-блобов из `blobIds`, на которые после удаления
+   * больше не осталось неконфиденциальных ссылок (анти-оракул `freedBytes` для админа
+   * без `correspondence.view_confidential`; сами физические блобы при этом НЕ удаляются).
+   */
+  async sumBytesWithoutVisibleRefsInTx(
+    tx: TransactionClient,
+    blobIds: Iterable<string>,
+  ): Promise<number> {
+    const ids = [...new Set(blobIds)].filter(Boolean);
+    if (ids.length === 0) return 0;
+    const rows = await tx.$queryRaw<Array<{ bytes: bigint }>>(Prisma.sql`
+      SELECT COALESCE(SUM(fb.size), 0)::bigint AS bytes
+      FROM file_blobs fb
+      WHERE fb.id = ANY(${ids}::uuid[])
+        AND fb.state = 'active'
+        AND NOT EXISTS (
+          SELECT 1 FROM file_objects fo
+          WHERE fo.blob_id = fb.id
+            AND NOT EXISTS (SELECT 1 FROM file_usage_index fui WHERE fui.file_id = fo.id AND fui.confidential)
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM file_versions fv
+          INNER JOIN file_objects fo ON fo.id = fv.file_object_id
+          WHERE fv.blob_id = fb.id
+            AND NOT EXISTS (SELECT 1 FROM file_usage_index fui WHERE fui.file_id = fo.id AND fui.confidential)
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM file_derivatives fd
+          INNER JOIN file_objects fo ON fo.id = fd.file_object_id
+          WHERE fd.blob_id = fb.id
+            AND NOT EXISTS (SELECT 1 FROM file_usage_index fui WHERE fui.file_id = fo.id AND fui.confidential)
+        )
+    `);
+    return Number(rows[0]?.bytes ?? 0);
   }
 }

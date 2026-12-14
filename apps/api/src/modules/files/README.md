@@ -284,15 +284,20 @@ derivative/pdf` по подписи (ресурс `${id}:deriv:pdf`, выдаё�
   между `DeleteObject` старого поколения и новой загрузкой того же `sha256`.
 - **Двухуровневая загрузка (`storeStream`):** `<= 4 MiB` (в рамках глобального
   бюджета `64 MiB` на процесс) — однопроходный буфер + SHA-256 (дубль = `0` S3 IO);
-  `> 4 MiB` (включая multipart `> 64 MiB`) или при исчерпании RAM-бюджета —
-  потоковый `MinioStorageDriver.putWithHash` в `files/staging/<uploadId>` →
-  при дубле привязка без `CopyObject`, иначе серверный `CopyObject` и гарантированное
-  удаление staging в `finally`.
+  `> 4 MiB` или при исчерпании RAM-бюджета — потоковый `MinioStorageDriver.putWithHash`
+  (`partSize = 5 MiB`) в `files/staging/<uploadId>` → при дубле привязка без
+  `CopyObject`, иначе серверный `CopyObject` и гарантированное удаление staging в `finally`.
 - **Порядок блокировок и удаление:** строго `file_objects (ORDER BY id) → file_blobs (ORDER BY id)`.
   После удаления строк вызывается `markOrphanedBlobsDeletingInTx` (`NOT EXISTS` по
-  3 таблицам → `state = 'deleting'`), затем после `COMMIT` — сброс `metaCache` и
-  fail-soft `finalizeDeletingBlobs` (`driver.remove` → `DELETE FROM file_blobs WHERE id = ANY(...) AND state = 'deleting'`).
-  Ночной `FilesTrashPurgeSweeper` дочищает зависшие `deleting` (> 5 мин) и `files/staging/*` (> 2 ч).
+  3 таблицам → `state = 'deleting'`), затем после `COMMIT` — сброс `metaCache` (с эпохой
+  `metaCacheEpoch` против `inFlight`-гонки) и fail-soft `finalizeDeletingBlobs` (`driver.remove`
+  с проверкой массива частичных ошибок S3 → `DELETE FROM file_blobs WHERE id = ANY(...) AND state = 'deleting'`).
+  Ночной `FilesTrashPurgeSweeper` дочищает зависшие `deleting` (> 5 мин, с `skipIds`) и `files/staging/*` (> 2 ч, с лимитом).
+- **Изоляция PDF/OCR-донорства и анти-оракул:** Gotenberg получает обезличенное имя `document.<ext>`,
+  донорство PDF ограничено совпадением `owner_id` (0 межпользовательских оракулов `/CreationDate`
+  и секретных проектов), OCR проверяет `isTextDenied(donor.fileId)` до 5 кандидатов с фильтром `kind`,
+  а все 6 путей админки «Хранилище» при отсутствии `correspondence.view_confidential` считают
+  CAS-метрики и отчётные `freedBytes` строго по видимому неконфиденциальному срезу.
 - **Контракт для внешнего мигратора Bitrix24 (`#682`, `D:\NodusMigration\import-to-prod.mjs`):**
   1. Посчитать `sha256` (нижний регистр, 64 hex) и `size` файла из кэша коллектора.
   2. `SELECT id, storage_key FROM file_blobs WHERE bucket = $bucket AND sha256 = $sha256 AND state = 'active' LIMIT 1`.

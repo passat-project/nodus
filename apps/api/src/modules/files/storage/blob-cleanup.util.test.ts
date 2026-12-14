@@ -72,6 +72,7 @@ describe('blob-cleanup.util (#1504)', () => {
     expect(await cleanupStuckDeletingBatchOp(emptyDeps as never, 5, 100)).toEqual({
       scanned: 0,
       deleted: 0,
+      failedIds: [],
     });
 
     const okDeps = makeDeps();
@@ -79,9 +80,10 @@ describe('blob-cleanup.util (#1504)', () => {
     expect(await cleanupStuckDeletingBatchOp(okDeps as never, 5, 100)).toEqual({
       scanned: 2,
       deleted: 2,
+      failedIds: [],
     });
 
-    // Батч падает → поштучно BLOB_A удалён, BLOB_B упал → снимаем только BLOB_A.
+    // Батч падает → поштучно BLOB_A удалён, BLOB_B упал → снимаем только BLOB_A и возвращаем failedIds.
     const fbDeps = makeDeps();
     fbDeps.blobsRepo.findStuckDeleting.mockResolvedValueOnce([BLOB_A, BLOB_B] as never);
     fbDeps.driver.remove
@@ -89,7 +91,7 @@ describe('blob-cleanup.util (#1504)', () => {
       .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new Error('key b failed'));
     const fb = await cleanupStuckDeletingBatchOp(fbDeps as never, 5, 100);
-    expect(fb).toEqual({ scanned: 2, deleted: 1 });
+    expect(fb).toEqual({ scanned: 2, deleted: 1, failedIds: [BLOB_B.id] });
     expect(fbDeps.blobsRepo.deleteDeletingByIds).toHaveBeenCalledWith([BLOB_A.id]);
     expect(fbDeps.logger.warn).toHaveBeenCalled();
   });

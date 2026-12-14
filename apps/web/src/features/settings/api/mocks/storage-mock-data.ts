@@ -100,7 +100,8 @@ export function syncMockSharedCounts(files: StorageFileRow[]): StorageFileRow[] 
     return {
       ...f,
       sharedCopiesCount,
-      isDuplicateCandidate: sharedCopiesCount > 1 || f.isDuplicateCandidate,
+      // Для CAS-группы флаг дубля динамически сбрасывается при удалении парной копии, как в API.
+      isDuplicateCandidate: group ? sharedCopiesCount > 1 : f.isDuplicateCandidate,
     };
   });
 }

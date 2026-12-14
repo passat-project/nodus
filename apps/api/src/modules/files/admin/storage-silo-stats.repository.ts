@@ -16,14 +16,36 @@ export interface LiveSiloStats {
   reclaimableTrashBytes: number;
 }
 
+/** SQL-предикат скрытия конфиденциальных файлов для админа без `correspondence.view_confidential`. */
+function visibleFileClause(alias: 'fo' | 'p' | 'fo2', canViewConfidential: boolean): Prisma.Sql {
+  if (canViewConfidential) return Prisma.empty;
+  switch (alias) {
+    case 'p':
+      return Prisma.sql`AND NOT EXISTS (SELECT 1 FROM file_usage_index fui_v WHERE fui_v.file_id = p.id AND fui_v.confidential)`;
+    case 'fo2':
+      return Prisma.sql`AND NOT EXISTS (SELECT 1 FROM file_usage_index fui_v WHERE fui_v.file_id = fo2.id AND fui_v.confidential)`;
+    case 'fo':
+    default:
+      return Prisma.sql`AND NOT EXISTS (SELECT 1 FROM file_usage_index fui_v WHERE fui_v.file_id = fo.id AND fui_v.confidential)`;
+  }
+}
+
 /**
  * Считает live-агрегаты SILO напрямую по таблицам `file_objects`, `file_versions`,
- * `file_derivatives` и `file_blobs` (не опираясь на отстающий `file_usage_index`),
- * чтобы физический объём и экономия обновлялись мгновенно без пересчёта индекса.
+ * `file_derivatives` и `file_blobs` (2 последовательные пары запросов ≤ 2 соединения PG).
+ * При `!canViewConfidential` считает метрики строго по видимому (неконфиденциальному) срезу,
+ * исключая оракул существования конфиденциальных писем (#1504).
  */
-export async function readLiveSiloStats(prisma: PrismaService): Promise<LiveSiloStats> {
-  const [activeAgg, trashAgg, physicalAgg, reclaimTrashAgg] = await Promise.all([
-    // Логические объёмы живых корневых файлов, промежуточных версий и производных.
+export async function readLiveSiloStats(
+  prisma: PrismaService,
+  canViewConfidential = true,
+): Promise<LiveSiloStats> {
+  const visFo = visibleFileClause('fo', canViewConfidential);
+  const visP = visibleFileClause('p', canViewConfidential);
+  const visFo2 = visibleFileClause('fo2', canViewConfidential);
+
+  // Этап 1: логические объёмы живых файлов и корзины (один проход по file_objects на каждый).
+  const [activeAgg, trashAgg] = await Promise.all([
     prisma.$queryRaw<
       Array<{
         cnt: bigint;
@@ -32,78 +54,109 @@ export async function readLiveSiloStats(prisma: PrismaService): Promise<LiveSilo
         derivativesBytes: bigint;
       }>
     >(Prisma.sql`
+      WITH live_roots AS (
+        SELECT COUNT(*)::bigint AS cnt, COALESCE(SUM(fo.size), 0)::bigint AS bytes
+        FROM file_objects fo
+        WHERE fo.deleted_at IS NULL AND fo.derived_from IS NULL ${visFo}
+      )
       SELECT
-        (SELECT COUNT(*)::bigint FROM file_objects WHERE deleted_at IS NULL AND derived_from IS NULL) AS cnt,
-        (SELECT COALESCE(SUM(size), 0)::bigint FROM file_objects WHERE deleted_at IS NULL AND derived_from IS NULL) AS "activeBytes",
+        (SELECT cnt FROM live_roots) AS cnt,
+        (SELECT bytes FROM live_roots) AS "activeBytes",
         (
           SELECT COALESCE(SUM(fv.size), 0)::bigint
           FROM file_versions fv
           INNER JOIN file_objects fo ON fo.id = fv.file_object_id
-          WHERE fo.deleted_at IS NULL AND fo.derived_from IS NULL AND fv.version < fo.version
+          WHERE fo.deleted_at IS NULL AND fo.derived_from IS NULL AND fv.version < fo.version ${visFo}
         ) AS "versionsBytes",
         (
           (
             SELECT COALESCE(SUM(fd.size), 0)::bigint
             FROM file_derivatives fd
             INNER JOIN file_objects fo ON fo.id = fd.file_object_id
-            WHERE fo.deleted_at IS NULL AND fo.derived_from IS NULL AND fd.status = 'ready'
+            WHERE fo.deleted_at IS NULL AND fo.derived_from IS NULL AND fd.status = 'ready' ${visFo}
           ) + (
             SELECT COALESCE(SUM(ch.size), 0)::bigint
             FROM file_objects ch
             INNER JOIN file_objects p ON p.id = ch.derived_from
-            WHERE p.deleted_at IS NULL AND ch.deleted_at IS NULL
+            WHERE p.deleted_at IS NULL AND ch.deleted_at IS NULL ${visP}
           )
         )::bigint AS "derivativesBytes"
     `),
-    // Логический объём корзины (удалённые корни + их промежуточные версии + производные + derived_from).
     prisma.$queryRaw<Array<{ cnt: bigint; bytes: bigint }>>(Prisma.sql`
+      WITH trashed_roots AS (
+        SELECT COUNT(*)::bigint AS cnt, COALESCE(SUM(fo.size), 0)::bigint AS bytes
+        FROM file_objects fo
+        WHERE fo.deleted_at IS NOT NULL AND fo.derived_from IS NULL ${visFo}
+      )
       SELECT
-        (SELECT COUNT(*)::bigint FROM file_objects WHERE deleted_at IS NOT NULL AND derived_from IS NULL) AS cnt,
+        (SELECT cnt FROM trashed_roots) AS cnt,
         (
-          (SELECT COALESCE(SUM(size), 0)::bigint FROM file_objects WHERE deleted_at IS NOT NULL AND derived_from IS NULL) +
+          (SELECT bytes FROM trashed_roots) +
           (
             SELECT COALESCE(SUM(fv.size), 0)::bigint
             FROM file_versions fv
             INNER JOIN file_objects fo ON fo.id = fv.file_object_id
-            WHERE fo.deleted_at IS NOT NULL AND fo.derived_from IS NULL AND fv.version < fo.version
+            WHERE fo.deleted_at IS NOT NULL AND fo.derived_from IS NULL AND fv.version < fo.version ${visFo}
           ) +
           (
             SELECT COALESCE(SUM(fd.size), 0)::bigint
             FROM file_derivatives fd
             INNER JOIN file_objects fo ON fo.id = fd.file_object_id
-            WHERE fo.deleted_at IS NOT NULL AND fo.derived_from IS NULL AND fd.status = 'ready'
+            WHERE fo.deleted_at IS NOT NULL AND fo.derived_from IS NULL AND fd.status = 'ready' ${visFo}
           ) +
           (
             SELECT COALESCE(SUM(ch.size), 0)::bigint
             FROM file_objects ch
             INNER JOIN file_objects p ON p.id = ch.derived_from
-            WHERE p.deleted_at IS NOT NULL
+            WHERE p.deleted_at IS NOT NULL ${visP}
           )
         )::bigint AS bytes
     `),
-    // Реальный физический объём SILO: активные CAS-блобы + уникальные legacy-ключи (`blob_id IS NULL`).
+  ]);
+
+  // Фильтр видимых активных CAS-блобов для админа без `correspondence.view_confidential`.
+  const visibleBlobFilter = canViewConfidential
+    ? Prisma.empty
+    : Prisma.sql`AND (
+        EXISTS (SELECT 1 FROM file_objects fo2 WHERE fo2.blob_id = fb.id ${visFo2})
+        OR EXISTS (
+          SELECT 1 FROM file_versions fv2
+          INNER JOIN file_objects fo2 ON fo2.id = fv2.file_object_id
+          WHERE fv2.blob_id = fb.id ${visFo2}
+        )
+        OR EXISTS (
+          SELECT 1 FROM file_derivatives fd2
+          INNER JOIN file_objects fo2 ON fo2.id = fd2.file_object_id
+          WHERE fd2.blob_id = fb.id ${visFo2}
+        )
+      )`;
+
+  // Этап 2: физический объём SILO и реально освобождаемый объём корзины (индексные NOT EXISTS).
+  const [physicalAgg, reclaimTrashAgg] = await Promise.all([
     prisma.$queryRaw<Array<{ blobsCount: bigint; blobsBytes: bigint; legacyBytes: bigint }>>(
       Prisma.sql`
-        WITH legacy_keys AS (
-          SELECT key, MAX(size)::bigint AS size FROM file_objects WHERE blob_id IS NULL GROUP BY key
+        WITH visible_blobs AS (
+          SELECT fb.size FROM file_blobs fb WHERE fb.state = 'active' ${visibleBlobFilter}
+        ),
+        legacy_keys AS (
+          SELECT fo.key, MAX(fo.size)::bigint AS size FROM file_objects fo WHERE fo.blob_id IS NULL ${visFo} GROUP BY fo.key
           UNION ALL
-          SELECT key, MAX(size)::bigint AS size FROM file_versions WHERE blob_id IS NULL GROUP BY key
+          SELECT fv.key, MAX(fv.size)::bigint AS size FROM file_versions fv INNER JOIN file_objects fo ON fo.id = fv.file_object_id WHERE fv.blob_id IS NULL ${visFo} GROUP BY fv.key
           UNION ALL
-          SELECT key, MAX(size)::bigint AS size FROM file_derivatives WHERE blob_id IS NULL AND key IS NOT NULL GROUP BY key
+          SELECT fd.key, MAX(fd.size)::bigint AS size FROM file_derivatives fd INNER JOIN file_objects fo ON fo.id = fd.file_object_id WHERE fd.blob_id IS NULL AND fd.key IS NOT NULL ${visFo} GROUP BY fd.key
         ),
         dedup_legacy AS (
           SELECT key, MAX(size)::bigint AS size FROM legacy_keys GROUP BY key
         )
         SELECT
-          (SELECT COUNT(*)::bigint FROM file_blobs WHERE state = 'active') AS "blobsCount",
-          (SELECT COALESCE(SUM(size), 0)::bigint FROM file_blobs WHERE state = 'active') AS "blobsBytes",
+          (SELECT COUNT(*)::bigint FROM visible_blobs) AS "blobsCount",
+          (SELECT COALESCE(SUM(size), 0)::bigint FROM visible_blobs) AS "blobsBytes",
           (SELECT COALESCE(SUM(size), 0)::bigint FROM dedup_legacy) AS "legacyBytes"
       `,
     ),
-    // Реально освобождаемый объём корзины (блобы и legacy-ключи, не удерживаемые ни одним активным файлом).
     prisma.$queryRaw<Array<{ casBytes: bigint; legacyBytes: bigint }>>(Prisma.sql`
       WITH trashed_ids AS (
-        SELECT id FROM file_objects WHERE deleted_at IS NOT NULL
+        SELECT fo.id FROM file_objects fo WHERE fo.deleted_at IS NOT NULL ${visFo}
       ),
       trash_blob_ids AS (
         SELECT DISTINCT blob_id AS id FROM file_objects WHERE id IN (SELECT id FROM trashed_ids) AND blob_id IS NOT NULL
@@ -111,13 +164,6 @@ export async function readLiveSiloStats(prisma: PrismaService): Promise<LiveSilo
         SELECT DISTINCT blob_id AS id FROM file_versions WHERE file_object_id IN (SELECT id FROM trashed_ids) AND blob_id IS NOT NULL
         UNION
         SELECT DISTINCT blob_id AS id FROM file_derivatives WHERE file_object_id IN (SELECT id FROM trashed_ids) AND blob_id IS NOT NULL
-      ),
-      active_blob_ids AS (
-        SELECT blob_id AS id FROM file_objects WHERE deleted_at IS NULL AND blob_id IS NOT NULL
-        UNION
-        SELECT fv.blob_id AS id FROM file_versions fv INNER JOIN file_objects fo ON fo.id = fv.file_object_id WHERE fo.deleted_at IS NULL AND fv.blob_id IS NOT NULL
-        UNION
-        SELECT fd.blob_id AS id FROM file_derivatives fd INNER JOIN file_objects fo ON fo.id = fd.file_object_id WHERE fo.deleted_at IS NULL AND fd.blob_id IS NOT NULL
       ),
       trash_legacy AS (
         SELECT key, MAX(size)::bigint AS size FROM file_objects WHERE id IN (SELECT id FROM trashed_ids) AND blob_id IS NULL GROUP BY key
@@ -135,7 +181,17 @@ export async function readLiveSiloStats(prisma: PrismaService): Promise<LiveSilo
           FROM file_blobs fb
           INNER JOIN trash_blob_ids tb ON tb.id = fb.id
           WHERE fb.state = 'active'
-            AND NOT EXISTS (SELECT 1 FROM active_blob_ids ab WHERE ab.id = fb.id)
+            AND NOT EXISTS (SELECT 1 FROM file_objects fo2 WHERE fo2.blob_id = fb.id AND fo2.deleted_at IS NULL ${visFo2})
+            AND NOT EXISTS (
+              SELECT 1 FROM file_versions fv2
+              INNER JOIN file_objects fo2 ON fo2.id = fv2.file_object_id
+              WHERE fv2.blob_id = fb.id AND fo2.deleted_at IS NULL ${visFo2}
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM file_derivatives fd2
+              INNER JOIN file_objects fo2 ON fo2.id = fd2.file_object_id
+              WHERE fd2.blob_id = fb.id AND fo2.deleted_at IS NULL ${visFo2}
+            )
         ) AS "casBytes",
         (SELECT COALESCE(SUM(size), 0)::bigint FROM dedup_trash_legacy) AS "legacyBytes"
     `),
@@ -157,22 +213,24 @@ export async function readLiveSiloStats(prisma: PrismaService): Promise<LiveSilo
 }
 
 /**
- * Считает число живых файлов из `fileIds` и реальный физический объём, который
- * освободится при их удалении (исключая CAS-блобы, удерживаемые другими файлами, C2).
+ * Считает число живых файлов из `fileIds` и реальный физический объём, который освободится
+ * при их удалении (при `!canViewConfidential` — относительно видимых ссылок, без оракула).
  */
 export async function sumReclaimableBytesByFileIdsQuery(
   prisma: PrismaService,
   fileIds: readonly string[],
+  canViewConfidential = true,
 ): Promise<{ count: number; bytes: number }> {
   if (fileIds.length === 0) return { count: 0, bytes: 0 };
   const unique = [...new Set(fileIds)];
+  const visFo = visibleFileClause('fo', canViewConfidential);
 
   const rows = await prisma.$queryRaw<
     Array<{ cnt: bigint; casBytes: bigint; legacyBytes: bigint }>
   >(Prisma.sql`
     WITH target_roots AS (
-      SELECT id FROM file_objects
-      WHERE id = ANY(${unique}::uuid[]) AND deleted_at IS NULL
+      SELECT fo.id FROM file_objects fo
+      WHERE fo.id = ANY(${unique}::uuid[]) AND fo.deleted_at IS NULL ${visFo}
     ),
     target_all AS (
       SELECT id FROM target_roots
@@ -205,15 +263,17 @@ export async function sumReclaimableBytesByFileIdsQuery(
         WHERE fb.state = 'active'
           AND NOT EXISTS (
             SELECT 1 FROM file_objects fo
-            WHERE fo.blob_id = fb.id AND fo.id NOT IN (SELECT id FROM target_all)
+            WHERE fo.blob_id = fb.id AND fo.id NOT IN (SELECT id FROM target_all) ${visFo}
           )
           AND NOT EXISTS (
             SELECT 1 FROM file_versions fv
-            WHERE fv.blob_id = fb.id AND fv.file_object_id NOT IN (SELECT id FROM target_all)
+            INNER JOIN file_objects fo ON fo.id = fv.file_object_id
+            WHERE fv.blob_id = fb.id AND fv.file_object_id NOT IN (SELECT id FROM target_all) ${visFo}
           )
           AND NOT EXISTS (
             SELECT 1 FROM file_derivatives fd
-            WHERE fd.blob_id = fb.id AND fd.file_object_id NOT IN (SELECT id FROM target_all)
+            INNER JOIN file_objects fo ON fo.id = fd.file_object_id
+            WHERE fd.blob_id = fb.id AND fd.file_object_id NOT IN (SELECT id FROM target_all) ${visFo}
           )
       ) AS "casBytes",
       (SELECT COALESCE(SUM(size), 0)::bigint FROM dedup_legacy) AS "legacyBytes"

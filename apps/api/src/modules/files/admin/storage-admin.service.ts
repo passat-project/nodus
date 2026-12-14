@@ -73,16 +73,18 @@ export class StorageAdminService {
     return actor.permissions.includes(Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL);
   }
 
-  /** Сводка диска, SILO, БД PostgreSQL, бэкапа и 3 графиков. */
-  async overview(): Promise<StorageOverviewResponse> {
+  /** Сводка диска, SILO, БД PostgreSQL, бэкапа и 3 графиков (с учётом `correspondence.view_confidential`). */
+  async overview(actor: AuthUser): Promise<StorageOverviewResponse> {
     await this.indexService.ensureIndexPopulated();
-    const [disk, database, backup, agg, cleanup] = await Promise.all([
+    const canViewConf = this.canViewConfidential(actor);
+    // Ограничиваем пиковый параллелизм SQL против пула PG (max = 20): 2 последовательных этапа.
+    const [disk, database, backup, agg] = await Promise.all([
       this.metrics.readDiskStats(),
       this.metrics.readDatabaseStats(),
       this.metrics.readBackupStatus(),
-      this.overviewRepo.readOverviewAggregates(),
-      this.cleanupService.summary(),
+      this.overviewRepo.readOverviewAggregates(canViewConf),
     ]);
+    const cleanup = await this.cleanupService.summary(canViewConf);
 
     const unusedBytes =
       cleanup.oldVersions.bytes +
@@ -144,6 +146,7 @@ export class StorageAdminService {
   async purgeFiles(fileIds: string[], actor: AuthUser): Promise<StorageMutationResult> {
     const res = await this.storage.purgePermanently(fileIds, actor.id, {
       onlyTrashed: true,
+      reportExcludeConfidential: !this.canViewConfidential(actor),
       beforeMutate: async (tx, lockedIds) => {
         await this.assertCanMutateFiles(lockedIds, actor, tx);
         return lockedIds;
@@ -192,6 +195,7 @@ export class StorageAdminService {
         const collected = await this.trashRepo.collectAndDeleteInTx(tx, safeIds, {
           onlyTrashed: true,
           onlyRoots: true,
+          reportExcludeConfidential: !canViewConf,
         });
         if (collected.deletedIds.length > 0) {
           await this.eventBus.emit(
@@ -222,12 +226,12 @@ export class StorageAdminService {
     return { affectedCount, freedBytes };
   }
 
-  cleanupSummary(): Promise<StorageCleanupSummary> {
-    return this.cleanupService.summary();
+  cleanupSummary(actor: AuthUser): Promise<StorageCleanupSummary> {
+    return this.cleanupService.summary(this.canViewConfidential(actor));
   }
 
-  pruneOldVersions(): Promise<StorageMutationResult> {
-    return this.cleanupService.pruneOldVersions();
+  pruneOldVersions(actor: AuthUser): Promise<StorageMutationResult> {
+    return this.cleanupService.pruneOldVersions(this.canViewConfidential(actor));
   }
 
   cleanupUnclaimedAndExports(actor: AuthUser): Promise<StorageMutationResult> {

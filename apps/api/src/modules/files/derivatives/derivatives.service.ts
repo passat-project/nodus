@@ -68,7 +68,12 @@ export class DerivativesService {
     const sourceFileSha256 = file.blobId ? await this.files.findBlobSha256(file.blobId) : null;
 
     if (sourceFileSha256 && !(await this.fileAccess.isTextDenied(fileId))) {
-      const donorOutcome = await this.tryReuseDonorPdf(fileId, version, sourceFileSha256);
+      const donorOutcome = await this.tryReuseDonorPdf(
+        fileId,
+        version,
+        file.ownerId,
+        sourceFileSha256,
+      );
       if (donorOutcome === 'reused' || donorOutcome === 'aborted') return;
     }
 
@@ -80,25 +85,30 @@ export class DerivativesService {
   }
 
   /**
-   * Пытается переиспользовать готовый PDF-блоб открытого донора без вызова Gotenberg.
-   * Строго соблюдает порядок блокировок `file_objects FOR UPDATE → file_blobs FOR UPDATE`
-   * и проверяет `isTextDenied` внутри транзакции (ADR-0050).
+   * Пытается переиспользовать готовый PDF-блоб донора того же владельца без вызова Gotenberg.
+   * Строго соблюдает порядок блокировок `file_objects FOR UPDATE → file_blobs FOR UPDATE`,
+   * проверяет актуальный статус производной и `isTextDenied` внутри транзакции (ADR-0050).
    */
   private async tryReuseDonorPdf(
     fileId: string,
     version: number,
+    ownerId: string,
     sourceFileSha256: string,
   ): Promise<'reused' | 'aborted' | 'fallback'> {
     const candidates = await this.derivatives.findReadyCandidatesBySourceSha256(
       sourceFileSha256,
       'pdf',
       fileId,
+      ownerId,
       MAX_DONOR_CANDIDATES,
     );
     for (const candidate of candidates) {
       const outcome = await this.txRunner.run(async (tx) => {
         const valid = await this.lockEligibleFileInTx(tx, fileId, version);
         if (!valid) return 'aborted' as const;
+        // Повторно проверяем статус производной под замком — исключаем перезапись готового blobId.
+        const current = await this.derivatives.find(fileId, version, 'pdf', tx);
+        if (!current || current.status === 'ready') return 'aborted' as const;
         if (await this.fileAccess.isTextDenied(fileId, tx)) return 'target_denied' as const;
         if (await this.fileAccess.isTextDenied(candidate.fileObjectId, tx)) {
           return 'try_next' as const;
@@ -153,6 +163,12 @@ export class DerivativesService {
         const res = await this.txRunner.run(async (tx) => {
           const valid = await this.lockEligibleFileInTx(tx, fileId, version);
           if (!valid) return { outcome: 'aborted' as const, usedCandidate: false, bytes: 0 };
+
+          // Исключаем вечную утечку старого PDF-блоба при конкурентном прогоне Gotenberg (stalled job).
+          const current = await this.derivatives.find(fileId, version, 'pdf', tx);
+          if (!current || current.status === 'ready') {
+            return { outcome: 'aborted' as const, usedCandidate: false, bytes: 0 };
+          }
 
           // Повторная проверка грифа после Gotenberg (закрывает TOCTOU смены конфиденциальности).
           const deniedNow = await this.fileAccess.isTextDenied(fileId, tx);
@@ -217,7 +233,10 @@ export class DerivativesService {
       if (!source.destroyed) source.destroy();
     }
     const form = new FormData();
-    form.append('files', new Blob([Buffer.concat(chunks, total)]), fileName);
+    // Передаём обезличенное имя (только расширение), чтобы LibreOffice не запекал чужое имя в полях FILENAME.
+    const ext = fileExtension(fileName);
+    const anonymizedName = ext ? `document.${ext}` : 'document';
+    form.append('files', new Blob([Buffer.concat(chunks, total)]), anonymizedName);
     const response = await fetch(`${this.config.gotenbergUrl}/forms/libreoffice/convert`, {
       method: 'POST',
       body: form,

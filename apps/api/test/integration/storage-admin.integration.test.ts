@@ -1,8 +1,9 @@
-import { randomUUID, createHash } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   ErrorCode,
   storageFilesResponseSchema,
+  storageMutationResultSchema,
   storageOverviewResponseSchema,
   storageTrashResponseSchema,
 } from '@nodus/contracts';
@@ -14,7 +15,9 @@ import { FilesTrashPurgeSweeper } from '../../src/modules/files/storage/files-tr
 import { setupChatFixture, type ChatTestFixture, type ChatUser } from './chat-fixtures.js';
 import {
   issueStorageAdmins,
+  seedExpiredAndFreshTrash,
   seedTestLettersWithFiles,
+  seedVersionedFileForPrune,
   uploadChatAttachment,
 } from './storage-admin.fixtures.js';
 
@@ -226,36 +229,7 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.STORAGE_ACCESS_KEY)(
     }, 60_000);
 
     it('ночной уборщик FilesTrashPurgeSweeper удаляет файлы старше 30 дней и не трогает свежие', async () => {
-      const oldId = randomUUID();
-      const freshId = randomUUID();
-      createdFileIds.push(oldId, freshId);
-      await fx.prisma.fileObject.createMany({
-        data: [
-          {
-            id: oldId,
-            ownerId: alice.id,
-            bucket: 'nodus',
-            key: `files/${oldId}`,
-            name: `old-trash-${fx.runId}.bin`,
-            mime: 'application/octet-stream',
-            size: 1024,
-            deletedAt: new Date(Date.now() - 35 * 86_400_000),
-            deletedReason: 'admin_cleanup',
-          },
-          {
-            id: freshId,
-            ownerId: alice.id,
-            bucket: 'nodus',
-            key: `files/${freshId}`,
-            name: `fresh-trash-${fx.runId}.bin`,
-            mime: 'application/octet-stream',
-            size: 1024,
-            deletedAt: new Date(Date.now() - 5 * 86_400_000),
-            deletedReason: 'admin_cleanup',
-          },
-        ],
-      });
-
+      const { oldId, freshId } = await seedExpiredAndFreshTrash(fx, alice.id, createdFileIds);
       await fx.app.get(FilesTrashPurgeSweeper).sweepOnce(30);
       expect(await fx.prisma.fileObject.findUnique({ where: { id: oldId } })).toBeNull();
       expect(await fx.prisma.fileObject.findUnique({ where: { id: freshId } })).not.toBeNull();
@@ -330,14 +304,48 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.STORAGE_ACCESS_KEY)(
       expect(withConfList.items[0]?.sharedCopiesCount).toBe(2);
       expect(withConfList.items[0]?.isDuplicateCandidate).toBe(true);
 
-      // Overview честно показывает экономию места (`logicalBytes > totalBytes` и `savedBytes > 0`).
-      const ovRes = await fx.api(adminWithConf, 'GET', '/admin/storage/overview');
-      expect(ovRes.status).toBe(200);
-      const ov = storageOverviewResponseSchema.parse(await ovRes.json());
-      expect(ov.silo.uniqueBlobsCount).toBeGreaterThanOrEqual(1);
-      expect(ov.silo.logicalBytes).toBeGreaterThan(ov.silo.totalBytes);
-      expect(ov.silo.savedBytes).toBeGreaterThanOrEqual(sharedBytes.length);
-      expect(ov.silo.savedPercent).toBeGreaterThan(0);
+      // Overview честно показывает экономию места для adminWithConf, а для adminNoConf скрывает confidential.
+      const ovWithConf = storageOverviewResponseSchema.parse(
+        await (await fx.api(adminWithConf, 'GET', '/admin/storage/overview')).json(),
+      );
+      const ovNoConf = storageOverviewResponseSchema.parse(
+        await (await fx.api(adminNoConf, 'GET', '/admin/storage/overview')).json(),
+      );
+      expect(ovWithConf.silo.savedBytes).toBeGreaterThanOrEqual(sharedBytes.length);
+      expect(ovWithConf.silo.savedBytes).toBeGreaterThan(ovNoConf.silo.savedBytes);
+
+      // Анти-оракул trash/purge: adminNoConf удаляет свою копию → получает freedBytes === size (0 оракула),
+      // но физический CAS-блоб остаётся 'active' в БД для конфиденциального письма!
+      const trashRes = await fx.api(adminNoConf, 'POST', '/admin/storage/files/trash', {
+        body: { ids: [openFileId] },
+      });
+      expect(trashRes.status).toBe(200);
+      const purgeRes = await fx.api(adminNoConf, 'POST', '/admin/storage/trash/purge', {
+        body: { ids: [openFileId] },
+      });
+      expect(purgeRes.status).toBe(200);
+      expect(storageMutationResultSchema.parse(await purgeRes.json())).toEqual({
+        affectedCount: 1,
+        freedBytes: sharedBytes.length,
+      });
+      const blobAfter = await fx.prisma.fileBlob.findUnique({ where: { id: openFile!.blobId! } });
+      expect(blobAfter?.state).toBe('active');
+
+      // Живой тест POST /admin/storage/cleanup/prune-versions на PostgreSQL 18 (без ошибки 0A000).
+      const verFileId = await seedVersionedFileForPrune(
+        fx,
+        alice.id,
+        openFile!.bucket,
+        createdFileIds,
+      );
+      const pruneRes = await fx.api(adminWithConf, 'POST', '/admin/storage/cleanup/prune-versions');
+      expect(pruneRes.status).toBe(200);
+      expect(
+        storageMutationResultSchema.parse(await pruneRes.json()).affectedCount,
+      ).toBeGreaterThanOrEqual(1);
+      expect(
+        await fx.prisma.fileVersion.count({ where: { fileObjectId: verFileId, version: 1 } }),
+      ).toBe(0);
     }, 60_000);
   },
 );

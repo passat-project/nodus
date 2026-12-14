@@ -244,8 +244,9 @@ describe('StorageAdminService (#1238, #1504)', () => {
   });
 
   it('overview считает физический объём SILO, экономию (savedBytes/savedPercent) и reclaimableTrashBytes (#1504)', async () => {
-    const { service } = buildService();
-    const res = await service.overview();
+    const { service, overviewRepo } = buildService();
+    const res = await service.overview(ADMIN_WITH_CONF);
+    expect(overviewRepo.readOverviewAggregates).toHaveBeenCalledWith(true);
     // logical = 10000 + 2000 + 1000 + 3000 = 16000; physical = 12000 → saved = 4000 (25%)
     expect(res.silo.totalBytes).toBe(12_000);
     expect(res.silo.logicalBytes).toBe(16_000);
@@ -253,6 +254,9 @@ describe('StorageAdminService (#1238, #1504)', () => {
     expect(res.silo.savedPercent).toBe(25);
     expect(res.silo.uniqueBlobsCount).toBe(6);
     expect(res.silo.reclaimableTrashBytes).toBe(1_500);
+
+    await service.overview(ADMIN_NO_CONF);
+    expect(overviewRepo.readOverviewAggregates).toHaveBeenLastCalledWith(false);
   });
 
   it('notifyUser использует точечный readUserTotals и троттлит повторный запрос (429)', async () => {

@@ -62,6 +62,8 @@ const FILE_META_CACHE_MAX = 2_000;
 @Injectable()
 export class FilesRepository {
   private readonly metaCache = new Map<string, { row: FileObjectRow; expiresAt: number }>();
+  /** Монотонная эпоха инвалидации — защищает `metaCache` от гонки `inFlight` findById (#1504). */
+  private metaCacheEpoch = 0;
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -132,12 +134,13 @@ export class FilesRepository {
       }
       this.metaCache.delete(id);
     }
+    const epoch = this.metaCacheEpoch;
     const row = await this.prisma.fileObject.findFirst({ where: { id, deletedAt: null } });
     // Кэшируем только проверенные (`clean`) или неизменяемые серверные WebP-дериваты (#1431).
     const cacheable =
       row !== null &&
       (row.scanStatus === 'clean' || (row.scanStatus !== 'infected' && row.derivedFrom !== null));
-    if (cacheable) {
+    if (cacheable && this.metaCacheEpoch === epoch) {
       if (this.metaCache.size >= FILE_META_CACHE_MAX) {
         const oldest = this.metaCache.keys().next().value;
         if (oldest !== undefined) this.metaCache.delete(oldest);
@@ -149,6 +152,7 @@ export class FilesRepository {
 
   /** Сбрасывает кэш метаданных указанных файлов (после смены версии, карантина или удаления). */
   invalidateMetaCache(ids: readonly string[]): void {
+    this.metaCacheEpoch += 1;
     for (const id of ids) this.metaCache.delete(id);
   }
 

@@ -108,18 +108,25 @@ describe('DerivativesService (#139, #1504)', () => {
     expect(driver.get).not.toHaveBeenCalled();
   });
 
-  it('docx → конвертация через Gotenberg, сохранение в CAS-блоб с sourceSha256 (открытый файл)', async () => {
+  it('docx → конвертация через Gotenberg с обезличенным именем, сохранение в CAS-блоб с sourceSha256', async () => {
     files.findById.mockResolvedValue(makeFile());
-    derivatives.find.mockResolvedValue(null);
+    derivatives.find.mockResolvedValueOnce(null).mockResolvedValueOnce({ status: 'pending' });
     driver.get.mockResolvedValue(Readable.from([Buffer.from('docx-bytes')]));
+    let uploadedFilename: string | null = null;
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response(Buffer.from('%PDF-fake'), { status: 200 })),
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        const fd = init?.body as FormData;
+        const entry = fd?.get('files') as File | null;
+        uploadedFilename = entry?.name ?? null;
+        return new Response(Buffer.from('%PDF-fake'), { status: 200 });
+      }),
     );
     driver.put.mockResolvedValue({ etag: 'e', bytes: 9 });
 
     await service.generatePdf(FILE_ID, 1);
 
+    expect(uploadedFilename).toBe('document.docx');
     expect(fetch).toHaveBeenCalledWith(
       'http://gotenberg-test:3000/forms/libreoffice/convert',
       expect.objectContaining({ method: 'POST' }),
@@ -144,9 +151,10 @@ describe('DerivativesService (#139, #1504)', () => {
     vi.unstubAllGlobals();
   });
 
-  it('открытый дубль переиспользует готовый PDF-блоб донора БЕЗ вызова Gotenberg (Р5)', async () => {
-    files.findById.mockResolvedValue(makeFile());
-    derivatives.find.mockResolvedValue(null);
+  it('открытый дубль того же владельца переиспользует готовый PDF-блоб донора БЕЗ Gotenberg (Р5)', async () => {
+    const file = makeFile();
+    files.findById.mockResolvedValue(file);
+    derivatives.find.mockResolvedValueOnce(null).mockResolvedValueOnce({ status: 'pending' });
     derivatives.findReadyCandidatesBySourceSha256.mockResolvedValue([
       {
         fileObjectId: DONOR_FILE_ID,
@@ -167,6 +175,13 @@ describe('DerivativesService (#139, #1504)', () => {
 
     await service.generatePdf(FILE_ID, 1);
 
+    expect(derivatives.findReadyCandidatesBySourceSha256).toHaveBeenCalledWith(
+      SRC_SHA,
+      'pdf',
+      FILE_ID,
+      file.ownerId,
+      5,
+    );
     expect(driver.get).not.toHaveBeenCalled();
     expect(driver.put).not.toHaveBeenCalled();
     expect(fileAccess.isTextDenied).toHaveBeenCalledWith(DONOR_FILE_ID, tx);
@@ -186,7 +201,7 @@ describe('DerivativesService (#139, #1504)', () => {
 
   it('конфиденциальный файл (isTextDenied=true) не ищет донора и пишет sourceSha256 = null (ADR-0050)', async () => {
     files.findById.mockResolvedValue(makeFile());
-    derivatives.find.mockResolvedValue(null);
+    derivatives.find.mockResolvedValueOnce(null).mockResolvedValueOnce({ status: 'pending' });
     fileAccess.isTextDenied.mockResolvedValue(true);
     driver.get.mockResolvedValue(Readable.from([Buffer.from('secret-docx')]));
     vi.stubGlobal(
@@ -222,6 +237,26 @@ describe('DerivativesService (#139, #1504)', () => {
     expect(derivatives.markReady).not.toHaveBeenCalled();
     expect(derivatives.markFailed).not.toHaveBeenCalled();
     // Загруженный кандидат удалён компенсацией!
+    expect(driver.remove).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
+
+  it('если производная уже стала ready в tx (конкурентный Gotenberg), не перезаписывает blobId и удаляет свой кандидат', async () => {
+    files.findById.mockResolvedValue(makeFile());
+    derivatives.find
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ status: 'ready', blobId: 'existing-blob' });
+    driver.get.mockResolvedValue(Readable.from([Buffer.from('docx')]));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(Buffer.from('%PDF-dup'), { status: 200 })),
+    );
+    driver.put.mockResolvedValue({ etag: 'e', bytes: 8 });
+
+    await service.generatePdf(FILE_ID, 1);
+
+    expect(blobsRepo.ensureActiveInTx).not.toHaveBeenCalled();
+    expect(derivatives.markReady).not.toHaveBeenCalled();
     expect(driver.remove).toHaveBeenCalledTimes(1);
     vi.unstubAllGlobals();
   });

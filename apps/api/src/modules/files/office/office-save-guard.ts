@@ -135,7 +135,7 @@ export async function downloadOfficeSave(opts: {
   logger: PinoLogger;
 }): Promise<{ body: Buffer; bytes: number; sha256: string }> {
   const internal = toInternalOfficeUrl(opts.internalUrl, opts.url);
-  const response = await fetch(internal);
+  const response = await fetch(internal, { signal: AbortSignal.timeout(60_000) });
   if (!response.ok || !response.body) {
     throw new Error(`Office save download failed (${response.status}) for ${opts.fileName}`);
   }

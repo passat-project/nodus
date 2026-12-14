@@ -26,6 +26,7 @@ describe('FilesVersionsPruneRepository (#1238, #1504)', () => {
       deletingBlobs: [],
       legacyKeys: [],
       affectedCount: 0,
+      fetchedRoots: 0,
       freedBytes: 0,
     });
   });
@@ -91,6 +92,7 @@ describe('FilesVersionsPruneRepository (#1238, #1504)', () => {
       ],
       legacyKeys: ['files/legacy-v1', 'files/old-v1-pdf'],
       affectedCount: 3,
+      fetchedRoots: 1,
       // 1000 (CAS blob) + 700 (legacy v1) + 500 (legacy pdf); current-v3 не считается!
       freedBytes: 2200,
     });

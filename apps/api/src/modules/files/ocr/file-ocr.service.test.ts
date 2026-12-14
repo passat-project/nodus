@@ -36,7 +36,7 @@ describe('FileOcrService', () => {
   };
   let files: { findById: ReturnType<typeof vi.fn>; findBlobSha256: ReturnType<typeof vi.fn> };
   let pagesRepo: {
-    findReadyDuplicateBySha256: ReturnType<typeof vi.fn>;
+    findReadyDuplicatesBySha256: ReturnType<typeof vi.fn>;
     upsertPages: ReturnType<typeof vi.fn>;
     findByFileVersion: ReturnType<typeof vi.fn>;
     saveExtractSummary: ReturnType<typeof vi.fn>;
@@ -62,7 +62,7 @@ describe('FileOcrService', () => {
     };
     files = { findById: vi.fn(async () => fileRow), findBlobSha256: vi.fn(async () => null) };
     pagesRepo = {
-      findReadyDuplicateBySha256: vi.fn(async () => null),
+      findReadyDuplicatesBySha256: vi.fn(async () => []),
       upsertPages: vi.fn(async () => undefined),
       findByFileVersion: vi.fn(async () => []),
       saveExtractSummary: vi.fn(async () => undefined),

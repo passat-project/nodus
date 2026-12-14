@@ -142,7 +142,7 @@ describe('Закалка OCR, FileText и FileStorage (#1264, #1504)', () => {
   it('FileOcrService помечает картинку с невалидными magic bytes как skipped без постановки chunk', async () => {
     const pagesRepo = {
       lockFile: vi.fn(async () => ({ version: 1, deletedAt: null, scanStatus: 'clean' })),
-      findReadyDuplicateBySha256: vi.fn(async () => null),
+      findReadyDuplicatesBySha256: vi.fn(async () => []),
       findByFileVersion: vi.fn(async () => []),
       upsertPages: vi.fn(async () => undefined),
       saveExtractSummary: vi.fn(async () => undefined),
@@ -190,7 +190,7 @@ describe('Закалка OCR, FileText и FileStorage (#1264, #1504)', () => {
     const pngMagic = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
     const pagesRepo = {
       lockFile: vi.fn(async () => ({ version: 1, deletedAt: null, scanStatus: 'clean' })),
-      findReadyDuplicateBySha256: vi.fn(async () => null),
+      findReadyDuplicatesBySha256: vi.fn(async () => []),
       findByFileVersion: vi
         .fn()
         // 1-й прогон (готовая картинка): один вызов в persistImageTriageTx → allDone = true

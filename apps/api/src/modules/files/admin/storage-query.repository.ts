@@ -19,6 +19,7 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import { STORAGE_TRASH_RETENTION_DAYS } from '../storage/files-trash.repository.js';
 import { classifyFileCategory, extractFileExtension } from './storage-category.util.js';
 import {
+  duplicatesOnlySql,
   fallbackStorageOwner,
   fileOrderSql,
   loadStorageOwners,
@@ -75,21 +76,7 @@ export class StorageQueryRepository {
       ? Prisma.empty
       : Prisma.sql`INNER JOIN file_usage_index fui2 ON fui2.file_id = fo2.id AND NOT fui2.confidential`;
     if (query.duplicatesOnly) {
-      // CAS-файлы сверяются точно по `blob_id` (с `dupConfJoin` — 0 оракула конфиденциальных писем);
-      // legacy-файлы (`blob_id IS NULL`) используют прежний эвристический fallback по имени и размеру.
-      conditions.push(Prisma.sql`
-        EXISTS (
-          SELECT 1 FROM file_objects fo2
-          ${dupConfJoin}
-          WHERE fo2.id <> fo.id
-            AND fo2.deleted_at IS NULL
-            AND fo2.derived_from IS NULL
-            AND (
-              (fo.blob_id IS NOT NULL AND fo2.blob_id = fo.blob_id)
-              OR (fo.blob_id IS NULL AND fo2.blob_id IS NULL AND fo2.size = fo.size AND lower(fo2.name) = lower(fo.name))
-            )
-        )
-      `);
+      conditions.push(duplicatesOnlySql(dupConfJoin));
     }
     if (query.q && query.q.trim().length > 0) {
       const pattern = `%${escapeLikePattern(query.q.trim())}%`;
@@ -140,41 +127,59 @@ export class StorageQueryRepository {
           sharedCopiesCount: number;
         }>
       >(Prisma.sql`
+        WITH page AS (
+          SELECT
+            fo.id, fo.name, fo.mime, fo.size, fo.created_at AS "createdAt", fo.blob_id AS "blobId",
+            fui.owner_id AS "ownerId", fui.source, fui.category,
+            fui.context_label AS "contextLabel", fui.locked,
+            fui.versions_bytes AS "versionsBytes",
+            fui.derivatives_bytes AS "derivativesBytes",
+            fui.total_bytes AS "totalBytes",
+            fui.version_count AS "versionCount"
+          FROM file_usage_index fui
+          INNER JOIN file_objects fo ON fo.id = fui.file_id
+          WHERE ${where}
+          ORDER BY ${orderBy}
+          LIMIT ${query.limit} OFFSET ${offset}
+        ),
+        enriched AS (
+          SELECT
+            p.*,
+            CASE
+              WHEN p."blobId" IS NULL THEN 1
+              ELSE GREATEST(
+                1,
+                (
+                  SELECT COUNT(*)::int FROM file_objects fo2
+                  ${dupConfJoin}
+                  WHERE fo2.blob_id = p."blobId"
+                    AND fo2.deleted_at IS NULL
+                    AND fo2.derived_from IS NULL
+                )
+              )
+            END AS "sharedCopiesCount"
+          FROM page p
+        )
         SELECT
-          fo.id, fo.name, fo.mime, fo.size, fo.created_at AS "createdAt",
-          fui.owner_id AS "ownerId", fui.source, fui.category,
-          fui.context_label AS "contextLabel", fui.locked,
-          fui.versions_bytes AS "versionsBytes",
-          fui.derivatives_bytes AS "derivativesBytes",
-          fui.total_bytes AS "totalBytes",
-          fui.version_count AS "versionCount",
-          EXISTS (
-            SELECT 1 FROM file_objects fo2
-            ${dupConfJoin}
-            WHERE fo2.id <> fo.id AND fo2.deleted_at IS NULL AND fo2.derived_from IS NULL
-              AND (
-                (fo.blob_id IS NOT NULL AND fo2.blob_id = fo.blob_id)
-                OR (fo.blob_id IS NULL AND fo2.blob_id IS NULL AND fo2.size = fo.size AND lower(fo2.name) = lower(fo.name))
-              )
-          ) AS "isDup",
+          e.id, e.name, e.mime, e.size, e."createdAt",
+          e."ownerId", e.source, e.category,
+          e."contextLabel", e.locked,
+          e."versionsBytes", e."derivativesBytes", e."totalBytes", e."versionCount",
           CASE
-            WHEN fo.blob_id IS NULL THEN 1
-            ELSE GREATEST(
-              1,
-              (
-                SELECT COUNT(*)::int FROM file_objects fo2
-                ${dupConfJoin}
-                WHERE fo2.blob_id = fo.blob_id
-                  AND fo2.deleted_at IS NULL
-                  AND fo2.derived_from IS NULL
-              )
+            WHEN e."blobId" IS NOT NULL THEN e."sharedCopiesCount" > 1
+            ELSE EXISTS (
+              SELECT 1 FROM file_objects fo2
+              ${dupConfJoin}
+              WHERE fo2.blob_id IS NULL
+                AND fo2.id <> e.id
+                AND fo2.deleted_at IS NULL
+                AND fo2.derived_from IS NULL
+                AND fo2.size = e.size
+                AND lower(fo2.name) = lower(e.name)
             )
-          END AS "sharedCopiesCount"
-        FROM file_usage_index fui
-        INNER JOIN file_objects fo ON fo.id = fui.file_id
-        WHERE ${where}
-        ORDER BY ${orderBy}
-        LIMIT ${query.limit} OFFSET ${offset}
+          END AS "isDup",
+          e."sharedCopiesCount"
+        FROM enriched e
       `),
     ]);
 

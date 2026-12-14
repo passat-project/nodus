@@ -27,7 +27,11 @@ describe('FilesTrashPurgeSweeper (#1238, #1504)', () => {
     vi.clearAllMocks();
     trashRepo.lockExpiredTrashBatch.mockResolvedValue([]);
     contentBlobs.finalizeDeletingBlobs.mockResolvedValue({ deletedBlobs: 0, failed: false });
-    contentBlobs.cleanupStuckDeletingBatch.mockResolvedValue({ scanned: 0, deleted: 0 });
+    contentBlobs.cleanupStuckDeletingBatch.mockResolvedValue({
+      scanned: 0,
+      deleted: 0,
+      failedIds: [],
+    });
     driver.remove.mockResolvedValue(undefined);
     driver.listObjects.mockImplementation(async function* () {
       // Пусто по умолчанию.
@@ -51,7 +55,11 @@ describe('FilesTrashPurgeSweeper (#1238, #1504)', () => {
       allDeletedIds: ['f-1', 'f-1-thumb'],
       freedBytes: 2548,
     });
-    contentBlobs.cleanupStuckDeletingBatch.mockResolvedValueOnce({ scanned: 3, deleted: 3 });
+    contentBlobs.cleanupStuckDeletingBatch.mockResolvedValueOnce({
+      scanned: 3,
+      deleted: 3,
+      failedIds: [],
+    });
 
     const now = Date.now();
     driver.listObjects.mockImplementationOnce(async function* () {
@@ -87,5 +95,15 @@ describe('FilesTrashPurgeSweeper (#1238, #1504)', () => {
     );
     expect(driver.listObjects).toHaveBeenCalledWith(STAGING_KEY_PREFIX);
     expect(driver.remove).toHaveBeenCalledWith([`${STAGING_KEY_PREFIX}old-1`]);
+  });
+
+  it('sweepStuckDeletingBlobs пропускает неудавшиеся id через skipIds (без head-of-line блокировки)', async () => {
+    contentBlobs.cleanupStuckDeletingBatch
+      .mockResolvedValueOnce({ scanned: 100, deleted: 99, failedIds: ['stuck-1'] })
+      .mockResolvedValueOnce({ scanned: 2, deleted: 2, failedIds: [] });
+
+    const total = await sweeper.sweepStuckDeletingBlobs();
+    expect(total).toBe(101);
+    expect(contentBlobs.cleanupStuckDeletingBatch).toHaveBeenNthCalledWith(2, 5, 100, ['stuck-1']);
   });
 });

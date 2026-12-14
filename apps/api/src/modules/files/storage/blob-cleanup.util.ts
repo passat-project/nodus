@@ -62,16 +62,19 @@ export async function finalizeDeletingBlobsOp(
 /**
  * Страховочная дочистка одной пачки зависших `file_blobs (state = 'deleting')` старше
  * `olderThanMinutes` вне длинной БД-транзакции (вызывается `FilesTrashPurgeSweeper`).
+ * Возвращает `failedIds`, чтобы вызывающий цикл пропустил их через `skipIds` без head-of-line.
  */
 export async function cleanupStuckDeletingBatchOp(
   deps: BlobCleanupDeps,
   olderThanMinutes: number,
   limit: number,
-): Promise<{ scanned: number; deleted: number }> {
-  const rows = await deps.blobsRepo.findStuckDeleting(olderThanMinutes, limit);
-  if (rows.length === 0) return { scanned: 0, deleted: 0 };
+  skipIds: readonly string[] = [],
+): Promise<{ scanned: number; deleted: number; failedIds: string[] }> {
+  const rows = await deps.blobsRepo.findStuckDeleting(olderThanMinutes, limit, skipIds);
+  if (rows.length === 0) return { scanned: 0, deleted: 0, failedIds: [] };
 
   let removedIds: string[] = [];
+  const failedIds: string[] = [];
   try {
     await deps.driver.remove(rows.map((r) => r.storageKey));
     removedIds = rows.map((r) => r.id);
@@ -82,12 +85,13 @@ export async function cleanupStuckDeletingBatchOp(
         await deps.driver.remove([row.storageKey]);
         removedIds.push(row.id);
       } catch (err) {
+        failedIds.push(row.id);
         deps.logger.warn({ err, blobId: row.id }, 'Не удалось удалить зависший CAS-блоб');
       }
     }
   }
   const deleted = await deps.blobsRepo.deleteDeletingByIds(removedIds);
-  return { scanned: rows.length, deleted };
+  return { scanned: rows.length, deleted, failedIds };
 }
 
 /**
