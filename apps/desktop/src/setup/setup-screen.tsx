@@ -3,6 +3,7 @@ import { SHELL_PANEL_HEIGHT, ui } from '@nodus/contracts';
 
 import { ShellPanel } from '../shell/shell-panel.js';
 import { shellApi, type ConnectionState, type UpdateOutcome } from '../shell/shell-ipc.js';
+import { NeedsUpdateCard, OfflineCard, ThemeToggle } from './setup-cards.js';
 
 const t = ui.desktop;
 
@@ -41,6 +42,7 @@ export function SetupScreen() {
   const [state, setState] = useState<ConnectionState>({ status: 'idle' });
   const [retrying, setRetrying] = useState(false);
   const [address, setAddress] = useState('');
+  const [defaultAddress, setDefaultAddress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [update, setUpdate] = useState<UpdateOutcome | null>(null);
   /** Защита от параллельных запросов `retry` (таймер, событие `online`, ручной клик). */
@@ -113,10 +115,16 @@ export function SetupScreen() {
     void shellApi.getState().then((initial) => {
       if (!active || !mountedRef.current) return;
       setState(initial);
-      // Автоподключение по сохранённому/зашитому адресу: старт Windows,
-      // перезапуск после обновления — сотрудник ничего не вводит (ADR-0019).
-      if (initial.status === 'idle' && initial.savedAddress) {
-        void retry();
+      if (initial.status === 'idle') {
+        setDefaultAddress(initial.defaultAddress ?? null);
+        // Автоподключение по сохранённому/зашитому адресу: старт Windows,
+        // перезапуск после обновления — сотрудник ничего не вводит (ADR-0019).
+        if (initial.savedAddress) {
+          void retry();
+        } else {
+          const suggested = initial.defaultAddress ?? initial.lastAddress ?? '';
+          if (suggested) setAddress((prev) => (prev ? prev : suggested));
+        }
       }
     });
     return () => {
@@ -176,6 +184,7 @@ export function SetupScreen() {
 
   async function connect() {
     setError(null);
+    setUpdate(null);
     clearOnlineTimer();
     retryAttemptRef.current = 0;
     retryOnFinishRef.current = false;
@@ -197,6 +206,24 @@ export function SetupScreen() {
     void retry();
   }
 
+  /** Переход к выбору другого сервера с экрана офлайна или обновления (#1503). */
+  async function handleChangeServer() {
+    clearOnlineTimer();
+    retryAttemptRef.current = 0;
+    retryOnFinishRef.current = false;
+    setError(null);
+    setUpdate(null);
+    const next: ConnectionState = await shellApi
+      .changeServer()
+      .catch((): ConnectionState => ({ status: 'idle' }));
+    if (!mountedRef.current) return;
+    setState(next);
+    if (next.status === 'idle') {
+      setDefaultAddress(next.defaultAddress ?? null);
+      setAddress(next.defaultAddress ?? next.lastAddress ?? '');
+    }
+  }
+
   async function runUpdater() {
     setUpdate({ status: 'installing' });
     setUpdate(await shellApi.runUpdater().catch(() => ({ status: 'unavailable' as const })));
@@ -210,37 +237,20 @@ export function SetupScreen() {
       <ShellPanel />
       <ThemeToggle />
       {state.status === 'needs-update' ? (
-        <section className="bg-card w-full max-w-md rounded-[14px] border p-6 shadow-sm">
-          <h1 className="text-lg font-semibold">{t.updateRequiredTitle}</h1>
-          <p className="text-muted-foreground mt-2 text-sm leading-relaxed">
-            {t.updateRequiredHint}
-          </p>
-          {update?.status === 'unavailable' ? (
-            <p className="text-warning mt-3 text-sm">{t.updateUnavailable}</p>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => void runUpdater()}
-            disabled={busy}
-            className="bg-primary text-primary-foreground mt-5 h-9 rounded-[10px] px-4 text-sm font-medium disabled:opacity-60"
-          >
-            {busy ? t.connecting : t.updateNow}
-          </button>
-        </section>
+        <NeedsUpdateCard
+          busy={busy}
+          update={update}
+          onUpdate={() => void runUpdater()}
+          onChangeServer={() => void handleChangeServer()}
+        />
       ) : state.status === 'offline' ? (
-        <section className="bg-card w-full max-w-md rounded-[14px] border p-6 shadow-sm">
-          <h1 className="text-lg font-semibold">{t.offlineTitle}</h1>
-          <p className="text-muted-foreground mt-2 text-sm leading-relaxed">{t.offlineHint}</p>
-          <p className="text-muted-foreground mt-1 truncate text-xs">{state.address}</p>
-          <button
-            type="button"
-            onClick={handleManualRetry}
-            disabled={busy}
-            className="bg-primary text-primary-foreground mt-5 h-9 rounded-[10px] px-4 text-sm font-medium disabled:opacity-60"
-          >
-            {retrying ? t.connecting : t.retry}
-          </button>
-        </section>
+        <OfflineCard
+          address={state.address}
+          busy={busy}
+          retrying={retrying}
+          onRetry={handleManualRetry}
+          onChangeServer={() => void handleChangeServer()}
+        />
       ) : (
         <section className="bg-card w-full max-w-md rounded-[14px] border p-6 shadow-sm">
           <h1 className="text-lg font-semibold">{t.connectTitle}</h1>
@@ -264,40 +274,31 @@ export function SetupScreen() {
           {address.trim().toLowerCase().startsWith('http://') ? (
             <p className="text-warning mt-2 text-sm leading-snug">{t.insecureWarning}</p>
           ) : null}
-          <button
-            type="button"
-            onClick={() => void connect()}
-            disabled={busy || address.trim().length === 0}
-            className="bg-primary text-primary-foreground mt-5 h-9 rounded-[10px] px-4 text-sm font-medium disabled:opacity-60"
-          >
-            {busy ? t.connecting : t.connect}
-          </button>
+          <div className="mt-5 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void connect()}
+              disabled={busy || address.trim().length === 0}
+              className="bg-primary text-primary-foreground h-9 rounded-[10px] px-4 text-sm font-medium disabled:opacity-60"
+            >
+              {busy ? t.connecting : t.connect}
+            </button>
+            {defaultAddress && address.trim() !== defaultAddress ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setAddress(defaultAddress);
+                }}
+                disabled={busy}
+                className="border-input bg-background hover:bg-accent h-9 rounded-[10px] border px-4 text-sm font-medium disabled:opacity-60"
+              >
+                {t.defaultServer}
+              </button>
+            ) : null}
+          </div>
         </section>
       )}
     </div>
-  );
-}
-
-/** Переключатель тёмной темы экрана подключения (persist до первой отрисовки).
- *  Под панелью окна (ADR-0055): верхнюю полосу строки занимает панель. */
-function ThemeToggle() {
-  const [dark, setDark] = useState(() => document.documentElement.dataset.theme === 'dark');
-  useEffect(() => {
-    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-    try {
-      localStorage.setItem('nodus-shell-theme-v1', dark ? 'dark' : 'light');
-    } catch {
-      /* приватный режим — просто без персиста */
-    }
-  }, [dark]);
-  return (
-    <button
-      type="button"
-      aria-label={t.themeToggle}
-      onClick={() => setDark((v) => !v)}
-      className="text-muted-foreground hover:text-foreground absolute right-4 top-[56px] h-9 w-9 rounded-[10px] text-sm"
-    >
-      {dark ? '☀' : '☾'}
-    </button>
   );
 }

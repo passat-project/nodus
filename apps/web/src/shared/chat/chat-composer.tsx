@@ -15,6 +15,7 @@ import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useIsMobile } from '../lib/use-mobile.js';
+import { usePopupAvoidZone } from '../desktop/popup-avoid-zone.js';
 import { RichTextToolbar } from '../rich-text/rich-text-toolbar.js';
 import { ComposerFormatToggleButton, useChatToolbarOpen } from './chat-composer-format-toggle.js';
 import { addFiles } from './composer-files.js';
@@ -157,6 +158,9 @@ export function ChatComposer({
 }) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const islandRef = useRef<HTMLSpanElement>(null);
+  // Сообщаем десктоп-оболочке геометрию видимого островка, чтобы попапы
+  // плавно поднимались над полем ввода и не перекрывали его (#1502).
+  usePopupAvoidZone(islandRef);
   const richHandleRef = useRef<RichChatFieldHandle | null>(null);
   const richDomRef = useRef<HTMLElement | null>(null);
   const [richEditor, setRichEditor] = useState<Editor | null>(null);

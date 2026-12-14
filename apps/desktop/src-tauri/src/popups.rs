@@ -118,6 +118,9 @@ pub(crate) struct PopupStack {
     pub(crate) hide_all_shown: bool,
     /// HWND плашки (0 — окна нет): гвард фокуса (#709) учитывает и её.
     pub(crate) hide_all_hwnd: isize,
+    /// Перестановка от зоны обхода `ChatComposer` отложена из-за `hover`/`replying`
+    /// (#1502): применится плавно сразу после ухода мыши / закрытия ответа.
+    pub(crate) avoid_reposition_deferred: bool,
 }
 
 impl PopupStack {
@@ -549,6 +552,17 @@ fn restore_focus(app: &AppHandle, win: &WebviewWindow, previous: Option<isize>) 
     }
 }
 
+/// Принадлежит ли `hwnd` одному из живых окон стека попапов (или плашке «Скрыть все»).
+/// Нужен `layout::resolve_avoid_phys`, чтобы клик «Ответить» в пуше поверх окна Nodus
+/// не воспринимался как уход в чужое приложение и не ронял столбик вниз (#1502).
+pub(crate) fn is_own_popup_hwnd(app: &AppHandle, hwnd: isize) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    let s = stack(app);
+    (s.hide_all_live && s.hide_all_hwnd == hwnd) || s.active.iter().any(|p| p.hwnd == hwnd)
+}
+
 /// Живые попапы для гварда клавиатурного фокуса (#709): (HWND, режим ответа).
 /// Только чтение стека — вызывается и с фонового потока сторожа. Слот
 /// скачивания (#1038) — тоже своё окно с webview-ребёнком: гвард обязан
@@ -697,6 +711,11 @@ pub fn popup_set_hover(app: AppHandle, window: WebviewWindow, hover: bool) {
     // Яркость возвращаем сразу, не дожидаясь тика: короткий hover мог
     // проскочить между тиками и оставить карточку наполовину погасшей.
     let _ = window.eval("window.__popupFade&&window.__popupFade('reset')");
+    if !hover {
+        // Если за время hover зона обхода `ChatComposer` изменилась,
+        // плавно довыравниваем столбик после ухода курсора (#1502).
+        crate::layout::flush_deferred_avoid_reposition(&app);
+    }
 }
 
 /// Payload попапа — pull-моделью после загрузки окна (без гонки со маунтом).

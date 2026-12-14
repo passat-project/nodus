@@ -15,6 +15,7 @@ export const desktopStrings = {
   offlineHint: 'Проверьте подключение к сети и доступность портала.',
   retry: 'Повторить',
   changeServer: 'Сменить сервер',
+  defaultServer: 'Сервер по умолчанию',
   invalidAddress: 'Введите адрес в формате portal.company.local или https://…',
   insecureWarning:
     'Адрес без шифрования (http): пароль и сообщения могут перехватить. Для работы используйте https-адрес сервера.',

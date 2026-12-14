@@ -356,6 +356,25 @@ export const SHELL_PANEL_HEIGHT = 40;
 /** Лимит `copyText` моста (символов, не байт) — зеркало Rust copy_text. */
 export const COPY_TEXT_MAX_CHARS = 4096;
 
+/**
+ * Прямоугольник видимого поля ввода (`ChatComposer`), который десктопные попапы
+ * не должны перекрывать (#1502). Координаты — в CSS-пикселях viewport'а главного
+ * окна (`getBoundingClientRect()`), плюс `dpr` (`window.devicePixelRatio`) для
+ * точного перевода в физические пиксели монитора. `null` — активных полей нет.
+ */
+export const popupAvoidRectSchema = z
+  .object({
+    left: z.number().finite().min(-10_000).max(50_000),
+    top: z.number().finite().min(-10_000).max(50_000),
+    right: z.number().finite().min(-10_000).max(50_000),
+    bottom: z.number().finite().min(-10_000).max(50_000),
+    dpr: z.number().finite().min(0.5).max(8),
+  })
+  .refine((r) => r.right > r.left && r.bottom > r.top, {
+    message: 'прямоугольник зоны обхода должен иметь положительные ширину и высоту',
+  });
+export type PopupAvoidRect = z.infer<typeof popupAvoidRectSchema>;
+
 /** Сколько загрузок помнит реестр оболочки (эпик #1038) — зеркало Rust
  *  `download_registry::REGISTRY_LIMIT`: новые вытесняют старейшие. */
 export const DOWNLOADS_REGISTRY_LIMIT = 100;

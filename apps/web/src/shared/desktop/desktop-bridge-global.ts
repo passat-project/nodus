@@ -38,6 +38,9 @@ interface NodusDesktopGlobal {
   /** Плашка таймера (#1049): пуш состояния (null — скрыть). Только новые
    *  оболочки — установленная старая команды не знает, веб молча no-op. */
   setTimerWidgetState?(state: unknown): Promise<void>;
+  /** Зона обхода попапов над видимым ChatComposer (#1502): прямоугольник в
+   *  CSS-px окна + dpr, либо null. На старых оболочках отсутствует — no-op. */
+  setPopupAvoidRect?(rect: unknown): Promise<void>;
   setUiTheme(theme: 'light' | 'dark'): Promise<void>;
   getShellInfo(): Promise<unknown>;
   getUpdateState(): Promise<unknown>;

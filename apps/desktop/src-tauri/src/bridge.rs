@@ -60,6 +60,7 @@ pub fn initialization_script(shell_version: &str) -> String {
     downloadOpen: function (path) {{ return invoke('download_open', {{ path: path }}); }},
     downloadsClear: function () {{ return invoke('downloads_clear'); }},
     setTimerWidgetState: function (state) {{ return invoke('set_timer_widget_state', {{ state: state }}); }},
+    setPopupAvoidRect: function (rect) {{ return invoke('set_popup_avoid_rect', {{ rect: rect }}); }},
     onEvent: function (type, fn) {{
       (listeners[type] = listeners[type] || []).push(fn);
       return function () {{
@@ -104,6 +105,8 @@ pub fn grant_portal_capability(app: &AppHandle, root: &str) -> tauri::Result<()>
         .permission("allow-downloads-clear")
         // Плашка таймера (#1049): портал пушит состояние таймера/настроек.
         .permission("allow-set-timer-widget-state")
+        // Зона обхода попапов над видимым ChatComposer (#1502).
+        .permission("allow-set-popup-avoid-rect")
         // Snap-оверлей (ADR-0055): скрипт плагина инжектится и в портал;
         // пока кнопки максимизации в DOM портала нет, он гасит оверлей
         // командой detach (иначе над шапкой портала остаётся невидимая
@@ -332,6 +335,68 @@ pub fn log_popup_diagnostic(payload: PopupDiagnostic) {
         log_field(payload.conversation_id.as_deref()),
         log_field(payload.detail.as_deref())
     );
+}
+
+/// Зеркало contracts `popupAvoidRectSchema` (#1502): видимый островок
+/// `ChatComposer` в CSS-px viewport'а главного окна + `devicePixelRatio`.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+pub struct PopupAvoidRect {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+    pub dpr: f64,
+}
+
+impl PopupAvoidRect {
+    /// Проверка валидности на границе IPC (зеркало zod-схемы contracts).
+    pub fn is_valid(&self) -> bool {
+        let coords = [self.left, self.top, self.right, self.bottom];
+        coords
+            .iter()
+            .all(|v| v.is_finite() && (-10_000.0..=50_000.0).contains(v))
+            && self.right > self.left
+            && self.bottom > self.top
+            && self.dpr.is_finite()
+            && (0.5..=8.0).contains(&self.dpr)
+    }
+
+    /// Сравнение с допуском 0.5 px (защита от повторных анимаций при шуме).
+    pub fn approx_eq(&self, other: &Self) -> bool {
+        (self.left - other.left).abs() < 0.5
+            && (self.top - other.top).abs() < 0.5
+            && (self.right - other.right).abs() < 0.5
+            && (self.bottom - other.bottom).abs() < 0.5
+            && (self.dpr - other.dpr).abs() < 0.01
+    }
+}
+
+/// Задать прямоугольник видимого `ChatComposer` для обхода попапами (#1502).
+/// `None` — активных полей ввода нет, попапы плавно возвращаются к низу экрана.
+#[tauri::command]
+pub fn set_popup_avoid_rect(app: AppHandle, rect: Option<PopupAvoidRect>) -> Result<(), String> {
+    if let Some(ref r) = rect {
+        if !r.is_valid() {
+            return Err("invalid_payload".into());
+        }
+    }
+    let changed = {
+        let state = app.state::<crate::state::ShellState>();
+        let mut inner = state.inner.lock().unwrap();
+        let same = match (&inner.popup_avoid_rect, &rect) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.approx_eq(b),
+            _ => false,
+        };
+        if !same {
+            inner.popup_avoid_rect = rect;
+        }
+        !same
+    };
+    if changed {
+        crate::layout::reposition_for_avoid_change(&app);
+    }
+    Ok(())
 }
 
 #[tauri::command]

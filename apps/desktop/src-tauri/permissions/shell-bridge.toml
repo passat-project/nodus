@@ -103,3 +103,8 @@ commands.allow = ["downloads_clear"]
 identifier = "allow-set-timer-widget-state"
 description = "Пуш состояния плашки таймера (#1049): таймер/задача/настройки/тема; null — скрыть плашку."
 commands.allow = ["set_timer_widget_state"]
+
+[[permission]]
+identifier = "allow-set-popup-avoid-rect"
+description = "Прямоугольник видимого поля ввода (ChatComposer), над которым плавно поднимаются попапы (#1502)."
+commands.allow = ["set_popup_avoid_rect"]
