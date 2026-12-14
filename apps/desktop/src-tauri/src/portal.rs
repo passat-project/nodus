@@ -333,27 +333,31 @@ pub async fn retry_connection(
     Ok(connect(app, root, epoch).await)
 }
 
-/// Требуется ли рестарт процесса при смене сервера (портал загружен ИЛИ
-/// runtime-capability уже была выдана — ADR-0019).
-fn needs_restart_to_change(app: &AppHandle) -> bool {
-    let state = app.state::<ShellState>();
-    let inner = state.inner.lock().unwrap();
-    inner.phase == Phase::Ready || inner.capability_granted
+/// Атомарное решение о смене сервера под одним мьютексом `ShellInner` (#1503,
+/// защита от TOCTOU между проверкой `capability_granted` и переходом в `Idle`).
+#[derive(Debug, PartialEq, Eq)]
+enum ChangeServerPlan {
+    /// Портал загружен или runtime-capability уже выдана — обязателен `app.restart()`.
+    Restart(Option<String>),
+    /// Capability не выдавалась — `connect_epoch` уже инкрементирован, фаза в `Idle`.
+    ManualIdle(Option<String>),
 }
 
-/// Переводит экран подключения в ручной выбор сервера без рестарта, когда
-/// портал ещё не загружен и capability не выдавалась (офлайн/обновление/connecting).
-fn switch_to_manual_idle(app: &AppHandle) -> ConnectionState {
-    let last_address = {
-        let state = app.state::<ShellState>();
-        let mut inner = state.inner.lock().unwrap();
-        // Инвалидируем любые in-flight попытки `fetch_config`, чтобы отменённый
-        // origin не смог выдать capability или перезаписать фазу (#1503).
-        inner.connect_epoch = inner.connect_epoch.wrapping_add(1);
-        inner.phase = Phase::Idle;
-        inner.skip_auto_connect = true;
-        inner.portal_root.take()
-    };
+/// Единая критическая секция смены сервера: проверяет `Ready || capability_granted`
+/// и либо требует рестарт, либо атомарно инвалидирует in-flight `connect()` и
+/// переводит состояние в ручной `Idle` (исключая TOCTOU-окно).
+fn plan_change_server(inner: &mut crate::state::ShellInner) -> ChangeServerPlan {
+    if inner.phase == Phase::Ready || inner.capability_granted {
+        return ChangeServerPlan::Restart(inner.portal_root.clone());
+    }
+    inner.connect_epoch = inner.connect_epoch.wrapping_add(1);
+    inner.phase = Phase::Idle;
+    inner.skip_auto_connect = true;
+    ChangeServerPlan::ManualIdle(inner.portal_root.take())
+}
+
+/// Завершает переход в ручной `Idle` (запись `portal.json` без `manual` + сборка состояния).
+fn finish_manual_idle(app: &AppHandle, last_address: Option<String>) -> ConnectionState {
     let saved_addr = last_address.or_else(|| read_saved_config(app).and_then(|c| c.address));
     write_saved_config(
         app,
@@ -372,27 +376,41 @@ fn switch_to_manual_idle(app: &AppHandle) -> ConnectionState {
 /// (capability старого origin'а умирает вместе с процессом, ADR-0019).
 #[tauri::command]
 pub fn change_server(app: AppHandle) -> ConnectionState {
-    if needs_restart_to_change(&app) {
-        let current = portal_root(&app);
-        write_saved_config(&app, &config_for_restart_change(current));
-        app.restart();
+    let plan = {
+        let state = app.state::<ShellState>();
+        let mut inner = state.inner.lock().unwrap();
+        plan_change_server(&mut inner)
+    };
+    match plan {
+        ChangeServerPlan::Restart(current) => {
+            write_saved_config(&app, &config_for_restart_change(current));
+            app.restart();
+        }
+        ChangeServerPlan::ManualIdle(last) => finish_manual_idle(&app, last),
     }
-    switch_to_manual_idle(&app)
 }
 
 /// «Сменить сервер…» из меню трея (#1503): при открытом портале или выданной
 /// capability — чистый рестарт на форму ввода; иначе — мгновенный переход
 /// на форму без перезапуска процесса и вывод главного окна на передний план.
 pub fn change_server_from_tray(app: AppHandle) {
-    if needs_restart_to_change(&app) {
-        let current = portal_root(&app);
-        write_saved_config(&app, &config_for_restart_change(current));
-        app.restart();
-    }
-    let _ = switch_to_manual_idle(&app);
-    crate::show_main(&app);
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.eval("location.reload()");
+    let plan = {
+        let state = app.state::<ShellState>();
+        let mut inner = state.inner.lock().unwrap();
+        plan_change_server(&mut inner)
+    };
+    match plan {
+        ChangeServerPlan::Restart(current) => {
+            write_saved_config(&app, &config_for_restart_change(current));
+            app.restart();
+        }
+        ChangeServerPlan::ManualIdle(last) => {
+            let _ = finish_manual_idle(&app, last);
+            crate::show_main(&app);
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.eval("location.reload()");
+            }
+        }
     }
 }
 
@@ -433,5 +451,38 @@ mod tests {
     fn эпоха_отсекает_устаревшую_попытку_подключения() {
         assert!(is_epoch_current(3, 3));
         assert!(!is_epoch_current(4, 3));
+    }
+
+    #[test]
+    fn смена_сервера_атомарно_выбирает_рестарт_или_manual_idle() {
+        let mut inner = crate::state::ShellInner {
+            phase: Phase::Connecting,
+            portal_root: Some("https://a.example".into()),
+            connect_epoch: 2,
+            capability_granted: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            plan_change_server(&mut inner),
+            ChangeServerPlan::ManualIdle(Some("https://a.example".into()))
+        );
+        assert_eq!(inner.phase, Phase::Idle);
+        assert_eq!(inner.connect_epoch, 3);
+        assert!(inner.skip_auto_connect);
+        assert_eq!(inner.portal_root, None);
+
+        // Как только capability выдана (даже до Phase::Ready), обязателен рестарт.
+        let mut granted = crate::state::ShellInner {
+            phase: Phase::Connecting,
+            portal_root: Some("https://a.example".into()),
+            connect_epoch: 5,
+            capability_granted: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            plan_change_server(&mut granted),
+            ChangeServerPlan::Restart(Some("https://a.example".into()))
+        );
+        assert_eq!(granted.connect_epoch, 5);
     }
 }

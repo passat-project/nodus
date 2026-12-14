@@ -266,13 +266,15 @@ fn animator_loop(app: AppHandle) {
 }
 
 /// Отменяет текущую анимацию сдвига (вызывается перед мгновенной раскладкой).
+/// Инкремент `ANIM_GEN` выполняется строго внутри `anim.state.lock()`, чтобы
+/// конкурентные вызовы `cancel()`/`animate_to()` не оставляли устаревшее поколение.
 pub(crate) fn cancel() {
-    ANIM_GEN.fetch_add(1, Ordering::Release);
     let anim = animator();
     let mut guard = anim
         .state
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    ANIM_GEN.fetch_add(1, Ordering::Release);
     *guard = None;
 }
 
@@ -284,8 +286,16 @@ pub(crate) fn animate_to(app: &AppHandle, targets: Vec<SlideTarget>) {
         return;
     }
     if !animations_enabled() {
-        cancel();
-        let generation = ANIM_GEN.fetch_add(1, Ordering::Release) + 1;
+        let generation = {
+            let anim = animator();
+            let mut guard = anim
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let next_gen = ANIM_GEN.fetch_add(1, Ordering::Release) + 1;
+            *guard = None;
+            next_gen
+        };
         apply_batch_on_main_async(app, targets, generation);
         return;
     }
@@ -303,18 +313,26 @@ pub(crate) fn animate_to(app: &AppHandle, targets: Vec<SlideTarget>) {
         });
     }
     if !needs_motion {
-        cancel();
-        let generation = ANIM_GEN.fetch_add(1, Ordering::Release) + 1;
+        let generation = {
+            let anim = animator();
+            let mut guard = anim
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let next_gen = ANIM_GEN.fetch_add(1, Ordering::Release) + 1;
+            *guard = None;
+            next_gen
+        };
         apply_batch_on_main_async(app, targets, generation);
         return;
     }
     ensure_thread(app);
-    let generation = ANIM_GEN.fetch_add(1, Ordering::Release) + 1;
     let anim = animator();
     let mut guard = anim
         .state
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let generation = ANIM_GEN.fetch_add(1, Ordering::Release) + 1;
     *guard = Some(ActiveSlide {
         generation,
         started: Instant::now(),
