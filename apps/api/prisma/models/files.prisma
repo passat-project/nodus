@@ -1,5 +1,33 @@
 // ===================== files (#57, M9 фаза 1) =====================
 
+/// Физический неизменяемый блоб контентно-адресуемого хранилища (CAS, ADR-0068, #1504).
+/// Хранится в бакете SILO под поколенческим ключом `files/blobs/<aa>/<bb>/<sha256>-<id>`.
+/// Частичный unique `(bucket, sha256) WHERE state = 'active'` гарантирует ровно один
+/// живой физический объект на уникальное содержимое, исключая гонку реанимации.
+model FileBlob {
+  id         String    @id @default(uuid()) @db.Uuid
+  bucket     String
+  /// SHA-256 содержимого файла в нижнем регистре (64 hex-символа).
+  sha256     String
+  /// Поколенческий ключ объекта в бакете SILO (`files/blobs/<aa>/<bb>/<sha256>-<id>`).
+  storageKey String    @unique @map("storage_key")
+  /// Размер физического объекта в байтах (BigInt для файлов > 2 ГБ и будущего CDE И-004).
+  size       BigInt
+  /// Жизненный цикл физического блоба: active | deleting.
+  state      String    @default("active")
+  /// Момент перевода в state = 'deleting' (страховочная дочистка > 5 мин в ночном sweeper).
+  orphanedAt DateTime? @map("orphaned_at") @db.Timestamptz()
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  fileObjects     FileObject[]
+  fileVersions    FileVersion[]
+  fileDerivatives FileDerivative[]
+
+  @@index([state, orphanedAt], map: "file_blobs_state_orphaned_at_idx")
+  @@map("file_blobs")
+}
+
 /// Файл в объектном хранилище (MinIO, ADR-0013): логическая сущность;
 /// физические версии — FileVersion (фаза 1 создаёт ровно одну, v1).
 /// Право на файл решает модуль-потребитель (chat: message_attachments
@@ -9,7 +37,10 @@ model FileObject {
   ownerId     String    @map("owner_id") @db.Uuid
   bucket      String
   /// Ключ ТЕКУЩЕЙ версии в бакете (указатель; история — в FileVersion).
-  key         String    @unique
+  /// Неуникален при CAS (#1504): несколько логических файлов могут делить один FileBlob.
+  key         String
+  /// Ссылка на физический контентный блоб (#1504); null для legacy-файлов (до CAS).
+  blobId      String?   @map("blob_id") @db.Uuid
   /// Номер текущей версии (указатель на FileObject.versions[N]; растёт при
   /// сохранениях ONLYOFFICE, #138). Миграция 28.09: существующие файлы = v1.
   version     Int       @default(1)
@@ -33,6 +64,7 @@ model FileObject {
   deletedReason String?   @map("deleted_reason")
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz()
 
+  blob        FileBlob?        @relation(fields: [blobId], references: [id], onDelete: Restrict)
   versions    FileVersion[]
   derivatives FileDerivative[]
   textExtract FileTextExtract?
@@ -40,6 +72,8 @@ model FileObject {
   usageIndex  FileUsageIndex?
 
   @@index([ownerId])
+  @@index([key], map: "file_objects_key_idx")
+  @@index([blobId], map: "file_objects_blob_id_idx")
   @@index([deletedAt], map: "file_objects_deleted_at_idx")
   @@index([derivedFrom], map: "file_objects_derived_from_idx")
   @@map("file_objects")
@@ -161,6 +195,11 @@ model FileDerivative {
   status       String   @default("pending")
   /// Ключ объекта в хранилище (SILO); null, пока не ready.
   key          String?
+  /// Ссылка на физический CAS-блоб производной (#1504); null до готовности или для legacy.
+  blobId       String?  @map("blob_id") @db.Uuid
+  /// SHA-256 исходного файла для переиспользования PDF-копии открытыми дублями (#1504);
+  /// null для конфиденциальных писем (ADR-0050) и legacy-файлов.
+  sourceSha256 String?  @map("source_sha256")
   size         Int      @default(0)
   mime         String
   error        String?
@@ -169,9 +208,13 @@ model FileDerivative {
   updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
   fileObject FileObject @relation(fields: [fileObjectId], references: [id], onDelete: Cascade)
+  blob       FileBlob?  @relation(fields: [blobId], references: [id], onDelete: Restrict)
 
   @@unique([fileObjectId, version, kind])
   @@index([fileObjectId])
+  @@index([blobId], map: "file_derivatives_blob_id_idx")
+  @@index([key], map: "file_derivatives_key_idx")
+  @@index([sourceSha256, kind, status], map: "file_derivatives_source_sha256_kind_status_idx")
   @@map("file_derivatives")
 }
 
@@ -184,6 +227,8 @@ model FileVersion {
   /// 1.. — монотонно; уникально в пределах файла.
   version        Int
   key            String
+  /// Ссылка на физический контентный блоб версии (#1504); null для legacy-версий.
+  blobId         String?  @map("blob_id") @db.Uuid
   size           Int
   mime           String
   /// Ключ документа ONLYOFFICE, из которого сохранена версия (#138):
@@ -196,7 +241,10 @@ model FileVersion {
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
   fileObject FileObject @relation(fields: [fileObjectId], references: [id], onDelete: Cascade)
+  blob       FileBlob?  @relation(fields: [blobId], references: [id], onDelete: Restrict)
 
   @@unique([fileObjectId, version])
+  @@index([blobId], map: "file_versions_blob_id_idx")
+  @@index([key], map: "file_versions_key_idx")
   @@map("file_versions")
 }

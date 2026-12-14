@@ -17,7 +17,7 @@ describe('FileTextPagesRepository, FileTextReaderProvider и FileTextController'
     fileTextExtract: {
       upsert: ReturnType<typeof vi.fn>;
       deleteMany: ReturnType<typeof vi.fn>;
-      findFirst: ReturnType<typeof vi.fn>;
+      findMany: ReturnType<typeof vi.fn>;
       updateMany: ReturnType<typeof vi.fn>;
     };
     $queryRaw: ReturnType<typeof vi.fn>;
@@ -37,7 +37,7 @@ describe('FileTextPagesRepository, FileTextReaderProvider и FileTextController'
       fileTextExtract: {
         upsert: vi.fn(async () => undefined),
         deleteMany: vi.fn(async () => ({ count: 2 })),
-        findFirst: vi.fn(async () => null),
+        findMany: vi.fn(async () => []),
         updateMany: vi.fn(async () => ({ count: 1 })),
       },
       $queryRaw: vi.fn(async () => []),
@@ -125,13 +125,15 @@ describe('FileTextPagesRepository, FileTextReaderProvider и FileTextController'
   });
 
   it('findReadyDuplicateBySha256 и FileTextReaderProvider возвращают данные батчем', async () => {
-    prisma.fileTextExtract.findFirst.mockResolvedValueOnce({
-      fileId: 'f-dup',
-      version: 1,
-      kind: 'pdf',
-      totalPages: 1,
-      file: { version: 1 },
-    });
+    prisma.fileTextExtract.findMany.mockResolvedValueOnce([
+      {
+        fileId: 'f-dup',
+        version: 1,
+        kind: 'pdf',
+        totalPages: 1,
+        file: { version: 1 },
+      },
+    ]);
     prisma.fileTextPage.findMany.mockResolvedValueOnce([
       { page: 1, text: 'Дубль', source: 'ocr', confidence: 0.97, ocrStatus: 'ready' },
     ]);
@@ -139,13 +141,15 @@ describe('FileTextPagesRepository, FileTextReaderProvider и FileTextController'
     expect(dup?.fileId).toBe('f-dup');
 
     // Несовпадение версии file_text_extracts и file_objects отбрасывает устаревший дубль (#1264).
-    prisma.fileTextExtract.findFirst.mockResolvedValueOnce({
-      fileId: 'f-stale',
-      version: 1,
-      kind: 'pdf',
-      totalPages: 1,
-      file: { version: 2 },
-    });
+    prisma.fileTextExtract.findMany.mockResolvedValueOnce([
+      {
+        fileId: 'f-stale',
+        version: 1,
+        kind: 'pdf',
+        totalPages: 1,
+        file: { version: 2 },
+      },
+    ]);
     expect(await repo.findReadyDuplicateBySha256('sha', 'f-cur')).toBeNull();
 
     // findExcerptsByFileIds теперь идёт через $queryRaw с JOIN file_objects (deleted_at/scan_status/version).

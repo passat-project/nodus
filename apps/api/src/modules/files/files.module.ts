@@ -18,6 +18,8 @@ import { FilesRepository } from './files.repository.js';
 import { FileObjectReaderProvider } from './ports/file-object-reader.provider.js';
 import { FileTextPurgerProvider } from './ports/file-text-purger.provider.js';
 import { FileTextReaderProvider } from './ports/file-text-reader.provider.js';
+import { ContentBlobService } from './storage/content-blob.service.js';
+import { FileBlobsRepository } from './storage/file-blobs.repository.js';
 import { MinioStorageDriver } from './storage/minio-storage.driver.js';
 import { OFFICE_CONFIG, getOfficeConfig } from './office/office.config.js';
 import { OfficeCallbackService } from './office/office-callback.service.js';
@@ -93,6 +95,8 @@ import { FileTextService } from './text/file-text.service.js';
     { provide: DERIVATIVES_CONFIG, useFactory: getDerivativesConfig },
     { provide: FILE_OCR_CONFIG, useFactory: () => getFileOcrConfig() },
     MinioStorageDriver,
+    FileBlobsRepository,
+    ContentBlobService,
     FilesRepository,
     FilesTrashRepository,
     FilesVersionsPruneRepository,

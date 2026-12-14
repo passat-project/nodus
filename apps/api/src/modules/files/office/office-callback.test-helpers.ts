@@ -6,6 +6,8 @@ import { AuditRepository } from '../../../core/audit/audit.repository.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { FilesRepository, type FileObjectRow, type FileVersionRow } from '../files.repository.js';
+import { ContentBlobService } from '../storage/content-blob.service.js';
+import { FileBlobsRepository } from '../storage/file-blobs.repository.js';
 import { MinioStorageDriver } from '../storage/minio-storage.driver.js';
 import type { OfficeConfig } from './office.config.js';
 import { OfficeCallbackService } from './office-callback.service.js';
@@ -22,11 +24,10 @@ export const SAVE_URL = 'https://nodus.by/cache/files/data/xxx/output.xlsx?expir
 export const SAVE_URL_MD5 =
   'https://nodus.by/cache/files/data/xxx/output.xlsx?md5=DLmI0EKn8o3V_itVs_Wseg&expires=999';
 
-/** Ключ объекта попытки сохранения уникален (AUD-015): формат
- *  `files/<id>/v<N>-<uuid>` — два параллельных колбэка не пишут один объект. */
-export const ATTEMPT_KEY = new RegExp(
-  `^files/${FILE_ID}/v\\d+-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`,
-);
+/** Поколенческий CAS-ключ объекта сохранения (AUD-015 + ADR-0068, #1504):
+ *  `files/blobs/<aa>/<bb>/<sha256>-<uuid>` — каждый новый кандидат уникален. */
+export const ATTEMPT_KEY =
+  /^files\/blobs\/[0-9a-f]{2}\/[0-9a-f]{2}\/[0-9a-f]{64}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export function makeFile(version = 1): FileObjectRow {
   return {
@@ -34,6 +35,7 @@ export function makeFile(version = 1): FileObjectRow {
     ownerId: '00000000-0000-0000-0000-000000000001',
     bucket: 'nodus-files',
     key: version === 1 ? `files/${FILE_ID}` : `files/${FILE_ID}/v${version}`,
+    blobId: null,
     version,
     name: 'Смета.xlsx',
     mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -54,6 +56,7 @@ export function makeVersionRow(
     fileObjectId: FILE_ID,
     version,
     key: `files/${FILE_ID}/v${version}`,
+    blobId: null,
     size: 1024,
     mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     sourceKey,
@@ -68,6 +71,9 @@ export interface Mocks {
   findVersion: ReturnType<typeof vi.fn>;
   lockForSave: ReturnType<typeof vi.fn>;
   saveVersion: ReturnType<typeof vi.fn>;
+  invalidateMetaCache: ReturnType<typeof vi.fn>;
+  findActiveBySha256: ReturnType<typeof vi.fn>;
+  ensureActiveInTx: ReturnType<typeof vi.fn>;
   put: ReturnType<typeof vi.fn>;
   remove: ReturnType<typeof vi.fn>;
   emit: ReturnType<typeof vi.fn>;
@@ -95,12 +101,31 @@ export function makeHarness(
     findById: vi.fn(async () => file),
     findVersions: vi.fn(async () => versions),
     findVersion: vi.fn(async () => null),
-    // Замок строки файла первым шагом транзакции (AUD-015): по умолчанию
-    // отдаёт те же снимки, что и чтение до транзакции — «нет гонки».
     lockForSave: vi.fn(async () => (file ? { file, latest: versions[0] ?? null } : null)),
     saveVersion: vi.fn(async (_tx: unknown, input: unknown) => input),
-    // put ПОТРЕБЛЯЕТ стрим (как реальный putObject): без чтения md5-final
-    // не наступит и сверка подписи не отработает.
+    invalidateMetaCache: vi.fn(),
+    findActiveBySha256: vi.fn(async () => null),
+    ensureActiveInTx: vi.fn(
+      async (
+        _tx: unknown,
+        input: {
+          bucket: string;
+          sha256: string;
+          size: number;
+          candidate: { id: string; storageKey: string } | null;
+        },
+      ) => ({
+        blob: {
+          id: input.candidate?.id ?? '00000000-0000-4000-8000-0000000000bb',
+          bucket: input.bucket,
+          sha256: input.sha256,
+          storageKey: input.candidate?.storageKey ?? 'files/blobs/aa/bb/existing',
+          size: input.size,
+          state: 'active' as const,
+        },
+        usedCandidate: input.candidate !== null,
+      }),
+    ),
     put: vi.fn(async (_key: string, _size: number, _mime: string, content: Readable) => {
       let bytes = 0;
       for await (const chunk of content) bytes += (chunk as Buffer).length;
@@ -117,10 +142,23 @@ export function makeHarness(
   };
   const repo = mocks as unknown as FilesRepository;
   const driver = mocks as unknown as MinioStorageDriver;
+  const blobsRepo = mocks as unknown as FileBlobsRepository;
   const tx = { marker: 'tx' };
   const txRunner = {
     run: vi.fn(async (fn: (tx: unknown) => Promise<void>) => fn(tx)),
   } as unknown as TransactionRunner;
+  const logger = {
+    setContext: vi.fn(),
+    info: vi.fn(),
+    warn: mocks.warnLog,
+  } as unknown as PinoLogger;
+  const contentBlobs = new ContentBlobService(
+    driver,
+    blobsRepo,
+    txRunner,
+    { bucket: 'nodus-files' } as never,
+    logger,
+  );
   const eventBus = mocks as unknown as EventBus;
   const audit = mocks as unknown as AuditRepository;
   const config: OfficeConfig = {
@@ -135,7 +173,7 @@ export function makeHarness(
   const tokens = new OfficeTokenService(config);
   const service = new OfficeCallbackService(
     repo,
-    driver,
+    contentBlobs,
     txRunner,
     eventBus,
     audit,
@@ -144,11 +182,7 @@ export function makeHarness(
     config,
     mocks as never,
     mocks as never,
-    {
-      setContext: vi.fn(),
-      info: vi.fn(),
-      warn: mocks.warnLog,
-    } as unknown as PinoLogger,
+    logger,
     {
       contributors: () => [{ fileAccessContext: 'letter', check: mocks.accessCheck }],
     } as never,

@@ -37,14 +37,18 @@ function makeTrashItem(
     size,
     totalBytes: Math.round(size * 1.03),
     source,
+    sources: [source],
     contextLabel,
     owner: owners[ownerIdx]!,
+    owners: [owners[ownerIdx]!],
     deletedAt: deletedAt.toISOString(),
     deletedByName:
       reason === 'admin_cleanup' ? 'Администратор портала' : owners[ownerIdx]!.displayName,
     deletedReason: reason,
     expiresAt: expiresAt.toISOString(),
     daysLeft: Math.max(0, 30 - deletedDaysAgo),
+    copyCount: 1,
+    activeCopiesCount: 0,
   };
 }
 

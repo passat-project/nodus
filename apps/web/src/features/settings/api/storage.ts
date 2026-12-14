@@ -9,6 +9,7 @@ import type {
   StorageCleanupSummary,
   StorageFilesQuery,
   StorageFilesResponse,
+  StorageFileUsagesResponse,
   StorageMutationResult,
   StorageNotifyUserBody,
   StorageOverviewResponse,
@@ -27,6 +28,7 @@ export const storageQueryKeys = {
   overview: () => ['settings', 'storage', 'overview'] as const,
   users: (params: Partial<StorageUsersQuery>) => ['settings', 'storage', 'users', params] as const,
   files: (params: Partial<StorageFilesQuery>) => ['settings', 'storage', 'files', params] as const,
+  fileUsages: (fileId: string) => ['settings', 'storage', 'file-usages', fileId] as const,
   trash: (params: Partial<StorageTrashQuery>) => ['settings', 'storage', 'trash', params] as const,
   cleanup: () => ['settings', 'storage', 'cleanup'] as const,
 };
@@ -118,41 +120,57 @@ export function useStorageCleanupSummaryQuery(enabled = true) {
   });
 }
 
-/** Перемещение выбранных файлов в 30-дневную корзину. */
+/** Список всех видимых привязок (мест использования) физического файла (#1504). */
+export function useStorageFileUsagesQuery(fileId: string | null) {
+  return useQuery({
+    queryKey: storageQueryKeys.fileUsages(fileId ?? ''),
+    queryFn: () => api<StorageFileUsagesResponse>(`/admin/storage/files/${fileId}/usages`),
+    enabled: Boolean(fileId),
+    staleTime: 15_000,
+  });
+}
+
+/** Перемещение выбранных файлов (или всех их привязок при `includeAllCopies`) в 30-дневную корзину. */
 export function useTrashStorageFiles() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (ids: string[]) =>
-      api<StorageMutationResult>('/admin/storage/files/trash', {
+    mutationFn: (arg: string[] | { ids: string[]; includeAllCopies?: boolean }) => {
+      const body = Array.isArray(arg) ? { ids: arg } : arg;
+      return api<StorageMutationResult>('/admin/storage/files/trash', {
         method: 'POST',
-        body: { ids },
-      }),
+        body,
+      });
+    },
     onSuccess: () => void qc.invalidateQueries({ queryKey: storageQueryKeys.all }),
   });
 }
 
-/** Восстановление выбранных файлов из 30-дневной корзины. */
+/** Восстановление выбранных файлов (или всех их удалённых копий) из 30-дневной корзины. */
 export function useRestoreStorageFiles() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (ids: string[]) =>
-      api<StorageMutationResult>('/admin/storage/trash/restore', {
+    mutationFn: (arg: string[] | { ids: string[]; includeAllCopies?: boolean }) => {
+      const body = Array.isArray(arg) ? { ids: arg } : arg;
+      return api<StorageMutationResult>('/admin/storage/trash/restore', {
         method: 'POST',
-        body: { ids },
-      }),
+        body,
+      });
+    },
     onSuccess: () => void qc.invalidateQueries({ queryKey: storageQueryKeys.all }),
   });
 }
 
-/** Окончательное физическое удаление выбранных файлов из корзины. */
+/** Окончательное физическое удаление выбранных файлов (или всех их удалённых копий) из корзины. */
 export function usePurgeStorageFiles() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (ids: string[]) =>
-      api<StorageMutationResult>('/admin/storage/trash/purge', {
+    mutationFn: (arg: string[] | { ids: string[]; includeAllCopies?: boolean }) => {
+      const body = Array.isArray(arg) ? { ids: arg } : arg;
+      return api<StorageMutationResult>('/admin/storage/trash/purge', {
         method: 'POST',
-        body: { ids },
-      }),
+        body,
+      });
+    },
     onSuccess: () => void qc.invalidateQueries({ queryKey: storageQueryKeys.all }),
   });
 }

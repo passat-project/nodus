@@ -14,6 +14,7 @@ function file(id: string, name: string): FileObjectRow {
     ownerId: '00000000-0000-0000-0000-000000000001',
     bucket: 'b',
     key: `files/${id}`,
+    blobId: null,
     version: 1,
     name,
     mime: 'application/octet-stream',

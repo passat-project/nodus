@@ -29,7 +29,7 @@ describe('FileOcrService: 2-ступенчатая фильтрация chat_ima
   };
   let files: { findById: ReturnType<typeof vi.fn> };
   let pagesRepo: {
-    findReadyDuplicateBySha256: ReturnType<typeof vi.fn>;
+    findReadyDuplicatesBySha256: ReturnType<typeof vi.fn>;
     lockFile: ReturnType<typeof vi.fn>;
     upsertPages: ReturnType<typeof vi.fn>;
     findByFileVersion: ReturnType<typeof vi.fn>;
@@ -53,7 +53,7 @@ describe('FileOcrService: 2-ступенчатая фильтрация chat_ima
     };
     files = { findById: vi.fn(async () => fileRow) };
     pagesRepo = {
-      findReadyDuplicateBySha256: vi.fn(async () => null),
+      findReadyDuplicatesBySha256: vi.fn(async () => []),
       lockFile: vi.fn(async () => ({ version: 1, deletedAt: null, scanStatus: 'clean' })),
       upsertPages: vi.fn(async () => undefined),
       findByFileVersion: vi.fn(async () => []),

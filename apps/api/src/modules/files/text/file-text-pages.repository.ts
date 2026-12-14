@@ -11,8 +11,10 @@ import {
 import { normalizeOcrText } from './file-text.normalize.js';
 import {
   findExtractMetaInDb,
+  findReadyDuplicatesInDb,
   markExtractFailedInDb,
   type FileTextExtractMeta,
+  type ReadyOcrDuplicate,
 } from './file-text-persist.helpers.js';
 
 /** Одна страница текста для записи в `file_text_pages`. */
@@ -281,41 +283,35 @@ export class FileTextPagesRepository {
     return run(this.prisma);
   }
 
-  /**
-   * Ищет уже полностью распознанный живой незаражённый файл с тем же SHA-256 содержимого
-   * для мгновенной контентной дедупликации (одинаковый скан в нескольких письмах, #1264).
-   */
+  /** Ищет до `limit` готовых OCR-кандидатов того же `kind` и SHA-256 (приватность проверяет сервис). */
+  findReadyDuplicatesBySha256(
+    contentSha256: string,
+    excludeFileId: string,
+    kind?: string,
+    limit = 5,
+  ): Promise<ReadyOcrDuplicate[]> {
+    return findReadyDuplicatesInDb(
+      this.prisma,
+      (fileId, version) => this.findByFileVersion(fileId, version),
+      contentSha256,
+      excludeFileId,
+      kind,
+      limit,
+    );
+  }
+
+  /** Возвращает первого готового кандидата-дубликата по SHA-256 (совместимость). */
   async findReadyDuplicateBySha256(
     contentSha256: string,
     excludeFileId: string,
-  ): Promise<{
-    fileId: string;
-    version: number;
-    kind: string;
-    totalPages: number | null;
-    pages: FileTextPageRow[];
-  } | null> {
-    const extract = await this.prisma.fileTextExtract.findFirst({
-      where: {
-        contentSha256,
-        fileId: { not: excludeFileId },
-        ocrStatus: { in: ['ready', 'none'] },
-        file: { deletedAt: null, scanStatus: { not: 'infected' } },
-      },
-      orderBy: { updatedAt: 'desc' },
-      select: {
-        fileId: true,
-        version: true,
-        kind: true,
-        totalPages: true,
-        file: { select: { version: true } },
-      },
-    });
-    if (!extract || extract.version !== extract.file.version) return null;
-    const pages = await this.findByFileVersion(extract.fileId, extract.version);
-    if (pages.length === 0) return null;
-    const { fileId, version, kind, totalPages } = extract;
-    return { fileId, version, kind, totalPages, pages };
+  ): Promise<ReadyOcrDuplicate | null> {
+    const items = await this.findReadyDuplicatesBySha256(
+      contentSha256,
+      excludeFileId,
+      undefined,
+      1,
+    );
+    return items[0] ?? null;
   }
 
   /**

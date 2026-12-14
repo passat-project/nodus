@@ -9,8 +9,17 @@ import {
 
 import { useAuthStore } from '../../../../shared/auth-store.js';
 import {
+  buildMockFileUsages,
+  expandMockIds,
+  groupMockFiles,
+  mockFileToTrashRow,
+  mockTrashToFileRow,
+  syncMockSharedCounts,
+} from './storage-mock-data.js';
+import {
   buildMockOverview,
   buildMockUsers,
+  calcMockPurgeFreedBytes,
   resetStorageMockState,
   S3_ORPHAN_BYTES,
   storageMockWorld,
@@ -30,6 +39,13 @@ function forbidden() {
 
 function badRequest(message: string) {
   return HttpResponse.json({ code: ErrorCode.VALIDATION_FAILED, message }, { status: 400 });
+}
+
+function resetCleanupBucket(key: 'unclaimedAndExports' | 'staleAvatarsAndPreviews') {
+  if (!canManage()) return forbidden();
+  const prev = storageMockWorld.cleanup[key];
+  storageMockWorld.cleanup = { ...storageMockWorld.cleanup, [key]: { count: 0, bytes: 0 } };
+  return HttpResponse.json({ affectedCount: prev.count, freedBytes: prev.bytes });
 }
 
 /** MSW-хэндлеры вкладки «Настройки портала → Хранилище» (#1238). */
@@ -74,24 +90,22 @@ export const storageHandlers = [
     const category = url.searchParams.get('category');
     const minBytes = Number(url.searchParams.get('minBytes') ?? 0);
     const olderDays = Number(url.searchParams.get('olderDays') ?? 0);
-    const duplicatesOnly = url.searchParams.get('duplicatesOnly') === 'true';
     const sort = url.searchParams.get('sort') ?? 'totalBytes:desc';
 
-    let rows = [...storageMockWorld.files];
-    if (ownerId) rows = rows.filter((f) => f.owner.id === ownerId);
-    if (source) rows = rows.filter((f) => f.source === source);
+    let rows = groupMockFiles(storageMockWorld.files);
+    if (ownerId) rows = rows.filter((f) => f.owners.some((o) => o.id === ownerId));
+    if (source) rows = rows.filter((f) => f.sources.includes(source as typeof f.source));
     if (category) rows = rows.filter((f) => f.category === category);
     if (minBytes > 0) rows = rows.filter((f) => f.totalBytes >= minBytes);
     if (olderDays > 0) {
       const cutoff = Date.now() - olderDays * 86_400_000;
       rows = rows.filter((f) => new Date(f.createdAt).getTime() <= cutoff);
     }
-    if (duplicatesOnly) rows = rows.filter((f) => f.isDuplicateCandidate);
     if (q) {
       rows = rows.filter(
         (f) =>
           f.name.toLowerCase().includes(q) ||
-          f.owner.displayName.toLowerCase().includes(q) ||
+          f.owners.some((o) => o.displayName.toLowerCase().includes(q)) ||
           (f.contextLabel ?? '').toLowerCase().includes(q),
       );
     }
@@ -111,11 +125,27 @@ export const storageHandlers = [
     });
   }),
 
+  http.get('/api/v1/admin/storage/files/:id/usages', ({ params }) => {
+    if (!canManage()) return forbidden();
+    const res = buildMockFileUsages(storageMockWorld.files, String(params.id ?? ''));
+    if (!res) {
+      return HttpResponse.json(
+        { code: ErrorCode.NOT_FOUND, message: 'Not found' },
+        { status: 404 },
+      );
+    }
+    return HttpResponse.json(res);
+  }),
+
   http.post('/api/v1/admin/storage/files/trash', async ({ request }) => {
     if (!canManage()) return forbidden();
     const parsed = storageFileIdsBodySchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) return badRequest('Invalid ids');
-    const idSet = new Set(parsed.data.ids);
+    const idSet = expandMockIds(
+      parsed.data.ids,
+      storageMockWorld.files,
+      parsed.data.includeAllCopies,
+    );
     const targets = storageMockWorld.files.filter((f) => idSet.has(f.id));
     const protectedIds = targets.filter((f) => f.locked).map((f) => f.id);
     if (protectedIds.length > 0) {
@@ -128,30 +158,15 @@ export const storageHandlers = [
         { status: 409 },
       );
     }
-    const now = new Date();
-    const expires = new Date(now.getTime() + 30 * 86_400_000);
+    const deletedByName = useAuthStore.getState().user?.displayName ?? 'Администратор';
     let freedBytes = 0;
     for (const f of targets) {
       freedBytes += f.totalBytes;
-      storageMockWorld.trash.unshift({
-        id: f.id,
-        name: f.name,
-        extension: f.extension,
-        mime: f.mime,
-        category: f.category,
-        size: f.size,
-        totalBytes: f.totalBytes,
-        source: f.source,
-        contextLabel: f.contextLabel,
-        owner: f.owner,
-        deletedAt: now.toISOString(),
-        deletedByName: useAuthStore.getState().user?.displayName ?? 'Администратор',
-        deletedReason: 'admin_cleanup',
-        expiresAt: expires.toISOString(),
-        daysLeft: 30,
-      });
+      storageMockWorld.trash.unshift(mockFileToTrashRow(f, deletedByName));
     }
-    storageMockWorld.files = storageMockWorld.files.filter((f) => !idSet.has(f.id));
+    storageMockWorld.files = syncMockSharedCounts(
+      storageMockWorld.files.filter((f) => !idSet.has(f.id)),
+    );
     return HttpResponse.json({ affectedCount: targets.length, freedBytes });
   }),
 
@@ -180,30 +195,18 @@ export const storageHandlers = [
     if (!canManage()) return forbidden();
     const parsed = storageFileIdsBodySchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) return badRequest('Invalid ids');
-    const idSet = new Set(parsed.data.ids);
+    const idSet = expandMockIds(
+      parsed.data.ids,
+      storageMockWorld.trash,
+      parsed.data.includeAllCopies,
+    );
     const targets = storageMockWorld.trash.filter((t) => idSet.has(t.id));
     let freedBytes = 0;
     for (const t of targets) {
       freedBytes += t.totalBytes;
-      storageMockWorld.files.unshift({
-        id: t.id,
-        name: t.name,
-        extension: t.extension,
-        mime: t.mime,
-        category: t.category,
-        size: t.size,
-        versionsBytes: 0,
-        derivativesBytes: Math.max(0, t.totalBytes - t.size),
-        totalBytes: t.totalBytes,
-        versionCount: 1,
-        source: t.source,
-        contextLabel: t.contextLabel,
-        owner: t.owner,
-        createdAt: t.deletedAt,
-        locked: t.source === 'letter',
-        isDuplicateCandidate: false,
-      });
+      storageMockWorld.files.unshift(mockTrashToFileRow(t));
     }
+    storageMockWorld.files = syncMockSharedCounts(storageMockWorld.files);
     storageMockWorld.trash = storageMockWorld.trash.filter((t) => !idSet.has(t.id));
     return HttpResponse.json({ affectedCount: targets.length, freedBytes });
   }),
@@ -212,17 +215,22 @@ export const storageHandlers = [
     if (!canManage()) return forbidden();
     const parsed = storageFileIdsBodySchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) return badRequest('Invalid ids');
-    const idSet = new Set(parsed.data.ids);
+    const idSet = expandMockIds(
+      parsed.data.ids,
+      storageMockWorld.trash,
+      parsed.data.includeAllCopies,
+    );
     const targets = storageMockWorld.trash.filter((t) => idSet.has(t.id));
-    const freedBytes = targets.reduce((s, t) => s + t.totalBytes, 0);
-    storageMockWorld.trash = storageMockWorld.trash.filter((t) => !idSet.has(t.id));
+    const remaining = storageMockWorld.trash.filter((t) => !idSet.has(t.id));
+    const freedBytes = calcMockPurgeFreedBytes(targets, remaining);
+    storageMockWorld.trash = remaining;
     return HttpResponse.json({ affectedCount: targets.length, freedBytes });
   }),
 
   http.post('/api/v1/admin/storage/trash/empty', () => {
     if (!canManage()) return forbidden();
     const affectedCount = storageMockWorld.trash.length;
-    const freedBytes = storageMockWorld.trash.reduce((s, t) => s + t.totalBytes, 0);
+    const freedBytes = calcMockPurgeFreedBytes(storageMockWorld.trash, []);
     storageMockWorld.trash = [];
     return HttpResponse.json({ affectedCount, freedBytes });
   }),
@@ -244,25 +252,13 @@ export const storageHandlers = [
     return HttpResponse.json({ affectedCount: prev.count, freedBytes: prev.bytes });
   }),
 
-  http.post('/api/v1/admin/storage/cleanup/unclaimed-and-exports', () => {
-    if (!canManage()) return forbidden();
-    const prev = storageMockWorld.cleanup.unclaimedAndExports;
-    storageMockWorld.cleanup = {
-      ...storageMockWorld.cleanup,
-      unclaimedAndExports: { count: 0, bytes: 0 },
-    };
-    return HttpResponse.json({ affectedCount: prev.count, freedBytes: prev.bytes });
-  }),
+  http.post('/api/v1/admin/storage/cleanup/unclaimed-and-exports', () =>
+    resetCleanupBucket('unclaimedAndExports'),
+  ),
 
-  http.post('/api/v1/admin/storage/cleanup/stale-avatars-and-previews', () => {
-    if (!canManage()) return forbidden();
-    const prev = storageMockWorld.cleanup.staleAvatarsAndPreviews;
-    storageMockWorld.cleanup = {
-      ...storageMockWorld.cleanup,
-      staleAvatarsAndPreviews: { count: 0, bytes: 0 },
-    };
-    return HttpResponse.json({ affectedCount: prev.count, freedBytes: prev.bytes });
-  }),
+  http.post('/api/v1/admin/storage/cleanup/stale-avatars-and-previews', () =>
+    resetCleanupBucket('staleAvatarsAndPreviews'),
+  ),
 
   http.post('/api/v1/admin/storage/cleanup/s3-scan', () => {
     if (!canManage()) return forbidden();

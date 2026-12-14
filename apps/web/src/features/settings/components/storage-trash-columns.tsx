@@ -1,14 +1,13 @@
 import { ui, type StorageTrashRow } from '@nodus/contracts';
-import { NodeChip } from '@nodus/ui/components/node-chip';
 
 import { FileTypeIcon } from '../../../shared/files/file-type-icon.js';
 import { formatDateTimeShort, formatStorageBytes } from '../../../shared/lib/format.js';
-import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import type { DataTableField } from '../../../shared/views/data-table.js';
+import { StorageOwnersCell, StorageSourcesCell } from './storage-avatar-stack.js';
 
 const strings = ui.portalSettings.storage;
 
-/** Колонки канонической таблицы 30-дневной корзины «Хранилища» (#1238). */
+/** Колонки канонической таблицы 30-дневной корзины «Хранилища» (#1238, #1504). */
 export function buildStorageTrashColumns(): DataTableField<StorageTrashRow>[] {
   return [
     {
@@ -17,17 +16,28 @@ export function buildStorageTrashColumns(): DataTableField<StorageTrashRow>[] {
       defaultVisible: true,
       locked: true,
       flex: true,
-      defaultWidth: 220,
-      minWidth: 160,
+      defaultWidth: 230,
+      minWidth: 165,
+      maxWidth: 960,
       sortValue: (row) => row.name,
       render: (row) => (
         <div className="flex min-w-0 items-center gap-2">
           <FileTypeIcon mime={row.mime} className="size-5 shrink-0 opacity-75" />
-          <div className="min-w-0">
-            <div className="truncate text-body-xs font-medium text-foreground" title={row.name}>
-              {row.name}
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate text-body-xs font-medium text-foreground" title={row.name}>
+                {row.name}
+              </span>
+              {row.activeCopiesCount > 0 ? (
+                <span
+                  title={strings.badges.trashHeldByActiveHint}
+                  className="inline-flex shrink-0 items-center rounded bg-muted px-1.5 py-0.5 text-label-xs text-muted-foreground"
+                >
+                  {strings.badges.trashHeldByActive}
+                </span>
+              ) : null}
             </div>
-            {row.contextLabel ? (
+            {row.copyCount === 1 && row.contextLabel ? (
               <div className="truncate text-label-xs text-muted-foreground">{row.contextLabel}</div>
             ) : null}
           </div>
@@ -36,31 +46,23 @@ export function buildStorageTrashColumns(): DataTableField<StorageTrashRow>[] {
     },
     {
       id: 'owner',
-      label: strings.columns.owner,
+      label: strings.columns.owners,
       defaultVisible: true,
       defaultWidth: 155,
       minWidth: 120,
+      maxWidth: 240,
       sortValue: (row) => row.owner.displayName,
-      render: (row) => (
-        <div className="flex min-w-0 items-center gap-2">
-          <PersonAvatar
-            name={row.owner.displayName}
-            avatarUrl={row.owner.avatarUrl}
-            className="size-6 shrink-0"
-            decorative
-          />
-          <span className="truncate text-body-xs text-foreground">{row.owner.displayName}</span>
-        </div>
-      ),
+      render: (row) => <StorageOwnersCell owners={row.owners} />,
     },
     {
       id: 'source',
-      label: strings.columns.source,
+      label: strings.columns.whereUsed,
       defaultVisible: true,
-      defaultWidth: 120,
-      minWidth: 100,
+      defaultWidth: 155,
+      minWidth: 120,
+      maxWidth: 210,
       sortValue: (row) => strings.sources[row.source],
-      render: (row) => <NodeChip>{strings.sources[row.source]}</NodeChip>,
+      render: (row) => <StorageSourcesCell sources={row.sources} copyCount={row.copyCount} />,
     },
     {
       id: 'deletedReason',
@@ -68,6 +70,7 @@ export function buildStorageTrashColumns(): DataTableField<StorageTrashRow>[] {
       defaultVisible: true,
       defaultWidth: 165,
       minWidth: 130,
+      maxWidth: 240,
       sortValue: (row) => strings.reasons[row.deletedReason],
       render: (row) => (
         <span className="truncate text-body-xs text-muted-foreground">
@@ -79,9 +82,9 @@ export function buildStorageTrashColumns(): DataTableField<StorageTrashRow>[] {
       id: 'totalBytes',
       label: strings.columns.size,
       defaultVisible: true,
-      defaultWidth: 96,
-      minWidth: 82,
-      align: 'end',
+      defaultWidth: 88,
+      minWidth: 72,
+      maxWidth: 140,
       sortValue: (row) => row.totalBytes,
       render: (row) => (
         <span className="font-mono text-body-xs font-medium text-foreground tabular-nums">
@@ -93,9 +96,9 @@ export function buildStorageTrashColumns(): DataTableField<StorageTrashRow>[] {
       id: 'daysLeft',
       label: strings.columns.daysLeft,
       defaultVisible: true,
-      defaultWidth: 88,
-      minWidth: 76,
-      align: 'end',
+      defaultWidth: 84,
+      minWidth: 72,
+      maxWidth: 120,
       sortValue: (row) => row.daysLeft,
       render: (row) => (
         <span
@@ -113,9 +116,9 @@ export function buildStorageTrashColumns(): DataTableField<StorageTrashRow>[] {
       id: 'deletedAt',
       label: strings.columns.deletedAt,
       defaultVisible: false,
-      defaultWidth: 120,
-      minWidth: 108,
-      align: 'end',
+      defaultWidth: 112,
+      minWidth: 96,
+      maxWidth: 160,
       sortValue: (row) => row.deletedAt,
       render: (row) => (
         <span className="font-mono text-label-sm text-muted-foreground tabular-nums">

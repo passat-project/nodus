@@ -49,6 +49,7 @@ describe('OfficeCallbackService (#138)', () => {
     // origin переписан на внутренний адрес DS, путь и подпись сохранены
     expect(fetchMock).toHaveBeenCalledWith(
       'http://ds-internal/cache/files/data/xxx/output.xlsx?expires=999',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(h.mocks.put).toHaveBeenCalledWith(
       expect.stringMatching(ATTEMPT_KEY),
@@ -61,11 +62,13 @@ describe('OfficeCallbackService (#138)', () => {
       fileObjectId: FILE_ID,
       version: 2,
       key: expect.stringMatching(ATTEMPT_KEY),
+      blobId: expect.any(String),
       size: 2,
       mime: expect.any(String),
       sourceKey: `${FILE_ID}.v1`,
       sourceLastsave: BigInt(Date.parse('2026-09-28T20:00:00.000Z')),
     });
+    expect(h.mocks.invalidateMetaCache).toHaveBeenCalledWith([FILE_ID]);
     expect(h.mocks.emit).toHaveBeenCalledWith(
       h.tx,
       'file.version_created',
@@ -276,7 +279,10 @@ describe('OfficeCallbackService (#138)', () => {
         key: `${FILE_ID}.v1`,
         url: 'http://169.254.169.254/latest/meta-data?x=1',
       });
-      expect(fetchMock).toHaveBeenCalledWith('http://ds-internal/latest/meta-data?x=1');
+      expect(fetchMock).toHaveBeenCalledWith(
+        'http://ds-internal/latest/meta-data?x=1',
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
     });
   });
 

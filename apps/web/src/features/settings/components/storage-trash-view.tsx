@@ -70,7 +70,7 @@ export function StorageTrashView({
 
   async function handleRestore(ids: string[]) {
     try {
-      const res = await restoreMutation.mutateAsync(ids);
+      const res = await restoreMutation.mutateAsync({ ids, includeAllCopies: true });
       for (const id of ids) selection.deselect(id);
       toast.success(`${strings.toasts.restored}: ${res.affectedCount}`);
     } catch {
@@ -81,7 +81,7 @@ export function StorageTrashView({
   async function handleConfirmPurge() {
     if (!purgeIds || purgeIds.length === 0) return;
     try {
-      const res = await purgeMutation.mutateAsync(purgeIds);
+      const res = await purgeMutation.mutateAsync({ ids: purgeIds, includeAllCopies: true });
       for (const id of purgeIds) selection.deselect(id);
       toast.success(
         `${strings.toasts.purged}: ${res.affectedCount} (${formatStorageBytes(res.freedBytes)})`,
@@ -171,14 +171,15 @@ export function StorageTrashView({
 
       {purgeIds ? (
         <Dialog open onOpenChange={(open) => !open && setPurgeIds(null)}>
-          <DialogContent className="max-w-md" aria-describedby={undefined}>
+          <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
             <DialogTitle>{strings.dialogs.purgeTitle}</DialogTitle>
-            <DialogDescription className="text-sm text-muted-foreground">
-              {strings.dialogs.purgeDesc}
+            <DialogDescription className="space-y-1.5 text-sm text-muted-foreground">
+              <span className="block">{strings.dialogs.purgeDesc}</span>
+              <span className="block text-xs">{strings.dialogs.sharedDedupNote}</span>
             </DialogDescription>
             <div className="rounded-lg bg-muted/40 px-3 py-2 font-mono text-sm text-foreground tabular-nums">
               {strings.actions.selectedPrefix}: {purgeIds.length} · {strings.actions.freedEstimate}{' '}
-              {formatStorageBytes(purgeBytes)}
+              {strings.actions.freedUpTo} {formatStorageBytes(purgeBytes)}
             </div>
             <div className="flex items-center justify-end gap-2 pt-2">
               <Button variant="ghost" onClick={() => setPurgeIds(null)} disabled={busy}>
@@ -198,13 +199,15 @@ export function StorageTrashView({
 
       {emptyDialogOpen ? (
         <Dialog open onOpenChange={(open) => !open && onCloseEmptyDialog()}>
-          <DialogContent className="max-w-md" aria-describedby={undefined}>
+          <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
             <DialogTitle>{strings.dialogs.emptyTrashTitle}</DialogTitle>
-            <DialogDescription className="text-sm text-muted-foreground">
-              {strings.dialogs.emptyTrashDesc}
+            <DialogDescription className="space-y-1.5 text-sm text-muted-foreground">
+              <span className="block">{strings.dialogs.emptyTrashDesc}</span>
+              <span className="block text-xs">{strings.dialogs.sharedDedupNote}</span>
             </DialogDescription>
             <div className="rounded-lg bg-muted/40 px-3 py-2 font-mono text-sm text-foreground tabular-nums">
-              {strings.actions.freedEstimate} {formatStorageBytes(totalBytes)}
+              {strings.actions.freedEstimate} {strings.actions.freedUpTo}{' '}
+              {formatStorageBytes(totalBytes)}
             </div>
             <div className="flex items-center justify-end gap-2 pt-2">
               <Button variant="ghost" onClick={onCloseEmptyDialog} disabled={busy}>

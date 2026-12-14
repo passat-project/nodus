@@ -116,8 +116,10 @@ export function ColumnResizer({
         if (e.key === 'Enter') onAutoFit?.();
       }}
       className={cn(
-        'absolute top-0 right-0 z-10 h-full w-2 cursor-col-resize touch-none',
-        'after:absolute after:top-1/4 after:right-0.5 after:h-1/2 after:w-px after:bg-border after:transition-colors hover:after:bg-input',
+        // Позиционируем ручку строго по центру зазора `gap-3` (0.75rem) между колонками,
+        // чтобы она не перекрывала стрелку сортировки у колонок с `align: 'end'` (`Размер`, `Загружен`).
+        'absolute top-0 -right-3 z-10 h-full w-3 cursor-col-resize touch-none',
+        'after:absolute after:top-1/4 after:left-1/2 after:h-1/2 after:w-px after:-translate-x-1/2 after:bg-border after:transition-colors hover:after:bg-input',
         'focus-visible:outline-2 focus-visible:outline-ring',
       )}
     />

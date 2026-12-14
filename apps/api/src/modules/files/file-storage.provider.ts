@@ -19,6 +19,8 @@ import { DerivativesRepository } from './derivatives/derivatives.repository.js';
 import { FilesRepository } from './files.repository.js';
 import { safeContentType } from './safe-content-type.js';
 import { safeFileName } from '../../core/http/safe-file-name.js';
+import { ContentBlobService } from './storage/content-blob.service.js';
+import type { DeletingBlobRef } from './storage/file-blobs.repository.js';
 import { FilesTrashRepository } from './storage/files-trash.repository.js';
 import { MinioStorageDriver } from './storage/minio-storage.driver.js';
 
@@ -31,10 +33,10 @@ function pdfDerivativeFileName(originalName: string): string {
 }
 
 /**
- * Реализация порта FILE_STORAGE (ADR-0013): сохранение — стрим в MinIO, затем
- * file_objects + file_versions (v1) в БД. Порядок «объект раньше строки»:
- * незаписанная строка после сбоя БД оставляет объект-сироту (уборка — фаза 2),
- * зато строка никогда не ссылается на несуществующий объект.
+ * Реализация порта FILE_STORAGE (ADR-0013 + ADR-0068, #1504): сохранение через
+ * контентно-адресуемый слой `ContentBlobService` (единый физический блоб на SHA-256),
+ * безопасное удаление БД → SILO с переводом 0-ссылочных блобов в `deleting` и
+ * пост-коммитным сбросом `metaCache` (фикс F3/F4).
  */
 @Injectable()
 export class FileStorageProvider implements FileStorage {
@@ -43,8 +45,9 @@ export class FileStorageProvider implements FileStorage {
     private readonly repository: FilesRepository,
     private readonly derivatives: DerivativesRepository,
     @Inject(FILES_CONFIG) private readonly config: FilesConfig,
-    @Optional() private readonly trashRepo?: FilesTrashRepository,
-    @Optional() private readonly txRunner?: TransactionRunner,
+    private readonly contentBlobs: ContentBlobService,
+    private readonly trashRepo: FilesTrashRepository,
+    private readonly txRunner: TransactionRunner,
     @Optional() private readonly eventBus?: EventBus,
   ) {}
 
@@ -62,41 +65,33 @@ export class FileStorageProvider implements FileStorage {
     }
 
     const fileId = randomUUID();
-    // Имя и mime — клиентские (multipart): санитизируем при сохранении, чтобы
-    // заголовки отдачи/вложения и метаданные хранилища не ломались длиной,
-    // управляющими символами или не-форматом (security-ревью #1005).
+    // Имя и mime — клиентские (multipart): санитизируем при сохранении (#1005).
     const name = safeFileName(input.name);
     const mime = safeContentType(input.mime);
-    // Ключ = детерминированная функция id: без санитизации имён (исходное имя
-    // живёт в БД), карантинный префикс quarantine/ — фаза 2 (сканер).
-    const key = `files/${fileId}`;
-    const { bytes } = await this.driver.put(key, input.size, mime, content);
-    if (bytes !== input.size) {
-      // Обрыв/подмена размера: объект не храним, ссылку не выдаём.
-      await this.driver.remove([key]);
-      throw new DomainException(
-        ErrorCode.FILE_SIZE_MISMATCH,
-        'Streamed bytes do not match declared size',
-        { declared: input.size, streamed: bytes },
-      );
-    }
 
-    await this.repository.createWithVersion({
-      id: fileId,
-      ownerId: input.ownerId,
-      bucket: this.config.bucket,
-      key,
-      name,
-      mime,
-      size: input.size,
-      derivedFrom: input.derivedFrom ?? null,
-    });
+    await this.contentBlobs.storeStream(input.size, content, (tx, blob) =>
+      this.repository.createWithVersion(
+        {
+          id: fileId,
+          ownerId: input.ownerId,
+          bucket: this.config.bucket,
+          key: blob.storageKey,
+          blobId: blob.id,
+          name,
+          mime,
+          size: input.size,
+          derivedFrom: input.derivedFrom ?? null,
+        },
+        tx,
+      ),
+    );
     return { fileId };
   }
 
   async get(fileId: string): Promise<FileStorageContent | null> {
     const row = await this.repository.findById(fileId);
-    if (!row) return null;
+    // Карантинный гейт (ADR-0028, фикс F3): заражённые файлы никогда не отдаются.
+    if (!row || row.scanStatus === 'infected') return null;
     try {
       const stream = await this.driver.get(row.key);
       // Legacy-строки (до санитизации на входе, #1005) отдаём потребителям
@@ -116,7 +111,7 @@ export class FileStorageProvider implements FileStorage {
   /** Отдаёт готовую PDF-производную текущей версии файла (#464). */
   async getDerivative(fileId: string, kind: 'pdf'): Promise<FileStorageContent | null> {
     const row = await this.repository.findById(fileId);
-    if (!row) return null;
+    if (!row || row.scanStatus === 'infected') return null;
     const derivative = await this.derivatives.find(fileId, row.version, kind);
     if (!derivative || derivative.status !== 'ready' || !derivative.key) return null;
     try {
@@ -132,15 +127,32 @@ export class FileStorageProvider implements FileStorage {
     }
   }
 
+  /**
+   * Безопасное удаление файлов по порту FILE_STORAGE (Р6, фикс F4):
+   * порядок БД → SILO (`onlyRoots: false` для поддержки удаления дочерних миниатюр),
+   * публикация `FILE_EVENTS.TEXT_PURGED` в транзакции и fail-soft уборка SILO после COMMIT.
+   */
   async remove(fileIds: string[]): Promise<void> {
-    const { keys, ids } = await this.repository.findForRemoval(fileIds);
-    // Даже при сбое MinIO строки БД (и каскадом file_text_pages/file_text_extracts)
-    // обязаны быть удалены, чтобы конфиденциальный текст не завис at rest (#1264).
-    try {
-      await this.driver.remove(keys);
-    } finally {
-      await this.repository.deleteMany(ids);
+    if (fileIds.length === 0) return;
+    const collected = await this.txRunner.run(async (tx) => {
+      const res = await this.trashRepo.collectAndDeleteInTx(tx, fileIds, {
+        onlyRoots: false,
+        onlyTrashed: false,
+      });
+      if (res.allDeletedIds.length > 0 && this.eventBus) {
+        await this.eventBus.emit(
+          tx,
+          FILE_EVENTS.TEXT_PURGED,
+          { fileIds: res.allDeletedIds },
+          { actorId: null, aggregateType: 'file', aggregateId: res.allDeletedIds[0] },
+        );
+      }
+      return res;
+    });
+    if (collected.allDeletedIds.length > 0) {
+      this.trashRepo.invalidateMetaCache(collected.allDeletedIds);
     }
+    await this.contentBlobs.finalizeDeletingBlobs(collected.deletingBlobs, collected.legacyKeys);
   }
 
   /** Переносит файлы (вместе с дочерними дериватами) в 30-дневную корзину (#1238). */
@@ -152,11 +164,8 @@ export class FileStorageProvider implements FileStorage {
       beforeMutate?: (tx: TransactionClient, lockedIds: string[]) => Promise<void>;
     },
   ): Promise<{ affectedCount: number; freedBytes: number; affectedIds: string[] }> {
-    if (!this.trashRepo || !this.txRunner) {
-      throw new Error('FilesTrashRepository/TransactionRunner are required for trash()');
-    }
     const result = await this.txRunner.run(async (tx) => {
-      const res = await this.trashRepo!.trashFiles(tx, fileIds, {
+      const res = await this.trashRepo.trashFiles(tx, fileIds, {
         deletedBy: opts.deletedBy,
         reason: opts.reason,
         beforeMutate: opts.beforeMutate
@@ -180,6 +189,9 @@ export class FileStorageProvider implements FileStorage {
       }
       return res;
     });
+    if (result.allIds.length > 0) {
+      this.trashRepo.invalidateMetaCache(result.allIds);
+    }
     return {
       affectedCount: result.affectedIds.length,
       freedBytes: result.freedBytes,
@@ -193,11 +205,8 @@ export class FileStorageProvider implements FileStorage {
     actorId: string | null = null,
     opts?: { beforeMutate?: (tx: TransactionClient, lockedIds: string[]) => Promise<void> },
   ): Promise<{ affectedCount: number; restoredBytes: number; affectedIds: string[] }> {
-    if (!this.trashRepo || !this.txRunner) {
-      throw new Error('FilesTrashRepository/TransactionRunner are required for restore()');
-    }
     const result = await this.txRunner.run(async (tx) => {
-      const res = await this.trashRepo!.restoreFiles(tx, fileIds, {
+      const res = await this.trashRepo.restoreFiles(tx, fileIds, {
         beforeMutate: opts?.beforeMutate
           ? (lockedIds) => opts.beforeMutate!(tx, lockedIds)
           : undefined,
@@ -212,6 +221,9 @@ export class FileStorageProvider implements FileStorage {
       }
       return res;
     });
+    if (result.allIds.length > 0) {
+      this.trashRepo.invalidateMetaCache(result.allIds);
+    }
     return {
       affectedCount: result.affectedIds.length,
       restoredBytes: result.restoredBytes,
@@ -219,24 +231,27 @@ export class FileStorageProvider implements FileStorage {
     };
   }
 
-  /** Физически удаляет файлы (SILO + БД) и публикует `file.purged` + `file.text_purged` (#1238). */
+  /** Физически удаляет файлы (БД → SILO) и публикует `file.purged` + `file.text_purged` (#1238, #1504). */
   async purgePermanently(
     fileIds: string[],
     actorId: string | null = null,
     opts?: {
       onlyTrashed?: boolean;
       beforeMutate?: (tx: TransactionClient, lockedIds: string[]) => Promise<string[]>;
+      reportExcludeConfidential?: boolean;
+      isConfidentialRootIds?: (tx: TransactionClient, rootIds: string[]) => Promise<Set<string>>;
     },
   ): Promise<{ affectedCount: number; freedBytes: number; affectedIds: string[] }> {
-    if (!this.trashRepo || !this.txRunner) {
-      throw new Error('FilesTrashRepository/TransactionRunner are required for purgePermanently()');
-    }
     const res = await this.txRunner.run(async (tx) => {
-      const collected = await this.trashRepo!.collectAndDeleteInTx(tx, fileIds, {
+      const collected = await this.trashRepo.collectAndDeleteInTx(tx, fileIds, {
         onlyTrashed: opts?.onlyTrashed,
         onlyRoots: true,
         beforeMutate: opts?.beforeMutate
           ? (lockedIds) => opts.beforeMutate!(tx, lockedIds)
+          : undefined,
+        reportExcludeConfidential: opts?.reportExcludeConfidential,
+        isConfidentialRootIds: opts?.isConfidentialRootIds
+          ? (rootIds) => opts.isConfidentialRootIds!(tx, rootIds)
           : undefined,
       });
       if (collected.deletedIds.length > 0 && this.eventBus) {
@@ -255,11 +270,10 @@ export class FileStorageProvider implements FileStorage {
       }
       return collected;
     });
-    if (res.keys.length > 0) {
-      // Физическое удаление объектов из SILO после коммита БД; при временном сбое
-      // MinIO объекты подберёт 2-шаговая сверка сирот бакета (`s3-scan`).
-      await this.driver.remove(res.keys).catch(() => undefined);
+    if (res.allDeletedIds.length > 0) {
+      this.trashRepo.invalidateMetaCache(res.allDeletedIds);
     }
+    await this.contentBlobs.finalizeDeletingBlobs(res.deletingBlobs, res.legacyKeys);
     return {
       affectedCount: res.deletedIds.length,
       freedBytes: res.freedBytes,
@@ -269,15 +283,16 @@ export class FileStorageProvider implements FileStorage {
 
   /** Мягко отправляет в корзину старую аватарку (оригинал + WebP-дериват) (#1238). */
   async trashAvatar(avatarFileId: string, deletedBy: string | null): Promise<void> {
-    if (!this.trashRepo || !this.txRunner) return;
     const rootId = await this.trashRepo.resolveAvatarRootId(avatarFileId);
     if (!rootId) return;
     await this.trash([rootId], { deletedBy, reason: 'avatar_replaced' });
   }
 
-  /** Удаление физических ключей в SILO после коммита транзакции БД (fail-soft). */
-  async removeKeysBestEffort(keys: readonly string[]): Promise<void> {
-    if (keys.length === 0) return;
-    await this.driver.remove([...keys]).catch(() => undefined);
+  /** Пост-коммитная fail-soft уборка осиротевших CAS-блобов и legacy-ключей SILO (#1504). */
+  async finalizeDeletingBlobs(
+    deletingBlobs: readonly DeletingBlobRef[],
+    legacyKeys: readonly string[] = [],
+  ): Promise<void> {
+    await this.contentBlobs.finalizeDeletingBlobs(deletingBlobs, legacyKeys);
   }
 }

@@ -1,12 +1,15 @@
 import type { PinoLogger } from 'nestjs-pino';
 
 import { OcrHttpError } from '../../../core/ocr/http-rapid-ocr.provider.js';
-import type { OcrProvider } from '../../../core/ports/ocr-provider.port.js';
+import type { OcrProvider, OcrResult } from '../../../core/ports/ocr-provider.port.js';
 import type { FileObjectRow } from '../files.repository.js';
 import { FILE_TEXT_LIMITS, FileTextError } from '../text/file-text.config.js';
 import { extractAttachmentText } from '../text/file-text.extractors.js';
 import type { UpsertFileTextPageInput } from '../text/file-text-pages.repository.js';
+import type { ReadyOcrDuplicate } from '../text/file-text-persist.helpers.js';
 import { hasPdfHeader } from '../text/file-text.parse.js';
+import { magicMatchesImage } from '../text/file-text.triage.js';
+import { prefilterChatImage } from './file-ocr-chat-filter.js';
 import { classifyPdfPages } from './file-ocr.helpers.js';
 
 /** Потолок знаков нативного разбора PDF в фоновом конвейере (без обрезки 60К). */
@@ -145,4 +148,123 @@ export async function triagePdfDocument(deps: {
     );
     return { initialPages, ocrNeeded, totalPages };
   }
+}
+
+/** Результат нативного разбора DOCX в фоновом конвейере OCR. */
+export interface DocxTriageResult {
+  pages: UpsertFileTextPageInput[];
+  terminalError?: string;
+}
+
+/** Извлекает текст DOCX без 60K-обрезки; терминальные ошибки возвращает как `terminalError`. */
+export async function triageDocxDocument(deps: {
+  file: Pick<FileObjectRow, 'id' | 'version'>;
+  buffer: Buffer;
+  logger: Pick<PinoLogger, 'warn'>;
+}): Promise<DocxTriageResult> {
+  try {
+    const extracted = await extractAttachmentText(deps.buffer, 'docx', undefined, {
+      maxPages: 1,
+      maxChars: BG_PDF_EXTRACT_MAX_CHARS,
+    });
+    return {
+      pages: extracted.pages.map((p) => ({
+        page: p.page,
+        text: p.text,
+        source: 'native',
+        confidence: null,
+        ocrStatus: 'ready',
+      })),
+    };
+  } catch (error) {
+    if (isTerminalOcrError(error)) {
+      const reason = error instanceof Error ? error.message : 'Unreadable DOCX';
+      deps.logger.warn(
+        { fileId: deps.file.id, version: deps.file.version, err: error },
+        'DOCX отклонён терминальной ошибкой разбора — помечен failed без ретраев',
+      );
+      return { pages: [], terminalError: reason };
+    }
+    throw error;
+  }
+}
+
+/**
+ * Проверяет magic bytes растрового файла и (для картинок чата) ступень 1 префильтра OCR.
+ * Возвращает `'pass'` для дальнейшей обработки, `'aborted'` при отказе по приватности
+ * или `'skip'` с опциональной причиной (файл нужно зафиксировать как `skipped`).
+ */
+export async function checkImageForOcr(deps: {
+  file: Pick<FileObjectRow, 'id' | 'version' | 'name' | 'mime'>;
+  buffer: Buffer;
+  sourceKind: string;
+  abortIfDenied: (fileId: string) => Promise<boolean>;
+  logger: Pick<PinoLogger, 'info'>;
+}): Promise<'pass' | 'skip' | 'aborted'> {
+  if (!magicMatchesImage(deps.buffer)) return 'skip';
+  if (deps.sourceKind !== 'chat_image') return 'pass';
+  if (await deps.abortIfDenied(deps.file.id)) return 'aborted';
+  const pre = await prefilterChatImage(
+    deps.buffer,
+    deps.file.name,
+    deps.file.mime,
+    deps.buffer.length,
+  );
+  if (!pre.pass) {
+    deps.logger.info(
+      { fileId: deps.file.id, version: deps.file.version, reason: pre.reason },
+      'Картинка чата отсечена префильтром OCR',
+    );
+    return 'skip';
+  }
+  return 'pass';
+}
+
+/** Вызывает OCR для пачки страниц/изображения, классифицируя терминальные ошибки без ретраев. */
+export async function recognizeOcrChunk(deps: {
+  ocr: Pick<OcrProvider, 'recognizeImage' | 'recognizePdfPages'>;
+  file: Pick<FileObjectRow, 'id' | 'version' | 'name' | 'mime'>;
+  buffer: Buffer;
+  fileKind: 'pdf' | 'image';
+  pages: number[];
+  sourceKind: string;
+  logger: Pick<PinoLogger, 'warn'>;
+}): Promise<{ result: OcrResult } | { terminalError: string }> {
+  try {
+    const result =
+      deps.fileKind === 'image'
+        ? await deps.ocr.recognizeImage({
+            buffer: deps.buffer,
+            filename: deps.file.name,
+            mime: deps.file.mime,
+            prefilter: deps.sourceKind === 'chat_image',
+          })
+        : await deps.ocr.recognizePdfPages({
+            buffer: deps.buffer,
+            filename: deps.file.name,
+            pages: deps.pages,
+          });
+    return { result };
+  } catch (error) {
+    if (isTerminalOcrError(error)) {
+      const reason = error instanceof Error ? error.message : 'Terminal OCR error';
+      deps.logger.warn(
+        { fileId: deps.file.id, version: deps.file.version, fileKind: deps.fileKind, err: error },
+        'Пачка OCR отклонена терминальной ошибкой — помечена failed без ретраев',
+      );
+      return { terminalError: reason };
+    }
+    throw error;
+  }
+}
+
+/** Возвращает первого готового OCR-донора, для которого `isTextDenied(fileId)` равно `false`. */
+export async function pickAllowedOcrDonor(
+  candidates: readonly ReadyOcrDuplicate[],
+  isTextDenied: (fileId: string) => Promise<boolean>,
+): Promise<ReadyOcrDuplicate | null> {
+  for (const candidate of candidates) {
+    if (!(await isTextDenied(candidate.fileId))) return candidate;
+  }
+  return null;
 }

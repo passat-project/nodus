@@ -147,7 +147,7 @@ export class StorageIndexRepository {
     return rows.map((r) => r.id);
   }
 
-  /** Сверка пачки ключей S3 против `file_objects`, `file_versions` и `file_derivatives`. */
+  /** Сверка пачки ключей S3 против `file_objects`, `file_versions`, `file_derivatives` и `file_blobs` (#1504). */
   async findKnownS3Keys(keys: readonly string[]): Promise<Set<string>> {
     if (keys.length === 0) return new Set();
     const rows = await this.prisma.$queryRaw<Array<{ key: string }>>(Prisma.sql`
@@ -156,6 +156,8 @@ export class StorageIndexRepository {
       SELECT key FROM file_versions WHERE key = ANY(${keys}::text[])
       UNION
       SELECT key FROM file_derivatives WHERE key = ANY(${keys}::text[])
+      UNION
+      SELECT storage_key AS key FROM file_blobs WHERE storage_key = ANY(${keys}::text[])
     `);
     return new Set(rows.map((r) => r.key));
   }

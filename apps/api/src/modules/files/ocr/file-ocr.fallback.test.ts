@@ -45,7 +45,7 @@ describe('FileOcrService: fallback PDF-triage через inspectPdfPages', () =>
   };
   let files: { findById: ReturnType<typeof vi.fn> };
   let pagesRepo: {
-    findReadyDuplicateBySha256: ReturnType<typeof vi.fn>;
+    findReadyDuplicatesBySha256: ReturnType<typeof vi.fn>;
     upsertPages: ReturnType<typeof vi.fn>;
     findByFileVersion: ReturnType<typeof vi.fn>;
     saveExtractSummary: ReturnType<typeof vi.fn>;
@@ -69,7 +69,7 @@ describe('FileOcrService: fallback PDF-triage через inspectPdfPages', () =>
     };
     files = { findById: vi.fn(async () => fileRow) };
     pagesRepo = {
-      findReadyDuplicateBySha256: vi.fn(async () => null),
+      findReadyDuplicatesBySha256: vi.fn(async () => []),
       upsertPages: vi.fn(async () => undefined),
       findByFileVersion: vi.fn(async () => []),
       saveExtractSummary: vi.fn(async () => undefined),

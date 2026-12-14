@@ -7,9 +7,62 @@ import type { FileObjectRow, FilesRepository } from '../files.repository.js';
 import type { extractAttachmentText } from './file-text.extractors.js';
 import { detectOcrFileKind } from './file-text.triage.js';
 import type {
+  FileTextPageRow,
   FileTextPagesRepository,
   UpsertFileTextPageInput,
 } from './file-text-pages.repository.js';
+
+/** Готовый кандидат-донор OCR по совпадению SHA-256 и типа `kind` (#1264, #1504). */
+export interface ReadyOcrDuplicate {
+  fileId: string;
+  version: number;
+  kind: string;
+  totalPages: number | null;
+  pages: FileTextPageRow[];
+}
+
+/** Выбирает до `limit` готовых OCR-кандидатов по `contentSha256` и `kind` (без фильтра `isTextDenied`). */
+export async function findReadyDuplicatesInDb(
+  db: Pick<Prisma.TransactionClient, 'fileTextExtract'>,
+  loadPages: (fileId: string, version: number) => Promise<FileTextPageRow[]>,
+  contentSha256: string,
+  excludeFileId: string,
+  kind?: string,
+  limit = 5,
+): Promise<ReadyOcrDuplicate[]> {
+  const extracts = await db.fileTextExtract.findMany({
+    where: {
+      contentSha256,
+      fileId: { not: excludeFileId },
+      ...(kind ? { kind } : {}),
+      ocrStatus: { in: ['ready', 'none'] },
+      file: { deletedAt: null, scanStatus: { not: 'infected' } },
+    },
+    orderBy: { updatedAt: 'desc' },
+    take: limit,
+    select: {
+      fileId: true,
+      version: true,
+      kind: true,
+      totalPages: true,
+      file: { select: { version: true } },
+    },
+  });
+  const results: ReadyOcrDuplicate[] = [];
+  for (const extract of extracts) {
+    if (extract.version !== extract.file.version) continue;
+    const pages = await loadPages(extract.fileId, extract.version);
+    if (pages.length === 0) continue;
+    results.push({
+      fileId: extract.fileId,
+      version: extract.version,
+      kind: extract.kind,
+      totalPages: extract.totalPages,
+      pages,
+    });
+  }
+  return results;
+}
 
 /** Метаданные сводной записи `file_text_extracts` для текущей версии файла. */
 export interface FileTextExtractMeta {

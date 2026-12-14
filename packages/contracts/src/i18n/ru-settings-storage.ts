@@ -27,7 +27,6 @@ export const portalStorageStrings = {
     age3Months: 'Старше 3 мес.',
     age6Months: 'Старше 6 мес.',
     age12Months: 'Старше 12 мес.',
-    duplicatesOnly: 'Дубликаты',
     resetFilters: 'Сбросить фильтры',
     showCharts: 'Показать графики',
     hideCharts: 'Скрыть графики',
@@ -44,6 +43,8 @@ export const portalStorageStrings = {
     siloTitle: 'Файлы SILO',
     siloVersions: 'версии',
     siloDerivatives: 'превью и копии',
+    siloSaved: 'сэкономлено',
+    siloLogical: 'без дедупликации',
     dbTitle: 'База данных',
     dbBreakdownHint: 'Подробная разбивка в разделе «Уборка»',
     trashTitle: 'Корзина и уборка',
@@ -105,7 +106,9 @@ export const portalStorageStrings = {
   columns: {
     file: 'Файл',
     owner: 'Сотрудник',
+    owners: 'Сотрудники',
     source: 'Источник',
+    whereUsed: 'Где используется',
     category: 'Тип',
     size: 'Размер',
     versions: 'Версии',
@@ -127,11 +130,15 @@ export const portalStorageStrings = {
   badges: {
     officialLocked: 'Официальный документ',
     officialLockedHint: 'Файлы зарегистрированных писем защищены от удаления',
-    duplicateCandidate: 'Возможный дубль',
+    placesWord: ['место', 'места', 'мест'] as const,
+    trashHeldByActive: 'Есть активные копии',
+    trashHeldByActiveHint:
+      'Этот файл всё ещё используется в активных разделах — очистка корзины не освободит диск',
     daysLeftSuffix: 'дн.',
   },
   actions: {
     moveToTrash: 'В корзину',
+    moveAllToTrash: 'Удалить все копии',
     restore: 'Восстановить',
     purgeForever: 'Удалить навсегда',
     showAllFiles: 'Все файлы сотрудника',
@@ -139,6 +146,7 @@ export const portalStorageStrings = {
     notifyUser: 'Уведомить сотрудника',
     fileDetails: 'Сведения о файле',
     freedEstimate: 'освободится',
+    freedUpTo: 'до',
     selectedPrefix: 'Выбрано',
     runCleanup: 'Очистить',
     scanSilo: 'Проверить хранилище',
@@ -166,7 +174,8 @@ export const portalStorageStrings = {
   dialogs: {
     trashTitle: 'Переместить в корзину?',
     trashDesc:
-      'Выбранные файлы будут скрыты из чатов (на их месте останется аккуратная заглушка) и попадут в корзину на 30 дней. Их можно восстановить или удалить навсегда в любой момент.',
+      'Выбранные файлы будут скрыты из всех мест использования (на их месте останется аккуратная заглушка) и попадут в корзину на 30 дней. Их можно восстановить или удалить навсегда в любой момент.',
+    trashPlacesWarning: 'Будут затронуты все привязки выбранных файлов',
     purgeTitle: 'Удалить файлы навсегда?',
     purgeDesc:
       'Файлы, их версии и превью будут физически удалены с диска сервера. Отменить это действие нельзя.',
@@ -184,6 +193,32 @@ export const portalStorageStrings = {
     detailsTitle: 'Сведения о файле',
     detailsPrivacyNote:
       'Просмотр и скачивание содержимого отключены для защиты приватности личной переписки.',
+    sharedDedupNote:
+      'Если файл используется в других чатах, задачах или письмах, место на диске освободится только после удаления последней копии.',
+    detailsFirstLoaded: 'Первая загрузка',
+    detailsPlacesTitle: 'Где используется',
+    detailsUsageNameCol: 'Имя файла',
+    detailsUsagePlaceCol: 'Место',
+    detailsUsageLoading: 'Загружаем список привязок…',
+    detailsUsageEmpty: 'Активных привязок не найдено',
+    siloStatsTitle: 'Хранилище файлов SILO',
+    siloStatsSubtitle:
+      'Фактический объём на диске и экономия за счёт хранения одинаковых файлов в одном экземпляре',
+    siloPhysicalLabel: 'Занято на диске',
+    siloLogicalLabel: 'Без дедупликации',
+    siloSavedLabel: 'Сэкономлено',
+    siloUniqueFiles: 'уникальных файлов',
+    siloTotalRefs: 'всего привязок',
+    siloBreakdownTitle: 'Состав хранилища',
+    siloBreakdownOriginals: 'Активные файлы',
+    siloBreakdownVersions: 'Промежуточные версии ONLYOFFICE',
+    siloBreakdownDerivatives: 'Превью и PDF-копии',
+    siloBreakdownTrash: 'Корзина (30 дней)',
+    siloTopSavedTitle: 'Наибольшая экономия от дедупликации',
+    siloTopSavedEmpty:
+      'Повторяющихся файлов пока нет — когда один и тот же файл загрузят в несколько мест, экономия появится здесь',
+    siloTopSavedOnDisk: 'на диске',
+    siloTopSavedEconomy: 'экономия',
   },
   empty: {
     files: 'Файлов по выбранным фильтрам нет',

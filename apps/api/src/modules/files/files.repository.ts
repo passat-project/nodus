@@ -9,6 +9,8 @@ export interface FileObjectRow {
   ownerId: string;
   bucket: string;
   key: string;
+  /** Ссылка на физический CAS-блоб (#1504); null для legacy-файлов. */
+  blobId: string | null;
   version: number;
   name: string;
   mime: string;
@@ -39,6 +41,8 @@ export interface FileVersionRow {
   fileObjectId: string;
   version: number;
   key: string;
+  /** Ссылка на физический CAS-блоб версии (#1504); null для legacy-версий. */
+  blobId: string | null;
   size: number;
   mime: string;
   sourceKey: string | null;
@@ -58,26 +62,35 @@ const FILE_META_CACHE_MAX = 2_000;
 @Injectable()
 export class FilesRepository {
   private readonly metaCache = new Map<string, { row: FileObjectRow; expiresAt: number }>();
+  /** Монотонная эпоха инвалидации — защищает `metaCache` от гонки `inFlight` findById (#1504). */
+  private metaCacheEpoch = 0;
 
   constructor(private readonly prisma: PrismaService) {}
 
-  /** FileObject + FileVersion v1 одной транзакции (после успешного put). */
-  async createWithVersion(row: {
-    id: string;
-    ownerId: string;
-    bucket: string;
-    key: string;
-    name: string;
-    mime: string;
-    size: number;
-    derivedFrom?: string | null;
-  }): Promise<FileObjectRow> {
-    const created = await this.prisma.fileObject.create({
+  /** FileObject + FileVersion v1 в одной транзакции (совместимо с внешней tx CAS #1504). */
+  async createWithVersion(
+    row: {
+      id: string;
+      ownerId: string;
+      bucket: string;
+      key: string;
+      blobId?: string | null;
+      name: string;
+      mime: string;
+      size: number;
+      derivedFrom?: string | null;
+    },
+    tx?: TransactionClient,
+  ): Promise<FileObjectRow> {
+    const db = tx ?? this.prisma;
+    const blobId = row.blobId ?? null;
+    const created = await db.fileObject.create({
       data: {
         id: row.id,
         ownerId: row.ownerId,
         bucket: row.bucket,
         key: row.key,
+        blobId,
         version: 1,
         name: row.name,
         mime: row.mime,
@@ -88,6 +101,7 @@ export class FilesRepository {
           create: {
             version: 1,
             key: row.key,
+            blobId,
             size: row.size,
             mime: row.mime,
           },
@@ -97,26 +111,36 @@ export class FilesRepository {
     return created;
   }
 
+  /** Возвращает SHA-256 контентного блоба для раннего дедупа PDF/OCR (#1504). */
+  async findBlobSha256(
+    blobId: string | null | undefined,
+    tx?: TransactionClient,
+  ): Promise<string | null> {
+    if (!blobId) return null;
+    const blob = await (tx ?? this.prisma).fileBlob.findUnique({
+      where: { id: blobId },
+      select: { sha256: true },
+    });
+    return blob?.sha256 ?? null;
+  }
+
   async findById(id: string): Promise<FileObjectRow | null> {
     const cached = this.metaCache.get(id);
     if (cached) {
       if (cached.expiresAt > Date.now()) {
-        // Обновляем порядок LRU при попадании.
         this.metaCache.delete(id);
         this.metaCache.set(id, cached);
         return cached.row;
       }
       this.metaCache.delete(id);
     }
+    const epoch = this.metaCacheEpoch;
     const row = await this.prisma.fileObject.findFirst({ where: { id, deletedAt: null } });
-    // Кэшируем только проверенные (`clean`) файлы либо неизменяемые серверные
-    // WebP-дериваты (аватарки/миниатюры с `derivedFrom !== null` и не `infected`):
-    // непроверенные (`pending`) оригиналы всегда читаются напрямую из БД, чтобы
-    // карантин (`infected`) или удаление срабатывали без 60-секундной задержки (#1431).
+    // Кэшируем только проверенные (`clean`) или неизменяемые серверные WebP-дериваты (#1431).
     const cacheable =
       row !== null &&
       (row.scanStatus === 'clean' || (row.scanStatus !== 'infected' && row.derivedFrom !== null));
-    if (cacheable) {
+    if (cacheable && this.metaCacheEpoch === epoch) {
       if (this.metaCache.size >= FILE_META_CACHE_MAX) {
         const oldest = this.metaCache.keys().next().value;
         if (oldest !== undefined) this.metaCache.delete(oldest);
@@ -128,6 +152,7 @@ export class FilesRepository {
 
   /** Сбрасывает кэш метаданных указанных файлов (после смены версии, карантина или удаления). */
   invalidateMetaCache(ids: readonly string[]): void {
+    this.metaCacheEpoch += 1;
     for (const id of ids) this.metaCache.delete(id);
   }
 
@@ -180,9 +205,9 @@ export class FilesRepository {
   }
 
   /**
-   * Сохранение новой версии из колбэка ONLYOFFICE (#138): строка версии +
-   * перевод указателя file_objects (key/size/version) одной транзакцией —
-   * вызывающий сервис добавляет в неё событие outbox (I9).
+   * Сохранение новой версии из колбэка ONLYOFFICE (#138, #1504): строка версии +
+   * перевод указателя file_objects (key/blobId/size/version) одной транзакцией.
+   * ВАЖНО (фикс F3): сброс `metaCache` вызывающий сервис выполняет СТРОГО ПОСЛЕ COMMIT.
    */
   async saveVersion(
     tx: TransactionClient,
@@ -190,17 +215,20 @@ export class FilesRepository {
       fileObjectId: string;
       version: number;
       key: string;
+      blobId?: string | null;
       size: number;
       mime: string;
       sourceKey: string;
       sourceLastsave: bigint | null;
     },
   ): Promise<FileVersionRow> {
+    const blobId = input.blobId ?? null;
     const row = await tx.fileVersion.create({
       data: {
         fileObjectId: input.fileObjectId,
         version: input.version,
         key: input.key,
+        blobId,
         size: input.size,
         mime: input.mime,
         sourceKey: input.sourceKey,
@@ -209,9 +237,8 @@ export class FilesRepository {
     });
     await tx.fileObject.update({
       where: { id: input.fileObjectId },
-      data: { key: input.key, size: input.size, version: input.version },
+      data: { key: input.key, blobId, size: input.size, version: input.version },
     });
-    this.metaCache.delete(input.fileObjectId);
     return row;
   }
 
@@ -272,51 +299,5 @@ export class FilesRepository {
       create: { fileId: input.fileId, ...data },
       update: data,
     });
-  }
-
-  /** Строки (с ключами всех версий) для удаления объектов из хранилища.
-   * #156: вместе с оригиналом сносятся его дериваты (derivedFrom — превью
-   * #150) и объекты производных конвейера #139 — сирот в SILO не остаётся. */
-  async findForRemoval(fileIds: string[]): Promise<{ keys: string[]; ids: string[] }> {
-    if (fileIds.length === 0) return { keys: [], ids: [] };
-    const objects = await this.prisma.fileObject.findMany({
-      where: { id: { in: fileIds } },
-      select: { id: true, key: true, versions: { select: { key: true } } },
-    });
-    const ids = objects.map((object) => object.id);
-    const [derivatives, derived] = await Promise.all([
-      this.prisma.fileDerivative.findMany({
-        where: { fileObjectId: { in: ids }, key: { not: null } },
-        select: { key: true },
-      }),
-      this.prisma.fileObject.findMany({
-        where: { derivedFrom: { in: ids } },
-        select: { id: true, key: true },
-      }),
-    ]);
-    const keys = new Set<string>();
-    for (const object of objects) {
-      keys.add(object.key);
-      for (const version of object.versions) keys.add(version.key);
-    }
-    for (const row of derivatives) if (row.key) keys.add(row.key);
-    // Дериваты-FileObject (#150) сносятся вместе со СВОИМИ версиями.
-    for (const object of derived) {
-      keys.add(object.key);
-    }
-    const derivedVersions = derived.length
-      ? await this.prisma.fileVersion.findMany({
-          where: { fileObjectId: { in: derived.map((object) => object.id) } },
-          select: { key: true },
-        })
-      : [];
-    for (const version of derivedVersions) keys.add(version.key);
-    return { keys: [...keys], ids: [...ids, ...derived.map((object) => object.id)] };
-  }
-
-  async deleteMany(ids: string[]): Promise<void> {
-    if (ids.length === 0) return;
-    await this.prisma.fileObject.deleteMany({ where: { id: { in: ids } } });
-    this.invalidateMetaCache(ids);
   }
 }

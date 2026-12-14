@@ -10,6 +10,7 @@ const FILE = {
   ownerId: 'u1',
   bucket: 'b',
   key: 'k',
+  blobId: null,
   version: 1,
   name: 'doc.pdf',
   mime: 'application/pdf',
