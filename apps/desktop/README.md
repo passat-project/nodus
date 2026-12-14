@@ -40,7 +40,8 @@ apps/desktop/
         ├── fade.rs         # угасание: пауза 1 с после первого ввода → ~3 с (#998)
         ├── activity.rs     # детектор ввода (клик/клавиша/колёсико мыши, БЕЗ движения курсора, #1460)
         ├── system_presence.rs # активность всего ПК (5 мин) и блокировка экрана (Win+L / RDP) для статуса присутствия (#1316)
-        ├── badge.rs        # пиксельный рендер счётчика (только панель задач)
+        ├── badge.rs        # пиксельный рендер бейджа (молния/красный, панель задач + компактный трей, кэш в ShellState, #1425)
+        ├── taskbar_watch.rs # перехват TaskbarCreated (перезапуск explorer.exe) для восстановления оверлея панели задач (#1425)
         ├── tray_menu.rs    # трей: открыть/автозапуск/обновления/смена сервера
         ├── deep_link.rs    # nodus://: chat/<id>, open?url=… (холодный старт, второй инстанс)
         └── updates.rs      # пассивный updater с сервера портала (minisign, #263)
@@ -239,6 +240,24 @@ tao 0.37.1 `WM_DISPLAYCHANGE` не пробрасывает — поэтому �
   `ease-out-cubic`, `SWP_NOSIZE`) выполняет `popup_animator.rs` пакетом `BeginDeferWindowPos` /
   `EndDeferWindowPos` с тактированием `DwmFlush` (мин. шаг 6 мс). При `hover` или `replying`
   на любом попапе сдвиг откладывается до ухода курсора/закрытия ответа.
+- Бейдж панели задач и системного трея (#1425): `setUnreadBadge(count, priority)` →
+  `set_unread_badge` (схема `desktopUnreadBadgeSchema`: `priority: 'urgent' | 'important'`,
+  передаётся двумя аргументами ради обратной совместимости со старыми оболочками).
+  Агрегирует `UnreadBuckets` всех модулей (`useUnreadTitle`: Мессенджер, Задачи,
+  Корреспонденция, Проекты, Календарь); показывает только 2 старших уровня —
+  молнию (`urgent`, фирменный `--primary`) и красный счётчик (`important`), серые (`normal`)
+  и тихие (`quiet`) события бейдж не зажигают. В `badge.rs` состояние кэшируется в
+  `ShellState.inner.badge` и переприменяется на `show_main`, `Focused(true)`, выходе из
+  минимизации, `shell_ready` и системном сообщении `TaskbarCreated` (`taskbar_watch.rs`
+  через `SetWindowSubclass`). В трее рисуется компактный индикатор в правом-нижнем углу
+  (~половина высоты иконки) с тонкой отсечкой; визуальная проверка — `cargo test --lib`
+  пишет `target/badge-preview/preview-sheet.png`.
+- Шапка экрана подключения и синхронизация темы (#1505): `src/shell/shell-panel.tsx`
+  использует те же SVG-иконки `lucide-react` и монохромный `LogoIcon`, что основная шапка
+  портала; переключатель темы `Moon`/`Sun` работает на экране подключения и на экране входа
+  (`LoginPage`) с двусторонней синхронизацией через `set_ui_theme` / `get_ui_theme`
+  (`allow-get-ui-theme`). На офлайн-карточке фоновый авто-повтор отображается спокойной
+  строкой статуса, не дёргая кнопки «Повторить» и «Сменить сервер».
 - Адрес портала по умолчанию и смена сервера (#1503): `desktop-release.yml` пробрасывает
   `NODUS_PORTAL_URL` из `vars.NODUS_PORTAL_URL` окружения `desktop-signing`. `portal_config.rs`
   хранит `portal.json` в формате `{ address, manual?, pendingChange? }`: ручной выбор

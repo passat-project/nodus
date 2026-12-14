@@ -13,6 +13,8 @@ export const desktopStrings = {
   connectedTo: 'Подключено к серверу',
   offlineTitle: 'Нет связи с сервером',
   offlineHint: 'Проверьте подключение к сети и доступность портала.',
+  offlineCheckingStatus: 'Проверяем связь с сервером…',
+  offlineAutoRetryHint: 'Связь проверится автоматически',
   retry: 'Повторить',
   changeServer: 'Сменить сервер',
   defaultServer: 'Сервер по умолчанию',

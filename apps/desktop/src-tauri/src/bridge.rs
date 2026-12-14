@@ -38,13 +38,14 @@ pub fn initialization_script(shell_version: &str) -> String {
     platform: 'windows',
     showPopup: function (p) {{ return invoke('notify_popup', {{ payload: p }}); }},
     logPopupDecision: function (p) {{ return invoke('log_popup_diagnostic', {{ payload: p }}); }},
-    setUnreadBadge: function (count) {{ return invoke('set_unread_badge', {{ count: count }}); }},
+    setUnreadBadge: function (count, priority) {{ return invoke('set_unread_badge', {{ count: count, priority: priority === undefined ? null : priority }}); }},
     flashTaskbar: function (critical) {{ return invoke('flash_taskbar', {{ critical: !!critical }}); }},
     openExternal: function (url) {{ return invoke('open_external', {{ url: url }}); }},
     openUncPath: function (path, servers) {{ return invoke('open_unc_path', {{ path: path, servers: servers }}); }},
     revealUncPath: function (path, servers) {{ return invoke('reveal_unc_path', {{ path: path, servers: servers }}); }},
     dismissPopups: function (conversationId, upToSeq) {{ return invoke('dismiss_popups', {{ conversationId: conversationId, upToSeq: upToSeq }}); }},
     setUiTheme: function (theme) {{ return invoke('set_ui_theme', {{ theme: theme }}); }},
+    getUiTheme: function () {{ return invoke('get_ui_theme'); }},
     getShellInfo: function () {{ return invoke('get_shell_info'); }},
     getUpdateState: function () {{ return invoke('get_update_state'); }},
     applyUpdate: function () {{ return invoke('apply_update'); }},
@@ -92,6 +93,7 @@ pub fn grant_portal_capability(app: &AppHandle, root: &str) -> tauri::Result<()>
         .permission("allow-reveal-unc-path")
         .permission("allow-dismiss-popups")
         .permission("allow-set-ui-theme")
+        .permission("allow-get-ui-theme")
         .permission("allow-get-shell-info")
         .permission("allow-get-update-state")
         .permission("allow-apply-update")
@@ -399,9 +401,18 @@ pub fn set_popup_avoid_rect(app: AppHandle, rect: Option<PopupAvoidRect>) -> Res
     Ok(())
 }
 
+/// Задать бейдж непрочитанных на панели задач и в системном трее (#1425):
+/// `count` = None/0 снимает бейдж; `priority` — `"urgent"` (молния) или
+/// `"important"` (красный счётчик; отсутствие для обратной совместимости = `"important"`).
 #[tauri::command]
-pub fn set_unread_badge(app: AppHandle, count: Option<u32>) {
-    badge::apply(&app, count);
+pub fn set_unread_badge(
+    app: AppHandle,
+    count: Option<u32>,
+    priority: Option<String>,
+) -> Result<(), String> {
+    let state = badge::parse_badge(count, priority.as_deref()).map_err(str::to_string)?;
+    badge::apply(&app, state);
+    Ok(())
 }
 
 /// Тема UI портала ('light'|'dark') для попапов: мини-UI попапа не знает о
@@ -443,6 +454,13 @@ pub fn set_ui_theme(app: AppHandle, theme: String) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Прочитать тему UI, ранее заданную в оболочке (экран подключения ↔ портал, #1505).
+/// Возвращает `None`, если пользователь ещё не задавал тему в этом процессе.
+#[tauri::command]
+pub fn get_ui_theme() -> Option<String> {
+    UI_THEME.lock().unwrap().clone()
 }
 
 /// Погасить попапы источника: портал зовёт при открытии беседы ИЛИ письма
@@ -602,6 +620,8 @@ pub fn shell_ready(app: AppHandle) {
     // Доставляем актуальную системную активность ПК сразу после готовности
     // слушателей портала (в т.ч. после F5), переключая присутствие в режим ПК (#1316).
     crate::system_presence::on_portal_ready(&app);
+    // Переприменяем кэшированный бейдж на случай раннего вызова до готовности кнопки в таскбаре (#1425).
+    badge::reapply(&app);
 }
 
 /// Разбор `nodus://…` и доставка в веб (или очередь до готовности портала):

@@ -21,6 +21,7 @@ mod portal_config;
 mod reanchor;
 mod state;
 mod system_presence;
+mod taskbar_watch;
 mod timer_widget;
 mod tray_menu;
 mod unc_paths;
@@ -132,6 +133,9 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
             create_main_window(&handle)?;
+            // Отслеживание TaskbarCreated (перезапуск explorer.exe) для восстановления
+            // оверлей-бейджа панели задач (#1425).
+            taskbar_watch::install(&handle);
             // Прогресс скачиваний (#1069, #1358): проценты из WebView2 для
             // единой веб-панели «Загрузки» — wry отдаёт только старт/финиш.
             download_progress::install(&handle);
@@ -186,19 +190,32 @@ pub fn run() {
             // считать вкладку видимой и сохранять hasFocus при minimize —
             // портал получает правду от оболочки. Свёрнутое окно = не фокус.
             WindowEvent::Focused(focused) if window.label() == "main" => {
-                emit_shell_focus(
-                    window.app_handle(),
-                    *focused && !window.is_minimized().unwrap_or(false),
-                );
+                let minimized = window.is_minimized().unwrap_or(false);
+                emit_shell_focus(window.app_handle(), *focused && !minimized);
+                // Возврат фокуса после свёрнутости/трея — переприменяем оверлей (#1425).
+                if *focused && !minimized {
+                    badge::reapply(window.app_handle());
+                }
                 // Смена активного приложения: при возврате в Nodus с открытым чатом
                 // попапы плавно поднимаются над компоузером, при уходе — опускаются (#1502).
                 layout::reposition_for_avoid_change(window.app_handle());
             }
             WindowEvent::Resized(_) if window.label() == "main" => {
+                let minimized = window.is_minimized().unwrap_or(false);
+                let restored_from_minimize = {
+                    let state = window.app_handle().state::<ShellState>();
+                    let mut inner = state.inner.lock().expect("shell state");
+                    let was = inner.was_minimized;
+                    inner.was_minimized = minimized;
+                    was && !minimized
+                };
                 emit_shell_focus(
                     window.app_handle(),
-                    window.is_focused().unwrap_or(false) && !window.is_minimized().unwrap_or(false),
+                    window.is_focused().unwrap_or(false) && !minimized,
                 );
+                if restored_from_minimize {
+                    badge::reapply(window.app_handle());
+                }
                 layout::schedule_window_moved_reposition(window.app_handle());
             }
             WindowEvent::Moved(_) if window.label() == "main" => {
@@ -230,6 +247,7 @@ pub fn run() {
             bridge::dismiss_popups,
             bridge::set_popup_avoid_rect,
             bridge::set_ui_theme,
+            bridge::get_ui_theme,
             bridge::get_shell_info,
             bridge::shell_ready,
             bridge::window_minimize,
@@ -385,6 +403,9 @@ pub fn show_main(app: &AppHandle) {
         // случае возвращает только SetFocus в главный webview (#709, focus.rs).
         let _ = win.set_focus();
         focus::focus_main(app);
+        // При скрытии в трей Windows снимает кнопку окна с панели задач вместе с
+        // оверлеем; сразу после show/unminimize восстанавливаем кэшированный бейдж (#1425).
+        badge::reapply(app);
     }
     bridge::push_to_portal(
         app,

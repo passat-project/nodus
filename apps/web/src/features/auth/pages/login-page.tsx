@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { Moon, Sun } from 'lucide-react';
 import { useNavigate } from '@tanstack/react-router';
 import { errorMessages, ErrorCode, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -6,16 +7,19 @@ import { Field, FieldGroup, FieldLabel } from '@nodus/ui/components/field';
 import { Input } from '@nodus/ui/components/input';
 
 import { LogoIcon } from '../../../app/shell/logo-icon.js';
+import { ShellPanel } from '../../../app/shell/shell-panel.js';
+import { useShellStore } from '../../../app/shell/shell-store.js';
 import { ApiError } from '../../../shared/api-client.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
-import { ShellPanel } from '../../../app/shell/shell-panel.js';
 
 /** Страница входа в теме «Инструмент»: плоский фон, панель-нода (M3, issue #4).
  *  В оболочке — строка панели окна сверху (#1038): страница живёт вне каркаса
  *  AppShell, без панели окно оставалось бы без кнопок и drag-зоны. */
 export function LoginPage() {
   const login = useAuthStore((s) => s.login);
+  const theme = useShellStore((s) => s.theme);
+  const toggleTheme = useShellStore((s) => s.toggleTheme);
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -40,7 +44,21 @@ export function LoginPage() {
   return (
     <div className="flex min-h-screen flex-col bg-background">
       {isDesktopShell() ? <ShellPanel /> : null}
-      <main className="flex flex-1 items-center justify-center p-4">
+      <main className="relative flex flex-1 items-center justify-center p-4">
+        {/* Переключатель темы 1-в-1 с GlobalUtilities и экраном подключения оболочки (#1505). */}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          onClick={toggleTheme}
+          aria-label={theme === 'dark' ? ui.topbar.themeToLight : ui.topbar.themeToDark}
+          title={theme === 'dark' ? ui.topbar.themeToLight : ui.topbar.themeToDark}
+          className="absolute top-4 right-4 text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <span key={theme} className="flex animate-in duration-300 fade-in zoom-in-95">
+            {theme === 'dark' ? <Moon /> : <Sun />}
+          </span>
+        </Button>
         <form onSubmit={(e) => void onSubmit(e)} className="node-panel w-full max-w-sm p-8">
           <div className="flex flex-col items-center gap-2">
             <LogoIcon className="size-12 text-foreground" />

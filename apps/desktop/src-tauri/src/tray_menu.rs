@@ -145,5 +145,6 @@ pub fn mark_update_ready(app: &AppHandle) {
             log::warn!("подпись пункта обновления трея не изменена: {e}");
         }
     }
-    set_tray_tooltip(app, &format!("Nodus — {version} доступна"));
+    // Пересобираем тултип и иконку трея через badge::reapply, чтобы не затереть активный бейдж (#1425).
+    crate::badge::reapply(app);
 }

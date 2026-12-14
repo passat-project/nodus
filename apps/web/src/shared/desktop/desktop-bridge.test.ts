@@ -5,6 +5,7 @@ import {
   bindDesktopShellEvents,
   desktopApplyUpdate,
   desktopDismissPopups,
+  desktopGetUiTheme,
   desktopLogPopupDecision,
   desktopOpenUncPath,
   desktopPathCommandsAvailable,
@@ -48,6 +49,7 @@ function installBridge() {
     revealUncPath: vi.fn(async () => undefined),
     dismissPopups: vi.fn(async () => undefined),
     setUiTheme: vi.fn(async () => undefined),
+    getUiTheme: vi.fn(async (): Promise<unknown> => null),
     getShellInfo: vi.fn(async () => ({ version: '1.0.0', platform: 'windows' })),
     getUpdateState: vi.fn(async (): Promise<{ status: string; version: string | null }> => ({
       status: 'idle',
@@ -139,12 +141,32 @@ describe('команды на границе', () => {
     ).not.toThrow();
   });
 
-  it('бейдж передаёт счётчик и null-сброс', async () => {
+  it('бейдж передаёт счётчик с приоритетом и null-сброс (#1425)', async () => {
     const { bridge } = installBridge();
-    await desktopSetUnreadBadge(7);
+    await desktopSetUnreadBadge({ count: 7, priority: 'important' });
+    await desktopSetUnreadBadge({ count: 2, priority: 'urgent' });
+    await desktopSetUnreadBadge(3);
+    await desktopSetUnreadBadge(0);
     await desktopSetUnreadBadge(null);
-    expect(bridge.setUnreadBadge).toHaveBeenNthCalledWith(1, 7);
-    expect(bridge.setUnreadBadge).toHaveBeenNthCalledWith(2, null);
+    expect(bridge.setUnreadBadge).toHaveBeenNthCalledWith(1, 7, 'important');
+    expect(bridge.setUnreadBadge).toHaveBeenNthCalledWith(2, 2, 'urgent');
+    expect(bridge.setUnreadBadge).toHaveBeenNthCalledWith(3, 3, 'important');
+    expect(bridge.setUnreadBadge).toHaveBeenNthCalledWith(4, null, null);
+    expect(bridge.setUnreadBadge).toHaveBeenNthCalledWith(5, null, null);
+  });
+
+  it('getUiTheme валидирует тему и безопасно пропускает старые оболочки (#1505)', async () => {
+    const { bridge } = installBridge();
+    bridge.getUiTheme.mockResolvedValue('dark');
+    expect(await desktopGetUiTheme()).toBe('dark');
+    bridge.getUiTheme.mockResolvedValue('light');
+    expect(await desktopGetUiTheme()).toBe('light');
+    bridge.getUiTheme.mockResolvedValue('weird');
+    expect(await desktopGetUiTheme()).toBeNull();
+
+    const raw = window.nodusDesktop as unknown as Record<string, unknown>;
+    delete raw.getUiTheme;
+    expect(await desktopGetUiTheme()).toBeNull();
   });
 
   it('dismissPopups передаёт беседу (открыл чат — его попапы гаснут)', async () => {

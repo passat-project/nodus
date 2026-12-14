@@ -9,6 +9,8 @@
     "allow-submit-portal-address",
     "allow-retry-connection",
     "allow-change-server",
-    "allow-run-updater"
+    "allow-run-updater",
+    "allow-set-ui-theme",
+    "allow-get-ui-theme"
   ]
 }

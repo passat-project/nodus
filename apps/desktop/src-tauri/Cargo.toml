@@ -65,10 +65,13 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # с обязательным квотированием пути и самопочинкой без багов `auto-launch` (#1493).
 # `Win32_System_Recovery` — `RegisterApplicationRestart` / `UnregisterApplicationRestart`
 # для быстрого возврата после перезагрузки Windows (#1493).
+# `Win32_UI_Shell` — `SetWindowSubclass` для перехвата `TaskbarCreated` и
+# восстановления оверлея панели задач после перезапуска `explorer.exe` (#1425).
 windows = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_Shell",
   "Win32_Graphics_Dwm",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_System_SystemInformation",

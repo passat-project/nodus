@@ -52,6 +52,10 @@ export const shellApi = {
   /** Перетаскивание за пустое место панели (pointerdown левой кнопкой). */
   windowStartDragging: () => invoke<void>('window_start_dragging'),
   windowIsMaximized: () => invoke<boolean>('window_is_maximized'),
+
+  /** Синхронизация светлой/тёмной темы между экраном подключения, попапами и порталом (#1505). */
+  setUiTheme: (theme: 'light' | 'dark') => invoke<void>('set_ui_theme', { theme }),
+  getUiTheme: () => invoke<'light' | 'dark' | null>('get_ui_theme'),
 };
 
 /** Данные попапа (pull из Rust после загрузки окна; автозакрытия нет —

@@ -50,6 +50,11 @@ description = "Тема UI портала для попапов (светлая/
 commands.allow = ["set_ui_theme"]
 
 [[permission]]
+identifier = "allow-get-ui-theme"
+description = "Прочитать сохранённую тему UI оболочки для бесшовного перехода с экрана подключения на портал (#1505)."
+commands.allow = ["get_ui_theme"]
+
+[[permission]]
 identifier = "allow-get-shell-info"
 description = "Версия и платформа оболочки (диагностика, поддержка)."
 commands.allow = ["get_shell_info"]
