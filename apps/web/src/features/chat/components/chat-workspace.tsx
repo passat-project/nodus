@@ -100,8 +100,9 @@ export function ChatWorkspace({
     panel.toggle();
   }
 
+  // Обёртка relative shrink-0 удерживает оверлей VoiceMiniPlayer строго под баром без сдвига ленты (#1519).
   const bar = (
-    <>
+    <div className="relative shrink-0">
       <ConversationBar
         conversation={conversation}
         panelOpen={panel.open}
@@ -112,7 +113,7 @@ export function ChatWorkspace({
         onBackToList={onBackToList}
       />
       <VoiceMiniPlayer />
-    </>
+    </div>
   );
 
   return (
@@ -139,7 +140,7 @@ export function ChatWorkspace({
         // оно выезжает от САМОГО ВЕРХА и перекрывает бар беседы (Telegram).
         <div className="relative flex h-full min-w-0 flex-1 flex-col overflow-hidden">
           {bar}
-          <div className="flex min-h-0 flex-1">
+          <div className="relative z-0 flex min-h-0 flex-1">
             {notes ? (
               <NotesPane conversationId={conversation.id} />
             ) : (

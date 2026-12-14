@@ -183,7 +183,7 @@ export function ChannelView({
               (вердикт владельца 15.09.2026). */}
           <div className="flex h-full min-w-0 flex-1 flex-col">
             {header}
-            <div className="min-h-0 min-w-0 flex-1">
+            <div className="relative z-0 min-h-0 min-w-0 flex-1">
               <ThreadFeed
                 conversationId={conversationId}
                 onOpenThread={onOpenThread}
