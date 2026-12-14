@@ -8,6 +8,7 @@ import { ui, type CreateMeetingBody } from '@nodus/contracts';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { registerCardBridge } from '../../../shared/lib/card-bridge.js';
+import { useUiPrefsStore } from '../../../shared/preferences/ui-prefs-store.js';
 import {
   currentAuthUser,
   demoUserListItems,
@@ -72,6 +73,7 @@ beforeAll(() => {
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   useAuthStore.setState({ user: me });
+  useUiPrefsStore.setState({ personal: {}, company: {}, localRevision: 0 });
   search = { date: day };
   vi.clearAllMocks();
 });
@@ -79,6 +81,7 @@ afterEach(() => {
   cleanup();
   client.clear();
   localStorage.clear();
+  useUiPrefsStore.setState({ personal: {}, company: {}, localRevision: 0 });
   server.resetHandlers();
 });
 afterAll(() => {
@@ -280,4 +283,32 @@ it('переключает месяц вместе с записями, не м�
   expect(screen.getByText('Май 2032')).toBeTruthy();
   expect(screen.getByText('Майский совет')).toBeTruthy();
   expect(screen.queryByText(body.title)).toBeNull();
+});
+
+it('запоминает выбранный в тулбаре режим календаря, а переход в день по клику на число его не перезаписывает (#1520)', async () => {
+  const bar = mount();
+  await screen.findByText(body.title);
+  // По умолчанию открыта неделя (7 колонок).
+  expect(document.querySelectorAll('[data-meeting-track]')).toHaveLength(7);
+
+  // Выбираем «Месяц» в выпадающем списке тулбара.
+  fireEvent.click(bar.getByRole('combobox', { name: t.viewLabel }));
+  fireEvent.click(await screen.findByRole('option', { name: t.views.month }));
+  expect(useUiPrefsStore.getState().personal.calendarView).toBe('month');
+  expect(lastSearch().view).toBeUndefined();
+
+  // Повторный вход без `?view=` открывает сохранённый «Месяц».
+  cleanup();
+  search = { date: day };
+  mount();
+  await screen.findByText(body.title);
+  expect(document.querySelector('[data-month-day="2032-03-15"]')).toBeTruthy();
+
+  // Клик по числу дня переводит в `?view=day`, но не затирает сохранённый «Месяц».
+  const dayButton = document
+    .querySelector('[data-month-day="2032-03-15"]')!
+    .querySelectorAll('button')[2]!;
+  fireEvent.click(dayButton);
+  expect(lastSearch()).toMatchObject({ date: '2032-03-15', view: 'day' });
+  expect(useUiPrefsStore.getState().personal.calendarView).toBe('month');
 });

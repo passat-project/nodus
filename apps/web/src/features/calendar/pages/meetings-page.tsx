@@ -7,6 +7,7 @@ import { useModuleEnabled } from '../../../shared/api/module-available.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
+import { useUiPrefsStore } from '../../../shared/preferences/ui-prefs-store.js';
 import { useElementWidth } from '../../../shared/ui/use-element-width.js';
 import { useListToolbar } from '../../../shared/views/use-list-toolbar.js';
 import { warmMeetingNeighbors } from '../api/calendar-prefetch.js';
@@ -68,8 +69,10 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
   const layers = calendarLayers(toolbar.filters);
   const query = useDebouncedValue(toolbar.query.trim(), 230, { immediateWhenEmpty: true });
   const navigate = useNavigate();
+  const preferredView = useUiPrefsStore((s) => s.personal.calendarView) ?? 'week';
+  const setCalendarView = useUiPrefsStore((s) => s.setCalendarView);
   const target = isValidIsoDay(search.date) ? search.date : today;
-  const targetView = MEETING_VIEWS.find((v) => v === search.view) ?? 'week';
+  const targetView = MEETING_VIEWS.find((v) => v === search.view) ?? preferredView;
   const { dates, range } = useMemo(() => meetingDates(targetView, target), [target, targetView]);
   const meetings = useMeetings({
     ...range,
@@ -126,14 +129,18 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
         colleague?.id,
       ),
   );
-  const go = (date: string, mode: MeetingView = targetView) => {
+  const go = (
+    date: string,
+    mode: MeetingView = targetView,
+    savedView: MeetingView = preferredView,
+  ) => {
     void navigate({
       to: '/calendar',
       replace: true,
       search: (prev) => ({
         ...prev,
         date: date === today ? undefined : date,
-        view: mode === 'week' ? undefined : mode,
+        view: mode === savedView ? undefined : mode,
       }),
     });
   };
@@ -144,6 +151,11 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
     colleague,
     selectColleague,
     navigate: go,
+    selectView: (mode) => {
+      // Явный выбор режима в тулбаре запоминается для следующих открытий (#1520).
+      setCalendarView(mode);
+      go(target, mode, mode);
+    },
     shift: (dir) => go(shiftMeetingPeriod(targetView, target, dir)),
     create: (date, interval) => setDraft(interval ?? initialInterval(date)),
   };

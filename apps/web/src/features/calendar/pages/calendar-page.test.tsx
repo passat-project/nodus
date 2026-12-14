@@ -25,10 +25,14 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mockNavigate,
 }));
 
-vi.mock('../../../shared/auth-store.js', () => ({
-  useAuthStore: (sel: (s: { user: { id: string; displayName: string } }) => unknown) =>
-    sel({ user: { id: MOCK_ACTOR_ID, displayName: 'Админ Админович' } }),
-}));
+vi.mock('../../../shared/auth-store.js', () => {
+  const state = { user: { id: MOCK_ACTOR_ID, displayName: 'Админ Админович' } };
+  const useAuthStore = Object.assign((sel: (s: typeof state) => unknown) => sel(state), {
+    getState: () => state,
+    subscribe: () => () => undefined,
+  });
+  return { useAuthStore };
+});
 
 vi.mock('../../../shared/lib/use-mobile.js', () => ({
   useIsMobile: () => false,

@@ -124,7 +124,11 @@ export function CalendarToolbar({
       </Button>
       <Select
         value={calendar.view}
-        onValueChange={(v) => calendar.navigate(calendar.anchor, v as MeetingView)}
+        onValueChange={(v) =>
+          calendar.selectView
+            ? calendar.selectView(v as MeetingView)
+            : calendar.navigate(calendar.anchor, v as MeetingView)
+        }
       >
         <SelectTrigger
           className="h-8 w-auto shrink-0 @min-[1020px]/bar:w-28"
