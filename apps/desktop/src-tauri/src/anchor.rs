@@ -83,7 +83,8 @@ pub(crate) fn resolve_anchor(app: &AppHandle) -> Option<Anchor> {
 pub(crate) fn initial_position(app: &AppHandle) -> Option<(f64, f64)> {
     let anchor = resolve_anchor(app)?;
     let x = anchor.right();
-    let y = anchor.bottom() - anchor.px(POPUP_H);
+    let bottom = crate::layout::initial_bottom(app, &anchor);
+    let y = bottom - anchor.px(POPUP_H);
     Some((f64::from(x) / anchor.scale, f64::from(y) / anchor.scale))
 }
 

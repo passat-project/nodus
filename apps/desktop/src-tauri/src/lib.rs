@@ -13,6 +13,7 @@ mod fade;
 mod fade_policy;
 mod focus;
 mod layout;
+mod popup_animator;
 mod popup_stack;
 mod popups;
 mod portal;
@@ -170,6 +171,8 @@ pub fn run() {
                     "shell-visibility",
                     &serde_json::json!({ "visible": false }),
                 );
+                // Главное окно ушло в трей — попапы мягко возвращаются к низу экрана (#1502).
+                layout::reposition_for_avoid_change(window.app_handle());
             }
             // Плашка таймера (#1049): метка `popup-*`, но не личный стек —
             // своя уборка раньше общей ветки попапов.
@@ -187,12 +190,19 @@ pub fn run() {
                     window.app_handle(),
                     *focused && !window.is_minimized().unwrap_or(false),
                 );
+                // Смена активного приложения: при возврате в Nodus с открытым чатом
+                // попапы плавно поднимаются над компоузером, при уходе — опускаются (#1502).
+                layout::reposition_for_avoid_change(window.app_handle());
             }
             WindowEvent::Resized(_) if window.label() == "main" => {
                 emit_shell_focus(
                     window.app_handle(),
                     window.is_focused().unwrap_or(false) && !window.is_minimized().unwrap_or(false),
                 );
+                layout::schedule_window_moved_reposition(window.app_handle());
+            }
+            WindowEvent::Moved(_) if window.label() == "main" => {
+                layout::schedule_window_moved_reposition(window.app_handle());
             }
             // Хват плашки таймера (#1049): Moved-шлейф перетаскивания —
             // после затихания (debounce) окно примагничивается к ближайшему
@@ -218,6 +228,7 @@ pub fn run() {
             unc_paths::open_unc_path,
             unc_paths::reveal_unc_path,
             bridge::dismiss_popups,
+            bridge::set_popup_avoid_rect,
             bridge::set_ui_theme,
             bridge::get_shell_info,
             bridge::shell_ready,

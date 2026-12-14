@@ -7,6 +7,7 @@ import {
   downloadStartedEventSchema,
   openLetterEventSchema,
   openUrlEventSchema,
+  popupAvoidRectSchema,
   popupDiagnosticSchema,
   popupPayloadSchema,
   shellFocusEventSchema,
@@ -67,6 +68,35 @@ describe('popupPayloadSchema (#618)', () => {
       }).success,
     ).toBe(false);
     expect(popupPayloadSchema.safeParse(base).success).toBe(false);
+  });
+});
+
+describe('popupAvoidRectSchema (#1502)', () => {
+  it('принимает валидный прямоугольник компоузера с dpr и отклоняет вырожденный/мусор', () => {
+    expect(
+      popupAvoidRectSchema.safeParse({
+        left: 900,
+        top: 820,
+        right: 1260,
+        bottom: 890,
+        dpr: 1.25,
+      }).success,
+    ).toBe(true);
+    expect(
+      popupAvoidRectSchema.safeParse({ left: 100, top: 200, right: 100, bottom: 250, dpr: 1 })
+        .success,
+    ).toBe(false);
+    expect(
+      popupAvoidRectSchema.safeParse({ left: 100, top: 250, right: 200, bottom: 200, dpr: 1 })
+        .success,
+    ).toBe(false);
+    expect(
+      popupAvoidRectSchema.safeParse({ left: 0, top: 0, right: 100, bottom: 50, dpr: 0 }).success,
+    ).toBe(false);
+    expect(
+      popupAvoidRectSchema.safeParse({ left: Number.NaN, top: 0, right: 100, bottom: 50, dpr: 1 })
+        .success,
+    ).toBe(false);
   });
 });
 

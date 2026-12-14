@@ -42,4 +42,7 @@ pub struct ShellInner {
     /// выставляется командой «Сменить сервер» (в т.ч. после рестарта по маркеру
     /// `pendingChange`), чтобы зашитый `NODUS_PORTAL_URL` не перехватывал форму.
     pub skip_auto_connect: bool,
+    /// Прямоугольник видимого `ChatComposer` в CSS-px главного окна (#1502):
+    /// `None` — активных полей ввода нет, попапы прижаты к низу монитора.
+    pub popup_avoid_rect: Option<crate::bridge::PopupAvoidRect>,
 }
