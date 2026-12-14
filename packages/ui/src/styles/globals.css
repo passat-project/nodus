@@ -659,7 +659,18 @@
         var(--primary) 250deg,
         var(--primary-hover) 360deg
       );
-      animation: urgent-ring-spin 2.2s linear infinite;
+      /* Задаём только длительность (без shorthand `animation`), чтобы
+         `@media (prefers-reduced-motion: reduce)` с меньшей специфичностью
+         гарантированно отключал `animation-name` в тёмной теме (#1511). */
+      animation-duration: 2.2s;
+    }
+  }
+  /* Когда правая рейка скрыта (`aria-hidden="true"` на экране /chat),
+     ставим GPU-анимацию ободка на паузу, чтобы не тратить ресурсы вхолостую. */
+  [aria-hidden='true'] & {
+    &::before,
+    &::after {
+      animation-play-state: paused;
     }
   }
   @media (prefers-reduced-motion: reduce) {

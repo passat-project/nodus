@@ -4,6 +4,7 @@ import { TASK_EVENTS, type Paginated, type TaskListItem } from '@nodus/contracts
 import { projectsKeys } from '../api/projects-list.js';
 import { lettersKeys } from '../api/letters-keys.js';
 import { tasksKeys } from '../api/tasks-keys.js';
+import { isMyOverdueKanbanKey } from '../api/task-invalidate.js';
 import { userRelationsKeys } from '../api/user-relations.js';
 import { stageIdOfColumnKey } from '../lib/board/kanban-column-key.js';
 import type { KeyBatcher } from './invalidation-batcher.js';
@@ -137,13 +138,19 @@ function pushKanbanKeys(
     return sep > 0 && states.has(stageId.slice(0, sep));
   };
   const trackedIds = new Set(stringsOf(taskId, payload.parentId, payload.previousParentId));
+  // Серверная доска `board:my_overdue` (#1511) не содержит непросроченных карточек
+  // в кэше колонок: при просрочке или смене срока перечитываем все её колонки.
+  const fields = Array.isArray(payload.fields) ? payload.fields : [];
+  const affectsMyOverdue =
+    type === TASK_EVENTS.OVERDUE || (type === TASK_EVENTS.UPDATED && fields.includes('deadline'));
   for (const columns of boardsInCache(queryClient).values()) {
     const holds = (c: ColumnInCache) =>
       trackedIds.size > 0 && (c.page?.items.some((t) => trackedIds.has(t.id)) ?? false);
     const onBoard = columns.some(holds);
     for (const column of columns) {
       const mayHide = !onBoard && taskId !== null && Boolean(column.page?.nextCursor);
-      if (holds(column) || matchesColumn(column.stageId) || mayHide) {
+      const overdueRefresh = affectsMyOverdue && isMyOverdueKanbanKey(column.key);
+      if (holds(column) || matchesColumn(column.stageId) || mayHide || overdueRefresh) {
         batcher.push(column.key, 'list');
       }
     }

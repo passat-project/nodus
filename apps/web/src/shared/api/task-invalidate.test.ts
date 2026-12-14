@@ -138,4 +138,34 @@ describe('invalidateAfterTaskMutation (#1051): одна правка — оди�
       JSON.stringify(colReview),
     ]);
   });
+
+  it('правка срока сразу обновляет колонки кэшированной доски board:my_overdue (#1511)', () => {
+    const client = new QueryClient();
+    const overdueWork = [
+      ...tasksKeys.kanban('board:my_overdue'),
+      'column',
+      'system:active',
+    ] as const;
+    const overdueTypeWork = [
+      ...tasksKeys.kanban('board:my_overdue|type:t-1'),
+      'column',
+      'st-1',
+    ] as const;
+    const regularWork = [...tasksKeys.kanban('board:all_mine'), 'column', 'system:active'] as const;
+    client.setQueryData(overdueWork, { items: [], nextCursor: null });
+    client.setQueryData(overdueTypeWork, { items: [], nextCursor: null });
+    client.setQueryData(regularWork, { items: [], nextCursor: null });
+    const spy = vi.spyOn(client, 'invalidateQueries');
+
+    invalidateAfterTaskMutation(client, 'new-overdue-task', { deadline: true });
+
+    const immediateKeys = collected(spy)
+      .filter((f) => f.refetchType !== 'none')
+      .map((f) => JSON.stringify(f.queryKey));
+    expect(immediateKeys).toContain(JSON.stringify(overdueWork));
+    expect(immediateKeys).toContain(JSON.stringify(overdueTypeWork));
+    expect(immediateKeys).not.toContain(JSON.stringify(regularWork));
+    expect(wasInvalidatedRecently(overdueWork)).toBe(true);
+    expect(wasInvalidatedRecently(overdueTypeWork)).toBe(true);
+  });
 });

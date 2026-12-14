@@ -332,8 +332,8 @@ export class TasksQueryService {
     return buildTaskBranch(id, viewer, this.reads, this.catalog);
   }
 
-  /** Каталог стадий со счётчиками (#378, #438): поддерживает режим экрана
-   *  (`my_actions`/`all_mine`/`all`), уточнение роли, проект, тип и срез «Итог». */
+  /** Каталог стадий со счётчиками (#378, #438, #1511): поддерживает режим экрана
+   *  (`my_actions`/`all_mine`/`all`/`my_overdue`), уточнение роли, проект, тип и срез «Итог». */
   async stages(user: AuthUser, q: TaskStagesQuery): Promise<TaskStageWithCount[]> {
     const viewer = await this.viewer(user);
     const now = new Date();
