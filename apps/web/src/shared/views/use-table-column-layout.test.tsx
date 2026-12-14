@@ -171,7 +171,7 @@ describe('useTableColumnLayout', () => {
     expect(result.current.layoutFields[0]?.width).toBe(300);
   });
 
-  it('ограничивает ресайз и автоподбор шириной рабочей зоны, мягко сжимая flex-колонку вместо вылета за экран', () => {
+  it('ограничивает ширину одной колонки видимой областью экрана без сдвига соседей слева', () => {
     const setWidth = vi.fn();
     const container = document.createElement('div');
     Object.defineProperty(container, 'clientWidth', { configurable: true, value: 800 });
@@ -185,7 +185,7 @@ describe('useTableColumnLayout', () => {
         flex: true,
         minWidth: 160,
         maxWidth: 640,
-        width: 400,
+        width: 260,
       },
       {
         id: 'owner',
@@ -219,29 +219,26 @@ describe('useTableColumnLayout', () => {
       }),
     );
 
-    // Попытка вытянуть flex-колонку `name` за край 800px упирается в свободное место контейнера.
+    // Попытка вытянуть `owner` за правый край 800px упирается в потолок зоны, не меняя `name` и `size`.
     act(() => {
-      result.current.onResizeStart('name');
-      result.current.onResize('name', 750);
+      result.current.onResizeStart('owner');
+      result.current.onResize('owner', 450);
     });
     const nameWidth = result.current.layoutFields.find((f) => f.id === 'name')?.width ?? 0;
     const ownerWidth = result.current.layoutFields.find((f) => f.id === 'owner')?.width ?? 0;
     const sizeWidth = result.current.layoutFields.find((f) => f.id === 'size')?.width ?? 0;
+    expect(nameWidth).toBe(260);
+    expect(sizeWidth).toBe(100);
+    expect(ownerWidth).toBeGreaterThan(150);
     expect(
       nameWidth + ownerWidth + sizeWidth + uiPx(48) + uiPx(32) + uiPx(12) * 3,
     ).toBeLessThanOrEqual(800);
 
     act(() => {
-      result.current.onResizeEnd('name', null);
+      result.current.onResizeEnd('owner', 450);
     });
-
-    // Расширение не-гибкой колонки `owner` забирает переполнение у `name`, сохраняя таблицу в 800px.
-    act(() => {
-      result.current.onResize('owner', 260);
-    });
-    expect(setWidth).toHaveBeenCalledWith('owner', 260);
-    expect(setWidth).toHaveBeenCalledWith('name', expect.any(Number));
-    const committedName = setWidth.mock.calls.find(([id]) => id === 'name')?.[1] as number;
-    expect(committedName + 260 + 100 + uiPx(48) + uiPx(32) + uiPx(12) * 3).toBeLessThanOrEqual(800);
+    // Сохраняется строго одна колонка `owner` — ни один сосед не затронут.
+    expect(setWidth).toHaveBeenCalledTimes(1);
+    expect(setWidth).toHaveBeenCalledWith('owner', ownerWidth);
   });
 });

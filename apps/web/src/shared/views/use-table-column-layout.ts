@@ -5,20 +5,19 @@ import { useFittedColumnWidths } from './use-fitted-columns.js';
 import type { FieldDef, ViewField } from './use-view-fields.js';
 import { uiPx } from '../ui/ui-scale.js';
 
-/** Зазор сетки строки (`gap-3`) и горизонтальные поля (`px-4`), px. */
+/** Зазор сетки строки (`gap-3`), поля (`px-4`) и страховочный отступ от дробного scale, px. */
 const GRID_GAP = uiPx(12);
 const ROW_PADDING_X = uiPx(16) * 2;
+const VIEWPORT_SAFETY_PX = 4;
 
 /**
- * Рассчитывает безопасные ширины колонок при ручном ресайзе или автоподборе,
- * не позволяя таблице вытолкнуть правые колонки и ручки ресайза за край экрана:
- * - при наличии свободного места (`room >= rawWidth`) меняется только целевая колонка;
- * - если не-гибкая колонка расширяется сверх остатка экрана, лишние пиксели мягко
- *   забираются у гибкой (`flex`) колонки вплоть до её `minWidth`;
- * - правый край таблицы остаётся в пределах видимой области (в jsdom с `clientWidth === 0`
- *   ограничение отключается для совместимости модульных тестов).
+ * Ограничивает новую ширину ОДНОЙ колонки `fieldId` свободным местом видимой области:
+ * - соседние колонки (в т.ч. гибкая слева) НЕ меняются — ручка едет 1:1 за курсором;
+ * - таблица упирается в правый край контейнера и не выталкивает правые колонки/ручки
+ *   за границу экрана (с запасом `VIEWPORT_SAFETY_PX`, чтобы крайняя буква/цифра не обрезалась);
+ * - в jsdom (`clientWidth === 0`) ограничение отключается для совместимости тестов.
  */
-function resolveBoundedResize<T extends FieldDef>(
+function clampWidthToViewport<T extends FieldDef>(
   fieldId: string,
   rawWidth: number,
   baseFields: readonly ViewField<T>[],
@@ -26,15 +25,15 @@ function resolveBoundedResize<T extends FieldDef>(
   fixedTracksPx: number,
   fixedTracksCount: number,
   hasActions: boolean,
-): Record<string, number> {
+): number {
   const target = baseFields.find((f) => f.id === fieldId);
-  if (!target) return { [fieldId]: Math.round(rawWidth) };
+  if (!target) return Math.round(rawWidth);
 
-  const containerWidth = container?.clientWidth ?? 0;
   const fieldMin = uiPx(target.minWidth ?? 48);
   const fieldMax = uiPx(target.maxWidth ?? 640);
   const clamped = Math.round(Math.min(fieldMax, Math.max(fieldMin, rawWidth)));
-  if (containerWidth <= 0) return { [fieldId]: clamped };
+  const containerWidth = container?.clientWidth ?? 0;
+  if (containerWidth <= 0) return clamped;
 
   const totalTracks = fixedTracksCount + baseFields.length + (hasActions ? 1 : 0);
   const gapsPx = Math.max(0, totalTracks - 1) * GRID_GAP;
@@ -51,36 +50,19 @@ function resolveBoundedResize<T extends FieldDef>(
   }
 
   const room = Math.floor(
-    containerWidth - ROW_PADDING_X - fixedTracksPx - gapsPx - actionsPx - othersPx,
+    containerWidth -
+      ROW_PADDING_X -
+      fixedTracksPx -
+      gapsPx -
+      actionsPx -
+      othersPx -
+      VIEWPORT_SAFETY_PX,
   );
   const curW = target.width ?? uiPx(target.defaultWidth ?? 120);
-
-  // Если расширяем не-гибкую колонку, пробуем мягко забрать переполнение у гибкой (`flex`) колонки.
-  const donorFlex = !target.flex ? baseFields.find((f) => f.flex && f.id !== fieldId) : undefined;
-  const donorCur = donorFlex ? (donorFlex.width ?? uiPx(donorFlex.defaultWidth ?? 120)) : 0;
-  const donorMin = donorFlex ? uiPx(donorFlex.minWidth ?? 48) : 0;
-  const donorSpare = donorFlex ? Math.max(0, donorCur - donorMin) : 0;
-
-  // Если таблица помещается в экран (или с учётом запаса flex-колонки) — держим правую границу в экране.
-  const effectiveRoom = room + donorSpare;
-  const singleColCap = Math.max(
-    fieldMin,
-    containerWidth - ROW_PADDING_X - fixedTracksPx - uiPx(48),
-  );
-  const maxAllowed =
-    effectiveRoom >= fieldMin
-      ? Math.min(fieldMax, effectiveRoom)
-      : Math.min(fieldMax, Math.max(fieldMin, Math.min(curW, singleColCap)));
-
-  const nextWidth = Math.round(Math.min(maxAllowed, Math.max(fieldMin, rawWidth)));
-  if (donorFlex && nextWidth > room && donorSpare > 0) {
-    const take = Math.min(donorSpare, nextWidth - room);
-    return {
-      [fieldId]: nextWidth,
-      [donorFlex.id]: Math.round(donorCur - take),
-    };
-  }
-  return { [fieldId]: nextWidth };
+  // Не позволяем расширять колонку сверх свободного места экрана (сжимать влево — всегда до fieldMin).
+  const cap =
+    room >= fieldMin ? Math.min(fieldMax, room) : Math.min(fieldMax, Math.max(fieldMin, curW));
+  return Math.round(Math.min(cap, Math.max(fieldMin, clamped)));
 }
 
 /**
@@ -115,12 +97,12 @@ export function useTableColumnLayout<T extends FieldDef>({
   hasRows: boolean;
   viewKey?: string;
 }) {
-  const [liveResize, setLiveResize] = useState<Record<string, number> | null>(null);
+  const [liveResize, setLiveResize] = useState<{ fieldId: string; width: number } | null>(null);
   const [isResizing, setIsResizing] = useState(false);
   const [manualEdits, setManualEdits] = useState<Record<string, number>>({});
   const resizingFieldRef = useRef<string | null>(null);
   const dragBaseFieldsRef = useRef<readonly ViewField<T>[]>([]);
-  const lastLiveResizeRef = useRef<Record<string, number> | null>(null);
+  const lastLiveWidthRef = useRef<number | null>(null);
   const editSeqRef = useRef(0);
 
   /** Помечает колонку как отредактированную вручную после последнего авто-снапшота. */
@@ -166,15 +148,15 @@ export function useTableColumnLayout<T extends FieldDef>({
   const layoutFields = useMemo(
     () =>
       baseFields.map((field) => {
-        const live = liveResize?.[field.id];
-        return live === undefined || live === field.width ? field : { ...field, width: live };
+        const width = liveResize?.fieldId === field.id ? liveResize.width : undefined;
+        return width === undefined || width === field.width ? field : { ...field, width };
       }),
     [baseFields, liveResize],
   );
 
   const applyBoundedCommit = useCallback(
     (fieldId: string, rawWidth: number) => {
-      const updates = resolveBoundedResize(
+      const bounded = clampWidthToViewport(
         fieldId,
         rawWidth,
         baseFieldsRef.current,
@@ -183,9 +165,7 @@ export function useTableColumnLayout<T extends FieldDef>({
         fixedTracksCount,
         hasActions,
       );
-      for (const [id, w] of Object.entries(updates)) {
-        commitWidth(id, w);
-      }
+      commitWidth(fieldId, bounded);
     },
     [commitWidth, containerRef, fixedTracksPx, fixedTracksCount, hasActions],
   );
@@ -193,14 +173,14 @@ export function useTableColumnLayout<T extends FieldDef>({
   const onResizeStart = useCallback((fieldId: string) => {
     resizingFieldRef.current = fieldId;
     dragBaseFieldsRef.current = baseFieldsRef.current;
-    lastLiveResizeRef.current = null;
+    lastLiveWidthRef.current = null;
     setIsResizing(true);
   }, []);
 
   const onResize = useCallback(
     (fieldId: string, width: number) => {
       if (resizingFieldRef.current === fieldId) {
-        const updates = resolveBoundedResize(
+        const bounded = clampWidthToViewport(
           fieldId,
           width,
           dragBaseFieldsRef.current,
@@ -209,8 +189,8 @@ export function useTableColumnLayout<T extends FieldDef>({
           fixedTracksCount,
           hasActions,
         );
-        lastLiveResizeRef.current = updates;
-        setLiveResize(updates);
+        lastLiveWidthRef.current = bounded;
+        setLiveResize({ fieldId, width: bounded });
         return;
       }
       // Шаг клавиатурой (←/→) происходит вне drag-жеста и сразу сохраняется в пресет.
@@ -221,13 +201,13 @@ export function useTableColumnLayout<T extends FieldDef>({
 
   const onResizeEnd = useCallback(
     (fieldId: string, finalWidth: number | null) => {
-      const lastUpdates = lastLiveResizeRef.current;
+      const lastWidth = lastLiveWidthRef.current;
       resizingFieldRef.current = null;
-      lastLiveResizeRef.current = null;
+      lastLiveWidthRef.current = null;
       if (finalWidth !== null) {
-        const updates =
-          lastUpdates ??
-          resolveBoundedResize(
+        const bounded =
+          lastWidth ??
+          clampWidthToViewport(
             fieldId,
             finalWidth,
             dragBaseFieldsRef.current,
@@ -236,9 +216,7 @@ export function useTableColumnLayout<T extends FieldDef>({
             fixedTracksCount,
             hasActions,
           );
-        for (const [id, w] of Object.entries(updates)) {
-          commitWidth(id, w);
-        }
+        commitWidth(fieldId, bounded);
       }
       setLiveResize(null);
       setIsResizing(false);
