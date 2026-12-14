@@ -25,14 +25,17 @@ describe('ResourceBookingsController', () => {
     const updates = { update: vi.fn() };
     const actions = { decide: vi.fn(), returnBooking: vi.fn(), cancel: vi.fn() };
     const availability = { check: vi.fn() };
+    const counters = { listApprovalRequests: vi.fn() };
     const ctrl = new ResourceBookingsController(
       bookings as never,
       updates as never,
       actions as never,
       availability as never,
+      counters as never,
     );
     const user = makeUser();
 
+    await ctrl.listApprovalRequests(user);
     await ctrl.checkAvailability({} as never, user);
     await ctrl.list({ from: 'a', to: 'b' }, user);
     await ctrl.create({} as never, user);
@@ -42,6 +45,7 @@ describe('ResourceBookingsController', () => {
     await ctrl.returnBooking(BOOKING_ID, user);
     await ctrl.cancel(BOOKING_ID, {}, user);
 
+    expect(counters.listApprovalRequests).toHaveBeenCalledWith(user);
     expect(availability.check).toHaveBeenCalledTimes(1);
     expect(bookings.list).toHaveBeenCalledTimes(1);
     expect(bookings.create).toHaveBeenCalledTimes(1);

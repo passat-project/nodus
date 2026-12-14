@@ -106,6 +106,7 @@ export const CALENDAR_NAV_MODULE: NavModuleDef = {
   to: '/calendar',
   label: ui.nav.calendar,
   icon: CalendarDays,
+  badge: 'calendar',
   enabled: calendarAvailableForModules,
   tabs: [
     {

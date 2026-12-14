@@ -4,6 +4,7 @@ import type {
   CreateResourceBookingBody,
   CreateResourceBookingResponse,
   DecideResourceBookingBody,
+  ResourceApprovalRequestsResponse,
   ResourceBooking,
   UpdateResourceBookingBody,
 } from '@nodus/contracts';
@@ -13,42 +14,59 @@ import { homeKeys } from '../api/home-keys.js';
 import { invalidateNow } from '../api/task-invalidate.js';
 import { calendarKeys } from './calendar-keys.js';
 
-/** Снимает снапшот и применяет оптимистичный патч ко всем кэшам списков и детали брони (I4). */
+/** Снимает снапшот и применяет оптимистичный патч ко всем кэшам списков, заявок и детали брони (I4). */
 async function patchBookingCache(
   qc: QueryClient,
   id: string,
   updater: (booking: ResourceBooking) => ResourceBooking,
+  removeFromRequests = false,
 ) {
   await qc.cancelQueries({ queryKey: calendarKeys.bookingsRoot() });
   await qc.cancelQueries({ queryKey: calendarKeys.booking(id) });
+  if (removeFromRequests) {
+    await qc.cancelQueries({ queryKey: calendarKeys.approvalRequestsRoot() });
+  }
   const prevLists = qc.getQueriesData<ResourceBooking[]>({
     queryKey: calendarKeys.bookingsRoot(),
   });
   const prevDetail = qc.getQueryData<ResourceBooking>(calendarKeys.booking(id));
+  const prevRequests = removeFromRequests
+    ? qc.getQueryData<ResourceApprovalRequestsResponse>(calendarKeys.approvalRequestsRoot())
+    : undefined;
   qc.setQueriesData<ResourceBooking[]>({ queryKey: calendarKeys.bookingsRoot() }, (items) =>
     items?.map((item) => (item.id === id ? updater(item) : item)),
   );
   if (prevDetail) qc.setQueryData(calendarKeys.booking(id), updater(prevDetail));
-  return { prevLists, prevDetail, id };
+  if (removeFromRequests && prevRequests) {
+    qc.setQueryData<ResourceApprovalRequestsResponse>(calendarKeys.approvalRequestsRoot(), {
+      ...prevRequests,
+      items: prevRequests.items.filter((item) => item.booking.id !== id),
+    });
+  }
+  return { prevLists, prevDetail, prevRequests, id };
 }
 
-/** Откатывает оптимистичный патч брони при ошибке сервера. */
+/** Откатывает оптимистичный патч брони и очереди заявок при ошибке сервера. */
 function rollbackBookingCache(
   qc: QueryClient,
   ctx?: {
     prevLists: [readonly unknown[], ResourceBooking[] | undefined][];
     prevDetail: ResourceBooking | undefined;
+    prevRequests: ResourceApprovalRequestsResponse | undefined;
     id: string;
   },
 ) {
   if (!ctx) return;
   for (const [key, data] of ctx.prevLists) qc.setQueryData(key, data);
   if (ctx.prevDetail) qc.setQueryData(calendarKeys.booking(ctx.id), ctx.prevDetail);
+  if (ctx.prevRequests) qc.setQueryData(calendarKeys.approvalRequestsRoot(), ctx.prevRequests);
 }
 
 /** Инвалидирует затронутые ключи через `invalidateNow`, гася повторное WS-эхо актора. */
 function settleBookingCache(qc: QueryClient) {
   for (const key of [
+    calendarKeys.counters(),
+    calendarKeys.approvalRequestsRoot(),
     calendarKeys.availabilityRoot(),
     calendarKeys.eventsRoot(),
     homeKeys.widgetQueries(),
@@ -99,10 +117,15 @@ export function useDecideResourceBooking() {
     mutationFn: ({ id, body }: { id: string; body: DecideResourceBookingBody }) =>
       api<ResourceBooking>(`/resources/bookings/${id}/decide`, { method: 'POST', body }),
     onMutate: ({ id, body }) =>
-      patchBookingCache(qc, id, (b) => ({
-        ...b,
-        status: body.decision === 'approve' ? 'confirmed' : 'rejected',
-      })),
+      patchBookingCache(
+        qc,
+        id,
+        (b) => ({
+          ...b,
+          status: body.decision === 'approve' ? 'confirmed' : 'rejected',
+        }),
+        true,
+      ),
     onError: (_err, _vars, ctx) => rollbackBookingCache(qc, ctx),
     onSettled: () => settleBookingCache(qc),
   });

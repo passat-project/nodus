@@ -1,5 +1,5 @@
-import { CalendarDays, Plus } from 'lucide-react';
-import { ui, type ResourceType } from '@nodus/contracts';
+import { CalendarDays, ClipboardCheck, Plus } from 'lucide-react';
+import { ui, type ResourceType, type UnreadBuckets } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
   Select,
@@ -8,6 +8,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@nodus/ui/components/select';
+
+import { PriorityCountBadge, hasAnyUnread } from '../../../../shared/chat/priority-count-badge.js';
 
 import type { ResourcePreset, ResourceViewScale } from '../../lib/calendar-view-state.js';
 import { ResourcesTypeMenu } from './resources-type-menu.js';
@@ -29,12 +31,15 @@ export function ResourcesToolbar({
   canManageAny,
   canBookAny,
   showDriverPreset,
+  canReviewRequests = false,
+  requestsUnread,
   onSelectType,
   onPreset,
   onToday,
   onScale,
   onAddResource,
   onCreateBooking,
+  onOpenRequests,
 }: {
   types: readonly ResourceType[];
   selectedTypeId: string | null;
@@ -43,12 +48,15 @@ export function ResourcesToolbar({
   canManageAny: boolean;
   canBookAny: boolean;
   showDriverPreset: boolean;
+  canReviewRequests?: boolean;
+  requestsUnread?: UnreadBuckets;
   onSelectType: (typeId: string | null) => void;
   onPreset: (preset: ResourcePreset) => void;
   onToday: () => void;
   onScale: (scale: ResourceViewScale) => void;
   onAddResource: () => void;
   onCreateBooking: () => void;
+  onOpenRequests?: () => void;
 }) {
   const t = ui.calendar.resources;
   const activeTypes = types.filter((item) => item.archivedAt === null);
@@ -103,6 +111,23 @@ export function ResourcesToolbar({
           ) : null}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1.5 max-md:gap-0">
+          {canReviewRequests && onOpenRequests ? (
+            <Button
+              type="button"
+              variant="ghost"
+              aria-label={ui.calendar.requests.button}
+              title={ui.calendar.requests.button}
+              className="gap-1.5"
+              data-open-resource-requests-btn
+              onClick={onOpenRequests}
+            >
+              <ClipboardCheck className="size-[0.8rem] shrink-0" />
+              <span className="hidden @min-[900px]:inline">{ui.calendar.requests.button}</span>
+              {hasAnyUnread(requestsUnread) ? (
+                <PriorityCountBadge unread={requestsUnread} size="sm" />
+              ) : null}
+            </Button>
+          ) : null}
           {canManageAny ? (
             <Button
               type="button"

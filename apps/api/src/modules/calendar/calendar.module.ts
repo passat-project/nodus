@@ -19,6 +19,8 @@ import { ResourceBookingsRepository } from './bookings/resource-bookings.reposit
 import { ResourceBookingsService } from './bookings/resource-bookings.service.js';
 import { CalendarAccessService } from './calendar-access.service.js';
 import { CalendarPortsModule } from './calendar-ports.module.js';
+import { CalendarCountersRepository } from './counters/calendar-counters.repository.js';
+import { CalendarCountersService } from './counters/calendar-counters.service.js';
 import { CalendarDashboardProvider } from './dashboard/calendar-dashboard.provider.js';
 import { ResourceBookingFieldDeletedHandler } from './events/resource-booking-field-deleted.handler.js';
 import { AvailabilityService } from './meetings/availability.service.js';
@@ -87,6 +89,8 @@ import { ResourcesService } from './resources/resources.service.js';
     AvailabilityService,
     MeetingUpdateService,
     MeetingsService,
+    CalendarCountersRepository,
+    CalendarCountersService,
     CalendarDashboardProvider,
   ],
   exports: [CalendarPortsModule],

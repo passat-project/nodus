@@ -14,6 +14,7 @@ import { HomeGreeting } from '../../features/home/components/home-greeting.js';
 import { useAuthStore } from '../../shared/auth-store.js';
 import { isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
 import { openInNewTab } from '../../shared/lib/tab-bridge.js';
+import { useCalendarCounters } from '../../shared/api/calendar-counters.js';
 import { useLetterCounters } from '../../shared/api/letters-counters.js';
 import { registriesAvailable } from '../../shared/api/registries-available.js';
 import { useChatUnreadSummary } from '../../shared/chat/chat-queries.js';
@@ -56,6 +57,7 @@ export function TopBar() {
 
   const { data: unread } = useChatUnreadSummary();
   const { data: letterCounters } = useLetterCounters();
+  const { data: calendarCounters } = useCalendarCounters();
   const permissions = useAuthStore((s) => s.user?.permissions ?? NO_PERMISSIONS);
   // Подписка на список активных модулей: включение/выключение флагов (I10)
   // обновляет состав вкладок топбара (`absences`, `kb`, `registries`, `ai`).
@@ -73,6 +75,11 @@ export function TopBar() {
       if (tabId === 'new') return letterCounters.newBuckets;
       if (tabId === 'incoming') return letterCounters.incomingBuckets;
       if (tabId === 'outgoing') return letterCounters.outgoingBuckets;
+      return undefined;
+    }
+    if (moduleId === 'calendar' && calendarCounters) {
+      if (tabId === 'calendar') return calendarCounters.invitations;
+      if (tabId === 'resources') return calendarCounters.requests;
       return undefined;
     }
     return undefined;
@@ -102,9 +109,12 @@ export function TopBar() {
   const lettersBucketsKey = letterCounters
     ? `${letterCounters.newBuckets.important}:${letterCounters.newBuckets.normal}|${letterCounters.incomingBuckets.important}:${letterCounters.incomingBuckets.normal}:${letterCounters.incomingBuckets.quiet}|${letterCounters.outgoingBuckets.important}:${letterCounters.outgoingBuckets.normal}:${letterCounters.outgoingBuckets.quiet}`
     : '';
+  const calendarBucketsKey = calendarCounters
+    ? `${calendarCounters.invitations.important}:${calendarCounters.invitations.normal}|${calendarCounters.requests.important}:${calendarCounters.requests.normal}`
+    : '';
   useLayoutEffect(() => {
     window.dispatchEvent(new Event(CIRCUIT_REMEASURE));
-  }, [activeTabId, module?.id, unreadKey, lettersBucketsKey]);
+  }, [activeTabId, module?.id, unreadKey, lettersBucketsKey, calendarBucketsKey]);
 
   // Фон НЕ красим: топбар живёт ВНУТРИ мягкой рамы и наследует её «лист» —
   // собственная заливка bg-background прятала верхнюю ступень рамы

@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 
 import { ModuleAccessMatrix } from '../../../shared/access/module-access-matrix.js';
 import { ApiError } from '../../../shared/api-client.js';
+import { useCalendarCounters } from '../../../shared/api/calendar-counters.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { useUpdateResourceBooking } from '../../../shared/calendar/calendar-api.js';
 import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
@@ -22,6 +23,7 @@ import {
   type BookingDialogPrefill,
 } from '../components/dialogs/booking-form-dialog.js';
 import { ResourcePassportDialog } from '../components/dialogs/resource-passport-dialog.js';
+import { ResourceRequestsDialog } from '../components/dialogs/resource-requests-dialog.js';
 import type { BookingPreviewState } from '../components/gantt/resources-gantt-row.js';
 import { ResourcesGantt } from '../components/gantt/resources-gantt.js';
 import { ResourcesLegend } from '../components/gantt/resources-legend.js';
@@ -87,6 +89,8 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
   const canManageAny = types.some((item) => item.viewer.canManageResources);
   const canBookAny = types.some((item) => item.viewer.canBook);
   const showDriverPreset = resources.some((r) => r.ownerUserId === me?.id);
+  const { data: counters } = useCalendarCounters();
+  const canReviewRequests = counters?.canReviewRequests === true;
 
   const groups = useMemo(
     () =>
@@ -105,6 +109,7 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
   const [editingResource, setEditingResource] = useState<Resource | null>(null);
   const [bookingOpen, setBookingOpen] = useState(false);
   const [bookingPrefill, setBookingPrefill] = useState<BookingDialogPrefill | null>(null);
+  const [requestsOpen, setRequestsOpen] = useState(false);
 
   /** Ожидающее подтверждения изменение времени брони после drag/resize (1:1 с `AbsencesPage`). */
   const [pendingDrag, setPendingDrag] = useState<BookingDragProposal | null>(null);
@@ -186,6 +191,9 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
         canManageAny={canManageAny}
         canBookAny={canBookAny}
         showDriverPreset={showDriverPreset}
+        canReviewRequests={canReviewRequests}
+        requestsUnread={counters?.requests}
+        onOpenRequests={() => setRequestsOpen(true)}
         onSelectType={(typeId) => {
           const picked = types.find((item) => item.id === typeId);
           setView({
@@ -297,6 +305,8 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
         resources={resources}
         onClose={() => setBookingOpen(false)}
       />
+
+      <ResourceRequestsDialog open={requestsOpen} onClose={() => setRequestsOpen(false)} />
     </div>
   );
 }

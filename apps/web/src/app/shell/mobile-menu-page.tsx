@@ -21,9 +21,11 @@ import { LATEST_RELEASE } from '../../features/whats-new/model/releases.js';
 import { isUnseen, useWhatsNewStore } from '../../features/whats-new/model/whats-new-store.js';
 import { absencesAvailable } from '../../shared/api/absences-available.js';
 import { calendarAvailable } from '../../shared/api/calendar-available.js';
+import { useCalendarCounters } from '../../shared/api/calendar-counters.js';
 import { kbAvailable } from '../../shared/api/kb-available.js';
 import { useModuleEnabled } from '../../shared/api/module-available.js';
 import { useAuthStore } from '../../shared/auth-store.js';
+import { PriorityCountBadge, hasAnyUnread } from '../../shared/chat/priority-count-badge.js';
 import { isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
 import { isIosDevice, isStandalonePwa, usePwaInstallStore } from '../../shared/lib/pwa-install.js';
 import { refreshPwa } from '../../shared/lib/pwa-service-worker.js';
@@ -51,6 +53,7 @@ export function MobileMenuPage() {
   const kbEnabled = kbAvailable();
   const absencesEnabled = absencesAvailable();
   const calendarEnabled = calendarAvailable();
+  const { data: calendarCounters } = useCalendarCounters();
 
   const latestWhatsNew = LATEST_RELEASE;
   const unseenWhatsNew = useWhatsNewStore((s) =>
@@ -173,6 +176,9 @@ export function MobileMenuPage() {
                 >
                   <Icon className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
                   <span className="min-w-0 flex-1">{item.label}</span>
+                  {item.id === 'calendar' && hasAnyUnread(calendarCounters?.buckets) ? (
+                    <PriorityCountBadge unread={calendarCounters?.buckets} size="sm" />
+                  ) : null}
                   <ChevronRight className="size-4 shrink-0 text-muted-foreground/70" />
                 </button>
               );

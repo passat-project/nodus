@@ -1,5 +1,5 @@
-import { CalendarDays, Plus } from 'lucide-react';
-import { shiftCalendarDate, ui, type MeetingItem } from '@nodus/contracts';
+import { CalendarDays, Inbox, Plus } from 'lucide-react';
+import { shiftCalendarDate, ui, type MeetingItem, type UnreadBuckets } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
   Select,
@@ -9,6 +9,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@nodus/ui/components/select';
+
+import { PriorityCountBadge, hasAnyUnread } from '../../../../shared/chat/priority-count-badge.js';
 
 import { TimelinePeriodNav } from '../../../../shared/ui/timeline/timeline-period-nav.js';
 import { rangeLabel } from '../../../../shared/ui/timeline/timeline-scale.js';
@@ -58,6 +60,8 @@ export function CalendarToolbar({
   ready,
   canRead,
   userId,
+  invitationsUnread,
+  onOpenInvitations,
 }: {
   calendar: CalendarControls;
   toolbar: ListToolbarState;
@@ -69,6 +73,8 @@ export function CalendarToolbar({
   ready: boolean;
   canRead: boolean;
   userId: string;
+  invitationsUnread?: UnreadBuckets;
+  onOpenInvitations?: () => void;
 }) {
   const assist = useCalendarSearch({ calendar, toolbar, items, ready, canRead, userId });
   const create = (
@@ -85,6 +91,23 @@ export function CalendarToolbar({
   const period = <CalendarPeriod calendar={calendar} narrow={narrow} />;
   const actions = (
     <div className="ml-auto flex shrink-0 items-center gap-1">
+      {onOpenInvitations ? (
+        <Button
+          type="button"
+          variant="ghost"
+          aria-label={t.invitations}
+          title={t.invitations}
+          className="gap-1.5 px-2"
+          data-open-invitations-btn
+          onClick={onOpenInvitations}
+        >
+          <Inbox className="size-[0.8rem] shrink-0" />
+          <span className="hidden @min-[620px]/bar:inline">{t.invitations}</span>
+          {hasAnyUnread(invitationsUnread) ? (
+            <PriorityCountBadge unread={invitationsUnread} size="sm" />
+          ) : null}
+        </Button>
+      ) : null}
       {calendar.view === 'list' && !compact ? (
         <ViewSettings viewKey={MEETING_LIST} defs={meetingColumns} />
       ) : null}

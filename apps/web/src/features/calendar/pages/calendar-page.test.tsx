@@ -43,6 +43,7 @@ vi.mock('../../../shared/calendar/calendar-api.js', () => ({
   useResources: (...args: unknown[]) => mockUseResources(...args),
   useResourceBookings: (...args: unknown[]) => mockUseBookings(...args),
   useUpdateResourceBooking: () => ({ mutate: mockUpdateMutate, isPending: false }),
+  useDecideResourceBooking: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
 vi.mock('../../../shared/access/module-access-matrix.js', () => ({

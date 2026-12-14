@@ -45,9 +45,29 @@ it('подписывается на обезличенный сигнал и с�
 
   // Широковещательные события ресурсов обновляют календарь и карточки встреч, но не штормят Главную.
   push.mockClear();
-  expect(pushCalendarKeys(batcher, RESOURCE_EVENTS.BOOKING_STATUS_CHANGED, {})).toBe(false);
+  const qcNoReview = {
+    getQueryData: vi.fn(() => ({
+      buckets: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+      invitations: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+      requests: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+      canReviewRequests: false,
+    })),
+  };
+  expect(
+    pushCalendarKeys(batcher, RESOURCE_EVENTS.BOOKING_STATUS_CHANGED, {}, qcNoReview as never),
+  ).toBe(false);
   expect(push).toHaveBeenCalledWith(calendarKeys.availabilityRoot(), 'list');
   expect(push).toHaveBeenCalledWith(calendarKeys.eventsRoot(), 'list');
   expect(push).toHaveBeenCalledWith(calendarKeys.meetingsRoot(), 'feed');
+  expect(push).toHaveBeenCalledWith(calendarKeys.approvalRequestsRoot(), 'list');
   expect(push).not.toHaveBeenCalledWith(homeKeys.widgetQueries(), 'list');
+  // Обычному сотруднику (`canReviewRequests: false`) не штормим `GET /calendar/counters`.
+  expect(push).not.toHaveBeenCalledWith(calendarKeys.counters(), 'list');
+
+  // Смена прав типа или ресурса обновляет счётчики даже при `canReviewRequests: false`.
+  push.mockClear();
+  expect(pushCalendarKeys(batcher, RESOURCE_EVENTS.TYPE_CHANGED, {}, qcNoReview as never)).toBe(
+    false,
+  );
+  expect(push).toHaveBeenCalledWith(calendarKeys.counters(), 'list');
 });

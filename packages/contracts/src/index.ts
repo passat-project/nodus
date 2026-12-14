@@ -112,6 +112,7 @@ export * from './calendar/resource.schemas.js';
 export * from './calendar/resource-booking.schemas.js';
 export * from './calendar/meeting.schemas.js';
 export * from './calendar/meeting-query.schemas.js';
+export * from './calendar/calendar-counters.schemas.js';
 export * from './projects/project.schemas.js';
 export * from './projects/project-transitions.schemas.js';
 export * from './projects/folder-tree.schemas.js';

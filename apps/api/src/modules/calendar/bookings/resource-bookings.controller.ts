@@ -14,6 +14,7 @@ import {
   decideResourceBookingBodySchema,
   listResourceBookingsQuerySchema,
   listResourceBookingsResponseSchema,
+  resourceApprovalRequestsResponseSchema,
   resourceAvailabilityBodySchema,
   resourceAvailabilityResponseSchema,
   resourceBookingSchema,
@@ -25,6 +26,7 @@ import {
   type DecideResourceBookingBody,
   type ListResourceBookingsQuery,
   type ListResourceBookingsResponse,
+  type ResourceApprovalRequestsResponse,
   type ResourceAvailabilityBody,
   type ResourceAvailabilityResponse,
   type ResourceBooking,
@@ -38,6 +40,7 @@ import { RequireFeature } from '../../../core/decorators/require-feature.decorat
 import { ApiErrors } from '../../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../../core/pipes/zod-validation.pipe.js';
+import { CalendarCountersService } from '../counters/calendar-counters.service.js';
 import { BookingAvailabilityService } from './booking-availability.service.js';
 import { ResourceBookingActionsService } from './resource-booking-actions.service.js';
 import { ResourceBookingUpdateService } from './resource-booking-update.service.js';
@@ -60,7 +63,16 @@ export class ResourceBookingsController {
     private readonly updates: ResourceBookingUpdateService,
     private readonly actions: ResourceBookingActionsService,
     private readonly availability: BookingAvailabilityService,
+    private readonly counters: CalendarCountersService,
   ) {}
+
+  @Get('approval-requests')
+  @ApiOperation({ summary: 'Список ожидающих согласования заявок на ресурсы для ответственного' })
+  @ApiOkResponse({ standardSchema: resourceApprovalRequestsResponseSchema })
+  @ApiErrors(401)
+  listApprovalRequests(@GetUser() actor: AuthUser): Promise<ResourceApprovalRequestsResponse> {
+    return this.counters.listApprovalRequests(actor);
+  }
 
   @Post('availability')
   @HttpCode(200)

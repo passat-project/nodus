@@ -1,3 +1,4 @@
+import { resourceRequestStrings } from './ru-calendar-requests.js';
 import { meetingStrings } from './ru-meetings.js';
 
 /**
@@ -6,6 +7,7 @@ import { meetingStrings } from './ru-meetings.js';
  */
 export const calendarStrings = {
   meetings: meetingStrings,
+  requests: resourceRequestStrings,
   /** Вкладки раздела «Календарь». */
   tabs: {
     calendar: 'Календарь',

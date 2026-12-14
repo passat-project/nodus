@@ -21,8 +21,12 @@ const CALENDAR_MEETINGS_WRITE =
   'любой сотрудник создаёт/редактирует свои встречи; события компании — calendar.company_events, чужие — calendar.manage_all в сервисе (#471)';
 const CALENDAR_MEETINGS_LAYERS =
   'опциональные слои календаря: задачи фильтруются visibleTasksWhere(mine), дни рождения — проверка directory.read и без года рождения в сервисе (#471)';
+const CALENDAR_COUNTERS_AND_QUEUES =
+  'личные счётчики, неотвеченные приглашения пользователя и очередь заявок на ресурсы строго по canDecide/ownerUserId/manageResources в сервисе (#1495)';
 
 export const CALENDAR_WITHOUT_PERMISSION: Record<string, string> = {
+  'GET /calendar/counters': CALENDAR_COUNTERS_AND_QUEUES,
+  'GET /calendar/invitations': CALENDAR_COUNTERS_AND_QUEUES,
   'GET /calendar/events': CALENDAR_MEETINGS_READ,
   'POST /calendar/events': CALENDAR_MEETINGS_WRITE,
   'GET /calendar/events/:id': CALENDAR_MEETINGS_READ,
@@ -39,6 +43,7 @@ export const CALENDAR_WITHOUT_PERMISSION: Record<string, string> = {
   'PATCH /resources/:id': CALENDAR_RESOURCE_MANAGE,
   'POST /resources/:id/archive': CALENDAR_RESOURCE_MANAGE,
   'POST /resources/availability': CALENDAR_READ,
+  'GET /resources/approval-requests': CALENDAR_COUNTERS_AND_QUEUES,
   'GET /resources/bookings': CALENDAR_READ,
   'POST /resources/bookings': CALENDAR_BOOKING_CREATE,
   'GET /resources/bookings/:id': CALENDAR_READ,
