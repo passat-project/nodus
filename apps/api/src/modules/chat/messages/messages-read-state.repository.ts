@@ -19,6 +19,25 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 @Injectable()
 export class MessagesReadStateRepository {
   /**
+   * Эксклюзивная блокировка строки участия (`FOR UPDATE`, #1516): сериализует
+   * `POST /read` с параллельными квитанциями того же пользователя и с исключением
+   * участника (`removeMember`/`removeMembers`), исключая TOCTOU-сироты в `thread_reads`.
+   */
+  async lockMembership(
+    conversationId: string,
+    userId: string,
+    tx: TransactionClient,
+  ): Promise<boolean> {
+    const rows = await tx.$queryRaw<{ user_id: string }[]>(Prisma.sql`
+      SELECT user_id
+      FROM conversation_members
+      WHERE conversation_id = ${conversationId}::uuid AND user_id = ${userId}::uuid
+      FOR UPDATE
+    `);
+    return rows.length > 0;
+  }
+
+  /**
    * Продвижение watermark прочтения: seq монотонно (GREATEST — stale-устройство
    * не откатит), время чтения обновляется и при догоне правок (строго для
    * сообщений в своей области и с `msg.seq <= upToSeq`, чтобы частичный
@@ -56,6 +75,7 @@ export class MessagesReadStateRepository {
                  AND msg.seq <= ${seq}::bigint
                  AND msg.author_id <> ${userId}::uuid
                  AND msg.deleted_at IS NULL
+                 AND NOT msg.obliterated
                  AND msg.edited_at IS NOT NULL
                  AND msg.edited_at > m.last_read_at
              ))
@@ -82,6 +102,7 @@ export class MessagesReadStateRepository {
                      AND msg.seq <= ${seq}::bigint
                      AND msg.author_id <> ${userId}::uuid
                      AND msg.deleted_at IS NULL
+                     AND NOT msg.obliterated
                      AND msg.edited_at IS NOT NULL
                      AND msg.edited_at > m.last_feed_read_at
                  ))

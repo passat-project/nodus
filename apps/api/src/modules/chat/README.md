@@ -180,12 +180,14 @@ SET last_seq = last_seq + n RETURNING` в транзакции отправки 
   `threadRootId`), ответы треда — по `thread_reads.last_read_seq/last_read_at`
   (пишется любому участнику беседы, открывшему тред; наблюдателем он от этого
   не становится; чтение фильтруется по действующим `conversation_members`, а при
-  исключении участника его строки `thread_reads` и `thread_participants` удаляются,
-  #1516). Чтение обсуждения не делает сотрудника просмотревшим ленту
+  исключении участника его строки `thread_participants` и `thread_reads` удаляются
+  в едином порядке блокировок `conversation_members → thread_participants → thread_reads`,
+  а `readConversation` сериализуется по `conversation_members ... FOR UPDATE`, #1516).
+  Чтение обсуждения не делает сотрудника просмотревшим ленту
   канала и наоборот. Квитанция треда клампится к `MAX(seq)` ответов треда;
   в пустой беседе/треде (`target = 0`) курсоры не двигаются; догон правок
-  ограничен `msg.seq <= target` и областью чтения, событие `chat.message_read`
-  несёт точное БД-время `last_read_at`. **readAt/readBy**:
+  ограничен `msg.seq <= target`, `NOT msg.obliterated` (partial-индекс) и областью
+  чтения, событие `chat.message_read` несёт точное БД-время `last_read_at`. **readAt/readBy**:
   readAt — момент ПЕРВОГО просмотревшего (min; в direct он единственный;
   для одиночной беседы «Избранное» задаётся явным флагом `soloConversation`,
   никогда не срабатывает на пустом `thread_reads` треда, #1516);

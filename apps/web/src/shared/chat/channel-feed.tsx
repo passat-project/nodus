@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { ui } from '@nodus/contracts';
 import {
   MessageScroller,
@@ -11,10 +12,7 @@ import { MessageGroup } from '@nodus/ui/components/message';
 import { cn } from '@nodus/ui/lib/utils';
 import type { ChatMessage } from '@nodus/contracts';
 
-import { useUserActive } from '../attention/attention-store.js';
-import { useModalLayerCovered } from '../attention/modal-layers.js';
 import { useAuthStore } from '../auth-store.js';
-import { useSurfaceVisible } from '../lib/surface-visibility.js';
 import { useChannelBlocks } from './channel-blocks.js';
 import { ChatComposer } from './chat-composer.js';
 import { useChatAlignment } from './chat-layout.js';
@@ -37,7 +35,12 @@ import { ChatGalleryScopeContext, type ChatGalleryScopeConfig } from './media-li
 import { useFeedViewportRead } from './use-viewport-read.js';
 import { selectionComposerProps, useFeedSelection } from './use-feed-selection.js';
 import { useBoxSelection } from './use-box-selection.js';
-import { useConversations, useConversationMessages, useThreadStates } from './chat-queries.js';
+import {
+  cachedConversation,
+  useConversations,
+  useConversationMessages,
+  useThreadStates,
+} from './chat-queries.js';
 import { canPostFeed } from './conversations.js';
 import { useFeedSubmit } from './use-feed-submit.js';
 import { useConversationHost } from './use-conversation-host.js';
@@ -108,8 +111,12 @@ export function ChannelFeed({
   const { data, isLoading } = useConversationMessages(conversationId);
   // Право публикации в ленту (I8 на клиенте — только UX; сервер проверяет
   // матрицу сам): без post композер ленты гасится, обсуждение — в тредах.
+  const queryClient = useQueryClient();
   const { data: conversationsData } = useConversations();
-  const conversation = conversationsData?.items.find((c) => c.id === conversationId) ?? null;
+  const conversation =
+    conversationsData?.items.find((c) => c.id === conversationId) ??
+    cachedConversation(queryClient, conversationId) ??
+    null;
   // Доменный гейт (канал проекта) действует сразу, не дожидаясь списка
   // бесед: иначе композер «объявления» на миг доступен наблюдателю.
   const canPostNow = canPost ?? (conversation !== null ? canPostFeed(conversation) : true);
@@ -201,10 +208,6 @@ export function ChannelFeed({
     containerRef: viewportRef,
     feedWindow: windowApi,
   });
-  const userActive = useUserActive();
-  const surfaceVisible = useSurfaceVisible();
-  const modalCovered = useModalLayerCovered();
-  const canAutoFollow = !anchoring && userActive && surfaceVisible && !modalCovered;
   // Квитанции просмотров (#102 р.2): IO по строкам постов, root=viewport
   // примитива (механика — use-viewport-read.ts); окно переставилось — строки
   // новые, наблюдение начинается заново. Выключается в readOnly и на якорении (#1516).
@@ -268,7 +271,10 @@ export function ChannelFeed({
             эффектов всех его детей; восстановление места исполняет проход
             геометрии хозяина окна (`FeedWindowApi.restore`) — ещё позже, тем же
             коммитом до отрисовки (как в conversation-pane). */}
-        <MessageScrollerProvider autoScroll={canAutoFollow}>
+        {/* `autoScroll={false}` (#1516): живой автодогон ведут `useIncomingFollow`,
+            `useFeedWindow({ pinBottom })` и `ScrollEndResponder` с учётом внимания;
+            встроенный `autoScroll` примитива телепортировал бы ленту вниз после простоя. */}
+        <MessageScrollerProvider autoScroll={false}>
           {position ? (
             <FeedPositionAnchor
               position={position}

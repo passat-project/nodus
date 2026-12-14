@@ -49,6 +49,7 @@ export class ThreadReadsRepository {
              AND msg.seq <= ${seq}::bigint
              AND msg.author_id <> ${userId}::uuid
              AND msg.deleted_at IS NULL
+             AND NOT msg.obliterated
              AND msg.edited_at IS NOT NULL
              AND msg.edited_at > thread_reads.last_read_at
          )

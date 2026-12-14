@@ -1,5 +1,3 @@
-import { useSyncExternalStore } from 'react';
-
 /**
  * Единый источник «внимание пользователя» (#770, #1516, ADR-0038): один ответ
  * на вопрос «человек действительно смотрит и взаимодействует?» для квитанций
@@ -144,11 +142,6 @@ export function isWindowAttentive(now: number = Date.now()): boolean {
 /** Право ставить «прочитано»: окно на виду + не «Отошёл» + ввод за последние 30 с. */
 export function isUserActive(now: number = Date.now()): boolean {
   return attentionFlags(now).userActive;
-}
-
-/** React-подписка на `userActive` (для реактивного гейта `autoScroll` лент, #1516). */
-export function useUserActive(): boolean {
-  return useSyncExternalStore(subscribeAttention, isUserActive, () => false);
 }
 
 /** Присутствие («отошёл» — #772, #1316): в оболочке — активность ПК, иначе видимо + ввод за 5 мин. */
@@ -333,7 +326,11 @@ export function startAttentionTracking(options?: { syncFromDom?: boolean }): () 
   document.addEventListener('visibilitychange', onVisibilityChange);
   window.addEventListener('focus', onFocus);
   window.addEventListener('blur', onBlur);
-  const listenerOptions: AddEventListenerOptions = { passive: true };
+  // Capture-фаза (#1516): компоненты, гасящие всплытие `pointerdown` (`TabsStrip`,
+  // `EdgeScrollbar`), всё равно фиксируются как намеренное действие пользователя,
+  // а `[data-shell-window-control]` и пустая `[data-shell-drag-zone]` отсекаются
+  // в `isMeaningfulInput`.
+  const listenerOptions: AddEventListenerOptions = { passive: true, capture: true };
   // Только осмысленный ввод: клик, клавиша, прокрутка колёсиком, касание (#1516).
   // `pointermove` намеренно исключён (как в `apps/desktop/src-tauri/src/activity.rs`):
   // случайный пронос курсора, вибрация мыши и синтетический pointermove WebView2
@@ -344,7 +341,7 @@ export function startAttentionTracking(options?: { syncFromDom?: boolean }): () 
     document.removeEventListener('visibilitychange', onVisibilityChange);
     window.removeEventListener('focus', onFocus);
     window.removeEventListener('blur', onBlur);
-    for (const type of inputEvents) window.removeEventListener(type, noteInput);
+    for (const type of inputEvents) window.removeEventListener(type, noteInput, { capture: true });
   };
   // Хост (AppShell) снимает слежение при размонтировании; повторный start
   // после stop снова навешивает слушатели (#1032).

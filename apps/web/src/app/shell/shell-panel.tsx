@@ -90,21 +90,21 @@ export function ShellPanel() {
           <CopyAddressButton />
         </div>
 
-        {/* Зона вкладок: полоса (TabsStrip гасит pointerdown/dblclick —
-            клики по вкладкам окно не тащат), остаток ширины — drag-зона
-            окна; pointerdown кнопкой 0 тащит окно, двойной клик
-            разворачивает. На кнопках панели перехвата нет — обработчики
-            живут только здесь. */}
-        <div
-          className="flex h-full min-w-0 flex-1"
-          data-shell-drag-zone
-          onPointerDown={(event) => {
-            if (event.button !== 0) return;
-            desktopWindowStartDragging();
-          }}
-          onDoubleClick={() => desktopWindowToggleMaximize()}
-        >
+        {/* Зона вкладок + пустая drag-зона справа: `data-shell-drag-zone` живёт
+            ТОЛЬКО на пустом остатке после `TabsStrip` (#1516), чтобы клики по
+            вкладкам считались осмысленным вводом (`attention-store`), а перетаскивание
+            пустой шапки не пробуждало чтение чата. */}
+        <div className="flex h-full min-w-0 flex-1">
           <TabsStrip />
+          <div
+            className="h-full min-w-0 flex-1"
+            data-shell-drag-zone
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              desktopWindowStartDragging();
+            }}
+            onDoubleClick={() => desktopWindowToggleMaximize()}
+          />
         </div>
 
         <div className="flex items-center pr-1">

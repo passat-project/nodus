@@ -225,8 +225,14 @@ export class MessagesService {
     threadRootId?: string,
   ): Promise<ReadConversationResult> {
     return this.txRunner.run(async (tx) => {
-      const membership = await this.conversations.findMembership(conversationId, userId, tx);
-      if (!membership) throw DomainException.notFound('Conversation not found');
+      // Блокируем строку членства (`FOR UPDATE`), чтобы сериализовать квитанции
+      // с исключением участника (`removeMember`/`removeMembers`) и параллельными
+      // `POST /read` одного пользователя — без TOCTOU-сирот в `thread_reads` (#1516).
+      const isMember =
+        typeof this.readState.lockMembership === 'function'
+          ? await this.readState.lockMembership(conversationId, userId, tx)
+          : Boolean(await this.conversations.findMembership(conversationId, userId, tx));
+      if (!isMember) throw DomainException.notFound('Conversation not found');
       const lastSeq = await this.conversations.findLastSeq(conversationId, tx);
       if (lastSeq === null) throw DomainException.notFound('Conversation not found');
       let maxScopeSeq = lastSeq;

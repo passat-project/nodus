@@ -229,6 +229,7 @@ describe('createReadReceiptScheduler', () => {
         acks.push(done);
       },
       throttleMs: 500,
+      random: () => 0.5, // нейтральный джиттер 1.0 для точной проверки базы 1с → 2с
     });
     scheduler.observe(6);
     vi.advanceTimersByTime(500);

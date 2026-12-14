@@ -14,6 +14,7 @@ describe('MessagesService.readConversation: область квитанции (#
   const repo = {
     findByIdInConversation: vi.fn(),
     findMaxThreadSeq: vi.fn(),
+    lockMembership: vi.fn(),
     advanceReadCursor: vi.fn(),
   };
   const conversations = {
@@ -31,6 +32,7 @@ describe('MessagesService.readConversation: область квитанции (#
   beforeEach(() => {
     vi.clearAllMocks();
     conversations.findMembership.mockResolvedValue({ userId: ME, role: 'member' });
+    repo.lockMembership.mockResolvedValue(true);
     conversations.findLastSeq.mockResolvedValue(10n);
     repo.findByIdInConversation.mockResolvedValue({ id: ROOT, threadRootId: null });
     repo.findMaxThreadSeq.mockResolvedValue(10n);
@@ -153,6 +155,7 @@ describe('MessagesService.readConversation: область квитанции (#
     // Пустой тред (0 ответов) → не двигаем курсоры и не эмитим событие.
     vi.clearAllMocks();
     conversations.findMembership.mockResolvedValue({ userId: ME, role: 'member' });
+    repo.lockMembership.mockResolvedValue(true);
     conversations.findLastSeq.mockResolvedValue(10n);
     repo.findByIdInConversation.mockResolvedValue({ id: ROOT, threadRootId: null });
     repo.findMaxThreadSeq.mockResolvedValue(0n);
@@ -171,5 +174,17 @@ describe('MessagesService.readConversation: область квитанции (#
       code: ErrorCode.NOT_FOUND,
     });
     expect(repo.advanceReadCursor).not.toHaveBeenCalled();
+  });
+
+  it('блокирует строку conversation_members через FOR UPDATE и при исключении не пишет в thread_reads (#1516)', async () => {
+    repo.lockMembership.mockResolvedValueOnce(false);
+
+    await expect(service.readConversation(ME, CONV, 9, ROOT)).rejects.toMatchObject({
+      code: ErrorCode.NOT_FOUND,
+    });
+    expect(repo.lockMembership).toHaveBeenCalledWith(CONV, ME, TX);
+    expect(repo.advanceReadCursor).not.toHaveBeenCalled();
+    expect(threadReads.advance).not.toHaveBeenCalled();
+    expect(eventBus.emit).not.toHaveBeenCalled();
   });
 });

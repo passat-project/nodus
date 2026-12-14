@@ -14,10 +14,7 @@ import type { ConversationListItem } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { ApiError } from '../api-client.js';
-import { useUserActive } from '../attention/attention-store.js';
-import { useModalLayerCovered } from '../attention/modal-layers.js';
 import { useAuthStore } from '../auth-store.js';
-import { useSurfaceVisible } from '../lib/surface-visibility.js';
 import { useConversationMessages, useConversations } from './chat-queries.js';
 import { useConversationById, useJoinConversation } from './project-space-queries.js';
 import { ChatComposer } from './chat-composer.js';
@@ -365,13 +362,6 @@ function ConversationFeed({
     pinBottom: !anchoring,
   });
   const windowApi = feedWindow.api;
-  const userActive = useUserActive();
-  const surfaceVisible = useSurfaceVisible();
-  const modalCovered = useModalLayerCovered();
-  // Автоскролл примитива в конец разрешён только при активном внимании,
-  // видимой поверхности и без перекрытия модалкой (#1516): иначе в фоне/на обеде
-  // новые сообщения прокручиваются в низ и читаются разом при возврате.
-  const canAutoFollow = !anchoring && userActive && surfaceVisible && !modalCovered;
   // Квитанции просмотров (#102 р.2): seq самой новой видимой строки ленты —
   // IO по строкам, root=скроллер (механика — use-viewport-read.ts); тот же
   // «видел до» двигает локальный знак для границы непрочитанных (#845).
@@ -417,7 +407,11 @@ function ConversationFeed({
             эффектов всех его детей; восстановление места исполняет проход
             геометрии хозяина окна (`FeedWindowApi.restore`) — ещё позже, тем же
             коммитом до отрисовки, и ставит прокрутку относительно живой строки. */}
-        <MessageScrollerProvider autoScroll={canAutoFollow}>
+        {/* `autoScroll={false}` (#1516): живой автодогон входящих и удержание низа
+            ведут `useIncomingFollow`, `useFeedWindow({ pinBottom })` и `ScrollEndResponder`
+            с учётом модели внимания; встроенный `autoScroll` примитива не сбрасывает
+            внутренний `following-bottom` и телепортировал бы ленту вниз после простоя. */}
+        <MessageScrollerProvider autoScroll={false}>
           {/* Якорь — по знаку, снятому на маунте (та же точка, что у плашки).
               Цель передаётся по РЕШЕНИЮ открытия (open.anchoring), а не по
               живому anchoring: страховочный сброс autoScroll по таймауту не

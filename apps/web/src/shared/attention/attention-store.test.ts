@@ -282,7 +282,7 @@ describe('startAttentionTracking: stop (#1032)', () => {
     const stop = startAttentionTracking();
     stop();
     expect(remove).toHaveBeenCalledWith('focus', expect.any(Function));
-    expect(remove).toHaveBeenCalledWith('pointerdown', expect.any(Function));
+    expect(remove).toHaveBeenCalledWith('pointerdown', expect.any(Function), { capture: true });
     remove.mockRestore();
 
     const add = vi.spyOn(window, 'addEventListener');

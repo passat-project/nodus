@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { ui } from '@nodus/contracts';
 import { MessageGroup } from '@nodus/ui/components/message';
 import { cn } from '@nodus/ui/lib/utils';
@@ -9,11 +10,13 @@ import {
   MessageScrollerViewport,
 } from '@nodus/ui/components/message-scroller';
 
-import { useUserActive } from '../attention/attention-store.js';
-import { useModalLayerCovered } from '../attention/modal-layers.js';
 import { useAuthStore } from '../auth-store.js';
-import { useSurfaceVisible } from '../lib/surface-visibility.js';
-import { useConversations, useThreadMessages, useThreadStates } from './chat-queries.js';
+import {
+  cachedConversation,
+  useConversations,
+  useThreadMessages,
+  useThreadStates,
+} from './chat-queries.js';
 import { focusComposerWhenFree } from './composer-focus.js';
 import { useThreadTyping } from './use-thread-typing.js';
 import { useWatchThread } from './conversation-actions.js';
@@ -181,12 +184,12 @@ export const ThreadPane = memo(function ThreadPane({
   );
   const feedWindow = useFeedWindow({ scope, blocks, viewportRef, pinBottom: true });
   const windowApi = feedWindow.api;
+  const queryClient = useQueryClient();
   const { data: conversationsData } = useConversations();
-  const conversation = conversationsData?.items.find((c) => c.id === conversationId) ?? null;
-  const userActive = useUserActive();
-  const surfaceVisible = useSurfaceVisible();
-  const modalCovered = useModalLayerCovered();
-  const canAutoFollow = userActive && surfaceVisible && !modalCovered;
+  const conversation =
+    conversationsData?.items.find((c) => c.id === conversationId) ??
+    cachedConversation(queryClient, conversationId) ??
+    null;
   // Квитанции просмотров (#102 р.2, #1516): наблюдаем ТОЛЬКО ответы треда
   // (`replies`), а не корневой пост — иначе просмотр корня в пустом треде
   // слал бы квитанцию треда с seq ленты; в readOnly квитанции отключены.
@@ -227,7 +230,9 @@ export const ThreadPane = memo(function ThreadPane({
           className="relative flex min-h-0 flex-1 flex-col"
           onFiles={(files) => addFiles(scope, files)}
         >
-          <MessageScrollerProvider autoScroll={canAutoFollow}>
+          {/* `autoScroll={false}` (#1516): автодогон ведут `useIncomingFollow`,
+              `useFeedWindow({ pinBottom })` и `ScrollEndResponder` с учётом внимания. */}
+          <MessageScrollerProvider autoScroll={false}>
             <ScrollEndResponder scope={scope} viewportRef={viewportRef} feedWindow={windowApi} />
             <JumpResponder
               conversationId={conversationId}

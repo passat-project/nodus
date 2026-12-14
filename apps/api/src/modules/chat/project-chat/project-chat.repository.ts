@@ -195,15 +195,17 @@ export class ProjectChatRepository {
       DELETE FROM conversation_drafts
       WHERE conversation_id = ${conversationId}::uuid AND user_id = ANY(${userIds}::uuid[])
     `);
+    // Порядок чистки совпадает с `readConversation` (`conversation_members` →
+    // `thread_participants` → `thread_reads`), исключая ABBA-deadlock (#1516).
     await tx.$executeRaw(Prisma.sql`
-      DELETE FROM thread_reads
+      DELETE FROM thread_participants
       WHERE user_id = ANY(${userIds}::uuid[])
         AND thread_root_id IN (
           SELECT id FROM messages WHERE conversation_id = ${conversationId}::uuid
         )
     `);
     await tx.$executeRaw(Prisma.sql`
-      DELETE FROM thread_participants
+      DELETE FROM thread_reads
       WHERE user_id = ANY(${userIds}::uuid[])
         AND thread_root_id IN (
           SELECT id FROM messages WHERE conversation_id = ${conversationId}::uuid

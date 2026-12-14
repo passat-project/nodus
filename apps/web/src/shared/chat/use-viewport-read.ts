@@ -17,21 +17,19 @@ import {
   type ReadReceiptScheduler,
 } from './viewport-read-scheduler.js';
 
+/** Перманентный 4xx (403/404 после исключения) — не повторяем; 408/429/5xx/сеть повторяем (#1516). */
+function isPermanentReadError(err: unknown): boolean {
+  const status = typeof err === 'object' && err !== null && 'status' in err ? err.status : null;
+  return (
+    typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 429
+  );
+}
+
 /**
- * Квитанции просмотров (#102 раунд 2; раунд 3 — ЧЕСТНАЯ ВИДИМОСТЬ; #1516 —
- * защита от фантомных прочтений): строка просмотрена ⇔ её НИЖНИЙ КРАЙ в
- * видимом ненулевом вьюпорте при активном внимании пользователя.
- * ЕДИНЫЙ механизм для трёх лент — IntersectionObserver с root=скроллер по
- * строкам `[data-message-id]` держит пересекающиеся элементы, а решение
- * «нижний край виден» принимается по актуальной геометрии в колбэке IO и на
- * скролле контейнера (passive, rAF-троттл).
- *
- * Квитанция двигает watermark БЕСЕДЫ («увидел где угодно = просмотрено»);
- * threadRootId — квитанция ИЗ ТРЕДА: дополнительно гасит точку «есть новые»
- * на посте (watermark трэда наблюдателя, раунд 3). Ответ сервера — точный
- * остаток непрочитанного (#1127): клиент применяет его к кэшу
- * (`read-receipt-cache.ts`), число не угадывает; отказ возвращается по паузе
- * (`viewport-read-scheduler.ts`).
+ * Квитанции просмотров (#102 р.2–3, #1127, #1516): строка просмотрена ⇔ её НИЖНИЙ
+ * КРАЙ в видимом ненулевом вьюпорте при активном внимании. ЕДИНЫЙ механизм для трёх
+ * лент (IntersectionObserver + scroll rAF-троттл). Ответ сервера задаёт точный остаток
+ * непрочитанного; временные отказы возвращаются с джиттером, 4xx прекращаются.
  */
 
 type SeqSource = Pick<ChatMessage, 'id' | 'seq'>;
@@ -50,6 +48,8 @@ export function maxSeenSeq(
 ): number | null {
   let max: number | null = null;
   for (const row of rows) {
+    // Оптимистичные строки (seq <= 0) ещё не сохранены сервером — не шлём холостой POST /read (#1516).
+    if (row.seq <= 0) continue;
     if (
       (row.width !== undefined && row.width <= 0) ||
       (row.height !== undefined && row.height <= 0)
@@ -122,7 +122,7 @@ function useReadReceiptScheduler(
             }
             done(true);
           })
-          .catch(() => done(false)); // отказ вернётся по паузе (планировщик)
+          .catch((err: unknown) => done(isPermanentReadError(err) ? 'abort' : false));
       },
     });
     schedulerRef.current = scheduler;
@@ -255,6 +255,7 @@ export function useFeedViewportRead(
       { root: container, threshold: 0 },
     );
     for (const row of rows) {
+      if (row.seq <= 0) continue;
       const el = container.querySelector(`[data-message-id="${CSS.escape(row.id)}"]`);
       if (el) {
         elSeq.set(el, row.seq);

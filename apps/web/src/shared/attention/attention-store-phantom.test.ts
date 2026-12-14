@@ -62,6 +62,26 @@ describe('защита от фантомных прочтений (#1516)', () =
     }
   });
 
+  it('клик с stopPropagation() (TabsStrip, EdgeScrollbar) всё равно ловится в capture-фазе и будит userActive (#1516)', () => {
+    resetAttentionForTests({ lastInputAt: 0 });
+    startAttentionTracking();
+
+    const tabStrip = document.createElement('div');
+    tabStrip.addEventListener('pointerdown', (e) => e.stopPropagation());
+    const tabBtn = document.createElement('button');
+    tabStrip.appendChild(tabBtn);
+    document.body.appendChild(tabStrip);
+
+    try {
+      expect(isUserActive()).toBe(false);
+      tabBtn.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      expect(getAttention().lastInputAt).toBeGreaterThan(0);
+      expect(isUserActive()).toBe(true);
+    } finally {
+      tabStrip.remove();
+    }
+  });
+
   it('видимость вкладки: hidden — не внимательно, visible — возврат без «ввода»', () => {
     startAttentionTracking();
     const hiddenSpy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');

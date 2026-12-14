@@ -52,9 +52,11 @@ TalkJS/Odoo/Atrium, Nextcloud Talk; подробности — тело #770):
 неактивного окна, возврат фокуса после попапа) **не** считается активностью;
 явная фиксация (`markUserInteraction`) срабатывает на клике по десктопному
 попапу или deep link. Активность истекает по таймеру без событий. Стор без
-React-зависимостей (плюс `useUserActive` через `useSyncExternalStore`);
-события — passive-слушатели, подписки — обычные колбэки на переходы
-`windowAttentive`/`userActive`/`presenceActive`. При запуске
+React-зависимостей; события ввода — passive capture-слушатели (чтобы клики по
+вкладкам `TabsStrip` и перетаскивание `EdgeScrollbar`, гасящие всплытие,
+пробуждали `userActive`, а `[data-shell-window-control]` и пустая
+`[data-shell-drag-zone]` отсекались в `isMeaningfulInput`), подписки — обычные
+колбэки на переходы `windowAttentive`/`userActive`/`presenceActive`. При запуске
 `startAttentionTracking()` синхронизирует `visible`/`focused` с DOM.
 
 ### 2. Видимость поверхности — отдельная ось

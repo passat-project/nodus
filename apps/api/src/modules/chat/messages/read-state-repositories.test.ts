@@ -21,6 +21,14 @@ function sqlText(arg: unknown): string {
 }
 
 describe('MessagesReadStateRepository (#1516)', () => {
+  it('lockMembership берёт FOR UPDATE по (conversation_id, user_id)', async () => {
+    const repo = new MessagesReadStateRepository();
+    const tx = { $queryRaw: vi.fn().mockResolvedValueOnce([{ user_id: USER }]) };
+    const locked = await repo.lockMembership(CONV, USER, tx as never);
+    expect(locked).toBe(true);
+    expect(sqlText(tx.$queryRaw.mock.calls[0]?.[0])).toContain('FOR UPDATE');
+  });
+
   it('upToSeq <= 0n не выполняет SQL и возвращает advanced=false', async () => {
     const repo = new MessagesReadStateRepository();
     const tx = { $queryRaw: vi.fn() };
@@ -44,7 +52,9 @@ describe('MessagesReadStateRepository (#1516)', () => {
     expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
     expect(sqlText(tx.$queryRaw.mock.calls[0]?.[0])).toContain('AND msg.seq <=');
     expect(sqlText(tx.$queryRaw.mock.calls[0]?.[0])).toContain('AND msg.thread_root_id IS NULL');
+    expect(sqlText(tx.$queryRaw.mock.calls[0]?.[0])).toContain('AND NOT msg.obliterated');
     expect(sqlText(tx.$queryRaw.mock.calls[1]?.[0])).toContain('AND msg.seq <=');
+    expect(sqlText(tx.$queryRaw.mock.calls[1]?.[0])).toContain('AND NOT msg.obliterated');
   });
 
   it('квитанция треда фильтрует догон правок строго по thread_root_id и не трогает курсор ленты', async () => {
@@ -62,6 +72,7 @@ describe('MessagesReadStateRepository (#1516)', () => {
     expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
     expect(sqlText(tx.$queryRaw.mock.calls[0]?.[0])).toContain('AND msg.thread_root_id =');
     expect(sqlText(tx.$queryRaw.mock.calls[0]?.[0])).toContain('AND msg.seq <=');
+    expect(sqlText(tx.$queryRaw.mock.calls[0]?.[0])).toContain('AND NOT msg.obliterated');
   });
 });
 
@@ -83,6 +94,7 @@ describe('ThreadReadsRepository (#1516)', () => {
     const res = await repo.advance(ROOT, USER, 12n);
     expect(res).toEqual({ advanced: true, lastReadAt: at });
     expect(sqlText(prisma.$queryRaw.mock.calls[0]?.[0])).toContain('AND msg.seq <=');
+    expect(sqlText(prisma.$queryRaw.mock.calls[0]?.[0])).toContain('AND NOT msg.obliterated');
   });
 
   it('readCursorsFor фильтрует читателей по действующим conversation_members', async () => {

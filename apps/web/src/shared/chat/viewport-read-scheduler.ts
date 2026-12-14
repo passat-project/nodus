@@ -25,6 +25,12 @@ export const READ_RECEIPT_MIN_FLUSH_DWELL_MS = 250;
 /** Повтор после отказа: секунда, дальше вдвое, потолок 8 секунд. */
 export const READ_RECEIPT_RETRY_BASE_MS = 1_000;
 export const READ_RECEIPT_RETRY_MAX_MS = 8_000;
+/** Максимум автоматических повторов после сетевых/5xx отказов (#1516). */
+export const READ_RECEIPT_MAX_RETRIES = 5;
+
+/** Исход отправки квитанции: `true` — подтверждено, `false` — временный отказ
+ *  (повторить по паузе), `'abort'` — перманентный отказ (4xx, не повторять). */
+export type ReadReceiptSendOutcome = boolean | 'abort';
 
 export interface ReadReceiptScheduler {
   /** Сообщить seq самой новой видимой строки (null — ничего не видно). */
@@ -39,11 +45,16 @@ export interface ReadReceiptScheduler {
 }
 
 export function createReadReceiptScheduler(options: {
-  /** Отправить квитанцию; `done(true)` — сервер подтвердил, `done(false)` — отказ. */
-  send: (upToSeq: number, done: (ok: boolean) => void) => void;
+  /** Отправить квитанцию; `done(true)` — подтверждено, `done(false)` — временный
+   *  отказ (повтор с джиттером), `done('abort')` — перманентный 4xx без повтора. */
+  send: (upToSeq: number, done: (ok: ReadReceiptSendOutcome) => void) => void;
   throttleMs?: number;
   /** Минимальная выдержка в вьюпорте перед `flush()` (мс; по умолчанию 250). */
   minFlushDwellMs?: number;
+  /** Потолок автоматических повторов при временных отказах (по умолчанию 5). */
+  maxRetries?: number;
+  /** Источник случайности [0, 1) для ±20% джиттера паузы повтора (по умолчанию Math.random). */
+  random?: () => number;
   canRead?: () => boolean;
   /** Непрочитанное беседы по кэшу списка (null — строки нет в кэше). Догон
    *  правок (#880): правка старого сообщения не двигает seq, но считается
@@ -56,13 +67,19 @@ export function createReadReceiptScheduler(options: {
 }): ReadReceiptScheduler {
   const throttleMs = options.throttleMs ?? READ_RECEIPT_THROTTLE_MS;
   const minFlushDwellMs = options.minFlushDwellMs ?? READ_RECEIPT_MIN_FLUSH_DWELL_MS;
+  const maxRetries = options.maxRetries ?? READ_RECEIPT_MAX_RETRIES;
+  const random = options.random ?? Math.random;
   // Дефолт — старое поведение (видимость документа): потребители без модели
   // внимания (тесты, будущие ленты) не ломаются.
   const canRead = options.canRead ?? (() => typeof document === 'undefined' || !document.hidden);
   const unread = options.unread ?? (() => null);
+  /** Невыдержанное наблюдение (сбрасывается при потере внимания без отправки). */
   let pending: number | null = null;
   /** Момент последнего продвижения `pending` (Date.now) для проверки dwell time. */
   let pendingSince: number | null = null;
+  /** Уже подтверждённая вниманием и отправленная квитанция, ожидающая повтора
+   *  после сетевого отказа — переживает `cancelPending()` (#1127, #1516). */
+  let retryPending: number | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   /** Квитанция в полёте; ackedSeq — подтверждённая планка «вперёд». */
@@ -80,46 +97,6 @@ export function createReadReceiptScheduler(options: {
   const worthSending = (seq: number): boolean =>
     seq > ackedSeq || (seq === ackedSeq && (unread() ?? 0) > 0 && !catchUpSettled(seq));
 
-  /** Ответ сервера на КОНКРЕТНУЮ квитанцию: повторный или чужой вызов игнорируется. */
-  function settle(sent: number, ok: boolean): void {
-    if (disposed || inflight !== sent) return;
-    inflight = null;
-    if (ok) {
-      ackedSeq = Math.max(ackedSeq, sent);
-      ackedUnread = unread();
-      failures = 0;
-      if (pending !== null) fire();
-      return;
-    }
-    // Сервер не принял уже выдержанную квитанцию: увиденное не теряем — вернёмся сами.
-    failures += 1;
-    pending = pending === null ? sent : Math.max(pending, sent);
-    pendingSince = 0;
-    if (retryTimer === null) {
-      retryTimer = setTimeout(
-        () => {
-          retryTimer = null;
-          fire(true);
-        },
-        Math.min(READ_RECEIPT_RETRY_BASE_MS * 2 ** (failures - 1), READ_RECEIPT_RETRY_MAX_MS),
-      );
-    }
-  }
-
-  /** Одновременно в полёте одна квитанция; накопленное за полёт уйдёт после подтверждения. */
-  function dispatch(): void {
-    if (pending === null || inflight !== null) return;
-    const seq = pending;
-    inflight = seq;
-    pending = null;
-    pendingSince = null;
-    try {
-      options.send(seq, (ok) => settle(seq, ok));
-    } catch {
-      settle(seq, false);
-    }
-  }
-
   function clearPending(): void {
     if (timer !== null) {
       clearTimeout(timer);
@@ -129,8 +106,82 @@ export function createReadReceiptScheduler(options: {
     pendingSince = null;
   }
 
-  function fire(retry = false): void {
-    timer = null;
+  function clearRetry(): void {
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    retryPending = null;
+  }
+
+  /** Пауза повтора с ±20% джиттером, чтобы клиенты после рестарта API не били синхронной волной. */
+  function retryDelayMs(attempt: number): number {
+    const base = Math.min(
+      READ_RECEIPT_RETRY_BASE_MS * 2 ** (attempt - 1),
+      READ_RECEIPT_RETRY_MAX_MS,
+    );
+    const factor = 0.8 + random() * 0.4;
+    return Math.max(1, Math.round(base * factor));
+  }
+
+  /** Ответ сервера на КОНКРЕТНУЮ квитанцию: повторный или чужой вызов игнорируется. */
+  function settle(sent: number, outcome: ReadReceiptSendOutcome): void {
+    if (disposed || inflight !== sent) return;
+    inflight = null;
+    if (outcome === true) {
+      ackedSeq = Math.max(ackedSeq, sent);
+      ackedUnread = unread();
+      failures = 0;
+      if (retryPending !== null && !worthSending(retryPending)) {
+        clearRetry();
+      }
+      if (pending !== null) {
+        firePending();
+      } else if (retryPending !== null) {
+        fireRetry();
+      }
+      return;
+    }
+    if (outcome === 'abort') {
+      // Перманентный отказ (4xx, кроме 408/429): не сдвигаем ackedSeq, но прекращаем цикл повторов.
+      failures = 0;
+      clearRetry();
+      return;
+    }
+    // Сервер временно не принял уже выдержанную квитанцию: увиденное не теряем —
+    // держим в отдельном `retryPending` (переживает потерю внимания) в пределах потолка попыток.
+    failures += 1;
+    if (failures > maxRetries) {
+      clearRetry();
+      return;
+    }
+    retryPending = retryPending === null ? sent : Math.max(retryPending, sent);
+    if (retryTimer === null) {
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        fireRetry();
+      }, retryDelayMs(failures));
+    }
+  }
+
+  /** Одновременно в полёте одна квитанция; накопленное за полёт уйдёт после подтверждения. */
+  function dispatch(seq: number): void {
+    if (inflight !== null) return;
+    inflight = seq;
+    try {
+      options.send(seq, (outcome) => settle(seq, outcome));
+    } catch {
+      settle(seq, false);
+    }
+  }
+
+  function firePending(): void {
+    // Явно отменяем активный таймер: при синхронном вызове из `settle()` старый
+    // отложенный таймер не должен осиротеть и пробить 500 мс троттл (#1516).
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
     if (pending === null || !worthSending(pending)) {
       pending = null;
       pendingSince = null;
@@ -138,33 +189,59 @@ export function createReadReceiptScheduler(options: {
     }
     // Внимание ушло между observe и таймером — сбрасываем невыдержанный pending,
     // чтобы при возврате не ушло сообщение, промелькнувшее за мгновение до ухода.
-    // Повтор отказа — уже увиденное и отправленное, внимания не спрашивает.
-    if (!retry && !canRead()) {
+    if (!canRead()) {
       clearPending();
       return;
     }
-    dispatch();
+    if (inflight !== null) return;
+    const seq = retryPending !== null ? Math.max(pending, retryPending) : pending;
+    pending = null;
+    pendingSince = null;
+    if (retryPending !== null && retryPending <= seq) {
+      clearRetry();
+    }
+    dispatch(seq);
+  }
+
+  function fireRetry(): void {
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    if (retryPending === null || !worthSending(retryPending)) {
+      retryPending = null;
+      return;
+    }
+    if (inflight !== null) return;
+    // Повтор уже подтверждённой вниманием квитанции внимания не спрашивает (#1127).
+    let seq = retryPending;
+    retryPending = null;
+    if (pending !== null && canRead() && pending >= seq) {
+      seq = pending;
+      clearPending();
+    }
+    dispatch(seq);
   }
 
   return {
     observe(maxVisibleSeq) {
-      if (maxVisibleSeq === null || !worthSending(maxVisibleSeq)) return;
+      if (maxVisibleSeq === null || maxVisibleSeq <= 0 || !worthSending(maxVisibleSeq)) return;
       // Фон не просматривает: не копим даже «геометрически видимое».
       if (!canRead()) return;
       if (pending !== null && maxVisibleSeq <= pending) {
-        if (timer === null) timer = setTimeout(fire, throttleMs);
+        if (timer === null) timer = setTimeout(firePending, throttleMs);
         return;
       }
       pending = maxVisibleSeq;
       pendingSince = Date.now();
       if (timer === null) {
-        timer = setTimeout(fire, throttleMs);
+        timer = setTimeout(firePending, throttleMs);
       }
     },
     cancelPending() {
       // Потеря внимания (сворачивание, крестик в трей, Alt+Tab, Win+L, 30 с простоя,
-      // модальный слой): отменяем невыдержанный pending без отправки (#1516).
-      // Повтор уже ушедшей квитанции (`retryTimer`) не трогаем — её человек видел.
+      // модальный слой): отменяем ТОЛЬКО невыдержанный `pending` без отправки (#1516).
+      // Повтор уже ушедшей квитанции (`retryPending`/`retryTimer`) не трогаем — её человек видел.
       clearPending();
     },
     flush() {
@@ -176,26 +253,29 @@ export function createReadReceiptScheduler(options: {
         clearTimeout(retryTimer);
         retryTimer = null;
       }
-      if (pending === null || !worthSending(pending)) {
-        pending = null;
-        pendingSince = null;
-        return;
-      }
-      const dwelled = pendingSince !== null && Date.now() - pendingSince >= minFlushDwellMs;
-      if (!canRead() || !dwelled) {
-        pending = null;
-        pendingSince = null;
-        return;
-      }
-      dispatch();
+      const dwelled =
+        pending !== null &&
+        pendingSince !== null &&
+        canRead() &&
+        Date.now() - pendingSince >= minFlushDwellMs &&
+        worthSending(pending);
+      const retryCandidate =
+        retryPending !== null && worthSending(retryPending) ? retryPending : null;
+      const seq =
+        dwelled && pending !== null
+          ? retryCandidate !== null
+            ? Math.max(pending, retryCandidate)
+            : pending
+          : retryCandidate;
+      pending = null;
+      pendingSince = null;
+      retryPending = null;
+      if (seq !== null) dispatch(seq);
     },
     dispose() {
       disposed = true;
       clearPending();
-      if (retryTimer !== null) {
-        clearTimeout(retryTimer);
-        retryTimer = null;
-      }
+      clearRetry();
     },
   };
 }

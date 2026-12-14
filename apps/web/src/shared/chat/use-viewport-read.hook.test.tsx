@@ -283,9 +283,27 @@ describe('useFeedViewportRead + внимание (#770)', () => {
     expect(feed.unreadCount()).toBe(8); // сервер не подтвердил — число не выдумываем
 
     await act(async () => {
-      vi.advanceTimersByTime(1_000);
+      vi.advanceTimersByTime(1_200);
     });
-    expect(readCalls()).toEqual([7, 7]); // повтор по паузе — без нового прокрута
+    expect(readCalls()).toEqual([7, 7]); // повтор по паузе (с учётом ±20% джиттера) — без нового прокрута
     expect(feed.unreadCount()).toBe(0);
+  });
+
+  it('перманентный 403/404 не запускает бесконечные ретраи квитанции (#1516)', async () => {
+    const feed = renderFeed();
+    feed.seedUnread();
+    vi.mocked(api).mockRejectedValueOnce(
+      Object.assign(new Error('Forbidden'), { status: 403 }) as never,
+    );
+
+    await act(async () => {
+      vi.advanceTimersByTime(600);
+    });
+    expect(readCalls()).toEqual([7]);
+
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(readCalls()).toEqual([7]);
   });
 });
