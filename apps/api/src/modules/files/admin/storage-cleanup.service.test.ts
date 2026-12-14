@@ -5,7 +5,6 @@ import type { TransactionRunner } from '../../../core/database/transaction-runne
 import type { StorageUsageRegistry } from '../../../core/ports/storage-usage.registry.js';
 import type { FileStorageProvider } from '../file-storage.provider.js';
 import type { FilesVersionsPruneRepository } from '../storage/files-versions-prune.repository.js';
-import type { MinioStorageDriver } from '../storage/minio-storage.driver.js';
 import { StorageCleanupService } from './storage-cleanup.service.js';
 import type { StorageIndexService } from './storage-index.service.js';
 import type { StorageOverviewRepository } from './storage-overview.repository.js';
@@ -20,9 +19,12 @@ function makeService() {
   } as unknown as StorageOverviewRepository;
   const versionsPrune = {
     summarizeOldVersions: vi.fn().mockResolvedValue({ count: 3, bytes: 4096 }),
-    pruneOldVersionsInTx: vi
-      .fn()
-      .mockResolvedValue({ keys: ['files/v1', 'files/v2'], affectedCount: 2, freedBytes: 3000 }),
+    pruneOldVersionsInTx: vi.fn().mockResolvedValue({
+      deletingBlobs: [{ id: 'b-v1', storageKey: 'files/blobs/aa/bb/h-b-v1', size: 2000 }],
+      legacyKeys: ['files/v2'],
+      affectedCount: 2,
+      freedBytes: 3000,
+    }),
   } as unknown as FilesVersionsPruneRepository;
   const s3Orphans = {
     getLastScanSummary: vi.fn().mockResolvedValue({ count: 0, bytes: 0, lastScanAt: null }),
@@ -39,10 +41,8 @@ function makeService() {
   } as unknown as StorageIndexService;
   const storage = {
     purgePermanently: vi.fn().mockResolvedValue({ affectedCount: 1, freedBytes: 2048 }),
+    finalizeDeletingBlobs: vi.fn().mockResolvedValue(undefined),
   } as unknown as FileStorageProvider;
-  const driver = {
-    remove: vi.fn().mockResolvedValue(undefined),
-  } as unknown as MinioStorageDriver;
   const usageRegistry = {
     collectCleanupCandidates: vi.fn().mockResolvedValue({
       unclaimedAndExports: ['f1'],
@@ -66,7 +66,6 @@ function makeService() {
     s3Orphans,
     indexService,
     storage,
-    driver,
     usageRegistry,
     txRunner,
   );
@@ -76,17 +75,19 @@ function makeService() {
     s3Orphans,
     indexService,
     storage,
-    driver,
     usageRegistry,
   };
 }
 
 describe('StorageCleanupService (#1238)', () => {
-  it('pruneOldVersions удаляет старые ключи в S3 и запускает переиндексацию', async () => {
-    const { service, driver, indexService } = makeService();
+  it('pruneOldVersions финализирует CAS-блобы и legacy-ключи через storage и запускает переиндексацию', async () => {
+    const { service, storage, indexService } = makeService();
     const res = await service.pruneOldVersions();
     expect(res).toEqual({ affectedCount: 2, freedBytes: 3000 });
-    expect(driver.remove).toHaveBeenCalledWith(['files/v1', 'files/v2']);
+    expect(storage.finalizeDeletingBlobs).toHaveBeenCalledWith(
+      [{ id: 'b-v1', storageKey: 'files/blobs/aa/bb/h-b-v1', size: 2000 }],
+      ['files/v2'],
+    );
     expect(indexService.reindexAll).toHaveBeenCalledWith({ silentIfBusy: true });
   });
 

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { BlobVanishedRetryError } from '../storage/file-blobs.repository.js';
 import {
   ATTEMPT_KEY,
   FILE_ID,
@@ -188,5 +189,54 @@ describe('OfficeCallbackService: гонка сохранений (AUD-015)', () 
     ).resolves.toBeUndefined();
     expect(h.mocks.saveVersion).not.toHaveBeenCalled();
     expect(h.mocks.remove).toHaveBeenCalledWith([h.mocks.put.mock.calls[0]?.[0]]);
+  });
+
+  it('fast-path дубль CAS при отказе сохранения НЕ удаляет существующий чужой блоб (инвариант C3)', async () => {
+    vi.stubGlobal('fetch', mockFetchOk(2));
+    const h = makeHarness(makeFile(1));
+    h.mocks.findActiveBySha256.mockResolvedValue({
+      id: '00000000-0000-4000-8000-000000000099',
+      bucket: 'nodus-files',
+      sha256: 'a'.repeat(64),
+      storageKey: 'files/blobs/aa/aa/existing',
+      size: 2,
+      state: 'active',
+    });
+    h.mocks.lockForSave.mockResolvedValue(null);
+
+    await h.service.handle(FILE_ID, {
+      status: 2,
+      key: `${FILE_ID}.v1`,
+      url: SAVE_URL,
+      lastsave: '2026-09-28T20:00:00.000Z',
+    });
+
+    expect(h.mocks.put).not.toHaveBeenCalled();
+    expect(h.mocks.remove).not.toHaveBeenCalled();
+  });
+
+  it('гонка fast-path: исчезновение active-блоба (BlobVanishedRetryError) повторяет попытку с загрузкой в SILO', async () => {
+    vi.stubGlobal('fetch', mockFetchOk(2));
+    const h = makeHarness(makeFile(1));
+    h.mocks.findActiveBySha256.mockResolvedValueOnce({
+      id: '00000000-0000-4000-8000-000000000099',
+      bucket: 'nodus-files',
+      sha256: 'a'.repeat(64),
+      storageKey: 'files/blobs/aa/aa/existing',
+      size: 2,
+      state: 'active',
+    });
+    h.mocks.ensureActiveInTx.mockRejectedValueOnce(new BlobVanishedRetryError('a'.repeat(64)));
+
+    await h.service.handle(FILE_ID, {
+      status: 2,
+      key: `${FILE_ID}.v1`,
+      url: SAVE_URL,
+      lastsave: '2026-09-28T20:00:00.000Z',
+    });
+
+    expect(h.mocks.put).toHaveBeenCalledTimes(1);
+    expect(h.mocks.saveVersion).toHaveBeenCalledTimes(1);
+    expect(h.mocks.remove).not.toHaveBeenCalled();
   });
 });

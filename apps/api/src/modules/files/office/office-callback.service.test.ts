@@ -61,11 +61,13 @@ describe('OfficeCallbackService (#138)', () => {
       fileObjectId: FILE_ID,
       version: 2,
       key: expect.stringMatching(ATTEMPT_KEY),
+      blobId: expect.any(String),
       size: 2,
       mime: expect.any(String),
       sourceKey: `${FILE_ID}.v1`,
       sourceLastsave: BigInt(Date.parse('2026-09-28T20:00:00.000Z')),
     });
+    expect(h.mocks.invalidateMetaCache).toHaveBeenCalledWith([FILE_ID]);
     expect(h.mocks.emit).toHaveBeenCalledWith(
       h.tx,
       'file.version_created',

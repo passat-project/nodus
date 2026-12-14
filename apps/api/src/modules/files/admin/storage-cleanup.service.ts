@@ -10,7 +10,6 @@ import { TransactionRunner } from '../../../core/database/transaction-runner.js'
 import { StorageUsageRegistry } from '../../../core/ports/storage-usage.registry.js';
 import { FileStorageProvider } from '../file-storage.provider.js';
 import { FilesVersionsPruneRepository } from '../storage/files-versions-prune.repository.js';
-import { MinioStorageDriver } from '../storage/minio-storage.driver.js';
 import { StorageIndexService } from './storage-index.service.js';
 import { StorageOverviewRepository } from './storage-overview.repository.js';
 import { StorageS3OrphansService } from './storage-s3-orphans.service.js';
@@ -29,7 +28,6 @@ export class StorageCleanupService {
     private readonly s3Orphans: StorageS3OrphansService,
     private readonly indexService: StorageIndexService,
     private readonly storage: FileStorageProvider,
-    private readonly driver: MinioStorageDriver,
     private readonly usageRegistry: StorageUsageRegistry,
     private readonly txRunner: TransactionRunner,
   ) {}
@@ -56,9 +54,7 @@ export class StorageCleanupService {
   /** Уборка промежуточных версий ONLYOFFICE (оставляет текущую версию каждого документа). */
   async pruneOldVersions(): Promise<StorageMutationResult> {
     const res = await this.txRunner.run((tx) => this.versionsPrune.pruneOldVersionsInTx(tx));
-    if (res.keys.length > 0) {
-      await this.driver.remove(res.keys).catch(() => undefined);
-    }
+    await this.storage.finalizeDeletingBlobs(res.deletingBlobs, res.legacyKeys);
     if (res.affectedCount > 0) {
       await this.indexService.reindexAll({ silentIfBusy: true });
     }

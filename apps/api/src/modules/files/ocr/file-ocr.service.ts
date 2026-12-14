@@ -77,6 +77,37 @@ export class FileOcrService {
     const kind = detectOcrFileKind(file.name, file.mime);
     if (!kind) return;
 
+    // Ранний дедуп для PDF/DOCX по SHA-256 CAS-блоба ДО скачивания файла из SILO (Р5, #1504).
+    // Для изображений оставляем скачивание буфера (нужны magic bytes и prefilterChatImage).
+    if (kind !== 'image' && file.blobId) {
+      const blobSha256 = await this.files.findBlobSha256(file.blobId);
+      if (blobSha256) {
+        const earlyDup = await this.pagesRepo.findReadyDuplicateBySha256(blobSha256, file.id);
+        if (earlyDup) {
+          if (await this.abortIfDenied(file.id)) return;
+          const copied = cloneDuplicatePages(earlyDup.pages);
+          await this.persistPages(
+            file,
+            kind,
+            earlyDup.totalPages,
+            copied,
+            blobSha256,
+            copied.some((p) => p.ocrStatus === 'ready'),
+          );
+          this.logger.info(
+            {
+              fileId: file.id,
+              version: file.version,
+              reusedFrom: earlyDup.fileId,
+              pages: copied.length,
+            },
+            'OCR дедуплицирован по SHA-256 блоба без скачивания из SILO',
+          );
+          return;
+        }
+      }
+    }
+
     const stream = await this.driver.get(file.key);
     let buffer: Buffer;
     let sha256: string;

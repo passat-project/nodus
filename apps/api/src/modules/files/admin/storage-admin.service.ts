@@ -189,7 +189,14 @@ export class StorageAdminService {
           }
         }
         if (safeIds.length === 0) {
-          return { keys: [], deletedIds: [], freedBytes: 0, fetched: batch.length };
+          return {
+            deletingBlobs: [],
+            legacyKeys: [],
+            deletedIds: [],
+            allDeletedIds: [],
+            freedBytes: 0,
+            fetched: batch.length,
+          };
         }
 
         const collected = await this.trashRepo.collectAndDeleteInTx(tx, safeIds, {
@@ -214,7 +221,10 @@ export class StorageAdminService {
       });
 
       if (!batchResult) break;
-      await this.storage.removeKeysBestEffort(batchResult.keys);
+      if (batchResult.allDeletedIds.length > 0) {
+        this.trashRepo.invalidateMetaCache(batchResult.allDeletedIds);
+      }
+      await this.storage.finalizeDeletingBlobs(batchResult.deletingBlobs, batchResult.legacyKeys);
       affectedCount += batchResult.deletedIds.length;
       freedBytes += batchResult.freedBytes;
       if (batchResult.fetched < 200) break;

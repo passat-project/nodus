@@ -65,7 +65,7 @@ function buildService(overrides?: {
         return { affectedCount: finalIds.length, freedBytes: 1024, affectedIds: finalIds };
       },
     ),
-    removeKeysBestEffort: vi.fn(async () => undefined),
+    finalizeDeletingBlobs: vi.fn(async () => undefined),
   };
   let batchIdx = 0;
   const trashRepo = {
@@ -74,11 +74,13 @@ function buildService(overrides?: {
       return next.filter((id) => !skipIds.includes(id));
     }),
     collectAndDeleteInTx: vi.fn(async (_tx: unknown, ids: string[]) => ({
-      keys: ids.map((id) => `files/${id}`),
+      deletingBlobs: [],
+      legacyKeys: ids.map((id) => `files/${id}`),
       deletedIds: ids,
       allDeletedIds: ids,
       freedBytes: ids.length * 512,
     })),
+    invalidateMetaCache: vi.fn(),
   };
   const usageRegistry = {
     inspectFileIds: vi.fn(async () => overrides?.usageMap ?? new Map()),
@@ -253,7 +255,8 @@ describe('StorageAdminService & helpers (#1238)', () => {
       { fileIds: [FILE_ID_2] },
       expect.anything(),
     );
-    expect(storage.removeKeysBestEffort).toHaveBeenCalledWith([`files/${FILE_ID_2}`]);
+    expect(trashRepo.invalidateMetaCache).toHaveBeenCalledWith([FILE_ID_2]);
+    expect(storage.finalizeDeletingBlobs).toHaveBeenCalledWith([], [`files/${FILE_ID_2}`]);
   });
 
   it('notifyUser использует точечный readUserTotals и троттлит повторный запрос (429)', async () => {

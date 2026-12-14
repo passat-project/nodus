@@ -1,6 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
-import { randomUUID } from 'node:crypto';
 import { FILE_EVENTS, type FileVersionCreatedPayload } from '@nodus/contracts';
 
 import { AuditRepository } from '../../../core/audit/audit.repository.js';
@@ -14,7 +13,8 @@ import {
 } from '../../../core/ports/user-profile.port.js';
 import { FilesRepository } from '../files.repository.js';
 import { DerivativesQueue } from '../derivatives/derivatives.queue.js';
-import { MinioStorageDriver } from '../storage/minio-storage.driver.js';
+import { ContentBlobService, type StagedBlobCandidate } from '../storage/content-blob.service.js';
+import { BlobVanishedRetryError } from '../storage/file-blobs.repository.js';
 import { OFFICE_CONFIG, type OfficeConfig } from './office.config.js';
 import { OfficeSessionsStore } from './office-sessions.store.js';
 import {
@@ -54,7 +54,7 @@ export interface OfficeCallbackBody {
 export class OfficeCallbackService {
   constructor(
     private readonly repository: FilesRepository,
-    private readonly driver: MinioStorageDriver,
+    private readonly contentBlobs: ContentBlobService,
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
     private readonly audit: AuditRepository,
@@ -204,40 +204,47 @@ export class OfficeCallbackService {
       );
       return;
     }
-    // Ключ уникален для ПОПЫТКИ (AUD-015, #866): два параллельных колбэка
-    // больше не пишут один объект — у каждой версии свой объект, содержимое
-    // всегда соответствует строке. Номер в ключе — снимок до замка;
-    // авторитетный номер версии вычисляется в транзакции (хранение в
-    // file_versions.key — читатели берут ключ строки, не шаблон).
-    const key = `files/${file.id}/v${nextVersion}-${randomUUID()}`;
-    const { bytes } = await downloadOfficeSave({
+    // Скачивание документа из DS и подготовка CAS-кандидата выполняются ВНЕ транзакции
+    // (замок `file_objects FOR UPDATE` не держим на время сети). Copy-on-Write (Р4, #1504):
+    // старый блоб остаётся нетронутым для всех остальных копий файла.
+    const downloaded = await downloadOfficeSave({
       internalUrl: this.config.internalUrl,
       url: body.url,
-      key,
-      mime: file.mime,
       fileName: file.name,
-      driver: this.driver,
       logger: this.logger,
     });
 
-    // Загрузка объекта остаётся ВНЕ транзакции (замок строки не держим на
-    // время скачивания). Непривязанный объект снимается компенсацией.
-    let saveResult: { version: number } | { rejected: 'immutable' } | null;
-    try {
-      saveResult = await this.saveUnderLock(
-        file.id,
-        body,
-        key,
-        bytes,
-        incomingLastsave,
-        nextVersion,
+    let saveResult: { version: number } | { rejected: 'immutable' } | null = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const staged = await this.contentBlobs.stageBufferForCommit(
+        downloaded.body,
+        downloaded.sha256,
+        { forceUpload: attempt > 0 },
       );
-    } catch (error) {
-      await this.removeAttemptObject(key);
-      throw error;
+      try {
+        const res = await this.saveUnderLock(
+          file.id,
+          body,
+          staged,
+          downloaded.bytes,
+          incomingLastsave,
+          nextVersion,
+        );
+        await this.contentBlobs.cleanupUnusedCandidate(staged, res.usedCandidate);
+        saveResult = res.outcome;
+        break;
+      } catch (error) {
+        await this.contentBlobs.cleanupUnusedCandidate(staged, false);
+        // Редкая гонка fast-path: active-блоб был удалён конкурентным purge до входа в tx —
+        // повторяем цикл с принудительной заливкой буфера в SILO (без S3 I/O в tx).
+        if (error instanceof BlobVanishedRetryError && attempt < 2) {
+          continue;
+        }
+        throw error;
+      }
     }
+
     if (!saveResult || 'rejected' in saveResult) {
-      await this.removeAttemptObject(key);
       if (saveResult && 'rejected' in saveResult) {
         await recordOfficeSaveRejected(this.audit, file.id, {
           key: body.key,
@@ -246,6 +253,10 @@ export class OfficeCallbackService {
       }
       return;
     }
+
+    // Сбрасываем metaCache СТРОГО ПОСЛЕ COMMIT транзакции сохранения версии (фикс F3).
+    this.repository.invalidateMetaCache([file.id]);
+
     const savedVersion = saveResult.version;
     await this.audit.append({
       actorId: null,
@@ -264,21 +275,21 @@ export class OfficeCallbackService {
   }
 
   /**
-   * Запись версии под замком строки файла (AUD-015, #866, #1451): первым шагом
-   * транзакции — `FOR UPDATE`, по свежей строке — проверка ключа, дедуп
-   * lastsave (и параллельного ретрая без lastsave по `expectedVersion`) и номер
-   * версии. null — сохранение уже сделано/неактуально: колбэк подтверждается,
-   * объект попытки удаляет вызывающий. Нарушение unique(fileObjectId, version)
-   * (P2002) — та же семантика «уже сохранено»: гонка проиграна другому сохранению.
+   * Запись версии под замком строки файла (AUD-015, #866, #1451, #1504):
+   * порядок захватов строго `file_objects FOR UPDATE` (`lockForSave`) →
+   * `file_blobs FOR UPDATE` (`commitStagedInTx`) → `saveVersion`.
    */
   private async saveUnderLock(
     fileId: string,
     body: OfficeCallbackBody,
-    key: string,
+    staged: StagedBlobCandidate,
     bytes: number,
     incomingLastsave: bigint | null,
     expectedVersion: number,
-  ): Promise<{ version: number } | { rejected: 'immutable' } | null> {
+  ): Promise<{
+    outcome: { version: number } | { rejected: 'immutable' } | null;
+    usedCandidate: boolean;
+  }> {
     try {
       return await this.txRunner.run(async (tx) => {
         const locked = await this.repository.lockForSave(tx, fileId);
@@ -287,21 +298,17 @@ export class OfficeCallbackService {
             { fileId, key: body.key },
             'Office callback file disappeared during save',
           );
-          return null;
+          return { outcome: null, usedCandidate: false };
         }
         const { file, latest } = locked;
-        // Повторная проверка неизменяемости и прав всех редакторов под замком
-        // строки файла (#464, SEC-03).
         const actorsForAccess = body.users?.length ? body.users : [file.ownerId];
         if (await isFileImmutable(this.fileAccess, file.id, actorsForAccess)) {
           this.logger.warn(
             { fileId, key: body.key },
             'Office save rejected under lock: file became immutable',
           );
-          return { rejected: 'immutable' as const };
+          return { outcome: { rejected: 'immutable' as const }, usedCandidate: false };
         }
-        // Устаревший ключ сверяем по СВЕЖЕЙ строке: пока шло скачивание,
-        // другое сохранение могло уйти вперёд и закрыть сессию DS.
         const currentKey = `${file.id}.v${file.version}`;
         const continuesLatest = latest?.sourceKey === body.key;
         if (body.key !== currentKey && !continuesLatest) {
@@ -309,7 +316,7 @@ export class OfficeCallbackService {
             { fileId, key: body.key, current: file.version },
             'Office callback for outdated document key (fresh state)',
           );
-          return null;
+          return { outcome: null, usedCandidate: false };
         }
         const dupReason = officeCallbackDuplicateReason({
           callbackKey: body.key,
@@ -323,13 +330,15 @@ export class OfficeCallbackService {
             { fileId, key: body.key, reason: dupReason },
             'Office callback deduplicated under lock',
           );
-          return null;
+          return { outcome: null, usedCandidate: false };
         }
+        const ensured = await this.contentBlobs.commitStagedInTx(tx, staged);
         const version = file.version + 1;
         await this.repository.saveVersion(tx, {
           fileObjectId: file.id,
           version,
-          key,
+          key: ensured.blob.storageKey,
+          blobId: ensured.blob.id,
           size: bytes,
           mime: file.mime,
           sourceKey: body.key,
@@ -345,7 +354,7 @@ export class OfficeCallbackService {
           aggregateType: 'file',
           aggregateId: file.id,
         });
-        return { version };
+        return { outcome: { version }, usedCandidate: ensured.usedCandidate };
       });
     } catch (error) {
       if ((error as { code?: string }).code === 'P2002') {
@@ -353,20 +362,9 @@ export class OfficeCallbackService {
           { fileId, key: body.key },
           'Office save already stored (unique-version conflict)',
         );
-        return null;
+        return { outcome: null, usedCandidate: false };
       }
       throw error;
-    }
-  }
-
-  /** Компенсация попытки сохранения (AUD-015): объект, не привязанный к
-   *  строке версии, удаляется — сирот в хранилище не остаётся. Сбой уборки
-   *  не подменяет исходную ошибку/подтверждение (best-effort). */
-  private async removeAttemptObject(key: string): Promise<void> {
-    try {
-      await this.driver.remove([key]);
-    } catch (error) {
-      this.logger.warn({ key, err: error }, 'Failed to remove unclaimed office save object');
     }
   }
 }

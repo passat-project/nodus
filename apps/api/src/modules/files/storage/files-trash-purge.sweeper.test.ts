@@ -1,0 +1,91 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { FilesTrashPurgeSweeper } from './files-trash-purge.sweeper.js';
+import { STAGING_KEY_PREFIX } from './blob-key.util.js';
+
+describe('FilesTrashPurgeSweeper (#1238, #1504)', () => {
+  const tx = { marker: 'tx' };
+  const trashRepo = {
+    lockExpiredTrashBatch: vi.fn(),
+    collectAndDeleteInTx: vi.fn(),
+    invalidateMetaCache: vi.fn(),
+  };
+  const driver = {
+    listObjects: vi.fn(),
+    remove: vi.fn(),
+  };
+  const contentBlobs = {
+    finalizeDeletingBlobs: vi.fn(),
+    cleanupStuckDeletingBatch: vi.fn(),
+  };
+  const txRunner = { run: vi.fn(async (fn: (t: unknown) => Promise<unknown>) => fn(tx)) };
+  const eventBus = { emit: vi.fn(async () => undefined) };
+  const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn() };
+  let sweeper: FilesTrashPurgeSweeper;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    trashRepo.lockExpiredTrashBatch.mockResolvedValue([]);
+    contentBlobs.finalizeDeletingBlobs.mockResolvedValue({ deletedBlobs: 0, failed: false });
+    contentBlobs.cleanupStuckDeletingBatch.mockResolvedValue({ scanned: 0, deleted: 0 });
+    driver.remove.mockResolvedValue(undefined);
+    driver.listObjects.mockImplementation(async function* () {
+      // Пусто по умолчанию.
+    });
+    sweeper = new FilesTrashPurgeSweeper(
+      trashRepo as never,
+      driver as never,
+      contentBlobs as never,
+      txRunner as never,
+      eventBus as never,
+      logger as never,
+    );
+  });
+
+  it('sweepOnce сбрасывает metaCache после COMMIT и финализирует deleting-блобы + дочищает зависшие хвосты', async () => {
+    trashRepo.lockExpiredTrashBatch.mockResolvedValueOnce(['f-1']);
+    trashRepo.collectAndDeleteInTx.mockResolvedValueOnce({
+      deletingBlobs: [{ id: 'b-1', storageKey: 'files/blobs/aa/bb/h-b1', size: 2048 }],
+      legacyKeys: ['files/legacy-1'],
+      deletedIds: ['f-1'],
+      allDeletedIds: ['f-1', 'f-1-thumb'],
+      freedBytes: 2548,
+    });
+    contentBlobs.cleanupStuckDeletingBatch.mockResolvedValueOnce({ scanned: 3, deleted: 3 });
+
+    const now = Date.now();
+    driver.listObjects.mockImplementationOnce(async function* () {
+      // Старше 2 часов → удалить.
+      yield {
+        key: `${STAGING_KEY_PREFIX}old-1`,
+        size: 100,
+        lastModified: new Date(now - 3 * 3600_000),
+      };
+      // Младше 2 часов (активная загрузка!) → не трогать.
+      yield {
+        key: `${STAGING_KEY_PREFIX}fresh-1`,
+        size: 100,
+        lastModified: new Date(now - 60_000),
+      };
+      // Нет даты модификации → fail-safe пропуск.
+      yield { key: `${STAGING_KEY_PREFIX}nodate-1`, size: 100, lastModified: null };
+    });
+
+    const res = await sweeper.sweepOnce(30);
+
+    expect(res).toEqual({
+      purgedCount: 1,
+      freedBytes: 2548,
+      cleanedAuxCount: 0,
+      sweptDeletingBlobs: 3,
+      sweptStagingObjects: 1,
+    });
+    expect(trashRepo.invalidateMetaCache).toHaveBeenCalledWith(['f-1', 'f-1-thumb']);
+    expect(contentBlobs.finalizeDeletingBlobs).toHaveBeenCalledWith(
+      [{ id: 'b-1', storageKey: 'files/blobs/aa/bb/h-b1', size: 2048 }],
+      ['files/legacy-1'],
+    );
+    expect(driver.listObjects).toHaveBeenCalledWith(STAGING_KEY_PREFIX);
+    expect(driver.remove).toHaveBeenCalledWith([`${STAGING_KEY_PREFIX}old-1`]);
+  });
+});

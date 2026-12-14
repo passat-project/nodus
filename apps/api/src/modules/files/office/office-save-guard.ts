@@ -7,7 +7,6 @@ import type { AuditRepository } from '../../../core/audit/audit.repository.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { FileAccessRegistry } from '../../../core/ports/file-access.registry.js';
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
-import type { MinioStorageDriver } from '../storage/minio-storage.driver.js';
 import type { OfficeSessionsStore } from './office-sessions.store.js';
 import { parseHttpUrl } from './office-url.js';
 
@@ -109,18 +108,16 @@ export function toInternalOfficeUrl(internalUrl: string, url: string): string {
 }
 
 /**
- * Скачивание собранного файла из кэша DS с подменой origin на внутренний адрес
- * и проверкой потолка размера (#182).
+ * Скачивание собранного файла из кэша DS с подменой origin на внутренний адрес,
+ * проверкой потолка размера (#182) и вычислением SHA-256 для CAS (#1504).
+ * Запись в SILO выполняется отдельно через `ContentBlobService.stageBufferForCommit`.
  */
 export async function downloadOfficeSave(opts: {
   internalUrl: string;
   url: string;
-  key: string;
-  mime: string;
   fileName: string;
-  driver: MinioStorageDriver;
   logger: PinoLogger;
-}): Promise<{ bytes: number }> {
+}): Promise<{ body: Buffer; bytes: number; sha256: string }> {
   const internal = toInternalOfficeUrl(opts.internalUrl, opts.url);
   const response = await fetch(internal);
   if (!response.ok || !response.body) {
@@ -139,8 +136,9 @@ export async function downloadOfficeSave(opts: {
     }
     chunks.push(chunk as Buffer);
   }
-  const body = Buffer.concat(chunks);
-  const { bytes } = await opts.driver.put(opts.key, body.length, opts.mime, Readable.from([body]));
+  const body = Buffer.concat(chunks, total);
+  const bytes = body.length;
+  const sha256 = createHash('sha256').update(body).digest('hex');
   if (declared >= 0 && bytes !== declared) {
     opts.logger.warn(
       { fileName: opts.fileName, declared, bytes },
@@ -153,7 +151,7 @@ export async function downloadOfficeSave(opts: {
       'Office save DS cache signature differs from body md5 (informational)',
     );
   }
-  return { bytes };
+  return { body, bytes, sha256 };
 }
 
 /** lastsave колбэка → мс (bigint для file_versions.source_lastsave). */

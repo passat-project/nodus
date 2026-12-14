@@ -17,6 +17,7 @@ describe('FileOcrService', () => {
     ownerId: '22222222-2222-4222-8222-222222222222',
     bucket: 'nodus',
     key: 'files/letter.pdf',
+    blobId: null as string | null,
     version: 1,
     name: 'letter.pdf',
     mime: 'application/pdf',
@@ -33,7 +34,7 @@ describe('FileOcrService', () => {
     recognizePdfPages: ReturnType<typeof vi.fn>;
     inspectPdfPages: ReturnType<typeof vi.fn>;
   };
-  let files: { findById: ReturnType<typeof vi.fn> };
+  let files: { findById: ReturnType<typeof vi.fn>; findBlobSha256: ReturnType<typeof vi.fn> };
   let pagesRepo: {
     findReadyDuplicateBySha256: ReturnType<typeof vi.fn>;
     upsertPages: ReturnType<typeof vi.fn>;
@@ -59,7 +60,7 @@ describe('FileOcrService', () => {
       recognizePdfPages: vi.fn(),
       inspectPdfPages: vi.fn(),
     };
-    files = { findById: vi.fn(async () => fileRow) };
+    files = { findById: vi.fn(async () => fileRow), findBlobSha256: vi.fn(async () => null) };
     pagesRepo = {
       findReadyDuplicateBySha256: vi.fn(async () => null),
       upsertPages: vi.fn(async () => undefined),
@@ -94,6 +95,41 @@ describe('FileOcrService', () => {
       txRunner as never,
       eventBus as never,
       logger as never,
+    );
+  });
+
+  it('ранний дедуп PDF по SHA-256 CAS-блоба копирует текст БЕЗ скачивания из SILO (#1504)', async () => {
+    const casSha = 'd'.repeat(64);
+    files.findById.mockResolvedValueOnce({
+      ...fileRow,
+      blobId: '00000000-0000-4000-8000-0000000000b1',
+    });
+    files.findBlobSha256.mockResolvedValueOnce(casSha);
+    pagesRepo.findReadyDuplicateBySha256.mockResolvedValueOnce({
+      fileId: 'donor-file',
+      version: 1,
+      kind: 'pdf',
+      totalPages: 1,
+      pages: [
+        { page: 1, text: 'Готовый OCR', source: 'ocr', confidence: 0.95, ocrStatus: 'ready' },
+      ],
+    });
+
+    await service.processTriage({
+      kind: 'triage',
+      fileId: fileRow.id,
+      version: 1,
+      sourceKind: 'document',
+    });
+
+    expect(driver.get).not.toHaveBeenCalled();
+    expect(pagesRepo.findReadyDuplicateBySha256).toHaveBeenCalledWith(casSha, fileRow.id);
+    expect(pagesRepo.upsertPages).toHaveBeenCalledTimes(1);
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      FILE_EVENTS.TEXT_EXTRACTED,
+      expect.objectContaining({ fileId: fileRow.id }),
+      expect.anything(),
     );
   });
 

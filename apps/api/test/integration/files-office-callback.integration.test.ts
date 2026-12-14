@@ -7,6 +7,8 @@ import { TransactionRunner } from '../../src/core/database/transaction-runner.js
 import { EventBus } from '../../src/core/events/event-bus.js';
 import { FilesRepository } from '../../src/modules/files/files.repository.js';
 import { getFilesConfig, type FilesConfig } from '../../src/modules/files/files.config.js';
+import { ContentBlobService } from '../../src/modules/files/storage/content-blob.service.js';
+import { FileBlobsRepository } from '../../src/modules/files/storage/file-blobs.repository.js';
 import { MinioStorageDriver } from '../../src/modules/files/storage/minio-storage.driver.js';
 import {
   getOfficeConfig,
@@ -61,10 +63,19 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.STORAGE_ACCESS_KEY)(
       officeConfig = getOfficeConfig();
       driver = new MinioStorageDriver(filesConfig);
       await driver.onModuleInit();
+      const txRunner = new TransactionRunner(prisma);
+      const blobsRepo = new FileBlobsRepository(prisma);
+      const contentBlobs = new ContentBlobService(
+        driver,
+        blobsRepo,
+        txRunner,
+        filesConfig,
+        logger as never,
+      );
       service = new OfficeCallbackService(
         repository,
-        driver,
-        new TransactionRunner(prisma),
+        contentBlobs,
+        txRunner,
         new EventBus(),
         new AuditRepository(prisma),
         new OfficeTokenService(officeConfig),
@@ -80,16 +91,38 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.STORAGE_ACCESS_KEY)(
       if (prisma) {
         const objects = await prisma.fileObject.findMany({
           where: { id: { in: createdIds } },
-          select: { key: true, versions: { select: { key: true } } },
+          select: {
+            key: true,
+            blobId: true,
+            versions: { select: { key: true, blobId: true } },
+          },
         });
-        const keys = objects.flatMap((object) => [
-          object.key,
-          ...object.versions.map((version) => version.key),
-        ]);
-        await driver?.remove(keys).catch(() => undefined);
+        const blobIds = new Set<string>();
+        const legacyKeys = new Set<string>();
+        for (const object of objects) {
+          if (object.blobId) blobIds.add(object.blobId);
+          else legacyKeys.add(object.key);
+          for (const version of object.versions) {
+            if (version.blobId) blobIds.add(version.blobId);
+            else legacyKeys.add(version.key);
+          }
+        }
         await prisma.auditLog.deleteMany({ where: { entityId: { in: createdIds } } });
         await prisma.event.deleteMany({ where: { aggregateId: { in: createdIds } } });
         await prisma.fileObject.deleteMany({ where: { id: { in: createdIds } } });
+        if (blobIds.size > 0) {
+          const blobsRepo = new FileBlobsRepository(prisma);
+          const txRunner = new TransactionRunner(prisma);
+          const deleting = await txRunner.run((tx) =>
+            blobsRepo.markOrphanedBlobsDeletingInTx(tx, blobIds),
+          );
+          await driver
+            ?.remove([...deleting.map((b) => b.storageKey), ...legacyKeys])
+            .catch(() => undefined);
+          await blobsRepo.deleteDeletingByIds(deleting.map((b) => b.id));
+        } else if (legacyKeys.size > 0) {
+          await driver?.remove([...legacyKeys]).catch(() => undefined);
+        }
         await prisma.$disconnect();
       }
       vi.unstubAllGlobals();
