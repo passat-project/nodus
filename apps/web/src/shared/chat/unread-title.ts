@@ -1,49 +1,95 @@
-import { useEffect } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { NotificationSummary } from '@nodus/contracts';
+import { useEffect, useRef } from 'react';
+import type { DesktopUnreadBadge, UnreadBuckets } from '@nodus/contracts';
 
-import { api } from '../api-client.js';
+import { useCalendarCounters } from '../api/calendar-counters.js';
+import { useLetterCounters } from '../api/letters-counters.js';
+import { useProjectCounters } from '../api/projects-counters.js';
+import { useTaskCounters } from '../api/tasks-counters.js';
 import { desktopSetUnreadBadge } from '../desktop/desktop-bridge.js';
-import { notificationsKeys } from '../notifications-keys.js';
-import { useSocketStatusStore } from '../socket/socket-status-store.js';
 import { useChatUnreadSummary } from './chat-queries.js';
 
 /** Базовое имя вкладки (index.html). */
 const BASE_TITLE = 'Nodus';
 
 /**
- * Заголовок вкладки (#124 → #100 → #254): приоритет — ВАЖНОЕ из журнала
- * уведомлений (E8), затем непрочитанные чата — точная сводка по всем беседам
- * (#409; сумма первой страницы списка занижала число). Сводка — ЖИВАЯ
- * ПОДПИСКА (useQuery), не снапшот кэша: снапшот застревал на старом
- * attention («зомби-бейдж» #254 — заголовок жил сам по себе), подписка
- * обновляется любой WS-инвалидацией и тащит title за собой; поллинг —
- * страховка при молчащем сокете (канон livePoll чата).
+ * Вычисляет состояние глобального бейджа из 4-уровневых счётчиков всех модулей
+ * (#1425, решение владельца 14.12.2026):
+ * - `urgent > 0` → режим «молния» (`priority: 'urgent'`, без цифр на иконке);
+ * - `important > 0` → красный счётчик (`priority: 'important'`, сумма важных);
+ * - `normal` и `quiet` бейдж не зажигают (чистая иконка, без шума на фоне миграции).
+ */
+export function computeUnreadBadge(
+  bucketsList: ReadonlyArray<UnreadBuckets | undefined>,
+): DesktopUnreadBadge | null {
+  let urgent = 0;
+  let important = 0;
+  for (const buckets of bucketsList) {
+    if (!buckets) continue;
+    urgent += Math.max(0, buckets.urgent);
+    important += Math.max(0, buckets.important);
+  }
+  if (urgent > 0) {
+    return { count: urgent, priority: 'urgent' };
+  }
+  if (important > 0) {
+    return { count: important, priority: 'important' };
+  }
+  return null;
+}
+
+/** Форматирует заголовок вкладки браузера по состоянию бейджа (#1425). */
+export function formatUnreadTitle(badge: DesktopUnreadBadge | null): string {
+  if (!badge) return BASE_TITLE;
+  if (badge.priority === 'urgent') return `⚡ ${BASE_TITLE}`;
+  return `(${badge.count}) ${BASE_TITLE}`;
+}
+
+/**
+ * Заголовок вкладки и бейдж десктоп-оболочки (#254, #1416, #1425):
+ * читает те же живые TanStack Query кэши счётчиков `UnreadBuckets`, что и
+ * левая рейка `NodeRail` (Мессенджер, Задачи, Корреспонденция, Проекты, Календарь),
+ * не создавая лишних HTTP-запросов. Учитывает только 2 старших уровня:
+ * молния (`urgent`) и красный счётчик (`important`); серые (`normal`) и
+ * тихие (`quiet`) события не зажигают бейдж.
  */
 export function useUnreadTitle(): void {
   const { data: unread } = useChatUnreadSummary();
-  const queryClient = useQueryClient();
-  const socketConnected = useSocketStatusStore((s) => s.connected);
-  const { data: summary } = useQuery({
-    queryKey: notificationsKeys.summary(),
-    queryFn: () => api<NotificationSummary>('/notifications/summary'),
-    refetchInterval: socketConnected ? 60_000 : 15_000,
-    refetchIntervalInBackground: false,
-  });
+  const { data: taskCounters } = useTaskCounters();
+  const { data: letterCounters } = useLetterCounters();
+  const { data: projectCounters } = useProjectCounters();
+  const { data: calendarCounters } = useCalendarCounters();
+
+  const lastSentKeyRef = useRef<string | null>(null);
+
+  const badge = computeUnreadBadge([
+    unread?.total,
+    taskCounters?.buckets,
+    letterCounters?.buckets,
+    projectCounters?.buckets,
+    calendarCounters?.buckets,
+  ]);
+  const badgePriority = badge?.priority ?? null;
+  const badgeCount = badge?.count ?? 0;
 
   useEffect(() => {
-    const attention = summary?.attention ?? 0;
-    // Тихие непрочитанные (`quiet`) не мигают в заголовке вкладки и панели задач (#456, В1).
-    const chatTotal = (unread?.total.important ?? 0) + (unread?.total.normal ?? 0);
-    const total = attention > 0 ? attention : chatTotal;
-    document.title = total > 0 ? `(${total}) ${BASE_TITLE}` : BASE_TITLE;
-    // Десктоп-оболочка (#254): тот же счётчик — бейдж панели задач.
-    void desktopSetUnreadBadge(total > 0 ? total : null);
-  }, [unread, summary, queryClient]);
+    const current =
+      badgePriority !== null && badgeCount > 0
+        ? { priority: badgePriority, count: badgeCount }
+        : null;
+    document.title = formatUnreadTitle(current);
+    // Дедупликация IPC-вызовов: при неизменном (priority, count) не дёргаем мост.
+    const key = current ? `${current.priority}:${current.count}` : 'none';
+    if (lastSentKeyRef.current !== key) {
+      lastSentKeyRef.current = key;
+      void desktopSetUnreadBadge(current).catch(() => undefined);
+    }
+  }, [badgePriority, badgeCount]);
 
   useEffect(
     () => () => {
       document.title = BASE_TITLE;
+      lastSentKeyRef.current = null;
+      void desktopSetUnreadBadge(null).catch(() => undefined);
     },
     [],
   );

@@ -40,13 +40,18 @@ function withBackoffJitter(baseMs: number): number {
  */
 export function SetupScreen() {
   const [state, setState] = useState<ConnectionState>({ status: 'idle' });
-  const [retrying, setRetrying] = useState(false);
+  const [retryingMode, setRetryingMode] = useState<'none' | 'manual' | 'auto'>('none');
   const [address, setAddress] = useState('');
   const [defaultAddress, setDefaultAddress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [update, setUpdate] = useState<UpdateOutcome | null>(null);
-  /** Защита от параллельных запросов `retry` (таймер, событие `online`, ручной клик). */
+  /** Защита от параллельных фоновых `retry` (таймер, событие `online`). */
   const retryInFlightRef = useRef(false);
+  /** Монотонный номер попытки retry (зеркало `connect_epoch` в Rust):
+   *  устаревший ответ после ручного клика, `connect()` или `changeServer()` игнорируется (#1505). */
+  const retrySeqRef = useRef(0);
+  /** Защита от двойного клика по «Сменить сервер» во время `await`. */
+  const changingServerRef = useRef(false);
   /** Индекс текущей паузы backoff для автоповтора офлайна. */
   const retryAttemptRef = useRef(0);
   /** Событие `online` пришло, пока текущий запрос ещё висел в таймауте: повторить сразу после завершения. */
@@ -75,40 +80,53 @@ export function SetupScreen() {
    * Повторная попытка подключения к сохранённому/зашитому адресу портала.
    * Не затирает экран `offline` переходом в `connecting`, чтобы карточка
    * «Нет связи с сервером» не мигала пустой формой ввода адреса.
+   * `manual = true` — явный клик пользователя по «Повторить» (вытесняет фоновый пинг
+   * через `retrySeqRef` и показывает «Подключаемся…»);
+   * `manual = false` — фоновый авто-повтор (кнопки остаются статичными, #1505).
    */
-  const retry = useCallback(async () => {
-    if (retryInFlightRef.current) return;
-    clearOnlineTimer();
-    retryInFlightRef.current = true;
-    retryOnFinishRef.current = false;
-    if (mountedRef.current) {
-      setRetrying(true);
-      setState((prev) => (prev.status === 'offline' ? prev : { status: 'connecting' }));
-    }
-    let next: ConnectionState;
-    try {
-      next = await shellApi.retry().catch(() => ({ status: 'idle' as const }));
-      if (mountedRef.current) {
-        setState(next);
-      }
-    } finally {
-      retryInFlightRef.current = false;
-      if (mountedRef.current) {
-        setRetrying(false);
-      }
-    }
-    // Если сеть поднялась (`online`) во время таймаута старого запроса —
-    // не ждём длинный backoff, планируем быстрый повтор с коротким джиттером.
-    if (mountedRef.current && next.status === 'offline' && retryOnFinishRef.current) {
+  const retry = useCallback(
+    async (manual = false) => {
+      if (!manual && retryInFlightRef.current) return;
+      clearOnlineTimer();
+      const seq = ++retrySeqRef.current;
+      retryInFlightRef.current = true;
       retryOnFinishRef.current = false;
-      retryAttemptRef.current = 0;
-      const jitterMs = ONLINE_JITTER_MIN_MS + Math.floor(Math.random() * ONLINE_JITTER_SPAN_MS);
-      onlineTimerRef.current = window.setTimeout(() => {
-        onlineTimerRef.current = null;
-        void retry();
-      }, jitterMs);
-    }
-  }, [clearOnlineTimer]);
+      if (mountedRef.current) {
+        setRetryingMode(manual ? 'manual' : 'auto');
+        setState((prev) => (prev.status === 'offline' ? prev : { status: 'connecting' }));
+      }
+      let next: ConnectionState;
+      try {
+        next = await shellApi.retry().catch(() => ({ status: 'idle' as const }));
+        if (!mountedRef.current || retrySeqRef.current !== seq) return;
+        setState(next);
+      } finally {
+        if (retrySeqRef.current === seq) {
+          retryInFlightRef.current = false;
+          if (mountedRef.current) {
+            setRetryingMode('none');
+          }
+        }
+      }
+      // Если сеть поднялась (`online`) во время таймаута старого запроса —
+      // не ждём длинный backoff, планируем быстрый повтор с коротким джиттером.
+      if (
+        mountedRef.current &&
+        retrySeqRef.current === seq &&
+        next.status === 'offline' &&
+        retryOnFinishRef.current
+      ) {
+        retryOnFinishRef.current = false;
+        retryAttemptRef.current = 0;
+        const jitterMs = ONLINE_JITTER_MIN_MS + Math.floor(Math.random() * ONLINE_JITTER_SPAN_MS);
+        onlineTimerRef.current = window.setTimeout(() => {
+          onlineTimerRef.current = null;
+          void retry(false);
+        }, jitterMs);
+      }
+    },
+    [clearOnlineTimer],
+  );
 
   useEffect(() => {
     let active = true;
@@ -132,6 +150,8 @@ export function SetupScreen() {
     };
   }, [retry]);
 
+  const retrying = retryingMode !== 'none';
+
   // Слушатель появления сети `online`: активен только на офлайн-заглушке и во
   // время автоповтора `retry()` (но не во время ручного `connect()` формы ввода).
   useEffect(() => {
@@ -154,7 +174,7 @@ export function SetupScreen() {
       const jitterMs = ONLINE_JITTER_MIN_MS + Math.floor(Math.random() * ONLINE_JITTER_SPAN_MS);
       onlineTimerRef.current = window.setTimeout(() => {
         onlineTimerRef.current = null;
-        void retry();
+        void retry(false);
       }, jitterMs);
     };
     window.addEventListener('online', handleOnline);
@@ -173,19 +193,24 @@ export function SetupScreen() {
     const delayMs = withBackoffJitter(baseDelayMs);
     const timer = window.setTimeout(() => {
       retryAttemptRef.current += 1;
-      void retry();
+      void retry(false);
     }, delayMs);
     return () => {
       window.clearTimeout(timer);
     };
   }, [state.status, retrying, retry]);
 
-  const busy = state.status === 'connecting' || retrying || update?.status === 'installing';
+  const busy =
+    state.status === 'connecting' || retryingMode === 'manual' || update?.status === 'installing';
 
   async function connect() {
     setError(null);
     setUpdate(null);
     clearOnlineTimer();
+    // Инвалидируем возможный фоновый retry, чтобы его ответ не затёр новое подключение.
+    retrySeqRef.current += 1;
+    retryInFlightRef.current = false;
+    setRetryingMode('none');
     retryAttemptRef.current = 0;
     retryOnFinishRef.current = false;
     setState({ status: 'connecting' });
@@ -203,24 +228,34 @@ export function SetupScreen() {
     clearOnlineTimer();
     retryAttemptRef.current = 0;
     retryOnFinishRef.current = false;
-    void retry();
+    void retry(true);
   }
 
-  /** Переход к выбору другого сервера с экрана офлайна или обновления (#1503). */
+  /** Переход к выбору другого сервера с экрана офлайна или обновления (#1503, #1505). */
   async function handleChangeServer() {
+    if (changingServerRef.current) return;
+    changingServerRef.current = true;
     clearOnlineTimer();
+    // Инвалидируем летящий фоновый retry, чтобы его завершение не сбросило форму ввода.
+    retrySeqRef.current += 1;
+    retryInFlightRef.current = false;
+    setRetryingMode('none');
     retryAttemptRef.current = 0;
     retryOnFinishRef.current = false;
     setError(null);
     setUpdate(null);
-    const next: ConnectionState = await shellApi
-      .changeServer()
-      .catch((): ConnectionState => ({ status: 'idle' }));
-    if (!mountedRef.current) return;
-    setState(next);
-    if (next.status === 'idle') {
-      setDefaultAddress(next.defaultAddress ?? null);
-      setAddress(next.defaultAddress ?? next.lastAddress ?? '');
+    try {
+      const next: ConnectionState = await shellApi
+        .changeServer()
+        .catch((): ConnectionState => ({ status: 'idle' }));
+      if (!mountedRef.current) return;
+      setState(next);
+      if (next.status === 'idle') {
+        setDefaultAddress(next.defaultAddress ?? null);
+        setAddress(next.defaultAddress ?? next.lastAddress ?? '');
+      }
+    } finally {
+      changingServerRef.current = false;
     }
   }
 
@@ -246,8 +281,8 @@ export function SetupScreen() {
       ) : state.status === 'offline' ? (
         <OfflineCard
           address={state.address}
-          busy={busy}
-          retrying={retrying}
+          manualRetrying={retryingMode === 'manual'}
+          autoRetrying={retryingMode === 'auto'}
           onRetry={handleManualRetry}
           onChangeServer={() => void handleChangeServer()}
         />

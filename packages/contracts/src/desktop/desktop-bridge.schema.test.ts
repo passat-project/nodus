@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   DESKTOP_BRIDGE_EVENTS,
+  desktopUnreadBadgeSchema,
   downloadEntrySchema,
   downloadProgressEventSchema,
   downloadStartedEventSchema,
@@ -97,6 +98,27 @@ describe('popupAvoidRectSchema (#1502)', () => {
       popupAvoidRectSchema.safeParse({ left: Number.NaN, top: 0, right: 100, bottom: 50, dpr: 1 })
         .success,
     ).toBe(false);
+  });
+});
+
+describe('desktopUnreadBadgeSchema (#1425)', () => {
+  it('принимает только urgent и important с положительным счётчиком', () => {
+    expect(desktopUnreadBadgeSchema.safeParse({ count: 1, priority: 'urgent' }).success).toBe(true);
+    expect(desktopUnreadBadgeSchema.safeParse({ count: 42, priority: 'important' }).success).toBe(
+      true,
+    );
+    expect(desktopUnreadBadgeSchema.safeParse({ count: 0, priority: 'important' }).success).toBe(
+      false,
+    );
+    expect(desktopUnreadBadgeSchema.safeParse({ count: -1, priority: 'urgent' }).success).toBe(
+      false,
+    );
+    expect(desktopUnreadBadgeSchema.safeParse({ count: 5, priority: 'normal' }).success).toBe(
+      false,
+    );
+    expect(desktopUnreadBadgeSchema.safeParse({ count: 1.5, priority: 'important' }).success).toBe(
+      false,
+    );
   });
 });
 

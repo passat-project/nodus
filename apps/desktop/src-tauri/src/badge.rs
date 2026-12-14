@@ -1,17 +1,66 @@
+//! Бейдж непрочитанных на панели задач Windows и в системном трее (#1425).
+//!
+//! Поддерживает ровно два старших уровня (решение владельца 14.12.2026):
+//! - `Urgent` — чистая красная молния (`#E5484D`) без фоновой плашки и без цифр;
+//! - `Important` — компактный красный скруглённый квадрат/прямоугольник со счётчиком
+//!   (стиль Битрикс24 и плитки Nodus — без лишних полей круга).
+//!
+//! Серые (`normal`) и тихие (`quiet`) события бейдж не зажигают.
+//! Последнее состояние кэшируется в `ShellState.inner.badge`, чтобы гарантированно
+//! восстанавливать оверлей после скрытия/показа из трея, фокуса, `shell_ready` и
+//! перезапуска `explorer.exe` (`TaskbarCreated`).
+
 use tauri::image::Image;
 use tauri::{AppHandle, Manager};
 
-use crate::tray_menu;
+use crate::state::ShellState;
+use crate::{tray_menu, updates};
 
-/// Незначимый красный (тон destructive в hex — рендер вне CSS-токенов):
-/// бейдж — пиксельная графика иконки, а не DOM.
+/// Красный тон `destructive` для важных событий (`important`) и срочной молнии (`urgent`).
 const BADGE_RED: [u8; 4] = [229, 72, 77, 255];
+/// Чистый белый для глифов цифр.
 const BADGE_WHITE: [u8; 4] = [255, 255, 255, 255];
+/// Тонкая тёмно-синяя отсечка вокруг бейджа/молнии, отделяющая знак от плитки логотипа.
+const TRAY_CUTOUT: [u8; 4] = [14, 22, 38, 235];
 
-/// 3×5 пиксельный шрифт цифр: 15 символов на глиф, row-major, ПЕРВЫЙ
-/// символ — левый верх (строковые глифы вместо битовых масок: сдвиг
-/// `row*3+col` читал битовое представление снизу вверх — цифры зеркалились
-/// по вертикали в бейджах трея и панели задач).
+/// Приоритет бейджа оболочки (#1425): только два старших уровня.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BadgePriority {
+    /// Срочное уведомление — молния без цифр.
+    Urgent,
+    /// Важное уведомление — красный счётчик.
+    Important,
+}
+
+/// Кэшируемое состояние бейджа для переприменения при восстановлении окна/таскбара.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BadgeState {
+    pub count: u32,
+    pub priority: BadgePriority,
+}
+
+/// Разбор IPC-аргументов `set_unread_badge(count, priority)` на границе моста.
+/// `None`/`Some(0)` снимают бейдж; отсутствие `priority` трактуется как `Important`
+/// ради обратной совместимости со старым веб-клиентом.
+pub fn parse_badge(
+    count: Option<u32>,
+    priority: Option<&str>,
+) -> Result<Option<BadgeState>, &'static str> {
+    let Some(n) = count.filter(|c| *c > 0) else {
+        return Ok(None);
+    };
+    let parsed_priority = match priority {
+        Some("urgent") => BadgePriority::Urgent,
+        Some("important") | None => BadgePriority::Important,
+        Some(_) => return Err("invalid_priority"),
+    };
+    Ok(Some(BadgeState {
+        count: n,
+        priority: parsed_priority,
+    }))
+}
+
+/// 3×5 пиксельный шрифт цифр (row-major, первый символ — левый верх).
 const DIGITS: [&str; 10] = [
     "111101101101111", // 0
     "010110010010111", // 1
@@ -25,6 +74,10 @@ const DIGITS: [&str; 10] = [
     "111101111001111", // 9
 ];
 
+/// Компактный плюс 3×5 для `9+` и `99+`.
+const PLUS_GLYPH: &str = "000010111010000";
+
+/// Буфер RGBA для программного рендера иконок панели задач и трея.
 struct Rgba {
     data: Vec<u8>,
     width: u32,
@@ -39,47 +92,72 @@ impl Rgba {
             height,
         }
     }
+
+    fn from_image(img: Image<'static>) -> Self {
+        Self {
+            width: img.width(),
+            height: img.height(),
+            data: img.rgba().to_vec(),
+        }
+    }
+
     fn put(&mut self, x: i32, y: i32, color: [u8; 4]) {
         if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
             return;
         }
         let idx = ((y as u32 * self.width + x as u32) * 4) as usize;
         let alpha = color[3] as u32;
-        let [old_r, old_g, old_b, old_a] = [
-            self.data[idx] as u32,
-            self.data[idx + 1] as u32,
-            self.data[idx + 2] as u32,
-            self.data[idx + 3] as u32,
-        ];
-        // Альфа-смешивание для мягкой кромки круга (1px); u32 обязательна:
-        // 255 * 255 * 255 не помещается в u16 (паника переполнения в debug).
+        if alpha == 0 {
+            return;
+        }
+        let old_r = self.data[idx] as u32;
+        let old_g = self.data[idx + 1] as u32;
+        let old_b = self.data[idx + 2] as u32;
+        let old_a = self.data[idx + 3] as u32;
+        // u32 предотвращает переполнение: 255 * 255 * 255 не влезает в u16.
         let out_a = alpha + (old_a * (255 - alpha) / 255);
         if out_a == 0 {
             return;
         }
-        for c in 0..3 {
+        for (c, old_c) in [old_r, old_g, old_b].into_iter().enumerate() {
             let src = color[c] as u32 * alpha;
-            let old_c = [old_r, old_g, old_b][c];
             let dst = old_c * old_a * (255 - alpha) / 255;
             self.data[idx + c] = ((src + dst) / out_a) as u8;
         }
         self.data[idx + 3] = out_a as u8;
     }
+
     fn into_image(self) -> Image<'static> {
         Image::new_owned(self.data, self.width, self.height)
     }
 }
 
-/// Круг с расстояния-сглаженной кромкой.
-fn fill_circle(buf: &mut Rgba, cx: f32, cy: f32, radius: f32, color: [u8; 4]) {
-    let min_x = (cx - radius - 1.0).floor() as i32;
-    let max_x = (cx + radius + 1.0).ceil() as i32;
-    let min_y = (cy - radius - 1.0).floor() as i32;
-    let max_y = (cy + radius + 1.0).ceil() as i32;
+/// Сглаженный скруглённый прямоугольник/квадрат через знаковое расстояние (SDF).
+fn fill_rounded_rect(
+    buf: &mut Rgba,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    radius: f32,
+    color: [u8; 4],
+) {
+    let cx = (x0 + x1) * 0.5;
+    let cy = (y0 + y1) * 0.5;
+    let hx = ((x1 - x0) * 0.5 - radius).max(0.0);
+    let hy = ((y1 - y0) * 0.5 - radius).max(0.0);
+    let min_x = (x0 - 1.0).floor() as i32;
+    let max_x = (x1 + 1.0).ceil() as i32;
+    let min_y = (y0 - 1.0).floor() as i32;
+    let max_y = (y1 + 1.0).ceil() as i32;
     for y in min_y..=max_y {
         for x in min_x..=max_x {
-            let dist = ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt();
-            let coverage = (radius - dist + 0.5).clamp(0.0, 1.0);
+            let px = (x as f32 + 0.5 - cx).abs() - hx;
+            let py = (y as f32 + 0.5 - cy).abs() - hy;
+            let outside = (px.max(0.0).powi(2) + py.max(0.0).powi(2)).sqrt();
+            let inside = px.max(py).min(0.0);
+            let dist = outside + inside - radius;
+            let coverage = (0.5 - dist).clamp(0.0, 1.0);
             if coverage > 0.0 {
                 let mut c = color;
                 c[3] = (coverage * color[3] as f32).round() as u8;
@@ -89,96 +167,258 @@ fn fill_circle(buf: &mut Rgba, cx: f32, cy: f32, radius: f32, color: [u8; 4]) {
     }
 }
 
-/// Цифры (+ «9+»): масштаб целый, центрируем в круг.
-fn draw_counter(buf: &mut Rgba, cx: f32, cy: f32, count: u32, scale: i32) {
-    let text: Vec<&str> = if count >= 10 {
-        // две цифры; 100+ → «9+»
-        if count >= 100 {
-            vec![DIGITS[9], ""] // хвост — глиф «+» ниже
-        } else {
-            vec![DIGITS[(count / 10) as usize], DIGITS[(count % 10) as usize]]
+/// Проверка попадания точки в простой полигон (алгоритм чётности луча).
+fn point_in_polygon(px: f32, py: f32, poly: &[(f32, f32)]) -> bool {
+    let mut inside = false;
+    let n = poly.len();
+    for i in 0..n {
+        let (x1, y1) = poly[i];
+        let (x2, y2) = poly[(i + 1) % n];
+        let crosses = (y1 > py) != (y2 > py);
+        if crosses {
+            let x_intersect = x1 + (py - y1) * (x2 - x1) / (y2 - y1);
+            if px < x_intersect {
+                inside = !inside;
+            }
         }
-    } else {
-        vec![DIGITS[count as usize]]
-    };
-    let is_plus_tail = count >= 100;
+    }
+    inside
+}
+
+/// Чёткий глиф молнии (нормализованный силуэт Zap) с 4×4 суперсэмплингом.
+fn draw_lightning(buf: &mut Rgba, cx: f32, cy: f32, height: f32, color: [u8; 4]) {
+    const ZAP_POLY: [(f32, f32); 6] = [
+        (0.14, -0.50),
+        (-0.38, 0.06),
+        (-0.02, 0.06),
+        (-0.14, 0.50),
+        (0.38, -0.06),
+        (0.02, -0.06),
+    ];
+    let scaled: Vec<(f32, f32)> = ZAP_POLY
+        .iter()
+        .map(|&(nx, ny)| (cx + nx * height, cy + ny * height))
+        .collect();
+    let half = height * 0.55;
+    let min_x = (cx - half).floor() as i32;
+    let max_x = (cx + half).ceil() as i32;
+    let min_y = (cy - half).floor() as i32;
+    let max_y = (cy + half).ceil() as i32;
+    for y in min_y..=max_y {
+        for x in min_x..=max_x {
+            let mut hits = 0u32;
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    let sample_x = x as f32 + (sx as f32 + 0.5) * 0.25;
+                    let sample_y = y as f32 + (sy as f32 + 0.5) * 0.25;
+                    if point_in_polygon(sample_x, sample_y, &scaled) {
+                        hits += 1;
+                    }
+                }
+            }
+            if hits > 0 {
+                let mut c = color;
+                c[3] = ((hits as f32 / 16.0) * color[3] as f32).round() as u8;
+                buf.put(x, y, c);
+            }
+        }
+    }
+}
+
+/// Отрисовка пиксельных цифр (и знака `+`) ровно по центру `(cx, cy)`.
+fn draw_glyphs(buf: &mut Rgba, cx: f32, cy: f32, glyphs: &[&str], scale: i32, gap: i32) {
     let glyph_w = 3 * scale;
     let glyph_h = 5 * scale;
-    let total_w = (text.len() as i32 * glyph_w + (text.len() as i32 - 1).max(0) * scale) as f32;
-    let mut dx = cx - total_w / 2.0;
-    for (i, glyph) in text.iter().enumerate() {
-        if i > 0 {
-            dx += scale as f32; // межцифровой зазор
-        }
+    let count = glyphs.len() as i32;
+    let total_w = count * glyph_w + (count - 1).max(0) * gap;
+    let start_x = (cx - total_w as f32 * 0.5).round() as i32;
+    let start_y = (cy - glyph_h as f32 * 0.5).round() as i32;
+    for (idx, glyph) in glyphs.iter().enumerate() {
+        let gx = start_x + idx as i32 * (glyph_w + gap);
         for row in 0..5usize {
             for col in 0..3usize {
-                let is_plus = is_plus_tail && i == 1;
-                let on = if is_plus {
-                    // плюс 3×5: вертикаль и горизонталь
-                    (col == 1 && (1..4).contains(&row)) || (row == 2 && (0..3).contains(&col))
-                } else {
-                    glyph.as_bytes()[row * 3 + col] == b'1'
-                };
-                if on {
+                if glyph.as_bytes()[row * 3 + col] == b'1' {
                     for sy in 0..scale {
                         for sx in 0..scale {
-                            let px = dx as i32 + col as i32 * scale + sx;
-                            let py = cy as i32 - glyph_h / 2 + row as i32 * scale + sy;
-                            buf.put(px, py, BADGE_WHITE);
+                            buf.put(
+                                gx + col as i32 * scale + sx,
+                                start_y + row as i32 * scale + sy,
+                                BADGE_WHITE,
+                            );
                         }
                     }
                 }
             }
         }
-        dx += glyph_w as f32;
     }
 }
 
-/// Геометрия бейджа панели задач: (радиус круга, масштаб цифр) — заливка
-/// чуть крупнее при мелкой цифре (фидбек 08.10: «диаметр заливки увеличить,
-/// цифру не увеличивать»); двухзначному числу круг шире, чтобы «99» не резало
-/// углы. В трее бейджа НЕТ (закрывал знак-график — вердикт владельца 08.10).
-fn taskbar_geom(count: u32) -> (f32, i32) {
-    if (10..100).contains(&count) {
-        (9.0, 2)
+/// Подбор списка глифов для числа с опциональным ограничением `9+` (трей) или `99+` (таскбар).
+fn counter_glyphs(count: u32, compact_overflow: bool) -> Vec<&'static str> {
+    if count >= 100 {
+        if compact_overflow {
+            vec![DIGITS[9], PLUS_GLYPH]
+        } else {
+            vec![DIGITS[9], DIGITS[9], PLUS_GLYPH]
+        }
+    } else if count >= 10 {
+        vec![DIGITS[(count / 10) as usize], DIGITS[(count % 10) as usize]]
     } else {
-        (8.0, 2)
+        vec![DIGITS[count as usize]]
     }
 }
 
-/// Значок-бейдж отдельной картинкой (оверлей панели задач, 24×24): круг в
-/// правом-нижнем углу канваса — Windows дорисовывает оверлей у угла кнопки.
-fn overlay_icon(count: u32) -> Image<'static> {
-    let size = 24;
-    let (r, scale) = taskbar_geom(count);
+/// Значок-оверлей панели задач Windows (24×24): компактный скруглённый квадрат/
+/// прямоугольник в стиле плитки Nodus и счётчиков портала (без пустых полей круга).
+pub fn overlay_icon(state: BadgeState) -> Image<'static> {
+    let size = 24u32;
     let mut buf = Rgba::new(size, size);
-    let cx = size as f32 - r - 1.0;
-    let cy = size as f32 - r - 1.0;
-    fill_circle(&mut buf, cx, cy, r, BADGE_RED);
-    draw_counter(&mut buf, cx, cy, count, scale);
+    let cx = 12.0;
+    let cy = 12.0;
+    match state.priority {
+        BadgePriority::Urgent => {
+            // Чистая красная молния без фонового квадрата (тонкая тёмная отсечка
+            // сохраняет чёткий силуэт поверх плитки Nodus в обеих темах Windows).
+            draw_lightning(&mut buf, cx, cy, 22.0, TRAY_CUTOUT);
+            draw_lightning(&mut buf, cx, cy, 19.0, BADGE_RED);
+        }
+        BadgePriority::Important => {
+            let glyphs = counter_glyphs(state.count, false);
+            if glyphs.len() == 1 {
+                fill_rounded_rect(&mut buf, 3.0, 2.0, 21.0, 22.0, 5.0, BADGE_RED);
+                draw_glyphs(&mut buf, cx, cy, &glyphs, 2, 2);
+            } else if glyphs.len() == 2 {
+                fill_rounded_rect(&mut buf, 1.0, 3.0, 23.0, 21.0, 5.0, BADGE_RED);
+                draw_glyphs(&mut buf, cx, cy, &glyphs, 2, 2);
+            } else {
+                // `99+`: компактный межзнаковый зазор 1px в прямоугольной плашке.
+                fill_rounded_rect(&mut buf, 0.5, 3.5, 23.5, 20.5, 4.5, BADGE_RED);
+                draw_glyphs(&mut buf, cx, cy, &glyphs, 2, 1);
+            }
+        }
+    }
     buf.into_image()
 }
 
-/// Применить счётчик непрочитанных (фидбек 08.10: счётчик ТОЛЬКО на панели
-/// задач — оверлей; в трее чистый знак, он бейдж не вмещает без ущерба
-/// знаку-графику). 0/None — чистые иконки.
-pub fn apply(app: &AppHandle, count: Option<u32>) {
-    match count.filter(|c| *c > 0) {
-        Some(n) => {
-            tray_menu::set_tray_icon(app, base_icon());
-            tray_menu::set_tray_tooltip(app, &format!("Nodus — {n} непрочитанных"));
-            if let Some(win) = app.get_webview_window("main") {
-                let _ = win.set_overlay_icon(Some(overlay_icon(n)));
-            }
+/// Иконка системного трея (32×32) с компактным скруглённым квадратиком в
+/// правом-нижнем углу (паттерн Битрикс24, #1425): высота 14 px (~43% иконки),
+/// минимальное поле вокруг цифры (2 px) — логотип Nodus остаётся открытым.
+pub fn tray_icon_with_badge(state: BadgeState) -> Image<'static> {
+    let mut buf = Rgba::from_image(base_icon());
+    let y0 = 18.0;
+    let y1 = 32.0;
+    let cy = (y0 + y1) * 0.5;
+    let radius = 3.0;
+    match state.priority {
+        BadgePriority::Urgent => {
+            // Чистая красная молния в правом-нижнем углу без фоновой плашки (#1425).
+            draw_lightning(&mut buf, 24.5, 23.5, 19.0, TRAY_CUTOUT);
+            draw_lightning(&mut buf, 24.5, 23.5, 16.0, BADGE_RED);
         }
-        None => {
-            tray_menu::set_tray_icon(app, base_icon());
-            tray_menu::set_tray_tooltip(app, "Nodus");
-            if let Some(win) = app.get_webview_window("main") {
-                let _ = win.set_overlay_icon(None::<Image>);
+        BadgePriority::Important => {
+            let glyphs = counter_glyphs(state.count, true);
+            if glyphs.len() == 1 {
+                // Одна цифра (6×10 px) в компактном квадратике 12×14 px (отступ 2–3 px).
+                let x0 = 19.0;
+                let x1 = 32.0;
+                fill_rounded_rect(&mut buf, x0 - 1.0, y0 - 1.0, x1, y1, radius + 1.0, TRAY_CUTOUT);
+                fill_rounded_rect(&mut buf, x0, y0, x1, y1, radius, BADGE_RED);
+                draw_glyphs(&mut buf, (x0 + x1) * 0.5, cy, &glyphs, 2, 1);
+            } else {
+                // Две цифры (`10..99`) или `9+` (13×10 px) в компактной плашке 18×14 px.
+                let x0 = 13.5;
+                let x1 = 32.0;
+                fill_rounded_rect(&mut buf, x0 - 1.0, y0 - 1.0, x1, y1, radius + 1.0, TRAY_CUTOUT);
+                fill_rounded_rect(&mut buf, x0, y0, x1, y1, radius, BADGE_RED);
+                draw_glyphs(&mut buf, (x0 + x1) * 0.5, cy, &glyphs, 2, 1);
             }
         }
     }
+    buf.into_image()
+}
+
+/// Русское склонение подписи числа важных уведомлений для тултипа трея.
+fn plural_important(n: u32) -> &'static str {
+    let mod100 = n % 100;
+    let mod10 = n % 10;
+    if (11..=14).contains(&mod100) {
+        "важных"
+    } else if mod10 == 1 {
+        "важное"
+    } else {
+        "важных"
+    }
+}
+
+/// Форматирует тултип системного трея с учётом приоритета, числа и доступного обновления.
+pub fn format_tooltip(
+    app_name: &str,
+    state: Option<BadgeState>,
+    pending_update: Option<&str>,
+) -> String {
+    let base = match state {
+        None => app_name.to_string(),
+        Some(BadgeState {
+            priority: BadgePriority::Urgent,
+            count,
+        }) => {
+            if count > 1 {
+                format!("{app_name} — срочные уведомления ({count})")
+            } else {
+                format!("{app_name} — срочное уведомление")
+            }
+        }
+        Some(BadgeState {
+            priority: BadgePriority::Important,
+            count,
+        }) => format!("{app_name} — {count} {}", plural_important(count)),
+    };
+    match pending_update {
+        Some(ver) => format!("{base} · {ver} доступна"),
+        None => base,
+    }
+}
+
+/// Непосредственно применяет состояние бейджа к трею и оверлею панели задач.
+fn render_and_apply(app: &AppHandle, state: Option<BadgeState>) {
+    let name = crate::display_name(app);
+    let pending_ver = updates::pending_version();
+    let tooltip = format_tooltip(&name, state, pending_ver.as_deref());
+    let tray_img = match state {
+        Some(s) => tray_icon_with_badge(s),
+        None => base_icon(),
+    };
+    tray_menu::set_tray_icon(app, tray_img);
+    tray_menu::set_tray_tooltip(app, &tooltip);
+
+    if let Some(win) = app.get_webview_window("main") {
+        let overlay = state.map(overlay_icon);
+        if let Err(e) = win.set_overlay_icon(overlay) {
+            log::warn!("оверлей панели задач не обновлён: {e}");
+        }
+    }
+}
+
+/// Сохранить новое состояние бейджа в `ShellState` и применить к панели задач и трею.
+pub fn apply(app: &AppHandle, state: Option<BadgeState>) {
+    {
+        let shell = app.state::<ShellState>();
+        let mut inner = shell.inner.lock().unwrap();
+        inner.badge = state;
+    }
+    render_and_apply(app, state);
+}
+
+/// Переприменить кэшированное состояние бейджа из `ShellState` (#1425):
+/// зовётся после `show_main` (выход из трея), получения фокуса, выхода из
+/// минимизации, `shell_ready` и системного сообщения `TaskbarCreated`.
+pub fn reapply(app: &AppHandle) {
+    let state = {
+        let shell = app.state::<ShellState>();
+        let inner = shell.inner.lock().unwrap();
+        inner.badge
+    };
+    render_and_apply(app, state);
 }
 
 fn decode_png(bytes: &'static [u8]) -> Image<'static> {
@@ -190,33 +430,248 @@ fn decode_png(bytes: &'static [u8]) -> Image<'static> {
 
 /// Единый значок приложения (#263, вердикт владельца 09.10): тёмно-синяя
 /// скруглённая плитка с белым знаком — одинаков на тёмной и светлой теме
-/// Windows; отсюда трей, окно и панель задач берут одну картинку. Мастер —
-/// docs/design/logo/Nodus_значок_приложения.svg, набор генерирует
-/// `tauri icon` (перегенерация правит ВСЕ размеры разом).
+/// Windows; отсюда трей, окно и панель задач берут одну картинку.
 pub fn base_icon() -> Image<'static> {
     static UNIFIED: &[u8] = include_bytes!("../icons/32x32.png");
     decode_png(UNIFIED)
 }
 
-/// Визуальный регресс бейджей (урок приёмки #254: пиксели правятся только
-/// по глазам): cargo test пишет PNG в target/badge-preview/ — трей поверх
-/// знака и оверлей панели задач для 1/2-значных счётчиков.
 #[cfg(test)]
-mod badge_previews {
+mod tests {
     use super::*;
 
+    #[test]
+    fn parse_badge_validates_priority_and_zero() {
+        assert_eq!(parse_badge(None, None), Ok(None));
+        assert_eq!(parse_badge(Some(0), Some("urgent")), Ok(None));
+        assert_eq!(
+            parse_badge(Some(3), None),
+            Ok(Some(BadgeState {
+                count: 3,
+                priority: BadgePriority::Important,
+            }))
+        );
+        assert_eq!(
+            parse_badge(Some(1), Some("urgent")),
+            Ok(Some(BadgeState {
+                count: 1,
+                priority: BadgePriority::Urgent,
+            }))
+        );
+        assert_eq!(
+            parse_badge(Some(7), Some("important")),
+            Ok(Some(BadgeState {
+                count: 7,
+                priority: BadgePriority::Important,
+            }))
+        );
+        assert_eq!(parse_badge(Some(5), Some("normal")), Err("invalid_priority"));
+    }
+
+    #[test]
+    fn format_tooltip_handles_priorities_and_pluralization() {
+        assert_eq!(format_tooltip("Nodus", None, None), "Nodus");
+        assert_eq!(
+            format_tooltip("Nodus", None, Some("1.0.35")),
+            "Nodus · 1.0.35 доступна"
+        );
+        assert_eq!(
+            format_tooltip(
+                "Nodus",
+                Some(BadgeState {
+                    count: 1,
+                    priority: BadgePriority::Urgent,
+                }),
+                None
+            ),
+            "Nodus — срочное уведомление"
+        );
+        assert_eq!(
+            format_tooltip(
+                "Nodus",
+                Some(BadgeState {
+                    count: 3,
+                    priority: BadgePriority::Urgent,
+                }),
+                None
+            ),
+            "Nodus — срочные уведомления (3)"
+        );
+        assert_eq!(
+            format_tooltip(
+                "Nodus",
+                Some(BadgeState {
+                    count: 1,
+                    priority: BadgePriority::Important,
+                }),
+                None
+            ),
+            "Nodus — 1 важное"
+        );
+        assert_eq!(
+            format_tooltip(
+                "Nodus",
+                Some(BadgeState {
+                    count: 11,
+                    priority: BadgePriority::Important,
+                }),
+                None
+            ),
+            "Nodus — 11 важных"
+        );
+        assert_eq!(
+            format_tooltip(
+                "Nodus",
+                Some(BadgeState {
+                    count: 21,
+                    priority: BadgePriority::Important,
+                }),
+                None
+            ),
+            "Nodus — 21 важное"
+        );
+    }
+
+    /// Композитный PNG-лист для визуальной самопроверки глазами (#1425):
+    /// показывает панель задач и компактный трей в 3× масштабе + реальном 1×
+    /// размере трея Windows (20×20) на светлом и тёмном фоне, а также сравнение
+    /// вариантов молнии (квадратик с заливкой vs чистая молния без заливки).
     #[test]
     fn пишем_png_превью_в_target() {
         let target = std::env::var("CARGO_TARGET_DIR").unwrap_or_else(|_| "target".into());
         let dir = std::path::Path::new(&target).join("badge-preview");
         std::fs::create_dir_all(&dir).unwrap();
-        for count in [3, 27] {
-            let img = overlay_icon(count);
-            let path = dir.join(format!("taskbar-{count}.png"));
-            image::RgbaImage::from_raw(img.width(), img.height(), img.rgba().to_vec())
-                .unwrap()
-                .save(&path)
-                .unwrap();
+
+        let cases: [(&str, Option<BadgeState>); 6] = [
+            ("clean", None),
+            (
+                "urgent",
+                Some(BadgeState {
+                    count: 1,
+                    priority: BadgePriority::Urgent,
+                }),
+            ),
+            (
+                "imp-1",
+                Some(BadgeState {
+                    count: 1,
+                    priority: BadgePriority::Important,
+                }),
+            ),
+            (
+                "imp-7",
+                Some(BadgeState {
+                    count: 7,
+                    priority: BadgePriority::Important,
+                }),
+            ),
+            (
+                "imp-27",
+                Some(BadgeState {
+                    count: 27,
+                    priority: BadgePriority::Important,
+                }),
+            ),
+            (
+                "imp-120",
+                Some(BadgeState {
+                    count: 120,
+                    priority: BadgePriority::Important,
+                }),
+            ),
+        ];
+
+        for (name, st) in cases {
+            if let Some(s) = st {
+                let ov = overlay_icon(s);
+                image::RgbaImage::from_raw(ov.width(), ov.height(), ov.rgba().to_vec())
+                    .unwrap()
+                    .save(dir.join(format!("taskbar-{name}.png")))
+                    .unwrap();
+                let tr = tray_icon_with_badge(s);
+                image::RgbaImage::from_raw(tr.width(), tr.height(), tr.rgba().to_vec())
+                    .unwrap()
+                    .save(dir.join(format!("tray-{name}.png")))
+                    .unwrap();
+            }
         }
+
+        let blit_scaled = |dst: &mut Rgba, src: &Image<'static>, ox: i32, oy: i32, mult: u32| {
+            let w = src.width();
+            let h = src.height();
+            let raw = src.rgba();
+            for y in 0..h {
+                for x in 0..w {
+                    let i = ((y * w + x) * 4) as usize;
+                    let c = [raw[i], raw[i + 1], raw[i + 2], raw[i + 3]];
+                    for sy in 0..mult {
+                        for sx in 0..mult {
+                            dst.put(ox + (x * mult + sx) as i32, oy + (y * mult + sy) as i32, c);
+                        }
+                    }
+                }
+            }
+        };
+
+        let scale = 3u32;
+        let cell = 32 * scale + 24;
+        let cols = cases.len() as u32;
+        let rows = 4u32;
+        let mut sheet = Rgba::new(cols * cell + 24, rows * cell + 24);
+        let light_bg = [243, 243, 243, 255];
+        let dark_bg = [32, 32, 32, 255];
+
+        for row in 0..rows {
+            let bg = if row % 2 == 0 { light_bg } else { dark_bg };
+            let y_start = (row * cell + 12) as i32;
+            for y in y_start..(y_start + cell as i32) {
+                for x in 0..sheet.width as i32 {
+                    sheet.put(x, y, bg);
+                }
+            }
+            let is_tray = row >= 2;
+            for (col, &(_, st)) in cases.iter().enumerate() {
+                let ox = (col as u32 * cell + 24) as i32;
+                let oy = y_start + 12;
+                if is_tray {
+                    let img = st.map(tray_icon_with_badge).unwrap_or_else(base_icon);
+                    blit_scaled(&mut sheet, &img, ox, oy, scale);
+                } else {
+                    let base = base_icon();
+                    blit_scaled(&mut sheet, &base, ox, oy, scale);
+                    if let Some(s) = st {
+                        let ov = overlay_icon(s);
+                        let ov_img = image::RgbaImage::from_raw(
+                            ov.width(),
+                            ov.height(),
+                            ov.rgba().to_vec(),
+                        )
+                        .unwrap();
+                        let resized = image::imageops::resize(
+                            &ov_img,
+                            16,
+                            16,
+                            image::imageops::FilterType::Lanczos3,
+                        );
+                        let ov16 = Image::new_owned(resized.into_raw(), 16, 16);
+                        // Windows 11 рисует оверлей в правом-верхнем углу кнопки панели задач.
+                        blit_scaled(
+                            &mut sheet,
+                            &ov16,
+                            ox + (16 * scale) as i32,
+                            oy,
+                            scale,
+                        );
+                    }
+                }
+            }
+        }
+
+        let sheet_path = dir.join("preview-sheet.png");
+        image::RgbaImage::from_raw(sheet.width, sheet.height, sheet.data)
+            .unwrap()
+            .save(&sheet_path)
+            .unwrap();
+        assert!(sheet_path.exists());
     }
 }

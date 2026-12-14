@@ -21,6 +21,8 @@ interface ShellState {
   lastSource: SourceRect | null;
   toggleMenu: () => void;
   toggleTheme: () => void;
+  /** Явная установка темы (синхронизация с экраном подключения оболочки, #1505). */
+  setTheme: (theme: ThemeId) => void;
   setCardClosing: (closing: boolean) => void;
   setLastSource: (source: SourceRect | null) => void;
 }
@@ -38,6 +40,7 @@ export const useShellStore = create<ShellState>()(
       lastSource: null,
       toggleMenu: () => set((s) => ({ menuCollapsed: !s.menuCollapsed })),
       toggleTheme: () => set((s) => ({ theme: s.theme === 'dark' ? 'light' : 'dark' })),
+      setTheme: (theme) => set({ theme }),
       setCardClosing: (cardClosing) => set({ cardClosing }),
       setLastSource: (lastSource) => set({ lastSource }),
     }),

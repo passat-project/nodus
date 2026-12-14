@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { ArrowLeft, ArrowRight, Copy, Link, Minus, RefreshCw, Square, X } from 'lucide-react';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { SHELL_PANEL_HEIGHT, ui } from '@nodus/contracts';
 
+import { LogoIcon } from './logo-icon.js';
 import { shellApi } from './shell-ipc.js';
 import { AppMenuDialog } from './app-menu-dialog.js';
 
@@ -9,32 +11,30 @@ const t = ui.desktop;
 
 /** DOM-id кнопки максимизации — по нему snap-плагин оболочки навешивает
  *  нативный HTMAXBUTTON-оверлей (Win11 Snap Layouts, ADR-0055). Тот же id
- *  будет у кнопки панели портала — контракт имени один на обе страницы. */
+ *  у кнопки панели портала — контракт имени один на обе страницы. */
 const MAXIMIZE_BUTTON_ID = 'portal-window-maximize';
 
-/**
- * Панель безрамочного окна оболочки (ADR-0055, #1038): браузерный верх
- * «навигация … Приложение / Загрузки / кнопки окна». Рисуется страницей
- * (экран подключения; панель портала — следующая фаза), окно управляется
- * командами моста. Высота — контракт `SHELL_PANEL_HEIGHT` (px, без rem:
- * строка панели не масштабируется --ui-scale). Диалог «Приложение» и
- * поповер «Загрузки» — соседние файлы (лимит строк, I5).
- */
-/** База кнопок окна мини-UI = веб-панель портала (#1038): широкая зона 46px,
- *  мягкие углы, тихий hover; закрытие — системный красный Win11 (#C42B1C,
- *  SystemFillColorCritical) с белым глифом. У закрытия свой базовый класс:
- *  два hover:bg-* в одном классе решает CSS-каскад, акцент побеждал бы. */
-const WIN_BTN =
-  'text-muted-foreground flex h-7 w-[46px] items-center justify-center rounded-md text-[12px] leading-none transition-colors hover:bg-accent hover:text-foreground';
-const WIN_BTN_CLOSE =
-  'text-muted-foreground flex h-7 w-[46px] items-center justify-center rounded-md text-[12px] leading-none transition-colors hover:bg-[#C42B1C] hover:text-white active:bg-[#B22B26]';
+/** База иконок-заглушек панели 1-в-1 с эталоном `apps/web/src/app/shell/shell-panel.tsx`. */
+const PANEL_BUTTON =
+  'relative flex size-[1.8rem] items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-35';
 
+/** База кнопок окна мини-UI = веб-панель портала (#1038, #1505): широкая зона 46px,
+ *  мягкие углы, тихий hover; закрытие — системный красный Win11 (#C42B1C) с белым глифом. */
+const WIN_BTN =
+  'text-muted-foreground flex h-7 w-[46px] items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-foreground';
+const WIN_BTN_CLOSE =
+  'text-muted-foreground flex h-7 w-[46px] items-center justify-center rounded-md transition-colors hover:bg-[#C42B1C] hover:text-white active:bg-[#B22B26]';
+
+/**
+ * Панель безрамочного окна экрана подключения (ADR-0055, #1038, #1505):
+ * визуально идентична основной панели портала (`apps/web/src/app/shell/shell-panel.tsx`) —
+ * векторные SVG-иконки `lucide-react` и фирменный `LogoIcon` вместо текстовых эмодзи-заглушек.
+ */
 export function ShellPanel() {
   const [maximized, setMaximized] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   // Оверлей перехватывает pointer-события над кнопкой максимизации —
-  // :hover страницы не срабатывает; плагин прокидывает вход/выход курсора
-  // событиями (Tailwind-классовое :hover их автоматика не зеркалит).
+  // :hover страницы не срабатывает; плагин прокидывает вход/выход курсора событиями.
   const [snapHover, setSnapHover] = useState(false);
 
   useEffect(() => {
@@ -47,8 +47,6 @@ export function ShellPanel() {
         })
         .catch(() => undefined);
     query();
-    // Состояние меняется и мимо наших кнопок (snap-оверлей, Win+стрелки,
-    // контекстное меню панели задач) — resize ловит каждый переход.
     window.addEventListener('resize', query);
     return () => {
       alive = false;
@@ -70,15 +68,23 @@ export function ShellPanel() {
   return (
     <>
       <header
-        className="bg-background border-b fixed inset-x-0 top-0 z-40 flex items-stretch justify-between"
+        className="bg-card border-border fixed inset-x-0 top-0 z-40 flex items-center justify-between border-b"
         style={{ height: SHELL_PANEL_HEIGHT }}
       >
         <div className="flex items-center pl-1" aria-hidden="true">
-          {/* Кластер навигации: серые неактивные заглушки браузерного верха. */}
-          <NavStub glyph="◀" label={t.panelBack} />
-          <NavStub glyph="▶" label={t.panelForward} />
-          <NavStub glyph="⟳" label={t.panelReload} />
-          <NavStub glyph="🔗" label={t.panelCopyAddress} />
+          {/* Неактивные SVG-иконки навигации 1-в-1 с основной шапкой портала (#1505). */}
+          <NavStub label={t.panelBack}>
+            <ArrowLeft className="size-3.5" strokeWidth={1.75} />
+          </NavStub>
+          <NavStub label={t.panelForward}>
+            <ArrowRight className="size-3.5" strokeWidth={1.75} />
+          </NavStub>
+          <NavStub label={t.panelReload}>
+            <RefreshCw className="size-3.5" strokeWidth={1.75} />
+          </NavStub>
+          <NavStub label={t.panelCopyAddress}>
+            <Link className="size-3.5" strokeWidth={1.75} />
+          </NavStub>
         </div>
         {/* Пустое место строки: перетаскивание окна и разворот двойным кликом. */}
         <div
@@ -96,12 +102,9 @@ export function ShellPanel() {
             aria-haspopup="dialog"
             aria-expanded={menuOpen}
             onClick={() => setMenuOpen(true)}
-            className="text-muted-foreground flex size-7 items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-foreground"
+            className={PANEL_BUTTON}
           >
-            {/* Значок-заглушка Nodus: тёмно-синяя плитка со знаком. */}
-            <span className="bg-primary text-primary-foreground flex h-[16px] w-[16px] items-center justify-center rounded-[5px] text-[9px] leading-none font-semibold">
-              N
-            </span>
+            <LogoIcon className="size-3.5" />
           </button>
           <button
             type="button"
@@ -110,11 +113,8 @@ export function ShellPanel() {
             onClick={() => void shellApi.windowMinimize()}
             className={WIN_BTN}
           >
-            ─
+            <Minus className="size-3" strokeWidth={1.5} />
           </button>
-          {/* На Win11 клик по кнопке перехватывает HTMAXBUTTON-оверлей
-              snap-плагина (нативные Snap Layouts); собственный обработчик —
-              путь Win10, где плагин — no-op. */}
           <button
             type="button"
             id={MAXIMIZE_BUTTON_ID}
@@ -123,7 +123,11 @@ export function ShellPanel() {
             onClick={() => void shellApi.windowToggleMaximize()}
             className={`${WIN_BTN}${snapHover ? ' bg-accent text-foreground' : ''}`}
           >
-            {maximized ? '❐' : '□'}
+            {maximized ? (
+              <Copy className="size-3" strokeWidth={1.5} />
+            ) : (
+              <Square className="size-3" strokeWidth={1.5} />
+            )}
           </button>
           <button
             type="button"
@@ -132,7 +136,7 @@ export function ShellPanel() {
             onClick={() => void shellApi.windowClose()}
             className={WIN_BTN_CLOSE}
           >
-            ✕
+            <X className="size-3" strokeWidth={1.5} />
           </button>
         </div>
       </header>
@@ -141,17 +145,11 @@ export function ShellPanel() {
   );
 }
 
-/** Серая неактивная заглушка кластера навигации (браузерный верх, #1038). */
-function NavStub({ glyph, label }: { glyph: string; label: string }) {
+/** Неактивная SVG-кнопка навигации на экране подключения (1-в-1 с шапкой портала). */
+function NavStub({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <button
-      type="button"
-      disabled
-      title={label}
-      aria-label={label}
-      className="text-muted-foreground/40 flex size-7 items-center justify-center rounded-md text-[12px] leading-none"
-    >
-      {glyph}
+    <button type="button" disabled title={label} aria-label={label} className={PANEL_BUTTON}>
+      {children}
     </button>
   );
 }

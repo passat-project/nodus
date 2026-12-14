@@ -1,5 +1,6 @@
 import {
   DESKTOP_BRIDGE_EVENTS,
+  desktopUnreadBadgeSchema,
   downloadEntrySchema,
   downloadProgressEventSchema,
   downloadStartedEventSchema,
@@ -16,6 +17,7 @@ import {
   shellUpdateStateSchema,
   shellVisibilityEventSchema,
   systemActivityEventSchema,
+  type DesktopUnreadBadge,
   type OpenConversationEvent,
   type OpenLetterEvent,
   type OpenProjectEvent,
@@ -108,11 +110,29 @@ export function desktopLogPopupDecision(payload: unknown): void {
   }
 }
 
-/** Счётчик непрочитанных: бейдж трея и панели задач (0/null — снять). */
-export async function desktopSetUnreadBadge(count: number | null): Promise<void> {
+/**
+ * Бейдж непрочитанных на панели задач Windows и в системном трее (#1425):
+ * принимает `{ count, priority: 'urgent' | 'important' }`, число (обратная
+ * совместимость → `'important'`) или `null` (снять бейдж). Передаёт `(count, priority)`
+ * двумя аргументами, чтобы старая оболочка с сигнатурой `(count)` не падала.
+ */
+export async function desktopSetUnreadBadge(
+  badge: DesktopUnreadBadge | number | null,
+): Promise<void> {
   const bridge = getDesktopBridge();
   if (!bridge) return;
-  await bridge.setUnreadBadge(count);
+  if (badge === null) {
+    await bridge.setUnreadBadge(null, null);
+    return;
+  }
+  const normalized = typeof badge === 'number' ? { count: badge, priority: 'important' } : badge;
+  if (typeof normalized.count === 'number' && normalized.count <= 0) {
+    await bridge.setUnreadBadge(null, null);
+    return;
+  }
+  const parsed = desktopUnreadBadgeSchema.safeParse(normalized);
+  if (!parsed.success) return;
+  await bridge.setUnreadBadge(parsed.data.count, parsed.data.priority);
 }
 
 /** Мигание значка на панели задач (важное — критичный режим до фокуса). */
@@ -154,6 +174,22 @@ export async function desktopSetUiTheme(theme: 'light' | 'dark'): Promise<void> 
   const bridge = getDesktopBridge();
   if (!bridge) return;
   await bridge.setUiTheme(theme);
+}
+
+/**
+ * Прочитать тему, выбранную пользователем в оболочке до перехода на портал
+ * (#1505): возвращает `'light' | 'dark'`, либо `null`, если тема не задавалась
+ * или старая оболочка не знает команды `getUiTheme`.
+ */
+export async function desktopGetUiTheme(): Promise<'light' | 'dark' | null> {
+  const bridge = getDesktopBridge();
+  if (!bridge || typeof bridge.getUiTheme !== 'function') return null;
+  try {
+    const raw = await bridge.getUiTheme();
+    return raw === 'dark' || raw === 'light' ? raw : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Диагностика: версия и платформа оболочки. */

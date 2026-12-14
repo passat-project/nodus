@@ -12,7 +12,7 @@ interface NodusDesktopGlobal {
   readonly platform: string;
   showPopup(payload: unknown): Promise<void>;
   logPopupDecision(payload: unknown): Promise<void>;
-  setUnreadBadge(count: number | null): Promise<void>;
+  setUnreadBadge(count: number | null, priority?: 'urgent' | 'important' | null): Promise<void>;
   flashTaskbar(critical: boolean): Promise<void>;
   openExternal(url: string): Promise<void>;
   /** Путь на файловом сервере (#558): только новые оболочки — старая не
@@ -42,6 +42,8 @@ interface NodusDesktopGlobal {
    *  CSS-px окна + dpr, либо null. На старых оболочках отсутствует — no-op. */
   setPopupAvoidRect?(rect: unknown): Promise<void>;
   setUiTheme(theme: 'light' | 'dark'): Promise<void>;
+  /** Тема, выбранная в экране подключения оболочки (#1505); на старых оболочках отсутствует. */
+  getUiTheme?(): Promise<unknown>;
   getShellInfo(): Promise<unknown>;
   getUpdateState(): Promise<unknown>;
   applyUpdate(): Promise<void>;

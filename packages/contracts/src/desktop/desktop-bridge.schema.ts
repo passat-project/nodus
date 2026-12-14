@@ -375,6 +375,24 @@ export const popupAvoidRectSchema = z
   });
 export type PopupAvoidRect = z.infer<typeof popupAvoidRectSchema>;
 
+/**
+ * Приоритет бейджа десктоп-оболочки на панели задач и в системном трее (#1425):
+ * только два старших уровня — `urgent` (фирменная молния без цифр) и
+ * `important` (красный счётчик). Серый (`normal`) и тихий (`quiet`) бейдж не зажигают.
+ */
+export const desktopUnreadBadgePrioritySchema = z.enum(['urgent', 'important']);
+export type DesktopUnreadBadgePriority = z.infer<typeof desktopUnreadBadgePrioritySchema>;
+
+/**
+ * Состояние бейджа непрочитанных для панели задач Windows и системного трея (#1425).
+ * Передаётся в мост `setUnreadBadge(count, priority)`; `null` снимает бейдж.
+ */
+export const desktopUnreadBadgeSchema = z.object({
+  count: z.number().int().min(1).max(999_999),
+  priority: desktopUnreadBadgePrioritySchema,
+});
+export type DesktopUnreadBadge = z.infer<typeof desktopUnreadBadgeSchema>;
+
 /** Сколько загрузок помнит реестр оболочки (эпик #1038) — зеркало Rust
  *  `download_registry::REGISTRY_LIMIT`: новые вытесняют старейшие. */
 export const DOWNLOADS_REGISTRY_LIMIT = 100;

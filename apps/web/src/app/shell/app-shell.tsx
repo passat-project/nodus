@@ -38,7 +38,7 @@ import { useUnreadTitle } from '../../shared/chat/unread-title.js';
 import { useDesktopBridge } from '../../shared/desktop/use-desktop-bridge.js';
 import { useTimerWidgetBridge } from '../../features/tasks/model/timer-widget-bridge.js';
 import { MobileFloatingTimer } from '../../features/tasks/components/mobile-floating-timer.js';
-import { desktopSetUiTheme, isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
+import { isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
 import { useChatSocket } from '../../shared/socket/use-chat-socket.js';
 import { WsDebugBadge } from '../../shared/socket/ws-debug-badge.js';
 import { PopupDebugBadge } from '../../shared/desktop/popup-diagnostics-badge.js';
@@ -232,22 +232,6 @@ export function AppShell() {
       }),
     [cardStack, replaceTopCard],
   );
-
-  useEffect(() => {
-    const root = document.documentElement;
-    // Дефолт — СВЕТЛАЯ (вердикт владельца 15.09.2026): она в :root без
-    // атрибута; тёмная включается data-theme='dark' (до первой отрисовки
-    // persisted-выбор ставит inline-скрипт index.html — без вспышки).
-    if (theme === 'light') delete root.dataset.theme;
-    else root.dataset.theme = theme;
-    // Синхронизация системной статус-строки PWA (Android/iOS) с темой портала (#1283).
-    const themeMeta = document.querySelector('meta[name="theme-color"]');
-    if (themeMeta) {
-      themeMeta.setAttribute('content', theme === 'dark' ? '#0a0a0b' : '#f4f2f0');
-    }
-    // Десктоп-оболочка (#254): попапы следуют теме ПРИЛОЖЕНИЯ, не Windows.
-    void desktopSetUiTheme(theme);
-  }, [theme]);
 
   // Глобальный хоткей Ctrl+K / Cmd+K (включая русскую раскладку, #952, #1264).
   useSearchShortcut();
