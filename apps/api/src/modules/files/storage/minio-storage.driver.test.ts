@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 
+import { EMPTY_CONTENT_SHA256 } from './blob-key.util.js';
 import { MinioStorageDriver } from './minio-storage.driver.js';
 
 /**
@@ -27,8 +29,17 @@ function driverWith(client: unknown): MinioStorageDriver {
   return driver;
 }
 
-describe('MinioStorageDriver: сбой загрузки', () => {
-  it('отменяет незавершённую multipart-загрузку и убирает объект', async () => {
+/** Утилита чтения потока до конца в стабе `putObject`. */
+async function drainStream(stream: Readable): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
+  }
+  return Buffer.concat(chunks);
+}
+
+describe('MinioStorageDriver: сбой загрузки и разделение ошибок (F2)', () => {
+  it('при ошибке S3 (Access Denied) отменяет multipart, чистит ключ и НЕ маскирует ошибку под FILE_SIZE_MISMATCH', async () => {
     const calls: string[] = [];
     const driver = driverWith({
       putObject: () => {
@@ -47,12 +58,12 @@ describe('MinioStorageDriver: сбой загрузки', () => {
 
     await expect(
       driver.put('files/abc', 1024, 'application/pdf', Readable.from([Buffer.alloc(1024)])),
-    ).rejects.toMatchObject({ code: 'FILE_SIZE_MISMATCH' });
+    ).rejects.toThrow('Access Denied');
 
     expect(calls).toEqual(['putObject', 'abort:files:files/abc', 'remove:files:files/abc']);
   });
 
-  it('сбой уборки не подменяет исходную ошибку загрузки', async () => {
+  it('сбой уборки не подменяет исходную ошибку загрузки S3', async () => {
     const driver = driverWith({
       putObject: () => Promise.reject(new Error('boom')),
       removeIncompleteUpload: () => Promise.reject(new Error('abort failed')),
@@ -61,7 +72,104 @@ describe('MinioStorageDriver: сбой загрузки', () => {
 
     await expect(
       driver.put('files/abc', 1024, 'application/pdf', Readable.from([Buffer.alloc(1024)])),
+    ).rejects.toThrow('boom');
+  });
+
+  it('при фактическом недоливе потока бросает FILE_SIZE_MISMATCH и удаляет объект', async () => {
+    const removed: string[] = [];
+    const driver = driverWith({
+      putObject: async (_b: string, _k: string, stream: Readable) => {
+        await drainStream(stream);
+        return { etag: 'e1' };
+      },
+      removeIncompleteUpload: () => Promise.resolve(true),
+      removeObjects: (_b: string, keys: string[]) => {
+        removed.push(...keys);
+        return Promise.resolve();
+      },
+    });
+
+    await expect(
+      driver.put('files/short', 100, 'application/octet-stream', Readable.from([Buffer.alloc(40)])),
     ).rejects.toMatchObject({ code: 'FILE_SIZE_MISMATCH' });
+    expect(removed).toEqual(['files/short']);
+  });
+
+  it('при переполнении потока (> declared size) дренирует источник и бросает FILE_SIZE_MISMATCH', async () => {
+    const driver = driverWith({
+      putObject: async (_b: string, _k: string, stream: Readable) => {
+        await drainStream(stream);
+        return { etag: 'e2' };
+      },
+      removeIncompleteUpload: () => Promise.resolve(true),
+      removeObjects: () => Promise.resolve(),
+    });
+
+    await expect(
+      driver.put('files/over', 10, 'application/octet-stream', Readable.from([Buffer.alloc(32)])),
+    ).rejects.toMatchObject({ code: 'FILE_SIZE_MISMATCH' });
+  });
+});
+
+describe('MinioStorageDriver: putWithHash и copy (#1504)', () => {
+  it('putWithHash потоково вычисляет точный SHA-256 без искажения байтов', async () => {
+    const payload = Buffer.from('nodus-cas-stream-payload-2026');
+    const expectedSha = createHash('sha256').update(payload).digest('hex');
+    let received: Buffer = Buffer.alloc(0);
+
+    const driver = driverWith({
+      putObject: async (_b: string, _k: string, stream: Readable) => {
+        received = await drainStream(stream);
+        return { etag: '"abc"' };
+      },
+    });
+
+    const res = await driver.putWithHash(
+      'files/staging/u1',
+      payload.length,
+      'application/octet-stream',
+      Readable.from([payload.subarray(0, 10), payload.subarray(10)]),
+    );
+
+    expect(received.equals(payload)).toBe(true);
+    expect(res).toEqual({ etag: '"abc"', bytes: payload.length, sha256: expectedSha });
+  });
+
+  it('putWithHash для пустого файла (0 байт) возвращает EMPTY_CONTENT_SHA256', async () => {
+    const driver = driverWith({
+      putObject: async (_b: string, _k: string, stream: Readable) => {
+        await drainStream(stream);
+        return { etag: '"empty"' };
+      },
+    });
+
+    const res = await driver.putWithHash(
+      'files/staging/empty',
+      0,
+      'application/octet-stream',
+      Readable.from([]),
+    );
+    expect(res).toEqual({ etag: '"empty"', bytes: 0, sha256: EMPTY_CONTENT_SHA256 });
+  });
+
+  it('copy вызывает серверный copyObject с ведущим /<bucket>/<sourceKey> и читает etag/Etag', async () => {
+    const copyObject = vi
+      .fn()
+      .mockResolvedValueOnce({ etag: '"v1-etag"' })
+      .mockResolvedValueOnce({ Etag: '"v2-etag"' });
+    const driver = driverWith({ copyObject });
+
+    const r1 = await driver.copy('files/staging/u1', 'files/blobs/aa/bb/hash-1');
+    const r2 = await driver.copy('files/staging/u2', 'files/blobs/cc/dd/hash-2');
+
+    expect(copyObject).toHaveBeenNthCalledWith(
+      1,
+      'files',
+      'files/blobs/aa/bb/hash-1',
+      '/files/files/staging/u1',
+    );
+    expect(r1).toEqual({ etag: '"v1-etag"' });
+    expect(r2).toEqual({ etag: '"v2-etag"' });
   });
 });
 

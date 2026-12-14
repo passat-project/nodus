@@ -1,5 +1,6 @@
 import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
 import * as Minio from 'minio';
+import { createHash, type Hash } from 'node:crypto';
 import { Transform, type Readable } from 'node:stream';
 import { ErrorCode } from '@nodus/contracts';
 
@@ -7,10 +8,43 @@ import { DomainException } from '../../../core/errors/domain-exception.js';
 import { FILES_CONFIG, type FilesConfig } from '../files.config.js';
 import type { ByteRange } from '../content-range.js';
 
+/** Результат потоковой записи объекта в SILO. */
 export interface PutResult {
   etag: string | null;
-  /** Фактически прожитые байты (сверка с заявленным size — провайдером). */
+  /** Фактически прочитанные байты (сверка с заявленным size). */
   bytes: number;
+}
+
+/** Результат потоковой записи объекта в SILO с одновременным SHA-256 (#1504). */
+export interface PutWithHashResult extends PutResult {
+  /** SHA-256 содержимого в нижнем регистре (64 hex-символа). */
+  sha256: string;
+}
+
+/** Создаёт доменную ошибку несовпадения заявленного и фактического размера. */
+function sizeMismatchError(declared: number, streamed: number): DomainException {
+  return new DomainException(
+    ErrorCode.FILE_SIZE_MISMATCH,
+    'Streamed bytes do not match declared size',
+    { declared, streamed },
+  );
+}
+
+/** S3-коды ошибок, означающие несовпадение длины тела запроса, а не сбой инфраструктуры. */
+const S3_SIZE_MISMATCH_CODES = new Set([
+  'IncompleteBody',
+  'EntityTooSmall',
+  'EntityTooLarge',
+  'XMinioContentLengthMismatch',
+]);
+
+/** Проверяет, сигнализирует ли ошибка S3/SDK именно о расхождении размера тела. */
+function isS3SizeMismatchError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = 'code' in error && typeof error.code === 'string' ? error.code : '';
+  if (S3_SIZE_MISMATCH_CODES.has(code)) return true;
+  const msg = 'message' in error && typeof error.message === 'string' ? error.message : '';
+  return /content[- ]length|incomplete body|size mismatch/i.test(msg);
 }
 
 /** Незавершённая multipart-загрузка бакета (#715). */
@@ -61,38 +95,111 @@ export class MinioStorageDriver implements OnModuleInit {
     }
   }
 
+  /** Записывает поток в бакет SILO с контролем заявленного размера. */
   async put(key: string, size: number, mime: string, content: Readable): Promise<PutResult> {
-    let bytes = 0;
-    const counted = content.pipe(
-      new Transform({
-        transform(chunk: Buffer, _encoding, callback) {
-          bytes += chunk.length;
-          callback(null, chunk);
-        },
-      }),
+    const { etag, bytes } = await this.putInternal(key, size, mime, content, false);
+    return { etag, bytes };
+  }
+
+  /**
+   * Записывает поток в бакет SILO без буферизации в RAM, одновременно вычисляя
+   * целофайловый SHA-256 в одном `Transform`-проходе (#1504, ADR-0068).
+   */
+  async putWithHash(
+    key: string,
+    size: number,
+    mime: string,
+    content: Readable,
+  ): Promise<PutWithHashResult> {
+    const { etag, bytes, sha256 } = await this.putInternal(key, size, mime, content, true);
+    return { etag, bytes, sha256: sha256! };
+  }
+
+  /**
+   * Выполняет серверное копирование объекта внутри того же бакета SILO (S3 `CopyObject`)
+   * без перегона байтов через Node.js (#1504).
+   */
+  async copy(sourceKey: string, targetKey: string): Promise<{ etag: string | null }> {
+    const encodedSource = sourceKey.split('/').map(encodeURIComponent).join('/');
+    const info = await this.client.copyObject(
+      this.config.bucket,
+      targetKey,
+      `/${this.config.bucket}/${encodedSource}`,
     );
+    const etag = 'etag' in info ? (info.etag ?? null) : (info.Etag ?? null);
+    return { etag };
+  }
+
+  /**
+   * Внутренняя реализация `put`/`putWithHash`: контролирует размер, считает SHA-256
+   * и отделяет `FILE_SIZE_MISMATCH` от S3-сбоев (фикс F2).
+   */
+  private async putInternal(
+    key: string,
+    size: number,
+    mime: string,
+    content: Readable,
+    computeHash: boolean,
+  ): Promise<PutResult & { sha256?: string }> {
+    let bytes = 0;
+    let streamEnded = false;
+    let sizeOverflow = false;
+    let streamError: Error | null = null;
+    const hash: Hash | null = computeHash ? createHash('sha256') : null;
+
+    const onSourceError = (err: Error) => {
+      streamError = err;
+    };
+    content.on('error', onSourceError);
+
+    const counter = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        bytes += chunk.length;
+        if (bytes > size) {
+          sizeOverflow = true;
+          // Дренируем источник, чтобы `@fastify/multipart` не завис в ожидании EOF.
+          content.unpipe(counter);
+          content.resume();
+          callback(sizeMismatchError(size, bytes));
+          return;
+        }
+        hash?.update(chunk);
+        callback(null, chunk);
+      },
+      flush(callback) {
+        streamEnded = true;
+        callback();
+      },
+    });
+    const counted = content.pipe(counter);
+
     try {
       const info = await this.client.putObject(this.config.bucket, key, counted, size, {
         'Content-Type': mime,
       });
-      return { etag: info.etag ?? null, bytes };
-    } catch (error) {
-      // Файлы > 64 МиБ идут multipart-путём, а SDK инициирует такую загрузку
-      // ДО чтения тела и НЕ отменяет её при обрыве: без явного abort в
-      // хранилище навсегда остаются залитые части (ключ — UUID, «продолжение»
-      // по нему невозможно, DeleteObject их не видит; #713, security-ревью).
-      await this.abortIncomplete(key);
-      // Обрыв/подмена размера часто валит сам SDK (Content-Length не сойдётся)
-      // — переводим в доменную ошибку по счётчику, объект подчищаем.
       if (bytes !== size) {
-        await this.remove([key]).catch(() => undefined);
-        throw new DomainException(
-          ErrorCode.FILE_SIZE_MISMATCH,
-          'Streamed bytes do not match declared size',
-          { declared: size, streamed: bytes },
-        );
+        throw sizeMismatchError(size, bytes);
       }
+      return {
+        etag: info.etag ?? null,
+        bytes,
+        ...(hash ? { sha256: hash.digest('hex') } : {}),
+      };
+    } catch (error) {
+      // Отменяем незавершённые multipart-части (> 64 МиБ) и подчищаем ключ (#713).
+      await this.abortIncomplete(key);
+      await this.remove([key]).catch(() => undefined);
+      if (error instanceof DomainException) throw error;
+      // В FILE_SIZE_MISMATCH переводим только сбой размера/потока; S3-ошибки пробрасываем как есть.
+      const mismatch =
+        sizeOverflow ||
+        streamError !== null ||
+        (streamEnded && bytes !== size) ||
+        (bytes !== size && isS3SizeMismatchError(error));
+      if (mismatch) throw sizeMismatchError(size, bytes);
       throw error;
+    } finally {
+      content.off('error', onSourceError);
     }
   }
 
