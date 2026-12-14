@@ -16,6 +16,7 @@ import { chatKeys } from './chat-keys.js';
 import { normalizeSentVoiceListened } from './voice/ws-apply-voice.js';
 import {
   applyOwnReadEvent,
+  applyReadToMessage,
   patchConversationLastMessage,
   patchConversationReadAt,
   readerRefFromCache,
@@ -269,31 +270,22 @@ export function applyReadEvent(
   if (payload.threadRootId == null) patchConversationReadAt(queryClient, payload, meId);
   const reader = readerRefFromCache(queryClient, payload.conversationId, payload.userId);
   if (!reader) return false;
-  const thread = payload.threadRootId ?? null;
-  let touched = false;
+  let hasCache = false;
   queryClient.setQueriesData<Paginated<ChatMessage>>(
     { queryKey: chatKeys.messages(payload.conversationId) },
     (old) => {
       if (!old) return old;
+      hasCache = true;
       let hit = false;
       const items = old.items.map((m) => {
-        // #1026: область квитанции — лента (threadRootId=null) или ответы
-        // конкретного треда; чужая область не патчится вовсе.
-        const inScope = thread === null ? m.threadRootId === null : m.threadRootId === thread;
-        if (!inScope || m.author.id !== meId || m.deletedAt !== null || m.seq > payload.upToSeq) {
-          return m;
-        }
-        if (m.readBy.some((ref) => ref.id === payload.userId)) return m;
-        hit = true;
-        // readAt — момент ПЕРВОГО прочитавшего (min, канон #102).
-        const readAt = m.readAt === null || payload.readAt < m.readAt ? payload.readAt : m.readAt;
-        return { ...m, readBy: [...m.readBy, reader], readAt };
+        const next = applyReadToMessage(m, payload, meId, reader);
+        if (next !== m) hit = true;
+        return next;
       });
-      if (hit) touched = true;
       return hit ? { ...old, items } : old;
     },
   );
-  return touched;
+  return hasCache;
 }
 
 /** Счётчик ответов корня в ленте: +1 (карточка поста обновляется до рефеча). */

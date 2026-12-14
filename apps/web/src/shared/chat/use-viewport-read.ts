@@ -17,22 +17,19 @@ import {
   type ReadReceiptScheduler,
 } from './viewport-read-scheduler.js';
 
+/** Перманентный 4xx (403/404 после исключения) — не повторяем; 408/429/5xx/сеть повторяем (#1516). */
+function isPermanentReadError(err: unknown): boolean {
+  const status = typeof err === 'object' && err !== null && 'status' in err ? err.status : null;
+  return (
+    typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 429
+  );
+}
+
 /**
- * Квитанции просмотров (#102 раунд 2; раунд 3 — ЧЕСТНАЯ ВИДИМОСТЬ): строка
- * просмотрена ⇔ её НИЖНИЙ КРАЙ в вьюпорте (виден верх пузыря — «отправлено»,
- * не «просмотрено»; IO threshold:0 считал пересечение любого пикселя).
- * ЕДИНЫЙ механизм для трёх лент — IntersectionObserver с root=скроллер по
- * строкам `[data-message-id]` держит КОЛИЧЕСТВО пересекающихся, а решение
- * «нижний край виден» принимается по актуальной геометрии: в колбэке IO и на
- * скролле контейнера (passive, rAF-троттл) — IO не перефирашивает entries
- * частично видимых строк при прокрутке внутри порога.
- *
- * Квитанция двигает watermark БЕСЕДЫ («увидел где угодно = просмотрено»);
- * threadRootId — квитанция ИЗ ТРЕДА: дополнительно гасит точку «есть новые»
- * на посте (watermark трэда наблюдателя, раунд 3). Ответ сервера — точный
- * остаток непрочитанного (#1127): клиент применяет его к кэшу
- * (`read-receipt-cache.ts`), число не угадывает; отказ возвращается по паузе
- * (`viewport-read-scheduler.ts`).
+ * Квитанции просмотров (#102 р.2–3, #1127, #1516): строка просмотрена ⇔ её НИЖНИЙ
+ * КРАЙ в видимом ненулевом вьюпорте при активном внимании. ЕДИНЫЙ механизм для трёх
+ * лент (IntersectionObserver + scroll rAF-троттл). Ответ сервера задаёт точный остаток
+ * непрочитанного; временные отказы возвращаются с джиттером, 4xx прекращаются.
  */
 
 type SeqSource = Pick<ChatMessage, 'id' | 'seq'>;
@@ -41,14 +38,24 @@ type SeqSource = Pick<ChatMessage, 'id' | 'seq'>;
 export const SEEN_TOLERANCE_PX = 4;
 
 /** Чистая геометрия просмотренности: max seq строк, чей низ выше сгиба.
+ *  Строки с нулевой геометрией (display:none / width:0 / content-visibility:hidden)
+ *  отбрасываются до сравнения, чтобы 0 <= 0 + 4 не давал фантом (#1516).
  *  Unit-тестируется без DOM (мок-кандидаты с координатами). */
 export function maxSeenSeq(
-  rows: readonly { seq: number; bottom: number }[],
+  rows: readonly { seq: number; bottom: number; width?: number; height?: number }[],
   foldBottom: number,
   tolerance = SEEN_TOLERANCE_PX,
 ): number | null {
   let max: number | null = null;
   for (const row of rows) {
+    // Оптимистичные строки (seq <= 0) ещё не сохранены сервером — не шлём холостой POST /read (#1516).
+    if (row.seq <= 0) continue;
+    if (
+      (row.width !== undefined && row.width <= 0) ||
+      (row.height !== undefined && row.height <= 0)
+    ) {
+      continue;
+    }
     if (row.bottom <= foldBottom + tolerance && (max === null || row.seq > max)) {
       max = row.seq;
     }
@@ -58,9 +65,10 @@ export function maxSeenSeq(
 
 function useReadReceiptScheduler(
   conversationId: string,
-  threadRootIdRef: RefObject<string | null>,
+  threadRootId: string | null,
   surfaceVisible: boolean,
   covered: boolean,
+  enabled: boolean,
 ): RefObject<ReadReceiptScheduler | null> {
   const queryClient = useQueryClient();
   const schedulerRef = useRef<ReadReceiptScheduler | null>(null);
@@ -70,23 +78,27 @@ function useReadReceiptScheduler(
   coveredRef.current = covered;
 
   useEffect(() => {
+    // Выключенное наблюдение (readOnly, якорение, пустой id) — не плодим
+    // подписки и не держим незакрытые ретраи (#1516).
+    if (!enabled || !conversationId) {
+      schedulerRef.current = null;
+      return;
+    }
     const scheduler = createReadReceiptScheduler({
-      // Право ставить «прочитано» (#770): окно на виду + ввод за 30 с +
-      // поверхность не накрыта и не перекрыта модальным слоем (#809).
+      // Право ставить «прочитано» (#770, #1516): окно на виду + не «Отошёл» +
+      // осмысленный ввод за 30 с + поверхность не накрыта и не перекрыта модалкой.
       canRead: () => isUserActive() && surfaceVisibleRef.current && !coveredRef.current,
       // Догон правок (#880): есть непрочитанное — квитанция на том же seq
       // гасит правку (edited_at > last_read_at). Кэш списка — источник счётчика.
       unread: () => cachedConversation(queryClient, conversationId)?.unreadCount ?? null,
       send: (upToSeq, done) => {
-        const threadRootId = threadRootIdRef.current;
         void api<ReadConversationResult>(`/chat/conversations/${conversationId}/read`, {
           method: 'POST',
           body: { upToSeq, ...(threadRootId ? { threadRootId } : {}) },
         })
           // Число непрочитанного — из ответа сервера, в кэш — до подтверждения:
           // планировщик запоминает остаток для догона правок. Также гасим
-          // висящие попапы/тосты до прочитанного seq (#1460: если пользователь
-          // прокрутил открытый чат вниз и дочитал сообщения, пришедшие пока он был наверху).
+          // висящие попапы/тосты до прочитанного seq (#1460).
           .then((receipt) => {
             syncOwnRead(conversationId, receipt.upToSeq);
             return applyReadReceipt(queryClient, conversationId, receipt);
@@ -110,30 +122,35 @@ function useReadReceiptScheduler(
             }
             done(true);
           })
-          .catch(() => done(false)); // отказ вернётся по паузе (планировщик)
+          .catch((err: unknown) => done(isPermanentReadError(err) ? 'abort' : false));
       },
     });
     schedulerRef.current = scheduler;
 
-    // Модель внимания (#770): потеря внимания (blur, трей, бездействие 30 с,
-    // сворачивание оболочки) — зафиксировать увиденное ДО ухода; возврат —
-    // пересчитает наблюдатель (подписка в useFeedViewportRead).
+    // Модель внимания (#770, #1516): потеря внимания (blur, крестик в трей,
+    // сворачивание, Alt+Tab, Win+L, простой 30 с, модальный слой) — СБРАСЫВАЕМ
+    // невыдержанный pending без отправки, чтобы жест ухода не ставил фантомное
+    // «Просмотрено» (увиденное ≥ 500 мс уже отправлено штатным таймером).
     const unsubAttention = subscribeAttention(() => {
-      if (!isUserActive() || !surfaceVisibleRef.current || coveredRef.current) scheduler.flush();
+      if (!isUserActive() || !surfaceVisibleRef.current || coveredRef.current) {
+        scheduler.cancelPending();
+      }
     });
 
     return () => {
       unsubAttention();
-      scheduler.flush(); // смена беседы: хвост ниже вьюпорта не прочитан
+      // Смена беседы/треда при активном внимании: `flush()` сам проверит
+      // `canRead()` и минимальную выдержку `minFlushDwellMs`, отбрасывая мисклики.
+      scheduler.flush();
       scheduler.dispose();
       schedulerRef.current = null;
     };
-  }, [conversationId, queryClient, threadRootIdRef]);
+  }, [conversationId, threadRootId, enabled, queryClient]);
 
-  // Поверхность накрыли (карточка сверху, dormant) или открылся модальный
-  // слой (#809) — увиденное фиксируем сразу, дальше не читаем.
+  // Поверхность накрыли (карточка сверху, dormant, неактивная вкладка) или
+  // открылся модальный слой (#809, #1516) — сбрасываем невыдержанное без отправки.
   useEffect(() => {
-    if (!surfaceVisible || covered) schedulerRef.current?.flush();
+    if (!surfaceVisible || covered) schedulerRef.current?.cancelPending();
   }, [surfaceVisible, covered]);
 
   return schedulerRef;
@@ -146,11 +163,9 @@ function useReadReceiptScheduler(
  * чистый императив в эффекте; при смене данных (рефетч) наблюдение
  * перевешивается (IO заново даёт начальные пересечения).
  *
- * Модель внимания (#770): наблюдение работает только на видимой поверхности;
- * возврат внимания (фокус/ввод) — пересчёт, потеря — фиксация увиденного
- * (flush в useReadReceiptScheduler). В фоне observe ничего не копит.
- * Модальный слой (#809) для ленты — то же, что накрытая поверхность:
- * закрытие слоя перевешивает наблюдение и дочитывает видимое.
+ * Модель внимания (#770, #1516): наблюдение работает только на видимой
+ * поверхности с ненулевыми габаритами; возврат активности (клик/колесо/клавиша)
+ * пересчитывает геометрию, потеря — отменяет невыдержанный `pending`.
  */
 export function useFeedViewportRead(
   conversationId: string,
@@ -165,7 +180,7 @@ export function useFeedViewportRead(
     /** Смена окна строк (use-feed-window, #1134): строки перемонтированы —
      *  наблюдение начинается заново, иначе вошедшие в окно ряды не дают квитанций. */
     observeKey?: string;
-    /** Выключить отправку квитанций `POST /read` (режим `readOnly`, #456). */
+    /** Выключить отправку квитанций `POST /read` (режим `readOnly`, якорение #1516). */
     enabled?: boolean;
   },
 ): void {
@@ -176,31 +191,38 @@ export function useFeedViewportRead(
   onSeenRef.current = options?.onSeen;
   const surfaceVisible = useSurfaceVisible();
   const covered = useModalLayerCovered();
-  const threadRootIdRef = useRef<string | null>(threadRootId ?? null);
-  threadRootIdRef.current = threadRootId ?? null;
   const schedulerRef = useReadReceiptScheduler(
     conversationId,
-    threadRootIdRef,
+    threadRootId,
     surfaceVisible,
     covered,
+    enabled,
   );
 
   useEffect(() => {
     const container = containerRef.current;
     const scheduler = schedulerRef.current;
-    if (!enabled || !container || !scheduler || !surfaceVisible || covered) return;
+    if (!enabled || !conversationId || !container || !scheduler || !surfaceVisible || covered)
+      return;
     if (typeof IntersectionObserver === 'undefined') return;
     const elSeq = new Map<Element, number>();
     const visibleEls = new Set<Element>();
 
-    /** Решение по живой геометрии: низ каждой пересекающейся строки против
-     *  сгиба вьюпорта. */
+    /** Решение по живой геометрии: низ каждой пересекающейся строки с ненулевыми
+     *  размерами против сгиба видимого контейнера (#1516). */
     const recompute = (): void => {
-      const foldBottom = container.getBoundingClientRect().bottom;
-      const candidates: { seq: number; bottom: number }[] = [];
+      if (!isUserActive()) return;
+      const containerRect = container.getBoundingClientRect();
+      // Скрытый контейнер (`display: none`, `width: 0`, `content-visibility: hidden`)
+      // даёт нулевой rect — 0 <= 0 + 4 не должно засчитывать строки просмотренными (#1516).
+      if (containerRect.width <= 0 || containerRect.height <= 0) return;
+      const foldBottom = containerRect.bottom;
+      const candidates: { seq: number; bottom: number; width: number; height: number }[] = [];
       for (const el of visibleEls) {
         const seq = elSeq.get(el);
-        if (seq !== undefined) candidates.push({ seq, bottom: el.getBoundingClientRect().bottom });
+        if (seq === undefined) continue;
+        const rect = el.getBoundingClientRect();
+        candidates.push({ seq, bottom: rect.bottom, width: rect.width, height: rect.height });
       }
       const max = maxSeenSeq(candidates, foldBottom);
       wsDebugLog('viewport-read observe:', conversationId, 'maxSeq:', max);
@@ -233,6 +255,7 @@ export function useFeedViewportRead(
       { root: container, threshold: 0 },
     );
     for (const row of rows) {
+      if (row.seq <= 0) continue;
       const el = container.querySelector(`[data-message-id="${CSS.escape(row.id)}"]`);
       if (el) {
         elSeq.set(el, row.seq);
@@ -243,8 +266,8 @@ export function useFeedViewportRead(
     // старте ленты может не дать entries (монтаж при неактивном рендере
     // оболочки) — считаем геометрию видимости напрямую, не дожидаясь.
     const initial = setTimeout(recompute, 350);
-    // Возврат внимания (фокус/первый ввод после простоя) — «вернулся и
-    // смотрю»: дочитываем видимое сразу, не дожидаясь следующего IO.
+    // Возврат активности (клик/колесо/клавиша после простоя) — дочитываем
+    // видимое сразу, не дожидаясь следующего IO.
     const unsubAttention = subscribeAttention(() => {
       if (isUserActive()) recompute();
     });
@@ -257,6 +280,7 @@ export function useFeedViewportRead(
     };
   }, [
     conversationId,
+    threadRootId,
     rows,
     containerRef,
     observeKey,

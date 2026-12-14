@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { useRef } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render } from '@testing-library/react';
+import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '@nodus/contracts';
 
@@ -64,23 +64,64 @@ const row: ChatMessage = {
   createdAt: '2026-11-11T09:00:00Z',
 };
 
-function Feed() {
+function mockVisibleRect(
+  el: HTMLElement | null,
+  rect: { bottom: number; width: number; height: number },
+) {
+  if (!el) return;
+  el.getBoundingClientRect = () =>
+    ({
+      top: 0,
+      left: 0,
+      right: rect.width,
+      bottom: rect.bottom,
+      width: rect.width,
+      height: rect.height,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    }) as DOMRect;
+}
+
+function Feed({ hiddenRect = false }: { hiddenRect?: boolean }) {
   const containerRef = useRef<HTMLDivElement>(null);
   useFeedViewportRead(CONV, containerRef, [row]);
   return (
-    <div ref={containerRef}>
-      <div data-message-id="m1">текст</div>
+    <div
+      ref={(el) => {
+        containerRef.current = el;
+        mockVisibleRect(
+          el,
+          hiddenRect
+            ? { bottom: 0, width: 0, height: 0 }
+            : { bottom: 400, width: 400, height: 400 },
+        );
+      }}
+    >
+      <div
+        data-message-id="m1"
+        ref={(el) =>
+          mockVisibleRect(
+            el,
+            hiddenRect
+              ? { bottom: 0, width: 0, height: 0 }
+              : { bottom: 60, width: 320, height: 40 },
+          )
+        }
+      >
+        текст
+      </div>
     </div>
   );
 }
 
-function renderFeed(visible = true) {
+function renderFeed(visible = true, hiddenRect = false) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   let surfaceVisible = visible;
   const tree = () => (
     <QueryClientProvider client={queryClient}>
       <SurfaceVisibilityProvider visible={surfaceVisible}>
-        <Feed />
+        <Feed hiddenRect={hiddenRect} />
       </SurfaceVisibilityProvider>
     </QueryClientProvider>
   );
@@ -124,6 +165,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   vi.useRealTimers();
   resetAttentionForTests();
   resetModalLayersForTests();
@@ -138,7 +180,7 @@ describe('useFeedViewportRead + внимание (#770)', () => {
     expect(readCalls()).toEqual([7]);
   });
 
-  it('бездействие (нет ввода 30+ с) — квитанции нет; возврат фокуса дочитывает', () => {
+  it('бездействие (нет ввода 30+ с) — квитанции нет; пассивный focus не читает, колесо/клик дочитывают (#1516)', () => {
     resetAttentionForTests({ lastInputAt: 0 });
     startAttentionTracking();
     renderFeed();
@@ -147,11 +189,27 @@ describe('useFeedViewportRead + внимание (#770)', () => {
     });
     expect(readCalls()).toEqual([]);
 
+    // Пассивный focus (закрыли чужое окно поверх Nodus) не запускает прочтение.
     act(() => {
       window.dispatchEvent(new Event('focus'));
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(readCalls()).toEqual([]);
+
+    // Реальное действие (прокрутка колёсиком) включает userActive и дочитывает видимое.
+    act(() => {
+      window.dispatchEvent(new Event('wheel'));
       vi.advanceTimersByTime(600);
     });
     expect(readCalls()).toEqual([7]);
+  });
+
+  it('скрытый контейнер с нулевой геометрией (display:none / width:0) не шлёт квитанцию (#1516)', () => {
+    renderFeed(true, true);
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(readCalls()).toEqual([]);
   });
 
   it('накрытая поверхность не читает; вернулась на вид — дочитывает', () => {
@@ -170,14 +228,15 @@ describe('useFeedViewportRead + внимание (#770)', () => {
     expect(readCalls()).toEqual([7]);
   });
 
-  it('«увидел и сразу свернул»: потеря внимания отправляет накопленное без троттла', () => {
-    renderFeed(); // наблюдение уже случилось, таймер 500 мс ещё не истёк
+  it('«увидел и сразу свернул»: потеря внимания (blur) отменяет невыдержанный pending БЕЗ отправки (#1516)', () => {
+    renderFeed(); // наблюдение случилось, таймер 500 мс ещё не истёк
     expect(readCalls()).toEqual([]);
     act(() => {
       window.dispatchEvent(new Event('blur'));
+      vi.advanceTimersByTime(1_000);
     });
-    // flush по потере внимания — сразу, без ожидания троттла/возврата.
-    expect(readCalls()).toEqual([7]);
+    // Клик на крестик / Alt+Tab / сворачивание до 500 мс не создаёт фантомного прочтения.
+    expect(readCalls()).toEqual([]);
   });
 
   it('модальный слой над лентой — не читает; закрыли — дочитывает видимое (#809)', () => {
@@ -224,9 +283,27 @@ describe('useFeedViewportRead + внимание (#770)', () => {
     expect(feed.unreadCount()).toBe(8); // сервер не подтвердил — число не выдумываем
 
     await act(async () => {
-      vi.advanceTimersByTime(1_000);
+      vi.advanceTimersByTime(1_200);
     });
-    expect(readCalls()).toEqual([7, 7]); // повтор по паузе — без нового прокрута
+    expect(readCalls()).toEqual([7, 7]); // повтор по паузе (с учётом ±20% джиттера) — без нового прокрута
     expect(feed.unreadCount()).toBe(0);
+  });
+
+  it('перманентный 403/404 не запускает бесконечные ретраи квитанции (#1516)', async () => {
+    const feed = renderFeed();
+    feed.seedUnread();
+    vi.mocked(api).mockRejectedValueOnce(
+      Object.assign(new Error('Forbidden'), { status: 403 }) as never,
+    );
+
+    await act(async () => {
+      vi.advanceTimersByTime(600);
+    });
+    expect(readCalls()).toEqual([7]);
+
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(readCalls()).toEqual([7]);
   });
 });

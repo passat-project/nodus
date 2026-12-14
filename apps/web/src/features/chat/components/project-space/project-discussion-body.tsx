@@ -47,6 +47,7 @@ export function ProjectDiscussionBody({
   if (card.kind === 'channel_post' && card.rootMessageId) {
     return (
       <ThreadPane
+        key={card.rootMessageId}
         conversationId={card.conversationId}
         threadRootId={card.rootMessageId}
         onClose={onClose}

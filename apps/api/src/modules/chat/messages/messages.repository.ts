@@ -191,4 +191,19 @@ export class MessagesRepository {
     `);
     return rows[0]?.count ?? 0;
   }
+
+  /** Максимальный seq ответов конкретного треда (0n, если ответов ещё нет) —
+   *  кламп квитанции `POST /read` по области треда (#1516). */
+  async findMaxThreadSeq(
+    conversationId: string,
+    threadRootId: string,
+    tx: TransactionClient,
+  ): Promise<bigint> {
+    const rows = await tx.$queryRaw<{ max_seq: bigint }[]>(Prisma.sql`
+      SELECT COALESCE(MAX(seq), 0)::bigint AS max_seq FROM messages
+      WHERE conversation_id = ${conversationId}::uuid
+        AND thread_root_id = ${threadRootId}::uuid
+    `);
+    return rows[0]?.max_seq ?? 0n;
+  }
 }

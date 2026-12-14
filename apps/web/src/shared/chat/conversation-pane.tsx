@@ -366,10 +366,12 @@ function ConversationFeed({
   // IO по строкам, root=скроллер (механика — use-viewport-read.ts); тот же
   // «видел до» двигает локальный знак для границы непрочитанных (#845).
   // Окно переставилось — строки новые, наблюдение начинается заново.
+  // На фазе якорения (`anchoring`) квитанции выключены, чтобы не прочитать хвост
+  // до прыжка к первому непрочитанному (#1516).
   useFeedViewportRead(conversationId, viewportRef, items, {
     onSeen: markSeen,
     observeKey: `${feedWindow.range.start}:${feedWindow.range.end}`,
-    enabled: !conversation?.readOnly,
+    enabled: !conversation?.readOnly && !anchoring,
   });
   // Место чтения (#1135): пишется, когда ленту не ведёт якорь открытия.
   useFeedPositionMemory({
@@ -405,7 +407,11 @@ function ConversationFeed({
             эффектов всех его детей; восстановление места исполняет проход
             геометрии хозяина окна (`FeedWindowApi.restore`) — ещё позже, тем же
             коммитом до отрисовки, и ставит прокрутку относительно живой строки. */}
-        <MessageScrollerProvider autoScroll={!anchoring}>
+        {/* `autoScroll={false}` (#1516): живой автодогон входящих и удержание низа
+            ведут `useIncomingFollow`, `useFeedWindow({ pinBottom })` и `ScrollEndResponder`
+            с учётом модели внимания; встроенный `autoScroll` примитива не сбрасывает
+            внутренний `following-bottom` и телепортировал бы ленту вниз после простоя. */}
+        <MessageScrollerProvider autoScroll={false}>
           {/* Якорь — по знаку, снятому на маунте (та же точка, что у плашки).
               Цель передаётся по РЕШЕНИЮ открытия (open.anchoring), а не по
               живому anchoring: страховочный сброс autoScroll по таймауту не
@@ -475,6 +481,7 @@ function ConversationFeed({
                         резерв высоты плашки держит единый низ во всех лентах. */}
                     <ConversationViewsLine
                       conversationId={conversationId}
+                      conversation={conversation}
                       messages={items}
                       className="mt-1"
                     />

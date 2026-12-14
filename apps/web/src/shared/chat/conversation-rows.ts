@@ -21,6 +21,17 @@ const isRow = (data: unknown): data is ConversationListItem =>
   !('items' in data) &&
   !('pages' in data);
 
+/** Обёртка ленивого чата папки проекта (`byProjectNode`, #456, #1516). */
+const isNodeConversationEnvelope = (
+  data: unknown,
+): data is { conversation: ConversationListItem | null } =>
+  typeof data === 'object' &&
+  data !== null &&
+  'conversation' in data &&
+  !('id' in data) &&
+  !('items' in data) &&
+  !('pages' in data);
+
 /** Ключи строк этой беседы в кэше (пусто — ни одна витрина её не держит). */
 export function conversationRowKeys(
   queryClient: QueryClient,
@@ -35,7 +46,7 @@ export function conversationRowKeys(
 }
 
 /** Строка беседы из кэшей списка: общий список, вкладки (бесконечные
- *  страницы) и find-or-create (direct/by-task) — все под `conversations()`. */
+ *  страницы), find-or-create (direct/by-task) и ленивые чаты папок (`byProjectNode`). */
 export function cachedConversation(
   queryClient: QueryClient,
   conversationId: string,
@@ -44,11 +55,16 @@ export function cachedConversation(
     | Paginated<ConversationListItem>
     | InfiniteData<Paginated<ConversationListItem>>
     | ConversationListItem
+    | { conversation: ConversationListItem | null }
     | undefined;
   for (const [, data] of queryClient.getQueriesData<Cached>({
     queryKey: chatKeys.conversations(),
   })) {
     if (!data) continue;
+    if (isNodeConversationEnvelope(data)) {
+      if (data.conversation && data.conversation.id === conversationId) return data.conversation;
+      continue;
+    }
     const items =
       'pages' in data ? data.pages.flatMap((p) => p.items) : 'items' in data ? data.items : [data];
     const hit = items.find((c) => c.id === conversationId);

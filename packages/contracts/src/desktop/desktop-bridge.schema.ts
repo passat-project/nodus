@@ -288,14 +288,18 @@ export const shellFocusEventSchema = z.object({
 export type ShellFocusEvent = z.infer<typeof shellFocusEventSchema>;
 
 /**
- * Событие «оболочка → веб»: активность пользователя на уровне всего ПК (#1316).
+ * Событие «оболочка → веб»: активность пользователя на уровне всего ПК (#1316, #1516).
  * Оболочка опрашивает штатный таймер бездействия ОС (`GetLastInputInfo`, порог
  * 5 мин) и состояние сессии (`WTSQuerySessionInformationW`: блокировка `Win+L`
- * или отключение RDP сразу переводят в `active: false`). Влияет только на
- * статус присутствия («В сети / Отошёл»), не на квитанции «прочитано» и попапы.
+ * или отключение RDP сразу переводят в `active: false, locked: true`).
+ * `active` управляет статусом присутствия («В сети / Отошёл») и запрещает
+ * `userActive` при `active: false`; `locked: true` дополнительно принудительно
+ * гасит `windowAttentive`/`userActive` даже на отключённой RDP-сессии.
  */
 export const systemActivityEventSchema = z.object({
   active: z.boolean(),
+  /** Сессия заблокирована (`Win+L`) или RDP отключён (необязательно для старых оболочек). */
+  locked: z.boolean().optional(),
 });
 export type SystemActivityEvent = z.infer<typeof systemActivityEventSchema>;
 

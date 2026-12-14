@@ -179,6 +179,9 @@ export function AssistantFeed({
     meId: me?.id,
     viewportRef,
     enabled: true,
+    // Панель ассистента сама регистрируется в `modal-layers`, поэтому для
+    // собственной ленты игнорируем проверку перекрытия модальным слоем (#1516).
+    ignoreModalLayer: true,
   });
 
   return (

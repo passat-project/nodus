@@ -225,16 +225,37 @@ export class MessagesService {
     threadRootId?: string,
   ): Promise<ReadConversationResult> {
     return this.txRunner.run(async (tx) => {
-      const membership = await this.conversations.findMembership(conversationId, userId, tx);
-      if (!membership) throw DomainException.notFound('Conversation not found');
+      // Блокируем строку членства (`FOR UPDATE`), чтобы сериализовать квитанции
+      // с исключением участника (`removeMember`/`removeMembers`) и параллельными
+      // `POST /read` одного пользователя — без TOCTOU-сирот в `thread_reads` (#1516).
+      const isMember =
+        typeof this.readState.lockMembership === 'function'
+          ? await this.readState.lockMembership(conversationId, userId, tx)
+          : Boolean(await this.conversations.findMembership(conversationId, userId, tx));
+      if (!isMember) throw DomainException.notFound('Conversation not found');
       const lastSeq = await this.conversations.findLastSeq(conversationId, tx);
       if (lastSeq === null) throw DomainException.notFound('Conversation not found');
-      const target = lastSeq < BigInt(upToSeq) ? lastSeq : BigInt(upToSeq);
+      let maxScopeSeq = lastSeq;
       if (threadRootId !== undefined) {
         const root = await this.repo.findByIdInConversation(conversationId, threadRootId, tx);
         if (!root || root.threadRootId !== null) {
           throw DomainException.notFound('Thread root not found');
         }
+        // Клампим квитанцию треда к фактическому MAX(seq) его ответов (#1516),
+        // чтобы в thread_reads не попадал seq из ленты или чужого треда.
+        if (typeof this.repo.findMaxThreadSeq === 'function') {
+          const maxThreadSeq = await this.repo.findMaxThreadSeq(conversationId, threadRootId, tx);
+          if (maxThreadSeq < maxScopeSeq) maxScopeSeq = maxThreadSeq;
+        }
+      }
+      const requested = BigInt(upToSeq);
+      const target = requested <= 0n ? 0n : maxScopeSeq < requested ? maxScopeSeq : requested;
+      // В пустой беседе или пустом треде без ответов (target === 0) не двигаем
+      // курсоры и не эмитим пустое событие `chat.message_read` (#1516).
+      if (target === 0n) {
+        const unread = await this.conversations.unreadBucketsFor(conversationId, userId, tx);
+        const unreadCount = unread.urgent + unread.important + unread.normal + unread.quiet;
+        return { upToSeq: 0, lastSeq: Number(lastSeq), unreadCount, unread };
       }
       const { advanced, lastReadAt } = await this.readState.advanceReadCursor(
         conversationId,
@@ -243,15 +264,21 @@ export class MessagesService {
         tx,
         // #971: квитанция треда двигает курсор беседы (бейдж непрочитанного),
         // но не курсор ленты — «Просмотрено» ленты не пересекает границу треда.
-        { feed: threadRootId === undefined },
+        {
+          feed: threadRootId === undefined,
+          ...(threadRootId !== undefined ? { threadRootId } : {}),
+        },
       );
       let threadAdvanced = false;
+      let threadLastReadAt: Date | null = null;
       if (threadRootId !== undefined) {
         // Тихо: событие беседы ниже уже инвалидирует thread-state клиентам.
         await this.threadParticipants.advanceReadCursor(threadRootId, userId, target, tx);
-        // Квитанция «Просмотрено» ответов треда (#971): пишется любому
+        // Квитанция «Просмотрено» ответов треда (#971, #1516): пишется любому
         // участнику беседы, участие в треде (уведомления) не меняется.
-        threadAdvanced = await this.threadReads.advance(threadRootId, userId, target, tx);
+        const threadResult = await this.threadReads.advance(threadRootId, userId, target, tx);
+        threadAdvanced = threadResult.advanced;
+        threadLastReadAt = threadResult.lastReadAt;
       }
       // Остаток непрочитанного — тем же предикатом, что список бесед, в этой же
       // транзакции: клиент применяет число сервера, а не угадывает (#1127).
@@ -260,6 +287,10 @@ export class MessagesService {
       const unread = await this.conversations.unreadBucketsFor(conversationId, userId, tx);
       const unreadCount = unread.urgent + unread.important + unread.normal + unread.quiet;
       if (advanced || threadAdvanced) {
+        const effectiveReadAt =
+          threadRootId !== undefined
+            ? (threadLastReadAt ?? lastReadAt ?? new Date())
+            : (lastReadAt ?? new Date());
         await this.eventBus.emit(
           tx,
           CHAT_EVENTS.MESSAGE_READ,
@@ -270,10 +301,7 @@ export class MessagesService {
             // #1026: область квитанции — без неё клиент ставил галку не той
             // ленте (тред/пост канала).
             threadRootId: threadRootId ?? null,
-            readAt:
-              !advanced && threadAdvanced
-                ? new Date().toISOString()
-                : (lastReadAt ?? new Date()).toISOString(),
+            readAt: effectiveReadAt.toISOString(),
             // #771, #456: точный остаток и бакеты для синхронизации других устройств.
             unreadCount,
             unread,

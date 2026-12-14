@@ -21,6 +21,7 @@ import {
   useProjectNodesSummary,
 } from '../../../../shared/chat/project-space-queries.js';
 import { hasOpenPopperLayer } from '../../../../shared/lib/overlay-layers.js';
+import { SurfaceVisibilityProvider } from '../../../../shared/lib/surface-visibility.js';
 import { NodeKindTile } from '../../../../shared/ui/node-kind-icon.js';
 import {
   DRAWER_WIDTH_TRANSITION,
@@ -299,12 +300,14 @@ export function ProjectFoldersTab({
         )}
       >
         {measured && shownNode ? (
-          <div
-            style={{ width: dragging ? '100%' : effW }}
-            className="flex h-full shrink-0 flex-col"
-          >
-            {renderFolderDiscussion(shownNode, false)}
-          </div>
+          <SurfaceVisibilityProvider visible={side}>
+            <div
+              style={{ width: dragging ? '100%' : effW }}
+              className="flex h-full shrink-0 flex-col"
+            >
+              {renderFolderDiscussion(shownNode, false)}
+            </div>
+          </SurfaceVisibilityProvider>
         ) : null}
       </div>
     </div>

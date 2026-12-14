@@ -94,6 +94,24 @@ describe('computeReadAt (первый прочитавший, #102)', () => {
     const members = [member({ userId: 'me-1' }), member({ lastReadSeq: 9n, lastReadAt: null })];
     expect(computeReadAt(row(), members, 'me-1')).toBeNull();
   });
+
+  it('ответ треда при пустом thread_reads (soloConversation=false) возвращает readAt=null, а не createdAt (#1516)', async () => {
+    expect(computeReadAt(row(), [], 'me-1', { soloConversation: false })).toBeNull();
+    // Сквозная проверка через MessageDtoMapper: пустой thread_reads в группе/канале не даёт фантомные 2 галки.
+    const reply = fullRow({ id: 'reply-1', threadRootId: 'root-1', seq: 9n });
+    const members = [member({ userId: 'me-1' }), member({ userId: 'peer-1' })];
+    const [dto] = await stubMapper().toDtos([reply], { viewerId: 'me-1', members });
+    expect(dto?.readAt).toBeNull();
+    expect(dto?.readBy).toEqual([]);
+  });
+
+  it('удалённое и системное сообщение не получают readAt/readBy (#1516)', () => {
+    const members = [member({ userId: 'me-1' }), member({ lastReadSeq: 9n, lastReadAt: T1 })];
+    expect(computeReadAt({ ...row(), deletedAt: T1 }, members, 'me-1')).toBeNull();
+    expect(computeReadBy({ ...row(), deletedAt: T1 }, members, 'me-1')).toEqual([]);
+    expect(computeReadAt({ ...row(), kind: 'system' }, members, 'me-1')).toBeNull();
+    expect(computeReadBy({ ...row(), kind: 'system' }, members, 'me-1')).toEqual([]);
+  });
 });
 
 describe('computeReadBy (#102)', () => {

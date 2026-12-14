@@ -6,6 +6,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { usePaneWidth } from '../ui/use-pane-width.js';
 import { DRAWER_WIDTH_TRANSITION, usePresenceValue } from '../ui/panel/drawer-motion.js';
 import { hasOpenPopperLayer } from '../lib/overlay-layers.js';
+import { SurfaceVisibilityProvider } from '../lib/surface-visibility.js';
 import {
   isSideBySide,
   MIN_THREAD_W,
@@ -231,14 +232,16 @@ export function ChannelView({
           >
             <div className="h-full" style={{ width: dragging ? '100%' : effW }}>
               {shownThreadRootId && measured ? (
-                <ThreadPane
-                  key={shownThreadRootId}
-                  conversationId={conversationId}
-                  threadRootId={shownThreadRootId}
-                  variant="side"
-                  barClass={threadBarClass}
-                  onClose={onCloseThread}
-                />
+                <SurfaceVisibilityProvider visible={open}>
+                  <ThreadPane
+                    key={shownThreadRootId}
+                    conversationId={conversationId}
+                    threadRootId={shownThreadRootId}
+                    variant="side"
+                    barClass={threadBarClass}
+                    onClose={onCloseThread}
+                  />
+                </SurfaceVisibilityProvider>
               ) : null}
             </div>
           </div>

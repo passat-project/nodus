@@ -39,8 +39,8 @@ pub const IDLE_AWAY_MS: u32 = 5 * 60 * 1_000;
 /// `Win+L` и возврат к ПК доставляются почти мгновенно без нагрузки на CPU).
 const POLL_INTERVAL_MS: u64 = 2_000;
 
-/// Последнее зафиксированное состояние активности ПК (дедуп событий в портал).
-static LAST_ACTIVE: Mutex<Option<bool>> = Mutex::new(None);
+/// Последнее зафиксированное состояние активности/блокировки ПК (дедуп событий в портал).
+static LAST_SAMPLE: Mutex<Option<PresenceSample>> = Mutex::new(None);
 /// Флаг однократного логирования сбоя WTS, чтобы не засорять журнал каждые 2 с.
 static WTS_ERR_LOGGED: AtomicBool = AtomicBool::new(false);
 
@@ -158,23 +158,24 @@ fn sample_presence() -> PresenceSample {
     PresenceSample { active, locked }
 }
 
-/// Отправляет событие `system-activity` в загруженный портал.
-fn push_state(app: &AppHandle, active: bool) {
+/// Отправляет событие `system-activity` (включая признак блокировки экрана/RDP, #1516) в портал.
+fn push_state(app: &AppHandle, sample: PresenceSample) {
     bridge::push_to_portal(
         app,
         "system-activity",
-        &serde_json::json!({ "active": active }),
+        &serde_json::json!({ "active": sample.active, "locked": sample.locked }),
     );
 }
 
-/// Один шаг фонового опроса: пушит событие в портал только при фактической смене.
+/// Один шаг фонового опроса: пушит событие в портал только при фактической смене
+/// активности или статуса блокировки сессии.
 fn poll_once(app: &AppHandle) {
     let sample = sample_presence();
     let changed = {
-        let mut last = LAST_ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut last = LAST_SAMPLE.lock().unwrap_or_else(|e| e.into_inner());
         let prev = *last;
-        *last = Some(sample.active);
-        prev != Some(sample.active)
+        *last = Some(sample);
+        prev != Some(sample)
     };
     if changed {
         log::info!(
@@ -183,7 +184,7 @@ fn poll_once(app: &AppHandle) {
             sample.locked
         );
         if portal::is_ready(app) {
-            push_state(app, sample.active);
+            push_state(app, sample);
         }
     }
 }
@@ -193,8 +194,8 @@ pub fn start(app: AppHandle) {
     // Инициализируем начальное значение сразу, чтобы первый тик не шумел лишним переходом.
     let initial = sample_presence();
     {
-        let mut last = LAST_ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
-        *last = Some(initial.active);
+        let mut last = LAST_SAMPLE.lock().unwrap_or_else(|e| e.into_inner());
+        *last = Some(initial);
     }
     let spawned = std::thread::Builder::new()
         .name("system-presence".into())
@@ -212,10 +213,10 @@ pub fn start(app: AppHandle) {
 pub fn on_portal_ready(app: &AppHandle) {
     let sample = sample_presence();
     {
-        let mut last = LAST_ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
-        *last = Some(sample.active);
+        let mut last = LAST_SAMPLE.lock().unwrap_or_else(|e| e.into_inner());
+        *last = Some(sample);
     }
-    push_state(app, sample.active);
+    push_state(app, sample);
 }
 
 #[cfg(test)]

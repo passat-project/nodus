@@ -103,12 +103,26 @@ export function startModalLayerTracking(): () => void {
   observer = new MutationObserver((mutations) => {
     let removed = false;
     for (const mutation of mutations) {
+      if (mutation.type === 'attributes' && mutation.target instanceof Element) {
+        if (isLayerNode(mutation.target)) {
+          registerModalLayer(mutation.target);
+        } else if (layers.delete(mutation.target)) {
+          notify();
+        }
+        continue;
+      }
       for (const node of mutation.addedNodes) scanAdded(node);
       if (mutation.removedNodes.length > 0) removed = true;
     }
     if (removed) pruneDetached();
   });
-  observer.observe(document.body, { childList: true, subtree: true });
+  // Отслеживаем и смену атрибутов (`aria-modal`/`data-slot`) на уже смонтированных узлах (#1516).
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['aria-modal', 'data-slot'],
+  });
   return stopModalLayerTracking;
 }
 

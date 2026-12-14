@@ -28,7 +28,14 @@ import { extractMessageUrls } from './link-extractor.js';
 import { LinkPreviewService } from '../link-previews/link-preview.service.js';
 import { normalizeUrl } from '../link-previews/url-normalize.js';
 import { toAttachmentDto, type AttachmentDtoRow } from './message-attachment.dto.js';
-import { computeReadAt, computeReadBy, type ReadCursor } from './message-read-receipts.js';
+import {
+  computeFreshReadAt,
+  computeReadAt,
+  computeReadBy,
+  feedReadCursors,
+  isSoloFeedMessage,
+  type ReadCursor,
+} from './message-read-receipts.js';
 import { ThreadReadsRepository } from './thread-reads.repository.js';
 import { VoiceListenRepository } from '../voice/voice-listen.repository.js';
 import { PollsRepository, buildPollView, collectPollVoterIds } from '../polls/index.js';
@@ -67,11 +74,7 @@ function readCursorsFor(
   if (row.threadRootId !== null) return threadReaders.get(row.threadRootId) ?? [];
   const cached = feedByConversation.get(row.conversationId);
   if (cached) return cached;
-  const cursors = membersFor(ctx, row.conversationId).map((m) => ({
-    userId: m.userId,
-    lastReadSeq: m.lastFeedReadSeq,
-    lastReadAt: m.lastFeedReadAt,
-  }));
+  const cursors = feedReadCursors(membersFor(ctx, row.conversationId));
   feedByConversation.set(row.conversationId, cursors);
   return cursors;
 }
@@ -209,7 +212,9 @@ export class MessageDtoMapper {
         deletedAt: row.deletedAt?.toISOString() ?? null,
         pinned: pinnedIds.has(row.id),
         forwardedFrom: buildForwardedFrom(row, refs),
-        readAt: computeReadAt(row, cursorsFor(row), ctx.viewerId),
+        readAt: computeReadAt(row, cursorsFor(row), ctx.viewerId, {
+          soloConversation: isSoloFeedMessage(row, membersFor(ctx, row.conversationId)),
+        }),
         readBy: readers.map(
           (reader): UserRef => refs.get(reader.userId) ?? fallbackRef(reader.userId),
         ),
@@ -293,7 +298,7 @@ export class MessageDtoMapper {
       deletedAt: null,
       pinned: false,
       forwardedFrom: buildForwardedFrom(row, refs),
-      readAt: computeReadAt(row, ctx.members, ctx.viewerId),
+      readAt: computeFreshReadAt(row, ctx.members, ctx.viewerId),
       readBy: [],
       urgent: row.urgent,
       mentionedUserIds: readMentionedUserIds(row),

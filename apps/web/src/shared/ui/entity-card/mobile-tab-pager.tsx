@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { cn } from '@nodus/ui/lib/utils';
+import { SurfaceVisibilityProvider } from '../../lib/surface-visibility.js';
 
 import { revealTab } from '../../lib/reveal-tab.js';
 import { MobileTabStrip, type MobileTabItem } from './mobile-tab-strip.js';
@@ -325,7 +326,10 @@ export function MobileTabPager({
                 isDormant && 'pointer-events-none invisible -z-10',
               )}
             >
-              {renderPanel(id)}
+              {/* Неактивные/соседние смонтированные вкладки мобильной карточки не читают чат (#1516). */}
+              <SurfaceVisibilityProvider visible={isCurrent}>
+                {renderPanel(id)}
+              </SurfaceVisibilityProvider>
               {/* Слой мягкого затемнения: плавно темнеет на уходящей и высветляется на входящей */}
               {isCurrent || isNeighbor || isExiting ? (
                 <div

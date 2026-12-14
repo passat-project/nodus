@@ -11,6 +11,7 @@ import { wasInvalidatedRecently } from '../api/task-invalidate.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { conversationRowKeys } from '../chat/conversation-rows.js';
 import { cachedConversation } from '../chat/chat-queries.js';
+import { pruneRemovedReader } from '../chat/ws-apply-conversations.js';
 import {
   invalidateConversationLists,
   isConversationListsKey,
@@ -357,6 +358,15 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
             return;
           batcher.push(chatKeys.conversations(), 'list');
           if (conversationId) batcher.push(chatKeys.members(conversationId), 'feed');
+          // При исключении другого участника локально убираем его из `readBy`
+          // без лишнего рефетча всей ленты (#1051, #1516).
+          if (
+            envelope.type === 'chat.member_removed' &&
+            conversationId &&
+            typeof payload.userId === 'string'
+          ) {
+            pruneRemovedReader(queryClient, conversationId, payload.userId);
+          }
           pushRows(batcher, conversationId, 'feed');
           return;
         case 'chat.attachment_updated': {

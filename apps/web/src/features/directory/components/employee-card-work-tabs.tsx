@@ -3,6 +3,7 @@ import { useId, type KeyboardEvent, type ReactNode } from 'react';
 import type { ProjectListItem, TaskListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
+import { SurfaceVisibilityProvider } from '../../../shared/lib/surface-visibility.js';
 
 import { ChatPanelToggle } from '../../../shared/chat/chat-side-panel.js';
 import { CardTabStrip, type CardTabDef } from '../../../shared/ui/entity-card/card-tab-strip.js';
@@ -137,7 +138,8 @@ export function EmployeeCardWorkTabs({
                 !isActive && 'pointer-events-none invisible opacity-0',
               )}
             >
-              {panel(tab)}
+              {/* Неактивная смонтированная вкладка «Чат» не должна читать входящие (#1516). */}
+              <SurfaceVisibilityProvider visible={isActive}>{panel(tab)}</SurfaceVisibilityProvider>
             </div>
           );
         })}

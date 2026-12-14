@@ -8,7 +8,8 @@ import type {
 
 import { api } from '../api-client.js';
 import { chatKeys } from './chat-keys.js';
-import { conversationRowKeys } from './conversation-rows.js';
+import { cachedConversation, conversationRowKeys } from './conversation-rows.js';
+import { isSystemLogKind } from './system-log-collapse.js';
 
 /** Патчи списка бесед по read/sent-событиям и защита от гонки рефетча:
  *  чужие галки, синхронное обновление lastMessage и откат устаревших
@@ -89,10 +90,13 @@ export function patchConversationReadAt(
     const last = conversation.lastMessage;
     if (
       last === null ||
+      last.seq <= 0 ||
+      isSystemLogKind(last) ||
       last.author.id !== meId ||
       last.deletedAt !== null ||
       last.seq > upToSeq ||
-      last.readAt !== null
+      last.readAt !== null ||
+      (last.editedAt !== null && readAt < last.editedAt)
     ) {
       return conversation;
     }
@@ -218,7 +222,11 @@ export function mergeStaleConversationPage(
       cachedLast.seq === incomingLast.seq &&
       cachedLast.readAt !== null &&
       incomingLast.readAt === null &&
-      cachedLast.editedAt === incomingLast.editedAt
+      incomingLast.deletedAt === null &&
+      cachedLast.editedAt === incomingLast.editedAt &&
+      // Если число участников уменьшилось (исключили единственного прочитавшего),
+      // доверяем серверному null и не замораживаем устаревшую двойную галку (#1516).
+      row.membersCount >= cached.membersCount
     ) {
       changed = true;
       return { ...row, lastMessage: { ...incomingLast, readAt: cachedLast.readAt } };
@@ -253,35 +261,63 @@ function collectCachedConversations(
   return byId;
 }
 
-/** Поиск UserRef читателя/реагировавшего в закэшированных списках бесед (#124, #1403). */
+/** Поиск UserRef читателя/реагировавшего в закэшированных списках бесед (#124, #1403, #1516). */
 export function readerRefFromCache(
   queryClient: QueryClient,
   conversationId: string,
   userId: string,
 ): ConversationListItem['membersPreview'][number] | null {
-  const list = queryClient.getQueryData<Paginated<ConversationListItem>>(chatKeys.conversations());
-  const fromList = list?.items.find((item) => item.id === conversationId);
-  const fromListRef = fromList?.membersPreview.find((ref) => ref.id === userId);
-  if (fromListRef) return fromListRef;
+  const conv = cachedConversation(queryClient, conversationId);
+  return conv?.membersPreview.find((ref) => ref.id === userId) ?? null;
+}
 
-  for (const query of queryClient
-    .getQueryCache()
-    .findAll({ queryKey: [...chatKeys.conversations(), 'scope'] })) {
-    const data = query.state.data as InfiniteData<Paginated<ConversationListItem>> | undefined;
-    for (const page of data?.pages ?? []) {
-      const ref = page.items
-        .find((item) => item.id === conversationId)
-        ?.membersPreview.find((m) => m.id === userId);
-      if (ref) return ref;
-    }
+/** Применяет чужую квитанцию `chat.message_read` к одному сообщению в кэше ленты/треда (#1026, #1516). */
+export function applyReadToMessage(
+  m: ChatMessage,
+  payload: Pick<ChatMessageReadPayload, 'userId' | 'upToSeq' | 'readAt' | 'threadRootId'>,
+  meId: string | null,
+  reader: ConversationListItem['membersPreview'][number],
+): ChatMessage {
+  const thread = payload.threadRootId ?? null;
+  const inScope = thread === null ? m.threadRootId === null : m.threadRootId === thread;
+  const staleEdit = m.editedAt !== null && payload.readAt < m.editedAt;
+  if (
+    !inScope ||
+    m.seq <= 0 ||
+    isSystemLogKind(m) ||
+    m.author.id !== meId ||
+    m.deletedAt !== null ||
+    m.seq > payload.upToSeq ||
+    staleEdit ||
+    m.readBy.some((ref) => ref.id === payload.userId)
+  ) {
+    return m;
   }
+  const readAt = m.readAt === null || payload.readAt < m.readAt ? payload.readAt : m.readAt;
+  return { ...m, readBy: [...m.readBy, reader], readAt };
+}
 
-  for (const key of conversationRowKeys(queryClient, conversationId)) {
-    const single = queryClient.getQueryData<ConversationListItem>(key);
-    const ref = single?.membersPreview.find((m) => m.id === userId);
-    if (ref) return ref;
-  }
-  return null;
+/** Локально удаляет исключённого участника из `readBy` кэшированных сообщений
+ *  ленты/тредов без лишнего рефетча `GET /messages` (#1051, #1516). */
+export function pruneRemovedReader(
+  queryClient: QueryClient,
+  conversationId: string,
+  removedUserId: string,
+): void {
+  queryClient.setQueriesData<Paginated<ChatMessage>>(
+    { queryKey: chatKeys.messages(conversationId) },
+    (old) => {
+      if (!old) return old;
+      let changed = false;
+      const items = old.items.map((m) => {
+        if (!m.readBy.some((ref) => ref.id === removedUserId)) return m;
+        changed = true;
+        const readBy = m.readBy.filter((ref) => ref.id !== removedUserId);
+        return { ...m, readBy, readAt: readBy.length === 0 ? null : m.readAt };
+      });
+      return changed ? { ...old, items } : old;
+    },
+  );
 }
 
 /** Загрузка страницы списка бесед с защитой от гонки рефетча (#1403). */
