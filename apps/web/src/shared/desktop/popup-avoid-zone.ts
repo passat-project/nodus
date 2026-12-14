@@ -11,6 +11,9 @@ import { getDesktopBridge } from './desktop-bridge-global.js';
  */
 export const POPUP_AVOID_STRIP_PX = 400;
 
+/** Короткий trailing debounce (мс) для частых событий ресайза/переходов. */
+const MEASURE_DEBOUNCE_MS = 60;
+
 /** Простой прямоугольник элемента в координатах viewport (подмножество DOMRect). */
 export interface ViewportBox {
   left: number;
@@ -54,6 +57,7 @@ export function desktopSetPopupAvoidRect(rect: PopupAvoidRect | null): void {
  * Чистый расчёт итогового прямоугольника зоны обхода по списку видимых
  * компоузеров в текущем viewport. Берёт все видимые элементы, заходящие в
  * правую полосу окна `POPUP_AVOID_STRIP_PX`, и объединяет их в один bounding box.
+ * Округляет наружу (`floor`/`ceil`), чтобы субпиксельный край не вырождался в `left === right`.
  */
 export function selectAvoidRect(
   boxes: readonly ViewportBox[],
@@ -83,7 +87,6 @@ export function selectAvoidRect(
     const w = box.right - box.left;
     const h = box.bottom - box.top;
     if (w <= 0 || h <= 0) continue;
-    // Полностью за пределами видимой области окна — пропускаем.
     if (
       box.bottom <= 0 ||
       box.top >= viewportHeight ||
@@ -92,7 +95,6 @@ export function selectAvoidRect(
     ) {
       continue;
     }
-    // Компоузер целиком левее правой полосы попапов — не мешает стеку.
     if (box.right <= stripLeft) continue;
     const cLeft = Math.max(0, box.left);
     const cTop = Math.max(0, box.top);
@@ -107,13 +109,24 @@ export function selectAvoidRect(
   }
 
   if (!found) return null;
-  return {
-    left: Math.round(left),
-    top: Math.round(top),
-    right: Math.round(right),
-    bottom: Math.round(bottom),
-    dpr,
-  };
+  const fLeft = Math.floor(left);
+  const fTop = Math.floor(top);
+  const cRight = Math.ceil(right);
+  const cBottom = Math.ceil(bottom);
+  if (cRight <= fLeft || cBottom <= fTop) return null;
+  return { left: fLeft, top: fTop, right: cRight, bottom: cBottom, dpr };
+}
+
+/** Проверяет, скрыт ли элемент через `inert`, `aria-hidden` или `visibility: hidden`
+ *  (например, свёрнутая панель `AssistantPanel` с `invisible` и `aria-hidden="true"`). */
+function isElementHidden(el: HTMLElement): boolean {
+  if (!el.isConnected) return true;
+  if (el.closest('[inert], [aria-hidden="true"]') !== null) return true;
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    const style = window.getComputedStyle(el);
+    if (style.visibility === 'hidden' || style.display === 'none') return true;
+  }
+  return false;
 }
 
 /** Сравнивает два прямоугольника зоны обхода с порогом 1 px (дедуп IPC). */
@@ -131,9 +144,11 @@ function isSameRect(a: PopupAvoidRect | null, b: PopupAvoidRect | null): boolean
 
 /** Реестр смонтированных островков `ChatComposer` (синглтон на вкладку). */
 const entries = new Map<symbol, HTMLElement>();
-let observer: ResizeObserver | null = null;
+let resizeObserver: ResizeObserver | null = null;
+let intersectionObserver: IntersectionObserver | null = null;
 let rafId: number | null = null;
 let rafScheduled = false;
+let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 let lastSent: PopupAvoidRect | null = null;
 let hasSentOnce = false;
 
@@ -153,7 +168,7 @@ function measureNow(): void {
   }
   const boxes: ViewportBox[] = [];
   for (const el of entries.values()) {
-    if (!el.isConnected) continue;
+    if (isElementHidden(el)) continue;
     const r = el.getBoundingClientRect();
     boxes.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
   }
@@ -164,33 +179,79 @@ function measureNow(): void {
   pushRect(selectAvoidRect(boxes, window.innerWidth, window.innerHeight, dpr));
 }
 
-function scheduleMeasure(): void {
+function scheduleImmediate(): void {
   if (typeof window === 'undefined') return;
+  if (debounceTimer !== null) {
+    clearTimeout(debounceTimer);
+    debounceTimer = null;
+  }
   if (rafScheduled) return;
   rafScheduled = true;
   const id = window.requestAnimationFrame(measureNow);
   if (rafScheduled) rafId = id;
 }
 
+/** Короткий trailing debounce для частых событий ресайза и CSS-переходов. */
+function scheduleDebounced(): void {
+  if (typeof window === 'undefined') return;
+  if (debounceTimer !== null) clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(() => {
+    debounceTimer = null;
+    scheduleImmediate();
+  }, MEASURE_DEBOUNCE_MS);
+}
+
+function handleTransitionEnd(event: Event): void {
+  const target = event.target;
+  if (!(target instanceof Node)) return;
+  for (const el of entries.values()) {
+    if (target === el || target.contains(el)) {
+      scheduleDebounced();
+      return;
+    }
+  }
+}
+
+function handlePageHide(): void {
+  lastSent = null;
+  hasSentOnce = false;
+  desktopSetPopupAvoidRect(null);
+}
+
 function attachListeners(): void {
   if (typeof window === 'undefined') return;
-  window.addEventListener('resize', scheduleMeasure);
-  if (typeof ResizeObserver !== 'undefined' && !observer) {
-    observer = new ResizeObserver(() => scheduleMeasure());
+  window.addEventListener('resize', scheduleDebounced);
+  window.addEventListener('pagehide', handlePageHide);
+  document.addEventListener('transitionend', handleTransitionEnd, true);
+  if (typeof ResizeObserver !== 'undefined' && !resizeObserver) {
+    resizeObserver = new ResizeObserver(() => scheduleDebounced());
+  }
+  if (typeof IntersectionObserver !== 'undefined' && !intersectionObserver) {
+    intersectionObserver = new IntersectionObserver(() => scheduleDebounced(), {
+      threshold: [0, 0.01, 0.5, 1],
+    });
   }
 }
 
 function detachListeners(): void {
   if (typeof window !== 'undefined') {
-    window.removeEventListener('resize', scheduleMeasure);
+    window.removeEventListener('resize', scheduleDebounced);
+    window.removeEventListener('pagehide', handlePageHide);
+    document.removeEventListener('transitionend', handleTransitionEnd, true);
+    if (debounceTimer !== null) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
     if (rafId !== null) {
       window.cancelAnimationFrame(rafId);
       rafId = null;
     }
   }
   rafScheduled = false;
-  observer?.disconnect();
-  observer = null;
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+  intersectionObserver?.disconnect();
+  intersectionObserver = null;
 }
 
 /**
@@ -206,16 +267,18 @@ export function usePopupAvoidZone(ref: RefObject<HTMLElement | null>): void {
     const wasEmpty = entries.size === 0;
     entries.set(token, el);
     if (wasEmpty) attachListeners();
-    observer?.observe(el);
-    scheduleMeasure();
+    resizeObserver?.observe(el);
+    intersectionObserver?.observe(el);
+    scheduleImmediate();
     return () => {
       entries.delete(token);
-      observer?.unobserve(el);
+      resizeObserver?.unobserve(el);
+      intersectionObserver?.unobserve(el);
       if (entries.size === 0) {
         detachListeners();
         pushRect(null);
       } else {
-        scheduleMeasure();
+        scheduleImmediate();
       }
     };
   }, [ref]);

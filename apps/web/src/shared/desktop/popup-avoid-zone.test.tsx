@@ -11,17 +11,30 @@ import {
 
 /** Тесты реестра зоны обхода попапов над ChatComposer (#1502). */
 
-function ComposerStub({ rect }: { rect: DOMRect }) {
+function ComposerStub({
+  rect,
+  ariaHidden,
+  visibility,
+}: {
+  rect: DOMRect;
+  ariaHidden?: boolean;
+  visibility?: 'visible' | 'hidden';
+}) {
   const ref = useRef<HTMLDivElement>(null);
   usePopupAvoidZone(ref);
-  return createElement('div', {
-    ref: (node: HTMLDivElement | null) => {
-      ref.current = node;
-      if (node) {
-        node.getBoundingClientRect = () => rect;
-      }
-    },
-  });
+  return createElement(
+    'div',
+    { 'aria-hidden': ariaHidden ? 'true' : undefined },
+    createElement('div', {
+      style: visibility ? { visibility } : undefined,
+      ref: (node: HTMLDivElement | null) => {
+        ref.current = node;
+        if (node) {
+          node.getBoundingClientRect = () => rect;
+        }
+      },
+    }),
+  );
 }
 
 function makeRect(left: number, top: number, right: number, bottom: number): DOMRect {
@@ -42,9 +55,7 @@ describe('selectAvoidRect (#1502)', () => {
   it('выбирает только правый компоузер, когда одновременно открыты лента и тред', () => {
     const res = selectAvoidRect(
       [
-        // Компоузер основной ленты (левее правой полосы 1920 - 400 = 1520).
         { left: 320, top: 700, right: 1480, bottom: 980 },
-        // Компоузер правой панели треда.
         { left: 1500, top: 910, right: 1900, bottom: 980 },
       ],
       1920,
@@ -67,6 +78,16 @@ describe('selectAvoidRect (#1502)', () => {
     expect(res).toEqual({ left: 200, top: 820, right: 940, bottom: 900, dpr: 1 });
   });
 
+  it('округляет субпиксельный край наружу, не создавая вырожденный прямоугольник', () => {
+    const res = selectAvoidRect(
+      [{ left: 1919.6, top: 910.4, right: 1920, bottom: 910.8 }],
+      1920,
+      1000,
+      1,
+    );
+    expect(res).toEqual({ left: 1919, top: 910, right: 1920, bottom: 911, dpr: 1 });
+  });
+
   it('возвращает null для пустых, скрытых и левых компоузеров', () => {
     expect(selectAvoidRect([], 1920, 1000, 1)).toBeNull();
     expect(
@@ -81,16 +102,21 @@ describe('selectAvoidRect (#1502)', () => {
 describe('usePopupAvoidZone (#1502)', () => {
   let setPopupAvoidRect: ReturnType<typeof vi.fn<(rect: unknown) => Promise<void>>>;
   let resizeCallbacks: Array<() => void> = [];
+  let intersectionCallbacks: Array<() => void> = [];
   let origResizeObserver: typeof ResizeObserver;
+  let origIntersectionObserver: typeof IntersectionObserver;
   let origRaf: typeof window.requestAnimationFrame;
   let origCancelRaf: typeof window.cancelAnimationFrame;
 
   beforeEach(() => {
+    vi.useFakeTimers();
     origResizeObserver = globalThis.ResizeObserver;
+    origIntersectionObserver = globalThis.IntersectionObserver;
     origRaf = window.requestAnimationFrame;
     origCancelRaf = window.cancelAnimationFrame;
     __resetPopupAvoidZoneForTests();
     resizeCallbacks = [];
+    intersectionCallbacks = [];
     setPopupAvoidRect = vi.fn<(rect: unknown) => Promise<void>>().mockResolvedValue(undefined);
     window.nodusDesktop = {
       shellVersion: '1.0.0',
@@ -118,27 +144,35 @@ describe('usePopupAvoidZone (#1502)', () => {
     };
     window.cancelAnimationFrame = () => undefined;
     globalThis.ResizeObserver = class {
-      private cb: () => void;
       constructor(cb: ResizeObserverCallback) {
-        this.cb = () => cb([], this as unknown as ResizeObserver);
-        resizeCallbacks.push(this.cb);
+        resizeCallbacks.push(() => cb([], this as unknown as ResizeObserver));
       }
       observe() {}
       unobserve() {}
       disconnect() {}
     } as unknown as typeof ResizeObserver;
+    globalThis.IntersectionObserver = class {
+      constructor(cb: IntersectionObserverCallback) {
+        intersectionCallbacks.push(() => cb([], this as unknown as IntersectionObserver));
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof IntersectionObserver;
   });
 
   afterEach(() => {
     cleanup();
     __resetPopupAvoidZoneForTests();
+    vi.useRealTimers();
     delete window.nodusDesktop;
     globalThis.ResizeObserver = origResizeObserver;
+    globalThis.IntersectionObserver = origIntersectionObserver;
     window.requestAnimationFrame = origRaf;
     window.cancelAnimationFrame = origCancelRaf;
   });
 
-  it('отправляет геометрию при монтировании, обновляет при росте и сбрасывает в null при размонтировании', () => {
+  it('отправляет геометрию при монтировании, обновляет с дебаунсом при росте и сбрасывает в null при размонтировании', () => {
     const rect = makeRect(1500, 910, 1900, 980);
     const view = render(createElement(ComposerStub, { rect }));
     expect(setPopupAvoidRect).toHaveBeenCalledTimes(1);
@@ -150,13 +184,15 @@ describe('usePopupAvoidZone (#1502)', () => {
       dpr: 1.25,
     });
 
-    // Дедуп: повторный вызов ResizeObserver без смены высоты IPC не дёргает.
+    // Дедуп: повторный ResizeObserver без смены высоты IPC не дёргает.
     resizeCallbacks.forEach((fn) => fn());
+    vi.advanceTimersByTime(100);
     expect(setPopupAvoidRect).toHaveBeenCalledTimes(1);
 
-    // Рост компоузера вверх на 48 px — новая координата уходит в оболочку.
+    // Рост компоузера вверх на 48 px — новая координата уходит после короткого дебаунса.
     Object.assign(rect, { top: 862, height: 118 });
     resizeCallbacks.forEach((fn) => fn());
+    vi.advanceTimersByTime(100);
     expect(setPopupAvoidRect).toHaveBeenCalledTimes(2);
     expect(setPopupAvoidRect).toHaveBeenLastCalledWith({
       left: 1500,
@@ -168,6 +204,44 @@ describe('usePopupAvoidZone (#1502)', () => {
 
     // Закрыли чат — зона немедленно сбрасывается в null.
     view.unmount();
+    expect(setPopupAvoidRect).toHaveBeenLastCalledWith(null);
+  });
+
+  it('сбрасывает зону при скрытии панели через aria-hidden/visibility и восстанавливает по transitionend/IntersectionObserver', () => {
+    const rect = makeRect(1500, 910, 1900, 980);
+    const view = render(
+      createElement(ComposerStub, { rect, ariaHidden: false, visibility: 'visible' }),
+    );
+    expect(setPopupAvoidRect).toHaveBeenLastCalledWith({
+      left: 1500,
+      top: 910,
+      right: 1900,
+      bottom: 980,
+      dpr: 1.25,
+    });
+
+    // Скрыли панель (как закрытый AssistantPanel с aria-hidden + invisible без размонтирования).
+    view.rerender(createElement(ComposerStub, { rect, ariaHidden: true, visibility: 'hidden' }));
+    view.container.firstElementChild?.dispatchEvent(new Event('transitionend', { bubbles: true }));
+    vi.advanceTimersByTime(100);
+    expect(setPopupAvoidRect).toHaveBeenLastCalledWith(null);
+
+    // Снова открыли панель — IntersectionObserver возвращает зону обхода.
+    view.rerender(createElement(ComposerStub, { rect, ariaHidden: false, visibility: 'visible' }));
+    intersectionCallbacks.forEach((fn) => fn());
+    vi.advanceTimersByTime(100);
+    expect(setPopupAvoidRect).toHaveBeenLastCalledWith({
+      left: 1500,
+      top: 910,
+      right: 1900,
+      bottom: 980,
+      dpr: 1.25,
+    });
+  });
+
+  it('сбрасывает зону в null при pagehide (F5 / перезагрузка портала)', () => {
+    render(createElement(ComposerStub, { rect: makeRect(1500, 910, 1900, 980) }));
+    window.dispatchEvent(new Event('pagehide'));
     expect(setPopupAvoidRect).toHaveBeenLastCalledWith(null);
   });
 
@@ -199,7 +273,6 @@ describe('usePopupAvoidZone (#1502)', () => {
       dpr: 1.25,
     });
 
-    // Закрыли тред — остаётся компоузер канала, в null не сбрасываем.
     threadView.unmount();
     expect(setPopupAvoidRect).toHaveBeenLastCalledWith({
       left: 320,
@@ -209,7 +282,6 @@ describe('usePopupAvoidZone (#1502)', () => {
       dpr: 1.25,
     });
 
-    // Закрыли канал — все поля ввода ушли, сбрасываем в null.
     channelView.unmount();
     expect(setPopupAvoidRect).toHaveBeenLastCalledWith(null);
   });

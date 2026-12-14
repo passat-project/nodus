@@ -42,6 +42,15 @@ pub struct ShellInner {
     /// выставляется командой «Сменить сервер» (в т.ч. после рестарта по маркеру
     /// `pendingChange`), чтобы зашитый `NODUS_PORTAL_URL` не перехватывал форму.
     pub skip_auto_connect: bool,
+    /// Монотонный номер попытки подключения к порталу (#1503): защищает от
+    /// гонки между in-flight `fetch_config().await` и командой «Сменить сервер» /
+    /// новой попыткой подключения (устаревший ответ не выдаёт capability и не
+    /// перезаписывает `ShellState`).
+    pub connect_epoch: u64,
+    /// Была ли уже выдана runtime-capability моста в этом процессе (#1503,
+    /// ADR-0019): как только capability выдана, смена сервера обязана делать
+    /// `app.restart()`, даже если окно ещё не завершило навигацию в `Phase::Ready`.
+    pub capability_granted: bool,
     /// Прямоугольник видимого `ChatComposer` в CSS-px главного окна (#1502):
     /// `None` — активных полей ввода нет, попапы прижаты к низу монитора.
     pub popup_avoid_rect: Option<crate::bridge::PopupAvoidRect>,

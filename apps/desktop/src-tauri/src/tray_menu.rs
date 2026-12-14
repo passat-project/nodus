@@ -69,6 +69,13 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
             "reload" => {
                 // Recovery (ADR-0019 Ф4): краш рендера лечится перезагрузкой
                 // webview — сессия портала переживает reload (refresh-cookie).
+                // Зону обхода `ChatComposer` сбрасываем, чтобы после перезагрузки
+                // на страницу без компоузера попапы не висели в воздухе (#1502).
+                {
+                    let state = app.state::<crate::state::ShellState>();
+                    state.inner.lock().unwrap().popup_avoid_rect = None;
+                }
+                crate::layout::reposition_for_avoid_change(app);
                 if let Some(win) = app.get_webview_window("main") {
                     if let Err(e) = win.eval("location.reload()") {
                         log::warn!("перезагрузка портала не удалась: {e}");

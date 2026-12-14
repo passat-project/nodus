@@ -123,14 +123,23 @@ pub(crate) fn should_reanchor(
 struct TickerState {
     /// Последний применённый раскладкой якорь; `None` — стек пуст.
     applied: Option<AnchorSignature>,
+    /// Полный `Anchor` последней раскладки — для плавного сдвига стека по
+    /// зоне обхода без перепрыгивания на монитор курсора (#1502).
+    applied_anchor: Option<Anchor>,
     /// Топология на момент последней раскладки/проверки.
     topology: Option<Vec<MonitorSignature>>,
 }
 
 static STATE: Mutex<TickerState> = Mutex::new(TickerState {
     applied: None,
+    applied_anchor: None,
     topology: None,
 });
+
+/// Возвращает последний применённый раскладкой `Anchor` текущего стека (#1502).
+pub(crate) fn applied_anchor() -> Option<Anchor> {
+    state().applied_anchor.clone()
+}
 
 fn state() -> std::sync::MutexGuard<'static, TickerState> {
     STATE
@@ -152,6 +161,7 @@ pub(crate) fn note_layout(app: &AppHandle, anchor: &Anchor) {
     {
         let mut st = state();
         st.applied = Some(applied);
+        st.applied_anchor = Some(anchor.clone());
         st.topology = Some(topology);
     }
     ensure_ticker(app);
@@ -175,6 +185,7 @@ fn tick(app: &AppHandle) {
     if stack_empty {
         let mut st = state();
         st.applied = None;
+        st.applied_anchor = None;
         return;
     }
     let current_topology = topology(app);

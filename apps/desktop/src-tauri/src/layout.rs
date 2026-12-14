@@ -17,7 +17,7 @@
 //! первичный монитор; попап рождается сразу на своём месте (позиция билдера),
 //! поэтому системный каскад в левом верхнем углу не показывается никогда.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, OnceLock};
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager};
@@ -39,7 +39,31 @@ pub(crate) const AVOID_GAP: f64 = 14.0;
 /// Задержка после серии `Moved`/`Resized` главного окна перед перестановкой стека (мс).
 const WINDOW_MOVE_DEBOUNCE_MS: u64 = 120;
 
-static MOVE_DEBOUNCE_GEN: AtomicU64 = AtomicU64::new(0);
+/// Единственный долгоживущий сторож дебаунса `Moved`/`Resized` главного окна
+/// (эталон `timer_widget.rs:922-946`): на шлейф событий не плодит OS-потоки.
+static MOVE_DEBOUNCE_TX: OnceLock<mpsc::Sender<AppHandle>> = OnceLock::new();
+
+fn move_debounce_sender() -> &'static mpsc::Sender<AppHandle> {
+    MOVE_DEBOUNCE_TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<AppHandle>();
+        std::thread::spawn(move || {
+            while let Ok(first) = rx.recv() {
+                let mut app = first;
+                loop {
+                    match rx.recv_timeout(Duration::from_millis(WINDOW_MOVE_DEBOUNCE_MS)) {
+                        Ok(next) => app = next,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            reposition_for_avoid_change(&app);
+                            break;
+                        }
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    }
+                }
+            }
+        });
+        tx
+    })
+}
 
 /// Прямоугольник в физических координатах виртуального рабочего стола.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -217,12 +241,27 @@ pub(crate) fn reposition_all(app: &AppHandle) {
 /// фокуса/позиции главного окна (#1502). Пока курсор на любом попапе (`hover`)
 /// или открыт быстрый ответ (`replying`), столбик заморожен и довыровняется
 /// сразу после ухода мыши (`flush_deferred_avoid_reposition`).
+///
+/// Работает строго в координатах УЖЕ применённого якоря стека (`applied_anchor`),
+/// чтобы не перетягивать попапы на монитор курсора при `Alt+Tab` на второй дисплей
+/// и не нарушать геометрию при разном DPI (`SWP_NOSIZE`). Вызовы `w.hwnd()`
+/// выполняются ВНЕ мьютекса `stack(app)` (защита от AB-BA дедлока с event loop).
 pub(crate) fn reposition_for_avoid_change(app: &AppHandle) {
-    let Some(anchor) = resolve_anchor(app) else {
+    // Быстрый выход без Win32-вызовов, когда стек пуст (99% времени работы).
+    {
+        let mut s = stack(app);
+        if s.active.is_empty() {
+            s.avoid_reposition_deferred = false;
+            return;
+        }
+    }
+    let Some(anchor) = crate::reanchor::applied_anchor().or_else(|| resolve_anchor(app)) else {
         return;
     };
     let avoid = resolve_avoid_phys(app);
-    let targets: Option<Vec<SlideTarget>> = {
+    // Под мьютексом собираем только `(label, cached_hwnd, x, y)` — никаких обращений
+    // к Tauri/Win32 окнам внутри блокировки (`w.hwnd()` с фонового потока ждёт main thread).
+    let pending: Option<Vec<(String, isize, i32, i32)>> = {
         let mut s = stack(app);
         if s.active.is_empty() {
             s.avoid_reposition_deferred = false;
@@ -242,45 +281,40 @@ pub(crate) fn reposition_for_avoid_change(app: &AppHandle) {
         let bottom = effective_bottom(&anchor, avoid, total_h);
         let placed = column(bottom, &heights, anchor.scale, GAP);
         let top_y = placed.last().map(|(y, _)| *y);
-        let mut targets = Vec::with_capacity(order.len() + 1);
+        let mut items = Vec::with_capacity(order.len() + 1);
         for (p, (y, _)) in order.iter().zip(placed) {
-            let hwnd = if p.hwnd != 0 {
-                p.hwnd
-            } else {
-                app.get_webview_window(&p.label)
-                    .and_then(|w| w.hwnd().ok())
-                    .map(|h| h.0 as isize)
-                    .unwrap_or(0)
-            };
-            if hwnd != 0 {
-                targets.push(SlideTarget { hwnd, x, y });
-            }
+            items.push((p.label.clone(), p.hwnd, x, y));
         }
         if full {
             if let Some(top) = top_y {
-                let hide_hwnd = if s.hide_all_hwnd != 0 {
-                    s.hide_all_hwnd
-                } else {
-                    app.get_webview_window(HIDE_ALL_LABEL)
-                        .and_then(|w| w.hwnd().ok())
-                        .map(|h| h.0 as isize)
-                        .unwrap_or(0)
-                };
-                if hide_hwnd != 0 {
-                    targets.push(SlideTarget {
-                        hwnd: hide_hwnd,
-                        x,
-                        y: top - anchor.px(GAP) - anchor.px(HIDE_ALL_H),
-                    });
-                }
+                items.push((
+                    HIDE_ALL_LABEL.to_string(),
+                    s.hide_all_hwnd,
+                    x,
+                    top - anchor.px(GAP) - anchor.px(HIDE_ALL_H),
+                ));
             }
         }
-        Some(targets)
+        Some(items)
     };
-    if let Some(targets) = targets {
-        note_layout(app, &anchor);
-        popup_animator::animate_to(app, targets);
+    let Some(items) = pending else {
+        return;
+    };
+    let mut targets = Vec::with_capacity(items.len());
+    for (label, cached_hwnd, x, y) in items {
+        let hwnd = if cached_hwnd != 0 {
+            cached_hwnd
+        } else {
+            app.get_webview_window(&label)
+                .and_then(|w| w.hwnd().ok())
+                .map(|h| h.0 as isize)
+                .unwrap_or(0)
+        };
+        if hwnd != 0 {
+            targets.push(SlideTarget { hwnd, x, y });
+        }
     }
+    popup_animator::animate_to(app, targets);
 }
 
 /// Применяет отложенную перестановку после ухода курсора с попапа (`hover=false`),
@@ -298,19 +332,12 @@ pub(crate) fn flush_deferred_avoid_reposition(app: &AppHandle) {
 }
 
 /// Дебаунс перестановки при перетаскивании/ресайзе главного окна `main` (#1502):
-/// не дёргает попапы на каждом пикселе перетаскивания, пересчитывает после паузы.
+/// отправляет сигнал единственному потоку-сторожу, не плодя OS-потоки на шлейфе `WM_MOVE`.
 pub(crate) fn schedule_window_moved_reposition(app: &AppHandle) {
     if stack(app).active.is_empty() {
         return;
     }
-    let gen = MOVE_DEBOUNCE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-    let app = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(WINDOW_MOVE_DEBOUNCE_MS));
-        if MOVE_DEBOUNCE_GEN.load(Ordering::SeqCst) == gen {
-            reposition_for_avoid_change(&app);
-        }
-    });
+    let _ = move_debounce_sender().send(app.clone());
 }
 
 /// Атомарно переставить и изменить размер окна: позиция+размер одним

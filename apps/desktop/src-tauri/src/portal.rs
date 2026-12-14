@@ -94,15 +94,25 @@ fn version_satisfies(app_version: &str, min_version: &str) -> bool {
     app >= min
 }
 
+/// Проверяет, актуальна ли ещё попытка подключения `epoch` (защита от гонки
+/// с «Сменить сервер» или новой попыткой подключения во время `fetch_config`, #1503).
+fn is_epoch_current(current: u64, expected: u64) -> bool {
+    current == expected
+}
+
 /// Ядро подключения: конфиг → проверка версии → capability + навигация.
 /// Вызывается командами мини-UI (submit/retry) — без блокировок на await.
-async fn connect(app: AppHandle, root: String) -> ConnectionState {
+async fn connect(app: AppHandle, root: String, epoch: u64) -> ConnectionState {
     let version = app.package_info().version.to_string();
     let cfg = match fetch_config(&root).await {
         Ok(cfg) => cfg,
         Err(e) => {
             log::warn!("портал {root} недоступен: {e}");
-            set_phase(&app, Phase::Offline, Some(root.clone()), None);
+            if !commit_phase_if_epoch(&app, epoch, Phase::Offline, Some(root.clone()), None, false)
+            {
+                log::info!("игнорируем устаревший ответ offline (epoch={epoch})");
+                return current_connection_state(&app);
+            }
             return ConnectionState::Offline { address: root };
         }
     };
@@ -111,12 +121,36 @@ async fn connect(app: AppHandle, root: String) -> ConnectionState {
             "оболочка {version} ниже минимума {} сервера",
             cfg.min_shell_version
         );
-        set_phase(&app, Phase::NeedsUpdate, Some(root.clone()), Some(&cfg));
+        if !commit_phase_if_epoch(
+            &app,
+            epoch,
+            Phase::NeedsUpdate,
+            Some(root.clone()),
+            Some(&cfg),
+            false,
+        ) {
+            log::info!("игнорируем устаревший ответ needs-update (epoch={epoch})");
+            return current_connection_state(&app);
+        }
         return ConnectionState::NeedsUpdate {
             address: root,
             server_name: cfg.server_name,
             min_shell_version: cfg.min_shell_version,
         };
+    }
+    // Фиксируем выдачу capability ДО вызова `grant_portal_capability` под той же
+    // проверкой эпохи: отменённая попытка никогда не выдаст runtime-ACL, а после
+    // выдачи любая смена сервера гарантированно пойдёт через `app.restart()` (#1503).
+    if !commit_phase_if_epoch(
+        &app,
+        epoch,
+        Phase::Connecting,
+        Some(root.clone()),
+        Some(&cfg),
+        true,
+    ) {
+        log::info!("игнорируем устаревший ответ ready до выдачи capability (epoch={epoch})");
+        return current_connection_state(&app);
     }
     if let Err(e) = bridge::grant_portal_capability(&app, &root) {
         log::error!("не выдана capability моста: {e}");
@@ -140,7 +174,14 @@ async fn connect(app: AppHandle, root: String) -> ConnectionState {
             }
         }
     }
-    set_phase(&app, Phase::Ready, Some(root.clone()), Some(&cfg));
+    let _ = commit_phase_if_epoch(
+        &app,
+        epoch,
+        Phase::Ready,
+        Some(root.clone()),
+        Some(&cfg),
+        true,
+    );
     log::info!("подключено к «{}» ({root})", cfg.server_name);
     // Фоновая проверка обновлений оболочки (тихо, результат не блокирует вход).
     crate::updates::spawn_startup_check(app.clone());
@@ -150,9 +191,19 @@ async fn connect(app: AppHandle, root: String) -> ConnectionState {
     }
 }
 
-fn set_phase(app: &AppHandle, phase: Phase, root: Option<String>, cfg: Option<&DesktopConfig>) {
+fn commit_phase_if_epoch(
+    app: &AppHandle,
+    epoch: u64,
+    phase: Phase,
+    root: Option<String>,
+    cfg: Option<&DesktopConfig>,
+    mark_capability_granted: bool,
+) -> bool {
     let state = app.state::<ShellState>();
     let mut inner = state.inner.lock().unwrap();
+    if !is_epoch_current(inner.connect_epoch, epoch) {
+        return false;
+    }
     inner.phase = phase;
     if root.is_some() {
         inner.portal_root = root;
@@ -160,6 +211,42 @@ fn set_phase(app: &AppHandle, phase: Phase, root: Option<String>, cfg: Option<&D
     if let Some(cfg) = cfg {
         inner.server_name = Some(cfg.server_name.clone());
         inner.min_shell_version = Some(cfg.min_shell_version.clone());
+    }
+    if mark_capability_granted {
+        inner.capability_granted = true;
+    }
+    true
+}
+
+fn current_connection_state(app: &AppHandle) -> ConnectionState {
+    let (phase, address, server, min_ver) = {
+        let state = app.state::<ShellState>();
+        let inner = state.inner.lock().unwrap();
+        (
+            inner.phase.clone(),
+            inner.portal_root.clone(),
+            inner.server_name.clone().unwrap_or_else(|| "Nodus".into()),
+            inner
+                .min_shell_version
+                .clone()
+                .unwrap_or_else(|| "0.0.0".into()),
+        )
+    };
+    match phase {
+        Phase::Idle => build_idle_state(app),
+        Phase::Connecting => ConnectionState::Connecting,
+        Phase::Offline => ConnectionState::Offline {
+            address: address.unwrap_or_default(),
+        },
+        Phase::NeedsUpdate => ConnectionState::NeedsUpdate {
+            address: address.unwrap_or_default(),
+            server_name: server,
+            min_shell_version: min_ver,
+        },
+        Phase::Ready => ConnectionState::Ready {
+            address: address.unwrap_or_default(),
+            server_name: server,
+        },
     }
 }
 
@@ -195,35 +282,8 @@ fn build_idle_state(app: &AppHandle) -> ConnectionState {
 }
 
 #[tauri::command]
-pub fn get_connection_state(app: AppHandle, state: State<'_, ShellState>) -> ConnectionState {
-    let (phase, address, server, min_ver) = {
-        let inner = state.inner.lock().unwrap();
-        (
-            inner.phase.clone(),
-            inner.portal_root.clone(),
-            inner.server_name.clone().unwrap_or_else(|| "Nodus".into()),
-            inner
-                .min_shell_version
-                .clone()
-                .unwrap_or_else(|| "0.0.0".into()),
-        )
-    };
-    match phase {
-        Phase::Idle => build_idle_state(&app),
-        Phase::Connecting => ConnectionState::Connecting,
-        Phase::Offline => ConnectionState::Offline {
-            address: address.unwrap_or_default(),
-        },
-        Phase::NeedsUpdate => ConnectionState::NeedsUpdate {
-            address: address.unwrap_or_default(),
-            server_name: server,
-            min_shell_version: min_ver,
-        },
-        Phase::Ready => ConnectionState::Ready {
-            address: address.unwrap_or_default(),
-            server_name: server,
-        },
-    }
+pub fn get_connection_state(app: AppHandle) -> ConnectionState {
+    current_connection_state(&app)
 }
 
 #[tauri::command]
@@ -233,15 +293,17 @@ pub async fn submit_portal_address(
     address: String,
 ) -> Result<ConnectionState, String> {
     let root = normalize_address(&address)?;
-    {
+    let epoch = {
         let mut inner = state.inner.lock().unwrap();
+        inner.connect_epoch = inner.connect_epoch.wrapping_add(1);
         inner.phase = Phase::Connecting;
         inner.portal_root = Some(root.clone());
         inner.skip_auto_connect = false;
-    }
+        inner.connect_epoch
+    };
     let baked = baked_portal_url();
     write_saved_config(&app, &config_for_submit(&root, baked.as_deref()));
-    Ok(connect(app, root).await)
+    Ok(connect(app, root, epoch).await)
 }
 
 #[tauri::command]
@@ -260,24 +322,37 @@ pub async fn retry_connection(
                 .ok_or("no_saved_address")?
         }
     };
-    {
+    let epoch = {
         let mut inner = state.inner.lock().unwrap();
+        inner.connect_epoch = inner.connect_epoch.wrapping_add(1);
         inner.phase = Phase::Connecting;
         inner.portal_root = Some(root.clone());
         inner.skip_auto_connect = false;
-    }
-    Ok(connect(app, root).await)
+        inner.connect_epoch
+    };
+    Ok(connect(app, root, epoch).await)
+}
+
+/// Требуется ли рестарт процесса при смене сервера (портал загружен ИЛИ
+/// runtime-capability уже была выдана — ADR-0019).
+fn needs_restart_to_change(app: &AppHandle) -> bool {
+    let state = app.state::<ShellState>();
+    let inner = state.inner.lock().unwrap();
+    inner.phase == Phase::Ready || inner.capability_granted
 }
 
 /// Переводит экран подключения в ручной выбор сервера без рестарта, когда
-/// портал ещё не загружен (офлайн/обновление — capability не выдавалась).
+/// портал ещё не загружен и capability не выдавалась (офлайн/обновление/connecting).
 fn switch_to_manual_idle(app: &AppHandle) -> ConnectionState {
     let last_address = {
         let state = app.state::<ShellState>();
         let mut inner = state.inner.lock().unwrap();
+        // Инвалидируем любые in-flight попытки `fetch_config`, чтобы отменённый
+        // origin не смог выдать capability или перезаписать фазу (#1503).
+        inner.connect_epoch = inner.connect_epoch.wrapping_add(1);
         inner.phase = Phase::Idle;
         inner.skip_auto_connect = true;
-        inner.portal_root.clone()
+        inner.portal_root.take()
     };
     let saved_addr = last_address.or_else(|| read_saved_config(app).and_then(|c| c.address));
     write_saved_config(
@@ -292,12 +367,12 @@ fn switch_to_manual_idle(app: &AppHandle) -> ConnectionState {
 }
 
 /// «Сменить сервер» из мини-UI (экраны офлайна и обновления, #1503):
-/// если портал ещё не загружен, мгновенно открывает форму ввода без рестарта;
-/// если портал уже открыт — ставит одноразовый маркер и перезапускает процесс
+/// если портал ещё не загружен и capability не выдавалась, мгновенно открывает
+/// форму ввода без рестарта; иначе ставит одноразовый маркер и перезапускает процесс
 /// (capability старого origin'а умирает вместе с процессом, ADR-0019).
 #[tauri::command]
 pub fn change_server(app: AppHandle) -> ConnectionState {
-    if is_ready(&app) {
+    if needs_restart_to_change(&app) {
         let current = portal_root(&app);
         write_saved_config(&app, &config_for_restart_change(current));
         app.restart();
@@ -305,11 +380,11 @@ pub fn change_server(app: AppHandle) -> ConnectionState {
     switch_to_manual_idle(&app)
 }
 
-/// «Сменить сервер…» из меню трея (#1503): при открытом портале — чистый
-/// рестарт на форму ввода; на экране офлайна/обновления — мгновенный переход
+/// «Сменить сервер…» из меню трея (#1503): при открытом портале или выданной
+/// capability — чистый рестарт на форму ввода; иначе — мгновенный переход
 /// на форму без перезапуска процесса и вывод главного окна на передний план.
 pub fn change_server_from_tray(app: AppHandle) {
-    if is_ready(&app) {
+    if needs_restart_to_change(&app) {
         let current = portal_root(&app);
         write_saved_config(&app, &config_for_restart_change(current));
         app.restart();
@@ -347,5 +422,16 @@ pub fn set_pending_deep_link(app: &AppHandle, url: String) {
     let mut inner = state.inner.lock().unwrap();
     if inner.pending_deep_link.is_none() {
         inner.pending_deep_link = Some(url);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn эпоха_отсекает_устаревшую_попытку_подключения() {
+        assert!(is_epoch_current(3, 3));
+        assert!(!is_epoch_current(4, 3));
     }
 }

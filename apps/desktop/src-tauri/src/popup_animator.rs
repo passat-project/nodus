@@ -10,6 +10,7 @@
 //! анимациях (`SPI_GETCLIENTAREAANIMATION == 0`) окна ставятся мгновенно.
 //! В покое фоновый поток спит на `Condvar` (0% CPU).
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -26,6 +27,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 pub(crate) const SLIDE_DURATION_MS: u64 = 160;
 /// Таймаут ожидания главного потока на один кадр (защита от зависания при выходе).
 const FRAME_APPLY_TIMEOUT_MS: u64 = 100;
+/// Минимальный интервал шага анимации (мс): защита от busy-loop в RDP/VM,
+/// где `DwmFlush()` может возвращать `S_OK` мгновенно (< 0.1 мс).
+const MIN_FRAME_MS: u64 = 6;
+
+/// Поколение анимации: инкрементируется при каждом `cancel()` и `animate_to()`,
+/// чтобы отменённый кадр в очереди главного потока не перетёр свежий `reposition_all`.
+static ANIM_GEN: AtomicU64 = AtomicU64::new(0);
 
 /// Целевая позиция одного окна столбика (физические px; размер не меняется).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +51,7 @@ struct SlideItem {
 }
 
 struct ActiveSlide {
+    generation: u64,
     started: Instant,
     items: Vec<SlideItem>,
 }
@@ -163,17 +172,22 @@ fn apply_batch_now(batch: &[SlideTarget]) {
     }
 }
 
-fn apply_batch_on_main_async(app: &AppHandle, batch: Vec<SlideTarget>) {
+fn apply_batch_on_main_async(app: &AppHandle, batch: Vec<SlideTarget>, generation: u64) {
     let _ = app.run_on_main_thread(move || {
+        if ANIM_GEN.load(Ordering::Acquire) != generation {
+            return;
+        }
         apply_batch_now(&batch);
     });
 }
 
-fn apply_batch_on_main_sync(app: &AppHandle, batch: Vec<SlideTarget>) {
+fn apply_batch_on_main_sync(app: &AppHandle, batch: Vec<SlideTarget>, generation: u64) {
     let (tx, rx) = mpsc::sync_channel::<()>(1);
     if app
         .run_on_main_thread(move || {
-            apply_batch_now(&batch);
+            if ANIM_GEN.load(Ordering::Acquire) == generation {
+                apply_batch_now(&batch);
+            }
             let _ = tx.send(());
         })
         .is_ok()
@@ -192,7 +206,7 @@ fn ensure_thread(app: &AppHandle) {
 fn animator_loop(app: AppHandle) {
     let anim = animator();
     loop {
-        let step: Option<(Vec<SlideTarget>, bool)> = {
+        let step: Option<(Vec<SlideTarget>, u64, bool)> = {
             let mut guard = anim
                 .state
                 .lock()
@@ -207,6 +221,7 @@ fn animator_loop(app: AppHandle) {
                 let elapsed_ms = active.started.elapsed().as_secs_f64() * 1000.0;
                 let progress = (elapsed_ms / SLIDE_DURATION_MS as f64).clamp(0.0, 1.0);
                 let done = progress >= 1.0;
+                let generation = active.generation;
                 let batch = active
                     .items
                     .iter()
@@ -222,21 +237,29 @@ fn animator_loop(app: AppHandle) {
                 if done {
                     *guard = None;
                 }
-                Some((batch, done))
+                Some((batch, generation, done))
             } else {
                 None
             }
         };
 
-        let Some((batch, done)) = step else {
+        let Some((batch, generation, done)) = step else {
             continue;
         };
-        apply_batch_on_main_sync(&app, batch);
+        apply_batch_on_main_sync(&app, batch, generation);
         if !done {
-            // Синхронизация шага с реальным обновлением экрана (60/120/144 Гц).
+            // Синхронизация шага с реальным обновлением экрана (60/120/144 Гц)
+            // + минимальный порог кадра против busy-loop в RDP/VM.
+            let frame_start = Instant::now();
             let flushed = unsafe { DwmFlush() };
             if flushed.is_err() {
                 std::thread::sleep(Duration::from_millis(16));
+            } else {
+                let min_step = Duration::from_millis(MIN_FRAME_MS);
+                let elapsed = frame_start.elapsed();
+                if elapsed < min_step {
+                    std::thread::sleep(min_step - elapsed);
+                }
             }
         }
     }
@@ -244,6 +267,7 @@ fn animator_loop(app: AppHandle) {
 
 /// Отменяет текущую анимацию сдвига (вызывается перед мгновенной раскладкой).
 pub(crate) fn cancel() {
+    ANIM_GEN.fetch_add(1, Ordering::Release);
     let anim = animator();
     let mut guard = anim
         .state
@@ -261,7 +285,8 @@ pub(crate) fn animate_to(app: &AppHandle, targets: Vec<SlideTarget>) {
     }
     if !animations_enabled() {
         cancel();
-        apply_batch_on_main_async(app, targets);
+        let generation = ANIM_GEN.fetch_add(1, Ordering::Release) + 1;
+        apply_batch_on_main_async(app, targets, generation);
         return;
     }
     let mut items = Vec::with_capacity(targets.len());
@@ -279,16 +304,19 @@ pub(crate) fn animate_to(app: &AppHandle, targets: Vec<SlideTarget>) {
     }
     if !needs_motion {
         cancel();
-        apply_batch_on_main_async(app, targets);
+        let generation = ANIM_GEN.fetch_add(1, Ordering::Release) + 1;
+        apply_batch_on_main_async(app, targets, generation);
         return;
     }
     ensure_thread(app);
+    let generation = ANIM_GEN.fetch_add(1, Ordering::Release) + 1;
     let anim = animator();
     let mut guard = anim
         .state
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     *guard = Some(ActiveSlide {
+        generation,
         started: Instant::now(),
         items,
     });

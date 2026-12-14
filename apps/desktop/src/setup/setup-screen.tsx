@@ -184,6 +184,7 @@ export function SetupScreen() {
 
   async function connect() {
     setError(null);
+    setUpdate(null);
     clearOnlineTimer();
     retryAttemptRef.current = 0;
     retryOnFinishRef.current = false;
@@ -211,6 +212,7 @@ export function SetupScreen() {
     retryAttemptRef.current = 0;
     retryOnFinishRef.current = false;
     setError(null);
+    setUpdate(null);
     const next: ConnectionState = await shellApi
       .changeServer()
       .catch((): ConnectionState => ({ status: 'idle' }));
