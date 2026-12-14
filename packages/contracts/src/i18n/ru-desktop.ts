@@ -49,7 +49,6 @@ export const desktopStrings = {
   attachmentOffice: 'Документ',
   attachmentFile: 'Файл',
   attachmentSticker: 'Стикер',
-  themeToggle: 'Тёмная тема',
   /** Панель безрамочного окна (ADR-0055) — браузерный верх оболочки. */
   panelBack: 'Назад',
   panelForward: 'Вперёд',

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Loader2, Moon, Sun } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 
@@ -105,17 +105,19 @@ export function OfflineCard({
  */
 export function ThemeToggle() {
   const [dark, setDark] = useState(() => document.documentElement.dataset.theme === 'dark');
+  /** Невозвратный latch-флаг: если пользователь кликнул до резолва `getUiTheme()`,
+   *  опоздавший ответ Rust не перезапишет его выбор (#1505). */
+  const userChangedRef = useRef(false);
 
-  // При монтировании читаем тему из Rust: если портал ранее уже задавал тему
-  // в этом процессе (например, после «Сменить сервер»), синхронизируем экран.
-  // Сами на монтировании `setUiTheme` НЕ шлём, чтобы быстрый авто-старт на
-  // экране подключения не перезатирал сохранённую тему портала (#1505).
+  // При монтировании читаем персистентную тему оболочки из Rust: после
+  // «Сменить сервер» (в т.ч. через app.restart()) экран подключения откроется
+  // в той же теме, что была на портале (#1505).
   useEffect(() => {
     let alive = true;
     void shellApi
       .getUiTheme()
       .then((shellTheme) => {
-        if (!alive) return;
+        if (!alive || userChangedRef.current) return;
         if (shellTheme === 'dark' || shellTheme === 'light') {
           setDark(shellTheme === 'dark');
         }
@@ -148,10 +150,11 @@ export function ThemeToggle() {
       aria-label={label}
       title={label}
       onClick={() => {
+        userChangedRef.current = true;
         const nextDark = !dark;
         setDark(nextDark);
-        // Явный выбор пользователя на экране подключения передаём в Rust,
-        // чтобы экран входа портала сразу открылся в этой же теме (#1505).
+        // Явный выбор пользователя на экране подключения сохраняется в Rust
+        // (и на диск `ui-theme.txt`), чтобы портал открылся в этой же теме (#1505).
         void shellApi.setUiTheme(nextDark ? 'dark' : 'light').catch(() => undefined);
       }}
       className="text-muted-foreground hover:bg-accent hover:text-foreground absolute top-[56px] right-4 flex size-9 items-center justify-center rounded-md transition-colors"

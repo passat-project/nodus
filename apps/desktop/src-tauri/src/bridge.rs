@@ -442,12 +442,49 @@ pub fn apply_ui_theme(win: &tauri::WebviewWindow) {
     let _ = win.eval(theme_js());
 }
 
+/// Имя файла персистентной темы UI рядом с `portal.json` в `app_config_dir` (#1505).
+const UI_THEME_FILE: &str = "ui-theme.txt";
+
+/// Читает сохранённую тему UI с диска (только строго `"light"` или `"dark"`).
+fn load_persisted_ui_theme(app: &AppHandle) -> Option<String> {
+    let path = app.path().app_config_dir().ok()?.join(UI_THEME_FILE);
+    let raw = std::fs::read_to_string(path).ok()?;
+    match raw.trim() {
+        "dark" => Some("dark".into()),
+        "light" => Some("light".into()),
+        _ => None,
+    }
+}
+
+/// Атомарно сохраняет выбранную тему UI в `app_config_dir/ui-theme.txt` (#1505),
+/// чтобы тема переживала `app.restart()` при «Сменить сервер» и перезапуск после офлайна.
+fn persist_ui_theme(app: &AppHandle, theme: &str) {
+    let Ok(dir) = app.path().app_config_dir() else {
+        return;
+    };
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        log::warn!("ui-theme: не удалось создать каталог конфига: {e}");
+        return;
+    }
+    let tmp = dir.join(format!("{UI_THEME_FILE}.tmp"));
+    let target = dir.join(UI_THEME_FILE);
+    if let Err(e) = std::fs::write(&tmp, theme) {
+        log::warn!("ui-theme: не удалось записать временный файл: {e}");
+        return;
+    }
+    if let Err(e) = std::fs::rename(&tmp, &target) {
+        let _ = std::fs::remove_file(&tmp);
+        log::warn!("ui-theme: не удалось сохранить тему: {e}");
+    }
+}
+
 #[tauri::command]
 pub fn set_ui_theme(app: AppHandle, theme: String) -> Result<(), String> {
     if !matches!(theme.as_str(), "light" | "dark") {
         return Err("invalid_theme".into());
     }
-    *UI_THEME.lock().unwrap() = Some(theme);
+    *UI_THEME.lock().unwrap() = Some(theme.clone());
+    persist_ui_theme(&app, &theme);
     for (_, win) in app.webview_windows() {
         if win.label().starts_with("popup-") {
             let _ = win.eval(theme_js());
@@ -457,10 +494,18 @@ pub fn set_ui_theme(app: AppHandle, theme: String) -> Result<(), String> {
 }
 
 /// Прочитать тему UI, ранее заданную в оболочке (экран подключения ↔ портал, #1505).
-/// Возвращает `None`, если пользователь ещё не задавал тему в этом процессе.
+/// Проверяет кэш в памяти, затем `app_config_dir/ui-theme.txt` (переживает перезапуски).
 #[tauri::command]
-pub fn get_ui_theme() -> Option<String> {
-    UI_THEME.lock().unwrap().clone()
+pub fn get_ui_theme(app: AppHandle) -> Option<String> {
+    let mut guard = UI_THEME.lock().unwrap();
+    if let Some(ref current) = *guard {
+        return Some(current.clone());
+    }
+    let persisted = load_persisted_ui_theme(&app);
+    if let Some(ref loaded) = persisted {
+        *guard = Some(loaded.clone());
+    }
+    persisted
 }
 
 /// Погасить попапы источника: портал зовёт при открытии беседы ИЛИ письма

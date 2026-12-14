@@ -18,11 +18,13 @@ import { useShellStore } from './shell-store.js';
  */
 export function useThemeSync(): void {
   const theme = useShellStore((s) => s.theme);
-  const initialThemeRef = useRef(theme);
+  const prevThemeRef = useRef(theme);
+  /** Невозвратный latch-флаг ручной смены темы: защищает даже двойной клик
+   *  (`light → dark → light`) до резолва `desktopGetUiTheme()` от отката (#1505). */
+  const userChangedRef = useRef(false);
   const shellReadyRef = useRef(!isDesktopShell());
 
-  // При старте в оболочке сначала проверяем, не выбрал ли пользователь тему
-  // на экране подключения до навигации на портал.
+  // При старте в оболочке сначала проверяем персистентную тему оболочки.
   useEffect(() => {
     if (!isDesktopShell()) return;
     let alive = true;
@@ -30,11 +32,11 @@ export function useThemeSync(): void {
       if (!alive) return;
       shellReadyRef.current = true;
       const current = useShellStore.getState().theme;
-      const userChangedBeforeSync = current !== initialThemeRef.current;
-      if (shellTheme && !userChangedBeforeSync && shellTheme !== current) {
+      if (shellTheme && !userChangedRef.current && shellTheme !== current) {
+        prevThemeRef.current = shellTheme;
         useShellStore.getState().setTheme(shellTheme);
       } else {
-        void desktopSetUiTheme(current);
+        void desktopSetUiTheme(current).catch(() => undefined);
       }
     });
     return () => {
@@ -45,6 +47,10 @@ export function useThemeSync(): void {
   // Применяем тему к DOM (и <meta name="theme-color"> для PWA) на каждом изменении,
   // а в оболочку отправляем после первичной сверки или при явной смене пользователем.
   useEffect(() => {
+    if (prevThemeRef.current !== theme) {
+      prevThemeRef.current = theme;
+      userChangedRef.current = true;
+    }
     const root = document.documentElement;
     if (theme === 'light') delete root.dataset.theme;
     else root.dataset.theme = theme;
@@ -52,8 +58,8 @@ export function useThemeSync(): void {
     if (themeMeta) {
       themeMeta.setAttribute('content', theme === 'dark' ? '#0a0a0b' : '#f4f2f0');
     }
-    if (shellReadyRef.current || theme !== initialThemeRef.current) {
-      void desktopSetUiTheme(theme);
+    if (shellReadyRef.current || userChangedRef.current) {
+      void desktopSetUiTheme(theme).catch(() => undefined);
     }
   }, [theme]);
 }

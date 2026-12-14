@@ -75,4 +75,34 @@ describe('useThemeSync (#1505)', () => {
     });
     await waitFor(() => expect(setUiTheme).toHaveBeenLastCalledWith('light'));
   });
+
+  it('двойной клик (light → dark → light) до ответа getUiTheme не откатывается на тему оболочки', async () => {
+    let resolveShellTheme!: (v: string) => void;
+    const setUiTheme = vi.fn(async () => undefined);
+    const getUiTheme = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveShellTheme = resolve;
+        }),
+    );
+    window.nodusDesktop = { setUiTheme, getUiTheme } as unknown as Window['nodusDesktop'];
+
+    renderHook(() => useThemeSync());
+
+    act(() => {
+      useShellStore.getState().toggleTheme();
+    });
+    act(() => {
+      useShellStore.getState().toggleTheme();
+    });
+    expect(useShellStore.getState().theme).toBe('light');
+
+    await act(async () => {
+      resolveShellTheme('dark');
+      await Promise.resolve();
+    });
+
+    expect(useShellStore.getState().theme).toBe('light');
+    expect(setUiTheme).toHaveBeenLastCalledWith('light');
+  });
 });

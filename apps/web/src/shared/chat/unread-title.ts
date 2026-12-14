@@ -68,22 +68,28 @@ export function useUnreadTitle(): void {
     projectCounters?.buckets,
     calendarCounters?.buckets,
   ]);
-  const badgeKey = badge ? `${badge.priority}:${badge.count}` : 'none';
+  const badgePriority = badge?.priority ?? null;
+  const badgeCount = badge?.count ?? 0;
 
   useEffect(() => {
-    document.title = formatUnreadTitle(badge);
+    const current =
+      badgePriority !== null && badgeCount > 0
+        ? { priority: badgePriority, count: badgeCount }
+        : null;
+    document.title = formatUnreadTitle(current);
     // Дедупликация IPC-вызовов: при неизменном (priority, count) не дёргаем мост.
-    if (lastSentKeyRef.current !== badgeKey) {
-      lastSentKeyRef.current = badgeKey;
-      void desktopSetUnreadBadge(badge);
+    const key = current ? `${current.priority}:${current.count}` : 'none';
+    if (lastSentKeyRef.current !== key) {
+      lastSentKeyRef.current = key;
+      void desktopSetUnreadBadge(current).catch(() => undefined);
     }
-  }, [badge, badgeKey]);
+  }, [badgePriority, badgeCount]);
 
   useEffect(
     () => () => {
       document.title = BASE_TITLE;
       lastSentKeyRef.current = null;
-      void desktopSetUnreadBadge(null);
+      void desktopSetUnreadBadge(null).catch(() => undefined);
     },
     [],
   );

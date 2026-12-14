@@ -67,15 +67,22 @@ mod win {
     ) -> LRESULT {
         let created_msg = TASKBAR_CREATED_MSG.load(Ordering::Relaxed);
         if created_msg != 0 && msg == created_msg && dw_ref_data != 0 {
-            // SAFETY: `dw_ref_data` указывает на живой `Box<AppHandle>` до прихода `WM_NCDESTROY`.
-            let app = unsafe { &*(dw_ref_data as *const AppHandle) };
-            log::info!("taskbar_watch: получено TaskbarCreated — переприменяем бейдж");
-            crate::badge::reapply(app);
+            // SAFETY: клонируем `AppHandle` (инкремент `Arc` без Win32/COM вызовов),
+            // чтобы ссылка на `dw_ref_data` умерла до любых внешних вызовов, а сам
+            // `badge::reapply` (COM `SetOverlayIcon`/`Shell_NotifyIconW`) выносим из
+            // синхронного `WndProc` в event loop — исключает UAF при реентерабельном `WM_NCDESTROY`.
+            let app = unsafe { (&*(dw_ref_data as *const AppHandle)).clone() };
+            let app_for_task = app.clone();
+            log::info!("taskbar_watch: получено TaskbarCreated — планируем переприменение бейджа");
+            if let Err(e) = app.run_on_main_thread(move || crate::badge::reapply(&app_for_task)) {
+                log::warn!("taskbar_watch: не удалось запланировать переприменение бейджа: {e}");
+            }
         }
         if msg == WM_NCDESTROY {
-            // SAFETY: снимаем свой сабкласс и освобождаем `Box<AppHandle>` ровно один раз.
-            let _ = unsafe { RemoveWindowSubclass(hwnd, Some(subclass_proc), uid_subclass) };
-            if dw_ref_data != 0 {
+            // SAFETY: освобождаем `Box<AppHandle>` ровно один раз и только при
+            // подтверждённом снятии сабкласса.
+            let removed = unsafe { RemoveWindowSubclass(hwnd, Some(subclass_proc), uid_subclass) };
+            if removed.as_bool() && dw_ref_data != 0 {
                 unsafe {
                     drop(Box::from_raw(dw_ref_data as *mut AppHandle));
                 }
