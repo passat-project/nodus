@@ -6,7 +6,7 @@ import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 
 const strings = ui.portalSettings.storage;
 const MAX_VISIBLE_AVATARS = 4;
-const MAX_VISIBLE_SOURCES = 2;
+const MAX_VISIBLE_SOURCES = 1;
 
 /**
  * Отображение владельцев физического файла в таблицах «Хранилища» (#1504):
@@ -74,7 +74,8 @@ export function StorageOwnersCell({
 
 /**
  * Отображение мест использования физического файла в таблицах «Хранилища» (#1504):
- * уникальные чипы источников (до 2 шт. + `+N`) и спокойный моно-счётчик мест при `copyCount > 1`.
+ * один чип основного источника + спокойный моно-счётчик мест при `copyCount > 1`
+ * (полный перечень источников — во всплывающей подсказке и в окне «Сведения о файле»).
  */
 export function StorageSourcesCell({
   sources,
@@ -83,27 +84,21 @@ export function StorageSourcesCell({
   sources: StorageSource[];
   copyCount: number;
 }) {
-  const visible = sources.slice(0, MAX_VISIBLE_SOURCES);
-  const rest = sources.length - visible.length;
+  const firstSource = sources[0];
   const allLabels = sources.map((s) => strings.sources[s]).join(', ');
 
   return (
     <div className="flex min-w-0 items-center gap-1.5" title={allLabels}>
-      <div className="flex min-w-0 items-center gap-1">
-        {visible.map((src) => (
-          <NodeChip key={src} className="shrink-0">
-            {strings.sources[src]}
-          </NodeChip>
-        ))}
-        {rest > 0 ? (
-          <span className="shrink-0 font-mono text-label-xs text-muted-foreground tabular-nums">
-            +{rest}
-          </span>
-        ) : null}
-      </div>
+      {firstSource ? (
+        <NodeChip className="shrink-0">{strings.sources[firstSource]}</NodeChip>
+      ) : null}
       {copyCount > 1 ? (
         <span className="shrink-0 whitespace-nowrap font-mono text-label-xs text-muted-foreground tabular-nums">
           · {copyCount} {plural(copyCount, strings.badges.placesWord)}
+        </span>
+      ) : sources.length > MAX_VISIBLE_SOURCES ? (
+        <span className="shrink-0 font-mono text-label-xs text-muted-foreground tabular-nums">
+          +{sources.length - MAX_VISIBLE_SOURCES}
         </span>
       ) : null}
     </div>

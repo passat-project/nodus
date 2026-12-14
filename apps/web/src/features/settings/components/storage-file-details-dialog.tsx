@@ -1,5 +1,5 @@
-import { Bell, Lock, ShieldAlert, Trash2 } from 'lucide-react';
-import { ui, type StorageFileRow, type StorageFileUsage } from '@nodus/contracts';
+import { Bell, Lock, ShieldAlert } from 'lucide-react';
+import { ui, type StorageFileRow } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
 import { NodeLabel } from '@nodus/ui/components/node-label';
@@ -16,20 +16,18 @@ const strings = ui.portalSettings.storage;
  * Просторное окно «Сведения о файле» (#1238, #1504):
  * - сверху сводка физического файла (тип, реальный вес на диске, дата первой загрузки, число мест);
  * - ниже таблица всех видимых привязок: имя файла, сотрудник, место/контекст, дата,
- *   точечные действия «Уведомить» и «Убрать только эту копию»;
+ *   и кнопка «Уведомить сотрудника»;
  * - без скачивания и предпросмотра содержимого (приватность В1).
  */
 export function StorageFileDetailsDialog({
   file,
   onClose,
   onMoveAllToTrash,
-  onMoveSingleCopyToTrash,
   onNotifyUser,
 }: {
   file: StorageFileRow | null;
   onClose: () => void;
   onMoveAllToTrash: (file: StorageFileRow) => void;
-  onMoveSingleCopyToTrash: (usage: StorageFileUsage, file: StorageFileRow) => void;
   onNotifyUser: (target: { userId: string; displayName: string }) => void;
 }) {
   const usagesQuery = useStorageFileUsagesQuery(file?.id ?? null);
@@ -101,7 +99,7 @@ export function StorageFileDetailsDialog({
             <NodeLabel label={`${strings.dialogs.detailsPlacesTitle} (${placesCount})`} />
 
             <div className="overflow-hidden rounded-xl border border-border/70 bg-card">
-              <div className="grid grid-cols-[minmax(0,1fr)_2rem_7.5rem_6.5rem_4.25rem] items-center gap-3 border-b border-border/70 px-4 py-2 text-label-xs font-semibold text-muted-foreground uppercase">
+              <div className="grid grid-cols-[minmax(0,1fr)_2rem_7.5rem_6.5rem_2.5rem] items-center gap-3 border-b border-border/70 px-4 py-2 text-label-xs font-semibold text-muted-foreground uppercase">
                 <span className="whitespace-nowrap">{strings.dialogs.detailsUsageNameCol}</span>
                 <span aria-hidden />
                 <span className="whitespace-nowrap">{strings.dialogs.detailsUsagePlaceCol}</span>
@@ -132,7 +130,7 @@ export function StorageFileDetailsDialog({
                     return (
                       <div
                         key={usage.id}
-                        className="grid grid-cols-[minmax(0,1fr)_2rem_7.5rem_6.5rem_4.25rem] items-center gap-3 px-4 py-2.5 text-body-xs"
+                        className="grid grid-cols-[minmax(0,1fr)_2rem_7.5rem_6.5rem_2.5rem] items-center gap-3 px-4 py-2.5 text-body-xs"
                       >
                         <div className="min-w-0">
                           <div className="truncate font-medium text-foreground" title={usage.name}>
@@ -180,7 +178,7 @@ export function StorageFileDetailsDialog({
                           {formatDateTimeShort(usage.createdAt)}
                         </span>
 
-                        <div className="flex shrink-0 items-center justify-end gap-0.5">
+                        <div className="flex shrink-0 items-center justify-end">
                           <Button
                             type="button"
                             variant="ghost"
@@ -197,22 +195,6 @@ export function StorageFileDetailsDialog({
                           >
                             <Bell className="size-4" strokeWidth={1.75} />
                           </Button>
-                          {!usage.locked && placesCount > 1 ? (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              className="size-8 text-danger hover:text-danger"
-                              title={strings.actions.removeSingleCopy}
-                              aria-label={strings.actions.removeSingleCopy}
-                              onClick={() => {
-                                onMoveSingleCopyToTrash(usage, file);
-                                onClose();
-                              }}
-                            >
-                              <Trash2 className="size-4" strokeWidth={1.75} />
-                            </Button>
-                          ) : null}
                         </div>
                       </div>
                     );
@@ -222,15 +204,15 @@ export function StorageFileDetailsDialog({
             </div>
           </div>
 
-          <div className="flex items-start gap-2 rounded-lg bg-muted/40 px-3.5 py-2.5 text-xs text-muted-foreground">
+          <div className="flex items-center gap-2 rounded-lg bg-muted/40 px-3.5 py-2.5 text-xs text-muted-foreground">
             {file.locked ? (
               <>
-                <Lock className="mt-0.5 size-4 shrink-0 text-warning" strokeWidth={1.75} />
+                <Lock className="size-4 shrink-0 text-warning" strokeWidth={1.75} />
                 <span>{strings.badges.officialLockedHint}</span>
               </>
             ) : (
               <>
-                <ShieldAlert className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
+                <ShieldAlert className="size-4 shrink-0" strokeWidth={1.75} />
                 <span>{strings.dialogs.detailsPrivacyNote}</span>
               </>
             )}

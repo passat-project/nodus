@@ -7,7 +7,6 @@ import {
   type StorageSource,
 } from '@nodus/contracts';
 import { NodeLabel } from '@nodus/ui/components/node-label';
-import { Skeleton } from '@nodus/ui/components/skeleton';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { EChartsCanvas, useEChartsThemePalette } from '../../../shared/charts/echarts-canvas.js';
@@ -17,7 +16,11 @@ import {
   buildMonthlyGrowthOption,
   buildSourceDonutOption,
 } from './storage-chart-options.js';
-import { diskToneClass, StorageOverviewCollapsedBar } from './storage-overview-collapsed.js';
+import {
+  diskToneClass,
+  StorageOverviewCollapsedBar,
+  StorageOverviewSkeleton,
+} from './storage-overview-collapsed.js';
 
 const strings = ui.portalSettings.storage;
 
@@ -36,6 +39,7 @@ export function StorageOverviewPanel({
   activeCategory,
   onSelectSource,
   onSelectCategory,
+  onOpenFiles,
   onOpenSiloStats,
   onOpenTrash,
   onOpenCleanup,
@@ -47,6 +51,7 @@ export function StorageOverviewPanel({
   activeCategory?: StorageFileCategory;
   onSelectSource: (source: StorageSource) => void;
   onSelectCategory: (category: StorageFileCategory) => void;
+  onOpenFiles: () => void;
   onOpenSiloStats: () => void;
   onOpenTrash: () => void;
   onOpenCleanup: () => void;
@@ -73,22 +78,7 @@ export function StorageOverviewPanel({
   );
 
   if (isLoading && !data) {
-    return (
-      <div className="shrink-0 space-y-3 px-6 pb-3 @[1900px]/storage:px-4 @[1900px]/storage:py-3.5">
-        <div className="grid grid-cols-4 gap-3 @[1900px]/storage:grid-cols-2">
-          {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-24 w-full rounded-xl" />
-          ))}
-        </div>
-        {!collapsed ? (
-          <div className="grid grid-cols-3 gap-3 @[1900px]/storage:grid-cols-1 @[2500px]/storage:grid-cols-2">
-            {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className="h-[188px] w-full rounded-xl" />
-            ))}
-          </div>
-        ) : null}
-      </div>
-    );
+    return <StorageOverviewSkeleton collapsed={collapsed} />;
   }
 
   if (!data) return null;
@@ -109,7 +99,11 @@ export function StorageOverviewPanel({
     <div className="shrink-0 space-y-3 px-6 pb-3 @[1900px]/storage:px-4 @[1900px]/storage:py-3.5">
       {/* Полоса 4 KPI-карточек (на широких экранах ≥1900px — сетка 2×2 в правой панели). */}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4 @[1900px]/storage:grid-cols-2">
-        <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border/70 bg-card px-4 py-2.5 @[1900px]/storage:px-3 @[2500px]/storage:px-4">
+        <button
+          type="button"
+          onClick={onOpenFiles}
+          className="flex flex-col justify-between gap-1.5 rounded-xl border border-border/70 bg-card px-4 py-2.5 text-left transition-colors hover:bg-accent/30 @[1900px]/storage:px-3 @[2500px]/storage:px-4"
+        >
           <div className="flex items-center justify-between gap-2">
             <NodeLabel label={strings.kpi.diskTitle} />
             <HardDrive
@@ -161,7 +155,7 @@ export function StorageOverviewPanel({
           ) : (
             <div className="text-xs text-muted-foreground">{strings.kpi.diskUnavailable}</div>
           )}
-        </div>
+        </button>
 
         <button
           type="button"

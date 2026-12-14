@@ -222,6 +222,18 @@ export function StorageSection() {
                 category: s.search.category === cat ? undefined : cat,
               })
             }
+            onOpenFiles={() =>
+              s.patchSearch({
+                section: 'files',
+                q: undefined,
+                reason: undefined,
+                ownerId: undefined,
+                source: undefined,
+                category: undefined,
+                minBytes: undefined,
+                olderDays: undefined,
+              })
+            }
             onOpenSiloStats={() => s.setSiloStatsOpen(true)}
             onOpenTrash={() => s.onSection('trash')}
             onOpenCleanup={() => s.onSection('cleanup')}

@@ -18,7 +18,7 @@ export function buildStorageTrashColumns(): DataTableField<StorageTrashRow>[] {
       flex: true,
       defaultWidth: 230,
       minWidth: 165,
-      maxWidth: 480,
+      maxWidth: 960,
       sortValue: (row) => row.name,
       render: (row) => (
         <div className="flex min-w-0 items-center gap-2">
@@ -58,9 +58,9 @@ export function buildStorageTrashColumns(): DataTableField<StorageTrashRow>[] {
       id: 'source',
       label: strings.columns.whereUsed,
       defaultVisible: true,
-      defaultWidth: 175,
+      defaultWidth: 155,
       minWidth: 120,
-      maxWidth: 260,
+      maxWidth: 210,
       sortValue: (row) => strings.sources[row.source],
       render: (row) => <StorageSourcesCell sources={row.sources} copyCount={row.copyCount} />,
     },
@@ -82,10 +82,9 @@ export function buildStorageTrashColumns(): DataTableField<StorageTrashRow>[] {
       id: 'totalBytes',
       label: strings.columns.size,
       defaultVisible: true,
-      defaultWidth: 96,
-      minWidth: 82,
-      maxWidth: 130,
-      align: 'end',
+      defaultWidth: 88,
+      minWidth: 72,
+      maxWidth: 140,
       sortValue: (row) => row.totalBytes,
       render: (row) => (
         <span className="font-mono text-body-xs font-medium text-foreground tabular-nums">
@@ -97,10 +96,9 @@ export function buildStorageTrashColumns(): DataTableField<StorageTrashRow>[] {
       id: 'daysLeft',
       label: strings.columns.daysLeft,
       defaultVisible: true,
-      defaultWidth: 88,
-      minWidth: 76,
+      defaultWidth: 84,
+      minWidth: 72,
       maxWidth: 120,
-      align: 'end',
       sortValue: (row) => row.daysLeft,
       render: (row) => (
         <span
@@ -118,10 +116,9 @@ export function buildStorageTrashColumns(): DataTableField<StorageTrashRow>[] {
       id: 'deletedAt',
       label: strings.columns.deletedAt,
       defaultVisible: false,
-      defaultWidth: 120,
-      minWidth: 108,
+      defaultWidth: 112,
+      minWidth: 96,
       maxWidth: 160,
-      align: 'end',
       sortValue: (row) => row.deletedAt,
       render: (row) => (
         <span className="font-mono text-label-sm text-muted-foreground tabular-nums">

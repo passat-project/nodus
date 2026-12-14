@@ -217,14 +217,6 @@ export function StorageFilesView({
             placesCount: file.copyCount,
           })
         }
-        onMoveSingleCopyToTrash={(usage) =>
-          setConfirmState({
-            ids: [usage.id],
-            includeAllCopies: false,
-            bytes: 0,
-            placesCount: 1,
-          })
-        }
         onNotifyUser={onNotifyUser}
       />
 
@@ -233,25 +225,14 @@ export function StorageFilesView({
           <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
             <DialogTitle>{strings.dialogs.trashTitle}</DialogTitle>
             <DialogDescription className="text-sm text-muted-foreground">
-              {confirmState.includeAllCopies
-                ? strings.dialogs.trashDesc
-                : strings.dialogs.trashSingleCopyDesc}
+              {strings.dialogs.trashDesc}
             </DialogDescription>
             <div className="rounded-lg bg-muted/40 px-3 py-2 font-mono text-sm text-foreground tabular-nums">
-              {confirmState.includeAllCopies ? (
-                <>
-                  {strings.actions.selectedPrefix}: {confirmState.ids.length}
-                  {confirmState.placesCount > confirmState.ids.length
-                    ? ` (${confirmState.placesCount} ${plural(confirmState.placesCount, strings.badges.placesWord)})`
-                    : ''}{' '}
-                  · {strings.actions.freedEstimate} {formatStorageBytes(confirmState.bytes)}
-                </>
-              ) : (
-                <>
-                  {strings.actions.selectedPrefix}: 1 · {strings.actions.freedEstimate}{' '}
-                  {formatStorageBytes(0)}
-                </>
-              )}
+              {strings.actions.selectedPrefix}: {confirmState.ids.length}
+              {confirmState.placesCount > confirmState.ids.length
+                ? ` (${confirmState.placesCount} ${plural(confirmState.placesCount, strings.badges.placesWord)})`
+                : ''}{' '}
+              · {strings.actions.freedEstimate} {formatStorageBytes(confirmState.bytes)}
             </div>
             <div className="flex items-center justify-end gap-2 pt-2">
               <Button

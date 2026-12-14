@@ -24,7 +24,7 @@ export function storageFileColumns(): DataTableField<StorageFileRow>[] {
       flex: true,
       defaultWidth: 240,
       minWidth: 170,
-      maxWidth: 480,
+      maxWidth: 960,
       sortValue: (row) => row.name,
       render: (row) => (
         <div className="flex min-w-0 items-center gap-2">
@@ -70,9 +70,9 @@ export function storageFileColumns(): DataTableField<StorageFileRow>[] {
       id: 'source',
       label: strings.columns.whereUsed,
       defaultVisible: true,
-      defaultWidth: 190,
-      minWidth: 130,
-      maxWidth: 260,
+      defaultWidth: 155,
+      minWidth: 120,
+      maxWidth: 210,
       sortValue: (row) => strings.sources[row.source],
       render: (row) => <StorageSourcesCell sources={row.sources} copyCount={row.copyCount} />,
     },
@@ -94,10 +94,9 @@ export function storageFileColumns(): DataTableField<StorageFileRow>[] {
       id: 'totalBytes',
       label: strings.columns.size,
       defaultVisible: true,
-      defaultWidth: 96,
-      minWidth: 82,
-      maxWidth: 130,
-      align: 'end',
+      defaultWidth: 88,
+      minWidth: 72,
+      maxWidth: 140,
       sortValue: (row) => row.totalBytes,
       render: (row) => (
         <span className="font-mono text-body-xs font-medium text-foreground tabular-nums">
@@ -109,10 +108,9 @@ export function storageFileColumns(): DataTableField<StorageFileRow>[] {
       id: 'versionCount',
       label: strings.columns.versions,
       defaultVisible: false,
-      defaultWidth: 80,
-      minWidth: 68,
+      defaultWidth: 76,
+      minWidth: 64,
       maxWidth: 110,
-      align: 'end',
       sortValue: (row) => row.versionCount,
       render: (row) => (
         <span className="font-mono text-body-xs text-muted-foreground tabular-nums">
@@ -124,10 +122,9 @@ export function storageFileColumns(): DataTableField<StorageFileRow>[] {
       id: 'createdAt',
       label: strings.columns.createdAt,
       defaultVisible: true,
-      defaultWidth: 120,
-      minWidth: 108,
+      defaultWidth: 112,
+      minWidth: 96,
       maxWidth: 160,
-      align: 'end',
       sortValue: (row) => row.createdAt,
       render: (row) => (
         <span className="font-mono text-label-sm text-muted-foreground tabular-nums">
