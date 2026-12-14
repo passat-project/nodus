@@ -96,8 +96,8 @@ describe('userActive (право ставить «прочитано»)', () => 
   });
 });
 
-describe('ввод и возврат фокуса', () => {
-  it('клик/клавиша/колесо/касание и движение мыши (троттл 1 с) обновляют lastInputAt', () => {
+describe('ввод и пассивный фокус (#770, #1516)', () => {
+  it('клик/клавиша/колесо/касание обновляют lastInputAt, а движение мыши pointermove — нет', () => {
     vi.useFakeTimers();
     resetAttentionForTests({ lastInputAt: 0 });
     startAttentionTracking();
@@ -105,64 +105,25 @@ describe('ввод и возврат фокуса', () => {
     window.dispatchEvent(new Event('pointerdown'));
     expect(getAttention().lastInputAt).toBe(t0);
 
+    // Движение мыши (случайный пронос курсора / вибрация / сдвиг DOM) не будит чтение.
     vi.advanceTimersByTime(500);
+    window.dispatchEvent(new Event('pointermove'));
+    expect(getAttention().lastInputAt).toBe(t0);
+
+    vi.advanceTimersByTime(10);
     const t1 = Date.now();
-    window.dispatchEvent(new Event('pointermove'));
+    window.dispatchEvent(new Event('wheel'));
     expect(getAttention().lastInputAt).toBe(t1);
-    // Второе движение в том же окне троттла — не активность.
-    vi.advanceTimersByTime(200);
-    window.dispatchEvent(new Event('pointermove'));
-    expect(getAttention().lastInputAt).toBe(t1);
-    // Через секунду от первого движения — снова активность.
-    vi.advanceTimersByTime(1_200);
-    window.dispatchEvent(new Event('pointermove'));
-    expect(getAttention().lastInputAt).toBe(t1 + 1_400);
 
     vi.advanceTimersByTime(10);
     const t2 = Date.now();
-    window.dispatchEvent(new Event('wheel'));
-    window.dispatchEvent(new Event('keydown'));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
     expect(getAttention().lastInputAt).toBe(t2);
+
+    vi.advanceTimersByTime(10);
+    const t3 = Date.now();
     window.dispatchEvent(new Event('touchstart'));
-    expect(getAttention().lastInputAt).toBe(t2);
-  });
-
-  it('видимость вкладки: hidden — не внимательно, visible — возврат без «ввода»', () => {
-    startAttentionTracking();
-    const hiddenSpy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
-    document.dispatchEvent(new Event('visibilitychange'));
-    expect(isWindowAttentive()).toBe(false);
-    hiddenSpy.mockReturnValue('visible');
-    document.dispatchEvent(new Event('visibilitychange'));
-    expect(isWindowAttentive()).toBe(true);
-  });
-
-  it('возврат фокуса окна считается активностью (дочитывание при возврате)', () => {
-    resetAttentionForTests({ focused: false, lastInputAt: 0 });
-    startAttentionTracking();
-    expect(isUserActive()).toBe(false);
-    window.dispatchEvent(new Event('focus'));
-    expect(isWindowAttentive()).toBe(true);
-    expect(isUserActive()).toBe(true);
-    window.dispatchEvent(new Event('blur'));
-    expect(getAttention().focused).toBe(false);
-  });
-
-  it('возврат фокуса/видимости оболочки тоже активность, уход — нет (#770)', () => {
-    // WebView2 может сохранять document.hasFocus: shell-focus — единственный
-    // достоверный сигнал возврата в оболочке.
-    resetAttentionForTests({ lastInputAt: 0 });
-    expect(isUserActive()).toBe(false);
-    setShellFocused(false);
-    expect(isUserActive()).toBe(false); // свёрнули — активности не появилось
-    setShellFocused(true);
-    expect(isUserActive()).toBe(true); // вернулись и смотрим — дочитываем
-
-    resetAttentionForTests({ lastInputAt: 0 });
-    setShellVisible(false);
-    expect(isUserActive()).toBe(false);
-    setShellVisible(true);
-    expect(isUserActive()).toBe(true); // вернулись из трея
+    expect(getAttention().lastInputAt).toBe(t3);
   });
 
   it('повторный start не плодит слушателей', () => {
@@ -280,7 +241,7 @@ describe('systemActive (активность всего ПК от десктоп
     expect(isPresenceActive(now)).toBe(true);
   });
 
-  it('systemActive=false (5 мин простоя ПК или Win+L) мгновенно переводит в away и будит подписчика', () => {
+  it('systemActive=false (5 мин простоя ПК или Win+L) переводит в away и сбрасывает userActive (#1316, #1516)', () => {
     resetAttentionForTests({ lastInputAt: Date.now() });
     setSystemActive(true);
     const seen: boolean[] = [];
@@ -292,10 +253,15 @@ describe('systemActive (активность всего ПК от десктоп
 
     setSystemActive(false);
     expect(isPresenceActive()).toBe(false);
+    expect(isUserActive()).toBe(false);
+    expect(getAttention().lastInputAt).toBe(0);
     expect(seen).toEqual([false]);
 
+    // После возврата системной активности (движение мыши на рабочем столе) чтение
+    // в Nodus остаётся выключенным до реального ввода в окне.
     setSystemActive(true);
     expect(isPresenceActive()).toBe(true);
+    expect(isUserActive()).toBe(false);
     expect(seen).toEqual([false, true]);
   });
 
@@ -316,7 +282,7 @@ describe('startAttentionTracking: stop (#1032)', () => {
     const stop = startAttentionTracking();
     stop();
     expect(remove).toHaveBeenCalledWith('focus', expect.any(Function));
-    expect(remove).toHaveBeenCalledWith('pointermove', expect.any(Function));
+    expect(remove).toHaveBeenCalledWith('pointerdown', expect.any(Function));
     remove.mockRestore();
 
     const add = vi.spyOn(window, 'addEventListener');

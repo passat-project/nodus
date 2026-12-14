@@ -1,41 +1,51 @@
-import { useMemo, useRef, useState } from 'react';
-import type { ChatMessage, UserRef } from '@nodus/contracts';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import type { ChatMessage, ConversationListItem, UserRef } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
 import { PersonAvatar } from '../ui/person-avatar.js';
 import { formatTime, shortPersonName } from '../lib/format.js';
 import { useAuthStore } from '../auth-store.js';
-import { useConversations } from './chat-queries.js';
+import { cachedConversation, useConversations } from './chat-queries.js';
+import { isNotesConversation } from './conversations.js';
 import { formatDayLabel } from './message-groups.js';
 import { ReadTicks } from './read-ticks.js';
+import { isSystemLogKind } from './system-log-collapse.js';
 
 /**
- * Pill просмотров СВОЕГО сообщения (#102 раунд 2 → раунд 4, вердикты владельца
- * по рефу Битрикс24): ПРИКРЕПЛЁН К НИЗУ ПУЗЫРЯ СВОЕГО ПОСЛЕДНЕГО СООБЩЕНИЯ —
- * flow-элемент СРАЗУ ПОСЛЕ его строки в ленте (НЕ после последнего сообщения
- * ленты: иначе квитанция висела под чужим пузырём и читалась как «автор в
- * просмотревших своё сообщение», вердикт раунда 4). Визуально — подвал пузыря:
- * зазор сверху ~5px (класс передаёт хост под свой ритм контейнера); прокрутка
- * вверх уводит метку с сообщением; сообщений мало — метка под пузырём, не у
- * низа экрана. Зазор ДО области ввода при прокрученном низе задаёт верхний
- * паддинг формы композера (pt-1.5 формы). Появление — fade (`views-pill`,
- * `@starting-style`, без translate). Имена — «Имя Фамилия» без отчества
- * (`shortPersonName`); подчёркнут только кликабельный «и ещё N».
- * Один компонент для трёх лент: беседа, тред, лента канала.
+ * Pill просмотров СВОЕГО последнего обычного сообщения (#102, #132, #1516):
+ * рендерится последним элементом ленты; автор нижнего несистемного сообщения
+ * ленты в метке не показывается (чтобы квитанция не читалась как «автор
+ * просмотрел своё же сообщение»). Системные логи и «Заметки» исключены.
+ * Один компонент для трёх лент: беседа, тред (только `replies`), лента канала.
  */
 
-/** Своё последнее живое сообщение в окне ленты (последнее по порядку). */
+/** Своё последнее живое несистемное сообщение в окне ленты (#1516). */
 export function lastOwnMessage(
   messages: readonly ChatMessage[],
   meId: string | undefined,
 ): ChatMessage | null {
-  return [...messages].reverse().find((m) => m.author.id === meId && !m.deletedAt) ?? null;
+  return (
+    [...messages]
+      .reverse()
+      .find((m) => m.author.id === meId && !m.deletedAt && !isSystemLogKind(m)) ?? null
+  );
+}
+
+/** Последнее несистемное сообщение в окне ленты (системный лог не перекрывает
+ *  обычного автора нижнего пузыря, #1516). */
+function lastRegularMessage(messages: readonly ChatMessage[]): ChatMessage | undefined {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const item = messages[i]!;
+    if (!isSystemLogKind(item)) return item;
+  }
+  return undefined;
 }
 
 /** Зрители для метки, висящей ПОД последним сообщением ленты (модель
  *  Битрикс24, вердикт раунда 4): автор сообщения, под которым висит метка,
- *  NEVER показывается в её тексте — иначе квитанция своих просмотров
+ *  никогда не показывается в её тексте — иначе квитанция своих просмотров
  *  читается как «автор прочитал своё же сообщение». Если после фильтра
  *  зрителей не осталось — метку не показываем вовсе. */
 export function viewersForFeedTail(
@@ -80,16 +90,6 @@ export function ViewsPopup({
   );
 }
 
-/**
- * Резерв высоты метки (#132, фидбек пилотов → фиксация нижнего зазора): пока
- * квитанции нет (в том числе когда в ленте только чужие сообщения или беседа
- * вне первой страницы списка), невидимый слот ТОЙ ЖЕ геометрии (структура и
- * кегль метки, текст — неразрывный пробел, чтобы держать строку) удерживает
- * постоянный нижний зазор во всех чатах/каналах/тредах. Отправка первого
- * своего сообщения и появление/исчезновение «Просмотрено» не двигают стену
- * ленты, а выступ ховер-кнопки реакций (-bottom-2) полностью укладывается в
- * этот слот и не создаёт фантомный люфт прокрутки на коротких лентах при pb-0.
- */
 /** Единая базовая геометрия видимой и резервной пилюли «Просмотрено»:
  *  компактная высота (`py-0.5 leading-4` при кегле `text-label` 13px ≈ 21px)
  *  плюс `mt-1` (~5px) и `pt-1.5` композера (~7.5px) держат аккуратный зазор
@@ -129,25 +129,31 @@ function ViewsPopupBody({ viewers }: { viewers: UserRef[] }) {
 }
 
 /**
- * Pill просмотров сообщения `message` (своего последнего): рендерить СРАЗУ
- * ПОСЛЕ строки этого сообщения в ленте. `className` — вертикальный ритм под
- * контейнер хоста (зазор сверху = 1.5× нижнего, #132 р.2: у gap-3 хостов
- * -mt-[3px] → 9px сверху против 6px pt-1.5 композера снизу). Последнее своё
- * ВНЕ окна ленты (глубокая история) — хост не рендерит pill вовсе.
+ * Метка просмотров своего последнего сообщения внизу ленты (беседа, канал, тред).
+ * Принимает `conversation` от хоста и падает на кэши списка (`cachedConversation`),
+ * чтобы работать и вне первой страницы списка (чаты задач, писем, проектов, папок, #1516).
  */
 export function ConversationViewsLine({
   conversationId,
+  conversation: conversationProp,
   messages,
   className,
 }: {
   conversationId: string;
+  /** Объект беседы от хоста (при наличии — не зависит от 1-й страницы списка). */
+  conversation?: ConversationListItem | null;
   /** Окно ленты хоста: метка рендерится ПОСЛЕДНИМ элементом ленты. */
   messages: readonly ChatMessage[];
   className?: string;
 }) {
   const me = useAuthStore((s) => s.user);
+  const queryClient = useQueryClient();
   const { data } = useConversations();
-  const conversation = data?.items.find((c) => c.id === conversationId) ?? null;
+  const conversation =
+    conversationProp ??
+    data?.items.find((c) => c.id === conversationId) ??
+    cachedConversation(queryClient, conversationId) ??
+    null;
   const [popupAnchor, setPopupAnchor] = useState<HTMLElement | null>(null);
   /** Чем открыт попап (пачка C, вердикт 29.09): клик по ИМЕНИ — весь список
    *  просмотревших; клик по «ещё N» — ТОЛЬКО остальные (названный текстом
@@ -156,13 +162,33 @@ export function ConversationViewsLine({
   const nameRef = useRef<HTMLButtonElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
 
+  const lastOwn = lastOwnMessage(messages, me?.id);
+  const lastRegular = lastRegularMessage(messages);
+  const viewers =
+    conversation && conversation.type !== 'direct' && lastOwn
+      ? viewersForFeedTail(lastOwn, lastRegular)
+      : [];
+
+  // Сбрасываем открытый попап при смене беседы, исчезновении зрителей или когда
+  // в режиме «ещё N» остался ≤ 1 зритель — иначе попап мог открыться пустым или
+  // на отсоединённом DOM-якоре (#1516).
+  useEffect(() => {
+    setPopupAnchor(null);
+  }, [conversationId]);
+
+  useEffect(() => {
+    if (popupAnchor === null) return;
+    if (viewers.length === 0 || (popupMode === 'rest' && viewers.length <= 1)) {
+      setPopupAnchor(null);
+    }
+  }, [popupAnchor, popupMode, viewers.length]);
+
   // В пустой ленте резерв не нужен; при наличии хотя бы одного сообщения
   // (своего или чужого) всегда держим резерв высоты метки «Просмотрено»,
   // чтобы нижний зазор был постоянным и -bottom-2 пикера реакций не давал люфт.
   if (messages.length === 0) {
     return null;
   }
-  const lastOwn = lastOwnMessage(messages, me?.id);
   if (!conversation || !lastOwn) {
     return <ReservedViewsSlot className={className} />;
   }
@@ -173,9 +199,16 @@ export function ConversationViewsLine({
     setPopupAnchor(mode === 'rest' ? (moreRef.current ?? nameRef.current) : nameRef.current);
   };
 
-  // Direct (и «Заметки»): просмотры = факт собеседника; показываем ВРЕМЯ
-  // первого просмотра, попапа нет (модель Telegram — просто галочки).
+  // Личный чат: показываем время первого просмотра, попапа нет (модель Telegram).
+  // «Заметки» с собой не имеют квитанций, а после чужого ответа собеседника
+  // метка под его пузырём не показывается (#1516).
   if (conversation.type === 'direct') {
+    if (isNotesConversation(conversation, me?.id)) {
+      return <ReservedViewsSlot className={className} />;
+    }
+    if (lastRegular && lastRegular.id !== lastOwn.id) {
+      return <ReservedViewsSlot className={className} />;
+    }
     if (lastOwn.readAt === null) return <ReservedViewsSlot className={className} />;
     const day = formatDayLabel(lastOwn.readAt);
     const humanDay = day.charAt(0).toLowerCase() + day.slice(1);
@@ -196,7 +229,6 @@ export function ConversationViewsLine({
     );
   }
 
-  const viewers = viewersForFeedTail(lastOwn, messages[messages.length - 1]);
   if (viewers.length === 0) return <ReservedViewsSlot className={className} />;
   const first = viewers[0]!;
   const more = viewers.length - 1;

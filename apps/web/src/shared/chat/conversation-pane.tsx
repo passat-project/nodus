@@ -14,7 +14,10 @@ import type { ConversationListItem } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { ApiError } from '../api-client.js';
+import { useUserActive } from '../attention/attention-store.js';
+import { useModalLayerCovered } from '../attention/modal-layers.js';
 import { useAuthStore } from '../auth-store.js';
+import { useSurfaceVisible } from '../lib/surface-visibility.js';
 import { useConversationMessages, useConversations } from './chat-queries.js';
 import { useConversationById, useJoinConversation } from './project-space-queries.js';
 import { ChatComposer } from './chat-composer.js';
@@ -362,14 +365,23 @@ function ConversationFeed({
     pinBottom: !anchoring,
   });
   const windowApi = feedWindow.api;
+  const userActive = useUserActive();
+  const surfaceVisible = useSurfaceVisible();
+  const modalCovered = useModalLayerCovered();
+  // Автоскролл примитива в конец разрешён только при активном внимании,
+  // видимой поверхности и без перекрытия модалкой (#1516): иначе в фоне/на обеде
+  // новые сообщения прокручиваются в низ и читаются разом при возврате.
+  const canAutoFollow = !anchoring && userActive && surfaceVisible && !modalCovered;
   // Квитанции просмотров (#102 р.2): seq самой новой видимой строки ленты —
   // IO по строкам, root=скроллер (механика — use-viewport-read.ts); тот же
   // «видел до» двигает локальный знак для границы непрочитанных (#845).
   // Окно переставилось — строки новые, наблюдение начинается заново.
+  // На фазе якорения (`anchoring`) квитанции выключены, чтобы не прочитать хвост
+  // до прыжка к первому непрочитанному (#1516).
   useFeedViewportRead(conversationId, viewportRef, items, {
     onSeen: markSeen,
     observeKey: `${feedWindow.range.start}:${feedWindow.range.end}`,
-    enabled: !conversation?.readOnly,
+    enabled: !conversation?.readOnly && !anchoring,
   });
   // Место чтения (#1135): пишется, когда ленту не ведёт якорь открытия.
   useFeedPositionMemory({
@@ -405,7 +417,7 @@ function ConversationFeed({
             эффектов всех его детей; восстановление места исполняет проход
             геометрии хозяина окна (`FeedWindowApi.restore`) — ещё позже, тем же
             коммитом до отрисовки, и ставит прокрутку относительно живой строки. */}
-        <MessageScrollerProvider autoScroll={!anchoring}>
+        <MessageScrollerProvider autoScroll={canAutoFollow}>
           {/* Якорь — по знаку, снятому на маунте (та же точка, что у плашки).
               Цель передаётся по РЕШЕНИЮ открытия (open.anchoring), а не по
               живому anchoring: страховочный сброс autoScroll по таймауту не
@@ -475,6 +487,7 @@ function ConversationFeed({
                         резерв высоты плашки держит единый низ во всех лентах. */}
                     <ConversationViewsLine
                       conversationId={conversationId}
+                      conversation={conversation}
                       messages={items}
                       className="mt-1"
                     />

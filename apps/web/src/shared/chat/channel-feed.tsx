@@ -11,7 +11,10 @@ import { MessageGroup } from '@nodus/ui/components/message';
 import { cn } from '@nodus/ui/lib/utils';
 import type { ChatMessage } from '@nodus/contracts';
 
+import { useUserActive } from '../attention/attention-store.js';
+import { useModalLayerCovered } from '../attention/modal-layers.js';
 import { useAuthStore } from '../auth-store.js';
+import { useSurfaceVisible } from '../lib/surface-visibility.js';
 import { useChannelBlocks } from './channel-blocks.js';
 import { ChatComposer } from './chat-composer.js';
 import { useChatAlignment } from './chat-layout.js';
@@ -198,11 +201,16 @@ export function ChannelFeed({
     containerRef: viewportRef,
     feedWindow: windowApi,
   });
+  const userActive = useUserActive();
+  const surfaceVisible = useSurfaceVisible();
+  const modalCovered = useModalLayerCovered();
+  const canAutoFollow = !anchoring && userActive && surfaceVisible && !modalCovered;
   // Квитанции просмотров (#102 р.2): IO по строкам постов, root=viewport
   // примитива (механика — use-viewport-read.ts); окно переставилось — строки
-  // новые, наблюдение начинается заново.
+  // новые, наблюдение начинается заново. Выключается в readOnly и на якорении (#1516).
   useFeedViewportRead(conversationId, viewportRef, roots, {
     observeKey: `${feedWindow.range.start}:${feedWindow.range.end}`,
+    enabled: !conversation?.readOnly && !anchoring,
   });
   // Место чтения (#1135): пишется, когда ленту не ведёт якорь открытия.
   useFeedPositionMemory({
@@ -260,7 +268,7 @@ export function ChannelFeed({
             эффектов всех его детей; восстановление места исполняет проход
             геометрии хозяина окна (`FeedWindowApi.restore`) — ещё позже, тем же
             коммитом до отрисовки (как в conversation-pane). */}
-        <MessageScrollerProvider autoScroll={!anchoring}>
+        <MessageScrollerProvider autoScroll={canAutoFollow}>
           {position ? (
             <FeedPositionAnchor
               position={position}
@@ -310,6 +318,7 @@ export function ChannelFeed({
                         не выравнивается по сторонам даже в «По обе стороны»). */}
                     <ConversationViewsLine
                       conversationId={conversationId}
+                      conversation={conversation}
                       messages={roots}
                       className="mt-1"
                     />

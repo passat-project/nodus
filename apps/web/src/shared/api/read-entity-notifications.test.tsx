@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 
@@ -61,6 +61,12 @@ describe('useReadEntityNotifications', () => {
     resetModalLayersForTests();
   });
 
+  afterEach(() => {
+    cleanup();
+    resetAttentionForTests();
+    resetModalLayersForTests();
+  });
+
   it('открытие письма: гасит попапы оболочки и шлёт read-by-source', async () => {
     vi.mocked(isDesktopShell).mockReturnValue(true);
     mount(LETTER);
@@ -106,13 +112,19 @@ describe('useReadEntityNotifications', () => {
     expect(desktopDismissPopups).toHaveBeenCalledWith(LETTER);
   });
 
-  it('пользователь не активен — ждёт возврата внимания (#770)', async () => {
+  it('пользователь не активен — ждёт возврата внимания и реального ввода (#770, #1516)', async () => {
     resetAttentionForTests({ focused: false, lastInputAt: 0 });
     startAttentionTracking();
     mount(LETTER);
     expect(api).not.toHaveBeenCalled();
+    // Пассивный focus без ввода не гасит уведомления карточки.
     act(() => {
       window.dispatchEvent(new Event('focus'));
+    });
+    expect(api).not.toHaveBeenCalled();
+    // Реальное действие (клик/клавиша/колесо) запускает гашение.
+    act(() => {
+      window.dispatchEvent(new Event('pointerdown'));
     });
     await waitFor(() => {
       expect(api).toHaveBeenCalledTimes(1);

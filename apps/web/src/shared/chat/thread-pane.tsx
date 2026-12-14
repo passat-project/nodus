@@ -9,8 +9,11 @@ import {
   MessageScrollerViewport,
 } from '@nodus/ui/components/message-scroller';
 
+import { useUserActive } from '../attention/attention-store.js';
+import { useModalLayerCovered } from '../attention/modal-layers.js';
 import { useAuthStore } from '../auth-store.js';
-import { useThreadMessages, useThreadStates } from './chat-queries.js';
+import { useSurfaceVisible } from '../lib/surface-visibility.js';
+import { useConversations, useThreadMessages, useThreadStates } from './chat-queries.js';
 import { focusComposerWhenFree } from './composer-focus.js';
 import { useThreadTyping } from './use-thread-typing.js';
 import { useWatchThread } from './conversation-actions.js';
@@ -178,12 +181,19 @@ export const ThreadPane = memo(function ThreadPane({
   );
   const feedWindow = useFeedWindow({ scope, blocks, viewportRef, pinBottom: true });
   const windowApi = feedWindow.api;
-  // Квитанции просмотров (#102 р.2): watermark беседы («увидел где угодно»)
-  // И трэда (threadRootId — гасит точку «есть новые», раунд 3); окно
-  // переставилось — строки новые, наблюдение начинается заново.
-  useFeedViewportRead(conversationId, viewportRef, items, {
+  const { data: conversationsData } = useConversations();
+  const conversation = conversationsData?.items.find((c) => c.id === conversationId) ?? null;
+  const userActive = useUserActive();
+  const surfaceVisible = useSurfaceVisible();
+  const modalCovered = useModalLayerCovered();
+  const canAutoFollow = userActive && surfaceVisible && !modalCovered;
+  // Квитанции просмотров (#102 р.2, #1516): наблюдаем ТОЛЬКО ответы треда
+  // (`replies`), а не корневой пост — иначе просмотр корня в пустом треде
+  // слал бы квитанцию треда с seq ленты; в readOnly квитанции отключены.
+  useFeedViewportRead(conversationId, viewportRef, replies, {
     threadRootId,
     observeKey: `${feedWindow.range.start}:${feedWindow.range.end}`,
+    enabled: !conversation?.readOnly,
   });
 
   const galleryScope = useMemo<ChatGalleryScopeConfig>(
@@ -217,7 +227,7 @@ export const ThreadPane = memo(function ThreadPane({
           className="relative flex min-h-0 flex-1 flex-col"
           onFiles={(files) => addFiles(scope, files)}
         >
-          <MessageScrollerProvider autoScroll>
+          <MessageScrollerProvider autoScroll={canAutoFollow}>
             <ScrollEndResponder scope={scope} viewportRef={viewportRef} feedWindow={windowApi} />
             <JumpResponder
               conversationId={conversationId}
@@ -245,9 +255,12 @@ export const ThreadPane = memo(function ThreadPane({
                       <ChatGalleryScopeContext.Provider value={galleryScope}>
                         <FeedWindowBlocks window={feedWindow} blocks={blocks} />
                       </ChatGalleryScopeContext.Provider>
+                      {/* В тред передаём ТОЛЬКО `replies` (#1516): у корня `readBy`
+                          относится к основной ленте канала и не должен утекать в тред. */}
                       <ConversationViewsLine
                         conversationId={conversationId}
-                        messages={items}
+                        conversation={conversation}
+                        messages={replies}
                         className="mt-1"
                       />
                     </MessageGroup>

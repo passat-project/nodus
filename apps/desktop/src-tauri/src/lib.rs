@@ -175,6 +175,10 @@ pub fn run() {
                     "shell-visibility",
                     &serde_json::json!({ "visible": false }),
                 );
+                // Сразу сбрасываем кэш фокуса оболочки (#1516): при скрытии в трей
+                // ОС может не доставить Focused(false), и тогда при следующем показе
+                // дедупликация оставила бы залипший `shell_focused = Some(true)`.
+                emit_shell_focus(window.app_handle(), false);
                 // Главное окно ушло в трей — попапы мягко возвращаются к низу экрана (#1502).
                 layout::reposition_for_avoid_change(window.app_handle());
             }
@@ -411,6 +415,34 @@ pub fn show_main(app: &AppHandle) {
         app,
         "shell-visibility",
         &serde_json::json!({ "visible": true }),
+    );
+}
+
+/// Безусловная синхронизация видимости и фокуса главного окна при `shell_ready`
+/// (#1516): после старта, F5 или перезагрузки портала в трее/свёрнутом состоянии
+/// веб-стор внимания начинает с оптимистичных флагов, а кэш `shell_focused` мог
+/// уже хранить `Some(false)` и не пропустить повторный переход.
+pub fn sync_shell_attention(app: &AppHandle) {
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    let visible = win.is_visible().unwrap_or(false);
+    let minimized = win.is_minimized().unwrap_or(false);
+    let focused = visible && win.is_focused().unwrap_or(false) && !minimized;
+    {
+        let state = app.state::<ShellState>();
+        let mut inner = state.inner.lock().expect("shell state");
+        inner.shell_focused = Some(focused);
+    }
+    bridge::push_to_portal(
+        app,
+        "shell-visibility",
+        &serde_json::json!({ "visible": visible }),
+    );
+    bridge::push_to_portal(
+        app,
+        "shell-focus",
+        &serde_json::json!({ "focused": focused }),
     );
 }
 

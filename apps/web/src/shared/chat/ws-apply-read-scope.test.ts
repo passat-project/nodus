@@ -12,6 +12,11 @@ import {
 import { chatKeys } from './chat-keys.js';
 import { useAuthStore } from '../auth-store.js';
 import { applyReadEvent } from './ws-apply.js';
+import {
+  mergeStaleConversationPage,
+  patchConversationReadAt,
+  pruneRemovedReader,
+} from './ws-apply-conversations.js';
 
 const CONV = 'conv-1';
 const ROOT = 'root-1';
@@ -135,5 +140,110 @@ describe('applyReadEvent: область квитанции (#1026)', () => {
     const [post, reply] = items(client);
     expect(post?.readBy.map((r) => r.id)).toEqual([READER]);
     expect(reply?.readBy).toEqual([]);
+  });
+
+  it('temp-сообщения (seq=0), системные логи и правки после readAt не получают чужое прочтение (#1516)', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    seed(client, [
+      msg({ id: 'temp', seq: 0 }),
+      msg({ id: 'sys', kind: 'system', seq: 2 }),
+      msg({ id: 'edited-later', seq: 3, editedAt: '2026-09-27T10:05:00Z' }),
+      msg({ id: 'normal', seq: 4, editedAt: '2026-09-27T09:55:00Z' }),
+    ]);
+
+    const applied = applyReadEvent(client, {
+      conversationId: CONV,
+      userId: READER,
+      upToSeq: 10,
+      readAt: '2026-09-27T10:00:00Z',
+    });
+
+    expect(applied).toBe(true);
+    const list = items(client);
+    expect(list.find((m) => m.id === 'temp')?.readBy).toEqual([]);
+    expect(list.find((m) => m.id === 'sys')?.readBy).toEqual([]);
+    expect(list.find((m) => m.id === 'edited-later')?.readBy).toEqual([]);
+    expect(list.find((m) => m.id === 'normal')?.readBy.map((r) => r.id)).toEqual([READER]);
+  });
+
+  it('чужое прочтение чужих сообщений при найденном читателе возвращает true без лишнего рефетча (#1516)', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    seed(client, [
+      msg({ id: 'theirs', author: { id: 'u3', displayName: 'Другой', avatarUrl: null }, seq: 2 }),
+    ]);
+
+    const applied = applyReadEvent(client, {
+      conversationId: CONV,
+      userId: READER,
+      upToSeq: 2,
+      readAt: '2026-09-27T10:00:00Z',
+    });
+    expect(applied).toBe(true);
+  });
+
+  it('patchConversationReadAt и mergeStaleConversationPage уважают editedAt и удаление участника (#1516)', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const edited = msg({
+      id: 'm-edited',
+      seq: 5,
+      editedAt: '2026-09-27T10:05:00Z',
+      readAt: null,
+    });
+    client.setQueryData(chatKeys.conversations(), {
+      items: [{ ...conversation(), lastMessage: edited, membersCount: 3 }],
+      nextCursor: null,
+    });
+    // Задержанное событие с readAt < editedAt не должно ставить readAt.
+    patchConversationReadAt(
+      client,
+      { conversationId: CONV, upToSeq: 5, readAt: '2026-09-27T10:00:00Z' },
+      ME,
+    );
+    const afterStale = client.getQueryData<{ items: ConversationListItem[] }>(
+      chatKeys.conversations(),
+    );
+    expect(afterStale?.items[0]?.lastMessage?.readAt).toBeNull();
+
+    // После удаления единственного прочитавшего (membersCount уменьшился) серверный null не перетирается.
+    client.setQueryData(chatKeys.conversations(), {
+      items: [
+        {
+          ...conversation(),
+          membersCount: 3,
+          lastMessage: msg({ id: 'm-read', seq: 6, readAt: '2026-09-27T10:06:00Z' }),
+        },
+      ],
+      nextCursor: null,
+    });
+    const merged = mergeStaleConversationPage(client, chatKeys.conversations(), {
+      items: [
+        {
+          ...conversation(),
+          membersCount: 2,
+          lastMessage: msg({ id: 'm-read', seq: 6, readAt: null }),
+        },
+      ],
+      nextCursor: null,
+    });
+    expect(merged.items[0]?.lastMessage?.readAt).toBeNull();
+  });
+
+  it('pruneRemovedReader локально убирает исключённого участника из readBy и сбрасывает readAt (#1516)', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    seed(client, [
+      msg({ id: 'm1', seq: 1, readBy: [READER_REF], readAt: '2026-09-27T10:00:00Z' }),
+      msg({
+        id: 'm2',
+        seq: 2,
+        readBy: [READER_REF, { id: 'u3', displayName: 'Другой', avatarUrl: null }],
+        readAt: '2026-09-27T10:00:00Z',
+      }),
+    ]);
+    pruneRemovedReader(client, CONV, READER);
+    const list = items(client);
+    expect(list[0]?.readBy).toEqual([]);
+    expect(list[0]?.readAt).toBeNull();
+    expect(list[1]?.readBy.map((r) => r.id)).toEqual(['u3']);
+    expect(list[1]?.readAt).toBe('2026-09-27T10:00:00Z');
   });
 });

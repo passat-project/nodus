@@ -3,6 +3,7 @@ import type { ChatMessage } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { shortPersonName } from '../lib/format.js';
 import { useLongPress } from '../lib/use-long-press.js';
 import { useIsTouchOrMobile } from '../lib/use-mobile.js';
 import { AdaptiveSheet } from '../ui/adaptive-sheet.js';
@@ -184,7 +185,7 @@ export function MobileMessageSheet({
                     className="size-6 shrink-0"
                   />
                   <span className="min-w-0 flex-1 truncate text-xs text-foreground">
-                    {viewer.displayName}
+                    {shortPersonName(viewer.displayName)}
                   </span>
                 </div>
               ))}

@@ -26,7 +26,12 @@ import {
   type PopupReplyEvent,
   type ShellUpdateState,
 } from '@nodus/contracts';
-import { setShellFocused, setShellVisible, setSystemActive } from '../attention/attention-store.js';
+import {
+  markUserInteraction,
+  setShellFocused,
+  setShellVisible,
+  setSystemActive,
+} from '../attention/attention-store.js';
 
 import {
   notifyDownloadFinished,
@@ -265,26 +270,39 @@ export function bindDesktopShellEvents(handlers: {
     onDesktopEvent(
       DESKTOP_BRIDGE_EVENTS.openConversation,
       openConversationEventSchema,
-      handlers.onOpenConversation,
+      (payload) => {
+        markUserInteraction();
+        handlers.onOpenConversation(payload);
+      },
     ),
     // Клик по попапу «Поступило письмо» (#618) — карточка письма.
-    onDesktopEvent(DESKTOP_BRIDGE_EVENTS.openLetter, openLetterEventSchema, handlers.onOpenLetter),
+    onDesktopEvent(DESKTOP_BRIDGE_EVENTS.openLetter, openLetterEventSchema, (payload) => {
+      markUserInteraction();
+      handlers.onOpenLetter(payload);
+    }),
     // Клик по попапу задачи или проекта (#1416) — карточка сущности.
     ...(handlers.onOpenTask
-      ? [onDesktopEvent(DESKTOP_BRIDGE_EVENTS.openTask, openTaskEventSchema, handlers.onOpenTask)]
+      ? [
+          onDesktopEvent(DESKTOP_BRIDGE_EVENTS.openTask, openTaskEventSchema, (payload) => {
+            markUserInteraction();
+            handlers.onOpenTask?.(payload);
+          }),
+        ]
       : []),
     ...(handlers.onOpenProject
       ? [
-          onDesktopEvent(
-            DESKTOP_BRIDGE_EVENTS.openProject,
-            openProjectEventSchema,
-            handlers.onOpenProject,
-          ),
+          onDesktopEvent(DESKTOP_BRIDGE_EVENTS.openProject, openProjectEventSchema, (payload) => {
+            markUserInteraction();
+            handlers.onOpenProject?.(payload);
+          }),
         ]
       : []),
     // Ссылка на портал из другой программы (#1126): адрес уже свернут
     // оболочкой с origin портала и пришел маршрутом — ведёт роутер.
-    onDesktopEvent(DESKTOP_BRIDGE_EVENTS.openUrl, openUrlEventSchema, handlers.onOpenUrl),
+    onDesktopEvent(DESKTOP_BRIDGE_EVENTS.openUrl, openUrlEventSchema, (payload) => {
+      markUserInteraction();
+      handlers.onOpenUrl(payload);
+    }),
     // Скрытие в трей: WebView2 может не трогать document.hidden — сигнал
     // оболочки переключает портал в «фон» для гейтов уведомлений.
     onDesktopEvent(DESKTOP_BRIDGE_EVENTS.shellVisibility, shellVisibilityEventSchema, (payload) =>
@@ -296,10 +314,11 @@ export function bindDesktopShellEvents(handlers: {
     onDesktopEvent(DESKTOP_BRIDGE_EVENTS.shellFocus, shellFocusEventSchema, (payload) =>
       setShellFocused(payload.focused),
     ),
-    // Системная активность всего ПК и блокировка экрана (#1316): переводит
-    // статус присутствия на уровень ОС, не затрагивая «прочитано» и попапы.
+    // Системная активность всего ПК и блокировка экрана (#1316, #1516):
+    // `active` управляет статусом присутствия и запрещает чтение в простое,
+    // `locked` (Win+L / отключение RDP) дополнительно гасит внимание окна.
     onDesktopEvent(DESKTOP_BRIDGE_EVENTS.systemActivity, systemActivityEventSchema, (payload) =>
-      setSystemActive(payload.active),
+      setSystemActive(payload.active, payload.locked ?? false),
     ),
     // Старт, прогресс и завершение загрузки (#1038, #1358): валидные события
     // уходят всем подписчикам единой панели «Загрузки» без отдельного Tauri-окна.

@@ -1,23 +1,46 @@
+import { useSyncExternalStore } from 'react';
+
 /**
- * Единый источник «внимание пользователя» (#770, ADR-0038): один ответ на вопрос
- * «человек действительно смотрит?» для квитанций прочтения, попапов и догона ленты.
+ * Единый источник «внимание пользователя» (#770, #1516, ADR-0038): один ответ
+ * на вопрос «человек действительно смотрит и взаимодействует?» для квитанций
+ * прочтения, автоскролла, попапов и статуса присутствия.
  *
- * Три уровня (внешняя сверка — Telegram/Element/Cinny/TalkJS, #770):
- *  - `windowAttentive` = вкладка видима + окно и оболочка в фокусе (не свёрнута, не трей);
- *  - `userActive` = `windowAttentive` + ввод в окне за 30 с — право ставить «прочитано»;
- *  - `presenceActive` = в оболочке (#1316) — системная активность всего ПК (`systemActive`,
- *    5 мин простоя ОС / мгновенный away при `Win+L`); в браузере и старых оболочках
- *    (`systemActive === null`, #772) — приложение видимо + ввод за 5 мин.
+ * Три уровня:
+ *  - `windowAttentive` = сессия не заблокирована (`!systemLocked`) + вкладка
+ *    видима + окно и оболочка в фокусе (не свёрнута, не трей);
+ *  - `userActive` = `windowAttentive` + ПК не в простое (`systemActive !== false`)
+ *    + осмысленный ввод в окне (клик, колесо, клавиша, касание — БЕЗ движения
+ *    мыши `pointermove`, БЕЗ кнопок управления окном и БЕЗ клавиш-модификаторов)
+ *    за последние 30 с — единственное право ставить «прочитано»;
+ *  - `presenceActive` = в оболочке (#1316) — системная активность всего ПК
+ *    (`systemActive`, 5 мин простоя ОС / мгновенный away при `Win+L`);
+ *    в браузере и старых оболочках (`systemActive === null`, #772) — приложение
+ *    видимо + ввод за 5 мин.
  *
- * Возврат фокуса считается активностью; стор без React, слушатели passive.
+ * Пассивное получение фокуса окна (закрытие чужого окна поверх Nodus, клик по
+ * крестику неактивного окна, возврат фокуса после попапа) НЕ считается вводом:
+ * чтение запускается только после реального действия пользователя (#1516).
  */
 
-/** Окно «пользователь действует»: ввод не старше 30 с. */
+/** Окно «пользователь действует»: осмысленный ввод не старше 30 с. */
 export const USER_ACTIVE_WINDOW_MS = 30_000;
 /** Окно присутствия («отошёл»): ввод не старше 5 мин (#772). */
 export const PRESENCE_ACTIVE_WINDOW_MS = 5 * 60_000;
-/** Троттл `pointermove`: движение мыши не чаще раза в секунду. */
-export const POINTER_MOVE_THROTTLE_MS = 1_000;
+
+/** Элементы рамки безрамочного окна, клик по которым НЕ означает чтение чата (#1516). */
+const SHELL_WINDOW_CONTROL_SELECTOR = '[data-shell-window-control], [data-shell-drag-zone]';
+
+/** Одиночные модификаторы и служебные клавиши, не считающиеся чтением (#1516). */
+const IGNORED_KEYS = new Set([
+  'Alt',
+  'AltGraph',
+  'CapsLock',
+  'Control',
+  'Meta',
+  'NumLock',
+  'ScrollLock',
+  'Shift',
+]);
 
 export interface AttentionSnapshot {
   /** Вкладка видима (`document.visibilityState`). */
@@ -28,10 +51,12 @@ export interface AttentionSnapshot {
   shellVisible: boolean;
   /** Оболочка не свёрнута и главное окно в фокусе (shell-focus). */
   shellFocused: boolean;
-  /** Момент последнего замеченного ввода (ms, Date.now). */
+  /** Момент последнего осмысленного ввода (ms, Date.now; 0 — ввода ещё не было). */
   lastInputAt: number;
   /** Активность всего ПК от оболочки (`null` в браузере и старых оболочках, #1316). */
   systemActive: boolean | null;
+  /** Сессия ОС заблокирована (`Win+L`) или RDP отключён (#1516). */
+  systemLocked: boolean;
 }
 
 export interface AttentionFlags {
@@ -46,6 +71,10 @@ const listeners = new Set<Listener>();
 let started = false;
 let expiryTimer: ReturnType<typeof setTimeout> | null = null;
 let lastNotified: AttentionFlags;
+/** Флаг тестового сброса: в jsdom `document.hasFocus()` возвращает false, поэтому
+ *  после `resetAttentionForTests()` автосинхронизация DOM отключена, если не
+ *  передано явно `syncFromDom: true`. В продакшене всегда `false`. */
+let testResetActive = false;
 
 function initialSnapshot(): AttentionSnapshot {
   if (typeof document === 'undefined') {
@@ -56,19 +85,19 @@ function initialSnapshot(): AttentionSnapshot {
       shellFocused: true,
       lastInputAt: 0,
       systemActive: null,
+      systemLocked: false,
     };
   }
-  const focused = document.hasFocus();
   return {
     visible: document.visibilityState !== 'hidden',
-    focused,
+    focused: document.hasFocus(),
     shellVisible: true,
     shellFocused: true,
-    // Открытие/возврат в приложение — действие пользователя: окно, которое
-    // уже в фокусе в момент старта, считаем активностью (иначе первые 30 с
-    // не читались бы вообще).
-    lastInputAt: focused ? Date.now() : 0,
+    // На холодном старте / автозапуске / перезагрузке в трее ждём первого
+    // реального действия пользователя — иначе окно в фоне читало бы 30 с (#1516).
+    lastInputAt: 0,
     systemActive: null,
+    systemLocked: false,
   };
 }
 
@@ -82,26 +111,44 @@ export function getAttention(): AttentionSnapshot {
 /** Производные флаги на момент `now` (Date.now по умолчанию). */
 export function attentionFlags(now: number = Date.now()): AttentionFlags {
   const windowAttentive =
-    state.visible && state.focused && state.shellVisible && state.shellFocused;
+    !state.systemLocked &&
+    state.visible &&
+    state.focused &&
+    state.shellVisible &&
+    state.shellFocused;
   const activeFor = now - state.lastInputAt;
+  const notSystemAway = state.systemActive !== false;
   return {
     windowAttentive,
-    userActive: windowAttentive && activeFor <= USER_ACTIVE_WINDOW_MS,
+    userActive:
+      windowAttentive &&
+      notSystemAway &&
+      state.lastInputAt > 0 &&
+      activeFor <= USER_ACTIVE_WINDOW_MS,
     presenceActive:
       state.systemActive !== null
         ? state.systemActive
-        : state.visible && state.shellVisible && activeFor <= PRESENCE_ACTIVE_WINDOW_MS,
+        : !state.systemLocked &&
+          state.visible &&
+          state.shellVisible &&
+          state.lastInputAt > 0 &&
+          activeFor <= PRESENCE_ACTIVE_WINDOW_MS,
   };
 }
 
-/** Окно на виду: вкладка, фокус окна и оболочки, не трей. */
+/** Окно на виду: сессия открыта, вкладка видима, фокус окна и оболочки, не трей. */
 export function isWindowAttentive(now: number = Date.now()): boolean {
   return attentionFlags(now).windowAttentive;
 }
 
-/** Право ставить «прочитано»: окно на виду + ввод за последние 30 с. */
+/** Право ставить «прочитано»: окно на виду + не «Отошёл» + ввод за последние 30 с. */
 export function isUserActive(now: number = Date.now()): boolean {
   return attentionFlags(now).userActive;
+}
+
+/** React-подписка на `userActive` (для реактивного гейта `autoScroll` лент, #1516). */
+export function useUserActive(): boolean {
+  return useSyncExternalStore(subscribeAttention, isUserActive, () => false);
 }
 
 /** Присутствие («отошёл» — #772, #1316): в оболочке — активность ПК, иначе видимо + ввод за 5 мин. */
@@ -129,12 +176,13 @@ function scheduleExpiry(): void {
     clearTimeout(expiryTimer);
     expiryTimer = null;
   }
+  if (state.lastInputAt <= 0 || state.systemLocked) return;
   const now = Date.now();
   const windowAttentive =
     state.visible && state.focused && state.shellVisible && state.shellFocused;
   const presenceVisible = state.systemActive === null && state.visible && state.shellVisible;
   let nextDelay: number | null = null;
-  if (windowAttentive) {
+  if (windowAttentive && state.systemActive !== false) {
     const remainingUser = state.lastInputAt + USER_ACTIVE_WINDOW_MS - now;
     if (remainingUser >= 0) {
       nextDelay = remainingUser + 1;
@@ -176,44 +224,74 @@ function commit(patch: Partial<AttentionSnapshot>, activity = false): void {
   refresh();
 }
 
-/** Видимость/фокус оболочки — от моста (в браузере остаются true).
- *
- *  Возврат из трея/возврат фокуса = пользователь вернулся и смотрит (#770,
- *  ADR-0038): это активность. В оболочке `shell-focus` — единственный
- *  достоверный сигнал возврата (WebView2 может сохранять `document.hasFocus`),
- *  без него видимое не дочитывалось бы до первого движения мыши. */
+/** Видимость оболочки (скрытие/возврат из трея): сама по себе вводом не считается (#1516). */
 export function setShellVisible(visible: boolean): void {
   if (state.shellVisible === visible) return;
-  commit({ shellVisible: visible }, visible);
+  commit({ shellVisible: visible }, false);
 }
 
-/** Фокус/свёрнутость главного окна оболочки (событие shell-focus). */
+/** Фокус/свёрнутость главного окна оболочки (событие shell-focus): пассивная смена фокуса вводом не считается (#1516). */
 export function setShellFocused(focused: boolean): void {
   if (state.shellFocused === focused) return;
-  commit({ shellFocused: focused }, focused);
+  commit({ shellFocused: focused }, false);
 }
 
 /**
- * Системная активность ПК от десктоп-оболочки (#1316): при `boolean` управляет
- * `presenceActive` независимо от видимости окна и НЕ трогает `lastInputAt`/чтение;
- * `null` возвращает браузерный/фолбэк-режим.
+ * Системная активность ПК и блокировка экрана от десктоп-оболочки (#1316, #1516):
+ * - `active: boolean` управляет `presenceActive` и при `false` (5 мин простоя)
+ *   обнуляет `lastInputAt`, запрещая `userActive` до реального ввода в окне;
+ * - `locked: true` (`Win+L` / отключение RDP) дополнительно гасит `windowAttentive`
+ *   и сбрасывает `lastInputAt`, чтобы отключённая RDP-сессия не читала сообщения;
+ * - `active: null` возвращает браузерный/фолбэк-режим.
  */
-export function setSystemActive(active: boolean | null): void {
-  if (state.systemActive === active) return;
-  commit({ systemActive: active }, false);
+export function setSystemActive(active: boolean | null, locked = false): void {
+  const nextLocked = active === null ? false : locked;
+  if (state.systemActive === active && state.systemLocked === nextLocked) return;
+  const resetInput = nextLocked || active === false;
+  commit(
+    {
+      systemActive: active,
+      systemLocked: nextLocked,
+      ...(resetInput ? { lastInputAt: 0 } : {}),
+    },
+    false,
+  );
 }
 
-function noteInput(): void {
+/**
+ * Явная фиксация осознанного действия пользователя из доверенного канала
+ * (например, клик по десктопному попапу уведомления или deep link, #1516).
+ */
+export function markUserInteraction(): void {
   commit({}, true);
 }
 
-let lastPointerMoveAt = 0;
+/** Проверяет, является ли DOM-событие осмысленным взаимодействием с контентом (#1516). */
+function isMeaningfulInput(event?: Event): boolean {
+  if (!event) return true;
+  // Клики по кнопкам рамки окна (свернуть, развернуть, закрыть на крестик) и
+  // drag-зоне управляют окном, а не читают чат.
+  if (
+    (event.type === 'pointerdown' || event.type === 'touchstart') &&
+    event.target instanceof Element &&
+    event.target.closest(SHELL_WINDOW_CONTROL_SELECTOR) !== null
+  ) {
+    return false;
+  }
+  // Одиночные модификаторы и системные комбинации (`Alt+Tab`, `Win+L`, `Win+D`,
+  // `Alt+F4`) не должны пробуждать чтение чата в момент ухода из окна.
+  if (event.type === 'keydown' && 'key' in event) {
+    const keyEvent = event as KeyboardEvent;
+    if (IGNORED_KEYS.has(keyEvent.key) || keyEvent.altKey || keyEvent.metaKey) {
+      return false;
+    }
+  }
+  return true;
+}
 
-function onPointerMove(): void {
-  const now = Date.now();
-  if (now - lastPointerMoveAt < POINTER_MOVE_THROTTLE_MS) return;
-  lastPointerMoveAt = now;
-  noteInput();
+function noteInput(event?: Event): void {
+  if (!isMeaningfulInput(event)) return;
+  commit({}, true);
 }
 
 function onVisibilityChange(): void {
@@ -221,8 +299,9 @@ function onVisibilityChange(): void {
 }
 
 function onFocus(): void {
-  // Возврат фокуса = активность: «вернулся и смотрю» дочитывает видимое.
-  commit({ focused: true }, true);
+  // Пассивное получение фокуса (например, закрытие чужого окна поверх Nodus
+  // или клик по крестику неактивного окна) не считается активностью чтения (#1516).
+  commit({ focused: true }, false);
 }
 
 function onBlur(): void {
@@ -233,25 +312,39 @@ let installed: (() => void) | null = null;
 
 /**
  * Начать слежение за вводом/видимостью (идемпотентно; зовётся хостом
- * приложения при монтировании). Слушатели passive — ничего не отменяют.
+ * приложения при монтировании). Синхронизирует `visible`/`focused` с текущим
+ * DOM на случай смены фокуса до монтирования или перелогина (#1516).
  */
-export function startAttentionTracking(): () => void {
+export function startAttentionTracking(options?: { syncFromDom?: boolean }): () => void {
   if (started || typeof document === 'undefined') return () => {};
   started = true;
-  lastPointerMoveAt = 0;
+  // Подхватываем фактическое состояние вкладки/фокуса, которое могло измениться
+  // между импортом бандла и монтированием AppShell (или при перелогине, #1516).
+  const shouldSync = options?.syncFromDom ?? !testResetActive;
+  if (shouldSync) {
+    commit(
+      {
+        visible: document.visibilityState !== 'hidden',
+        focused: document.hasFocus(),
+      },
+      false,
+    );
+  }
   document.addEventListener('visibilitychange', onVisibilityChange);
   window.addEventListener('focus', onFocus);
   window.addEventListener('blur', onBlur);
-  const options: AddEventListenerOptions = { passive: true };
+  const listenerOptions: AddEventListenerOptions = { passive: true };
+  // Только осмысленный ввод: клик, клавиша, прокрутка колёсиком, касание (#1516).
+  // `pointermove` намеренно исключён (как в `apps/desktop/src-tauri/src/activity.rs`):
+  // случайный пронос курсора, вибрация мыши и синтетический pointermove WebView2
+  // при сдвиге вёрстки не должны будить чтение сообщений.
   const inputEvents = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const;
-  for (const type of inputEvents) window.addEventListener(type, noteInput, options);
-  window.addEventListener('pointermove', onPointerMove, options);
+  for (const type of inputEvents) window.addEventListener(type, noteInput, listenerOptions);
   installed = () => {
     document.removeEventListener('visibilitychange', onVisibilityChange);
     window.removeEventListener('focus', onFocus);
     window.removeEventListener('blur', onBlur);
     for (const type of inputEvents) window.removeEventListener(type, noteInput);
-    window.removeEventListener('pointermove', onPointerMove);
   };
   // Хост (AppShell) снимает слежение при размонтировании; повторный start
   // после stop снова навешивает слушатели (#1032).
@@ -278,7 +371,7 @@ export function resetAttentionForTests(overrides: Partial<AttentionSnapshot> = {
     expiryTimer = null;
   }
   listeners.clear();
-  lastPointerMoveAt = 0;
+  testResetActive = true;
   state = {
     visible: true,
     focused: true,
@@ -286,6 +379,7 @@ export function resetAttentionForTests(overrides: Partial<AttentionSnapshot> = {
     shellFocused: true,
     lastInputAt: Date.now(),
     systemActive: null,
+    systemLocked: false,
     ...overrides,
   };
   lastNotified = attentionFlags();

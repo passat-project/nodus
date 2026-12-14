@@ -116,6 +116,22 @@ export class ConversationMembersRepository {
       DELETE FROM conversation_drafts
       WHERE conversation_id = ${conversationId}::uuid AND user_id = ${userId}::uuid
     `);
+    // Чистим квитанции и подписки тредов беседы, чтобы исключённый участник не
+    // оставался в «Просмотрено» ответов и не воскресал при повторном возвращении (#1516).
+    await client.$executeRaw(Prisma.sql`
+      DELETE FROM thread_reads
+      WHERE user_id = ${userId}::uuid
+        AND thread_root_id IN (
+          SELECT id FROM messages WHERE conversation_id = ${conversationId}::uuid
+        )
+    `);
+    await client.$executeRaw(Prisma.sql`
+      DELETE FROM thread_participants
+      WHERE user_id = ${userId}::uuid
+        AND thread_root_id IN (
+          SELECT id FROM messages WHERE conversation_id = ${conversationId}::uuid
+        )
+    `);
     return true;
   }
 

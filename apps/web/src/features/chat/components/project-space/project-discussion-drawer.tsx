@@ -11,6 +11,7 @@ import {
   threadWidth,
 } from '../../../../shared/chat/channel-layout.js';
 import { hasOpenPopperLayer } from '../../../../shared/lib/overlay-layers.js';
+import { SurfaceVisibilityProvider } from '../../../../shared/lib/surface-visibility.js';
 import {
   DRAWER_WIDTH_TRANSITION,
   usePresenceValue,
@@ -101,7 +102,10 @@ export function ProjectDiscussionSplit({
     <div ref={containerRef} className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
       <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col', drillOpen && 'hidden')}>
         {header}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
+        {/* При узком экране drillOpen прячет левую ленту через display:none — гасим её видимость (#1516). */}
+        <SurfaceVisibilityProvider visible={!drillOpen}>
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
+        </SurfaceVisibilityProvider>
       </div>
 
       {drillOpen && activeCard ? (
@@ -144,17 +148,19 @@ export function ProjectDiscussionSplit({
         )}
       >
         {measured && shownCard ? (
-          <div
-            style={{ width: dragging ? '100%' : effW }}
-            className="flex h-full shrink-0 flex-col"
-          >
-            <ProjectDiscussionBody
-              projectId={projectId}
-              card={shownCard}
-              drill={false}
-              onClose={onClose}
-            />
-          </div>
+          <SurfaceVisibilityProvider visible={side}>
+            <div
+              style={{ width: dragging ? '100%' : effW }}
+              className="flex h-full shrink-0 flex-col"
+            >
+              <ProjectDiscussionBody
+                projectId={projectId}
+                card={shownCard}
+                drill={false}
+                onClose={onClose}
+              />
+            </div>
+          </SurfaceVisibilityProvider>
         ) : null}
       </div>
     </div>

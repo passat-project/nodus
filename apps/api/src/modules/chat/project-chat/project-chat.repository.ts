@@ -195,6 +195,20 @@ export class ProjectChatRepository {
       DELETE FROM conversation_drafts
       WHERE conversation_id = ${conversationId}::uuid AND user_id = ANY(${userIds}::uuid[])
     `);
+    await tx.$executeRaw(Prisma.sql`
+      DELETE FROM thread_reads
+      WHERE user_id = ANY(${userIds}::uuid[])
+        AND thread_root_id IN (
+          SELECT id FROM messages WHERE conversation_id = ${conversationId}::uuid
+        )
+    `);
+    await tx.$executeRaw(Prisma.sql`
+      DELETE FROM thread_participants
+      WHERE user_id = ANY(${userIds}::uuid[])
+        AND thread_root_id IN (
+          SELECT id FROM messages WHERE conversation_id = ${conversationId}::uuid
+        )
+    `);
   }
 
   async lock(tx: TransactionClient, conversationId: string): Promise<void> {

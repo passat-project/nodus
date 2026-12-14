@@ -13,6 +13,7 @@ const TX = 'tx-handle';
 describe('MessagesService.readConversation: область квитанции (#1026)', () => {
   const repo = {
     findByIdInConversation: vi.fn(),
+    findMaxThreadSeq: vi.fn(),
     advanceReadCursor: vi.fn(),
   };
   const conversations = {
@@ -32,8 +33,9 @@ describe('MessagesService.readConversation: область квитанции (#
     conversations.findMembership.mockResolvedValue({ userId: ME, role: 'member' });
     conversations.findLastSeq.mockResolvedValue(10n);
     repo.findByIdInConversation.mockResolvedValue({ id: ROOT, threadRootId: null });
+    repo.findMaxThreadSeq.mockResolvedValue(10n);
     repo.advanceReadCursor.mockResolvedValue({ advanced: true, lastReadAt: null });
-    threadReads.advance.mockResolvedValue(true);
+    threadReads.advance.mockResolvedValue({ advanced: true, lastReadAt: null });
     service = new MessagesService(
       repo as never,
       repo as never, // запись
@@ -85,7 +87,10 @@ describe('MessagesService.readConversation: область квитанции (#
 
     await service.readConversation(ME, CONV, 9, ROOT);
 
-    expect(repo.advanceReadCursor).toHaveBeenCalledWith(CONV, ME, 9n, TX, { feed: false });
+    expect(repo.advanceReadCursor).toHaveBeenCalledWith(CONV, ME, 9n, TX, {
+      feed: false,
+      threadRootId: ROOT,
+    });
     expect(threadReads.advance).toHaveBeenCalledWith(ROOT, ME, 9n, TX);
     expect(eventBus.emit).toHaveBeenCalledWith(
       TX,
@@ -104,15 +109,11 @@ describe('MessagesService.readConversation: область квитанции (#
     );
   });
 
-  it('двинулся только watermark треда → событие всё равно уходит (курсор беседы стоял)', async () => {
+  it('двинулся только watermark треда → событие всё равно уходит с БД-временем треда (#1026, #1516)', async () => {
+    const threadReadAt = new Date('2026-09-25T12:00:00Z');
     repo.advanceReadCursor.mockResolvedValue({ advanced: false, lastReadAt: null });
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-09-25T12:00:00Z'));
-    try {
-      await service.readConversation(ME, CONV, 9, ROOT);
-    } finally {
-      vi.useRealTimers();
-    }
+    threadReads.advance.mockResolvedValue({ advanced: true, lastReadAt: threadReadAt });
+    await service.readConversation(ME, CONV, 9, ROOT);
 
     expect(eventBus.emit).toHaveBeenCalledWith(
       TX,
@@ -122,7 +123,7 @@ describe('MessagesService.readConversation: область квитанции (#
         userId: ME,
         upToSeq: 9,
         threadRootId: ROOT,
-        readAt: '2026-09-25T12:00:00.000Z',
+        readAt: threadReadAt.toISOString(),
         unreadCount: 0,
         unread: { urgent: 0, important: 0, normal: 0, quiet: 0 },
         lastSeq: 10,
@@ -133,10 +134,33 @@ describe('MessagesService.readConversation: область квитанции (#
 
   it('тред не двинулся и беседа тоже → БЕЗ события', async () => {
     repo.advanceReadCursor.mockResolvedValue({ advanced: false, lastReadAt: null });
-    threadReads.advance.mockResolvedValue(false);
+    threadReads.advance.mockResolvedValue({ advanced: false, lastReadAt: null });
 
     await service.readConversation(ME, CONV, 9, ROOT);
 
+    expect(eventBus.emit).not.toHaveBeenCalled();
+  });
+
+  it('квитанция треда клампится к MAX(seq) ответов треда; пустой тред/беседа не пишут курсор (#1516)', async () => {
+    repo.findMaxThreadSeq.mockResolvedValue(6n);
+    const readAt = new Date('2026-09-25T12:30:00Z');
+    threadReads.advance.mockResolvedValue({ advanced: true, lastReadAt: readAt });
+
+    const res = await service.readConversation(ME, CONV, 9, ROOT);
+    expect(res.upToSeq).toBe(6);
+    expect(threadReads.advance).toHaveBeenCalledWith(ROOT, ME, 6n, TX);
+
+    // Пустой тред (0 ответов) → не двигаем курсоры и не эмитим событие.
+    vi.clearAllMocks();
+    conversations.findMembership.mockResolvedValue({ userId: ME, role: 'member' });
+    conversations.findLastSeq.mockResolvedValue(10n);
+    repo.findByIdInConversation.mockResolvedValue({ id: ROOT, threadRootId: null });
+    repo.findMaxThreadSeq.mockResolvedValue(0n);
+
+    const emptyRes = await service.readConversation(ME, CONV, 9, ROOT);
+    expect(emptyRes.upToSeq).toBe(0);
+    expect(repo.advanceReadCursor).not.toHaveBeenCalled();
+    expect(threadReads.advance).not.toHaveBeenCalled();
     expect(eventBus.emit).not.toHaveBeenCalled();
   });
 

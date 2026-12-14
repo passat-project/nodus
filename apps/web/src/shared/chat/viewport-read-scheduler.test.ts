@@ -72,38 +72,66 @@ describe('createReadReceiptScheduler', () => {
     expect(sends).toEqual([7]);
   });
 
-  it('внимание ушло между observe и таймером — квитанция ждёт возврата', () => {
+  it('внимание ушло между observe и таймером — невыдержанный pending сбрасывается, не утекает на возврат (#1516)', () => {
     const attentive = { value: true };
     const { scheduler, sends } = makeSuite(() => attentive.value);
     scheduler.observe(6);
     attentive.value = false;
     vi.advanceTimersByTime(500);
-    expect(sends).toEqual([]); // не отправили в фон
+    expect(sends).toEqual([]); // не отправили в фон и сбросили pending
     attentive.value = true;
-    scheduler.observe(6); // возврат внимания — тот же seq достаточно
-    vi.advanceTimersByTime(500);
+    // Новое наблюдение при активном внимании запускает полноценную 500 мс выдержку.
+    scheduler.observe(6);
+    vi.advanceTimersByTime(499);
+    expect(sends).toEqual([]);
+    vi.advanceTimersByTime(1);
     expect(sends).toEqual([6]);
   });
 
-  it('flush на уходе: накопленное при внимании уходит немедленно', () => {
+  it('cancelPending при потере внимания (сворачивание/крестик/blur/idle) сбрасывает pending БЕЗ отправки (#1516)', () => {
     const attentive = { value: true };
     const { scheduler, sends } = makeSuite(() => attentive.value);
-    scheduler.observe(8); // увидели при внимании
-    attentive.value = false; // ушли из окна/в трей
-    scheduler.flush(); // flush НЕ упирается в guard внимания — это видели
+    scheduler.observe(8);
+    vi.advanceTimersByTime(50); // промелькнуло перед кликом на крестик
+    attentive.value = false;
+    scheduler.cancelPending();
+    vi.advanceTimersByTime(2000);
+    expect(sends).toEqual([]);
+  });
+
+  it('flush при смене беседы отправляет только при активном внимании и выдержке >= minFlushDwellMs (#1516)', () => {
+    const attentive = { value: true };
+    const { scheduler, sends } = makeSuite(() => attentive.value);
+    // Слишком быстро (50 мс < 250 мс) — мисклик отбрасывается.
+    scheduler.observe(4);
+    vi.advanceTimersByTime(50);
+    scheduler.flush();
+    expect(sends).toEqual([]);
+
+    // Посмотрел 300 мс и осознанно сменил беседу (внимание активно) — отправляется.
+    scheduler.observe(8);
+    vi.advanceTimersByTime(300);
+    scheduler.flush();
+    expect(sends).toEqual([8]);
+
+    // Потерял внимание до flush — не отправляется даже после выдержки.
+    scheduler.observe(9);
+    vi.advanceTimersByTime(300);
+    attentive.value = false;
+    scheduler.flush();
     expect(sends).toEqual([8]);
   });
 
-  it('обновление «назад» при заблокированном таймере перевзводит квитанцию', () => {
+  it('наблюдение меньшего seq после сброса pending по потере внимания перевзводит таймер при возврате', () => {
     const attentive = { value: true };
     const { scheduler, sends } = makeSuite(() => attentive.value);
     scheduler.observe(5);
     attentive.value = false;
-    vi.advanceTimersByTime(500); // fire заблокирован, pending=5
+    vi.advanceTimersByTime(500); // fire сбросил невыдержанный pending=5
     attentive.value = true;
-    scheduler.observe(4); // назад при pending=5 — перевзвод таймера
+    scheduler.observe(4);
     vi.advanceTimersByTime(500);
-    expect(sends).toEqual([5]);
+    expect(sends).toEqual([4]);
   });
 
   it('dispose: накопленное сбрасывается без отправки', () => {

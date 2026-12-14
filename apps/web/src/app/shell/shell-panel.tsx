@@ -112,6 +112,7 @@ export function ShellPanel() {
           <DownloadsPopoverButton />
           <button
             type="button"
+            data-shell-window-control
             aria-label={ui.desktop.panelWindowMinimize}
             title={ui.desktop.panelWindowMinimize}
             className={WINDOW_BUTTON_CLASS}
@@ -122,6 +123,7 @@ export function ShellPanel() {
           <MaximizeButton />
           <button
             type="button"
+            data-shell-window-control
             aria-label={ui.desktop.panelWindowClose}
             title={ui.desktop.panelWindowClose}
             className={WINDOW_CLOSE_CLASS}
@@ -258,6 +260,7 @@ function MaximizeButton() {
     <button
       type="button"
       id="portal-window-maximize"
+      data-shell-window-control
       aria-label={label}
       title={label}
       className={WINDOW_BUTTON_CLASS}
