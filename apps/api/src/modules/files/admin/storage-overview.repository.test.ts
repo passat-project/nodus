@@ -73,7 +73,7 @@ describe('StorageOverviewRepository (#1238)', () => {
     expect(directOnly.items[0]!.directBytes).toBe(4000);
   });
 
-  it('readUserTotals и sumBytesByFileIds корректно приводят bigint-агрегаты к числам', async () => {
+  it('readUserTotals и sumReclaimableBytesByFileIds корректно приводят bigint-агрегаты к числам', async () => {
     const { repo, prisma } = makeRepo();
     vi.mocked(prisma.$queryRaw).mockResolvedValueOnce([{ totalBytes: 9000n, directBytes: 3000n }]);
     expect(await repo.readUserTotals(RAW_USERS[0]!.ownerId)).toEqual({
@@ -81,8 +81,13 @@ describe('StorageOverviewRepository (#1238)', () => {
       directBytes: 3000,
     });
 
-    expect(await repo.sumBytesByFileIds([])).toEqual({ count: 0, bytes: 0 });
-    vi.mocked(prisma.$queryRaw).mockResolvedValueOnce([{ cnt: 2n, bytes: 4096n }]);
-    expect(await repo.sumBytesByFileIds(['f1', 'f1', 'f2'])).toEqual({ count: 2, bytes: 4096 });
+    expect(await repo.sumReclaimableBytesByFileIds([])).toEqual({ count: 0, bytes: 0 });
+    vi.mocked(prisma.$queryRaw).mockResolvedValueOnce([
+      { cnt: 2n, casBytes: 3000n, legacyBytes: 1096n },
+    ]);
+    expect(await repo.sumReclaimableBytesByFileIds(['f1', 'f1', 'f2'])).toEqual({
+      count: 2,
+      bytes: 4096,
+    });
   });
 });

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   ErrorCode,
@@ -7,7 +7,9 @@ import {
   storageTrashResponseSchema,
 } from '@nodus/contracts';
 
+import { FILE_STORAGE } from '../../src/core/ports/file-storage.port.js';
 import { StorageUsageRegistry } from '../../src/core/ports/storage-usage.registry.js';
+import type { FileStorageProvider } from '../../src/modules/files/file-storage.provider.js';
 import { FilesTrashPurgeSweeper } from '../../src/modules/files/storage/files-trash-purge.sweeper.js';
 import { setupChatFixture, type ChatTestFixture, type ChatUser } from './chat-fixtures.js';
 import {
@@ -52,15 +54,18 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.STORAGE_ACCESS_KEY)(
           });
           await fx.prisma.letter.deleteMany({ where: { id: { in: createdLetterIds } } });
         }
-        if (createdFileIds.length > 0) {
-          await fx.prisma.fileObject.deleteMany({ where: { id: { in: createdFileIds } } });
-        }
+        const storage = fx.app.get<FileStorageProvider>(FILE_STORAGE);
+        const ownerFiles = await fx.prisma.fileObject.findMany({
+          where: { ownerId: { in: [alice.id, bob.id] } },
+          select: { id: true },
+        });
+        const allIds = [...new Set([...createdFileIds, ...ownerFiles.map((f) => f.id)])];
         await fx.prisma.messageAttachment.deleteMany({
           where: { ownerId: { in: [alice.id, bob.id] } },
         });
-        await fx.prisma.fileObject.deleteMany({
-          where: { ownerId: { in: [alice.id, bob.id] } },
-        });
+        if (allIds.length > 0) {
+          await storage.remove(allIds).catch(() => undefined);
+        }
       } finally {
         await fx.cleanup();
       }
@@ -254,6 +259,85 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.STORAGE_ACCESS_KEY)(
       await fx.app.get(FilesTrashPurgeSweeper).sweepOnce(30);
       expect(await fx.prisma.fileObject.findUnique({ where: { id: oldId } })).toBeNull();
       expect(await fx.prisma.fileObject.findUnique({ where: { id: freshId } })).not.toBeNull();
+    }, 60_000);
+
+    it('CAS-дедупликация: 0 оракула конфиденциальных писем в sharedCopiesCount/duplicatesOnly и честная экономия в overview (#1504)', async () => {
+      // Два файла на одном физическом CAS-блобе: открытый чат + конфиденциальное письмо.
+      const sharedBytes = Buffer.from(`cas-oracle-${fx.runId}-${'x'.repeat(2048)}`);
+      const sha = createHash('sha256').update(sharedBytes).digest('hex');
+      const openName = `Открытый_чертёж_${fx.runId}.pdf`;
+      const openAttId = await uploadChatAttachment(
+        fx,
+        alice,
+        openName,
+        sharedBytes,
+        createdFileIds,
+      );
+      const openAtt = await fx.prisma.messageAttachment.findUnique({
+        where: { id: openAttId },
+        select: { fileId: true },
+      });
+      const openFileId = openAtt!.fileId;
+      const openFile = await fx.prisma.fileObject.findUnique({ where: { id: openFileId } });
+      expect(openFile?.blobId).toBeTruthy();
+
+      // Прикрепляем к конфиденциальному письму второй FileObject с тем же blobId.
+      const { confFileId } = await seedTestLettersWithFiles(
+        fx,
+        bob.id,
+        createdFileIds,
+        createdLetterIds,
+      );
+      await fx.prisma.fileObject.update({
+        where: { id: confFileId },
+        data: { key: openFile!.key, blobId: openFile!.blobId, size: openFile!.size },
+      });
+      await fx.api(adminWithConf, 'POST', '/admin/storage/reindex');
+
+      // Админ БЕЗ права correspondence.view_confidential НЕ должен видеть дубль из секретного письма!
+      const noConfList = storageFilesResponseSchema.parse(
+        await (
+          await fx.api(adminNoConf, 'GET', `/admin/storage/files?q=${encodeURIComponent(openName)}`)
+        ).json(),
+      );
+      expect(noConfList.items).toHaveLength(1);
+      expect(noConfList.items[0]?.sharedCopiesCount).toBe(1);
+      expect(noConfList.items[0]?.isDuplicateCandidate).toBe(false);
+      expect(JSON.stringify(noConfList)).not.toContain(sha);
+
+      const noConfDups = storageFilesResponseSchema.parse(
+        await (
+          await fx.api(
+            adminNoConf,
+            'GET',
+            `/admin/storage/files?duplicatesOnly=true&q=${encodeURIComponent(openName)}`,
+          )
+        ).json(),
+      );
+      expect(noConfDups.items).toHaveLength(0);
+
+      // Админ С правом correspondence.view_confidential видит оба файла и sharedCopiesCount === 2.
+      const withConfList = storageFilesResponseSchema.parse(
+        await (
+          await fx.api(
+            adminWithConf,
+            'GET',
+            `/admin/storage/files?duplicatesOnly=true&q=${encodeURIComponent(openName)}`,
+          )
+        ).json(),
+      );
+      expect(withConfList.items).toHaveLength(1);
+      expect(withConfList.items[0]?.sharedCopiesCount).toBe(2);
+      expect(withConfList.items[0]?.isDuplicateCandidate).toBe(true);
+
+      // Overview честно показывает экономию места (`logicalBytes > totalBytes` и `savedBytes > 0`).
+      const ovRes = await fx.api(adminWithConf, 'GET', '/admin/storage/overview');
+      expect(ovRes.status).toBe(200);
+      const ov = storageOverviewResponseSchema.parse(await ovRes.json());
+      expect(ov.silo.uniqueBlobsCount).toBeGreaterThanOrEqual(1);
+      expect(ov.silo.logicalBytes).toBeGreaterThan(ov.silo.totalBytes);
+      expect(ov.silo.savedBytes).toBeGreaterThanOrEqual(sharedBytes.length);
+      expect(ov.silo.savedPercent).toBeGreaterThan(0);
     }, 60_000);
   },
 );

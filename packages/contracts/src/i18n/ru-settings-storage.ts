@@ -44,6 +44,9 @@ export const portalStorageStrings = {
     siloTitle: 'Файлы SILO',
     siloVersions: 'версии',
     siloDerivatives: 'превью и копии',
+    siloSaved: 'сэкономлено',
+    siloLogical: 'без дедупликации',
+    siloPhysical: 'на диске',
     dbTitle: 'База данных',
     dbBreakdownHint: 'Подробная разбивка в разделе «Уборка»',
     trashTitle: 'Корзина и уборка',
@@ -128,6 +131,8 @@ export const portalStorageStrings = {
     officialLocked: 'Официальный документ',
     officialLockedHint: 'Файлы зарегистрированных писем защищены от удаления',
     duplicateCandidate: 'Возможный дубль',
+    sharedFile: 'Общий файл',
+    sharedFileHint: 'Хранится в одном экземпляре на диске',
     daysLeftSuffix: 'дн.',
   },
   actions: {
@@ -139,6 +144,7 @@ export const portalStorageStrings = {
     notifyUser: 'Уведомить сотрудника',
     fileDetails: 'Сведения о файле',
     freedEstimate: 'освободится',
+    freedUpTo: 'до',
     selectedPrefix: 'Выбрано',
     runCleanup: 'Очистить',
     scanSilo: 'Проверить хранилище',
@@ -184,6 +190,10 @@ export const portalStorageStrings = {
     detailsTitle: 'Сведения о файле',
     detailsPrivacyNote:
       'Просмотр и скачивание содержимого отключены для защиты приватности личной переписки.',
+    sharedDedupNote:
+      'Если файл используется в других чатах, задачах или письмах, место на диске освободится только после удаления последней копии.',
+    detailsStorageLabel: 'На диске',
+    detailsSharedValue: '1 общая копия',
   },
   empty: {
     files: 'Файлов по выбранным фильтрам нет',

@@ -5,7 +5,7 @@ import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@nodus/ui/components/dialog';
 import { Textarea } from '@nodus/ui/components/textarea';
 
-import { formatDateTimeShort, formatStorageBytes } from '../../../shared/lib/format.js';
+import { formatDateTimeShort, formatStorageBytes, plural } from '../../../shared/lib/format.js';
 
 const strings = ui.portalSettings.storage;
 
@@ -121,6 +121,15 @@ export function StorageFileDetailsDialog({
             </span>
             <span className="text-muted-foreground">{strings.columns.versions}</span>
             <span className="font-mono text-foreground tabular-nums">{file.versionCount}</span>
+            {file.sharedCopiesCount > 1 ? (
+              <>
+                <span className="text-muted-foreground">{strings.dialogs.detailsStorageLabel}</span>
+                <span className="font-mono text-foreground tabular-nums">
+                  {strings.dialogs.detailsSharedValue} ({file.sharedCopiesCount}{' '}
+                  {plural(file.sharedCopiesCount, strings.kpi.filesWord)})
+                </span>
+              </>
+            ) : null}
             <span className="text-muted-foreground">{strings.columns.createdAt}</span>
             <span className="font-mono text-foreground tabular-nums">
               {formatDateTimeShort(file.createdAt)}

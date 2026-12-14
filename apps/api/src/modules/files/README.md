@@ -269,8 +269,47 @@ csv/tsv) намеренно НЕ конвертятся (спека: PDF-про�
 его же читает DTO-маппер чата для `pdfUrl`). Отдача — `GET /files/:id/
 derivative/pdf` по подписи (ресурс `${id}:deriv:pdf`, выдаётся в DTO без
 похода в БД; неготовая — 404). PNG-иконка первой страницы отложена: стек не
-даёт (Gotenberg конвертит только в PDF). Уборка: `findForRemoval` сносит
-производные и дериваты вместе с оригиналом (без сирот, #156).
+даёт (Gotenberg конвертит только в PDF). Уборка: `FilesTrashRepository.collectAndDeleteInTx`
+сносит производные и дериваты вместе с оригиналом и переводит осиротевшие CAS-блобы
+в `deleting` без сирот (#156, #1504).
+
+## Контентная дедупликация CAS (`file_blobs`, ADR-0068, #1504)
+
+Все загрузки через `FILE_STORAGE.save`, сохранения ONLYOFFICE и PDF-производные
+идут через `ContentBlobService` + `FileBlobsRepository`:
+
+- **Поколенческие ключи:** `files/blobs/<aa>/<bb>/<sha256>-<blobId>` (в SILO —
+  `Content-Type: application/octet-stream`, клиентский MIME отдаётся из БД) и
+  временный `files/staging/<uploadId>`. Уникальный `<blobId>` исключает гонку
+  между `DeleteObject` старого поколения и новой загрузкой того же `sha256`.
+- **Двухуровневая загрузка (`storeStream`):** `<= 4 MiB` (в рамках глобального
+  бюджета `64 MiB` на процесс) — однопроходный буфер + SHA-256 (дубль = `0` S3 IO);
+  `> 4 MiB` (включая multipart `> 64 MiB`) или при исчерпании RAM-бюджета —
+  потоковый `MinioStorageDriver.putWithHash` в `files/staging/<uploadId>` →
+  при дубле привязка без `CopyObject`, иначе серверный `CopyObject` и гарантированное
+  удаление staging в `finally`.
+- **Порядок блокировок и удаление:** строго `file_objects (ORDER BY id) → file_blobs (ORDER BY id)`.
+  После удаления строк вызывается `markOrphanedBlobsDeletingInTx` (`NOT EXISTS` по
+  3 таблицам → `state = 'deleting'`), затем после `COMMIT` — сброс `metaCache` и
+  fail-soft `finalizeDeletingBlobs` (`driver.remove` → `DELETE FROM file_blobs WHERE id = ANY(...) AND state = 'deleting'`).
+  Ночной `FilesTrashPurgeSweeper` дочищает зависшие `deleting` (> 5 мин) и `files/staging/*` (> 2 ч).
+- **Контракт для внешнего мигратора Bitrix24 (`#682`, `D:\NodusMigration\import-to-prod.mjs`):**
+  1. Посчитать `sha256` (нижний регистр, 64 hex) и `size` файла из кэша коллектора.
+  2. `SELECT id, storage_key FROM file_blobs WHERE bucket = $bucket AND sha256 = $sha256 AND state = 'active' LIMIT 1`.
+     Если строка найдена — **пропустить заливку в SILO** и сразу создать `file_objects` + `file_versions` с `blob_id = id`, `key = storage_key`.
+  3. Если не найдена — сгенерировать `newId = randomUUID()`, залить объект в SILO по ключу
+     `files/blobs/${sha256.slice(0,2)}/${sha256.slice(2,4)}/${sha256}-${newId}` (`Content-Type: application/octet-stream`),
+     выполнить:
+     ```sql
+     INSERT INTO file_blobs (id, bucket, sha256, storage_key, size, state, created_at, updated_at)
+     VALUES ($newId, $bucket, $sha256, $storageKey, $size, 'active', NOW(), NOW())
+     ON CONFLICT (bucket, sha256) WHERE state = 'active' DO NOTHING
+     RETURNING id, storage_key;
+     ```
+     Если `RETURNING` пуст (параллельный воркер успел вставить раньше) — перечитать `id, storage_key`
+     победителя из `file_blobs WHERE bucket = $bucket AND sha256 = $sha256 AND state = 'active'`
+     и **удалить свой лишний объект** `...-${newId}` из SILO (чтобы не копить сирот).
+  4. Вставить `file_objects` и `file_versions (v1)` с `blob_id` и `key = storage_key` победителя.
 
 ## События и аудит
 

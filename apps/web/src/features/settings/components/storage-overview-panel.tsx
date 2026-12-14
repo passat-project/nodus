@@ -91,7 +91,7 @@ export function StorageOverviewPanel({
 
   if (!data) return null;
 
-  const reclaimableBytes = data.silo.trashBytes + data.silo.unusedBytes;
+  const reclaimableBytes = data.silo.reclaimableTrashBytes + data.silo.unusedBytes;
 
   if (collapsed) {
     return <StorageOverviewCollapsedBar data={data} onOpenTrash={onOpenTrash} />;
@@ -173,12 +173,24 @@ export function StorageOverviewPanel({
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-xs text-muted-foreground tabular-nums">
-            <span className="whitespace-nowrap">
-              {strings.kpi.siloVersions}: {formatStorageBytes(data.silo.versionsBytes)}
-            </span>
-            <span className="whitespace-nowrap">
-              {strings.kpi.siloDerivatives}: {formatStorageBytes(data.silo.derivativesBytes)}
-            </span>
+            {data.silo.savedBytes > 0 ? (
+              <span
+                className="whitespace-nowrap font-medium text-success"
+                title={`${strings.kpi.siloLogical}: ${formatStorageBytes(data.silo.logicalBytes)} · ${strings.kpi.siloVersions}: ${formatStorageBytes(data.silo.versionsBytes)} · ${strings.kpi.siloDerivatives}: ${formatStorageBytes(data.silo.derivativesBytes)}`}
+              >
+                {strings.kpi.siloSaved} {formatStorageBytes(data.silo.savedBytes)} (
+                {data.silo.savedPercent}%)
+              </span>
+            ) : (
+              <>
+                <span className="whitespace-nowrap">
+                  {strings.kpi.siloVersions}: {formatStorageBytes(data.silo.versionsBytes)}
+                </span>
+                <span className="whitespace-nowrap">
+                  {strings.kpi.siloDerivatives}: {formatStorageBytes(data.silo.derivativesBytes)}
+                </span>
+              </>
+            )}
           </div>
         </div>
 
@@ -235,8 +247,15 @@ export function StorageOverviewPanel({
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-xs text-muted-foreground tabular-nums">
-            <span className="whitespace-nowrap">
-              {strings.kpi.trashLabel}: {formatStorageBytes(data.silo.trashBytes)}
+            <span
+              className="whitespace-nowrap"
+              title={
+                data.silo.trashBytes > data.silo.reclaimableTrashBytes
+                  ? `${strings.kpi.siloLogical}: ${formatStorageBytes(data.silo.trashBytes)}`
+                  : undefined
+              }
+            >
+              {strings.kpi.trashLabel}: {formatStorageBytes(data.silo.reclaimableTrashBytes)}
             </span>
             <span className="whitespace-nowrap">
               {strings.kpi.unusedLabel}: {formatStorageBytes(data.silo.unusedBytes)}

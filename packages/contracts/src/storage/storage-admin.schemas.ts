@@ -85,17 +85,27 @@ export const storageDiskStatsSchema = z.object({
 });
 export type StorageDiskStats = z.infer<typeof storageDiskStatsSchema>;
 
-/** Метрики объектного файлового хранилища (SILO). */
+/** Метрики объектного файлового хранилища (SILO, #1238 + CAS #1504). */
 export const storageSiloStatsSchema = z.object({
-  /** Общий объём всех учтённых объектов (активные + версии + производные + корзина). */
+  /** Реальный физический объём на диске SILO (уникальные активные CAS-блобы + legacy-объекты). */
   totalBytes: z.number().int().nonnegative(),
-  /** Текущие версии живых пользовательских файлов. */
+  /** Логический объём всех ссылок без учёта дедупликации (активные + версии + производные + корзина). */
+  logicalBytes: z.number().int().nonnegative(),
+  /** Объём места, сэкономленный на диске благодаря контентной дедупликации (`logicalBytes - totalBytes`). */
+  savedBytes: z.number().int().nonnegative(),
+  /** Доля экономии от логического объёма (0..100%). */
+  savedPercent: z.number().min(0).max(100),
+  /** Количество уникальных физических CAS-блобов (`file_blobs`, state='active'). */
+  uniqueBlobsCount: z.number().int().nonnegative(),
+  /** Реальный физический объём корзины, который освободится при её очистке (без общих с активными файлами). */
+  reclaimableTrashBytes: z.number().int().nonnegative(),
+  /** Текущие версии живых пользовательских файлов (логический вес). */
   activeBytes: z.number().int().nonnegative(),
   /** Исторические промежуточные версии ONLYOFFICE (version < текущей). */
   versionsBytes: z.number().int().nonnegative(),
   /** Служебные производные (PDF-копии Gotenberg + WebP-превью). */
   derivativesBytes: z.number().int().nonnegative(),
-  /** Объём файлов в 30-дневной корзине (оригиналы + версии + дериваты). */
+  /** Логический объём файлов в 30-дневной корзине (оригиналы + версии + дериваты). */
   trashBytes: z.number().int().nonnegative(),
   /** Объём неиспользуемых файлов и кандидатов безопасной уборки. */
   unusedBytes: z.number().int().nonnegative(),
@@ -251,8 +261,10 @@ export const storageFileRowSchema = z.object({
   createdAt: z.iso.datetime(),
   /** Заблокирован от удаления (официальный документ зарегистрированного письма). */
   locked: z.boolean(),
-  /** Кандидат на дубликат (совпадают размер > 1 МБ и имя/тип в другом файле). */
+  /** Дубликат по содержимому (CAS) или кандидат по имени/размеру (для legacy). */
   isDuplicateCandidate: z.boolean(),
+  /** Сколько видимых активных файлов разделяют тот же физический CAS-блоб (1 — уникальный/legacy). */
+  sharedCopiesCount: z.number().int().min(1),
 });
 export type StorageFileRow = z.infer<typeof storageFileRowSchema>;
 

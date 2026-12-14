@@ -24,7 +24,7 @@ export function StorageOverviewCollapsedBar({
   data: StorageOverviewResponse;
   onOpenTrash: () => void;
 }) {
-  const reclaimableBytes = data.silo.trashBytes + data.silo.unusedBytes;
+  const reclaimableBytes = data.silo.reclaimableTrashBytes + data.silo.unusedBytes;
 
   return (
     <div className="shrink-0 px-6 pb-3">
@@ -57,6 +57,14 @@ export function StorageOverviewCollapsedBar({
           <strong className="font-medium text-foreground">
             {formatStorageBytes(data.silo.totalBytes)}
           </strong>
+          {data.silo.savedBytes > 0 ? (
+            <span
+              className="ml-1.5 text-success"
+              title={`${strings.kpi.siloSaved} ${formatStorageBytes(data.silo.savedBytes)} (${data.silo.savedPercent}%)`}
+            >
+              (−{formatStorageBytes(data.silo.savedBytes)})
+            </span>
+          ) : null}
         </span>
         <span className="whitespace-nowrap font-mono text-xs text-muted-foreground tabular-nums">
           {strings.kpi.dbTitle}:{' '}

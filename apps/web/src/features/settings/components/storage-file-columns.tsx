@@ -42,7 +42,15 @@ export function storageFileColumns(): DataTableField<StorageFileRow>[] {
                   <span>{strings.badges.officialLocked}</span>
                 </span>
               ) : null}
-              {row.isDuplicateCandidate ? (
+              {row.sharedCopiesCount > 1 ? (
+                <span
+                  title={`${strings.badges.sharedFileHint} (${row.sharedCopiesCount})`}
+                  className="inline-flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-label-xs text-muted-foreground tabular-nums"
+                >
+                  <Copy className="size-3" strokeWidth={1.75} aria-hidden />
+                  <span>×{row.sharedCopiesCount}</span>
+                </span>
+              ) : row.isDuplicateCandidate ? (
                 <span
                   title={strings.badges.duplicateCandidate}
                   className="inline-flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-label-xs text-muted-foreground"

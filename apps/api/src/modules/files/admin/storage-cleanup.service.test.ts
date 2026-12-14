@@ -15,7 +15,7 @@ const ACTOR = { id: '00000000-0000-4000-8000-000000000001' } as AuthUser;
 /** Собирает StorageCleanupService с моками зависимостей для модульных тестов (#1238). */
 function makeService() {
   const overviewRepo = {
-    sumBytesByFileIds: vi.fn().mockResolvedValue({ count: 2, bytes: 1024 }),
+    sumReclaimableBytesByFileIds: vi.fn().mockResolvedValue({ count: 2, bytes: 1024 }),
   } as unknown as StorageOverviewRepository;
   const versionsPrune = {
     summarizeOldVersions: vi.fn().mockResolvedValue({ count: 3, bytes: 4096 }),

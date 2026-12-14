@@ -152,7 +152,8 @@ export function StorageFilesView({
         onClear={selection.clear}
       >
         <span className="px-2 font-mono text-label-sm text-muted-foreground tabular-nums">
-          {strings.actions.freedEstimate} {formatStorageBytes(selectedBytes)}
+          {strings.actions.freedEstimate} {strings.actions.freedUpTo}{' '}
+          {formatStorageBytes(selectedBytes)}
         </span>
         <button
           type="button"
@@ -179,7 +180,8 @@ export function StorageFilesView({
             </DialogDescription>
             <div className="rounded-lg bg-muted/40 px-3 py-2 font-mono text-sm text-foreground tabular-nums">
               {strings.actions.selectedPrefix}: {confirmIds.length} ·{' '}
-              {strings.actions.freedEstimate} {formatStorageBytes(confirmBytes)}
+              {strings.actions.freedEstimate} {strings.actions.freedUpTo}{' '}
+              {formatStorageBytes(confirmBytes)}
             </div>
             <div className="flex items-center justify-end gap-2 pt-2">
               <Button

@@ -40,8 +40,8 @@ export class StorageCleanupService {
       this.s3Orphans.getLastScanSummary(),
     ]);
     const [unclaimedAndExports, staleAvatarsAndPreviews] = await Promise.all([
-      this.overviewRepo.sumBytesByFileIds(candidates.unclaimedAndExports),
-      this.overviewRepo.sumBytesByFileIds(candidates.staleAvatarsAndPreviews),
+      this.overviewRepo.sumReclaimableBytesByFileIds(candidates.unclaimedAndExports),
+      this.overviewRepo.sumReclaimableBytesByFileIds(candidates.staleAvatarsAndPreviews),
     ]);
     return {
       oldVersions,

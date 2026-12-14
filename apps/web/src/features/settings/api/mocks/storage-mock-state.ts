@@ -16,7 +16,11 @@ import {
   MOCK_DATABASE_STATS,
   MOCK_MONTHLY_GROWTH,
 } from './storage-mock-aux.js';
-import { createInitialMockFiles, MOCK_OWNERS } from './storage-mock-data.js';
+import {
+  createInitialMockFiles,
+  MOCK_FILE_SHARED_GROUPS,
+  MOCK_OWNERS,
+} from './storage-mock-data.js';
 
 const DISK_TOTAL_BYTES = 512 * 1024 * 1024 * 1024;
 const DISK_SYSTEM_OVERHEAD_BYTES = 48 * 1024 * 1024 * 1024;
@@ -106,7 +110,45 @@ export function buildMockOverview(): StorageOverviewResponse {
     cleanup.unclaimedAndExports.bytes +
     cleanup.staleAvatarsAndPreviews.bytes +
     (cleanup.s3Orphans?.orphanBytes ?? 0);
-  const siloTotal = activeBytes + versionsBytes + derivativesBytes + trashBytes;
+  const logicalBytes = activeBytes + versionsBytes + derivativesBytes + trashBytes;
+  // Физический объём SILO учитывает каждый общий CAS-блоб ровно один раз (#1504).
+  const seenGroups = new Set<string>();
+  let physicalActiveOriginals = 0;
+  let uniqueBlobsCount = 0;
+  for (const f of files) {
+    const group = MOCK_FILE_SHARED_GROUPS.get(f.id);
+    if (group) {
+      if (!seenGroups.has(group)) {
+        seenGroups.add(group);
+        physicalActiveOriginals += f.size;
+        uniqueBlobsCount += 1;
+      }
+    } else {
+      physicalActiveOriginals += f.size;
+      uniqueBlobsCount += 1;
+    }
+  }
+  const activeGroups = new Set(seenGroups);
+  let reclaimableTrashBytes = 0;
+  const seenTrashGroups = new Set<string>();
+  for (const t of trash) {
+    const group = MOCK_FILE_SHARED_GROUPS.get(t.id);
+    if (group) {
+      if (!activeGroups.has(group) && !seenTrashGroups.has(group)) {
+        seenTrashGroups.add(group);
+        reclaimableTrashBytes += t.totalBytes;
+        uniqueBlobsCount += 1;
+      }
+    } else {
+      reclaimableTrashBytes += t.totalBytes;
+      uniqueBlobsCount += 1;
+    }
+  }
+  const siloTotal =
+    physicalActiveOriginals + versionsBytes + derivativesBytes + reclaimableTrashBytes;
+  const savedBytes = Math.max(0, logicalBytes - siloTotal);
+  const savedPercent =
+    logicalBytes > 0 ? Number(((savedBytes / logicalBytes) * 100).toFixed(1)) : 0;
   const diskUsed = Math.min(
     DISK_TOTAL_BYTES,
     DISK_SYSTEM_OVERHEAD_BYTES + MOCK_DATABASE_STATS.totalBytes + siloTotal,
@@ -138,6 +180,11 @@ export function buildMockOverview(): StorageOverviewResponse {
     },
     silo: {
       totalBytes: siloTotal,
+      logicalBytes,
+      savedBytes,
+      savedPercent,
+      uniqueBlobsCount,
+      reclaimableTrashBytes,
       activeBytes,
       versionsBytes,
       derivativesBytes,

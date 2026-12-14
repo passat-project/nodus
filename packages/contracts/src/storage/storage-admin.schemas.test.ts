@@ -36,15 +36,21 @@ describe('storage-admin.schemas (#1238)', () => {
       createdAt: '2026-12-01T10:00:00.000Z',
       locked: false,
       isDuplicateCandidate: false,
-      // Попытка протащить URL скачивания/превью должна быть вырезана схемой.
+      sharedCopiesCount: 1,
+      // Попытка протащить URL скачивания/превью и внутренние CAS-идентификаторы вырезается схемой.
       url: '/api/v1/files/secret/content',
       thumbnailUrl: '/api/v1/files/secret/thumb',
       pdfUrl: '/api/v1/files/secret/derivative/pdf',
+      sha256: 'a'.repeat(64),
+      blobId: FILE_ID,
     });
 
     expect('url' in parsed).toBe(false);
     expect('thumbnailUrl' in parsed).toBe(false);
     expect('pdfUrl' in parsed).toBe(false);
+    expect('sha256' in parsed).toBe(false);
+    expect('blobId' in parsed).toBe(false);
+    expect(parsed.sharedCopiesCount).toBe(1);
   });
 
   it('storageFileIdsBodySchema ограничивает пачку 1..200 UUID', () => {
@@ -75,7 +81,12 @@ describe('storage-admin.schemas (#1238)', () => {
         mountPath: '/',
       },
       silo: {
-        totalBytes: 240_000_000_000,
+        totalBytes: 200_000_000_000,
+        logicalBytes: 240_000_000_000,
+        savedBytes: 40_000_000_000,
+        savedPercent: 16.7,
+        uniqueBlobsCount: 9_800,
+        reclaimableTrashBytes: 10_000_000_000,
         activeBytes: 200_000_000_000,
         versionsBytes: 15_000_000_000,
         derivativesBytes: 5_000_000_000,

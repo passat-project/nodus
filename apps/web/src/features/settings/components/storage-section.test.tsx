@@ -3,10 +3,16 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { Permission, ui } from '@nodus/contracts';
+import {
+  Permission,
+  storageFilesResponseSchema,
+  storageOverviewResponseSchema,
+  ui,
+} from '@nodus/contracts';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { resetStorageMockState, storageHandlers } from '../api/mocks/storage-handlers.js';
+import { buildMockOverview, storageMockWorld } from '../api/mocks/storage-mock-state.js';
 import { StorageSection } from './storage-section.js';
 
 const { search, navigate } = vi.hoisted(() => ({
@@ -55,6 +61,7 @@ afterAll(() => server.close());
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   server.resetHandlers();
   resetStorageMockState();
   search.current = { tab: 'storage', section: 'files' };
@@ -195,6 +202,42 @@ describe('StorageSection (#1238)', () => {
       expect(
         screen.getByText(new RegExp(ui.portalSettings.storage.cleanup.s3LastScan, 'i')),
       ).toBeTruthy();
+    });
+  });
+
+  it('показывает экономию CAS в карточке SILO, бейдж ×2 у общих файлов и валидирует моки по zod-схемам (#1504)', async () => {
+    // Инварианты моков MSW соответствуют новым контрактам CAS.
+    const overview = storageOverviewResponseSchema.parse(buildMockOverview());
+    expect(overview.silo.logicalBytes).toBeGreaterThan(overview.silo.totalBytes);
+    expect(overview.silo.savedBytes).toBe(overview.silo.logicalBytes - overview.silo.totalBytes);
+    expect(overview.silo.savedPercent).toBeGreaterThan(0);
+    const filesParsed = storageFilesResponseSchema.parse({
+      items: storageMockWorld.files,
+      nextCursor: null,
+      totalCount: storageMockWorld.files.length,
+      totalBytes: storageMockWorld.files.reduce((s, f) => s + f.totalBytes, 0),
+    });
+    expect(filesParsed.items.some((f) => f.sharedCopiesCount >= 2)).toBe(true);
+
+    renderStorage('files');
+    await waitFor(() => {
+      expect(screen.getAllByText('×2').length).toBeGreaterThanOrEqual(2);
+    });
+    expect(screen.getByText(new RegExp(ui.portalSettings.storage.kpi.siloSaved, 'i'))).toBeTruthy();
+  });
+
+  it('в диалоге «Очистить корзину» показывает пояснение про общие копии и формулировку «до X» (#1504)', async () => {
+    renderStorage('trash');
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: ui.portalSettings.storage.toolbar.emptyTrash }),
+      ).toBeTruthy();
+    });
+    fireEvent.click(
+      screen.getByRole('button', { name: ui.portalSettings.storage.toolbar.emptyTrash }),
+    );
+    await waitFor(() => {
+      expect(screen.getByText(ui.portalSettings.storage.dialogs.sharedDedupNote)).toBeTruthy();
     });
   });
 });

@@ -88,12 +88,22 @@ export class StorageAdminService {
       cleanup.unclaimedAndExports.bytes +
       cleanup.staleAvatarsAndPreviews.bytes +
       (cleanup.s3Orphans?.orphanBytes ?? 0);
-    const totalBytes = agg.activeBytes + agg.versionsBytes + agg.derivativesBytes + agg.trashBytes;
+    const logicalBytes =
+      agg.activeBytes + agg.versionsBytes + agg.derivativesBytes + agg.trashBytes;
+    const totalBytes = agg.physicalTotalBytes;
+    const savedBytes = Math.max(0, logicalBytes - totalBytes);
+    const savedPercent =
+      logicalBytes > 0 ? Number(((savedBytes / logicalBytes) * 100).toFixed(1)) : 0;
 
     return {
       disk,
       silo: {
         totalBytes,
+        logicalBytes,
+        savedBytes,
+        savedPercent,
+        uniqueBlobsCount: agg.uniqueBlobsCount,
+        reclaimableTrashBytes: agg.reclaimableTrashBytes,
         activeBytes: agg.activeBytes,
         versionsBytes: agg.versionsBytes,
         derivativesBytes: agg.derivativesBytes,

@@ -42,6 +42,9 @@ export const MOCK_OWNERS: readonly StorageOwnerRef[] = [
   },
 ];
 
+/** Внутренняя карта `fileId -> sharedGroup` для симуляции CAS-дедупликации в моках (#1504). */
+export const MOCK_FILE_SHARED_GROUPS = new Map<string, string>();
+
 /** Сборка строки мок-файла из компактного описания сида. */
 function makeFile(seed: MockFileSeed): StorageFileRow {
   const [
@@ -57,10 +60,14 @@ function makeFile(seed: MockFileSeed): StorageFileRow {
     daysAgo,
     opts,
   ] = seed;
+  const id = `55000000-0000-4000-8123-${String(idx).padStart(12, '0')}`;
+  if (opts?.sharedGroup) {
+    MOCK_FILE_SHARED_GROUPS.set(id, opts.sharedGroup);
+  }
   const versionsBytes = opts?.versionsBytes ?? 0;
   const derivativesBytes = opts?.derivativesBytes ?? Math.round(size * 0.02);
   return {
-    id: `55000000-0000-4000-8123-${String(idx).padStart(12, '0')}`,
+    id,
     name,
     extension,
     mime,
@@ -76,10 +83,30 @@ function makeFile(seed: MockFileSeed): StorageFileRow {
     createdAt: new Date(Date.now() - daysAgo * 86_400_000).toISOString(),
     locked: source === 'letter',
     isDuplicateCandidate: opts?.dup ?? false,
+    sharedCopiesCount: 1,
   };
+}
+
+/** Пересчитывает `sharedCopiesCount` и `isDuplicateCandidate` по текущим активным файлам. */
+export function syncMockSharedCounts(files: StorageFileRow[]): StorageFileRow[] {
+  const counts = new Map<string, number>();
+  for (const f of files) {
+    const group = MOCK_FILE_SHARED_GROUPS.get(f.id);
+    if (group) counts.set(group, (counts.get(group) ?? 0) + 1);
+  }
+  return files.map((f) => {
+    const group = MOCK_FILE_SHARED_GROUPS.get(f.id);
+    const sharedCopiesCount = group ? Math.max(1, counts.get(group) ?? 1) : 1;
+    return {
+      ...f,
+      sharedCopiesCount,
+      isDuplicateCandidate: sharedCopiesCount > 1 || f.isDuplicateCandidate,
+    };
+  });
 }
 
 /** Начальный список активных файлов мок-мира (с тяжёлыми видео, облаками точек и письмами). */
 export function createInitialMockFiles(): StorageFileRow[] {
-  return MOCK_FILE_SEEDS.map(makeFile);
+  MOCK_FILE_SHARED_GROUPS.clear();
+  return syncMockSharedCounts(MOCK_FILE_SEEDS.map(makeFile));
 }

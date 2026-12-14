@@ -73,6 +73,8 @@ export class StorageQueryRepository {
       ? Prisma.empty
       : Prisma.sql`INNER JOIN file_usage_index fui2 ON fui2.file_id = fo2.id AND NOT fui2.confidential`;
     if (query.duplicatesOnly) {
+      // CAS-файлы сверяются точно по `blob_id` (с `dupConfJoin` — 0 оракула конфиденциальных писем);
+      // legacy-файлы (`blob_id IS NULL`) используют прежний эвристический fallback по имени и размеру.
       conditions.push(Prisma.sql`
         EXISTS (
           SELECT 1 FROM file_objects fo2
@@ -80,8 +82,10 @@ export class StorageQueryRepository {
           WHERE fo2.id <> fo.id
             AND fo2.deleted_at IS NULL
             AND fo2.derived_from IS NULL
-            AND fo2.size = fo.size
-            AND lower(fo2.name) = lower(fo.name)
+            AND (
+              (fo.blob_id IS NOT NULL AND fo2.blob_id = fo.blob_id)
+              OR (fo.blob_id IS NULL AND fo2.blob_id IS NULL AND fo2.size = fo.size AND lower(fo2.name) = lower(fo.name))
+            )
         )
       `);
     }
@@ -131,6 +135,7 @@ export class StorageQueryRepository {
           totalBytes: bigint;
           versionCount: number;
           isDup: boolean;
+          sharedCopiesCount: number;
         }>
       >(Prisma.sql`
         SELECT
@@ -145,8 +150,24 @@ export class StorageQueryRepository {
             SELECT 1 FROM file_objects fo2
             ${dupConfJoin}
             WHERE fo2.id <> fo.id AND fo2.deleted_at IS NULL AND fo2.derived_from IS NULL
-              AND fo2.size = fo.size AND lower(fo2.name) = lower(fo.name)
-          ) AS "isDup"
+              AND (
+                (fo.blob_id IS NOT NULL AND fo2.blob_id = fo.blob_id)
+                OR (fo.blob_id IS NULL AND fo2.blob_id IS NULL AND fo2.size = fo.size AND lower(fo2.name) = lower(fo.name))
+              )
+          ) AS "isDup",
+          CASE
+            WHEN fo.blob_id IS NULL THEN 1
+            ELSE GREATEST(
+              1,
+              (
+                SELECT COUNT(*)::int FROM file_objects fo2
+                ${dupConfJoin}
+                WHERE fo2.blob_id = fo.blob_id
+                  AND fo2.deleted_at IS NULL
+                  AND fo2.derived_from IS NULL
+              )
+            )
+          END AS "sharedCopiesCount"
         FROM file_usage_index fui
         INNER JOIN file_objects fo ON fo.id = fui.file_id
         WHERE ${where}
@@ -180,6 +201,7 @@ export class StorageQueryRepository {
       createdAt: r.createdAt.toISOString(),
       locked: r.locked,
       isDuplicateCandidate: r.isDup,
+      sharedCopiesCount: Math.max(1, Number(r.sharedCopiesCount ?? 1)),
     }));
 
     return { items, nextCursor, totalCount, totalBytes };

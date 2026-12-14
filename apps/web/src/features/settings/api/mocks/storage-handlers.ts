@@ -8,6 +8,7 @@ import {
 } from '@nodus/contracts';
 
 import { useAuthStore } from '../../../../shared/auth-store.js';
+import { MOCK_FILE_SHARED_GROUPS, syncMockSharedCounts } from './storage-mock-data.js';
 import {
   buildMockOverview,
   buildMockUsers,
@@ -77,7 +78,7 @@ export const storageHandlers = [
     const duplicatesOnly = url.searchParams.get('duplicatesOnly') === 'true';
     const sort = url.searchParams.get('sort') ?? 'totalBytes:desc';
 
-    let rows = [...storageMockWorld.files];
+    let rows = syncMockSharedCounts(storageMockWorld.files);
     if (ownerId) rows = rows.filter((f) => f.owner.id === ownerId);
     if (source) rows = rows.filter((f) => f.source === source);
     if (category) rows = rows.filter((f) => f.category === category);
@@ -86,7 +87,8 @@ export const storageHandlers = [
       const cutoff = Date.now() - olderDays * 86_400_000;
       rows = rows.filter((f) => new Date(f.createdAt).getTime() <= cutoff);
     }
-    if (duplicatesOnly) rows = rows.filter((f) => f.isDuplicateCandidate);
+    if (duplicatesOnly)
+      rows = rows.filter((f) => f.sharedCopiesCount > 1 || f.isDuplicateCandidate);
     if (q) {
       rows = rows.filter(
         (f) =>
@@ -151,7 +153,9 @@ export const storageHandlers = [
         daysLeft: 30,
       });
     }
-    storageMockWorld.files = storageMockWorld.files.filter((f) => !idSet.has(f.id));
+    storageMockWorld.files = syncMockSharedCounts(
+      storageMockWorld.files.filter((f) => !idSet.has(f.id)),
+    );
     return HttpResponse.json({ affectedCount: targets.length, freedBytes });
   }),
 
@@ -202,8 +206,10 @@ export const storageHandlers = [
         createdAt: t.deletedAt,
         locked: t.source === 'letter',
         isDuplicateCandidate: false,
+        sharedCopiesCount: 1,
       });
     }
+    storageMockWorld.files = syncMockSharedCounts(storageMockWorld.files);
     storageMockWorld.trash = storageMockWorld.trash.filter((t) => !idSet.has(t.id));
     return HttpResponse.json({ affectedCount: targets.length, freedBytes });
   }),
@@ -214,15 +220,54 @@ export const storageHandlers = [
     if (!parsed.success) return badRequest('Invalid ids');
     const idSet = new Set(parsed.data.ids);
     const targets = storageMockWorld.trash.filter((t) => idSet.has(t.id));
-    const freedBytes = targets.reduce((s, t) => s + t.totalBytes, 0);
-    storageMockWorld.trash = storageMockWorld.trash.filter((t) => !idSet.has(t.id));
+    const remaining = storageMockWorld.trash.filter((t) => !idSet.has(t.id));
+    const liveGroups = new Set<string>();
+    for (const f of storageMockWorld.files) {
+      const g = MOCK_FILE_SHARED_GROUPS.get(f.id);
+      if (g) liveGroups.add(g);
+    }
+    for (const t of remaining) {
+      const g = MOCK_FILE_SHARED_GROUPS.get(t.id);
+      if (g) liveGroups.add(g);
+    }
+    const freedGroups = new Set<string>();
+    let freedBytes = 0;
+    for (const t of targets) {
+      const g = MOCK_FILE_SHARED_GROUPS.get(t.id);
+      if (g) {
+        if (!liveGroups.has(g) && !freedGroups.has(g)) {
+          freedGroups.add(g);
+          freedBytes += t.totalBytes;
+        }
+      } else {
+        freedBytes += t.totalBytes;
+      }
+    }
+    storageMockWorld.trash = remaining;
     return HttpResponse.json({ affectedCount: targets.length, freedBytes });
   }),
 
   http.post('/api/v1/admin/storage/trash/empty', () => {
     if (!canManage()) return forbidden();
     const affectedCount = storageMockWorld.trash.length;
-    const freedBytes = storageMockWorld.trash.reduce((s, t) => s + t.totalBytes, 0);
+    const liveGroups = new Set<string>();
+    for (const f of storageMockWorld.files) {
+      const g = MOCK_FILE_SHARED_GROUPS.get(f.id);
+      if (g) liveGroups.add(g);
+    }
+    const freedGroups = new Set<string>();
+    let freedBytes = 0;
+    for (const t of storageMockWorld.trash) {
+      const g = MOCK_FILE_SHARED_GROUPS.get(t.id);
+      if (g) {
+        if (!liveGroups.has(g) && !freedGroups.has(g)) {
+          freedGroups.add(g);
+          freedBytes += t.totalBytes;
+        }
+      } else {
+        freedBytes += t.totalBytes;
+      }
+    }
     storageMockWorld.trash = [];
     return HttpResponse.json({ affectedCount, freedBytes });
   }),
