@@ -19,7 +19,7 @@ commands.allow = ["retry_connection"]
 
 [[permission]]
 identifier = "allow-change-server"
-description = "Сбросить адрес и перезапустить оболочку (меню трея)."
+description = "Перейти к выбору другого сервера (#1503): на экранах офлайна/обновления открывает форму на месте без перезапуска, при открытом портале или выданной capability перезапускает оболочку."
 commands.allow = ["change_server"]
 
 [[permission]]

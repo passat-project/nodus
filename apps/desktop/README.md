@@ -227,6 +227,28 @@ tao 0.37.1 `WM_DISPLAYCHANGE` не пробрасывает — поэтому �
   (беседа, письмо, задача или проект, модель Telegram unlinkHistory); #771: с `upToSeq` —
   только попапы сообщений до watermark прочтения (другое устройство), более
   новое непрочитанное остаётся.
+- Зона обхода поля ввода `ChatComposer` (#1502): команда моста `setPopupAvoidRect`
+  → `set_popup_avoid_rect` (схема `popupAvoidRectSchema`: `{ left, top, right, bottom, dpr } | null`,
+  permission `allow-set-popup-avoid-rect`, обратная совместимость со старыми оболочками —
+  тихий no-op). Веб-реестр (`apps/web/src/shared/desktop/popup-avoid-zone.ts`) отслеживает
+  видимые островки `ChatComposer` (`ResizeObserver`, `IntersectionObserver`, `transitionend`,
+  `window.resize`, сброс на `pagehide` и при закрытии/скрытии панелей с trailing debounce 60 мс).
+  В Rust `layout.rs` проверяет активность главного окна и горизонтальное пересечение со
+  столбиком на применённом якоре (`reanchor::applied_anchor`), поднимает «пол» на
+  `AVOID_GAP = 14 px` выше компоузера с защитой потолка монитора; плавный сдвиг (~160 мс,
+  `ease-out-cubic`, `SWP_NOSIZE`) выполняет `popup_animator.rs` пакетом `BeginDeferWindowPos` /
+  `EndDeferWindowPos` с тактированием `DwmFlush` (мин. шаг 6 мс). При `hover` или `replying`
+  на любом попапе сдвиг откладывается до ухода курсора/закрытия ответа.
+- Адрес портала по умолчанию и смена сервера (#1503): `desktop-release.yml` пробрасывает
+  `NODUS_PORTAL_URL` из `vars.NODUS_PORTAL_URL` окружения `desktop-signing`. `portal_config.rs`
+  хранит `portal.json` в формате `{ address, manual?, pendingChange? }`: ручной выбор
+  (`manual: true`) имеет приоритет, а старые файлы без `manual` автоматически мигрируют на
+  зашитый `NODUS_PORTAL_URL`. На экранах «Нет связи с сервером» и «Обновите приложение»
+  доступна кнопка **Сменить сервер**: пока портал не загружен и runtime-capability не выдавалась,
+  переход в форму ввода выполняется мгновенно без перезапуска процесса (атомарный
+  `plan_change_server` + эпоха `connect_epoch` защищают от гонки с in-flight `fetch_config`);
+  при открытом портале или выданной capability выполняется `app.restart()` с одноразовым
+  маркером `pendingChange`.
 - Реестр и события загрузок (#1038, #1358): `downloads.json` в app_config_dir
   (рядом с `portal.json`, атомарная запись tmp+rename), последние 100 записей
   `downloadEntrySchema` (`download_registry.rs`) — успех И неуспех, включая
