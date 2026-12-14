@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ChevronRight, X } from 'lucide-react';
 import { ui } from '@nodus/contracts';
+import { Checkbox } from '@nodus/ui/components/checkbox';
 import { Input } from '@nodus/ui/components/input';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -114,6 +115,28 @@ export function MobileFilterField<T>({
   /** Открыть полноширинный экран выбора варианта для полей `select`/`person`. */
   onOpenSelect: () => void;
 }) {
+  if (def.type === 'toggle') {
+    const defaultChecked = def.defaultChecked ?? false;
+    const onVal = def.checkedValue ?? 'show';
+    const offVal = def.uncheckedValue ?? 'hide';
+    const checked = value === onVal ? true : value === offVal ? false : defaultChecked;
+    return (
+      <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border border-input bg-card px-3.5 py-2 transition-colors active:bg-accent">
+        <Checkbox
+          checked={checked}
+          aria-label={def.label}
+          onCheckedChange={(next) => {
+            const nextBool = next === true;
+            onChange(nextBool === defaultChecked ? undefined : nextBool ? onVal : offVal);
+          }}
+        />
+        {def.dotClassName ? (
+          <span aria-hidden className={cn('size-2.5 shrink-0 rounded-full', def.dotClassName)} />
+        ) : null}
+        <span className="min-w-0 flex-1 text-sm text-foreground select-none">{def.label}</span>
+      </label>
+    );
+  }
   if (def.type === 'select' || def.type === 'person') {
     const selected =
       typeof value === 'string' ? (def.options ?? []).find((o) => o.value === value) : undefined;

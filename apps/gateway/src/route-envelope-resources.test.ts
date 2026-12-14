@@ -212,7 +212,7 @@ describe('routeEnvelope — calendar.* (#471)', () => {
     expect(out.payload).toEqual({ eventId: 'ev-1', change: 'updated', isCompanyEvent: false });
   });
 
-  it('calendar.event_changed для события компании (или снятия флага) уходит в PRESENCE_ROOM без actorId', async () => {
+  it('calendar.event_changed при снятии флага события компании шлёт broadcast в PRESENCE_ROOM и адресный inAudience в audience', async () => {
     const { io, emitted } = makeIo();
     await routeEnvelope(
       io,
@@ -225,11 +225,63 @@ describe('routeEnvelope — calendar.* (#471)', () => {
         audience: ['u-1'],
       }),
     );
-    expect(emitted).toHaveLength(1);
+    expect(emitted).toHaveLength(2);
     expect(emitted[0]!.room).toBe(PRESENCE_ROOM);
-    const out = emitted[0]!.data as RealtimeEnvelope;
-    expect(out.actorId).toBeUndefined();
-    expect(out.payload).toEqual({ eventId: 'ev-2', change: 'updated', isCompanyEvent: false });
+    const broadcast = emitted[0]!.data as RealtimeEnvelope;
+    expect(broadcast.actorId).toBeUndefined();
+    expect(broadcast.payload).toEqual({
+      eventId: 'ev-2',
+      change: 'updated',
+      isCompanyEvent: false,
+      wasCompanyEvent: true,
+    });
+    expect(emitted[1]!.room).toBe(userRoom('u-1'));
+    const targeted = emitted[1]!.data as RealtimeEnvelope;
+    expect(targeted.actorId).toBeUndefined();
+    expect(targeted.payload).toEqual({
+      eventId: 'ev-2',
+      change: 'updated',
+      isCompanyEvent: false,
+      wasCompanyEvent: true,
+      inAudience: true,
+    });
+  });
+
+  it('resource.type_changed и resource.changed пробрасывают affectsApproval=true без утечки лишних полей', async () => {
+    const { io, emitted } = makeIo();
+    await routeEnvelope(
+      io,
+      store,
+      makeEnvelope(RESOURCE_EVENTS.TYPE_CHANGED, {
+        typeId: 'rt-1',
+        change: 'updated',
+        affectsApproval: true,
+        secretField: 'x',
+      }),
+    );
+    await routeEnvelope(
+      io,
+      store,
+      makeEnvelope(RESOURCE_EVENTS.CHANGED, {
+        resourceId: 'res-1',
+        typeId: 'rt-1',
+        change: 'updated',
+        affectsApproval: true,
+        ownerUserId: 'u-1',
+      }),
+    );
+    expect(emitted).toHaveLength(2);
+    expect((emitted[0]!.data as RealtimeEnvelope).payload).toEqual({
+      typeId: 'rt-1',
+      change: 'updated',
+      affectsApproval: true,
+    });
+    expect((emitted[1]!.data as RealtimeEnvelope).payload).toEqual({
+      resourceId: 'res-1',
+      typeId: 'rt-1',
+      change: 'updated',
+      affectsApproval: true,
+    });
   });
 
   it('calendar.event_changed с change=rsvp для события компании уходит адресно в audience (без шторма)', async () => {

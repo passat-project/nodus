@@ -14,6 +14,7 @@ import {
 } from '@nodus/contracts';
 
 import { getMockActor } from '../../../../shared/mocks/mock-actor.js';
+import { mockResourceApprovalRequests } from './calendar-counters-mock.js';
 import { MockResourceError, resourcesMockStore, type MockActor } from './resources-mock-store.js';
 
 export function currentActor(): MockActor {
@@ -72,6 +73,10 @@ export const resourcesHandlers = [
 
   http.post('/api/v1/resources/types/:id/restore', ({ params }) =>
     handleMock(() => resourcesMockStore.restoreType(currentActor(), String(params.id))),
+  ),
+
+  http.get('/api/v1/resources/approval-requests', () =>
+    handleMock(() => mockResourceApprovalRequests(resourcesMockStore, currentActor())),
   ),
 
   http.post('/api/v1/resources/availability', async ({ request }) => {

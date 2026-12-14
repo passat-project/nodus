@@ -207,6 +207,7 @@ describe('MeetingsService и MeetingUpdateService (#471)', () => {
       { update: vi.fn() } as never,
       { list: vi.fn(), getById: vi.fn(), taskDeadlines: vi.fn(), birthdays: vi.fn() } as never,
       { check: vi.fn() } as never,
+      { getCounters: vi.fn(), listInvitations: vi.fn() } as never,
     );
     expect(ctrl).toBeDefined();
   });

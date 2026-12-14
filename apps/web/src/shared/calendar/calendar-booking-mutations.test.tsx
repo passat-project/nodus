@@ -126,9 +126,17 @@ describe('calendar-booking-mutations (I4: оптимистичный UI и от�
     );
   });
 
-  it('useDecideResourceBooking оптимистично меняет статус и откатывает при ошибке', async () => {
+  it('useDecideResourceBooking оптимистично меняет статус, убирает из очереди «Заявки» и откатывает при ошибке', async () => {
     const pendingBooking = makeBooking({ status: 'pending' });
+    const otherBooking = makeBooking({ id: 'b-other', status: 'pending' });
     qc.setQueryData(listKey, [pendingBooking]);
+    qc.setQueryData(calendarKeys.approvalRequestsRoot(), {
+      canReview: true,
+      items: [
+        { booking: pendingBooking, urgent: true },
+        { booking: otherBooking, urgent: false },
+      ],
+    });
     const req = deferred<ResourceBooking>();
     apiMock.mockReturnValueOnce(req.promise);
 
@@ -141,6 +149,13 @@ describe('calendar-booking-mutations (I4: оптимистичный UI и от�
     await waitFor(() => {
       expect(qc.getQueryData<ResourceBooking[]>(listKey)?.[0]?.status).toBe('confirmed');
     });
+    expect(
+      qc
+        .getQueryData<{ items: Array<{ booking: ResourceBooking }> }>(
+          calendarKeys.approvalRequestsRoot(),
+        )
+        ?.items.map((row) => row.booking.id),
+    ).toEqual([otherBooking.id]);
 
     await act(async () => {
       req.reject(new Error('forbidden'));
@@ -150,6 +165,13 @@ describe('calendar-booking-mutations (I4: оптимистичный UI и от�
     await waitFor(() => {
       expect(qc.getQueryData<ResourceBooking[]>(listKey)?.[0]?.status).toBe('pending');
     });
+    expect(
+      qc
+        .getQueryData<{ items: Array<{ booking: ResourceBooking }> }>(
+          calendarKeys.approvalRequestsRoot(),
+        )
+        ?.items.map((row) => row.booking.id),
+    ).toEqual([pendingBooking.id, otherBooking.id]);
   });
 
   it('useReturnResourceBooking и useCancelResourceBooking оптимистично обновляют статус', async () => {
@@ -171,6 +193,10 @@ describe('calendar-booking-mutations (I4: оптимистичный UI и от�
 
     const reqCancel = deferred<ResourceBooking>();
     apiMock.mockReturnValueOnce(reqCancel.promise);
+    qc.setQueryData(calendarKeys.approvalRequestsRoot(), {
+      canReview: true,
+      items: [{ booking: b, urgent: false }],
+    });
     const { result: cancel } = renderHook(() => useCancelResourceBooking(), {
       wrapper: makeWrapper(qc),
     });
@@ -178,6 +204,9 @@ describe('calendar-booking-mutations (I4: оптимистичный UI и от�
     await waitFor(() => {
       expect(qc.getQueryData<ResourceBooking[]>(listKey)?.[0]?.status).toBe('cancelled');
     });
+    expect(
+      qc.getQueryData<{ items: unknown[] }>(calendarKeys.approvalRequestsRoot())?.items,
+    ).toEqual([]);
     await act(async () => {
       reqCancel.reject(new Error('network'));
       await reqCancel.promise.catch(() => undefined);

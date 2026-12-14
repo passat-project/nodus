@@ -1,0 +1,216 @@
+import { ui, type Resource, type ResourceBooking, type ResourceType } from '@nodus/contracts';
+
+import type {
+  FilterFieldDef,
+  FilterOption,
+  FilterState,
+} from '../../../shared/views/list-filters.js';
+import type { FilterPreset } from '../../../shared/views/use-list-toolbar.js';
+import type { ResourcePreset } from './calendar-view-state.js';
+
+/** Идентификатор списка ресурсов для хранения пресетов в `useListToolbar`. */
+export const RESOURCE_LIST = 'calendar.resources';
+
+/** Допустимые значения фильтра статуса брони в «Календарь → Ресурсы». */
+export type ResourceBookingStatusFilter = 'confirmed' | 'pending' | 'open_ended';
+
+/** Встроенные пресеты левой колонки панели фильтра ресурсов. */
+export function resourcePresets(showDriverPreset: boolean): FilterPreset[] {
+  const t = ui.calendar.resources;
+  const list: FilterPreset[] = [
+    { id: 'all', name: t.presetAll, state: {} },
+    { id: 'my_bookings', name: t.presetMyBookings, state: { scope: 'my_bookings' } },
+  ];
+  if (showDriverPreset) {
+    list.push({ id: 'my_trips', name: t.presetMyTrips, state: { scope: 'my_trips' } });
+  }
+  return list;
+}
+
+/** Извлекает типизированные значения фильтров ресурсов из `FilterState`. */
+export function parseResourceFilterState(filters: FilterState): {
+  typeId: string | null;
+  preset: ResourcePreset;
+  status: ResourceBookingStatusFilter | null;
+  ownerUserId: string | null;
+} {
+  const typeId = typeof filters.typeId === 'string' && filters.typeId ? filters.typeId : null;
+  const preset: ResourcePreset =
+    filters.scope === 'my_bookings' || filters.scope === 'my_trips' ? filters.scope : 'all';
+  const status: ResourceBookingStatusFilter | null =
+    filters.status === 'confirmed' ||
+    filters.status === 'pending' ||
+    filters.status === 'open_ended'
+      ? filters.status
+      : null;
+  const ownerUserId =
+    typeof filters.ownerUserId === 'string' && filters.ownerUserId ? filters.ownerUserId : null;
+  return { typeId, preset, status, ownerUserId };
+}
+
+/** Собирает определения полей панели фильтра вкладки «Календарь → Ресурсы». */
+export function resourceFilters(input: {
+  types: readonly ResourceType[];
+  resources: readonly Resource[];
+  showDriverPreset: boolean;
+}): FilterFieldDef<unknown>[] {
+  const t = ui.calendar.resources;
+  const activeTypes = input.types.filter((item) => item.archivedAt === null);
+
+  const scopeOptions: FilterOption[] = [{ value: 'my_bookings', label: t.presetMyBookings }];
+  if (input.showDriverPreset) {
+    scopeOptions.push({ value: 'my_trips', label: t.presetMyTrips });
+  }
+
+  const ownerMap = new Map<string, FilterOption>();
+  for (const res of input.resources) {
+    if (res.owner && !ownerMap.has(res.owner.id)) {
+      ownerMap.set(res.owner.id, {
+        value: res.owner.id,
+        label: res.owner.displayName,
+        avatarUrl: res.owner.avatarUrl,
+      });
+    }
+  }
+  const ownerOptions = [...ownerMap.values()].sort((a, b) => a.label.localeCompare(b.label, 'ru'));
+
+  const defs: FilterFieldDef<unknown>[] = [
+    {
+      id: 'typeId',
+      label: t.typeMenu,
+      type: 'select',
+      options: activeTypes.map((type) => ({ value: type.id, label: type.name })),
+      match: () => true,
+    },
+    {
+      id: 'scope',
+      label: t.filterScope,
+      type: 'select',
+      options: scopeOptions,
+      match: () => true,
+    },
+    {
+      id: 'status',
+      label: t.filterStatus,
+      type: 'select',
+      options: [
+        { value: 'confirmed', label: t.legendConfirmed },
+        { value: 'pending', label: t.legendPending },
+        { value: 'open_ended', label: t.openEndedBadge },
+      ],
+      match: () => true,
+    },
+  ];
+
+  if (ownerOptions.length > 0) {
+    defs.push({
+      id: 'ownerUserId',
+      label: t.filterOwner,
+      type: 'person',
+      options: ownerOptions,
+      match: () => true,
+    });
+  }
+  return defs;
+}
+
+/** Проверяет совпадение брони с выбранным фильтром статуса. */
+function bookingMatchesStatus(
+  booking: ResourceBooking,
+  status: ResourceBookingStatusFilter | null,
+): boolean {
+  if (!status) return true;
+  if (status === 'open_ended') return booking.endsAt === null && booking.status === 'confirmed';
+  return booking.status === status;
+}
+
+/** Проверяет совпадение брони со строкой поиска (без утечки скрытых полей при `detailsHidden`). */
+function bookingMatchesQuery(booking: ResourceBooking, q: string): boolean {
+  if (booking.resourceName.toLowerCase().includes(q)) return true;
+  if (booking.holder.displayName.toLowerCase().includes(q)) return true;
+  if (booking.linkedChildBooking?.resourceName.toLowerCase().includes(q)) return true;
+  if (!booking.detailsHidden) {
+    if (booking.title?.toLowerCase().includes(q)) return true;
+    if (booking.comment?.toLowerCase().includes(q)) return true;
+  }
+  return false;
+}
+
+/** Проверяет совпадение ресурса со строкой поиска (название, подпись, описание, ответственный, тип). */
+function resourceMatchesQuery(
+  resource: Resource,
+  typeName: string | undefined,
+  q: string,
+): boolean {
+  if (resource.name.toLowerCase().includes(q)) return true;
+  if (resource.subtitle?.toLowerCase().includes(q)) return true;
+  if (resource.description?.toLowerCase().includes(q)) return true;
+  if (resource.owner?.displayName.toLowerCase().includes(q)) return true;
+  if (typeName?.toLowerCase().includes(q)) return true;
+  return false;
+}
+
+/**
+ * Применяет локальные фильтры и текстовый поиск к каталогу ресурсов и броням (#1495):
+ * - учитывает ответственного (`ownerUserId`) и статус брони (`confirmed`/`pending`/`open_ended`);
+ * - ищет без регистра и по ресурсам, и по открытым полям броней (строго уважая `detailsHidden`);
+ * - при активном фильтре статуса скрывает пустые ресурсы без подходящих броней.
+ */
+export function filterResourcesAndBookings(input: {
+  types: readonly ResourceType[];
+  resources: readonly Resource[];
+  bookings: readonly ResourceBooking[];
+  query: string;
+  typeId: string | null;
+  status: ResourceBookingStatusFilter | null;
+  ownerUserId: string | null;
+}): {
+  resources: Resource[];
+  bookings: ResourceBooking[];
+} {
+  const q = input.query.trim().toLowerCase();
+  const typeNames = new Map(input.types.map((t) => [t.id, t.name]));
+
+  // 1. Сужаем ресурсы по типу и ответственному.
+  let resources = input.resources.filter((res) => {
+    if (input.typeId && res.typeId !== input.typeId) return false;
+    if (input.ownerUserId && res.ownerUserId !== input.ownerUserId) return false;
+    return true;
+  });
+  const allowedResourceIds = new Set(resources.map((r) => r.id));
+
+  // 2. Сужаем брони до допустимых ресурсов и выбранного статуса.
+  let bookings = input.bookings.filter(
+    (b) => allowedResourceIds.has(b.resourceId) && bookingMatchesStatus(b, input.status),
+  );
+
+  // 3. При фильтре статуса оставляем ресурсы, у которых есть хотя бы одна подходящая бронь.
+  if (input.status) {
+    const withBookingIds = new Set(bookings.map((b) => b.resourceId));
+    resources = resources.filter((r) => withBookingIds.has(r.id));
+  }
+
+  // 4. При текстовом поиске оставляем совпавшие ресурсы (со всеми их бронями)
+  //    и ресурсы с совпавшими бронями (только с совпавшими бронями).
+  if (q) {
+    const matchedResourceIds = new Set(
+      resources
+        .filter((res) => resourceMatchesQuery(res, typeNames.get(res.typeId), q))
+        .map((r) => r.id),
+    );
+    const matchedBookings: ResourceBooking[] = [];
+    const resourceIdsWithMatchedBookings = new Set<string>();
+    for (const b of bookings) {
+      if (matchedResourceIds.has(b.resourceId) || bookingMatchesQuery(b, q)) {
+        matchedBookings.push(b);
+        resourceIdsWithMatchedBookings.add(b.resourceId);
+      }
+    }
+    resources = resources.filter(
+      (r) => matchedResourceIds.has(r.id) || resourceIdsWithMatchedBookings.has(r.id),
+    );
+    bookings = matchedBookings;
+  }
+
+  return { resources, bookings };
+}

@@ -1,5 +1,7 @@
 import { ui } from '@nodus/contracts';
+import { Checkbox } from '@nodus/ui/components/checkbox';
 import { Input } from '@nodus/ui/components/input';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { DateTimePicker } from '../ui/date-time-picker.js';
 import { FilterCombobox } from './filter-combobox.js';
@@ -17,6 +19,28 @@ export function FilterFieldControl<T>({
   value: FilterValue;
   onChange: (v: FilterValue) => void;
 }) {
+  if (def.type === 'toggle') {
+    const defaultChecked = def.defaultChecked ?? false;
+    const onVal = def.checkedValue ?? 'show';
+    const offVal = def.uncheckedValue ?? 'hide';
+    const checked = value === onVal ? true : value === offVal ? false : defaultChecked;
+    return (
+      <label className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 transition-colors hover:bg-accent/60">
+        <Checkbox
+          checked={checked}
+          aria-label={def.label}
+          onCheckedChange={(next) => {
+            const nextBool = next === true;
+            onChange(nextBool === defaultChecked ? undefined : nextBool ? onVal : offVal);
+          }}
+        />
+        {def.dotClassName ? (
+          <span aria-hidden className={cn('size-2 shrink-0 rounded-full', def.dotClassName)} />
+        ) : null}
+        <span className="min-w-0 flex-1 text-body-xs text-foreground select-none">{def.label}</span>
+      </label>
+    );
+  }
   if (def.type === 'select' || def.type === 'person') {
     return (
       <label className="flex items-center gap-2">

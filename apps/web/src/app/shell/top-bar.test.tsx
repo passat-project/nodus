@@ -37,11 +37,15 @@ vi.mock('../../features/tasks/components/running-timer-chip.js', () => ({
 vi.mock('./profile-menu.js', () => ({ ProfileMenu: () => null }));
 let mockChatUnread: unknown = undefined;
 let mockLetterCounters: unknown = undefined;
+let mockCalendarCounters: unknown = undefined;
 vi.mock('../../shared/chat/chat-queries.js', () => ({
   useChatUnreadSummary: () => ({ data: mockChatUnread }),
 }));
 vi.mock('../../shared/api/letters-counters.js', () => ({
   useLetterCounters: () => ({ data: mockLetterCounters }),
+}));
+vi.mock('../../shared/api/calendar-counters.js', () => ({
+  useCalendarCounters: () => ({ data: mockCalendarCounters }),
 }));
 vi.mock('./download-app-button.js', () => ({
   DownloadAppButton: () => <div data-testid="download-app-button" />,
@@ -54,6 +58,7 @@ afterEach(() => {
   mockPathname = '/home';
   mockChatUnread = undefined;
   mockLetterCounters = undefined;
+  mockCalendarCounters = undefined;
   delete window.nodusDesktop;
   usePortalUpdateStore.setState({ updateAvailable: false, latestVersion: null });
   window.history.replaceState(null, '', '/');
@@ -144,5 +149,18 @@ describe('Счётчики вкладок топбара для Мессендж
     render(<TopBar />);
     expect(screen.getByText('6')).toBeTruthy();
     expect(screen.getByText('3')).toBeTruthy();
+  });
+
+  it('отображает 4-уровневые счётчики вкладок Календаря (Встречи и Ресурсы, #1495)', () => {
+    mockPathname = '/calendar';
+    mockCalendarCounters = {
+      buckets: { urgent: 0, important: 2, normal: 5, quiet: 0 },
+      invitations: { urgent: 0, important: 2, normal: 0, quiet: 0 },
+      requests: { urgent: 0, important: 0, normal: 5, quiet: 0 },
+      canReviewRequests: true,
+    };
+    render(<TopBar />);
+    expect(screen.getByText('2')).toBeTruthy();
+    expect(screen.getByText('5')).toBeTruthy();
   });
 });

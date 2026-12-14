@@ -41,6 +41,7 @@
 | Логин night не проходит | БД пересоздана без юзеров | `pnpm live-stack bootstrap` |
 | `EADDRINUSE` у свежего процесса | занятый порт молча валит процесс — до старта live-stack проверяет и кричит | видеть ошибку live-stack ДО запуска своих процессов |
 | 404 на чат-маршрутах API с валидным токеном | API смотрит не в ту БД / сущность не создана | проверить базу процесса в api.log (`nodus_night`?) |
+| `Ready`, но сразу `ECONNREFUSED` и `status` показывает все порты `free` | на Windows `run_command` без `IsDaemon: true` закрывает Job Object после выхода `live-stack.mjs` и убивает всех детей (`detached: true` не выводит из Job Object) | запускать `pnpm live-stack up --dev; if ($LASTEXITCODE -eq 0) { node -e "setInterval(() => {}, 60000)" }` с `IsDaemon: true`; гасить через `pnpm live-stack down` + `manage_task kill` |
 
 ## Гигиена сессии
 

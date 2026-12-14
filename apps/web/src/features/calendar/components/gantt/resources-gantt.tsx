@@ -56,6 +56,7 @@ export function ResourcesGantt({
   gesture,
   preview,
   pending,
+  filtered = false,
   onPickDate,
   onShiftPeriod,
   onOpenBooking,
@@ -71,6 +72,8 @@ export function ResourcesGantt({
   gesture: TimelineGesture | null;
   preview: BookingPreviewState | null;
   pending: boolean;
+  /** Активны поиск или фильтры — меняет текст пустого состояния. */
+  filtered?: boolean;
   onPickDate: (date: string) => void;
   onShiftPeriod: (dir: -1 | 1) => void;
   onOpenBooking: (bookingId: string) => void;
@@ -123,7 +126,7 @@ export function ResourcesGantt({
         <div className="relative flex flex-1 flex-col" aria-busy={pending} inert={pending}>
           {empty ? (
             <Empty className="py-16">
-              <EmptyTitle>{t.emptyTitle}</EmptyTitle>
+              <EmptyTitle>{filtered ? t.emptyFiltered : t.emptyTitle}</EmptyTitle>
             </Empty>
           ) : (
             <div className="relative" data-timeline-grid-body>

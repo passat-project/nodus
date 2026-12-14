@@ -71,7 +71,11 @@ afterEach(() => {
   useAuthStore.setState({ user: null });
 });
 
-it('до ответа RSVP меняет карточку и сетку, откат не уничтожает соседнюю встречу', async () => {
+it('до ответа RSVP меняет карточку, сетку и очередь «Приглашения», откат восстанавливает без потери соседей', async () => {
+  const otherInvite = { eventId: crypto.randomUUID(), occurrenceStart: stamp, title: 'Другая' };
+  const myInvite = { eventId: id, occurrenceStart: stamp, title: event.title };
+  qc.setQueryData(calendarKeys.invitationsRoot(), { items: [myInvite, otherInvite] });
+
   const pending = deferredMeeting();
   vi.mocked(api).mockReturnValueOnce(pending.promise);
   const result = mount();
@@ -84,12 +88,19 @@ it('до ответа RSVP меняет карточку и сетку, отка
   );
   await waitFor(() => expect(qc.getQueryData<Meeting>(detail)?.rsvpStatus).toBe('accepted'));
   expect(items()).toMatchObject([{ rsvpStatus: 'accepted' }]);
+  // Строка оптимистично убрана из кэша «Приглашения» до ответа сервера.
+  expect(
+    qc.getQueryData<{ items: Array<{ eventId: string }> }>(calendarKeys.invitationsRoot())?.items,
+  ).toEqual([otherInvite]);
   const neighbor = { ...event, id: crypto.randomUUID() };
   qc.setQueryData(list, pages(...items()!, neighbor));
   pending.reject(new Error('Нет связи'));
   await waitFor(() => expect(result.current.isError).toBe(true));
   expect(items()).toEqual([event, neighbor]);
   expect(qc.getQueryData(detail)).toEqual(event);
+  expect(
+    qc.getQueryData<{ items: Array<{ eventId: string }> }>(calendarKeys.invitationsRoot())?.items,
+  ).toEqual([myInvite, otherInvite]);
 });
 
 it('создание не засоряет выдачу другого фильтра и заменяет временную запись серверной', async () => {

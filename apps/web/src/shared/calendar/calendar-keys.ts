@@ -12,6 +12,9 @@ import type {
  */
 export const calendarKeys = {
   all: ['calendar'] as const,
+  counters: () => ['calendar', 'counters'] as const,
+  invitationsRoot: () => ['calendar', 'invitations'] as const,
+  approvalRequestsRoot: () => ['calendar', 'approval-requests'] as const,
   eventsRoot: () => ['calendar', 'events'] as const,
   meetingsRoot: () => ['calendar', 'meeting'] as const,
   events: (query: ListMeetingsQuery) => ['calendar', 'events', query] as const,

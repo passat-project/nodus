@@ -142,7 +142,11 @@ export class ResourceTypesService {
       await this.events.emit(
         tx,
         RESOURCE_EVENTS.TYPE_CHANGED,
-        { typeId: row.id, change: 'created' },
+        {
+          typeId: row.id,
+          change: 'created',
+          ...(row.requiresApproval ? { affectsApproval: true } : {}),
+        },
         { actorId: user.id, aggregateType: 'resource_type', aggregateId: row.id },
       );
       return row;
@@ -207,10 +211,18 @@ export class ResourceTypesService {
         throw err;
       }
 
+      const affectsApproval =
+        (body.requiresApproval !== undefined &&
+          body.requiresApproval !== existing.requiresApproval) ||
+        (body.access !== undefined && (existing.requiresApproval || row.requiresApproval));
       await this.events.emit(
         tx,
         RESOURCE_EVENTS.TYPE_CHANGED,
-        { typeId: id, change: 'updated' },
+        {
+          typeId: id,
+          change: 'updated',
+          ...(affectsApproval ? { affectsApproval: true } : {}),
+        },
         { actorId: user.id, aggregateType: 'resource_type', aggregateId: id },
       );
       const countMap = await this.repo.countActiveResourcesByType(tx);
@@ -241,7 +253,11 @@ export class ResourceTypesService {
       await this.events.emit(
         tx,
         RESOURCE_EVENTS.TYPE_CHANGED,
-        { typeId: id, change: 'archived' },
+        {
+          typeId: id,
+          change: 'archived',
+          ...(existing.requiresApproval ? { affectsApproval: true } : {}),
+        },
         { actorId: user.id, aggregateType: 'resource_type', aggregateId: id },
       );
       return row;
@@ -270,7 +286,11 @@ export class ResourceTypesService {
       await this.events.emit(
         tx,
         RESOURCE_EVENTS.TYPE_CHANGED,
-        { typeId: id, change: 'restored' },
+        {
+          typeId: id,
+          change: 'restored',
+          ...(existing.requiresApproval ? { affectsApproval: true } : {}),
+        },
         { actorId: user.id, aggregateType: 'resource_type', aggregateId: id },
       );
       return row;

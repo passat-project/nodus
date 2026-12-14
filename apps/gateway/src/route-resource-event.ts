@@ -43,15 +43,20 @@ function buildSafeResourcePayload(
   if (!RESOURCE_BROADCAST_SET.has(type)) return null;
   if (type === RESOURCE_EVENTS.TYPE_CHANGED) {
     if (typeof payload.typeId !== 'string') return null;
-    return typeof payload.change === 'string'
-      ? { typeId: payload.typeId, change: payload.change }
-      : { typeId: payload.typeId };
+    const safe: Record<string, unknown> = { typeId: payload.typeId };
+    if (typeof payload.change === 'string') safe.change = payload.change;
+    if (payload.affectsApproval === true) safe.affectsApproval = true;
+    return safe;
   }
   if (type === RESOURCE_EVENTS.CHANGED) {
     if (typeof payload.resourceId !== 'string' || typeof payload.typeId !== 'string') return null;
-    return typeof payload.change === 'string'
-      ? { resourceId: payload.resourceId, typeId: payload.typeId, change: payload.change }
-      : { resourceId: payload.resourceId, typeId: payload.typeId };
+    const safe: Record<string, unknown> = {
+      resourceId: payload.resourceId,
+      typeId: payload.typeId,
+    };
+    if (typeof payload.change === 'string') safe.change = payload.change;
+    if (payload.affectsApproval === true) safe.affectsApproval = true;
+    return safe;
   }
   if (type.startsWith('resource.booking_')) {
     if (
@@ -88,7 +93,13 @@ export function routeCalendarEvent(
   if (typeof payload.isCompanyEvent === 'boolean') {
     safePayload.isCompanyEvent = payload.isCompanyEvent;
   }
+  if (typeof payload.wasCompanyEvent === 'boolean') {
+    safePayload.wasCompanyEvent = payload.wasCompanyEvent;
+  }
   const safeEnvelope: RealtimeEnvelope = { ...envelope, payload: safePayload };
+  const audience = Array.isArray(payload.audience)
+    ? payload.audience.filter((id): id is string => typeof id === 'string')
+    : [];
   // RSVP на событие компании маршрутизируется адресно в `audience` (без broadcast на всех 170 клиентов).
   if (
     (payload.isCompanyEvent === true || payload.wasCompanyEvent === true) &&
@@ -97,10 +108,20 @@ export function routeCalendarEvent(
     const anonEnvelope: RealtimeEnvelope = { ...safeEnvelope };
     delete (anonEnvelope as Partial<RealtimeEnvelope>).actorId;
     io.to(PRESENCE_ROOM).emit(envelope.type, anonEnvelope);
+    // При снятии флага «Событие компании» уведомляем адресную `audience` флагом `inAudience: true`,
+    // чтобы счётчики приглашений обновились только у приглашённых без шторма `PRESENCE_ROOM`.
+    if (
+      payload.wasCompanyEvent === true &&
+      payload.isCompanyEvent === false &&
+      audience.length > 0
+    ) {
+      const targetedEnvelope: RealtimeEnvelope = {
+        ...anonEnvelope,
+        payload: { ...safePayload, inAudience: true },
+      };
+      emitToUserRooms(io, targetedEnvelope, audience);
+    }
     return;
   }
-  const audience = Array.isArray(payload.audience)
-    ? payload.audience.filter((id): id is string => typeof id === 'string')
-    : [];
   emitToUserRooms(io, safeEnvelope, audience);
 }

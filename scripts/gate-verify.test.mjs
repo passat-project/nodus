@@ -27,8 +27,11 @@ test('web-only правка гоняет только @nodus/web (без @nodus/
     'bundle:check',
   ]);
   const typecheck = plan.steps.find((s) => s.id === 'typecheck');
+  assert.ok(typecheck.args.includes('--continue'));
   assert.ok(typecheck.args.includes('--filter=@nodus/web'));
   assert.equal(typecheck.args.includes('--filter=@nodus/api'), false);
+  const coverage = plan.steps.find((s) => s.id === 'test:coverage');
+  assert.ok(coverage.args.includes('--concurrency=1'));
 });
 
 test('scripts-only + docs + корневой package.json не гоняют тяжёлые тесты и сборку приложений', () => {

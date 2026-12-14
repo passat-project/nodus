@@ -43,6 +43,7 @@ vi.mock('../../../shared/calendar/calendar-api.js', () => ({
   useResources: (...args: unknown[]) => mockUseResources(...args),
   useResourceBookings: (...args: unknown[]) => mockUseBookings(...args),
   useUpdateResourceBooking: () => ({ mutate: mockUpdateMutate, isPending: false }),
+  useDecideResourceBooking: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
 vi.mock('../../../shared/access/module-access-matrix.js', () => ({
@@ -200,21 +201,18 @@ describe('CalendarPage (Календарь → Ресурсы)', () => {
 
     renderPage();
 
-    // Тулбар: заголовок, главная кнопка, выпадающий фильтр типов, пресеты и «Сегодня».
-    const typeMenuBtn = screen.getByRole('button', { name: `${t.typeMenu}: ${t.allTypes}` });
-    expect(typeMenuBtn).toBeTruthy();
-    expect(screen.getByRole('button', { name: t.presetMyBookings })).toBeTruthy();
-    expect(screen.getByRole('button', { name: t.presetMyTrips })).toBeTruthy();
+    // Тулбар: единая строка поиска и фильтров ListToolbar, главная кнопка, «Добавить ресурс» и «Сегодня».
+    const searchInput = screen.getByPlaceholderText(t.searchPlaceholder);
+    expect(searchInput).toBeTruthy();
     expect(screen.getByRole('button', { name: t.addResource })).toBeTruthy();
     expect(screen.getByRole('button', { name: t.bookResource })).toBeTruthy();
 
-    // Открытие выпадающего списка типов и выбор «Автомобили» обновляет параметры URL.
-    fireEvent.click(typeMenuBtn);
-    const carButtons = await screen.findAllByRole('button', { name: /Автомобили/ });
-    fireEvent.click(carButtons[carButtons.length - 1]!);
-    expect(mockNavigate).toHaveBeenCalled();
+    // Открытие панели фильтра по клику на поле поиска показывает пресеты «Мои брони» и «Мои поездки».
+    fireEvent.click(searchInput);
+    expect(await screen.findByRole('button', { name: t.presetMyBookings })).toBeTruthy();
+    expect(screen.getByRole('button', { name: t.presetMyTrips })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: t.presetMyBookings }));
-    fireEvent.click(screen.getByRole('button', { name: t.presetMyTrips }));
+    fireEvent.click(screen.getByRole('button', { name: t.presetAll }));
     fireEvent.click(screen.getByLabelText(ui.absences.prevPeriod));
     fireEvent.click(screen.getByLabelText(ui.absences.nextPeriod));
     fireEvent.click(screen.getByRole('button', { name: t.today }));
@@ -259,5 +257,29 @@ describe('CalendarPage (Календарь → Ресурсы)', () => {
 
     fireEvent.click(screen.getByText('Планёрка по объекту'));
     expect(mockOpenCard).toHaveBeenCalledWith({ kind: 'booking', id: 'b-visible' });
+  });
+
+  it('прямая ссылка с ?type и ?scale сохраняет явный scale и очищает type/preset из URL', () => {
+    const { types, resources, bookings } = buildCalendarFixtures();
+    mockSearch = {
+      tab: 'resources',
+      date: '2026-12-15',
+      type: MOCK_RESOURCE_TYPE_IDS.vehicles,
+      scale: 'month',
+    };
+    mockUseTypes.mockReturnValue({ data: types, isLoading: false });
+    mockUseResources.mockReturnValue({ data: resources, isLoading: false });
+    mockUseBookings.mockReturnValue({ data: bookings, isPlaceholderData: false });
+
+    renderPage();
+
+    // Навигация вызвана только для очистки type/preset, но не перебивает scale=month на defaultScale типа.
+    const calls = mockNavigate.mock.calls.map(([arg]) =>
+      (arg as { search: (prev: Record<string, unknown>) => Record<string, unknown> }).search(
+        mockSearch,
+      ),
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ scale: 'month', type: undefined, preset: undefined });
   });
 });

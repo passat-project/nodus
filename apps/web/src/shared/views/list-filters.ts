@@ -22,17 +22,25 @@ export interface FilterOption {
   avatarUrl?: string | null;
 }
 
-export type FilterFieldType = 'select' | 'person' | 'dateRange' | 'text' | 'numberRange';
+export type FilterFieldType = 'select' | 'person' | 'dateRange' | 'text' | 'numberRange' | 'toggle';
 
 /** Поле фильтра сущности: контрол + чистый предикат совпадения. */
 export interface FilterFieldDef<T> {
   id: string;
   label: string;
   type: FilterFieldType;
-  /** Варианты для select/person (справочники подставляет потребитель). */
+  /** Варианты для select/person/toggle (справочники подставляет потребитель). */
   options?: FilterOption[];
   /** Плейсхолдер для text. */
   placeholder?: string;
+  /** Значение галочки по умолчанию для `type: 'toggle'` (когда в `FilterState` пусто). */
+  defaultChecked?: boolean;
+  /** Строковое значение в `FilterState`, когда галочка включена (по умолчанию `'show'`). */
+  checkedValue?: string;
+  /** Строковое значение в `FilterState`, когда галочка выключена (по умолчанию `'hide'`). */
+  uncheckedValue?: string;
+  /** Цветная точка-индикатор слоя рядом с подписью `type: 'toggle'` (CSS-класс токена). */
+  dotClassName?: string;
   /** Заголовок группы в панели фильтра (атрибуты — «Атрибуты», #431). */
   group?: string;
   /** Диапазон чисел в «ч:мм» (продолжительность кастомного поля). */

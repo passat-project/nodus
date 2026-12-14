@@ -17,9 +17,11 @@ import { ZodError } from 'zod';
 import { demoBirthdays } from '../../../../shared/mocks/data/home.js';
 import { demoTasks } from '../../../../shared/mocks/data/task-items.js';
 import { minskDateTimeToIso } from '../../lib/booking-timeline.js';
+import { mockCalendarCounters, mockCalendarInvitations } from './calendar-counters-mock.js';
 import { mockAvailability } from './meetings-mock-availability.js';
 import { meetingsStore as store } from './meetings-mock-data.js';
 import { currentActor, handleMock } from './resources-handlers.js';
+import { resourcesMockStore } from './resources-mock-store.js';
 
 const path = '/api/v1/calendar';
 const query = (request: Request) => Object.fromEntries(new URL(request.url).searchParams);
@@ -41,6 +43,12 @@ function respond(read: () => unknown, status = 200) {
 }
 
 export const meetingHandlers = [
+  http.get(`${path}/counters`, () =>
+    respond(() => mockCalendarCounters(store, resourcesMockStore, currentActor())),
+  ),
+  http.get(`${path}/invitations`, () =>
+    respond(() => mockCalendarInvitations(store, currentActor())),
+  ),
   http.get(`${path}/events`, ({ request }) =>
     respond(() => store.list(currentActor(), listMeetingsQuerySchema.parse(query(request)))),
   ),

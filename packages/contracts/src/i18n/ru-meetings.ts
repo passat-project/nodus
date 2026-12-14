@@ -146,6 +146,13 @@ export const meetingStrings = {
   declineReason: 'Причина отказа (необязательно)',
   reply: 'Ответить',
   invitation: 'Приглашение',
+  invitations: 'Приглашения',
+  invitationsTitle: 'Приглашения на встречи',
+  invitationsEmpty: 'Неотвеченных приглашений нет',
+  invitationsEmptyHint: 'Все будущие встречи уже подтверждены или отклонены',
+  invitationsUrgent: 'Скоро',
+  invitationsLoadError: 'Не удалось загрузить приглашения',
+  invitationsOpenCard: 'Открыть встречу',
   discuss: 'Обсудить в чате',
   /** Первое сообщение чата встречи и заготовка в личной переписке; ссылка идёт следующей строкой. */
   chatIntro: (title: string, when: string) => `Обсуждение встречи «${title}» · ${when}`,

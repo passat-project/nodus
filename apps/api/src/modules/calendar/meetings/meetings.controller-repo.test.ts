@@ -30,14 +30,18 @@ describe('MeetingsController', () => {
       getById: vi.fn(),
     };
     const availability = { check: vi.fn() };
+    const counters = { getCounters: vi.fn(), listInvitations: vi.fn() };
     const ctrl = new MeetingsController(
       meetings as never,
       updates as never,
       query as never,
       availability as never,
+      counters as never,
     );
     const user = makeUser();
 
+    await ctrl.getCounters(user);
+    await ctrl.listInvitations(user);
     await ctrl.list({ from: 'a', to: 'b', view: 'week' } as never, user);
     await ctrl.create({} as never, user);
     await ctrl.checkAvailability({} as never, user);
@@ -49,6 +53,8 @@ describe('MeetingsController', () => {
     await ctrl.respond(EVENT_ID, { status: 'accepted' } as never, user);
     await ctrl.openChat(EVENT_ID, { occurrenceStart: '2030-05-01T07:00:00.000Z' }, user);
 
+    expect(counters.getCounters).toHaveBeenCalledWith(user);
+    expect(counters.listInvitations).toHaveBeenCalledWith(user);
     expect(query.list).toHaveBeenCalledTimes(1);
     expect(meetings.create).toHaveBeenCalledTimes(1);
     expect(availability.check).toHaveBeenCalledTimes(1);

@@ -9,7 +9,9 @@ import {
 } from '@nestjs/swagger';
 import {
   calendarBirthdaysSchema,
+  calendarCountersSchema,
   calendarDeadlinesSchema,
+  calendarInvitationsResponseSchema,
   calendarWindowSchema,
   cancelMeetingBodySchema,
   conversationListItemSchema,
@@ -26,7 +28,9 @@ import {
   updateMeetingBodySchema,
   type AuthUser,
   type CalendarBirthdays,
+  type CalendarCounters,
   type CalendarDeadlines,
+  type CalendarInvitationsResponse,
   type CalendarWindow,
   type CancelMeetingBody,
   type ConversationListItem,
@@ -49,6 +53,7 @@ import { RequireFeature } from '../../../core/decorators/require-feature.decorat
 import { ApiErrors } from '../../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../../core/pipes/zod-validation.pipe.js';
+import { CalendarCountersService } from '../counters/calendar-counters.service.js';
 import { AvailabilityService } from './availability.service.js';
 import { MeetingUpdateService } from './meeting-update.service.js';
 import { MeetingsQueryService } from './meetings-query.service.js';
@@ -72,7 +77,26 @@ export class MeetingsController {
     private readonly updates: MeetingUpdateService,
     private readonly query: MeetingsQueryService,
     private readonly availability: AvailabilityService,
+    private readonly counters: CalendarCountersService,
   ) {}
+
+  @Get('counters')
+  @ApiOperation({ summary: 'Единые 4-уровневые счётчики модуля Календарь (приглашения и заявки)' })
+  @ApiOkResponse({ standardSchema: calendarCountersSchema })
+  @ApiErrors(401)
+  getCounters(@GetUser() actor: AuthUser): Promise<CalendarCounters> {
+    return this.counters.getCounters(actor);
+  }
+
+  @Get('invitations')
+  @ApiOperation({
+    summary: 'Список будущих неотвеченных приглашений на встречи (1 строка на серию)',
+  })
+  @ApiOkResponse({ standardSchema: calendarInvitationsResponseSchema })
+  @ApiErrors(401)
+  listInvitations(@GetUser() actor: AuthUser): Promise<CalendarInvitationsResponse> {
+    return this.counters.listInvitations(actor);
+  }
 
   @Get('events')
   @ApiOperation({ summary: 'Список встреч в окне [from, to] (сетка и курсорный список)' })

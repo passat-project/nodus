@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { Permission, ui, type MeetingInterval, type UserRef } from '@nodus/contracts';
 
+import { useCalendarCounters } from '../../../shared/api/calendar-counters.js';
 import { useModuleEnabled } from '../../../shared/api/module-available.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
@@ -12,6 +13,7 @@ import { warmMeetingNeighbors } from '../api/calendar-prefetch.js';
 import { useMeetingLayers, useMeetings } from '../api/meeting-queries.js';
 import { useCalendarWindow, useWarmCalendarWindows } from '../api/use-calendar-window.js';
 import { CalendarLoadStatus } from '../components/calendar-load-status.js';
+import { InvitationsDialog } from '../components/dialogs/invitations-dialog.js';
 import { CalendarToolbar } from '../components/meetings/calendar-toolbar.js';
 import { MeetingList } from '../components/meetings/meeting-list.js';
 import { MonthGrid } from '../components/meetings/month-grid.js';
@@ -60,6 +62,8 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
   const narrow = mobile || (width > 0 && width < 520);
   const [colleague, selectColleague] = useState<UserRef | null>(null);
   const [draft, setDraft] = useState<MeetingInterval | null>(null);
+  const [invitationsOpen, setInvitationsOpen] = useState(false);
+  const { data: counters } = useCalendarCounters();
   const toolbar = useListToolbar(MEETING_LIST, meetingPresets);
   const layers = calendarLayers(toolbar.filters);
   const query = useDebouncedValue(toolbar.query.trim(), 230, { immediateWhenEmpty: true });
@@ -161,6 +165,8 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
           layers={visibleLayers}
           items={items}
           ready={toolbar.query.trim() === query && !waiting && !failed}
+          invitationsUnread={counters?.invitations}
+          onOpenInvitations={() => setInvitationsOpen(true)}
         />
         <CalendarLoadStatus
           slow={slow}
@@ -201,6 +207,7 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
           onClose={() => setDraft(null)}
         />
       ) : null}
+      <InvitationsDialog open={invitationsOpen} onClose={() => setInvitationsOpen(false)} />
     </div>
   );
 }
