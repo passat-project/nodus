@@ -75,7 +75,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
                     }
                 }
             }
-            "change_server" => crate::portal::change_server(app.clone()),
+            "change_server" => crate::portal::change_server_from_tray(app.clone()),
             "quit" => app.exit(0),
             _ => {}
         })

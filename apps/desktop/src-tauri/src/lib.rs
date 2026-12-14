@@ -16,6 +16,7 @@ mod layout;
 mod popup_stack;
 mod popups;
 mod portal;
+mod portal_config;
 mod reanchor;
 mod state;
 mod system_presence;

@@ -10,7 +10,12 @@ import type { PopupPayload, ShellInfo, ShellUpdateState } from '@nodus/contracts
 
 /** Состояние подключения к порталу (драйвер экрана «Адрес портала»). */
 export type ConnectionState =
-  | { status: 'idle'; savedAddress?: string | null }
+  | {
+      status: 'idle';
+      savedAddress?: string | null;
+      defaultAddress?: string | null;
+      lastAddress?: string | null;
+    }
   | { status: 'connecting' }
   | { status: 'offline'; address: string }
   | { status: 'needs-update'; address: string; serverName: string; minShellVersion: string }
@@ -31,8 +36,8 @@ export const shellApi = {
   /** Запустить проверку и тихую установку обновления оболочки. */
   runUpdater: () => invoke<UpdateOutcome>('run_updater'),
 
-  /** Смена сервера из меню трея: сбросить адрес, вернуться на экран подключения. */
-  changeServer: () => invoke<void>('change_server'),
+  /** Смена сервера: на экране офлайна/обновления возвращает `idle` на месте, при открытом портале перезапускает оболочку (#1503). */
+  changeServer: () => invoke<ConnectionState>('change_server'),
 
   /** Версия и платформа оболочки (меню «Приложение» панели). */
   getShellInfo: () => invoke<ShellInfo>('get_shell_info'),

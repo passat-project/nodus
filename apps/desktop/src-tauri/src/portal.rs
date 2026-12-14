@@ -1,10 +1,13 @@
-use std::fs;
 use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State, Url};
 
 use crate::bridge;
+use crate::portal_config::{
+    baked_portal_url, config_for_restart_change, config_for_submit, normalize_address,
+    read_saved_config, resolve_startup, write_saved_config, SavedPortalConfig,
+};
 use crate::state::{Phase, ShellState};
 
 /// Состояние подключения для мини-UI (сериализуется в union-тип TypeScript).
@@ -12,10 +15,14 @@ use crate::state::{Phase, ShellState};
 #[derive(Clone, Serialize)]
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub enum ConnectionState {
+    #[serde(rename_all = "camelCase")]
     Idle {
-        /// Сохранённый адрес (авто-повтор подключения экраном «Адрес портала»).
-        #[serde(rename = "savedAddress")]
+        /// Сохранённый/зашитый адрес для автоподключения (`None` — показать форму ввода).
         saved_address: Option<String>,
+        /// Зашитый в сборку адрес по умолчанию (подсказка и кнопка возврата, #1503).
+        default_address: Option<String>,
+        /// Последний сохранённый адрес (для удобства правки в форме).
+        last_address: Option<String>,
     },
     Connecting,
     Offline {
@@ -25,7 +32,6 @@ pub enum ConnectionState {
     NeedsUpdate {
         address: String,
         server_name: String,
-        #[serde(rename = "minShellVersion")]
         min_shell_version: String,
     },
     #[serde(rename_all = "camelCase")]
@@ -39,70 +45,6 @@ pub enum ConnectionState {
 struct DesktopConfig {
     server_name: String,
     min_shell_version: String,
-}
-
-fn config_file(app: &AppHandle) -> Option<std::path::PathBuf> {
-    app.path()
-        .app_config_dir()
-        .ok()
-        .map(|dir| dir.join("portal.json"))
-}
-
-/// Адрес, зашитый в сборку (CI-арг NODUS_PORTAL_URL, модель Битрикса для
-/// корпоративной раскатки): приоритетнее сохранённого — сотрудники ничего
-/// не вводят; пустой/невалидный зашитый тихо игнорируется.
-const BAKED_PORTAL_URL: Option<&str> = option_env!("NODUS_PORTAL_URL");
-
-pub fn load_saved_address(app: &AppHandle) -> Option<String> {
-    if let Some(baked) = BAKED_PORTAL_URL {
-        if let Ok(root) = normalize_address(baked) {
-            return Some(root);
-        }
-        log::warn!("зашитый NODUS_PORTAL_URL невалиден, игнорируем: {baked}");
-    }
-    #[derive(serde::Deserialize)]
-    struct Saved {
-        address: String,
-    }
-    let file = config_file(app)?;
-    let raw = fs::read_to_string(file).ok()?;
-    serde_json::from_str::<Saved>(&raw).ok().map(|s| s.address)
-}
-
-fn save_address(app: &AppHandle, address: &str) {
-    let Some(file) = config_file(app) else { return };
-    if let Some(dir) = file.parent() {
-        let _ = fs::create_dir_all(dir);
-    }
-    let _ = fs::write(&file, serde_json::json!({ "address": address }).to_string());
-}
-
-/// Валидация и нормализация адреса портала: схема http/https (без неё —
-/// https), обязателен хост, без user-info, без пути/запроса. Итог — origin.
-pub fn normalize_address(input: &str) -> Result<String, &'static str> {
-    let trimmed = input.trim().trim_end_matches('/');
-    if trimmed.is_empty() || trimmed.contains('@') || trimmed.contains(' ') {
-        return Err("invalid_address");
-    }
-    let candidate = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        trimmed.to_string()
-    } else {
-        format!("https://{trimmed}")
-    };
-    let url = Url::parse(&candidate).map_err(|_| "invalid_address")?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return Err("invalid_address");
-    }
-    let Some(host) = url.host_str() else {
-        return Err("invalid_address");
-    };
-    if host.is_empty() || !host.contains('.') && !host.parse::<std::net::IpAddr>().is_ok() {
-        // Либо домен с точкой, либо IP — отсекаем мусор вида «abc».
-        if !host.ends_with("localhost") {
-            return Err("invalid_address");
-        }
-    }
-    Ok(url.origin().ascii_serialization())
 }
 
 /// GET /api/v1/desktop/config (ADR-0019). Ответ любого кода = сервер жив
@@ -186,7 +128,7 @@ async fn connect(app: AppHandle, root: String) -> ConnectionState {
             // неделями могла жить на старой сборке веба — серверные
             // no-cache правила лечат только НОВЫЕ ответы). Одноразовый
             // параметр адреса делает документ физически не-из-кэша при
-            // каждом запуске; хэш-ассенты остаются в кэше законно
+            // каждом запуске; хэш-ассеты остаются в кэше законно
             // (именованы содержимым).
             let nonce = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -221,15 +163,53 @@ fn set_phase(app: &AppHandle, phase: Phase, root: Option<String>, cfg: Option<&D
     }
 }
 
+/// Строит состояние `Idle` и при необходимости одноразово снимает маркер `pendingChange`.
+fn build_idle_state(app: &AppHandle) -> ConnectionState {
+    let saved = read_saved_config(app);
+    let baked = baked_portal_url();
+    let skip = app
+        .state::<ShellState>()
+        .inner
+        .lock()
+        .unwrap()
+        .skip_auto_connect;
+    let res = resolve_startup(saved.as_ref(), baked.as_deref(), skip);
+    if res.consume_pending_change {
+        app.state::<ShellState>()
+            .inner
+            .lock()
+            .unwrap()
+            .skip_auto_connect = true;
+        let cleaned = SavedPortalConfig {
+            address: res.last_address.clone(),
+            manual: false,
+            pending_change: false,
+        };
+        write_saved_config(app, &cleaned);
+    }
+    ConnectionState::Idle {
+        saved_address: res.auto_connect,
+        default_address: res.default_address,
+        last_address: res.last_address,
+    }
+}
+
 #[tauri::command]
 pub fn get_connection_state(app: AppHandle, state: State<'_, ShellState>) -> ConnectionState {
-    let inner = state.inner.lock().unwrap();
-    let address = inner.portal_root.clone();
-    let server = inner.server_name.clone().unwrap_or_else(|| "Nodus".into());
-    match inner.phase {
-        Phase::Idle => ConnectionState::Idle {
-            saved_address: load_saved_address(&app),
-        },
+    let (phase, address, server, min_ver) = {
+        let inner = state.inner.lock().unwrap();
+        (
+            inner.phase.clone(),
+            inner.portal_root.clone(),
+            inner.server_name.clone().unwrap_or_else(|| "Nodus".into()),
+            inner
+                .min_shell_version
+                .clone()
+                .unwrap_or_else(|| "0.0.0".into()),
+        )
+    };
+    match phase {
+        Phase::Idle => build_idle_state(&app),
         Phase::Connecting => ConnectionState::Connecting,
         Phase::Offline => ConnectionState::Offline {
             address: address.unwrap_or_default(),
@@ -237,10 +217,7 @@ pub fn get_connection_state(app: AppHandle, state: State<'_, ShellState>) -> Con
         Phase::NeedsUpdate => ConnectionState::NeedsUpdate {
             address: address.unwrap_or_default(),
             server_name: server,
-            min_shell_version: inner
-                .min_shell_version
-                .clone()
-                .unwrap_or_else(|| "0.0.0".into()),
+            min_shell_version: min_ver,
         },
         Phase::Ready => ConnectionState::Ready {
             address: address.unwrap_or_default(),
@@ -259,8 +236,11 @@ pub async fn submit_portal_address(
     {
         let mut inner = state.inner.lock().unwrap();
         inner.phase = Phase::Connecting;
+        inner.portal_root = Some(root.clone());
+        inner.skip_auto_connect = false;
     }
-    save_address(&app, &root);
+    let baked = baked_portal_url();
+    write_saved_config(&app, &config_for_submit(&root, baked.as_deref()));
     Ok(connect(app, root).await)
 }
 
@@ -269,23 +249,76 @@ pub async fn retry_connection(
     app: AppHandle,
     state: State<'_, ShellState>,
 ) -> Result<ConnectionState, String> {
-    let root = load_saved_address(&app).ok_or("no_saved_address")?;
+    let existing = state.inner.lock().unwrap().portal_root.clone();
+    let root = match existing {
+        Some(addr) => addr,
+        None => {
+            let saved = read_saved_config(&app);
+            let baked = baked_portal_url();
+            resolve_startup(saved.as_ref(), baked.as_deref(), false)
+                .auto_connect
+                .ok_or("no_saved_address")?
+        }
+    };
     {
         let mut inner = state.inner.lock().unwrap();
         inner.phase = Phase::Connecting;
         inner.portal_root = Some(root.clone());
+        inner.skip_auto_connect = false;
     }
     Ok(connect(app, root).await)
 }
 
-/// «Сменить сервер…» из меню трея: чистый рестарт с пустым адресом —
-/// capability старого origin'а умирает вместе с процессом (ADR-0019).
+/// Переводит экран подключения в ручной выбор сервера без рестарта, когда
+/// портал ещё не загружен (офлайн/обновление — capability не выдавалась).
+fn switch_to_manual_idle(app: &AppHandle) -> ConnectionState {
+    let last_address = {
+        let state = app.state::<ShellState>();
+        let mut inner = state.inner.lock().unwrap();
+        inner.phase = Phase::Idle;
+        inner.skip_auto_connect = true;
+        inner.portal_root.clone()
+    };
+    let saved_addr = last_address.or_else(|| read_saved_config(app).and_then(|c| c.address));
+    write_saved_config(
+        app,
+        &SavedPortalConfig {
+            address: saved_addr,
+            manual: false,
+            pending_change: false,
+        },
+    );
+    build_idle_state(app)
+}
+
+/// «Сменить сервер» из мини-UI (экраны офлайна и обновления, #1503):
+/// если портал ещё не загружен, мгновенно открывает форму ввода без рестарта;
+/// если портал уже открыт — ставит одноразовый маркер и перезапускает процесс
+/// (capability старого origin'а умирает вместе с процессом, ADR-0019).
 #[tauri::command]
-pub fn change_server(app: AppHandle) {
-    if let Some(file) = config_file(&app) {
-        let _ = fs::remove_file(file);
+pub fn change_server(app: AppHandle) -> ConnectionState {
+    if is_ready(&app) {
+        let current = portal_root(&app);
+        write_saved_config(&app, &config_for_restart_change(current));
+        app.restart();
     }
-    app.restart();
+    switch_to_manual_idle(&app)
+}
+
+/// «Сменить сервер…» из меню трея (#1503): при открытом портале — чистый
+/// рестарт на форму ввода; на экране офлайна/обновления — мгновенный переход
+/// на форму без перезапуска процесса и вывод главного окна на передний план.
+pub fn change_server_from_tray(app: AppHandle) {
+    if is_ready(&app) {
+        let current = portal_root(&app);
+        write_saved_config(&app, &config_for_restart_change(current));
+        app.restart();
+    }
+    let _ = switch_to_manual_idle(&app);
+    crate::show_main(&app);
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.eval("location.reload()");
+    }
 }
 
 /// Текущий root портала для остальных модулей (updater, deep links).
