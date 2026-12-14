@@ -13,6 +13,7 @@ import {
   resourceTypesOptions,
 } from '../../../shared/calendar/calendar-queries.js';
 import { isMobileViewport } from '../../../shared/lib/use-mobile.js';
+import { useUiPrefsStore } from '../../../shared/preferences/ui-prefs-store.js';
 import { periodOf, shiftPeriod } from '../../../shared/ui/timeline/timeline-scale.js';
 import { initialListView } from '../../../shared/views/use-list-toolbar.js';
 import { isoToMinskParts, minskDateTimeToIso } from '../lib/booking-timeline.js';
@@ -111,7 +112,8 @@ export async function prefetchCalendarEntry(
 ) {
   const today = isoToMinskParts(new Date().toISOString()).date;
   const anchor = isValidIsoDay(search.date) ? search.date : today;
-  const view = MEETING_VIEWS.find((v) => v === search.view) ?? 'week';
+  const preferredView = useUiPrefsStore.getState().personal.calendarView ?? 'week';
+  const view = MEETING_VIEWS.find((v) => v === search.view) ?? preferredView;
   const resourceView = parseResourcesView(search, today, isMobileViewport() ? 'list' : 'day');
   if (search.tab === 'resources') {
     await Promise.all([

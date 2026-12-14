@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
-import type { CardKind, CardTabsPref, UiPreferences } from '@nodus/contracts';
+import type { CalendarViewPref, CardKind, CardTabsPref, UiPreferences } from '@nodus/contracts';
 
 import { uiPrefsEnvelopeSchema, zodPersistMerge } from '../lib/persist-zod.js';
 import { useAuthStore } from '../auth-store.js';
@@ -36,6 +36,8 @@ interface UiPrefsState {
   /** Плашка таймера (#1049): размер/секунды из плашки оболочки (частичный
    *  патч — непереданные поля сохраняются). */
   setTimerWidget: (patch: { expanded?: boolean; showSeconds?: boolean }) => void;
+  /** Последний выбранный режим календаря встреч (#1520). */
+  setCalendarView: (calendarView: CalendarViewPref) => void;
   /** Полная замена личного слоя (гидратация с сервера). */
   replacePersonal: (preferences: UiPreferences) => void;
   /** Сброс ЛИЧНОГО слоя — «Вернуть по умолчанию». */
@@ -105,6 +107,11 @@ export const useUiPrefsStore = create<UiPrefsState>()(
             localRevision: s.localRevision + 1,
           };
         }),
+      setCalendarView: (calendarView) =>
+        set((s) => ({
+          personal: { ...s.personal, calendarView },
+          localRevision: s.localRevision + 1,
+        })),
       replacePersonal: (preferences) => set({ personal: preferences }),
       resetPersonal: () => set((s) => ({ personal: {}, localRevision: s.localRevision + 1 })),
     }),

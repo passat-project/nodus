@@ -133,6 +133,10 @@ export const timerWidgetPrefSchema = z.object({
 });
 export type TimerWidgetPref = z.infer<typeof timerWidgetPrefSchema>;
 
+/** Режим отображения календаря встреч (#1520). */
+export const calendarViewPrefSchema = z.enum(['day', 'week', 'month', 'list']);
+export type CalendarViewPref = z.infer<typeof calendarViewPrefSchema>;
+
 /**
  * Персонализация навигации (концепт «Персональный порядок», issue #4) —
  * ОДИН DTO для двух скоупов, разрешение на клиенте: личное ?? общее ??
@@ -157,13 +161,17 @@ export const uiPreferencesSchema = z.object({
   /** Плашка таймера (#1049): размер и секунды; битое значение на чтении
    *  отбрасывается в дефолт, остальные настройки выживают. */
   timerWidget: timerWidgetPrefSchema.optional().catch(undefined),
+  /** Последний выбранный режим календаря встреч (#1520); битое значение на
+   *  чтении отбрасывается в дефолт, остальные настройки выживают. */
+  calendarView: calendarViewPrefSchema.optional().catch(undefined),
 });
 
 /** Строгая форма для записи: та же `UiPreferences`, но без `.catch` у
- *  `cardTabs`/`timerWidget` — сервер отклоняет мусор (контракт = истина). */
+ *  `cardTabs`/`timerWidget`/`calendarView` — сервер отклоняет мусор (контракт = истина). */
 export const strictUiPreferencesSchema = uiPreferencesSchema.extend({
   cardTabs: strictCardTabsPreferencesSchema.optional(),
   timerWidget: timerWidgetPrefSchema.optional(),
+  calendarView: calendarViewPrefSchema.optional(),
 });
 
 export type CardTabGroupPref = z.infer<typeof cardTabGroupPrefSchema>;

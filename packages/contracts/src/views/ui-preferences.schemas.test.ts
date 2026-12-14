@@ -147,6 +147,33 @@ describe('timerWidget в настройках (#1049)', () => {
   });
 });
 
+describe('calendarView в настройках (#1520)', () => {
+  it('принимает допустимые режимы календаря и отбрасывает битое на чтении', () => {
+    for (const calendarView of ['day', 'week', 'month', 'list'] as const) {
+      expect(uiPreferencesSchema.safeParse({ calendarView }).success).toBe(true);
+    }
+    const parsed = uiPreferencesSchema.parse({
+      navOrder: ['home'],
+      calendarView: 'year',
+    });
+    expect(parsed.calendarView).toBeUndefined();
+    expect(parsed.navOrder).toEqual(['home']);
+  });
+
+  it('на записи неверный режим отклоняется (strict)', () => {
+    expect(
+      updateUserPreferencesBodySchema.safeParse({
+        preferences: { calendarView: 'year' },
+      }).success,
+    ).toBe(false);
+    expect(
+      updateUserPreferencesBodySchema.safeParse({
+        preferences: { calendarView: 'month' },
+      }).success,
+    ).toBe(true);
+  });
+});
+
 describe('updateUserPreferencesBodySchema', () => {
   it('ограничивает размер предпочтений 32 КБ', () => {
     const huge = {

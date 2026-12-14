@@ -35,6 +35,8 @@ export interface CalendarControls {
   colleague: UserRef | null;
   selectColleague: (colleague: UserRef | null) => void;
   navigate: (date: string, view?: MeetingView) => void;
+  /** Явный выбор основного режима в тулбаре с сохранением в настройках (#1520). */
+  selectView?: (view: MeetingView) => void;
   shift: (direction: -1 | 1) => void;
   create: (date: string, interval?: MeetingInterval) => void;
 }
