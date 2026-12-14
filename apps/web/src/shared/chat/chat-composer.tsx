@@ -488,6 +488,7 @@ export function ChatComposer({
                 durationMs={voice.durationMs}
                 liveLevels={voice.liveLevels}
                 uploading={voice.isUploading}
+                hold={voice.hold.state.phase === 'holding' ? voice.hold.state : null}
                 onPause={() => void voice.pause()}
                 onDiscard={voice.discard}
                 onSend={() => void voice.sendVoice()}
@@ -619,6 +620,7 @@ export function ChatComposer({
                   stickersDisabled={stickersDisabled}
                   onOpenChange={setMediaPickerOpen}
                   voiceAllowed={voiceAllowed}
+                  voiceHold={voice.hold}
                   onStartVoice={() => void voice.start()}
                 />
                 <ComposerSendButton
@@ -631,6 +633,7 @@ export function ChatComposer({
                   alwaysVisible={alwaysShowSend}
                   voiceEnabled={voiceAllowed}
                   voiceUploading={voice.isUploading}
+                  voiceHold={voice.hold}
                   onStartVoice={() => void voice.start()}
                   sendPulseNonce={sendPulseNonce}
                 />

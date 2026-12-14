@@ -6,6 +6,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { SendHexIcon } from '../../ui/send-hex-icon.js';
 import { formatVoiceDuration } from './voice-format.js';
+import { VoiceHoldHints } from './voice-hold-hints.js';
 import { useVoicePlayerStore } from './voice-player-store.js';
 import type { VoiceRecordingDraft } from './voice-recorder-engine.js';
 import { VoiceWaveform } from './voice-waveform.js';
@@ -23,6 +24,7 @@ export function VoiceRecordingRow({
   durationMs,
   liveLevels,
   uploading = false,
+  hold = null,
   onPause,
   onDiscard,
   onSend,
@@ -30,77 +32,99 @@ export function VoiceRecordingRow({
   durationMs: number;
   liveLevels: readonly number[];
   uploading?: boolean;
+  /** Жест удержания (#1301): прячем кнопки, показываем подсказки свайпов. */
+  hold?: { cancelArmed: boolean; lockArmed: boolean } | null;
   onPause: () => void;
   onDiscard: () => void;
   onSend: () => void;
 }) {
   const bars = liveLevels.length > 0 ? liveLevels : [12, 16, 12];
-  return (
+  const holdMode = hold !== null;
+  const timer = (
+    <span className="flex shrink-0 items-center gap-1.5">
+      <span aria-hidden className="size-2 shrink-0 animate-pulse rounded-full bg-destructive" />
+      <span className="min-w-[3.2rem] font-mono text-xs font-medium text-foreground tabular-nums">
+        {formatVoiceDuration(durationMs)}
+      </span>
+    </span>
+  );
+  const wave = (
+    /* Живая скользящая волна громкости микрофона (плотные штрихи без transition-[height],
+       чтобы при сдвиге окна палочки не дребезжали по высоте, #1172). */
+    <span
+      aria-hidden
+      className="flex h-7 min-w-0 flex-1 items-center justify-end gap-[1.5px] overflow-hidden px-1"
+    >
+      {bars.map((level, index) => (
+        <span
+          key={index}
+          className="w-[2px] shrink-0 rounded-full bg-info/80"
+          style={{ height: `${Math.max(14, Math.min(100, level))}%` }}
+        />
+      ))}
+    </span>
+  );
+  const row = (
     <span className="flex min-h-9 w-full items-center gap-1.5 px-1">
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        onClick={onDiscard}
-        disabled={uploading}
-        aria-label={ui.chat.voiceRecordDelete}
-        title={ui.chat.voiceRecordDelete}
-        className="shrink-0 text-muted-foreground hover:text-destructive"
-      >
-        <Trash2 className="size-4" strokeWidth={1.75} />
-      </Button>
+      {holdMode ? null : (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          onClick={onDiscard}
+          disabled={uploading}
+          aria-label={ui.chat.voiceRecordDelete}
+          title={ui.chat.voiceRecordDelete}
+          className="shrink-0 text-muted-foreground hover:text-destructive"
+        >
+          <Trash2 className="size-4" strokeWidth={1.75} />
+        </Button>
+      )}
 
-      <span className="flex shrink-0 items-center gap-1.5">
-        <span aria-hidden className="size-2 shrink-0 animate-pulse rounded-full bg-destructive" />
-        <span className="min-w-[3.2rem] font-mono text-xs font-medium text-foreground tabular-nums">
-          {formatVoiceDuration(durationMs)}
-        </span>
-      </span>
+      {timer}
+      {wave}
 
-      {/* Живая скользящая волна громкости микрофона (плотные штрихи без transition-[height],
-          чтобы при сдвиге окна палочки не дребезжали по высоте, #1172). */}
-      <span
-        aria-hidden
-        className="flex h-7 min-w-0 flex-1 items-center justify-end gap-[1.5px] overflow-hidden px-1"
-      >
-        {bars.map((level, index) => (
-          <span
-            key={index}
-            className="w-[2px] shrink-0 rounded-full bg-info/80"
-            style={{ height: `${Math.max(14, Math.min(100, level))}%` }}
-          />
-        ))}
-      </span>
+      {holdMode ? null : (
+        <>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={onPause}
+            disabled={uploading}
+            aria-label={ui.chat.voiceRecordPause}
+            title={ui.chat.voiceRecordPause}
+            className="shrink-0 text-muted-foreground hover:text-foreground"
+          >
+            <Pause className="size-4" strokeWidth={1.75} />
+          </Button>
 
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        onClick={onPause}
-        disabled={uploading}
-        aria-label={ui.chat.voiceRecordPause}
-        title={ui.chat.voiceRecordPause}
-        className="shrink-0 text-muted-foreground hover:text-foreground"
-      >
-        <Pause className="size-4" strokeWidth={1.75} />
-      </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={onSend}
+            disabled={uploading}
+            aria-label={ui.chat.voiceRecordSend}
+            title={ui.chat.voiceRecordSend}
+            className="shrink-0 text-info hover:text-info"
+          >
+            {uploading ? (
+              <Loader2 className="size-4 animate-spin" strokeWidth={2} />
+            ) : (
+              <SendHexIcon className="size-5" />
+            )}
+          </Button>
+        </>
+      )}
+    </span>
+  );
 
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        onClick={onSend}
-        disabled={uploading}
-        aria-label={ui.chat.voiceRecordSend}
-        title={ui.chat.voiceRecordSend}
-        className="shrink-0 text-info hover:text-info"
-      >
-        {uploading ? (
-          <Loader2 className="size-4 animate-spin" strokeWidth={2} />
-        ) : (
-          <SendHexIcon className="size-5" />
-        )}
-      </Button>
+  if (!holdMode) return row;
+  return (
+    <span className="flex w-full flex-col gap-1">
+      <VoiceHoldHints cancelArmed={hold.cancelArmed} lockArmed={hold.lockArmed} />
+      {row}
     </span>
   );
 }

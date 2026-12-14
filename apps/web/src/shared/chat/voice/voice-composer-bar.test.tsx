@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { VoiceDraftBanner, VoiceRecordingRow } from './voice-composer-bar.js';
+import { VoiceHoldHints } from './voice-hold-hints.js';
 import { VoiceMiniPlayer } from './voice-mini-player.js';
 import { useVoicePlayerStore } from './voice-player-store.js';
 
@@ -32,6 +33,31 @@ describe('VoiceRecordingRow & VoiceDraftBanner (#1172)', () => {
     expect(onDiscard).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Отправить голосовое' }));
     expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('в режиме удержания (#1301) прячет кнопки и показывает подсказки свайпов', () => {
+    const { rerender } = render(<VoiceHoldHints cancelArmed lockArmed={false} />);
+    expect(screen.getByText('Отпустите — отменить')).toBeTruthy();
+    expect(screen.getByText('Отмена')).toBeTruthy();
+    expect(screen.getByText('Замок')).toBeTruthy();
+
+    rerender(<VoiceHoldHints cancelArmed={false} lockArmed />);
+    expect(screen.getByText('Отпустите — отправить')).toBeTruthy();
+
+    render(
+      <VoiceRecordingRow
+        durationMs={3_200}
+        liveLevels={[20, 60, 85]}
+        hold={{ cancelArmed: true, lockArmed: false }}
+        onPause={vi.fn()}
+        onDiscard={vi.fn()}
+        onSend={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('0:03')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Поставить запись на паузу' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Отправить голосовое' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Удалить запись' })).toBeNull();
   });
 
   it('VoiceDraftBanner показывает волну черновика, дозапись и удаление', () => {
