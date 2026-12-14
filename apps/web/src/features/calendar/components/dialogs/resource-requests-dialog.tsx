@@ -30,6 +30,8 @@ export function ResourceRequestsDialog({ open, onClose }: { open: boolean; onClo
 
   const items = data?.items ?? [];
   const hasUrgent = items.some((item) => item.urgent);
+  const hasVisibleDraft =
+    rejectDraft !== null && items.some((item) => item.booking.id === rejectDraft.id);
 
   const handleClose = () => {
     setRejectDraft(null);
@@ -66,9 +68,9 @@ export function ResourceRequestsDialog({ open, onClose }: { open: boolean; onClo
       <DialogContent
         aria-describedby={undefined}
         showCloseButton={false}
-        onInteractOutside={rejectDraft !== null ? (e) => e.preventDefault() : undefined}
+        onInteractOutside={hasVisibleDraft ? (e) => e.preventDefault() : undefined}
         onEscapeKeyDown={(e) => {
-          if (rejectDraft !== null) {
+          if (hasVisibleDraft) {
             e.preventDefault();
             setRejectDraft(null);
           }

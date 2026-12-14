@@ -36,24 +36,36 @@ export function useResourcesSchedule(search: Record<string, unknown>) {
     () => parseResourcesView(search, today, defaultScale),
     [search, today, defaultScale],
   );
-  const initialPresets = useMemo(() => resourcePresets(false), []);
+  // Передаём полный список встроенных пресетов (включая «Мои поездки»), чтобы закрепление скрепкой
+  // применялось при повторном входе; отображение списка в панели фильтруется через `visiblePresets`.
+  const initialPresets = useMemo(() => resourcePresets(true), []);
   const toolbar = useListToolbar(RESOURCE_LIST, initialPresets);
   const filterState = useMemo(() => parseResourceFilterState(toolbar.filters), [toolbar.filters]);
   const debouncedQuery = useDebouncedValue(toolbar.query.trim(), 230, { immediateWhenEmpty: true });
 
-  // При переходе по прямой ссылке с `?type=` или `?preset=` однократно подхватываем их в фильтр.
+  const prevTypeIdRef = useRef<string | null>(filterState.typeId);
+  const skipScaleForTypeRef = useRef<string | null>(null);
+
+  // При переходе по прямой ссылке с `?type=` или `?preset=` однократно переносим их в `useListToolbar`,
+  // сохраняя явный `?scale=` из ссылки и очищая `type`/`preset` из URL (чтобы сброс фильтра не откатывался по F5).
   const urlSeededRef = useRef(false);
   useEffect(() => {
     if (urlSeededRef.current) return;
     urlSeededRef.current = true;
     if (urlView.typeId || urlView.preset !== 'all') {
+      if (urlView.typeId) skipScaleForTypeRef.current = urlView.typeId;
       toolbar.setFilters({
         ...toolbar.filters,
         ...(urlView.typeId ? { typeId: urlView.typeId } : {}),
         ...(urlView.preset !== 'all' ? { scope: urlView.preset } : {}),
       });
+      void navigate({
+        to: '/calendar',
+        replace: true,
+        search: (prev) => ({ ...prev, type: undefined, preset: undefined }),
+      });
     }
-  }, [toolbar, urlView.preset, urlView.typeId]);
+  }, [navigate, toolbar, urlView.preset, urlView.typeId]);
 
   const target = useMemo<ResourcesViewState>(
     () => ({
@@ -66,7 +78,8 @@ export function useResourcesSchedule(search: Record<string, unknown>) {
   );
   const setView = useCallback(
     (patch: Partial<ResourcesViewState>) => {
-      const next = { ...target, ...patch };
+      // Фильтры (`typeId`, `preset`) хранятся в `useListToolbar`, в URL пишем только `scale` и `date`.
+      const next: ResourcesViewState = { ...target, ...patch, typeId: null, preset: 'all' };
       void navigate({
         to: '/calendar',
         replace: true,
@@ -80,10 +93,14 @@ export function useResourcesSchedule(search: Record<string, unknown>) {
   const { view, timeline, types, resources, bookings } = schedule;
 
   // При выборе конкретного типа ресурса в фильтре переключаем масштаб на `defaultScale` типа (если не list).
-  const prevTypeIdRef = useRef<string | null>(filterState.typeId);
   useEffect(() => {
     if (prevTypeIdRef.current === filterState.typeId) return;
     prevTypeIdRef.current = filterState.typeId;
+    if (skipScaleForTypeRef.current === filterState.typeId) {
+      skipScaleForTypeRef.current = null;
+      return;
+    }
+    skipScaleForTypeRef.current = null;
     if (!filterState.typeId || urlView.scale === 'list') return;
     const picked = types.find((item) => item.id === filterState.typeId);
     if (picked && picked.defaultScale !== urlView.scale) {

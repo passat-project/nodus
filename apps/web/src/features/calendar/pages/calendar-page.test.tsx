@@ -258,4 +258,28 @@ describe('CalendarPage (Календарь → Ресурсы)', () => {
     fireEvent.click(screen.getByText('Планёрка по объекту'));
     expect(mockOpenCard).toHaveBeenCalledWith({ kind: 'booking', id: 'b-visible' });
   });
+
+  it('прямая ссылка с ?type и ?scale сохраняет явный scale и очищает type/preset из URL', () => {
+    const { types, resources, bookings } = buildCalendarFixtures();
+    mockSearch = {
+      tab: 'resources',
+      date: '2026-12-15',
+      type: MOCK_RESOURCE_TYPE_IDS.vehicles,
+      scale: 'month',
+    };
+    mockUseTypes.mockReturnValue({ data: types, isLoading: false });
+    mockUseResources.mockReturnValue({ data: resources, isLoading: false });
+    mockUseBookings.mockReturnValue({ data: bookings, isPlaceholderData: false });
+
+    renderPage();
+
+    // Навигация вызвана только для очистки type/preset, но не перебивает scale=month на defaultScale типа.
+    const calls = mockNavigate.mock.calls.map(([arg]) =>
+      (arg as { search: (prev: Record<string, unknown>) => Record<string, unknown> }).search(
+        mockSearch,
+      ),
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ scale: 'month', type: undefined, preset: undefined });
+  });
 });

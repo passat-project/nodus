@@ -37,6 +37,9 @@ export function InvitationsDialog({ open, onClose }: { open: boolean; onClose: (
 
   const items = data?.items ?? [];
   const hasUrgent = items.some((item) => item.urgent);
+  const hasVisibleDraft =
+    declineDraft !== null &&
+    items.some((item) => `${item.eventId}:${item.occurrenceStart}` === declineDraft.key);
 
   const handleClose = () => {
     setDeclineDraft(null);
@@ -79,9 +82,9 @@ export function InvitationsDialog({ open, onClose }: { open: boolean; onClose: (
       <DialogContent
         aria-describedby={undefined}
         showCloseButton={false}
-        onInteractOutside={declineDraft !== null ? (e) => e.preventDefault() : undefined}
+        onInteractOutside={hasVisibleDraft ? (e) => e.preventDefault() : undefined}
         onEscapeKeyDown={(e) => {
-          if (declineDraft !== null) {
+          if (hasVisibleDraft) {
             e.preventDefault();
             setDeclineDraft(null);
           }

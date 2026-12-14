@@ -149,6 +149,7 @@ export function ResourcesToolbar({
           searchPlaceholder={t.searchPlaceholder}
           left={bookBtn}
           mobileInlineStart={bookBtn}
+          mobileSecondary={actions}
           right={actions}
         />
       </div>
