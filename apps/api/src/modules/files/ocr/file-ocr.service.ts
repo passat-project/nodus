@@ -22,6 +22,7 @@ import {
 import {
   checkImageForOcr,
   isTerminalOcrError,
+  pickAllowedOcrDonor,
   recognizeOcrChunk,
   triageDocxDocument,
   triagePdfDocument,
@@ -295,13 +296,7 @@ export class FileOcrService {
     logMessage: string,
   ): Promise<boolean> {
     const candidates = await this.pagesRepo.findReadyDuplicatesBySha256(sha256, file.id, kind, 5);
-    let dup = null;
-    for (const c of candidates) {
-      if (!(await this.accessRegistry.isTextDenied(c.fileId))) {
-        dup = c;
-        break;
-      }
-    }
+    const dup = await pickAllowedOcrDonor(candidates, (id) => this.accessRegistry.isTextDenied(id));
     if (!dup) return false;
     if (await this.abortIfDenied(file.id)) return true;
     const rawCopied = cloneDuplicatePages(dup.pages);

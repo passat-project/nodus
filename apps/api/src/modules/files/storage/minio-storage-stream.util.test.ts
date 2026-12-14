@@ -124,7 +124,9 @@ describe('MinioStorageDriver & minio-storage-stream.util (#1504)', () => {
   });
 
   it('put принимает Buffer напрямую без обёртки Readable и проверяет его длину', async () => {
-    const putObject = vi.fn(async () => ({ etag: '"buf"' }));
+    const putObject = vi.fn<(...args: unknown[]) => Promise<{ etag: string }>>(async () => ({
+      etag: '"buf"',
+    }));
     const driver = driverWith({ putObject });
     const buf = Buffer.from('hello-cas');
 

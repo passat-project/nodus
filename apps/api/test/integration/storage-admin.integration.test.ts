@@ -269,37 +269,20 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.STORAGE_ACCESS_KEY)(
       await fx.api(adminWithConf, 'POST', '/admin/storage/reindex');
 
       // Админ БЕЗ права correspondence.view_confidential НЕ должен видеть дубль из секретного письма!
-      const noConfList = storageFilesResponseSchema.parse(
-        await (
-          await fx.api(adminNoConf, 'GET', `/admin/storage/files?q=${encodeURIComponent(openName)}`)
-        ).json(),
-      );
+      const queryFiles = async (actor: ChatUser, qs: string) =>
+        storageFilesResponseSchema.parse(
+          await (await fx.api(actor, 'GET', `/admin/storage/files?${qs}`)).json(),
+        );
+      const qName = `q=${encodeURIComponent(openName)}`;
+      const noConfList = await queryFiles(adminNoConf, qName);
       expect(noConfList.items).toHaveLength(1);
       expect(noConfList.items[0]?.sharedCopiesCount).toBe(1);
       expect(noConfList.items[0]?.isDuplicateCandidate).toBe(false);
       expect(JSON.stringify(noConfList)).not.toContain(sha);
-
-      const noConfDups = storageFilesResponseSchema.parse(
-        await (
-          await fx.api(
-            adminNoConf,
-            'GET',
-            `/admin/storage/files?duplicatesOnly=true&q=${encodeURIComponent(openName)}`,
-          )
-        ).json(),
-      );
-      expect(noConfDups.items).toHaveLength(0);
+      expect((await queryFiles(adminNoConf, `duplicatesOnly=true&${qName}`)).items).toHaveLength(0);
 
       // Админ С правом correspondence.view_confidential видит оба файла и sharedCopiesCount === 2.
-      const withConfList = storageFilesResponseSchema.parse(
-        await (
-          await fx.api(
-            adminWithConf,
-            'GET',
-            `/admin/storage/files?duplicatesOnly=true&q=${encodeURIComponent(openName)}`,
-          )
-        ).json(),
-      );
+      const withConfList = await queryFiles(adminWithConf, `duplicatesOnly=true&${qName}`);
       expect(withConfList.items).toHaveLength(1);
       expect(withConfList.items[0]?.sharedCopiesCount).toBe(2);
       expect(withConfList.items[0]?.isDuplicateCandidate).toBe(true);

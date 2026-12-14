@@ -6,6 +6,7 @@ import type { FileObjectRow } from '../files.repository.js';
 import { FILE_TEXT_LIMITS, FileTextError } from '../text/file-text.config.js';
 import { extractAttachmentText } from '../text/file-text.extractors.js';
 import type { UpsertFileTextPageInput } from '../text/file-text-pages.repository.js';
+import type { ReadyOcrDuplicate } from '../text/file-text-persist.helpers.js';
 import { hasPdfHeader } from '../text/file-text.parse.js';
 import { magicMatchesImage } from '../text/file-text.triage.js';
 import { prefilterChatImage } from './file-ocr-chat-filter.js';
@@ -255,4 +256,15 @@ export async function recognizeOcrChunk(deps: {
     }
     throw error;
   }
+}
+
+/** Возвращает первого готового OCR-донора, для которого `isTextDenied(fileId)` равно `false`. */
+export async function pickAllowedOcrDonor(
+  candidates: readonly ReadyOcrDuplicate[],
+  isTextDenied: (fileId: string) => Promise<boolean>,
+): Promise<ReadyOcrDuplicate | null> {
+  for (const candidate of candidates) {
+    if (!(await isTextDenied(candidate.fileId))) return candidate;
+  }
+  return null;
 }
