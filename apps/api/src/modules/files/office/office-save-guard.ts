@@ -14,6 +14,22 @@ import { parseHttpUrl } from './office-url.js';
  *  офисные документы (лимит загрузки вложений — 100 МБ), защищает память api. */
 const SAVE_DOWNLOAD_CAP_BYTES = 128 * 1024 * 1024;
 
+/** Тело колбэка документ-сервера (протокол DS, не наш контракт):
+ *  api.onlyoffice.com/docs/docs-api/usage-api/callback-handler/. */
+export interface OfficeCallbackBody {
+  status: number;
+  key: string;
+  url?: string;
+  filetype?: string;
+  users?: string[];
+  actions?: { type: number; userid: string }[];
+  lastsave?: string;
+  forcesavetype?: number;
+  notmodified?: boolean;
+  /** JWT в теле (при JWT_IN_BODY у DS); обычно токен приходит в заголовке. */
+  token?: string;
+}
+
 /** Итог проверки состава редакторов документа для колбэка сохранения. */
 export type OfficeEditorCheck =
   | { kind: 'unavailable'; error: unknown }

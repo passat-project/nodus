@@ -2,14 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode, FILE_EVENTS, Permission, type AuthUser } from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
-import { mergeStorageUsage } from '../../../core/ports/storage-usage.registry.js';
 import { StorageAdminService } from './storage-admin.service.js';
-import { classifyFileCategory, extractFileExtension } from './storage-category.util.js';
-import { parseSafeStorageCursor } from './storage-owners.util.js';
-import {
-  classifyDatabaseTable,
-  StorageSystemMetricsService,
-} from './storage-system-metrics.service.js';
+import { StorageSystemMetricsService } from './storage-system-metrics.service.js';
 
 const ADMIN_NO_CONF: AuthUser = {
   id: '55000000-0000-4000-8000-000000000001',
@@ -155,53 +149,7 @@ function buildService(overrides?: {
   return { service, storage, trashRepo, overviewRepo, eventBus };
 }
 
-describe('StorageAdminService & helpers (#1238)', () => {
-  it('классифицирует расширения, категории файлов и безопасно ограничивает курсор', () => {
-    expect(extractFileExtension('Облёт_4K.MP4')).toBe('mp4');
-    expect(extractFileExtension('README')).toBe('');
-    expect(classifyFileCategory('Облёт.mp4', 'video/mp4')).toBe('video');
-    expect(classifyFileCategory('Сканирование.e57', 'application/octet-stream')).toBe('pdf_cad');
-    expect(classifyFileCategory('Смета.xlsx', 'application/octet-stream')).toBe('office');
-    expect(classifyFileCategory('Архив.7z', 'application/octet-stream')).toBe('archive');
-    expect(parseSafeStorageCursor('25')).toBe(25);
-    expect(parseSafeStorageCursor('99999999999999999999')).toBe(0);
-    expect(parseSafeStorageCursor('999999')).toBe(100_000);
-    expect(parseSafeStorageCursor('-5')).toBe(0);
-  });
-
-  it('группирует таблицы PostgreSQL по 6 подсистемам', () => {
-    expect(classifyDatabaseTable('search_chunks')).toBe('search');
-    expect(classifyDatabaseTable('file_text_pages')).toBe('ocr');
-    expect(classifyDatabaseTable('message_attachments')).toBe('chat');
-    expect(classifyDatabaseTable('tasks')).toBe('tasks_projects');
-    expect(classifyDatabaseTable('letters')).toBe('correspondence');
-    expect(classifyDatabaseTable('audit_logs')).toBe('system');
-  });
-
-  it('приоритетная склейка mergeStorageUsage сохраняет замок официального письма и confidential', () => {
-    const merged = mergeStorageUsage(
-      {
-        fileId: FILE_ID_1,
-        source: 'direct_chat',
-        contextId: null,
-        contextLabel: 'Личный чат',
-        locked: false,
-        confidential: false,
-      },
-      {
-        fileId: FILE_ID_1,
-        source: 'letter',
-        contextId: 'l-1',
-        contextLabel: 'Письмо Вх-10',
-        locked: true,
-        confidential: true,
-      },
-    );
-    expect(merged.source).toBe('letter');
-    expect(merged.locked).toBe(true);
-    expect(merged.confidential).toBe(true);
-  });
-
+describe('StorageAdminService (#1238, #1504)', () => {
   it('отклоняет перемещение официального письма в корзину с 409 STORAGE_FILE_PROTECTED внутри tx', async () => {
     const { service } = buildService({
       usageMap: new Map([

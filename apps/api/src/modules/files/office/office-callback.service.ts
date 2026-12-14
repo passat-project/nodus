@@ -24,24 +24,11 @@ import {
   recordOfficeSaveRejected,
   registeredEditorsCheck,
   toLastsaveMs,
+  type OfficeCallbackBody,
 } from './office-save-guard.js';
 import { OfficeTokenService } from './office-token.service.js';
 
-/** Тело колбэка документ-сервера (протокол DS, не наш контракт):
- *  api.onlyoffice.com/docs/docs-api/usage-api/callback-handler/. */
-export interface OfficeCallbackBody {
-  status: number;
-  key: string;
-  url?: string;
-  filetype?: string;
-  users?: string[];
-  actions?: { type: number; userid: string }[];
-  lastsave?: string;
-  forcesavetype?: number;
-  notmodified?: boolean;
-  /** JWT в теле (при JWT_IN_BODY у DS); обычно токен приходит в заголовке. */
-  token?: string;
-}
+export type { OfficeCallbackBody };
 
 /**
  * Обработка колбэков сохранений ONLYOFFICE (#138): статус 2 (закрытие с

@@ -8,10 +8,11 @@ import {
 } from '@nodus/contracts';
 
 import { useAuthStore } from '../../../../shared/auth-store.js';
-import { MOCK_FILE_SHARED_GROUPS, syncMockSharedCounts } from './storage-mock-data.js';
+import { syncMockSharedCounts } from './storage-mock-data.js';
 import {
   buildMockOverview,
   buildMockUsers,
+  calcMockPurgeFreedBytes,
   resetStorageMockState,
   S3_ORPHAN_BYTES,
   storageMockWorld,
@@ -31,6 +32,13 @@ function forbidden() {
 
 function badRequest(message: string) {
   return HttpResponse.json({ code: ErrorCode.VALIDATION_FAILED, message }, { status: 400 });
+}
+
+function resetCleanupBucket(key: 'unclaimedAndExports' | 'staleAvatarsAndPreviews') {
+  if (!canManage()) return forbidden();
+  const prev = storageMockWorld.cleanup[key];
+  storageMockWorld.cleanup = { ...storageMockWorld.cleanup, [key]: { count: 0, bytes: 0 } };
+  return HttpResponse.json({ affectedCount: prev.count, freedBytes: prev.bytes });
 }
 
 /** MSW-хэндлеры вкладки «Настройки портала → Хранилище» (#1238). */
@@ -221,28 +229,7 @@ export const storageHandlers = [
     const idSet = new Set(parsed.data.ids);
     const targets = storageMockWorld.trash.filter((t) => idSet.has(t.id));
     const remaining = storageMockWorld.trash.filter((t) => !idSet.has(t.id));
-    const liveGroups = new Set<string>();
-    for (const f of storageMockWorld.files) {
-      const g = MOCK_FILE_SHARED_GROUPS.get(f.id);
-      if (g) liveGroups.add(g);
-    }
-    for (const t of remaining) {
-      const g = MOCK_FILE_SHARED_GROUPS.get(t.id);
-      if (g) liveGroups.add(g);
-    }
-    const freedGroups = new Set<string>();
-    let freedBytes = 0;
-    for (const t of targets) {
-      const g = MOCK_FILE_SHARED_GROUPS.get(t.id);
-      if (g) {
-        if (!liveGroups.has(g) && !freedGroups.has(g)) {
-          freedGroups.add(g);
-          freedBytes += t.totalBytes;
-        }
-      } else {
-        freedBytes += t.totalBytes;
-      }
-    }
+    const freedBytes = calcMockPurgeFreedBytes(targets, remaining);
     storageMockWorld.trash = remaining;
     return HttpResponse.json({ affectedCount: targets.length, freedBytes });
   }),
@@ -250,24 +237,7 @@ export const storageHandlers = [
   http.post('/api/v1/admin/storage/trash/empty', () => {
     if (!canManage()) return forbidden();
     const affectedCount = storageMockWorld.trash.length;
-    const liveGroups = new Set<string>();
-    for (const f of storageMockWorld.files) {
-      const g = MOCK_FILE_SHARED_GROUPS.get(f.id);
-      if (g) liveGroups.add(g);
-    }
-    const freedGroups = new Set<string>();
-    let freedBytes = 0;
-    for (const t of storageMockWorld.trash) {
-      const g = MOCK_FILE_SHARED_GROUPS.get(t.id);
-      if (g) {
-        if (!liveGroups.has(g) && !freedGroups.has(g)) {
-          freedGroups.add(g);
-          freedBytes += t.totalBytes;
-        }
-      } else {
-        freedBytes += t.totalBytes;
-      }
-    }
+    const freedBytes = calcMockPurgeFreedBytes(storageMockWorld.trash, []);
     storageMockWorld.trash = [];
     return HttpResponse.json({ affectedCount, freedBytes });
   }),
@@ -289,25 +259,13 @@ export const storageHandlers = [
     return HttpResponse.json({ affectedCount: prev.count, freedBytes: prev.bytes });
   }),
 
-  http.post('/api/v1/admin/storage/cleanup/unclaimed-and-exports', () => {
-    if (!canManage()) return forbidden();
-    const prev = storageMockWorld.cleanup.unclaimedAndExports;
-    storageMockWorld.cleanup = {
-      ...storageMockWorld.cleanup,
-      unclaimedAndExports: { count: 0, bytes: 0 },
-    };
-    return HttpResponse.json({ affectedCount: prev.count, freedBytes: prev.bytes });
-  }),
+  http.post('/api/v1/admin/storage/cleanup/unclaimed-and-exports', () =>
+    resetCleanupBucket('unclaimedAndExports'),
+  ),
 
-  http.post('/api/v1/admin/storage/cleanup/stale-avatars-and-previews', () => {
-    if (!canManage()) return forbidden();
-    const prev = storageMockWorld.cleanup.staleAvatarsAndPreviews;
-    storageMockWorld.cleanup = {
-      ...storageMockWorld.cleanup,
-      staleAvatarsAndPreviews: { count: 0, bytes: 0 },
-    };
-    return HttpResponse.json({ affectedCount: prev.count, freedBytes: prev.bytes });
-  }),
+  http.post('/api/v1/admin/storage/cleanup/stale-avatars-and-previews', () =>
+    resetCleanupBucket('staleAvatarsAndPreviews'),
+  ),
 
   http.post('/api/v1/admin/storage/cleanup/s3-scan', () => {
     if (!canManage()) return forbidden();

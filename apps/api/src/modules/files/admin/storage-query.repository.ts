@@ -20,8 +20,10 @@ import { STORAGE_TRASH_RETENTION_DAYS } from '../storage/files-trash.repository.
 import { classifyFileCategory, extractFileExtension } from './storage-category.util.js';
 import {
   fallbackStorageOwner,
+  fileOrderSql,
   loadStorageOwners,
   parseSafeStorageCursor,
+  trashOrderSql,
 } from './storage-owners.util.js';
 
 const DAY_MS = 86_400_000;
@@ -310,35 +312,5 @@ export class StorageQueryRepository {
     });
 
     return { items, nextCursor, totalCount, totalBytes };
-  }
-}
-
-function fileOrderSql(sort: StorageFilesQuery['sort']): Prisma.Sql {
-  switch (sort) {
-    case 'totalBytes:asc':
-      return Prisma.sql`fui.total_bytes ASC, fo.id ASC`;
-    case 'createdAt:desc':
-      return Prisma.sql`fo.created_at DESC, fo.id ASC`;
-    case 'createdAt:asc':
-      return Prisma.sql`fo.created_at ASC, fo.id ASC`;
-    case 'name:asc':
-      return Prisma.sql`lower(fo.name) ASC, fo.id ASC`;
-    case 'name:desc':
-      return Prisma.sql`lower(fo.name) DESC, fo.id ASC`;
-    case 'totalBytes:desc':
-    default:
-      return Prisma.sql`fui.total_bytes DESC, fo.id ASC`;
-  }
-}
-
-function trashOrderSql(sort: StorageTrashQuery['sort']): Prisma.Sql {
-  switch (sort) {
-    case 'deletedAt:asc':
-      return Prisma.sql`fo.deleted_at ASC, fo.id ASC`;
-    case 'totalBytes:desc':
-      return Prisma.sql`COALESCE(fui.total_bytes, fo.size) DESC, fo.id ASC`;
-    case 'deletedAt:desc':
-    default:
-      return Prisma.sql`fo.deleted_at DESC, fo.id ASC`;
   }
 }

@@ -2,57 +2,24 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { AuditRepository } from '../../src/core/audit/audit.repository.js';
-import { TransactionRunner } from '../../src/core/database/transaction-runner.js';
-import { EventBus } from '../../src/core/events/event-bus.js';
 import { FILE_STORAGE } from '../../src/core/ports/file-storage.port.js';
 import type { FileStorageProvider } from '../../src/modules/files/file-storage.provider.js';
 import { FilesRepository } from '../../src/modules/files/files.repository.js';
-import { getOfficeConfig } from '../../src/modules/files/office/office.config.js';
-import { OfficeCallbackService } from '../../src/modules/files/office/office-callback.service.js';
-import { OfficeTokenService } from '../../src/modules/files/office/office-token.service.js';
-import {
-  BLOB_KEY_PREFIX,
-  STAGING_KEY_PREFIX,
-} from '../../src/modules/files/storage/blob-key.util.js';
-import { ContentBlobService } from '../../src/modules/files/storage/content-blob.service.js';
 import { MinioStorageDriver } from '../../src/modules/files/storage/minio-storage.driver.js';
 import { setupChatFixture, type ChatTestFixture, type ChatUser } from './chat-fixtures.js';
+import {
+  buildTestOfficeCallbackService,
+  listBlobKeysForSha,
+  listStagingKeys,
+  readStreamToBuffer,
+  sha256Hex,
+} from './files-dedup.helpers.js';
 
 /**
  * Сквозные интеграционные тесты контентной дедупликации файлов в SILO (#1504, ADR-0068):
  * живые PostgreSQL (`nodus_test`) + SILO (`nodus-test-files`), HTTP-загрузки двух пользователей,
  * 65 МиБ multipart (> 64 МиБ), изоляция прав I8, корзина/purge, гонки upload/purge и ONLYOFFICE CoW.
  */
-
-function sha256Hex(buf: Uint8Array): string {
-  return createHash('sha256').update(buf).digest('hex');
-}
-
-async function listBlobKeysForSha(driver: MinioStorageDriver, sha: string): Promise<string[]> {
-  const prefix = `${BLOB_KEY_PREFIX}${sha.slice(0, 2)}/${sha.slice(2, 4)}/${sha}-`;
-  const keys: string[] = [];
-  for await (const obj of driver.listObjects(prefix)) {
-    keys.push(obj.key);
-  }
-  return keys;
-}
-
-async function listStagingKeys(driver: MinioStorageDriver): Promise<string[]> {
-  const keys: string[] = [];
-  for await (const obj of driver.listObjects(STAGING_KEY_PREFIX)) {
-    keys.push(obj.key);
-  }
-  return keys;
-}
-
-async function readStreamToBuffer(stream: Readable): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
-  }
-  return Buffer.concat(chunks);
-}
 
 describe.skipIf(!process.env.DATABASE_URL || !process.env.STORAGE_ACCESS_KEY)(
   'files: контентная дедупликация CAS в SILO (integration, #1504)',
@@ -315,20 +282,7 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.STORAGE_ACCESS_KEY)(
       cleanupFileIds.push(fileA.fileId, fileB.fileId);
 
       // Редактируем документ Алисы в ONLYOFFICE (v1 → v2).
-      const officeConfig = getOfficeConfig();
-      const callbackService = new OfficeCallbackService(
-        filesRepo,
-        fx.app.get(ContentBlobService),
-        fx.app.get(TransactionRunner),
-        fx.app.get(EventBus),
-        fx.app.get(AuditRepository),
-        new OfficeTokenService(officeConfig),
-        { enqueuePdf: async () => undefined } as never,
-        officeConfig,
-        { filterActiveUserIds: async (ids: string[]) => ids } as never,
-        { editorsOf: async () => [] } as never,
-        { setContext: () => undefined, info: () => undefined, warn: () => undefined } as never,
-      );
+      const { callbackService, officeConfig } = buildTestOfficeCallbackService(fx.app, filesRepo);
       const origFetch = globalThis.fetch;
       vi.stubGlobal(
         'fetch',

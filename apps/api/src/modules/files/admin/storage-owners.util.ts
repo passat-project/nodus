@@ -1,6 +1,7 @@
-import type { StorageOwnerRef } from '@nodus/contracts';
+import type { StorageFilesQuery, StorageOwnerRef, StorageTrashQuery } from '@nodus/contracts';
 
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
+import { Prisma } from '../../../generated/prisma/client.js';
 
 /** Безопасный разбор числового курсора-смещения с верхним потолком (защита от 500 PG). */
 export function parseSafeStorageCursor(cursor: string | undefined): number {
@@ -35,4 +36,36 @@ export async function loadStorageOwners(
     });
   }
   return map;
+}
+
+/** SQL-сортировка реестра активных файлов в админке хранилища. */
+export function fileOrderSql(sort: StorageFilesQuery['sort']): Prisma.Sql {
+  switch (sort) {
+    case 'totalBytes:asc':
+      return Prisma.sql`fui.total_bytes ASC, fo.id ASC`;
+    case 'createdAt:desc':
+      return Prisma.sql`fo.created_at DESC, fo.id ASC`;
+    case 'createdAt:asc':
+      return Prisma.sql`fo.created_at ASC, fo.id ASC`;
+    case 'name:asc':
+      return Prisma.sql`lower(fo.name) ASC, fo.id ASC`;
+    case 'name:desc':
+      return Prisma.sql`lower(fo.name) DESC, fo.id ASC`;
+    case 'totalBytes:desc':
+    default:
+      return Prisma.sql`fui.total_bytes DESC, fo.id ASC`;
+  }
+}
+
+/** SQL-сортировка единой 30-дневной корзины в админке хранилища. */
+export function trashOrderSql(sort: StorageTrashQuery['sort']): Prisma.Sql {
+  switch (sort) {
+    case 'deletedAt:asc':
+      return Prisma.sql`fo.deleted_at ASC, fo.id ASC`;
+    case 'totalBytes:desc':
+      return Prisma.sql`COALESCE(fui.total_bytes, fo.size) DESC, fo.id ASC`;
+    case 'deletedAt:desc':
+    default:
+      return Prisma.sql`fo.deleted_at DESC, fo.id ASC`;
+  }
 }

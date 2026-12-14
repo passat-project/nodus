@@ -1,3 +1,5 @@
+import type { StorageSiloStats } from '@nodus/contracts';
+
 import type { PrismaService } from '../../../core/database/prisma.service.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 
@@ -220,5 +222,34 @@ export async function sumReclaimableBytesByFileIdsQuery(
   return {
     count: Number(rows[0]?.cnt ?? 0),
     bytes: Number(rows[0]?.casBytes ?? 0) + Number(rows[0]?.legacyBytes ?? 0),
+  };
+}
+
+/** Собирает секцию `silo` ответа `/overview` с расчётом логического объёма и экономии CAS (#1504). */
+export function buildStorageSiloStats(
+  agg: LiveSiloStats,
+  oldVersionsCount: number,
+  unusedBytes: number,
+): StorageSiloStats {
+  const logicalBytes = agg.activeBytes + agg.versionsBytes + agg.derivativesBytes + agg.trashBytes;
+  const totalBytes = agg.physicalTotalBytes;
+  const savedBytes = Math.max(0, logicalBytes - totalBytes);
+  const savedPercent =
+    logicalBytes > 0 ? Number(((savedBytes / logicalBytes) * 100).toFixed(1)) : 0;
+  return {
+    totalBytes,
+    logicalBytes,
+    savedBytes,
+    savedPercent,
+    uniqueBlobsCount: agg.uniqueBlobsCount,
+    reclaimableTrashBytes: agg.reclaimableTrashBytes,
+    activeBytes: agg.activeBytes,
+    versionsBytes: agg.versionsBytes,
+    derivativesBytes: agg.derivativesBytes,
+    trashBytes: agg.trashBytes,
+    unusedBytes,
+    activeCount: agg.activeCount,
+    trashCount: agg.trashCount,
+    oldVersionsCount,
   };
 }

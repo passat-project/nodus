@@ -7,15 +7,11 @@ import { FileAccessRegistry } from '../../../core/ports/file-access.registry.js'
 import { OCR_PROVIDER, type OcrProvider } from '../../../core/ports/ocr-provider.port.js';
 import { FilesRepository, type FileObjectRow } from '../files.repository.js';
 import { MinioStorageDriver } from '../storage/minio-storage.driver.js';
-import { extractAttachmentText } from '../text/file-text.extractors.js';
 import { readLimitedBuffer } from '../text/file-text.helpers.js';
-import {
-  FileTextPagesRepository,
-  type UpsertFileTextPageInput,
-} from '../text/file-text-pages.repository.js';
-import { detectOcrFileKind, magicMatchesImage } from '../text/file-text.triage.js';
+import { FileTextPagesRepository } from '../text/file-text-pages.repository.js';
+import { detectOcrFileKind } from '../text/file-text.triage.js';
 import { FILE_OCR_CONFIG, priorityForSource, type FileOcrConfig } from './file-ocr.config.js';
-import { applyChatImageQualityGate, prefilterChatImage } from './file-ocr-chat-filter.js';
+import { applyChatImageQualityGate } from './file-ocr-chat-filter.js';
 import {
   cloneDuplicatePages,
   enqueuePdfOcrChunks,
@@ -23,7 +19,13 @@ import {
   readStreamWithSha256,
   skippedSinglePage,
 } from './file-ocr.helpers.js';
-import { isTerminalOcrError, triagePdfDocument } from './file-ocr-pdf-triage.js';
+import {
+  checkImageForOcr,
+  isTerminalOcrError,
+  recognizeOcrChunk,
+  triageDocxDocument,
+  triagePdfDocument,
+} from './file-ocr-pdf-triage.js';
 import {
   markOcrJobFailedTx,
   persistImageTriageTx,
@@ -36,9 +38,6 @@ import {
   type FileOcrJobData,
   type FileOcrTriageJobData,
 } from './file-ocr.queue.js';
-
-/** Потолок знаков нативного разбора DOCX в фоновом конвейере (без обрезки 60К). */
-const BG_EXTRACT_MAX_CHARS = 2_000_000;
 
 /**
  * Сервис фонового OCR и гибридного извлечения текста вложений (#1246).
@@ -81,30 +80,17 @@ export class FileOcrService {
     // Для изображений оставляем скачивание буфера (нужны magic bytes и prefilterChatImage).
     if (kind !== 'image' && file.blobId) {
       const blobSha256 = await this.files.findBlobSha256(file.blobId);
-      if (blobSha256) {
-        const earlyDup = await this.pagesRepo.findReadyDuplicateBySha256(blobSha256, file.id);
-        if (earlyDup) {
-          if (await this.abortIfDenied(file.id)) return;
-          const copied = cloneDuplicatePages(earlyDup.pages);
-          await this.persistPages(
-            file,
-            kind,
-            earlyDup.totalPages,
-            copied,
-            blobSha256,
-            copied.some((p) => p.ocrStatus === 'ready'),
-          );
-          this.logger.info(
-            {
-              fileId: file.id,
-              version: file.version,
-              reusedFrom: earlyDup.fileId,
-              pages: copied.length,
-            },
-            'OCR дедуплицирован по SHA-256 блоба без скачивания из SILO',
-          );
-          return;
-        }
+      if (
+        blobSha256 &&
+        (await this.tryReuseDuplicate(
+          file,
+          kind,
+          blobSha256,
+          job.sourceKind,
+          'OCR дедуплицирован по SHA-256 блоба без скачивания из SILO',
+        ))
+      ) {
+        return;
       }
     }
 
@@ -123,45 +109,37 @@ export class FileOcrService {
 
     // Проверка magic bytes для растров ДО дедупа и OCR (#1264) + префильтр картинок чата (#1250).
     if (kind === 'image') {
-      if (!magicMatchesImage(buffer)) {
-        await this.persistPages(file, 'image', 1, skippedSinglePage(), sha256, false);
+      const verdict = await checkImageForOcr({
+        file,
+        buffer,
+        sourceKind: job.sourceKind,
+        abortIfDenied: (id) => this.abortIfDenied(id),
+        logger: this.logger,
+      });
+      if (verdict === 'aborted') return;
+      if (verdict === 'skip') {
+        await persistOcrPagesTx(this.persistDeps(), {
+          file,
+          kind: 'image',
+          totalPages: 1,
+          pages: skippedSinglePage(),
+          contentSha256: sha256,
+          emitEvent: false,
+        });
         return;
-      }
-      if (job.sourceKind === 'chat_image') {
-        if (await this.abortIfDenied(file.id)) return;
-        const pre = await prefilterChatImage(buffer, file.name, file.mime, buffer.length);
-        if (!pre.pass) {
-          await this.persistPages(file, 'image', 1, skippedSinglePage(), sha256, false);
-          this.logger.info(
-            { fileId: file.id, version: file.version, reason: pre.reason },
-            'Картинка чата отсечена префильтром OCR',
-          );
-          return;
-        }
       }
     }
 
     // Дедупликация по SHA-256: если такой же файл уже распознан, копируем без OCR.
-    const dup = await this.pagesRepo.findReadyDuplicateBySha256(sha256, file.id);
-    if (dup) {
-      if (await this.abortIfDenied(file.id)) return;
-      const rawCopied = cloneDuplicatePages(dup.pages);
-      const copied =
-        job.sourceKind === 'chat_image' && kind === 'image'
-          ? applyChatImageQualityGate(rawCopied)
-          : rawCopied;
-      await this.persistPages(
+    if (
+      await this.tryReuseDuplicate(
         file,
         kind,
-        dup.totalPages,
-        copied,
         sha256,
-        copied.some((p) => p.ocrStatus === 'ready'),
-      );
-      this.logger.info(
-        { fileId: file.id, version: file.version, reusedFrom: dup.fileId, pages: copied.length },
+        job.sourceKind,
         'OCR дедуплицирован по SHA-256',
-      );
+      )
+    ) {
       return;
     }
 
@@ -186,33 +164,20 @@ export class FileOcrService {
     }
 
     if (kind === 'docx') {
-      let extracted;
-      try {
-        extracted = await extractAttachmentText(buffer, 'docx', undefined, {
-          maxPages: 1,
-          maxChars: BG_EXTRACT_MAX_CHARS,
-        });
-      } catch (error) {
-        if (isTerminalOcrError(error)) {
-          const reason = error instanceof Error ? error.message : 'Unreadable DOCX';
-          await this.markFailed(job, reason);
-          this.logger.warn(
-            { fileId: file.id, version: file.version, err: error },
-            'DOCX отклонён терминальной ошибкой разбора — помечен failed без ретраев',
-          );
-          return;
-        }
-        throw error;
+      const docx = await triageDocxDocument({ file, buffer, logger: this.logger });
+      if (docx.terminalError) {
+        await this.markFailed(job, docx.terminalError);
+        return;
       }
       if (await this.abortIfDenied(file.id)) return;
-      const docxPages: UpsertFileTextPageInput[] = extracted.pages.map((p) => ({
-        page: p.page,
-        text: p.text,
-        source: 'native',
-        confidence: null,
-        ocrStatus: 'ready',
-      }));
-      await this.persistPages(file, 'docx', null, docxPages, sha256, true);
+      await persistOcrPagesTx(this.persistDeps(), {
+        file,
+        kind: 'docx',
+        totalPages: null,
+        pages: docx.pages,
+        contentSha256: sha256,
+        emitEvent: true,
+      });
       return;
     }
 
@@ -269,29 +234,20 @@ export class FileOcrService {
       throw error;
     }
 
-    let result;
-    try {
-      result =
-        job.fileKind === 'image'
-          ? await this.ocr.recognizeImage({
-              buffer,
-              filename: file.name,
-              mime: file.mime,
-              prefilter: job.sourceKind === 'chat_image',
-            })
-          : await this.ocr.recognizePdfPages({ buffer, filename: file.name, pages: job.pages });
-    } catch (error) {
-      if (isTerminalOcrError(error)) {
-        const reason = error instanceof Error ? error.message : 'Terminal OCR error';
-        await this.markFailed(job, reason);
-        this.logger.warn(
-          { fileId: file.id, version: file.version, fileKind: job.fileKind, err: error },
-          'Пачка OCR отклонена терминальной ошибкой — помечена failed без ретраев',
-        );
-        return;
-      }
-      throw error;
+    const recognizedChunk = await recognizeOcrChunk({
+      ocr: this.ocr,
+      file,
+      buffer,
+      fileKind: job.fileKind,
+      pages: job.pages,
+      sourceKind: job.sourceKind,
+      logger: this.logger,
+    });
+    if ('terminalError' in recognizedChunk) {
+      await this.markFailed(job, recognizedChunk.terminalError);
+      return;
     }
+    const { result } = recognizedChunk;
 
     const rawRecognized = mapOcrResultPages(job.fileKind, job.pages, result.pages);
     // Ступень 2 для картинок из чатов (#1250): структурный Quality Gate отсекает мусор в `skipped`.
@@ -327,6 +283,37 @@ export class FileOcrService {
     await markOcrJobFailedTx(this.persistDeps(), job, reason);
   }
 
+  /** Копирует готовый OCR-результат от донора с тем же SHA-256 (с проверкой приватности ADR-0050). */
+  private async tryReuseDuplicate(
+    file: FileObjectRow,
+    kind: 'pdf' | 'docx' | 'image',
+    sha256: string,
+    sourceKind: FileOcrTriageJobData['sourceKind'],
+    logMessage: string,
+  ): Promise<boolean> {
+    const dup = await this.pagesRepo.findReadyDuplicateBySha256(sha256, file.id);
+    if (!dup) return false;
+    if (await this.abortIfDenied(file.id)) return true;
+    const rawCopied = cloneDuplicatePages(dup.pages);
+    const copied =
+      sourceKind === 'chat_image' && kind === 'image'
+        ? applyChatImageQualityGate(rawCopied)
+        : rawCopied;
+    await persistOcrPagesTx(this.persistDeps(), {
+      file,
+      kind,
+      totalPages: dup.totalPages,
+      pages: copied,
+      contentSha256: sha256,
+      emitEvent: copied.some((p) => p.ocrStatus === 'ready'),
+    });
+    this.logger.info(
+      { fileId: file.id, version: file.version, reusedFrom: dup.fileId, pages: copied.length },
+      logMessage,
+    );
+    return true;
+  }
+
   /** Проверяет существование, версию, карантин, размер и приватность файла. */
   private async loadEligibleFile(
     fileId: string,
@@ -345,25 +332,6 @@ export class FileOcrService {
     if (!(await this.accessRegistry.isTextDenied(fileId))) return false;
     await this.pagesRepo.deleteAllByFileIds([fileId]);
     return true;
-  }
-
-  /** Сохраняет страницы, сводку и при `emitEvent=true` публикует `file.text_extracted` (I9). */
-  private async persistPages(
-    file: FileObjectRow,
-    kind: 'pdf' | 'docx' | 'image',
-    totalPages: number | null,
-    pages: readonly UpsertFileTextPageInput[],
-    contentSha256: string,
-    emitEvent: boolean,
-  ): Promise<void> {
-    await persistOcrPagesTx(this.persistDeps(), {
-      file,
-      kind,
-      totalPages,
-      pages,
-      contentSha256,
-      emitEvent,
-    });
   }
 
   private persistDeps() {

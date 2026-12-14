@@ -37,6 +37,7 @@ import { StorageCleanupService } from './storage-cleanup.service.js';
 import { StorageIndexService } from './storage-index.service.js';
 import { StorageOverviewRepository } from './storage-overview.repository.js';
 import { StorageQueryRepository } from './storage-query.repository.js';
+import { buildStorageSiloStats } from './storage-silo-stats.repository.js';
 import { StorageSystemMetricsService } from './storage-system-metrics.service.js';
 
 const NOTIFY_THROTTLE_TTL_SEC = 24 * 3600;
@@ -88,31 +89,10 @@ export class StorageAdminService {
       cleanup.unclaimedAndExports.bytes +
       cleanup.staleAvatarsAndPreviews.bytes +
       (cleanup.s3Orphans?.orphanBytes ?? 0);
-    const logicalBytes =
-      agg.activeBytes + agg.versionsBytes + agg.derivativesBytes + agg.trashBytes;
-    const totalBytes = agg.physicalTotalBytes;
-    const savedBytes = Math.max(0, logicalBytes - totalBytes);
-    const savedPercent =
-      logicalBytes > 0 ? Number(((savedBytes / logicalBytes) * 100).toFixed(1)) : 0;
 
     return {
       disk,
-      silo: {
-        totalBytes,
-        logicalBytes,
-        savedBytes,
-        savedPercent,
-        uniqueBlobsCount: agg.uniqueBlobsCount,
-        reclaimableTrashBytes: agg.reclaimableTrashBytes,
-        activeBytes: agg.activeBytes,
-        versionsBytes: agg.versionsBytes,
-        derivativesBytes: agg.derivativesBytes,
-        trashBytes: agg.trashBytes,
-        unusedBytes,
-        activeCount: agg.activeCount,
-        trashCount: agg.trashCount,
-        oldVersionsCount: cleanup.oldVersions.count,
-      },
+      silo: buildStorageSiloStats(agg, cleanup.oldVersions.count, unusedBytes),
       database,
       backup,
       bySource: agg.bySource,
@@ -279,29 +259,7 @@ export class StorageAdminService {
     const refs = await this.userProfiles.findRefs([userId]);
     if (refs.length === 0) throw DomainException.notFound('User not found');
 
-    const throttleKey = `${NOTIFY_KEY_PREFIX}${userId}`;
-    if (this.redis) {
-      const ok = await this.redis.set(throttleKey, actor.id, 'EX', NOTIFY_THROTTLE_TTL_SEC, 'NX');
-      if (ok !== 'OK') {
-        throw new DomainException(
-          ErrorCode.STORAGE_NOTIFY_RATE_LIMITED,
-          'User was already notified within the last 24 hours',
-          undefined,
-          429,
-        );
-      }
-    } else {
-      const prev = this.notifyMemoryThrottle.get(userId) ?? 0;
-      if (Date.now() - prev < NOTIFY_THROTTLE_TTL_SEC * 1000) {
-        throw new DomainException(
-          ErrorCode.STORAGE_NOTIFY_RATE_LIMITED,
-          'User was already notified within the last 24 hours',
-          undefined,
-          429,
-        );
-      }
-      this.notifyMemoryThrottle.set(userId, Date.now());
-    }
+    await this.assertNotifyThrottle(userId, actor.id);
 
     const totals = await this.overviewRepo.readUserTotals(userId);
     await this.txRunner.run(async (tx) => {
@@ -319,6 +277,33 @@ export class StorageAdminService {
       );
     });
     return { sent: true };
+  }
+
+  /** Проверяет 24-часовой троттлинг уведомлений через Redis или локальный fallback-кэш. */
+  private async assertNotifyThrottle(userId: string, actorId: string): Promise<void> {
+    let blocked: boolean;
+    if (this.redis) {
+      const ok = await this.redis.set(
+        `${NOTIFY_KEY_PREFIX}${userId}`,
+        actorId,
+        'EX',
+        NOTIFY_THROTTLE_TTL_SEC,
+        'NX',
+      );
+      blocked = ok !== 'OK';
+    } else {
+      const prev = this.notifyMemoryThrottle.get(userId) ?? 0;
+      blocked = Date.now() - prev < NOTIFY_THROTTLE_TTL_SEC * 1000;
+      if (!blocked) this.notifyMemoryThrottle.set(userId, Date.now());
+    }
+    if (blocked) {
+      throw new DomainException(
+        ErrorCode.STORAGE_NOTIFY_RATE_LIMITED,
+        'User was already notified within the last 24 hours',
+        undefined,
+        429,
+      );
+    }
   }
 
   /** Must-be-fresh проверка защиты официальных писем (409) и конфиденциальности (403) внутри `tx`. */

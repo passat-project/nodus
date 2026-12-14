@@ -217,3 +217,33 @@ export function buildMockOverview(): StorageOverviewResponse {
     indexedAt,
   };
 }
+
+/** Считает реально освобождаемый физический объём при удалении записей корзины в MSW (#1504). */
+export function calcMockPurgeFreedBytes(
+  targets: readonly StorageTrashRow[],
+  remainingTrash: readonly StorageTrashRow[],
+): number {
+  const liveGroups = new Set<string>();
+  for (const f of storageMockWorld.files) {
+    const g = MOCK_FILE_SHARED_GROUPS.get(f.id);
+    if (g) liveGroups.add(g);
+  }
+  for (const t of remainingTrash) {
+    const g = MOCK_FILE_SHARED_GROUPS.get(t.id);
+    if (g) liveGroups.add(g);
+  }
+  const freedGroups = new Set<string>();
+  let freedBytes = 0;
+  for (const t of targets) {
+    const g = MOCK_FILE_SHARED_GROUPS.get(t.id);
+    if (g) {
+      if (!liveGroups.has(g) && !freedGroups.has(g)) {
+        freedGroups.add(g);
+        freedBytes += t.totalBytes;
+      }
+    } else {
+      freedBytes += t.totalBytes;
+    }
+  }
+  return freedBytes;
+}
