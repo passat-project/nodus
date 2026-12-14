@@ -230,7 +230,7 @@ export function StorageFilesView({
 
       {confirmState ? (
         <Dialog open onOpenChange={(open) => !open && setConfirmState(null)}>
-          <DialogContent className="max-w-md" aria-describedby={undefined}>
+          <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
             <DialogTitle>{strings.dialogs.trashTitle}</DialogTitle>
             <DialogDescription className="text-sm text-muted-foreground">
               {confirmState.includeAllCopies

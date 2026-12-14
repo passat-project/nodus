@@ -18,6 +18,7 @@ export function buildStorageTrashColumns(): DataTableField<StorageTrashRow>[] {
       flex: true,
       defaultWidth: 230,
       minWidth: 165,
+      maxWidth: 480,
       sortValue: (row) => row.name,
       render: (row) => (
         <div className="flex min-w-0 items-center gap-2">
@@ -49,6 +50,7 @@ export function buildStorageTrashColumns(): DataTableField<StorageTrashRow>[] {
       defaultVisible: true,
       defaultWidth: 155,
       minWidth: 120,
+      maxWidth: 240,
       sortValue: (row) => row.owner.displayName,
       render: (row) => <StorageOwnersCell owners={row.owners} />,
     },
@@ -58,6 +60,7 @@ export function buildStorageTrashColumns(): DataTableField<StorageTrashRow>[] {
       defaultVisible: true,
       defaultWidth: 175,
       minWidth: 120,
+      maxWidth: 260,
       sortValue: (row) => strings.sources[row.source],
       render: (row) => <StorageSourcesCell sources={row.sources} copyCount={row.copyCount} />,
     },
@@ -67,6 +70,7 @@ export function buildStorageTrashColumns(): DataTableField<StorageTrashRow>[] {
       defaultVisible: true,
       defaultWidth: 165,
       minWidth: 130,
+      maxWidth: 240,
       sortValue: (row) => strings.reasons[row.deletedReason],
       render: (row) => (
         <span className="truncate text-body-xs text-muted-foreground">
@@ -80,6 +84,7 @@ export function buildStorageTrashColumns(): DataTableField<StorageTrashRow>[] {
       defaultVisible: true,
       defaultWidth: 96,
       minWidth: 82,
+      maxWidth: 130,
       align: 'end',
       sortValue: (row) => row.totalBytes,
       render: (row) => (
@@ -94,6 +99,7 @@ export function buildStorageTrashColumns(): DataTableField<StorageTrashRow>[] {
       defaultVisible: true,
       defaultWidth: 88,
       minWidth: 76,
+      maxWidth: 120,
       align: 'end',
       sortValue: (row) => row.daysLeft,
       render: (row) => (
@@ -114,6 +120,7 @@ export function buildStorageTrashColumns(): DataTableField<StorageTrashRow>[] {
       defaultVisible: false,
       defaultWidth: 120,
       minWidth: 108,
+      maxWidth: 160,
       align: 'end',
       sortValue: (row) => row.deletedAt,
       render: (row) => (

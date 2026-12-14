@@ -200,7 +200,7 @@ export const portalStorageStrings = {
       'Если файл используется в других чатах, задачах или письмах, место на диске освободится только после удаления последней копии.',
     detailsFirstLoaded: 'Первая загрузка',
     detailsPlacesTitle: 'Где используется',
-    detailsUsageNameCol: 'Имя при загрузке',
+    detailsUsageNameCol: 'Имя файла',
     detailsUsagePlaceCol: 'Место',
     detailsUsageLoading: 'Загружаем список привязок…',
     detailsUsageEmpty: 'Активных привязок не найдено',

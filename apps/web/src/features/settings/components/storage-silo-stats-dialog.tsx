@@ -32,11 +32,15 @@ export function StorageSiloStatsDialog({
   const physicalShare =
     logical > 0 ? Math.min(100, Math.round((silo.totalBytes / logical) * 100)) : 100;
 
+  const physicalActiveOriginals = Math.max(
+    0,
+    silo.totalBytes - silo.versionsBytes - silo.derivativesBytes - silo.reclaimableTrashBytes,
+  );
   const breakdownRows = [
     {
       key: 'originals',
       label: strings.dialogs.siloBreakdownOriginals,
-      bytes: silo.activeBytes,
+      bytes: physicalActiveOriginals,
       meta: `${silo.uniqueActiveCount} ${plural(silo.uniqueActiveCount, strings.kpi.filesWord)}`,
     },
     {
@@ -62,7 +66,8 @@ export function StorageSiloStatsDialog({
 
   return (
     <Dialog open onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="max-w-2xl">
+      {/* Префикс sm: обязателен — перебивает дефолтный sm:max-w-sm базового DialogContent. */}
+      <DialogContent className="sm:max-w-2xl">
         <div className="flex items-center gap-2 pr-8">
           <FolderArchive className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
           <DialogTitle>{strings.dialogs.siloStatsTitle}</DialogTitle>
@@ -103,11 +108,13 @@ export function StorageSiloStatsDialog({
                 <div className="text-label-xs text-muted-foreground">
                   {strings.dialogs.siloSavedLabel}
                 </div>
-                <div className="mt-0.5 font-mono text-lg font-semibold text-primary tabular-nums">
-                  {formatStorageBytes(silo.savedBytes)}
-                </div>
-                <div className="font-mono text-label-xs text-muted-foreground tabular-nums">
-                  {silo.savedPercent}%
+                <div className="mt-0.5 flex items-baseline gap-2">
+                  <span className="font-mono text-lg font-semibold text-foreground tabular-nums">
+                    {formatStorageBytes(silo.savedBytes)}
+                  </span>
+                  <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-label-xs text-muted-foreground tabular-nums">
+                    {silo.savedPercent}%
+                  </span>
                 </div>
               </div>
             </div>
@@ -132,24 +139,24 @@ export function StorageSiloStatsDialog({
                   return (
                     <div
                       key={row.key}
-                      className="grid grid-cols-[1fr_6.5rem_6.5rem_6rem] items-center gap-3 px-4 py-2.5 text-body-xs"
+                      className="grid grid-cols-[minmax(12rem,1fr)_6.5rem_7rem_6rem] items-center gap-3 px-4 py-2.5 text-body-xs"
                     >
                       <span className="truncate text-foreground">{row.label}</span>
-                      <span className="text-right font-mono text-label-xs text-muted-foreground tabular-nums">
+                      <span className="whitespace-nowrap text-right font-mono text-label-xs text-muted-foreground tabular-nums">
                         {row.meta}
                       </span>
                       <div className="flex items-center justify-end gap-2">
-                        <div className="h-1.5 w-10 overflow-hidden rounded-full bg-muted">
+                        <div className="h-1.5 w-12 overflow-hidden rounded-full bg-muted">
                           <div
                             className="h-full rounded-full bg-primary"
                             style={{ width: `${Math.min(100, share)}%` }}
                           />
                         </div>
-                        <span className="w-8 text-right font-mono text-label-xs text-muted-foreground tabular-nums">
+                        <span className="w-8 whitespace-nowrap text-right font-mono text-label-xs text-muted-foreground tabular-nums">
                           {share}%
                         </span>
                       </div>
-                      <span className="text-right font-mono font-medium text-foreground tabular-nums">
+                      <span className="whitespace-nowrap text-right font-mono font-medium text-foreground tabular-nums">
                         {formatStorageBytes(row.bytes)}
                       </span>
                     </div>
@@ -189,7 +196,7 @@ export function StorageSiloStatsDialog({
                         </div>
                       </div>
                       <div className="shrink-0 text-right">
-                        <div className="font-mono text-body-xs font-medium text-primary tabular-nums">
+                        <div className="font-mono text-body-xs font-medium text-foreground tabular-nums">
                           −{formatStorageBytes(item.savedBytes)}
                         </div>
                         <div className="text-label-xs text-muted-foreground">

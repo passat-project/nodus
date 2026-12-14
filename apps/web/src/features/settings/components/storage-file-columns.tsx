@@ -24,6 +24,7 @@ export function storageFileColumns(): DataTableField<StorageFileRow>[] {
       flex: true,
       defaultWidth: 240,
       minWidth: 170,
+      maxWidth: 480,
       sortValue: (row) => row.name,
       render: (row) => (
         <div className="flex min-w-0 items-center gap-2">
@@ -61,6 +62,7 @@ export function storageFileColumns(): DataTableField<StorageFileRow>[] {
       defaultVisible: true,
       defaultWidth: 165,
       minWidth: 130,
+      maxWidth: 240,
       sortValue: (row) => row.owner.displayName,
       render: (row) => <StorageOwnersCell owners={row.owners} showDepartment />,
     },
@@ -70,6 +72,7 @@ export function storageFileColumns(): DataTableField<StorageFileRow>[] {
       defaultVisible: true,
       defaultWidth: 190,
       minWidth: 130,
+      maxWidth: 260,
       sortValue: (row) => strings.sources[row.source],
       render: (row) => <StorageSourcesCell sources={row.sources} copyCount={row.copyCount} />,
     },
@@ -79,6 +82,7 @@ export function storageFileColumns(): DataTableField<StorageFileRow>[] {
       defaultVisible: true,
       defaultWidth: 110,
       minWidth: 88,
+      maxWidth: 160,
       sortValue: (row) => strings.categories[row.category],
       render: (row) => (
         <span className="truncate text-body-xs text-muted-foreground">
@@ -92,6 +96,7 @@ export function storageFileColumns(): DataTableField<StorageFileRow>[] {
       defaultVisible: true,
       defaultWidth: 96,
       minWidth: 82,
+      maxWidth: 130,
       align: 'end',
       sortValue: (row) => row.totalBytes,
       render: (row) => (
@@ -106,6 +111,7 @@ export function storageFileColumns(): DataTableField<StorageFileRow>[] {
       defaultVisible: false,
       defaultWidth: 80,
       minWidth: 68,
+      maxWidth: 110,
       align: 'end',
       sortValue: (row) => row.versionCount,
       render: (row) => (
@@ -120,6 +126,7 @@ export function storageFileColumns(): DataTableField<StorageFileRow>[] {
       defaultVisible: true,
       defaultWidth: 120,
       minWidth: 108,
+      maxWidth: 160,
       align: 'end',
       sortValue: (row) => row.createdAt,
       render: (row) => (

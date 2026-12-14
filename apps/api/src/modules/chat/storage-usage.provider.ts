@@ -52,7 +52,7 @@ function classifyConversation(row: ChatAttachmentUsageRow): {
   if (row.type === 'letter') {
     return { source: 'letter_chat', contextLabel: row.title ?? 'Чат письма' };
   }
-  if (row.type === 'project_channel' || row.projectId !== null) {
+  if (row.projectId !== null) {
     return { source: 'project', contextLabel: row.title ?? 'Проект' };
   }
   return { source: 'group_chat', contextLabel: row.title ?? 'Групповой чат' };

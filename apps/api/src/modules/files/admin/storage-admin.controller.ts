@@ -55,7 +55,7 @@ import { StorageAdminService } from './storage-admin.service.js';
 
 /**
  * Админ-контроллер вкладки «Настройки портала → Хранилище» (`/api/v1/admin/storage/*`, #1238):
- * все 16 маршрутов закрыты правом `portal.settings.manage` (I8), без фичефлага (ядро, I10),
+ * все 17 маршрутов закрыты правом `portal.settings.manage` (I8), без фичефлага (ядро, I10),
  * с полными OpenAPI-схемами (I2), `Cache-Control: no-store` на GET и аудитом всех POST-мутаций.
  */
 @ApiTags('storage-admin')

@@ -171,7 +171,7 @@ export function StorageTrashView({
 
       {purgeIds ? (
         <Dialog open onOpenChange={(open) => !open && setPurgeIds(null)}>
-          <DialogContent className="max-w-md" aria-describedby={undefined}>
+          <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
             <DialogTitle>{strings.dialogs.purgeTitle}</DialogTitle>
             <DialogDescription className="space-y-1.5 text-sm text-muted-foreground">
               <span className="block">{strings.dialogs.purgeDesc}</span>
@@ -199,7 +199,7 @@ export function StorageTrashView({
 
       {emptyDialogOpen ? (
         <Dialog open onOpenChange={(open) => !open && onCloseEmptyDialog()}>
-          <DialogContent className="max-w-md" aria-describedby={undefined}>
+          <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
             <DialogTitle>{strings.dialogs.emptyTrashTitle}</DialogTitle>
             <DialogDescription className="space-y-1.5 text-sm text-muted-foreground">
               <span className="block">{strings.dialogs.emptyTrashDesc}</span>
