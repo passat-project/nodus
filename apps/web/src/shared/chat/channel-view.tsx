@@ -166,15 +166,17 @@ export function ChannelView({
       {open && !side ? (
         <div className="flex h-full min-w-0 flex-1 flex-col">
           {header}
-          {measured ? (
-            <ThreadPane
-              key={threadRootId}
-              conversationId={conversationId}
-              threadRootId={threadRootId}
-              variant="drill"
-              onClose={onCloseThread}
-            />
-          ) : null}
+          <div className="relative z-0 min-h-0 min-w-0 flex-1">
+            {measured ? (
+              <ThreadPane
+                key={threadRootId}
+                conversationId={conversationId}
+                threadRootId={threadRootId}
+                variant="drill"
+                onClose={onCloseThread}
+              />
+            ) : null}
+          </div>
         </div>
       ) : (
         <>
