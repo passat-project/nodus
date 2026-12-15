@@ -1,4 +1,4 @@
-import { Building2, Columns3, Pencil, Pin, PinOff, Trash2 } from 'lucide-react';
+import { Building2, Columns3, Pencil, Pin, Trash2 } from 'lucide-react';
 import { filtersStrings, ui, type SavedView } from '@nodus/contracts';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@nodus/ui/components/tooltip';
 import { cn } from '@nodus/ui/lib/utils';
@@ -42,15 +42,11 @@ export function WorkspacePresetRow({
         className={cn(
           'shrink-0 rounded p-1 transition-opacity',
           pinned
-            ? 'text-port'
-            : 'text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+            ? 'text-primary'
+            : 'text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-foreground',
         )}
       >
-        {pinned ? (
-          <PinOff className="size-3" strokeWidth={1.75} />
-        ) : (
-          <Pin className="size-3" strokeWidth={1.75} />
-        )}
+        <Pin className={cn('size-3', pinned && 'fill-current')} strokeWidth={1.75} />
       </button>
     </div>
   );
@@ -120,15 +116,11 @@ export function WorkspaceSavedViewRow({
         className={cn(
           'shrink-0 rounded p-0.5 transition-opacity',
           pinned
-            ? 'text-port'
-            : 'text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+            ? 'text-primary'
+            : 'text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-foreground',
         )}
       >
-        {pinned ? (
-          <PinOff className="size-3" strokeWidth={1.75} />
-        ) : (
-          <Pin className="size-3" strokeWidth={1.75} />
-        )}
+        <Pin className={cn('size-3', pinned && 'fill-current')} strokeWidth={1.75} />
       </button>
       {canEdit ? (
         <button

@@ -34,18 +34,37 @@ export const BUILTIN_TASK_RECENT_14D_TREE: FilterGroup = {
 
 /** Реестр допустимых встроенных идентификаторов пресетов по сущностям (для валидации API → 422). */
 export const BUILTIN_FILTER_IDS: Record<ListEntity, readonly string[]> = {
-  task: [BUILTIN_TASK_RECENT_14D_ID],
-  letter: [],
+  task: [
+    BUILTIN_TASK_RECENT_14D_ID,
+    'attention',
+    'all-available',
+    'mine-decisions',
+    'active',
+    'mine-assignee',
+    'mine-creator',
+    'overdue',
+    'awaiting',
+    'done',
+  ],
+  letter: ['mine', 'overdue'],
   folder: [],
   registry_row: [],
-  project: [],
+  project: ['attention', 'mine', 'managing', 'open', 'secret', 'archived'],
   employee: [],
-  absence: [],
+  absence: ['absent', 'vacations', 'sick', 'trips', 'no-vacation'],
   counterparty: [],
-  meeting: [],
-  resource_booking: [],
+  meeting: ['standard', 'mine', 'company', 'all'],
+  resource_booking: ['all', 'my_bookings', 'my_trips'],
   resource_type: [],
-  storage: [],
+  storage: [
+    'heavy-50mb',
+    'heavy-100mb',
+    'video',
+    'archives',
+    'older-6m',
+    'trash-admin',
+    'trash-chat',
+  ],
 };
 
 /** Проверяет, существует ли встроенный пресет `builtinId` для указанной сущности. */
@@ -58,8 +77,11 @@ export function systemBuiltinDefaultForViewKey(viewKey: string): string | null {
   if (
     viewKey === 'tasks.list' ||
     viewKey === 'tasks.kanban' ||
+    viewKey === 'projects.tasks' ||
+    viewKey === 'projects.kanban' ||
     viewKey === 'project.tasks.list' ||
-    viewKey === 'project.tasks.kanban'
+    viewKey === 'project.tasks.kanban' ||
+    viewKey === 'directory.tasks'
   ) {
     return BUILTIN_TASK_RECENT_14D_ID;
   }

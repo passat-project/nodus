@@ -90,7 +90,7 @@ describe('list-filters: активность и подписи', () => {
     expect(filterValueLabel(stageDef, 'st-done')).toBe('Завершена');
     expect(filterValueLabel(stageDef, 'unknown')).toBe('unknown');
     expect(filterValueLabel(deadlineDef, { from: '2026-09-01', to: '2026-09-30' })).toBe(
-      '2026-09-01 — 2026-09-30',
+      '01.09.2026 — 30.09.2026',
     );
   });
 });

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   filtersStrings,
   ui,
@@ -35,7 +35,7 @@ export function CompactOpSelect({
 }) {
   return (
     <Select value={value} onValueChange={(v) => onChange(v as FilterOp)}>
-      <SelectTrigger className="h-8 w-[6.75rem] shrink-0 px-2 text-xs">
+      <SelectTrigger className="h-8 w-[7.75rem] shrink-0 px-2 text-xs">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
@@ -73,13 +73,15 @@ export function EnhancedDateControl<T>({
   hideBtn: ReactNode;
 }) {
   const cond = isFilterConditionValue(value) ? value : null;
-  const mode: DateMode = cond
+  const derivedMode: DateMode = cond
     ? cond.op === 'date_relative'
       ? (((cond.value as RelativeDateValue | undefined)?.preset as DateMode) ?? 'today')
       : cond.op === 'eq' || cond.op === 'empty' || cond.op === 'not_empty'
         ? cond.op
         : 'between'
     : 'between';
+  const [draftMode, setDraftMode] = useState<DateMode | null>(null);
+  const mode: DateMode = cond || value !== undefined ? derivedMode : (draftMode ?? 'between');
 
   const relDays =
     cond?.op === 'date_relative' &&
@@ -98,6 +100,7 @@ export function EnhancedDateControl<T>({
   const s = filtersStrings;
 
   const switchMode = (next: DateMode) => {
+    setDraftMode(next);
     if (next === 'empty' || next === 'not_empty') {
       onChange({ __cond: true, op: next });
     } else if (next === 'today' || next === 'this_week' || next === 'this_month') {
@@ -115,45 +118,56 @@ export function EnhancedDateControl<T>({
     }
   };
 
-  return (
-    <div className="group/row flex items-center gap-1.5">
-      <span className="w-28 shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
-      <Select value={mode} onValueChange={(v) => switchMode(v as DateMode)}>
-        <SelectTrigger className="h-8 w-[6.5rem] shrink-0 px-2 text-xs">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="between" className="text-xs">
-            {s.panel.dateRange}
-          </SelectItem>
-          <SelectItem value="eq" className="text-xs">
-            {s.panel.exactDate}
-          </SelectItem>
-          <SelectItem value="today" className="text-xs">
-            {s.relativeDates.today}
-          </SelectItem>
-          <SelectItem value="this_week" className="text-xs">
-            {s.relativeDates.this_week}
-          </SelectItem>
-          <SelectItem value="this_month" className="text-xs">
-            {s.relativeDates.this_month}
-          </SelectItem>
-          <SelectItem value="last_n_days" className="text-xs">
-            {s.relativeDates.last_n_days}
-          </SelectItem>
-          <SelectItem value="next_n_days" className="text-xs">
-            {s.relativeDates.next_n_days}
-          </SelectItem>
-          <SelectItem value="empty" className="text-xs">
-            {s.shortOperators.empty}
-          </SelectItem>
-          <SelectItem value="not_empty" className="text-xs">
-            {s.shortOperators.not_empty}
-          </SelectItem>
-        </SelectContent>
-      </Select>
-      {mode === 'between' ? (
-        <div className="flex min-w-0 flex-1 items-center gap-1">
+  const modeSelect = (
+    <Select value={mode} onValueChange={(v) => switchMode(v as DateMode)}>
+      <SelectTrigger className="h-8 w-[7.75rem] shrink-0 px-2 text-xs">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="between" className="text-xs">
+          {s.panel.dateRange}
+        </SelectItem>
+        <SelectItem value="eq" className="text-xs">
+          {s.panel.exactDate}
+        </SelectItem>
+        <SelectItem value="today" className="text-xs">
+          {s.relativeDates.today}
+        </SelectItem>
+        <SelectItem value="this_week" className="text-xs">
+          {s.relativeDates.this_week}
+        </SelectItem>
+        <SelectItem value="this_month" className="text-xs">
+          {s.relativeDates.this_month}
+        </SelectItem>
+        <SelectItem value="last_n_days" className="text-xs">
+          {s.relativeDates.last_n_days}
+        </SelectItem>
+        <SelectItem value="next_n_days" className="text-xs">
+          {s.relativeDates.next_n_days}
+        </SelectItem>
+        <SelectItem value="empty" className="text-xs">
+          {s.shortOperators.empty}
+        </SelectItem>
+        <SelectItem value="not_empty" className="text-xs">
+          {s.shortOperators.not_empty}
+        </SelectItem>
+      </SelectContent>
+    </Select>
+  );
+
+  // Режим «Диапазон»: два полноценных поля «С / По» во второй строке — полная дата влезает целиком.
+  if (mode === 'between') {
+    return (
+      <div className="group/row flex flex-col gap-1.5">
+        <div className="flex items-center gap-1.5">
+          <span className="w-[6.75rem] shrink-0 text-body-xs text-muted-foreground">
+            {def.label}
+          </span>
+          {modeSelect}
+          <div className="min-w-0 flex-1" />
+          {hideBtn}
+        </div>
+        <div className="flex items-center gap-1.5 pl-[7.125rem]">
           <div className="min-w-0 flex-1">
             <DateTimePicker
               withTime={false}
@@ -185,7 +199,15 @@ export function EnhancedDateControl<T>({
             />
           </div>
         </div>
-      ) : mode === 'eq' ? (
+      </div>
+    );
+  }
+
+  return (
+    <div className="group/row flex items-center gap-1.5">
+      <span className="w-[6.75rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
+      {modeSelect}
+      {mode === 'eq' ? (
         <div className="min-w-0 flex-1">
           <DateTimePicker
             withTime={false}

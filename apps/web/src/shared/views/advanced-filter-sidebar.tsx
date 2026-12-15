@@ -1,4 +1,4 @@
-import { Building2, Columns3, Pin, PinOff, Plus } from 'lucide-react';
+import { Building2, Columns3, Pin, Plus } from 'lucide-react';
 import { BUILTIN_TASK_RECENT_14D_ID, filtersStrings, ui, type SavedView } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@nodus/ui/components/tooltip';
@@ -79,10 +79,12 @@ export function AdvancedFilterSidebar({
                 aria-label={pinned ? ui.filters.unpin : ui.filters.pin}
                 className={cn(
                   'shrink-0 rounded p-0.5',
-                  pinned ? 'text-port' : 'text-muted-foreground opacity-0 group-hover:opacity-100',
+                  pinned
+                    ? 'text-primary'
+                    : 'text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-foreground',
                 )}
               >
-                {pinned ? <PinOff className="size-3" /> : <Pin className="size-3" />}
+                <Pin className={cn('size-3', pinned && 'fill-current')} strokeWidth={1.75} />
               </button>
             </div>
           );

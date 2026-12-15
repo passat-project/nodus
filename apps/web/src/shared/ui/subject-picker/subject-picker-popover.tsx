@@ -1,4 +1,4 @@
-import { Check, Clock, Network, Shield, UserCheck, Users, X } from 'lucide-react';
+import { Check, Clock, Network, Shield, UserCheck, Users } from 'lucide-react';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   actorTokenKey,
@@ -7,19 +7,19 @@ import {
   type ActorToken,
   type UserListItem,
 } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@nodus/ui/components/tooltip';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { AbsenceBadge } from '../../absences/absence-badge.js';
-import { useDepartmentTreeManagement, flattenDepartments } from '../../api/departments-list.js';
+import { flattenDepartments, useDepartmentTreeManagement } from '../../api/departments-list.js';
 import { useRoles } from '../../api/roles.js';
 import { useActiveUsersList } from '../../api/users-list.js';
 import { useAuthStore } from '../../auth-store.js';
 import { actorTokenChipText } from '../../views/list-filters.js';
 import { PersonAvatar } from '../person-avatar.js';
+import { SubjectPickerTrigger, SubjectSelectedStrip } from './subject-picker-trigger.js';
 import { loadRecentSubjects, pushRecentSubject } from './subject-recent.js';
 import { SubjectStructureTree } from './subject-structure-tree.js';
 
@@ -27,13 +27,9 @@ type SubjectTab = 'recent' | 'people' | 'structure' | 'roles';
 
 /**
  * Универсальный выборщик людей, отделов и ролей с 4 вертикальными иконками-вкладками слева
- * (модель Битрикс24, #1319 и общий UI-фундамент для #1444).
- *
- * WAI-ARIA APG:
- * - `role="combobox"` на инпуте поиска;
- * - `Backspace` в пустом поиске удаляет последний чип;
- * - `Escape` закрывает только внутренний поповер (`stopPropagation`), не закрывая родительский диалог;
- * - уникальные `aria-label` на каждом крестике чипа;
+ * (модель Битрикс24, #1319 / #1444):
+ * - фиксированная высота триггера `h-8` со стеком аватарок (попап не прыгает);
+ * - выбранные отображаются сверху при открытии; выбор применяется мгновенно (без бара «Готово»);
  * - без `Permission.DIRECTORY_READ` вкладки «Структура» и «Роли» скрыты.
  */
 export function SubjectPicker({
@@ -62,11 +58,14 @@ export function SubjectPicker({
     mode === 'filter_actors' && (permissions ?? []).includes(Permission.DIRECTORY_READ);
   const s = filtersStrings.subjectPicker;
 
-  const usersQuery = useActiveUsersList({ enabled: open });
+  // Загружаем список людей при открытии или когда уже выбраны пользователи (чтобы показать их аватары в триггере).
+  const hasUserToken = tokens.some((t) => t.kind === 'user');
+  const usersQuery = useActiveUsersList({ enabled: open || hasUserToken });
   const deptTreeQuery = useDepartmentTreeManagement({ enabled: open && canSeeOrg });
   const rolesQuery = useRoles();
 
   const users = useMemo(() => usersQuery.data?.items ?? [], [usersQuery.data?.items]);
+  const usersById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
   const deptNodes = useMemo(() => deptTreeQuery.data ?? [], [deptTreeQuery.data]);
   const flatDepts = useMemo(() => flattenDepartments(deptNodes), [deptNodes]);
   const roles = useMemo(() => rolesQuery.data ?? [], [rolesQuery.data]);
@@ -143,49 +142,6 @@ export function SubjectPicker({
     { id: 'roles', label: s.tabs.roles, icon: Shield, show: canSeeOrg },
   ];
 
-  const defaultTrigger = (
-    <button
-      type="button"
-      aria-label={ariaLabel ?? s.placeholder}
-      className="flex min-h-8 w-full flex-wrap items-center gap-1 rounded-md border border-input bg-background px-2 py-1 text-left text-xs transition-colors hover:border-border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-    >
-      {tokens.length === 0 ? (
-        <span className="whitespace-nowrap text-muted-foreground">{s.placeholder}</span>
-      ) : (
-        tokens.map((tok) => {
-          const text = actorTokenChipText(tok, resolvedLabels);
-          return (
-            <span
-              key={actorTokenKey(tok)}
-              className="inline-flex items-center gap-1 rounded bg-accent px-1.5 py-0.5 text-xs text-foreground"
-            >
-              <span>{text}</span>
-              <span
-                role="button"
-                tabIndex={0}
-                aria-label={`${s.removeTokenAria} ${text}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  toggleToken(tok, text);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    toggleToken(tok, text);
-                  }
-                }}
-                className="cursor-pointer rounded text-muted-foreground hover:text-foreground"
-              >
-                <X className="size-3" strokeWidth={1.75} />
-              </span>
-            </span>
-          );
-        })
-      )}
-    </button>
-  );
-
   return (
     <Popover
       open={open}
@@ -194,7 +150,17 @@ export function SubjectPicker({
         if (!next) setSearch('');
       }}
     >
-      <PopoverTrigger asChild>{trigger ?? defaultTrigger}</PopoverTrigger>
+      <PopoverTrigger asChild>
+        {trigger ?? (
+          <SubjectPickerTrigger
+            tokens={tokens}
+            resolvedLabels={resolvedLabels}
+            usersById={usersById}
+            ariaLabel={ariaLabel}
+            onClear={() => onChange([], resolvedLabels)}
+          />
+        )}
+      </PopoverTrigger>
       <PopoverContent
         align="start"
         className="w-[26rem] p-0"
@@ -208,7 +174,6 @@ export function SubjectPicker({
         }}
       >
         <div className="flex h-[22rem] min-h-0">
-          {/* Левая вертикальная рейка из 4 вкладок-иконок */}
           <div
             role="tablist"
             aria-orientation="vertical"
@@ -244,7 +209,6 @@ export function SubjectPicker({
               })}
           </div>
 
-          {/* Правая рабочая область */}
           <div className="flex min-w-0 flex-1 flex-col">
             <div className="border-b border-border/60 p-2">
               <Input
@@ -269,6 +233,14 @@ export function SubjectPicker({
                 className="h-8 text-xs"
               />
             </div>
+
+            <SubjectSelectedStrip
+              tokens={tokens}
+              resolvedLabels={resolvedLabels}
+              usersById={usersById}
+              onRemove={toggleToken}
+              onClearAll={() => onChange([], resolvedLabels)}
+            />
 
             <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
               {q ? (
@@ -439,27 +411,6 @@ export function SubjectPicker({
                   })}
                 </div>
               )}
-            </div>
-
-            <div className="flex items-center justify-between border-t border-border/60 px-2.5 py-1.5">
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {tokens.length > 0 ? `${s.selectedCount} ${tokens.length}` : ''}
-              </span>
-              <div className="flex items-center gap-1">
-                {tokens.length > 0 ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    className="h-7 px-2 text-xs"
-                    onClick={() => onChange([], resolvedLabels)}
-                  >
-                    {s.clear}
-                  </Button>
-                ) : null}
-                <Button type="button" className="h-7 px-2.5 text-xs" onClick={() => setOpen(false)}>
-                  {s.done}
-                </Button>
-              </div>
             </div>
           </div>
         </div>

@@ -146,6 +146,7 @@ export function ListToolbar<T>({
   // onInteractOutside + preventDefault для целей внутри якоря (как Radix
   // сам делает для триггера).
   const anchorRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const activeDefs = defs.filter(
     (d) => !hiddenChips.includes(d.id) && isActiveFilter(toolbar.filters[d.id]),
   );
@@ -240,8 +241,16 @@ export function ListToolbar<T>({
             )}
           >
             <div
+              onPointerDown={() => {
+                fromPointer.current = true;
+              }}
+              onClick={() => {
+                fromPointer.current = false;
+                if (hasPanel && !searchAssist?.open) setPanelOpen(true);
+                inputRef.current?.focus();
+              }}
               className={cn(
-                'flex h-8 w-full min-w-0 items-center gap-1 rounded-lg border border-input bg-transparent pr-1 pl-2 transition-colors dark:bg-input/30',
+                'flex h-8 w-full min-w-0 cursor-text items-center gap-1 rounded-lg border border-input bg-transparent pr-1 pl-2 transition-colors dark:bg-input/30',
                 'focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/30',
               )}
             >
@@ -257,14 +266,20 @@ export function ListToolbar<T>({
                   <span className="flex shrink-0 items-center gap-1 rounded-md bg-accent px-1.5 py-0.5 text-xs whitespace-nowrap text-foreground">
                     <button
                       type="button"
-                      onClick={() => openAdvanced(workspace.activeViewId)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openAdvanced(workspace.activeViewId);
+                      }}
                       className="text-left hover:underline"
                     >
                       {filtersStrings.panel.advancedFilterLink}
                     </button>
                     <button
                       type="button"
-                      onClick={() => workspace.applyAdvancedTree(null)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        workspace.applyAdvancedTree(null);
+                      }}
                       aria-label={`${ui.filters.reset}: ${filtersStrings.panel.advancedFilterLink}`}
                       className="rounded p-0.5 text-muted-foreground hover:text-foreground"
                     >
@@ -288,7 +303,10 @@ export function ListToolbar<T>({
                       </span>
                       <button
                         type="button"
-                        onClick={() => toolbar.setFilter(def.id, undefined)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toolbar.setFilter(def.id, undefined);
+                        }}
                         aria-label={`${ui.filters.reset}: ${def.label}`}
                         className="rounded p-0.5 text-muted-foreground hover:text-foreground"
                       >
@@ -299,6 +317,7 @@ export function ListToolbar<T>({
                 })}
               </div>
               <input
+                ref={inputRef}
                 role={searchAssist ? 'combobox' : undefined}
                 aria-expanded={searchAssist?.open}
                 aria-controls={searchAssist?.open ? searchAssist.listId : undefined}
@@ -314,15 +333,8 @@ export function ListToolbar<T>({
                   if (searchAssist) setPanelOpen(!next.trim() && hasPanel);
                   else if (next.length > 0 && panelOpen) setPanelOpen(false);
                 }}
-                onPointerDown={() => {
-                  fromPointer.current = true;
-                }}
                 onFocus={() => {
                   if (!fromPointer.current && hasPanel && !searchAssist?.open) setPanelOpen(true);
-                }}
-                onClick={() => {
-                  fromPointer.current = false;
-                  if (hasPanel && !searchAssist?.open) setPanelOpen(true);
                 }}
                 placeholder={searchPlaceholder}
                 aria-label={searchAssist ? searchPlaceholder : ui.common.search}
@@ -331,7 +343,8 @@ export function ListToolbar<T>({
               {toolbar.query ? (
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={(e) => {
+                    e.stopPropagation();
                     toolbar.setQuery('');
                     searchAssist?.onOpenChange(false);
                   }}
@@ -348,7 +361,7 @@ export function ListToolbar<T>({
           align="start"
           className={cn(
             'max-h-[var(--radix-popover-content-available-height)] overflow-hidden p-0',
-            workspace ? 'w-[min(42rem,calc(100vw-2rem))]' : 'w-[min(36rem,calc(100vw-2rem))]',
+            workspace ? 'w-[min(46rem,calc(100vw-2rem))]' : 'w-[min(36rem,calc(100vw-2rem))]',
             searchAssist?.open &&
               'w-(--radix-popover-trigger-width) min-w-[min(18rem,90vw)] overflow-y-auto',
           )}

@@ -85,7 +85,7 @@ export function FilterFieldControl<T>({
     const tokens = Array.isArray(cond.value) ? (cond.value as readonly ActorToken[]) : [];
     return (
       <div className="group/row flex items-center gap-1.5">
-        <span className="w-28 shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
+        <span className="w-[6.75rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
         <CompactOpSelect
           value={op}
           options={['in', 'not_in', 'empty', 'not_empty']}
@@ -133,7 +133,7 @@ export function FilterFieldControl<T>({
         : [];
     return (
       <div className="group/row flex items-center gap-1.5">
-        <span className="w-28 shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
+        <span className="w-[6.75rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
         <CompactOpSelect
           value={op}
           options={['in', 'not_in', 'empty', 'not_empty']}
@@ -187,7 +187,7 @@ export function FilterFieldControl<T>({
           : undefined;
     return (
       <div className="group/row flex items-center gap-1.5">
-        <span className="w-28 shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
+        <span className="w-[6.75rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
         {enhanced && !isClosedSlice ? (
           <CompactOpSelect
             value={op}
@@ -233,7 +233,7 @@ export function FilterFieldControl<T>({
         : {};
     return (
       <div className="group/row flex items-center gap-2">
-        <span className="w-28 shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
+        <span className="w-[6.75rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
         <div className="min-w-0 flex-1">
           <DateTimePicker
             withTime={false}
@@ -275,7 +275,7 @@ export function FilterFieldControl<T>({
     const numVal = cond && typeof cond.value === 'number' ? String(cond.value) : '';
     return (
       <div className="group/row flex items-center gap-1.5">
-        <span className="w-28 shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
+        <span className="w-[6.75rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
         <CompactOpSelect
           value={op}
           options={['between', 'eq', 'gt', 'lt', 'empty', 'not_empty']}
@@ -352,7 +352,7 @@ export function FilterFieldControl<T>({
       : '';
   return (
     <div className="group/row flex items-center gap-1.5">
-      <span className="w-28 shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
+      <span className="w-[6.75rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
       {enhanced ? (
         <CompactOpSelect
           value={textOp}

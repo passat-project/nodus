@@ -24,22 +24,22 @@ export const filtersStrings = {
     date_relative: 'За период',
   } as Record<FilterOp, string>,
 
-  /** Короткие подписи операторов в компактном поповере. */
+  /** Подписи операторов в компактном поповере (строго словами, без значков — единый стиль). */
   shortOperators: {
-    eq: '=',
-    ne: '≠',
+    eq: 'Равно',
+    ne: 'Не равно',
     in: 'Равно',
     not_in: 'Кроме',
-    gt: '>',
-    gte: '≥',
-    lt: '<',
-    lte: '≤',
+    gt: 'Больше',
+    gte: 'Не меньше',
+    lt: 'Меньше',
+    lte: 'Не больше',
     between: 'Диапазон',
     contains: 'Содержит',
     not_contains: 'Не содержит',
-    empty: 'Пусто',
-    not_empty: 'Не пусто',
-    date_relative: 'Период',
+    empty: 'Не заполнено',
+    not_empty: 'Заполнено',
+    date_relative: 'За период',
   } as Record<FilterOp, string>,
 
   /** Подписи относительных периодов дат. */

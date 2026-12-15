@@ -1,4 +1,4 @@
-import { Check, Pin, PinOff, Plus, Trash2, X } from 'lucide-react';
+import { Check, Pin, Plus, Trash2, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { listsStrings, ui } from '@nodus/contracts';
 import type { SavedView } from '@nodus/contracts';
@@ -113,15 +113,11 @@ export function FilterPanel<T>({
                 className={cn(
                   'shrink-0 rounded p-1 transition-opacity',
                   pinned
-                    ? 'text-port'
-                    : 'text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+                    ? 'text-primary'
+                    : 'text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-foreground',
                 )}
               >
-                {pinned ? (
-                  <PinOff className="size-3" strokeWidth={1.75} />
-                ) : (
-                  <Pin className="size-3" strokeWidth={1.75} />
-                )}
+                <Pin className={cn('size-3', pinned && 'fill-current')} strokeWidth={1.75} />
               </button>
               {isBuiltin ? null : (
                 <button

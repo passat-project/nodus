@@ -115,6 +115,13 @@ export function isActiveFilter(value: FilterValue): boolean {
   return true;
 }
 
+/** Преобразует ISO-день `YYYY-MM-DD` в привычный русский формат `DD.MM.YYYY` для чипов. */
+function formatChipDay(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw) return '…';
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : raw;
+}
+
 /** Человекочитаемое значение активного фильтра — для чипа в строке поиска. */
 export function filterValueLabel<T>(def: FilterFieldDef<T>, value: FilterValue): string {
   if (value === undefined) return '';
@@ -126,8 +133,8 @@ export function filterValueLabel<T>(def: FilterFieldDef<T>, value: FilterValue):
       const format = (n: number | undefined) =>
         n === undefined ? '…' : def.numberFormat === 'duration' ? formatMinutes(n) : String(n);
       const isNumber = def.type === 'numberRange';
-      const from = isNumber ? format(value.from as number | undefined) : (value.from ?? '…');
-      const to = isNumber ? format(value.to as number | undefined) : (value.to ?? '…');
+      const from = isNumber ? format(value.from as number | undefined) : formatChipDay(value.from);
+      const to = isNumber ? format(value.to as number | undefined) : formatChipDay(value.to);
       return `${from} — ${to}`;
     }
   }
@@ -160,16 +167,20 @@ function conditionValueLabel<T>(def: FilterFieldDef<T>, cond: FilterConditionVal
   }
   if (typeof v === 'object' && v !== null && ('from' in v || 'to' in v)) {
     const r = v as { from?: string | number; to?: string | number };
-    return `${r.from ?? '…'} — ${r.to ?? '…'}`;
+    const from = def.type === 'dateRange' ? formatChipDay(r.from) : (r.from ?? '…');
+    const to = def.type === 'dateRange' ? formatChipDay(r.to) : (r.to ?? '…');
+    return `${from} — ${to}`;
   }
   if (isActorToken(v)) {
     const label = actorTokenChipText(v, cond.labels);
     return cond.op === 'ne' ? `${shortOp} ${label}` : label;
   }
   const rawStr =
-    cond.labels?.[String(v)] ??
-    def.options?.find((o) => o.value === String(v))?.label ??
-    String(v ?? '');
+    def.type === 'dateRange'
+      ? formatChipDay(v)
+      : (cond.labels?.[String(v)] ??
+        def.options?.find((o) => o.value === String(v))?.label ??
+        String(v ?? ''));
   if (cond.op === 'eq' || cond.op === 'contains') return rawStr;
   return `${shortOp} ${rawStr}`;
 }
