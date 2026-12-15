@@ -9,7 +9,10 @@
 | Токен | Значение | Назначение |
 |---|---|---|
 | `--background` | `#F4F2F0` | фон приложения (серый шелл) |
-| `--card` | `#FBFAF9` | панели/карточки (`node-panel`), «лист» |
+| `--card` | `#FBFAF9` | панели (`node-panel`), «лист» мягкой рамы |
+| `--surface-raised` / `--card-border` / `--card-shadow` | `#FFFFFF` / navy 12% / мягкая navy-микротень | поднятая карточка (`node-card` — канбан задач/проектов и виджеты дашборда, #1566; чистый белый разрешён на малых карточках) |
+| `--column-well` / `--column-well-base` / `--column-border` | `#ECEAE8` / `#F0EEEC` / navy 5% | углублённый «колодец» колонок канбана (`board-column-well`, `board-col-*`, пастель 85% поверх базы, #1566) |
+| `--badge-muted` / `--badge-muted-foreground` | `#6C727F` / `#FFFFFF` | графитовый счётчик среднего приоритета (`CountBadge tone="muted"`, модель Telegram, контраст 4.8:1 поверх любых обоев и аватарок, #1566) |
 | `--foreground` | `#26272A` | основной текст |
 | `--muted-foreground` | `#6B6D72` | вторичный текст |
 | `--primary` / `--primary-foreground` / `--primary-hover` | `#4B57C8` / `#FBFAF8` / `#434EB5` | действие — индиго-кнопка, ховер темнее базы (подпись AA 6.0/7.0, #404) |
@@ -33,7 +36,10 @@
 | Токен | Значение | Назначение |
 |---|---|---|
 | `--background` | `#0A0A0B` | фон приложения (near-black, не чёрный) |
-| `--card` | `#121214` | панели/карточки (`node-panel`) |
+| `--card` | `#121214` | панели (`node-panel`), мягкая рама |
+| `--surface-raised` / `--card-border` / `--card-shadow` | `#1A1A1E` / white 11% / верхний блик `inset 0 1px 0 white/6%` | поднятая карточка (`node-card` — канбан и виджеты: светлее колодца колонки, #1566) |
+| `--column-well` / `--column-well-base` / `--column-border` | `#0B0B0D` / `#0B0B0D` / white 5% | углублённый «колодец» колонок канбана (темнее карточки `#1A1A1E`, пастель 36%, #1566) |
+| `--badge-muted` / `--badge-muted-foreground` | `#4A4D57` / `#FFFFFF` | графитовый счётчик среднего приоритета с каймой `white/14%` (читается поверх обоев и активного пункта рейки, #1566) |
 | `--foreground` | `#E8E8E6` | основной текст |
 | `--muted-foreground` | `#8A8A8E` | вторичный текст |
 | `--primary` / `--primary-foreground` / `--primary-hover` | `#5E6AD2` / `#FBFAF8` / `#525EC4` | действие — индиго-кнопка, ховер темнее базы (подпись AA 4.7/5.6, #404) |
@@ -71,7 +77,8 @@
 
 ## Механика тем
 
-- `shell-store` (`ThemeId = 'dark' | 'light'`, `toggleTheme`), persist `nodus-shell-v1` (partialize — theme + menuCollapsed; легаси `edgeOpen` отбрасывается схемой). ДЕФОЛТ — `'light'` (вердикт владельца 15.09.2026).
+- `shell-store` (`ThemeId = 'dark' | 'light'`, `backdrop: PortalBackdropId`, `toggleTheme`, `setBackdrop`), persist `nodus-shell-v1` (partialize — `theme`, `backdrop`, `menuCollapsed`; легаси `edgeOpen` отбрасывается схемой). ДЕФОЛТ — `'light'` и `backdrop: 'default'` (вердикт владельца 15.09.2026, #1566).
+- Персональные фоны периметра (`portal-themes.ts`, `theme-switcher.tsx`, #1566): 5 базовых/спокойных цветовых тонов и 10 размытых (`blur(5px)`) WebP-пейзажей природы (`apps/web/public/themes/`, вуаль 42%, ленивая загрузка + `320px`-превью) действуют только по периметру на десктопе (`≥768px`), сохраняя цельный непрозрачный островок и читаемость контура Nodus. Переключатель в топбаре: поповер (Светлая/Тёмная сверху → 6 быстрых превью с короткими подписями → «Настроить темы») + центрированное окно `960px` (5 столбцов: 2×5 Природа + 1×5 Базовые тона).
 - Светлая живёт в `:root` без атрибута — первый визит отрисовывается сразу светлой, без вспышки тёмной; `app-shell` для светлой УДАЛЯЕТ `dataset.theme`, для тёмной ставит `'dark'`; `<Toaster theme={theme}>`.
 - Inline-скрипт `index.html` (до первой отрисовки) читает persisted `nodus-shell-v1` и ставит `data-theme='dark'` вернувшемуся «тёмному» пользователю — без вспышки светлой; `theme-color` meta = `#F4F2F0` (фон дефолтной темы).
 - Скроллбар — через `var(--scrollbar)` (не хардкод!).

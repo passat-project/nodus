@@ -40,6 +40,7 @@ import { uiPx } from '../../shared/ui/ui-scale.js';
 import { useShellStore } from './shell-store.js';
 import { LogoIcon } from './logo-icon.js';
 import { LogoWordmark } from './logo-wordmark.js';
+import { UrgentRailGradient } from './urgent-rail-gradient.js';
 
 /** Ось шины в px от левого края рейки (импортируется circuit-geometry). */
 export const RAIL_TRUNK_X = uiPx(24);
@@ -143,6 +144,11 @@ export function NodeRail() {
     if (m.badge === 'calendar') return calendarCounters?.buckets;
     return undefined;
   };
+  // Монтируем SVG-градиент с бесконечной SMIL-анимацией только пока есть хотя бы один
+  // отображаемый срочный модуль — при urgent === 0 не крутим таймлайн вхолостую (#1566).
+  const hasUrgent =
+    visibleModules.some((m) => (unreadOf(m)?.urgent ?? 0) > 0) ||
+    (showHidden && hiddenModules.some((m) => (unreadOf(m)?.urgent ?? 0) > 0));
 
   const isActive = (m: NavModuleDef) => (m.exact ? pathname === m.to : pathname.startsWith(m.to));
   const remeasure = () => window.dispatchEvent(new Event(CIRCUIT_REMEASURE));
@@ -169,6 +175,9 @@ export function NodeRail() {
         collapsed && !customizing ? 'w-16' : 'w-60',
       )}
     >
+      {/* Скрытый SVG-градиент для бесшовного перелива иконки и молнии срочного модуля (#1566). */}
+      {hasUrgent ? <UrgentRailGradient /> : null}
+
       {/* pt-4: содержимое сидит на одной горизонтали с топбаром — тот
           начинается на 8px ниже (mt-2 мягкой рамы), и без компенсации низ
           вордмарка висит выше базовой линии приветствия (#269). */}

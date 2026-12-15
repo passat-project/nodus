@@ -92,6 +92,8 @@
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
+  --color-surface-raised: var(--surface-raised);
+  --color-column-well: var(--column-well);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
@@ -101,6 +103,7 @@
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-badge-muted: var(--badge-muted);
+  --color-badge-muted-foreground: var(--badge-muted-foreground);
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
@@ -244,6 +247,19 @@
   --foreground: #26272a;
   --card: #fbfaf9;
   --card-foreground: #26272a;
+  /* Поднятая поверхность карточек канбана и виджетов дашборда (#1566, модель Linear/Atlassian):
+     чисто-белая карточка на малой площади + выразительная кромка + мягкая navy-микротень
+     читаются поверх углублённого колодца колонки даже на недорогих офисных мониторах. */
+  --surface-raised: #ffffff;
+  --card-border: rgb(22 35 58 / 0.12);
+  --card-border-hover: rgb(22 35 58 / 0.21);
+  --card-shadow: 0 1px 2px rgb(22 35 58 / 0.08), 0 1px 1px rgb(22 35 58 / 0.04);
+  /* Углублённый «колодец» колонок канбана в светлой теме (#1566): нейтральная колонка
+     и база под пастелями стадий заметно глубже листа #fbfaf9 и белой карточки #ffffff. */
+  --column-well: #eceae8;
+  --column-well-base: #f0eeec;
+  --column-border: rgb(22 35 58 / 0.05);
+  --column-tint-mix: 85%;
   --popover: #fbfaf9;
   --popover-foreground: #26272a;
   /* Акцент действия — индиго обеих тем (#404): ховер темнее базы, подпись
@@ -254,8 +270,12 @@
   --secondary: #edebe8;
   --secondary-foreground: #43454a;
   --muted: #edebe8;
-  /* Непрозрачная подложка серых счётчиков (на аватарках RightRail не просвечивает, #1511). */
-  --badge-muted: #edebe8;
+  /* Графитовая непрозрачная плашка серых счётчиков среднего приоритета (#1511, #1566,
+     модель Telegram): белая цифра 4.8:1 (WCAG AA) читается на белом топбаре, аватарках
+     и любых светлых фото-обоях, оставаясь визуально тише красного и срочной молнии. */
+  --badge-muted: #6c727f;
+  --badge-muted-foreground: #ffffff;
+  --badge-muted-shadow: 0 1px 2px rgb(22 35 58 / 0.14);
   --muted-foreground: #6b6d72;
   --accent: #e7e5e1;
   --accent-foreground: #26272a;
@@ -435,6 +455,17 @@
   --foreground: #e8e8e6;
   --card: #121214;
   --card-foreground: #e8e8e6;
+  /* Поднятая поверхность карточек канбана и виджетов в тёмной теме (#1566, модель Linear):
+     карточка светлее углублённого колодца колонки (#0b0b0d) и листа (#121214),
+     с тонким верхним бликом вместо перевёрнутой «проваленной» чёрной плиты. */
+  --surface-raised: #1a1a1e;
+  --card-border: rgb(255 255 255 / 0.11);
+  --card-border-hover: rgb(255 255 255 / 0.19);
+  --card-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.45);
+  --column-well: #0b0b0d;
+  --column-well-base: #0b0b0d;
+  --column-border: rgb(255 255 255 / 0.05);
+  --column-tint-mix: 36%;
   /* Поповер — ШАГ ВЫШЕ карточки (secondary-уровень), не равен ей: панель
      выпадающего списка над карточкой #121214 читалась чёрной плитой,
      а не приподнятой поверхностью (вердикт владельца 06.11, чекпоинт #631). */
@@ -448,8 +479,11 @@
   --secondary: #17171a;
   --secondary-foreground: #c9c9c6;
   --muted: #141416;
-  /* Плотная непрозрачная плашка серых счётчиков в тёмной теме (без просвечивания аватарок, #1511). */
-  --badge-muted: #323236;
+  /* Графитовая непрозрачная плашка серых счётчиков в тёмной теме (#1511, #1566):
+     не проваливается поверх фото-обоев и подсвеченной активной строки меню. */
+  --badge-muted: #4a4d57;
+  --badge-muted-foreground: #ffffff;
+  --badge-muted-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14);
   --muted-foreground: #8a8a8e;
   --accent: #1b1b1f;
   --accent-foreground: #e8e8e6;
@@ -569,6 +603,181 @@
   color: var(--card-foreground);
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
+}
+
+/* Поднятая интерактивная карточка (канбан задач/проектов, виджеты дашборда, #1566):
+   ступень --surface-raised + выразительная кромка + направленная микротень/верхний блик. */
+@utility node-card {
+  background-color: var(--surface-raised);
+  color: var(--card-foreground);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--card-shadow);
+  &:hover {
+    border-color: var(--card-border-hover);
+  }
+}
+
+/* Колодец колонки канбана (#1566): единая рамка, отступ и тональная смесь поверх --column-well-base. */
+@utility board-column-well {
+  border: 1px solid var(--column-border);
+  border-radius: 12px;
+  padding: 6px;
+}
+
+@utility board-col-neutral {
+  background-color: var(--column-well);
+}
+@utility board-col-info {
+  background-color: color-mix(
+    in srgb,
+    var(--info-soft) var(--column-tint-mix),
+    var(--column-well-base)
+  );
+}
+@utility board-col-success {
+  background-color: color-mix(
+    in srgb,
+    var(--success-soft) var(--column-tint-mix),
+    var(--column-well-base)
+  );
+}
+@utility board-col-warning {
+  background-color: color-mix(
+    in srgb,
+    var(--warning-soft) var(--column-tint-mix),
+    var(--column-well-base)
+  );
+}
+@utility board-col-danger {
+  background-color: color-mix(
+    in srgb,
+    var(--danger-soft) var(--column-tint-mix),
+    var(--column-well-base)
+  );
+}
+@utility board-col-violet {
+  background-color: color-mix(
+    in srgb,
+    var(--tone-violet-soft) var(--column-tint-mix),
+    var(--column-well-base)
+  );
+}
+@utility board-col-teal {
+  background-color: color-mix(
+    in srgb,
+    var(--tone-teal-soft) var(--column-tint-mix),
+    var(--column-well-base)
+  );
+}
+@utility board-col-orange {
+  background-color: color-mix(
+    in srgb,
+    var(--tone-orange-soft) var(--column-tint-mix),
+    var(--column-well-base)
+  );
+}
+@utility board-col-pink {
+  background-color: color-mix(
+    in srgb,
+    var(--tone-pink-soft) var(--column-tint-mix),
+    var(--column-well-base)
+  );
+}
+@utility board-col-cyan {
+  background-color: color-mix(
+    in srgb,
+    var(--tone-cyan-soft) var(--column-tint-mix),
+    var(--column-well-base)
+  );
+}
+
+/* Бесшовный переливающийся градиент на иконке и молнии срочного модуля в левой рейке (#1566):
+   ссылается на скрытый SVG <linearGradient id="nodus-urgent-rail-grad"> в NodeRail. */
+[data-rail-urgent='true'] [data-rail-icon] {
+  stroke: url(#nodus-urgent-rail-grad);
+}
+[data-rail-urgent='true'] [data-slot='urgent-unread-badge'] svg {
+  fill: url(#nodus-urgent-rail-grad);
+}
+
+/* Персональные фоны периметра портала (#1566): действуют на десктопе (≥768px),
+   где есть периметр и парящий островок; на телефоне сохраняется базовый фон темы. */
+@media (min-width: 768px) {
+  [data-backdrop-kind='photo'] {
+    --edge: rgb(22 35 58 / 0.36);
+  }
+  [data-theme='dark'][data-backdrop-kind='photo'] {
+    --edge: rgb(255 255 255 / 0.36);
+  }
+  /* Не ставим isolation: isolate на [data-app-shell-root], чтобы не запирать
+     лестницу z-index панелей/тостов ниже сиблингов CircuitFrame и EdgeScrollbar (#1566).
+     Атрибут html[data-app-shell] (канон #948/#1017, без :has() на корне) включает
+     прозрачный body только при смонтированном AppShell, не затрагивая LoginPage. */
+  html[data-backdrop-kind='photo'][data-app-shell] {
+    background-color: var(--background);
+  }
+  html[data-backdrop-kind='photo'][data-app-shell] body {
+    background-color: transparent;
+  }
+  [data-backdrop-kind='photo'] [data-app-shell-root] {
+    background: transparent;
+  }
+  [data-backdrop-kind='photo'] [data-app-shell-root]::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -2;
+    background-image: var(--portal-backdrop-image);
+    background-size: cover;
+    background-position: center;
+    filter: blur(5px);
+    transform: scale(1.06);
+    pointer-events: none;
+  }
+  [data-backdrop-kind='photo'] [data-app-shell-root]::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(135deg, rgb(248 247 245 / 0.42) 0%, rgb(245 243 240 / 0.36) 100%);
+    pointer-events: none;
+  }
+  [data-theme='dark'][data-backdrop-kind='photo'] [data-app-shell-root]::after {
+    background: linear-gradient(135deg, rgb(10 12 18 / 0.42) 0%, rgb(12 14 22 / 0.36) 100%);
+  }
+  [data-backdrop-kind='photo'] [data-rail] {
+    background: transparent;
+    --sidebar-accent: rgb(255 255 255 / 0.62);
+    --sidebar-foreground: #1d2028;
+    --foreground: #161922;
+  }
+  [data-theme='dark'][data-backdrop-kind='photo'] [data-rail] {
+    --sidebar-accent: rgb(255 255 255 / 0.14);
+    --sidebar-foreground: #ececf0;
+    --foreground: #ffffff;
+  }
+  [data-backdrop-kind='photo'] [data-soft-frame] {
+    box-shadow:
+      0 24px 66px -24px rgb(18 28 48 / 0.34),
+      0 0 0 1px rgb(255 255 255 / 0.45);
+  }
+  [data-theme='dark'][data-backdrop-kind='photo'] [data-soft-frame] {
+    box-shadow:
+      0 0 0 1px rgb(255 255 255 / 0.1),
+      0 22px 54px -18px rgb(0 0 0 / 0.65);
+  }
+
+  [data-backdrop-kind='color'] [data-app-shell-root] {
+    background: var(--portal-backdrop-bg);
+  }
+  [data-backdrop-kind='color'] [data-rail] {
+    background: transparent;
+    --sidebar-accent: rgb(30 38 70 / 0.08);
+  }
+  [data-theme='dark'][data-backdrop-kind='color'] [data-rail] {
+    --sidebar-accent: rgb(255 255 255 / 0.11);
+  }
 }
 
 /* Оптическое центрирование Onest/JetBrains Mono в кнопках, чипах, бейджах и

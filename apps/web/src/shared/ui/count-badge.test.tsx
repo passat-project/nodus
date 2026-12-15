@@ -36,4 +36,13 @@ describe('CountBadge (#1195)', () => {
     expect(badge?.className).toContain('border-danger/45');
     expect(badge?.className).toContain('rounded');
   });
+
+  it('muted рендерит контрастную графитовую плашку с белой цифрой и микротенью (#1566)', () => {
+    render(<CountBadge count={4} tone="muted" size="sm" />);
+    const label = screen.getByText('4');
+    const badge = label.parentElement;
+    expect(badge?.className).toContain('bg-badge-muted');
+    expect(badge?.className).toContain('text-badge-muted-foreground');
+    expect(badge?.className).toContain('shadow-[var(--badge-muted-shadow)]');
+  });
 });

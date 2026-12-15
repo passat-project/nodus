@@ -1,4 +1,5 @@
 import { absencesStrings } from './ru-absences.js';
+import { appearanceStrings } from './ru-appearance.js';
 import { calendarStrings } from './ru-calendar.js';
 import { accessStrings } from './ru-access.js';
 import { desktopStrings } from './ru-desktop.js';
@@ -230,6 +231,7 @@ export const ui = {
     logout: 'Выйти',
     themeToLight: 'Светлая тема',
     themeToDark: 'Тёмная тема',
+    appearance: 'Оформление и тема',
     downloadApp: 'Скачать приложение',
     downloadAppHint: 'Приложение Nodus для Windows',
     downloadAppForWindows: 'Скачать для Windows',
@@ -239,6 +241,7 @@ export const ui = {
     updateDownloading: 'Загружается обновление',
     updateNone: 'Новых версий нет',
   },
+  appearance: appearanceStrings,
   assistant: assistantStrings,
   auth: {
     title: 'Nodus',

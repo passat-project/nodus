@@ -11,11 +11,13 @@ vi.mock('@tanstack/react-router', () => ({
   ),
 }));
 
+let chatUrgent = 0;
+
 vi.mock('../../shared/chat/chat-queries.js', () => ({
   useChatUnreadSummary: () => ({
     data: {
-      total: { urgent: 0, important: 2, normal: 0, quiet: 0 },
-      chats: { urgent: 0, important: 2, normal: 0, quiet: 0 },
+      total: { urgent: chatUrgent, important: 2, normal: 0, quiet: 0 },
+      chats: { urgent: chatUrgent, important: 2, normal: 0, quiet: 0 },
       projects: { urgent: 0, important: 0, normal: 0, quiet: 0 },
       tasks: { urgent: 0, important: 0, normal: 0, quiet: 0 },
       letters: { urgent: 0, important: 0, normal: 0, quiet: 0 },
@@ -92,7 +94,10 @@ vi.mock('../../shared/auth-store.js', () => {
 
 import { NodeRail } from './node-rail.js';
 
-afterEach(() => cleanup());
+afterEach(() => {
+  chatUrgent = 0;
+  cleanup();
+});
 
 describe('NodeRail — единые 4-уровневые счётчики портала (#1416)', () => {
   it('выводит счётчики Мессенджера, Задач, Корреспонденции, Проектов и Календаря', () => {
@@ -102,5 +107,14 @@ describe('NodeRail — единые 4-уровневые счётчики пор
     expect(screen.getAllByText('5').length).toBeGreaterThan(0);
     expect(screen.getAllByText('4').length).toBeGreaterThan(0);
     expect(screen.getAllByText('7').length).toBeGreaterThan(0);
+  });
+
+  it('монтирует SVG-градиент срочности только при наличии срочных модулей (#1566)', () => {
+    const { rerender } = render(<NodeRail />);
+    expect(document.getElementById('nodus-urgent-rail-grad')).toBeNull();
+
+    chatUrgent = 1;
+    rerender(<NodeRail />);
+    expect(document.getElementById('nodus-urgent-rail-grad')).not.toBeNull();
   });
 });

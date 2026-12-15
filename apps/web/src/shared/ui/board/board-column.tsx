@@ -106,12 +106,15 @@ export function BoardColumn({
   return (
     <section
       ref={setNodeRef}
+      data-board-col=""
+      data-stage-color={stage.color}
       aria-label={stage.name}
       className={cn(
-        'flex h-full flex-col rounded-lg transition-[background-color,opacity,filter]',
+        'board-column-well flex h-full flex-col transition-[background-color,opacity,filter]',
         BOARD_COLUMN_CLASS,
-        tone.tint,
-        overInColumn && 'bg-accent/25',
+        // Взаимоисключающе: `.board-col-*` в собранном CSS идёт после `.bg-accent/25`
+        // с той же специфичностью и перебил бы подсветку drop-зоны при DnD (#1566).
+        overInColumn ? 'bg-accent/25' : tone.tint,
         dropDisabled && 'pointer-events-none opacity-40 grayscale',
       )}
     >
