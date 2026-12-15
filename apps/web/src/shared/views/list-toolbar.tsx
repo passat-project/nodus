@@ -189,38 +189,68 @@ export function ListToolbar<T>({
   const isMobile = useIsMobile();
 
   if (isMobile) {
+    const mobileApplyDialog = workspace ? (
+      <ApplyDefaultsForAllDialog
+        open={applyForAllOpen}
+        onOpenChange={setApplyForAllOpen}
+        includeColumnsActive={activeSavedView?.includeColumns ?? false}
+        busy={applyForAllBusy}
+        onConfirm={(opts) => void handleConfirmApplyForAll(opts)}
+      />
+    ) : null;
+
     if (mobileJournal) {
       return (
-        <MobileJournalTools
-          toolbar={toolbar}
-          defs={defs}
-          builtinPresets={builtinPresets}
-          ext={ext}
-          hiddenChips={hiddenChips}
-          hasPanel={hasPanel}
-          controlsTarget={mobileControlsTarget}
-          showControls={mobileShowControls}
-        >
-          {mobileInlineStart}
-        </MobileJournalTools>
+        <>
+          <MobileJournalTools
+            toolbar={toolbar}
+            defs={defs}
+            builtinPresets={builtinPresets}
+            ext={ext}
+            workspace={workspace}
+            fieldKeyMap={fieldKeyMap}
+            reverseKeyMap={reverseKeyMap}
+            advancedExtSections={advancedExtSections}
+            onExportCsv={onExportCsv}
+            hasActiveExt={hasActiveExt}
+            onOpenApplyForAll={() => setApplyForAllOpen(true)}
+            hiddenChips={hiddenChips}
+            hasPanel={hasPanel}
+            controlsTarget={mobileControlsTarget}
+            showControls={mobileShowControls}
+          >
+            {mobileInlineStart}
+          </MobileJournalTools>
+          {mobileApplyDialog}
+        </>
       );
     }
     return (
-      <MobileListToolbar
-        searchAssist={searchAssist}
-        searchPlaceholder={searchPlaceholder}
-        toolbar={toolbar}
-        defs={defs}
-        activeDefs={activeDefs}
-        builtinPresets={builtinPresets}
-        hasPanel={hasPanel}
-        ext={ext}
-        mobileInlineStart={mobileInlineStart}
-        mobileSecondary={mobileSecondary}
-        left={left}
-        right={right}
-        className={className}
-      />
+      <>
+        <MobileListToolbar
+          searchAssist={searchAssist}
+          searchPlaceholder={searchPlaceholder}
+          toolbar={toolbar}
+          defs={defs}
+          activeDefs={activeDefs}
+          builtinPresets={builtinPresets}
+          hasPanel={hasPanel}
+          ext={ext}
+          workspace={workspace}
+          fieldKeyMap={fieldKeyMap}
+          reverseKeyMap={reverseKeyMap}
+          advancedExtSections={advancedExtSections}
+          onExportCsv={onExportCsv}
+          hasActiveExt={hasActiveExt}
+          onOpenApplyForAll={() => setApplyForAllOpen(true)}
+          mobileInlineStart={mobileInlineStart}
+          mobileSecondary={mobileSecondary}
+          left={left}
+          right={right}
+          className={className}
+        />
+        {mobileApplyDialog}
+      </>
     );
   }
 

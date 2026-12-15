@@ -1,13 +1,15 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Search, SlidersHorizontal, X } from 'lucide-react';
-import { ui } from '@nodus/contracts';
+import { filtersStrings, ui } from '@nodus/contracts';
 import { CountBadge } from '@nodus/ui/components/count-badge';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
 import type { FilterPanelExt } from './filter-panel.js';
+import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
 import { filterValueLabel, type FilterFieldDef } from './list-filters.js';
 import { MobileFilterSheet } from './mobile-filter-panel.js';
+import type { FilterWorkspaceState } from './use-filter-workspace.js';
 import type { FilterPreset, ListToolbarState } from './use-list-toolbar.js';
 import type { ListSearchAssist } from './list-toolbar.js';
 
@@ -26,6 +28,14 @@ export interface MobileListToolbarProps<T> {
   hasPanel: boolean;
   /** Опциональное расширение фильтра. */
   ext?: FilterPanelExt;
+  /** Серверное рабочее пространство фильтров (#1319). */
+  workspace?: FilterWorkspaceState;
+  fieldKeyMap?: Readonly<Record<string, string>>;
+  reverseKeyMap?: Readonly<Record<string, string>>;
+  advancedExtSections?: ReactNode;
+  onExportCsv?: () => void;
+  hasActiveExt?: boolean;
+  onOpenApplyForAll?: () => void;
   /** Один компактный контрол в той же строке слева от поиска (напр. «Портфели ▾», #1283). */
   mobileInlineStart?: ReactNode;
   /** Непереносимая полоса пикеров под строкой поиска (напр. «Все типы ▾» + «Все мои ▾» в Задачах). */
@@ -55,6 +65,13 @@ export function MobileListToolbar<T>({
   builtinPresets,
   hasPanel,
   ext,
+  workspace,
+  fieldKeyMap,
+  reverseKeyMap,
+  advancedExtSections,
+  onExportCsv,
+  hasActiveExt,
+  onOpenApplyForAll,
   mobileInlineStart,
   mobileSecondary,
   left,
@@ -74,7 +91,8 @@ export function MobileListToolbar<T>({
       </>
     ) : null;
   const hasSecondary = secondaryContent !== null && secondaryContent !== false;
-  const showSecondRow = hasSecondary || activeDefs.length > 0;
+  const activeCount = activeDefs.length + (workspace?.hasComplexTree ? 1 : 0);
+  const showSecondRow = hasSecondary || activeCount > 0;
 
   return (
     <div className={cn('flex shrink-0 flex-col border-b border-border bg-card', className)}>
@@ -138,15 +156,15 @@ export function MobileListToolbar<T>({
                   aria-expanded={panelOpen}
                   className={cn(
                     'relative flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors',
-                    activeDefs.length > 0
+                    activeCount > 0
                       ? 'bg-primary/15 text-primary'
                       : 'text-muted-foreground active:bg-accent active:text-foreground',
                   )}
                 >
                   <SlidersHorizontal className="size-4" strokeWidth={1.75} />
-                  {activeDefs.length > 0 ? (
+                  {activeCount > 0 ? (
                     <CountBadge
-                      count={activeDefs.length}
+                      count={activeCount}
                       tone="primary"
                       size="xs"
                       className="absolute -top-0.5 -right-0.5"
@@ -179,25 +197,44 @@ export function MobileListToolbar<T>({
           className="flex flex-nowrap items-center gap-1.5 overflow-x-auto px-3 pb-2"
         >
           {hasSecondary ? secondaryContent : null}
-          {activeDefs.map((def) => (
-            <span
-              key={def.id}
-              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-primary/30 bg-primary/10 pr-1.5 pl-2.5 text-xs whitespace-nowrap text-primary"
-            >
-              <span>
-                {def.label}: {filterValueLabel(def, toolbar.filters[def.id])}
-              </span>
+          {workspace?.hasComplexTree ? (
+            <span className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-primary/30 bg-primary/10 pr-1.5 pl-2.5 text-xs whitespace-nowrap text-primary">
+              <span>{filtersStrings.panel.advancedFilterLink}</span>
               <button
                 type="button"
                 data-compact-btn=""
-                onClick={() => toolbar.setFilter(def.id, undefined)}
-                aria-label={`${ui.filters.reset}: ${def.label}`}
+                onClick={() => workspace.applyAdvancedTree(null)}
+                aria-label={`${ui.filters.reset}: ${filtersStrings.panel.advancedFilterLink}`}
                 className="flex size-6 items-center justify-center rounded-full active:bg-primary/20"
               >
                 <X className="size-3" strokeWidth={2} />
               </button>
             </span>
-          ))}
+          ) : null}
+          {activeDefs.map((def) => {
+            const rawVal = toolbar.filters[def.id];
+            const chipText =
+              def.id === CLOSED_SLICE_FIELD_ID && rawVal === '14'
+                ? filtersStrings.panel.builtinRecent14dChip
+                : `${def.label}: ${filterValueLabel(def, rawVal)}`;
+            return (
+              <span
+                key={def.id}
+                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-primary/30 bg-primary/10 pr-1.5 pl-2.5 text-xs whitespace-nowrap text-primary"
+              >
+                <span>{chipText}</span>
+                <button
+                  type="button"
+                  data-compact-btn=""
+                  onClick={() => toolbar.setFilter(def.id, undefined)}
+                  aria-label={`${ui.filters.reset}: ${def.label}`}
+                  className="flex size-6 items-center justify-center rounded-full active:bg-primary/20"
+                >
+                  <X className="size-3" strokeWidth={2} />
+                </button>
+              </span>
+            );
+          })}
         </div>
       ) : null}
 
@@ -209,6 +246,13 @@ export function MobileListToolbar<T>({
           defs={defs}
           builtinPresets={builtinPresets}
           ext={ext}
+          workspace={workspace}
+          fieldKeyMap={fieldKeyMap}
+          reverseKeyMap={reverseKeyMap}
+          advancedExtSections={advancedExtSections}
+          onExportCsv={onExportCsv}
+          hasActiveExt={hasActiveExt}
+          onOpenApplyForAll={onOpenApplyForAll}
         />
       ) : null}
     </div>

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ui } from '@nodus/contracts';
+import { filtersStrings, ui } from '@nodus/contracts';
 
 const h = vi.hoisted(() => ({ isMobile: true }));
 
@@ -18,6 +19,7 @@ import type { FilterFieldDef } from './list-filters.js';
 import { ListToolbar } from './list-toolbar.js';
 import { useListToolbar } from './use-list-toolbar.js';
 import { MobileJournalTools } from './mobile-journal-tools.js';
+import type { FilterWorkspaceState } from './use-filter-workspace.js';
 
 interface TestItem {
   stage: string;
@@ -182,5 +184,84 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByText(ui.filters.reset));
     fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersDone }));
     expect(screen.queryByText('Стадия: В работе')).toBeNull();
+  });
+
+  it('в режиме workspace показывает только видимые поля, открывает «+ Добавить поле», скрепку и «Расширенный фильтр» (#1319)', () => {
+    const addVisibleField = vi.fn();
+    const hideVisibleField = vi.fn();
+    const togglePinRef = vi.fn();
+    const applyAdvancedTree = vi.fn();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    function WorkspaceMobileHarness() {
+      const toolbar = useListToolbar('test.mobile.workspace', PRESETS);
+      const workspace: FilterWorkspaceState = {
+        ...toolbar,
+        viewKey: 'tasks.list',
+        entity: 'task',
+        views: [],
+        effectivePin: null,
+        activeViewId: null,
+        activeBuiltinId: null,
+        advancedTree: null,
+        hasComplexTree: false,
+        serverFilter: {
+          fullTree: null,
+          filterTree: null,
+          viewId: undefined,
+          closedSliceDays: null,
+          exceedsUrlLimit: false,
+        },
+        visibleFieldIds: ['stage', 'assignee'],
+        addVisibleField,
+        hideVisibleField,
+        setVisibleFields: vi.fn(),
+        applySavedView: vi.fn(),
+        applyBuiltin: vi.fn(),
+        applyAdvancedTree,
+        togglePinRef,
+        saveFilter: vi.fn(),
+        updateFilter: vi.fn(),
+        deleteFilter: vi.fn(),
+        applyDefaultsForAll: vi.fn(),
+        canManageCompanyDefaults: true,
+        advancedEnabled: true,
+        isLoadingWorkspace: false,
+        resetAll: vi.fn(),
+      };
+      return (
+        <QueryClientProvider client={qc}>
+          <ListToolbar
+            toolbar={toolbar}
+            workspace={workspace}
+            defs={DEFS}
+            builtinPresets={PRESETS}
+          />
+        </QueryClientProvider>
+      );
+    }
+
+    render(<WorkspaceMobileHarness />);
+    fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersTitle }));
+
+    // Отображаются только видимые поля (`stage`, `assignee`), а `note` скрыто до добавления
+    expect(screen.getByRole('button', { name: 'Стадия' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Ответственный' })).toBeTruthy();
+    expect(screen.queryByLabelText('Примечание')).toBeNull();
+
+    // Закрепляем встроенный пресет скрепкой
+    fireEvent.click(screen.getByRole('button', { name: `${ui.filters.pin}: В работе` }));
+    expect(togglePinRef).toHaveBeenCalledWith({ kind: 'builtin', builtinId: 'p-work' });
+
+    // Открываем вложенный лист «+ Добавить поле» и включаем «Примечание»
+    fireEvent.click(screen.getByRole('button', { name: filtersStrings.panel.addField }));
+    fireEvent.click(screen.getByLabelText('Примечание'));
+    expect(addVisibleField).toHaveBeenCalledWith('note');
+
+    // Закрываем лист добавления поля и открываем «Расширенный фильтр»
+    const doneButtons = screen.getAllByRole('button', { name: ui.mobile.sheet.filtersDone });
+    fireEvent.click(doneButtons[doneButtons.length - 1]!);
+    fireEvent.click(screen.getByRole('button', { name: filtersStrings.panel.advancedFilterLink }));
+    expect(screen.getByRole('heading', { name: filtersStrings.advanced.title })).toBeTruthy();
   });
 });

@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { SlidersHorizontal, X } from 'lucide-react';
-import { ui } from '@nodus/contracts';
+import { filtersStrings, ui } from '@nodus/contracts';
 
+import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
 import { filterValueLabel, isActiveFilter } from './list-filters.js';
 import { MobileFilterSheet, type MobileFilterSheetProps } from './mobile-filter-panel.js';
 
@@ -27,11 +28,12 @@ export function MobileJournalTools<T>({
   showControls = true,
   ...props
 }: Props<T>) {
-  const { toolbar, defs } = props;
+  const { toolbar, defs, workspace } = props;
   const [open, setOpen] = useState(false);
   const active = defs.filter(
     (d) => !hiddenChips.includes(d.id) && isActiveFilter(toolbar.filters[d.id]),
   );
+  const activeCount = active.length + (workspace?.hasComplexTree ? 1 : 0);
   const filterButton =
     hasPanel && showControls ? (
       <button
@@ -44,31 +46,47 @@ export function MobileJournalTools<T>({
       >
         <SlidersHorizontal className="size-4" aria-hidden />
         {ui.mobile.sheet.filtersTitle}
-        {active.length > 0 && (
-          <span className="font-mono text-xs text-primary tabular-nums">{active.length}</span>
+        {activeCount > 0 && (
+          <span className="font-mono text-xs text-primary tabular-nums">{activeCount}</span>
         )}
       </button>
     ) : null;
 
   return (
     <>
-      {(children || active.length > 0 || toolbar.query) && (
+      {(children || activeCount > 0 || toolbar.query) && (
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-3 pt-2 pb-1">
           {children}
-          {active.map((d) => (
+          {workspace?.hasComplexTree ? (
             <button
-              key={d.id}
               type="button"
-              aria-label={`${ui.filters.reset}: ${d.label}`}
+              aria-label={`${ui.filters.reset}: ${filtersStrings.panel.advancedFilterLink}`}
               className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-lg px-2 text-left text-xs text-primary"
-              onClick={() => toolbar.setFilter(d.id, undefined)}
+              onClick={() => workspace.applyAdvancedTree(null)}
             >
-              <span className="truncate">
-                {d.label}: {filterValueLabel(d, toolbar.filters[d.id])}
-              </span>
+              <span className="truncate">{filtersStrings.panel.advancedFilterLink}</span>
               <X className="size-3 shrink-0" />
             </button>
-          ))}
+          ) : null}
+          {active.map((d) => {
+            const rawVal = toolbar.filters[d.id];
+            const chipText =
+              d.id === CLOSED_SLICE_FIELD_ID && rawVal === '14'
+                ? filtersStrings.panel.builtinRecent14dChip
+                : `${d.label}: ${filterValueLabel(d, rawVal)}`;
+            return (
+              <button
+                key={d.id}
+                type="button"
+                aria-label={`${ui.filters.reset}: ${d.label}`}
+                className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-lg px-2 text-left text-xs text-primary"
+                onClick={() => toolbar.setFilter(d.id, undefined)}
+              >
+                <span className="truncate">{chipText}</span>
+                <X className="size-3 shrink-0" />
+              </button>
+            );
+          })}
           {toolbar.query && (
             <button
               type="button"
