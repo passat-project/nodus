@@ -274,7 +274,7 @@ export function MessengerBody({
               />
             ) : (
               <div className="flex flex-1 items-center justify-center chat-wallpaper bg-chat-zone p-6">
-                <span className="inline-flex h-8 items-center rounded-full border border-border/50 bg-card/90 px-4 text-sm font-medium text-foreground/85 backdrop-blur-sm select-none dark:bg-secondary/75">
+                <span className="inline-flex h-[1.4rem] items-center rounded-full border border-border/50 bg-card/90 px-[0.7rem] text-sm font-medium text-foreground/85 backdrop-blur-sm select-none dark:bg-secondary/75">
                   <span className="optical-center">{ui.chat.projectSpace.selectProject}</span>
                 </span>
               </div>
@@ -289,7 +289,7 @@ export function MessengerBody({
             />
           ) : (
             <div className="flex flex-1 items-center justify-center chat-wallpaper bg-chat-zone p-6">
-              <span className="inline-flex h-8 items-center rounded-full border border-border/50 bg-card/90 px-4 text-sm font-medium text-foreground/85 backdrop-blur-sm select-none dark:bg-secondary/75">
+              <span className="inline-flex h-[1.4rem] items-center rounded-full border border-border/50 bg-card/90 px-[0.7rem] text-sm font-medium text-foreground/85 backdrop-blur-sm select-none dark:bg-secondary/75">
                 <span className="optical-center">{ui.chat.selectConversation}</span>
               </span>
             </div>
