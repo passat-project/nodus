@@ -105,6 +105,9 @@ fn truncate_backtrace(raw: &str) -> String {
     let mut out = String::new();
     for (idx, line) in raw.lines().enumerate() {
         if idx >= MAX_BACKTRACE_LINES || out.len() + line.len() + 1 > MAX_BACKTRACE_CHARS {
+            if !out.is_empty() {
+                out.push('\n');
+            }
             out.push_str("  ... (стек усечён)");
             break;
         }
@@ -301,7 +304,7 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         let cut = truncate_backtrace(&long_bt);
-        assert!(cut.contains("стек усечён"));
+        assert!(cut.lines().last() == Some("  ... (стек усечён)"));
         assert!(cut.lines().count() <= MAX_BACKTRACE_LINES + 1);
     }
 

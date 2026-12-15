@@ -98,8 +98,12 @@ impl WatchdogTracker {
             Some(_) => {
                 // После сна или гибернации ОС даём главному потоку шанс проснуться,
                 // не накапливая ложные пропуски и не дублируя пинг в очередь.
+                // Если зависание уже было зафиксировано до сна (`reported_hang`),
+                // накопленную длительность не обнуляем, чтобы не выдать `~0 с`.
                 if wall_elapsed_secs > SLEEP_GAP_THRESHOLD_SECS {
-                    self.missed_ticks = 0;
+                    if !self.reported_hang {
+                        self.missed_ticks = 0;
+                    }
                     return WatchdogAction::Wait;
                 }
                 self.missed_ticks = self.missed_ticks.saturating_add(1);
@@ -266,6 +270,27 @@ mod tests {
         assert_eq!(
             tracker.on_tick(0, 5),
             WatchdogAction::ReportHang { elapsed_secs: 10 }
+        );
+    }
+
+    #[test]
+    fn сон_во_время_уже_зафиксированного_зависания_не_обнуляет_длительность() {
+        let mut tracker = WatchdogTracker::new();
+        assert_eq!(tracker.on_tick(0, 5), WatchdogAction::SendPing(1));
+        assert_eq!(tracker.on_tick(0, 5), WatchdogAction::Wait);
+        assert_eq!(
+            tracker.on_tick(0, 5),
+            WatchdogAction::ReportHang { elapsed_secs: 10 }
+        );
+        // ОС ушла в сон уже после фиксации зависания — длительность 10 с сохраняется.
+        assert_eq!(tracker.on_tick(0, 3600), WatchdogAction::Wait);
+        // После пробуждения главный поток ответил — отчёт не деградирует в `~0 с`.
+        assert_eq!(
+            tracker.on_tick(1, 5),
+            WatchdogAction::RecoveredAndPing {
+                elapsed_secs: 10,
+                next_seq: 2
+            }
         );
     }
 }

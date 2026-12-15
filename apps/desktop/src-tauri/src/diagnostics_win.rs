@@ -44,14 +44,15 @@ pub(crate) fn install_main(app: &AppHandle) {
     };
     let monitors = win.available_monitors().map(|list| list.len()).unwrap_or(0);
     let os_build = read_windows_build();
+    let version = app.package_info().version.to_string();
     let pid = std::process::id();
 
     let _ = win.with_webview(move |webview| {
         let wv2_version =
             unsafe { read_webview2_version(&webview) }.unwrap_or_else(|| "unknown".to_string());
         log::info!(
-            "диагностика: окружение os=Windows({os_build}), webview2={wv2_version}, \
-             monitors={monitors}, pid={pid}"
+            "диагностика: окружение version={version}, os=Windows({os_build}), \
+             webview2={wv2_version}, monitors={monitors}, pid={pid}"
         );
         if let Err(err) = unsafe { attach_process_failed(&webview, "main") } {
             log::warn!("диагностика: подписка WebView2 ProcessFailed не установлена: {err}");
