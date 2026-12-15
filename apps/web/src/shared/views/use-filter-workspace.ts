@@ -1,43 +1,25 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  BUILTIN_TASK_RECENT_14D_ID,
-  builtinFilterTreeById,
-  effectiveFilterTree,
-  systemBuiltinDefaultForViewKey,
-  type CreateSavedViewBody,
-  type FilterGroup,
-  type ListEntity,
-  type ListGroup,
-  type ListSort,
-  type ListTotal,
-  type ListViewColumn,
-  type PinRef,
-  type SavedView,
-  type UpdateSavedViewBody,
+import { useEffect, useMemo } from 'react';
+import type {
+  ListEntity,
+  ListGroup,
+  ListSort,
+  ListTotal,
+  ListViewColumn,
+  SavedView,
 } from '@nodus/contracts';
 
 import { getCurrentUserId } from '../lib/current-user-id.js';
+import { isComplexFilterTree } from './filter-tree-codec.js';
 import {
-  CLOSED_SLICE_FIELD_ID,
-  filterTreeToFilterState,
-  isComplexFilterTree,
-} from './filter-tree-codec.js';
-import {
-  computeInitialFilterState,
   computeServerFilterState,
   computeVisibleFieldIds,
   readCachedWorkspace,
   writeCachedWorkspace,
 } from './filter-workspace-helpers.js';
-import { isActiveFilter, type FilterFieldDef, type FilterState } from './list-filters.js';
-import {
-  useApplyCompanyFilterDefaults,
-  useCreateSavedView,
-  useDeleteSavedView,
-  useFilterWorkspaceQuery,
-  useUpdateSavedView,
-  useUpsertFilterPrefs,
-} from './list-ext/saved-views-api.js';
+import type { FilterFieldDef } from './list-filters.js';
+import { useFilterWorkspaceQuery } from './list-ext/saved-views-api.js';
+import { useFilterWorkspaceMutations } from './use-filter-workspace-mutations.js';
+import { useFilterWorkspaceState } from './use-filter-workspace-state.js';
 import type { FilterPreset } from './use-list-toolbar.js';
 
 /** Колбэки синхронизации колонок таблицы с фильтрами, у которых `includeColumns === true` (C8). */
@@ -104,12 +86,6 @@ export function useFilterWorkspace<T>({
     initialData: cachedInitial,
   });
 
-  const createMutation = useCreateSavedView();
-  const updateMutation = useUpdateSavedView();
-  const deleteMutation = useDeleteSavedView();
-  const prefsMutation = useUpsertFilterPrefs();
-  const applyForAllMutation = useApplyCompanyFilterDefaults();
-
   const workspace = workspaceQuery.data;
   const views = useMemo(() => workspace?.views ?? [], [workspace?.views]);
   const effectivePin = workspace?.effectivePin ?? null;
@@ -119,168 +95,34 @@ export function useFilterWorkspace<T>({
     if (workspace) writeCachedWorkspace(userId, viewKey, workspace);
   }, [userId, viewKey, workspace]);
 
-  const [query, setQuery] = useState('');
-  const [filters, setFiltersState] = useState<FilterState>(() =>
-    computeInitialFilterState(cachedInitial, viewKey, builtinPresets, reverseKeyMap),
-  );
-  const [advancedTree, setAdvancedTree] = useState<FilterGroup | null>(null);
-  const [activeViewId, setActiveViewId] = useState<string | null>(() =>
-    cachedInitial?.effectivePin?.kind === 'view' ? cachedInitial.effectivePin.viewId : null,
-  );
-  const [activeBuiltinId, setActiveBuiltinId] = useState<string | null>(() => {
-    if (cachedInitial?.effectivePin?.kind === 'builtin')
-      return cachedInitial.effectivePin.builtinId;
-    return !cachedInitial ? systemBuiltinDefaultForViewKey(viewKey) : null;
+  const state = useFilterWorkspaceState({
+    viewKey,
+    workspace,
+    cachedInitial,
+    builtinPresets,
+    reverseKeyMap,
+    columnsBridge,
+    extBridge,
   });
-
-  const baseColumnsRef = useRef<string[] | null>(null);
-  const appliedEpochRef = useRef<string>('');
-  const prevViewKeyRef = useRef(viewKey);
-
-  const restoreBaseColumnsIfNeeded = useCallback(() => {
-    if (baseColumnsRef.current && columnsBridge) {
-      columnsBridge.applyColumns(baseColumnsRef.current);
-      baseColumnsRef.current = null;
-    }
-  }, [columnsBridge]);
-
-  const applySavedView = useCallback(
-    (view: SavedView) => {
-      const tree = effectiveFilterTree(view);
-      setActiveViewId(view.id);
-      setActiveBuiltinId(null);
-      if (isComplexFilterTree(tree)) {
-        setAdvancedTree(tree);
-        setFiltersState({});
-      } else {
-        setAdvancedTree(null);
-        setFiltersState(filterTreeToFilterState(tree, reverseKeyMap));
-      }
-      if (extBridge) extBridge.applyViewExt(view);
-      if (view.includeColumns && columnsBridge && view.columns.length > 0) {
-        if (!baseColumnsRef.current) baseColumnsRef.current = columnsBridge.snapshotColumns();
-        columnsBridge.applyColumns(view.columns.map((c) => c.field));
-      } else {
-        restoreBaseColumnsIfNeeded();
-      }
-    },
-    [columnsBridge, extBridge, restoreBaseColumnsIfNeeded, reverseKeyMap],
-  );
-
-  const applyBuiltin = useCallback(
-    (builtinId: string) => {
-      restoreBaseColumnsIfNeeded();
-      setActiveViewId(null);
-      setActiveBuiltinId(builtinId);
-      setAdvancedTree(null);
-      if (builtinId === BUILTIN_TASK_RECENT_14D_ID) {
-        setFiltersState({ [CLOSED_SLICE_FIELD_ID]: '14' });
-        return;
-      }
-      const preset = builtinPresets.find((p) => p.id === builtinId);
-      if (preset) setFiltersState({ ...preset.state });
-      else {
-        const tree = builtinFilterTreeById(builtinId);
-        setFiltersState(tree ? filterTreeToFilterState(tree, reverseKeyMap) : {});
-      }
-    },
-    [builtinPresets, restoreBaseColumnsIfNeeded, reverseKeyMap],
-  );
-
-  useEffect(() => {
-    const viewKeyChanged = prevViewKeyRef.current !== viewKey;
-    if (viewKeyChanged) {
-      prevViewKeyRef.current = viewKey;
-      appliedEpochRef.current = '';
-      setQuery('');
-      baseColumnsRef.current = null;
-    }
-    if (!workspace) return;
-    const epochSig = `${viewKey}:${workspace.companyDefaultsMeta.defaultsEpoch}:${JSON.stringify(workspace.effectivePin)}`;
-    if (appliedEpochRef.current === epochSig && !viewKeyChanged) return;
-    const isInitialOrNewEpoch =
-      appliedEpochRef.current === '' ||
-      appliedEpochRef.current.split(':')[1] !== String(workspace.companyDefaultsMeta.defaultsEpoch);
-    appliedEpochRef.current = epochSig;
-    if (!isInitialOrNewEpoch) return;
-
-    const pin = workspace.effectivePin;
-    if (pin?.kind === 'view') {
-      const found = workspace.views.find((v) => v.id === pin.viewId);
-      if (found) applySavedView(found);
-    } else if (pin?.kind === 'builtin') {
-      applyBuiltin(pin.builtinId);
-    } else if (viewKeyChanged) {
-      setActiveViewId(null);
-      setActiveBuiltinId(null);
-      setAdvancedTree(null);
-      setFiltersState({});
-    }
-  }, [applyBuiltin, applySavedView, viewKey, workspace]);
-
-  const setFilter = useCallback((id: string, value: FilterState[string]) => {
-    setActiveViewId(null);
-    if (id === CLOSED_SLICE_FIELD_ID && !isActiveFilter(value)) setActiveBuiltinId(null);
-    setAdvancedTree(null);
-    setFiltersState((prev) => {
-      const next = { ...prev };
-      if (!isActiveFilter(value)) delete next[id];
-      else next[id] = value;
-      return next;
-    });
-  }, []);
-
-  const setFilters = useCallback(
-    (state: FilterState) => {
-      restoreBaseColumnsIfNeeded();
-      setActiveViewId(null);
-      setActiveBuiltinId(null);
-      setAdvancedTree(null);
-      setFiltersState({ ...state });
-    },
-    [restoreBaseColumnsIfNeeded],
-  );
-
-  const resetAll = useCallback(() => {
-    restoreBaseColumnsIfNeeded();
-    setActiveViewId(null);
-    setActiveBuiltinId(null);
-    setAdvancedTree(null);
-    setFiltersState({});
-    if (extBridge) extBridge.resetExt();
-  }, [extBridge, restoreBaseColumnsIfNeeded]);
-
-  const applyAdvancedTree = useCallback(
-    (tree: FilterGroup | null) => {
-      setActiveViewId(null);
-      setActiveBuiltinId(null);
-      if (!tree || tree.items.length === 0) {
-        setAdvancedTree(null);
-        setFiltersState({});
-        return;
-      }
-      if (isComplexFilterTree(tree)) {
-        setAdvancedTree(tree);
-        setFiltersState({});
-      } else {
-        setAdvancedTree(null);
-        setFiltersState(filterTreeToFilterState(tree, reverseKeyMap));
-      }
-    },
-    [reverseKeyMap],
-  );
 
   const serverFilter = useMemo(
     () =>
       computeServerFilterState({
-        advancedTree,
-        activeViewId,
-        filters,
+        advancedTree: state.advancedTree,
+        activeViewId: state.activeViewId,
+        filters: state.filters,
         defs,
         excludeFromServerTree,
         fieldKeyMap,
       }),
-    [activeViewId, advancedTree, defs, excludeFromServerTree, fieldKeyMap, filters],
+    [
+      state.activeViewId,
+      state.advancedTree,
+      defs,
+      excludeFromServerTree,
+      fieldKeyMap,
+      state.filters,
+    ],
   );
 
   const visibleFieldIds = useMemo(
@@ -288,157 +130,24 @@ export function useFilterWorkspace<T>({
     [defaultVisibleFields, defs, workspace?.effectiveVisibleFields],
   );
 
-  const setVisibleFields = useCallback(
-    (nextFields: string[]) => {
-      prefsMutation.mutate({
-        viewKey,
-        body: {
-          entity,
-          ...(projectId ? { projectId } : {}),
-          ...(registryId ? { registryId } : {}),
-          visibleFields: nextFields,
-        },
-      });
-    },
-    [entity, prefsMutation, projectId, registryId, viewKey],
-  );
-
-  const addVisibleField = useCallback(
-    (fieldId: string) => {
-      if (!visibleFieldIds.includes(fieldId)) setVisibleFields([...visibleFieldIds, fieldId]);
-    },
-    [setVisibleFields, visibleFieldIds],
-  );
-
-  const hideVisibleField = useCallback(
-    (fieldId: string) => {
-      setVisibleFields(visibleFieldIds.filter((id) => id !== fieldId));
-      setFilter(fieldId, undefined);
-    },
-    [setFilter, setVisibleFields, visibleFieldIds],
-  );
-
-  const togglePinRef = useCallback(
-    (ref: PinRef) => {
-      const isSame =
-        effectivePin?.kind === ref.kind &&
-        ((ref.kind === 'view' &&
-          effectivePin.kind === 'view' &&
-          ref.viewId === effectivePin.viewId) ||
-          (ref.kind === 'builtin' &&
-            effectivePin.kind === 'builtin' &&
-            ref.builtinId === effectivePin.builtinId));
-      prefsMutation.mutate({
-        viewKey,
-        body: {
-          entity,
-          ...(projectId ? { projectId } : {}),
-          ...(registryId ? { registryId } : {}),
-          pinned: isSame ? null : ref,
-        },
-      });
-    },
-    [effectivePin, entity, prefsMutation, projectId, registryId, viewKey],
-  );
-
-  const saveFilter = useCallback(
-    async (opts: {
-      name: string;
-      includeColumns?: boolean;
-      forAll?: boolean;
-      treeOverride?: FilterGroup | null;
-      extOverride?: {
-        sort: ListSort[];
-        group?: ListGroup;
-        totals: ListTotal[];
-        columns: ListViewColumn[];
-      };
-    }) => {
-      const extSnap = opts.extOverride ?? extBridge?.getExtSnapshot();
-      const tree = opts.treeOverride !== undefined ? opts.treeOverride : serverFilter.fullTree;
-      const body: CreateSavedViewBody = {
-        name: opts.name.trim(),
-        entity,
-        scope: projectId
-          ? { kind: 'project', projectId }
-          : registryId
-            ? { kind: 'registry', registryId }
-            : { kind: 'journal', viewKey },
-        level: opts.forAll ? 'company' : 'personal',
-        filter: [],
-        ...(tree ? { filterTree: tree } : {}),
-        includeColumns: opts.includeColumns ?? false,
-        sort: extSnap?.sort ?? [],
-        ...(extSnap?.group ? { group: extSnap.group } : {}),
-        totals: extSnap?.totals ?? [],
-        columns:
-          opts.includeColumns && columnsBridge
-            ? columnsBridge
-                .snapshotColumns()
-                .map((field) => ({ field: field as ListViewColumn['field'] }))
-            : (extSnap?.columns ?? []),
-      };
-      const created = await createMutation.mutateAsync(body);
-      setActiveViewId(created.id);
-      setActiveBuiltinId(null);
-      return created;
-    },
-    [
-      columnsBridge,
-      createMutation,
-      entity,
-      extBridge,
-      projectId,
-      registryId,
-      serverFilter.fullTree,
-      viewKey,
-    ],
-  );
-
-  const updateFilter = useCallback(
-    async (id: string, patch: UpdateSavedViewBody) =>
-      updateMutation.mutateAsync({ id, body: patch }),
-    [updateMutation],
-  );
-
-  const deleteFilter = useCallback(
-    async (id: string) => {
-      await deleteMutation.mutateAsync(id);
-      if (activeViewId === id) {
-        restoreBaseColumnsIfNeeded();
-        setActiveViewId(null);
-      }
-    },
-    [activeViewId, deleteMutation, restoreBaseColumnsIfNeeded],
-  );
-
-  const applyDefaultsForAll = useCallback(
-    async (opts: { applyDefaultFilter: boolean; applyVisibleFields: boolean }) => {
-      const activeView = views.find((v) => v.id === activeViewId);
-      return applyForAllMutation.mutateAsync({
-        viewKey,
-        entity,
-        ...(projectId ? { projectId } : {}),
-        ...(registryId ? { registryId } : {}),
-        applyDefaultFilter: opts.applyDefaultFilter,
-        defaultViewId: activeView?.level === 'company' ? activeView.id : null,
-        defaultBuiltinId: activeView?.level === 'company' ? null : activeBuiltinId,
-        applyVisibleFields: opts.applyVisibleFields,
-        visibleFields: opts.applyVisibleFields ? visibleFieldIds : null,
-      });
-    },
-    [
-      activeBuiltinId,
-      activeViewId,
-      applyForAllMutation,
-      entity,
-      projectId,
-      registryId,
-      viewKey,
-      views,
-      visibleFieldIds,
-    ],
-  );
+  const mutations = useFilterWorkspaceMutations({
+    viewKey,
+    entity,
+    projectId,
+    registryId,
+    views,
+    effectivePin,
+    activeViewId: state.activeViewId,
+    activeBuiltinId: state.activeBuiltinId,
+    visibleFieldIds,
+    fullTree: serverFilter.fullTree,
+    columnsBridge,
+    extBridge,
+    setFilter: state.setFilter,
+    setActiveViewId: state.setActiveViewId,
+    setActiveBuiltinId: state.setActiveBuiltinId,
+    restoreBaseColumnsIfNeeded: state.restoreBaseColumnsIfNeeded,
+  });
 
   const pinnedId =
     effectivePin?.kind === 'view'
@@ -448,22 +157,22 @@ export function useFilterWorkspace<T>({
         : undefined;
 
   return {
-    query,
-    setQuery,
-    filters,
-    setFilter,
-    setFilters,
-    resetAll,
+    query: state.query,
+    setQuery: state.setQuery,
+    filters: state.filters,
+    setFilter: state.setFilter,
+    setFilters: state.setFilters,
+    resetAll: state.resetAll,
     presets: [] as FilterPreset[],
     pinnedId,
     savePreset: (name: string) => {
-      void saveFilter({ name });
+      void mutations.saveFilter({ name });
     },
     deletePreset: (id: string) => {
-      void deleteFilter(id);
+      void mutations.deleteFilter(id);
     },
     togglePin: (id: string) => {
-      togglePinRef(
+      mutations.togglePinRef(
         views.some((v) => v.id === id)
           ? { kind: 'view', viewId: id }
           : { kind: 'builtin', builtinId: id },
@@ -473,23 +182,23 @@ export function useFilterWorkspace<T>({
     entity,
     views,
     effectivePin,
-    activeViewId,
-    activeBuiltinId,
-    advancedTree,
-    hasComplexTree: isComplexFilterTree(advancedTree),
+    activeViewId: state.activeViewId,
+    activeBuiltinId: state.activeBuiltinId,
+    advancedTree: state.advancedTree,
+    hasComplexTree: isComplexFilterTree(state.advancedTree),
     serverFilter,
     visibleFieldIds,
-    addVisibleField,
-    hideVisibleField,
-    setVisibleFields,
-    applySavedView,
-    applyBuiltin,
-    applyAdvancedTree,
-    togglePinRef,
-    saveFilter,
-    updateFilter,
-    deleteFilter,
-    applyDefaultsForAll,
+    addVisibleField: mutations.addVisibleField,
+    hideVisibleField: mutations.hideVisibleField,
+    setVisibleFields: mutations.setVisibleFields,
+    applySavedView: state.applySavedView,
+    applyBuiltin: state.applyBuiltin,
+    applyAdvancedTree: state.applyAdvancedTree,
+    togglePinRef: mutations.togglePinRef,
+    saveFilter: mutations.saveFilter,
+    updateFilter: mutations.updateFilter,
+    deleteFilter: mutations.deleteFilter,
+    applyDefaultsForAll: mutations.applyDefaultsForAll,
     canManageCompanyDefaults,
     advancedEnabled,
     isLoadingWorkspace: workspaceQuery.isPending && !workspace,

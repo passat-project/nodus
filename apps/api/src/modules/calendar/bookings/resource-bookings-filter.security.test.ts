@@ -1,171 +1,34 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { ErrorCode, type FilterGroup } from '@nodus/contracts';
+
 import {
-  DEFAULT_RESOURCE_TYPE_ACCESS,
-  ErrorCode,
-  type AuthUser,
-  type FilterGroup,
-} from '@nodus/contracts';
-
-import { DomainException } from '../../../core/errors/domain-exception.js';
-import { CalendarAccessService } from '../calendar-access.service.js';
-import { BookingPresenterService } from './booking-presenter.service.js';
-import { ResourceBookingsService } from './resource-bookings.service.js';
-
-/** Фиксированные UUID для security-проверок бронирований ресурсов (#1319). */
-const STRANGER_ID = '00000000-0000-4000-8000-000000000001';
-const HOLDER_ID = '00000000-0000-4000-8000-000000000002';
-const OWNER_ID = '00000000-0000-4000-8000-000000000003';
-const MANAGER_ID = '00000000-0000-4000-8000-000000000004';
-const DEPT_ID = '00000000-0000-4000-8000-000000000010';
-const TYPE_ID = '00000000-0000-4000-8000-000000000020';
-const TYPE_2_ID = '00000000-0000-4000-8000-000000000021';
-const RES_1 = '00000000-0000-4000-8000-000000000101';
-const RES_2 = '00000000-0000-4000-8000-000000000102';
-const EVENT_ID = '00000000-0000-4000-8000-000000000201';
-const CF_PURPOSE = '00000000-0000-4000-8000-000000000301';
-const VIEW_ID = '00000000-0000-4000-8000-000000000401';
-
-const FROM = '2026-12-01T00:00:00.000Z';
-const TO = '2026-12-20T00:00:00.000Z';
-
-const makeUser = (id: string): AuthUser => ({
-  id,
-  email: `${id.slice(0, 6)}@nodus.by`,
-  displayName: 'Сотрудник',
-  permissions: [],
-});
-
-const restrictedTypeAccess = {
-  ...DEFAULT_RESOURCE_TYPE_ACCESS,
-  manageResources: {
-    mode: 'restricted' as const,
-    userIds: [MANAGER_ID],
-    departmentIds: [],
-    roleIds: [],
-  },
-};
-
-function makeBookingRow(id: string, patch: Record<string, unknown> = {}) {
-  const now = new Date('2026-12-10T08:00:00.000Z');
-  return {
-    id,
-    resourceId: RES_1,
-    seriesId: null,
-    eventId: EVENT_ID,
-    linkedParentBookingId: null,
-    holderUserId: HOLDER_ID,
-    createdById: HOLDER_ID,
-    title: 'Секрет поездки на объект Альфа',
-    comment: 'Только для участников',
-    startsAt: now,
-    endsAt: new Date('2026-12-10T12:00:00.000Z'),
-    slotIndex: 0,
-    status: 'confirmed',
-    hideDetails: true,
-    customFields: { [CF_PURPOSE]: 'VIP-клиент' },
-    decidedById: null,
-    decidedAt: null,
-    decisionReason: null,
-    returnedAt: null,
-    returnedById: null,
-    createdAt: now,
-    updatedAt: now,
-    series: null,
-    linkedParentBooking: null,
-    linkedChildBookings: [],
-    resource: {
-      id: RES_1,
-      name: 'Служебный седан',
-      typeId: TYPE_ID,
-      color: '#112233',
-      ownerUserId: OWNER_ID,
-      status: 'available',
-      type: {
-        id: TYPE_ID,
-        accessJson: restrictedTypeAccess,
-        color: '#112233',
-        formJson: { fields: [] },
-        requiresApproval: false,
-        allowOpenEnded: true,
-        linkedResourceTypeId: null,
-        linkedResourceOptional: true,
-        archivedAt: null,
-      },
-    },
-    ...patch,
-  };
-}
-
-function createService(rows: ReturnType<typeof makeBookingRow>[], viewTree?: FilterGroup) {
-  const roles = { effectiveRoleIds: vi.fn(async () => []) };
-  const org = { departmentAncestorIds: vi.fn(async () => []) };
-  const users = {
-    findRefs: vi.fn(async (ids: string[]) =>
-      ids.map((id) => ({ id, displayName: 'Сотрудник', avatarUrl: null })),
-    ),
-    listActiveIds: vi.fn(async () => []),
-    findIdsByDepartments: vi.fn(async () => []),
-    filterActiveUserIds: vi.fn(async (ids: string[]) => ids),
-  };
-  const access = new CalendarAccessService(roles as never, org as never, users as never);
-
-  const bookingsRepo = {
-    findInWindow: vi.fn(async () => rows),
-    findById: vi.fn(async () => rows[0] ?? null),
-    findOverlappingActive: vi.fn(async () => []),
-    findBusyInRange: vi.fn(async () => []),
-  };
-  const resourcesRepo = { findAll: vi.fn(async () => []) };
-  const cfRegistry = { refsMany: vi.fn(async () => []) };
-  const presenter = new BookingPresenterService(
-    access,
-    bookingsRepo as never,
-    resourcesRepo as never,
-    users as never,
-    cfRegistry as never,
-  );
-
-  const savedViews = {
-    resolveFilterTree: vi.fn(async (id: string) => {
-      if (id !== VIEW_ID || !viewTree) throw DomainException.notFound('Saved view not found');
-      return viewTree;
-    }),
-  };
-  const actorResolver = {
-    resolveTokens: vi.fn(async (actor: AuthUser) => ({
-      userIdsByToken: new Map([
-        ['me', [actor.id]],
-        [`user:${HOLDER_ID}`, [HOLDER_ID]],
-        [`dept:${DEPT_ID}:1`, [OWNER_ID]],
-      ]),
-      deptIdsByToken: new Map([[`dept:${DEPT_ID}:1`, [DEPT_ID]]]),
-    })),
-  };
-
-  const service = new ResourceBookingsService(
-    bookingsRepo as never,
-    resourcesRepo as never,
-    {} as never,
-    access,
-    presenter,
-    {} as never,
-    {} as never,
-    cfRegistry as never,
-    undefined,
-    savedViews as never,
-    actorResolver as never,
-  );
-  return { service, savedViews, actorResolver };
-}
+  CF_PURPOSE,
+  createBookingTestService,
+  DEPT_ID,
+  FROM,
+  HOLDER_ID,
+  makeBookingRow,
+  makeBookingTestUser,
+  MANAGER_ID,
+  OWNER_ID,
+  RES_1,
+  RES_2,
+  restrictedTypeAccess,
+  STRANGER_ID,
+  TO,
+  TYPE_2_ID,
+  TYPE_ID,
+  VIEW_ID,
+} from './resource-bookings-filter.test-kit.js';
 
 describe('ResourceBookingsService filterTree/viewId (Контур Б, zero-oracle I-F4, #1319)', () => {
   it('zero-oracle при detailsHidden: true — title/cf.*/linkedToMeeting возвращают 0 строк обычному сотруднику и видны владельцу/управляющему', async () => {
     const secretRow = makeBookingRow('00000000-0000-4000-8000-000000001001');
-    const { service } = createService([secretRow]);
+    const { service } = createBookingTestService([secretRow]);
 
-    const stranger = makeUser(STRANGER_ID);
-    const owner = makeUser(OWNER_ID);
-    const manager = makeUser(MANAGER_ID);
+    const stranger = makeBookingTestUser(STRANGER_ID);
+    const owner = makeBookingTestUser(OWNER_ID);
+    const manager = makeBookingTestUser(MANAGER_ID);
 
     // Без фильтра обычный сотрудник видит факт занятости, но с замаскированными полями.
     const raw = await service.list(stranger, { from: FROM, to: TO });
@@ -296,8 +159,11 @@ describe('ResourceBookingsService filterTree/viewId (Контур Б, zero-oracl
       ],
     };
 
-    const { service, savedViews, actorResolver } = createService([targetRow, otherRow], viewTree);
-    const holder = makeUser(HOLDER_ID);
+    const { service, savedViews, actorResolver } = createBookingTestService(
+      [targetRow, otherRow],
+      viewTree,
+    );
+    const holder = makeBookingTestUser(HOLDER_ID);
 
     const res = await service.list(holder, {
       from: FROM,

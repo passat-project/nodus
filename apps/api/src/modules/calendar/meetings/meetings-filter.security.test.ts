@@ -1,123 +1,23 @@
-import { describe, expect, it, vi } from 'vitest';
-import { ErrorCode, type AuthUser, type FilterGroup, type FilterRule } from '@nodus/contracts';
+import { describe, expect, it } from 'vitest';
+import { ErrorCode, type FilterGroup } from '@nodus/contracts';
 
-import { DomainException } from '../../../core/errors/domain-exception.js';
-import { MeetingsQueryService } from './meetings-query.service.js';
-
-/** Фиксированные UUID для детерминированных security-проверок (#1319). */
-const ME_ID = '00000000-0000-4000-8000-000000000001';
-const COLLEAGUE_ID = '00000000-0000-4000-8000-000000000002';
-const GUEST_ID = '00000000-0000-4000-8000-000000000003';
-const DEPT_ID = '00000000-0000-4000-8000-000000000010';
-const RES_1 = '00000000-0000-4000-8000-000000000101';
-const RES_2 = '00000000-0000-4000-8000-000000000102';
-const VIEW_ID = '00000000-0000-4000-8000-000000000201';
-const CF_ID = '00000000-0000-4000-8000-000000000301';
-
-const FROM = '2030-07-01T00:00:00.000Z';
-const TO = '2030-07-20T00:00:00.000Z';
-
-const makeUser = (id: string): AuthUser => ({
-  id,
-  email: `${id.slice(0, 6)}@nodus.by`,
-  displayName: 'Сотрудник',
-  permissions: [],
-});
-
-const treeAnd = (items: FilterGroup['items']): FilterGroup => ({
-  kind: 'group',
-  logic: 'and',
-  items,
-});
-const rule = (
-  field: string,
-  op: 'contains' | 'eq' | 'in',
-  value?: FilterRule['value'],
-): FilterRule => ({
-  kind: 'rule',
-  field,
-  op,
-  value,
-});
-
-function makeEventRow(id: string, patch: Record<string, unknown> = {}) {
-  return {
-    id,
-    organizerId: ME_ID,
-    title: 'Рабочая встреча',
-    description: null,
-    startsAt: new Date('2030-07-10T07:00:00.000Z'),
-    endsAt: new Date('2030-07-10T08:00:00.000Z'),
-    allDay: false,
-    timezone: 'Europe/Minsk',
-    recurrenceJson: null,
-    recurrenceUntil: null,
-    seriesRootId: null,
-    isCompanyEvent: false,
-    visibility: 'default',
-    reminderMinutes: [15],
-    resourcesJson: [],
-    conversationId: null,
-    cancelledAt: null,
-    cancelledById: null,
-    cancellationReason: null,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-    attendees: [
-      {
-        eventId: id,
-        userId: ME_ID,
-        rsvpStatus: 'accepted',
-        rsvpComment: null,
-        respondedAt: new Date(),
-      },
-    ],
-    exceptions: [],
-    ...patch,
-  };
-}
-
-function createService(events: ReturnType<typeof makeEventRow>[], viewTree?: FilterGroup) {
-  const repo = {
-    findInWindow: vi.fn(async () => events),
-    findBookingsForWindow: vi.fn(async () => []),
-    findById: vi.fn(async () => null),
-  };
-  const resourcesRepo = {
-    findAll: vi.fn(async () => [
-      { id: RES_1, name: 'Переговорная 1' },
-      { id: RES_2, name: 'Переговорная 2' },
-    ]),
-  };
-  const users = { findRefs: vi.fn(async () => []), findBirthdaysInRange: vi.fn(async () => []) };
-  const deadlines = { listDeadlinesForActor: vi.fn(async () => []) };
-  const savedViews = {
-    resolveFilterTree: vi.fn(async (id: string) => {
-      if (id !== VIEW_ID || !viewTree) throw DomainException.notFound('Saved view not found');
-      return viewTree;
-    }),
-  };
-  const actorResolver = {
-    resolveTokens: vi.fn(async (actor: AuthUser) => ({
-      userIdsByToken: new Map([
-        ['me', [actor.id]],
-        [`user:${COLLEAGUE_ID}`, [COLLEAGUE_ID]],
-        [`dept:${DEPT_ID}:1`, [ME_ID, GUEST_ID]],
-      ]),
-      deptIdsByToken: new Map([[`dept:${DEPT_ID}:1`, [DEPT_ID]]]),
-    })),
-  };
-
-  const svc = new MeetingsQueryService(
-    repo as never,
-    resourcesRepo as never,
-    users as never,
-    deadlines as never,
-    savedViews as never,
-    actorResolver as never,
-  );
-  return { svc, savedViews, actorResolver };
-}
+import {
+  CF_ID,
+  COLLEAGUE_ID,
+  createMeetingTestService,
+  DEPT_ID,
+  FROM,
+  GUEST_ID,
+  makeEventRow,
+  makeMeetingTestUser,
+  ME_ID,
+  RES_1,
+  RES_2,
+  rule,
+  TO,
+  treeAnd,
+  VIEW_ID,
+} from './meetings-filter.test-kit.js';
 
 describe('MeetingsQueryService filterTree/viewId (Контур Б, zero-oracle I-F4, #1319)', () => {
   it('zero-oracle на opaqueBusy: подбор секретного title/организатора/участника/ресурса/видимости возвращает 0 строк', async () => {
@@ -139,9 +39,9 @@ describe('MeetingsQueryService filterTree/viewId (Контур Б, zero-oracle I
         },
       ],
     });
-    const { svc } = createService([privateEvent]);
-    const me = makeUser(ME_ID);
-    const colleague = makeUser(COLLEAGUE_ID);
+    const { svc } = createMeetingTestService([privateEvent]);
+    const me = makeMeetingTestUser(ME_ID);
+    const colleague = makeMeetingTestUser(COLLEAGUE_ID);
 
     // Без фильтра на сетке коллеги видны оба вхождения как opaqueBusy.
     const baseline = await svc.list(me, {
@@ -241,8 +141,11 @@ describe('MeetingsQueryService filterTree/viewId (Контур Б, zero-oracle I
       rule('organizer', 'eq', { kind: 'me' }),
       rule('attendee', 'in', [{ kind: 'department', id: DEPT_ID, includeSubdepartments: true }]),
     ]);
-    const { svc, savedViews, actorResolver } = createService([evMatch, evOther], viewTree);
-    const me = makeUser(ME_ID);
+    const { svc, savedViews, actorResolver } = createMeetingTestService(
+      [evMatch, evOther],
+      viewTree,
+    );
+    const me = makeMeetingTestUser(ME_ID);
 
     const res = await svc.list(me, {
       from: FROM,
@@ -316,8 +219,8 @@ describe('MeetingsQueryService filterTree/viewId (Контур Б, zero-oracle I
         endsAt: new Date('2030-07-06T08:00:00.000Z'),
       }),
     ];
-    const { svc } = createService(events);
-    const me = makeUser(ME_ID);
+    const { svc } = createMeetingTestService(events);
+    const me = makeMeetingTestUser(ME_ID);
     const filterTree: FilterGroup = {
       kind: 'group',
       logic: 'and',

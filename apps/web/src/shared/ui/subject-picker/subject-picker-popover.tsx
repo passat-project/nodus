@@ -1,4 +1,4 @@
-import { Check, Clock, Network, Shield, UserCheck, Users } from 'lucide-react';
+import { Clock, Network, Shield, Users } from 'lucide-react';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   actorTokenKey,
@@ -12,18 +12,14 @@ import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/po
 import { Tooltip, TooltipContent, TooltipTrigger } from '@nodus/ui/components/tooltip';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { AbsenceBadge } from '../../absences/absence-badge.js';
 import { flattenDepartments, useDepartmentTreeManagement } from '../../api/departments-list.js';
 import { useRoles } from '../../api/roles.js';
 import { useActiveUsersList } from '../../api/users-list.js';
 import { useAuthStore } from '../../auth-store.js';
 import { actorTokenChipText } from '../../views/list-filters.js';
-import { PersonAvatar } from '../person-avatar.js';
+import { SubjectPickerResults, type SubjectTab } from './subject-picker-results.js';
 import { SubjectPickerTrigger, SubjectSelectedStrip } from './subject-picker-trigger.js';
 import { loadRecentSubjects, pushRecentSubject } from './subject-recent.js';
-import { SubjectStructureTree } from './subject-structure-tree.js';
-
-type SubjectTab = 'recent' | 'people' | 'structure' | 'roles';
 
 /**
  * Универсальный выборщик людей, отделов и ролей с 4 вертикальными иконками-вкладками слева
@@ -94,6 +90,7 @@ export function SubjectPicker({
 
   const selectedKeys = useMemo(() => new Set(tokens.map(actorTokenKey)), [tokens]);
 
+  /** Переключает выбор токена субъекта и синхронизирует локальный список недавних. */
   const toggleToken = (token: ActorToken, label: string) => {
     const key = actorTokenKey(token);
     const nextLabels = { ...resolvedLabels };
@@ -135,6 +132,7 @@ export function SubjectPicker({
     [q, roles],
   );
 
+  /** Навигационные вкладки левой вертикальной панели пикера. */
   const navTabs: { id: SubjectTab; label: string; icon: typeof Clock; show: boolean }[] = [
     { id: 'recent', label: s.tabs.recent, icon: Clock, show: true },
     { id: 'people', label: s.tabs.people, icon: Users, show: true },
@@ -243,215 +241,27 @@ export function SubjectPicker({
             />
 
             <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-              {q ? (
-                <div className="flex flex-col gap-0.5">
-                  {filteredUsers.map((u) => (
-                    <PersonRow
-                      key={u.id}
-                      user={u}
-                      selected={selectedKeys.has(`user:${u.id}`)}
-                      onClick={() => toggleToken({ kind: 'user', id: u.id }, u.displayName)}
-                    />
-                  ))}
-                  {canSeeOrg
-                    ? filteredDepts.map((d) => {
-                        const tok: ActorToken = {
-                          kind: 'department',
-                          id: d.id,
-                          includeSubdepartments: true,
-                        };
-                        const active = selectedKeys.has(actorTokenKey(tok));
-                        return (
-                          <button
-                            key={d.id}
-                            type="button"
-                            onClick={() => toggleToken(tok, d.name)}
-                            className={cn(
-                              'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/60',
-                              active && 'bg-accent font-medium',
-                            )}
-                          >
-                            <Network className="size-3.5 shrink-0 text-muted-foreground" />
-                            <span className="min-w-0 flex-1">{d.name}</span>
-                            {active ? <Check className="size-3.5 text-primary" /> : null}
-                          </button>
-                        );
-                      })
-                    : null}
-                  {canSeeOrg
-                    ? filteredRoles.map((r) => {
-                        const tok: ActorToken = { kind: 'role', id: r.id };
-                        const active = selectedKeys.has(actorTokenKey(tok));
-                        return (
-                          <button
-                            key={r.id}
-                            type="button"
-                            onClick={() => toggleToken(tok, r.name)}
-                            className={cn(
-                              'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/60',
-                              active && 'bg-accent font-medium',
-                            )}
-                          >
-                            <Shield className="size-3.5 shrink-0 text-muted-foreground" />
-                            <span className="min-w-0 flex-1">{r.name}</span>
-                            {active ? <Check className="size-3.5 text-primary" /> : null}
-                          </button>
-                        );
-                      })
-                    : null}
-                  {filteredUsers.length === 0 &&
-                  filteredDepts.length === 0 &&
-                  filteredRoles.length === 0 ? (
-                    <div className="px-2 py-6 text-center text-xs text-muted-foreground">
-                      {s.emptySearch}
-                    </div>
-                  ) : null}
-                </div>
-              ) : tab === 'recent' ? (
-                <div className="flex flex-col gap-0.5">
-                  {mode === 'filter_actors' ? (
-                    <button
-                      type="button"
-                      onClick={() => toggleToken({ kind: 'me' }, s.currentUserMe)}
-                      className={cn(
-                        'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/60',
-                        selectedKeys.has('me') && 'bg-accent font-medium',
-                      )}
-                    >
-                      <UserCheck className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
-                      <span className="min-w-0 flex-1 font-medium text-foreground">
-                        {s.currentUserMe}
-                      </span>
-                      {selectedKeys.has('me') ? <Check className="size-3.5 text-primary" /> : null}
-                    </button>
-                  ) : null}
-                  {recent.length > 0 ? (
-                    <>
-                      <div className="px-2 pt-2 pb-1 text-[11px] font-medium text-muted-foreground">
-                        {s.recentHeading}
-                      </div>
-                      {recent.map((entry) => {
-                        const k = actorTokenKey(entry.token);
-                        const active = selectedKeys.has(k);
-                        return (
-                          <button
-                            key={k}
-                            type="button"
-                            onClick={() => toggleToken(entry.token, entry.label)}
-                            className={cn(
-                              'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/60',
-                              active && 'bg-accent font-medium',
-                            )}
-                          >
-                            <span className="min-w-0 flex-1">
-                              {actorTokenChipText(entry.token, {
-                                ...resolvedLabels,
-                                [k]: entry.label,
-                              })}
-                            </span>
-                            {active ? <Check className="size-3.5 text-primary" /> : null}
-                          </button>
-                        );
-                      })}
-                    </>
-                  ) : users.length > 0 ? (
-                    <>
-                      <div className="px-2 pt-2 pb-1 text-[11px] font-medium text-muted-foreground">
-                        {s.tabs.people}
-                      </div>
-                      {users.slice(0, 6).map((u) => (
-                        <PersonRow
-                          key={u.id}
-                          user={u}
-                          selected={selectedKeys.has(`user:${u.id}`)}
-                          onClick={() => toggleToken({ kind: 'user', id: u.id }, u.displayName)}
-                        />
-                      ))}
-                    </>
-                  ) : null}
-                </div>
-              ) : tab === 'people' ? (
-                <div className="flex flex-col gap-0.5">
-                  {users.map((u) => (
-                    <PersonRow
-                      key={u.id}
-                      user={u}
-                      selected={selectedKeys.has(`user:${u.id}`)}
-                      onClick={() => toggleToken({ kind: 'user', id: u.id }, u.displayName)}
-                    />
-                  ))}
-                </div>
-              ) : tab === 'structure' ? (
-                <SubjectStructureTree
-                  nodes={deptNodes}
-                  usersByDept={usersByDept}
-                  selectedKeys={selectedKeys}
-                  onToggle={toggleToken}
-                />
-              ) : (
-                <div className="flex flex-col gap-0.5">
-                  {roles.map((r) => {
-                    const tok: ActorToken = { kind: 'role', id: r.id };
-                    const active = selectedKeys.has(actorTokenKey(tok));
-                    return (
-                      <button
-                        key={r.id}
-                        type="button"
-                        onClick={() => toggleToken(tok, r.name)}
-                        className={cn(
-                          'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/60',
-                          active && 'bg-accent font-medium',
-                        )}
-                      >
-                        <Shield className="size-3.5 shrink-0 text-muted-foreground" />
-                        <span className="min-w-0 flex-1">{r.name}</span>
-                        {active ? <Check className="size-3.5 text-primary" /> : null}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+              <SubjectPickerResults
+                query={q}
+                tab={tab}
+                mode={mode}
+                canSeeOrg={canSeeOrg}
+                users={users}
+                filteredUsers={filteredUsers}
+                filteredDepts={filteredDepts}
+                filteredRoles={filteredRoles}
+                deptNodes={deptNodes}
+                usersByDept={usersByDept}
+                roles={roles}
+                recent={recent}
+                selectedKeys={selectedKeys}
+                resolvedLabels={resolvedLabels}
+                onToggle={toggleToken}
+              />
             </div>
           </div>
         </div>
       </PopoverContent>
     </Popover>
-  );
-}
-
-function PersonRow({
-  user,
-  selected,
-  onClick,
-}: {
-  user: UserListItem;
-  selected: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent/60',
-        selected && 'bg-accent font-medium',
-      )}
-    >
-      <PersonAvatar
-        name={user.displayName}
-        avatarUrl={user.avatarUrl}
-        className="size-6 shrink-0"
-      />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5 text-foreground">
-          <span>{user.displayName}</span>
-          <AbsenceBadge userId={user.id} />
-        </div>
-        {user.positionName ? (
-          <div className="text-[11px] text-muted-foreground">{user.positionName}</div>
-        ) : null}
-      </div>
-      {selected ? <Check className="size-3.5 shrink-0 text-primary" /> : null}
-    </button>
   );
 }

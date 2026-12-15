@@ -1,15 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { Plus, SlidersHorizontal } from 'lucide-react';
-import {
-  BUILTIN_TASK_RECENT_14D_ID,
-  filtersStrings,
-  ui,
-  type ActorToken,
-  type SavedView,
-} from '@nodus/contracts';
+import { BUILTIN_TASK_RECENT_14D_ID, ui, type ActorToken, type SavedView } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { NodeLabel } from '@nodus/ui/components/node-label';
-import { cn } from '@nodus/ui/lib/utils';
 
 import { AdaptiveSheet } from '../ui/adaptive-sheet.js';
 import type { FilterPanelExt } from './filter-panel.js';
@@ -21,16 +12,9 @@ import {
   type FilterState,
   type FilterValue,
 } from './list-filters.js';
-import { MobileFilterField } from './mobile-filter-field.js';
-import { MobileFilterFieldEnhanced } from './mobile-filter-field-enhanced.js';
-import {
-  MobileFilterDrillDown,
-  MobileFilterPresetsStrip,
-  MobileFilterRemovedFields,
-} from './mobile-filter-parts.js';
-import { MobileAddFieldSheet, MobileAdvancedFilterSheet } from './mobile-filter-subsheets.js';
+import { MobileFilterFieldsBody, MobileFilterSubsheets } from './mobile-filter-panel-body.js';
+import { MobileFilterPresetsStrip } from './mobile-filter-parts.js';
 import { MobileFilterWorkspacePresets } from './mobile-filter-workspace-presets.js';
-import { MobileSubjectPickerSheet } from './mobile-subject-picker-sheet.js';
 import type { FilterWorkspaceState } from './use-filter-workspace.js';
 import type { FilterPreset, ListToolbarState } from './use-list-toolbar.js';
 
@@ -107,6 +91,7 @@ export function MobileFilterSheet<T>({
     }
   }
 
+  /** Локальный черновик тулбара внутри шторки (применяется по кнопке «Готово»). */
   const toolbar = {
     filters,
     presets: applied.presets,
@@ -160,6 +145,7 @@ export function MobileFilterSheet<T>({
     Boolean(workspace?.hasComplexTree) ||
     (ext?.removedFieldIds?.length ?? 0) > 0;
 
+  /** Закрывает основную шторку и сбрасывает вложенные подэкраны. */
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
       setDrillDefId(null);
@@ -171,11 +157,13 @@ export function MobileFilterSheet<T>({
     onOpenChange(nextOpen);
   };
 
+  /** Выходит из вложенного списка значений опции. */
   const exitDrill = () => {
     setDrillDefId(null);
     setOptionQuery('');
   };
 
+  /** Переключает черновик на встроенный пресет рабочего пространства. */
   const handleSelectWorkspaceBuiltin = (builtinId: string) => {
     setDraftViewId(null);
     setDraftBuiltinId(builtinId);
@@ -188,6 +176,7 @@ export function MobileFilterSheet<T>({
     setFilters(found ? { ...found.state } : {});
   };
 
+  /** Применяет сохранённое представление и закрывает шторку. */
   const handleSelectWorkspaceView = (view: SavedView) => {
     workspace?.applySavedView(view);
     handleOpenChange(false);
@@ -246,70 +235,35 @@ export function MobileFilterSheet<T>({
       title={ui.mobile.sheet.filtersTitle}
       footer={footer}
     >
-      <AdaptiveSheet
-        open={drillDef !== null}
-        onOpenChange={(next) => (next ? undefined : exitDrill())}
-        title={drillDef?.label ?? ''}
-        overlay={false}
-      >
-        {drillDef ? (
-          <MobileFilterDrillDown
-            def={drillDef}
-            value={filters[drillDef.id]}
-            query={optionQuery}
-            onQueryChange={setOptionQuery}
-            onSelect={(nextVal) => {
-              toolbar.setFilter(drillDef.id, nextVal);
-              exitDrill();
-            }}
-          />
-        ) : null}
-      </AdaptiveSheet>
-
-      {workspace ? (
-        <>
-          <MobileSubjectPickerSheet
-            open={subjectDef !== null}
-            title={subjectDef?.label ?? ''}
-            tokens={subjectTokens}
-            labels={subjectCond?.labels}
-            onChange={(nextTokens, nextLabels) => {
-              if (!subjectDef) return;
-              if (nextTokens.length === 0) toolbar.setFilter(subjectDef.id, undefined);
-              else
-                toolbar.setFilter(subjectDef.id, {
-                  __cond: true,
-                  op: subjectOp,
-                  value: nextTokens,
-                  labels: nextLabels,
-                });
-            }}
-            onClose={() => setSubjectDefId(null)}
-          />
-          <MobileAddFieldSheet
-            open={addFieldOpen}
-            onClose={() => setAddFieldOpen(false)}
-            defs={defs}
-            visibleIds={workspace.visibleFieldIds}
-            onToggleField={(id, show) =>
-              show ? workspace.addVisibleField(id) : workspace.hideVisibleField(id)
-            }
-          />
-          {workspace.advancedEnabled ? (
-            <MobileAdvancedFilterSheet
-              open={advancedOpen}
-              onClose={() => setAdvancedOpen(false)}
-              workspace={workspace}
-              defs={defs}
-              fieldKeyMap={fieldKeyMap}
-              reverseKeyMap={reverseKeyMap}
-              extSections={advancedExtSections ?? ext?.sections}
-              onExportCsv={onExportCsv ?? ext?.onExportCsv}
-              onApplied={() => handleOpenChange(false)}
-            />
-          ) : null}
-        </>
-      ) : null}
+      <MobileFilterSubsheets
+        drillDef={drillDef}
+        filters={filters}
+        optionQuery={optionQuery}
+        setOptionQuery={setOptionQuery}
+        exitDrill={exitDrill}
+        onSelectDrill={(id, nextVal) => toolbar.setFilter(id, nextVal)}
+        workspace={workspace}
+        subjectDef={subjectDef}
+        subjectTokens={subjectTokens}
+        subjectLabels={subjectCond?.labels}
+        subjectOp={subjectOp}
+        onClearSubject={(id) => toolbar.setFilter(id, undefined)}
+        onUpdateSubject={(id, op, nextTokens, nextLabels) =>
+          toolbar.setFilter(id, { __cond: true, op, value: nextTokens, labels: nextLabels })
+        }
+        onCloseSubject={() => setSubjectDefId(null)}
+        addFieldOpen={addFieldOpen}
+        onCloseAddField={() => setAddFieldOpen(false)}
+        defs={defs}
+        advancedOpen={advancedOpen}
+        onCloseAdvanced={() => setAdvancedOpen(false)}
+        fieldKeyMap={fieldKeyMap}
+        reverseKeyMap={reverseKeyMap}
+        advancedExtSections={advancedExtSections}
+        ext={ext}
+        onExportCsv={onExportCsv}
+        onAppliedAdvanced={() => handleOpenChange(false)}
+      />
 
       <div className="flex flex-col">
         {workspace ? (
@@ -330,107 +284,23 @@ export function MobileFilterSheet<T>({
           />
         )}
 
-        <div className="flex flex-col gap-1 px-4 py-2">
-          {workspace && (workspace.hasComplexTree || hasActiveExt) ? (
-            <div className="mb-2 flex items-center justify-between gap-2 rounded-xl bg-muted/60 px-3 py-2 text-xs text-foreground">
-              <span>{filtersStrings.panel.complexActiveBanner}</span>
-              {workspace.advancedEnabled ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="h-8 px-2.5 text-xs text-primary"
-                  onClick={() => setAdvancedOpen(true)}
-                >
-                  {filtersStrings.panel.openAdvanced}
-                </Button>
-              ) : null}
-            </div>
-          ) : null}
-
-          {visibleDefs.map((def, index) => {
-            if (workspace) {
-              return (
-                <MobileFilterFieldEnhanced
-                  key={def.id}
-                  def={def}
-                  value={toolbar.filters[def.id]}
-                  onChange={(v) => toolbar.setFilter(def.id, v)}
-                  onHide={
-                    def.type === 'toggle' ? undefined : () => workspace.hideVisibleField(def.id)
-                  }
-                  onOpenSelect={() => {
-                    setOptionQuery('');
-                    setDrillDefId(def.id);
-                  }}
-                  onOpenSubjectPicker={() => setSubjectDefId(def.id)}
-                />
-              );
-            }
-            const newGroup = def.group !== undefined && def.group !== visibleDefs[index - 1]?.group;
-            return (
-              <div key={def.id} className="flex flex-col gap-3">
-                {newGroup ? (
-                  <div className={cn(index > 0 && 'pt-3')}>
-                    <NodeLabel label={def.group!} />
-                  </div>
-                ) : null}
-                <MobileFilterField
-                  def={def}
-                  value={toolbar.filters[def.id]}
-                  onChange={(v) => toolbar.setFilter(def.id, v)}
-                  onOpenSelect={() => {
-                    setOptionQuery('');
-                    setDrillDefId(def.id);
-                  }}
-                />
-              </div>
-            );
-          })}
-
-          {workspace ? (
-            <div className="mt-2 flex flex-col gap-2 border-t border-border/60 pt-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="h-10 gap-1.5 rounded-xl px-3.5 text-sm"
-                  onClick={() => setAddFieldOpen(true)}
-                >
-                  <Plus className="size-4" strokeWidth={1.75} />
-                  {filtersStrings.panel.addField}
-                </Button>
-                {workspace.advancedEnabled ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    className="h-10 gap-1.5 rounded-xl px-3 text-sm text-muted-foreground"
-                    onClick={() => setAdvancedOpen(true)}
-                  >
-                    <SlidersHorizontal className="size-4" strokeWidth={1.75} />
-                    {filtersStrings.panel.advancedFilterLink}
-                  </Button>
-                ) : null}
-              </div>
-              {workspace.canManageCompanyDefaults && onOpenApplyForAll ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleOpenChange(false);
-                    onOpenApplyForAll();
-                  }}
-                  className="min-h-10 self-start rounded-lg px-2 text-left text-xs text-muted-foreground active:bg-accent active:text-foreground"
-                >
-                  {filtersStrings.panel.applyForAllBtn}
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-
-          <MobileFilterRemovedFields
-            fieldIds={ext?.removedFieldIds ?? []}
-            onClear={(fieldId) => toolbar.setFilter(fieldId, undefined)}
-          />
-        </div>
+        <MobileFilterFieldsBody
+          workspace={workspace}
+          hasActiveExt={hasActiveExt}
+          visibleDefs={visibleDefs}
+          filters={toolbar.filters}
+          setFilter={toolbar.setFilter}
+          onOpenSelect={(id) => {
+            setOptionQuery('');
+            setDrillDefId(id);
+          }}
+          onOpenSubjectPicker={(id) => setSubjectDefId(id)}
+          onOpenAddField={() => setAddFieldOpen(true)}
+          onOpenAdvanced={() => setAdvancedOpen(true)}
+          onOpenApplyForAll={onOpenApplyForAll}
+          onCloseParent={() => handleOpenChange(false)}
+          removedFieldIds={ext?.removedFieldIds ?? []}
+        />
       </div>
     </AdaptiveSheet>
   );

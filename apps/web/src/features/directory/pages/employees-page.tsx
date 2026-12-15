@@ -23,14 +23,14 @@ import { useFilteredList } from '../../../shared/views/use-list-toolbar.js';
 import { useDepartmentTree, useFilteredUsersList, useUsersList } from '../api/directory-api.js';
 import { useReorderDepartments } from '../api/department-actions-api.js';
 import { flattenDepartments } from '../../../shared/api/departments-list.js';
-import { DepartmentActionDialogs } from '../components/department-action-dialogs.js';
-import { DepartmentDialog } from '../components/department-dialog.js';
 import { DepartmentPanel } from '../components/department-panel.js';
 import type { StructureFocus } from '../components/divisions-view.js';
+import {
+  EmployeesPageDialogs,
+  type DepartmentDialogState,
+} from '../components/employees-page-dialogs.js';
 import { EmployeesPageHeader } from '../components/employees-page-header.js';
 import { EmployeesStructureCanvas } from '../components/employees-structure-canvas.js';
-import { EmployeeSettingsDialog } from '../components/employee-settings-dialog.js';
-import { InviteDialog } from '../components/invite-dialog.js';
 import { MobileEmployeeCardList } from '../components/mobile-employee-card-list.js';
 import { buildDepartmentCardStats } from '../lib/department-card-stats.js';
 import { findDepartment } from '../lib/department-tree.js';
@@ -76,11 +76,11 @@ export function EmployeesPage() {
   const canManage = useCanManageDirectory();
   const focusToken = useRef(0);
   const enteredStructure = useRef(false);
-  const [deptDialog, setDeptDialog] = useState<{
-    open: boolean;
-    parentId: string | null;
-    editing: DepartmentNode | null;
-  }>({ open: false, parentId: null, editing: null });
+  const [deptDialog, setDeptDialog] = useState<DepartmentDialogState>({
+    open: false,
+    parentId: null,
+    editing: null,
+  });
 
   // Верх панели — в одну горизонталь с осью контура, ширина корня — для
   // адаптивной шапки (хук `useHeaderGeometry`, #441).
@@ -300,27 +300,22 @@ export function EmployeesPage() {
           canManage={canManage}
         />
       ) : null}
-      {settingsOpen && tab === 'structure' ? (
-        <EmployeeSettingsDialog
-          users={items}
-          canManage={canManage}
-          onClose={() => setSettingsOpen(false)}
-        />
-      ) : null}
       {isMobile && tab === 'list' && canManage ? (
         <MobileFab label={ui.employees.invite} onClick={() => openInvite()} />
       ) : null}
-      <InviteDialog
-        open={inviteOpen}
-        onOpenChange={setInviteOpen}
-        initialDepartmentId={inviteDepartmentId}
-      />
-      <DepartmentActionDialogs
+      <EmployeesPageDialogs
+        isStructureTab={tab === 'structure'}
+        settingsOpen={settingsOpen}
+        onCloseSettings={() => setSettingsOpen(false)}
+        canManage={canManage}
+        users={items}
+        roots={roots}
+        departmentOptions={departmentOptions}
+        inviteOpen={inviteOpen}
+        onInviteOpenChange={setInviteOpen}
+        inviteDepartmentId={inviteDepartmentId}
         transferNode={transferNode}
         deleteNode={deleteNode}
-        roots={roots}
-        users={items}
-        departmentOptions={departmentOptions}
         onTransferOpenChange={(open) => {
           if (!open) setTransferNode(null);
         }}
@@ -338,15 +333,8 @@ export function EmployeesPage() {
           centerOn(parentId);
           setDeleteNode(null);
         }}
-      />
-      <DepartmentDialog
-        open={deptDialog.open}
-        onOpenChange={(open) => setDeptDialog((prev) => ({ ...prev, open }))}
-        kind="management"
-        parentId={deptDialog.parentId}
-        editing={deptDialog.editing}
-        users={items}
-        departmentOptions={departmentOptions}
+        deptDialog={deptDialog}
+        onDeptDialogOpenChange={(open) => setDeptDialog((prev) => ({ ...prev, open }))}
       />
     </div>
   );

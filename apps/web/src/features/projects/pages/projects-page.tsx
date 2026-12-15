@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, Plus, RotateCcw } from 'lucide-react';
+import { Archive, RotateCcw } from 'lucide-react';
 import {
   effectiveFilterTree,
   isFinalState,
@@ -9,7 +9,6 @@ import {
   type ProjectListItem,
   type ViewSort,
 } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
@@ -19,8 +18,6 @@ import { openProjectCreate } from '../../../shared/projects/project-create-store
 import { MobileFab } from '../../../shared/ui/mobile-fab.js';
 import { useProjectCounters } from '../../../shared/api/projects-counters.js';
 import { DataTable, type DataTableExt } from '../../../shared/views/data-table.js';
-import { JournalCounterToggles } from '../../../shared/views/journal-counter-toggles.js';
-import { ListToolbar } from '../../../shared/views/list-toolbar.js';
 import { activeFiltersCount } from '../../../shared/views/list-filters.js';
 import { makeCardRowMenuItems } from '../../../shared/views/card-row-menu.js';
 import { useFilterWorkspace } from '../../../shared/views/use-filter-workspace.js';
@@ -33,7 +30,6 @@ import {
   useProjectFilterDefs,
 } from '../../../shared/views/project-filter-fields.js';
 import { useProjectTableFields } from '../../../shared/views/project-table-fields.js';
-import { ViewSettings } from '../../../shared/views/view-settings.js';
 import { useProjectPortfolioCounts } from '../api/portfolio-counts.js';
 import {
   useCreateProjectGroup,
@@ -42,10 +38,9 @@ import {
 } from '../api/project-catalog-mutations.js';
 import { useArchiveProject, useUnarchiveProject } from '../api/project-mutations.js';
 import { useProjectGroups, useProjectsJournal } from '../api/projects-api.js';
-import { ProjectArchiveDialog } from '../components/project-archive-dialog.js';
 import { MobileProjectCardList } from '../components/mobile-project-card-list.js';
-import { PortfolioDeleteDialog, PortfolioRenameDialog } from '../components/portfolio-dialogs.js';
-import { PortfolioMenu } from '../components/portfolio-menu.js';
+import { ProjectsPageDialogs } from '../components/projects-page-dialogs.js';
+import { ProjectsPageHeader } from '../components/projects-page-header.js';
 import {
   archivedOfFilter,
   buildProjectJournalFilters,
@@ -231,20 +226,6 @@ export function ProjectsPage({
       selection !== 'all' && selection !== 'none' ? { portfolioId: selection } : {},
     );
 
-  const portfolioControl = (
-    <PortfolioMenu
-      tree={folders}
-      selection={selection}
-      canCreate={canCreate}
-      canManage={canManageAny}
-      allLabel={scope === 'mine' ? ui.projects.portfolioMyProjects : undefined}
-      onCreate={(name) => createFolder.mutate(name)}
-      onSelect={selectFolder}
-      onRename={setRenameFolderTarget}
-      onDelete={setDeleteFolderTarget}
-    />
-  );
-
   const handleOpenProjectRow = useCallback(
     (project: ProjectListItem, rowEl: HTMLElement) =>
       openCard({ kind: 'project', id: project.id }, rowEl.getBoundingClientRect()),
@@ -254,58 +235,30 @@ export function ProjectsPage({
 
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-col">
-      <div className={isMobile ? 'shrink-0' : 'flex h-14 shrink-0 items-center gap-3 px-6'}>
-        {!isMobile ? (
-          <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
-            {ui.projects.title}
-            <span className="ml-2 align-middle font-mono text-label-lg font-normal text-muted-foreground tabular-nums">
-              {items.length}
-              {hasNextPage ? '+' : ''}
-            </span>
-          </h1>
-        ) : null}
-        <ListToolbar
-          className={isMobile ? 'min-w-0 flex-1' : 'min-w-0 flex-1 px-0'}
-          toolbar={toolbar}
-          workspace={toolbar}
-          defs={filterDefs}
-          builtinPresets={projectBuiltinPresets}
-          // Десктоп: имя выбранной папки носит кнопка «Портфели» — чип в строке
-          // фильтров не дублирует её (вердикт 13.11.2026). Телефон (#1283):
-          // верхняя кнопка «Портфели» убрана, портфель выбирается внутри «Фильтров»
-          // и при выборе отображается чипом сброса и счётчиком.
-          hiddenChips={isMobile ? [] : ['portfolio']}
-          mobileJournal
-          mobileControlsTarget={mobileOverlayHost}
-          mobileShowControls={isActiveTab}
-          left={
-            <>
-              <Button type="button" onClick={openCreate}>
-                <Plus data-icon="inline-start" />
-                {ui.common.create}
-              </Button>
-              {portfolioControl}
-            </>
-          }
-          right={
-            <>
-              {!isMobile ? (
-                <JournalCounterToggles
-                  attention={{
-                    count: projectCounters?.actionRequired ?? 0,
-                    active: actionRequiredActive,
-                    label: ui.projects.summaryAttention,
-                    tone: (projectCounters?.buckets.important ?? 0) > 0 ? 'danger' : 'muted',
-                    onToggle: () =>
-                      toolbar.setFilter('actionRequired', actionRequiredActive ? undefined : 'yes'),
-                  }}
-                />
-              ) : null}
-              {!isMobile ? <ViewSettings viewKey="projects.list" defs={fields} /> : null}
-            </>
-          }
-        />
-      </div>
+      <ProjectsPageHeader
+        isMobile={isMobile}
+        isActiveTab={isActiveTab}
+        mobileOverlayHost={mobileOverlayHost}
+        itemsCount={items.length}
+        hasNextPage={hasNextPage}
+        toolbar={toolbar}
+        filterDefs={filterDefs}
+        builtinPresets={projectBuiltinPresets}
+        fields={fields}
+        folders={folders}
+        selection={selection}
+        scope={scope}
+        canCreate={canCreate}
+        canManageAny={canManageAny}
+        actionRequiredActive={actionRequiredActive}
+        attentionCount={projectCounters?.actionRequired ?? 0}
+        importantCount={projectCounters?.buckets.important ?? 0}
+        onOpenCreate={openCreate}
+        onCreateFolder={(name) => createFolder.mutate(name)}
+        onSelectFolder={selectFolder}
+        onRenameFolder={setRenameFolderTarget}
+        onDeleteFolder={setDeleteFolderTarget}
+      />
 
       <div className="min-h-0 flex-1">
         {isMobile ? (
@@ -352,30 +305,23 @@ export function ProjectsPage({
         )
       ) : null}
 
-      <ProjectArchiveDialog
-        name={archiveTarget?.name ?? null}
-        open={archiveTarget !== null}
-        onCancel={() => setArchiveTarget(null)}
-        onConfirm={() => {
-          if (archiveTarget) archiveMutation.mutate({ id: archiveTarget.id });
+      <ProjectsPageDialogs
+        archiveTarget={archiveTarget}
+        onCancelArchive={() => setArchiveTarget(null)}
+        onConfirmArchive={(project) => {
+          archiveMutation.mutate({ id: project.id });
           setArchiveTarget(null);
         }}
-      />
-      <PortfolioRenameDialog
-        folder={renameFolderTarget}
-        onCancel={() => setRenameFolderTarget(null)}
-        onConfirm={(name) => {
-          if (renameFolderTarget) renameFolder.mutate({ id: renameFolderTarget.id, name });
+        renameFolderTarget={renameFolderTarget}
+        onCancelRenameFolder={() => setRenameFolderTarget(null)}
+        onConfirmRenameFolder={(folder, name) => {
+          renameFolder.mutate({ id: folder.id, name });
           setRenameFolderTarget(null);
         }}
-      />
-      <PortfolioDeleteDialog
-        folder={deleteFolderTarget}
-        onCancel={() => setDeleteFolderTarget(null)}
-        onConfirm={() => {
-          // Проекты папки не удаляются: сервер переносит их в «Без портфеля»
-          // одной транзакцией, кэш журнала уже снял с них портфель.
-          if (deleteFolderTarget) deleteFolder.mutate(deleteFolderTarget.id);
+        deleteFolderTarget={deleteFolderTarget}
+        onCancelDeleteFolder={() => setDeleteFolderTarget(null)}
+        onConfirmDeleteFolder={(folder) => {
+          deleteFolder.mutate(folder.id);
           setDeleteFolderTarget(null);
         }}
       />

@@ -1,0 +1,249 @@
+import {
+  customFieldIdOfKey,
+  extractActorTokens,
+  isLockableKey,
+  normalizeTypeConfig,
+  requiredCreateKeys,
+  type AuthUser,
+  type FilterGroup,
+  type ProjectRef,
+  type TaskChainNode,
+  type TaskDetail,
+  type TaskStagesQuery,
+} from '@nodus/contracts';
+
+import { Prisma } from '../../../generated/prisma/client.js';
+import { filterTreeSql } from '../../../core/lists/filter-tree-sql.js';
+import { buildStageFlagIndex } from '../../../core/lists/list-ext-sql.js';
+import {
+  EMPTY_RESOLVED_ACTORS,
+  type FilterActorResolver,
+} from '../../../core/ports/filter-actor-resolver.port.js';
+import type { ChatMessageAccess } from '../../chat/message-access.port.js';
+import type { CustomFieldRegistry } from '../../custom-fields/ports/custom-field-registry.port.js';
+import type { FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
+import type { NodeRefReader } from '../../projects/ports/node-ref-reader.port.js';
+import type { RegistryReader } from '../../registries/ports/registry-reader.port.js';
+import type { SavedViewReader } from '../../views/ports/saved-view-reader.port.js';
+import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
+import type { WorkflowPress } from '../../workflows/press/workflow-press.port.js';
+import { actorRoles, taskAccess } from '../access/task-access.js';
+import type { TaskProjectRights } from '../access/task-project-rights.js';
+import { visibleTasksWhere, type Viewer } from '../access/task-visibility.js';
+import type { RelationsRepository } from '../activity/relations.repository.js';
+import type { ResultsRepository } from '../activity/results.repository.js';
+import { resolveTaskDefaultTabs } from './task-default-tabs.helper.js';
+import { selfChainNode, type TaskDtoMapper } from './task-dto.mapper.js';
+import { detailFieldLocks, detailLockKeys, detailLockUserIds } from './task-field-locks.dto.js';
+import { taskFilterSqlSpec, taskStagesBaseWhereSql } from './task-filter-sql.js';
+import { withFormulaState } from './task-formula-state.js';
+import type { TaskListRow } from './task-row.js';
+import type { TasksQueryRepository } from './tasks-query.repository.js';
+import type { TasksRepository } from './tasks.repository.js';
+
+/** Зависимости для сборки детальной карточки задачи `TaskDetail`. */
+export interface TaskDetailAssembleDeps {
+  reads: TasksQueryRepository;
+  results: ResultsRepository;
+  mapper: TaskDtoMapper;
+  catalog: ProcessCatalogReader;
+  messages: ChatMessageAccess;
+  customFields: CustomFieldRegistry;
+  formulas: FormulaCells;
+  press: WorkflowPress;
+  relations?: RelationsRepository;
+  registries?: RegistryReader;
+  savedViews?: SavedViewReader;
+  nodeRefs?: NodeRefReader;
+  projectRights?: TaskProjectRights;
+  projectsRefsFor: (
+    user: Pick<AuthUser, 'id' | 'permissions'>,
+    rows: readonly { projectId: string | null }[],
+  ) => Promise<Map<string, ProjectRef>>;
+}
+
+/** Зависимости для построения SQL-фильтра счётчиков стадий задач. */
+export interface TaskStagesSqlDeps {
+  customFields: CustomFieldRegistry;
+  catalog: ProcessCatalogReader;
+  savedViews?: SavedViewReader;
+  actorResolver?: FilterActorResolver;
+}
+
+/** Узел «сообщение чата» цепочки — по правам смотрящего (security-гейт #37). */
+async function buildChatMessageNode(
+  messages: ChatMessageAccess,
+  messageId: string,
+  viewerId: string,
+): Promise<TaskChainNode> {
+  const snap = await messages.snapshot(messageId, viewerId);
+  if (!snap) return { kind: 'chat_message', ref: 'Чат', label: 'Сообщение чата' };
+  return {
+    kind: 'chat_message',
+    ref: snap.conversationTitle ?? 'Чат',
+    label: snap.excerpt || 'Сообщение чата',
+    entityId: snap.conversationId,
+  };
+}
+
+/** Собирает полный DTO карточки задачи `TaskDetail` с формулами, замками, цепочкой и вкладками. */
+export async function assembleTaskDetail(
+  user: AuthUser,
+  viewer: Viewer,
+  row: NonNullable<Awaited<ReturnType<TasksRepository['findOne']>>>,
+  subtasksLimit: number,
+  deps: TaskDetailAssembleDeps,
+): Promise<TaskDetail> {
+  const [full, children, result] = await Promise.all([
+    deps.reads.findDetail(row.id),
+    deps.reads.listSubtasks(row.id, visibleTasksWhere(viewer, 'all'), subtasksLimit, user.id),
+    deps.results.findCurrent(row.id),
+  ]);
+  const observerIds = row.participants.filter((p) => p.role === 'observer').map((p) => p.userId);
+  const type = await deps.catalog.typeById(row.typeId);
+  // Замки записи (#496, Р10): только ключи ТЕКУЩЕГО типа.
+  const boundFieldIds = new Set(
+    (
+      await deps.customFields.definitions({
+        target: { kind: 'process_type', id: row.typeId },
+      })
+    ).map((definition) => definition.id),
+  );
+  const baseRoles = actorRoles(row, user.id);
+  const roles = deps.projectRights
+    ? await deps.projectRights.supplement(baseRoles, user.id, row.projectId)
+    : baseRoles;
+  const access = taskAccess(roles, user.permissions);
+  const lockKeys = detailLockKeys(row.fieldLocks, boundFieldIds);
+  const refs = await deps.mapper.refs([
+    ...deps.mapper.userIdsOf([row as unknown as TaskListRow, ...children]),
+    ...observerIds,
+    ...(result ? [result.authorId] : []),
+    ...detailLockUserIds(row.fieldLocks, lockKeys),
+  ]);
+  const catalog = await deps.mapper.catalogOf([row as unknown as TaskListRow, ...children]);
+  const projectRefs = await deps.projectsRefsFor(user, [row, ...children]);
+  const cardConfig = normalizeTypeConfig(type?.config);
+  const visibleProjectId = row.projectId && projectRefs.has(row.projectId) ? row.projectId : null;
+  const defaultTabs = await resolveTaskDefaultTabs(
+    cardConfig.defaultTabs,
+    { id: row.id, projectId: visibleProjectId, nodeId: visibleProjectId ? row.nodeId : null },
+    user,
+    visibleTasksWhere(viewer, 'all'),
+    { relations: deps.relations, registries: deps.registries, savedViews: deps.savedViews },
+  );
+  const layout = {
+    hiddenBlocks: cardConfig.card.hiddenBlocks,
+    roleLabels: cardConfig.card.roleLabels,
+    requiredKeys: type ? requiredCreateKeys(type.creationForm) : [],
+    defaultTabs,
+  };
+  const origin = [
+    ...((full.origin as TaskChainNode[] | null) ?? []).filter((n) => n.kind !== 'chat_message'),
+    ...(full.source === 'chat_message' && full.sourceId
+      ? [await buildChatMessageNode(deps.messages, full.sourceId, user.id)]
+      : []),
+  ];
+  const [withFormulasParent, ...withFormulasChildren] = await withFormulaState(
+    deps.formulas,
+    [row as unknown as TaskListRow, ...children].map((item) =>
+      deps.mapper.toListItem(item, refs, catalog, projectRefs),
+    ),
+    { registry: deps.customFields, actor: user },
+  );
+  const stageReadOnlyKeys = (catalog.stages.get(row.stageId)?.readOnlyFields ?? []).filter((k) => {
+    const cfId = customFieldIdOfKey(k);
+    return isLockableKey(k) && (cfId === null || boundFieldIds.has(cfId));
+  });
+  const visibleNodeId = visibleProjectId ? row.nodeId : null;
+  const nodeRefInfo =
+    visibleNodeId && deps.nodeRefs ? (await deps.nodeRefs.refs([visibleNodeId]))[0] : undefined;
+  return {
+    ...withFormulasParent!,
+    workflowId: full.workflowId,
+    description: full.description,
+    observers: observerIds.map((uid) => deps.mapper.ref(refs, uid)),
+    checklist: full.checklist.map((c) => ({ id: c.id, text: c.text, done: c.done })),
+    subtasks: withFormulasChildren,
+    chain: [
+      ...origin,
+      selfChainNode({
+        ...row,
+        stageName: catalog.stages.get(row.stageId)?.name ?? row.stageId,
+      }),
+    ],
+    plannedMinutes: full.plannedMinutes,
+    acceptRequired: full.acceptRequired,
+    result: result
+      ? {
+          id: result.id,
+          text: result.text,
+          messageIds: result.messageIds as string[],
+          attachmentIds: result.attachmentIds as string[],
+          author: deps.mapper.ref(refs, result.authorId),
+          createdAt: result.createdAt.toISOString(),
+        }
+      : null,
+    completedAt: full.completedAt?.toISOString() ?? null,
+    customFieldRefs: withFormulasParent?.customFieldRefs ?? [],
+    layout,
+    fieldLocks: detailFieldLocks(
+      row.fieldLocks,
+      lockKeys,
+      user,
+      row.creatorId,
+      access.canEdit,
+      (uid) => deps.mapper.ref(refs, uid),
+    ),
+    ...(stageReadOnlyKeys.length > 0 ? { stageReadOnlyKeys } : {}),
+    nodeRef: visibleNodeId && nodeRefInfo ? { id: nodeRefInfo.id, name: nodeRefInfo.name } : null,
+    access,
+    press: await deps.press.viewForRecord('task', full.id, full.stageId, user.id, access.canEdit),
+    createdAt: full.createdAt.toISOString(),
+  };
+}
+
+/** SQL `WHERE` для счётчиков стадий с `filterTree`/`viewId` (идентичен `TasksExtService.list`). */
+export async function buildTaskStagesSqlWhere(
+  user: AuthUser,
+  viewer: Viewer,
+  q: TaskStagesQuery,
+  now: Date,
+  deps: TaskStagesSqlDeps,
+): Promise<Prisma.Sql> {
+  const [defs, stageFlags] = await Promise.all([
+    deps.customFields.definitions(),
+    deps.catalog.liveStageFlags('task'),
+  ]);
+  const parts = taskStagesBaseWhereSql(user, viewer, q, now);
+  const viewTree: FilterGroup | null =
+    q.viewId && deps.savedViews
+      ? await deps.savedViews.resolveFilterTree(q.viewId, 'task', user, {
+          ...(q.projectId ? { projectId: q.projectId } : {}),
+        })
+      : null;
+  const tokens = extractActorTokens([viewTree, q.filterTree]);
+  const resolvedActors =
+    tokens.length > 0 && deps.actorResolver
+      ? await deps.actorResolver.resolveTokens(user, tokens)
+      : EMPTY_RESOLVED_ACTORS;
+  const filterSpec = taskFilterSqlSpec(
+    new Map(defs.map((d) => [d.id, d])),
+    buildStageFlagIndex(stageFlags),
+  );
+  if (viewTree) {
+    parts.push(
+      filterTreeSql(viewTree, filterSpec, resolvedActors, now, {
+        tolerateUnknownCustomFields: true,
+      }),
+    );
+  }
+  if (q.filterTree) {
+    parts.push(
+      filterTreeSql(q.filterTree, filterSpec, resolvedActors, now, {
+        tolerateUnknownCustomFields: false,
+      }),
+    );
+  }
+  return Prisma.join(parts, ' AND ');
+}

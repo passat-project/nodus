@@ -1,6 +1,19 @@
 import { z } from 'zod';
 
-import { moneyValueSchema, type MoneyValue } from '../custom-fields/custom-field-values.js';
+import { moneyValueSchema } from '../custom-fields/custom-field-values.js';
+import {
+  actorTokenKey,
+  countFilterRules,
+  isMoneyValue,
+  utf8ByteLength,
+} from './filter-query.utils.js';
+
+export {
+  actorTokenKey,
+  countFilterRules,
+  normalizeFilterTree,
+  utf8ByteLength,
+} from './filter-query.utils.js';
 
 /**
  * Универсальный AST-контракт условий фильтрации (#1319):
@@ -100,37 +113,9 @@ export const actorTokenSchema = z.discriminatedUnion('kind', [
 ]);
 export type ActorToken = z.infer<typeof actorTokenSchema>;
 
-/** Канонический строковый ключ токена субъекта для карт разворота на сервере и клиенте. */
-export function actorTokenKey(token: ActorToken): string {
-  switch (token.kind) {
-    case 'me':
-      return 'me';
-    case 'user':
-      return `user:${token.id}`;
-    case 'department':
-      return `dept:${token.id}:${token.includeSubdepartments ? '1' : '0'}`;
-    case 'department_head':
-      return `head:${token.id}`;
-    case 'role':
-      return `role:${token.id}`;
-  }
-}
-
 /** Проверка, является ли произвольное значение объектом `ActorToken`. */
 export function isActorToken(value: unknown): value is ActorToken {
   return actorTokenSchema.safeParse(value).success;
-}
-
-/** Проверка, является ли значение денежным объектом `MoneyValue`. */
-function isMoneyValue(value: unknown): value is MoneyValue {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'amount' in value &&
-    'currencyId' in value &&
-    typeof (value as { amount: unknown }).amount === 'number' &&
-    typeof (value as { currencyId: unknown }).currencyId === 'string'
-  );
 }
 
 /** Допустимая граница диапазона для оператора `between`. */
@@ -254,17 +239,6 @@ export const filterSubGroupSchema = z
   .strict();
 export type FilterSubGroup = z.infer<typeof filterSubGroupSchema>;
 
-/** Подсчитывает общее число правил-листьев в корневом дереве фильтрации. */
-export function countFilterRules(group: {
-  items: ReadonlyArray<FilterRule | FilterSubGroup>;
-}): number {
-  let total = 0;
-  for (const item of group.items) {
-    total += item.kind === 'rule' ? 1 : item.items.length;
-  }
-  return total;
-}
-
 /** Корневая группа условий фильтрации (глубина строго ≤ 2, всего правил ≤ 20). */
 export const filterGroupSchema = z
   .object({
@@ -283,11 +257,6 @@ export const filterGroupSchema = z
     }
   });
 export type FilterGroup = z.infer<typeof filterGroupSchema>;
-
-/** Измеряет размер строки в UTF-8 байтах (корректно для кириллицы). */
-export function utf8ByteLength(raw: string): number {
-  return new TextEncoder().encode(raw).byteLength;
-}
 
 /** Query-параметр `?filterTree=` в GET URL (UTF-8 байты ≤ `FILTER_LIMITS.maxQueryBytes`). */
 export const filterTreeQueryParam = z.string().transform((raw, ctx) => {
@@ -322,21 +291,6 @@ export const filterTreeBodySchema = filterGroupSchema.superRefine((tree, ctx) =>
     });
   }
 });
-
-/** Нормализует дерево фильтрации: убирает пустые вложенные группы; возвращает `null` для пустого корня. */
-export function normalizeFilterTree(tree: FilterGroup | null | undefined): FilterGroup | null {
-  if (!tree) return null;
-  const items: Array<FilterRule | FilterSubGroup> = [];
-  for (const item of tree.items) {
-    if (item.kind === 'rule') {
-      items.push(item);
-    } else if (item.items.length > 0) {
-      items.push(item);
-    }
-  }
-  if (items.length === 0) return null;
-  return { kind: 'group', logic: tree.logic, items };
-}
 
 /** Извлекает все уникальные `ActorToken` из одного или нескольких деревьев фильтрации. */
 export function extractActorTokens(

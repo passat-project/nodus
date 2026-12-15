@@ -1,5 +1,5 @@
 import { Trash2 } from 'lucide-react';
-import { filtersStrings, ui, type ActorToken } from '@nodus/contracts';
+import { filtersStrings, ui } from '@nodus/contracts';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import { Input } from '@nodus/ui/components/input';
 import {
@@ -12,10 +12,12 @@ import {
 import { cn } from '@nodus/ui/lib/utils';
 
 import { DateTimePicker } from '../ui/date-time-picker.js';
-import { SubjectPicker } from '../ui/subject-picker/subject-picker-popover.js';
-import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
-import { EntityRefFilterPicker } from './entity-ref-filter-picker.js';
 import { FilterCombobox } from './filter-combobox.js';
+import {
+  FilterEntityRefControl,
+  FilterNumberRangeEnhancedControl,
+  FilterPersonControl,
+} from './filter-field-controls-extra.js';
 import {
   CompactOpSelect,
   dateToDay,
@@ -23,13 +25,12 @@ import {
   EnhancedDateControl,
 } from './filter-field-operators.js';
 import { NumberRangeControl } from './filter-number-range.js';
+import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
 import {
   isFilterConditionValue,
   type DateRangeValue,
-  type FilterConditionValue,
   type FilterFieldDef,
   type FilterValue,
-  type NumberRangeValue,
 } from './list-filters.js';
 
 /**
@@ -73,6 +74,7 @@ export function FilterFieldControl<T>({
     );
   }
 
+  /** Кнопка скрытия необязательного поля из быстрой панели. */
   const hideBtn = onHide ? (
     <button
       type="button"
@@ -86,97 +88,11 @@ export function FilterFieldControl<T>({
   ) : null;
 
   if (def.type === 'person' && enhanced) {
-    const cond = toActorCondition(value);
-    const op =
-      cond.op === 'not_in' || cond.op === 'empty' || cond.op === 'not_empty' ? cond.op : 'in';
-    const tokens = Array.isArray(cond.value) ? (cond.value as readonly ActorToken[]) : [];
-    return (
-      <div className="group/row flex items-center gap-1.5">
-        <span className="w-[6.25rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
-        <CompactOpSelect
-          value={op}
-          options={['in', 'not_in', 'empty', 'not_empty']}
-          onChange={(nextOp) => {
-            if (nextOp === 'empty' || nextOp === 'not_empty')
-              onChange({ __cond: true, op: nextOp });
-            else
-              onChange(
-                tokens.length > 0
-                  ? { __cond: true, op: nextOp, value: tokens, labels: cond.labels }
-                  : undefined,
-              );
-          }}
-        />
-        {op === 'empty' || op === 'not_empty' ? (
-          <span className="min-w-0 flex-1 text-sm text-muted-foreground">
-            {filtersStrings.operators[op]}
-          </span>
-        ) : (
-          <div className="min-w-0 flex-1">
-            <SubjectPicker
-              tokens={tokens}
-              labels={cond.labels}
-              ariaLabel={def.label}
-              onChange={(nextTokens, nextLabels) => {
-                if (nextTokens.length === 0) onChange(undefined);
-                else onChange({ __cond: true, op, value: nextTokens, labels: nextLabels });
-              }}
-            />
-          </div>
-        )}
-        {hideBtn}
-      </div>
-    );
+    return <FilterPersonControl def={def} value={value} onChange={onChange} hideBtn={hideBtn} />;
   }
 
   if (def.type === 'entityRef' && def.refKind) {
-    const cond = isFilterConditionValue(value) ? value : null;
-    const op =
-      cond?.op === 'not_in' || cond?.op === 'empty' || cond?.op === 'not_empty' ? cond.op : 'in';
-    const ids = Array.isArray(cond?.value)
-      ? (cond.value as readonly string[])
-      : typeof value === 'string'
-        ? [value]
-        : [];
-    return (
-      <div className="group/row flex items-center gap-1.5">
-        <span className="w-[6.25rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
-        <CompactOpSelect
-          value={op}
-          options={['in', 'not_in', 'empty', 'not_empty']}
-          onChange={(nextOp) => {
-            if (nextOp === 'empty' || nextOp === 'not_empty')
-              onChange({ __cond: true, op: nextOp });
-            else
-              onChange(
-                ids.length > 0
-                  ? { __cond: true, op: nextOp, value: ids, labels: cond?.labels }
-                  : undefined,
-              );
-          }}
-        />
-        {op === 'empty' || op === 'not_empty' ? (
-          <span className="min-w-0 flex-1 text-sm text-muted-foreground">
-            {filtersStrings.operators[op]}
-          </span>
-        ) : (
-          <div className="min-w-0 flex-1">
-            <EntityRefFilterPicker
-              refKind={def.refKind}
-              registryId={def.refRegistryId}
-              selectedIds={ids}
-              labels={cond?.labels}
-              ariaLabel={def.label}
-              onChange={(nextIds, nextLabels) => {
-                if (nextIds.length === 0) onChange(undefined);
-                else onChange({ __cond: true, op, value: nextIds, labels: nextLabels });
-              }}
-            />
-          </div>
-        )}
-        {hideBtn}
-      </div>
-    );
+    return <FilterEntityRefControl def={def} value={value} onChange={onChange} hideBtn={hideBtn} />;
   }
 
   if (def.type === 'select' || def.type === 'person') {
@@ -296,80 +212,13 @@ export function FilterFieldControl<T>({
 
   if (def.type === 'numberRange') {
     if (!enhanced) return <NumberRangeControl def={def} value={value} onChange={onChange} />;
-    const cond = isFilterConditionValue(value) ? value : null;
-    const op =
-      cond && ['eq', 'gt', 'lt', 'empty', 'not_empty', 'between'].includes(cond.op)
-        ? cond.op
-        : 'between';
-    const rangeVal: NumberRangeValue =
-      cond && cond.op === 'between' && typeof cond.value === 'object' && cond.value !== null
-        ? (cond.value as NumberRangeValue)
-        : !cond && typeof value === 'object' && value !== null
-          ? (value as NumberRangeValue)
-          : {};
-    const numVal = cond && typeof cond.value === 'number' ? String(cond.value) : '';
     return (
-      <div className="group/row flex items-center gap-1.5">
-        <span className="w-[6.25rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
-        <CompactOpSelect
-          value={op}
-          options={['between', 'eq', 'gt', 'lt', 'empty', 'not_empty']}
-          onChange={(nextOp) => {
-            if (nextOp === 'empty' || nextOp === 'not_empty')
-              onChange({ __cond: true, op: nextOp });
-            else if (nextOp === 'between') onChange(undefined);
-            else onChange({ __cond: true, op: nextOp, value: numVal ? Number(numVal) : undefined });
-          }}
-        />
-        {op === 'empty' || op === 'not_empty' ? (
-          <span className="min-w-0 flex-1 text-sm text-muted-foreground">
-            {filtersStrings.operators[op]}
-          </span>
-        ) : op === 'between' ? (
-          <div className="flex min-w-0 flex-1 items-center gap-1">
-            <Input
-              type="number"
-              value={rangeVal.from ?? ''}
-              onChange={(e) => {
-                const n = e.target.value === '' ? undefined : Number(e.target.value);
-                onChange(
-                  n === undefined && rangeVal.to === undefined
-                    ? undefined
-                    : { __cond: true, op: 'between', value: { ...rangeVal, from: n } },
-                );
-              }}
-              placeholder={filtersStrings.panel.fromPlaceholder}
-              className="h-8 flex-1 text-sm"
-            />
-            <Input
-              type="number"
-              value={rangeVal.to ?? ''}
-              onChange={(e) => {
-                const n = e.target.value === '' ? undefined : Number(e.target.value);
-                onChange(
-                  rangeVal.from === undefined && n === undefined
-                    ? undefined
-                    : { __cond: true, op: 'between', value: { ...rangeVal, to: n } },
-                );
-              }}
-              placeholder={filtersStrings.panel.toPlaceholder}
-              className="h-8 flex-1 text-sm"
-            />
-          </div>
-        ) : (
-          <Input
-            type="number"
-            value={numVal}
-            onChange={(e) => {
-              const n = e.target.value === '' ? undefined : Number(e.target.value);
-              onChange(n === undefined ? undefined : { __cond: true, op, value: n });
-            }}
-            placeholder={filtersStrings.advanced.enterValue}
-            className="h-8 flex-1 text-sm"
-          />
-        )}
-        {hideBtn}
-      </div>
+      <FilterNumberRangeEnhancedControl
+        def={def}
+        value={value}
+        onChange={onChange}
+        hideBtn={hideBtn}
+      />
     );
   }
 
@@ -418,13 +267,4 @@ export function FilterFieldControl<T>({
       {hideBtn}
     </div>
   );
-}
-
-function toActorCondition(value: FilterValue): FilterConditionValue {
-  if (isFilterConditionValue(value)) return value;
-  if (typeof value === 'string' && value.length > 0) {
-    const token: ActorToken = value === 'me' ? { kind: 'me' } : { kind: 'user', id: value };
-    return { __cond: true, op: 'in', value: [token] };
-  }
-  return { __cond: true, op: 'in', value: [] };
 }
