@@ -40,9 +40,9 @@ const CURSOR_PATTERN = /^[0-9]+$/;
  *  ответ `/files/:id/content` — `private` (#1325). */
 const PUSH_AVATAR_URL_TTL_SECONDS = WEB_PUSH_TTL_SECONDS;
 
-/** Настройки по умолчанию (DND выключен; окно сохраняется на будущее). */
+/** Настройки по умолчанию: режим «Не беспокоить» включён с 22:00 до 08:00 (#1578). */
 const DEFAULT_SETTINGS: NotificationSettings = {
-  dndEnabled: false,
+  dndEnabled: true,
   dndStart: '22:00',
   dndEnd: '08:00',
 };

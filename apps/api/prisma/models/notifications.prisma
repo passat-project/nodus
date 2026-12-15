@@ -75,7 +75,8 @@ model NotificationDelivery {
 /// Настройки уведомлений пользователя (DND-расписание; ADR-0016 §3).
 model NotificationSetting {
   userId     String  @id @map("user_id") @db.Uuid
-  dndEnabled Boolean @default(false) @map("dnd_enabled")
+  /// Режим «Не беспокоить» (22:00–08:00 включён по умолчанию, #1578).
+  dndEnabled Boolean @default(true) @map("dnd_enabled")
   /// Окно «не беспокоить», локальное «HH:mm» (подавление на клиенте).
   dndStart   String  @default("22:00") @map("dnd_start")
   dndEnd     String  @default("08:00") @map("dnd_end")
