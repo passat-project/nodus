@@ -133,6 +133,7 @@ export function useTaskFilterDefs({
         options: (stages ?? []).map((s) => ({
           value: s.id,
           label: s.typeName && s.typeId ? `${s.typeName} · ${s.name}` : s.name,
+          ...(s.typeName && s.typeId ? { group: s.typeName, shortLabel: s.name } : {}),
         })),
         match: (t, v) => t.stage.id === v,
       },

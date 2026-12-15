@@ -2,6 +2,13 @@ import { X } from 'lucide-react';
 import { filtersStrings, ui, type ActorToken } from '@nodus/contracts';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import { Input } from '@nodus/ui/components/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@nodus/ui/components/select';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { DateTimePicker } from '../ui/date-time-picker.js';
@@ -185,6 +192,36 @@ export function FilterFieldControl<T>({
         : typeof value === 'string'
           ? value
           : undefined;
+    // Компактный селект среза «Завершённые» (14 / 30 / 90 дн. / Все) — шириной в колонку операторов.
+    if (isClosedSlice && enhanced) {
+      return (
+        <div className="group/row flex items-center gap-1.5">
+          <span className="w-[6.75rem] shrink-0 text-body-xs text-muted-foreground">
+            {def.label}
+          </span>
+          <Select
+            value={strVal ?? '__all__'}
+            onValueChange={(next) => onChange(next === '__all__' ? undefined : next)}
+          >
+            <SelectTrigger className="h-8 w-[7.75rem] shrink-0 px-2 text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__all__" className="text-xs">
+                {ui.filters.any}
+              </SelectItem>
+              {(def.options ?? []).map((opt) => (
+                <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <div className="min-w-0 flex-1" />
+          {hideBtn}
+        </div>
+      );
+    }
     return (
       <div className="group/row flex items-center gap-1.5">
         <span className="w-[6.75rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>

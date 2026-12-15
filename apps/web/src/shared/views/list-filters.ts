@@ -59,6 +59,10 @@ export interface FilterOption {
   label: string;
   /** Аватар для person-опций. */
   avatarUrl?: string | null;
+  /** Группа для каскадного выбора (например, тип задачи для статусов маршрутов, #1319). */
+  group?: string;
+  /** Короткая подпись элемента внутри группы (без повторения имени группы). */
+  shortLabel?: string;
 }
 
 export type FilterFieldType =
