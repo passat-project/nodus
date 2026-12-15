@@ -16,20 +16,26 @@ export async function seedNewsChannelAndDemoProject(
   headId: string,
   pilotIds: readonly string[],
 ): Promise<void> {
-  // Канал новостей компании (Ф4).
-  const NEWS_CHANNEL_ID = '00000000-0000-4000-8000-000000000c01';
+  // Канал новостей компании (Ф4, #1590: systemKey = 'company_news').
+  const DEFAULT_NEWS_CHANNEL_ID = '00000000-0000-4000-8000-000000000c01';
+  const existingNews = await prisma.conversation.findFirst({
+    where: { systemKey: 'company_news' },
+    select: { id: true },
+  });
+  const NEWS_CHANNEL_ID = existingNews?.id ?? DEFAULT_NEWS_CHANNEL_ID;
   await prisma.conversation.upsert({
     where: { id: NEWS_CHANNEL_ID },
-    update: { type: 'project_channel' },
+    update: { type: 'project_channel', systemKey: 'company_news' },
     create: {
       id: NEWS_CHANNEL_ID,
       type: 'project_channel',
+      systemKey: 'company_news',
       title: 'Новости компании',
       description: 'Официальные новости и объявления; обсуждение — в тредах постов.',
       visibility: 'open',
       permissions: {
         changeInfo: 'admin',
-        addMembers: 'member',
+        addMembers: 'admin',
         removeMembers: 'admin',
         post: 'admin',
         manageSettings: 'owner',
@@ -43,11 +49,60 @@ export async function seedNewsChannelAndDemoProject(
       },
     },
   });
-  for (const userId of pilotIds) {
+  for (const userId of [adminId, ...pilotIds]) {
     await prisma.conversationMember.upsert({
       where: { conversationId_userId: { conversationId: NEWS_CHANNEL_ID, userId } },
       update: {},
-      create: { conversationId: NEWS_CHANNEL_ID, userId, role: 'member' },
+      create: {
+        conversationId: NEWS_CHANNEL_ID,
+        userId,
+        role: userId === adminId ? 'owner' : 'member',
+      },
+    });
+  }
+
+  // Системный общий чат компании (#1590: systemKey = 'company_general').
+  const DEFAULT_GENERAL_CHAT_ID = '00000000-0000-4000-8000-000000000c02';
+  const existingGeneral = await prisma.conversation.findFirst({
+    where: { systemKey: 'company_general' },
+    select: { id: true },
+  });
+  const GENERAL_CHAT_ID = existingGeneral?.id ?? DEFAULT_GENERAL_CHAT_ID;
+  await prisma.conversation.upsert({
+    where: { id: GENERAL_CHAT_ID },
+    update: { type: 'group', systemKey: 'company_general' },
+    create: {
+      id: GENERAL_CHAT_ID,
+      type: 'group',
+      systemKey: 'company_general',
+      title: 'Общий чат',
+      description: 'Общий рабочий чат сотрудников компании.',
+      visibility: 'open',
+      permissions: {
+        changeInfo: 'admin',
+        addMembers: 'admin',
+        removeMembers: 'admin',
+        post: 'member',
+        manageSettings: 'owner',
+      },
+      createdBy: adminId,
+      members: {
+        create: [
+          { userId: adminId, role: 'owner' },
+          ...pilotIds.map((userId) => ({ userId, role: 'member' as const })),
+        ],
+      },
+    },
+  });
+  for (const userId of [adminId, ...pilotIds]) {
+    await prisma.conversationMember.upsert({
+      where: { conversationId_userId: { conversationId: GENERAL_CHAT_ID, userId } },
+      update: {},
+      create: {
+        conversationId: GENERAL_CHAT_ID,
+        userId,
+        role: userId === adminId ? 'owner' : 'member',
+      },
     });
   }
   const newsPosts = [
