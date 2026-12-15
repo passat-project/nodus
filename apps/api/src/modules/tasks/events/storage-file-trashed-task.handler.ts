@@ -129,21 +129,15 @@ export class StorageFileTrashedTaskHandler implements DomainEventHandler<Record<
   }
 
   /**
-   * Предзагружает состав секретных проектов по уникальным `projectId` внутри `tx` один раз
-   * на весь батч, исключая N+1 при массовых `file.trashed`/`purged`/`restored`.
+   * Предзагружает видимость проектов одним батч-запросом `knowledgeStates` внутри `tx`
+   * и состав секретных проектов (fail-closed: при недоступном порте, выключенном флаге
+   * `projects` или неизвестном проекте аудитория схлопывается в пустое множество, 0 утечек).
    */
   private async preloadSecretMembers(
     links: readonly TaskAttachmentWithTask[],
     tx: TransactionClient,
   ): Promise<Map<string, Set<string>>> {
     const out = new Map<string, Set<string>>();
-    if (
-      !this.projects ||
-      typeof this.projects.visibilityOf !== 'function' ||
-      typeof this.projects.usersWithRoles !== 'function'
-    ) {
-      return out;
-    }
     const projectIds = [
       ...new Set(
         links
@@ -151,11 +145,20 @@ export class StorageFileTrashedTaskHandler implements DomainEventHandler<Record<
           .filter((id): id is string => typeof id === 'string' && id.length > 0),
       ),
     ];
+    if (projectIds.length === 0) return out;
+    if (!this.projects || typeof this.projects.knowledgeStates !== 'function') {
+      for (const projectId of projectIds) out.set(projectId, new Set());
+      return out;
+    }
+    const states = await this.projects.knowledgeStates(projectIds, tx);
     for (const projectId of projectIds) {
-      const visibility = await this.projects.visibilityOf(projectId, tx);
-      if (visibility === 'secret') {
+      const state = states.get(projectId);
+      if (state?.visibility === 'open') continue;
+      if (state?.visibility === 'secret' && typeof this.projects.usersWithRoles === 'function') {
         const members = await this.projects.usersWithRoles(projectId, ALL_PROJECT_ROLES, tx);
         out.set(projectId, new Set(members));
+      } else {
+        out.set(projectId, new Set());
       }
     }
     return out;

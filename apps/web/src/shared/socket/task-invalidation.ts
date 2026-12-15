@@ -7,6 +7,7 @@ import { tasksKeys } from '../api/tasks-keys.js';
 import { isMyOverdueKanbanKey } from '../api/task-invalidate.js';
 import { userRelationsKeys } from '../api/user-relations.js';
 import { chatKeys } from '../chat/chat-keys.js';
+import { isProjectConversationsKey } from '../chat/conversation-rows.js';
 import { stageIdOfColumnKey } from '../lib/board/kanban-column-key.js';
 import type { KeyBatcher } from './invalidation-batcher.js';
 import type { EchoAwareBatcher } from './echo-batcher.js';
@@ -162,7 +163,12 @@ function pushKanbanKeys(
 function findTaskConversationId(queryClient: QueryClient, taskId: string): string | null {
   const direct = queryClient.getQueryData<{ id?: string }>(chatKeys.byTask(taskId));
   if (typeof direct?.id === 'string' && direct.id.length > 0) return direct.id;
-  const queries = queryClient.getQueriesData<unknown>({ queryKey: chatKeys.conversations() });
+  const queries = [
+    ...queryClient.getQueriesData<unknown>({ queryKey: chatKeys.conversations() }),
+    ...queryClient.getQueriesData<unknown>({
+      predicate: (query) => isProjectConversationsKey(query.queryKey),
+    }),
+  ];
   for (const [, data] of queries) {
     if (!data || typeof data !== 'object') continue;
     const obj = data as {

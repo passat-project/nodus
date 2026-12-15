@@ -23,9 +23,9 @@ export interface MiddleTruncatedFilename {
 /** Извлекает короткое расширение файла в верхнем регистре для плашки на иконке (например `PDF`, `DOCX`, `DWG`). */
 export function extractFileExtensionBadge(name: string): string {
   const dot = name.lastIndexOf('.');
-  if (dot <= 0 || dot === name.length - 1) return 'FILE';
+  if (dot <= 0 || dot === name.length - 1) return ui.tasks.files.defaultExtensionBadge;
   const raw = name.slice(dot + 1).trim();
-  if (!raw || raw.length > 5 || /\s/.test(raw)) return 'FILE';
+  if (!raw || raw.length > 5 || /\s/.test(raw)) return ui.tasks.files.defaultExtensionBadge;
   return raw.toUpperCase();
 }
 
@@ -112,7 +112,7 @@ function FileDocumentIcon({
         fontSize={fontSize}
         fontWeight="700"
         fontFamily="ui-sans-serif, system-ui, sans-serif"
-        fill="#FFFFFF"
+        className="fill-white dark:fill-background"
       >
         {badge}
       </text>

@@ -89,11 +89,14 @@ export function FileViewerBody({
   if (route.kind === 'office') {
     if (sessionQuery.isPending) return <PreparingIndicator />;
     if (sessionQuery.isError || !session || engineFailed) return download('office_disabled');
+    // В режиме редактирования не включаем динамический `session.version` в React `key`:
+    // forcesave (Ctrl+S) инкрементирует версию на лету, но не должен перемонтировать редактор (#182, #495).
+    const versionKey = session.mode === 'edit' ? (version ?? 'latest') : session.version;
     return (
       <OfficeViewer
         // Стабильный монтаж (#182): рефечи сессии не перемонтируют редактор —
-        // только смена версии/режима или явное onOutdated (новая версия документа).
-        key={`${target.fileId}:${session.version}:${session.mode}:${sessionStale}`}
+        // только смена архивной версии/режима, версии в view или явное onOutdated.
+        key={`${target.fileId}:${versionKey}:${session.mode}:${sessionStale}`}
         session={session}
         onOutdated={() => {
           setSessionStale((n) => n + 1);

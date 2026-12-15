@@ -76,8 +76,8 @@ describe('task-create-files и task-file-tile', () => {
 
   it('утилиты форматирования имени и бейджа расширения корректно обрабатывают граничные случаи', () => {
     expect(extractFileExtensionBadge('чертеж.dwg')).toBe('DWG');
-    expect(extractFileExtensionBadge('без_расширения')).toBe('FILE');
-    expect(extractFileExtensionBadge('оченьдлинное.extension')).toBe('FILE');
+    expect(extractFileExtensionBadge('без_расширения')).toBe('ФАЙЛ');
+    expect(extractFileExtensionBadge('оченьдлинное.extension')).toBe('ФАЙЛ');
 
     expect(formatMiddleFilename('short.pdf', 20)).toEqual({ base: 'short', ext: '.pdf' });
     const truncated = formatMiddleFilename('ОченьДлинноеНазваниеПроектаИтоговое.docx', 16);

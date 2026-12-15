@@ -3,11 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { extractFileExtensionBadge, formatMiddleFilename } from './task-file-tile.js';
 
 describe('task-file-tile helpers (#495)', () => {
-  it('extractFileExtensionBadge выделяет расширение в верхнем регистре и фолбэк FILE', () => {
+  it('extractFileExtensionBadge выделяет расширение в верхнем регистре и фолбэк ФАЙЛ', () => {
     expect(extractFileExtensionBadge('чертёж-КЖ-01.dwg')).toBe('DWG');
     expect(extractFileExtensionBadge('пояснительная-записка.docx')).toBe('DOCX');
-    expect(extractFileExtensionBadge('без-расширения')).toBe('FILE');
-    expect(extractFileExtensionBadge('.hidden')).toBe('FILE');
+    expect(extractFileExtensionBadge('без-расширения')).toBe('ФАЙЛ');
+    expect(extractFileExtensionBadge('.hidden')).toBe('ФАЙЛ');
   });
 
   it('formatMiddleFilename сохраняет начало имени и расширение при усечении', () => {

@@ -107,7 +107,7 @@ describe('TaskAttachmentsRepository (#495)', () => {
 
     await repo.findByFile('f1');
     expect(prisma.taskAttachment.findMany).toHaveBeenLastCalledWith(
-      expect.objectContaining({ where: { fileId: 'f1', detachedAt: null } }),
+      expect.objectContaining({ where: { fileId: 'f1' } }),
     );
 
     prisma.task.findMany.mockResolvedValueOnce([{ id: 't1' }] as never);

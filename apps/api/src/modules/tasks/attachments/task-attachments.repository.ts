@@ -4,12 +4,13 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 
-/** Привязка файла с минимальными полями задачи для прав, версий, корзины и «Хранилища». */
+/** Привязка файла с минимальными полями задачи для прав, версий и корзины. */
 export interface TaskAttachmentWithTask {
   id: string;
   taskId: string;
   fileId: string;
   uploadedById: string;
+  detachedAt: Date | null;
   task: {
     id: string;
     number: number;
@@ -21,6 +22,20 @@ export interface TaskAttachmentWithTask {
     assigneeId: string;
     deletedAt: Date | null;
     participants: { userId: string; role: string }[];
+  };
+}
+
+/** Узкая проекция привязки без `participants` для «Хранилища» и OCR/text-access (без лишнего JOIN). */
+export interface TaskAttachmentStorageRow {
+  fileId: string;
+  detachedAt: Date | null;
+  task: {
+    id: string;
+    number: number;
+    title: string;
+    projectId: string | null;
+    confidential: boolean;
+    deletedAt: Date | null;
   };
 }
 
@@ -113,15 +128,19 @@ export class TaskAttachmentsRepository {
     return [...new Set(rows.map((row) => row.fileId))];
   }
 
-  /** Активные привязки к файлу (для `TaskFileAccess.check` и моста `FileVersionTaskHandler`). */
+  /**
+   * Все привязки к файлу (включая `detached_at != null`) для `TaskFileAccess.check`:
+   * позволяет ветировать доступ поверх `FileObject.ownerId` даже после открепления и восстановления из корзины.
+   */
   findByFile(fileId: string, tx?: TransactionClient): Promise<TaskAttachmentWithTask[]> {
     return this.client(tx).taskAttachment.findMany({
-      where: { fileId, detachedAt: null },
+      where: { fileId },
       select: {
         id: true,
         taskId: true,
         fileId: true,
         uploadedById: true,
+        detachedAt: true,
         task: {
           select: {
             id: true,
@@ -172,6 +191,7 @@ export class TaskAttachmentsRepository {
         taskId: true,
         fileId: true,
         uploadedById: true,
+        detachedAt: true,
         task: {
           select: {
             id: true,
@@ -205,34 +225,28 @@ export class TaskAttachmentsRepository {
   }
 
   /**
-   * Все привязки по набору `fileIds` (включая `detached_at != null` и мягко удалённые задачи) —
+   * Узкие привязки по набору `fileIds` (включая `detached_at != null` и мягко удалённые задачи, без `participants`) —
    * для `TasksStorageUsageContributor` и `TaskFileAccess.isTextDenied`, чтобы файлы из
    * конфиденциальных/секретных задач не теряли `confidential` в 30-дневной корзине (#495).
    */
   findAllByFileIdsForStorage(
     fileIds: readonly string[],
     tx?: TransactionClient,
-  ): Promise<TaskAttachmentWithTask[]> {
+  ): Promise<TaskAttachmentStorageRow[]> {
     if (fileIds.length === 0) return Promise.resolve([]);
     return this.client(tx).taskAttachment.findMany({
       where: { fileId: { in: [...fileIds] } },
       select: {
-        id: true,
-        taskId: true,
         fileId: true,
-        uploadedById: true,
+        detachedAt: true,
         task: {
           select: {
             id: true,
             number: true,
             title: true,
-            systemState: true,
-            confidential: true,
             projectId: true,
-            creatorId: true,
-            assigneeId: true,
+            confidential: true,
             deletedAt: true,
-            participants: { select: { userId: true, role: true } },
           },
         },
       },

@@ -54,7 +54,7 @@ export class TaskFileAccess implements FileAccessContributor {
       return { canView: false, canEdit: false, deny: true, textDenied: true };
     }
 
-    const alive = links.filter((link) => link.task.deletedAt === null);
+    const alive = links.filter((link) => link.detachedAt === null && link.task.deletedAt === null);
     if (alive.length === 0) {
       return { canView: false, canEdit: false, deny: true, textDenied: true };
     }
@@ -98,10 +98,18 @@ export class TaskFileAccess implements FileAccessContributor {
   }
 
   private async computeTextDenied(
-    links: Awaited<ReturnType<TaskAttachmentsRepository['findByFile']>>,
+    links: readonly {
+      detachedAt: Date | null;
+      task: { deletedAt: Date | null; confidential: boolean; projectId: string | null };
+    }[],
     tx?: TransactionClient,
   ): Promise<boolean> {
-    if (links.some((link) => link.task.deletedAt !== null || link.task.confidential)) {
+    if (
+      links.some(
+        (link) =>
+          link.detachedAt !== null || link.task.deletedAt !== null || link.task.confidential,
+      )
+    ) {
       return true;
     }
     const secretProjectIds = await loadSecretProjectIdsFailClosed(

@@ -42,4 +42,6 @@ export const taskFilesStrings = {
   versionDownload: 'Скачать версию',
   /** Заглушка удалённого файла в системной строке чата. */
   fileRemovedTooltip: 'Файл удалён',
+  /** Плашка по умолчанию на иконке файла без расширения (I15). */
+  defaultExtensionBadge: 'ФАЙЛ',
 } as const;

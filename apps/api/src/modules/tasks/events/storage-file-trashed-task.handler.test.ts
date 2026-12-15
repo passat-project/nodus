@@ -101,4 +101,53 @@ describe('StorageFileTrashedTaskHandler и FileVersionTaskHandler (#495)', () =>
       expect.any(Object),
     );
   });
+
+  it('StorageFileTrashedTaskHandler работает батчем knowledgeStates и fail-closed без ProjectReader', async () => {
+    const projectLink = {
+      ...liveLink,
+      detachedAt: null,
+      task: { ...liveLink.task, projectId: '55555555-5555-4555-8555-555555555555' },
+    };
+    const eventBus = { emit: vi.fn(async () => undefined) };
+    // Без ProjectReader для проектной задачи аудитория схлопывается в [] (fail-closed).
+    const failClosedHandler = new StorageFileTrashedTaskHandler(
+      { findLiveByFileIds: vi.fn(async () => [projectLink]) } as never,
+      { run: vi.fn(async (fn: (tx: unknown) => unknown) => fn({})) } as never,
+      eventBus as never,
+    );
+    await failClosedHandler.handle(ev(FILE_EVENTS.TRASHED, { fileIds: [FILE_ID] }));
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      {},
+      TASK_EVENTS.ATTACHMENT_REMOVED,
+      expect.objectContaining({ audience: [] }),
+      expect.any(Object),
+    );
+
+    // Секретный проект фильтрует аудиторию по участникам проекта, используя батч knowledgeStates.
+    eventBus.emit.mockClear();
+    const knowledgeStates = vi.fn(
+      async () =>
+        new Map([
+          [
+            '55555555-5555-4555-8555-555555555555',
+            { status: 'active', visibility: 'secret' as const, name: 'S' },
+          ],
+        ]),
+    );
+    const usersWithRoles = vi.fn(async () => [USER_ID]);
+    const secretHandler = new StorageFileTrashedTaskHandler(
+      { findLiveByFileIds: vi.fn(async () => [projectLink]) } as never,
+      { run: vi.fn(async (fn: (tx: unknown) => unknown) => fn({})) } as never,
+      eventBus as never,
+      { knowledgeStates, usersWithRoles } as never,
+    );
+    await secretHandler.handle(ev(FILE_EVENTS.TRASHED, { fileIds: [FILE_ID] }));
+    expect(knowledgeStates).toHaveBeenCalledTimes(1);
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      {},
+      TASK_EVENTS.ATTACHMENT_REMOVED,
+      expect.objectContaining({ audience: [USER_ID] }),
+      expect.any(Object),
+    );
+  });
 });

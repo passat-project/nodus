@@ -10,11 +10,15 @@ const COEXEC_ID = '55555555-5555-4555-8555-555555555555';
 const OBSERVER_ID = '66666666-6666-4666-8666-666666666666';
 const STRANGER_ID = '77777777-7777-4777-8777-777777777777';
 
-const makeLink = (taskOver: Partial<Record<string, unknown>> = {}) => ({
+const makeLink = (
+  taskOver: Partial<Record<string, unknown>> = {},
+  detachedAt: Date | null = null,
+) => ({
   id: '88888888-8888-4888-8888-888888888888',
   taskId: TASK_ID,
   fileId: FILE_ID,
   uploadedById: COEXEC_ID,
+  detachedAt,
   task: {
     id: TASK_ID,
     number: 10,
@@ -147,5 +151,16 @@ describe('TaskFileAccess (#495, I-TF1/2/4/5)', () => {
 
     const conf = makeProvider({ links: [makeLink({ confidential: true })] });
     expect(await conf.isTextDenied(FILE_ID)).toBe(true);
+  });
+
+  it('откреплённый файл (detachedAt != null) получает deny: true и textDenied: true поверх ownerId', async () => {
+    const detached = makeProvider({ links: [makeLink({}, new Date())] });
+    expect(await detached.check(FILE_ID, COEXEC_ID)).toEqual({
+      canView: false,
+      canEdit: false,
+      deny: true,
+      textDenied: true,
+    });
+    expect(await detached.isTextDenied(FILE_ID)).toBe(true);
   });
 });

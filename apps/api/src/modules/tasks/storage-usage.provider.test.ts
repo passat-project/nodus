@@ -25,6 +25,7 @@ function makeAttachmentRow(
     taskId: taskOver.id ?? 'task-default',
     fileId,
     uploadedById: 'user-1',
+    detachedAt: null,
     task: {
       id: 'task-default',
       number: 1,

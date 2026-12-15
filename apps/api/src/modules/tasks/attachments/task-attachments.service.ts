@@ -125,8 +125,9 @@ export class TaskAttachmentsService {
       if (!stream.destroyed) stream.destroy();
     }
 
+    let created: Awaited<ReturnType<TaskAttachmentsRepository['create']>>;
     try {
-      const created = await this.txRunner.run(async (tx) => {
+      created = await this.txRunner.run(async (tx) => {
         await this.tasksRepo.lock(tx, taskId);
         const task = await this.tasksRepo.findPressRecord(taskId, tx);
         if (!task || task.deletedAt !== null) {
@@ -197,32 +198,33 @@ export class TaskAttachmentsService {
 
         return row;
       });
-
-      const userRef = await this.resolveUserRef(user.id);
-      const previewKind = attachmentPreviewKind(cleanName, input.file.mime);
-      return {
-        id: created.id,
-        fileId: saved.fileId,
-        name: cleanName,
-        mime: input.file.mime,
-        size: input.file.size,
-        previewKind,
-        url: this.signedUrls.fileContentUrl(saved.fileId, {
-          version: 1,
-          ttlSeconds: DOCUMENT_URL_TTL_SECONDS,
-        }),
-        pdfUrl:
-          previewKind === 'office' && isPdfDerivativeCandidate(cleanName)
-            ? this.signedUrls.fileDerivativeUrl(saved.fileId, 'pdf')
-            : null,
-        uploadedBy: userRef,
-        canDelete: true,
-        createdAt: created.createdAt.toISOString(),
-      };
     } catch (error) {
       await this.fileStorage.remove([saved.fileId]).catch(() => undefined);
       throw error;
     }
+
+    // Пост-коммитная сборка DTO: сбой `resolveUserRef` не должен откатывать уже закоммиченный файл в SILO.
+    const userRef = await this.resolveUserRef(user.id);
+    const previewKind = attachmentPreviewKind(cleanName, input.file.mime);
+    return {
+      id: created.id,
+      fileId: saved.fileId,
+      name: cleanName,
+      mime: input.file.mime,
+      size: input.file.size,
+      previewKind,
+      url: this.signedUrls.fileContentUrl(saved.fileId, {
+        version: 1,
+        ttlSeconds: DOCUMENT_URL_TTL_SECONDS,
+      }),
+      pdfUrl:
+        previewKind === 'office' && isPdfDerivativeCandidate(cleanName)
+          ? this.signedUrls.fileDerivativeUrl(saved.fileId, 'pdf')
+          : null,
+      uploadedBy: userRef,
+      canDelete: true,
+      createdAt: created.createdAt.toISOString(),
+    };
   }
 
   /** Атомарно снимает привязку вложения и переводит файл в 30-дневную корзину. */
