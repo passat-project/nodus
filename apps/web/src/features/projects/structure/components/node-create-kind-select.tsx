@@ -4,7 +4,7 @@ import type {
   FolderTreeNode,
   NodeKind,
 } from '@nodus/contracts';
-import { effectiveNodeForm, formSlots, NODE_LIMITS, ui } from '@nodus/contracts';
+import { effectiveNodeForm, formSlots, NODE_LIMITS, SYSTEM_FIELD_IDS, ui } from '@nodus/contracts';
 
 /** Формирует список имён для пакетного создания папок («Префикс N»). */
 export function buildNodeBatchNames(prefix: string, from: string, to: string): string[] {
@@ -14,6 +14,17 @@ export function buildNodeBatchNames(prefix: string, from: string, to: string): s
   return Array.from({ length: end - start + 1 }, (_, i) => `${prefix.trim()} ${start + i}`).slice(
     0,
     NODE_LIMITS.batch,
+  );
+}
+
+/** Вид требует «Код» — пакетный режим недоступен (В1, #556). */
+export function kindRequiresCode(
+  kind: { form?: unknown } | null | undefined,
+  definitions: readonly { id: string }[] | undefined,
+): boolean {
+  const form = kind ? effectiveNodeForm(kind, definitions ?? []) : null;
+  return (form ? formSlots(form) : []).some(
+    (slot) => slot.fieldId === SYSTEM_FIELD_IDS.nodeCode && slot.state === 'required',
   );
 }
 

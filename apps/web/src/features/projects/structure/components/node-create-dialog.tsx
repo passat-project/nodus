@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, Folder } from 'lucide-react';
 import type {
   CustomFieldRef,
@@ -15,9 +15,7 @@ import {
   isFolderTreeActive,
   missingNodeFields,
   NODE_LIMITS,
-  SYSTEM_FIELD_IDS,
   ui,
-  formSlots,
 } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -40,6 +38,7 @@ import { NodeCreateFields } from './node-form-fields.js';
 import {
   buildNodeBatchNames,
   filterValuesForNodeKind,
+  kindRequiresCode,
   NodeKindSelect,
   NodeTreeNodeSelect,
 } from './node-create-kind-select.js';
@@ -49,8 +48,7 @@ import {
  * атрибуты формы слотами «по желанию / обязательно» — код папки идёт
  * обычным атрибутом «Код». «Создать» неактивна, пока не заполнены
  * обязательные; сервер проверяет то же (422 подсвечивает поля). Пачка —
- * шеврон этого же окна, недоступна у вида с обязательным «Кодом»: у каждой
- * папки свой код (В1). Состояние «скрыто» не спрашивается.
+ * шеврон этого же окна, недоступна у вида с обязательным «Кодом» (В1).
  */
 export function NodeCreateDialog({
   projectId,
@@ -106,17 +104,26 @@ export function NodeCreateDialog({
     () => (kind ? effectiveNodeForm(kind, definitions.data ?? []) : null),
     [kind, definitions.data],
   );
-  const codeRequired = (form ? formSlots(form) : []).some(
-    (slot) => slot.fieldId === SYSTEM_FIELD_IDS.nodeCode && slot.state === 'required',
-  );
+  const codeRequired = kindRequiresCode(kind, definitions.data);
+  // Гарантируем отключение пачки при обязательном «Коде» даже при догрузке definitions (#1530).
+  const effectiveBatchOpen = batchOpen && !codeRequired;
+  useEffect(() => {
+    if (codeRequired && batchOpen) setBatchOpen(false);
+  }, [codeRequired, batchOpen]);
+  function handleKindChange(id: string): void {
+    const next = active.find((entry) => entry.id === id);
+    setValues((prev) => filterValuesForNodeKind(prev, next, definitions.data));
+    setKindId(id);
+    setErrors(new Set());
+  }
   const missing = form ? missingNodeFields(form, { customFields: values }) : [];
   const names = useMemo(
-    () => (batchOpen ? buildNodeBatchNames(prefix, from, to) : []),
-    [batchOpen, prefix, from, to],
+    () => (effectiveBatchOpen ? buildNodeBatchNames(prefix, from, to) : []),
+    [effectiveBatchOpen, prefix, from, to],
   );
 
   const canSubmit = kind
-    ? batchOpen
+    ? effectiveBatchOpen
       ? names.length > 0 && missing.length === 0
       : name.trim().length > 0 && missing.length === 0
     : false;
@@ -155,7 +162,7 @@ export function NodeCreateDialog({
 
   function submit() {
     if (!canSubmit || !kind) return;
-    if (batchOpen) {
+    if (effectiveBatchOpen) {
       batch.mutate(
         {
           parentId: parent?.id ?? null,
@@ -192,9 +199,7 @@ export function NodeCreateDialog({
           <DialogTitle>{ui.structure.createNode}</DialogTitle>
         </DialogHeader>
         <div className="flex min-w-0 flex-col gap-3">
-          {/* Куда создаём — строка контекста, а не метка без значения:
-              «КОРЕНЬ ПРОЕКТА» капсом висело над полями как осиротевший
-              заголовок (замечание вкуса). */}
+          {/* «Куда создаём» — строка контекста, а не метка над полями. */}
           <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <Folder className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
             {parent ? `${ui.structure.nodeParent}: ${parent.name}` : ui.structure.rootParent}
@@ -225,17 +230,7 @@ export function NodeCreateDialog({
                   kinds={active}
                   value={kind?.id ?? ''}
                   canSetup={canSetup}
-                  onChange={(id) => {
-                    setValues((prev) =>
-                      filterValuesForNodeKind(
-                        prev,
-                        active.find((entry) => entry.id === id),
-                        definitions.data,
-                      ),
-                    );
-                    setKindId(id);
-                    setErrors(new Set());
-                  }}
+                  onChange={handleKindChange}
                   onSetup={() => {
                     onClose();
                     void navigate({
@@ -256,7 +251,7 @@ export function NodeCreateDialog({
             )}
           </div>
 
-          {batchOpen ? (
+          {effectiveBatchOpen ? (
             <NodeBatchFields
               prefix={prefix}
               from={from}
@@ -290,19 +285,17 @@ export function NodeCreateDialog({
             />
           ) : null}
 
-          {/* Пакетное создание — режим окна, а не поле: стоит ПОСЛЕ полей
-              (владелец: вид → название → атрибуты → пачка), не разрывая
-              связку «вид → название». */}
+          {/* Пакетное создание — режим окна (после полей), не поле. */}
           <button
             type="button"
             onClick={() => setBatchOpen((prev) => !prev)}
-            aria-expanded={batchOpen}
+            aria-expanded={effectiveBatchOpen}
             disabled={codeRequired}
             title={codeRequired ? ui.structure.batchBlocked : undefined}
             className="-ml-2 flex h-8 items-center gap-1.5 self-start rounded-lg px-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
           >
             <ChevronDown
-              className={cn('size-3.5 transition-transform', batchOpen && 'rotate-180')}
+              className={cn('size-3.5 transition-transform', effectiveBatchOpen && 'rotate-180')}
               strokeWidth={1.75}
             />
             {ui.structure.createNodesBatch}
