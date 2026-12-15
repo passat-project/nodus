@@ -317,6 +317,7 @@ function TasksSection({
         {isMobile ? (
           <MobileTasksJournal
             toolbar={toolbar}
+            workspace={toolbar}
             defs={defs}
             presets={presets}
             controlsTarget={mobileOverlayHost}

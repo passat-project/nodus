@@ -240,20 +240,32 @@ export function ListToolbar<T>({
         onOpenChange={searchAssist?.open ? searchAssist.onOpenChange : setPanelOpen}
       >
         <PopoverAnchor asChild>
-          <ListToolbarSearchField
-            anchorRef={anchorRef}
-            inputRef={inputRef}
-            fromPointer={fromPointer}
-            panelOpen={panelOpen}
-            setPanelOpen={setPanelOpen}
-            hasPanel={hasPanel}
-            workspace={workspace}
-            searchAssist={searchAssist}
-            searchPlaceholder={searchPlaceholder}
-            toolbar={toolbar}
-            activeDefs={activeDefs}
-            openAdvanced={openAdvanced}
-          />
+          <div
+            ref={anchorRef}
+            className={cn(
+              'relative min-w-28 shrink transition-[width] duration-200',
+              panelOpen || searchAssist?.open
+                ? workspace
+                  ? 'w-[min(42rem,calc(100vw-3rem))]'
+                  : 'w-[min(36rem,calc(100vw-3rem))]'
+                : 'w-[28rem]',
+              searchAssist && '@container/search',
+            )}
+          >
+            <ListToolbarSearchField
+              inputRef={inputRef}
+              fromPointer={fromPointer}
+              panelOpen={panelOpen}
+              setPanelOpen={setPanelOpen}
+              hasPanel={hasPanel}
+              workspace={workspace}
+              searchAssist={searchAssist}
+              searchPlaceholder={searchPlaceholder}
+              toolbar={toolbar}
+              activeDefs={activeDefs}
+              openAdvanced={openAdvanced}
+            />
+          </div>
         </PopoverAnchor>
         <PopoverContent
           align="start"

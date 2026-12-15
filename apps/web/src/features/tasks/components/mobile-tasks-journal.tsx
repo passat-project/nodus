@@ -3,17 +3,22 @@ import { ui } from '@nodus/contracts';
 
 import { useAliveProcessTypes } from '../../../shared/api/process-types-api.js';
 import type { FilterFieldDef } from '../../../shared/views/list-filters.js';
-import { MobileJournalTools } from '../../../shared/views/mobile-journal-tools.js';
+import { ListToolbar } from '../../../shared/views/list-toolbar.js';
+import type { FilterWorkspaceState } from '../../../shared/views/use-filter-workspace.js';
 import type { FilterPreset, ListToolbarState } from '../../../shared/views/use-list-toolbar.js';
 
+/** Мобильная панель инструментов и шторка фильтров журнала Задач (режим `workspace`, #1319). */
 export function MobileTasksJournal({
   toolbar,
+  workspace,
   defs,
   presets,
   controlsTarget,
   showControls = true,
 }: {
   toolbar: ListToolbarState;
+  /** Серверное рабочее пространство фильтров Задач (`useFilterWorkspace`, #1319). */
+  workspace?: FilterWorkspaceState;
   defs: FilterFieldDef<TaskListItem>[];
   presets: FilterPreset[];
   /** Неподвижный слой поверх `MobileTabPager`, чтобы «Фильтры» не двигались при свайпе (#1283). */
@@ -40,12 +45,14 @@ export function MobileTasksJournal({
     return def;
   });
   return (
-    <MobileJournalTools
+    <ListToolbar
+      mobileJournal
       toolbar={toolbar}
+      workspace={workspace}
       defs={mobileDefs}
       builtinPresets={presets}
-      controlsTarget={controlsTarget}
-      showControls={showControls}
+      mobileControlsTarget={controlsTarget}
+      mobileShowControls={showControls}
     />
   );
 }
