@@ -118,6 +118,8 @@ export class InvitationsService {
           token: issued.token,
           path: `/invite/${issued.token}`,
           expiresAt: issued.expiresAt.toISOString(),
+          // #991 бэкенд снимает
+          mailDelivery: { status: 'not_configured' as const },
         };
       });
     } catch (error) {
@@ -153,6 +155,8 @@ export class InvitationsService {
         token: issued.token,
         path: `/invite/${issued.token}`,
         expiresAt: issued.expiresAt.toISOString(),
+        // #991 бэкенд снимает
+        mailDelivery: { status: 'not_configured' as const },
       };
     });
   }
@@ -240,6 +244,8 @@ export class InvitationsService {
         token: issued.token,
         path: `/reset/${issued.token}`,
         expiresAt: issued.expiresAt.toISOString(),
+        // #991 бэкенд снимает
+        mailDelivery: { status: 'not_configured' as const },
       };
     });
   }

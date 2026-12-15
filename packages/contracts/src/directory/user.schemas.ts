@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { filterTreeQueryParam } from '../lists/filter-query.schemas.js';
 
 import { emailInputSchema, passwordSchema } from '../auth/auth.schemas.js';
+import { mailDeliveryStatusSchema } from '../mail/mail.schemas.js';
 import { cursorQuerySchema } from '../pagination/paginated.schema.js';
 import { customFieldRefSchema } from '../custom-fields/custom-field-refs.js';
 import {
@@ -249,12 +250,14 @@ export const createInvitationSchema = z.object({
 export type CreateInvitationDto = z.infer<typeof createInvitationSchema>;
 
 /** Ответ на создание/перевыпуск приглашения и на выпуск reset-ссылки.
- *  `token` и `path` отдаются один раз: в БД живёт только хеш. */
+ *  `token` и `path` отдаются один раз: в БД живёт только хеш.
+ *  `mailDelivery` отражает итог попытки отправки ссылки на почту (#991). */
 export const invitationCreatedSchema = z.object({
   id: z.uuid(),
   token: z.string().min(32),
   path: z.string().startsWith('/invite/'),
   expiresAt: z.iso.datetime(),
+  mailDelivery: mailDeliveryStatusSchema,
 });
 export type InvitationCreated = z.infer<typeof invitationCreatedSchema>;
 
@@ -263,8 +266,21 @@ export const issuePasswordResetResponseSchema = z.object({
   token: z.string().min(32),
   path: z.string().startsWith('/reset/'),
   expiresAt: z.iso.datetime(),
+  mailDelivery: mailDeliveryStatusSchema,
 });
 export type IssuePasswordResetResponse = z.infer<typeof issuePasswordResetResponseSchema>;
+
+/** Публичный запрос самостоятельного сброса пароля («Забыли пароль?», #1486). */
+export const requestPasswordResetSchema = z.object({
+  email: emailInputSchema,
+});
+export type RequestPasswordResetDto = z.infer<typeof requestPasswordResetSchema>;
+
+/** Нейтральный ответ на запрос сброса пароля (анти-enumeration, #1486). */
+export const requestPasswordResetResponseSchema = z.object({
+  accepted: z.literal(true),
+});
+export type RequestPasswordResetResponse = z.infer<typeof requestPasswordResetResponseSchema>;
 
 /** Публичная информация по токену приглашения (префилл формы принятия). */
 export const invitationInfoSchema = z.object({

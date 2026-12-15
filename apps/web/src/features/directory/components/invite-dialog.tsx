@@ -13,19 +13,24 @@ import {
 import { cn } from '@nodus/ui/lib/utils';
 
 import { InviteDialogForm } from './invite-dialog-form.js';
-import { TokenLinkField } from './invitation-link-dialog.js';
+import { formatTokenExpiresAt, TokenLinkField } from './invitation-link-dialog.js';
+import { MailDeliveryStatusBanner } from './mail-delivery-status-banner.js';
+
+interface CreatedInviteState {
+  /** Ответ API с токеном, путём, сроком и статусом доставки письма. */
+  invitation: InvitationCreated;
+  /** Нормализованная рабочая почта приглашённого сотрудника. */
+  email: string;
+}
 
 /**
- * Приглашение сотрудника по ссылке (#101): форма (ФИО, почта, должность,
- * подразделение, необязательные ставка и дата приёма) → шаг «ссылка готова».
- * Создаётся пользователь со статусом «Приглашён»; админ передаёт одноразовую
- * ссылку вручную, письма пока нет (#991). Руководитель производный (ADR-0053);
- * разметка формы — `invite-dialog-form`.
+ * Приглашение сотрудника по ссылке (#101, #991): форма (ФИО, почта, должность,
+ * подразделение, необязательные ставка и дата приёма) → шаг «ссылка готова»
+ * со статусом доставки письма и запасным полем ссылки (вердикт В4).
  *
  * Шаг «ссылка» сбрасывается НЕ на закрытии, а при следующем открытии: сброс
  * на закрытии перерисовывал контент в форму во время fade-out, `autoFocus`
- * поля «Фамилия» выдёргивал браузерное автозаполнение — по центру на миг
- * появлялось чужое окно (вердикт владельца 23.11.2026).
+ * поля «Фамилия» выдёргивал браузерное автозаполнение (вердикт 23.11.2026).
  */
 export function InviteDialog({
   open,
@@ -37,9 +42,9 @@ export function InviteDialog({
   /** Предвыбранный отдел из панели/меню подразделения (#881). */
   initialDepartmentId?: string | null;
 }) {
-  const [created, setCreated] = useState<InvitationCreated | null>(null);
-  const link = created ? `${window.location.origin}${created.path}` : '';
-  // Новое открытие — всегда с формы: сборка сброса перенесена из закрытия.
+  const [created, setCreated] = useState<CreatedInviteState | null>(null);
+  const link = created ? `${window.location.origin}${created.invitation.path}` : '';
+  // Новое открытие — всегда с формы: сброс перенесён из закрытия.
   useEffect(() => {
     if (open) setCreated(null);
   }, [open]);
@@ -47,6 +52,11 @@ export function InviteDialog({
   function close(): void {
     onOpenChange(false);
   }
+
+  const linkLabel =
+    created?.invitation.mailDelivery.status === 'sent'
+      ? ui.mail.delivery.backupLinkLabel
+      : ui.employees.inviteLinkLabel;
 
   return (
     <Dialog
@@ -76,11 +86,15 @@ export function InviteDialog({
         {created ? (
           <>
             <div data-mobile-form-body="" className="flex flex-col gap-4 pt-2">
-              <TokenLinkField link={link} />
+              <MailDeliveryStatusBanner
+                email={created.email}
+                mailDelivery={created.invitation.mailDelivery}
+              />
+              <TokenLinkField link={link} label={linkLabel} />
               <p className="text-sm text-muted-foreground">
                 {ui.employees.inviteLinkExpires}{' '}
-                <span className="font-medium text-foreground">
-                  {new Date(created.expiresAt).toLocaleDateString('ru-RU')}
+                <span className="font-medium text-foreground tabular-nums">
+                  {formatTokenExpiresAt(created.invitation.expiresAt)}
                 </span>
               </p>
             </div>
@@ -93,7 +107,7 @@ export function InviteDialog({
         ) : (
           <InviteDialogForm
             initialDepartmentId={initialDepartmentId}
-            onCreated={setCreated}
+            onCreated={(invitation, email) => setCreated({ invitation, email })}
             onClose={close}
           />
         )}

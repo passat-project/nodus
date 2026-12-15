@@ -33,6 +33,7 @@ import { browserAllowsWarmup, warmCalendarData } from './shell/module-warmup.js'
 export { pageLoader, type PreloadablePage };
 
 const LoginPage = pageLoader(PAGE_IMPORTS.login);
+const ForgotPasswordPage = pageLoader(PAGE_IMPORTS.forgotPassword);
 const InviteAcceptPage = pageLoader(PAGE_IMPORTS.inviteAccept);
 const PasswordResetPage = pageLoader(PAGE_IMPORTS.passwordReset);
 const HomePage = pageLoader(PAGE_IMPORTS.home);
@@ -106,6 +107,14 @@ const loginRoute = createRoute({
   path: '/login',
   component: LoginPage,
   beforeLoad: requireAnonymous,
+});
+
+/** Самостоятельный сброс пароля (#1486): без `requireAnonymous`, чтобы
+ *  авторизованный в другой вкладке сотрудник мог перейти с просроченной `/reset/:token`. */
+const forgotPasswordRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/forgot-password',
+  component: ForgotPasswordPage,
 });
 
 /** Публичные страницы одноразовых ссылок (#101): доступны и анониму, и
@@ -349,6 +358,7 @@ const calendarRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   loginRoute,
+  forgotPasswordRoute,
   inviteAcceptRoute,
   passwordResetRoute,
   shellRoute.addChildren([

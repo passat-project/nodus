@@ -5,6 +5,7 @@ import {
   acceptPasswordResetSchema,
   createInvitationSchema,
   ErrorCode,
+  requestPasswordResetSchema,
   missingRequiredOnInvite,
 } from '@nodus/contracts';
 
@@ -255,6 +256,18 @@ export function invitationHandlers(state: InvitationMockState) {
       );
       patchRuntimeUser(card.id, { status: 'active' });
       return HttpResponse.json({ id: card.id, email: card.email });
+    }),
+
+    http.post('/api/v1/password-resets/request', async ({ request }) => {
+      const parsed = requestPasswordResetSchema.safeParse(await request.json());
+      if (!parsed.success) {
+        return HttpResponse.json(
+          { code: ErrorCode.VALIDATION_FAILED, message: 'Invalid email' },
+          { status: 400 },
+        );
+      }
+      // Анти-enumeration (#1486): одинаковый 200 OK независимо от статуса и наличия email.
+      return HttpResponse.json({ accepted: true });
     }),
 
     http.get('/api/v1/password-resets/:token', ({ params }) => {

@@ -35,6 +35,7 @@ export function createInvitationTokenState() {
       token,
       path: `/${kind === 'invite' ? 'invite' : 'reset'}/${token}`,
       expiresAt,
+      mailDelivery: { status: 'sent' as const },
     };
   }
 

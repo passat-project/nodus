@@ -155,7 +155,7 @@ export const employeesStrings = {
   inviteAttributesLoadError: 'Не удалось загрузить атрибуты сотрудника',
   inviteLinkTitle: 'Ссылка-приглашение готова',
   inviteLinkLead:
-    'Передайте ссылку сотруднику вручную — письмо пока не отправляется. Ссылка одноразовая и действует до указанной даты.',
+    'Ссылка одноразовая и действует до указанной даты. При необходимости её можно скопировать ниже.',
   inviteLinkExpires: 'Действует до',
   inviteCopyLink: 'Скопировать ссылку',
   inviteLinkLabel: 'Ссылка',
@@ -174,7 +174,7 @@ export const employeesStrings = {
   resetLink: 'Сбросить пароль',
   resetLinkDone: 'Ссылка для сброса пароля готова',
   resetLinkLead:
-    'Передайте ссылку сотруднику: он задаст новый пароль и сразу войдёт. Прежние сессии будут завершены.',
+    'Сотрудник сможет задать новый пароль и войти в портал. Прежние сессии уже завершены.',
   resetLinkExpires: 'Действует 24 часа, до',
   resetConfirmTitle: 'Сбросить пароль?',
   resetConfirmText:
@@ -209,6 +209,8 @@ export const employeesStrings = {
   resetPageSubmitting: 'Сохраняем…',
   resetPageInvalid: 'Ссылка для сброса пароля недействительна',
   resetPageInvalidHint: 'Попросите администратора выпустить новую ссылку',
+  resetPageInvalidHintSelf: 'Срок действия ссылки истёк или она уже была использована.',
+  resetPageRequestNew: 'Запросить новую ссылку',
   remoteYes: 'да',
   remoteNo: 'нет',
   noTasks: 'Нет задач в работе',

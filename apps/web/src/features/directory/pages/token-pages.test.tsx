@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ui } from '@nodus/contracts';
 
@@ -10,12 +10,21 @@ import { PasswordResetPage } from './password-reset-page.js';
 const hooks = vi.hoisted(() => ({
   info: {} as Record<string, unknown>,
   reset: {} as Record<string, unknown>,
+  capabilities: { data: { passwordResetByEmail: false } } as {
+    data?: { passwordResetByEmail: boolean };
+  },
+  navigate: vi.fn(),
   accept: vi.fn(),
   acceptReset: vi.fn(),
 }));
 
 vi.mock('@tanstack/react-router', () => ({
   useParams: () => ({ token: 'token-1' }),
+  useNavigate: () => hooks.navigate,
+}));
+
+vi.mock('../../../shared/api/auth-capabilities-api.js', () => ({
+  useAuthCapabilities: () => hooks.capabilities,
 }));
 
 vi.mock('../api/invitation-public-api.js', () => ({
@@ -74,7 +83,8 @@ describe('публичные страницы приглашения/сброс�
     expect(screen.getByText('form:invite')).toBeTruthy();
   });
 
-  it('сброс: загрузка → недействительная ссылка → форма', () => {
+  it('сброс: загрузка → недействительная ссылка (с почтой и без, В3) → форма', () => {
+    hooks.capabilities = { data: { passwordResetByEmail: false } };
     hooks.reset = { isLoading: true, isError: false, data: undefined };
     const { rerender } = render(<PasswordResetPage />);
     expect(screen.getByText(ui.common.loading)).toBeTruthy();
@@ -87,6 +97,13 @@ describe('публичные страницы приглашения/сброс�
     };
     rerender(<PasswordResetPage />);
     expect(screen.getByText(ui.employees.resetPageInvalid)).toBeTruthy();
+    expect(screen.getByText(ui.employees.resetPageInvalidHint)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: ui.employees.resetPageRequestNew })).toBeNull();
+
+    hooks.capabilities = { data: { passwordResetByEmail: true } };
+    rerender(<PasswordResetPage />);
+    fireEvent.click(screen.getByRole('button', { name: ui.employees.resetPageRequestNew }));
+    expect(hooks.navigate).toHaveBeenCalledWith({ to: '/forgot-password' });
 
     hooks.reset = {
       isLoading: false,

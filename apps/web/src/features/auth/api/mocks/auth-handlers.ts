@@ -17,6 +17,13 @@ import {
 
 const tokens = { accessToken: 'mock-access-token', expiresIn: 900 };
 const COOKIE = 'nodus_refresh';
+/** Флаг доступности системной почты в MSW (#1486). */
+let mockPasswordResetByEmail = true;
+
+/** Переключатель доступности системной почты для тестов мок-мира (#1486). */
+export function setMockPasswordResetByEmail(enabled: boolean): void {
+  mockPasswordResetByEmail = enabled;
+}
 /** Личные настройки демо-сессии (#745): живут в памяти воркера; logout
  *  сбрасывает, чтобы демо-вход начинался с чистого листа. */
 let mockPreferences: UiPreferences = {};
@@ -37,6 +44,10 @@ function isDead(request: Request): boolean {
  * из демо-ролей. Пароль в демо любой.
  */
 export const authHandlers = [
+  http.get('/api/v1/auth/capabilities', () =>
+    HttpResponse.json({ passwordResetByEmail: mockPasswordResetByEmail }),
+  ),
+
   http.post('/api/v1/auth/login', async ({ request }) => {
     const parsed = loginSchema.safeParse(await request.json());
     if (!parsed.success)
