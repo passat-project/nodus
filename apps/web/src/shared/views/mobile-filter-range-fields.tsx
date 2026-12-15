@@ -21,12 +21,41 @@ import {
   isActiveFilter,
   isFilterConditionValue,
   type DateRangeValue,
+  type FilterConditionValue,
   type FilterFieldDef,
   type FilterValue,
 } from './list-filters.js';
 import { MobileEnhancedScalarField, MobileOpSelect } from './mobile-filter-scalar-field.js';
 
 export { MobileEnhancedScalarField, MobileOpSelect };
+
+/** Приводит значение поля-сотрудника к `FilterConditionValue` с массивом `ActorToken`. */
+export function toActorCondition(value: FilterValue): FilterConditionValue {
+  if (isFilterConditionValue(value)) return value;
+  if (typeof value === 'string' && value.length > 0) {
+    const token: ActorToken = value === 'me' ? { kind: 'me' } : { kind: 'user', id: value };
+    return { __cond: true, op: 'in', value: [token] };
+  }
+  return { __cond: true, op: 'in', value: [] };
+}
+
+/** Вычисляет эффективный оператор мобильного поля с учётом `simpleOnly` и черновика. */
+export function resolveFieldOp(
+  value: FilterValue,
+  simpleOnly: boolean | undefined,
+  draftOp: FilterOp | null,
+  defaultOp: 'in' | 'eq',
+  altOp: 'not_in' | 'ne',
+): FilterOp {
+  if (simpleOnly) return defaultOp;
+  const cond = isFilterConditionValue(value) ? value : null;
+  if (isActiveFilter(value)) {
+    return cond?.op === altOp || cond?.op === 'empty' || cond?.op === 'not_empty'
+      ? cond.op
+      : defaultOp;
+  }
+  return draftOp === defaultOp || draftOp === altOp ? draftOp : defaultOp;
+}
 
 /** Заголовок мобильного поля: подпись, опциональный выбор оператора и кнопка скрытия. */
 export function MobileFieldHeader({
