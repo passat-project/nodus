@@ -97,7 +97,7 @@ export class FilesTrashPurgeSweeper {
           await this.eventBus.emit(
             tx,
             FILE_EVENTS.PURGED,
-            { fileIds: collected.deletedIds, purgedBy: null },
+            { fileIds: collected.deletedIds, actorId: null, freedBytes: collected.freedBytes },
             { actorId: null, aggregateType: 'file', aggregateId: collected.deletedIds[0] },
           );
           await this.eventBus.emit(
