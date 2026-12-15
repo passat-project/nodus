@@ -20,12 +20,35 @@ export function loadDotEnv(root) {
 }
 
 /**
- * Почтовый контур песочницы — ТОЛЬКО тестовый ящик (MAIL_TEST_*): личный
- * ящик владельца из MAIL_IMAP- и MAIL_SMTP-переменных не трогаем — серия отказов
- * авторизации включает анти-брутфорс Kerio и банит весь хост (#56, 28.10:
- * после рестарта песочница 16 раз стучалась в личный ящик).
+ * Почтовый контур песочницы — ТОЛЬКО тестовые ящики (`MAIL_TEST_*` и `SYSTEM_MAIL_TEST_*`):
+ * боевые креды из `.env` владельца не пробрасываются, чтобы песочница не стучалась в
+ * боевой Kerio и не вызывала анти-брутфорс (#56, #991). При отсутствии
+ * `SYSTEM_MAIL_TEST_SMTP_*` системная почта песочницы работает в `stub` с локальным URL.
  */
-export function sandboxMailEnv(dotenv) {
+export function sandboxMailEnv(dotenv, webPort = 4173) {
+  const publicUrl = `http://localhost:${webPort}`;
+  const systemEnv = dotenv.SYSTEM_MAIL_TEST_SMTP_HOST
+    ? {
+        SYSTEM_MAIL_SMTP_HOST: dotenv.SYSTEM_MAIL_TEST_SMTP_HOST,
+        SYSTEM_MAIL_SMTP_PORT: dotenv.SYSTEM_MAIL_TEST_SMTP_PORT ?? '587',
+        SYSTEM_MAIL_SMTP_USER: dotenv.SYSTEM_MAIL_TEST_SMTP_USER,
+        SYSTEM_MAIL_SMTP_PASSWORD: dotenv.SYSTEM_MAIL_TEST_SMTP_PASSWORD,
+        SYSTEM_MAIL_FROM_ADDRESS:
+          dotenv.SYSTEM_MAIL_TEST_FROM_ADDRESS || dotenv.SYSTEM_MAIL_TEST_SMTP_USER,
+        SYSTEM_MAIL_FROM_NAME: dotenv.SYSTEM_MAIL_TEST_FROM_NAME || 'Nodus',
+        SYSTEM_MAIL_REPLY_TO: '',
+        SYSTEM_MAIL_MODE: '',
+        APP_PUBLIC_URL: publicUrl,
+      }
+    : {
+        SYSTEM_MAIL_SMTP_HOST: '',
+        SYSTEM_MAIL_SMTP_USER: '',
+        SYSTEM_MAIL_SMTP_PASSWORD: '',
+        SYSTEM_MAIL_FROM_ADDRESS: '',
+        SYSTEM_MAIL_REPLY_TO: '',
+        SYSTEM_MAIL_MODE: 'stub',
+        APP_PUBLIC_URL: publicUrl,
+      };
   return {
     ...(dotenv.MAIL_TEST_IMAP_HOST
       ? {
@@ -44,6 +67,7 @@ export function sandboxMailEnv(dotenv) {
           MAIL_FROM: dotenv.MAIL_TEST_SMTP_USER,
         }
       : {}),
+    ...systemEnv,
   };
 }
 

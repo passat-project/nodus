@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 
 import { api } from '../api-client.js';
 import { chatKeys } from './chat-keys.js';
-import { invalidateConversationLists } from './conversation-list-invalidation.js';
+import { invalidateChatConversationMutation } from './conversation-list-invalidation.js';
 import {
   addPendingDeletes,
   markMessagesDeleted,
@@ -79,7 +79,7 @@ export function useDeleteMessage() {
     onSettled: (_data, _error, vars) => {
       removePendingDeletes([vars.messageId]);
       void qc.invalidateQueries({ queryKey: chatKeys.messages(vars.conversationId) });
-      void invalidateConversationLists(qc);
+      invalidateChatConversationMutation(qc, vars.conversationId);
       void qc.invalidateQueries({ queryKey: chatKeys.pins(vars.conversationId) });
     },
   });
@@ -144,7 +144,7 @@ export function useBatchDeleteMessages() {
     onSettled: (_data, _error, vars) => {
       removePendingDeletes(vars.messageIds);
       void qc.invalidateQueries({ queryKey: chatKeys.messages(vars.conversationId) });
-      void invalidateConversationLists(qc);
+      invalidateChatConversationMutation(qc, vars.conversationId);
       void qc.invalidateQueries({ queryKey: chatKeys.pins(vars.conversationId) });
     },
   });

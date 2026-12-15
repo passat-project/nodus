@@ -101,6 +101,8 @@ export function EmployeeActionDialogs({
           onOpenChange={(open) => (open ? undefined : onCloseLink())}
           title={isInviteLink ? ui.employees.inviteLinkTitle : ui.employees.resetLinkDone}
           lead={isInviteLink ? ui.employees.inviteLinkLead : ui.employees.resetLinkLead}
+          email={card.email}
+          mailDelivery={link.mailDelivery}
           link={`${window.location.origin}${link.path}`}
           expiresAt={link.expiresAt}
           expiresLabel={

@@ -81,6 +81,27 @@ export function companyDateTimeRu(at: Date, timeZone: string = companyTimeZone()
   return `${date}, ${time}`;
 }
 
+/**
+ * Полная дата и время по поясу компании с годом («22 декабря 2026 г., 17:00»):
+ * используется в системных письмах со сроком действия ссылки (#991, Л2 C3),
+ * чтобы 7-дневные приглашения на стыке декабря и января не теряли год.
+ */
+export function companyDateTimeWithYearRu(at: Date, timeZone: string = companyTimeZone()): string {
+  const date = new Intl.DateTimeFormat('ru-RU', {
+    timeZone,
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(at);
+  const time = new Intl.DateTimeFormat('ru-RU', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(at);
+  return `${date}, ${time}`;
+}
+
 /** Смещение часового пояса в миллисекундах для конкретного момента `at`. */
 function timeZoneOffsetMs(at: Date, timeZone: string): number {
   const parts = new Intl.DateTimeFormat('en-CA', {

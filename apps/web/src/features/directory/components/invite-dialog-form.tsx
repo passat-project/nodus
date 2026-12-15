@@ -75,7 +75,7 @@ export function InviteDialogForm({
   onClose,
 }: {
   initialDepartmentId: string | null;
-  onCreated: (created: InvitationCreated) => void;
+  onCreated: (created: InvitationCreated, email: string) => void;
   onClose: () => void;
 }) {
   const isMobile = useIsMobile();
@@ -184,8 +184,9 @@ export function InviteDialogForm({
     setAttributeErrors({});
     setFormError(null);
     try {
+      const normalizedEmail = email.trim().toLowerCase();
       const result = await create.mutateAsync({
-        email: email.trim().toLowerCase(),
+        email: normalizedEmail,
         lastName: lastName.trim(),
         firstName: firstName.trim(),
         middleName: middleName.trim() || null,
@@ -195,7 +196,7 @@ export function InviteDialogForm({
         hiredAt: hiredAt.trim() || null,
         ...(Object.keys(customFields).length > 0 ? { customFields } : {}),
       });
-      onCreated(result);
+      onCreated(result, normalizedEmail);
     } catch (err) {
       if (err instanceof ApiError && mapAttributeError(err)) return;
       const mapped = err instanceof ApiError ? fieldErrorFromApi(err) : null;

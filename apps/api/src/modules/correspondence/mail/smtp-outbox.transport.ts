@@ -10,13 +10,20 @@ import {
 } from '@nestjs/common';
 import { Queue, UnrecoverableError, Worker, type Job } from 'bullmq';
 import type { Redis } from 'ioredis';
-import nodemailer, { type SentMessageInfo, type Transporter } from 'nodemailer';
+import type { SentMessageInfo, Transporter } from 'nodemailer';
 import { PinoLogger } from 'nestjs-pino';
 
 import { CORRESPONDENCE_EVENTS } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import {
+  applyNonProdRedirect,
+  CORRESPONDENCE_SMTP_TIMEOUTS,
+  sanitizeMailHeader,
+  sanitizeMailHeaders,
+  SmtpClientFactory,
+} from '../../../core/mail/smtp-client.factory.js';
 import { FILE_STORAGE, type FileStorage } from '../../../core/ports/file-storage.port.js';
 import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
@@ -81,6 +88,8 @@ export class SmtpOutboxTransport implements OnModuleInit, OnModuleDestroy {
   private worker?: Worker<SmtpOutboxJob>;
   private transporter: Transporter | null = null;
 
+  private readonly smtpClientFactory: SmtpClientFactory;
+
   constructor(
     @Inject(MAIL_RECEPTION_CONFIG) private readonly config: MailReceptionConfig,
     private readonly txRunner: TransactionRunner,
@@ -88,8 +97,10 @@ export class SmtpOutboxTransport implements OnModuleInit, OnModuleDestroy {
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
     private readonly logger: PinoLogger,
     @Optional() @Inject(SMTP_OUTBOX_CALLBACKS) private readonly callbacks?: SmtpOutboxCallbacks,
+    @Optional() smtpClientFactory?: SmtpClientFactory,
   ) {
     this.logger.setContext(SmtpOutboxTransport.name);
+    this.smtpClientFactory = smtpClientFactory ?? new SmtpClientFactory();
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
     this.connection = createRedisClient(url, 'api:bull:mail-outbox', {
@@ -146,12 +157,10 @@ export class SmtpOutboxTransport implements OnModuleInit, OnModuleDestroy {
 
   private transport(): Transporter {
     if (!this.config.smtp) throw new Error('SMTP не настроен (MAIL_SMTP_*)');
-    this.transporter ??= nodemailer.createTransport({
-      host: this.config.smtp.host,
-      port: this.config.smtp.port,
-      secure: false,
-      auth: { user: this.config.smtp.user, pass: this.config.smtp.password },
-    });
+    this.transporter ??= this.smtpClientFactory.createTransport(
+      { ...this.config.smtp, requireTls: false },
+      CORRESPONDENCE_SMTP_TIMEOUTS,
+    );
     return this.transporter;
   }
 
@@ -197,8 +206,8 @@ export class SmtpOutboxTransport implements OnModuleInit, OnModuleDestroy {
           content.stream.destroy();
         }
         attachments.push({
-          filename: content.name,
-          contentType: content.mime,
+          filename: sanitizeMailHeader(content.name),
+          contentType: sanitizeMailHeader(content.mime),
           content: Buffer.concat(chunks),
         });
       }
@@ -213,24 +222,25 @@ export class SmtpOutboxTransport implements OnModuleInit, OnModuleDestroy {
         );
         result = { messageId, accepted: [...job.to, ...(job.cc ?? [])], rejected: [] };
       } else {
-        const redirect = !this.config.isProduction ? this.config.testRedirectTo : null;
-        const effectiveTo = redirect ? [redirect] : job.to;
-        const effectiveCc = redirect ? undefined : job.cc?.length ? job.cc : undefined;
-        const effectiveSubject = redirect
-          ? `[TEST → ${job.to.join(', ')}] ${job.subject}`
-          : job.subject;
+        const routed = applyNonProdRedirect({
+          isProduction: this.config.isProduction,
+          testRedirectTo: this.config.testRedirectTo,
+          to: job.to,
+          cc: job.cc,
+          subject: job.subject,
+        });
         const info = (await this.transport().sendMail({
-          from: this.config.fromAddress!,
-          to: effectiveTo,
-          ...(effectiveCc ? { cc: effectiveCc } : {}),
-          subject: effectiveSubject,
+          from: sanitizeMailHeader(this.config.fromAddress!),
+          to: routed.to,
+          ...(routed.cc ? { cc: routed.cc } : {}),
+          subject: routed.subject,
           text: job.text,
           html: job.html,
-          headers: job.headers,
+          headers: sanitizeMailHeaders(job.headers),
           attachments,
         })) as SentMessageInfo;
         this.logger.info(
-          { to: effectiveTo, messageId: info.messageId, attempt },
+          { to: routed.to, messageId: info.messageId, attempt },
           'Исходящее отправлено',
         );
         result = {

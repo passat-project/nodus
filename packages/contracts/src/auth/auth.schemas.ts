@@ -97,3 +97,13 @@ export const sessionInfoSchema = z.object({
 });
 
 export type SessionInfo = z.infer<typeof sessionInfoSchema>;
+
+/**
+ * Публичные возможности экрана входа (`GET /api/v1/auth/capabilities`, #1486):
+ * сообщает, подключена ли на сервере системная почта для самостоятельного сброса пароля.
+ */
+export const authCapabilitiesSchema = z.object({
+  passwordResetByEmail: z.boolean(),
+});
+
+export type AuthCapabilities = z.infer<typeof authCapabilitiesSchema>;

@@ -2,6 +2,7 @@ import { absencesStrings } from './ru-absences.js';
 import { appearanceStrings } from './ru-appearance.js';
 import { calendarStrings } from './ru-calendar.js';
 import { accessStrings } from './ru-access.js';
+import { authStrings } from './ru-auth.js';
 import { desktopStrings } from './ru-desktop.js';
 import { assistantStrings } from './ru-assistant.js';
 import { automationStrings } from './ru-automation.js';
@@ -17,6 +18,7 @@ import { homeStrings } from './ru-home.js';
 import { employeesStrings } from './ru-employees.js';
 import { filesStrings } from './ru-files.js';
 import { kbStrings } from './ru-kb.js';
+import { mailStrings } from './ru-mail.js';
 import { mobileStrings } from './ru-mobile.js';
 import { richTextStrings } from './ru-rich-text.js';
 import { notificationsStrings } from './ru-notifications.js';
@@ -244,15 +246,7 @@ export const ui = {
   },
   appearance: appearanceStrings,
   assistant: assistantStrings,
-  auth: {
-    title: 'Nodus',
-    subtitle: 'Вход в корпоративный портал',
-    email: 'Рабочая почта',
-    password: 'Пароль',
-    submit: 'Войти',
-    submitting: 'Входим…',
-    fallbackError: 'Не удалось войти, попробуйте ещё раз',
-  },
+  auth: authStrings,
   /** Экран «открывается в приложении» (#1126): адрес портала открыт в
    *  обычном браузере — страница передаёт ссылку приложению. */
   handoff: {
@@ -296,6 +290,7 @@ export const ui = {
   /** Вкладки карточки из источников (#637): реестры, списки, чаты, связи. */
   cardSourceTabs: cardTabsStrings,
   kb: kbStrings,
+  mail: mailStrings,
   richText: richTextStrings,
   search: searchStrings,
   chat: chatStrings,

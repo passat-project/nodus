@@ -1,9 +1,11 @@
 import { Copy } from 'lucide-react';
-import { ui } from '@nodus/contracts';
+import { ui, type MailDeliveryStatus } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@nodus/ui/components/dialog';
 import { Field, FieldLabel } from '@nodus/ui/components/field';
 import { toast } from 'sonner';
+
+import { MailDeliveryStatusBanner } from './mail-delivery-status-banner.js';
 
 /** Копирование одноразовой ссылки (#101): одна ручка на поле и главную кнопку. */
 export async function copyTokenLink(link: string): Promise<void> {
@@ -15,22 +17,36 @@ export async function copyTokenLink(link: string): Promise<void> {
   }
 }
 
+/** Единое форматирование срока действия ссылки для окон приглашения и сброса (#991, F1). */
+export function formatTokenExpiresAt(expiresAt: string): string {
+  return new Date(expiresAt).toLocaleString('ru-RU', {
+    dateStyle: 'short',
+    timeStyle: 'short',
+  });
+}
+
 /**
- * Поле одноразовой ссылки (#101): строка с многоточием и полной ссылкой в
+ * Поле одноразовой ссылки (#101, #991): строка с многоточием и полной ссылкой в
  * `title` (образец — `shared/custom-fields/path-value.tsx`), копирование —
- * фиолетовой иконкой рядом (вердикт владельца 23.11.2026: отдельная кнопка
- * «Скопировать ссылку» дублировала иконку). Readonly-Input обрезал URL без
- * подсказки — админ не видел, что ссылка цела.
+ * индиго-иконкой рядом. Когда письмо успешно отправлено, подпись уточняет, что
+ * ссылка — запасной вариант (вердикт В4).
  */
-export function TokenLinkField({ link }: { link: string }) {
+export function TokenLinkField({
+  link,
+  label = ui.employees.inviteLinkLabel,
+}: {
+  link: string;
+  /** Подпись поля ссылки (обычная или «Запасная ссылка», В4). */
+  label?: string;
+}) {
   return (
     <Field>
-      <FieldLabel>{ui.employees.inviteLinkLabel}</FieldLabel>
+      <FieldLabel>{label}</FieldLabel>
       <div className="flex h-8 items-center gap-1 rounded-lg border border-input pr-1 pl-2.5">
         <span
           role="textbox"
           aria-readonly="true"
-          aria-label={ui.employees.inviteLinkLabel}
+          aria-label={label}
           data-token-link
           title={link}
           className="min-w-0 flex-1 truncate font-mono text-[13px]"
@@ -46,20 +62,22 @@ export function TokenLinkField({ link }: { link: string }) {
           title={ui.employees.inviteCopyLink}
           onClick={() => void copyTokenLink(link)}
         >
-          <Copy className="size-3.5" strokeWidth={1.75} />
+          <Copy className="size-[0.8rem]" strokeWidth={1.75} />
         </Button>
       </div>
     </Field>
   );
 }
 
-/** Окно одноразовой ссылки (#101): показывается сразу после создания,
- *  перевыпуска или сброса — сервер не может показать её повторно (в БД хеш). */
+/** Окно одноразовой ссылки (#101, #991): показывается сразу после перевыпуска
+ *  или сброса — над полем запасной ссылки выводится статус доставки письма (В4). */
 export function InvitationLinkDialog({
   open,
   onOpenChange,
   title,
   lead,
+  email,
+  mailDelivery,
   link,
   expiresAt,
   expiresLabel = ui.employees.inviteLinkExpires,
@@ -68,21 +86,31 @@ export function InvitationLinkDialog({
   onOpenChange: (open: boolean) => void;
   title: string;
   lead: string;
+  /** Рабочая почта сотрудника (отображается в статусе отправки). */
+  email: string;
+  /** Итог попытки отправки письма из ответа API. */
+  mailDelivery: MailDeliveryStatus;
   link: string;
   expiresAt: string;
   expiresLabel?: string;
 }) {
+  const linkLabel =
+    mailDelivery.status === 'sent'
+      ? ui.mail.delivery.backupLinkLabel
+      : ui.employees.inviteLinkLabel;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="w-full sm:max-w-lg">
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>{lead}</DialogDescription>
         <div className="flex flex-col gap-4 pt-2">
-          <TokenLinkField link={link} />
+          <MailDeliveryStatusBanner email={email} mailDelivery={mailDelivery} />
+          <TokenLinkField link={link} label={linkLabel} />
           <p className="text-sm text-muted-foreground">
             {expiresLabel}{' '}
-            <span className="font-medium text-foreground">
-              {new Date(expiresAt).toLocaleString('ru-RU')}
+            <span className="font-medium text-foreground tabular-nums">
+              {formatTokenExpiresAt(expiresAt)}
             </span>
           </p>
           <div className="flex justify-end gap-2">

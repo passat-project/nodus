@@ -263,6 +263,7 @@ describe('эхо собственной мутации не повторяет �
     // доступ отозван или роль сменилась, ответ сервера заменяет кэш.
     const aboutMe = [
       LIST,
+      key([...chatKeys.all, 'projects']),
       ...[
         chatKeys.messages(CONV),
         chatKeys.pins(CONV),

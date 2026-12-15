@@ -503,6 +503,8 @@ export const ErrorCode = {
   CALENDAR_EVENT_NOT_FOUND: 'CALENDAR_EVENT_NOT_FOUND',
   CALENDAR_EVENT_CANCELLED: 'CALENDAR_EVENT_CANCELLED',
   CALENDAR_COMPANY_EVENT_FORBIDDEN: 'CALENDAR_COMPANY_EVENT_FORBIDDEN',
+  /** Системная почта на сервере не настроена (503; #991, #1486). */
+  MAIL_NOT_CONFIGURED: 'MAIL_NOT_CONFIGURED',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

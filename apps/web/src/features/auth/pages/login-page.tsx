@@ -9,26 +9,34 @@ import { Input } from '@nodus/ui/components/input';
 import { LogoIcon } from '../../../app/shell/logo-icon.js';
 import { ShellPanel } from '../../../app/shell/shell-panel.js';
 import { useShellStore } from '../../../app/shell/shell-store.js';
+import {
+  saveForgotPasswordPrefill,
+  useAuthCapabilities,
+} from '../../../shared/api/auth-capabilities-api.js';
 import { ApiError } from '../../../shared/api-client.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
 
-/** Страница входа в теме «Инструмент»: плоский фон, панель-нода (M3, issue #4).
+/** Страница входа в теме «Инструмент»: плоский фон, панель-нода (M3, issue #4, #1486).
  *  В оболочке — строка панели окна сверху (#1038): страница живёт вне каркаса
- *  AppShell, без панели окно оставалось бы без кнопок и drag-зоны. */
+ *  AppShell, без панели окно оставалось бы без кнопок и drag-зоны.
+ *  Ссылка «Забыли пароль?» расположена справа на одной строке с подписью «Пароль» (В2). */
 export function LoginPage() {
   const login = useAuthStore((s) => s.login);
   const theme = useShellStore((s) => s.theme);
   const toggleTheme = useShellStore((s) => s.toggleTheme);
   const navigate = useNavigate();
+  const capabilities = useAuthCapabilities();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [forgotHintOpen, setForgotHintOpen] = useState(false);
   const [pending, setPending] = useState(false);
 
   async function onSubmit(event: FormEvent): Promise<void> {
     event.preventDefault();
     setError(null);
+    setForgotHintOpen(false);
     setPending(true);
     try {
       await login(email.trim(), password);
@@ -39,6 +47,18 @@ export function LoginPage() {
     } finally {
       setPending(false);
     }
+  }
+
+  /** Обработка клика «Забыли пароль?» (В2, C4): подсказка про админа — только
+   *  при явном `passwordResetByEmail === false`; при `true`/загрузке/ошибке — переход
+   *  на `/forgot-password`, где есть состояния загрузки и повтора. */
+  function handleForgotPassword(): void {
+    if (capabilities.data?.passwordResetByEmail === false) {
+      setForgotHintOpen((prev) => !prev);
+      return;
+    }
+    saveForgotPasswordPrefill(email);
+    void navigate({ to: '/forgot-password' });
   }
 
   return (
@@ -82,7 +102,16 @@ export function LoginPage() {
               />
             </Field>
             <Field>
-              <FieldLabel htmlFor="password">{ui.auth.password}</FieldLabel>
+              <div className="flex items-center justify-between gap-2">
+                <FieldLabel htmlFor="password">{ui.auth.password}</FieldLabel>
+                <button
+                  type="button"
+                  onClick={handleForgotPassword}
+                  className="shrink-0 text-xs font-medium text-primary transition-colors hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                >
+                  {ui.auth.forgotPasswordLink}
+                </button>
+              </div>
               <Input
                 id="password"
                 type="password"
@@ -98,6 +127,16 @@ export function LoginPage() {
             <p role="alert" className="mt-3 text-sm text-destructive">
               {error}
             </p>
+          ) : null}
+
+          {forgotHintOpen ? (
+            <div
+              role="status"
+              data-forgot-disabled-hint
+              className="mt-3 rounded-lg border border-border bg-muted/60 px-3 py-2.5 text-xs leading-snug text-muted-foreground"
+            >
+              {ui.auth.forgotPasswordDisabledHint}
+            </div>
           ) : null}
 
           <Button type="submit" className="mt-5 w-full" disabled={pending}>

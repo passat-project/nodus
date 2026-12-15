@@ -8,6 +8,7 @@ export * from './auth/permission.js';
 export * from './auth/permission-catalog.js';
 export * from './auth/auth-user.js';
 export * from './auth/auth.schemas.js';
+export * from './mail/mail.schemas.js';
 export * from './directory/user.schemas.js';
 export * from './directory/department.schemas.js';
 export * from './directory/position.schemas.js';

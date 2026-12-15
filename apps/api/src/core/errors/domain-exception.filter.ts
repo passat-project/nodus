@@ -329,6 +329,8 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.RESOURCE_LINKED_BOOKING_MANAGED_BY_PARENT]: HttpStatus.CONFLICT,
   [ErrorCode.RESOURCE_OPEN_ENDED_NOT_ALLOWED]: HttpStatus.UNPROCESSABLE_ENTITY,
   [ErrorCode.RESOURCE_QUANTITY_NOT_ALLOWED]: HttpStatus.UNPROCESSABLE_ENTITY,
+  // Системная почта (#991, #1486): сервис недоступен, пока почта не настроена.
+  [ErrorCode.MAIL_NOT_CONFIGURED]: HttpStatus.SERVICE_UNAVAILABLE,
 };
 
 /** Код для HTTP-исключений Nest/Fastify (400 у нас — всегда валидация входа). */

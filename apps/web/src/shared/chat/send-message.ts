@@ -14,12 +14,17 @@ import { ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 
 import { api } from '../api-client.js';
+import { isDomainMocked } from '../api/api-mock-config.js';
 import { usersListKey } from '../api/users-list.js';
 import { useAuthStore } from '../auth-store.js';
+import { useSocketStatusStore } from '../socket/socket-status-store.js';
 import { useChatDrafts } from './chat-drafts.js';
 import { chatKeys } from './chat-keys.js';
 import { cachedConversation } from './chat-queries.js';
-import { invalidateConversationLists } from './conversation-list-invalidation.js';
+import {
+  invalidateChatConversationMutation,
+  invalidateConversationLists,
+} from './conversation-list-invalidation.js';
 import { composerSendErrorCode, useComposerErrors } from './composer-errors.js';
 import { markOutgoingMessage } from './feed-enter-motion.js';
 import { stableMessageKey } from './message-key.js';
@@ -293,9 +298,13 @@ export function useSendChatMessage(conversationId: string, draftScope?: string) 
     onSettled: () => {
       // Ленту НЕ рефечим (#243): onSuccess уже применил точную серверную
       // запись, WS-событие message_sent покрывает побочные ключи; рефеч на
-      // каждую отправку шквала и был источником дрожи. Список бесед
-      // (превью/активность) и заряды молнии (#177) — как раньше.
-      void invalidateConversationLists(queryClient);
+      // каждую отправку шквала и был источником дрожи. При отключённом WS или
+      // в мок-режиме дополнительно обновляем затронутое пространство проекта (#1585).
+      if (isDomainMocked('chat') || !useSocketStatusStore.getState().connected) {
+        invalidateChatConversationMutation(queryClient, conversationId);
+      } else {
+        void invalidateConversationLists(queryClient);
+      }
       void queryClient.invalidateQueries({ queryKey: chatKeys.urgentPolicy() });
     },
   });

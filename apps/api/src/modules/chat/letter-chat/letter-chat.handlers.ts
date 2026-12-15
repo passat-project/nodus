@@ -66,7 +66,8 @@ export class LetterStageChangedChatHandler {
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     if (!(await this.featureFlags.isEnabled('chat'))) return;
     const letterId = event.payload.letterId;
-    if (typeof letterId === 'string') await this.chat.syncEntityState(letterId, event.actorId);
+    if (typeof letterId === 'string')
+      await this.chat.syncEntityState(letterId, event.actorId, true);
   }
 }
 
@@ -79,7 +80,15 @@ const ROSTER_FIELDS = new Set([
   'confidential',
 ]);
 
-/** Правка темы, проекта и ролей письма (#55, SEC-05, #456).
+/** Поля письма, отображаемые в `LetterRef` / карточке чата (#55, #1585). */
+const LETTER_REF_TOUCH_FIELDS = new Set([
+  'subject',
+  'regNumber',
+  'responseDeadline',
+  'counterpartyId',
+]);
+
+/** Правка темы, реквизитов, проекта и ролей письма (#55, SEC-05, #456, #1585).
  *  Очистка кэша OCR вложений при конфиденциальности/удалении живёт в `ChatConfidentialFilesHandler`. */
 @Injectable()
 export class LetterUpdatedChatHandler {
@@ -98,7 +107,7 @@ export class LetterUpdatedChatHandler {
     if (payload.changes?.some((change) => change.field === 'projectId')) {
       await this.chat.syncEntityState(payload.letterId, event.actorId);
     }
-    if (payload.changes?.some((change) => change.field === 'subject')) {
+    if (payload.changes?.some((change) => LETTER_REF_TOUCH_FIELDS.has(change.field))) {
       await this.chat.touch(payload.letterId, event.actorId);
     }
   }

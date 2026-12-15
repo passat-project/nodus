@@ -216,6 +216,14 @@ export function ProjectSpace({
     </div>
   );
 
+  const toggleSidePanel = (view: ProjectSidePanelView) => {
+    const close =
+      sidePanelOpen &&
+      (view === 'search' ? sidePanelView === 'search' : sidePanelView !== 'search');
+    setSidePanelOpen(!close);
+    if (!close) setSidePanelView(view);
+  };
+
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -224,16 +232,8 @@ export function ProjectSpace({
           isVirtual={isVirtual}
           sidePanelOpen={sidePanelOpen}
           sidePanelView={sidePanelView}
-          onToggleSearch={() => {
-            const close = sidePanelOpen && sidePanelView === 'search';
-            setSidePanelOpen(!close);
-            if (!close) setSidePanelView('search');
-          }}
-          onToggleAbout={() => {
-            const close = sidePanelOpen && sidePanelView !== 'search';
-            setSidePanelOpen(!close);
-            if (!close) setSidePanelView('files');
-          }}
+          onToggleSearch={() => toggleSidePanel('search')}
+          onToggleAbout={() => toggleSidePanel('files')}
           onBackToList={onBackToList}
         />
 
@@ -290,6 +290,7 @@ export function ProjectSpace({
             </div>
           ) : effectiveTab === 'folders' ? (
             <ProjectFoldersTab
+              key={project.id}
               projectId={project.id}
               header={tabsBar}
               targetNodeId={subTarget?.tab === 'folders' ? subTarget.id : null}
@@ -297,7 +298,7 @@ export function ProjectSpace({
             />
           ) : (
             <ProjectEntityConversationsTab
-              key={effectiveTab}
+              key={`${project.id}:${effectiveTab}`}
               projectId={project.id}
               kind={effectiveTab === 'letters' ? 'letter' : 'task'}
               header={tabsBar}

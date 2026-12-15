@@ -286,9 +286,9 @@ async function up(mode, mock) {
       NODE_USE_SYSTEM_CA: '1',
       // e2e-прогоны подряд с двух браузеров выбивают дефолт 3000/мин с NAT-IP.
       RATE_LIMIT_MAX: '30000',
-      // Почтовый контур песочницы — только тестовый ящик (MAIL_TEST_*),
+      // Почтовый контур песочницы — только тестовые ящики (MAIL_TEST_* / SYSTEM_MAIL_TEST_*),
       // изоляция и анти-брутфорс Kerio: live-stack-env.sandboxMailEnv.
-      ...sandboxMailEnv(base),
+      ...sandboxMailEnv(base, PORTS.web),
       // ONLYOFFICE (#138): documentserver-контейнер (compose profile office)
       // ходит за файлами/колбэками на ЭТОТ api — адрес хоста из контейнера.
       OFFICE_API_INTERNAL_URL: `http://host.docker.internal:${PORTS.api}`,

@@ -61,17 +61,9 @@ import { LetterChatService } from './letter-chat/letter-chat.service.js';
 import { LetterTransitionBlockHandler } from './letter-chat/letter-transition-block.handler.js';
 import { LetterTransitionBlockService } from './letter-chat/letter-transition-block.service.js';
 import { ProjectChatController } from './project-chat/project-chat.controller.js';
-import {
-  ProjectCreatedChatHandler,
-  ProjectNodeDeletedChatHandler,
-  ProjectParticipantsChatHandler,
-  ProjectRosterSyncedChatHandler,
-  ProjectStageChangedChatHandler,
-  ProjectUpdatedChatHandler,
-  ProjectChatHandlerRunner,
-} from './project-chat/project-chat.handlers.js';
+import { PROJECT_CHAT_HANDLERS } from './project-chat/project-chat.handlers.js';
 import { ProjectChatRepository } from './project-chat/project-chat.repository.js';
-import { ProjectChatHandlers, ProjectChatService } from './project-chat/project-chat.service.js';
+import { ProjectChatService } from './project-chat/project-chat.service.js';
 import { ProjectNodeChatController } from './project-node-chat/project-node-chat.controller.js';
 import { ProjectNodeChatRepository } from './project-node-chat/project-node-chat.repository.js';
 import { ProjectNodeChatService } from './project-node-chat/project-node-chat.service.js';
@@ -93,6 +85,7 @@ import {
   TaskParticipantsChatHandler,
   TaskStageChangedChatHandler,
   TaskStatusChangedChatHandler,
+  TaskTypeChangedChatHandler,
   TaskUpdatedChatHandler,
 } from './task-chat/task-chat.handlers.js';
 import { TaskChatRepository } from './task-chat/task-chat.repository.js';
@@ -308,19 +301,13 @@ import { ChatStorageUsageContributor } from './storage-usage.provider.js';
     TaskStageChangedChatHandler,
     TaskStatusChangedChatHandler,
     TaskCompletedChatHandler,
+    TaskTypeChangedChatHandler,
     TaskUpdatedChatHandler,
     // Канал проекта (#52, Р8): беседа type=project_channel, состав =
     // участники проекта, пост — руководство + project.channel.post.
     ProjectChatRepository,
     ProjectChatService,
-    ProjectChatHandlers,
-    ProjectChatHandlerRunner,
-    ProjectCreatedChatHandler,
-    ProjectParticipantsChatHandler,
-    ProjectRosterSyncedChatHandler,
-    ProjectUpdatedChatHandler,
-    ProjectStageChangedChatHandler,
-    ProjectNodeDeletedChatHandler,
+    ...PROJECT_CHAT_HANDLERS,
     // Пространство проекта и ленивые чаты папок (#456).
     ProjectSpaceRepository,
     ProjectSpaceEntitiesRepository,

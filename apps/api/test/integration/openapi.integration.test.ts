@@ -10,6 +10,7 @@ import { HealthController } from '../../src/health/health.controller.js';
 import { DatabaseHealthIndicator } from '../../src/health/database-health.indicator.js';
 import { RedisHealthIndicator } from '../../src/health/redis-health.indicator.js';
 import { AuthController } from '../../src/modules/auth/auth.controller.js';
+import { SYSTEM_MAILER } from '../../src/core/ports/system-mailer.port.js';
 import { AuthService } from '../../src/modules/auth/auth.service.js';
 import { TokenService } from '../../src/modules/auth/token.service.js';
 import { ContactsController } from '../../src/modules/crm/contacts/contacts.controller.js';
@@ -78,6 +79,14 @@ type OpenApiPaths = Record<string, Record<string, OpenApiOperation>>;
     { provide: RedisHealthIndicator, useValue: {} },
     { provide: AuthService, useValue: {} },
     { provide: TokenService, useValue: {} },
+    {
+      provide: SYSTEM_MAILER,
+      useValue: {
+        isAvailable: () => false,
+        publicUrl: () => null,
+        send: async () => ({ status: 'not_configured' }),
+      },
+    },
     { provide: UsersService, useValue: {} },
     { provide: DepartmentsService, useValue: {} },
     { provide: PositionsService, useValue: {} },

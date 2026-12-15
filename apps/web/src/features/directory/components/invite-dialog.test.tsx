@@ -149,6 +149,7 @@ describe('InviteDialog (#101)', () => {
       token: 't'.repeat(64),
       path: `/invite/${'t'.repeat(64)}`,
       expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+      mailDelivery: { status: 'not_configured' },
     });
 
     render(<InviteDialog open onOpenChange={() => undefined} initialDepartmentId={DEPARTMENT_A} />);
@@ -195,6 +196,7 @@ describe('InviteDialog (#101)', () => {
       token: 't'.repeat(64),
       path: `/invite/${'t'.repeat(64)}`,
       expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+      mailDelivery: { status: 'not_configured' },
     });
 
     render(<InviteDialog open onOpenChange={() => undefined} initialDepartmentId={DEPARTMENT_A} />);
@@ -303,6 +305,7 @@ describe('InviteDialog (#101)', () => {
       token: 't'.repeat(64),
       path: `/invite/${'t'.repeat(64)}`,
       expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+      mailDelivery: { status: 'not_configured' },
     });
     render(<InviteDialog open onOpenChange={() => undefined} initialDepartmentId={DEPARTMENT_A} />);
     fillRequired();

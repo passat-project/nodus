@@ -153,10 +153,11 @@ export function affectedProjectSpaceIds(
   queryClient: QueryClient,
   conversationId: string,
   row?: ConversationListItem | null,
+  allowUnknownNoProject = true,
 ): string[] {
   const ids = new Set(findProjectSpaceIdsByConversation(queryClient, conversationId));
   if (row?.project?.id) ids.add(row.project.id);
-  const maybeNoProject = !row || row.type === 'task' || row.type === 'letter';
+  const maybeNoProject = row ? row.type === 'task' || row.type === 'letter' : allowUnknownNoProject;
   if (
     maybeNoProject &&
     ((row && !row.project?.id) || hasCachedProjectSpace(queryClient, NO_PROJECT_SPACE_ID))
@@ -213,4 +214,69 @@ export function invalidateProjectSpaceReadFallback(
         q.queryKey[3] === 'space-summary'),
     refetchType: 'active',
   });
+}
+
+/** Все `spaceId` (проекты и `no-project`), уже открывавшиеся в этой сессии и лежащие в кэше (#1585). */
+export function cachedProjectSpaceIds(queryClient: QueryClient): string[] {
+  const ids = new Set<string>();
+  const queries = queryClient.getQueryCache().findAll({
+    predicate: (q) =>
+      q.queryKey[0] === 'chat' &&
+      q.queryKey[1] === 'projects' &&
+      typeof q.queryKey[2] === 'string' &&
+      q.queryKey[2] !== 'list',
+  });
+  for (const query of queries) ids.add(query.queryKey[2] as string);
+  return [...ids];
+}
+
+/** Ключи открытых/закэшированных папок (`byProjectNode`), у которых ещё нет беседы (`conversation === null`, #1585). */
+export function emptyProjectNodeKeys(
+  queryClient: QueryClient,
+  projectId?: string | null,
+): (readonly unknown[])[] {
+  const keys: (readonly unknown[])[] = [];
+  const prefix = projectId
+    ? [...chatKeys.conversations(), 'project-node', projectId]
+    : [...chatKeys.conversations(), 'project-node'];
+  for (const query of queryClient.getQueryCache().findAll({ queryKey: prefix })) {
+    const data = query.state.data as { conversation?: ConversationListItem | null } | undefined;
+    if (data && data.conversation === null) {
+      keys.push(query.queryKey);
+    }
+  }
+  return keys;
+}
+
+/** Собирает `spaceId` пространств проектов для инвалидации по событию беседы (#1585). */
+export function targetProjectSpaces(
+  queryClient: QueryClient,
+  opts: {
+    conversationId?: string | null;
+    fallbackActive?: boolean;
+    includeCachedSpaces?: boolean;
+    allowUnknownNoProject?: boolean;
+  },
+): string[] {
+  if (opts.includeCachedSpaces) {
+    return cachedProjectSpaceIds(queryClient);
+  }
+  const ids = new Set<string>();
+  if (opts.conversationId) {
+    const cached = cachedConversation(queryClient, opts.conversationId);
+    for (const id of affectedProjectSpaceIds(
+      queryClient,
+      opts.conversationId,
+      cached,
+      opts.allowUnknownNoProject ?? true,
+    )) {
+      ids.add(id);
+    }
+    if (!cached && opts.fallbackActive) {
+      for (const id of activeProjectSpaceIds(queryClient)) ids.add(id);
+    }
+  } else if (opts.fallbackActive) {
+    for (const id of activeProjectSpaceIds(queryClient)) ids.add(id);
+  }
+  return [...ids];
 }

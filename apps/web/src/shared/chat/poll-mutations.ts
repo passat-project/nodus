@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 
 import { api, apiBlob, ApiError } from '../api-client.js';
 import { chatKeys } from './chat-keys.js';
+import { invalidateChatConversationMutation } from './conversation-list-invalidation.js';
 import { mapMessage, restoreSnapshot, snapshotMessages } from './message-cache.js';
 
 /** Ключ кэша «кто голосовал» — один для аватаров карточки и окна (#1121). */
@@ -216,6 +217,7 @@ export function usePollWithdraw(conversationId: string) {
     },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: chatKeys.messages(conversationId) });
+      invalidateChatConversationMutation(qc, conversationId);
     },
   });
 }
@@ -234,6 +236,8 @@ export function usePollEdit(conversationId: string) {
     },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: chatKeys.messages(conversationId) });
+      void qc.invalidateQueries({ queryKey: chatKeys.pins(conversationId) });
+      invalidateChatConversationMutation(qc, conversationId);
     },
   });
 }

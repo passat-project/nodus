@@ -14,6 +14,15 @@ describe('maskTokenPath (#101)', () => {
     );
   });
 
+  it('не маскирует статический маршрут /password-resets/request, но маскирует токены вида request123 (#1486)', () => {
+    expect(maskTokenPath('/api/v1/password-resets/request')).toBe(
+      '/api/v1/password-resets/request',
+    );
+    expect(maskTokenPath('/api/v1/password-resets/request123')).toBe(
+      '/api/v1/password-resets/[redacted]',
+    );
+  });
+
   it('не трогает обычные пути и SPA-страницы', () => {
     expect(maskTokenPath('/api/v1/directory/invitations')).toBe('/api/v1/directory/invitations');
     expect(maskTokenPath('/api/v1/directory/users/abc/password-reset')).toBe(
