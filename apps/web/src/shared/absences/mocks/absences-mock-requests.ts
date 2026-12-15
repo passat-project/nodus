@@ -183,7 +183,7 @@ export function mockAbsenceRequests(
     if (query.status !== 'all' && record.status !== query.status) continue;
 
     const classified = classifyAbsenceUrgency(record, mockAbsenceSettings, today);
-    const currentTier = computeEmployeeSeenTier(record, mockAbsenceSettings, today, now);
+    const currentTier = computeEmployeeSeenTier(record, mockAbsenceSettings, today);
     const unread =
       query.tab === 'mine' && currentTier !== null && record.employeeSeenTier !== currentTier;
 

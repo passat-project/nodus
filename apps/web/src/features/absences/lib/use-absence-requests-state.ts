@@ -6,7 +6,7 @@ import {
   type AbsenceRequestsRange,
   type AbsenceRequestsStatusFilter,
   type AbsenceRequestsTab,
-  type AbsenceType,
+  type PlannableAbsenceType,
   type VacationAdjust,
 } from '@nodus/contracts';
 import { toast } from 'sonner';
@@ -61,7 +61,7 @@ export function useAbsenceRequestsState({
   );
   const [search, setSearch] = useState('');
   const [departmentId, setDepartmentId] = useState<string | null>(null);
-  const [type, setType] = useState<AbsenceType | null>(null);
+  const [type, setType] = useState<PlannableAbsenceType | null>(null);
   const [rejectDraft, setRejectDraft] = useState<RejectDraft | null>(null);
   const [sickApproveDraft, setSickApproveDraft] = useState<SickApproveDraft | null>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);

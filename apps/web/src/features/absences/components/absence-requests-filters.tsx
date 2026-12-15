@@ -6,7 +6,7 @@ import {
   type AbsenceRequestsRange,
   type AbsenceRequestsStatusFilter,
   type AbsenceRequestsTab,
-  type AbsenceType,
+  type PlannableAbsenceType,
 } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import {
@@ -68,8 +68,8 @@ export interface AbsenceRequestsFiltersProps {
   departmentId: string | null;
   onDepartmentChange: (departmentId: string | null) => void;
   /** Фильтр причины отсутствия (`null` = все; только `inbox`). */
-  type: AbsenceType | null;
-  onTypeChange: (type: AbsenceType | null) => void;
+  type: PlannableAbsenceType | null;
+  onTypeChange: (type: PlannableAbsenceType | null) => void;
   /** Справочник подразделений компании. */
   departments: readonly DepartmentOption[];
 }
@@ -211,7 +211,7 @@ export function AbsenceRequestsFilters({
           <Select
             value={type ?? ALL_VALUE}
             onValueChange={(next) =>
-              onTypeChange(next === ALL_VALUE ? null : (next as AbsenceType))
+              onTypeChange(next === ALL_VALUE ? null : (next as PlannableAbsenceType))
             }
           >
             <SelectTrigger className="h-8 w-40 text-xs" aria-label={ui.absences.fieldType}>
