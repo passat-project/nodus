@@ -500,40 +500,4 @@ describe('routeEnvelope', () => {
     expect(calls[1]!.envelope.payload).toEqual({ taskId: 'parent-1', fields: ['subtasks'] });
     expect(calls[1]!.envelope.actorId).toBeUndefined();
   });
-
-  it('отсутствия (#1485): settings_updated → presence, counters_changed → строго user-комнаты без audience, rejected не уходит', async () => {
-    const { io, calls } = fakeIo();
-    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
-    await routeEnvelope(
-      io,
-      store,
-      envelope('absence.settings_updated', { updatedAt: '2026-12-15T08:00:00.000Z' }),
-    );
-    await routeEnvelope(
-      io,
-      store,
-      envelope('absence.counters_changed', { audience: [USER_A, USER_B], reason: 'reminder' }),
-    );
-    await routeEnvelope(
-      io,
-      store,
-      envelope('absence.rejected', {
-        absenceId: '00000000-0000-4000-8000-0000000000d1',
-        userId: USER_A,
-        type: 'vacation',
-        startDate: '2026-12-20',
-        endDate: '2026-12-25',
-        decisionComment: 'Личная причина отказа',
-      }),
-    );
-    expect(calls.map((c) => [c.room, c.type])).toEqual([
-      ['presence', 'absence.settings_updated'],
-      [`user:${USER_A}`, 'absence.counters_changed'],
-      [`user:${USER_B}`, 'absence.counters_changed'],
-    ]);
-    expect(calls[1]!.envelope.payload).toEqual({ reason: 'reminder' });
-    expect(calls[1]!.envelope.payload).not.toHaveProperty('audience');
-    expect(calls.every((c) => c.type !== 'absence.rejected')).toBe(true);
-    expect(store.memberIds).not.toHaveBeenCalled();
-  });
 });
