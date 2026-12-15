@@ -60,15 +60,21 @@ describe('letters.list / letters.get: реестр и карточка (#892)', 
     );
     expect(
       lettersListTool.project!({ items: [{ id: LETTER_ID }], nextCursor: 'c' }, {}).text,
-    ).toContain('есть следующая страница (cursor)');
+    ).toContain('… есть следующая страница; cursor: c');
   });
 
-  it('запрос реестра передаёт box и только заданные фильтры', () => {
+  it('запрос реестра передаёт box, cursor и только заданные фильтры', () => {
     expect(
-      lettersListTool.build!({ box: 'new', search: 'смета', counterpartyId: LETTER_ID, limit: 10 }),
+      lettersListTool.build!({
+        box: 'new',
+        search: 'смета',
+        counterpartyId: LETTER_ID,
+        cursor: 'c2',
+        limit: 10,
+      }),
     ).toEqual({
       path: '/letters',
-      query: { box: 'new', limit: '10', search: 'смета', counterpartyId: LETTER_ID },
+      query: { box: 'new', limit: '10', search: 'смета', counterpartyId: LETTER_ID, cursor: 'c2' },
     });
     expect(lettersListTool.build!({ box: 'outgoing', limit: 20 })).toEqual({
       path: '/letters',

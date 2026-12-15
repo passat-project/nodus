@@ -18,7 +18,6 @@ import {
   dateTime,
   entityLink,
   finalize,
-  hasMore,
   isOverdue,
   listBlock,
   nameOf,
@@ -270,6 +269,8 @@ export const tasksStagesTool = defineTool({
 
 const historyInput = z.object({
   id: z.uuid(),
+  /** Токен следующей страницы из предыдущего ответа («… есть следующая страница; cursor: …»). */
+  cursor: z.string().trim().min(1).max(512).optional(),
   limit: z.number().int().min(1).max(30).default(20),
 });
 
@@ -286,7 +287,13 @@ export const tasksHistoryTool = defineTool({
   hot: false,
   input: historyInput,
   api: { method: 'GET', path: '/tasks/:id/history' },
-  build: (input) => ({ path: `/tasks/${input.id}/history`, query: { limit: String(input.limit) } }),
+  build: (input) => ({
+    path: `/tasks/${input.id}/history`,
+    query: {
+      limit: String(input.limit),
+      ...(input.cursor ? { cursor: input.cursor } : {}),
+    },
+  }),
   project: (data: Paginated<TaskHistoryItem>) => {
     const rows = pageItems<TaskHistoryItem>(data).map((raw) => {
       const entry = asTyped<TaskHistoryItem>(raw);
@@ -304,12 +311,13 @@ export const tasksHistoryTool = defineTool({
         'изменение';
       return `${when} — ${who}: ${clip(text, 200)}`;
     });
+    const cursor = nextCursor(data);
     return {
       text: finalize(
         listBlock(
           'История задачи',
           rows.filter((row): row is string => row !== null),
-          { maxRows: 30, more: hasMore(data) },
+          { maxRows: 30, more: Boolean(cursor), cursor },
         ),
       ),
     };

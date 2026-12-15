@@ -42,6 +42,44 @@ function toSafeRecord(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : {};
 }
 
+/** Нормализует и валидирует входные аргументы целевого инструмента с подсказкой схемы при ошибке. */
+function validateDispatchedToolInput(
+  targetTool: AssistantToolDefinition,
+  rawInput: unknown,
+): DispatchedToolCall {
+  const normalized = normalizeCallToolArgs(rawInput, targetTool);
+  if (!normalized.ok) {
+    const schemaJson = JSON.stringify(compactToolJsonSchema(targetTool));
+    return {
+      kind: 'error',
+      targetToolId: targetTool.id,
+      errorCode: 'VALIDATION_FAILED',
+      message: `${normalized.message}. Схема arguments для ${targetTool.id}: ${schemaJson}`,
+      rawInput: toSafeRecord(rawInput),
+    };
+  }
+
+  const validated = targetTool.input.safeParse(normalized.args);
+  if (!validated.success) {
+    const details = validated.error.issues
+      .slice(0, MAX_VALIDATION_ISSUES)
+      .map((issue) => `${issue.path.join('.') || 'arguments'}: ${issue.message}`)
+      .join('; ');
+    const schemaJson = JSON.stringify(compactToolJsonSchema(targetTool));
+    return {
+      kind: 'error',
+      targetToolId: targetTool.id,
+      errorCode: 'VALIDATION_FAILED',
+      message: `Некорректные аргументы для ${targetTool.id}: ${details}. Схема: ${schemaJson}`,
+      rawInput: normalized.args,
+    };
+  }
+
+  return targetTool.kind === 'write'
+    ? { kind: 'write', targetToolId: targetTool.id, tool: targetTool, input: validated.data }
+    : { kind: 'read', targetToolId: targetTool.id, tool: targetTool, input: validated.data };
+}
+
 /**
  * Маршрутизирует вызов инструмента моделью через фиксированный `tools[]` и универсальный `tools.call` (#1386):
  * - при вызове `tools.call({ toolId, arguments })` разворачивает обёртку в целевой инструмент из
@@ -49,7 +87,8 @@ function toSafeRecord(value: unknown): Record<string, unknown> {
  *   нормализует строковые аргументы по JSON Schema и валидирует zod-схемой (при промахе возвращает
  *   компактную схему аргументов, чтобы модель исправилась за один шаг);
  * - при прямом вызове разрешает базовый набор `fixedIds` и уже найденные в прогоне `discoveredIds`
- *   (устойчивость к моделям вроде DeepSeek, которые могут вызвать найденный инструмент напрямую).
+ *   (устойчивость к моделям вроде DeepSeek, которые могут вызвать найденный инструмент напрямую),
+ *   применяя ту же нормализацию и валидацию со схемой (#1562).
  */
 export function dispatchModelToolCall(
   call: LlmToolCall,
@@ -103,37 +142,7 @@ export function dispatchModelToolCall(
       };
     }
 
-    const normalized = normalizeCallToolArgs(rawArgs.arguments, targetTool);
-    if (!normalized.ok) {
-      const schemaJson = JSON.stringify(compactToolJsonSchema(targetTool));
-      return {
-        kind: 'error',
-        targetToolId: targetTool.id,
-        errorCode: 'VALIDATION_FAILED',
-        message: `${normalized.message}. Схема arguments для ${targetTool.id}: ${schemaJson}`,
-        rawInput: toSafeRecord(rawArgs.arguments),
-      };
-    }
-
-    const validated = targetTool.input.safeParse(normalized.args);
-    if (!validated.success) {
-      const details = validated.error.issues
-        .slice(0, MAX_VALIDATION_ISSUES)
-        .map((issue) => `${issue.path.join('.') || 'arguments'}: ${issue.message}`)
-        .join('; ');
-      const schemaJson = JSON.stringify(compactToolJsonSchema(targetTool));
-      return {
-        kind: 'error',
-        targetToolId: targetTool.id,
-        errorCode: 'VALIDATION_FAILED',
-        message: `Некорректные аргументы для ${targetTool.id}: ${details}. Схема: ${schemaJson}`,
-        rawInput: normalized.args,
-      };
-    }
-
-    return targetTool.kind === 'write'
-      ? { kind: 'write', targetToolId: targetTool.id, tool: targetTool, input: validated.data }
-      : { kind: 'read', targetToolId: targetTool.id, tool: targetTool, input: validated.data };
+    return validateDispatchedToolInput(targetTool, rawArgs.arguments);
   }
 
   const directId = call.function.name;
@@ -146,11 +155,9 @@ export function dispatchModelToolCall(
       errorCode: 'ASSISTANT_TOOL_UNKNOWN',
       message:
         'Такого действия нет в базовом наборе: найди нужный инструмент через tools.search и вызови его через tools.call.',
-      rawInput: rawArgs,
+      rawInput: toSafeRecord(rawArgs),
     };
   }
 
-  return directTool.kind === 'write'
-    ? { kind: 'write', targetToolId: directTool.id, tool: directTool, input: rawArgs }
-    : { kind: 'read', targetToolId: directTool.id, tool: directTool, input: rawArgs };
+  return validateDispatchedToolInput(directTool, rawArgs);
 }

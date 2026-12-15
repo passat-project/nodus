@@ -132,17 +132,17 @@ describe('projects.create_group: портфель', () => {
 });
 
 describe('справочники для аргументов: декларативные проекции', () => {
-  it('types/groups/node-kinds читают массивы и отдают имена', () => {
+  it('types/groups/node-kinds читают массивы и отдают имена и id', () => {
     expect(
       projectsTypesTool.project!([{ id: TYPE, name: 'Договор', archivedAt: null }], {}),
     ).toEqual({
-      text: 'Типы проектов: 1\n1. Тип: Договор',
+      text: `Типы проектов: 1\n1. Тип: Договор · id: ${TYPE}`,
     });
     expect(projectsGroupsTool.project!([{ id: GROUP, name: 'Жилые объекты' }], {})).toEqual({
-      text: 'Портфели: 1\n1. Портфель: Жилые объекты',
+      text: `Портфели: 1\n1. Портфель: Жилые объекты · id: ${GROUP}`,
     });
     expect(projectsNodeKindsTool.project!([{ id: TYPE, name: 'Раздел' }], {})).toEqual({
-      text: 'Виды папок: 1\n1. Вид: Раздел',
+      text: `Виды папок: 1\n1. Вид: Раздел · id: ${TYPE}`,
     });
   });
 
