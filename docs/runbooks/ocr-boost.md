@@ -15,10 +15,10 @@
 | Режим | `OCR_WORKERS` | `OCR_CONCURRENCY` | `OCR_OMP_THREADS` | `NODUS_OCR_CPU_LIMIT` | `NODUS_OCR_MEM_LIMIT` | Когда использовать |
 | --- | :---: | :---: | :---: | :---: | :---: | --- |
 | **Штатный (дефолт)** | `1` | `1` | `4` | `4.0` | `4g` | Повседневная работа офиса |
-| **Разгон ×2** | `2` | `2` | `4` | `8.0` | `6g` | Умеренный бэкфилл днём при активных пользователях |
-| **Разгон ×3** | `3` | `3` | `4` | `12.0` | `8g` | Массовая миграция / ночной прогон на сервере с 20+ потоками и ≥ 30 ГБ RAM |
+| **Разгон ×2 (рекомендуемый)** | `2` | `2` | `4` | `8.0` | `6g` | Оптимальный режим массовой миграции и бэкфилла (~2.5× ускорение на P-ядрах) |
+| **Разгон ×3 (только 12+ P-потоков)** | `3` | `3` | `4` | `12.0` | `10g` | Серверы с ≥ 12 свободными P-потоками и ≥ 10 ГБ свободной RAM |
 
-> **Почему `OCR_OMP_THREADS` остаётся `4`:** этап распознавания `Rec` в RapidOCR/ONNX не масштабируется выше ~4 потоков на один процесс. Ускорение дают именно независимые воркеры (`OCR_WORKERS`), каждый со своим `asyncio.Semaphore(1)` и 4 потоками.
+> **Почему `OCR_OMP_THREADS=4` и `OMP_WAIT_POLICY=PASSIVE`:** этап распознавания `Rec` в RapidOCR/ONNX не масштабируется выше ~4 потоков на один процесс, а без `OMP_WAIT_POLICY=PASSIVE` (вшит в образ `#1499`) потоки OpenMP тратят cgroup CPU-квоту на busy-spin. На гибридных CPU вроде `i5-13600K` (6 P-ядер / 12 P-потоков) самым стабильным и быстрым профилем является **×2** (`OCR_WORKERS=2`).
 
 ## Шаги (включение разгона)
 
@@ -30,13 +30,13 @@ cd /srv/nodus
 free -h && nproc && uptime
 ```
 
-2. В `/srv/nodus/.env` задайте (или обновите) 4 переменные под выбранный профиль (пример для **×3**):
+2. В `/srv/nodus/.env` задайте (или обновите) 4 переменные под выбранный профиль (рекомендуемый пример для **×2**):
 
 ```env
-OCR_WORKERS=3
-OCR_CONCURRENCY=3
-NODUS_OCR_CPU_LIMIT=12.0
-NODUS_OCR_MEM_LIMIT=8g
+OCR_WORKERS=2
+OCR_CONCURRENCY=2
+NODUS_OCR_CPU_LIMIT=8.0
+NODUS_OCR_MEM_LIMIT=6g
 ```
 
 3. Пересоздайте **только** `ocr` и `api` (очередь BullMQ в `nodus_redis` не затрагивается; `-p nodus --project-directory /srv/nodus` и версионированный путь `kit/v${VER}/` обязательны по ADR-0036):
@@ -44,7 +44,7 @@ NODUS_OCR_MEM_LIMIT=8g
 ```bash
 VER=$(grep '^NODUS_VERSION=' /srv/nodus/.env | cut -d= -f2)
 docker compose -p nodus --project-directory /srv/nodus --env-file /srv/nodus/.env \
-  -f "kit/v${VER}/docker-compose.yml" -f "kit/v${VER}/compose.prod.yaml" \
+  -f "/srv/nodus/kit/v${VER}/docker-compose.yml" -f "/srv/nodus/kit/v${VER}/compose.prod.yaml" \
   up -d --no-deps ocr api
 ```
 
@@ -69,7 +69,7 @@ docker logs --tail 30 nodus_ocr 2>&1 | grep "Запуск nodus_ocr"
 docker stats --no-stream nodus_ocr nodus_api
 ```
 
-При `OCR_WORKERS=3` и активной очереди `nodus_ocr` должен стабильно выходить на ~`800–1150%` CPU при умеренном потреблении памяти (`< 8g`).
+При `OCR_WORKERS=2` и активной очереди `nodus_ocr` должен стабильно выходить на ~`600–780%` CPU при потреблении памяти `< 6g` (для `OCR_WORKERS=3` — до ~`1150%` CPU и `< 10g`).
 
 ## Откат (возврат к штатному режиму после разбора очереди)
 
@@ -87,7 +87,7 @@ NODUS_OCR_MEM_LIMIT=4g
 ```bash
 VER=$(grep '^NODUS_VERSION=' /srv/nodus/.env | cut -d= -f2)
 docker compose -p nodus --project-directory /srv/nodus --env-file /srv/nodus/.env \
-  -f "kit/v${VER}/docker-compose.yml" -f "kit/v${VER}/compose.prod.yaml" \
+  -f "/srv/nodus/kit/v${VER}/docker-compose.yml" -f "/srv/nodus/kit/v${VER}/compose.prod.yaml" \
   up -d --no-deps ocr api
 ```
 

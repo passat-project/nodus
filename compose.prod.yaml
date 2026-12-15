@@ -155,7 +155,7 @@ services:
       resources:
         limits:
           # Дефолт 4.0 CPU / 4g RAM под OCR_WORKERS=1 (#1275). При временном разгоне (#1499):
-          # закладывать ≥ 4.0 CPU и ≥ 2.5–3 ГБ RAM на воркер (2 → 8.0/6g, 3 → 12.0/8g).
+          # закладывать ≥ 4.0 CPU и ≥ 2.5–3 ГБ RAM на воркер (рекомендуемый ×2 → 8.0/6g; ×3 → 12.0/10g).
           cpus: '${NODUS_OCR_CPU_LIMIT:-4.0}'
           memory: ${NODUS_OCR_MEM_LIMIT:-4g}
 
