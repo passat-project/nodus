@@ -13,7 +13,11 @@ import {
 } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { openCardViaBridge, openKbPageViaBridge } from '../../../shared/lib/card-bridge.js';
+import {
+  openCardViaBridge,
+  openKbPageViaBridge,
+  openKbSpaceViaBridge,
+} from '../../../shared/lib/card-bridge.js';
 import { remarkNodusRichText } from '../../../shared/rich-text/remark-nodus-rich-text.js';
 import { NODUS_RICH_TEXT_SANITIZE_SCHEMA } from '../../../shared/rich-text/rich-text-view.js';
 import '../../../shared/rich-text/rich-text.css';
@@ -21,6 +25,7 @@ import {
   extractMarkdownNodeText as extractText,
   KB_CALLOUT_STYLES as CALLOUT_STYLES,
   KbCodeBlock,
+  resolveKbMarkdownLink,
   stripKbCalloutMarker as stripCalloutMarker,
 } from './kb-markdown-helpers.js';
 import { useKbHashScroll } from './use-kb-hash-scroll.js';
@@ -38,6 +43,8 @@ interface KbMarkdownViewProps {
  * - Отображает только подтверждённые `nodus-file://<uuid>` из `attachments[]`; внешние картинки блокируются.
  * - Строит детерминированные `id` у H1–H3 через `slugifyKbText` (совпадают с `extractMarkdownToc`).
  * - Поддерживает выноски GitHub Alerts (`> [!NOTE|TIP|IMPORTANT|WARNING]`) и копирование кода.
+ * - Нормализует легаси-ссылки `/kb/pages|spaces/<uuid>` к канону `/company/kb/...` (#1543):
+ *   без этого они уходили в `target=_blank` и открывали корневой 404 вне вкладок десктопа.
  */
 export const KbMarkdownView = memo(function KbMarkdownView({
   markdown,
@@ -245,37 +252,35 @@ export const KbMarkdownView = memo(function KbMarkdownView({
           },
           a: ({ href, children }) => {
             if (!href) return <span>{children}</span>;
-            const kbPageMatch =
-              /^\/company\/kb\/pages\/([0-9a-f-]{36})(?:#([a-z0-9]+(?:-[a-z0-9]+)*))?$/i.exec(href);
-            const isCardLink =
-              /^\?cards=(task|letter|project|employee|messenger):[0-9a-f-]{36}$/i.test(href);
-            const isAnchor = href.startsWith('#');
-            const isInternal = Boolean(kbPageMatch) || isCardLink || isAnchor;
+            const { normalizedHref, kbPage, kbSpaceId, cardRef, isInternal } =
+              resolveKbMarkdownLink(href);
             return (
               <a
-                href={href}
+                href={normalizedHref}
                 target={isInternal ? undefined : '_blank'}
                 rel={isInternal ? undefined : 'noopener noreferrer'}
                 className="text-info underline underline-offset-2 hover:opacity-85"
                 onClick={(event) => {
-                  if (kbPageMatch) {
-                    const targetPageId = kbPageMatch[1]!;
-                    const targetSlug = kbPageMatch[2]?.toLowerCase();
-                    if (targetSlug) {
-                      event.preventDefault();
-                      openKbPageViaBridge(targetPageId, targetSlug);
-                      return;
-                    }
-                    if (onNavigatePage) {
-                      event.preventDefault();
-                      onNavigatePage(targetPageId);
-                      return;
-                    }
-                  }
-                  if (isCardLink) {
+                  const newTabIntent = event.ctrlKey || event.metaKey || event.shiftKey;
+                  if (kbPage && !newTabIntent) {
                     event.preventDefault();
-                    const [kind, id] = href.replace('?cards=', '').split(':');
-                    if (kind && id) openCardViaBridge({ kind: kind as 'task', id });
+                    if (kbPage.headingSlug) {
+                      openKbPageViaBridge(kbPage.pageId, kbPage.headingSlug);
+                    } else if (onNavigatePage) {
+                      onNavigatePage(kbPage.pageId);
+                    } else {
+                      openKbPageViaBridge(kbPage.pageId);
+                    }
+                    return;
+                  }
+                  if (kbSpaceId && !newTabIntent) {
+                    event.preventDefault();
+                    openKbSpaceViaBridge(kbSpaceId);
+                    return;
+                  }
+                  if (cardRef) {
+                    event.preventDefault();
+                    openCardViaBridge(cardRef);
                   }
                 }}
               >

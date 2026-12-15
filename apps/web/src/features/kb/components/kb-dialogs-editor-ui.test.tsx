@@ -22,6 +22,8 @@ import { KbSpaceDialog } from './kb-space-dialog.js';
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   openCardViaBridge: vi.fn(),
+  openKbPageViaBridge: vi.fn(),
+  openKbSpaceViaBridge: vi.fn(),
 }));
 
 vi.mock('@tanstack/react-router', () => ({
@@ -29,6 +31,8 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 vi.mock('../../../shared/lib/card-bridge.js', () => ({
   openCardViaBridge: mocks.openCardViaBridge,
+  openKbPageViaBridge: mocks.openKbPageViaBridge,
+  openKbSpaceViaBridge: mocks.openKbSpaceViaBridge,
 }));
 vi.mock('../../../shared/api/roles.js', () => ({
   useRoles: () => ({ data: [{ id: '00000000-0000-4000-8000-00000000d001', name: 'Инженер' }] }),
@@ -67,6 +71,8 @@ describe('Диалог БЗ, вкладка проекта, тулбар/слэ�
     resetMockKbStore();
     mocks.navigate.mockReset();
     mocks.openCardViaBridge.mockReset();
+    mocks.openKbPageViaBridge.mockReset();
+    mocks.openKbSpaceViaBridge.mockReset();
   });
   afterAll(() => server.close());
 
@@ -261,6 +267,12 @@ describe('Диалог БЗ, вкладка проекта, тулбар/слэ�
     const md = [
       '[Другая статья](/company/kb/pages/00000000-0000-4000-8000-00000000b103)',
       '',
+      '[Легаси-статья](/kb/pages/00000000-0000-4000-8000-00000000b104)',
+      '',
+      '[Легаси-якорь](/kb/pages/00000000-0000-4000-8000-00000000b105#podrazdel)',
+      '',
+      '[Легаси-пространство](/kb/spaces/00000000-0000-4000-8000-00000000c001)',
+      '',
       '[Задача](?cards=task:00000000-0000-4000-8000-00000000a001)',
       '',
       '```ts',
@@ -270,11 +282,42 @@ describe('Диалог БЗ, вкладка проекта, тулбар/слэ�
     render(<KbMarkdownView markdown={md} onNavigatePage={onNavigatePage} />);
     fireEvent.click(screen.getByText('Другая статья'));
     expect(onNavigatePage).toHaveBeenCalledWith('00000000-0000-4000-8000-00000000b103');
+    // Легаси-ссылка без /company (#1543): не уходит в target=_blank, href
+    // нормализован к каноническому маршруту, клик остаётся в БЗ.
+    const legacy = screen.getByText('Легаси-статья').closest('a');
+    expect(legacy?.getAttribute('href')).toBe(
+      '/company/kb/pages/00000000-0000-4000-8000-00000000b104',
+    );
+    expect(legacy?.getAttribute('target')).toBeNull();
+    fireEvent.click(screen.getByText('Легаси-статья'));
+    expect(onNavigatePage).toHaveBeenCalledWith('00000000-0000-4000-8000-00000000b104');
+    // Легаси-ссылка с якорем — через мост с slug'ом.
+    fireEvent.click(screen.getByText('Легаси-якорь'));
+    expect(mocks.openKbPageViaBridge).toHaveBeenCalledWith(
+      '00000000-0000-4000-8000-00000000b105',
+      'podrazdel',
+    );
+    // Легаси-ссылка на пространство — внутренняя, нормализована (не _blank) и открывается через SPA-мост.
+    const legacySpace = screen.getByText('Легаси-пространство').closest('a');
+    expect(legacySpace?.getAttribute('href')).toBe(
+      '/company/kb/spaces/00000000-0000-4000-8000-00000000c001',
+    );
+    expect(legacySpace?.getAttribute('target')).toBeNull();
+    fireEvent.click(screen.getByText('Легаси-пространство'));
+    expect(mocks.openKbSpaceViaBridge).toHaveBeenCalledWith('00000000-0000-4000-8000-00000000c001');
     fireEvent.click(screen.getByText('Задача'));
     expect(mocks.openCardViaBridge).toHaveBeenCalledWith({
       kind: 'task',
       id: '00000000-0000-4000-8000-00000000a001',
     });
     fireEvent.click(screen.getByLabelText(ui.assistant.markdownCopy));
+
+    // Без прокинутого onNavigatePage клик по статье идёт через мост openKbPageViaBridge (#1543).
+    cleanup();
+    render(
+      <KbMarkdownView markdown="[Статья без колбэка](/kb/pages/00000000-0000-4000-8000-00000000b109)" />,
+    );
+    fireEvent.click(screen.getByText('Статья без колбэка'));
+    expect(mocks.openKbPageViaBridge).toHaveBeenCalledWith('00000000-0000-4000-8000-00000000b109');
   });
 });

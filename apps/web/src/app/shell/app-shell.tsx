@@ -11,6 +11,7 @@ import { SearchCommand } from '../../features/search/components/search-command.j
 import {
   registerCardBridge,
   registerKbPageBridge,
+  registerKbSpaceBridge,
   registerReplaceTopMessenger,
 } from '../../shared/lib/card-bridge.js';
 import { SurfaceVisibilityProvider } from '../../shared/lib/surface-visibility.js';
@@ -211,6 +212,18 @@ export function AppShell() {
           to: '/company/kb/pages/$pageId',
           params: { pageId },
           ...(headingSlug ? { hash: headingSlug } : {}),
+        });
+      }),
+    [navigate],
+  );
+
+  // Мост shared→SPA-навигация на пространство БЗ (#1543): клик в браузере не перезагружает страницу.
+  useEffect(
+    () =>
+      registerKbSpaceBridge((spaceId) => {
+        void navigate({
+          to: '/company/kb/spaces/$spaceId',
+          params: { spaceId },
         });
       }),
     [navigate],
