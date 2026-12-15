@@ -3,6 +3,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { tasksKeys } from '../api/tasks-keys.js';
+import { chatKeys } from '../chat/chat-keys.js';
 
 /**
  * Reconnect (#1049): за обрыв таймер могли поставить на паузу или
@@ -14,6 +15,7 @@ import { tasksKeys } from '../api/tasks-keys.js';
 type Handler = (arg?: unknown) => void;
 const handlers = new Map<string, Handler>();
 const fakeSocket = {
+  connected: false,
   on: vi.fn((event: string, fn: Handler) => handlers.set(event, fn)),
   connect: vi.fn(),
   disconnect: vi.fn(),
@@ -26,7 +28,8 @@ vi.mock('../auth-store.js', () => ({
   useAuthStore: { getState: () => ({ status: 'authenticated', accessToken: 't' }) },
 }));
 
-const { connectChatSocket, disconnectChatSocket } = await import('./socket-client.js');
+const { connectChatSocket, disconnectChatSocket, joinConversation } =
+  await import('./socket-client.js');
 
 describe('socket-client: reconnect инвалидирует таймер (#1049)', () => {
   let client: QueryClient;
@@ -60,5 +63,23 @@ describe('socket-client: reconnect инвалидирует таймер (#1049)
       (call: unknown[]) => (call[0] as { queryKey: unknown }).queryKey,
     );
     expect(keys).toContainEqual(tasksKeys.timer());
+  });
+
+  it('событие window online перечитывает открытую беседу и переподключает сокет (догон после офлайна)', () => {
+    joinConversation('conv-1');
+    fakeSocket.connected = false;
+    window.dispatchEvent(new Event('online'));
+    expect(fakeSocket.connect).toHaveBeenCalledTimes(1);
+    const keys = invalidate.mock.calls.map(
+      (call: unknown[]) => (call[0] as { queryKey: unknown }).queryKey,
+    );
+    expect(keys).toContainEqual(chatKeys.messages('conv-1'));
+    expect(keys).toContainEqual(chatKeys.threadStates('conv-1'));
+
+    // После disconnect слушатель снимается (без утечек).
+    disconnectChatSocket();
+    invalidate.mockClear();
+    window.dispatchEvent(new Event('online'));
+    expect(invalidate).not.toHaveBeenCalled();
   });
 });
