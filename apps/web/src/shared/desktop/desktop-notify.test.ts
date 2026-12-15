@@ -48,7 +48,7 @@ describe('notifyDesktopMessage', () => {
     const client = queryClientWith({}, {}, { type: 'group', title: 'Проект Альфа' });
     notifyDesktopMessage(messagePayload(), client);
     expect(window.nodusDesktop?.showPopup).toHaveBeenCalledWith(
-      expect.objectContaining({ title: 'Проект Альфа', preview: 'Иван Петрович: Доброе утро' }),
+      expect.objectContaining({ title: 'Проект Альфа', preview: 'Смирнов Иван: Доброе утро' }),
     );
   });
 
@@ -57,7 +57,7 @@ describe('notifyDesktopMessage', () => {
     notifyDesktopMessage(messagePayload(), queryClientWith({}));
     expect(window.nodusDesktop?.showPopup).toHaveBeenCalledWith(
       expect.objectContaining({
-        title: 'Иван Петрович',
+        title: 'Смирнов Иван',
         preview: 'Доброе утро',
         messageSeq: 1,
         urgent: false,

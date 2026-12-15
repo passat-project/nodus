@@ -47,7 +47,7 @@ export function messagePayload(overrides: Record<string, unknown> = {}) {
       conversationId: CONV,
       seq: 1,
       clientMessageId: 'cli-1',
-      author: { id: OTHER, displayName: 'Иван Петрович Смирнов', avatarUrl: null },
+      author: { id: OTHER, displayName: 'Смирнов Иван Петрович', avatarUrl: null },
       text: 'Доброе утро',
       replyToId: null,
       reply: null,
