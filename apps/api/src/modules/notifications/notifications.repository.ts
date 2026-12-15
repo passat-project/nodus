@@ -46,9 +46,9 @@ export type NotificationInsert = Omit<
 /** Превью строки ленты: обрезаем текст сообщения на границе слова. */
 export const PREVIEW_MAX = 160;
 
-/** Дефолты DND, пока у пользователя нет строки настроек (зеркало DEFAULT колонок). */
+/** Дефолты DND, пока у пользователя нет строки настроек (зеркало DEFAULT колонок, #1578). */
 const DEFAULT_SETTINGS: NotificationSettings = {
-  dndEnabled: false,
+  dndEnabled: true,
   dndStart: '22:00',
   dndEnd: '08:00',
 };

@@ -28,7 +28,7 @@ export function NotificationDndPopover() {
   const [sheetOpen, setSheetOpen] = useState(false);
   const { data } = useNotificationSettings();
   const update = useUpdateNotificationSettings();
-  const enabled = data?.dndEnabled ?? false;
+  const enabled = data?.dndEnabled ?? true;
   const start = data?.dndStart ?? '22:00';
   const end = data?.dndEnd ?? '08:00';
 

@@ -67,7 +67,7 @@ describe('NotificationsBellButton и NotificationsCenterDialog (#1199)', () => {
       const path = String(url);
       if (path.includes('/notifications/summary')) return summary;
       if (path.includes('/notifications/settings')) {
-        return { dndEnabled: false, dndStart: '22:00', dndEnd: '08:00' };
+        return { dndEnabled: true, dndStart: '22:00', dndEnd: '08:00' };
       }
       if (path.includes('filter=attention')) {
         return { items: [item], nextCursor: '9', lastSeq: 10 } satisfies NotificationPage;
@@ -104,7 +104,7 @@ describe('NotificationsBellButton и NotificationsCenterDialog (#1199)', () => {
         return { attention: 1, urgent: 0, high: 1, medium: 0, low: 0 };
       }
       if (path.includes('/notifications/settings')) {
-        return { dndEnabled: false, dndStart: '22:00', dndEnd: '08:00' };
+        return { dndEnabled: true, dndStart: '22:00', dndEnd: '08:00' };
       }
       if (path.includes('filter=attention')) {
         return { items: [item], nextCursor: null, lastSeq: 10 } satisfies NotificationPage;
@@ -140,7 +140,7 @@ describe('NotificationsBellButton и NotificationsCenterDialog (#1199)', () => {
         return { attention: 1, urgent: 1, high: 0, medium: 0, low: 0 };
       }
       if (path.includes('/notifications/settings')) {
-        return { dndEnabled: false, dndStart: '22:00', dndEnd: '08:00' };
+        return { dndEnabled: true, dndStart: '22:00', dndEnd: '08:00' };
       }
       if (path.endsWith('/read')) {
         return { ...urgent, readAt: BASE_TIME };
@@ -176,7 +176,7 @@ describe('NotificationsBellButton и NotificationsCenterDialog (#1199)', () => {
         return { attention: 0, urgent: 0, high: 0, medium: 0, low: 0 };
       }
       if (path.includes('/notifications/settings')) {
-        return { dndEnabled: false, dndStart: '22:00', dndEnd: '08:00' };
+        return { dndEnabled: true, dndStart: '22:00', dndEnd: '08:00' };
       }
       if (path.includes('filter=all')) {
         return { items: [readItem], nextCursor: null, lastSeq: 10 } satisfies NotificationPage;
@@ -212,7 +212,7 @@ describe('NotificationsBellButton и NotificationsCenterDialog (#1199)', () => {
         return { attention: 0, urgent: 0, high: 0, medium: 0, low: 1 };
       }
       if (path.includes('/notifications/settings')) {
-        return { dndEnabled: false, dndStart: '22:00', dndEnd: '08:00' };
+        return { dndEnabled: true, dndStart: '22:00', dndEnd: '08:00' };
       }
       return { items: [], nextCursor: null, lastSeq: 0 } satisfies NotificationPage;
     });
@@ -222,12 +222,13 @@ describe('NotificationsBellButton и NotificationsCenterDialog (#1199)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: ui.notifications.dndTitle }));
     const sw = await screen.findByRole('switch', { name: ui.notifications.dndTitle });
+    await waitFor(() => expect(sw.getAttribute('aria-checked')).toBe('true'));
     fireEvent.click(sw);
 
     await waitFor(() => {
       expect(vi.mocked(api)).toHaveBeenCalledWith('/notifications/settings', {
         method: 'PATCH',
-        body: { dndEnabled: true },
+        body: { dndEnabled: false },
       });
     });
   });
@@ -246,7 +247,7 @@ describe('NotificationsBellButton и NotificationsCenterDialog (#1199)', () => {
         return { attention: 0, urgent: 0, high: 0, medium: 0, low: 60 };
       }
       if (path.includes('/notifications/settings')) {
-        return { dndEnabled: false, dndStart: '22:00', dndEnd: '08:00' };
+        return { dndEnabled: true, dndStart: '22:00', dndEnd: '08:00' };
       }
       if (path.includes('filter=low')) {
         return { items: [lowItem], nextCursor: '40', lastSeq: 100 } satisfies NotificationPage;

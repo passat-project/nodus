@@ -142,6 +142,15 @@ describe('NotificationsService.shouldDeliver: DND (#1142)', () => {
     vi.clearAllMocks();
   });
 
+  it('при отсутствии записи в БД по умолчанию возвращает включённый DND 22:00–08:00 (#1578)', async () => {
+    repo.readSettings.mockResolvedValueOnce(null);
+    await expect(service.settings(USER)).resolves.toEqual({
+      dndEnabled: true,
+      dndStart: '22:00',
+      dndEnd: '08:00',
+    });
+  });
+
   it('срочное пробивает DND без чтения настроек', async () => {
     await expect(service.shouldDeliver(USER, 'urgent')).resolves.toBe(true);
     expect(repo.readSettings).not.toHaveBeenCalled();
@@ -196,20 +205,28 @@ describe('NotificationsService.shouldDeliver: DND (#1142)', () => {
       {} as never,
     );
 
-    const first = await batchSvc.shouldDeliverBatch([
-      { userId: U1, priority: 'low' },
-      { userId: U2, priority: 'high' },
-      { userId: U3, priority: 'urgent' },
-    ]);
+    // Дневное время (15:00 Минск): U2 с дефолтным ночным DND 22:00–08:00 должен получить уведомление.
+    const daytime = new Date('2026-12-01T12:00:00Z');
+    const first = await batchSvc.shouldDeliverBatch(
+      [
+        { userId: U1, priority: 'low' },
+        { userId: U2, priority: 'high' },
+        { userId: U3, priority: 'urgent' },
+      ],
+      daytime,
+    );
     expect(first).toEqual([false, true, true]);
     expect(batchRepo.readSettingsBatch).toHaveBeenCalledTimes(1);
     expect(batchRepo.readSettingsBatch).toHaveBeenCalledWith([U1, U2]);
 
     // Повторный вызов по тем же пользователям — 100% из кэша, 0 запросов в БД.
-    const second = await batchSvc.shouldDeliverBatch([
-      { userId: U1, priority: 'low' },
-      { userId: U2, priority: 'low' },
-    ]);
+    const second = await batchSvc.shouldDeliverBatch(
+      [
+        { userId: U1, priority: 'low' },
+        { userId: U2, priority: 'low' },
+      ],
+      daytime,
+    );
     expect(second).toEqual([false, true]);
     expect(batchRepo.readSettingsBatch).toHaveBeenCalledTimes(1);
   });
@@ -239,10 +256,13 @@ describe('NotificationsService.shouldDeliver: DND (#1142)', () => {
       await batchSvc.updateSettings(HIT_DND, { dndEnabled: true });
       return new Map();
     });
-    const flags = await batchSvc.shouldDeliverBatch([
-      { userId: HIT_DND, priority: 'high' },
-      { userId: MISS_U, priority: 'high' },
-    ]);
+    const flags = await batchSvc.shouldDeliverBatch(
+      [
+        { userId: HIT_DND, priority: 'high' },
+        { userId: MISS_U, priority: 'high' },
+      ],
+      new Date('2026-12-01T12:00:00Z'),
+    );
     // HIT_DND НЕ потерял DND (не скатился в DEFAULT_SETTINGS) даже после очистки записи кэша.
     expect(flags).toEqual([false, true]);
   });

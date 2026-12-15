@@ -153,7 +153,8 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
   actions: { count: 0, latest: null },
   mutedConversations: new Set<string>(),
   snoozedConversations: new Set<string>(),
-  dnd: { enabled: false, start: '22:00', end: '08:00' },
+  // Начальное окно тихих часов до ответа `/notifications/settings` (#1578).
+  dnd: { enabled: true, start: '22:00', end: '08:00' },
 
   push: (snapshot, attempt) => {
     const state = get();

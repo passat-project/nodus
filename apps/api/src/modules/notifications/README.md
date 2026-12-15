@@ -52,7 +52,7 @@ NotificationPriority>` не даст собрать код без строки.
   urgent_text (полный текст важного), read_at, repeats_stopped_at; дедуп
   `(event_id, user_id)`.
 - `notification_deliveries` — журнал доставок (канал ws/repeat/push + попытка).
-- `notification_settings` — DND-расписание per user. Частичный патч —
+- `notification_settings` — DND-расписание per user (по умолчанию включено с `22:00` до `08:00` по часовому поясу компании, #1578). Частичный патч —
   один `INSERT … ON CONFLICT DO UPDATE` с `COALESCE` (поле вне патча
   остаётся из строки/дефолта; параллельные патчи разных полей не теряются).
 - `push_subscriptions` (#1283, ADR-0064) — подписки браузеров/телефонов на Web Push

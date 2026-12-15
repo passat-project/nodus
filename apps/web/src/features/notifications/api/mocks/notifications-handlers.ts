@@ -160,13 +160,13 @@ export const notificationsHandlers = [
   }),
 
   http.get('/api/v1/notifications/settings', () =>
-    HttpResponse.json({ dndEnabled: false, dndStart: '22:00', dndEnd: '08:00' }),
+    HttpResponse.json({ dndEnabled: true, dndStart: '22:00', dndEnd: '08:00' }),
   ),
 
   http.patch('/api/v1/notifications/settings', async ({ request }) => {
     const body = (await request.json()) as Record<string, unknown>;
     return HttpResponse.json({
-      dndEnabled: (body.dndEnabled as boolean) ?? false,
+      dndEnabled: (body.dndEnabled as boolean) ?? true,
       dndStart: (body.dndStart as string) ?? '22:00',
       dndEnd: (body.dndEnd as string) ?? '08:00',
     });
