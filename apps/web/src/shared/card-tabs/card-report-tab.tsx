@@ -168,6 +168,7 @@ export function CardReportTabBody({
   return (
     <div className="h-full overflow-y-auto bg-background p-3">
       <DashboardCanvas
+        key={`${projectId}:${report.id}`}
         resetKey={`${projectId}:${report.id}`}
         document={report.document}
         revision={report.revision}

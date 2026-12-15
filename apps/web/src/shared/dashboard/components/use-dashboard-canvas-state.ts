@@ -16,6 +16,7 @@ import {
 import { ApiError } from '../../api-client.js';
 import { useIsMobile } from '../../lib/use-mobile.js';
 import { toggleCrossFilters, type ActiveCrossFilter } from '../model/cross-filter.js';
+import { loadDashboardDraft } from '../model/dashboard-editor-draft.js';
 import type { DashboardRuntimeContextValue, DrilldownRequest } from '../model/dashboard-runtime.js';
 import {
   DASHBOARD_WIDE_OVERRIDE_MIN_PX,
@@ -63,7 +64,7 @@ export function useDashboardCanvasState({
 }: UseDashboardCanvasStateParams) {
   const isMobile = useIsMobile();
   const normalizedDoc = useMemo(() => normalizeDashboardTexts(document), [document]);
-  const editor = useDashboardEditor(normalizedDoc, revision);
+  const editor = useDashboardEditor(resetKey, normalizedDoc, revision);
 
   const [periodOverride, setPeriodOverride] = useState<DashboardPeriod | null>(null);
   const [customRange, setCustomRange] = useState<DashboardCustomRange | undefined>(
@@ -82,25 +83,27 @@ export function useDashboardCanvasState({
   const { containerWidth, widthOverride, setWidthOverride } = useWidthPreference(viewportRef);
 
   // Сбрасываем локальные фильтры и drill-down при переключении отчёта в дереве.
+  // Состояние редактора и черновики переключает сам persistence-хук (#1538) без удаления чужого черновика.
   const prevResetKeyRef = useRef(resetKey);
   useEffect(() => {
     if (prevResetKeyRef.current !== resetKey) {
       prevResetKeyRef.current = resetKey;
-      editor.cancelEdit();
       setPeriodOverride(null);
       setCustomRange(normalizedDoc.defaults.customRange);
       setGlobalFilterValues({});
       setCrossFilters([]);
       setDrilldown(null);
     }
-  }, [editor, normalizedDoc.defaults.customRange, resetKey]);
+  }, [normalizedDoc.defaults.customRange, resetKey]);
 
   // Автоматический вход в Edit для только что созданного пустого отчёта.
   const autoEnteredRef = useRef<string | null>(null);
   useEffect(() => {
     if (autoEnterEdit && canEdit && !isMobile && autoEnteredRef.current !== resetKey) {
       autoEnteredRef.current = resetKey;
-      editor.enterEdit(normalizedDoc);
+      // #1538: если под этим полотном есть черновик — persistence-хук уже
+      // восстановил правку; авто-вход с серверным документом затёр бы её.
+      if (!loadDashboardDraft(resetKey)) editor.enterEdit(normalizedDoc);
     }
   }, [autoEnterEdit, canEdit, editor, isMobile, normalizedDoc, resetKey]);
 

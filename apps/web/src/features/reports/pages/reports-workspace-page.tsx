@@ -116,6 +116,7 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
           </div>
         ) : (
           <DashboardCanvas
+            key={report.id}
             resetKey={report.id}
             document={report.document}
             revision={report.revision}

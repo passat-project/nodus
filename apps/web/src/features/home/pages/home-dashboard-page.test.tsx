@@ -96,6 +96,8 @@ afterEach(() => {
   cleanup();
   mockApi.mockReset();
   useAuthStore.setState({ user: null });
+  // #1538: черновик редактора живёт в sessionStorage — тестам нужна чистота.
+  sessionStorage.clear();
 });
 
 /** Интеграционные тесты страницы Главной (#1201): 2 актёра (RBAC `home.manage`), Edit/Catalog/Inspector, 409. */

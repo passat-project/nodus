@@ -2,7 +2,7 @@
 import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, renderHook, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ui, type ReportDetail, type ReportSummary } from '@nodus/contracts';
 
 const mocks = vi.hoisted(() => ({
@@ -36,6 +36,11 @@ beforeAll(() => {
     disconnect() {}
   }
   globalThis.ResizeObserver = ResizeObserverStub;
+});
+
+beforeEach(() => {
+  // #1538: черновик редактора живёт в sessionStorage — тестам нужна чистота.
+  sessionStorage.clear();
 });
 
 afterEach(() => {
