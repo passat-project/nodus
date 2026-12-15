@@ -114,7 +114,7 @@ export function AdvancedFilterRuleRow<T>({
         <SelectTrigger className="h-8 w-44 shrink-0 text-sm">
           <SelectValue placeholder={s.advanced.pickField} />
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent position="popper" side="bottom" align="start">
           {selectableDefs.map((d) => (
             <SelectItem key={d.id} value={d.id}>
               {d.label}
@@ -127,7 +127,7 @@ export function AdvancedFilterRuleRow<T>({
         <SelectTrigger className="h-8 w-40 shrink-0 text-sm">
           <SelectValue placeholder={s.advanced.pickOperator} />
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent position="popper" side="bottom" align="start">
           {ops.map((op) => (
             <SelectItem key={op} value={op}>
               {s.operators[op]}
@@ -188,7 +188,7 @@ function RuleValueEditor<T>({
           <SelectTrigger className="h-8 flex-1 text-sm">
             <SelectValue />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent position="popper" side="bottom" align="start">
             {(Object.keys(s.relativeDates) as RelativeDatePreset[]).map((p) => (
               <SelectItem key={p} value={p}>
                 {s.relativeDates[p]}

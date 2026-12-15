@@ -206,7 +206,7 @@ export function FilterFieldControl<T>({
             <SelectTrigger className="h-8 w-[8.5rem] shrink-0 px-2.5 text-sm">
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent position="popper" side="bottom" align="start">
               <SelectItem value="__all__">{ui.filters.any}</SelectItem>
               {(def.options ?? []).map((opt) => (
                 <SelectItem key={opt.value} value={opt.value}>

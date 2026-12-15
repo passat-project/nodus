@@ -38,7 +38,7 @@ export function CompactOpSelect({
       <SelectTrigger className="h-8 w-[8.5rem] shrink-0 px-2.5 text-sm">
         <SelectValue />
       </SelectTrigger>
-      <SelectContent>
+      <SelectContent position="popper" side="bottom" align="start">
         {options.map((op) => (
           <SelectItem key={op} value={op}>
             {filtersStrings.shortOperators[op]}
@@ -123,7 +123,7 @@ export function EnhancedDateControl<T>({
       <SelectTrigger className="h-8 w-[8.5rem] shrink-0 px-2.5 text-sm">
         <SelectValue />
       </SelectTrigger>
-      <SelectContent>
+      <SelectContent position="popper" side="bottom" align="start">
         <SelectItem value="between">{s.panel.dateRange}</SelectItem>
         <SelectItem value="eq">{s.panel.exactDate}</SelectItem>
         <SelectItem value="today">{s.relativeDates.today}</SelectItem>
