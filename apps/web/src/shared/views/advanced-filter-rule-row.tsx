@@ -111,12 +111,12 @@ export function AdvancedFilterRuleRow<T>({
   return (
     <div className="flex items-center gap-1.5">
       <Select value={currentDef?.id ?? uiFieldId} onValueChange={handleFieldChange}>
-        <SelectTrigger className="h-8 w-44 shrink-0 text-xs">
+        <SelectTrigger className="h-8 w-44 shrink-0 text-sm">
           <SelectValue placeholder={s.advanced.pickField} />
         </SelectTrigger>
         <SelectContent>
           {selectableDefs.map((d) => (
-            <SelectItem key={d.id} value={d.id} className="text-xs">
+            <SelectItem key={d.id} value={d.id}>
               {d.label}
             </SelectItem>
           ))}
@@ -124,12 +124,12 @@ export function AdvancedFilterRuleRow<T>({
       </Select>
 
       <Select value={rule.op} onValueChange={(v) => handleOpChange(v as FilterOp)}>
-        <SelectTrigger className="h-8 w-36 shrink-0 text-xs">
+        <SelectTrigger className="h-8 w-40 shrink-0 text-sm">
           <SelectValue placeholder={s.advanced.pickOperator} />
         </SelectTrigger>
         <SelectContent>
           {ops.map((op) => (
-            <SelectItem key={op} value={op} className="text-xs">
+            <SelectItem key={op} value={op}>
               {s.operators[op]}
             </SelectItem>
           ))}
@@ -163,7 +163,7 @@ function RuleValueEditor<T>({
 }) {
   const s = filtersStrings;
   if (rule.op === 'empty' || rule.op === 'not_empty') {
-    return <span className="px-2 text-xs text-muted-foreground">{s.operators[rule.op]}</span>;
+    return <span className="px-2 text-sm text-muted-foreground">{s.operators[rule.op]}</span>;
   }
 
   if (rule.op === 'date_relative') {
@@ -185,12 +185,12 @@ function RuleValueEditor<T>({
             });
           }}
         >
-          <SelectTrigger className="h-8 flex-1 text-xs">
+          <SelectTrigger className="h-8 flex-1 text-sm">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             {(Object.keys(s.relativeDates) as RelativeDatePreset[]).map((p) => (
-              <SelectItem key={p} value={p} className="text-xs">
+              <SelectItem key={p} value={p}>
                 {s.relativeDates[p]}
               </SelectItem>
             ))}
@@ -211,7 +211,7 @@ function RuleValueEditor<T>({
                 },
               })
             }
-            className="h-8 w-20 text-xs tabular-nums"
+            className="h-8 w-20 text-sm tabular-nums"
           />
         ) : null}
       </div>
@@ -316,7 +316,7 @@ function RuleValueEditor<T>({
               })
             }
             placeholder={s.panel.fromPlaceholder}
-            className="h-8 flex-1 text-xs"
+            className="h-8 flex-1 text-sm"
           />
           <Input
             type="number"
@@ -328,7 +328,7 @@ function RuleValueEditor<T>({
               })
             }
             placeholder={s.panel.toPlaceholder}
-            className="h-8 flex-1 text-xs"
+            className="h-8 flex-1 text-sm"
           />
         </div>
       );
@@ -344,7 +344,7 @@ function RuleValueEditor<T>({
           })
         }
         placeholder={s.advanced.enterValue}
-        className="h-8 text-xs"
+        className="h-8 text-sm"
       />
     );
   }
@@ -354,7 +354,7 @@ function RuleValueEditor<T>({
       value={typeof rule.value === 'string' ? rule.value : ''}
       onChange={(e) => onChange({ ...rule, value: e.target.value || undefined })}
       placeholder={s.advanced.enterValue}
-      className="h-8 text-xs"
+      className="h-8 text-sm"
     />
   );
 }

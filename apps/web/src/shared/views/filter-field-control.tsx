@@ -108,7 +108,7 @@ export function FilterFieldControl<T>({
           }}
         />
         {op === 'empty' || op === 'not_empty' ? (
-          <span className="min-w-0 flex-1 text-xs text-muted-foreground">
+          <span className="min-w-0 flex-1 text-sm text-muted-foreground">
             {filtersStrings.operators[op]}
           </span>
         ) : (
@@ -156,7 +156,7 @@ export function FilterFieldControl<T>({
           }}
         />
         {op === 'empty' || op === 'not_empty' ? (
-          <span className="min-w-0 flex-1 text-xs text-muted-foreground">
+          <span className="min-w-0 flex-1 text-sm text-muted-foreground">
             {filtersStrings.operators[op]}
           </span>
         ) : (
@@ -203,15 +203,13 @@ export function FilterFieldControl<T>({
             value={strVal ?? '__all__'}
             onValueChange={(next) => onChange(next === '__all__' ? undefined : next)}
           >
-            <SelectTrigger className="h-8 w-[7.75rem] shrink-0 px-2 text-xs">
+            <SelectTrigger className="h-8 w-[8.5rem] shrink-0 px-2.5 text-sm">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="__all__" className="text-xs">
-                {ui.filters.any}
-              </SelectItem>
+              <SelectItem value="__all__">{ui.filters.any}</SelectItem>
               {(def.options ?? []).map((opt) => (
-                <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                <SelectItem key={opt.value} value={opt.value}>
                   {opt.label}
                 </SelectItem>
               ))}
@@ -239,7 +237,7 @@ export function FilterFieldControl<T>({
           />
         ) : null}
         {op === 'empty' || op === 'not_empty' ? (
-          <span className="min-w-0 flex-1 text-xs text-muted-foreground">
+          <span className="min-w-0 flex-1 text-sm text-muted-foreground">
             {filtersStrings.operators[op]}
           </span>
         ) : (
@@ -324,7 +322,7 @@ export function FilterFieldControl<T>({
           }}
         />
         {op === 'empty' || op === 'not_empty' ? (
-          <span className="min-w-0 flex-1 text-xs text-muted-foreground">
+          <span className="min-w-0 flex-1 text-sm text-muted-foreground">
             {filtersStrings.operators[op]}
           </span>
         ) : op === 'between' ? (
@@ -341,7 +339,7 @@ export function FilterFieldControl<T>({
                 );
               }}
               placeholder={filtersStrings.panel.fromPlaceholder}
-              className="h-8 flex-1 text-xs"
+              className="h-8 flex-1 text-sm"
             />
             <Input
               type="number"
@@ -355,7 +353,7 @@ export function FilterFieldControl<T>({
                 );
               }}
               placeholder={filtersStrings.panel.toPlaceholder}
-              className="h-8 flex-1 text-xs"
+              className="h-8 flex-1 text-sm"
             />
           </div>
         ) : (
@@ -367,7 +365,7 @@ export function FilterFieldControl<T>({
               onChange(n === undefined ? undefined : { __cond: true, op, value: n });
             }}
             placeholder={filtersStrings.advanced.enterValue}
-            className="h-8 flex-1 text-xs"
+            className="h-8 flex-1 text-sm"
           />
         )}
         {hideBtn}
@@ -402,7 +400,7 @@ export function FilterFieldControl<T>({
         />
       ) : null}
       {textOp === 'empty' || textOp === 'not_empty' ? (
-        <span className="min-w-0 flex-1 text-xs text-muted-foreground">
+        <span className="min-w-0 flex-1 text-sm text-muted-foreground">
           {filtersStrings.operators[textOp]}
         </span>
       ) : (

@@ -100,7 +100,7 @@ export function SubjectStructureTree({
               )}
             </span>
             <Building2 className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-            <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+            <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
               {node.name}
             </span>
           </button>
@@ -160,7 +160,7 @@ export function SubjectStructureTree({
                   onClick={() => onToggle(tok, u.displayName)}
                   style={{ paddingLeft: `${(depth + 1) * 14 + 22}px` }}
                   className={cn(
-                    'flex w-full items-center gap-2 rounded-md py-1 pr-2 text-left text-xs transition-colors hover:bg-accent/60',
+                    'flex w-full items-center gap-2 rounded-md py-1 pr-2 text-left text-sm transition-colors hover:bg-accent/60',
                     active && 'bg-accent font-medium text-foreground',
                   )}
                 >

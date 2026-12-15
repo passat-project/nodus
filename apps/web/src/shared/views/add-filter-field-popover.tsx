@@ -78,7 +78,7 @@ export function AddFilterFieldPopover<T>({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder={s.addFieldSearch}
-          className="mb-2 h-8 text-xs"
+          className="mb-2 h-8 text-sm"
         />
         <div className="max-h-64 overflow-y-auto">
           {systemFields.length > 0 ? (
@@ -89,7 +89,7 @@ export function AddFilterFieldPopover<T>({
                 return (
                   <label
                     key={def.id}
-                    className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-xs hover:bg-accent/60"
+                    className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-sm hover:bg-accent/60"
                   >
                     <Checkbox
                       checked={checked}
@@ -109,7 +109,7 @@ export function AddFilterFieldPopover<T>({
                 return (
                   <label
                     key={def.id}
-                    className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-xs hover:bg-accent/60"
+                    className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-sm hover:bg-accent/60"
                   >
                     <Checkbox
                       checked={checked}

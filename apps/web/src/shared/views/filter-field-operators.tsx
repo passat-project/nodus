@@ -35,12 +35,12 @@ export function CompactOpSelect({
 }) {
   return (
     <Select value={value} onValueChange={(v) => onChange(v as FilterOp)}>
-      <SelectTrigger className="h-8 w-[7.75rem] shrink-0 px-2 text-xs">
+      <SelectTrigger className="h-8 w-[8.5rem] shrink-0 px-2.5 text-sm">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
         {options.map((op) => (
-          <SelectItem key={op} value={op} className="text-xs">
+          <SelectItem key={op} value={op}>
             {filtersStrings.shortOperators[op]}
           </SelectItem>
         ))}
@@ -120,37 +120,19 @@ export function EnhancedDateControl<T>({
 
   const modeSelect = (
     <Select value={mode} onValueChange={(v) => switchMode(v as DateMode)}>
-      <SelectTrigger className="h-8 w-[7.75rem] shrink-0 px-2 text-xs">
+      <SelectTrigger className="h-8 w-[8.5rem] shrink-0 px-2.5 text-sm">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        <SelectItem value="between" className="text-xs">
-          {s.panel.dateRange}
-        </SelectItem>
-        <SelectItem value="eq" className="text-xs">
-          {s.panel.exactDate}
-        </SelectItem>
-        <SelectItem value="today" className="text-xs">
-          {s.relativeDates.today}
-        </SelectItem>
-        <SelectItem value="this_week" className="text-xs">
-          {s.relativeDates.this_week}
-        </SelectItem>
-        <SelectItem value="this_month" className="text-xs">
-          {s.relativeDates.this_month}
-        </SelectItem>
-        <SelectItem value="last_n_days" className="text-xs">
-          {s.relativeDates.last_n_days}
-        </SelectItem>
-        <SelectItem value="next_n_days" className="text-xs">
-          {s.relativeDates.next_n_days}
-        </SelectItem>
-        <SelectItem value="empty" className="text-xs">
-          {s.shortOperators.empty}
-        </SelectItem>
-        <SelectItem value="not_empty" className="text-xs">
-          {s.shortOperators.not_empty}
-        </SelectItem>
+        <SelectItem value="between">{s.panel.dateRange}</SelectItem>
+        <SelectItem value="eq">{s.panel.exactDate}</SelectItem>
+        <SelectItem value="today">{s.relativeDates.today}</SelectItem>
+        <SelectItem value="this_week">{s.relativeDates.this_week}</SelectItem>
+        <SelectItem value="this_month">{s.relativeDates.this_month}</SelectItem>
+        <SelectItem value="last_n_days">{s.relativeDates.last_n_days}</SelectItem>
+        <SelectItem value="next_n_days">{s.relativeDates.next_n_days}</SelectItem>
+        <SelectItem value="empty">{s.shortOperators.empty}</SelectItem>
+        <SelectItem value="not_empty">{s.shortOperators.not_empty}</SelectItem>
       </SelectContent>
     </Select>
   );
@@ -242,12 +224,12 @@ export function EnhancedDateControl<T>({
                 value: { preset: mode, days: n },
               });
             }}
-            className="h-8 w-20 text-xs tabular-nums"
+            className="h-8 w-20 text-sm tabular-nums"
           />
-          <span className="text-xs text-muted-foreground">{s.panel.daysLabel}</span>
+          <span className="text-sm text-muted-foreground">{s.panel.daysLabel}</span>
         </div>
       ) : (
-        <span className="min-w-0 flex-1 text-xs text-muted-foreground">
+        <span className="min-w-0 flex-1 text-sm text-muted-foreground">
           {mode === 'empty' || mode === 'not_empty' ? s.operators[mode] : s.relativeDates[mode]}
         </span>
       )}

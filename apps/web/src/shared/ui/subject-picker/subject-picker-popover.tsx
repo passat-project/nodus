@@ -230,7 +230,7 @@ export function SubjectPicker({
                     toggleToken(last, actorTokenChipText(last, resolvedLabels));
                   }
                 }}
-                className="h-8 text-xs"
+                className="h-8 text-sm"
               />
             </div>
 
@@ -267,7 +267,7 @@ export function SubjectPicker({
                             type="button"
                             onClick={() => toggleToken(tok, d.name)}
                             className={cn(
-                              'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent/60',
+                              'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/60',
                               active && 'bg-accent font-medium',
                             )}
                           >
@@ -288,7 +288,7 @@ export function SubjectPicker({
                             type="button"
                             onClick={() => toggleToken(tok, r.name)}
                             className={cn(
-                              'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent/60',
+                              'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/60',
                               active && 'bg-accent font-medium',
                             )}
                           >
@@ -314,7 +314,7 @@ export function SubjectPicker({
                       type="button"
                       onClick={() => toggleToken({ kind: 'me' }, s.currentUserMe)}
                       className={cn(
-                        'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent/60',
+                        'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/60',
                         selectedKeys.has('me') && 'bg-accent font-medium',
                       )}
                     >
@@ -339,7 +339,7 @@ export function SubjectPicker({
                             type="button"
                             onClick={() => toggleToken(entry.token, entry.label)}
                             className={cn(
-                              'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent/60',
+                              'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/60',
                               active && 'bg-accent font-medium',
                             )}
                           >
@@ -399,7 +399,7 @@ export function SubjectPicker({
                         type="button"
                         onClick={() => toggleToken(tok, r.name)}
                         className={cn(
-                          'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent/60',
+                          'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/60',
                           active && 'bg-accent font-medium',
                         )}
                       >
@@ -433,7 +433,7 @@ function PersonRow({
       type="button"
       onClick={onClick}
       className={cn(
-        'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent/60',
+        'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent/60',
         selected && 'bg-accent font-medium',
       )}
     >

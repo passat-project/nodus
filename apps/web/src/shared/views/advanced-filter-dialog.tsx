@@ -222,7 +222,7 @@ export function AdvancedFilterDialog<T>({
             <div className="flex flex-col gap-3 border-t border-border/60 pt-4">
               <NodeLabel label={s.displaySection} />
               {extSections}
-              <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
+              <label className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
                 <Checkbox
                   checked={includeColumns}
                   onCheckedChange={(v) => setIncludeColumns(v === true)}
@@ -230,7 +230,7 @@ export function AdvancedFilterDialog<T>({
                 <span>{p.includeColumnsLabel}</span>
               </label>
               {workspace.canManageCompanyDefaults ? (
-                <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
+                <label className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
                   <Checkbox checked={forAll} onCheckedChange={(v) => setForAll(v === true)} />
                   <span>{p.forAllEmployeesLabel}</span>
                 </label>

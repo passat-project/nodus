@@ -33,7 +33,7 @@ export function AdvancedFilterSidebar({
             type="button"
             onClick={onSelectBuiltinRecent14d}
             className={cn(
-              'mb-1 flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent/60',
+              'mb-1 flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/60',
               editingBuiltin === BUILTIN_TASK_RECENT_14D_ID && 'bg-accent font-medium',
             )}
           >
@@ -55,7 +55,7 @@ export function AdvancedFilterSidebar({
               <button
                 type="button"
                 onClick={() => onSelectView(v)}
-                className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs text-foreground"
+                className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-sm text-foreground"
               >
                 {v.level === 'company' ? (
                   <Building2 className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
@@ -93,7 +93,7 @@ export function AdvancedFilterSidebar({
       <Button
         type="button"
         variant="ghost"
-        className="mt-2 h-8 w-full justify-start gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
+        className="mt-2 h-8 w-full justify-start gap-1.5 px-2 text-sm text-muted-foreground hover:text-foreground"
         onClick={onStartNew}
       >
         <Plus className="size-3.5" strokeWidth={1.75} />

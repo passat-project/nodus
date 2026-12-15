@@ -106,7 +106,7 @@ export function EntityRefFilterPicker({
         <button
           type="button"
           aria-label={ariaLabel}
-          className="flex h-8 w-full items-center gap-1 overflow-hidden rounded-lg border border-input bg-transparent px-2 text-left text-xs transition-colors hover:border-border"
+          className="flex h-8 w-full items-center gap-1 overflow-hidden rounded-lg border border-input bg-transparent px-2.5 text-left text-sm transition-colors hover:border-border"
         >
           {selectedIds.length === 0 ? (
             <span className="text-muted-foreground">{filtersStrings.advanced.enterValue}</span>
@@ -152,7 +152,7 @@ export function EntityRefFilterPicker({
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder={s.addFieldSearch}
-          className="mb-2 h-8 text-xs"
+          className="mb-2 h-8 text-sm"
         />
         <div className="max-h-56 overflow-y-auto">
           {items.map((opt) => {
@@ -163,7 +163,7 @@ export function EntityRefFilterPicker({
                 type="button"
                 onClick={() => toggle(opt)}
                 className={cn(
-                  'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent/60',
+                  'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/60',
                   active && 'bg-accent font-medium',
                 )}
               >

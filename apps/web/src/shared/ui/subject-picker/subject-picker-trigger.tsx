@@ -85,7 +85,7 @@ export function SubjectPickerTrigger({
       title={allTitles.length > 0 ? allTitles.join(', ') : undefined}
       {...rest}
       className={cn(
-        'flex h-8 w-full items-center gap-1.5 overflow-hidden rounded-lg border border-input bg-transparent px-2 text-left text-xs transition-colors hover:border-border focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30 focus-visible:outline-none',
+        'flex h-8 w-full items-center gap-1.5 overflow-hidden rounded-lg border border-input bg-transparent px-2.5 text-left text-sm transition-colors hover:border-border focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30 focus-visible:outline-none',
         className,
       )}
     >
@@ -113,7 +113,7 @@ export function SubjectPickerTrigger({
               />
             ))}
           </div>
-          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground tabular-nums">
+          <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground tabular-nums">
             {overflow > 0 ? `+${overflow}` : `${s.selectedCount} ${tokens.length}`}
           </span>
         </>
