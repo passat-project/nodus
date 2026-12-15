@@ -35,14 +35,14 @@ function makeUser(id: string, displayName: string, departmentId: string): UserLi
     id,
     email: `${id}@nodus.test`,
     displayName,
-    role: 'employee',
-    isActive: true,
+    status: 'active',
     avatarUrl: null,
     positionId: null,
     positionName: null,
+    managerId: null,
     departmentId,
     departmentName: 'Отдел',
-  } as UserListItem;
+  };
 }
 
 const DEPT_1 = makeDept({

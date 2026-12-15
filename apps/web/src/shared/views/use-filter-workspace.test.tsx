@@ -314,14 +314,9 @@ describe('useFilterWorkspace и createViewStoreColumnsBridge (#1319)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: p.builtinRecent14d }));
     expect(applyBuiltin).toHaveBeenCalledWith(BUILTIN_TASK_RECENT_14D_ID);
-
     fireEvent.click(screen.getByRole('button', { name: PERSONAL_VIEW.name }));
     expect(applySavedView).toHaveBeenCalledWith(PERSONAL_VIEW);
-
-    // Ошибка и успех удаления
-    const deleteBtns = screen.getAllByRole('button', {
-      name: filtersStrings.advanced ? 'Удалить фильтр' : '',
-    });
+    const deleteBtns = screen.getAllByRole('button', { name: 'Удалить фильтр' });
     fireEvent.click(deleteBtns[1]!);
     await waitFor(() =>
       expect(mocks.toastError).toHaveBeenCalledWith(listsStrings.panel.saveViewError),
@@ -330,8 +325,6 @@ describe('useFilterWorkspace и createViewStoreColumnsBridge (#1319)', () => {
     await waitFor(() =>
       expect(mocks.toastSuccess).toHaveBeenCalledWith(listsStrings.panel.viewDeleted),
     );
-
-    // Инлайн-сохранение по Enter
     fireEvent.click(screen.getByRole('button', { name: p.saveFilter }));
     const input = screen.getByPlaceholderText(p.saveFilterPlaceholder);
     fireEvent.change(input, { target: { value: 'Быстрый' } });

@@ -108,7 +108,7 @@ describe('absence-filter-fields: расширенные условия и все
   const defs = absenceFilterDefs(users, departments);
   const subjects = buildSubjects(users, absences);
   const subNoDept = {
-    user: { ...users[2], departmentId: null, positionName: null, departmentName: 'Отдел' },
+    user: { ...users[2]!, departmentId: null, positionName: null, departmentName: 'Отдел' },
     absences: [],
   };
   const defOf = (id: string) => defs.find((d) => d.id === id)!;

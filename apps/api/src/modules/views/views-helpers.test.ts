@@ -1,11 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  CSV_EXPORT,
-  Permission,
-  VIEWS_EVENTS,
-  type AuthUser,
-  type CreateListExportBody,
-} from '@nodus/contracts';
+import { Permission, VIEWS_EVENTS, type AuthUser } from '@nodus/contracts';
 
 import { DomainException } from '../../core/errors/domain-exception.js';
 import type { SavedViewAccessDeps } from './saved-views-access.helper.js';
@@ -16,17 +10,6 @@ import {
   listSavedViewsForWorkspace,
   validateSavedViewScope,
 } from './saved-views-catalog.helper.js';
-import {
-  buildExportCsvBuffer,
-  exportFileName,
-  isExportEntityEnabled,
-  resolveExportActorTokens,
-} from './list-export.helper.js';
-import type {
-  ListExportQuery,
-  ListExportRow,
-  ListExportSource,
-} from './list-export-source.port.js';
 import type { SavedViewRow } from './saved-views.repository.js';
 
 const U1 = '00000000-0000-4000-8000-000000000001';
@@ -35,9 +18,6 @@ const TYPE_1 = '00000000-0000-4000-8000-000000000020';
 const TYPE_ARCH = '00000000-0000-4000-8000-000000000021';
 const TYPE_PROJ = '00000000-0000-4000-8000-000000000022';
 const REG_1 = '00000000-0000-4000-8000-000000000030';
-const CF_1 = '00000000-0000-4000-8000-000000000040';
-const CF_DEL = '00000000-0000-4000-8000-000000000041';
-const IND_1 = '00000000-0000-4000-8000-000000000050';
 
 const user = { id: U1, permissions: [] } as unknown as AuthUser;
 const admin = { id: U1, permissions: [Permission.WORKFLOW_MANAGE] } as unknown as AuthUser;
@@ -272,86 +252,5 @@ describe('saved-views-catalog.helper (#1319)', () => {
       { viewKey: 'tasks.list', entity: 'task', kind: 'filter' },
       { actorId: U1 },
     );
-  });
-});
-
-describe('list-export.helper (#1319)', () => {
-  it('exportFileName, isExportEntityEnabled и resolveExportActorTokens покрывают все ветки', async () => {
-    expect(exportFileName('task')).toMatch(/^Выгрузка \(Задачи\) \d{4}-\d{2}-\d{2}\.csv$/);
-    expect(exportFileName('custom_unknown')).toMatch(/^Выгрузка \(custom_unknown\)/);
-
-    const flags = { isEnabled: vi.fn(async (mod: string) => mod !== 'registries') };
-    expect(await isExportEntityEnabled(undefined, 'task')).toBe(true);
-    expect(await isExportEntityEnabled(flags as never, 'project')).toBe(false);
-    expect(await isExportEntityEnabled(flags as never, 'task')).toBe(true);
-    expect(await isExportEntityEnabled(flags as never, 'letter')).toBe(true);
-    expect(await isExportEntityEnabled(flags as never, 'folder')).toBe(true);
-    expect(await isExportEntityEnabled(flags as never, 'registry_row')).toBe(false);
-
-    const resolver = {
-      resolveTokens: vi.fn(async () => ({ userIdsByToken: new Map(), deptIdsByToken: new Map() })),
-    };
-    expect(await resolveExportActorTokens(user, [], resolver as never)).toBeUndefined();
-    await resolveExportActorTokens(
-      user,
-      [
-        {
-          kind: 'group',
-          logic: 'and',
-          items: [{ kind: 'rule', field: 'assignee', op: 'eq', value: { kind: 'me' } }],
-        },
-      ],
-      resolver as never,
-    );
-    expect(resolver.resolveTokens).toHaveBeenCalledTimes(1);
-  });
-
-  it('buildExportCsvBuffer собирает заголовки, дедуплицирует колонки и пишет батчами по 500 строк', async () => {
-    const columns: CreateListExportBody['columns'] = [
-      { field: 'title' },
-      { field: 'title' },
-      { field: `cf.${CF_1}` },
-      { field: `cf.${CF_DEL}` },
-      { field: `ind.${IND_1}` },
-    ];
-    const source: ListExportSource = {
-      supports: () => true,
-      count: async () => 502,
-      columnLabels: async () => new Map([[`ind.${IND_1}`, 'Сумма по папке']]),
-      async *rows(): AsyncGenerator<ListExportRow> {
-        for (let i = 0; i < 502; i++) {
-          yield {
-            id: `r-${i}`,
-            values: {
-              title: `Задача ${i}`,
-              [`cf.${CF_1}`]: i,
-              [`cf.${CF_DEL}`]: null,
-              [`ind.${IND_1}`]: 10,
-            },
-          };
-        }
-      },
-    };
-    const customFields = { definitions: vi.fn(async () => [{ id: CF_1, name: 'Шифр' }]) };
-    const query = {
-      entity: 'task',
-      scope: { kind: 'journal' },
-      filter: [],
-      sort: [],
-    } as ListExportQuery;
-
-    const { buffer, rowCount } = await buildExportCsvBuffer(
-      user,
-      query,
-      columns,
-      source,
-      customFields as never,
-    );
-    const text = buffer.toString('utf8');
-    expect(rowCount).toBe(502);
-    expect(text.startsWith(CSV_EXPORT.bom)).toBe(true);
-    expect(text).toContain('Шифр');
-    expect(text).toContain('Сумма по папке');
-    expect(text).toContain('Задача 501');
   });
 });

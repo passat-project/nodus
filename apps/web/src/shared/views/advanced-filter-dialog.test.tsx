@@ -40,7 +40,7 @@ function makeView(patch: Partial<SavedView> = {}): SavedView {
     entity: 'task',
     scope: { kind: 'journal' },
     level: 'personal',
-    filter: {},
+    filter: [],
     filterTree: {
       kind: 'group',
       logic: 'and',
