@@ -160,7 +160,7 @@ export function EnhancedDateControl<T>({
     return (
       <div className="group/row flex flex-col gap-1.5">
         <div className="flex items-center gap-1.5">
-          <span className="w-[6.75rem] shrink-0 text-body-xs text-muted-foreground">
+          <span className="w-[6.25rem] shrink-0 text-body-xs text-muted-foreground">
             {def.label}
           </span>
           {modeSelect}
@@ -170,8 +170,8 @@ export function EnhancedDateControl<T>({
         <div
           className={
             hideBtn
-              ? 'flex items-center gap-1.5 pr-[1.625rem] pl-[7.125rem]'
-              : 'flex items-center gap-1.5 pl-[7.125rem]'
+              ? 'flex items-center gap-1.5 pr-[1.625rem] pl-[6.625rem]'
+              : 'flex items-center gap-1.5 pl-[6.625rem]'
           }
         >
           <div className="min-w-0 flex-1">
@@ -211,7 +211,7 @@ export function EnhancedDateControl<T>({
 
   return (
     <div className="group/row flex items-center gap-1.5">
-      <span className="w-[6.75rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
+      <span className="w-[6.25rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
       {modeSelect}
       {mode === 'eq' ? (
         <div className="min-w-0 flex-1">

@@ -1,4 +1,4 @@
-import { X } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import { filtersStrings, ui, type ActorToken } from '@nodus/contracts';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import { Input } from '@nodus/ui/components/input';
@@ -79,9 +79,9 @@ export function FilterFieldControl<T>({
       onClick={onHide}
       aria-label={`${filtersStrings.panel.hideField}: ${def.label}`}
       title={filtersStrings.panel.hideField}
-      className="shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 hover:text-foreground"
+      className="shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 hover:text-danger"
     >
-      <X className="size-3" strokeWidth={1.75} />
+      <Trash2 className="size-3" strokeWidth={1.75} />
     </button>
   ) : null;
 
@@ -92,7 +92,7 @@ export function FilterFieldControl<T>({
     const tokens = Array.isArray(cond.value) ? (cond.value as readonly ActorToken[]) : [];
     return (
       <div className="group/row flex items-center gap-1.5">
-        <span className="w-[6.75rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
+        <span className="w-[6.25rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
         <CompactOpSelect
           value={op}
           options={['in', 'not_in', 'empty', 'not_empty']}
@@ -140,7 +140,7 @@ export function FilterFieldControl<T>({
         : [];
     return (
       <div className="group/row flex items-center gap-1.5">
-        <span className="w-[6.75rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
+        <span className="w-[6.25rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
         <CompactOpSelect
           value={op}
           options={['in', 'not_in', 'empty', 'not_empty']}
@@ -196,7 +196,7 @@ export function FilterFieldControl<T>({
     if (isClosedSlice && enhanced) {
       return (
         <div className="group/row flex items-center gap-1.5">
-          <span className="w-[6.75rem] shrink-0 text-body-xs text-muted-foreground">
+          <span className="w-[6.25rem] shrink-0 text-body-xs text-muted-foreground">
             {def.label}
           </span>
           <Select
@@ -224,7 +224,7 @@ export function FilterFieldControl<T>({
     }
     return (
       <div className="group/row flex items-center gap-1.5">
-        <span className="w-[6.75rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
+        <span className="w-[6.25rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
         {enhanced && !isClosedSlice ? (
           <CompactOpSelect
             value={op}
@@ -270,7 +270,7 @@ export function FilterFieldControl<T>({
         : {};
     return (
       <div className="group/row flex items-center gap-2">
-        <span className="w-[6.75rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
+        <span className="w-[6.25rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
         <div className="min-w-0 flex-1">
           <DateTimePicker
             withTime={false}
@@ -312,7 +312,7 @@ export function FilterFieldControl<T>({
     const numVal = cond && typeof cond.value === 'number' ? String(cond.value) : '';
     return (
       <div className="group/row flex items-center gap-1.5">
-        <span className="w-[6.75rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
+        <span className="w-[6.25rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
         <CompactOpSelect
           value={op}
           options={['between', 'eq', 'gt', 'lt', 'empty', 'not_empty']}
@@ -389,7 +389,7 @@ export function FilterFieldControl<T>({
       : '';
   return (
     <div className="group/row flex items-center gap-1.5">
-      <span className="w-[6.75rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
+      <span className="w-[6.25rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
       {enhanced ? (
         <CompactOpSelect
           value={textOp}

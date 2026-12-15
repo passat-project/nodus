@@ -1,5 +1,5 @@
 import { Check, ChevronRight } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -42,15 +42,29 @@ export function FilterCascadeMenu({
     [groups, value],
   );
   const [hoveredGroup, setHoveredGroup] = useState<string | null>(selectedGroupName);
+  const [submenuTop, setSubmenuTop] = useState(0);
+  const listRef = useRef<HTMLDivElement>(null);
   const activeGroupName = hoveredGroup ?? selectedGroupName;
   const activeBucket = useMemo(
     () => (activeGroupName ? groups.find((g) => g.name === activeGroupName) : undefined),
     [activeGroupName, groups],
   );
 
+  const activateGroup = (name: string, el: HTMLElement | null) => {
+    setHoveredGroup(name);
+    if (el && listRef.current) {
+      // Ставим правый подпопап ровно напротив наведённой строки (с учётом прокрутки списка типов).
+      const top = Math.max(0, el.offsetTop - listRef.current.scrollTop - 4);
+      setSubmenuTop(top);
+    }
+  };
+
   return (
     <div className="relative">
-      <div className="max-h-[min(16rem,var(--radix-popover-content-available-height))] overflow-y-auto p-1">
+      <div
+        ref={listRef}
+        className="max-h-[min(16rem,var(--radix-popover-content-available-height))] overflow-y-auto p-1"
+      >
         {value ? (
           <button
             type="button"
@@ -68,9 +82,9 @@ export function FilterCascadeMenu({
             <button
               key={bucket.name}
               type="button"
-              onMouseEnter={() => setHoveredGroup(bucket.name)}
-              onFocus={() => setHoveredGroup(bucket.name)}
-              onClick={() => setHoveredGroup(bucket.name)}
+              onMouseEnter={(e) => activateGroup(bucket.name, e.currentTarget)}
+              onFocus={(e) => activateGroup(bucket.name, e.currentTarget)}
+              onClick={(e) => activateGroup(bucket.name, e.currentTarget)}
               aria-expanded={isOpen}
               className={cn(entityPickerRowClass(isOpen), 'justify-between')}
             >
@@ -84,9 +98,9 @@ export function FilterCascadeMenu({
         })}
       </div>
 
-      {/* Всплывающий правый подпопап со статусами выбранного типа (pl-1 — невидимый hover-мост) */}
+      {/* Всплывающий правый подпопап ровно напротив стрелочки наведённого типа (pl-1 — hover-мост) */}
       {activeBucket ? (
-        <div className="absolute top-0 left-full z-50 pl-1">
+        <div className="absolute left-full z-50 pl-1" style={{ top: `${submenuTop}px` }}>
           <div
             role="listbox"
             aria-label={activeBucket.name}

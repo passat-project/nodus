@@ -236,7 +236,11 @@ export function ListToolbar<T>({
             ref={anchorRef}
             className={cn(
               'relative min-w-28 shrink transition-[width] duration-200',
-              panelOpen || searchAssist?.open ? 'w-[min(36rem,calc(100vw-3rem))]' : 'w-[28rem]',
+              panelOpen || searchAssist?.open
+                ? workspace
+                  ? 'w-[min(41rem,calc(100vw-3rem))]'
+                  : 'w-[min(36rem,calc(100vw-3rem))]'
+                : 'w-[28rem]',
               searchAssist && '@container/search',
             )}
           >
@@ -361,7 +365,7 @@ export function ListToolbar<T>({
           align="start"
           className={cn(
             'max-h-[var(--radix-popover-content-available-height)] overflow-hidden p-0',
-            workspace ? 'w-[min(46rem,calc(100vw-2rem))]' : 'w-[min(36rem,calc(100vw-2rem))]',
+            workspace ? 'w-[min(41rem,calc(100vw-2rem))]' : 'w-[min(36rem,calc(100vw-2rem))]',
             searchAssist?.open &&
               'w-(--radix-popover-trigger-width) min-w-[min(18rem,90vw)] overflow-y-auto',
           )}
