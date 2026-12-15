@@ -201,15 +201,15 @@ describe('ThreadFeed — лента канала на окне, открытие
       </QueryClientProvider>,
     );
     await waitFor(() => {
-      expect(blockKeys()).toContain('m5');
+      expect(blockKeys()).toContain('a-1:client-m5');
     });
     const keys = blockKeys();
     expect(keys.length).toBeGreaterThan(1);
     expect(keys.length).toBeLessThan(page.items.length);
     // Место — у начала списка: первым стоит блок дата-чипа, далее посты.
-    expect(keys[0]).toBe('day:m1');
-    expect(keys[1]).toBe('m1');
-    expect(keys.indexOf('m5')).toBe(5);
+    expect(keys[0]).toBe('day:a-1:client-m1');
+    expect(keys[1]).toBe('a-1:client-m1');
+    expect(keys.indexOf('a-1:client-m5')).toBe(5);
   });
 
   it('места нет: лента канала рендерит хвост, а не начало', async () => {
@@ -228,12 +228,12 @@ describe('ThreadFeed — лента канала на окне, открытие
       </QueryClientProvider>,
     );
     await waitFor(() => {
-      expect(blockKeys().at(-1)).toBe('m200');
+      expect(blockKeys().at(-1)).toBe('a-2:client-m200');
     });
     const keys = blockKeys();
     expect(keys.length).toBeGreaterThan(1);
     expect(keys.length).toBeLessThan(page.items.length);
-    expect(keys).not.toContain('m1');
+    expect(keys).not.toContain('a-1:client-m1');
   });
 
   it('смена канала без ремаунта: новый канал открывается на своём месте, а не на месте прежнего', async () => {

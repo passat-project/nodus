@@ -26,6 +26,7 @@ export function ComposerSendButton({
   voiceEnabled = true,
   voiceUploading = false,
   onStartVoice,
+  sendPulseNonce = 0,
 }: {
   sendVisible: boolean;
   /** Режим правки — галка «Сохранить» вместо гексагона. */
@@ -44,6 +45,8 @@ export function ComposerSendButton({
   voiceUploading?: boolean;
   /** Клик по микрофону — старт записи голосового сообщения (#1172). */
   onStartVoice?: () => void;
+  /** Счётчик отправок: запускает короткий тактильный импульс иконки в момент сабмита (#1525). */
+  sendPulseNonce?: number;
 }) {
   if (running) {
     return (
@@ -88,9 +91,19 @@ export function ComposerSendButton({
       {voiceUploading ? (
         <Loader2 className="size-4 animate-spin" strokeWidth={2} />
       ) : editing ? (
-        <Check className="size-5" strokeWidth={2} />
+        <span key="edit-check" className="composer-icon-pop inline-flex">
+          <Check className="size-5" strokeWidth={2} />
+        </span>
       ) : (
-        <SendHexIcon className="size-5" />
+        <span
+          key={`send-${sendPulseNonce}`}
+          className={cn(
+            'inline-flex',
+            sendPulseNonce > 0 ? 'composer-send-launch' : 'composer-icon-pop',
+          )}
+        >
+          <SendHexIcon className="size-5" />
+        </span>
       )}
     </Button>
   ) : (
@@ -104,7 +117,12 @@ export function ComposerSendButton({
       title={ui.chat.voiceRecordStart}
       onClick={onStartVoice}
     >
-      <Mic strokeWidth={1.75} />
+      <span
+        key={`mic-${sendPulseNonce}`}
+        className={cn('inline-flex', sendPulseNonce > 0 && 'composer-icon-pop')}
+      >
+        <Mic strokeWidth={1.75} />
+      </span>
     </Button>
   );
 }

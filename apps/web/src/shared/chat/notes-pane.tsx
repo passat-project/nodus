@@ -3,7 +3,6 @@ import { ui } from '@nodus/contracts';
 import {
   MessageScroller,
   MessageScrollerContent,
-  MessageScrollerItem,
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from '@nodus/ui/components/message-scroller';
@@ -20,8 +19,6 @@ import { addFiles } from './composer-files.js';
 import { FeedDropzone } from './feed-dropzone.js';
 import type { ComposerSelection } from './selection-island.js';
 import { DayBubble } from './day-bubble.js';
-import { DayChip } from './day-chip.js';
-import { MessageAuthorAvatar } from './message-avatar.js';
 import { toFavoriteMessage } from './favorite-message.js';
 import { ensureOlderPage } from './messages-history.js';
 import { useFavorites } from './favorites-api.js';
@@ -34,12 +31,11 @@ import { StaticMessagesGalleryProvider } from './chat-media-lightbox-host.js';
 import { ScrollEndResponder } from './scroll-end-responder.js';
 import { useHistoryLoader } from './use-history-loader.js';
 import { useIncomingFollow } from './use-incoming-follow.js';
-import { FavoriteRunMessage } from './notes-row.js';
-import { buildMessageRuns, formatDayLabel, startsNewDay } from './message-groups.js';
-import { splitRun } from './message-run-parts.js';
-import { MessageRunView } from './message-run.js';
+import { buildMessageRuns } from './message-groups.js';
+import { buildNotesBlocks } from './notes-blocks.js';
 import { FeedWindowBlocks } from './feed-window-blocks.js';
-import { useFeedWindow, type FeedBlock } from './use-feed-window.js';
+import { useFeedEnterMotion } from './use-feed-enter-motion.js';
+import { useFeedWindow, type FeedWindowApi } from './use-feed-window.js';
 import { notesSelectionIds, mergeNotesFlow, splitNotesSelection } from './notes-flow.js';
 import { reconcileServerDraft } from './draft-sync.js';
 import { useFeedSelection } from './use-feed-selection.js';
@@ -213,76 +209,20 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
   live.current = selection;
   const selectionActive = selection.selectionActive;
   const selectedSet = selection.selectedSet;
-  const blocks = useMemo<FeedBlock[]>(
+  const blocks = useMemo(
     () =>
-      runs.flatMap((run, runIndex) => {
-        const prevRun = runIndex === 0 ? undefined : runs[runIndex - 1];
-        const dayLabel = formatDayLabel(run.first.createdAt);
-        const newDay = runIndex === 0 ? !hasMore : startsNewDay(prevRun?.last, run.first);
-        const atEnd = run.mine && align === 'both';
-        const series = {
-          key: run.first.id,
-          atEnd,
-          renderAvatar: () => <MessageAuthorAvatar author={run.last.author} mine={run.mine} />,
-        };
-        const out: FeedBlock[] = [];
-        if (newDay) {
-          out.push({
-            key: `day:${run.first.id}`,
-            spacingBefore: runIndex === 0 ? undefined : 'series',
-            node: (
-              <MessageScrollerItem>
-                <DayChip label={dayLabel} />
-              </MessageScrollerItem>
-            ),
-          });
-        }
-        for (const [partIndex, part] of splitRun(run).entries()) {
-          out.push({
-            key: part.first.id,
-            day: dayLabel,
-            messageIds: part.items.map((message) => message.id),
-            spacingBefore: partIndex === 0 ? 'series' : 'chat-run',
-            series,
-            node: (
-              <MessageRunView
-                run={part}
-                part={part}
-                align={align}
-                omitAvatar
-                showName={!run.mine}
-                renderItem={(message, attrs) => {
-                  // Тэг-цель строки: ЛОКАЛЬНАЯ оптимистичная метка первична (#215),
-                  // затем карточка, затем пустышка (апсерт).
-                  const opt = optimisticLabels.get(message.id);
-                  const card =
-                    (feedCardIds.has(message.id) ? cardsById.get(message.id) : null) ?? null;
-                  const labelTarget = opt
-                    ? { messageId: message.id, labels: opt }
-                    : (cardsById.get(message.id) ?? { messageId: message.id, labels: [] });
-                  return (
-                    <FavoriteRunMessage
-                      message={message}
-                      card={card}
-                      labelTarget={labelTarget}
-                      mine={run.mine}
-                      showName={attrs.showName}
-                      tail={attrs.tail}
-                      style={attrs.style}
-                      conversationId={conversationId}
-                      scope={scope}
-                      selectionActive={selectionActive}
-                      selectedSet={selectedSet}
-                      onToggle={(id, shift) => live.current.toggle(id, shift)}
-                      messagesOfSelection={() => live.current.getSelectedMessages()}
-                    />
-                  );
-                }}
-              />
-            ),
-          });
-        }
-        return out;
+      buildNotesBlocks({
+        runs,
+        hasMore,
+        align,
+        conversationId,
+        scope,
+        feedCardIds,
+        cardsById,
+        optimisticLabels,
+        selectionActive,
+        selectedSet,
+        liveSelectionRef: live,
       }),
     [
       align,
@@ -297,8 +237,17 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
       selectionActive,
     ],
   );
+  const windowApiRef = useRef<FeedWindowApi | null>(null);
+  useFeedEnterMotion({
+    items,
+    meId: meId ?? undefined,
+    viewportRef,
+    enabled: !messagesQuery.isLoading,
+    onAfterAppend: () => windowApiRef.current?.afterScroll(),
+  });
   const feedWindow = useFeedWindow({ scope, blocks, viewportRef, pinBottom: true });
   const windowApi = feedWindow.api;
+  windowApiRef.current = windowApi;
 
   return (
     <div className="relative flex h-full min-w-0 flex-1 flex-col chat-wallpaper bg-chat-zone">
@@ -311,7 +260,9 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
         className="relative flex min-h-0 flex-1 flex-col"
         onFiles={(files) => addFiles(scope, files)}
       >
-        <MessageScrollerProvider autoScroll>
+        {/* `autoScroll={false}` (#1525): паритет с остальными оконными лентами —
+            удержание низа ведёт `useFeedWindow({ pinBottom: true })` и анимация входа. */}
+        <MessageScrollerProvider autoScroll={false}>
           {/* Своя отправка дотягивает ленту до конца с любой позиции (#215):
             композер витрины пишет scroll-end-запрос по тому же scope —
             резидент, как у ленты беседы (conversation-pane). */}

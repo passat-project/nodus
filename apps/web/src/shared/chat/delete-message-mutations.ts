@@ -7,8 +7,16 @@ import { api } from '../api-client.js';
 import { chatKeys } from './chat-keys.js';
 import { invalidateConversationLists } from './conversation-list-invalidation.js';
 import {
+  addPendingDeletes,
+  markMessagesDeleted,
+  patchConversationLastMessageOnDelete,
+  removePendingDeletes,
+  unmarkMessagesDeleted,
+} from './deleted-messages-state.js';
+import {
   cachedHasLiveReplies,
   mapMessage,
+  mapMessagesBatch,
   predictTombstone,
   restoreSnapshot,
   snapshotMessages,
@@ -29,25 +37,43 @@ export function useDeleteMessage() {
         { method: 'DELETE' },
       ),
 
-    onMutate: async (vars) => {
-      await qc.cancelQueries({ queryKey: chatKeys.messages(vars.conversationId) });
+    onMutate: (vars) => {
+      // Отмена текущих запросов без `await`, чтобы оптимистичное удаление и выход
+      // из режима выделения попали в один React-коммит без промежуточного скачка (#1525).
+      void qc.cancelQueries({ queryKey: chatKeys.messages(vars.conversationId) });
       const snapshot = snapshotMessages(qc, vars.conversationId);
+      const willBeTombstone = cachedHasLiveReplies(qc, vars.conversationId, vars.messageId);
+      addPendingDeletes([vars.messageId]);
+      if (!willBeTombstone) markMessagesDeleted([vars.messageId]);
       mapMessage(qc, vars.conversationId, vars.messageId, (m) =>
-        cachedHasLiveReplies(qc, vars.conversationId, vars.messageId) ? predictTombstone(m) : null,
+        willBeTombstone ? predictTombstone(m) : null,
       );
+      if (!willBeTombstone) {
+        patchConversationLastMessageOnDelete(qc, vars.conversationId, new Set([vars.messageId]));
+      }
       return { snapshot };
     },
 
-    onError: (_error, _vars, context) => {
+    onError: (_error, vars, context) => {
+      removePendingDeletes([vars.messageId]);
+      unmarkMessagesDeleted([vars.messageId]);
       if (context) restoreSnapshot(qc, context.snapshot);
       toast.error(ui.common.saveError);
     },
 
     onSuccess: (server, vars) => {
-      if (server) upsertMessage(qc, vars.conversationId, server);
+      if (server) {
+        // Сервер оставил надгробие — снимаем пометку бесследного удаления.
+        unmarkMessagesDeleted([vars.messageId]);
+        upsertMessage(qc, vars.conversationId, server);
+      } else {
+        markMessagesDeleted([vars.messageId]);
+        patchConversationLastMessageOnDelete(qc, vars.conversationId, new Set([vars.messageId]));
+      }
     },
 
     onSettled: (_data, _error, vars) => {
+      removePendingDeletes([vars.messageId]);
       void qc.invalidateQueries({ queryKey: chatKeys.messages(vars.conversationId) });
       void invalidateConversationLists(qc);
       void qc.invalidateQueries({ queryKey: chatKeys.pins(vars.conversationId) });
@@ -64,18 +90,30 @@ export function useBatchDeleteMessages() {
         { method: 'POST', body: { messageIds: vars.messageIds } },
       ),
 
-    onMutate: async (vars) => {
-      await qc.cancelQueries({ queryKey: chatKeys.messages(vars.conversationId) });
+    onMutate: (vars) => {
+      // Синхронное пакетное удаление одним проходом кэша (#1525): без 20–30
+      // каскадных обновлений и без промежуточных WS-рефечей посреди серверного цикла.
+      void qc.cancelQueries({ queryKey: chatKeys.messages(vars.conversationId) });
       const snapshot = snapshotMessages(qc, vars.conversationId);
+      const idSet = new Set(vars.messageIds);
+      const removedIds: string[] = [];
       for (const id of vars.messageIds) {
-        mapMessage(qc, vars.conversationId, id, (m) =>
-          cachedHasLiveReplies(qc, vars.conversationId, id) ? predictTombstone(m) : null,
-        );
+        if (!cachedHasLiveReplies(qc, vars.conversationId, id)) removedIds.push(id);
+      }
+      addPendingDeletes(vars.messageIds);
+      markMessagesDeleted(removedIds);
+      mapMessagesBatch(qc, vars.conversationId, idSet, (m) =>
+        cachedHasLiveReplies(qc, vars.conversationId, m.id) ? predictTombstone(m) : null,
+      );
+      if (removedIds.length > 0) {
+        patchConversationLastMessageOnDelete(qc, vars.conversationId, new Set(removedIds));
       }
       return { snapshot };
     },
 
-    onError: (_error, _vars, context) => {
+    onError: (_error, vars, context) => {
+      removePendingDeletes(vars.messageIds);
+      unmarkMessagesDeleted(vars.messageIds);
       if (context) restoreSnapshot(qc, context.snapshot);
       toast.error(ui.common.saveError);
     },
@@ -83,13 +121,22 @@ export function useBatchDeleteMessages() {
     onSuccess: (result, vars) => {
       // Сервер — истина: прогноз (по кэшу окна) может разойтись с ответами
       // вне загруженного окна.
-      for (const id of result.removed) mapMessage(qc, vars.conversationId, id, () => null);
-      for (const tombstone of result.tombstones) {
-        upsertMessage(qc, vars.conversationId, tombstone);
+      if (result.removed.length > 0) {
+        markMessagesDeleted(result.removed);
+        const removedSet = new Set(result.removed);
+        mapMessagesBatch(qc, vars.conversationId, removedSet, () => null);
+        patchConversationLastMessageOnDelete(qc, vars.conversationId, removedSet);
+      }
+      if (result.tombstones.length > 0) {
+        unmarkMessagesDeleted(result.tombstones.map((m) => m.id));
+        for (const tombstone of result.tombstones) {
+          upsertMessage(qc, vars.conversationId, tombstone);
+        }
       }
     },
 
     onSettled: (_data, _error, vars) => {
+      removePendingDeletes(vars.messageIds);
       void qc.invalidateQueries({ queryKey: chatKeys.messages(vars.conversationId) });
       void invalidateConversationLists(qc);
       void qc.invalidateQueries({ queryKey: chatKeys.pins(vars.conversationId) });

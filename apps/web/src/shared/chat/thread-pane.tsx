@@ -42,7 +42,8 @@ import { useConversationHost } from './use-conversation-host.js';
 import { useThreadHost } from './use-thread-host.js';
 import { FeedWindowBlocks } from './feed-window-blocks.js';
 import { buildThreadBlocks } from './thread-blocks.js';
-import { useFeedWindow } from './use-feed-window.js';
+import { useFeedEnterMotion } from './use-feed-enter-motion.js';
+import { useFeedWindow, type FeedWindowApi } from './use-feed-window.js';
 /**
  * Тред канала (вердикт владельца): «провалиться внутрь — обычный чат».
  * Шапка — моно-метка «Обсуждение»; корневой пост отделён штриховой линией и
@@ -182,8 +183,18 @@ export const ThreadPane = memo(function ThreadPane({
       }),
     [align, conversationId, hasMore, root, rootMine, runs, scope, selectedSet, selectionActive],
   );
+  // Плавный подъём ленты треда при добавлении нового ответа у низа (#1525) — ДО `useFeedWindow`.
+  const windowApiRef = useRef<FeedWindowApi | null>(null);
+  useFeedEnterMotion({
+    items,
+    meId: me?.id,
+    viewportRef,
+    enabled: !isLoading,
+    onAfterAppend: () => windowApiRef.current?.afterScroll(),
+  });
   const feedWindow = useFeedWindow({ scope, blocks, viewportRef, pinBottom: true });
   const windowApi = feedWindow.api;
+  windowApiRef.current = windowApi;
   const queryClient = useQueryClient();
   const { data: conversationsData } = useConversations();
   const conversation =

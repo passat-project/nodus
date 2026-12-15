@@ -149,9 +149,9 @@ describe('ThreadPane — окно обсуждения (#1021, #1061)', () => {
 
     const blocks = [...document.querySelectorAll<HTMLElement>('[data-feed-block]')];
     const keys = blocks.map((block) => block.getAttribute('data-feed-block') ?? '');
-    // Корень — первый блок, далее части серии ответов по порядку.
-    expect(keys[0]).toBe(`root:${ROOT}`);
-    expect(keys.slice(1)).toEqual(['r1', 'r33', 'r65'].slice(0, keys.length - 1));
+    // Корень — первый блок, далее части серии ответов по порядку (стабильные ключи #1525).
+    expect(keys[0]).toBe(`root:u1:${ROOT}`);
+    expect(keys.slice(1)).toEqual(['u1:r1', 'u1:r33', 'u1:r65'].slice(0, keys.length - 1));
     expect(keys.length).toBeGreaterThan(2);
     const replyBlocks = blocks.slice(1);
     replyBlocks.forEach((block, index) => {
@@ -164,7 +164,7 @@ describe('ThreadPane — окно обсуждения (#1021, #1061)', () => {
       expect(rows[0]).toBe(['r1', 'r33', 'r65'][index]);
     });
     // Все части серии ответов разделяют ОДИН нативный sticky-аватар.
-    const group = document.querySelector('[data-feed-series="r1"]');
+    const group = document.querySelector('[data-feed-series="u1:r1"]');
     expect(group).not.toBeNull();
     expect(group?.querySelectorAll('[data-slot="message-run-avatar"]')).toHaveLength(1);
     // Имя автора — у корня и у ПЕРВОГО ответа серии, не у каждой части.
@@ -172,6 +172,6 @@ describe('ThreadPane — окно обсуждения (#1021, #1061)', () => {
       (el) => el.children.length === 0 && el.textContent === 'Автор Поста',
     );
     expect(names).toHaveLength(2);
-    expect(names[1]!.closest('[data-feed-block]')?.getAttribute('data-feed-block')).toBe('r1');
+    expect(names[1]!.closest('[data-feed-block]')?.getAttribute('data-feed-block')).toBe('u1:r1');
   });
 });

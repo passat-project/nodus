@@ -102,7 +102,12 @@ describe('NotesPane — свои записи одной серией на ча�
     });
 
     const mounted = blocks();
-    expect(mounted.map(keyOf)).toEqual(['day:m1', 'm1', 'm33', 'm65']);
+    expect(mounted.map(keyOf)).toEqual([
+      'day:me-1:client-1',
+      'me-1:client-1',
+      'me-1:client-33',
+      'me-1:client-65',
+    ]);
     const parts = mounted.slice(1);
     parts.forEach((block, index) => {
       const from = [1, 33, 65][index]!;
@@ -112,7 +117,7 @@ describe('NotesPane — свои записи одной серией на ча�
       ].map((row) => Number(row.getAttribute('data-message-id')!.slice(1)));
       expect(rows).toEqual(Array.from({ length: to - from + 1 }, (_, i) => from + i));
     });
-    const group = container.querySelector('[data-feed-series="m1"]');
+    const group = container.querySelector('[data-feed-series="me-1:client-1"]');
     expect(group).not.toBeNull();
     expect(group?.querySelectorAll('[data-slot="message-run-avatar"]')).toHaveLength(1);
     expect(container.querySelector('[data-slot="message-scroller"]')).not.toBeNull();

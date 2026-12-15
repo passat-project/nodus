@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 
 import { UI_SCALE } from '../ui/ui-scale.js';
@@ -127,7 +127,10 @@ function sameGeom(a: LayerGeom | null, b: LayerGeom): boolean {
  */
 function useLayerGeometry(layerRef: RefObject<SVGSVGElement | null>): LayerGeom | null {
   const [geom, setGeom] = useState<LayerGeom | null>(null);
-  useEffect(() => {
+  // Первый замер — строго в `useLayoutEffect` (до отрисовки кадра Paint, #1525):
+  // CSS-фон пузыря прозрачен, заливку рисует SVG; в `useEffect` новый пузырь
+  // успевал мелькнуть один кадр без заливки и хвостика.
+  useLayoutEffect(() => {
     const el = layerRef.current;
     if (!el) return;
     const apply = (sync: boolean): void => {
@@ -136,7 +139,8 @@ function useLayerGeometry(layerRef: RefObject<SVGSVGElement | null>): LayerGeom 
       if (sync) flushSync(update);
       else update();
     };
-    // Первый замер — из эффекта (flushSync в жизненном цикле React запрещён).
+    // Первый замер — внутри layout-effect обычным setState (React сам применит
+    // его синхронно до Paint; flushSync внутри lifecycle запрещён).
     apply(false);
     // jsdom/старые среды без ResizeObserver: слой останется без геометрии —
     // тесты рисование контура не проверяют.

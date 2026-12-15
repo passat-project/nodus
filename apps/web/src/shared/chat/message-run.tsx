@@ -2,8 +2,10 @@ import { Fragment, useContext, type CSSProperties, type ReactNode } from 'react'
 import { cn } from '@nodus/ui/lib/utils';
 
 import { MobileChatLayout, useChatAlignment } from './chat-layout.js';
+import { feedEnterAnimationClass, getMessageEnterKind } from './feed-enter-motion.js';
 import { MessageAuthorAvatar } from './message-avatar.js';
 import type { MessageRun } from './message-groups.js';
+import { stableMessageKey } from './message-key.js';
 import type { RunPart } from './message-run-parts.js';
 
 /**
@@ -102,6 +104,10 @@ export function MessageRunView({
   const atEnd = run.mine && align === 'both';
   const opensSeries = part?.head ?? true;
   const closesSeries = part?.tail ?? true;
+  const avatarEnterClass =
+    run.items.length === 1
+      ? feedEnterAnimationClass(getMessageEnterKind(stableMessageKey(run.first)))
+      : null;
   let row = 0;
   return (
     <div
@@ -118,7 +124,8 @@ export function MessageRunView({
       {omitAvatar || (mobile && atEnd) ? null : (
         <div
           data-slot="message-run-avatar"
-          className="sticky bottom-2 self-end"
+          data-avatar-entering={avatarEnterClass ? 'true' : undefined}
+          className={cn('sticky bottom-2 self-end', avatarEnterClass)}
           style={{ gridColumn: atEnd ? 2 : 1, gridRow: `1 / ${rowCount + 1}` }}
         >
           {/* Аватар серии (#728): у чужой — кнопка карточки сотрудника. */}
@@ -130,13 +137,14 @@ export function MessageRunView({
         </div>
       )}
       {run.items.map((message) => {
+        const stableKey = stableMessageKey(message);
         const dividerHere = message.id === dividerBeforeId;
         const cells: ReactNode[] = [];
         if (dividerHere) {
           row += 1;
           cells.push(
             <div
-              key={`unread-divider-${message.id}`}
+              key={`unread-divider-${stableKey}`}
               data-divider-for={message.id}
               className="relative z-[2]"
               style={{ gridColumn: '1 / -1', gridRow: row }}
@@ -147,7 +155,7 @@ export function MessageRunView({
         }
         row += 1;
         cells.push(
-          <Fragment key={message.id}>
+          <Fragment key={stableKey}>
             {renderItem(message, {
               showName: showName && opensSeries && message.id === run.first.id,
               tail: closesSeries && message.id === run.last.id,

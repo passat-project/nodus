@@ -8,6 +8,7 @@ import {
 import { useAuthStore } from '../auth-store.js';
 import { lettersKeys } from '../api/letters-keys.js';
 import { wasInvalidatedRecently } from '../api/task-invalidate.js';
+import { noteWsMessageDeleted } from '../chat/deleted-messages-state.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { conversationRowKeys } from '../chat/conversation-rows.js';
 import { cachedConversation } from '../chat/chat-queries.js';
@@ -258,16 +259,13 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
             if (typeof payload.messageId === 'string') {
               useVoicePlayerStore.getState().stopIfMessage(payload.messageId);
               notifyGalleryMessageDeleted(payload.messageId);
+              if (noteWsMessageDeleted(payload.messageId)) return;
             }
           }
           push(batcher, conversationId, 'messages');
-          // Витрина #211 (PERF-14): правка меняет состав/ссылки, удаление гасит (включая проектную витрину).
           pushVault(batcher, conversationId, true, true);
-          // Карточки избранного — живые ссылки на оригинал (#171): правка
-          // отражается в карточке, удаление гасит её в надгробие.
           batcher.push(favoriteKeys.all, 'feed');
           if (conversationId) batcher.push(chatKeys.conversations(), 'list');
-          // Правка непрочитанного читается как новое, удаление — минус.
           pushRows(batcher, conversationId);
           return;
         case 'task.comments_counted': {

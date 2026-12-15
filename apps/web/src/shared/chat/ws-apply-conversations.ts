@@ -13,6 +13,7 @@ import {
   conversationRowKeys,
   isProjectConversationsKey,
 } from './conversation-rows.js';
+import { isMessageDeleted } from './deleted-messages-state.js';
 import { isSystemLogKind } from './system-log-collapse.js';
 
 /** Патчи списка бесед по read/sent-событиям и защита от гонки рефетча:
@@ -22,7 +23,7 @@ export { applyOwnReadEvent } from './read-receipt-cache.js';
 
 /** Единое обновление строки беседы во всех кэшах списка (общий, scoped-вкладки
  *  с поиском/фильтрами, поиск для пикеров и одиночные строки беседы). */
-function updateConversationCaches(
+export function updateConversationCaches(
   queryClient: QueryClient,
   conversationId: string,
   mapRow: (conversation: ConversationListItem) => ConversationListItem,
@@ -157,7 +158,7 @@ export function patchConversationLastMessage(
   message: ChatMessage,
   meId: string | null = null,
 ): boolean {
-  if (message.threadRootId !== null) return false;
+  if (message.threadRootId !== null || isMessageDeleted(message.id)) return false;
   let exactBucket = true;
   const found = updateConversationCaches(queryClient, conversationId, (conversation) => {
     const last = conversation.lastMessage;
@@ -210,7 +211,9 @@ export function patchConversationLastMessage(
 
 /** Защита от перезатирания более свежего lastMessage / readAt устаревшим
  *  HTTP-ответом списка бесед (#1403): если за время полёта запроса кэш
- *  получил более новый seq или WS-квитанцию прочтения, сохраняем их. */
+ *  получил более новый seq или WS-квитанцию прочтения, сохраняем их.
+ *  Если закэшированное сообщение недавно удалено (#1525) — доверяем серверу
+ *  и пропускаем откат `lastMessage` на предыдущее сообщение или `null`. */
 export function mergeStaleConversationPage(
   queryClient: QueryClient,
   queryKey: readonly unknown[],
@@ -221,7 +224,7 @@ export function mergeStaleConversationPage(
   let changed = false;
   const items = incoming.items.map((row) => {
     const cached = cachedById.get(row.id);
-    if (!cached?.lastMessage) return row;
+    if (!cached?.lastMessage || isMessageDeleted(cached.lastMessage.id)) return row;
     const cachedLast = cached.lastMessage;
     const incomingLast = row.lastMessage;
     if (!incomingLast || cachedLast.seq > incomingLast.seq) {

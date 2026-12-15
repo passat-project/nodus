@@ -201,12 +201,12 @@ describe('useConversationBlocks с system_pack (#1458)', () => {
     const dayKeysCollapsed = result.current
       .filter((b) => b.key.startsWith('day:'))
       .map((b) => b.key);
-    expect(dayKeysCollapsed).toEqual(['day:t1', 'day:m3']);
+    expect(dayKeysCollapsed).toEqual(['day:u1:cm-t1', 'day:u1:cm-m3']);
 
     rerender({ segments: expandedSegments });
     const dayKeysExpanded = result.current
       .filter((b) => b.key.startsWith('day:'))
       .map((b) => b.key);
-    expect(dayKeysExpanded).toEqual(['day:t1', 'day:m3']);
+    expect(dayKeysExpanded).toEqual(['day:u1:cm-t1', 'day:u1:cm-m3']);
   });
 });

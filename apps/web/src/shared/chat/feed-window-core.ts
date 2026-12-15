@@ -245,6 +245,23 @@ export function remapRange(
   return { start, end: last + 1 };
 }
 
+/** Строит индексные карты: серверный `messageId` → `block.key` и стабильный ключ → `block.key` (#1525). */
+export function indexBlockMessages(
+  blocks: readonly {
+    key: string;
+    messageIds?: readonly string[];
+    remapKeys?: readonly string[];
+  }[],
+): { byMessageId: Map<string, string>; byRemapKey: Map<string, string> } {
+  const byMessageId = new Map<string, string>();
+  const byRemapKey = new Map<string, string>();
+  for (const block of blocks) {
+    for (const id of block.messageIds ?? []) byMessageId.set(id, block.key);
+    for (const rk of block.remapKeys ?? []) byRemapKey.set(rk, block.key);
+  }
+  return { byMessageId, byRemapKey };
+}
+
 /** Запас окна за краями экрана (px) — для гистерезиса перестановки. */
 export function windowSlack(
   offsets: ArrayLike<number>,

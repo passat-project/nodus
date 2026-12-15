@@ -408,7 +408,7 @@ export function MediaTimeChip({
         {formatTime(message.createdAt)}
       </time>
       {mine && !noReceipts && message.conversationId !== notesId ? (
-        <ReadTicks read={message.readBy.length > 0} />
+        <ReadTicks read={message.readBy.length > 0} pending={message.seq === 0} />
       ) : null}
     </span>
   );

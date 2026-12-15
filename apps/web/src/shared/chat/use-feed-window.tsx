@@ -16,6 +16,7 @@ import { applySpacer, type FeedWindowView, type WindowState } from './feed-windo
 import {
   EMPTY_RANGE,
   type FeedWindowRange,
+  indexBlockMessages,
   pruneToKeys,
   remapRange,
   sameKeys,
@@ -126,11 +127,10 @@ export function useFeedWindow({
 }): FeedWindowView & { api: FeedWindowApi } {
   const keys = useMemo(() => blocks.map((block) => block.key), [blocks]);
   const keyIndex = useMemo(() => new Map(keys.map((key, i) => [key, i])), [keys]);
-  const blockOfMessage = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const block of blocks) for (const id of block.messageIds ?? []) map.set(id, block.key);
-    return map;
-  }, [blocks]);
+  const { byMessageId: blockOfMessage, byRemapKey: blockOfRemapKey } = useMemo(
+    () => indexBlockMessages(blocks),
+    [blocks],
+  );
 
   // Стартовая оценка высоты: по измерениям этой ленты, иначе — последней
   // меренной; от неё зависит и стартовый хвост.
@@ -178,7 +178,8 @@ export function useFeedWindow({
   });
   const stale = !sameKeys(list.keys, keys);
   if (stale) {
-    const nextRange = remapRange(list.range, list.keys, keys, (id) => blockOfMessage.get(id), {
+    const lookup = (id: string) => blockOfRemapKey.get(id) ?? blockOfMessage.get(id);
+    const nextRange = remapRange(list.range, list.keys, keys, lookup, {
       tailCount: tailCount(),
       followTail: followTail.current,
     });

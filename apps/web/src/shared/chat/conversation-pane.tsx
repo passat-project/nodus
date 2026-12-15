@@ -31,7 +31,8 @@ import { PinBar } from './pin-bar.js';
 import { ScrollEndResponder } from './scroll-end-responder.js';
 import { useHistoryLoader } from './use-history-loader.js';
 import { FeedWindowBlocks } from './feed-window-blocks.js';
-import { useFeedWindow } from './use-feed-window.js';
+import { useFeedEnterMotion } from './use-feed-enter-motion.js';
+import { useFeedWindow, type FeedWindowApi } from './use-feed-window.js';
 import { useFeedViewportRead } from './use-viewport-read.js';
 import { useIncomingFollow } from './use-incoming-follow.js';
 import { useLocalReadSeq } from './use-local-read-seq.js';
@@ -355,6 +356,16 @@ function ConversationFeed({
     scope,
     hasMore,
   });
+  // Плавный подъём ленты при добавлении своего/входящего сообщения у низа (#1525):
+  // СТРОГО ДО `useFeedWindow`, чтобы успеть подавить `pinBottom` до прохода геометрии.
+  const windowApiRef = useRef<FeedWindowApi | null>(null);
+  useFeedEnterMotion({
+    items,
+    meId: me?.id,
+    viewportRef,
+    enabled: !anchoring,
+    onAfterAppend: () => windowApiRef.current?.afterScroll(),
+  });
   const feedWindow = useFeedWindow({
     scope: feedPositionScope(conversationId),
     blocks,
@@ -362,6 +373,7 @@ function ConversationFeed({
     pinBottom: !anchoring,
   });
   const windowApi = feedWindow.api;
+  windowApiRef.current = windowApi;
   // Квитанции просмотров (#102 р.2): seq самой новой видимой строки ленты —
   // IO по строкам, root=скроллер (механика — use-viewport-read.ts); тот же
   // «видел до» двигает локальный знак для границы непрочитанных (#845).

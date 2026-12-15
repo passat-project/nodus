@@ -7,6 +7,7 @@ import { favoriteSourceTitle } from './favorite-message.js';
 import { FavoriteLabelChips, FavoriteLabels } from './favorite-labels.js';
 import { FavoriteMenu } from './favorite-menu.js';
 import { ChatMessageItem } from './chat-message.js';
+import { stableMessageKey } from './message-key.js';
 import { MessageMenu } from './message-menu.js';
 import { MessageRow } from './message-row.js';
 
@@ -122,6 +123,7 @@ export function FavoriteRunMessage({
       <MessageRow
         messageId={message.id}
         selectionKey={message.clientMessageId}
+        enterKey={stableMessageKey(message)}
         selectable={selectable}
         selected={selectedSet.has(message.clientMessageId)}
         onToggle={(shift) => onToggle(message.clientMessageId, shift)}

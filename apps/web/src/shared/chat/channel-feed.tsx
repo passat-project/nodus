@@ -26,7 +26,8 @@ import { PinBar } from './pin-bar.js';
 import { ScrollEndResponder } from './scroll-end-responder.js';
 import { useHistoryLoader } from './use-history-loader.js';
 import { FeedWindowBlocks } from './feed-window-blocks.js';
-import { useFeedWindow } from './use-feed-window.js';
+import { useFeedEnterMotion } from './use-feed-enter-motion.js';
+import { useFeedWindow, type FeedWindowApi } from './use-feed-window.js';
 import { FeedPositionAnchor, useFeedPositionMemory } from './feed-position.js';
 import type { FeedPosition } from './feed-position-store.js';
 import { useIncomingFollow } from './use-incoming-follow.js';
@@ -199,8 +200,18 @@ export function ChannelFeed({
     onCloseThread,
     hasMore,
   });
+  // Плавный подъём ленты канала при публикации нового поста у низа (#1525) — ДО `useFeedWindow`.
+  const windowApiRef = useRef<FeedWindowApi | null>(null);
+  useFeedEnterMotion({
+    items: roots,
+    meId: me?.id,
+    viewportRef,
+    enabled: !anchoring,
+    onAfterAppend: () => windowApiRef.current?.afterScroll(),
+  });
   const feedWindow = useFeedWindow({ scope, blocks, viewportRef, pinBottom: !anchoring });
   const windowApi = feedWindow.api;
+  windowApiRef.current = windowApi;
   useJumpResponder({
     conversationId,
     threadRootId: null,

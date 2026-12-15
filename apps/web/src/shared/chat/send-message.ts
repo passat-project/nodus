@@ -21,6 +21,8 @@ import { chatKeys } from './chat-keys.js';
 import { cachedConversation } from './chat-queries.js';
 import { invalidateConversationLists } from './conversation-list-invalidation.js';
 import { composerSendErrorCode, useComposerErrors } from './composer-errors.js';
+import { markOutgoingMessage } from './feed-enter-motion.js';
+import { stableMessageKey } from './message-key.js';
 import { useMentionInviteStore } from './mention-invite-store.js';
 import { enqueueSend } from './send-queue.js';
 import { patchConversationLastMessage } from './ws-apply-conversations.js';
@@ -102,12 +104,16 @@ export function useSendChatMessage(conversationId: string, draftScope?: string) 
         }),
       ),
 
-    onMutate: async (vars) => {
+    onMutate: (vars) => {
       const listKey = chatKeys.messages(conversationId);
       const threadKey = vars.threadRootId
         ? chatKeys.thread(conversationId, vars.threadRootId)
         : listKey;
-      await queryClient.cancelQueries({ queryKey: threadKey });
+      // Отменяем активный рефеч СИНХРОННО без `await` (#1525): `cancelQueries`
+      // сразу помечает запрос отменённым, а оптимистичный пузырь вставляется в
+      // кэш в том же тике, что и очистка поля ввода — без промежуточного кадра
+      // сжатия многострочного композера до появления пузыря.
+      void queryClient.cancelQueries({ queryKey: threadKey });
 
       // Аватар СВОЕЙ карточки — из кэша справочника (#1021) или напрямую из `/auth/me`
       // (`user.avatarUrl`, #1299), чтобы при первом сообщении после F5 до загрузки
@@ -159,6 +165,10 @@ export function useSendChatMessage(conversationId: string, draftScope?: string) 
         poll: optimisticPoll?.view ?? null,
         createdAt: new Date().toISOString(),
       };
+
+      // Помечаем свежеотправленный пузырь ДО записи в кэш (#1525), чтобы уже на
+      // первом рендере он получил плавное всплытие из композера (или ускоренный burst).
+      markOutgoingMessage(draftScope ?? `conversation:${conversationId}`, stableMessageKey(temp));
 
       if (vars.threadRootId) {
         // Ответ виден в треде сразу темпом. Счётчик корня в ленте оптимистично
