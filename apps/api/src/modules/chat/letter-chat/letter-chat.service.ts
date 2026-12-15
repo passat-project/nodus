@@ -156,8 +156,13 @@ export class LetterChatService {
     });
   }
 
-  /** Обновляет `project_id` и `entity_closed` существующей беседы письма (#456, #1510). */
-  async syncEntityState(letterId: string, actorId: string | null): Promise<void> {
+  /** Обновляет `project_id` и `entity_closed` существующей беседы письма (#456, #1510).
+   *  При `touchOnNoop=true` (открытая смена стадии без смены `entity_closed`) всё равно уведомляет чат о новом `stageName`. */
+  async syncEntityState(
+    letterId: string,
+    actorId: string | null,
+    touchOnNoop = false,
+  ): Promise<void> {
     const entity = this.letters.projectIdAndClosed
       ? await this.letters.projectIdAndClosed(letterId)
       : null;
@@ -173,24 +178,24 @@ export class LetterChatService {
       );
       const changed = typeof syncRes === 'boolean' ? syncRes : syncRes.changed;
       const previousProjectId = typeof syncRes === 'boolean' ? null : syncRes.previousProjectId;
-      if (changed) {
+      if (changed || touchOnNoop) {
         await this.eventBus.emit(
           tx,
           CHAT_EVENTS.CONVERSATION_UPDATED,
           { conversationId: id, letterChanged: true },
           { actorId, aggregateType: 'conversation', aggregateId: id },
         );
-        if (previousProjectId !== nextProjectId) {
-          const members = await this.repo.members(tx, id);
-          await this.emitTransferProjectActivity(
-            tx,
-            id,
-            previousProjectId,
-            nextProjectId,
-            members,
-            actorId,
-          );
-        }
+      }
+      if (changed && previousProjectId !== nextProjectId) {
+        const members = await this.repo.members(tx, id);
+        await this.emitTransferProjectActivity(
+          tx,
+          id,
+          previousProjectId,
+          nextProjectId,
+          members,
+          actorId,
+        );
       }
     });
   }

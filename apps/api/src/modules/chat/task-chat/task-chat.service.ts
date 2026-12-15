@@ -41,7 +41,7 @@ export class TaskChatService {
   async sync(
     taskId: string,
     actorId: string | null,
-    opts?: { unmuteUserId?: string },
+    opts?: { unmuteUserId?: string; touchIfUnchanged?: boolean },
   ): Promise<string | null> {
     const [preRoster, preEntity] = await Promise.all([
       this.tasks.roster(taskId),
@@ -120,6 +120,7 @@ export class TaskChatService {
           meta,
         );
       }
+      const removedIds = current.filter((userId) => !desired.has(userId));
       if (!created && entityChanged) {
         await this.eventBus.emit(
           tx,
@@ -137,19 +138,33 @@ export class TaskChatService {
             actorId,
           );
         }
+      } else if (
+        !created &&
+        opts?.touchIfUnchanged &&
+        added.length === 0 &&
+        removedIds.length === 0
+      ) {
+        // Смена ответственного среди уже состоящих в беседе участников не меняет
+        // ростер, но обновляет `TaskRef.assignee` в списках и шапке чата (#1585).
+        await this.eventBus.emit(
+          tx,
+          CHAT_EVENTS.CONVERSATION_UPDATED,
+          { conversationId: id, taskChanged: true },
+          meta,
+        );
       }
-      await this.removeMembers(
-        tx,
-        id,
-        current.filter((userId) => !desired.has(userId)),
-        actorId,
-      );
+      await this.removeMembers(tx, id, removedIds, actorId);
       return id;
     });
   }
 
-  /** Обновляет `project_id` и `entity_closed` существующей беседы задачи без пересинхронизации ролей (#456, #1510). */
-  async syncEntityState(taskId: string, actorId: string | null): Promise<void> {
+  /** Обновляет `project_id` и `entity_closed` существующей беседы задачи без пересинхронизации ролей (#456, #1510).
+   *  При `touchOnNoop=true` (открытая смена стадии/статуса без смены `entity_closed`) всё равно уведомляет чат о новом `stageName`. */
+  async syncEntityState(
+    taskId: string,
+    actorId: string | null,
+    touchOnNoop = false,
+  ): Promise<void> {
     const entity = this.tasks.projectIdAndClosed
       ? await this.tasks.projectIdAndClosed(taskId)
       : null;
@@ -166,25 +181,25 @@ export class TaskChatService {
       const changed = typeof syncResult === 'boolean' ? syncResult : syncResult.changed;
       const previousProjectId =
         typeof syncResult === 'boolean' ? null : syncResult.previousProjectId;
-      if (changed) {
+      if (changed || touchOnNoop) {
         await this.eventBus.emit(
           tx,
           CHAT_EVENTS.CONVERSATION_UPDATED,
           { conversationId: id, taskChanged: true },
           { actorId, aggregateType: 'conversation', aggregateId: id },
         );
+      }
+      if (changed && previousProjectId !== nextProjectId) {
         // При переносе задачи между проектами уведомляем только пересечение участников беседы и проекта (fail-closed для секретных проектов).
-        if (previousProjectId !== nextProjectId) {
-          const members = await this.repo.members(tx, id);
-          await this.emitTransferProjectActivity(
-            tx,
-            id,
-            previousProjectId,
-            nextProjectId,
-            members,
-            actorId,
-          );
-        }
+        const members = await this.repo.members(tx, id);
+        await this.emitTransferProjectActivity(
+          tx,
+          id,
+          previousProjectId,
+          nextProjectId,
+          members,
+          actorId,
+        );
       }
     });
   }

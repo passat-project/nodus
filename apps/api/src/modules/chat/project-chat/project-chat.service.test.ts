@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { CHAT_EVENTS, PROJECT_EVENTS, SYSTEM_FIELD_IDS } from '@nodus/contracts';
 
+import { ProjectChatHandlers } from './project-chat.handlers.js';
 import { ProjectChatService } from './project-chat.service.js';
 
 const PROJECT = '00000000-0000-4000-8000-000000000101';
@@ -171,5 +173,45 @@ describe('ProjectChatService.sync (#52 Р8, AUD-022)', () => {
     const { service, order } = setup({ roster: null });
     await expect(service.sync(PROJECT, 'actor-1')).resolves.toBeNull();
     expect(order).toEqual(['roster']);
+  });
+
+  it('emitProjectActivity и ProjectChatHandlers шлют PROJECT_ACTIVITY на папки и визуальные поля проекта (#1585)', async () => {
+    const { service, eventBus } = setup({ current: [ROSTER.managerId, ...ROSTER.memberIds] });
+    await service.emitProjectActivity(PROJECT, 'actor-1');
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      TX,
+      CHAT_EVENTS.PROJECT_ACTIVITY,
+      { projectId: PROJECT, audience: [ROSTER.managerId, ...ROSTER.memberIds] },
+      expect.objectContaining({ aggregateId: PROJECT }),
+    );
+
+    const chatMock = {
+      renamed: vi.fn(),
+      sync: vi.fn(),
+      syncStatus: vi.fn(),
+      emitProjectActivity: vi.fn(),
+      nodeDeleted: vi.fn(),
+    };
+    const handlers = new ProjectChatHandlers(
+      chatMock as never,
+      { isEnabled: vi.fn(async () => true) } as never,
+    );
+    await handlers.nodeActivity({
+      id: 'n1',
+      type: PROJECT_EVENTS.NODE_CREATED,
+      actorId: 'actor-1',
+      createdAt: new Date().toISOString(),
+      payload: { projectId: PROJECT, nodeId: 'node-1' },
+    } as never);
+    expect(chatMock.emitProjectActivity).toHaveBeenCalledWith(PROJECT, 'actor-1');
+
+    await handlers.updated({
+      id: 'p1',
+      type: PROJECT_EVENTS.UPDATED,
+      actorId: 'actor-1',
+      createdAt: new Date().toISOString(),
+      payload: { projectId: PROJECT, fields: ['color', `cf.${SYSTEM_FIELD_IDS.projectCode}`] },
+    } as never);
+    expect(chatMock.emitProjectActivity).toHaveBeenCalledTimes(2);
   });
 });

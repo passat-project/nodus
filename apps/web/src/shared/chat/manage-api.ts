@@ -5,7 +5,9 @@ import { toast } from 'sonner';
 
 import { ApiError, api } from '../api-client.js';
 import { chatKeys } from './chat-keys.js';
-import { invalidateConversationLists } from './conversation-list-invalidation.js';
+import { invalidateChatConversationMutation } from './conversation-list-invalidation.js';
+import { isProjectConversationsKey } from './conversation-rows.js';
+import { updateConversationCaches } from './ws-apply-conversations.js';
 import { uploadAvatar } from './avatar-upload.js';
 
 /**
@@ -27,27 +29,23 @@ export function useRenameConversation() {
       }),
     onMutate: async ({ id, title }) => {
       await queryClient.cancelQueries({ queryKey: chatKeys.conversations() });
-      const previous = queryClient.getQueryData<Paginated<ConversationListItem>>(
-        chatKeys.conversations(),
-      );
-      queryClient.setQueryData<Paginated<ConversationListItem>>(chatKeys.conversations(), (old) =>
-        old
-          ? {
-              ...old,
-              items: old.items.map((c) => (c.id === id ? { ...c, title } : c)),
-            }
-          : old,
-      );
-      return { previous };
+      const predicate = (q: { queryKey: readonly unknown[] }) =>
+        q.queryKey[0] === 'chat' &&
+        (q.queryKey[1] === 'conversations' || isProjectConversationsKey(q.queryKey));
+      const snapshots = queryClient.getQueriesData({ predicate });
+      updateConversationCaches(queryClient, id, (c) => ({ ...c, title }));
+      return { snapshots };
     },
     onError: (_error, _vars, context) => {
-      if (context?.previous) {
-        queryClient.setQueryData(chatKeys.conversations(), context.previous);
+      if (context?.snapshots) {
+        for (const [key, data] of context.snapshots) {
+          queryClient.setQueryData(key, data);
+        }
       }
       toast.error(ui.common.saveError);
     },
-    onSettled: () => {
-      void invalidateConversationLists(queryClient);
+    onSettled: (_data, _error, { id }) => {
+      invalidateChatConversationMutation(queryClient, id);
     },
   });
 }
@@ -68,8 +66,8 @@ export function useSetConversationAvatar() {
     onSuccess: () => {
       toast.success(ui.common.avatarSaved);
     },
-    onSettled: () => {
-      void invalidateConversationLists(queryClient);
+    onSettled: (_data, _error, vars) => {
+      invalidateChatConversationMutation(queryClient, vars.conversationId);
     },
   });
 }
@@ -83,7 +81,7 @@ export function useRemoveConversationAvatar(conversationId: string) {
         method: 'DELETE',
       }),
     onSettled: () => {
-      void invalidateConversationLists(queryClient);
+      invalidateChatConversationMutation(queryClient, conversationId);
     },
   });
 }
@@ -132,7 +130,7 @@ export function useAddMembers(conversationId: string) {
       );
     },
     onSettled: () => {
-      void invalidateConversationLists(queryClient);
+      invalidateChatConversationMutation(queryClient, conversationId);
       void queryClient.invalidateQueries({ queryKey: chatKeys.members(conversationId) });
     },
   });
@@ -148,6 +146,7 @@ export function useUpdateMemberRole(conversationId: string) {
         body: { role },
       }),
     onSettled: () => {
+      invalidateChatConversationMutation(queryClient, conversationId);
       void queryClient.invalidateQueries({ queryKey: chatKeys.members(conversationId) });
     },
   });
@@ -165,7 +164,7 @@ export function useRemoveMember(conversationId: string) {
       toast.success(ui.chat.memberRemoved);
     },
     onSettled: () => {
-      void invalidateConversationLists(queryClient);
+      invalidateChatConversationMutation(queryClient, conversationId);
       void queryClient.invalidateQueries({ queryKey: chatKeys.members(conversationId) });
     },
   });
