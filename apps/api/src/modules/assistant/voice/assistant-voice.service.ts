@@ -66,6 +66,9 @@ export class AssistantVoiceService {
         422,
       );
     }
+    // duration_unknown (WebM Chromium MediaRecorder без EBML Duration) не
+    // отклоняем: контейнер прочитан, аудиопоток есть, дальше держит жёсткий
+    // лимит размера 12 МБ и серверный таймаут STT — как в чате (#1172).
     if (probe.status === 'ok' && probe.durationMs > ASSISTANT_VOICE_LIMITS.maxDurationMs + 2_000) {
       throw new DomainException(
         ErrorCode.ASSISTANT_VOICE_TOO_LONG,

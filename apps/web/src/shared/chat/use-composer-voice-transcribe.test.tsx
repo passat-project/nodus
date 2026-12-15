@@ -81,7 +81,7 @@ describe('useComposerVoice — распознавание', () => {
       await result.current.sendVoice();
     });
 
-    expect(voiceTranscribe).toHaveBeenCalledWith(expect.any(File), 4_000);
+    expect(voiceTranscribe).toHaveBeenCalledWith(expect.any(File), 4_000, expect.any(AbortSignal));
     expect(onTranscribed).toHaveBeenCalledWith('Поставь задачу на завтра');
     expect(mockDiscard).toHaveBeenCalledTimes(1);
     expect(onSubmit).not.toHaveBeenCalled();
@@ -174,5 +174,49 @@ describe('useComposerVoice — распознавание', () => {
     expect(voiceTranscribe).toHaveBeenCalledTimes(1);
     expect(onTranscribed).toHaveBeenCalledTimes(1);
     expect(mockSetUploading).toHaveBeenCalledTimes(1);
+  });
+
+  it('размонтирование во время распознавания отменяет запрос и не пишет в черновик', async () => {
+    let resolveTranscribe: ((value: string) => void) | undefined;
+    let receivedSignal: AbortSignal | undefined;
+    const voiceTranscribe = vi.fn(
+      (_file: File, _durationMs: number, signal?: AbortSignal) =>
+        new Promise<string>((resolve) => {
+          receivedSignal = signal;
+          resolveTranscribe = resolve;
+        }),
+    );
+    const onTranscribed = vi.fn();
+    const { result, unmount } = renderHook(() =>
+      useComposerVoice({
+        focusId: 'assistant',
+        draft: EMPTY_DRAFT,
+        draftMentions: [],
+        onSubmit: vi.fn(),
+        requestScrollEnd: vi.fn(),
+        voiceTranscribe,
+        onTranscribed,
+      }),
+    );
+
+    let pending!: Promise<void>;
+    act(() => {
+      pending = result.current.sendVoice();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(voiceTranscribe).toHaveBeenCalledTimes(1);
+    expect(receivedSignal?.aborted).toBe(false);
+
+    unmount();
+    expect(receivedSignal?.aborted).toBe(true);
+    await act(async () => {
+      resolveTranscribe?.('Устаревший текст');
+      await pending;
+    });
+
+    expect(onTranscribed).not.toHaveBeenCalled();
+    expect(mockDiscard).not.toHaveBeenCalled();
   });
 });

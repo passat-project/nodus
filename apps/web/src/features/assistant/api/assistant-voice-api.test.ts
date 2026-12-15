@@ -74,4 +74,16 @@ describe('transcribeAssistantVoice (#1300)', () => {
     mockUpload.mockRejectedValue(new Error('network'));
     await expect(transcribeAssistantVoice(makeFile(), 1_000)).rejects.toThrow('network');
   });
+
+  it('связывает внешний сигнал отмены с таймаутом запроса', async () => {
+    mockUpload.mockResolvedValue({ text: 'готово' });
+    const controller = new AbortController();
+
+    await transcribeAssistantVoice(makeFile(), 1_000, controller.signal);
+
+    const options = mockUpload.mock.calls[0]?.[2] as { signal?: AbortSignal };
+    expect(options.signal?.aborted).toBe(false);
+    controller.abort();
+    expect(options.signal?.aborted).toBe(true);
+  });
 });

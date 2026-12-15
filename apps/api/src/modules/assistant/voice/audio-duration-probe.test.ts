@@ -97,6 +97,26 @@ describe('AudioDurationProbe (#1300)', () => {
     });
   });
 
+  it('WebM без Duration, но с аудиопотоком — duration_unknown, не invalid', async () => {
+    callbackSuccess(JSON.stringify({ format: {}, streams: [{ codec_type: 'audio' }] }));
+    await expect(makeProbe().probeMs(Buffer.from('audio'), 'voice.webm')).resolves.toEqual({
+      status: 'duration_unknown',
+    });
+  });
+
+  it('берёт длительность из аудиопотока, если format.duration отсутствует или N/A', async () => {
+    callbackSuccess(
+      JSON.stringify({
+        format: { duration: 'N/A' },
+        streams: [{ codec_type: 'audio', duration: '12.5' }],
+      }),
+    );
+    await expect(makeProbe().probeMs(Buffer.from('audio'), 'voice.webm')).resolves.toEqual({
+      status: 'ok',
+      durationMs: 12_500,
+    });
+  });
+
   it('отдаёт invalid на пустом/битом ответе', async () => {
     callbackSuccess('not-a-number\n');
     await expect(makeProbe().probeMs(Buffer.from('audio'), 'voice.webm')).resolves.toEqual({

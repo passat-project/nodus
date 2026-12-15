@@ -105,6 +105,15 @@ describe('AssistantVoiceService (#1300)', () => {
     });
   });
 
+  it('WebM без записанной длительности (MediaRecorder) пропускает к STT по лимиту размера', async () => {
+    const provider = makeProvider();
+    const probe = makeProbe({ status: 'duration_unknown' });
+    await expect(makeService(provider, probe).transcribe(INPUT)).resolves.toEqual({
+      text: 'Поставь задачу на завтра',
+    });
+    expect(provider.transcribeHeld).toHaveBeenCalledTimes(1);
+  });
+
   it('занятый GPU-слот отвечает 429 после проверки длительности, без STT', async () => {
     const provider = makeProvider({ tryAcquire: () => false });
     const probe = makeProbe();

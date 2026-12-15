@@ -55,7 +55,7 @@
 | PUT    | `/api/v1/settings/ai/mcp`                            | полная замена реестра MCP-серверов (админ)               |
 | POST   | `/api/v1/settings/ai/mcp/:id/test`                   | handshake MCP и список инструментов сервера              |
 
-Голосовой ввод (#1300): `POST /assistant/transcribe` принимает multipart `durationMs` + файл (белый список аудио-MIME, 12 МБ / 5 мин), распознаёт через глобальный `STT_PROVIDER` (#1241) и возвращает `{ text }`; аудио не сохраняется в хранилище/БД — для проверки длительности через ffprobe временный файл удаляется сразу. При выключенном профиле `ai-stt` — 503 `ASSISTANT_STT_UNAVAILABLE`, при сбое провайдера — 502 `ASSISTANT_STT_FAILED`, нечитаемый контейнер — 422 `ASSISTANT_VOICE_UNREADABLE`, занятость приёма/GPU — 429 `RATE_LIMITED`.
+Голосовой ввод (#1300): `POST /assistant/transcribe` принимает multipart `durationMs` + файл (белый список аудио-MIME, 12 МБ / 5 мин), распознаёт через глобальный `STT_PROVIDER` (#1241) и возвращает `{ text }`; аудио не сохраняется в хранилище/БД — для проверки длительности через ffprobe временный файл удаляется сразу. WebM без записанной длительности контейнера (Chromium MediaRecorder) допускается по жёсткому лимиту размера — как в чате (#1172). При выключенном профиле `ai-stt` — 503 `ASSISTANT_STT_UNAVAILABLE`, при сбое провайдера — 502 `ASSISTANT_STT_FAILED`, нечитаемый контейнер или отсутствие аудиопотока — 422 `ASSISTANT_VOICE_UNREADABLE`, занятость приёма/GPU — 429 `RATE_LIMITED`.
 
 ## Продолжение после решения (#916)
 

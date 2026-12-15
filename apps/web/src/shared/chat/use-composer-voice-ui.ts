@@ -7,7 +7,11 @@ import { useComposerVoice } from './use-composer-voice.js';
 import type { RichChatFieldHandle } from './use-rich-chat-effects.js';
 
 /** Голосовой ввод с распознаванием (#1300): аудио → текст для поля. */
-export type ComposerVoiceTranscribe = (file: File, durationMs: number) => Promise<string | null>;
+export type ComposerVoiceTranscribe = (
+  file: File,
+  durationMs: number,
+  signal?: AbortSignal,
+) => Promise<string | null>;
 
 /**
  * UI-связка голоса композера (#1300): запись/удержание через
@@ -23,6 +27,7 @@ export function useComposerVoiceUi({
   formattingEnabled,
   inputRef,
   richHandleRef,
+  syncCaret,
 }: {
   focusId: string;
   onSubmit: (submit: ComposerSubmit) => void;
@@ -32,6 +37,8 @@ export function useComposerVoiceUi({
   formattingEnabled: boolean;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   richHandleRef: RefObject<RichChatFieldHandle | null>;
+  /** Синхронизация каретки автокомплита упоминаний/стикеров после вставки. */
+  syncCaret?: (el: HTMLTextAreaElement) => void;
 }) {
   const draft = useChatDrafts((state) => state.drafts[focusId] ?? EMPTY_DRAFT);
   const setText = useChatDrafts((state) => state.setText);
@@ -49,9 +56,15 @@ export function useComposerVoiceUi({
       const current = useChatDrafts.getState().drafts[focusId]?.text ?? '';
       const next = current.trim().length > 0 ? `${current.trimEnd()} ${trimmed}` : trimmed;
       setText(focusId, next);
-      window.requestAnimationFrame(() => inputRef.current?.focus());
+      window.requestAnimationFrame(() => {
+        const el = inputRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(next.length, next.length);
+        syncCaret?.(el);
+      });
     },
-    [focusId, formattingEnabled, inputRef, richHandleRef, setText],
+    [focusId, formattingEnabled, inputRef, richHandleRef, setText, syncCaret],
   );
 
   const voice = useComposerVoice({

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { Plus, X, Zap } from 'lucide-react';
-import { ui, type AssistantMessage } from '@nodus/contracts';
+import { ErrorCode, ui, type AssistantMessage } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { toast } from 'sonner';
 
+import { ApiError } from '../../../shared/api-client.js';
 import { toastApiError } from '../../../shared/api/error-toast.js';
 import { ChatComposer } from '../../../shared/chat/chat-composer.js';
 import { useChatDrafts } from '../../../shared/chat/chat-drafts.js';
@@ -64,19 +65,28 @@ export function AssistantBody() {
 
   // Голосовой ввод (#1300): аудио уходит в self-hosted STT, в поле попадает
   // только текст. Специфичные ошибки — тостами, без потери черновика.
-  const transcribeVoice = useCallback(async (file: File, durationMs: number) => {
-    try {
-      const text = await transcribeAssistantVoice(file, durationMs);
-      if (!text.trim()) {
-        toast.info(strings.voice.empty);
+  const transcribeVoice = useCallback(
+    async (file: File, durationMs: number, signal?: AbortSignal) => {
+      try {
+        const text = await transcribeAssistantVoice(file, durationMs, signal);
+        if (!text.trim()) {
+          toast.info(strings.voice.empty);
+          return null;
+        }
+        return text;
+      } catch (error) {
+        // Отмена при размонтировании/смене беседы — не ошибка для пользователя.
+        if ((error as { name?: string } | null)?.name === 'AbortError') return null;
+        if (error instanceof ApiError && error.code !== ErrorCode.INTERNAL_ERROR) {
+          toastApiError(error);
+        } else {
+          toast.error(ui.chat.voiceTranscribeError);
+        }
         return null;
       }
-      return text;
-    } catch (error) {
-      toastApiError(error);
-      return null;
-    }
-  }, []);
+    },
+    [],
+  );
 
   const sessions = sessionsQuery.data?.items;
   const active = sessions?.find((session) => session.id === activeId) ?? null;

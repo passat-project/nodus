@@ -21,6 +21,7 @@ function renderVoiceUi(overrides: Partial<Parameters<typeof useComposerVoiceUi>[
   const input = document.createElement('textarea');
   const focus = vi.spyOn(input, 'focus').mockImplementation(() => undefined);
   const rich = { current: null as RichChatFieldHandle | null };
+  const syncCaret = vi.fn();
   const view = renderHook(() =>
     useComposerVoiceUi({
       focusId: 'assistant',
@@ -31,10 +32,11 @@ function renderVoiceUi(overrides: Partial<Parameters<typeof useComposerVoiceUi>[
       formattingEnabled: false,
       inputRef: { current: input },
       richHandleRef: rich,
+      syncCaret,
       ...overrides,
     }),
   );
-  return { focus, result: view.result };
+  return { focus, syncCaret, input, result: view.result };
 }
 
 describe('useComposerVoiceUi (#1300)', () => {
@@ -59,14 +61,24 @@ describe('useComposerVoiceUi (#1300)', () => {
     useChatDrafts.setState({ drafts: {} });
   });
 
-  it('дописывает распознанный текст к черновику и фокусирует поле', () => {
-    const { focus, result } = renderVoiceUi();
+  it('дописывает распознанный текст к черновику, фокусирует поле и синкает каретку', () => {
+    const { focus, syncCaret, input, result } = renderVoiceUi();
 
     expect(result.current.voiceAllowed).toBe(true);
     act(() => captured?.onTranscribed?.('  задача  '));
 
     expect(useChatDrafts.getState().drafts.assistant?.text).toBe('Привет задача');
     expect(focus).toHaveBeenCalledTimes(1);
+    expect(syncCaret).toHaveBeenCalledWith(input);
+  });
+
+  it('не падает, если поле ввода уже размонтировано к моменту вставки', () => {
+    const { focus } = renderVoiceUi({ inputRef: { current: null } });
+
+    act(() => captured?.onTranscribed?.('задача'));
+
+    expect(useChatDrafts.getState().drafts.assistant?.text).toBe('Привет задача');
+    expect(focus).not.toHaveBeenCalled();
   });
 
   it('в rich-поле вставляет текст в редактор, не трогая черновик', () => {

@@ -11,14 +11,32 @@ const PROBE_MAX_BUFFER = 256 * 1024;
 
 export type AudioDurationProbeResult =
   | { status: 'ok'; durationMs: number }
+  /** Контейнер читаем и аудиопоток есть, но длительность не записана (WebM
+   *  Chromium MediaRecorder без EBML Duration, bug #642012) — вызывающий
+   *  опирается на жёсткий лимит размера, как в чате (#1172). */
+  | { status: 'duration_unknown' }
   /** Бинаря нет (dev-хост) — мягкий fallback, как в чате (#1172). */
   | { status: 'unavailable' }
   /** ffprobe запустился, но контейнер нечитаем/без аудиопотока — fail-closed. */
   | { status: 'invalid' };
 
+interface FfprobeStream {
+  codec_type?: string;
+  duration?: string | number;
+}
+
 interface FfprobeJson {
-  format?: { duration?: string };
-  streams?: Array<{ codec_type?: string }>;
+  format?: { duration?: string | number } | null;
+  streams?: FfprobeStream[];
+}
+
+function finitePositiveSeconds(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return null;
 }
 
 /** Запуск ffprobe с колбэком (простая обёртка — тестируется подменой execFile). */
@@ -76,12 +94,15 @@ export class AudioDurationProbe {
       } catch {
         return { status: 'invalid' };
       }
-      const hasAudio =
-        Array.isArray(data.streams) && data.streams.some((stream) => stream.codec_type === 'audio');
-      const seconds = Number(data.format?.duration);
-      return hasAudio && Number.isFinite(seconds) && seconds > 0
-        ? { status: 'ok', durationMs: Math.round(seconds * 1000) }
-        : { status: 'invalid' };
+      const audioStream = Array.isArray(data.streams)
+        ? data.streams.find((stream) => stream.codec_type === 'audio')
+        : undefined;
+      if (!audioStream) return { status: 'invalid' };
+      const seconds =
+        finitePositiveSeconds(data.format?.duration) ?? finitePositiveSeconds(audioStream.duration);
+      return seconds === null
+        ? { status: 'duration_unknown' }
+        : { status: 'ok', durationMs: Math.round(seconds * 1000) };
     } catch (error) {
       const code = (error as { code?: string | number }).code;
       if (code === 'ENOENT') {

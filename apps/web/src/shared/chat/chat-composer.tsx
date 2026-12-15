@@ -316,6 +316,7 @@ export function ChatComposer({
     formattingEnabled,
     inputRef,
     richHandleRef,
+    syncCaret: mentions.syncCaret,
   });
 
   function triggerSubmit() {
