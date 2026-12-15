@@ -44,7 +44,7 @@ refresh-cookie делает повторный логин ненужным. Пр
 | Гейты ветки | `pnpm lint && pnpm typecheck && pnpm test` |
 | Юнит-тесты скриптов (после правки scripts/) | `pnpm test:scripts` |
 
-Прод-контур (:3000/:3001/:3002, `nodus.by`) руками агента не трогается вовсе:
+Прод-контур (Linux-сервер `nodus-server`, `/srv/nodus`, `nodus.passatproekt.by`) руками агента не трогается вовсе:
 пробы запрещены, выкатка — только `prod-deploy.mjs` по навыку `nodus-release`
 (команда владельца «ОБНОВИТЬ ПРОД» / «ВЫКАТИТЬ ФИКСЫ» / «ТИХИЙ ПАТЧ» = разрешение). Смок после выкатки запускает
 сам `prod-deploy.mjs`.
@@ -74,7 +74,7 @@ refresh-cookie делает повторный логин ненужным. Пр
 
 ### `node scripts/prod-deploy.mjs` — выкатка/откат прода (ADR-0036)
 
-`--version X.Y.Z [--prod-dir D:/NodusProd] [--dry-run]` · `--current` (поднять
+`--version X.Y.Z [--prod-dir /srv/nodus] [--dry-run]` · `--current` (поднять
 текущую версию после перезагрузки хоста). Kit и смок берутся ИЗ ТЕГА (рабочее
 дерево не источник), образы сверяются с коммитом тега и пинятся digest'ами,
 каждая выкатка — строка в `deployments.log`. Провал печатает команду отката, но
@@ -83,7 +83,7 @@ refresh-cookie делает повторный логин ненужным. Пр
 
 ### `node scripts/prod-smoke.mjs` — смок прода
 
-`[--base https://nodus.by] [--api http://localhost:3001 | --no-api]
+`[--base https://nodus.passatproekt.by] [--api http://localhost:3001 | --no-api]
 [--desktop-version X.Y.Z] [--allow-no-desktop]`. Проверяет главную, health api,
 раздачу оболочки (`/desktop/latest.json` + установщик > 1 МБ). Любой красный —
 код 1. Список проверок и флаги — в шапке скрипта.
