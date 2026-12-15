@@ -1,9 +1,8 @@
 import { Search, X } from 'lucide-react';
-import type { MutableRefObject, ReactNode } from 'react';
+import { lazy, Suspense, type MutableRefObject, type ReactNode } from 'react';
 import { filtersStrings, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { ApplyDefaultsForAllDialog } from './apply-defaults-dialog.js';
 import type { FilterPanelExt } from './filter-panel.js';
 import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
 import { filterValueLabel, type FilterFieldDef } from './list-filters.js';
@@ -13,38 +12,13 @@ import { MobileListToolbar } from './mobile-list-toolbar.js';
 import type { FilterWorkspaceState } from './use-filter-workspace.js';
 import type { FilterPreset, ListToolbarState } from './use-list-toolbar.js';
 
-/** Мобильная ветка панели инструментов списка (журнальная или стандартная шторка). */
-export function ListToolbarMobileBranch<T>({
-  mobileJournal,
-  toolbar,
-  defs,
-  activeDefs,
-  builtinPresets,
-  ext,
-  workspace,
-  excludeFieldIds,
-  fieldKeyMap,
-  reverseKeyMap,
-  advancedExtSections,
-  onExportCsv,
-  hasActiveExt,
-  hiddenChips,
-  hasPanel,
-  mobileControlsTarget,
-  mobileShowControls,
-  mobileInlineStart,
-  mobileSecondary,
-  searchAssist,
-  searchPlaceholder,
-  left,
-  right,
-  className,
-  applyForAllOpen,
-  setApplyForAllOpen,
-  includeColumnsActive,
-  applyForAllBusy,
-  onConfirmApplyForAll,
-}: {
+/** Ленивая загрузка диалога «Применить для всех» — вынесен из стартового чанка (#1319). */
+const LazyApplyDefaultsForAllDialog = lazy(() =>
+  import('./apply-defaults-dialog.js').then((m) => ({ default: m.ApplyDefaultsForAllDialog })),
+);
+
+/** Пропсы мобильной ветки `ListToolbar`. */
+export interface ListToolbarMobileBranchProps<T> {
   mobileJournal?: boolean;
   toolbar: ListToolbarState;
   defs: FilterFieldDef<T>[];
@@ -77,40 +51,45 @@ export function ListToolbarMobileBranch<T>({
     applyDefaultFilter: boolean;
     applyVisibleFields: boolean;
   }) => void;
-}) {
+}
+
+/** Мобильная ветка панели инструментов списка (журнальная или стандартная шторка). */
+export function ListToolbarMobileBranch<T>(p: ListToolbarMobileBranchProps<T>) {
   const mobileApplyDialog =
-    workspace && applyForAllOpen ? (
-      <ApplyDefaultsForAllDialog
-        open={applyForAllOpen}
-        onOpenChange={setApplyForAllOpen}
-        includeColumnsActive={includeColumnsActive}
-        busy={applyForAllBusy}
-        onConfirm={onConfirmApplyForAll}
-      />
+    p.workspace && p.applyForAllOpen ? (
+      <Suspense fallback={null}>
+        <LazyApplyDefaultsForAllDialog
+          open={p.applyForAllOpen}
+          onOpenChange={p.setApplyForAllOpen}
+          includeColumnsActive={p.includeColumnsActive}
+          busy={p.applyForAllBusy}
+          onConfirm={p.onConfirmApplyForAll}
+        />
+      </Suspense>
     ) : null;
 
-  if (mobileJournal) {
+  if (p.mobileJournal) {
     return (
       <>
         <MobileJournalTools
-          toolbar={toolbar}
-          defs={defs}
-          builtinPresets={builtinPresets}
-          ext={ext}
-          workspace={workspace}
-          excludeFieldIds={excludeFieldIds}
-          fieldKeyMap={fieldKeyMap}
-          reverseKeyMap={reverseKeyMap}
-          advancedExtSections={advancedExtSections}
-          onExportCsv={onExportCsv}
-          hasActiveExt={hasActiveExt}
-          onOpenApplyForAll={() => setApplyForAllOpen(true)}
-          hiddenChips={hiddenChips}
-          hasPanel={hasPanel}
-          controlsTarget={mobileControlsTarget}
-          showControls={mobileShowControls}
+          toolbar={p.toolbar}
+          defs={p.defs}
+          builtinPresets={p.builtinPresets}
+          ext={p.ext}
+          workspace={p.workspace}
+          excludeFieldIds={p.excludeFieldIds}
+          fieldKeyMap={p.fieldKeyMap}
+          reverseKeyMap={p.reverseKeyMap}
+          advancedExtSections={p.advancedExtSections}
+          onExportCsv={p.onExportCsv}
+          hasActiveExt={p.hasActiveExt}
+          onOpenApplyForAll={() => p.setApplyForAllOpen(true)}
+          hiddenChips={p.hiddenChips}
+          hasPanel={p.hasPanel}
+          controlsTarget={p.mobileControlsTarget}
+          showControls={p.mobileShowControls}
         >
-          {mobileInlineStart}
+          {p.mobileInlineStart}
         </MobileJournalTools>
         {mobileApplyDialog}
       </>
@@ -120,27 +99,27 @@ export function ListToolbarMobileBranch<T>({
   return (
     <>
       <MobileListToolbar
-        searchAssist={searchAssist}
-        searchPlaceholder={searchPlaceholder}
-        toolbar={toolbar}
-        defs={defs}
-        activeDefs={activeDefs}
-        builtinPresets={builtinPresets}
-        hasPanel={hasPanel}
-        ext={ext}
-        workspace={workspace}
-        excludeFieldIds={excludeFieldIds}
-        fieldKeyMap={fieldKeyMap}
-        reverseKeyMap={reverseKeyMap}
-        advancedExtSections={advancedExtSections}
-        onExportCsv={onExportCsv}
-        hasActiveExt={hasActiveExt}
-        onOpenApplyForAll={() => setApplyForAllOpen(true)}
-        mobileInlineStart={mobileInlineStart}
-        mobileSecondary={mobileSecondary}
-        left={left}
-        right={right}
-        className={className}
+        searchAssist={p.searchAssist}
+        searchPlaceholder={p.searchPlaceholder}
+        toolbar={p.toolbar}
+        defs={p.defs}
+        activeDefs={p.activeDefs}
+        builtinPresets={p.builtinPresets}
+        hasPanel={p.hasPanel}
+        ext={p.ext}
+        workspace={p.workspace}
+        excludeFieldIds={p.excludeFieldIds}
+        fieldKeyMap={p.fieldKeyMap}
+        reverseKeyMap={p.reverseKeyMap}
+        advancedExtSections={p.advancedExtSections}
+        onExportCsv={p.onExportCsv}
+        hasActiveExt={p.hasActiveExt}
+        onOpenApplyForAll={() => p.setApplyForAllOpen(true)}
+        mobileInlineStart={p.mobileInlineStart}
+        mobileSecondary={p.mobileSecondary}
+        left={p.left}
+        right={p.right}
+        className={p.className}
       />
       {mobileApplyDialog}
     </>

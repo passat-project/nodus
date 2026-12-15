@@ -178,7 +178,7 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
     expect(screen.queryByText('Ответственный: Петров Пётр')).toBeNull();
   });
 
-  it('workspace: условные подшторки, сброс draftBuiltinId, скрытие поля без затирания применённого', () => {
+  it('workspace: условные подшторки, сброс draftBuiltinId, скрытие поля без затирания применённого', async () => {
     const addVisibleField = vi.fn();
     const hideVisibleField = vi.fn();
     const setVisibleFields = vi.fn();
@@ -228,7 +228,7 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
 
     // Открытие «+ Добавить поле» и включение «Примечание».
     fireEvent.click(screen.getByRole('button', { name: filtersStrings.panel.addField }));
-    fireEvent.click(screen.getByLabelText('Примечание'));
+    fireEvent.click(await screen.findByLabelText('Примечание'));
     expect(addVisibleField).toHaveBeenCalledWith('note');
     const doneButtons = screen.getAllByRole('button', { name: ui.mobile.sheet.filtersDone });
     fireEvent.click(doneButtons[doneButtons.length - 1]!);
@@ -240,6 +240,8 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
     // Повторное открытие и переход в «Расширенный фильтр».
     fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersTitle }));
     fireEvent.click(screen.getByRole('button', { name: filtersStrings.panel.advancedFilterLink }));
-    expect(screen.getByRole('heading', { name: filtersStrings.advanced.title })).toBeTruthy();
+    expect(
+      await screen.findByRole('heading', { name: filtersStrings.advanced.title }),
+    ).toBeTruthy();
   });
 });

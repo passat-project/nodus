@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { Plus, SlidersHorizontal } from 'lucide-react';
 import { filtersStrings, type ActorToken, type FilterGroup, type FilterOp } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -11,9 +11,26 @@ import type { FilterFieldDef, FilterState, FilterValue } from './list-filters.js
 import { MobileFilterField } from './mobile-filter-field.js';
 import { MobileFilterFieldEnhanced } from './mobile-filter-field-enhanced.js';
 import { MobileFilterDrillDown, MobileFilterRemovedFields } from './mobile-filter-parts.js';
-import { MobileAddFieldSheet, MobileAdvancedFilterSheet } from './mobile-filter-subsheets.js';
-import { MobileSubjectPickerSheet } from './mobile-subject-picker-sheet.js';
+import type {
+  MobileAddFieldSheet as MobileAddFieldSheetType,
+  MobileAdvancedFilterSheet as MobileAdvancedFilterSheetType,
+} from './mobile-filter-subsheets.js';
 import type { FilterWorkspaceState } from './use-filter-workspace.js';
+
+/** Ленивая загрузка мобильных подшторок фильтров для разгрузки стартового чанка (#1319). */
+const LazyMobileAddFieldSheet = lazy(() =>
+  import('./mobile-filter-subsheets.js').then((m) => ({ default: m.MobileAddFieldSheet })),
+) as unknown as typeof MobileAddFieldSheetType;
+
+const LazyMobileAdvancedFilterSheet = lazy(() =>
+  import('./mobile-filter-subsheets.js').then((m) => ({ default: m.MobileAdvancedFilterSheet })),
+) as unknown as typeof MobileAdvancedFilterSheetType;
+
+const LazyMobileSubjectPickerSheet = lazy(() =>
+  import('./mobile-subject-picker-sheet.js').then((m) => ({
+    default: m.MobileSubjectPickerSheet,
+  })),
+);
 
 /** Вложенные мобильные шторки выбора опций, субъектов, добавления поля и расширенного фильтра. */
 export function MobileFilterSubsheets<T>({
@@ -103,9 +120,9 @@ export function MobileFilterSubsheets<T>({
       </AdaptiveSheet>
 
       {workspace ? (
-        <>
+        <Suspense fallback={null}>
           {subjectDef ? (
-            <MobileSubjectPickerSheet
+            <LazyMobileSubjectPickerSheet
               open
               title={subjectDef.label}
               tokens={subjectTokens}
@@ -118,7 +135,7 @@ export function MobileFilterSubsheets<T>({
             />
           ) : null}
           {addFieldOpen ? (
-            <MobileAddFieldSheet
+            <LazyMobileAddFieldSheet
               open
               onClose={onCloseAddField}
               defs={defs}
@@ -127,7 +144,7 @@ export function MobileFilterSubsheets<T>({
             />
           ) : null}
           {workspace.advancedEnabled && advancedOpen ? (
-            <MobileAdvancedFilterSheet
+            <LazyMobileAdvancedFilterSheet
               open
               onClose={onCloseAdvanced}
               workspace={workspace}
@@ -141,7 +158,7 @@ export function MobileFilterSubsheets<T>({
               onApplied={onAppliedAdvanced}
             />
           ) : null}
-        </>
+        </Suspense>
       ) : null}
     </>
   );

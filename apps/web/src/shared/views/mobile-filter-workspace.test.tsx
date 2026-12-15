@@ -241,7 +241,7 @@ describe('MobileFilterSheet + MobileFilterWorkspacePresets (#1319)', () => {
     expect(applySavedView).toHaveBeenCalledWith(PERSONAL_VIEW);
   });
 
-  it('открывает расширенный фильтр с черновиком filters, баннером сложных условий и сбросом', () => {
+  it('открывает расширенный фильтр с черновиком filters, баннером сложных условий и сбросом', async () => {
     const p = filtersStrings.panel;
     const resetAll = vi.fn();
     const onOpenApplyForAll = vi.fn();
@@ -260,7 +260,7 @@ describe('MobileFilterSheet + MobileFilterWorkspacePresets (#1319)', () => {
 
     // Открытие расширенного фильтра подхватывает локальный черновик (`тест`).
     fireEvent.click(screen.getByRole('button', { name: p.openAdvanced }));
-    expect(screen.getAllByDisplayValue('тест')).toHaveLength(2);
+    await waitFor(() => expect(screen.getAllByDisplayValue('тест')).toHaveLength(2));
     fireEvent.click(screen.getByRole('button', { name: filtersStrings.advanced.apply }));
     expect(applyAdvancedTree).toHaveBeenCalledWith({
       kind: 'group',
