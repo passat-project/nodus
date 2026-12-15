@@ -341,8 +341,10 @@ export function useThreadMessages(conversationId: string, threadRootId: string) 
       const knownBefore = confirmedIds(
         queryClient.getQueryData<HistoryPage>(chatKeys.thread(conversationId, threadRootId)),
       );
-      const page = await api<Paginated<ChatMessage>>(
-        `/chat/conversations/${conversationId}/messages?threadRootId=${threadRootId}&limit=100`,
+      const page = filterPendingDeletedPage(
+        await api<Paginated<ChatMessage>>(
+          `/chat/conversations/${conversationId}/messages?threadRootId=${threadRootId}&limit=100`,
+        ),
       );
       // Как и лента: летящие ответы и догруженная история переживают рефеч
       // (#243/#307). Граница истории в треде — самый старый ОТВЕТ снимка,

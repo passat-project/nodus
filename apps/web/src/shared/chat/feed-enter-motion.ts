@@ -1,3 +1,4 @@
+import { registerSessionReset } from '../session-reset.js';
 import { bindScrollOwner, releaseScrollOwner, suppressFeedPinBottom } from './scroll-owner.js';
 
 /**
@@ -60,10 +61,13 @@ interface ActiveAppend {
 }
 const activeAppends = new WeakMap<HTMLElement, ActiveAppend>();
 
-/** Удаляет просроченные записи из реестра, чтобы карта не росла без границ. */
+/** Удаляет просроченные записи из реестров, чтобы карты не росли без границ. */
 function pruneExpired(now: number): void {
   for (const [key, entry] of enterRegistry) {
     if (entry.expiresAt <= now) enterRegistry.delete(key);
+  }
+  for (const [scope, ts] of lastOutgoingByScope) {
+    if (now - ts >= BURST_WINDOW_MS) lastOutgoingByScope.delete(scope);
   }
 }
 
@@ -105,11 +109,13 @@ export function isFeedAppendAnimating(viewport: HTMLElement): boolean {
   return activeAppends.has(viewport);
 }
 
-/** Сбрасывает модульный реестр анимаций (для изоляции unit-тестов). */
+/** Сбрасывает модульный реестр анимаций (при смене сессии и для изоляции unit-тестов). */
 export function resetFeedEnterRegistry(): void {
   enterRegistry.clear();
   lastOutgoingByScope.clear();
 }
+
+registerSessionReset(resetFeedEnterRegistry);
 
 /** Метрики геометрии до и после вставки нового сообщения в хвост ленты. */
 export interface FeedAppendMetrics {

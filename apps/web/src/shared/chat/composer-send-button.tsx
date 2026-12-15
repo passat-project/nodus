@@ -1,4 +1,4 @@
-import type { ComponentProps, RefObject } from 'react';
+import { useEffect, useState, type ComponentProps, type RefObject } from 'react';
 import { Check, Loader2, Mic, Smile, Square, Sticker } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -48,6 +48,28 @@ export function ComposerSendButton({
   /** Счётчик отправок: запускает короткий тактильный импульс иконки в момент сабмита (#1525). */
   sendPulseNonce?: number;
 }) {
+  // Краткое удержание иконки отправки на время импульса запуска (180 мс, #1525):
+  // синхронное обновление состояния в рендере (паттерн React 19, как в ReadTicks)
+  // исключает промежуточный кадр мигания микрофона при синхронной очистке черновика
+  // и ложный `composer-send-launch` при наборе следующего сообщения.
+  const [pulse, setPulse] = useState({ prev: sendPulseNonce, launching: false });
+  if (pulse.prev !== sendPulseNonce) {
+    setPulse({ prev: sendPulseNonce, launching: true });
+  }
+  const launching = pulse.launching;
+  useEffect(() => {
+    if (!launching) return undefined;
+    const timer = window.setTimeout(() => setPulse((s) => ({ ...s, launching: false })), 180);
+    return () => window.clearTimeout(timer);
+  }, [launching, sendPulseNonce]);
+
+  const showSend = sendVisible || alwaysVisible || launching;
+  const [vis, setVis] = useState({ prev: showSend, switched: false });
+  if (vis.prev !== showSend) {
+    setVis({ prev: showSend, switched: true });
+  }
+  const switched = vis.switched;
+
   if (running) {
     return (
       <Button
@@ -68,7 +90,7 @@ export function ComposerSendButton({
       </Button>
     );
   }
-  return sendVisible || alwaysVisible ? (
+  return showSend ? (
     <Button
       type="submit"
       variant="ghost"
@@ -96,10 +118,10 @@ export function ComposerSendButton({
         </span>
       ) : (
         <span
-          key={`send-${sendPulseNonce}`}
+          key={launching ? `launch-${sendPulseNonce}` : 'send-idle'}
           className={cn(
             'inline-flex',
-            sendPulseNonce > 0 ? 'composer-send-launch' : 'composer-icon-pop',
+            launching ? 'composer-send-launch' : switched && 'composer-icon-pop',
           )}
         >
           <SendHexIcon className="size-5" />
@@ -117,10 +139,7 @@ export function ComposerSendButton({
       title={ui.chat.voiceRecordStart}
       onClick={onStartVoice}
     >
-      <span
-        key={`mic-${sendPulseNonce}`}
-        className={cn('inline-flex', sendPulseNonce > 0 && 'composer-icon-pop')}
-      >
+      <span key="mic-idle" className={cn('inline-flex', switched && 'composer-icon-pop')}>
         <Mic strokeWidth={1.75} />
       </span>
     </Button>

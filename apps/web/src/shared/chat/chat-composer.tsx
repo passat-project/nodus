@@ -294,7 +294,7 @@ export function ChatComposer({
   // Инлайн-ошибка 409 политики важных (#177): стоит рядом с молнией до
   // следующей попытки отправки (гасится в onMutate мутации).
   const sendError = useComposerSendError(focusId);
-  const { limit, sendVisible, submit } = useComposerSubmit({
+  const { limit, sendVisible, canSubmit, submit } = useComposerSubmit({
     focusId,
     draft,
     draftMentions,
@@ -319,7 +319,7 @@ export function ChatComposer({
       void voice.sendVoice();
       return;
     }
-    if (sendVisible) setSendPulseNonce((n) => n + 1);
+    if (canSubmit && !draft.edit) setSendPulseNonce((n) => n + 1);
     submit();
   }
 

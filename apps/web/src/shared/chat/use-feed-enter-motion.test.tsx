@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, render } from '@testing-library/react';
+import { act, cleanup, render } from '@testing-library/react';
 import { useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '@nodus/contracts';
+
+import { ComposerSendButton } from './composer-send-button.js';
 
 import {
   getMessageEnterKind,
@@ -225,5 +227,59 @@ describe('useFeedEnterMotion (#1525)', () => {
     rerender(<Host items={[foreignOld]} />);
     expect(getMessageEnterKind(stableMessageKey(foreignOld))).toBeNull();
     expect(isFeedAppendAnimating(viewport)).toBe(false);
+  });
+});
+
+describe('ComposerSendButton — тактильный импульс отправки (#1525)', () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it('держит SendHexIcon с composer-send-launch 180 мс при сабмите, затем возвращает Mic, а при новом вводе играет composer-icon-pop', () => {
+    vi.useFakeTimers();
+    const { container, rerender } = render(
+      <ComposerSendButton
+        sendVisible={false}
+        editing={false}
+        align="self-center"
+        sendPulseNonce={0}
+      />,
+    );
+    // На первичном маунте без переключения микрофон стоит без pop-анимации.
+    expect(container.querySelector('.composer-icon-pop')).toBeNull();
+
+    // Начал печатать → кнопка отправки появляется с composer-icon-pop.
+    rerender(
+      <ComposerSendButton sendVisible editing={false} align="self-center" sendPulseNonce={0} />,
+    );
+    expect(container.querySelector('.composer-icon-pop')).not.toBeNull();
+    expect(container.querySelector('.composer-send-launch')).toBeNull();
+
+    // Сабмит (черновик очистился мгновенно, sendVisible=false, но sendPulseNonce вырос):
+    // SendHexIcon остаётся на 180 мс с composer-send-launch.
+    rerender(
+      <ComposerSendButton
+        sendVisible={false}
+        editing={false}
+        align="self-center"
+        sendPulseNonce={1}
+      />,
+    );
+    expect(container.querySelector('.composer-send-launch')).not.toBeNull();
+
+    // Через 180 мс возвращается микрофон с composer-icon-pop.
+    act(() => {
+      vi.advanceTimersByTime(180);
+    });
+    expect(container.querySelector('.composer-send-launch')).toBeNull();
+    expect(container.querySelector('.composer-icon-pop')).not.toBeNull();
+
+    // Набор следующего сообщения (sendPulseNonce не менялся): играет composer-icon-pop, не launch.
+    rerender(
+      <ComposerSendButton sendVisible editing={false} align="self-center" sendPulseNonce={1} />,
+    );
+    expect(container.querySelector('.composer-icon-pop')).not.toBeNull();
+    expect(container.querySelector('.composer-send-launch')).toBeNull();
   });
 });

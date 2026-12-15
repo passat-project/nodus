@@ -9,7 +9,7 @@ import {
   type FeedEnterKind,
 } from './feed-enter-motion.js';
 import { stableMessageKey } from './message-key.js';
-import { isAtBottom, NEAR_BOTTOM_PX, useCanAutoFollowRef } from './use-incoming-follow.js';
+import { NEAR_BOTTOM_PX, useCanAutoFollowRef } from './use-incoming-follow.js';
 
 /** Минимальный набор полей сообщения для отслеживания появления в хвосте ленты. */
 export type FeedMotionItem = Pick<ChatMessage, 'id' | 'clientMessageId' | 'author'>;
@@ -28,17 +28,20 @@ function findMessageGroup(viewport: HTMLElement): HTMLElement | null {
   return viewport.querySelector<HTMLElement>('[data-slot="message-group"]');
 }
 
-/** Снимает живой снимок геометрии вьюпорта и группы сообщений. */
+/** Снимает живой снимок геометрии вьюпорта; `groupHeight` читается только в короткой ленте (`maxScroll <= 1`). */
 function readSnapshot(viewport: HTMLElement): ViewportSnapshot {
-  const group = findMessageGroup(viewport);
-  const maxScroll = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+  const scrollHeight = viewport.scrollHeight;
+  const clientHeight = viewport.clientHeight;
+  const scrollTop = viewport.scrollTop;
+  const maxScroll = Math.max(0, scrollHeight - clientHeight);
+  const group = maxScroll <= 1 ? findMessageGroup(viewport) : null;
   return {
-    scrollHeight: viewport.scrollHeight,
-    clientHeight: viewport.clientHeight,
-    scrollTop: viewport.scrollTop,
+    scrollHeight,
+    clientHeight,
+    scrollTop,
     groupHeight: group ? group.getBoundingClientRect().height : 0,
     maxScroll,
-    atBottom: isAtBottom(viewport, NEAR_BOTTOM_PX),
+    atBottom: maxScroll - scrollTop <= NEAR_BOTTOM_PX,
   };
 }
 

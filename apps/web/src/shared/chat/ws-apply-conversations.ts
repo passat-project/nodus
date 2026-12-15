@@ -13,7 +13,7 @@ import {
   conversationRowKeys,
   isProjectConversationsKey,
 } from './conversation-rows.js';
-import { isMessageDeleted } from './deleted-messages-state.js';
+import { isMessageDeleted, keepRolledBackLastMessage } from './deleted-messages-state.js';
 import { isSystemLogKind } from './system-log-collapse.js';
 
 /** Патчи списка бесед по read/sent-событиям и защита от гонки рефетча:
@@ -221,14 +221,14 @@ export function mergeStaleConversationPage(
 ): Paginated<ConversationListItem> {
   const cachedById = collectCachedConversations(queryClient, queryKey);
   if (cachedById.size === 0) return incoming;
-  let changed = false;
   const items = incoming.items.map((row) => {
     const cached = cachedById.get(row.id);
+    const rolledBack = keepRolledBackLastMessage(cached, row);
+    if (rolledBack) return rolledBack;
     if (!cached?.lastMessage || isMessageDeleted(cached.lastMessage.id)) return row;
     const cachedLast = cached.lastMessage;
     const incomingLast = row.lastMessage;
     if (!incomingLast || cachedLast.seq > incomingLast.seq) {
-      changed = true;
       const lastActivityAt =
         cached.lastActivityAt !== null &&
         (row.lastActivityAt === null || cached.lastActivityAt > row.lastActivityAt)
@@ -246,12 +246,11 @@ export function mergeStaleConversationPage(
       // доверяем серверному null и не замораживаем устаревшую двойную галку (#1516).
       row.membersCount >= cached.membersCount
     ) {
-      changed = true;
       return { ...row, lastMessage: { ...incomingLast, readAt: cachedLast.readAt } };
     }
     return row;
   });
-  return changed ? { ...incoming, items } : incoming;
+  return items.some((item, i) => item !== incoming.items[i]) ? { ...incoming, items } : incoming;
 }
 
 /** Сбор уже закэшированных строк бесед для сравнения свежести при рефетче. */
@@ -261,18 +260,15 @@ function collectCachedConversations(
 ): Map<string, ConversationListItem> {
   const byId = new Map<string, ConversationListItem>();
   const addItems = (items: readonly ConversationListItem[] | undefined) => {
-    if (!items) return;
-    for (const item of items) byId.set(item.id, item);
+    for (const item of items ?? []) byId.set(item.id, item);
   };
   const direct = queryClient.getQueryData<
     Paginated<ConversationListItem> | InfiniteData<Paginated<ConversationListItem>>
   >(queryKey);
-  if (direct) {
-    if ('pages' in direct) {
-      for (const page of direct.pages) addItems(page.items);
-    } else if ('items' in direct) {
-      addItems(direct.items);
-    }
+  if (direct && 'pages' in direct) {
+    for (const page of direct.pages) addItems(page.items);
+  } else if (direct && 'items' in direct) {
+    addItems(direct.items);
   }
   const base = queryClient.getQueryData<Paginated<ConversationListItem>>(chatKeys.conversations());
   addItems(base?.items);
@@ -285,8 +281,10 @@ export function readerRefFromCache(
   conversationId: string,
   userId: string,
 ): ConversationListItem['membersPreview'][number] | null {
-  const conv = cachedConversation(queryClient, conversationId);
-  return conv?.membersPreview?.find((ref) => ref.id === userId) ?? null;
+  return (
+    cachedConversation(queryClient, conversationId)?.membersPreview?.find((r) => r.id === userId) ??
+    null
+  );
 }
 
 /** Применяет чужую квитанцию `chat.message_read` к одному сообщению в кэше ленты/треда (#1026, #1516). */
@@ -344,9 +342,6 @@ export async function fetchSafeConversationPage(
   queryKey: readonly unknown[],
   url: string,
 ): Promise<Paginated<ConversationListItem>> {
-  return mergeStaleConversationPage(
-    queryClient,
-    queryKey,
-    await api<Paginated<ConversationListItem>>(url),
-  );
+  const page = await api<Paginated<ConversationListItem>>(url);
+  return mergeStaleConversationPage(queryClient, queryKey, page);
 }

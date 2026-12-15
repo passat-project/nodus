@@ -144,6 +144,22 @@ export function cachedHasLiveReplies(
   return false;
 }
 
+/** Собирает за один проход O(N) id всех сообщений беседы, на которые в кэше есть живые ответы/треды (#1525). */
+export function collectLiveReplyTargetIds(qc: QueryClient, conversationId: string): Set<string> {
+  const targets = new Set<string>();
+  const caches = qc.getQueriesData<Paginated<ChatMessage>>({
+    queryKey: chatKeys.messages(conversationId),
+  });
+  for (const [, data] of caches) {
+    for (const m of data?.items ?? []) {
+      if (m.deletedAt !== null) continue;
+      if (m.reply?.id && m.reply.id !== m.id) targets.add(m.reply.id);
+      if (m.threadRootId && m.threadRootId !== m.id) targets.add(m.threadRootId);
+    }
+  }
+  return targets;
+}
+
 export type CacheSnapshot = [readonly unknown[], unknown][];
 
 export function snapshotMessages(qc: QueryClient, conversationId: string): CacheSnapshot {

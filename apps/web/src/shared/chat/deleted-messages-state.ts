@@ -1,7 +1,10 @@
 import type { ChatMessage, Paginated } from '@nodus/contracts';
 import type { QueryClient } from '@tanstack/react-query';
 
+import { registerSessionReset } from '../session-reset.js';
 import { chatKeys } from './chat-keys.js';
+import { notifyGalleryMessageDeleted } from './media-lightbox-store.js';
+import { useVoicePlayerStore } from './voice/voice-player-store.js';
 import { updateConversationCaches } from './ws-apply-conversations.js';
 
 /**
@@ -107,33 +110,76 @@ export function findLastLiveRootMessage(
  * Оптимистично обновляет `lastMessage` беседы во всех кэшах списка при удалении
  * одного или пачки сообщений (#1525): если удалённое сообщение было последним,
  * превью мгновенно переключается на предыдущее живое сообщение (или `null`).
+ * Возвращает функцию отката к прежнему `lastMessage`/`lastActivityAt` для `onError` (I4).
  */
 export function patchConversationLastMessageOnDelete(
   queryClient: QueryClient,
   conversationId: string,
   deletedIds: ReadonlySet<string>,
-): void {
-  if (deletedIds.size === 0) return;
+): () => void {
+  if (deletedIds.size === 0) return () => undefined;
   const replacement = findLastLiveRootMessage(queryClient, conversationId, deletedIds);
+  let previous: {
+    lastMessage: ChatMessage | null;
+    lastActivityAt: string | null;
+  } | null = null;
   updateConversationCaches(queryClient, conversationId, (conversation) => {
     const last = conversation.lastMessage;
     if (!last || !deletedIds.has(last.id)) return conversation;
+    if (previous === null) {
+      previous = { lastMessage: last, lastActivityAt: conversation.lastActivityAt };
+    }
     return {
       ...conversation,
       lastMessage: replacement,
       lastActivityAt: replacement ? replacement.createdAt : conversation.lastActivityAt,
     };
   });
+  return () => {
+    if (!previous) return;
+    const saved = previous;
+    updateConversationCaches(queryClient, conversationId, (conversation) => ({
+      ...conversation,
+      lastMessage: saved.lastMessage,
+      lastActivityAt: saved.lastActivityAt,
+    }));
+  };
 }
 
-/** Отмечает WS-удаление сообщения и возвращает `true`, если это эхо активной локальной мутации (#1525). */
-export function noteWsMessageDeleted(messageId: string): boolean {
+/**
+ * Выполняет локальные сайд-эффекты WS-удаления (плеер, лайтбокс, пометка `recentlyDeleted`)
+ * и возвращает `true`, если это эхо активной локальной мутации и промежуточный рефеч ленты не нужен (#1525).
+ */
+export function handleWsMessageDeleted(messageId: unknown): boolean {
+  if (typeof messageId !== 'string') return false;
+  useVoicePlayerStore.getState().stopIfMessage(messageId);
+  notifyGalleryMessageDeleted(messageId);
   markMessagesDeleted([messageId]);
   return isPendingDelete(messageId);
 }
 
-/** Сбрасывает состояние реестров (для изоляции unit-тестов). */
+/**
+ * Если устаревший серверный ответ принёс свежеудалённое `lastMessage`, пока кэш
+ * уже откатился на предыдущее (или `null`), возвращает исправленную строку беседы (#1525).
+ */
+export function keepRolledBackLastMessage<
+  T extends {
+    lastMessage: { id: string; deletedAt: string | null } | null;
+    lastActivityAt: string | null;
+  },
+>(cached: T | undefined, row: T): T | null {
+  const incoming = row.lastMessage;
+  if (!cached || !incoming || incoming.deletedAt !== null || !isMessageDeleted(incoming.id)) {
+    return null;
+  }
+  if (cached.lastMessage && isMessageDeleted(cached.lastMessage.id)) return null;
+  return { ...row, lastMessage: cached.lastMessage, lastActivityAt: cached.lastActivityAt };
+}
+
+/** Сбрасывает состояние реестров (при смене сессии и для изоляции unit-тестов). */
 export function resetDeletedMessagesState(): void {
   pendingDeletes.clear();
   recentlyDeleted.clear();
 }
+
+registerSessionReset(resetDeletedMessagesState);

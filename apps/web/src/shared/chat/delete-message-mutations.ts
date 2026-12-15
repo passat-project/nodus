@@ -15,6 +15,7 @@ import {
 } from './deleted-messages-state.js';
 import {
   cachedHasLiveReplies,
+  collectLiveReplyTargetIds,
   mapMessage,
   mapMessagesBatch,
   predictTombstone,
@@ -48,16 +49,19 @@ export function useDeleteMessage() {
       mapMessage(qc, vars.conversationId, vars.messageId, (m) =>
         willBeTombstone ? predictTombstone(m) : null,
       );
-      if (!willBeTombstone) {
-        patchConversationLastMessageOnDelete(qc, vars.conversationId, new Set([vars.messageId]));
-      }
-      return { snapshot };
+      const rollbackLastMessage = !willBeTombstone
+        ? patchConversationLastMessageOnDelete(qc, vars.conversationId, new Set([vars.messageId]))
+        : undefined;
+      return { snapshot, rollbackLastMessage };
     },
 
     onError: (_error, vars, context) => {
-      removePendingDeletes([vars.messageId]);
+      // `removePendingDeletes` вызывается один раз в `onSettled` (без двойного декремента ref-count).
       unmarkMessagesDeleted([vars.messageId]);
-      if (context) restoreSnapshot(qc, context.snapshot);
+      if (context) {
+        restoreSnapshot(qc, context.snapshot);
+        context.rollbackLastMessage?.();
+      }
       toast.error(ui.common.saveError);
     },
 
@@ -96,25 +100,27 @@ export function useBatchDeleteMessages() {
       void qc.cancelQueries({ queryKey: chatKeys.messages(vars.conversationId) });
       const snapshot = snapshotMessages(qc, vars.conversationId);
       const idSet = new Set(vars.messageIds);
-      const removedIds: string[] = [];
-      for (const id of vars.messageIds) {
-        if (!cachedHasLiveReplies(qc, vars.conversationId, id)) removedIds.push(id);
-      }
+      const repliedTargets = collectLiveReplyTargetIds(qc, vars.conversationId);
+      const removedIds = vars.messageIds.filter((id) => !repliedTargets.has(id));
       addPendingDeletes(vars.messageIds);
       markMessagesDeleted(removedIds);
       mapMessagesBatch(qc, vars.conversationId, idSet, (m) =>
-        cachedHasLiveReplies(qc, vars.conversationId, m.id) ? predictTombstone(m) : null,
+        repliedTargets.has(m.id) ? predictTombstone(m) : null,
       );
-      if (removedIds.length > 0) {
-        patchConversationLastMessageOnDelete(qc, vars.conversationId, new Set(removedIds));
-      }
-      return { snapshot };
+      const rollbackLastMessage =
+        removedIds.length > 0
+          ? patchConversationLastMessageOnDelete(qc, vars.conversationId, new Set(removedIds))
+          : undefined;
+      return { snapshot, rollbackLastMessage };
     },
 
     onError: (_error, vars, context) => {
-      removePendingDeletes(vars.messageIds);
+      // `removePendingDeletes` вызывается один раз в `onSettled` (без двойного декремента ref-count).
       unmarkMessagesDeleted(vars.messageIds);
-      if (context) restoreSnapshot(qc, context.snapshot);
+      if (context) {
+        restoreSnapshot(qc, context.snapshot);
+        context.rollbackLastMessage?.();
+      }
       toast.error(ui.common.saveError);
     },
 

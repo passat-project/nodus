@@ -145,5 +145,5 @@ export function useComposerSubmit({
     requestScrollEnd();
   }
 
-  return { limit, sendVisible, submit };
+  return { limit, sendVisible, canSubmit, submit };
 }
