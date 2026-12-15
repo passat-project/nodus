@@ -2,7 +2,8 @@ import type { RegistryRowScopeKind } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import { escapeLikePattern } from '../../core/database/like-pattern.js';
-import type { ListSqlContext } from '../../core/lists/list-ext-sql.js';
+import type { FilterSqlSpec } from '../../core/lists/filter-tree-sql.js';
+import type { ListCfDef, ListSqlContext } from '../../core/lists/list-ext-sql.js';
 
 /** Набор скрытых идентификаторов контекста для фильтрации видимости строк (#636). */
 export interface RegistryVisibilitySqlFilter {
@@ -29,6 +30,21 @@ export function registryRowListSqlContext(defs: ListSqlContext['defs']): ListSql
     cfColumn: Prisma.sql`r.custom_fields`,
     idExpr: Prisma.sql`r.id`,
     systemPredicates: {},
+  };
+}
+
+/** SQL-спецификация универсального фильтра `FilterGroup` для строк реестра (#1319). */
+export function registryRowFilterSqlSpec(defs: ReadonlyMap<string, ListCfDef>): FilterSqlSpec {
+  return {
+    cfColumn: Prisma.sql`r.custom_fields`,
+    defs,
+    fields: {
+      createdAt: { kind: 'timestamptz', expr: Prisma.sql`r.created_at` },
+      author: { kind: 'actor', expr: Prisma.sql`r.created_by` },
+      project: { kind: 'uuid', expr: Prisma.sql`r.project_id` },
+      folder: { kind: 'uuid', expr: Prisma.sql`r.node_id` },
+      task: { kind: 'uuid', expr: Prisma.sql`r.task_id` },
+    },
   };
 }
 

@@ -101,7 +101,7 @@ export class MeetingsController {
   @Get('events')
   @ApiOperation({ summary: 'Список встреч в окне [from, to] (сетка и курсорный список)' })
   @ApiOkResponse({ standardSchema: listMeetingsResponseSchema })
-  @ApiErrors(400, 401)
+  @ApiErrors(400, 401, 404, 422)
   list(
     @Query({
       schema: listMeetingsQuerySchema,

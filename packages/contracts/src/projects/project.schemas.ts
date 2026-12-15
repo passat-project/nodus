@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { filterTreeQueryParam } from '../lists/filter-query.schemas.js';
+
 import { counterpartyRefSchema } from '../counterparties/counterparty.schemas.js';
 import { customFieldRefSchema } from '../custom-fields/custom-field-refs.js';
 import {
@@ -213,6 +215,9 @@ export const listProjectsQuerySchema = cursorQuerySchema.extend({
       z.boolean(),
     )
     .optional(),
+  /** Универсальное дерево условий фильтрации и/или сохранённый фильтр (#1319). */
+  filterTree: filterTreeQueryParam.optional(),
+  viewId: z.uuid().optional(),
 });
 
 export type ListProjectsQuery = z.infer<typeof listProjectsQuerySchema>;

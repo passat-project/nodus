@@ -114,7 +114,7 @@ export class ProjectsController {
     summary: 'Журнал проектов (фильтры: портфель, моя роль, видимость, статус, поиск)',
   })
   @ApiOkResponse({ standardSchema: paginatedSchema(projectListItemSchema) })
-  @ApiErrors(400, 401)
+  @ApiErrors(400, 401, 404, 422)
   list(
     @Query({
       schema: listProjectsQuerySchema,

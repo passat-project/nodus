@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { filterTreeQueryParam } from '../lists/filter-query.schemas.js';
+
 import { userRefSchema } from '../directory/user-ref.schema.js';
 import { paginatedSchema } from '../pagination/paginated.schema.js';
 import {
@@ -113,6 +115,9 @@ export const listAbsencesQuerySchema = z
     to: z.iso.date(),
     /** Только отсутствия одного сотрудника (карточка, окно пересечений). */
     userId: z.uuid().optional(),
+    /** Универсальное дерево условий фильтрации и/или сохранённый фильтр (#1319). */
+    filterTree: filterTreeQueryParam.optional(),
+    viewId: z.uuid().optional(),
   })
   .refine((query) => query.from <= query.to, { path: ['to'], message: 'to is before from' })
   .refine((query) => absenceDayCount(query.from, query.to) <= ABSENCE_WINDOW_MAX_DAYS, {

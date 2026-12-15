@@ -1,5 +1,5 @@
 import { NO_PORTFOLIO_FILTER, SYSTEM_FIELD_IDS } from '@nodus/contracts';
-import type { Prisma } from '../../generated/prisma/client.js';
+import { Prisma } from '../../generated/prisma/client.js';
 
 import { escapeLikePattern as escapeLike } from '../../core/database/like-pattern.js';
 import type { ProjectListFilter } from './projects.repository.types.js';
@@ -69,6 +69,79 @@ export function buildProjectVisibleWhere(filter: ProjectListFilter): Prisma.Proj
     });
   }
   return and.length > 0 ? { AND: and } : {};
+}
+
+/**
+ * Сырой SQL-эквивалент `buildProjectVisibleWhere` поверх `projects p` (#1319):
+ * обязательная рамка видимости (открытые + секретные участия или `project.view_secret`)
+ * и базовые фильтры журнала для стыковки с `filterTreeSql`.
+ */
+export function buildProjectVisibleSql(filter: ProjectListFilter): Prisma.Sql {
+  const parts: Prisma.Sql[] = [];
+  if (!filter.seeAll) {
+    parts.push(
+      filter.myProjectIds.length > 0
+        ? Prisma.sql`(p.visibility = 'open' OR p.id = ANY(${filter.myProjectIds}::uuid[]))`
+        : Prisma.sql`p.visibility = 'open'`,
+    );
+  }
+  const mine = filter.participantOf;
+  if (mine) {
+    parts.push(
+      filter.myProjectIds.length > 0
+        ? Prisma.sql`p.id = ANY(${filter.myProjectIds}::uuid[])`
+        : Prisma.sql`false`,
+    );
+  }
+  if (mine && filter.roleSource) {
+    parts.push(Prisma.sql`EXISTS (
+      SELECT 1 FROM project_participants pp
+      WHERE pp.project_id = p.id AND pp.user_id = ${mine}::uuid AND pp.source = ANY(${filter.roleSource}::text[])
+    )`);
+  }
+  if (filter.memberId) {
+    parts.push(Prisma.sql`EXISTS (
+      SELECT 1 FROM project_participants pp
+      WHERE pp.project_id = p.id AND pp.user_id = ${filter.memberId}::uuid
+    )`);
+  }
+  if (filter.actionRequiredForUserId) {
+    parts.push(Prisma.sql`EXISTS (
+      SELECT 1 FROM project_action_holders pah
+      WHERE pah.project_id = p.id AND pah.user_id = ${filter.actionRequiredForUserId}::uuid
+    )`);
+  }
+  if (filter.visibility) parts.push(Prisma.sql`p.visibility = ${filter.visibility}`);
+  if (filter.status) parts.push(Prisma.sql`p.status = ${filter.status}`);
+  if (filter.typeId) parts.push(Prisma.sql`p.type_id = ${filter.typeId}::uuid`);
+  if (filter.stageId) {
+    parts.push(Prisma.sql`p.stage_id = ${filter.stageId}::uuid`);
+  } else if (filter.stageIds && filter.stageIds.length > 0) {
+    parts.push(Prisma.sql`p.stage_id = ANY(${filter.stageIds}::uuid[])`);
+  }
+  if (filter.archived === 'only') {
+    parts.push(Prisma.sql`p.archived_at IS NOT NULL`);
+  } else if (filter.archived === 'exclude' && filter.status !== 'archived') {
+    parts.push(Prisma.sql`p.archived_at IS NULL`);
+  }
+  if (filter.portfolioId) {
+    parts.push(
+      filter.portfolioId === NO_PORTFOLIO_FILTER
+        ? Prisma.sql`p.portfolio_id IS NULL`
+        : Prisma.sql`p.portfolio_id = ${filter.portfolioId}::uuid`,
+    );
+  }
+  if (filter.clientId) {
+    const clientMatch = JSON.stringify({ [SYSTEM_FIELD_IDS.projectClient]: filter.clientId });
+    parts.push(Prisma.sql`p.custom_fields @> ${clientMatch}::jsonb`);
+  }
+  if (filter.search) {
+    const needle = `%${escapeLike(filter.search)}%`;
+    parts.push(
+      Prisma.sql`(p.name ILIKE ${needle} OR (p.custom_fields ->> ${SYSTEM_FIELD_IDS.projectCode}) ILIKE ${needle})`,
+    );
+  }
+  return parts.length > 0 ? Prisma.join(parts, ' AND ') : Prisma.sql`true`;
 }
 
 /** Собирает `ProjectListFilter` из query-параметров списка проектов (#52, #856, #1416). */

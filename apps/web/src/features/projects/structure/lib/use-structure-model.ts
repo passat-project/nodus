@@ -2,14 +2,17 @@ import { useEffect, useMemo, useState } from 'react';
 import type {
   CustomFieldDefinition,
   CustomFieldRef,
+  CustomFieldValues,
   NodeKind,
   ProjectNode,
 } from '@nodus/contracts';
 
+import { useCustomFieldFilterDefs } from '../../../../shared/custom-fields/filter-defs.js';
 import { attributeRefs } from '../../../../shared/views/attribute-fields.js';
-import { useListToolbar } from '../../../../shared/views/use-list-toolbar.js';
+import { useFilterWorkspace } from '../../../../shared/views/use-filter-workspace.js';
 import { useRowSelection } from '../../../../shared/views/use-row-selection.js';
 import { useViewFields } from '../../../../shared/views/use-view-fields.js';
+import { createViewStoreColumnsBridge } from '../../../../shared/views/view-store-columns-bridge.js';
 import { useProjectTaskPages } from '../../api/projects-api.js';
 import { useProjectStructure } from '../api/structure-api.js';
 import { STRUCTURE_VIEW_KEY, useStructureFields } from './structure-fields.js';
@@ -26,6 +29,11 @@ const EMPTY_COLLAPSED: ReadonlySet<string> = new Set();
 
 const rowKey = (row: StructureNodeRow | StructureTaskRow): string =>
   row.kind === 'node' ? `n:${row.node.id}` : `t:${row.task.id}`;
+
+/** Значения атрибутов папки для фильтров: стабильная ссылка для memo. */
+function nodeValuesOf(node: ProjectNode): CustomFieldValues {
+  return node.customFields ?? {};
+}
 
 /** Состояние и производные данные вкладки «Структура»: дерево, поиск,
  *  сворачивание, колонки, выбор строк. Вынесено из компонента (I5) —
@@ -44,12 +52,10 @@ export function useStructureModel(projectId: string) {
   // выдаются за окончательные.
   const isLoadingAllTasks =
     tasksQuery.isLoading || isFetchingNextPage || (!!hasNextPage && !tasksError);
-  const toolbar = useListToolbar('projects.structure');
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
-  const [noNodeCollapsed, setNoNodeCollapsed] = useState(false);
   // Реестр колонок — с атрибутами папок и задач (#632); атрибуты скрыты по
   // умолчанию, включённые приходят из пресета вида.
   const fields = useStructureFields();
+  const filterDefs = useCustomFieldFilterDefs('node', nodeValuesOf);
   const {
     fields: viewFields,
     visibleFields,
@@ -59,6 +65,22 @@ export function useStructureModel(projectId: string) {
     commitOrder,
     widthSet,
   } = useViewFields(STRUCTURE_VIEW_KEY, fields);
+  const columnsBridge = useMemo(
+    () => createViewStoreColumnsBridge(STRUCTURE_VIEW_KEY, 'folder', viewFields),
+    [viewFields],
+  );
+  const toolbar = useFilterWorkspace({
+    viewKey: 'projects.structure',
+    entity: 'folder',
+    defs: filterDefs,
+    projectId,
+    columnsBridge,
+    // Дерево папок фильтруется локально по `toolbar.filters`, без сложного серверного дерева.
+    advancedEnabled: false,
+  });
+
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const [noNodeCollapsed, setNoNodeCollapsed] = useState(false);
 
   const tasks = useMemo(
     () => tasksQuery.data?.pages.flatMap((p) => p.items) ?? [],
@@ -141,6 +163,7 @@ export function useStructureModel(projectId: string) {
     setNoNodeCollapsed,
     /** Полный реестр колонок вида — шестерёнка показывает его целиком. */
     fields: viewFields,
+    filterDefs,
     visibleFields,
     sort,
     setWidth,

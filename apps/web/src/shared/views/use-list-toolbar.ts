@@ -2,7 +2,12 @@ import { useCallback, useMemo, useState } from 'react';
 
 import { getCurrentUserId } from '../lib/current-user-id.js';
 import { listFiltersStorageKey } from './list-filters-storage.js';
-import { applyListFilters, type ActiveListFilter, type FilterState } from './list-filters.js';
+import {
+  applyListFilters,
+  isActiveFilter,
+  type ActiveListFilter,
+  type FilterState,
+} from './list-filters.js';
 
 /** Пресет фильтра (модель Битрикс24): имя + состояние полей. Встроенные
  *  («В работе», «Просрочены»…) — из реестра сущности; пользовательские —
@@ -84,11 +89,7 @@ export function useListToolbar(viewKey: string, builtinPresets: FilterPreset[] =
   const setFilter = useCallback(
     (id: string, value: FilterState[string]) => {
       const filters = { ...stored.filters };
-      if (
-        value === undefined ||
-        value === '' ||
-        (typeof value === 'object' && value.from === undefined && value.to === undefined)
-      ) {
+      if (!isActiveFilter(value)) {
         delete filters[id];
       } else {
         filters[id] = value;

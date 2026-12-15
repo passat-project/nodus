@@ -15,6 +15,7 @@ import {
   type AbsenceManageScope,
   type CreateAbsenceBody,
   type CreateAbsenceResult,
+  type FilterGroup,
   type UpdateAbsenceBody,
 } from '@nodus/contracts';
 
@@ -24,10 +25,26 @@ import { toastApiError } from '../../../shared/api/error-toast.js';
 import { invalidateNow } from '../../../shared/api/task-invalidate.js';
 
 /** График за окно дат; при листании периодов держит прежние полосы до ответа. */
-export function useAbsencesWindow(from: string, to: string, options: { enabled?: boolean } = {}) {
+export function useAbsencesWindow(
+  from: string,
+  to: string,
+  options: { enabled?: boolean; filterTree?: FilterGroup | null; viewId?: string } = {},
+) {
+  const filter =
+    options.filterTree || options.viewId
+      ? {
+          ...(options.filterTree ? { filterTree: options.filterTree } : {}),
+          ...(options.viewId ? { viewId: options.viewId } : {}),
+        }
+      : undefined;
   return useQuery({
-    queryKey: absencesKeys.window(from, to),
-    queryFn: () => api<AbsenceList>(`/absences?from=${from}&to=${to}`),
+    queryKey: absencesKeys.window(from, to, filter),
+    queryFn: () => {
+      const qs = new URLSearchParams({ from, to });
+      if (options.filterTree) qs.set('filterTree', JSON.stringify(options.filterTree));
+      if (options.viewId) qs.set('viewId', options.viewId);
+      return api<AbsenceList>(`/absences?${qs.toString()}`);
+    },
     placeholderData: keepPreviousData,
     enabled: options.enabled ?? true,
   });

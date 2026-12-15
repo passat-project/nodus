@@ -1,19 +1,19 @@
 // ===== Модуль views (#435): сохранённые настройки списков и выгрузка CSV =====
 
-/// Сохранённая настройка списка (#435): расширенный фильтр — условия общей
-/// выборки #635, колонки, группировка, итоги, сортировка. «Вид» — настройка,
-/// не сущность данных: события не эмитируются (потребителей нет, I13),
+/// Сохранённая настройка списка (#435, #1319): расширенный фильтр — рекурсивное
+/// дерево `FilterGroup` (и легаси-предикаты #635), колонки, группировка, итоги,
+/// сортировка. Для уровня `company` публикуется событие `views.company_filters_changed`;
 /// мутации — в аудит; удаление физическое (мягкой пометки не нужно).
 /// Рамка scope («снять нельзя») дублируется колонками для индексов;
-/// projectId/typeId/ownerId — plain UUID без FK (сущности в своих модулях, I3).
+/// projectId/typeId/ownerId/registryId — plain UUID без FK (сущности в своих модулях, I3).
 model SavedView {
   id         String   @id @default(uuid()) @db.Uuid
   name       String
-  /// task | letter | folder (listEntitySchema, CHECK в миграции).
+  /// 12 сущностей `listEntitySchema` (CHECK в миграции).
   entity     String
-  /// personal | project | type_default (listViewLevelSchema, CHECK).
+  /// personal | project | type_default | company (listViewLevelSchema, CHECK).
   level      String
-  /// Рамка: journal | project | type_default (listViewScopeSchema).
+  /// Рамка: journal | project | type_default | registry (listViewScopeSchema).
   scopeKind  String   @map("scope_kind")
   /// Полная рамка контракта (JSONB: kind + projectId/typeId).
   scopeJson  Json     @map("scope_json")
@@ -27,15 +27,62 @@ model SavedView {
   typeId     String?  @map("type_id") @db.Uuid
   /// Реестр рамки (scope.kind=registry — сохранённый вид страницы реестра); null иначе.
   registryId String?  @map("registry_id") @db.Uuid
+  /// Ключ поверхности журнала (`tasks.list`, `letters.incoming`, ...); null — общий для сущности (#1319).
+  viewKey    String?  @map("view_key")
   createdBy  String   @map("created_by") @db.Uuid
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  companyDefaults CompanyFilterDefault[] @relation("CompanyDefaultView")
+  userFilterPrefs UserFilterPref[]       @relation("UserPinnedView")
 
   @@index([projectId, level], map: "saved_views_project_level_idx")
   @@index([ownerId], map: "saved_views_owner_idx")
   @@index([typeId], map: "saved_views_type_idx")
   @@index([registryId], map: "saved_views_registry_idx")
+  @@index([entity, level, viewKey], map: "saved_views_entity_level_view_key_idx")
   @@map("saved_views")
+}
+
+/// Корпоративные настройки фильтров поверхности (команда Админа «Применить для всех», #1319).
+/// Механизм эпох (`defaults_epoch`, `fields_epoch`) позволяет мгновенно за O(1) перебивать
+/// устаревшие личные закрепления без массового апдейта строк пользователей.
+model CompanyFilterDefault {
+  viewKey           String     @id @map("view_key")
+  /// Внутримодульная ссылка на `saved_views` с `level='company'` (ON DELETE SET NULL).
+  defaultViewId     String?    @map("default_view_id") @db.Uuid
+  /// Идентификатор встроенного пресета (например, `recent_14d`), взаимоисключим с `defaultViewId`.
+  defaultBuiltinId  String?    @map("default_builtin_id")
+  /// Массив ключей видимых полей панели быстрого фильтра (`string[]`).
+  visibleFieldsJson Json?      @map("visible_fields_json")
+  defaultsEpoch     Int        @default(1) @map("defaults_epoch")
+  fieldsEpoch       Int        @default(1) @map("fields_epoch")
+  updatedBy         String     @map("updated_by") @db.Uuid
+  updatedAt         DateTime   @updatedAt @map("updated_at") @db.Timestamptz()
+  defaultView       SavedView? @relation("CompanyDefaultView", fields: [defaultViewId], references: [id], onDelete: SetNull)
+
+  @@index([defaultViewId], map: "company_filter_defaults_view_idx")
+  @@map("company_filter_defaults")
+}
+
+/// Личные предпочтения фильтров пользователя по поверхности (`user_id`, `view_key`, #1319).
+/// `pinnedEpoch` и `fieldsEpoch` сравниваются с корпоративными эпохами при чтении `workspace`.
+model UserFilterPref {
+  userId            String     @map("user_id") @db.Uuid
+  viewKey           String     @map("view_key")
+  /// Внутримодульная ссылка на закреплённый `saved_views` (ON DELETE SET NULL).
+  pinnedViewId      String?    @map("pinned_view_id") @db.Uuid
+  /// Закреплённый встроенный пресет (взаимоисключим с `pinnedViewId`).
+  pinnedBuiltinId   String?    @map("pinned_builtin_id")
+  visibleFieldsJson Json?      @map("visible_fields_json")
+  pinnedEpoch       Int        @default(0) @map("pinned_epoch")
+  fieldsEpoch       Int        @default(0) @map("fields_epoch")
+  updatedAt         DateTime   @updatedAt @map("updated_at") @db.Timestamptz()
+  pinnedView        SavedView? @relation("UserPinnedView", fields: [pinnedViewId], references: [id], onDelete: SetNull)
+
+  @@id([userId, viewKey])
+  @@index([pinnedViewId], map: "user_filter_prefs_view_idx")
+  @@map("user_filter_prefs")
 }
 
 /// Фоновая выгрузка списка CSV (#435): >1000 строк — очередь views-export,
@@ -44,9 +91,11 @@ model SavedView {
 model ListExport {
   id          String   @id @default(uuid()) @db.Uuid
   entity      String
-  scopeJson   Json     @map("scope_json")
-  filterJson  Json     @default("[]") @map("filter_json")
-  sortJson    Json     @default("[]") @map("sort_json")
+  scopeJson      Json     @map("scope_json")
+  filterJson     Json     @default("[]") @map("filter_json")
+  /// Снимок дерева условий `FilterGroup[]` на момент заказа фоновой выгрузки (#1319).
+  filterTreeJson Json?    @map("filter_tree_json")
+  sortJson       Json     @default("[]") @map("sort_json")
   columnsJson Json     @default("[]") @map("columns_json")
   /// Снимок прав автора на момент заказа: фоновая выгрузка считает видимость
   /// «как на экране» запроса, а не текущие права воркера.

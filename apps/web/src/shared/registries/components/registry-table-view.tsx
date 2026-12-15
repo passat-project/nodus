@@ -1,14 +1,13 @@
 import { Plus } from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import {
   ui,
-  type CreateSavedViewBody,
   type CustomFieldDefinition,
+  type CustomFieldValues,
   type ListField,
   type Registry,
   type RegistryRow,
   type RegistryRowScopeKind,
-  type SavedView,
   type ViewSort,
 } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -22,19 +21,13 @@ import { ListToolbar } from '../../views/list-toolbar.js';
 import { listFieldOfColumn, type ListExtParams } from '../../views/list-ext/list-ext-query.js';
 import { registryRowValue } from '../../views/list-ext/list-field-values.js';
 import { groupFieldOptions, numericFieldOptions } from '../../views/list-ext/list-field-options.js';
-import { splitAttributeFilter } from '../../views/list-ext/list-ext-predicates.js';
-import { predicatesToFilterState } from '../../views/list-ext/predicates-to-filter-state.js';
-import {
-  useCreateSavedView,
-  useDeleteSavedView,
-  useRegistrySavedViews,
-} from '../../views/list-ext/saved-views-api.js';
 import { useListExportAction } from '../../views/list-ext/use-list-export-action.js';
 import { useListExt } from '../../views/list-ext/use-list-ext.js';
 import { useGroupKeyLabeler } from '../../views/list-ext/use-list-lookups.js';
-import { useListToolbar } from '../../views/use-list-toolbar.js';
+import { useFilterWorkspace } from '../../views/use-filter-workspace.js';
 import { useViewFields } from '../../views/use-view-fields.js';
 import { ViewSettings } from '../../views/view-settings.js';
+import { createViewStoreColumnsBridge } from '../../views/view-store-columns-bridge.js';
 import { useRegistryRows } from '../api/registries-api.js';
 import { RegistryTableDialogs } from './registry-table-dialogs.js';
 import { buildRegistryRowMenu, useRegistryTableFields } from './registry-table-fields.js';
@@ -59,6 +52,9 @@ export interface RegistryTableViewProps {
   headerRight?: ReactNode;
 }
 
+/** Стабильный извлекатель значений кастомных полей строки реестра для мемоизации фильтров. */
+const registryRowCustomFieldValuesOf = (row: RegistryRow): CustomFieldValues => row.customFields;
+
 /**
  * Переиспользуемая таблица реестра (#636, #637):
  * - серверная keyset-пагинация (10k+ строк), фильтрация, сортировка, группировка, итоги;
@@ -74,7 +70,7 @@ export function RegistryTableView({
   showTitle = false,
   headerRight,
 }: RegistryTableViewProps) {
-  const viewKey = scope
+  const tableViewKey = scope
     ? `registry:${registry.id}:${scope.kind}:${scope.id}`
     : `registry:${registry.id}`;
 
@@ -82,30 +78,67 @@ export function RegistryTableView({
   const [editingRow, setEditingRow] = useState<RegistryRow | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<RegistryRow | null>(null);
 
-  const toolbar = useListToolbar(viewKey);
   const ext = useListExt();
   const exportCsv = useListExportAction();
-  const { data: savedViews = [] } = useRegistrySavedViews(registry.id);
-  const createView = useCreateSavedView();
-  const deleteView = useDeleteSavedView();
-
-  const filterDefs = useCustomFieldFilterDefs<RegistryRow>('registry', (row) => row.customFields, {
-    registryId: registry.id,
-  });
-
-  const predicateConversion = useMemo(
-    () => splitAttributeFilter(toolbar.filters, definitions),
-    [toolbar.filters, definitions],
+  const filterDefs = useCustomFieldFilterDefs<RegistryRow>(
+    'registry',
+    registryRowCustomFieldValuesOf,
+    { registryId: registry.id },
   );
+
+  const fields = useRegistryTableFields({
+    definitions,
+    hideContextProject: scope?.kind === 'project',
+  });
+  const viewFields = useViewFields(tableViewKey, fields);
+
+  const visibleColumns = useCallback(
+    () =>
+      viewFields.fields
+        .filter((f) => f.visible)
+        .map((f) => listFieldOfColumn(f.id, 'registry_row'))
+        .filter((f): f is string => f !== null)
+        .map((field) => ({ field: field as ListField })),
+    [viewFields.fields],
+  );
+
+  const columnsBridge = useMemo(
+    () => createViewStoreColumnsBridge(tableViewKey, 'registry_row', fields),
+    [fields, tableViewKey],
+  );
+  const extBridge = useMemo(
+    () => ({
+      applyViewExt: ext.applyViewExt,
+      resetExt: ext.reset,
+      getExtSnapshot: () => ({
+        sort: ext.sort,
+        group: ext.group,
+        totals: ext.totals,
+        columns: visibleColumns(),
+      }),
+    }),
+    [ext.applyViewExt, ext.group, ext.reset, ext.sort, ext.totals, visibleColumns],
+  );
+
+  const toolbar = useFilterWorkspace({
+    viewKey: 'registries.rows',
+    entity: 'registry_row',
+    defs: filterDefs,
+    registryId: registry.id,
+    columnsBridge,
+    extBridge,
+  });
 
   const extParams = useMemo<ListExtParams>(
     () => ({
-      filter: predicateConversion.predicates,
+      filter: [],
       sort: ext.sort,
       group: ext.group,
       totals: ext.totals,
+      filterTree: toolbar.serverFilter.filterTree,
+      viewId: toolbar.serverFilter.viewId,
     }),
-    [predicateConversion.predicates, ext.sort, ext.group, ext.totals],
+    [ext.sort, ext.group, ext.totals, toolbar.serverFilter.filterTree, toolbar.serverFilter.viewId],
   );
 
   // Задерживаем поисковый запрос на 250 мс, чтобы ввод текста не слал запрос на каждый символ (PERF-15).
@@ -119,11 +152,6 @@ export function RegistryTableView({
   });
 
   const rows = useMemo(() => rowsQuery.data?.pages.flatMap((p) => p.items) ?? [], [rowsQuery.data]);
-
-  const fields = useRegistryTableFields({
-    definitions,
-    hideContextProject: scope?.kind === 'project',
-  });
 
   const canEdit = !readOnly && registry.viewer.canEdit && !registry.archivedAt;
   const canDelete =
@@ -144,7 +172,6 @@ export function RegistryTableView({
     [canEdit, canDelete],
   );
 
-  const viewFields = useViewFields(viewKey, fields);
   const labeler = useGroupKeyLabeler('registry_row', definitions);
   const groupOptions = useMemo(() => groupFieldOptions('registry_row', definitions), [definitions]);
   const numericOptions = useMemo(
@@ -158,40 +185,15 @@ export function RegistryTableView({
 
   const canCreate = !readOnly && registry.viewer.canCreate && !registry.archivedAt;
 
-  const visibleColumns = () =>
-    viewFields.fields
-      .filter((f) => f.visible)
-      .map((f) => listFieldOfColumn(f.id, 'registry_row'))
-      .filter((f): f is string => f !== null)
-      .map((field) => ({ field: field as ListField }));
-
-  const handleApplyView = (view: SavedView) => {
-    ext.applyViewExt(view);
-    toolbar.setFilters(predicatesToFilterState([...view.filter]));
-  };
-
-  const handleSaveView = (name: string) => {
-    const body: CreateSavedViewBody = {
-      name,
-      entity: 'registry_row',
-      level: 'personal',
-      scope: { kind: 'registry', registryId: registry.id },
-      filter: extParams.filter,
-      sort: extParams.sort,
-      ...(extParams.group ? { group: extParams.group } : {}),
-      totals: extParams.totals,
-      columns: visibleColumns(),
-    };
-    createView.mutate(body);
-  };
-
   const handleExportCsv = () => {
     const columns = visibleColumns();
     if (columns.length === 0) return;
     void exportCsv({
       entity: 'registry_row',
       scope: { kind: 'registry', registryId: registry.id },
-      filter: extParams.filter,
+      filter: [],
+      ...(toolbar.serverFilter.filterTree ? { filterTree: toolbar.serverFilter.filterTree } : {}),
+      ...(toolbar.serverFilter.viewId ? { viewId: toolbar.serverFilter.viewId } : {}),
       sort: extParams.sort,
       columns,
     });
@@ -201,8 +203,20 @@ export function RegistryTableView({
     <ListToolbar
       className={scope && !showTitle ? 'min-w-0 flex-1 px-0' : 'h-14 min-w-0 flex-1 px-0'}
       toolbar={toolbar}
+      workspace={toolbar}
       defs={filterDefs}
       searchPlaceholder={ui.registries.searchRows}
+      hasActiveExt={Boolean(ext.group) || ext.totals.length > 0}
+      advancedExtSections={
+        <FilterPanelExtSections
+          state={ext}
+          groupFields={groupOptions}
+          numericFields={numericOptions}
+        />
+      }
+      // Внутри вкладки карточки с рамкой экспорт всего реестра в CSV скрыт,
+      // чтобы в выгрузку не попадали строки других проектов и задач (#637).
+      onExportCsv={scope ? undefined : handleExportCsv}
       left={
         canCreate ? (
           <Button
@@ -223,28 +237,9 @@ export function RegistryTableView({
       }
       right={
         <div className="flex shrink-0 items-center gap-1">
-          <ViewSettings viewKey={viewKey} defs={fields} />
+          <ViewSettings viewKey={tableViewKey} defs={fields} />
         </div>
       }
-      ext={{
-        sections: (
-          <FilterPanelExtSections
-            state={ext}
-            groupFields={groupOptions}
-            numericFields={numericOptions}
-          />
-        ),
-        savedViews: {
-          views: savedViews,
-          onApply: handleApplyView,
-          onDelete: (view) => deleteView.mutate(view.id),
-        },
-        onSaveView: handleSaveView,
-        // Внутри вкладки карточки с рамкой экспорт всего реестра в CSV скрыт,
-        // чтобы в выгрузку не попадали строки других проектов и задач (#637).
-        onExportCsv: scope ? undefined : handleExportCsv,
-        onReset: () => ext.reset(),
-      }}
     />
   );
 
@@ -279,7 +274,7 @@ export function RegistryTableView({
 
       <div className="flex min-h-0 flex-1 flex-col">
         <DataTable<RegistryRow>
-          viewKey={viewKey}
+          viewKey={tableViewKey}
           selectable={false}
           defs={fields}
           rows={rows}

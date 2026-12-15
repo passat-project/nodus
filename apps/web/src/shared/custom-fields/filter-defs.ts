@@ -14,7 +14,11 @@ import { useProjectsList } from '../api/projects-list.js';
 import { useActiveUsersList } from '../api/users-list.js';
 import { dictionariesKeys, fetchDictionaryItems } from '../dictionaries/queries.js';
 import { localIsoDay } from '../lib/local-day.js';
-import type { FilterFieldDef, FilterOption } from '../views/list-filters.js';
+import {
+  isFilterConditionValue,
+  type FilterFieldDef,
+  type FilterOption,
+} from '../views/list-filters.js';
 import { useCustomFieldDefinitions } from './queries.js';
 
 /**
@@ -24,29 +28,42 @@ import { useCustomFieldDefinitions } from './queries.js';
  * загруженным страницам — как все фильтры списков (О4); серверные
  * `filter[cf.<id>]` — #435. Группа строится из атрибутов, привязанных
  * к модулю (module=task/letter/project/node) — список уже отфильтрован
- * сервером по привязкам.
+ * сервером по привязкам; опция `enabled` отключает запросы определений и справочников.
  */
 export function useCustomFieldFilterDefs<T>(
-  module: Extract<CustomFieldModule, 'task' | 'letter' | 'project' | 'node' | 'registry'>,
+  module: Extract<
+    CustomFieldModule,
+    'task' | 'letter' | 'project' | 'node' | 'registry' | 'employee' | 'resource'
+  >,
   valuesOf: (item: T) => CustomFieldValues,
-  opts?: { registryId?: string },
+  opts?: { registryId?: string; enabled?: boolean },
 ): FilterFieldDef<T>[] {
-  const { data } = useCustomFieldDefinitions(module);
+  const enabled = opts?.enabled ?? true;
+  const { data } = useCustomFieldDefinitions(module, enabled);
   const definitions = useMemo(() => {
+    if (!enabled) return [];
     const list = data ?? [];
     if (module === 'registry' && opts?.registryId) {
       return list.filter((d) => d.bindings.registryIds.includes(opts.registryId!));
     }
     return list;
-  }, [data, module, opts?.registryId]);
-  const { data: users } = useActiveUsersList();
-  const departments = useDepartmentsList();
-  const projectsAvailableNow = projectsAvailable();
-  // PERF-15: список проектов грузится только когда у модуля реально есть атрибут типа `project`.
-  const hasProjectField = useMemo(
-    () => definitions.some((definition) => definition.type === 'project'),
-    [definitions],
+  }, [data, enabled, module, opts?.registryId]);
+  // Справочники пользователей, подразделений и проектов грузятся только при наличии таких атрибутов.
+  const hasUserField = useMemo(
+    () => enabled && definitions.some((d) => d.type === 'user' || d.type === 'users'),
+    [definitions, enabled],
   );
+  const hasDeptField = useMemo(
+    () => enabled && definitions.some((d) => d.type === 'department'),
+    [definitions, enabled],
+  );
+  const hasProjectField = useMemo(
+    () => enabled && definitions.some((d) => d.type === 'project'),
+    [definitions, enabled],
+  );
+  const { data: users } = useActiveUsersList({ enabled: hasUserField });
+  const departments = useDepartmentsList({ enabled: hasDeptField });
+  const projectsAvailableNow = projectsAvailable();
   const { data: projects } = useProjectsList({ enabled: projectsAvailableNow && hasProjectField });
   const dictionaryCodes = useMemo(
     () =>
@@ -182,7 +199,8 @@ export function customFieldFilterDef<T>(
           ...base,
           type: 'dateRange',
           match: (item, value) => {
-            if (typeof value !== 'object' || value === undefined) return true;
+            if (typeof value !== 'object' || value === undefined || isFilterConditionValue(value))
+              return true;
             const raw = read(item);
             if (typeof raw !== 'string') return false;
             // «Дата и время» — момент: день берём локальный, как в карточке;
@@ -202,6 +220,7 @@ export function customFieldFilterDef<T>(
         {
           ...base,
           type: 'select',
+          booleanValue: true,
           options: [
             { value: 'true', label: ui.customFields.value.yes },
             { value: 'false', label: ui.customFields.value.no },
@@ -268,14 +287,29 @@ export function customFieldFilterDef<T>(
           match: (item, value) => (typeof value === 'string' ? read(item) === value : true),
         },
       ];
-    // Ссылки на записи (задача/письмо/папка) и «Контрагент» — фильтра нет
-    // до #435; «Проект» без модуля — пустой список вариантов, поле не
-    // появляется.
+    // Ссылки на записи (контрагент, задача, письмо, папка, строка реестра, #1319 Р7).
     case 'counterparty':
     case 'task':
     case 'letter':
     case 'node':
-    case 'registry_row':
-      return [];
+    case 'registry_row': {
+      const refRegistryId =
+        definition.type === 'registry_row' && typeof definition.settings?.registryId === 'string'
+          ? definition.settings.registryId
+          : undefined;
+      return [
+        {
+          ...base,
+          type: 'entityRef',
+          refKind: definition.type,
+          ...(refRegistryId ? { refRegistryId } : {}),
+          match: (item, value) => {
+            const raw = read(item);
+            if (typeof value === 'string') return raw === value;
+            return true;
+          },
+        },
+      ];
+    }
   }
 }

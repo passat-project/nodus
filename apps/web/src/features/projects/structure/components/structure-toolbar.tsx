@@ -1,5 +1,5 @@
 import { ChevronsDownUp, ChevronsUpDown, FolderPlus, SearchX } from 'lucide-react';
-import type { ProjectNode } from '@nodus/contracts';
+import type { ListViewColumn, ProjectNode } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -13,44 +13,69 @@ import {
 
 import { CardTabToolbar } from '../../../../shared/ui/entity-card/card-tab-toolbar.js';
 import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
+import { listFieldOfColumn } from '../../../../shared/views/list-ext/list-ext-query.js';
+import { useListExportAction } from '../../../../shared/views/list-ext/use-list-export-action.js';
 import { ListToolbar } from '../../../../shared/views/list-toolbar.js';
 import type { FilterFieldDef } from '../../../../shared/views/list-filters.js';
-import type { ListToolbarState } from '../../../../shared/views/use-list-toolbar.js';
+import type { FilterWorkspaceState } from '../../../../shared/views/use-filter-workspace.js';
 import type { FieldDef } from '../../../../shared/views/use-view-fields.js';
 import { ViewSettings } from '../../../../shared/views/view-settings.js';
 import { STRUCTURE_VIEW_KEY } from '../lib/structure-fields.js';
 
 /** Строка инструментов структуры — тот же `ListToolbar`, что у «Задач»
  *  (одинаковая высота и калибр кнопок): создание, поиск, свернуть/развернуть
- *  справа, шестерёнка колонок. Панель фильтра несёт группу «Атрибуты» —
- *  атрибуты папок из реестра (#631). Виды папок настраиваются в
- *  «Автоматизации» (#556) — шестерёнки справочника здесь нет.
- *  `fields` — полный реестр вида с атрибутами папок и задач (#632): он
- *  приходит из модели (определения грузятся с сервера), поэтому не константа. */
+ *  справа, шестерёнка колонок, рабочее пространство фильтров (#1319) и CSV-экспорт. */
 export function StructureToolbar({
+  projectId,
   toolbar,
   defs,
   fields,
+  visibleFields,
   canEdit,
   onCreateNode,
   onExpandAll,
   onCollapseAll,
 }: {
-  toolbar: ListToolbarState;
+  projectId?: string;
+  toolbar: FilterWorkspaceState;
   defs: FilterFieldDef<ProjectNode>[];
   fields: FieldDef[];
+  visibleFields?: FieldDef[];
   canEdit: boolean;
   onCreateNode: () => void;
   onExpandAll: () => void;
   onCollapseAll: () => void;
 }) {
   const isMobile = useIsMobile();
+  const exportCsv = useListExportAction();
+  const columns: ListViewColumn[] = (visibleFields ?? fields).flatMap((field) => {
+    const listField = listFieldOfColumn(field.id, 'folder');
+    return listField === null ? [] : [{ field: listField as ListViewColumn['field'] }];
+  });
+
   return (
     <CardTabToolbar>
       <ListToolbar
         className="min-w-0 flex-1 px-0"
         toolbar={toolbar}
+        workspace={toolbar}
         defs={defs}
+        onExportCsv={
+          !isMobile && projectId && columns.length > 0
+            ? () =>
+                void exportCsv({
+                  entity: 'folder',
+                  scope: { kind: 'project', projectId },
+                  filter: [],
+                  ...(toolbar.serverFilter.filterTree
+                    ? { filterTree: toolbar.serverFilter.filterTree }
+                    : {}),
+                  ...(toolbar.serverFilter.viewId ? { viewId: toolbar.serverFilter.viewId } : {}),
+                  sort: [],
+                  columns,
+                })
+            : undefined
+        }
         left={
           !isMobile && canEdit ? (
             <Button type="button" onClick={onCreateNode}>

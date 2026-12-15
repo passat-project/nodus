@@ -1,10 +1,12 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
+  extractActorTokens,
   SYSTEM_FIELD_IDS,
   type AuthUser,
   type CustomFieldRef,
   type CustomFieldValue,
+  type FilterGroup,
   type FolderListItem,
   type ListFoldersQuery,
   type ListGroupBucket,
@@ -14,9 +16,16 @@ import {
   toListQueryExt,
 } from '@nodus/contracts';
 
+import { Prisma } from '../../generated/prisma/client.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { decodeCursor, encodeCursor } from '../../core/pagination/cursor.util.js';
 import { extCursorSchema, validateExtCursor } from '../../core/lists/list-ext-cursor.js';
+import { filterTreeSql } from '../../core/lists/filter-tree-sql.js';
+import {
+  EMPTY_RESOLVED_ACTORS,
+  FILTER_ACTOR_RESOLVER,
+  type FilterActorResolver,
+} from '../../core/ports/filter-actor-resolver.port.js';
 import {
   assertListField,
   buildStageFlagIndex,
@@ -28,9 +37,11 @@ import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../custom-fields/ports/custom-field-registry.port.js';
+import { SAVED_VIEW_READER, type SavedViewReader } from '../views/ports/saved-view-reader.port.js';
 import { buildFolderIndicatorSqlDefs } from './indicators/folder-indicator-defs.js';
 import { renderFolderDisplayTitle } from './indicators/folder-display-title.js';
 import { FolderIndicatorHydratorService } from './indicators/folder-indicator-hydrator.service.js';
+import { folderFilterSqlSpec } from './project-filter-sql.js';
 import { NodeKindsRepository } from './project-node-kinds.repository.js';
 import { ProjectsService } from './projects.service.js';
 import {
@@ -54,6 +65,8 @@ export class ProjectFoldersService {
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
     @Optional() private readonly kinds?: NodeKindsRepository,
     @Optional() private readonly indicatorHydrator?: FolderIndicatorHydratorService,
+    @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
+    @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
   ) {}
 
   async list(
@@ -78,7 +91,35 @@ export class ProjectFoldersService {
     // Предикаты этапа/состояния у папок ложны (нет маршрута), но `type_is`/`type_in`
     // фильтруют по `n.kind_id` (задано в `ctx.systemPredicates.typeId`).
     const stages = buildStageFlagIndex([]);
-    const filter = filterSql(ext.filter, ctx, stages);
+    const filterParts: Prisma.Sql[] = [filterSql(ext.filter, ctx, stages)];
+    if (q.viewId || q.filterTree) {
+      const now = new Date();
+      const viewTree: FilterGroup | null =
+        q.viewId && this.savedViews
+          ? await this.savedViews.resolveFilterTree(q.viewId, 'folder', user, { projectId })
+          : null;
+      const tokens = extractActorTokens([viewTree, q.filterTree]);
+      const resolvedActors =
+        tokens.length > 0 && this.actorResolver
+          ? await this.actorResolver.resolveTokens(user, tokens)
+          : EMPTY_RESOLVED_ACTORS;
+      const folderSpec = folderFilterSqlSpec(cfMap, indicatorDefs, ancestorKindIds);
+      if (viewTree) {
+        filterParts.push(
+          filterTreeSql(viewTree, folderSpec, resolvedActors, now, {
+            tolerateUnknownCustomFields: true,
+          }),
+        );
+      }
+      if (q.filterTree) {
+        filterParts.push(
+          filterTreeSql(q.filterTree, folderSpec, resolvedActors, now, {
+            tolerateUnknownCustomFields: false,
+          }),
+        );
+      }
+    }
+    const filter = filterParts.length === 1 ? filterParts[0]! : Prisma.join(filterParts, ' AND ');
 
     const sorts: ListSort[] = ext.group
       ? [{ field: ext.group.field, dir: 'asc' }, ...ext.sort]

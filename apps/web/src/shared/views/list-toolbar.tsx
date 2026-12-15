@@ -1,15 +1,24 @@
-import { Search, X } from 'lucide-react';
-import { useRef, useState, type KeyboardEventHandler, type ReactNode } from 'react';
-import { ui } from '@nodus/contracts';
+import { Suspense, lazy, useRef, useState, type KeyboardEventHandler, type ReactNode } from 'react';
+import { filtersStrings, ui } from '@nodus/contracts';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
+import { toast } from 'sonner';
 
+import type { AdvancedFilterDialog as AdvancedFilterDialogType } from './advanced-filter-dialog.js';
 import { FilterPanel, type FilterPanelExt } from './filter-panel.js';
 import { useIsMobile } from '../lib/use-mobile.js';
-import { filterValueLabel, isActiveFilter, type FilterFieldDef } from './list-filters.js';
-import { MobileListToolbar } from './mobile-list-toolbar.js';
-import { MobileJournalTools } from './mobile-journal-tools.js';
+import { isActiveFilter, type FilterFieldDef } from './list-filters.js';
+import { ListToolbarMobileBranch, ListToolbarSearchField } from './list-toolbar-parts.js';
+import type { FilterWorkspaceState } from './use-filter-workspace.js';
 import type { FilterPreset, ListToolbarState } from './use-list-toolbar.js';
+import { WorkspaceFilterPanel } from './workspace-filter-panel.js';
+
+const AdvancedFilterDialog = lazy(() =>
+  import('./advanced-filter-dialog.js').then((m) => ({ default: m.AdvancedFilterDialog })),
+) as unknown as typeof AdvancedFilterDialogType;
+const ApplyDefaultsForAllDialog = lazy(() =>
+  import('./apply-defaults-dialog.js').then((m) => ({ default: m.ApplyDefaultsForAllDialog })),
+);
 
 /** При вводе подсказки сменяют панель фильтров, сохраняя фокус в том же поле. */
 export interface ListSearchAssist {
@@ -70,6 +79,13 @@ export function ListToolbar<T>({
   searchPlaceholder = ui.common.searchPlaceholder,
   searchAssist,
   ext,
+  workspace,
+  excludeFieldIds,
+  fieldKeyMap,
+  reverseKeyMap,
+  advancedExtSections,
+  onExportCsv,
+  hasActiveExt,
   mobileInlineStart,
   mobileSecondary,
   mobileJournal,
@@ -91,6 +107,21 @@ export function ListToolbar<T>({
   /** Расширение панели #435 (группировка/итоги/виды/CSV); без него — прежняя
    *  панель, журналы без расширения не меняются. */
   ext?: FilterPanelExt;
+  /** Новое серверное рабочее пространство фильтров (#1319). Когда передано, поповер
+   *  переключается на `WorkspaceFilterPanel`, а Группировка/Итоги переезжают в «Расширенный фильтр». */
+  workspace?: FilterWorkspaceState;
+  /** Поля query-уровня, исключённые из серверного конструктора `FilterGroup`. */
+  excludeFieldIds?: ReadonlySet<string>;
+  /** Маппинг UI-ключей полей в ключи `FilterSqlSpec` для «Расширенного фильтра». */
+  fieldKeyMap?: Readonly<Record<string, string>>;
+  /** Обратный маппинг ключей `FilterSqlSpec` в UI-ключи. */
+  reverseKeyMap?: Readonly<Record<string, string>>;
+  /** Секции Группировки и Итогов, отображаемые внутри окна «Расширенный фильтр». */
+  advancedExtSections?: ReactNode;
+  /** Колбэк «Выгрузить CSV» в футере «Расширенного фильтра». */
+  onExportCsv?: () => void;
+  /** Активна ли сейчас группировка или итоги (для баннера в поповере). */
+  hasActiveExt?: boolean;
   /** Один компактный пикер в той же строке слева от поиска на мобильном (напр. «Портфели», #1283). */
   mobileInlineStart?: ReactNode;
   mobileJournal?: boolean;
@@ -104,6 +135,10 @@ export function ListToolbar<T>({
   mobileShowControls?: boolean;
 }) {
   const [panelOpen, setPanelOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [advancedEditViewId, setAdvancedEditViewId] = useState<string | null>(null);
+  const [applyForAllOpen, setApplyForAllOpen] = useState(false);
+  const [applyForAllBusy, setApplyForAllBusy] = useState(false);
   // Gotcha (docs/gotchas/frontend.md «Radix Popover из фокуса»): открывать панель
   // НА onFocus нельзя — focus приходит на mousedown, слой DismissableLayer
   // монтируется между pointerdown и click, и завершающий click той же
@@ -117,6 +152,7 @@ export function ListToolbar<T>({
   // onInteractOutside + preventDefault для целей внутри якоря (как Radix
   // сам делает для триггера).
   const anchorRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const activeDefs = defs.filter(
     (d) => !hiddenChips.includes(d.id) && isActiveFilter(toolbar.filters[d.id]),
   );
@@ -125,45 +161,73 @@ export function ListToolbar<T>({
   // серверные, #460) пустая панель была бы мусором под строкой поиска.
   // #435: расширение (группировка/итоги/виды/CSV) — тоже причина панели.
   const hasPanel =
+    workspace !== undefined ||
     defs.some((d) => !d.hidden) ||
     builtinPresets.length > 0 ||
     toolbar.presets.length > 0 ||
     ext !== undefined;
 
+  /** Закрывает поповер и открывает модальный конструктор расширенного фильтра. */
+  const openAdvanced = (editViewId?: string | null) => {
+    setPanelOpen(false);
+    setAdvancedEditViewId(editViewId ?? null);
+    setAdvancedOpen(true);
+  };
+
+  const activeSavedView = workspace?.views.find((v) => v.id === workspace.activeViewId);
+
+  /** Подтверждает применение текущих настроек фильтра/колонок для всей компании. */
+  async function handleConfirmApplyForAll(opts: {
+    applyDefaultFilter: boolean;
+    applyVisibleFields: boolean;
+  }) {
+    if (!workspace || applyForAllBusy) return;
+    setApplyForAllBusy(true);
+    try {
+      await workspace.applyDefaultsForAll(opts);
+      setApplyForAllOpen(false);
+      toast.success(filtersStrings.applyForAll.successToast);
+    } catch {
+      toast.error(filtersStrings.applyForAll.errorToast);
+    } finally {
+      setApplyForAllBusy(false);
+    }
+  }
+
   const isMobile = useIsMobile();
 
   if (isMobile) {
-    if (mobileJournal) {
-      return (
-        <MobileJournalTools
-          toolbar={toolbar}
-          defs={defs}
-          builtinPresets={builtinPresets}
-          ext={ext}
-          hiddenChips={hiddenChips}
-          hasPanel={hasPanel}
-          controlsTarget={mobileControlsTarget}
-          showControls={mobileShowControls}
-        >
-          {mobileInlineStart}
-        </MobileJournalTools>
-      );
-    }
     return (
-      <MobileListToolbar
-        searchAssist={searchAssist}
-        searchPlaceholder={searchPlaceholder}
+      <ListToolbarMobileBranch
+        mobileJournal={mobileJournal}
         toolbar={toolbar}
         defs={defs}
         activeDefs={activeDefs}
         builtinPresets={builtinPresets}
-        hasPanel={hasPanel}
         ext={ext}
+        workspace={workspace}
+        excludeFieldIds={excludeFieldIds}
+        fieldKeyMap={fieldKeyMap}
+        reverseKeyMap={reverseKeyMap}
+        advancedExtSections={advancedExtSections}
+        onExportCsv={onExportCsv}
+        hasActiveExt={hasActiveExt}
+        hiddenChips={hiddenChips}
+        hasPanel={hasPanel}
+        mobileControlsTarget={mobileControlsTarget}
+        mobileShowControls={mobileShowControls}
         mobileInlineStart={mobileInlineStart}
         mobileSecondary={mobileSecondary}
+        searchAssist={searchAssist}
+        searchPlaceholder={searchPlaceholder}
         left={left}
         right={right}
         className={className}
+        applyForAllOpen={applyForAllOpen}
+        setApplyForAllOpen={setApplyForAllOpen}
+        includeColumnsActive={activeSavedView?.includeColumns ?? false}
+        applyForAllBusy={applyForAllBusy}
+        onConfirmApplyForAll={(opts) => void handleConfirmApplyForAll(opts)}
       />
     );
   }
@@ -180,96 +244,34 @@ export function ListToolbar<T>({
             ref={anchorRef}
             className={cn(
               'relative min-w-28 shrink transition-[width] duration-200',
-              panelOpen || searchAssist?.open ? 'w-[min(36rem,calc(100vw-3rem))]' : 'w-[28rem]',
+              panelOpen || searchAssist?.open
+                ? workspace
+                  ? 'w-[min(42rem,calc(100vw-3rem))]'
+                  : 'w-[min(36rem,calc(100vw-3rem))]'
+                : 'w-[28rem]',
               searchAssist && '@container/search',
             )}
           >
-            <div
-              className={cn(
-                'flex h-8 w-full min-w-0 items-center gap-1 rounded-lg border border-input bg-transparent pr-1 pl-2 transition-colors dark:bg-input/30',
-                'focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/30',
-              )}
-            >
-              <Search className="pointer-events-none size-3.5 shrink-0 text-muted-foreground" />
-              {searchAssist?.prefix}
-              <div
-                className={cn(
-                  'flex max-w-[80%] shrink-0 items-center gap-1 overflow-hidden',
-                  searchAssist && 'max-w-[48%] overflow-x-auto [scrollbar-width:none]',
-                )}
-              >
-                {activeDefs.map((def) => (
-                  <span
-                    key={def.id}
-                    className="flex shrink-0 items-center gap-1 rounded-md bg-accent px-1.5 py-0.5 text-xs whitespace-nowrap text-foreground"
-                  >
-                    <span
-                      className="max-w-40 truncate"
-                      title={`${def.label}: ${filterValueLabel(def, toolbar.filters[def.id])}`}
-                    >
-                      {def.label}: {filterValueLabel(def, toolbar.filters[def.id])}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => toolbar.setFilter(def.id, undefined)}
-                      aria-label={`${ui.filters.reset}: ${def.label}`}
-                      className="rounded p-0.5 text-muted-foreground hover:text-foreground"
-                    >
-                      <X className="size-3" strokeWidth={1.75} />
-                    </button>
-                  </span>
-                ))}
-              </div>
-              <input
-                role={searchAssist ? 'combobox' : undefined}
-                aria-expanded={searchAssist?.open}
-                aria-controls={searchAssist?.open ? searchAssist.listId : undefined}
-                aria-activedescendant={searchAssist?.open ? searchAssist.activeId : undefined}
-                aria-autocomplete={searchAssist ? 'list' : undefined}
-                onKeyDown={searchAssist?.onKeyDown}
-                value={toolbar.query}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  toolbar.setQuery(next);
-                  searchAssist?.onOpenChange(!!next.trim());
-                  // Ввод текстового запроса скрывает панель фильтров, чтобы не перекрывать выдачу (#1298).
-                  if (searchAssist) setPanelOpen(!next.trim() && hasPanel);
-                  else if (next.length > 0 && panelOpen) setPanelOpen(false);
-                }}
-                onPointerDown={() => {
-                  fromPointer.current = true;
-                }}
-                onFocus={() => {
-                  if (!fromPointer.current && hasPanel && !searchAssist?.open) setPanelOpen(true);
-                }}
-                onClick={() => {
-                  fromPointer.current = false;
-                  if (hasPanel && !searchAssist?.open) setPanelOpen(true);
-                }}
-                placeholder={searchPlaceholder}
-                aria-label={searchAssist ? searchPlaceholder : ui.common.search}
-                className="min-w-0 flex-1 bg-transparent px-1 text-sm outline-none placeholder:text-muted-foreground"
-              />
-              {toolbar.query ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    toolbar.setQuery('');
-                    searchAssist?.onOpenChange(false);
-                  }}
-                  aria-label={ui.filters.reset}
-                  className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
-                >
-                  <X className="size-3.5" strokeWidth={1.75} />
-                </button>
-              ) : null}
-            </div>
+            <ListToolbarSearchField
+              inputRef={inputRef}
+              fromPointer={fromPointer}
+              panelOpen={panelOpen}
+              setPanelOpen={setPanelOpen}
+              hasPanel={hasPanel}
+              workspace={workspace}
+              searchAssist={searchAssist}
+              searchPlaceholder={searchPlaceholder}
+              toolbar={toolbar}
+              activeDefs={activeDefs}
+              openAdvanced={openAdvanced}
+            />
           </div>
         </PopoverAnchor>
         <PopoverContent
           align="start"
           className={cn(
-            'max-h-[var(--radix-popover-content-available-height)] w-[min(36rem,calc(100vw-2rem))] overflow-hidden p-0',
+            'max-h-[var(--radix-popover-content-available-height)] overflow-hidden p-0',
+            workspace ? 'w-[min(42rem,calc(100vw-2rem))]' : 'w-[min(36rem,calc(100vw-2rem))]',
             searchAssist?.open &&
               'w-(--radix-popover-trigger-width) min-w-[min(18rem,90vw)] overflow-y-auto',
           )}
@@ -284,12 +286,58 @@ export function ListToolbar<T>({
         >
           {searchAssist?.open ? (
             searchAssist.panel
+          ) : workspace ? (
+            <WorkspaceFilterPanel
+              workspace={workspace}
+              defs={defs}
+              builtinPresets={builtinPresets}
+              hasActiveExt={hasActiveExt}
+              onOpenAdvanced={openAdvanced}
+              onOpenApplyForAll={() => {
+                setPanelOpen(false);
+                setApplyForAllOpen(true);
+              }}
+            />
           ) : (
             <FilterPanel toolbar={toolbar} defs={defs} builtinPresets={builtinPresets} ext={ext} />
           )}
         </PopoverContent>
       </Popover>
       {right ? <div className="ml-auto flex shrink-0 items-center gap-1">{right}</div> : null}
+      {workspace && advancedOpen ? (
+        <Suspense fallback={null}>
+          <AdvancedFilterDialog
+            open={advancedOpen}
+            onOpenChange={setAdvancedOpen}
+            workspace={workspace}
+            defs={defs}
+            excludeFieldIds={excludeFieldIds}
+            initialEditViewId={advancedEditViewId}
+            extSections={advancedExtSections ?? ext?.sections}
+            onExportCsv={onExportCsv ?? ext?.onExportCsv}
+            onOpenApplyForAll={
+              workspace.canManageCompanyDefaults
+                ? () => {
+                    setApplyForAllOpen(true);
+                  }
+                : undefined
+            }
+            fieldKeyMap={fieldKeyMap}
+            reverseKeyMap={reverseKeyMap}
+          />
+        </Suspense>
+      ) : null}
+      {workspace && applyForAllOpen ? (
+        <Suspense fallback={null}>
+          <ApplyDefaultsForAllDialog
+            open={applyForAllOpen}
+            onOpenChange={setApplyForAllOpen}
+            includeColumnsActive={activeSavedView?.includeColumns ?? false}
+            busy={applyForAllBusy}
+            onConfirm={(opts) => void handleConfirmApplyForAll(opts)}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

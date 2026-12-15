@@ -1,4 +1,5 @@
 import type {
+  FilterGroup,
   ProjectArchivedFilter,
   ProjectListItem,
   ProjectSortDir,
@@ -43,6 +44,18 @@ export interface ProjectJournalFilters {
   clientId?: string;
   /** Только проекты, ожидающие ручной кнопки маршрута от текущего пользователя (#1416). */
   actionRequired?: boolean;
+  /** Универсальное дерево условий фильтрации (#1319). */
+  filterTree?: FilterGroup | null;
+  /** Идентификатор сохранённого серверного фильтра (`viewId`, #1319). */
+  viewId?: string;
+}
+
+/** Проверяет, содержит ли дерево условий фильтрации правило по заданному полю (#1319). */
+export function hasFilterTreeField(tree: FilterGroup | null | undefined, field: string): boolean {
+  if (!tree) return false;
+  return tree.items.some((item) =>
+    item.kind === 'rule' ? item.field === field : hasFilterTreeField(item, field),
+  );
 }
 
 /** Соответствие id колонки таблицы `projects.list` полю серверной сортировки (#856). */
@@ -64,7 +77,7 @@ export function archivedOfFilter(value: unknown): ProjectArchivedFilter | undefi
   return value === 'exclude' || value === 'only' || value === 'all' ? value : undefined;
 }
 
-/** Собирает серверные фильтры журнала проектов из состояния тулбара и сортировки (#1431). */
+/** Собирает серверные фильтры журнала проектов из состояния тулбара и сортировки (#1431, #1319). */
 export function buildProjectJournalFilters(args: {
   scope: 'all' | 'mine';
   search: string;
@@ -72,8 +85,11 @@ export function buildProjectJournalFilters(args: {
   archived: ProjectArchivedFilter | undefined;
   serverSort: { field: string; dir: 'asc' | 'desc' } | null;
   actionRequiredActive: boolean;
+  filterTree?: FilterGroup | null;
+  viewId?: string;
 }): ProjectJournalFilters {
-  const { scope, search, state, archived, serverSort, actionRequiredActive } = args;
+  const { scope, search, state, archived, serverSort, actionRequiredActive, filterTree, viewId } =
+    args;
   const str = (v: unknown) => (typeof v === 'string' && v !== '' ? v : undefined);
   const sortBy = serverSort ? PROJECT_SERVER_SORT_FIELD[serverSort.field] : undefined;
   return {
@@ -89,6 +105,8 @@ export function buildProjectJournalFilters(args: {
     sortDir: sortBy ? serverSort?.dir : undefined,
     portfolioId: str(state.portfolio),
     actionRequired: actionRequiredActive || undefined,
+    ...(filterTree ? { filterTree } : {}),
+    ...(viewId ? { viewId } : {}),
   };
 }
 
@@ -112,6 +130,8 @@ export function projectJournalParams(
     memberId: filters.memberId,
     clientId: filters.clientId,
     actionRequired: filters.actionRequired ? 'true' : undefined,
+    filterTree: filters.filterTree ? JSON.stringify(filters.filterTree) : undefined,
+    viewId: filters.viewId,
   };
 }
 

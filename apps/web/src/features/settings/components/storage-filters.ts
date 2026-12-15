@@ -47,6 +47,7 @@ export function buildStorageFilterDefs(
         id: 'reason',
         label: strings.columns.deletedReason,
         type: 'select',
+        simpleOnly: true,
         options: storageDeleteReasonSchema.options.map((r) => ({
           value: r,
           label: strings.reasons[r],
@@ -64,6 +65,7 @@ export function buildStorageFilterDefs(
       id: 'source',
       label: strings.columns.source,
       type: 'select',
+      simpleOnly: true,
       options: storageSourceSchema.options.map((src) => ({
         value: src,
         label: strings.sources[src],
@@ -77,6 +79,7 @@ export function buildStorageFilterDefs(
       id: 'category',
       label: strings.columns.category,
       type: 'select',
+      simpleOnly: true,
       options: storageFileCategorySchema.options.map((cat) => ({
         value: cat,
         label: strings.categories[cat],
@@ -87,6 +90,7 @@ export function buildStorageFilterDefs(
       id: 'minBytes',
       label: strings.columns.size,
       type: 'select',
+      simpleOnly: true,
       options: [
         { value: String(10 * MB), label: strings.toolbar.size10Mb },
         { value: String(50 * MB), label: strings.toolbar.size50Mb },
@@ -98,6 +102,7 @@ export function buildStorageFilterDefs(
       id: 'olderDays',
       label: strings.columns.createdAt,
       type: 'select',
+      simpleOnly: true,
       options: [
         { value: '90', label: strings.toolbar.age3Months },
         { value: '180', label: strings.toolbar.age6Months },

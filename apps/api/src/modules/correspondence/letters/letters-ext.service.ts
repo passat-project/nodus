@@ -2,7 +2,9 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import {
   ErrorCode,
+  extractActorTokens,
   type AuthUser,
+  type FilterGroup,
   type LetterListItem,
   type ListFilter,
   type ListGroupBucket,
@@ -15,6 +17,12 @@ import {
 
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
 import { extCursorSchema, validateExtCursor } from '../../../core/lists/list-ext-cursor.js';
+import { filterTreeSql } from '../../../core/lists/filter-tree-sql.js';
+import {
+  EMPTY_RESOLVED_ACTORS,
+  FILTER_ACTOR_RESOLVER,
+  type FilterActorResolver,
+} from '../../../core/ports/filter-actor-resolver.port.js';
 import {
   assertListField,
   buildStageFlagIndex,
@@ -38,7 +46,12 @@ import {
   COUNTERPARTY_READER,
 } from '../../crm/ports/counterparty-reader.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import {
+  SAVED_VIEW_READER,
+  type SavedViewReader,
+} from '../../views/ports/saved-view-reader.port.js';
 import { canRegisterLetters, canViewConfidential } from '../access/letter-access.js';
+import { letterFilterSqlSpec } from './letter-filter-sql.js';
 import {
   extractJournalStages,
   journalFiltersSql,
@@ -79,6 +92,8 @@ export class LettersExtService {
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
     @Inject(COUNTERPARTY_READER) private readonly counterparties: CounterpartyReader,
     @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+    @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
+    @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
   ) {}
 
   async list(user: AuthUser, q: ListLettersQuery): Promise<ListResult<LetterListItem>> {
@@ -123,6 +138,35 @@ export class LettersExtService {
       parts.push(this.ext.searchSql(q.search, counterpartyIds));
     }
     if (ext.filter.length > 0) parts.push(filterSql(ext.filter, ctx, stages));
+    if (q.viewId || q.filterTree) {
+      const now = new Date();
+      const viewTree: FilterGroup | null =
+        q.viewId && this.savedViews
+          ? await this.savedViews.resolveFilterTree(q.viewId, 'letter', user, {
+              ...(q.projectId ? { projectId: q.projectId } : {}),
+            })
+          : null;
+      const tokens = extractActorTokens([viewTree, q.filterTree]);
+      const resolvedActors =
+        tokens.length > 0 && this.actorResolver
+          ? await this.actorResolver.resolveTokens(user, tokens)
+          : EMPTY_RESOLVED_ACTORS;
+      const filterSpec = letterFilterSqlSpec(ctx.defs, hiddenProjectIds);
+      if (viewTree) {
+        parts.push(
+          filterTreeSql(viewTree, filterSpec, resolvedActors, now, {
+            tolerateUnknownCustomFields: true,
+          }),
+        );
+      }
+      if (q.filterTree) {
+        parts.push(
+          filterTreeSql(q.filterTree, filterSpec, resolvedActors, now, {
+            tolerateUnknownCustomFields: false,
+          }),
+        );
+      }
+    }
     const where = Prisma.join(parts, ' AND ');
 
     const useDefaultOrder = ext.sort.length === 0 && !ext.group;

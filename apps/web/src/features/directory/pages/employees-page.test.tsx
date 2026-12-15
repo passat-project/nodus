@@ -41,15 +41,63 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 vi.mock('../api/directory-api.js', () => ({
   useUsersList: () => ({ data: { items: demo.items }, isLoading: false }),
+  useFilteredUsersList: () => ({ data: { items: demo.items }, isLoading: false }),
   useDepartmentTree: () => ({ data: [], isLoading: false, isError: false, refetch: vi.fn() }),
 }));
 vi.mock('../api/department-actions-api.js', () => ({
   useReorderDepartments: () => ({ mutate: vi.fn() }),
 }));
-// Тот же хук справочника зовёт реестр фильтров — подменяем и его модуль.
-vi.mock('../../../shared/api/users-list.js', () => ({
-  useUsersList: () => ({ data: { items: demo.items } }),
+vi.mock('../../../shared/views/employee-filter-fields.js', () => ({
+  EMPLOYEE_DEFAULT_VISIBLE_FIELDS: ['department', 'position', 'manager', 'status'],
+  useEmployeeFilterDefs: () => [],
+  employeeSearchText: () => '',
 }));
+vi.mock('../../../shared/views/use-filter-workspace.js', () => ({
+  useFilterWorkspace: () => ({
+    query: '',
+    setQuery: vi.fn(),
+    filters: {},
+    setFilter: vi.fn(),
+    setFilters: vi.fn(),
+    resetAll: vi.fn(),
+    presets: [],
+    pinnedId: undefined,
+    savePreset: vi.fn(),
+    deletePreset: vi.fn(),
+    togglePin: vi.fn(),
+    viewKey: 'directory.employees',
+    entity: 'employee',
+    views: [],
+    effectivePin: null,
+    activeViewId: null,
+    activeBuiltinId: null,
+    advancedTree: null,
+    hasComplexTree: false,
+    serverFilter: {
+      filterTree: null,
+      fullTree: null,
+      viewId: undefined,
+      closedSliceDays: null,
+      exceedsUrlLimit: false,
+    },
+    visibleFieldIds: [],
+    addVisibleField: vi.fn(),
+    hideVisibleField: vi.fn(),
+    setVisibleFields: vi.fn(),
+    applySavedView: vi.fn(),
+    applyBuiltin: vi.fn(),
+    applyAdvancedTree: vi.fn(),
+    togglePinRef: vi.fn(),
+    saveFilter: vi.fn(),
+    updateFilter: vi.fn(),
+    deleteFilter: vi.fn(),
+    applyDefaultsForAll: vi.fn(),
+    canManageCompanyDefaults: false,
+    advancedEnabled: true,
+    isLoadingWorkspace: false,
+  }),
+}));
+vi.mock('../../../shared/views/list-toolbar.js', () => ({ ListToolbar: () => null }));
 vi.mock('../lib/use-header-geometry.js', () => ({
   useHeaderGeometry: () => ({ rootRef: { current: null }, topShift: 0, rowWidth: 1200 }),
 }));

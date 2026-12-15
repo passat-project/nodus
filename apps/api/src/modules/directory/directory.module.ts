@@ -1,10 +1,11 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 
 import { ORG_STRUCTURE_READER } from '../../core/ports/org-structure.port.js';
 import { OrgStructureProvider } from '../../core/ports/org-structure.provider.js';
 import { ROLE_MEMBERSHIP_READER } from '../../core/ports/role-membership.port.js';
 import { RoleMembershipProvider } from '../../core/ports/role-membership.provider.js';
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
+import { ViewsPortsModule } from '../views/views-ports.module.js';
 import { DepartmentsController } from './departments.controller.js';
 import { DepartmentsRepository } from './departments.repository.js';
 import { DepartmentsService } from './departments.service.js';
@@ -41,7 +42,7 @@ import { UsersService } from './users.service.js';
  * интегрируются событиями `directory.user.*` и `@nodus/contracts` (I3/I6).
  */
 @Module({
-  imports: [CustomFieldsPortsModule],
+  imports: [CustomFieldsPortsModule, forwardRef(() => ViewsPortsModule)],
   controllers: [
     UsersController,
     DepartmentsController,

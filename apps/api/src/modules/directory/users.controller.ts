@@ -65,14 +65,15 @@ export class UsersController {
 
   @Get()
   @RequirePermissions(Permission.DIRECTORY_READ)
-  @ApiOperation({ summary: 'Список сотрудников (курсорная пагинация, поиск)' })
+  @ApiOperation({ summary: 'Список сотрудников (курсорная пагинация, поиск, фильтр)' })
   @ApiOkResponse({ standardSchema: paginatedSchema(userListItemSchema) })
-  @ApiErrors(400, 401, 403)
+  @ApiErrors(400, 401, 403, 404, 422)
   list(
     @Query({ schema: listUsersQuerySchema, pipes: [new ZodValidationPipe(listUsersQuerySchema)] })
     query: ListUsersQuery,
+    @GetUser() actor: AuthUser,
   ): Promise<Paginated<UserListItem>> {
-    return this.usersService.listUsers(query);
+    return this.usersService.listUsers(query, actor);
   }
 
   @Get('me/organization')

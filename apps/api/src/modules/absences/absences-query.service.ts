@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ABSENCE_HISTORY_LIMIT,
   ABSENCE_UPCOMING_DAYS,
@@ -22,9 +22,19 @@ import {
 } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
+import {
+  FILTER_ACTOR_RESOLVER,
+  type FilterActorResolver,
+} from '../../core/ports/filter-actor-resolver.port.js';
+import {
+  ORG_STRUCTURE_READER,
+  type OrgStructureReader,
+} from '../../core/ports/org-structure.port.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import { companyDate, companyDayBounds } from '../../core/time/company-time.js';
+import { SAVED_VIEW_READER, type SavedViewReader } from '../views/ports/saved-view-reader.port.js';
 import { AbsenceAccessService, type AbsenceScope } from './absence-access.service.js';
+import { filterMaskedAbsences } from './absence-filter.helper.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { absenceRefIds, toAbsenceDto } from './absence-dto.mapper.js';
 import { AbsenceHistoryRepository, type AbsenceHistoryRow } from './absence-history.repository.js';
@@ -42,15 +52,32 @@ export class AbsencesQueryService {
     private readonly access: AbsenceAccessService,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
     private readonly historyLog: AbsenceHistoryRepository,
+    @Optional() @Inject(ORG_STRUCTURE_READER) private readonly org?: OrgStructureReader,
+    @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
+    @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
   ) {}
 
-  /** График: все отсутствия, задевающие окно, одним срезом (ADR-0057). */
+  /** График: все отсутствия, задевающие окно, одним срезом (ADR-0057) + Контур Б (#1319). */
   async list(query: ListAbsencesQuery, actor: AuthUser): Promise<AbsenceList> {
     const [records, scope] = await Promise.all([
       this.absences.findWindow(query.from, query.to, { userId: query.userId }),
       this.access.scopeOf(actor),
     ]);
-    return { items: await this.toDtos(records, scope), nextCursor: null };
+    // Маскировка (`publicAbsenceType`, скрытие комментария/автора) строго ДО фильтрации (I-F4).
+    const items = await this.toDtos(records, scope);
+    if (!query.viewId && !query.filterTree) {
+      return { items, nextCursor: null };
+    }
+    const filtered = await filterMaskedAbsences({
+      items,
+      actor,
+      viewId: query.viewId,
+      filterTree: query.filterTree,
+      savedViews: this.savedViews,
+      actorResolver: this.actorResolver,
+      org: this.org,
+    });
+    return { items: filtered, nextCursor: null };
   }
 
   /**

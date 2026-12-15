@@ -4,11 +4,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import { ui, type CreateMeetingBody } from '@nodus/contracts';
+import { filtersStrings, listSystemFieldLabel, ui, type CreateMeetingBody } from '@nodus/contracts';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { registerCardBridge } from '../../../shared/lib/card-bridge.js';
 import { useUiPrefsStore } from '../../../shared/preferences/ui-prefs-store.js';
+import { viewsHandlers } from '../../../shared/views/list-ext/mocks/views-handlers.js';
 import {
   currentAuthUser,
   demoUserListItems,
@@ -36,6 +37,7 @@ vi.mock('@tanstack/react-router', () => ({
 const server = setupServer(
   ...meetingHandlers,
   ...resourcesHandlers,
+  ...viewsHandlers,
   http.get('/api/v1/directory/users', ({ request }) => {
     const needle = new URL(request.url).searchParams.get('search') ?? '';
     return HttpResponse.json({
@@ -43,6 +45,8 @@ const server = setupServer(
       nextCursor: null,
     });
   }),
+  http.get('/api/v1/directory/roles', () => HttpResponse.json([])),
+  http.get('/api/v1/directory/departments/tree', () => HttpResponse.json([])),
 );
 const me = { ...currentAuthUser, modules: ['calendar', 'tasks'] };
 const release = registerCardBridge(open);
@@ -166,30 +170,35 @@ it('поиск открывает стандартные фильтры: сво�
   const field = (name: string) => screen.getByRole('checkbox', { name });
   expect(field(t.mine).getAttribute('aria-checked')).toBe('true');
   expect(field(t.deadlines).getAttribute('aria-checked')).toBe('false');
-  fireEvent.click(screen.getByTitle(t.presets.company));
+  fireEvent.click(screen.getByRole('button', { name: t.presets.company }));
   await waitFor(() => expect(screen.queryByText(body.title)).toBeNull());
   fireEvent.click(field(t.birthdays));
-  fireEvent.click(screen.getByRole('button', { name: ui.filters.save }));
-  const name = screen.getByPlaceholderText(ui.filters.savePlaceholder);
+  expect(field(t.birthdays).getAttribute('aria-checked')).toBe('true');
+  // Выбираем серверное условие «Мой ответ = Придёт» для сохранения в SavedView через views-handlers.ts.
+  const rsvpInput = screen.getByLabelText(listSystemFieldLabel('meeting', 'rsvpStatus'));
+  fireEvent.click(rsvpInput);
+  fireEvent.click(await screen.findByRole('button', { name: t.rsvp.accepted }));
+  fireEvent.click(screen.getByRole('button', { name: filtersStrings.panel.saveFilter }));
+  const name = screen.getByPlaceholderText(filtersStrings.panel.saveFilterPlaceholder);
   fireEvent.change(name, { target: { value: 'Отдел' } });
   fireEvent.keyDown(name, { key: 'Enter' });
-  const preset = screen.getByTitle('Отдел');
+  const preset = await screen.findByRole('button', { name: 'Отдел' });
   fireEvent.click(within(preset.parentElement!).getByLabelText(ui.filters.pin));
-  fireEvent.click(screen.getByRole('button', { name: ui.filters.reset }));
+  fireEvent.click(screen.getByRole('button', { name: filtersStrings.panel.resetAll }));
   expect(field(t.mine).getAttribute('aria-checked')).toBe('true');
+  expect((rsvpInput as HTMLInputElement).value).toBe('');
   await screen.findByText(body.title);
   fireEvent.click(preset);
-  expect(field(t.mine).getAttribute('aria-checked')).toBe('false');
-  expect(field(t.birthdays).getAttribute('aria-checked')).toBe('true');
-  fireEvent.click(screen.getByTitle(t.presets.standard));
+  const rsvpField = () =>
+    screen.getByLabelText(listSystemFieldLabel('meeting', 'rsvpStatus')) as HTMLInputElement;
+  expect(rsvpField().value).toBe(t.rsvp.accepted);
+  fireEvent.click(screen.getByRole('button', { name: t.presets.standard }));
   cleanup();
   fireEvent.click(mount().getByRole('combobox', { name: t.search }));
-  expect(field(t.mine).getAttribute('aria-checked')).toBe('false');
-  expect(field(t.birthdays).getAttribute('aria-checked')).toBe('true');
-  expect(field(t.company).getAttribute('aria-checked')).toBe('true');
+  await waitFor(() => expect(rsvpField().value).toBe(t.rsvp.accepted));
   fireEvent.click(screen.getByLabelText(ui.filters.unpin));
   fireEvent.click(screen.getByLabelText(ui.filters.deletePreset));
-  expect(screen.queryByTitle('Отдел')).toBeNull();
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Отдел' })).toBeNull());
 });
 
 it('встреча на несколько дней в неделе и дне стоит полосой в шапке, а не блоками в сетке часов', async () => {

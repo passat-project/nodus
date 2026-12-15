@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 
+import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 
 /**
@@ -15,6 +16,7 @@ export class ListExportsRepository {
     entity: string;
     scope: object;
     filter: unknown[];
+    filterTrees?: unknown[] | null;
     sort: unknown[];
     columns: unknown[];
     /** Снимок прав автора: фоновая выгрузка считает видимость запроса. */
@@ -27,6 +29,10 @@ export class ListExportsRepository {
         entity: data.entity,
         scopeJson: data.scope,
         filterJson: data.filter as never[],
+        filterTreeJson:
+          data.filterTrees && data.filterTrees.length > 0
+            ? (data.filterTrees as unknown as Prisma.InputJsonValue)
+            : Prisma.JsonNull,
         sortJson: data.sort as never[],
         columnsJson: data.columns as never[],
         actorJson: data.actor as never[],
@@ -43,6 +49,7 @@ export class ListExportsRepository {
     entity: string;
     scope: object;
     filter: unknown[];
+    filterTrees?: unknown[] | null;
     sort: unknown[];
     columns: unknown[];
     actor: string[];
@@ -56,6 +63,10 @@ export class ListExportsRepository {
         entity: data.entity,
         scopeJson: data.scope,
         filterJson: data.filter as never[],
+        filterTreeJson:
+          data.filterTrees && data.filterTrees.length > 0
+            ? (data.filterTrees as unknown as Prisma.InputJsonValue)
+            : Prisma.JsonNull,
         sortJson: data.sort as never[],
         columnsJson: data.columns as never[],
         actorJson: data.actor as never[],

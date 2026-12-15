@@ -185,6 +185,8 @@ export function AbsencesPage() {
   );
   const hasActiveFilters =
     board.toolbar.query.trim().length > 0 ||
+    board.toolbar.hasComplexTree ||
+    Boolean(board.toolbar.activeViewId) ||
     Object.values(board.toolbar.filters).some((value) => value !== undefined && value !== '');
 
   return (

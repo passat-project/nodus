@@ -99,6 +99,8 @@ export function resourceBookingsOptions(filter: ListResourceBookingsQuery) {
         holderUserId: filter.holderUserId,
         ownerUserId: filter.ownerUserId,
         includeCancelled: filter.includeCancelled ? true : undefined,
+        filterTree: filter.filterTree ? JSON.stringify(filter.filterTree) : undefined,
+        viewId: filter.viewId,
       });
       const res = await api<ListResourceBookingsResponse>(`/resources/bookings${qs}`);
       return res.items;

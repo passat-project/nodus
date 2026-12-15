@@ -10,6 +10,7 @@ import { AbsencesPortsModule } from '../absences/absences-ports.module.js';
 import { ChatMeetingPortsModule } from '../chat/ports/meeting-chat-ports.module.js';
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
+import { ViewsPortsModule } from '../views/views-ports.module.js';
 import { BookingAvailabilityService } from './bookings/booking-availability.service.js';
 import { BookingPresenterService } from './bookings/booking-presenter.service.js';
 import { ResourceBookingActionsService } from './bookings/resource-booking-actions.service.js';
@@ -54,6 +55,7 @@ import { ResourcesService } from './resources/resources.service.js';
     TasksPortsModule,
     ChatMeetingPortsModule,
     forwardRef(() => CustomFieldsPortsModule),
+    forwardRef(() => ViewsPortsModule),
   ],
   controllers: [
     MeetingsController,

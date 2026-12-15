@@ -70,10 +70,14 @@ export function useAliveProcessTypes() {
  * типе проекта и «Где создаётся» в типе процесса показывают ОДИН справочник
  * с двух сторон. Доступ смотрящего здесь не фильтруется — это настройка.
  */
-export function useLiveProcessTypes(category: ProcessCategory) {
+export function useLiveProcessTypes(
+  category: ProcessCategory,
+  options: { enabled?: boolean } = {},
+) {
   return useQuery({
     queryKey: automationKeys.types('exclude', category),
     queryFn: () => api<ProcessType[]>(`/workflows/types?category=${category}`),
+    enabled: options.enabled ?? true,
     staleTime: 60_000,
     select: (types: ProcessType[]) => types.filter((t) => !t.archivedAt && t.category === category),
   });

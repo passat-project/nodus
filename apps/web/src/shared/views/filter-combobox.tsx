@@ -11,6 +11,7 @@ import { AbsenceBadge, AbsenceStatusCompact } from '../absences/absence-badge.js
 import { PersonAvatar } from '../ui/person-avatar.js';
 import { useIsMobile } from '../lib/use-mobile.js';
 import { MobileOptionPicker } from '../ui/mobile-option-picker.js';
+import { FilterCascadeMenu, groupFilterOptions } from './filter-cascade-menu.js';
 import type { FilterOption } from './list-filters.js';
 
 /**
@@ -48,6 +49,8 @@ export function FilterCombobox({
   const mobile = useIsMobile();
   const q = text.trim().toLowerCase();
   const filtered = q ? options.filter((o) => o.label.toLowerCase().includes(q)) : options;
+  const groups = groupFilterOptions(options);
+  const useCascade = !q && groups.length >= 2 && groups.every((g) => g.name.length > 0);
 
   function choose(v: string | undefined) {
     onChange(v);
@@ -141,11 +144,16 @@ export function FilterCombobox({
           if (anchorRef.current?.contains(e.target as Node)) e.preventDefault();
         }}
         className={cn(
-          'max-h-[min(16rem,var(--radix-popover-content-available-height))] w-(--radix-popover-anchor-width) overflow-y-auto p-1',
+          'w-(--radix-popover-anchor-width)',
+          useCascade
+            ? 'overflow-visible p-0'
+            : 'max-h-[min(16rem,var(--radix-popover-content-available-height))] overflow-y-auto p-1',
           menuClassName,
         )}
       >
-        {filtered.length === 0 ? (
+        {useCascade ? (
+          <FilterCascadeMenu groups={groups} value={value} onSelect={choose} />
+        ) : filtered.length === 0 ? (
           <p className="px-2 py-3 text-center text-xs text-muted-foreground">
             {ui.filters.notFound}
           </p>

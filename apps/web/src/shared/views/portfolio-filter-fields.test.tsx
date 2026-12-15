@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { LetterListItem, TaskListItem } from '@nodus/contracts';
+import type { TaskListItem } from '@nodus/contracts';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
@@ -10,6 +10,9 @@ import { useAuthStore } from '../auth-store.js';
 
 // Тяжёлые справочники реестров фильтров — заглушками: тест про «Портфель».
 vi.mock('../api/task-stages.js', () => ({ useTaskStages: () => ({ data: [] }) }));
+vi.mock('../api/letter-stages.js', () => ({ useLetterStages: () => ({ data: [] }) }));
+vi.mock('../api/process-types-api.js', () => ({ useLiveProcessTypes: () => ({ data: [] }) }));
+vi.mock('../dictionaries/queries.js', () => ({ useDictionaryItems: () => ({ data: [] }) }));
 vi.mock('../api/users-list.js', () => ({
   useUsersList: () => ({ data: { items: [] } }),
   useActiveUsersList: () => ({ data: { items: [] } }),
@@ -18,7 +21,7 @@ vi.mock('../custom-fields/filter-defs.js', () => ({ useCustomFieldFilterDefs: ()
 vi.mock('../custom-fields/queries.js', () => ({ customFieldValuesOf: () => ({}) }));
 
 import { usePortfolioFilterDef } from './portfolio-filter-fields.js';
-import { useLetterFilterDefs } from './letter-filter-fields.js';
+import { useLetterFilterDefs } from './use-letter-filter-defs.js';
 import { useTaskFilterDefs } from './task-filter-fields.js';
 
 /** Фильтр «Портфель» в списках задач и писем (#559): портфель — папка
@@ -128,13 +131,7 @@ describe('списки задач и писем (#559)', () => {
 
   it('в реестре фильтров писем появился «Портфель»', async () => {
     const qc = makeClient();
-    const rows = [
-      {
-        project: { id: PROJECT, code: 'НН-1', name: 'Договор' },
-        stage: { name: 'Входящее', order: 1 },
-      },
-    ] as unknown as LetterListItem[];
-    const { result } = hook(qc, () => useLetterFilterDefs(rows));
+    const { result } = hook(qc, () => useLetterFilterDefs({ projectVisible: true }));
 
     await waitFor(() => expect(result.current.some((def) => def.id === 'portfolio')).toBe(true));
   });

@@ -38,17 +38,34 @@ vi.mock('../../../shared/views/project-table-fields.js', () => ({
   useProjectTableFields: () => [],
 }));
 vi.mock('../../../shared/views/task-filter-fields.js', () => ({
+  TASK_DEFAULT_VISIBLE_FIELDS: [],
+  TASK_EXCLUDE_FROM_SERVER_TREE: new Set(),
   taskBuiltinPresets: [],
   taskSearchText: () => '',
   useTaskFilterDefs: () => [],
 }));
+vi.mock('../../../shared/views/use-filter-workspace.js', () => ({
+  useFilterWorkspace: () => ({
+    query: 'Смета',
+    filters: {},
+    views: [],
+    setFilter: vi.fn(),
+    serverFilter: {
+      filterTree: null,
+      fullTree: null,
+      closedSliceDays: null,
+      exceedsUrlLimit: false,
+    },
+  }),
+}));
 vi.mock('../../../shared/views/project-filter-fields.js', () => ({
+  PROJECT_DEFAULT_VISIBLE_FIELDS: [],
+  PROJECT_EXCLUDE_FROM_SERVER_TREE: new Set(),
   projectBuiltinPresets: [],
   projectSearchText: () => '',
   useProjectFilterDefs: () => [],
 }));
 vi.mock('../../../shared/views/use-list-toolbar.js', () => ({
-  useListToolbar: () => ({ query: 'Смета', filters: {}, setFilter: vi.fn() }),
   useFilteredList: (rows: unknown[]) => rows,
 }));
 
@@ -62,17 +79,22 @@ describe('EmployeeTasksTab — серверный поиск (#956)', () => {
     render(<EmployeeTasksTab userId="user-1" onCreateTask={vi.fn()} />);
 
     expect(debounced).toHaveBeenCalledWith('Смета');
-    expect(assigneeTasks).toHaveBeenCalledWith('user-1', 'Смета');
+    expect(assigneeTasks).toHaveBeenCalledWith(
+      'user-1',
+      'Смета',
+      expect.objectContaining({ filter: [] }),
+    );
   });
 });
 
 describe('EmployeeProjectsTab — серверный поиск (#956)', () => {
-  it('debounced строка уходит в useMemberProjects вместе с доступностью домена', () => {
+  it('debounced строка уходит в useMemberProjects вместе с доступностью домена и extParams', () => {
     render(<EmployeeProjectsTab userId="user-1" />);
 
     expect(memberProjects).toHaveBeenCalledWith('user-1', {
       enabled: true,
       search: 'Смета',
+      ext: expect.objectContaining({ filter: [] }),
     });
   });
 });

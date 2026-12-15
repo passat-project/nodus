@@ -14,16 +14,16 @@ import { PriorityCountBadge, hasAnyUnread } from '../../../../shared/chat/priori
 
 import { TimelinePeriodNav } from '../../../../shared/ui/timeline/timeline-period-nav.js';
 import { rangeLabel } from '../../../../shared/ui/timeline/timeline-scale.js';
+import type { FilterFieldDef } from '../../../../shared/views/list-filters.js';
 import { ListToolbar } from '../../../../shared/views/list-toolbar.js';
-import type { ListToolbarState } from '../../../../shared/views/use-list-toolbar.js';
+import type { FilterWorkspaceState } from '../../../../shared/views/use-filter-workspace.js';
 import { ViewSettings } from '../../../../shared/views/view-settings.js';
 import {
   MEETING_VIEWS,
   type CalendarControls,
-  type Layer,
   type MeetingView,
 } from '../../lib/meeting-calendar.js';
-import { MEETING_LIST, meetingFilters, meetingPresets } from '../../lib/meeting-filters.js';
+import { MEETING_LIST, meetingPresets } from '../../lib/meeting-filters.js';
 import { meetingColumns } from './meeting-list.js';
 import { useCalendarSearch } from './calendar-search.js';
 
@@ -53,9 +53,9 @@ function CalendarPeriod({ calendar, narrow }: { calendar: CalendarControls; narr
 export function CalendarToolbar({
   calendar,
   toolbar,
+  filterDefs,
   compact,
   narrow,
-  layers,
   items,
   ready,
   canRead,
@@ -64,11 +64,11 @@ export function CalendarToolbar({
   onOpenInvitations,
 }: {
   calendar: CalendarControls;
-  toolbar: ListToolbarState;
+  toolbar: FilterWorkspaceState;
+  filterDefs: FilterFieldDef<unknown>[];
   compact: boolean;
   /** Телефон: период растягивается на остаток строки, подпись может переноситься. */
   narrow: boolean;
-  layers: Layer[];
   items: MeetingItem[];
   ready: boolean;
   canRead: boolean;
@@ -155,7 +155,8 @@ export function CalendarToolbar({
         <ListToolbar
           className="min-w-0 flex-1 px-0"
           toolbar={toolbar}
-          defs={meetingFilters(layers)}
+          workspace={toolbar}
+          defs={filterDefs}
           builtinPresets={meetingPresets}
           searchPlaceholder={canRead ? t.search : t.meetingSearch}
           searchAssist={assist}

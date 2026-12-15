@@ -1,7 +1,9 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 
 import { CorrespondencePortsModule } from '../correspondence/correspondence-ports.module.js';
+import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
+import { ViewsPortsModule } from '../views/views-ports.module.js';
 import { CrmDashboardProvider } from './dashboard/crm-dashboard.provider.js';
 import { ContactsController } from './contacts/contacts.controller.js';
 import { ContactsRepository } from './contacts/contacts.repository.js';
@@ -32,7 +34,12 @@ import {
 @Module({
   // Видимость писем (#461, Р4) и секретных проектов (SEC-20): счётчики карточки —
   // по тем же правилам, что списки (read-порты владельцев, ADR-0012).
-  imports: [CorrespondencePortsModule, ProjectsPortsModule],
+  imports: [
+    CorrespondencePortsModule,
+    ProjectsPortsModule,
+    forwardRef(() => CustomFieldsPortsModule),
+    forwardRef(() => ViewsPortsModule),
+  ],
   controllers: [CounterpartiesController, ContactsController],
   providers: [
     CounterpartiesRepository,

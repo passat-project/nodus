@@ -3,6 +3,7 @@ import type {
   LetterHistoryEntry,
   LetterListItem,
   Paginated,
+  TaskStage,
   UserRef,
 } from '@nodus/contracts';
 import { Permission, SystemDictionary, listLettersQuerySchema } from '@nodus/contracts';
@@ -10,6 +11,12 @@ import { http, HttpResponse } from 'msw';
 
 import { itemsOf } from '../../../../shared/mocks/data/dictionaries.js';
 import { letterAssignmentsOf } from '../../../../shared/mocks/data/letter-assignments.js';
+import {
+  incomingLetterDocument,
+  incomingLetterType,
+  outgoingLetterDocument,
+  outgoingLetterType,
+} from '../../../../shared/mocks/data/letter-catalog.js';
 import {
   boxOf,
   canRegisterLetters,
@@ -166,6 +173,28 @@ export const lettersQueryHandlers = [
       .sort((a, b) => a.displayName.localeCompare(b.displayName, 'ru'))
       .map((user) => ({ id: user.id, displayName: user.displayName, avatarUrl: user.avatarUrl }));
     return HttpResponse.json(resolvers);
+  }),
+
+  /** Каталог живых стадий процессов писем для фильтров (#1319). */
+  http.get('/api/v1/letters/stages', () => {
+    const mapStages = (
+      doc: typeof incomingLetterDocument,
+      type: typeof incomingLetterType,
+    ): TaskStage[] =>
+      doc.stages.map((s) => ({
+        id: s.id,
+        name: s.name,
+        order: s.sortOrder,
+        systemState: s.systemState,
+        color: s.color,
+        ...(s.outcome ? { outcome: s.outcome } : {}),
+        typeId: type.id,
+        typeName: type.name,
+      }));
+    return HttpResponse.json([
+      ...mapStages(incomingLetterDocument, incomingLetterType),
+      ...mapStages(outgoingLetterDocument, outgoingLetterType),
+    ]);
   }),
 
   /** Справочник способов поступления (Р14) — в домене писем: регистрация на

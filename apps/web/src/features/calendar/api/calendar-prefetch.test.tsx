@@ -8,7 +8,7 @@ import { Permission } from '@nodus/contracts';
 import { api } from '../../../shared/api-client.js';
 import { calendarKeys } from '../../../shared/calendar/calendar-keys.js';
 import { currentAuthUser } from '../../../shared/mocks/data/users.js';
-import { listFiltersStorageKey } from '../../../shared/views/list-filters-storage.js';
+import { filterWorkspaceStorageKey } from '../../../shared/views/list-filters-storage.js';
 import { MEETING_LIST } from '../lib/meeting-filters.js';
 import { DEFAULT_LAYERS, meetingDates } from '../lib/meeting-calendar.js';
 import {
@@ -72,10 +72,13 @@ it('прогрев недели включает первый месяц и по
 
 it('кэш слоёв соблюдает права и флаги сотрудника', async () => {
   localStorage.setItem(
-    listFiltersStorageKey(user.id, MEETING_LIST),
+    filterWorkspaceStorageKey(user.id, MEETING_LIST),
     JSON.stringify({
-      filters: { company: 'hide' },
-      pinnedId: 'all',
+      views: [],
+      effectivePin: { kind: 'builtin', builtinId: 'all' },
+      effectiveVisibleFields: null,
+      companyDefaultsMeta: { defaultsEpoch: 1, fieldsEpoch: 1 },
+      canManageCompanyDefaults: false,
     }),
   );
   const search = { view: 'month', date: month.anchor };

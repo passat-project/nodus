@@ -7,7 +7,7 @@ import type { DataTableField } from '../../../shared/views/data-table.js';
 import type { FilterFieldDef } from '../../../shared/views/list-filters.js';
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
-import type { useListToolbar } from '../../../shared/views/use-list-toolbar.js';
+import type { FilterWorkspaceState } from '../../../shared/views/use-filter-workspace.js';
 import { ViewSettings } from '../../../shared/views/view-settings.js';
 import { StructureHeader } from './structure-header.js';
 
@@ -41,7 +41,7 @@ export function EmployeesPageHeader({
   panelVisible: boolean;
   roots: DepartmentNode[];
   users: readonly UserListItem[];
-  toolbar: ReturnType<typeof useListToolbar>;
+  toolbar: FilterWorkspaceState;
   filterDefs: FilterFieldDef<UserListItem>[];
   defs: DataTableField<UserListItem>[];
   onInvite: () => void;
@@ -74,6 +74,7 @@ export function EmployeesPageHeader({
         <ListToolbar
           className="min-w-0 flex-1"
           toolbar={toolbar}
+          workspace={toolbar}
           defs={filterDefs}
           mobileJournal
           mobileCount={staffCount}
@@ -93,6 +94,7 @@ export function EmployeesPageHeader({
       <ListToolbar
         className="min-w-0 flex-1 px-0"
         toolbar={toolbar}
+        workspace={toolbar}
         defs={filterDefs}
         left={
           canManage ? (

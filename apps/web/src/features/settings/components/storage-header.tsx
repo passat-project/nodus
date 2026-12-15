@@ -6,7 +6,8 @@ import type { ReactNode } from 'react';
 import type { DataTableField } from '../../../shared/views/data-table.js';
 import type { FilterFieldDef } from '../../../shared/views/list-filters.js';
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
-import type { FilterPreset, ListToolbarState } from '../../../shared/views/use-list-toolbar.js';
+import type { FilterWorkspaceState } from '../../../shared/views/use-filter-workspace.js';
+import type { FilterPreset } from '../../../shared/views/use-list-toolbar.js';
 import { ViewSettings } from '../../../shared/views/view-settings.js';
 import { StorageSectionSwitcher, type StorageSectionId } from './storage-section-switcher.js';
 
@@ -38,7 +39,7 @@ export function StorageHeader<T>({
   count: number | null;
   trashCount?: number;
   onSection: (next: StorageSectionId) => void;
-  toolbar: ListToolbarState;
+  toolbar: FilterWorkspaceState;
   filterDefs: FilterFieldDef<unknown>[];
   builtinPresets: FilterPreset[];
   searchPlaceholder: string;
@@ -94,6 +95,7 @@ export function StorageHeader<T>({
           <ListToolbar
             className="min-w-0 flex-1 px-0"
             toolbar={toolbar}
+            workspace={toolbar}
             defs={filterDefs}
             builtinPresets={builtinPresets}
             searchPlaceholder={searchPlaceholder}

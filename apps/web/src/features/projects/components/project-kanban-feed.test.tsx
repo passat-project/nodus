@@ -19,13 +19,7 @@ globalThis.ResizeObserver ??= class {
 
 type FeedUrl = (stageId: string, cursor: string | null, limit: number) => string;
 
-const { feedUrlMock, useTaskStagesMock, state } = vi.hoisted(() => ({
-  feedUrlMock: vi.fn(
-    (projectId: string, stageId: string, cursor: string | null, limit: number, search = '') =>
-      `/feed?project=${projectId}&stage=${stageId}&limit=${limit}${
-        search ? `&search=${encodeURIComponent(search)}` : ''
-      }${cursor ? `&cursor=${cursor}` : ''}`,
-  ),
+const { useTaskStagesMock, state } = vi.hoisted(() => ({
   useTaskStagesMock: vi.fn(() => ({ data: [] })),
   state: { captured: null as null | { feedUrl: FeedUrl } },
 }));
@@ -38,7 +32,6 @@ vi.mock('../../../shared/ui/board/use-kanban-board.js', () => ({
 }));
 vi.mock('../api/projects-api.js', () => ({
   useMoveProjectTask: () => ({ mutate: vi.fn() }),
-  projectKanbanFeedUrl: feedUrlMock,
 }));
 vi.mock('../../../shared/api/task-stages.js', () => ({ useTaskStages: useTaskStagesMock }));
 vi.mock('../../../shared/api/process-types-api.js', () => ({
@@ -57,30 +50,34 @@ vi.mock('../../../app/shell/use-card-stack.js', () => ({ useOpenCard: () => vi.f
 
 afterEach(cleanup);
 
-describe('ProjectKanban: feedUrl прокидывает глубину колонки (#330)', () => {
-  it('limit из движка доски доходит до URL фида и запрашиваются стадии проекта', () => {
-    render(<ProjectKanban projectId="p1" />);
+describe('ProjectKanban: feedUrl прокидывает глубину колонки и серверный фильтр (#330, #1319)', () => {
+  it('limit из движка доски и serverFilter доходят до URL фида и useTaskStages', () => {
+    render(
+      <ProjectKanban projectId="p1" serverFilter={{ filterTree: null, closedSliceDays: 14 }} />,
+    );
     expect(state.captured).not.toBeNull();
     expect(useTaskStagesMock).toHaveBeenCalledWith({
       scope: 'all',
       projectId: 'p1',
       typeId: undefined,
+      filterTree: null,
+      viewId: undefined,
       recentClosedDays: 14,
     });
 
-    expect(state.captured?.feedUrl('s1', null, 42)).toBe('/feed?project=p1&stage=s1&limit=42');
-    expect(feedUrlMock).toHaveBeenCalledWith('p1', 's1', null, 42, '');
-
+    expect(state.captured?.feedUrl('s1', null, 42)).toBe(
+      '/tasks?stageId=s1&projectId=p1&scope=all&limit=42&recentClosedDays=14',
+    );
     expect(state.captured?.feedUrl('s1', 'c1', 100)).toBe(
-      '/feed?project=p1&stage=s1&limit=100&cursor=c1',
+      '/tasks?stageId=s1&projectId=p1&scope=all&limit=100&cursor=c1&recentClosedDays=14',
     );
   });
 
-  it('серверный поиск (#956) доходит до URL фида колонки', () => {
+  it('серверный поиск (#956) доходит до URL фида колонки без хардкода 14 дней', () => {
     render(<ProjectKanban projectId="p1" search="Смета" />);
 
     expect(state.captured?.feedUrl('s1', null, 42)).toBe(
-      '/feed?project=p1&stage=s1&limit=42&search=%D0%A1%D0%BC%D0%B5%D1%82%D0%B0',
+      '/tasks?stageId=s1&projectId=p1&scope=all&limit=42&search=%D0%A1%D0%BC%D0%B5%D1%82%D0%B0',
     );
   });
 });

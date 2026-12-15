@@ -31,6 +31,8 @@ export interface UserPageFilter {
   search?: string;
   departmentId?: string;
   status?: 'active' | 'deactivated' | 'invited';
+  /** Параметризованное SQL-условие универсального фильтра (`filterTree`/`viewId`, #1319). */
+  extraFilter?: Prisma.Sql;
 }
 
 const DEFAULT_LIMIT = 50;
@@ -63,6 +65,9 @@ export class UsersRepository {
     limit = DEFAULT_LIMIT,
   ): Promise<{ items: UserListRow[]; nextCursor: string | null }> {
     const take = Math.min(limit, MAX_LIMIT);
+    if (filter.extraFilter) {
+      return this.findPageWithExtraSql(filter, filter.extraFilter, cursor, take);
+    }
     const where: Prisma.UserWhereInput = {
       ...(filter.status ? { status: filter.status } : {}),
       ...(filter.departmentId ? { departmentId: filter.departmentId } : {}),
@@ -86,6 +91,48 @@ export class UsersRepository {
 
     const hasMore = rows.length > take;
     const items = hasMore ? rows.slice(0, take) : rows;
+    return { items, nextCursor: hasMore ? items[items.length - 1]!.id : null };
+  }
+
+  /** Курсорная выборка с произвольным параметризованным WHERE от `filterTreeSql` (#1319). */
+  private async findPageWithExtraSql(
+    filter: UserPageFilter,
+    extraFilter: Prisma.Sql,
+    cursor: string | undefined,
+    take: number,
+  ): Promise<{ items: UserListRow[]; nextCursor: string | null }> {
+    const parts: Prisma.Sql[] = [extraFilter];
+    if (filter.status) parts.push(Prisma.sql`u.status::text = ${filter.status}::text`);
+    if (filter.departmentId) parts.push(Prisma.sql`u.department_id = ${filter.departmentId}::uuid`);
+    if (filter.search) {
+      const pattern = `%${escapeLikePattern(filter.search)}%`;
+      parts.push(Prisma.sql`(u.display_name ILIKE ${pattern} OR u.email ILIKE ${pattern})`);
+    }
+    if (cursor) {
+      const cur = await this.prisma.user.findUnique({
+        where: { id: cursor },
+        select: { id: true, lastName: true, firstName: true },
+      });
+      if (!cur) return { items: [], nextCursor: null };
+      parts.push(
+        Prisma.sql`(u.last_name, u.first_name, u.id) > (${cur.lastName}, ${cur.firstName}, ${cur.id}::uuid)`,
+      );
+    }
+    const idRows = await this.prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+      SELECT u.id::text AS id
+      FROM users u
+      WHERE ${Prisma.join(parts, ' AND ')}
+      ORDER BY u.last_name ASC, u.first_name ASC, u.id ASC
+      LIMIT ${take + 1}
+    `);
+    const hasMore = idRows.length > take;
+    const pageIds = (hasMore ? idRows.slice(0, take) : idRows).map((r) => r.id);
+    if (pageIds.length === 0) return { items: [], nextCursor: null };
+    const items = await this.prisma.user.findMany({
+      where: { id: { in: pageIds } },
+      select: userListSelect,
+      orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
+    });
     return { items, nextCursor: hasMore ? items[items.length - 1]!.id : null };
   }
 

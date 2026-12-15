@@ -95,6 +95,15 @@ vi.mock('../../../../shared/custom-fields/queries.js', () => ({
   useCustomFieldDefinitions: () => ({ data: [] }),
 }));
 
+vi.mock('../../../../shared/views/list-ext/saved-views-api.js', () => ({
+  useFilterWorkspaceQuery: () => ({ data: undefined, isPending: false }),
+  useCreateSavedView: () => ({ mutate: vi.fn(), mutateAsync: vi.fn() }),
+  useUpdateSavedView: () => ({ mutate: vi.fn(), mutateAsync: vi.fn() }),
+  useDeleteSavedView: () => ({ mutate: vi.fn(), mutateAsync: vi.fn() }),
+  useUpsertFilterPrefs: () => ({ mutate: vi.fn(), mutateAsync: vi.fn() }),
+  useApplyCompanyFilterDefaults: () => ({ mutate: vi.fn(), mutateAsync: vi.fn() }),
+}));
+
 vi.mock('../../../../shared/tasks/task-create-store.js', () => ({ openTaskCreate: vi.fn() }));
 
 vi.mock('../api/structure-api.js', () => ({

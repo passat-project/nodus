@@ -39,10 +39,11 @@ export { errorMessages } from './ru-errors.js';
  *  ru-dev-ui.ts (строки не должны уезжать в прод-бандл вместе с `ui`). */
 export { devUiStrings } from './ru-dev-ui.js';
 
-/** Списки с расширением (#435): заголовки системных колонок (CSV) и уровни
- * сохранённых настроек. */
+/** Списки с расширением (#435) и универсальные фильтры (#1319). */
 export { listSystemFieldLabel, listsStrings } from './ru-lists.js';
+export { filtersStrings } from './ru-filters.js';
 import { listsStrings as listsUiStrings } from './ru-lists.js';
+import { filtersStrings as filtersUiStrings } from './ru-filters.js';
 
 /**
  * Русские UI-строки портала (I15: компоненты не содержат хард-строк).
@@ -330,6 +331,8 @@ export const ui = {
   },
   desktop: desktopStrings,
   duration: durationStrings,
+  /** Универсальные фильтры, операторы и выборщик субъектов (#1319). */
+  universalFilters: filtersUiStrings,
   /** Мобильная адаптация и устанавливаемый PWA (#1283). */
   mobile: mobileStrings,
 } as const;

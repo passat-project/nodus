@@ -1,14 +1,18 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import type { LetterListItem } from '@nodus/contracts';
 
 import {
   buildLetterGroupNames,
   columnIdOfServerField,
+  createLetterColumnsBridge,
+  extractLetterJournalExtras,
   extractServerLetterFilters,
   letterJournalPresets,
   letterListFieldOfColumn,
   visibleLetterColumnsOf,
 } from './letter-journal-query.js';
+import { useViewStore } from '../../../shared/views/view-store.js';
 
 const U1 = '00000000-0000-4000-8000-000000000001';
 const U2 = '00000000-0000-4000-8000-000000000002';
@@ -113,5 +117,34 @@ describe('letter-journal-query (#465)', () => {
     expect(names.get(PRJ_ID)).toBe('ЖК Минск');
     expect(names.get(U2)).toBe('Эл. почта');
     expect(names.get(TYPE_ID)).toBe('Входящее');
+  });
+
+  it('extractLetterJournalExtras извлекает только preset/mine/overdue/portfolio/confidential', () => {
+    const res = extractLetterJournalExtras({
+      preset: 'action_required',
+      portfolio: PF_ID,
+      confidential: 'yes',
+      stage: STAGE_ID,
+      correspondent: CP_ID,
+    });
+    expect(res.server).toEqual({
+      preset: 'action_required',
+      portfolioId: PF_ID,
+      confidential: true,
+    });
+    expect([...res.serverFieldIds].sort()).toEqual(['confidential', 'portfolio', 'preset']);
+  });
+
+  it('createLetterColumnsBridge переводит алиасы колонок туда и обратно (#1319)', () => {
+    const viewKey = 'letters.incoming.test';
+    useViewStore.getState().resetView(viewKey);
+    const bridge = createLetterColumnsBridge(viewKey, [
+      { id: 'regNumber', defaultVisible: true },
+      { id: 'counterparty', defaultVisible: true },
+      { id: 'addressee', defaultVisible: false },
+    ]);
+    expect(bridge.snapshotColumns()).toEqual(['regNumber', 'correspondent']);
+    bridge.applyColumns(['assignee', 'regNumber']);
+    expect(bridge.snapshotColumns()).toEqual(['assignee', 'regNumber']);
   });
 });

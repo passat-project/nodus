@@ -7,12 +7,17 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import { listsStrings } from '@nodus/contracts';
 import type {
+  ApplyCompanyFilterDefaultsBody,
   CreateSavedViewBody,
+  FilterWorkspaceResponse,
   ListEntity,
   SavedView,
   UpdateSavedViewBody,
+  UpdateUserFilterPrefsBody,
 } from '@nodus/contracts';
+import { toast } from 'sonner';
 
 import { api } from '../../api-client.js';
 
@@ -29,7 +34,110 @@ export const savedViewsKeys = {
   detail: (id: string) => [...savedViewsKeys.all, 'detail', id] as const,
   project: (projectId: string) => [...savedViewsKeys.all, 'project', projectId] as const,
   registry: (registryId: string) => [...savedViewsKeys.all, 'registry', registryId] as const,
+  workspace: (viewKey: string, entity: ListEntity, projectId?: string, registryId?: string) =>
+    [
+      ...savedViewsKeys.all,
+      'workspace',
+      viewKey,
+      entity,
+      projectId ?? '',
+      registryId ?? '',
+    ] as const,
 };
+
+/** Рабочее пространство фильтров поверхности (`GET /views/workspace`, #1319). */
+export function useFilterWorkspaceQuery(params: {
+  viewKey: string;
+  entity: ListEntity;
+  projectId?: string;
+  registryId?: string;
+  enabled?: boolean;
+  initialData?: FilterWorkspaceResponse;
+}) {
+  const client = useContext(QueryClientContext);
+  const qs = new URLSearchParams({ viewKey: params.viewKey, entity: params.entity });
+  if (params.projectId) qs.set('projectId', params.projectId);
+  if (params.registryId) qs.set('registryId', params.registryId);
+  return useQuery(
+    {
+      queryKey: savedViewsKeys.workspace(
+        params.viewKey,
+        params.entity,
+        params.projectId,
+        params.registryId,
+      ),
+      queryFn: () => api<FilterWorkspaceResponse>(`/views/workspace?${qs.toString()}`),
+      enabled: Boolean(client) && (params.enabled ?? true) && params.viewKey.length > 0,
+      staleTime: 60_000,
+      placeholderData: keepPreviousData,
+      ...(params.initialData ? { initialData: params.initialData, initialDataUpdatedAt: 0 } : {}),
+    },
+    client ?? FALLBACK_QUERY_CLIENT,
+  );
+}
+
+/** Обновление личных предпочтений панели (`PUT /views/prefs/:viewKey`, #1319). */
+export function useUpsertFilterPrefs() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ viewKey, body }: { viewKey: string; body: UpdateUserFilterPrefsBody }) =>
+      api<FilterWorkspaceResponse>(`/views/prefs/${encodeURIComponent(viewKey)}`, {
+        method: 'PUT',
+        body,
+      }),
+    onMutate: async ({ viewKey, body }) => {
+      const queryKey = savedViewsKeys.workspace(
+        viewKey,
+        body.entity,
+        body.projectId,
+        body.registryId,
+      );
+      await queryClient.cancelQueries({ queryKey });
+      const previous = queryClient.getQueryData<FilterWorkspaceResponse>(queryKey);
+      if (previous) {
+        queryClient.setQueryData<FilterWorkspaceResponse>(queryKey, {
+          ...previous,
+          ...(body.pinned !== undefined ? { effectivePin: body.pinned } : {}),
+          ...(body.visibleFields !== undefined
+            ? { effectiveVisibleFields: body.visibleFields ? [...body.visibleFields] : null }
+            : {}),
+        });
+      }
+      return { previous, queryKey };
+    },
+    onError: (_error, _vars, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(context.queryKey, context.previous);
+      }
+      toast.error(listsStrings.panel.saveViewError);
+    },
+    onSuccess: (workspace, { viewKey, body }) => {
+      queryClient.setQueryData(
+        savedViewsKeys.workspace(viewKey, body.entity, body.projectId, body.registryId),
+        workspace,
+      );
+    },
+  });
+}
+
+/** Команда Администратора «Применить для всех» (`POST /views/company-defaults/apply`, #1319). */
+export function useApplyCompanyFilterDefaults() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ApplyCompanyFilterDefaultsBody) =>
+      api<FilterWorkspaceResponse>('/views/company-defaults/apply', {
+        method: 'POST',
+        body,
+      }),
+    onSuccess: (workspace, body) => {
+      queryClient.setQueryData(
+        savedViewsKeys.workspace(body.viewKey, body.entity, body.projectId, body.registryId),
+        workspace,
+      );
+      void queryClient.invalidateQueries({ queryKey: savedViewsKeys.all });
+    },
+  });
+}
 
 /** Запасной клиент для изолированных unit-тестов без QueryClientProvider (enabled: false). */
 const FALLBACK_QUERY_CLIENT = new QueryClient();

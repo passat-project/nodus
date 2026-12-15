@@ -11,6 +11,7 @@ import {
   PROJECT_AUDIENCE_EVENTS,
   PROJECT_CATALOG_EVENTS,
   REPORT_AUDIENCE_EVENTS,
+  VIEWS_BROADCAST_EVENTS,
   WORKFLOW_CATALOG_EVENTS,
   type RealtimeEnvelope,
 } from '@nodus/contracts';
@@ -80,6 +81,9 @@ const ABSENCE_BROADCAST = new Set<string>(ABSENCE_BROADCAST_EVENTS);
 /** Главная (#1201): обновление корпоративной раскладки уходит всем клиентам
  *  в presence-комнату; payload несёт только `{ scope, scopeId, revision }`. */
 const HOME_BROADCAST = new Set<string>(HOME_BROADCAST_EVENTS);
+
+/** Общие фильтры и корпоративные дефолты (#1319): широковещательно в presence-комнату. */
+const VIEWS_BROADCAST = new Set<string>(VIEWS_BROADCAST_EVENTS);
 
 /** Адресные события проекта (#646): только участникам, не в общий presence —
  *  имя/шифр секретного проекта не должны утекать всем. */
@@ -205,6 +209,12 @@ export async function routeEnvelope(
     if (payload.scope === 'home') {
       io.to(PRESENCE_ROOM).emit(envelope.type, envelope);
     }
+    return;
+  }
+
+  // Общие фильтры и «Применить для всех» (#1319): уведомляем всех онлайн-клиентов.
+  if (VIEWS_BROADCAST.has(envelope.type)) {
+    io.to(PRESENCE_ROOM).emit(envelope.type, envelope);
     return;
   }
 

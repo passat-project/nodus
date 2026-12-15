@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { Permission, ui } from '@nodus/contracts';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { viewsHandlers } from '../../../shared/views/list-ext/mocks/views-handlers.js';
 import { resetStorageMockState, storageHandlers } from '../api/mocks/storage-handlers.js';
 import { StorageNotifyUserDialog } from './storage-notify-dialog.js';
 import { StorageSection } from './storage-section.js';
@@ -26,7 +27,7 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigate,
 }));
 
-const server = setupServer(...storageHandlers);
+const server = setupServer(...storageHandlers, ...viewsHandlers);
 
 beforeAll(() => {
   if (typeof globalThis.ResizeObserver === 'undefined') {

@@ -19,6 +19,8 @@ function pageQuery(params: CounterpartyPageParams, cursor: string | null, limit:
   const qs = new URLSearchParams({ limit: String(limit) });
   if (params.search) qs.set('search', params.search);
   if (params.includeArchived) qs.set('includeArchived', 'true');
+  if (params.filterTree) qs.set('filterTree', JSON.stringify(params.filterTree));
+  if (params.viewId) qs.set('viewId', params.viewId);
   if (cursor) qs.set('cursor', cursor);
   return `/counterparties?${qs.toString()}`;
 }

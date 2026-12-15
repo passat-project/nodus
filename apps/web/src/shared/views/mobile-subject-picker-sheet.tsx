@@ -1,0 +1,245 @@
+import { Clock, Network, Search, Shield, Users, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  actorTokenKey,
+  filtersStrings,
+  Permission,
+  ui,
+  type ActorToken,
+  type UserListItem,
+} from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
+import { Input } from '@nodus/ui/components/input';
+import { cn } from '@nodus/ui/lib/utils';
+
+import { flattenDepartments, useDepartmentTreeManagement } from '../api/departments-list.js';
+import { useRoles } from '../api/roles.js';
+import { useActiveUsersList } from '../api/users-list.js';
+import { useAuthStore } from '../auth-store.js';
+import { AdaptiveSheet } from '../ui/adaptive-sheet.js';
+import { SubjectSelectedStrip } from '../ui/subject-picker/subject-picker-trigger.js';
+import { loadRecentSubjects, pushRecentSubject } from '../ui/subject-picker/subject-recent.js';
+import {
+  MobileSubjectPickerResults,
+  type MobileSubjectTab,
+} from './mobile-subject-picker-results.js';
+
+/**
+ * Полноширинный вложенный лист выбора сотрудников, отделов и ролей для мобильных фильтров (#1319):
+ * рендерится с `overlay={false}` поверх `MobileFilterSheet` без двойного затемнения,
+ * поддерживает все 4 вкладки (Недавние / Сотрудники / Структура / Роли) и цели ≥ 44px.
+ */
+export function MobileSubjectPickerSheet({
+  open,
+  title,
+  tokens,
+  labels,
+  onChange,
+  onClose,
+}: {
+  open: boolean;
+  title: string;
+  tokens: readonly ActorToken[];
+  labels?: Readonly<Record<string, string>>;
+  onChange: (nextTokens: ActorToken[], nextLabels: Record<string, string>) => void;
+  onClose: () => void;
+}) {
+  const [tab, setTab] = useState<MobileSubjectTab>('recent');
+  const [search, setSearch] = useState('');
+  const [recent, setRecent] = useState(() => loadRecentSubjects());
+
+  const permissions = useAuthStore((st) => st.user?.permissions);
+  const canSeeOrg = (permissions ?? []).includes(Permission.DIRECTORY_READ);
+  const s = filtersStrings.subjectPicker;
+
+  const usersQuery = useActiveUsersList({ enabled: open });
+  const deptTreeQuery = useDepartmentTreeManagement({ enabled: open && canSeeOrg });
+  const rolesQuery = useRoles({ enabled: open && canSeeOrg });
+
+  useEffect(() => {
+    if (open) setRecent(loadRecentSubjects());
+  }, [open]);
+
+  const users = useMemo(() => usersQuery.data?.items ?? [], [usersQuery.data?.items]);
+  const usersById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
+  const deptNodes = useMemo(() => deptTreeQuery.data ?? [], [deptTreeQuery.data]);
+  const flatDepts = useMemo(() => flattenDepartments(deptNodes), [deptNodes]);
+  const roles = useMemo(() => rolesQuery.data ?? [], [rolesQuery.data]);
+
+  const usersByDept = useMemo(() => {
+    const map = new Map<string, UserListItem[]>();
+    for (const u of users) {
+      if (!u.departmentId) continue;
+      const list = map.get(u.departmentId) ?? [];
+      list.push(u);
+      map.set(u.departmentId, list);
+    }
+    return map;
+  }, [users]);
+
+  const resolvedLabels = useMemo(() => {
+    const next: Record<string, string> = { ...(labels ?? {}) };
+    for (const u of users) next[`user:${u.id}`] = u.displayName;
+    for (const d of flatDepts) {
+      next[`dept:${d.id}`] = d.name;
+      next[`head:${d.id}`] = d.name;
+    }
+    for (const r of roles) next[`role:${r.id}`] = r.name;
+    return next;
+  }, [flatDepts, labels, roles, users]);
+
+  const selectedKeys = useMemo(() => new Set(tokens.map(actorTokenKey)), [tokens]);
+
+  /** Переключает присутствие субъекта в выбранном наборе. */
+  const toggleToken = (token: ActorToken, label: string) => {
+    const key = actorTokenKey(token);
+    const nextLabels = { ...resolvedLabels };
+    if (token.kind === 'user') nextLabels[`user:${token.id}`] = label;
+    if (token.kind === 'department') nextLabels[`dept:${token.id}`] = label;
+    if (token.kind === 'department_head') nextLabels[`head:${token.id}`] = label;
+    if (token.kind === 'role') nextLabels[`role:${token.id}`] = label;
+
+    if (selectedKeys.has(key)) {
+      onChange(
+        tokens.filter((t) => actorTokenKey(t) !== key),
+        nextLabels,
+      );
+      return;
+    }
+    setRecent(pushRecentSubject({ token, label }));
+    onChange([...tokens, token], nextLabels);
+  };
+
+  const q = search.trim().toLowerCase();
+  const filteredUsers = useMemo(
+    () =>
+      q
+        ? users.filter(
+            (u) =>
+              u.displayName.toLowerCase().includes(q) ||
+              (u.positionName?.toLowerCase().includes(q) ?? false) ||
+              (u.departmentName?.toLowerCase().includes(q) ?? false),
+          )
+        : users,
+    [q, users],
+  );
+  const filteredDepts = useMemo(
+    () => (q ? flatDepts.filter((d) => d.isActive && d.name.toLowerCase().includes(q)) : []),
+    [flatDepts, q],
+  );
+  const filteredRoles = useMemo(
+    () => (q ? roles.filter((r) => r.name.toLowerCase().includes(q)) : roles),
+    [q, roles],
+  );
+
+  /** Навигационные вкладки мобильного листа выбора субъектов. */
+  const navTabs: { id: MobileSubjectTab; label: string; icon: typeof Clock; show: boolean }[] = [
+    { id: 'recent', label: s.tabs.recent, icon: Clock, show: true },
+    { id: 'people', label: s.tabs.people, icon: Users, show: true },
+    { id: 'structure', label: s.tabs.structure, icon: Network, show: canSeeOrg },
+    { id: 'roles', label: s.tabs.roles, icon: Shield, show: canSeeOrg },
+  ];
+
+  /** Очищает поисковый запрос и закрывает вложенный лист. */
+  const handleClose = () => {
+    setSearch('');
+    onClose();
+  };
+
+  return (
+    <AdaptiveSheet
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) handleClose();
+      }}
+      title={title}
+      overlay={false}
+      footer={
+        <Button type="button" className="h-11 w-full" onClick={handleClose}>
+          {ui.mobile.sheet.filtersDone}
+        </Button>
+      }
+    >
+      <div className="flex flex-col">
+        {/* Поиск + горизонтальные вкладки (цели ≥ 44px) */}
+        <div className="sticky top-0 z-10 flex flex-col gap-2 border-b border-border/60 bg-popover px-4 py-2.5">
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={s.searchPlaceholder}
+              aria-label={s.searchPlaceholder}
+              className="h-10 rounded-xl pr-10 pl-9 text-base"
+            />
+            {search ? (
+              <button
+                type="button"
+                data-compact-btn=""
+                onClick={() => setSearch('')}
+                aria-label={ui.filters.reset}
+                className="absolute top-1/2 right-2 flex size-7 -translate-y-1/2 items-center justify-center rounded text-muted-foreground"
+              >
+                <X className="size-4" />
+              </button>
+            ) : null}
+          </div>
+
+          <div role="tablist" className="grid auto-cols-fr grid-flow-col gap-1">
+            {navTabs
+              .filter((t) => t.show)
+              .map((t) => {
+                const Icon = t.icon;
+                const active = tab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setTab(t.id)}
+                    className={cn(
+                      'flex min-h-10 flex-col items-center justify-center gap-0.5 rounded-lg px-1.5 py-1 text-xs font-medium transition-colors',
+                      active
+                        ? 'bg-primary/12 text-primary'
+                        : 'text-muted-foreground active:bg-accent',
+                    )}
+                  >
+                    <Icon className="size-4 shrink-0" strokeWidth={1.75} />
+                    <span className="truncate">{t.label}</span>
+                  </button>
+                );
+              })}
+          </div>
+        </div>
+
+        <SubjectSelectedStrip
+          tokens={tokens}
+          resolvedLabels={resolvedLabels}
+          usersById={usersById}
+          onRemove={toggleToken}
+          onClearAll={() => onChange([], resolvedLabels)}
+        />
+
+        <div className="flex flex-col gap-0.5 p-2">
+          <MobileSubjectPickerResults
+            query={q}
+            tab={tab}
+            canSeeOrg={canSeeOrg}
+            users={users}
+            filteredUsers={filteredUsers}
+            filteredDepts={filteredDepts}
+            filteredRoles={filteredRoles}
+            deptNodes={deptNodes}
+            usersByDept={usersByDept}
+            roles={roles}
+            recent={recent}
+            selectedKeys={selectedKeys}
+            resolvedLabels={resolvedLabels}
+            onToggle={toggleToken}
+          />
+        </div>
+      </div>
+    </AdaptiveSheet>
+  );
+}

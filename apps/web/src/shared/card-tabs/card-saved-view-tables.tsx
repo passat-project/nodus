@@ -18,7 +18,7 @@ import {
   collectTaskFolderRowNames,
 } from '../views/folder-ancestor-helpers.js';
 import { useFolderTableFields } from '../views/folder-table-fields.js';
-import { useLetterFilterDefs } from '../views/letter-filter-fields.js';
+import { useLetterFilterDefs } from '../views/use-letter-filter-defs.js';
 import { useLetterTableFields } from '../views/letter-table-fields.js';
 import { listFieldOfColumn, type ListExtParams } from '../views/list-ext/list-ext-query.js';
 import {
@@ -128,7 +128,7 @@ export function ScopedLettersTable({
     { ext: extParams, enabled: Boolean(projectId) },
   );
   const serverRows = useMemo(() => letterRows(query.data), [query.data]);
-  const defs = useLetterFilterDefs(serverRows, {});
+  const defs = useLetterFilterDefs({ projectVisible: !projectId });
   const rows = useFilteredList<LetterListItem>(serverRows, {
     defs: defs.filter((d) => clientDefs.some((c) => c.id === d.id)),
     state: filterState,

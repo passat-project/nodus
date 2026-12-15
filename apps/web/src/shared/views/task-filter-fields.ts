@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import type { TaskListItem } from '@nodus/contracts';
-import { isOpenState, ui } from '@nodus/contracts';
+import { filtersStrings, isOpenState, listSystemFieldLabel, ui } from '@nodus/contracts';
 
 import { useProjectsList } from '../api/projects-list.js';
 import { useTaskStages } from '../api/task-stages.js';
@@ -9,9 +9,28 @@ import { useAuthStore } from '../auth-store.js';
 import { useCustomFieldFilterDefs } from '../custom-fields/filter-defs.js';
 import { customFieldValuesOf } from '../custom-fields/queries.js';
 import { localIsoDay } from '../lib/local-day.js';
-import type { FilterFieldDef, FilterValue } from './list-filters.js';
+import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
+import { isFilterConditionValue, type FilterFieldDef, type FilterValue } from './list-filters.js';
 import { usePortfolioFilterDef } from './portfolio-filter-fields.js';
 import type { FilterPreset } from './use-list-toolbar.js';
+
+/** 5 базовых видимых полей быстрого поповера Задач по умолчанию (#1319 §4a). */
+export const TASK_DEFAULT_VISIBLE_FIELDS: readonly string[] = [
+  'stage',
+  'assignee',
+  'creator',
+  'deadline',
+  CLOSED_SLICE_FIELD_ID,
+];
+
+/** Служебные/клиентские ключи фильтра Задач, передаваемые отдельными query-параметрами (не в `filterTree`). */
+export const TASK_EXCLUDE_FROM_SERVER_TREE: ReadonlySet<string> = new Set([
+  'scope',
+  'role',
+  'overdue',
+  'type',
+  'portfolio',
+]);
 
 /** Поисковая строка задачи: номер + название (подстрока, без регистра). */
 export const taskSearchText = (t: TaskListItem) => `${t.number} ${t.title}`;
@@ -58,7 +77,8 @@ export const taskListPresets: FilterPreset[] = taskBuiltinPresets;
 /** Крайний срок в диапазоне дат: день — локальный, как в чипе срока
  *  (`formatDateTime`); UTC-срез терял сроки сразу после местной полуночи. */
 export function deadlineMatch(item: TaskListItem, value: FilterValue): boolean {
-  if (typeof value !== 'object' || value === undefined) return true;
+  if (typeof value !== 'object' || value === undefined || isFilterConditionValue(value))
+    return true;
   if (!item.deadline) return false;
   const day = localIsoDay(item.deadline) ?? item.deadline.slice(0, 10);
   if (value.from && day < value.from) return false;
@@ -107,11 +127,13 @@ export function useTaskFilterDefs({
         id: 'stage',
         label: ui.tasks.fieldStage,
         type: 'select',
+        defaultVisible: true,
         // Межтиповой каталог (#378): подписи «Тип · Статус», чтобы статусы
         // разных маршрутов не сливались в один список.
         options: (stages ?? []).map((s) => ({
           value: s.id,
           label: s.typeName && s.typeId ? `${s.typeName} · ${s.name}` : s.name,
+          ...(s.typeName && s.typeId ? { group: s.typeName, shortLabel: s.name } : {}),
         })),
         match: (t, v) => t.stage.id === v,
       },
@@ -126,6 +148,7 @@ export function useTaskFilterDefs({
         id: 'role',
         label: ui.tasks.roleLabel,
         type: 'select',
+        simpleOnly: true,
         options: [
           { value: 'assignee', label: ui.tasks.roles.assignee },
           { value: 'creator', label: ui.tasks.roles.creator },
@@ -146,8 +169,25 @@ export function useTaskFilterDefs({
         id: 'creator',
         label: ui.tasks.creator,
         type: 'person',
+        defaultVisible: true,
         options: people,
         match: (t, v) => t.creator.id === v,
+      },
+      {
+        id: 'coexecutor',
+        label: ui.tasks.participants,
+        type: 'person',
+        options: people,
+        // Серверное условие по участникам-соисполнителям (поддерживает отдел/роль).
+        match: () => true,
+      },
+      {
+        id: 'observer',
+        label: ui.tasks.watchers,
+        type: 'person',
+        options: people,
+        // Серверное условие по наблюдателям (поддерживает отдел/роль, кейс владельца).
+        match: () => true,
       },
       {
         id: 'priority',
@@ -160,7 +200,46 @@ export function useTaskFilterDefs({
         id: 'deadline',
         label: ui.tasks.deadline,
         type: 'dateRange',
+        defaultVisible: true,
         match: deadlineMatch,
+      },
+      {
+        // Срез завершённых задач (#1319): по умолчанию «14 дн.» — снимается крестиком в 1 клик.
+        id: CLOSED_SLICE_FIELD_ID,
+        label: ui.tasks.stageStates.closed,
+        type: 'select',
+        defaultVisible: true,
+        options: [
+          { value: '14', label: filtersStrings.panel.closedSliceOption(14) },
+          { value: '30', label: filtersStrings.panel.closedSliceOption(30) },
+          { value: '90', label: filtersStrings.panel.closedSliceOption(90) },
+        ],
+        // Фильтрация выполняется сервером через `filterTree` / `recentClosedDays`.
+        match: () => true,
+      },
+      {
+        id: 'completedAt',
+        label: listSystemFieldLabel('task', 'completedAt'),
+        type: 'dateRange',
+        match: () => true,
+      },
+      {
+        id: 'createdAt',
+        label: listSystemFieldLabel('task', 'createdAt'),
+        type: 'dateRange',
+        match: () => true,
+      },
+      {
+        id: 'title',
+        label: listSystemFieldLabel('task', 'title'),
+        type: 'text',
+        match: () => true,
+      },
+      {
+        id: 'number',
+        label: listSystemFieldLabel('task', 'number'),
+        type: 'numberRange',
+        match: () => true,
       },
       {
         // Скрытое служебное поле: в панель не выводится; используется пресетом
@@ -178,6 +257,7 @@ export function useTaskFilterDefs({
         id: 'scope',
         label: ui.tasks.scopeField,
         type: 'select',
+        simpleOnly: true,
         options: [
           { value: 'my_actions', label: ui.tasks.presetAttention },
           { value: 'my_overdue', label: ui.tasks.summaryOverdue },
@@ -201,6 +281,7 @@ export function useTaskFilterDefs({
         id: 'assignee',
         label: ui.tasks.assignee,
         type: 'person',
+        defaultVisible: true,
         options: people,
         match: (t, v) => t.assignee?.id === v,
       });

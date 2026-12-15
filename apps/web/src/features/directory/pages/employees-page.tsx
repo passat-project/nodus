@@ -13,22 +13,24 @@ import { MobileFab } from '../../../shared/ui/mobile-fab.js';
 import { DataTable } from '../../../shared/views/data-table.js';
 import { makeCardRowMenuItems } from '../../../shared/views/card-row-menu.js';
 import {
+  EMPLOYEE_DEFAULT_VISIBLE_FIELDS,
   employeeSearchText,
   useEmployeeFilterDefs,
 } from '../../../shared/views/employee-filter-fields.js';
 import type { ActiveListFilter } from '../../../shared/views/list-filters.js';
-import { useFilteredList, useListToolbar } from '../../../shared/views/use-list-toolbar.js';
-import { useDepartmentTree, useUsersList } from '../api/directory-api.js';
+import { useFilterWorkspace } from '../../../shared/views/use-filter-workspace.js';
+import { useFilteredList } from '../../../shared/views/use-list-toolbar.js';
+import { useDepartmentTree, useFilteredUsersList, useUsersList } from '../api/directory-api.js';
 import { useReorderDepartments } from '../api/department-actions-api.js';
 import { flattenDepartments } from '../../../shared/api/departments-list.js';
-import { DepartmentActionDialogs } from '../components/department-action-dialogs.js';
-import { DepartmentDialog } from '../components/department-dialog.js';
 import { DepartmentPanel } from '../components/department-panel.js';
 import type { StructureFocus } from '../components/divisions-view.js';
+import {
+  EmployeesPageDialogs,
+  type DepartmentDialogState,
+} from '../components/employees-page-dialogs.js';
 import { EmployeesPageHeader } from '../components/employees-page-header.js';
 import { EmployeesStructureCanvas } from '../components/employees-structure-canvas.js';
-import { EmployeeSettingsDialog } from '../components/employee-settings-dialog.js';
-import { InviteDialog } from '../components/invite-dialog.js';
 import { MobileEmployeeCardList } from '../components/mobile-employee-card-list.js';
 import { buildDepartmentCardStats } from '../lib/department-card-stats.js';
 import { findDepartment } from '../lib/department-tree.js';
@@ -74,11 +76,11 @@ export function EmployeesPage() {
   const canManage = useCanManageDirectory();
   const focusToken = useRef(0);
   const enteredStructure = useRef(false);
-  const [deptDialog, setDeptDialog] = useState<{
-    open: boolean;
-    parentId: string | null;
-    editing: DepartmentNode | null;
-  }>({ open: false, parentId: null, editing: null });
+  const [deptDialog, setDeptDialog] = useState<DepartmentDialogState>({
+    open: false,
+    parentId: null,
+    editing: null,
+  });
 
   // Верх панели — в одну горизонталь с осью контура, ширина корня — для
   // адаптивной шапки (хук `useHeaderGeometry`, #441).
@@ -88,23 +90,40 @@ export function EmployeesPage() {
   // Старые адреса нормализуются заменой URL (хук `useCanonicalEmployeesView`).
   useCanonicalEmployeesView(rawView);
 
-  const toolbar = useListToolbar('directory.employees');
   const filterDefs = useEmployeeFilterDefs();
+  const toolbar = useFilterWorkspace({
+    viewKey: 'directory.employees',
+    entity: 'employee',
+    defs: filterDefs,
+    defaultVisibleFields: EMPLOYEE_DEFAULT_VISIBLE_FIELDS,
+  });
+  const serverFilterActive = Boolean(
+    toolbar.serverFilter.filterTree || toolbar.serverFilter.viewId,
+  );
+  const filteredUsersQuery = useFilteredUsersList(
+    { filterTree: toolbar.serverFilter.filterTree, viewId: toolbar.serverFilter.viewId },
+    { enabled: tab === 'list' && serverFilterActive },
+  );
   const items = useMemo(() => data?.items ?? [], [data]);
+  const listItems = useMemo(
+    () => (serverFilterActive ? (filteredUsersQuery.data?.items ?? []) : items),
+    [filteredUsersQuery.data, items, serverFilterActive],
+  );
   // Счётчик шапки — штат, а не длина выдачи (#723): уволенные остаются в
   // журнале (их карточки открываются из упоминаний и истории), но не в числе.
   const staffCount = useMemo(() => activeStaffCount(items), [items]);
   const meItem = useMemo(() => items.find((user) => user.id === me?.id), [items, me]);
   const filter = useMemo<ActiveListFilter<UserListItem>>(
+    // Основные и кастомные условия применяет сервер через `filterTree`/`viewId` (#1319).
     () => ({
-      defs: filterDefs,
+      defs: [],
       state: toolbar.filters,
       query: toolbar.query,
       searchText: employeeSearchText,
     }),
-    [filterDefs, toolbar.filters, toolbar.query],
+    [toolbar.filters, toolbar.query],
   );
-  const rows = useFilteredList(items, filter);
+  const rows = useFilteredList(listItems, filter);
   const byId = useMemo(() => new Map(items.map((user) => [user.id, user] as const)), [items]);
   const defs = useMemo(() => employeeListFields(byId), [byId]);
 
@@ -225,7 +244,7 @@ export function EmployeesPage() {
           isMobile ? (
             <MobileEmployeeCardList
               users={rows}
-              isLoading={isLoading}
+              isLoading={isLoading || (serverFilterActive && filteredUsersQuery.isLoading)}
               onOpenEmployee={(user) => openCard({ kind: 'employee', id: user.id })}
             />
           ) : (
@@ -236,7 +255,7 @@ export function EmployeesPage() {
               defs={defs}
               rows={rows}
               rowKey={(user) => user.id}
-              isLoading={isLoading}
+              isLoading={isLoading || (serverFilterActive && filteredUsersQuery.isLoading)}
               onOpenRow={openEmployee}
               rowMenu={(user) =>
                 makeCardRowMenuItems({ kind: 'employee', id: user.id }, openCard, {
@@ -281,27 +300,22 @@ export function EmployeesPage() {
           canManage={canManage}
         />
       ) : null}
-      {settingsOpen && tab === 'structure' ? (
-        <EmployeeSettingsDialog
-          users={items}
-          canManage={canManage}
-          onClose={() => setSettingsOpen(false)}
-        />
-      ) : null}
       {isMobile && tab === 'list' && canManage ? (
         <MobileFab label={ui.employees.invite} onClick={() => openInvite()} />
       ) : null}
-      <InviteDialog
-        open={inviteOpen}
-        onOpenChange={setInviteOpen}
-        initialDepartmentId={inviteDepartmentId}
-      />
-      <DepartmentActionDialogs
+      <EmployeesPageDialogs
+        isStructureTab={tab === 'structure'}
+        settingsOpen={settingsOpen}
+        onCloseSettings={() => setSettingsOpen(false)}
+        canManage={canManage}
+        users={items}
+        roots={roots}
+        departmentOptions={departmentOptions}
+        inviteOpen={inviteOpen}
+        onInviteOpenChange={setInviteOpen}
+        inviteDepartmentId={inviteDepartmentId}
         transferNode={transferNode}
         deleteNode={deleteNode}
-        roots={roots}
-        users={items}
-        departmentOptions={departmentOptions}
         onTransferOpenChange={(open) => {
           if (!open) setTransferNode(null);
         }}
@@ -319,15 +333,8 @@ export function EmployeesPage() {
           centerOn(parentId);
           setDeleteNode(null);
         }}
-      />
-      <DepartmentDialog
-        open={deptDialog.open}
-        onOpenChange={(open) => setDeptDialog((prev) => ({ ...prev, open }))}
-        kind="management"
-        parentId={deptDialog.parentId}
-        editing={deptDialog.editing}
-        users={items}
-        departmentOptions={departmentOptions}
+        deptDialog={deptDialog}
+        onDeptDialogOpenChange={(open) => setDeptDialog((prev) => ({ ...prev, open }))}
       />
     </div>
   );

@@ -3,8 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
-import type { CustomFieldValues, ProjectNode } from '@nodus/contracts';
-import { Permission, ui } from '@nodus/contracts';
+import type { ProjectNode } from '@nodus/contracts';
+import { isCustomFieldValueFilled, Permission, ui } from '@nodus/contracts';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 
 import { subscribeProjectFolderFocus } from '../../../../shared/lib/card-bridge.js';
@@ -14,7 +14,6 @@ import { useAuthStore } from '../../../../shared/auth-store.js';
 import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
 import { projectsKeys, useProjectTypes } from '../../../../shared/api/projects-list.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
-import { useCustomFieldFilterDefs } from '../../../../shared/custom-fields/filter-defs.js';
 import { invalidateAllTasksNow } from '../../../../shared/api/task-invalidate.js';
 import { FormulaMovePreviewDialog } from '../../../../shared/custom-fields/formula/formula-move-preview-dialog.js';
 import {
@@ -29,7 +28,12 @@ import { EdgeHints } from '../../../../shared/ui/board/board-scroller.js';
 import { useBoardEdgeScroll } from '../../../../shared/ui/board/use-board-edge-scroll.js';
 import { uiPx } from '../../../../shared/ui/ui-scale.js';
 import { DataTableHeader } from '../../../../shared/views/data-table-header.js';
-import { isActiveFilter } from '../../../../shared/views/list-filters.js';
+import {
+  isActiveFilter,
+  isFilterConditionValue,
+  type FilterFieldDef,
+  type FilterValue,
+} from '../../../../shared/views/list-filters.js';
 import { LEADING_COL_W } from '../../../../shared/views/row-menu.js';
 import { useTableColumnLayout } from '../../../../shared/views/use-table-column-layout.js';
 import { structureKeys, useMoveNode } from '../api/structure-api.js';
@@ -59,9 +63,34 @@ import { StructureEmpty, StructureSearchEmpty, StructureToolbar } from './struct
  * вталкивающая панель «Свойства папки» (#556): открывается пунктом меню и
  * следует за кликом по папке.
  */
-/** Значения атрибутов папки для фильтров: стабильная ссылка (memo фильтров). */
-function nodeValuesOf(node: ProjectNode): CustomFieldValues {
-  return node.customFields ?? {};
+/** Проверяет соответствие папки клиентскому условию фильтра (поддерживает и плоские значения, и `FilterConditionValue` #1319). */
+function matchNodeFilter(
+  def: FilterFieldDef<ProjectNode>,
+  node: ProjectNode,
+  value: FilterValue,
+): boolean {
+  if (!isFilterConditionValue(value)) return def.match(node, value);
+  if (value.op === 'empty' || value.op === 'not_empty') {
+    const fieldId = def.id.startsWith('cf.') ? def.id.slice(3) : def.id;
+    const filled = isCustomFieldValueFilled(node.customFields?.[fieldId]);
+    return value.op === 'not_empty' ? filled : !filled;
+  }
+  const inner = value.value;
+  if (inner === undefined) return true;
+  if (Array.isArray(inner)) {
+    const ids = inner.filter((item): item is string => typeof item === 'string');
+    if (ids.length === 0) return true;
+    const hit = ids.some((id) => def.match(node, id));
+    return value.op === 'not_in' ? !hit : hit;
+  }
+  if (typeof inner === 'string') {
+    const hit = def.match(node, inner);
+    return value.op === 'ne' || value.op === 'not_contains' ? !hit : hit;
+  }
+  if (typeof inner === 'object' && ('from' in inner || 'to' in inner)) {
+    return def.match(node, inner);
+  }
+  return true;
 }
 
 export function StructureTab({
@@ -146,16 +175,16 @@ export function StructureTab({
     ? (model.nodes.find((node) => node.id === propertiesId) ?? null)
     : null;
 
-  // Фильтры по атрибутам папок (#631): группа «Атрибуты» панели фильтра —
+  // Фильтры по атрибутам папок (#631, #1319): группа «Атрибуты» панели фильтра —
   // атрибуты, привязанные к видам папок. Применяются как поиск: папки-
   // совпадения с путём до корня; задачи и «Без папки» фильтром скрываются
   // (фильтр описывает папки, не их содержимое).
-  const filterDefs = useCustomFieldFilterDefs('node', nodeValuesOf);
+  const filterDefs = model.filterDefs;
   const attributeView = useMemo(() => {
     const active = filterDefs.filter((def) => isActiveFilter(model.toolbar.filters[def.id]));
     if (active.length === 0) return null;
     const matches = (node: ProjectNode) =>
-      active.every((def) => def.match(node, model.toolbar.filters[def.id]));
+      active.every((def) => matchNodeFilter(def, node, model.toolbar.filters[def.id]));
     const keep = new Set<number>();
     model.filtered.forEach((row, index) => {
       if (row.kind !== 'node' || !matches(row.node)) return;
@@ -207,6 +236,12 @@ export function StructureTab({
       return;
     }
     void gate.offer(previewTaskMoveBatch(taskIds, nodeId), apply);
+  }
+
+  /** Сбрасывает все активные фильтры и строку поиска по структуре. */
+  function resetStructureSearch() {
+    model.toolbar.resetAll();
+    model.toolbar.setQuery('');
   }
 
   function toggleBranch(id: string) {
@@ -263,9 +298,11 @@ export function StructureTab({
       <div className="flex min-w-0 flex-1 flex-col">
         {!isMobile || model.nodes.length > 0 ? (
           <StructureToolbar
+            projectId={projectId}
             toolbar={model.toolbar}
             defs={filterDefs}
             fields={model.fields}
+            visibleFields={model.visibleFields}
             canEdit={canEdit}
             onCreateNode={() => setDialog({ kind: 'create', parent: null })}
             onExpandAll={() => model.setCollapsed(new Set())}
@@ -280,7 +317,7 @@ export function StructureTab({
                 onCreateNode={() => setDialog({ kind: 'create', parent: null })}
               />
             ) : (attributeView ?? model.filtered).length === 0 ? (
-              <StructureSearchEmpty onReset={() => model.toolbar.setQuery('')} />
+              <StructureSearchEmpty onReset={resetStructureSearch} />
             ) : (
               <MobileStructureList
                 projectId={projectId}
@@ -325,7 +362,7 @@ export function StructureTab({
                     onCreateNode={() => setDialog({ kind: 'create', parent: null })}
                   />
                 ) : (attributeView ?? model.filtered).length === 0 ? (
-                  <StructureSearchEmpty onReset={() => model.toolbar.setQuery('')} />
+                  <StructureSearchEmpty onReset={resetStructureSearch} />
                 ) : (
                   <>
                     <DataTableHeader

@@ -1,19 +1,37 @@
 import { useMemo } from 'react';
-import type { UserListItem } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import type { CustomFieldValues, UserListItem } from '@nodus/contracts';
+import { listSystemFieldLabel, ui } from '@nodus/contracts';
 
+import { useDepartmentsList } from '../api/departments-list.js';
+import { usePositions } from '../api/positions.js';
 import { useUsersList } from '../api/users-list.js';
+import { useCustomFieldFilterDefs } from '../custom-fields/filter-defs.js';
+import { customFieldValuesOf } from '../custom-fields/queries.js';
 import type { FilterFieldDef, FilterOption } from './list-filters.js';
 
-/** Поисковая строка сотрудника: имя + должность + отдел. */
-export const employeeSearchText = (u: UserListItem) =>
-  `${u.displayName} ${u.positionName ?? ''} ${u.departmentName ?? ''}`;
+/** Базовые видимые поля быстрого поповера Сотрудников по умолчанию (#1319). */
+export const EMPLOYEE_DEFAULT_VISIBLE_FIELDS: readonly string[] = [
+  'department',
+  'position',
+  'manager',
+  'status',
+];
 
-/** Варианты справочника из значений списка (уникальные, по алфавиту). */
-function uniqueOptions(values: (string | null)[]): { value: string; label: string }[] {
-  return [...new Set(values.filter((v): v is string => Boolean(v)))]
-    .sort((a, b) => a.localeCompare(b, 'ru'))
-    .map((v) => ({ value: v, label: v }));
+/** Поисковая строка сотрудника: имя + должность + отдел + почта. */
+export const employeeSearchText = (u: UserListItem) =>
+  `${u.displayName} ${u.positionName ?? ''} ${u.departmentName ?? ''} ${u.email}`;
+
+/** Уникальные пары `(id, name)` из загруженных строк как запасной источник опций. */
+function uniqueRefOptions(
+  pairs: ReadonlyArray<readonly [string | null | undefined, string | null | undefined]>,
+): FilterOption[] {
+  const byId = new Map<string, string>();
+  for (const [id, name] of pairs) {
+    if (id && name && !byId.has(id)) byId.set(id, name);
+  }
+  return [...byId.entries()]
+    .sort((a, b) => a[1].localeCompare(b[1], 'ru'))
+    .map(([value, label]) => ({ value, label }));
 }
 
 /** Руководители из загруженного списка: id → имя и аватар (person-опции). */
@@ -29,49 +47,96 @@ function managerOptions(items: readonly UserListItem[]): FilterOption[] {
     .map((user) => ({ value: user.id, label: user.displayName, avatarUrl: user.avatarUrl }));
 }
 
+/** Стабильный извлекатель кастомных полей сотрудника для мемоизации фильтров. */
+const employeeCustomFieldValuesOf = (u: UserListItem): CustomFieldValues =>
+  customFieldValuesOf(u as { customFields?: CustomFieldValues });
+
 /**
- * Реестр фильтруемых полей сотрудников (стандарт списков): отдел, должность
- * (варианты — из загруженного списка, до справочников I15), руководитель и
- * статус (вердикт 17.11.2026). Пресетов «без руководителя/без отдела» нет.
+ * Реестр фильтруемых полей Сотрудников (#768, #1319):
+ * ключи 1:1 совпадают с `userFilterSqlSpec` (`fullName`, `email`, `department`,
+ * `position`, `manager`, `status`, `createdAt`, `cf.*`).
  */
 export function useEmployeeFilterDefs(): FilterFieldDef<UserListItem>[] {
   const { data } = useUsersList();
+  const departments = useDepartmentsList();
+  const { data: positions } = usePositions('management');
+  // Кастомные поля области «Сотрудники» (#814, #1319) — фильтрация идёт сервером через `filterTree`.
+  const customDefs = useCustomFieldFilterDefs<UserListItem>(
+    'employee',
+    employeeCustomFieldValuesOf,
+  );
 
   return useMemo(() => {
     const items = data?.items ?? [];
-    return [
+    const departmentOptions: FilterOption[] =
+      departments.length > 0
+        ? departments.filter((d) => d.isActive).map((d) => ({ value: d.id, label: d.name }))
+        : uniqueRefOptions(items.map((u) => [u.departmentId, u.departmentName]));
+    const positionOptions: FilterOption[] =
+      positions && positions.length > 0
+        ? [...positions]
+            .sort((a, b) => a.name.localeCompare(b.name, 'ru'))
+            .map((p) => ({ value: p.id, label: p.name }))
+        : uniqueRefOptions(items.map((u) => [u.positionId, u.positionName]));
+
+    const systemDefs: FilterFieldDef<UserListItem>[] = [
       {
         id: 'department',
         label: ui.employees.department,
-        type: 'select' as const,
-        options: uniqueOptions(items.map((u) => u.departmentName)),
-        match: (u: UserListItem, v) => u.departmentName === v,
+        type: 'select',
+        defaultVisible: true,
+        options: departmentOptions,
+        match: (u, v) => u.departmentId === v || u.departmentName === v,
       },
       {
         id: 'position',
         label: ui.employees.position,
-        type: 'select' as const,
-        options: uniqueOptions(items.map((u) => u.positionName)),
-        match: (u: UserListItem, v) => u.positionName === v,
+        type: 'select',
+        defaultVisible: true,
+        options: positionOptions,
+        match: (u, v) => u.positionId === v || u.positionName === v,
       },
       {
         id: 'manager',
         label: ui.employees.fieldManager,
-        type: 'person' as const,
+        type: 'person',
+        defaultVisible: true,
         options: managerOptions(items.filter((u) => u.status === 'active')),
-        match: (u: UserListItem, v) => u.managerId === v,
+        match: (u, v) => u.managerId === v,
       },
       {
         id: 'status',
         label: ui.employees.fieldStatus,
-        type: 'select' as const,
+        type: 'select',
+        defaultVisible: true,
         options: [
           { value: 'active', label: ui.employees.statusActive },
           { value: 'invited', label: ui.employees.statusInvited },
           { value: 'deactivated', label: ui.employees.statusDeactivated },
         ],
-        match: (u: UserListItem, v) => u.status === v,
+        match: (u, v) => u.status === v,
+      },
+      {
+        id: 'fullName',
+        label: listSystemFieldLabel('employee', 'fullName'),
+        type: 'text',
+        match: (u, v) =>
+          typeof v === 'string' ? u.displayName.toLowerCase().includes(v.toLowerCase()) : true,
+      },
+      {
+        id: 'email',
+        label: listSystemFieldLabel('employee', 'email'),
+        type: 'text',
+        match: (u, v) =>
+          typeof v === 'string' ? u.email.toLowerCase().includes(v.toLowerCase()) : true,
+      },
+      {
+        id: 'createdAt',
+        label: listSystemFieldLabel('employee', 'createdAt'),
+        type: 'dateRange',
+        match: () => true,
       },
     ];
-  }, [data]);
+    return [...systemDefs, ...customDefs];
+  }, [customDefs, data, departments, positions]);
 }

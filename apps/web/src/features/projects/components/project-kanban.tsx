@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
-import type { TaskListItem } from '@nodus/contracts';
+import type { FilterGroup, TaskListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
@@ -22,24 +22,28 @@ import { isFilteringActive, type ActiveListFilter } from '../../../shared/views/
 import { useTaskCardFields } from '../../../shared/views/task-card-fields.js';
 import { useFilteredList } from '../../../shared/views/use-list-toolbar.js';
 import { useViewFields } from '../../../shared/views/use-view-fields.js';
-import { projectKanbanFeedUrl, useMoveProjectTask } from '../api/projects-api.js';
-
-/** Срез этапа «Итог» на проектном канбане (дней с момента завершения, #438). */
-const PROJECT_KANBAN_RECENT_CLOSED_DAYS = 14;
+import { useMoveProjectTask } from '../api/projects-api.js';
 
 /**
- * Проектный канбан (#438): задачи всех типов проекта на объединённых колонках
+ * Проектный канбан (#438, #1319): задачи всех типов проекта на объединённых колонках
  * реальных статусов маршрутов, сгруппированных по этапам (Ожидание → В работе →
- * Пауза → Утверждение → Итог). При фильтре по одному типу показан весь его
- * маршрут; без фильтра — непустые колонки (чтобы типы без задач не загромождали доску).
+ * Пауза → Утверждение → Итог). Срез завершённых задач управляется видимым
+ * серверным фильтром (без скрытого хардкода 14 дней).
  */
 export function ProjectKanban({
   projectId,
   filter,
+  serverFilter,
   search,
 }: {
   projectId: string;
   filter?: ActiveListFilter<TaskListItem>;
+  /** Серверное дерево условий и срез завершённых из `useFilterWorkspace` (#1319). */
+  serverFilter?: {
+    filterTree: FilterGroup | null;
+    viewId?: string;
+    closedSliceDays: number | null;
+  };
   /** Серверный поиск (#956): уже debounced; сужает фиды колонок на сервере. */
   search?: string;
 }) {
@@ -51,7 +55,9 @@ export function ProjectKanban({
     scope: 'all',
     projectId,
     typeId: filterTypeId,
-    recentClosedDays: PROJECT_KANBAN_RECENT_CLOSED_DAYS,
+    filterTree: serverFilter?.filterTree,
+    viewId: serverFilter?.viewId,
+    recentClosedDays: serverFilter?.closedSliceDays ?? undefined,
   });
   const columns = useMemo(
     () => mergeKanbanColumns(rawStages ?? [], { hideEmpty: !filterTypeId }),
@@ -68,25 +74,39 @@ export function ProjectKanban({
   const openCard = useOpenCard();
 
   const query = search?.trim() ?? '';
+  const filterKey = useMemo(
+    () =>
+      serverFilter
+        ? JSON.stringify([
+            serverFilter.filterTree,
+            serverFilter.viewId ?? '',
+            serverFilter.closedSliceDays ?? '',
+          ])
+        : '',
+    [serverFilter],
+  );
   const board = useKanbanBoard({
     axis,
     stages: rawStages ? columns : undefined,
-    queryKey: tasksKeys.kanban(`project:${projectId}`, query || undefined),
+    queryKey: tasksKeys.kanban(
+      `project:${projectId}${filterKey ? `|flt:${filterKey}` : ''}`,
+      query || undefined,
+    ),
     feedUrl: (columnId, cursor, limit) => {
       const col = columnById.get(columnId);
       const stageIds = col?.stageIds ?? [columnId];
-      if (stageIds.length === 1) {
-        return projectKanbanFeedUrl(projectId, stageIds[0]!, cursor, limit, query);
-      }
       const qs = new URLSearchParams();
-      qs.set('stageIds', stageIds.join(','));
+      if (stageIds.length === 1) qs.set('stageId', stageIds[0]!);
+      else qs.set('stageIds', stageIds.join(','));
       qs.set('projectId', projectId);
       qs.set('scope', 'all');
       qs.set('limit', String(limit));
       if (query) qs.set('search', query);
       if (cursor) qs.set('cursor', cursor);
-      if (col?.systemState === 'closed') {
-        qs.set('recentClosedDays', String(PROJECT_KANBAN_RECENT_CLOSED_DAYS));
+      if (serverFilter?.filterTree) qs.set('filterTree', JSON.stringify(serverFilter.filterTree));
+      if (serverFilter?.viewId) qs.set('viewId', serverFilter.viewId);
+      if (serverFilter?.closedSliceDays) {
+        qs.set('recentClosedDays', String(serverFilter.closedSliceDays));
       }
       return `/tasks?${qs.toString()}`;
     },
@@ -124,11 +144,6 @@ export function ProjectKanban({
               <span className="text-[11px] font-semibold tracking-wider text-muted-foreground/80 uppercase leading-none pt-px">
                 {group.label}
               </span>
-              {group.state === 'closed' ? (
-                <span className="text-[11px] text-muted-foreground/60 leading-none pt-px">
-                  · {ui.tasks.recentClosedHint}
-                </span>
-              ) : null}
               <span className="h-px flex-1 bg-border/50" />
             </div>
             <div className="flex min-h-0 flex-1 gap-3">

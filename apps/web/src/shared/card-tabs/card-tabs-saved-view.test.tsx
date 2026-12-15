@@ -27,6 +27,7 @@ const VIEW_TASK: SavedView = {
   scope: { kind: 'journal' },
   level: 'personal',
   filter: [],
+  includeColumns: false,
   sort: [],
   totals: [],
   columns: [],

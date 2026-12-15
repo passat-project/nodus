@@ -9,6 +9,7 @@ import { customFieldRefSchema } from '../custom-fields/custom-field-refs.js';
 import { customFieldFormulasSchema } from '../custom-fields/formula-api.schemas.js';
 import { userRefSchema } from '../directory/user-ref.schema.js';
 import { lockReasonSchema, taskFieldLockSchema } from '../forms/field-lock.js';
+import { filterTreeQueryParam } from '../lists/filter-query.schemas.js';
 import {
   jsonQueryParam,
   LIST_VIEW_LIMITS,
@@ -466,6 +467,8 @@ export const listTasksQuerySchema = cursorQuerySchema.extend({
    *  них список идёт ext-конвейером: серверная сортировка по любой колонке,
    *  группы и итоги по всей видимой выборке. */
   filter: jsonQueryParam(listFilterSchema).optional(),
+  filterTree: filterTreeQueryParam.optional(),
+  viewId: z.uuid().optional(),
   sort: jsonQueryParam(z.array(listSortSchema).max(LIST_VIEW_LIMITS.sort)).optional(),
   group: jsonQueryParam(listGroupSchema).optional(),
   totals: jsonQueryParam(z.array(listTotalSchema).max(LIST_VIEW_LIMITS.totals)).optional(),

@@ -1,10 +1,22 @@
-import { Check, X } from 'lucide-react';
+import { Check, Search, X } from 'lucide-react';
 import { listsStrings, ui } from '@nodus/contracts';
+import { Input } from '@nodus/ui/components/input';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { sameFilterState, type FilterState } from './list-filters.js';
+import { AbsenceBadge, AbsenceStatusCompact } from '../absences/absence-badge.js';
+import { PersonAvatar } from '../ui/person-avatar.js';
+import {
+  isFilterConditionValue,
+  sameFilterState,
+  type FilterFieldDef,
+  type FilterState,
+  type FilterValue,
+} from './list-filters.js';
 import type { FilterPreset } from './use-list-toolbar.js';
+
+/** Порог количества вариантов, начиная с которого в drill-down списке показывается поиск. */
+const SEARCH_THRESHOLD = 6;
 
 /** Горизонтальная лента быстрых пресетов в верхней части шторки мобильных фильтров (#1283). */
 export function MobileFilterPresetsStrip({
@@ -80,6 +92,137 @@ export function MobileFilterRemovedFields({
           </button>
         </div>
       ))}
+    </div>
+  );
+}
+
+/** Вложенный drill-down список вариантов поля с поиском и группировкой по `option.group`. */
+export function MobileFilterDrillDown<T>({
+  def,
+  value,
+  query,
+  onQueryChange,
+  onSelect,
+}: {
+  def: FilterFieldDef<T>;
+  value: FilterValue;
+  query: string;
+  onQueryChange: (next: string) => void;
+  onSelect: (nextValue: FilterValue) => void;
+}) {
+  const options = def.options ?? [];
+  const showSearch = def.type === 'person' || options.length > SEARCH_THRESHOLD;
+  const q = query.trim().toLowerCase();
+  const filtered = q
+    ? options.filter(
+        (o) =>
+          o.label.toLowerCase().includes(q) ||
+          (o.group?.toLowerCase().includes(q) ?? false) ||
+          (o.shortLabel?.toLowerCase().includes(q) ?? false),
+      )
+    : options;
+  const cond = isFilterConditionValue(value) ? value : null;
+  const currentValue =
+    cond && typeof cond.value === 'string' ? cond.value : typeof value === 'string' ? value : '';
+  const op = cond?.op === 'ne' ? 'ne' : 'eq';
+
+  return (
+    <div className="flex flex-col">
+      <div className="sticky top-0 z-10 flex flex-col gap-2 bg-popover px-4 py-2.5 empty:hidden">
+        {showSearch ? (
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={query}
+              onChange={(e) => onQueryChange(e.target.value)}
+              placeholder={ui.common.search}
+              aria-label={ui.common.search}
+              className="h-10 rounded-xl pr-10 pl-9 text-base"
+            />
+            {query ? (
+              <button
+                type="button"
+                data-compact-btn=""
+                onClick={() => onQueryChange('')}
+                aria-label={ui.filters.reset}
+                className="absolute top-1/2 right-2 flex size-7 -translate-y-1/2 items-center justify-center rounded text-muted-foreground"
+              >
+                <X className="size-4" />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      <div role="listbox" aria-label={def.label} className="flex flex-col gap-0.5 p-2">
+        {!q ? (
+          <button
+            type="button"
+            role="option"
+            aria-selected={!currentValue}
+            onClick={() => onSelect(undefined)}
+            className={cn(
+              'flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm transition-colors active:bg-accent',
+              !currentValue ? 'bg-accent/55 font-medium text-foreground' : 'text-foreground',
+            )}
+          >
+            <span className="min-w-0 flex-1">{ui.filters.any}</span>
+            {!currentValue ? <Check className="size-4 shrink-0 text-primary" /> : null}
+          </button>
+        ) : null}
+
+        {filtered.length === 0 ? (
+          <p className="px-3 py-6 text-center text-sm text-muted-foreground">
+            {ui.filters.notFound}
+          </p>
+        ) : (
+          filtered.map((option, idx) => {
+            const selected = currentValue === option.value;
+            const showGroupHeader =
+              option.group !== undefined && option.group !== filtered[idx - 1]?.group;
+            return (
+              <div key={option.value} className="flex flex-col">
+                {showGroupHeader ? (
+                  <div className="px-3.5 pt-3 pb-1">
+                    <NodeLabel label={option.group!} />
+                  </div>
+                ) : null}
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onClick={() =>
+                    onSelect(
+                      op === 'ne' ? { __cond: true, op: 'ne', value: option.value } : option.value,
+                    )
+                  }
+                  className={cn(
+                    'flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm transition-colors active:bg-accent',
+                    selected ? 'bg-accent/55 font-medium text-foreground' : 'text-foreground',
+                  )}
+                >
+                  {option.avatarUrl !== undefined ? (
+                    <PersonAvatar
+                      name={option.label}
+                      avatarUrl={option.avatarUrl}
+                      decorative
+                      className="size-7 shrink-0"
+                    />
+                  ) : null}
+                  <span className="min-w-0 flex-1 break-words">
+                    {option.shortLabel ?? option.label}
+                  </span>
+                  {option.avatarUrl !== undefined ? <AbsenceBadge userId={option.value} /> : null}
+                  {option.avatarUrl !== undefined ? (
+                    <AbsenceStatusCompact userId={option.value} />
+                  ) : null}
+                  {selected ? <Check className="size-4 shrink-0 text-primary" /> : null}
+                </button>
+              </div>
+            );
+          })
+        )}
+      </div>
     </div>
   );
 }

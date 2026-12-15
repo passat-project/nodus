@@ -1,4 +1,16 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Optional,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiCreatedResponse,
@@ -8,19 +20,29 @@ import {
 } from '@nestjs/swagger';
 import { z } from 'zod';
 import {
+  applyCompanyFilterDefaultsBodySchema,
   createListExportBodySchema,
   createListExportResultSchema,
   createSavedViewBodySchema,
+  filterViewKeySchema,
+  filterWorkspaceResponseSchema,
+  listEntitySchema,
   listExportStatusSchema,
   savedViewSchema,
   updateSavedViewBodySchema,
+  updateUserFilterPrefsBodySchema,
+  viewsWorkspaceQuerySchema,
+  type ApplyCompanyFilterDefaultsBody,
   type AuthUser,
   type CreateListExportBody,
   type CreateListExportResult,
   type CreateSavedViewBody,
+  type FilterWorkspaceResponse,
   type ListExportStatus,
   type SavedView,
   type UpdateSavedViewBody,
+  type UpdateUserFilterPrefsBody,
+  type ViewsWorkspaceQuery,
 } from '@nodus/contracts';
 
 import { Audit } from '../../core/decorators/audit.decorator.js';
@@ -28,12 +50,14 @@ import { GetUser } from '../../core/decorators/get-user.decorator.js';
 import { ApiErrors } from '../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe.js';
+import { FilterDefaultsService } from './filter-defaults.service.js';
 import { ListExportService } from './list-export.service.js';
 import { SavedViewsService } from './saved-views.service.js';
 
 const uuid = new ZodValidationPipe(z.uuid());
+const viewKeyPipe = new ZodValidationPipe(filterViewKeySchema);
 
-/** Рамка чтения настроек: журнал / проект / тип / реестр / каталог вкладок (#435, #636, #637). */
+/** Рамка чтения настроек: журнал / проект / тип / реестр / каталог вкладок (#435, #636, #637, #1319). */
 const viewsQuerySchema = z
   .object({
     journal: z.enum(['true', 'false']).optional(),
@@ -41,7 +65,7 @@ const viewsQuerySchema = z
     projectId: z.uuid().optional(),
     typeId: z.uuid().optional(),
     registryId: z.uuid().optional(),
-    entity: z.enum(['task', 'letter', 'folder', 'registry_row']).optional(),
+    entity: listEntitySchema.optional(),
   })
   .refine(
     (q) =>
@@ -57,11 +81,9 @@ const viewsQuerySchema = z
   );
 
 /**
- * Сохранённые настройки списков и выгрузка CSV (`/api/v1/views`, #435).
- * Настройка — не сущность данных: события не эмитируются (I13), мутации — в
- * аудит, удаление физическое. Фичафлага нет: views — платформенная механика
- * списков (ядро), работает при любом наборе модулей (источники сущностей
- * регистрируются своими портами).
+ * Сохранённые фильтры, корпоративные дефолты и выгрузка CSV (`/api/v1/views`, #435, #1319).
+ * Статические маршруты (`workspace`, `prefs/:viewKey`, `company-defaults/apply`, `export`)
+ * объявлены строго ДО параметрического `@Get(':id')`.
  */
 @ApiTags('views')
 @ApiBearerAuth()
@@ -70,12 +92,13 @@ export class ViewsController {
   constructor(
     private readonly views: SavedViewsService,
     private readonly exports: ListExportService,
+    @Optional() private readonly defaults?: FilterDefaultsService,
   ) {}
 
   @Get()
   @ApiOperation({
     summary:
-      'Настройки рамки: ?journal=true (личные), ?projectId= (общие + личные + списки типов проекта), ?typeId= (настройщик)',
+      'Фильтры рамки: ?journal=true (общие + личные), ?projectId=, ?typeId=, ?registryId=, ?catalog=true',
   })
   @ApiOkResponse({ standardSchema: z.array(savedViewSchema) })
   @ApiErrors(400, 401, 403, 404)
@@ -109,11 +132,71 @@ export class ViewsController {
     });
   }
 
+  @Get('workspace')
+  @ApiOperation({
+    summary:
+      'Рабочее пространство фильтров поверхности: список фильтров + эффективная скрепка + видимые поля (#1319)',
+  })
+  @ApiOkResponse({ standardSchema: filterWorkspaceResponseSchema })
+  @ApiErrors(400, 401, 404)
+  workspace(
+    @GetUser() user: AuthUser,
+    @Query({
+      schema: viewsWorkspaceQuerySchema,
+      pipes: [new ZodValidationPipe(viewsWorkspaceQuerySchema)],
+    })
+    query: ViewsWorkspaceQuery,
+  ): Promise<FilterWorkspaceResponse> {
+    return this.defaults!.workspace(user, query);
+  }
+
+  @Put('prefs/:viewKey')
+  @HttpCode(200)
+  @Audit({ action: 'views.prefs.update', entity: 'user_filter_pref' })
+  @ApiOperation({
+    summary: 'Сохранить личную скрепку и/или набор видимых полей панели фильтров (#1319)',
+  })
+  @ApiOkResponse({ standardSchema: filterWorkspaceResponseSchema })
+  @ApiErrors(400, 401, 404, 422)
+  @ApiIdempotencyKey()
+  upsertPrefs(
+    @GetUser() user: AuthUser,
+    @Param('viewKey', viewKeyPipe) viewKey: string,
+    @Body({
+      schema: updateUserFilterPrefsBodySchema,
+      pipes: [new ZodValidationPipe(updateUserFilterPrefsBodySchema)],
+    })
+    body: UpdateUserFilterPrefsBody,
+  ): Promise<FilterWorkspaceResponse> {
+    return this.defaults!.upsertUserPref(user, viewKey, body);
+  }
+
+  @Post('company-defaults/apply')
+  @HttpCode(200)
+  @Audit({ action: 'views.company_defaults.apply', entity: 'company_filter_default' })
+  @ApiOperation({
+    summary:
+      'Команда Администратора «Применить для всех»: дефолтный фильтр и/или видимые поля (#1319)',
+  })
+  @ApiOkResponse({ standardSchema: filterWorkspaceResponseSchema })
+  @ApiErrors(400, 401, 403, 422)
+  @ApiIdempotencyKey()
+  applyCompanyDefaults(
+    @GetUser() user: AuthUser,
+    @Body({
+      schema: applyCompanyFilterDefaultsBodySchema,
+      pipes: [new ZodValidationPipe(applyCompanyFilterDefaultsBodySchema)],
+    })
+    body: ApplyCompanyFilterDefaultsBody,
+  ): Promise<FilterWorkspaceResponse> {
+    return this.defaults!.applyForAll(user, body);
+  }
+
   @Post()
   @Audit({ action: 'saved_view.create', entity: 'saved_view' })
   @ApiOperation({
     summary:
-      'Сохранить настройку (личная — участник рамки; проектная общая — руководство; типа — workflow.manage)',
+      'Сохранить фильтр (личный — участник рамки; общий компании — Админ; проектный — руководство; типа — workflow.manage)',
   })
   @ApiCreatedResponse({ standardSchema: savedViewSchema })
   @ApiErrors(400, 401, 403, 404, 422)
@@ -132,7 +215,7 @@ export class ViewsController {
   @Patch(':id')
   @HttpCode(200)
   @Audit({ action: 'saved_view.update', entity: 'saved_view' })
-  @ApiOperation({ summary: 'Правка настройки (владелец/руководство/настройщик; рамку не меняют)' })
+  @ApiOperation({ summary: 'Правка фильтра (владелец/руководство/настройщик/Админ)' })
   @ApiOkResponse({ standardSchema: savedViewSchema })
   @ApiErrors(400, 401, 403, 404, 422)
   @ApiIdempotencyKey()
@@ -151,7 +234,7 @@ export class ViewsController {
   @Delete(':id')
   @HttpCode(204)
   @Audit({ action: 'saved_view.delete', entity: 'saved_view' })
-  @ApiOperation({ summary: 'Удалить настройку (физически; вид — не данные)' })
+  @ApiOperation({ summary: 'Удалить фильтр (транзакционно очищает скрепки и дефолты)' })
   @ApiErrors(400, 401, 403, 404)
   @ApiIdempotencyKey()
   remove(@GetUser() user: AuthUser, @Param('id', uuid) id: string): Promise<void> {
@@ -191,7 +274,7 @@ export class ViewsController {
   }
 
   @Get(':id')
-  @ApiOperation({ summary: 'Чтение одного сохранённого списка по id (вкладки карточки #637)' })
+  @ApiOperation({ summary: 'Чтение одного сохранённого фильтра по id (вкладки карточки #637)' })
   @ApiOkResponse({ standardSchema: savedViewSchema })
   @ApiErrors(400, 401, 404)
   getById(@GetUser() user: AuthUser, @Param('id', uuid) id: string): Promise<SavedView> {

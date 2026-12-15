@@ -6,6 +6,11 @@ import type { DepartmentNode, UserListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 import { EmployeesPage } from './employees-page.js';
+import {
+  makeStructureNode,
+  makeStructurePerson,
+  STRUCTURE_TEST_USERS,
+} from './employees-page-structure.fixtures.js';
 
 /**
  * Страница сотрудников (#768): вход в «Структуру» центрирует моё
@@ -14,44 +19,6 @@ import { EmployeesPage } from './employees-page.js';
  * старые URL нормализуются. Компоненты канваса/панелей подменены — проверяется
  * композиция страницы.
  */
-
-const node = (id: string, name: string, children: DepartmentNode[] = []): DepartmentNode => ({
-  id,
-  name,
-  kind: 'management',
-  parentId: null,
-  headId: null,
-  deputyIds: [],
-  sortOrder: 0,
-  isActive: true,
-  headName: null,
-  deputies: [],
-  memberCount: 1,
-  children,
-});
-
-const person = (
-  id: string,
-  displayName: string,
-  overrides: Partial<UserListItem> = {},
-): UserListItem => ({
-  id,
-  displayName,
-  status: 'active',
-  avatarUrl: null,
-  positionName: null,
-  departmentName: null,
-  email: `${id}@test.local`,
-  managerId: null,
-  departmentId: null,
-  positionId: null,
-  ...overrides,
-});
-
-const users = [
-  person('me', 'Ночная Анна', { departmentId: 'bim' }),
-  person('other', 'Климович Александр', { departmentId: 'bim', status: 'deactivated' }),
-];
 
 const openSettings = (props: Record<string, unknown>) => props.onOpenSettings as () => void;
 
@@ -73,6 +40,7 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 vi.mock('../api/directory-api.js', () => ({
   useUsersList: () => ({ data: { items: state.users }, isLoading: false }),
+  useFilteredUsersList: () => ({ data: { items: state.users }, isLoading: false }),
   useDepartmentTree: () => state.tree,
 }));
 vi.mock('../api/department-actions-api.js', () => ({
@@ -91,7 +59,20 @@ vi.mock('../../../shared/views/use-list-toolbar.js', () => ({
   useListToolbar: () => ({ filters: [], query: '' }),
   useFilteredList: (items: unknown[]) => items,
 }));
+vi.mock('../../../shared/views/use-filter-workspace.js', () => ({
+  useFilterWorkspace: () => ({
+    filters: {},
+    query: '',
+    serverFilter: {
+      filterTree: null,
+      fullTree: null,
+      closedSliceDays: null,
+      exceedsUrlLimit: false,
+    },
+  }),
+}));
 vi.mock('../../../shared/views/employee-filter-fields.js', () => ({
+  EMPLOYEE_DEFAULT_VISIBLE_FIELDS: [],
   useEmployeeFilterDefs: () => [],
   employeeSearchText: () => '',
 }));
@@ -120,7 +101,11 @@ vi.mock('../components/structure-header.js', () => ({
       <button onClick={() => (props.onPickDepartment as (id: string) => void)('bim')}>
         pick-dept
       </button>
-      <button onClick={() => (props.onPickEmployee as (u: UserListItem) => void)(users[0]!)}>
+      <button
+        onClick={() =>
+          (props.onPickEmployee as (u: UserListItem) => void)(STRUCTURE_TEST_USERS[0]!)
+        }
+      >
         pick-me
       </button>
     </div>
@@ -158,9 +143,9 @@ vi.mock('../components/invite-dialog.js', () => ({
 beforeEach(() => {
   state.view = undefined;
   state.navigate = vi.fn();
-  state.users = users;
+  state.users = STRUCTURE_TEST_USERS;
   state.tree = {
-    data: [node('main', 'Компания', [node('bim', 'BIM-отдел')])],
+    data: [makeStructureNode('main', 'Компания', [makeStructureNode('bim', 'BIM-отдел')])],
     isLoading: false,
     isError: false,
     refetch: vi.fn(),
@@ -196,7 +181,7 @@ describe('EmployeesPage: вкладки и структура (#768)', () => {
 
   it('без членства панель показывает главную карточку компании', async () => {
     state.view = 'structure';
-    state.users = [person('me', 'Маторин Артём')];
+    state.users = [makeStructurePerson('me', 'Маторин Артём')];
     render(<EmployeesPage />);
 
     await waitFor(() => expect(screen.getByTestId('dept-panel').textContent).toBe('Компания'));
@@ -228,7 +213,7 @@ describe('EmployeesPage: вкладки и структура (#768)', () => {
 
   it('без подразделения бейдж «Ваше подразделение» — на главной карточке компании (видят все)', async () => {
     state.view = 'structure';
-    state.users = [person('me', 'Маторин Артём')];
+    state.users = [makeStructurePerson('me', 'Маторин Артём')];
     render(<EmployeesPage />);
 
     await waitFor(() => expect(state.divisions).toBeTruthy());
@@ -252,7 +237,7 @@ describe('EmployeesPage: вкладки и структура (#768)', () => {
     await waitFor(() => expect(state.dialogs).toBeTruthy());
 
     (state.dialogs?.onMoved as (department: DepartmentNode, userId: string) => void)(
-      node('bim', 'BIM-отдел'),
+      makeStructureNode('bim', 'BIM-отдел'),
       'me',
     );
     await waitFor(() => expect(screen.getByTestId('dept-panel').textContent).toBe('BIM-отдел'));

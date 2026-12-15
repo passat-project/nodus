@@ -146,4 +146,25 @@ describe('LetterListExportSource (#435, #465)', () => {
     });
     expect(countSpy.mock.calls[0]?.[0]?.sql).toContain('FALSE');
   });
+
+  it('применяет filterTrees в экспорте писем (#1319)', async () => {
+    const { source, repo } = setup();
+    const actor = { id: U_REG, permissions: [Permission.CORRESPONDENCE_REGISTER] } as AuthUser;
+    const countSpy = vi.spyOn(repo, 'count');
+    await source.count(actor, {
+      entity: 'letter',
+      scope: { kind: 'journal' },
+      filter: [],
+      sort: [],
+      filterTrees: [
+        {
+          kind: 'group',
+          logic: 'and',
+          items: [{ kind: 'rule', field: 'subject', op: 'contains', value: 'Проект' }],
+        },
+      ],
+    });
+    const sqlArg = countSpy.mock.calls[0]?.[0];
+    expect(sqlArg?.strings.join('?')).toContain('l.subject ILIKE');
+  });
 });

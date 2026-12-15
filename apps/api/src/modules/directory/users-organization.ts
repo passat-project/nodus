@@ -1,17 +1,28 @@
-import type {
-  ListUsersQuery,
-  MyOrganization,
-  Paginated,
-  UserCard,
-  UserListItem,
+import {
+  extractActorTokens,
+  type AuthUser,
+  type FilterGroup,
+  type ListUsersQuery,
+  type MyOrganization,
+  type Paginated,
+  type UserCard,
+  type UserListItem,
 } from '@nodus/contracts';
 
+import { Prisma } from '../../generated/prisma/client.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
+import { filterTreeSql } from '../../core/lists/filter-tree-sql.js';
+import {
+  EMPTY_RESOLVED_ACTORS,
+  type FilterActorResolver,
+} from '../../core/ports/filter-actor-resolver.port.js';
 import type { OrgStructureReader } from '../../core/ports/org-structure.port.js';
 import type { CustomFieldRegistry } from '../custom-fields/ports/custom-field-registry.port.js';
 import type { ProjectActor } from '../projects/ports/project-reader.port.js';
+import type { SavedViewReader } from '../views/ports/saved-view-reader.port.js';
 import type { DepartmentsRepository } from './departments.repository.js';
 import { toListItem, toUserCard } from './user-dto.js';
+import { userFilterSqlSpec } from './user-filter-sql.js';
 import { cardWithRefs } from './users-custom-fields.js';
 import type { UsersRepository } from './users.repository.js';
 
@@ -29,6 +40,9 @@ export interface OrganizationDeps {
   avatarUrlOf: (fileId: string | null) => string | null;
   /** Реестр атрибутов (#814): имена ссылок значений карточки (I3 — порт). */
   registry: CustomFieldRegistry;
+  /** Порт сохранённых фильтров и резолвер субъектов (#1319). */
+  savedViews?: SavedViewReader;
+  actorResolver?: FilterActorResolver;
 }
 
 /** Сборка зависимостей read-сценариев (users.service → users-organization, I5). */
@@ -38,17 +52,58 @@ export function organizationDepsOf(
   departments: DepartmentsRepository,
   avatarUrlOf: (fileId: string | null) => string | null,
   registry: CustomFieldRegistry,
+  savedViews?: SavedViewReader,
+  actorResolver?: FilterActorResolver,
 ): OrganizationDeps {
-  return { users, org, departments, avatarUrlOf, registry };
+  return { users, org, departments, avatarUrlOf, registry, savedViews, actorResolver };
 }
 
-/** Страница сотрудников с фильтрами: поиск, подразделение, статус. */
+/** Страница сотрудников с фильтрами: поиск, подразделение, статус, filterTree/viewId. */
 export async function listUsersOf(
   query: ListUsersQuery,
   deps: OrganizationDeps,
+  actor?: AuthUser,
 ): Promise<Paginated<UserListItem>> {
+  let extraFilter: Prisma.Sql | undefined;
+  if (query.viewId || query.filterTree) {
+    const now = new Date();
+    const viewTree: FilterGroup | null =
+      query.viewId && deps.savedViews && actor
+        ? await deps.savedViews.resolveFilterTree(query.viewId, 'employee', actor)
+        : null;
+    const tokens = extractActorTokens([viewTree, query.filterTree]);
+    const resolvedActors =
+      tokens.length > 0 && deps.actorResolver && actor
+        ? await deps.actorResolver.resolveTokens(actor, tokens)
+        : EMPTY_RESOLVED_ACTORS;
+    const defs = await deps.registry.definitions({ target: { kind: 'employee' } });
+    const spec = userFilterSqlSpec(new Map(defs.map((d) => [d.id, d])));
+    const parts: Prisma.Sql[] = [];
+    if (viewTree) {
+      parts.push(
+        filterTreeSql(viewTree, spec, resolvedActors, now, {
+          tolerateUnknownCustomFields: true,
+        }),
+      );
+    }
+    if (query.filterTree) {
+      parts.push(
+        filterTreeSql(query.filterTree, spec, resolvedActors, now, {
+          tolerateUnknownCustomFields: false,
+        }),
+      );
+    }
+    if (parts.length > 0) {
+      extraFilter = parts.length === 1 ? parts[0] : Prisma.sql`(${Prisma.join(parts, ' AND ')})`;
+    }
+  }
   const page = await deps.users.findPage(
-    { search: query.search, departmentId: query.departmentId, status: query.status },
+    {
+      search: query.search,
+      departmentId: query.departmentId,
+      status: query.status,
+      ...(extraFilter ? { extraFilter } : {}),
+    },
     query.cursor,
     query.limit,
   );

@@ -9,6 +9,7 @@ export const BOOKING_INCLUDE = {
       typeId: true,
       color: true,
       ownerUserId: true,
+      status: true,
       type: {
         select: {
           id: true,

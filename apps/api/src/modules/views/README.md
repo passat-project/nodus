@@ -1,69 +1,58 @@
-# views — сохранённые настройки списков и выгрузка CSV (#435)
+# views — универсальные фильтры, сохранённые настройки списков и выгрузка CSV (#435, #1319)
 
-Модуль платформы (фичефлага нет): «вид» — СОХРАНЁННАЯ НАСТРОЙКА списка, не
-отдельная сущность данных и не раздел навигации. Условия вида — предикаты
-общей выборки #635 (`packages/contracts/src/lists/list-view.schemas.ts`);
-сам список считает модуль-владелец сущности (ext-конвейер: `GET /tasks`,
-`GET /letters`, `GET /projects/:id/folders`).
+Модуль платформы (фичефлага нет): «фильтр / вид» — СОХРАНЁННАЯ НАСТРОЙКА списка, не
+отдельная сущность данных и не раздел навигации. Условия фильтра — рекурсивное AST-дерево
+`FilterGroup` до 2 уровней вложенности с логикой `AND / OR` и поддержкой легаси-предикатов
+`ConditionPredicate[]` (`packages/contracts/src/lists/filter-query.schemas.ts`, `list-view.schemas.ts`).
+
+Оценка фильтров выполняется модулем-владельцем сущности в одном из двух контуров:
+
+- **Контур А (SQL, `core/lists/filter-tree-sql.ts` + `filter-tree-cf-sql.ts`):** `task`, `letter`, `project`, `folder`, `registry_row`, `employee`, `counterparty`.
+- **Контур Б (пост-масочный in-memory, `core/lists/filter-tree-eval.ts`):** `absence`, `meeting`, `resource_booking` — строго ПОСЛЕ маскировки приватных полей (I-F4, без оракула).
 
 ## Что внутри
 
-- `saved-views.repository.ts` / `saved-views.service.ts` — таблица
-  `saved_views`, три уровня (`personal` / `project` / `type_default`) и четыре
-  рамки (`journal` / `project` / `type_default` / `registry` #636). Рамка — место хранения:
-  «снять нельзя» (проектная вкладка всегда фильтруется своим projectId, а вид
-  реестра — своим `registryId` с проверкой прав через `REGISTRY_READER` fail-closed).
-  Уровень `project` создаётся только руководством видимого проекта (сначала
-  проверяется видимость проекта через `freshViewScopeFor` — Т1, затем
-  manager/assistant или `project.manage`), `personal` — участником рамки (в журнале — любой; в реестре —
-  имеющий право просмотра), `type_default` — `workflow.manage`.
-  Секретный проект или недоступный реестр — 404 без оракула.
-- `list-export.service.ts` + `views-export.queue/worker.ts` — CSV-выгрузка
-  «как на экране»: до `LIST_VIEW_LIMITS.csvSyncRows` (1000) строк — файл в
-  ответе запроса (`done` + подписанная ссылка `/files/:id/content`), больше —
-  BullMQ-очередь `views-export` (jobId = `views-export-<exportId>`, attempts
-  3, экспоненциальный backoff; статусы `queued/running/done/failed`).
-- `list-export-source.port.ts` — порт источников строк: реализации в модулях
-  сущностей (`tasks/ports/task-list-export-source.provider.ts`,
-  `correspondence/ports/letter-list-export-source.provider.ts`,
-  `projects/ports/folder-list-export-source.provider.ts`,
-  `registries/providers/registry-list-export-source.provider.ts` #636) — та же
-  видимость, рамка, фильтр и сортировка, что у ext-списков. Массив источников
-  собирается фабрикой в `views.module.ts` (Nest не мержит один токен из
-  нескольких модулей).
+- `saved-views.repository.ts` / `saved-views.service.ts` — таблица `saved_views`, четыре уровня
+  (`personal` / `project` / `type_default` / `company`) и четыре рамки (`journal` / `project` /
+  `type_default` / `registry`). Уровень `company` создаётся/меняется/удаляется строго с ролью
+  `SystemRole.ADMIN` (проверка через `ROLE_MEMBERSHIP_READER.effectiveRoles`) и виден всем
+  сотрудникам портала. Колонка `view_key` добавлена миграцией `20261231100000_universal_filters_core`,
+  а `filterTree` и `includeColumns` хранятся внутри JSONB-колонки `config_json`.
+- `filter-defaults.service.ts` — таблицы `user_filter_prefs` (личные видимые поля `visible_fields_json`,
+  закрепление скрепкой `pinned_view_id`/`pinned_builtin_id` и эпохи `pinned_epoch`/`fields_epoch`)
+  и `company_filter_defaults` (дефолты компании по `view_key`, команда «Применить для всех»,
+  инкремент `defaults_epoch`/`fields_epoch`, публикация outbox-события `views.company_filters_changed`).
+  Внутримодульные FK на `saved_views(id)` настроены с `ON DELETE SET NULL`.
+- `views-ports.module.ts` — экспортирует порты `SAVED_VIEW_READER`, `FILTER_ACTOR_RESOLVER`
+  (`core/ports/filter-actor-resolver.provider.ts` — батчевый резолв `ActorToken`: `me`, `user`,
+  `department` с подотделами, `department_head`, `role`) и `ROLE_MEMBERSHIP_READER` без циклов DI.
+- `list-export.service.ts` + `views-export.queue/worker.ts` — CSV-выгрузка «как на экране»
+  (поддерживает `filterTree` и `viewId`): до `LIST_VIEW_LIMITS.csvSyncRows` (1000) строк — файл
+  сразу, больше — BullMQ-очередь `views-export`.
+- `list-export-source.port.ts` — реализации источников в модулях `tasks`, `correspondence`,
+  `projects` (`folder`), `registries`.
 
 ## Контракты
 
-- `GET /views?journal=true[&entity=]` — личные настройки журнала;
-  `GET /views?catalog=true[&entity=]` (#637) — каталог доступных сохранённых
-  списков для вкладок карточек (видимые `type_default` + личные журнальные, без
-  `registry_row`); `GET /views/:id` (#637) — чтение одного сохранённого вида с
-  единой fail-closed проверкой видимости (чужой/скрытый — 404 без оракула;
-  порт `SAVED_VIEW_READER` в `views-ports.module.ts` для фильтрации `defaultTabs`);
-  `GET /views?projectId=` — общие проектные + личные пользователя + списки
-  типов, создаваемых в этом проекте (#665 «где создаётся»); `GET
-/views?typeId=` — каталог настроек типа (только `workflow.manage`).
-- `POST /views` (Idempotency-Key) — `{name, entity, scope, level?, filter,
-sort, group?, totals, columns}`; `PATCH /views/:id` — частичная замена
-  разделов (рамку/уровень не меняют); `DELETE /views/:id` — физическое
-  удаление (вид — настройка, не данные; мягкой пометки нет).
-- `POST /views/export` (Idempotency-Key) — `{entity, scope, filter, sort,
-columns}` → `done {fileId, url}` или `queued {exportId}`; `GET
-/views/export/:id` — статус (только автор; чужой — 404).
+- `GET /views/workspace?viewKey=&entity=[&projectId=&registryId=]` — единый снимок рабочего
+  пространства фильтров (`viewKey`, `entity`, `views`, `effectivePin`, `effectiveVisibleFields`,
+  `companyDefaultsMeta`, `canManageCompanyDefaults`).
+- `PUT /views/prefs/:viewKey` — обновление личных `visibleFields` и/или `pinned` (скрепка).
+- `POST /views/company-defaults/apply` — команда администратора «Применить для всех»
+  (`viewKey`, `entity`, `applyDefaultFilter`, `defaultViewId`/`defaultBuiltinId`,
+  `applyVisibleFields`, `visibleFields`), инкремент эпох и outbox-событие `views.company_filters_changed`.
+- `GET /views` / `GET /views/:id` / `POST /views` / `PATCH /views/:id` / `DELETE /views/:id` —
+  CRUD сохранённых фильтров/видов с fail-closed проверкой видимости (404 без оракула).
+- `POST /views/export` / `GET /views/export/:id` — синхронный и фоновый экспорт CSV.
 
 ## Правила
 
-- Событий НЕТ (I13): потребителей нет — списки читаются явным GET при
-  открытии; realtime для настроек не заводим. Мутации — в аудит
-  (`saved_view.create/update/delete/export`).
-- CSV: UTF-8 c BOM, разделитель `;`, CRLF, кавычки RFC 4180
-  (`core/lists/list-csv.ts`); заголовки — метки системных полей/имена
-  атрибутов из i18n contracts (`ru-lists.ts`). Деньги печатаются суммой без
-  валюты (единая валюта портала на пилоте).
-- Удалённый атрибут: фильтр вида с ним клиент помечает «удалён» и не шлёт
-  (сервер на неизвестное поле — 422 `LIST_FIELD_INVALID`); колонка CSV
-  удалённого атрибута — пустые значения с пометкой в заголовке.
-- Видимость экспорта — видимость автора на момент ЗАКАЗА (снимок прав в
-  `list_exports.actor_json`): фоновый воркер считает «как на экране».
-- Папки (`entity=folder`) существуют только в рамке проекта: экспорт с иной
-  рамкой — 422.
+- Outbox-событие `views.company_filters_changed` (I9, payload `{ viewKey, entity, kind: 'filter' | 'defaults' }`)
+  рассылается подключённым клиентам через `apps/gateway` без приватных данных, чтобы фронт
+  таргетированно обновил кэш `GET /views/workspace` без перезагрузки страницы.
+- Мутации пишутся в аудит (`saved_view.create/update/delete/export`, `views.prefs.update`,
+  `views.company_defaults.apply`).
+- Все запросы списков валидируют `filterTree` (глубина ≤ 2, правил ≤ 20, UTF-8 ≤ 4 096 байт)
+  и проверяют `FILTER_ACTOR_RESOLVER` с приведением `me` к текущему пользователю.
+- CSV: UTF-8 с BOM, разделитель `;`, CRLF, кавычки RFC 4180 (`core/lists/list-csv.ts`).
+- Видимость экспорта — снимок прав автора на момент заказа (`list_exports.actor_json`).

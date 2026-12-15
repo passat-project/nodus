@@ -2,17 +2,20 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type {
-  CustomFieldDefinition,
-  NodeKind,
-  ProjectNode,
-  ProjectStructureResponse,
-  ProjectType,
-  TaskListItem,
-} from '@nodus/contracts';
+import type { ProjectStructureResponse, ProjectType, TaskListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 import { setCurrentUserId } from '../../../../shared/lib/current-user-id.js';
+import {
+  buildWorkspaceScopeKey,
+  filterWorkspaceStorageKey,
+} from '../../../../shared/views/list-filters-storage.js';
+import {
+  makeNodeFieldDefinition,
+  makeStructureTask,
+  makeTestProjectTypes,
+  makeTreeStructure,
+} from './structure-tab-filter.fixtures.js';
 
 const {
   PROJECT_ID,
@@ -48,154 +51,21 @@ const {
 /** StructureTab (#467, #631), фильтр по атрибутам: вынесено из
  *  structure-tab.test.tsx (лимит строк файла); моки и хелперы продублированы. */
 
-const ZERO_ROLLUP = {
-  taskCount: 0,
-  doneCount: 0,
-  plannedMinutes: 0,
-  spentMinutes: 0,
-  nearestDeadline: null,
-  latestDeadline: null,
-} as const;
-
-function kind(
-  id: string,
-  name: string,
-  icon: NodeKind['icon'],
-  color: NodeKind['color'],
-): NodeKind {
-  return { id, name, icon, color, archivedAt: null, form: { fields: [] } };
-}
-
-const BUILDING = kind(
-  '44000000-0000-4000-8000-000000000004',
-  'Здание по генплану',
-  'building',
-  'sky',
-);
-const SECTION = kind('44000000-0000-4000-8000-000000000005', 'Раздел', 'listTree', 'pink');
-const KINDS = [BUILDING, SECTION];
-
-function nodeOf(
-  id: string,
-  parentId: string | null,
-  name: string,
-  customFields: ProjectNode['customFields'],
-): ProjectNode {
-  return {
-    id,
-    parentId,
-    kindId: parentId ? SECTION.id : BUILDING.id,
-    name,
-    code: null,
-    customFields,
-    rollup: ZERO_ROLLUP,
-    createdAt: '2026-10-01T00:00:00.000Z',
-  };
-}
-
-const USER = { id: ME_ID, displayName: 'Клевантович А.', avatarUrl: null };
-const TASK_TYPE = {
-  id: '31000000-0000-4000-8000-000000000001',
-  code: 'std',
-  name: 'Стандартный',
-  category: 'task',
-  icon: 'square-check',
-  color: 'teal',
-} as const;
-const TASK_STAGE = {
-  id: '32000000-0000-4000-8000-000000000001',
-  name: 'В работе',
-  order: 0,
-  systemState: 'active',
-  color: 'info',
-  outcome: null,
-} as const;
-
-function taskOf(id: string, number: number, title: string, nodeId: string | null): TaskListItem {
-  return {
-    id,
-    number,
-    title,
-    type: TASK_TYPE,
-    stage: TASK_STAGE,
-    personalStageId: null,
-    priority: 'normal',
-    deadline: null,
-    creator: USER,
-    assignee: USER,
-    participants: [],
-    project: { id: PROJECT_ID, code: '22-01', name: 'Главный корпус', color: 'blue' },
-    parentId: null,
-    nodeId,
-    spentMinutes: 0,
-    plannedMinutes: null,
-    commentsCount: 0,
-    checklistDone: 0,
-    checklistTotal: 0,
-    source: 'manual',
-    customFields: {},
-    updatedAt: '2026-11-01T09:00:00.000Z',
-  };
-}
-
-/** Дерево: Здание 1 (примечание «фасад») → раздел АР, задача в разделе +
- *  задача вне структуры («Без папки»). */
-function treeStructure(): ProjectStructureResponse {
-  return {
-    nodes: [
-      nodeOf(B1_ID, null, 'Здание 1', { [NOTE_ID]: 'Фасад — навесной' }),
-      nodeOf(AR_ID, B1_ID, 'Раздел АР', {}),
-    ],
-    kinds: KINDS,
-    customFieldRefs: [],
-  };
-}
+const treeStructure = () => makeTreeStructure(B1_ID, AR_ID, NOTE_ID);
 
 const TREE_TASKS: TaskListItem[] = [
-  taskOf(TASK_IN_ID, 201, 'Согласовать АР', AR_ID),
-  taskOf('21000000-0000-4000-8000-000000000002', 202, 'Задача вне структуры', null),
+  makeStructureTask(TASK_IN_ID, 201, 'Согласовать АР', AR_ID, PROJECT_ID, ME_ID),
+  makeStructureTask(
+    '21000000-0000-4000-8000-000000000002',
+    202,
+    'Задача вне структуры',
+    null,
+    PROJECT_ID,
+    ME_ID,
+  ),
 ];
 
-const TYPES: ProjectType[] = [
-  {
-    id: TYPE_ID,
-    name: 'Договор',
-    workflowId: '51000000-0000-4000-8000-000000000001',
-    icon: 'file-text',
-    color: 'blue',
-    kindIds: null,
-    archivedAt: null,
-    form: { fields: [] },
-  },
-];
-
-function nodeDefinition(id: string, name: string): CustomFieldDefinition {
-  return {
-    id,
-    number: 1,
-    type: 'text',
-    name,
-    hint: null,
-    settings: {},
-    dictionary: null,
-    defaultValue: null,
-    defaultRefs: [],
-    reportIndexed: false,
-    isCompany: false,
-    companyValue: null,
-    bindings: {
-      processTypeIds: [],
-      projectTypeIds: [],
-      nodeKindIds: KINDS.map((k) => k.id),
-      registryIds: [],
-      resourceTypeIds: [],
-      employeeCard: false,
-    },
-    sortOrder: 0,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  };
-}
+const TYPES: ProjectType[] = makeTestProjectTypes(TYPE_ID);
 
 vi.mock('../../../../app/shell/use-card-stack.js', () => ({ useOpenCard: () => openCard }));
 
@@ -248,7 +118,7 @@ vi.mock('../../../../shared/dictionaries/queries.js', () => ({
 vi.mock('../../../../shared/custom-fields/queries.js', () => ({
   useCustomFieldDefinitions: () => ({
     // Атрибут «Примечание» привязан к обоим видам папок дерева.
-    data: [nodeDefinition(NOTE_ID, 'Примечание')],
+    data: [makeNodeFieldDefinition(NOTE_ID, 'Примечание')],
   }),
 }));
 
@@ -322,11 +192,37 @@ describe('StructureTab: дерево папок с задачами и филь�
   it('фильтр по атрибуту: совпадение с путём до корня, задачи и «Без папки» скрыты', () => {
     world.loading = false;
     world.structure = treeStructure();
-    // Фильтры тулбара живут под ключом списка «projects.structure» (ширины
-    // колонок — отдельный ключ v2): сеем активный текстовый фильтр по атрибуту.
+    // Фильтры тулбара живут в кэше workspace v2 под составным ключом «projects.structure» + projectId (#1319).
+    const viewId = '91000000-0000-4000-8000-000000000001';
     localStorage.setItem(
-      `nodus-list-filters-v1:${ME_ID}:projects.structure`,
-      JSON.stringify({ filters: { [`cf.${NOTE_ID}`]: 'фасад' }, presets: [] }),
+      filterWorkspaceStorageKey(ME_ID, buildWorkspaceScopeKey('projects.structure', PROJECT_ID)),
+      JSON.stringify({
+        views: [
+          {
+            id: viewId,
+            name: 'Фасад',
+            entity: 'folder',
+            scope: { kind: 'project', projectId: PROJECT_ID },
+            level: 'personal',
+            filter: [],
+            filterTree: {
+              kind: 'group',
+              logic: 'and',
+              items: [{ kind: 'rule', field: `cf.${NOTE_ID}`, op: 'contains', value: 'фасад' }],
+            },
+            includeColumns: false,
+            sort: [],
+            totals: [],
+            columns: [],
+            createdAt: '2026-12-01T00:00:00.000Z',
+            createdBy: ME_ID,
+          },
+        ],
+        effectivePin: { kind: 'view', viewId },
+        effectiveVisibleFields: null,
+        companyDefaultsMeta: { defaultsEpoch: 1, fieldsEpoch: 1 },
+        canManageCompanyDefaults: false,
+      }),
     );
     renderTab();
 

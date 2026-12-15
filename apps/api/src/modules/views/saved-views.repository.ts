@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type {
   CreateSavedViewBody,
+  FilterGroup,
   ListEntity,
   ListViewLevel,
   ListViewScope,
@@ -8,22 +9,29 @@ import type {
   UpdateSavedViewBody,
 } from '@nodus/contracts';
 
-import type { Prisma } from '../../generated/prisma/client.js';
+import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
+import type { TransactionClient } from '../../core/database/transaction-runner.js';
 
-/** Настройка вида в строке: рамка + уровень (+ дубль колонками для индексов). */
-type SavedViewRow = Prisma.SavedViewGetPayload<Record<string, never>>;
+/** Настройка фильтра в строке БД: рамка + уровень + ключ поверхности. */
+export type SavedViewRow = Prisma.SavedViewGetPayload<Record<string, never>>;
 
 /**
- * Хранилище сохранённых настроек списков (#435): таблица `saved_views`.
+ * Хранилище сохранённых фильтров списков (#435, #1319): таблица `saved_views`.
  * Права и семантику рамки проверяет сервис — репозиторий только CRUD.
  */
 @Injectable()
 export class SavedViewsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  create(body: CreateSavedViewBody, level: ListViewLevel, actorId: string): Promise<SavedViewRow> {
-    return this.prisma.savedView.create({
+  create(
+    body: CreateSavedViewBody,
+    level: ListViewLevel,
+    actorId: string,
+    tx?: TransactionClient,
+  ): Promise<SavedViewRow> {
+    const viewKey = body.scope.kind === 'journal' ? (body.scope.viewKey ?? null) : null;
+    return (tx ?? this.prisma).savedView.create({
       data: {
         name: body.name,
         entity: body.entity,
@@ -35,26 +43,46 @@ export class SavedViewsRepository {
         projectId: body.scope.kind === 'project' ? body.scope.projectId : null,
         typeId: body.scope.kind === 'type_default' ? body.scope.typeId : null,
         registryId: body.scope.kind === 'registry' ? body.scope.registryId : null,
+        viewKey,
         createdBy: actorId,
       },
     });
   }
 
-  findById(id: string): Promise<SavedViewRow | null> {
-    return this.prisma.savedView.findUnique({ where: { id } });
+  findById(id: string, tx?: TransactionClient): Promise<SavedViewRow | null> {
+    return (tx ?? this.prisma).savedView.findUnique({ where: { id } });
   }
 
-  /** Правка настройки: имя и/или части конфига — поверх ХРАНЯЩЕГОСЯ
-   * конфига (частичная замена разделов, как у секций типов). Рамку и уровень
-   * настроенного вида не меняют: рамка — место хранения (вкладка проекта
-   * остаётся вкладкой проекта), уровень — права. */
+  /**
+   * Блокирует строку `saved_views` в текущей транзакции (`FOR UPDATE` / `FOR SHARE`)
+   * и перечитывает актуальный снимок (защита от TOCTOU и lost update JSONB, §6.5).
+   */
+  async lockById(
+    id: string,
+    tx: TransactionClient,
+    mode: 'update' | 'share' = 'update',
+  ): Promise<SavedViewRow | null> {
+    if (typeof tx.$executeRaw === 'function') {
+      const clause = mode === 'share' ? Prisma.raw('FOR SHARE') : Prisma.raw('FOR UPDATE');
+      await tx.$executeRaw(
+        Prisma.sql`SELECT "id" FROM "saved_views" WHERE "id" = ${id}::uuid ${clause}`,
+      );
+    }
+    return this.findById(id, tx);
+  }
+
+  /** Правка фильтра поверх хранящегося конфига (плюс смена `level` в `journal` для Админа). */
   async update(
     id: string,
     current: SavedViewRow,
     patch: UpdateSavedViewBody,
+    nextLevel?: { level: ListViewLevel; ownerId: string | null },
+    tx?: TransactionClient,
   ): Promise<SavedViewRow> {
     const config: SavedViewConfig = { ...(current.configJson as unknown as SavedViewConfig) };
     if (patch.filter !== undefined) config.filter = patch.filter;
+    if (patch.filterTree !== undefined) config.filterTree = patch.filterTree ?? null;
+    if (patch.includeColumns !== undefined) config.includeColumns = patch.includeColumns;
     if (patch.sort !== undefined) config.sort = patch.sort;
     if (patch.group !== undefined) config.group = patch.group ?? null;
     if (patch.totals !== undefined) config.totals = patch.totals;
@@ -63,17 +91,57 @@ export class SavedViewsRepository {
       configJson: config as unknown as Prisma.InputJsonValue,
     };
     if (patch.name !== undefined) data.name = patch.name;
-    return this.prisma.savedView.update({ where: { id }, data });
+    if (nextLevel) {
+      data.level = nextLevel.level;
+      data.ownerId = nextLevel.ownerId;
+    }
+    return (tx ?? this.prisma).savedView.update({ where: { id }, data });
   }
 
-  remove(id: string): Promise<void> {
-    return this.prisma.savedView.delete({ where: { id } }).then(() => undefined);
+  remove(id: string, tx?: TransactionClient): Promise<void> {
+    return (tx ?? this.prisma).savedView.delete({ where: { id } }).then(() => undefined);
   }
 
-  /** Личные настройки пользователя (рамка журнала: сущность любая). */
+  /** Личные фильтры пользователя (рамка журнала). */
   personalOf(ownerId: string, entity?: ListEntity): Promise<SavedViewRow[]> {
     return this.prisma.savedView.findMany({
       where: { level: 'personal', scopeKind: 'journal', ownerId, ...(entity ? { entity } : {}) },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+  }
+
+  /** Общие корпоративные фильтры (`level = 'company'`, рамка журнала). */
+  companyOf(entity?: ListEntity): Promise<SavedViewRow[]> {
+    return this.prisma.savedView.findMany({
+      where: { level: 'company', scopeKind: 'journal', ...(entity ? { entity } : {}) },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+  }
+
+  /** Фильтры журнала для `workspace` по правилам видимости `viewKey` (#1319 Р2). */
+  journalForWorkspace(
+    ownerId: string,
+    entity: ListEntity,
+    viewKey: string,
+  ): Promise<SavedViewRow[]> {
+    const viewKeyFilter: Prisma.SavedViewWhereInput =
+      entity === 'task'
+        ? { OR: [{ viewKey: null }, { viewKey: 'tasks' }, { viewKey }] }
+        : entity === 'letter'
+          ? { OR: [{ viewKey: null }, { viewKey }] }
+          : { OR: [{ viewKey }, { viewKey: null }] };
+
+    return this.prisma.savedView.findMany({
+      where: {
+        entity,
+        scopeKind: 'journal',
+        AND: [
+          viewKeyFilter,
+          {
+            OR: [{ level: 'company' }, { level: 'personal', ownerId }],
+          },
+        ],
+      },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
   }
@@ -120,12 +188,11 @@ export class SavedViewsRepository {
   }
 }
 
-/** Уровень из рамки и явного level: журнал — только личная, тип — только
- * type_default, проект — личная (умолчание) или общая проектная. Несовместимую
- * комбинацию отвергает сервис (422) до записи. */
+/** Определяет уровень фильтра из рамки и явного `level` (#435, #1319). */
 export function resolveLevel(body: CreateSavedViewBody): ListViewLevel {
   switch (body.scope.kind) {
     case 'journal':
+      return body.level === 'company' ? 'company' : 'personal';
     case 'registry':
       return 'personal';
     case 'type_default':
@@ -138,6 +205,8 @@ export function resolveLevel(body: CreateSavedViewBody): ListViewLevel {
 function configOf(body: Partial<CreateSavedViewBody>): SavedViewConfig {
   return {
     filter: body.filter ?? [],
+    filterTree: body.filterTree ?? null,
+    includeColumns: body.includeColumns ?? false,
     sort: body.sort ?? [],
     group: body.group ?? null,
     totals: body.totals ?? [],
@@ -145,24 +214,32 @@ function configOf(body: Partial<CreateSavedViewBody>): SavedViewConfig {
   };
 }
 
-/** Форма configJson строки (разделы настройки вида). */
+/** Форма `configJson` строки (разделы настройки фильтра). */
 interface SavedViewConfig {
   filter: CreateSavedViewBody['filter'];
+  filterTree?: FilterGroup | null;
+  includeColumns?: boolean;
   sort: CreateSavedViewBody['sort'];
   group: CreateSavedViewBody['group'] | null;
   totals: CreateSavedViewBody['totals'];
   columns: CreateSavedViewBody['columns'];
 }
 
-/** Строка → DTO контракта. */
+/** Строка БД → DTO контракта (мигрируемые старые строки с колонками получают `includeColumns: true`). */
 export function savedViewDto(row: SavedViewRow): SavedView {
   const config = row.configJson as {
     filter?: SavedView['filter'];
+    filterTree?: FilterGroup | null;
+    includeColumns?: boolean;
     sort?: SavedView['sort'];
     group?: SavedView['group'] | null;
     totals?: SavedView['totals'];
     columns?: SavedView['columns'];
   };
+  const columns = config.columns ?? [];
+  const includeColumns =
+    config.includeColumns !== undefined ? config.includeColumns : columns.length > 0;
+
   return {
     id: row.id,
     name: row.name,
@@ -170,10 +247,12 @@ export function savedViewDto(row: SavedViewRow): SavedView {
     scope: row.scopeJson as ListViewScope,
     level: row.level as ListViewLevel,
     filter: config.filter ?? [],
+    ...(config.filterTree ? { filterTree: config.filterTree } : {}),
+    includeColumns,
     sort: config.sort ?? [],
     group: config.group ?? undefined,
     totals: config.totals ?? [],
-    columns: config.columns ?? [],
+    columns,
     createdAt: row.createdAt.toISOString(),
     createdBy: row.createdBy,
   };

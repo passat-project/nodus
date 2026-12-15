@@ -69,6 +69,29 @@ export class OrgStructureProvider implements OrgStructureReader {
     return getOrLoadOrgRoleCache(this.prisma, `org:dept:${userId}`, load);
   }
 
+  /** Управленческие подразделения пачки сотрудников одним запросом (#1319):
+   *  эквивалентно `departmentOf` без N+1 (исключает юридические и архивные отделы). */
+  async departmentsOf(
+    userIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Map<string, string | null>> {
+    const uniqueIds = [...new Set(userIds)];
+    if (uniqueIds.length === 0) return new Map();
+    const rows = await this.db(tx).user.findMany({
+      where: { id: { in: uniqueIds } },
+      select: {
+        id: true,
+        department: { select: { id: true, kind: true, isActive: true } },
+      },
+    });
+    const result = new Map<string, string | null>(uniqueIds.map((id) => [id, null]));
+    for (const row of rows) {
+      const dept = row.department;
+      result.set(row.id, dept && dept.isActive && dept.kind === 'management' ? dept.id : null);
+    }
+    return result;
+  }
+
   /** Цепочка активных управленческих подразделений от отдела сотрудника вверх
    *  (#1208): правило доступа БЗ на родительский отдел действует на подотделы. */
   async departmentAncestorIds(userId: string, tx?: TransactionClient): Promise<string[]> {

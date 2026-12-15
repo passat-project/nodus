@@ -1,5 +1,5 @@
 import { keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query';
-import type { TaskListMode, TaskStageWithCount } from '@nodus/contracts';
+import type { FilterGroup, TaskListMode, TaskStageWithCount } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
 
@@ -11,6 +11,10 @@ export interface TaskStagesFilter {
   projectId?: string;
   scope?: 'mine' | 'all';
   recentClosedDays?: number;
+  /** Универсальное дерево условий (#1319) — паритет счётчиков колонок канбана. */
+  filterTree?: FilterGroup | null;
+  /** Идентификатор сохранённого фильтра (`viewId`, #1319). */
+  viewId?: string;
 }
 
 /** Каталог стадий со счётчиками колонок (шапки канбанов, сводка страницы
@@ -33,6 +37,8 @@ function stagesUrl(filter: TaskStagesFilter): string {
   if (filter.projectId) params.set('projectId', filter.projectId);
   if (filter.scope) params.set('scope', filter.scope);
   if (filter.recentClosedDays) params.set('recentClosedDays', String(filter.recentClosedDays));
+  if (filter.filterTree) params.set('filterTree', JSON.stringify(filter.filterTree));
+  if (filter.viewId) params.set('viewId', filter.viewId);
   const qs = params.toString();
   return qs ? `/tasks/stages?${qs}` : '/tasks/stages';
 }

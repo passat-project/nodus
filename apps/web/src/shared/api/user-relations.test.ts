@@ -24,6 +24,24 @@ describe('адреса вкладок карточки сотрудника (#86
     // Пустой запрос не добавляет параметр (канонический URL без поиска).
     expect(assigneeTasksUrl(id, '  ')).not.toContain('search=');
   });
+
+  it('проекты: пробрасывает filterTree, viewId и archived (#1319)', () => {
+    const id = '00000000-0000-4000-8000-000000000001';
+    const tree = {
+      kind: 'group' as const,
+      logic: 'and' as const,
+      items: [{ kind: 'rule' as const, field: 'name', op: 'contains' as const, value: 'Объект' }],
+    };
+    const url = memberProjectsUrl(
+      id,
+      '',
+      { filter: [], sort: [], totals: [], filterTree: tree, viewId: 'v-1' },
+      'all',
+    );
+    expect(url).toContain('archived=all');
+    expect(url).toContain('viewId=v-1');
+    expect(url).toContain(`filterTree=${encodeURIComponent(JSON.stringify(tree))}`);
+  });
 });
 
 describe('ключи вкладок карточки сотрудника (#956, #1036)', () => {

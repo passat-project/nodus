@@ -67,16 +67,49 @@ const absence = (patch: Partial<Absence> = {}): Absence =>
 
 const scope: AbsenceManageScope = { all: true, subordinateIds: [] };
 
-vi.mock('../../../shared/views/use-list-toolbar.js', () => ({
-  useListToolbar: () => ({
+vi.mock('../../../shared/views/use-filter-workspace.js', () => ({
+  useFilterWorkspace: () => ({
     query: '',
     setQuery: vi.fn(),
     filters: {},
     setFilter: vi.fn(),
-    clearFilters: vi.fn(),
-    activeCount: 0,
-    pinned: [],
+    setFilters: vi.fn(),
+    resetAll: vi.fn(),
+    presets: [],
+    pinnedId: undefined,
+    savePreset: vi.fn(),
+    deletePreset: vi.fn(),
     togglePin: vi.fn(),
+    viewKey: 'absences.timeline',
+    entity: 'absence',
+    views: [],
+    effectivePin: null,
+    activeViewId: null,
+    activeBuiltinId: null,
+    advancedTree: null,
+    hasComplexTree: false,
+    serverFilter: {
+      filterTree: null,
+      fullTree: null,
+      viewId: undefined,
+      closedSliceDays: null,
+      exceedsUrlLimit: false,
+    },
+    visibleFieldIds: [],
+    addVisibleField: vi.fn(),
+    hideVisibleField: vi.fn(),
+    setVisibleFields: vi.fn(),
+    applySavedView: vi.fn(),
+    applyBuiltin: vi.fn(),
+    applyAdvancedTree: vi.fn(),
+    togglePinRef: vi.fn(),
+    saveFilter: vi.fn(),
+    updateFilter: vi.fn(),
+    deleteFilter: vi.fn(),
+    applyDefaultsForAll: vi.fn(),
+    canManageCompanyDefaults: false,
+    advancedEnabled: true,
+    isLoadingWorkspace: false,
   }),
 }));
 vi.mock('../../../shared/api/departments-list.js', () => ({

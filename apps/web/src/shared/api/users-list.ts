@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { PAGINATION_MAX_LIMIT } from '@nodus/contracts';
-import type { Paginated, UserListItem } from '@nodus/contracts';
+import type { FilterGroup, Paginated, UserListItem } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
 
@@ -14,12 +14,20 @@ export const usersListKey = ['directory', 'users'] as const;
  *  поэтому кэши поверхностей раздельны (один q ≠ один ответ). */
 export type UsersSearchScope = 'search' | 'add-members' | 'mention-autocomplete';
 
+/** Параметры серверной фильтрации списка сотрудников (`GET /directory/users`, #1319). */
+export interface UsersListFilterParams {
+  search?: string;
+  filterTree?: FilterGroup | null;
+  viewId?: string;
+}
+
 /** Фабрика ключей справочника людей (канон patterns.md: ключи только через
  *  factory). Все ключи — под базовым usersListKey: инвалидация справочника
  *  префиксом задевает и полный список, и поиски поверхностей. */
 export const usersKeys = {
   all: usersListKey,
   search: (scope: UsersSearchScope, q: string) => [...usersListKey, scope, q] as const,
+  filtered: (params: UsersListFilterParams) => [...usersListKey, 'filtered', params] as const,
 };
 
 /** Предохранитель цикла добора: 50 страниц × 100 = 5000 человек — на порядок
@@ -28,12 +36,17 @@ const USERS_MAX_PAGES = 50;
 
 /** Весь справочник постранично (limit=100, цикл по nextCursor): потребители
  *  читают `items` как полный список, nextCursor результата — всегда null. */
-export async function fetchAllUsers(): Promise<Paginated<UserListItem>> {
+export async function fetchAllUsers(
+  filter?: UsersListFilterParams,
+): Promise<Paginated<UserListItem>> {
   const items: UserListItem[] = [];
   let cursor: string | null = null;
   for (let page = 0; page < USERS_MAX_PAGES; page += 1) {
     const params = new URLSearchParams({ limit: String(PAGINATION_MAX_LIMIT) });
     if (cursor) params.set('cursor', cursor);
+    if (filter?.search) params.set('search', filter.search);
+    if (filter?.filterTree) params.set('filterTree', JSON.stringify(filter.filterTree));
+    if (filter?.viewId) params.set('viewId', filter.viewId);
     const result: Paginated<UserListItem> = await api<Paginated<UserListItem>>(
       `/directory/users?${params}`,
     );
@@ -67,10 +80,24 @@ export function useUsersSearch(search: string, options: { enabled?: boolean } = 
 export function useUsersList(options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: usersListKey,
-    queryFn: fetchAllUsers,
+    queryFn: () => fetchAllUsers(),
     enabled: options.enabled ?? true,
     // Малый справочник (~170 чел.) редко меняется; мутации/WS инвалидируют явно (#1431).
     staleTime: 5 * 60_000,
+  });
+}
+
+/** Список сотрудников с серверной фильтрацией (`filterTree` / `viewId`, #1319). */
+export function useFilteredUsersList(
+  filter: UsersListFilterParams,
+  options: { enabled?: boolean } = {},
+) {
+  return useQuery({
+    queryKey: usersKeys.filtered(filter),
+    queryFn: () => fetchAllUsers(filter),
+    enabled: options.enabled ?? true,
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
   });
 }
 

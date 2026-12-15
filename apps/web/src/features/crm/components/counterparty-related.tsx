@@ -12,7 +12,7 @@ import { DataTable } from '../../../shared/views/data-table.js';
 import {
   letterBuiltinPresets,
   useLetterFilterDefs,
-} from '../../../shared/views/letter-filter-fields.js';
+} from '../../../shared/views/use-letter-filter-defs.js';
 import { useLetterTableFields } from '../../../shared/views/letter-table-fields.js';
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
 import type { ActiveListFilter } from '../../../shared/views/list-filters.js';
@@ -52,7 +52,7 @@ export function CounterpartyLettersTab({
   );
   const serverRows = useMemo(() => letterRows(query.data), [query.data]);
   const fields = useLetterTableFields({ counterpartyVisible: false });
-  const defs = useLetterFilterDefs(serverRows, { counterpartyVisible: false });
+  const defs = useLetterFilterDefs({ counterpartyVisible: false });
   const filter = useMemo<ActiveListFilter<LetterListItem>>(
     () => ({ defs, state: toolbar.filters, query: '' }),
     [defs, toolbar.filters],

@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { filterTreeQueryParam } from '../lists/filter-query.schemas.js';
+
 import { emailInputSchema } from '../auth/auth.schemas.js';
 import { cursorQuerySchema } from '../pagination/paginated.schema.js';
 
@@ -108,6 +110,9 @@ export const listCounterpartiesQuerySchema = cursorQuerySchema.extend({
   /** Подстрока краткого/полного названия или УНП (без учёта регистра). */
   search: z.string().trim().min(1).max(128).optional(),
   includeArchived: z.stringbool().default(false),
+  /** Универсальное дерево условий фильтрации и/или сохранённый фильтр (#1319). */
+  filterTree: filterTreeQueryParam.optional(),
+  viewId: z.uuid().optional(),
 });
 
 export type ListCounterpartiesQuery = z.infer<typeof listCounterpartiesQuerySchema>;

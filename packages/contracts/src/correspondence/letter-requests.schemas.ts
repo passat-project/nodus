@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { customFieldValuesPatchSchema } from '../custom-fields/custom-field-values.js';
 import { userRefSchema } from '../directory/user-ref.schema.js';
+import { filterTreeQueryParam } from '../lists/filter-query.schemas.js';
 import {
   LIST_VIEW_LIMITS,
   jsonQueryParam,
@@ -58,6 +59,8 @@ export const listLettersQuerySchema = cursorQuerySchema.extend({
     .optional(),
   /** Расширение списка #435 (как у задач): JSON в query-параметрах. */
   filter: jsonQueryParam(listFilterSchema).optional(),
+  filterTree: filterTreeQueryParam.optional(),
+  viewId: z.uuid().optional(),
   sort: jsonQueryParam(z.array(listSortSchema).max(LIST_VIEW_LIMITS.sort)).optional(),
   group: jsonQueryParam(listGroupSchema).optional(),
   totals: jsonQueryParam(z.array(listTotalSchema).max(LIST_VIEW_LIMITS.totals)).optional(),

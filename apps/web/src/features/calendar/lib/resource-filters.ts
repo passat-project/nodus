@@ -1,5 +1,13 @@
-import { ui, type Resource, type ResourceBooking, type ResourceType } from '@nodus/contracts';
+import {
+  ui,
+  type FilterGroup,
+  type FilterRule,
+  type Resource,
+  type ResourceBooking,
+  type ResourceType,
+} from '@nodus/contracts';
 
+import { coerceBooleanFilterTree } from '../../../shared/views/coerce-boolean-filter-tree.js';
 import type {
   FilterFieldDef,
   FilterOption,
@@ -8,8 +16,51 @@ import type {
 import type { FilterPreset } from '../../../shared/views/use-list-toolbar.js';
 import type { ResourcePreset } from './calendar-view-state.js';
 
-/** Идентификатор списка ресурсов для хранения пресетов в `useListToolbar`. */
+/** Идентификатор списка ресурсов для хранения пресетов в `useFilterWorkspace`. */
 export const RESOURCE_LIST = 'calendar.resources';
+
+/** Базовые видимые поля быстрого поповера «Календарь → Ресурсы» (#1319). */
+export const RESOURCE_DEFAULT_VISIBLE_FIELDS: readonly string[] = [
+  'typeId',
+  'scope',
+  'status',
+  'ownerUserId',
+  'holderUserId',
+];
+
+/** Служебный ключ пресета `scope` передаётся отдельным query-параметром, не через `filterTree`. */
+export const RESOURCE_EXCLUDE_FROM_SERVER_TREE: ReadonlySet<string> = new Set(['scope']);
+
+/** Булевые поля `BOOKING_FILTER_EVAL_SPEC` (для приведения `'true'`/`'false'` → boolean). */
+export const RESOURCE_BOOLEAN_FIELDS: ReadonlySet<string> = new Set([
+  'openEnded',
+  'linkedToMeeting',
+]);
+
+/** Преобразует `status = 'open_ended'` в `openEnded = true` и приводит булевые значения для сервера. */
+export function normalizeResourceFilterTree(
+  tree: FilterGroup | null | undefined,
+): FilterGroup | null {
+  const coerced = coerceBooleanFilterTree(tree, RESOURCE_BOOLEAN_FIELDS);
+  if (!coerced) return null;
+  const mapRule = (rule: FilterRule): FilterRule => {
+    if (rule.field === 'status' && rule.value === 'open_ended') {
+      return {
+        kind: 'rule',
+        field: 'openEnded',
+        op: rule.op === 'ne' ? 'ne' : 'eq',
+        value: true,
+      };
+    }
+    return rule;
+  };
+  return {
+    ...coerced,
+    items: coerced.items.map((item) =>
+      item.kind === 'rule' ? mapRule(item) : { ...item, items: item.items.map(mapRule) },
+    ),
+  };
+}
 
 /** Допустимые значения фильтра статуса брони в «Календарь → Ресурсы». */
 export type ResourceBookingStatusFilter = 'confirmed' | 'pending' | 'open_ended';
@@ -86,6 +137,7 @@ export function resourceFilters(input: {
       id: 'scope',
       label: t.filterScope,
       type: 'select',
+      simpleOnly: true,
       options: scopeOptions,
       match: () => true,
     },
@@ -164,6 +216,7 @@ export function filterResourcesAndBookings(input: {
   typeId: string | null;
   status: ResourceBookingStatusFilter | null;
   ownerUserId: string | null;
+  hideEmptyResources?: boolean;
 }): {
   resources: Resource[];
   bookings: ResourceBooking[];
@@ -184,8 +237,8 @@ export function filterResourcesAndBookings(input: {
     (b) => allowedResourceIds.has(b.resourceId) && bookingMatchesStatus(b, input.status),
   );
 
-  // 3. При фильтре статуса оставляем ресурсы, у которых есть хотя бы одна подходящая бронь.
-  if (input.status) {
+  // 3. При фильтре статуса или серверном фильтре броней оставляем ресурсы с подходящими бронями.
+  if (input.status || input.hideEmptyResources) {
     const withBookingIds = new Set(bookings.map((b) => b.resourceId));
     resources = resources.filter((r) => withBookingIds.has(r.id));
   }

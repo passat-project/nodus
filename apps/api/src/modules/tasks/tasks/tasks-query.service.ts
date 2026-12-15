@@ -5,24 +5,20 @@ import type {
   ListTasksQuery,
   Paginated,
   TaskBranch,
-  TaskChainNode,
   TaskDetail,
   TaskListItem,
   TaskStagesQuery,
   TaskStageWithCount,
   ProjectRef,
 } from '@nodus/contracts';
-import {
-  customFieldIdOfKey,
-  isLockableKey,
-  normalizeTypeConfig,
-  requiredCreateKeys,
-} from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
+import {
+  FILTER_ACTOR_RESOLVER,
+  type FilterActorResolver,
+} from '../../../core/ports/filter-actor-resolver.port.js';
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
-import { actorRoles, taskAccess } from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { ViewerResolver, visibleTasksWhere, type Viewer } from '../access/task-visibility.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
@@ -36,15 +32,15 @@ import {
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
-import { selfChainNode, TaskDtoMapper } from './task-dto.mapper.js';
+import { TaskDtoMapper } from './task-dto.mapper.js';
 import { buildTaskBranch } from './task-branch.js';
 import { withFormulaState } from './task-formula-state.js';
+import { assembleTaskDetail, buildTaskStagesSqlWhere } from './task-query-detail.helper.js';
 import { stagesCatalog } from './task-stages-catalog.js';
 import { taskModeWhere, taskStagesWhere } from './task-mode-where.js';
 import { TasksQueryRepository, type TaskOrder } from './tasks-query.repository.js';
+import { TasksExtRepository } from './tasks-ext.repository.js';
 import { TasksRepository } from './tasks.repository.js';
-import { detailFieldLocks, detailLockKeys, detailLockUserIds } from './task-field-locks.dto.js';
-import { resolveTaskDefaultTabs } from './task-default-tabs.helper.js';
 import { CHAT_MESSAGE_ACCESS, type ChatMessageAccess } from '../../chat/message-access.port.js';
 import {
   REGISTRY_READER,
@@ -90,6 +86,8 @@ export class TasksQueryService {
     @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
     @Optional() @Inject(NODE_REF_READER) private readonly nodeRefs?: NodeRefReader,
     @Optional() private readonly projectRights?: TaskProjectRights,
+    @Optional() private readonly extRepo?: TasksExtRepository,
+    @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
   ) {}
 
   viewer(user: Pick<AuthUser, 'id' | 'permissions'>): Promise<Viewer> {
@@ -120,15 +118,12 @@ export class TasksQueryService {
     return row;
   }
 
-  /** id поддерева задачи (сам корень + живые потомки) — прокси репозитория
-   *  для модулей-потребителей (#632 move-preview). */
+  /** id поддерева задачи (сам корень + живые потомки) — прокси репозитория. */
   subtreeIds(id: string): Promise<string[]> {
     return this.reads.subtreeIds(id);
   }
 
-  /** Видимые пользователю id из набора — ОДНИМ запросом (как ветка), а не
-   *  N вызовами `visibleRow`: move-preview поддерева не должен стоить
-   *  сотни запросов (#632, Р7). */
+  /** Видимые пользователю id из набора — ОДНИМ запросом (#632, Р7). */
   async visibleIdsAmong(
     user: Pick<AuthUser, 'id' | 'permissions'>,
     ids: readonly string[],
@@ -175,9 +170,6 @@ export class TasksQueryService {
 
   private order(q: ListTasksQuery): TaskOrder {
     if (q.stageId || (q.stageIds && q.stageIds.length > 0)) {
-      // Канбан раздела «Задачи» (с параметром `mode`) сортирует колонки по
-      // последней активности (`updatedAt DESC`), чтобы свежие правки и сообщения
-      // всегда поднимались наверх; проектная доска сохраняет ручной `stageOrder`.
       if (q.mode !== undefined) {
         return {
           kind: 'activity',
@@ -189,154 +181,53 @@ export class TasksQueryService {
     return { kind: 'number', after: q.cursor ? decodeCursor(q.cursor, numberCursor) : undefined };
   }
 
+  /** Карточка задачи со всеми блоками, цепочкой, замками и раундом сбора. */
   async detail(user: AuthUser, id: string): Promise<TaskDetail> {
     const row = await this.visibleRow(user, id);
-    // Чтение карточки ничего не пишет и не блокирует задачу (Б1 аудита):
-    // раунд сбора стартует только из мутаций — вход в статус, публикация,
-    // смена состава источника.
     const viewer = await this.viewer(user);
-    const [full, children, result] = await Promise.all([
-      this.reads.findDetail(id),
-      this.reads.listSubtasks(id, visibleTasksWhere(viewer, 'all'), SUBTASKS_LIMIT, user.id),
-      this.results.findCurrent(id),
-    ]);
-    const observerIds = row.participants.filter((p) => p.role === 'observer').map((p) => p.userId);
-    // Состав карточки по типу (#432, Р7): сервер собирает его сам, поэтому
-    // он работает и для типа, невидимого зрителю (имя типа не раскрывается).
-    const type = await this.catalog.typeById(row.typeId);
-    // Замки записи (#496, Р10): только ключи ТЕКУЩЕГО типа — атрибут могли
-    // снять с типа, и его замок в карточке уже мёртв (не показывается).
-    const boundFieldIds = new Set(
-      (
-        await this.customFields.definitions({
-          target: { kind: 'process_type', id: row.typeId },
-        })
-      ).map((definition) => definition.id),
-    );
-    // Право пути — часть `canEdit` замка (Р10): учитываем права руководства проекта (#1416).
-    const baseRoles = actorRoles(row, user.id);
-    const roles = this.projectRights
-      ? await this.projectRights.supplement(baseRoles, user.id, row.projectId)
-      : baseRoles;
-    const access = taskAccess(roles, user.permissions);
-    const lockKeys = detailLockKeys(row.fieldLocks, boundFieldIds);
-    const refs = await this.mapper.refs([
-      ...this.mapper.userIdsOf([row, ...children]),
-      ...observerIds,
-      ...(result ? [result.authorId] : []),
-      ...detailLockUserIds(row.fieldLocks, lockKeys),
-    ]);
-    const catalog = await this.mapper.catalogOf([row, ...children]);
-    const projectRefs = await this.projectsRefsFor(user, [row, ...children]);
-    const cardConfig = normalizeTypeConfig(type?.config);
-    const visibleProjectId = row.projectId && projectRefs.has(row.projectId) ? row.projectId : null;
-    const defaultTabs = await resolveTaskDefaultTabs(
-      cardConfig.defaultTabs,
-      { id: row.id, projectId: visibleProjectId, nodeId: visibleProjectId ? row.nodeId : null },
-      user,
-      visibleTasksWhere(viewer, 'all'),
-      { relations: this.relations, registries: this.registries, savedViews: this.savedViews },
-    );
-    const layout = {
-      hiddenBlocks: cardConfig.card.hiddenBlocks,
-      roleLabels: cardConfig.card.roleLabels,
-      requiredKeys: type ? requiredCreateKeys(type.creationForm) : [],
-      defaultTabs,
-    };
-    const origin = [
-      // Узлы чата строятся только при чтении (по правам смотрящего, security-гейт #37).
-      ...((full.origin as TaskChainNode[] | null) ?? []).filter((n) => n.kind !== 'chat_message'),
-      ...(full.source === 'chat_message' && full.sourceId
-        ? [await this.messageNode(full.sourceId, user.id)]
-        : []),
-    ];
-    const [withFormulasParent, ...withFormulasChildren] = await withFormulaState(
-      this.formulas,
-      [row, ...children].map((item) => this.mapper.toListItem(item, refs, catalog, projectRefs)),
-      { registry: this.customFields, actor: user },
-    );
-    const stageReadOnlyKeys = (catalog.stages.get(row.stageId)?.readOnlyFields ?? []).filter(
-      (k) => {
-        const cfId = customFieldIdOfKey(k);
-        return isLockableKey(k) && (cfId === null || boundFieldIds.has(cfId));
-      },
-    );
-    const visibleNodeId = visibleProjectId ? row.nodeId : null;
-    const nodeRefInfo =
-      visibleNodeId && this.nodeRefs ? (await this.nodeRefs.refs([visibleNodeId]))[0] : undefined;
-    return {
-      ...withFormulasParent!,
-      // Свой маршрут задачи (по нему работают кнопки): тип может быть в
-      // архиве — его задачи обязаны открываться (код-ревью #378).
-      workflowId: full.workflowId,
-      description: full.description,
-      observers: observerIds.map((uid) => this.mapper.ref(refs, uid)),
-      checklist: full.checklist.map((c) => ({ id: c.id, text: c.text, done: c.done })),
-      subtasks: withFormulasChildren,
-      chain: [
-        ...origin,
-        selfChainNode({
-          ...row,
-          stageName: catalog.stages.get(row.stageId)?.name ?? row.stageId,
-        }),
-      ],
-      plannedMinutes: full.plannedMinutes,
-      acceptRequired: full.acceptRequired,
-      result: result
-        ? {
-            id: result.id,
-            text: result.text,
-            messageIds: result.messageIds as string[],
-            attachmentIds: result.attachmentIds as string[],
-            author: this.mapper.ref(refs, result.authorId),
-            createdAt: result.createdAt.toISOString(),
-          }
-        : null,
-      completedAt: full.completedAt?.toISOString() ?? null,
-      customFieldRefs: withFormulasParent?.customFieldRefs ?? [],
-      layout,
-      // Замки записи (#496, Р10): кто и почему закрепил, `canEdit` по правилу замка.
-      fieldLocks: detailFieldLocks(
-        row.fieldLocks,
-        lockKeys,
-        user,
-        row.creatorId,
-        access.canEdit,
-        (uid) => this.mapper.ref(refs, uid),
-      ),
-      ...(stageReadOnlyKeys.length > 0 ? { stageReadOnlyKeys } : {}),
-      nodeRef: visibleNodeId && nodeRefInfo ? { id: nodeRefInfo.id, name: nodeRefInfo.name } : null,
-      access,
-      press: await this.press.viewForRecord('task', full.id, full.stageId, user.id, access.canEdit),
-      createdAt: full.createdAt.toISOString(),
-    };
+    return assembleTaskDetail(user, viewer, row, SUBTASKS_LIMIT, {
+      reads: this.reads,
+      results: this.results,
+      mapper: this.mapper,
+      catalog: this.catalog,
+      messages: this.messages,
+      customFields: this.customFields,
+      formulas: this.formulas,
+      press: this.press,
+      relations: this.relations,
+      registries: this.registries,
+      savedViews: this.savedViews,
+      nodeRefs: this.nodeRefs,
+      projectRights: this.projectRights,
+      projectsRefsFor: (u, rows) => this.projectsRefsFor(u, rows),
+    });
   }
 
-  /** Узел «сообщение чата» цепочки — по правам смотрящего (security-гейт #37). */
-  private async messageNode(messageId: string, viewerId: string): Promise<TaskChainNode> {
-    const snap = await this.messages.snapshot(messageId, viewerId);
-    if (!snap) return { kind: 'chat_message', ref: 'Чат', label: 'Сообщение чата' };
-    return {
-      kind: 'chat_message',
-      ref: snap.conversationTitle ?? 'Чат',
-      label: snap.excerpt || 'Сообщение чата',
-      entityId: snap.conversationId,
-    };
-  }
-
-  /** Ветка от корневого предка; невидимые узлы маскируются: только номер,
-   *  без названия и стадии (#343 — ход чужих задач не раскрывается). */
+  /** Ветка от корневого предка; невидимые узлы маскируются (#343). */
   async branch(user: AuthUser, id: string): Promise<TaskBranch> {
     await this.visibleRow(user, id);
     const viewer = await this.viewer(user);
     return buildTaskBranch(id, viewer, this.reads, this.catalog);
   }
 
-  /** Каталог стадий со счётчиками (#378, #438, #1511): поддерживает режим экрана
-   *  (`my_actions`/`all_mine`/`all`/`my_overdue`), уточнение роли, проект, тип и срез «Итог». */
+  /** Каталог стадий со счётчиками (#378, #438, #1511, #1319). */
   async stages(user: AuthUser, q: TaskStagesQuery): Promise<TaskStageWithCount[]> {
     const viewer = await this.viewer(user);
     const now = new Date();
+    if ((q.filterTree || q.viewId) && this.extRepo) {
+      const sqlWhere = await buildTaskStagesSqlWhere(user, viewer, q, now, {
+        customFields: this.customFields,
+        catalog: this.catalog,
+        savedViews: this.savedViews,
+        actorResolver: this.actorResolver,
+      });
+      return stagesCatalog(
+        this.catalog,
+        () => this.extRepo!.stageCountsSql(sqlWhere, now),
+        q.typeId,
+        user.id,
+      );
+    }
     const where = taskStagesWhere(viewer, user.id, q, now);
     return stagesCatalog(this.catalog, () => this.reads.stageCounts(where, now), q.typeId, user.id);
   }

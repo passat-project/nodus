@@ -3,9 +3,10 @@ import { useNavigate } from '@tanstack/react-router';
 
 import { useCalendarCounters } from '../../../shared/api/calendar-counters.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { useResources, useResourceTypes } from '../../../shared/calendar/calendar-queries.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
-import { useListToolbar } from '../../../shared/views/use-list-toolbar.js';
+import { useFilterWorkspace } from '../../../shared/views/use-filter-workspace.js';
 import { useResourceWindow } from '../api/use-resource-window.js';
 import { buildResourceTimelineGroups, isoToMinskParts } from '../lib/booking-timeline.js';
 import {
@@ -14,15 +15,19 @@ import {
   type ResourcesViewState,
 } from '../lib/calendar-view-state.js';
 import {
+  RESOURCE_DEFAULT_VISIBLE_FIELDS,
+  RESOURCE_EXCLUDE_FROM_SERVER_TREE,
   RESOURCE_LIST,
   filterResourcesAndBookings,
+  normalizeResourceFilterTree,
   parseResourceFilterState,
   resourcePresets,
 } from '../lib/resource-filters.js';
+import { useResourceFilterDefs } from '../lib/use-resource-filter-defs.js';
 
 /**
- * Состояние экрана «Календарь → Ресурсы» (#470, #1495):
- * синхронизирует URL (`date`, `scale`), `useListToolbar('calendar.resources')`,
+ * Состояние экрана «Календарь → Ресурсы» (#470, #1495, #1319):
+ * синхронизирует URL (`date`, `scale`), `useFilterWorkspace('calendar.resources')`,
  * загрузку окна `useResourceWindow`, локальный поиск/фильтры и группы Ганта.
  */
 export function useResourcesSchedule(search: Record<string, unknown>) {
@@ -36,10 +41,31 @@ export function useResourcesSchedule(search: Record<string, unknown>) {
     () => parseResourcesView(search, today, defaultScale),
     [search, today, defaultScale],
   );
+  const typesQuery = useResourceTypes();
+  const resourcesQuery = useResources();
+  const catalogTypes = useMemo(() => typesQuery.data ?? [], [typesQuery.data]);
+  const catalogResources = useMemo(() => resourcesQuery.data ?? [], [resourcesQuery.data]);
+  const showDriverPreset = catalogResources.some((r) => r.ownerUserId === me?.id);
+  const filterDefs = useResourceFilterDefs({
+    types: catalogTypes,
+    resources: catalogResources,
+    showDriverPreset,
+  });
   // Передаём полный список встроенных пресетов (включая «Мои поездки»), чтобы закрепление скрепкой
   // применялось при повторном входе; отображение списка в панели фильтруется через `visiblePresets`.
   const initialPresets = useMemo(() => resourcePresets(true), []);
-  const toolbar = useListToolbar(RESOURCE_LIST, initialPresets);
+  const toolbar = useFilterWorkspace({
+    viewKey: RESOURCE_LIST,
+    entity: 'resource_booking',
+    defs: filterDefs,
+    builtinPresets: initialPresets,
+    defaultVisibleFields: RESOURCE_DEFAULT_VISIBLE_FIELDS,
+    excludeFromServerTree: RESOURCE_EXCLUDE_FROM_SERVER_TREE,
+  });
+  const serverFilterTree = useMemo(
+    () => normalizeResourceFilterTree(toolbar.serverFilter.filterTree),
+    [toolbar.serverFilter.filterTree],
+  );
   const filterState = useMemo(() => parseResourceFilterState(toolbar.filters), [toolbar.filters]);
   const debouncedQuery = useDebouncedValue(toolbar.query.trim(), 230, { immediateWhenEmpty: true });
 
@@ -89,7 +115,10 @@ export function useResourcesSchedule(search: Record<string, unknown>) {
     [navigate, today, target, defaultScale],
   );
 
-  const schedule = useResourceWindow(target, me?.id);
+  const schedule = useResourceWindow(target, me?.id, {
+    filterTree: serverFilterTree,
+    viewId: toolbar.serverFilter.viewId,
+  });
   const { view, timeline, types, resources, bookings } = schedule;
 
   // При выборе конкретного типа ресурса в фильтре переключаем масштаб на `defaultScale` типа (если не list).
@@ -110,11 +139,11 @@ export function useResourcesSchedule(search: Record<string, unknown>) {
 
   const canManageAny = types.some((item) => item.viewer.canManageResources);
   const canBookAny = types.some((item) => item.viewer.canBook);
-  const showDriverPreset = resources.some((r) => r.ownerUserId === me?.id);
   const visiblePresets = useMemo(() => resourcePresets(showDriverPreset), [showDriverPreset]);
   const { data: counters } = useCalendarCounters();
   const canReviewRequests = counters?.canReviewRequests === true;
 
+  const hasBookingServerFilter = Boolean(serverFilterTree) || Boolean(toolbar.serverFilter.viewId);
   const filtered = useMemo(
     () =>
       filterResourcesAndBookings({
@@ -125,6 +154,7 @@ export function useResourcesSchedule(search: Record<string, unknown>) {
         typeId: view.typeId,
         status: filterState.status,
         ownerUserId: filterState.ownerUserId,
+        hideEmptyResources: hasBookingServerFilter && !view.typeId && !filterState.ownerUserId,
       }),
     [
       types,
@@ -134,6 +164,7 @@ export function useResourcesSchedule(search: Record<string, unknown>) {
       view.typeId,
       filterState.status,
       filterState.ownerUserId,
+      hasBookingServerFilter,
     ],
   );
   const isFiltered =
@@ -141,7 +172,8 @@ export function useResourcesSchedule(search: Record<string, unknown>) {
     view.typeId !== null ||
     view.preset !== 'all' ||
     filterState.status !== null ||
-    filterState.ownerUserId !== null;
+    filterState.ownerUserId !== null ||
+    hasBookingServerFilter;
 
   const groups = useMemo(
     () =>
@@ -159,6 +191,7 @@ export function useResourcesSchedule(search: Record<string, unknown>) {
   return {
     today,
     toolbar,
+    filterDefs,
     visiblePresets,
     schedule,
     setView,

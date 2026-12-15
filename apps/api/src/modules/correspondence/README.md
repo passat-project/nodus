@@ -372,15 +372,20 @@ resume). Секреты — только `.env` владельца/песочн�
 #463 — резолюция и поручения, #464 — исходящие и их нумерация,
 #465 — реестры и счётчики, #462 — архивы, #453 — граф связей на холсте.
 
-## Списки с расширением (#435)
+## Списки с расширением (#435, #1319)
 
-`GET /letters` принимает `?filter=&sort=&group=&totals=` (JSON): тот же
-ext-конвейер, что у задач — `LettersExtService`/`LettersExtRepository`,
+`GET /letters` принимает `?filter=&sort=&group=&totals=` и универсальные
+фильтры `?filterTree=&viewId=` (JSON в query-параметрах): тот же
+ext-конвейер, что у задач — `LettersExtService`/`LettersExtRepository`
+(`letterFilterSqlSpec`, `SAVED_VIEW_READER`, `FILTER_ACTOR_RESOLVER`),
 видимость ящика и конфиденциальности — SQL-эквивалент `boxWhere` +
-`confidentialityWhere`. Системное поле `sentAt` писем — дата документа
-корреспондента (`their_date`). Строки выгрузки CSV —
-`ports/letter-list-export-source.provider.ts` (порт views). Сохранённые
-настройки видов — модуль `views`.
+`confidentialityWhere` с учётом `hiddenProjectIds` (секретные проекты).
+Эндпоинт `GET /api/v1/letters/stages` (`LettersController.stages` →
+`LettersQueryService.stages`) возвращает каталог живых стадий процессов
+категории `letter` из `PROCESS_CATALOG_READER` для фильтра списка. Системное
+поле `sentAt` писем — дата документа корреспондента (`their_date`). Строки
+выгрузки CSV — `ports/letter-list-export-source.provider.ts` (порт views,
+также поддерживает `filterTrees`). Сохранённые настройки видов — модуль `views`.
 
 ## Исходящие письма (#464)
 

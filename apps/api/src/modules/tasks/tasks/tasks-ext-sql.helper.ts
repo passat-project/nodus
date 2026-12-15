@@ -1,0 +1,110 @@
+import { statesOfPhase, type ListTasksQuery } from '@nodus/contracts';
+
+import { Prisma } from '../../../generated/prisma/client.js';
+import { escapeLikePattern } from '../../../core/database/like-pattern.js';
+import type { ListSqlContext } from '../../../core/lists/list-ext-sql.js';
+
+/**
+ * «Кто решил/когда» (#435): последнее решение человека по журналу переходов.
+ * LATERAL — один визит на строку страницы.
+ */
+export const DECIDED_JOIN = Prisma.sql`
+  LEFT JOIN LATERAL (
+    SELECT tr.actor_id AS decided_by, tr.created_at AS decided_at
+    FROM transition_records tr
+    WHERE tr.entity_kind = 'task' AND tr.entity_id = t.id AND tr.actor_id IS NOT NULL
+    ORDER BY tr.created_at DESC, tr.id DESC
+    LIMIT 1
+  ) d ON true`;
+
+/**
+ * SQL-контекст задач для билдеров core/lists: системные поля tasks (+ d.* —
+ * колонки решения из DECIDED_JOIN), атрибуты — t.custom_fields.
+ */
+export function taskListSqlContext(defs: ListSqlContext['defs']): ListSqlContext {
+  const ts = (expr: Prisma.Sql) => ({ expr, cast: 'timestamptz' as const });
+  const text = (expr: Prisma.Sql) => ({ expr, cast: 'text' as const });
+  return {
+    entity: 'task',
+    defs,
+    systemExpr: {
+      number: { expr: Prisma.sql`t.number`, cast: 'numeric' },
+      title: text(Prisma.sql`t.title`),
+      stage: text(Prisma.sql`t.stage_id`),
+      deadline: ts(Prisma.sql`t.deadline`),
+      createdAt: ts(Prisma.sql`t.created_at`),
+      assignee: text(Prisma.sql`t.assignee_id`),
+      type: text(Prisma.sql`t.type_id`),
+      project: text(Prisma.sql`t.project_id`),
+      folder: text(Prisma.sql`t.node_id`),
+      decidedBy: text(Prisma.sql`d.decided_by`),
+      decidedAt: ts(Prisma.sql`d.decided_at`),
+    },
+    cfColumn: Prisma.sql`t.custom_fields`,
+    idExpr: Prisma.sql`t.id`,
+    systemPredicates: {
+      typeId: Prisma.sql`t.type_id`,
+      stageId: Prisma.sql`t.stage_id`,
+      systemState: Prisma.sql`t.system_state`,
+    },
+  };
+}
+
+/** Фильтры фида задач поверх видимости — SQL-эквивалент `feedFilters`. */
+export function buildTaskFeedFiltersSql(q: ListTasksQuery, me: string, now: Date): Prisma.Sql[] {
+  const and: Prisma.Sql[] = [];
+  if (q.role === 'assignee') and.push(Prisma.sql`t.assignee_id = ${me}::uuid`);
+  if (q.role === 'creator') and.push(Prisma.sql`t.creator_id = ${me}::uuid`);
+  if (q.role === 'coexecutor' || q.role === 'observer') {
+    and.push(
+      Prisma.sql`EXISTS (
+        SELECT 1 FROM task_participants tp
+        WHERE tp.task_id = t.id AND tp.user_id = ${me}::uuid AND tp.role = ${q.role}::text
+      )`,
+    );
+  }
+  if (q.stageId) and.push(Prisma.sql`t.stage_id = ${q.stageId}::uuid`);
+  if (q.stageIds && q.stageIds.length > 0) {
+    const stageIdsSql = Prisma.join(
+      q.stageIds.map((id) => Prisma.sql`${id}::uuid`),
+      ', ',
+    );
+    and.push(Prisma.sql`t.stage_id IN (${stageIdsSql})`);
+  }
+  if (q.recentClosedDays) {
+    const cutoff = new Date(now.getTime() - q.recentClosedDays * 86_400_000);
+    and.push(Prisma.sql`(t.system_state <> 'closed' OR t.completed_at >= ${cutoff}::timestamptz)`);
+  }
+  if (q.projectId) and.push(Prisma.sql`t.project_id = ${q.projectId}::uuid`);
+  if (q.nodeId) and.push(Prisma.sql`t.node_id = ${q.nodeId}::uuid`);
+  if (q.assigneeId) and.push(Prisma.sql`t.assignee_id = ${q.assigneeId}::uuid`);
+  if (q.parentId) and.push(Prisma.sql`t.parent_id = ${q.parentId}::uuid`);
+  if (q.typeId) and.push(Prisma.sql`t.type_id = ${q.typeId}::uuid`);
+  if (q.overdue) {
+    const open = Prisma.join(
+      statesOfPhase('open').map((state) => Prisma.sql`${state}::text`),
+      ', ',
+    );
+    and.push(Prisma.sql`(t.deadline < ${now}::timestamptz AND t.system_state IN (${open}))`);
+  }
+  if (q.search) {
+    const needle = `%${escapeLikePattern(q.search)}%`;
+    const n = Number(q.search.replace(/^ПП-/i, ''));
+    and.push(
+      Number.isSafeInteger(n) && n > 0
+        ? Prisma.sql`(t.title ILIKE ${needle} OR t.number = ${n}::int)`
+        : Prisma.sql`t.title ILIKE ${needle}`,
+    );
+  }
+  return and;
+}
+
+/** Оборачивает SQL-выражение в скобки с алиасом. */
+export function aliasAs(expr: Prisma.Sql, alias: string): Prisma.Sql {
+  return Prisma.sql`(${expr}) AS ${Prisma.raw(`"${alias}"`)}`;
+}
+
+/** Проверяет, ссылается ли SQL-условие `where` на колонки решения `d.decided_*` из `DECIDED_JOIN`. */
+export function whereNeedsDecided(where: Prisma.Sql): boolean {
+  return where.strings.some((part) => part.includes('d.decided_'));
+}

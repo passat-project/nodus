@@ -1,7 +1,5 @@
 import { Module, forwardRef } from '@nestjs/common';
 
-import { ROLE_MEMBERSHIP_READER } from '../../core/ports/role-membership.port.js';
-import { RoleMembershipProvider } from '../../core/ports/role-membership.provider.js';
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
@@ -46,8 +44,6 @@ import { ViewsPortsModule } from './views-ports.module.js';
   providers: [
     UserProfileProvider,
     { provide: USER_PROFILE_READER, useExisting: UserProfileProvider },
-    RoleMembershipProvider,
-    { provide: ROLE_MEMBERSHIP_READER, useExisting: RoleMembershipProvider },
     ListExportsRepository,
     ViewsExportQueue,
     ViewsExportWorker,

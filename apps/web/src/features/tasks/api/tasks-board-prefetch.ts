@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query';
-import type { Paginated, TaskListItem, TaskListMode } from '@nodus/contracts';
+import type { FilterGroup, Paginated, TaskListItem, TaskListMode } from '@nodus/contracts';
 
 import { api } from '../../../shared/api-client.js';
 import { taskStagesOptions } from '../../../shared/api/task-stages.js';
@@ -8,24 +8,26 @@ import { kanbanColumnKey } from '../../../shared/lib/board/kanban-column-key.js'
 import { buildSystemStateColumns } from '../../../shared/lib/board/merged-columns.js';
 import { KANBAN_FEED_LIMIT } from '../../../shared/ui/board/kanban-feed-limit.js';
 
-/** Ключ кэша доски задач по режиму, уточнению роли, типу и поиску (#438). */
+/** Ключ кэша доски задач по режиму, уточнению роли, типу, фильтру и поиску (#438, #1319). */
 export function tasksBoardKey(params: {
   mode: TaskListMode;
   role?: 'assignee' | 'creator' | 'coexecutor' | 'observer' | 'decider';
   typeId?: string;
   search?: string;
+  filterKey?: string;
 }) {
   const scope = [
     params.mode,
     params.role ? `role:${params.role}` : '',
     params.typeId ? `type:${params.typeId}` : '',
+    params.filterKey ? `flt:${params.filterKey}` : '',
   ]
     .filter(Boolean)
     .join('|');
   return tasksKeys.kanban(`board:${scope}`, params.search?.trim() || undefined);
 }
 
-/** URL фида объединённой колонки канбана (#438). */
+/** URL фида объединённой колонки канбана (#438, #1319). */
 export function tasksBoardFeedUrl(params: {
   stageIds: readonly string[];
   mode: TaskListMode;
@@ -35,6 +37,8 @@ export function tasksBoardFeedUrl(params: {
   limit: number;
   search?: string;
   recentClosedDays?: number;
+  filterTree?: FilterGroup | null;
+  viewId?: string;
   includePrimaryAction?: boolean;
 }): string {
   const qs = new URLSearchParams();
@@ -51,6 +55,8 @@ export function tasksBoardFeedUrl(params: {
   if (params.search?.trim()) qs.set('search', params.search.trim());
   if (params.cursor) qs.set('cursor', params.cursor);
   if (params.recentClosedDays) qs.set('recentClosedDays', String(params.recentClosedDays));
+  if (params.filterTree) qs.set('filterTree', JSON.stringify(params.filterTree));
+  if (params.viewId) qs.set('viewId', params.viewId);
   if (params.includePrimaryAction) qs.set('includePrimaryAction', 'true');
   return `/tasks?${qs.toString()}`;
 }
