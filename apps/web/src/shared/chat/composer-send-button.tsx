@@ -139,7 +139,7 @@ export function ComposerSendButton({
       disabled={!voiceEnabled || !onStartVoice}
       hold={voiceHold}
       onStart={onStartVoice ?? (() => undefined)}
-      iconClassName={switched && 'composer-icon-pop'}
+      iconClassName={switched ? 'composer-icon-pop' : undefined}
     />
   );
 }
