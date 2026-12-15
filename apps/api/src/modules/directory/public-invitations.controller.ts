@@ -1,16 +1,21 @@
-import { Body, Controller, Get, HttpCode, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Req } from '@nestjs/common';
 import { ApiOkResponse, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
+import type { FastifyRequest } from 'fastify';
 import {
   acceptInvitationSchema,
   acceptPasswordResetSchema,
   acceptResponseSchema,
   invitationInfoSchema,
   passwordResetInfoSchema,
+  requestPasswordResetResponseSchema,
+  requestPasswordResetSchema,
   type AcceptInvitationDto,
   type AcceptPasswordResetDto,
   type AcceptResponse,
   type InvitationInfo,
   type PasswordResetInfo,
+  type RequestPasswordResetDto,
+  type RequestPasswordResetResponse,
 } from '@nodus/contracts';
 
 import { Public } from '../../core/decorators/public.decorator.js';
@@ -18,6 +23,7 @@ import { Audit } from '../../core/decorators/audit.decorator.js';
 import { ApiErrors } from '../../core/openapi/api-errors.decorator.js';
 import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe.js';
 import { InvitationAcceptService } from './invitation-accept.service.js';
+import { PasswordResetRequestService } from './password-reset-request.service.js';
 
 /**
  * Публичные страницы приглашения и сброса пароля (#101): без аутентификации,
@@ -30,7 +36,29 @@ import { InvitationAcceptService } from './invitation-accept.service.js';
 @ApiTags('directory')
 @Controller()
 export class PublicInvitationsController {
-  constructor(private readonly invitations: InvitationAcceptService) {}
+  constructor(
+    private readonly invitations: InvitationAcceptService,
+    private readonly resetRequests: PasswordResetRequestService,
+  ) {}
+
+  @Post('password-resets/request')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Запрос самостоятельного сброса пароля по почте («Забыли пароль?»)' })
+  @ApiOkResponse({ standardSchema: requestPasswordResetResponseSchema })
+  @ApiErrors(400, 429, 503)
+  requestPasswordReset(
+    @Body({
+      schema: requestPasswordResetSchema,
+      pipes: [new ZodValidationPipe(requestPasswordResetSchema)],
+    })
+    dto: RequestPasswordResetDto,
+    @Req() request: FastifyRequest,
+  ): Promise<RequestPasswordResetResponse> {
+    return this.resetRequests.request(dto, {
+      ip: request.ip,
+      userAgent: request.headers['user-agent'] ?? null,
+    });
+  }
 
   @Get('invitations/:token')
   @ApiOperation({ summary: 'Информация приглашения по одноразовой ссылке' })

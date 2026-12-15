@@ -29,7 +29,7 @@ describe('ссылка приглашения (#101)', () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(LINK));
   });
 
-  it('окно: копирует только иконка, отдельной primary-кнопки нет', async () => {
+  it('окно: копирует только иконка, показывает статус отправки и запасную ссылку (В4)', async () => {
     const onOpenChange = vi.fn();
     render(
       <InvitationLinkDialog
@@ -37,16 +37,51 @@ describe('ссылка приглашения (#101)', () => {
         onOpenChange={onOpenChange}
         title={ui.employees.inviteLinkTitle}
         lead={ui.employees.inviteLinkLead}
+        email="ivanov@passatproekt.by"
+        mailDelivery={{ status: 'sent' }}
         link={LINK}
         expiresAt={new Date(Date.now() + 60_000).toISOString()}
       />,
     );
+    expect(screen.getByRole('status').textContent).toContain('ivanov@passatproekt.by');
+    expect(
+      screen.getByRole('textbox', { name: ui.mail.delivery.backupLinkLabel }).getAttribute('title'),
+    ).toBe(LINK);
     const copyButtons = screen.getAllByRole('button', { name: ui.employees.inviteCopyLink });
     expect(copyButtons).toHaveLength(1);
     fireEvent.click(copyButtons[0]!);
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(LINK));
     fireEvent.click(screen.getByRole('button', { name: ui.common.close }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('показывает статусы stub, not_configured и failed с причиной', () => {
+    const baseProps = {
+      open: true,
+      onOpenChange: () => undefined,
+      title: ui.employees.inviteLinkTitle,
+      lead: ui.employees.inviteLinkLead,
+      email: 'ivanov@passatproekt.by',
+      link: LINK,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    };
+    const { rerender } = render(
+      <InvitationLinkDialog {...baseProps} mailDelivery={{ status: 'stub' }} />,
+    );
+    expect(screen.getByRole('status').textContent).toContain(ui.mail.delivery.stub);
+
+    rerender(<InvitationLinkDialog {...baseProps} mailDelivery={{ status: 'not_configured' }} />);
+    expect(screen.getByRole('status').textContent).toContain(ui.mail.delivery.notConfigured);
+
+    rerender(
+      <InvitationLinkDialog
+        {...baseProps}
+        mailDelivery={{ status: 'failed', reasonCode: 'timeout' }}
+      />,
+    );
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('ivanov@passatproekt.by');
+    expect(alert.textContent).toContain(ui.mail.delivery.reasons.timeout);
   });
 
   it('copyTokenLink не роняет интерфейс, если буфер недоступен', async () => {

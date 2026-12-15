@@ -29,6 +29,7 @@ function setup() {
     {} as never,
     guard as never,
     {} as never,
+    { isAvailable: () => false, publicUrl: () => null, send: vi.fn() } as never,
   );
   return { service, invitations, guard };
 }

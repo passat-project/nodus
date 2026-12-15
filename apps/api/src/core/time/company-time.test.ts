@@ -4,6 +4,7 @@ import {
   companyDate,
   companyDayEnd,
   companyDateTimeRu,
+  companyDateTimeWithYearRu,
   companyDayBounds,
   companyMinutes,
   companyTimeZone,
@@ -31,6 +32,16 @@ describe('company-time (#55, F7)', () => {
     );
     expect(companyDateTimeRu(new Date('2026-12-05T14:00:00.000Z'), 'Europe/Minsk')).toBe(
       '5 декабря, 17:00',
+    );
+  });
+
+  it('дата/время с годом — корректно переходит через стык года по Минску (#991)', () => {
+    // 31.12.2026 22:30 UTC = 01.01.2027 01:30 в Минске (UTC+3).
+    expect(companyDateTimeWithYearRu(new Date('2026-12-31T22:30:00.000Z'), 'Europe/Minsk')).toBe(
+      '1 января 2027 г., 01:30',
+    );
+    expect(companyDateTimeWithYearRu(new Date('2026-12-31T22:30:00.000Z'), 'UTC')).toBe(
+      '31 декабря 2026 г., 22:30',
     );
   });
 

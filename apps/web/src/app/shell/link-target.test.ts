@@ -100,6 +100,7 @@ describe('resolveLinkTarget', () => {
     for (const path of [
       '/login',
       '/login/success',
+      '/forgot-password',
       '/invite/abc123',
       '/reset/abc123',
       '/api/v1/tasks',

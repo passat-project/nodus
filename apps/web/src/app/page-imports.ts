@@ -10,6 +10,10 @@ import type { ComponentType } from 'react';
 export const PAGE_IMPORTS = {
   login: () =>
     import('../features/auth/pages/login-page.js').then((m) => ({ default: m.LoginPage })),
+  forgotPassword: () =>
+    import('../features/auth/pages/forgot-password-page.js').then((m) => ({
+      default: m.ForgotPasswordPage,
+    })),
   inviteAccept: () =>
     import('../features/directory/pages/invite-accept-page.js').then((m) => ({
       default: m.InviteAcceptPage,
@@ -50,6 +54,7 @@ export type PageImportKey = keyof typeof PAGE_IMPORTS;
  *  сверку держит `page-imports.test.ts`). */
 const PAGE_BY_SEGMENT: Record<string, PageImportKey> = {
   '/login': 'login',
+  '/forgot-password': 'forgotPassword',
   '/invite': 'inviteAccept',
   '/reset': 'passwordReset',
   '/home': 'home',

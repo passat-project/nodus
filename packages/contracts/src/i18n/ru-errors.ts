@@ -265,4 +265,5 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.RESOURCE_OPEN_ENDED_NOT_ALLOWED]:
     'Для этого типа ресурсов нельзя оформлять бессрочную выдачу',
   [ErrorCode.RESOURCE_QUANTITY_NOT_ALLOWED]: 'Для этого типа ресурсов отключён количественный пул',
+  [ErrorCode.MAIL_NOT_CONFIGURED]: 'Системная почта не настроена — обратитесь к администратору',
 };

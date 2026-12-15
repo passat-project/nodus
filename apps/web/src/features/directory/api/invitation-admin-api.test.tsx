@@ -19,6 +19,7 @@ const CREATED: InvitationCreated = {
   token: 't'.repeat(64),
   path: `/invite/${'t'.repeat(64)}`,
   expiresAt: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
+  mailDelivery: { status: 'sent' },
 };
 
 function json(body: unknown, status = 200): Response {

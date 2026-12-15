@@ -13,6 +13,7 @@ import { PermissionGuard } from './core/guards/permission.guard.js';
 import { AuditInterceptor } from './core/interceptors/audit.interceptor.js';
 import { IdempotencyInterceptor } from './core/interceptors/idempotency.interceptor.js';
 import { LoggingModule } from './core/logging/logging.module.js';
+import { CoreMailModule } from './core/mail/core-mail.module.js';
 import { ObservabilityModule } from './core/observability/observability.module.js';
 import { OcrModule } from './core/ocr/ocr.module.js';
 import { RedisModule } from './core/redis/redis.module.js';
@@ -56,6 +57,7 @@ import { WorkflowsModule } from './modules/workflows/workflows.module.js';
     SttModule,
     OcrModule,
     AiSearchModule,
+    CoreMailModule,
     CryptoModule,
     EventsModule,
     FeatureFlagsModule,

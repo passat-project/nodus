@@ -198,6 +198,7 @@ describe('EmployeeActionsMenu (#923)', () => {
       token: 'r'.repeat(64),
       path: `/reset/${'r'.repeat(64)}`,
       expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      mailDelivery: { status: 'sent' },
     });
     render(<EmployeeActionsMenu card={card()} />);
     openMenu();
@@ -214,6 +215,7 @@ describe('EmployeeActionsMenu (#923)', () => {
       token: 'r'.repeat(64),
       path: `/invite/${'r'.repeat(64)}`,
       expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+      mailDelivery: { status: 'sent' },
     });
     render(<EmployeeActionsMenu card={card({ status: 'invited' })} />);
     openMenu();

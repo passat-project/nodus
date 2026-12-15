@@ -135,6 +135,22 @@ export class InvitationsRepository {
     return (tx ?? this.prisma).user.findUnique({ where: { id }, select: tokenUserSelect });
   }
 
+  /** Поиск сотрудника по нормализованному email для self-service сброса пароля (#1486). */
+  async findUserByEmail(
+    email: string,
+    tx?: TransactionClient,
+  ): Promise<{
+    id: string;
+    email: string;
+    displayName: string;
+    status: 'active' | 'deactivated' | 'invited';
+  } | null> {
+    return (tx ?? this.prisma).user.findUnique({
+      where: { email: email.trim().toLowerCase() },
+      select: { id: true, email: true, displayName: true, status: true },
+    });
+  }
+
   /** Жёсткое удаление никогда не активированной строки (каскады FK). */
   async deleteUser(id: string, tx: TransactionClient): Promise<void> {
     await tx.user.delete({ where: { id } });

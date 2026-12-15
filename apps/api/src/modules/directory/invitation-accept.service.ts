@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional, type OnModuleDestroy } from '@nestjs/common';
 import {
   DIRECTORY_EVENTS,
   ErrorCode,
@@ -13,6 +13,8 @@ import { PasswordService } from '../../core/crypto/password.service.js';
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
+import { renderPasswordChangedMail } from '../../core/mail/system-mail-templates.js';
+import { SYSTEM_MAILER, type SystemMailer } from '../../core/ports/system-mailer.port.js';
 import { InvitationThrottleService } from './invitation-throttle.service.js';
 import { InvitationsRepository, type TokenWithUser } from './invitations.repository.js';
 import { UsersRepository } from './users.repository.js';
@@ -26,7 +28,10 @@ import { UsersRepository } from './users.repository.js';
  * `/auth/login` (I3/I6, авто-вход O2).
  */
 @Injectable()
-export class InvitationAcceptService {
+export class InvitationAcceptService implements OnModuleDestroy {
+  /** Трекер фоновых писем-подтверждений смены пароля (В1, Л1 C2). */
+  private readonly pendingDeliveries = new Set<Promise<void>>();
+
   constructor(
     private readonly invitations: InvitationsRepository,
     private readonly users: UsersRepository,
@@ -34,6 +39,7 @@ export class InvitationAcceptService {
     private readonly tx: TransactionRunner,
     private readonly eventBus: EventBus,
     private readonly throttle: InvitationThrottleService,
+    @Optional() @Inject(SYSTEM_MAILER) private readonly systemMailer?: SystemMailer,
   ) {}
 
   /** Публичная карточка приглашения (префилл формы принятия). */
@@ -217,7 +223,42 @@ export class InvitationAcceptService {
       return { id: locked.id, email: entry.user.email };
     });
     await this.throttle.reset(tokenHash);
+    this.notifyPasswordChanged(entry.user.email, entry.user.displayName);
     return accepted;
+  }
+
+  /** Ждёт завершения фоновых отправок (для тестов и чистого `onModuleDestroy`). */
+  async flushPendingDeliveries(): Promise<void> {
+    if (this.pendingDeliveries.size === 0) return;
+    await Promise.allSettled([...this.pendingDeliveries]);
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.flushPendingDeliveries();
+  }
+
+  /**
+   * Фоновая отправка письма-подтверждения «Пароль изменён» (вердикт В1, OWASP):
+   * выполняется после коммита транзакции, не блокирует ответ клиенту и не роняет процесс.
+   */
+  private notifyPasswordChanged(email: string, displayName: string): void {
+    if (!this.systemMailer?.isAvailable()) return;
+    const rendered = renderPasswordChangedMail({
+      recipientName: displayName,
+      changedAt: new Date(),
+    });
+    const task = this.systemMailer
+      .send({
+        kind: 'password_changed',
+        to: email,
+        subject: rendered.subject,
+        text: rendered.text,
+        html: rendered.html,
+      })
+      .then(() => undefined)
+      .catch(() => undefined);
+    this.pendingDeliveries.add(task);
+    void task.finally(() => this.pendingDeliveries.delete(task));
   }
 
   private invalidInvite(tokenHash: string): never {
