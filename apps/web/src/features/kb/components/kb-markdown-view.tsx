@@ -38,6 +38,8 @@ interface KbMarkdownViewProps {
  * - Отображает только подтверждённые `nodus-file://<uuid>` из `attachments[]`; внешние картинки блокируются.
  * - Строит детерминированные `id` у H1–H3 через `slugifyKbText` (совпадают с `extractMarkdownToc`).
  * - Поддерживает выноски GitHub Alerts (`> [!NOTE|TIP|IMPORTANT|WARNING]`) и копирование кода.
+ * - Нормализует легаси-ссылки `/kb/pages|spaces/<uuid>` к канону `/company/kb/...` (#1543):
+ *   без этого они уходили в `target=_blank` и открывали корневой 404 вне вкладок десктопа.
  */
 export const KbMarkdownView = memo(function KbMarkdownView({
   markdown,
@@ -245,15 +247,29 @@ export const KbMarkdownView = memo(function KbMarkdownView({
           },
           a: ({ href, children }) => {
             if (!href) return <span>{children}</span>;
+            // Легаси-ссылки на страницы и пространства БЗ без префикса `/company`
+            // (#1543): раньше уходили в target=_blank — новое окно открывало
+            // корневой 404 «Вернуться на главную» вне вкладок десктопа.
+            // Нормализуем к каноническому маршруту: клик остаётся в оболочке и БЗ.
+            const normalizedHref =
+              /^\/kb\/(?:pages|spaces)\/[0-9a-f-]{36}(?:#[a-z0-9]+(?:-[a-z0-9]+)*)?$/i.test(href)
+                ? // toLowerCase: маршруты чувствительны к регистру, а slug якорей —
+                  // всегда строчный (slugifyKbText) (#1543).
+                  `/company${href.toLowerCase()}`
+                : href;
             const kbPageMatch =
-              /^\/company\/kb\/pages\/([0-9a-f-]{36})(?:#([a-z0-9]+(?:-[a-z0-9]+)*))?$/i.exec(href);
+              /^\/company\/kb\/pages\/([0-9a-f-]{36})(?:#([a-z0-9]+(?:-[a-z0-9]+)*))?$/i.exec(
+                normalizedHref,
+              );
+            const kbSpaceMatch = /^\/company\/kb\/spaces\/([0-9a-f-]{36})$/i.exec(normalizedHref);
             const isCardLink =
               /^\?cards=(task|letter|project|employee|messenger):[0-9a-f-]{36}$/i.test(href);
             const isAnchor = href.startsWith('#');
-            const isInternal = Boolean(kbPageMatch) || isCardLink || isAnchor;
+            const isInternal =
+              Boolean(kbPageMatch) || Boolean(kbSpaceMatch) || isCardLink || isAnchor;
             return (
               <a
-                href={href}
+                href={normalizedHref}
                 target={isInternal ? undefined : '_blank'}
                 rel={isInternal ? undefined : 'noopener noreferrer'}
                 className="text-info underline underline-offset-2 hover:opacity-85"
