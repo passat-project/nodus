@@ -3,6 +3,7 @@ import { act, cleanup, render, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '@nodus/contracts';
 
+import { resetAttentionForTests } from '../attention/attention-store.js';
 import {
   FeedPositionAnchor,
   feedPositionOf,
@@ -109,6 +110,7 @@ function readingViewport() {
 }
 
 beforeEach(() => {
+  resetAttentionForTests();
   useFeedPositionStore.setState({ byUser: {} });
 });
 
@@ -232,6 +234,21 @@ describe('useFeedPositionMemory — запись места чтения', () =>
     const hook = memory(viewport, false);
     act(() => {
       window.dispatchEvent(new Event('pagehide'));
+    });
+    hook.unmount();
+    expect(feedPositionFor(USER, SCOPE)).toBeNull();
+  });
+
+  it('фоновая пачка в неактивном окне оттолкнула от низа — ложная позиция в истории НЕ сохраняется (#1569)', () => {
+    // Пользователь был у низа, затем свернул окно; пришли сообщения (scrollHeight вырос)
+    // и при переключении/закрытии чата позиция не должна сохраняться как «читал историю».
+    const state = { scrollTop: 1200, scrollHeight: 1800 };
+    const viewport = viewportWith([row('m5', 88)], state);
+    const hook = memory(viewport);
+    resetAttentionForTests({ focused: false });
+    state.scrollHeight = 4000;
+    act(() => {
+      viewport.dispatchEvent(new Event('scroll'));
     });
     hook.unmount();
     expect(feedPositionFor(USER, SCOPE)).toBeNull();

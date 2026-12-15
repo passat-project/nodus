@@ -191,4 +191,13 @@ describe('FileOcrQueue и FileOcrWorker', () => {
     await worker.onModuleDestroy();
     expect(bullMocks.workerClose).toHaveBeenCalledOnce();
   });
+
+  it('ограничивает OCR_CONCURRENCY безопасным диапазоном 1..4 с дефолтом 1 (#1499)', () => {
+    expect(getFileOcrConfig({}).concurrency).toBe(1);
+    expect(getFileOcrConfig({ OCR_CONCURRENCY: '0' }).concurrency).toBe(1);
+    expect(getFileOcrConfig({ OCR_CONCURRENCY: '-5' }).concurrency).toBe(1);
+    expect(getFileOcrConfig({ OCR_CONCURRENCY: '3' }).concurrency).toBe(3);
+    expect(getFileOcrConfig({ OCR_CONCURRENCY: '99' }).concurrency).toBe(4);
+    expect(getFileOcrConfig({ OCR_CONCURRENCY: 'abc' }).concurrency).toBe(1);
+  });
 });

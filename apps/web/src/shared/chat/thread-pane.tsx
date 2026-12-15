@@ -123,19 +123,6 @@ export const ThreadPane = memo(function ThreadPane({
     selectableIds: selection.orderedIds,
     selectionActive: selection.selectionActive,
   });
-  // Догон чужих ответов (#303): во всех лентах (беседа/канал/заметки) входящее
-  // чужое сообщение дёргает scroll-end тем же каналом, что и своя отправка, —
-  // окно трэда было единственным хостом без догона: ответ рендерился «под
-  // срезом» вьюпорта и читался как «новых сообщений нет». Свои ответы догон
-  // не трогает (meId) — их просит композер.
-  useIncomingFollow({
-    scope,
-    items,
-    meId: me?.id,
-    viewportRef,
-    enabled: true,
-    compensateGrowth: false,
-  });
   const hasMore = (data?.nextCursor ?? null) !== null;
   // Догрузка истории ответов при прокрутке вверх (#307): невидимый sentinel,
   // кэш треда — тот же плоский (chatKeys.thread); место читателя при
@@ -195,6 +182,16 @@ export const ThreadPane = memo(function ThreadPane({
   const feedWindow = useFeedWindow({ scope, blocks, viewportRef, pinBottom: true });
   const windowApi = feedWindow.api;
   windowApiRef.current = windowApi;
+  // Догон чужих ответов (#303): после `useFeedWindow`, без фонового автодогона
+  // (`backgroundFollow: false`), чтобы в свёрнутом окне тред не проваливался в низ (#1569).
+  useIncomingFollow({
+    scope,
+    items,
+    meId: me?.id,
+    viewportRef,
+    enabled: true,
+    compensateGrowth: false,
+  });
   const queryClient = useQueryClient();
   const { data: conversationsData } = useConversations();
   const conversation =

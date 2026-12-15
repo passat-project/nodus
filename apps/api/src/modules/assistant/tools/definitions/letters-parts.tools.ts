@@ -9,7 +9,7 @@ import {
   asTyped,
   clip,
   dateTime,
-  hasMore,
+  nextCursor,
   pageItems,
   str,
 } from '../projections.js';
@@ -124,6 +124,7 @@ export const lettersHistoryTool = defineTool({
       .map((raw) => asTyped<LetterHistoryEntry>(raw))
       .filter((entry): entry is LetterHistoryEntry => entry !== null);
     if (entries.length === 0) return { text: 'История письма пуста.' };
+    const cursor = nextCursor(data);
     return {
       text: [
         `История письма (${entries.length}):`,
@@ -133,7 +134,7 @@ export const lettersHistoryTool = defineTool({
           const detail = historyDetail(entry);
           return `- ${when} · ${who} · ${HISTORY_LABEL[entry.kind]}${detail ? `: ${clip(detail, 200)}` : ''}`;
         }),
-        hasMore(data) ? `… есть следующая страница (cursor)` : '',
+        cursor ? `… есть следующая страница; cursor: ${cursor}` : '',
       ]
         .filter(Boolean)
         .join('\n'),

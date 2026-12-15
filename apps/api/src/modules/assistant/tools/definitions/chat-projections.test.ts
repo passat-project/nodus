@@ -32,7 +32,7 @@ describe('chat.conversations: беседы сотрудника (#892)', () => {
     expect(text).toContain('Проектировщики, тип group, непрочитанных 4');
     expect(text).toContain('активность 11 фев 2026, 15:30');
     expect(text).toContain(`id ${CONVERSATION_ID}`);
-    expect(text).toContain('есть следующая страница (cursor)');
+    expect(text).toContain('… есть следующая страница; cursor: c2');
   });
 
   it('без названия — список участников из превью; без прочитанных/активности — без них', () => {
@@ -108,11 +108,13 @@ describe('chat.messages: сообщения беседы (#892)', () => {
     expect(text).toContain('11 фев 2026, 15:30 Иванов Иван: Согласовали смету, ждём подписи');
     expect(text).toContain('[вложения: Смета.xlsx]');
     expect(text).toContain('— —: (без текста)');
-    expect(text).toContain('есть следующая страница (cursor)');
+    expect(text).toContain('… есть следующая страница; cursor: c2');
     expect(entity).toEqual({ href: `?cards=messenger:${CONVERSATION_ID}`, label: 'Беседа' });
-    expect(chatMessagesTool.build!({ conversationId: CONVERSATION_ID, limit: 30 })).toEqual({
+    expect(
+      chatMessagesTool.build!({ conversationId: CONVERSATION_ID, cursor: 'c2', limit: 30 }),
+    ).toEqual({
       path: `/chat/conversations/${CONVERSATION_ID}/messages`,
-      query: { limit: '30' },
+      query: { limit: '30', cursor: 'c2' },
     });
   });
 

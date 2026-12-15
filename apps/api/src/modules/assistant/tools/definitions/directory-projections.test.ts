@@ -35,12 +35,17 @@ describe('directory.find_users / get_user: сотрудники (#892)', () => {
     expect(text).toContain('подразделение: Проектный отдел');
     expect(text).toContain('почта: ivanov@nodus.by');
     expect(text).toContain('Уволенный, уволен');
-    expect(text).toContain('есть следующая страница (cursor)');
+    expect(text).toContain('… есть следующая страница; cursor: c2');
     expect(
-      directoryFindUsersTool.build!({ query: 'Иван', departmentId: USER_ID, limit: 5 }),
+      directoryFindUsersTool.build!({
+        query: 'Иван',
+        departmentId: USER_ID,
+        cursor: 'c2',
+        limit: 5,
+      }),
     ).toEqual({
       path: '/directory/users',
-      query: { search: 'Иван', limit: '5', departmentId: USER_ID },
+      query: { search: 'Иван', limit: '5', departmentId: USER_ID, cursor: 'c2' },
     });
     expect(directoryFindUsersTool.build!({ query: 'Иван', limit: 10 })).toEqual({
       path: '/directory/users',
@@ -137,10 +142,10 @@ describe('dictionaries.list / items: бизнес-списки (I15, #892)', () 
     expect(text).toContain('Справочники: 2');
     expect(text).toContain('«Типы документов» — код doc-types, иерархический');
     expect(text).toContain('«—» — код no-name');
-    expect(text).toContain('есть следующая страница (cursor)');
-    expect(dictionariesListTool.build!({ limit: 10 })).toEqual({
+    expect(text).toContain('… есть следующая страница; cursor: c2');
+    expect(dictionariesListTool.build!({ cursor: 'c2', limit: 10 })).toEqual({
       path: '/dictionaries',
-      query: { limit: '10' },
+      query: { limit: '10', cursor: 'c2' },
     });
   });
 

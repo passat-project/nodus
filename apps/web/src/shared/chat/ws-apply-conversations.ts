@@ -19,7 +19,6 @@ import { isSystemLogKind } from './system-log-collapse.js';
 /** Патчи списка бесед по read/sent-событиям и защита от гонки рефетча:
  *  чужие галки, синхронное обновление lastMessage и откат устаревших
  *  ответов списка (#771, #799, #1403). */
-export { applyOwnReadEvent } from './read-receipt-cache.js';
 
 /** Единое обновление строки беседы во всех кэшах списка (общий, scoped-вкладки
  *  с поиском/фильтрами, поиск для пикеров и одиночные строки беседы). */
@@ -98,10 +97,24 @@ export function updateConversationCaches(
  *  ПЕРВОГО прочитавшего (канон #102): уже заполненную метку не трогаем. */
 export function patchConversationReadAt(
   queryClient: QueryClient,
-  payload: Pick<ChatMessageReadPayload, 'conversationId' | 'upToSeq' | 'readAt'>,
+  payload: Pick<ChatMessageReadPayload, 'conversationId' | 'upToSeq' | 'readAt' | 'threadRootId'>,
   meId: string | null,
 ): void {
-  const { conversationId, upToSeq, readAt } = payload;
+  patchConversationReadAtBatch(queryClient, payload.conversationId, [payload], meId);
+}
+
+/**
+ * Батч-обновление `lastMessage.readAt` в кэшах списка бесед (#799, #1569):
+ * из всей коалесированной пачки корневых квитанций выбирает самый ранний
+ * валидный `readAt` среди тех, кто покрыл `lastMessage.seq` после `editedAt`.
+ */
+export function patchConversationReadAtBatch(
+  queryClient: QueryClient,
+  conversationId: string,
+  payloads: readonly Pick<ChatMessageReadPayload, 'upToSeq' | 'readAt' | 'threadRootId'>[],
+  meId: string | null,
+): void {
+  if (payloads.length === 0) return;
   updateConversationCaches(queryClient, conversationId, (conversation) => {
     const last = conversation.lastMessage;
     if (
@@ -110,13 +123,20 @@ export function patchConversationReadAt(
       isSystemLogKind(last) ||
       last.author.id !== meId ||
       last.deletedAt !== null ||
-      last.seq > upToSeq ||
-      last.readAt !== null ||
-      (last.editedAt !== null && readAt < last.editedAt)
+      last.readAt !== null
     ) {
       return conversation;
     }
-    return { ...conversation, lastMessage: { ...last, readAt } };
+    let earliest: string | null = null;
+    for (const p of payloads) {
+      if ((p.threadRootId ?? null) !== null) continue;
+      if (last.seq > p.upToSeq) continue;
+      if (last.editedAt !== null && p.readAt < last.editedAt) continue;
+      if (earliest === null || p.readAt < earliest) earliest = p.readAt;
+    }
+    return earliest === null
+      ? conversation
+      : { ...conversation, lastMessage: { ...last, readAt: earliest } };
   });
 }
 
@@ -287,54 +307,7 @@ export function readerRefFromCache(
   );
 }
 
-/** Применяет чужую квитанцию `chat.message_read` к одному сообщению в кэше ленты/треда (#1026, #1516). */
-export function applyReadToMessage(
-  m: ChatMessage,
-  payload: Pick<ChatMessageReadPayload, 'userId' | 'upToSeq' | 'readAt' | 'threadRootId'>,
-  meId: string | null,
-  reader: ConversationListItem['membersPreview'][number],
-): ChatMessage {
-  const thread = payload.threadRootId ?? null;
-  const inScope = thread === null ? m.threadRootId === null : m.threadRootId === thread;
-  const staleEdit = m.editedAt !== null && payload.readAt < m.editedAt;
-  if (
-    !inScope ||
-    m.seq <= 0 ||
-    isSystemLogKind(m) ||
-    m.author.id !== meId ||
-    m.deletedAt !== null ||
-    m.seq > payload.upToSeq ||
-    staleEdit ||
-    m.readBy.some((ref) => ref.id === payload.userId)
-  ) {
-    return m;
-  }
-  const readAt = m.readAt === null || payload.readAt < m.readAt ? payload.readAt : m.readAt;
-  return { ...m, readBy: [...m.readBy, reader], readAt };
-}
-
-/** Локально удаляет исключённого участника из `readBy` кэшированных сообщений
- *  ленты/тредов без лишнего рефетча `GET /messages` (#1051, #1516). */
-export function pruneRemovedReader(
-  queryClient: QueryClient,
-  conversationId: string,
-  removedUserId: string,
-): void {
-  queryClient.setQueriesData<Paginated<ChatMessage>>(
-    { queryKey: chatKeys.messages(conversationId) },
-    (old) => {
-      if (!old) return old;
-      let changed = false;
-      const items = old.items.map((m) => {
-        if (!m.readBy.some((ref) => ref.id === removedUserId)) return m;
-        changed = true;
-        const readBy = m.readBy.filter((ref) => ref.id !== removedUserId);
-        return { ...m, readBy, readAt: readBy.length === 0 ? null : m.readAt };
-      });
-      return changed ? { ...old, items } : old;
-    },
-  );
-}
+export { applyReadToMessage, patchMessagesReadBy, pruneRemovedReader } from './ws-apply-read-by.js';
 
 /** Загрузка страницы списка бесед с защитой от гонки рефетча (#1403). */
 export async function fetchSafeConversationPage(

@@ -43,6 +43,7 @@ export const projectsTypesTool = defineTool({
     heading: 'Типы проектов',
     fields: [
       { path: 'name', label: 'Тип' },
+      { path: 'id', label: 'id' },
       { path: 'archivedAt', label: 'Архив с', format: 'date' },
     ],
   },
@@ -65,7 +66,10 @@ export const projectsGroupsTool = defineTool({
   projection: {
     kind: 'list',
     heading: 'Портфели',
-    fields: [{ path: 'name', label: 'Портфель' }],
+    fields: [
+      { path: 'name', label: 'Портфель' },
+      { path: 'id', label: 'id' },
+    ],
   },
 });
 
@@ -88,6 +92,7 @@ export const projectsNodeKindsTool = defineTool({
     heading: 'Виды папок',
     fields: [
       { path: 'name', label: 'Вид' },
+      { path: 'id', label: 'id' },
       { path: 'archivedAt', label: 'Архив с', format: 'date' },
     ],
   },

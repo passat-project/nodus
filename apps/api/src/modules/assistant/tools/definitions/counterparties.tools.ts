@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { CounterpartyCard, CounterpartyListItem, Paginated } from '@nodus/contracts';
 
 import { defineTool } from '../tool-definition.js';
-import { asTyped, finalize, hasMore, listBlock, pageItems } from '../projections.js';
+import { asTyped, finalize, listBlock, nextCursor, pageItems } from '../projections.js';
 import { counterpartiesMeta } from './meta/counterparties.meta.js';
 
 /**
@@ -58,12 +58,13 @@ export const counterpartiesListTool = defineTool({
       const archived = item.archivedAt ? ' — архивный' : '';
       return `${item.shortName}${item.unp ? ` · УНП ${item.unp}` : ''} · ${counters}${archived}`;
     });
+    const cursor = nextCursor(data);
     return {
       text: finalize(
         listBlock(
           'Контрагенты',
           rows.filter((row): row is string => row !== null),
-          { maxRows: 40, more: hasMore(data) },
+          { maxRows: 40, more: Boolean(cursor), cursor },
         ),
       ),
     };

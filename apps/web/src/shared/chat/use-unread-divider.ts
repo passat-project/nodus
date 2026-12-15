@@ -1,6 +1,21 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react';
 import type { ChatMessage } from '@nodus/contracts';
 
+import {
+  isUserActive,
+  isWindowAttentive,
+  subscribeAttention,
+} from '../attention/attention-store.js';
+import { useModalLayerCovered } from '../attention/modal-layers.js';
+import { useSurfaceVisible } from '../lib/surface-visibility.js';
 import { effectiveReadSeq, findFirstUnreadId } from './unread-divider.js';
 import { isAtBottom } from './use-incoming-follow.js';
 
@@ -112,13 +127,56 @@ export function useUnreadDivider({
   }, [dividerId, openLiveId]);
 
   // Живая граница: обновляется постоянно, но в DOM попадает только по
-  // syncToLive либо за нижним краем экрана, когда плашки ещё нет.
+  // syncToLive, за нижним краем экрана (когда плашки ещё нет) либо в
+  // неактивном/свёрнутом состоянии окна (перенос пройденной плашки на новые
+  // непрочитанные без скачков на глазах пользователя, #1569).
+  const currentReadSeq = effectiveReadSeq(serverReadSeq, localReadSeq);
   const liveId = useMemo(() => {
     if (unreadCount <= 0) return null;
-    return findFirstUnreadId(items, effectiveReadSeq(serverReadSeq, localReadSeq), meId);
-  }, [items, unreadCount, serverReadSeq, localReadSeq, meId]);
+    return findFirstUnreadId(items, currentReadSeq, meId);
+  }, [items, unreadCount, currentReadSeq, meId]);
   const liveRef = useRef(liveId);
   liveRef.current = liveId;
+
+  const surfaceVisible = useSurfaceVisible();
+  const covered = useModalLayerCovered();
+  const [attentionTick, setAttentionTick] = useState(0);
+  useEffect(() => subscribeAttention(() => setAttentionTick((n) => n + 1)), []);
+  const userActive = isUserActive() && surfaceVisible && !covered;
+  const windowHiddenOrBlurred = !isWindowAttentive() || !surfaceVisible;
+
+  // Перенос плашки в неактивном/свёрнутом состоянии (#1569):
+  // пока пользователь не смотрит в активный чат (окно свёрнуто, фокус в другой
+  // программе, простой 30 с, модалка), пройденная старая плашка снимается или
+  // переставляется на первое новое непрочитанное сообщение — при возврате в
+  // окно плашка всегда указывает на актуальную границу, не залипая в прошлом.
+  useLayoutEffect(() => {
+    if (!enabled || userActive) return;
+    const dividerRow = dividerId ? items.find((m) => m.id === dividerId) : null;
+    const dividerPassed =
+      dividerId !== null &&
+      (!dividerRow || (currentReadSeq !== null && dividerRow.seq <= currentReadSeq));
+    if (liveId !== null) {
+      if (dividerId === null || (dividerPassed && liveId !== dividerId)) {
+        seededRef.current = true;
+        setDividerId(liveId);
+      }
+      return;
+    }
+    if (dividerPassed && windowHiddenOrBlurred) {
+      seededRef.current = true;
+      setDividerId(null);
+    }
+  }, [
+    enabled,
+    userActive,
+    windowHiddenOrBlurred,
+    dividerId,
+    liveId,
+    items,
+    currentReadSeq,
+    attentionTick,
+  ]);
 
   // Заблаговременная постановка плашки за нижним краем (Telegram
   // `createUnreadBarIfBelowVisibleArea`, #1460): пока пользователь читает

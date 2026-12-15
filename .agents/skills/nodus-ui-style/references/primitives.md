@@ -51,9 +51,11 @@ UPPERCASE 11px, tracking 0.16em, muted; счётчик — `text-foreground tabu
 <NodeCard label="Новости" count={3} actions={<Button />}>…</NodeCard>
 ```
 
-### `node-panel` (CSS-утилита)
+### `node-panel`, `node-card`, `board-column-well` (CSS-утилиты)
 
-Плоская панель: `bg-card`, `border: 1px var(--border)`, **`radius-xl` 14px** (лестница мягкости — токены). Класс — `className="node-panel"`.
+- `node-panel` — плоская панель: `bg-card`, `border: 1px var(--border)`, **`radius-xl` 14px** (лестница мягкости — токены).
+- `node-card` — поднятая поверхность карточки канбана и виджета Главной/Отчётов (#1566): `bg-[var(--surface-raised)]`, контрастная обводка `--card-border` / `--card-border-hover` и тень `--card-shadow` (в светлой — мягкая navy-микротень, в тёмной — верхний блик).
+- `board-column-well` + `board-col-*` — углублённый колодец колонки канбана (`--column-well`, `--column-border`, `padding: 6px`, `radius: 12px`; тональные классы `board-col-neutral..cyan` на `color-mix` с `--column-tint-mix`). При DnD-наведении `tone.tint` (`board-col-*`) взаимоисключающе заменяется на `bg-accent/25`.
 
 ### Анимационные утилиты (globals.css)
 
@@ -65,7 +67,7 @@ UPPERCASE 11px, tracking 0.16em, muted; счётчик — `text-foreground tabu
 
 ### Чип стадии и шапка колонки канбана (`shared/ui/board/stage-tone.ts`)
 
-Стадия имеет цвет (`StageColor`: neutral/info/success/warning/danger/violet/teal/orange/pink/cyan — ключи, не hex; I15). Тон → классы чипа/точки/тинта/свотча на токенах темы (`text-info`, `bg-info-soft/60`, `border-info/40`; новые тона — `tone-violet/teal/orange/pink/cyan` и их `-soft`). Шапка колонки — чип (точка-порт + моно-имя) + счётчик + меню «⋯» (появляется по ховеру); линии-подчёркивания у шапки колонки НЕТ. Тинт колонки — читаемая пастель тона стадии за карточками (`bg-*-soft/40`; neutral — `bg-foreground/[0.04]`, ступень поверхности вместо `bg-muted/40`: в тёмной теме `--muted` почти равен карточке; вердикт владельца 11.09.2026: цвет колонки должен быть понятен).
+Стадия имеет цвет (`StageColor`: neutral/info/success/warning/danger/violet/teal/orange/pink/cyan — ключи, не hex; I15). Тон → классы чипа/точки/тинта/свотча на токенах темы (`text-info`, `bg-info-soft/60`, `border-info/40`; новые тона — `tone-violet/teal/orange/pink/cyan` и их `-soft`). Шапка колонки — чип (точка-порт + моно-имя) + счётчик + меню «⋯» (появляется по ховеру); линии-подчёркивания у шапки колонки НЕТ. Тинт колонки — углублённый колодец `board-column-well` + `board-col-*` (`color-mix` пастели тона с `--column-well-base`, нейтральный — `board-col-neutral` на `--column-well`), чтобы поднятые карточки `node-card` уверенно читались и в светлой, и в тёмной теме (#1566).
 
 ### Инспектор полей сущности (`shared/ui/entity-fields.tsx`, доменные defs — в фичах)
 

@@ -1,0 +1,67 @@
+import type { QueryClient } from '@tanstack/react-query';
+
+import { useAuthStore } from '../auth-store.js';
+import { lettersKeys } from '../api/letters-keys.js';
+import { cachedConversation } from '../chat/chat-queries.js';
+import {
+  prepareForeignReadEvent,
+  type ReadReceiptCoalescer,
+} from '../chat/read-receipt-coalescer.js';
+import { applyReadEvent } from '../chat/ws-apply.js';
+import { hasCachedMessages } from '../chat/ws-apply-read-by.js';
+import type { EchoAwareBatcher } from './echo-batcher.js';
+import { syncOwnRead } from './read-sync.js';
+
+/**
+ * Обработка WS-события `chat.message_read` (#771, #1569):
+ * - своё прочтение применяется немедленно (счётчик, свой `readBy`, догон бейджа,
+ *   и fallback-инвалидация ленты, если беседы нет в кэше списка);
+ * - чужое прочтение коалесируется в буфере `readCoalescer` (~180 мс) для одного
+ *   ререндера на пачку читателей; при отсутствии читателя/кэша — стандартный рефетч.
+ */
+export function dispatchMessageReadInvalidation({
+  queryClient,
+  batcher,
+  readCoalescer,
+  conversationId,
+  payload,
+  push,
+}: {
+  queryClient: QueryClient;
+  batcher: EchoAwareBatcher;
+  readCoalescer: ReadReceiptCoalescer;
+  conversationId: string | null;
+  payload: Record<string, unknown>;
+  push: (
+    batcher: EchoAwareBatcher,
+    cid: string | null,
+    key: 'messages' | 'states' | 'pins',
+  ) => void;
+}): void {
+  const own = payload.userId === useAuthStore.getState().user?.id;
+  if (own) {
+    applyReadEvent(queryClient, payload as never);
+    if (conversationId && typeof payload.upToSeq === 'number') {
+      syncOwnRead(conversationId, payload.upToSeq);
+      push(batcher, conversationId, 'states');
+      if (
+        !cachedConversation(queryClient, conversationId) &&
+        hasCachedMessages(queryClient, conversationId)
+      ) {
+        push(batcher, conversationId, 'messages');
+      }
+    }
+  } else {
+    const prepared = prepareForeignReadEvent(queryClient, payload as never);
+    if (prepared) {
+      readCoalescer.enqueue(prepared);
+    } else {
+      push(batcher, conversationId, 'messages');
+      push(batcher, conversationId, 'states');
+    }
+  }
+  // Своё прочтение беседы письма гасит индикатор «Новое в чате» в журнале (#465).
+  if (conversationId && own && cachedConversation(queryClient, conversationId)?.letter?.id) {
+    batcher.push(lettersKeys.lists(), 'list');
+  }
+}

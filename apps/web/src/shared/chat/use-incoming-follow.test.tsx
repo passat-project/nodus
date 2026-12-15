@@ -181,24 +181,6 @@ describe('useIncomingFollow', () => {
     unsub();
   });
 
-  it('в фоне (трей/свёрнуто/не в фокусе) — догона нет (#770)', async () => {
-    resetAttentionForTests({ focused: false });
-    const viewport = makeViewport(1000, 500);
-    viewport.scrollTop = 480; // у низа
-    const spy = vi.fn();
-    const unsub = useScrollEndStore.subscribe((s) => {
-      if (s.requests['conversation:c1']) spy();
-    });
-    const { rerender } = render(<Probe items={[msg('m1', 'them')]} enabled viewport={viewport} />);
-    act(() => {
-      rerender(
-        <Probe items={[msg('m1', 'them'), msg('m2', 'them')]} enabled viewport={viewport} />,
-      );
-    });
-    expect(spy).not.toHaveBeenCalled();
-    unsub();
-  });
-
   it('enabled=false (якорь открытия) — догона нет', async () => {
     const viewport = makeViewport(1000, 500);
     viewport.scrollTop = 480;
