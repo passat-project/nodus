@@ -13,6 +13,7 @@
 - **уже есть: `company-server-setup.md`** — первичная установка Nodus на чистом Linux-хосте компании (Ubuntu Server, Docker Engine, Caddy HTTPS без Cloudflare, лимиты ОЗУ, GFS-бэкапы, `#1221`, а также включение Web Push / VAPID `#1283`);
 - **уже есть: `host-monitoring.md`** — независимый self-hosted мониторинг Linux-хоста (Beszel): CPU/ОЗУ/диск/S.M.A.R.T./GPU/контейнеры, UFW только для LAN/VPN и SMTP-алерты (`#1349`);
 - **уже есть: `mobile-pwa-install-guide.md`** — памятка сотрудникам по установке Nodus на телефон (iPhone Safari PWA / Android Chrome) и включению push-уведомлений (`#1283`);
+- **уже есть: `ocr-boost.md`** — временный разгон фонового OCR (`OCR_WORKERS=2..3`) при массовых прогонах и миграциях с откатом к дефолту без потери очереди BullMQ (`#1499`);
 
 - бэкап и восстановление (PostgreSQL + MinIO, проверка восстановления, `#472`);
 - TLS: внутренний CA и ротация сертификатов (dev: Cloudflare Tunnel — см. ADR-0002; прод: Caddy);

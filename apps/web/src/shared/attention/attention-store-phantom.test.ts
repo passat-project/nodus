@@ -182,4 +182,21 @@ describe('защита от фантомных прочтений (#1516)', () =
       delete window.nodusDesktop;
     }
   });
+
+  it('после потери фокуса (blur) пассивный focus в пределах 30 с НЕ включает userActive до нового ввода (#1516, #1569)', () => {
+    resetAttentionForTests({ visible: true, focused: true, lastInputAt: Date.now() });
+    startAttentionTracking();
+    expect(isUserActive()).toBe(true);
+
+    // Потеряли фокус окна → при пассивном возврате фокуса без ввода чтение заблокировано.
+    window.dispatchEvent(new Event('blur'));
+    expect(isUserActive()).toBe(false);
+    window.dispatchEvent(new Event('focus'));
+    expect(isWindowAttentive()).toBe(true);
+    expect(isUserActive()).toBe(false);
+
+    // Осмысленный ввод (прокрутка колеса) снова включает чтение.
+    window.dispatchEvent(new Event('wheel'));
+    expect(isUserActive()).toBe(true);
+  });
 });

@@ -176,7 +176,7 @@ export class FileStorageProvider implements FileStorage {
         await this.eventBus.emit(
           tx,
           FILE_EVENTS.TRASHED,
-          { fileIds: res.affectedIds, reason: opts.reason, deletedBy: opts.deletedBy },
+          { fileIds: res.affectedIds, reason: opts.reason, actorId: opts.deletedBy },
           { actorId: opts.deletedBy, aggregateType: 'file', aggregateId: res.affectedIds[0] },
         );
         // ADR-0050: синхронно сносим векторные и текстовые чанки в модуле search.
@@ -199,10 +199,11 @@ export class FileStorageProvider implements FileStorage {
     };
   }
 
-  /** Восстанавливает файлы (и дочерние дериваты) из 30-дневной корзины (#1238). */
+  /** Восстанавливает файлы (и дочерние дериваты) из 30-дневной корзины (#1238).
+   *  actorId обязателен: событие RESTORED требует не-nullable actorId (#1515). */
   async restore(
     fileIds: string[],
-    actorId: string | null = null,
+    actorId: string,
     opts?: { beforeMutate?: (tx: TransactionClient, lockedIds: string[]) => Promise<void> },
   ): Promise<{ affectedCount: number; restoredBytes: number; affectedIds: string[] }> {
     const result = await this.txRunner.run(async (tx) => {
@@ -215,7 +216,7 @@ export class FileStorageProvider implements FileStorage {
         await this.eventBus.emit(
           tx,
           FILE_EVENTS.RESTORED,
-          { fileIds: res.affectedIds, restoredBy: actorId },
+          { fileIds: res.affectedIds, actorId },
           { actorId, aggregateType: 'file', aggregateId: res.affectedIds[0] },
         );
       }
@@ -258,7 +259,7 @@ export class FileStorageProvider implements FileStorage {
         await this.eventBus.emit(
           tx,
           FILE_EVENTS.PURGED,
-          { fileIds: collected.deletedIds, purgedBy: actorId },
+          { fileIds: collected.deletedIds, actorId, freedBytes: collected.freedBytes },
           { actorId, aggregateType: 'file', aggregateId: collected.deletedIds[0] },
         );
         await this.eventBus.emit(

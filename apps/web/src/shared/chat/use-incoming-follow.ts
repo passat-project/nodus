@@ -1,10 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 
-import { isUserActive } from '../attention/attention-store.js';
+import {
+  isUserActive,
+  isWindowAttentive,
+  subscribeAttention,
+} from '../attention/attention-store.js';
 import { isModalLayerOpen } from '../attention/modal-layers.js';
 import { useSurfaceVisible } from '../lib/surface-visibility.js';
 import { isScrollAnimating } from './scroll-owner.js';
 import { useScrollEndStore } from './scroll-end-store.js';
+import { backgroundUnreadScrollTop } from './unread-scroll-margin.js';
 
 /** Минимум, который нужен догону: идентификатор строки и её автор. Шире
  *  `ChatMessage` — тот же канон работает и в ленте ИИ-ассистента (#899). */
@@ -94,6 +99,10 @@ export function useIncomingFollow({
   enabled,
   compensateGrowth = true,
   ignoreModalLayer = false,
+  backgroundFollow = false,
+  unreadAnchorId = null,
+  onAfterBackgroundScroll,
+  onRevealUnreadAnchor,
 }: {
   scope: string;
   items: readonly FollowItem[];
@@ -110,17 +119,143 @@ export function useIncomingFollow({
   /** Истина для самой модальной/оверлей-панели (например, лента ИИ-ассистента),
    *  которая сама регистрируется в `modal-layers` (#1516). */
   ignoreModalLayer?: boolean;
+  /** Включить фоновый автодогон к плашке непрочитанных при неактивном/свёрнутом
+   *  окне (opt-in для хостов с зажимом непрочитанных и синхронизацией окна, #1569). */
+  backgroundFollow?: boolean;
+  /** id первого непрочитанного сообщения (плашка или строка) — верхний зажим
+   *  фоновой подкрутки в свёрнутом/неактивном окне (#1569). */
+  unreadAnchorId?: string | null;
+  /** Синхронизация окна ленты (`useFeedWindow.afterScroll`) после фоновой
+   *  записи `scrollTop` (вызывается в microtask вне `useLayoutEffect`, #1569). */
+  onAfterBackgroundScroll?: () => void;
+  /** Показ вытесненного из окна `useFeedWindow` якоря непрочитанных (#1569). */
+  onRevealUnreadAnchor?: (messageId: string, onReady: (row: HTMLElement | null) => void) => void;
 }): void {
   const atBottomRef = useRef(true);
+  /** Пользователь был у низа до прихода фоновой пачки: подкручиваем к новым,
+   *  но не выше плашки «Непрочитанные сообщения» с контекстом сверху (#1569). */
+  const bgFollowActiveRef = useRef(false);
+  /** Отложенная фоновая подкрутка на случай нулевой высоты свёрнутого окна (#1569). */
+  const pendingBgCatchupRef = useRef(false);
+  /** Защита от самосброса флагов при синхронном scroll-событии от нашей записи scrollTop. */
+  const bgWritingRef = useRef(false);
+  /** Защита от отложенных microtask-колбэков после размонтирования хоста. */
+  const disposedRef = useRef(false);
+  const afterScrollQueuedRef = useRef(false);
+  const revealingAnchorRef = useRef<string | null>(null);
   const surfaceVisible = useSurfaceVisible();
   const surfaceVisibleRef = useRef(surfaceVisible);
   surfaceVisibleRef.current = surfaceVisible;
+  const unreadAnchorIdRef = useRef(unreadAnchorId);
+  unreadAnchorIdRef.current = unreadAnchorId;
+  const onAfterBgScrollRef = useRef(onAfterBackgroundScroll);
+  onAfterBgScrollRef.current = onAfterBackgroundScroll;
+  const onRevealAnchorRef = useRef(onRevealUnreadAnchor);
+  onRevealAnchorRef.current = onRevealUnreadAnchor;
+
+  /** Откладывает `afterScroll` (`flushSync`) из `useLayoutEffect` в microtask (#1569). */
+  const scheduleAfterBgScroll = useCallback((): void => {
+    if (!onAfterBgScrollRef.current || afterScrollQueuedRef.current) return;
+    afterScrollQueuedRef.current = true;
+    queueMicrotask(() => {
+      afterScrollQueuedRef.current = false;
+      if (!disposedRef.current) onAfterBgScrollRef.current?.();
+    });
+  }, []);
+
+  /**
+   * Подкручивает ленту в фоне/свёрнутом окне так, чтобы 1–5 новых сообщений были
+   * видны до низа, а пачка больше экрана (например, 100) останавливалась на
+   * плашке «Непрочитанные сообщения» с контекстом старых сообщений сверху (#1569).
+   */
+  const applyBackgroundCatchup = useCallback(
+    (fallbackMessageId?: string): void => {
+      const viewport = viewportRef.current;
+      if (!viewport || !enabled || !backgroundFollow) return;
+      if (viewport.clientHeight <= 0) {
+        pendingBgCatchupRef.current = true;
+        return;
+      }
+      const anchorId = unreadAnchorIdRef.current;
+      const targetAnchorId = anchorId ?? fallbackMessageId ?? null;
+      const dividerEl = viewport.querySelector<HTMLElement>('[data-divider-for]');
+      const matchingDivider =
+        dividerEl && (anchorId === null || dividerEl.getAttribute('data-divider-for') === anchorId)
+          ? dividerEl
+          : null;
+      const anchorEl =
+        matchingDivider ??
+        (targetAnchorId
+          ? viewport.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(targetAnchorId)}"]`)
+          : null);
+      // Если якорь непрочитанных вытеснен за верхнюю границу `useFeedWindow`,
+      // не прыгаем в самый низ — просим окно смонтировать якорь и позиционируемся на нём.
+      if (targetAnchorId !== null && anchorEl === null) {
+        const reveal = onRevealAnchorRef.current;
+        if (reveal && revealingAnchorRef.current !== targetAnchorId) {
+          revealingAnchorRef.current = targetAnchorId;
+          pendingBgCatchupRef.current = false;
+          queueMicrotask(() => {
+            if (disposedRef.current || !bgFollowActiveRef.current) {
+              revealingAnchorRef.current = null;
+              return;
+            }
+            reveal(targetAnchorId, (row) => {
+              revealingAnchorRef.current = null;
+              const liveViewport = viewportRef.current;
+              if (!liveViewport || !bgFollowActiveRef.current || liveViewport.clientHeight <= 0) {
+                pendingBgCatchupRef.current = true;
+                return;
+              }
+              const liveDivider = liveViewport.querySelector<HTMLElement>('[data-divider-for]');
+              const liveTarget = liveDivider ?? row;
+              if (!liveTarget) return;
+              const top = backgroundUnreadScrollTop(liveViewport, liveTarget);
+              if (top === null) return;
+              bgWritingRef.current = true;
+              liveViewport.scrollTop = top;
+              bgWritingRef.current = false;
+              atBottomRef.current = isAtBottom(liveViewport);
+            });
+          });
+        } else if (!reveal) {
+          pendingBgCatchupRef.current = true;
+        }
+        return;
+      }
+      const targetTop = backgroundUnreadScrollTop(viewport, anchorEl);
+      if (targetTop === null) {
+        pendingBgCatchupRef.current = true;
+        return;
+      }
+      pendingBgCatchupRef.current = false;
+      if (targetTop > viewport.scrollTop) {
+        bgWritingRef.current = true;
+        viewport.scrollTop = targetTop;
+        bgWritingRef.current = false;
+        scheduleAfterBgScroll();
+      }
+      atBottomRef.current = isAtBottom(viewport);
+    },
+    [backgroundFollow, enabled, scheduleAfterBgScroll, viewportRef],
+  );
 
   useEffect(() => {
+    disposedRef.current = false;
     const viewport = viewportRef.current;
     if (!viewport) return;
     const onScroll = (): void => {
-      atBottomRef.current = isAtBottom(viewport);
+      if (bgWritingRef.current) return;
+      const bottom = isAtBottom(viewport);
+      atBottomRef.current = bottom;
+      if (bottom) {
+        pendingBgCatchupRef.current = false;
+      } else if (isUserActive()) {
+        // Реальная прокрутка истории пользователем отменяет фоновый догон.
+        bgFollowActiveRef.current = false;
+        pendingBgCatchupRef.current = false;
+        revealingAnchorRef.current = null;
+      }
     };
     onScroll();
     viewport.addEventListener('scroll', onScroll, { passive: true });
@@ -134,6 +269,13 @@ export function useIncomingFollow({
         ? null
         : new ResizeObserver(() => {
             const height = viewport.clientHeight;
+            // Окно развернулось из свёрнутого состояния 0×0 → дотягиваем
+            // накопившиеся фоновые сообщения до плашки непрочитанных (#1569).
+            if (prevClientHeight <= 0 && height > 0 && pendingBgCatchupRef.current) {
+              prevClientHeight = height;
+              applyBackgroundCatchup();
+              return;
+            }
             // Пока идёт плавная анимация скролла/подъёма нового сообщения (#1525),
             // не перезаписываем `scrollTop`, но фиксируем новую высоту вьюпорта.
             if (isScrollAnimating(viewport)) {
@@ -150,11 +292,42 @@ export function useIncomingFollow({
             if (top !== null) viewport.scrollTop = top;
           });
     observer?.observe(viewport);
+    const unsubAttention = subscribeAttention(() => {
+      if (isWindowAttentive() && pendingBgCatchupRef.current) {
+        applyBackgroundCatchup();
+      }
+      if (isUserActive()) {
+        // Пользователь вернулся и проявил активность — дальше прокруткой управляет он.
+        bgFollowActiveRef.current = false;
+        pendingBgCatchupRef.current = false;
+        revealingAnchorRef.current = null;
+      }
+    });
     return () => {
+      disposedRef.current = true;
+      unsubAttention();
       viewport.removeEventListener('scroll', onScroll);
       observer?.disconnect();
     };
-  }, [viewportRef]);
+  }, [applyBackgroundCatchup, viewportRef]);
+
+  // Поверхность снова стала видимой после накрытия карточкой/вкладкой —
+  // дотягиваем отложенную фоновую пачку до плашки непрочитанных (#1569).
+  useLayoutEffect(() => {
+    if (backgroundFollow && surfaceVisible && pendingBgCatchupRef.current) {
+      applyBackgroundCatchup();
+    }
+  }, [applyBackgroundCatchup, backgroundFollow, surfaceVisible]);
+
+  // Как только `useUnreadDivider` вставил свежую плашку в фоне — уточняем
+  // фоновый скролл уже с учётом её высоты и контекста сверху (#1569).
+  useLayoutEffect(() => {
+    if (!enabled || !backgroundFollow || !bgFollowActiveRef.current || unreadAnchorId === null) {
+      return;
+    }
+    if (canAutoFollowFeed(surfaceVisibleRef.current, ignoreModalLayer)) return;
+    applyBackgroundCatchup(unreadAnchorId);
+  }, [applyBackgroundCatchup, backgroundFollow, enabled, ignoreModalLayer, unreadAnchorId]);
 
   const prevRef = useRef<{ id: string; authorId: string } | null>(null);
   // Набор id прошлого коммита: при удалении последних сообщений хвост откатывается
@@ -170,19 +343,24 @@ export function useIncomingFollow({
     prevRef.current = { id: last.id, authorId: last.author.id };
     if (!prev || prev.id === last.id || prevIds.has(last.id)) return;
     if (last.author.id === meId) return;
-    if (!atBottomRef.current) return;
-    // Фон/трей/бездействие/модалка/скрытая вкладка (#770, #1516): лента не
-    // дёргается и не уезжает в конец под ушедшим пользователем — новые сообщения
-    // копятся ниже сгиба со стрелкой, как в Telegram.
-    if (
-      !isUserActive() ||
-      !surfaceVisibleRef.current ||
-      (!ignoreModalLayer && isModalLayerOpen())
-    ) {
+    const activeFollow = canAutoFollowFeed(surfaceVisibleRef.current, ignoreModalLayer);
+    if (activeFollow) {
+      bgFollowActiveRef.current = false;
+      pendingBgCatchupRef.current = false;
+      revealingAnchorRef.current = null;
+      if (!atBottomRef.current) return;
+      useScrollEndStore.getState().request(scope, 'auto');
       return;
     }
-    useScrollEndStore.getState().request(scope, 'auto');
-  }, [items, meId, scope, enabled, ignoreModalLayer]);
+    // Свёрнуто `[—]` / второй монитор / простой / модалка (#1569): если
+    // включён фоновый автодогон и пользователь был у низа, мягко докручиваем к
+    // новым сообщениям, останавливаясь на плашке с контекстом сверху.
+    if (!backgroundFollow) return;
+    if (!atBottomRef.current && !bgFollowActiveRef.current) return;
+    bgFollowActiveRef.current = true;
+    const firstNewIncoming = items.find((item) => !prevIds.has(item.id) && item.author.id !== meId);
+    applyBackgroundCatchup(firstNewIncoming?.id ?? last.id);
+  }, [applyBackgroundCatchup, backgroundFollow, items, meId, scope, enabled, ignoreModalLayer]);
 
   // Pre-paint компенсация роста ленты (раунд 5): после КАЖДОГО рендера, до
   // отрисовки кадра. Высоту помним всегда (и вне enabled — фаза якоря), но

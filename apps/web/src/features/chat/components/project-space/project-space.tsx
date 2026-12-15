@@ -11,6 +11,7 @@ import {
 } from '@nodus/contracts';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 
+import { subscribeShellHide } from '../../../../shared/attention/attention-store.js';
 import { ChannelView } from '../../../../shared/chat/channel-view.js';
 import { useProjectConversation } from '../../../../shared/chat/chat-queries.js';
 import { ConversationPane } from '../../../../shared/chat/conversation-pane.js';
@@ -75,6 +76,21 @@ export function ProjectSpace({
   useEffect(() => {
     setLocalJump(null);
   }, [targetConversationId, targetThreadRootId]);
+
+  // Закрытие главного окна крестиком `[×]` (уход в трей, #1569): закрываем
+  // открытый тред/обсуждение и возвращаем пространство проекта на «Ленту»,
+  // чтобы живые чаты канала/папок/задач/писем не висели открытыми при возврате.
+  useEffect(
+    () =>
+      subscribeShellHide(() => {
+        setChannelThreadId(null);
+        setActiveFeedCard(null);
+        setSubTarget(null);
+        setLocalJump(null);
+        setActiveTab('feed');
+      }),
+    [],
+  );
 
   const { data: channelConv } = useProjectConversation(project.id, !isVirtual);
   const { data: generalConv } = useProjectChatConversation(project.id, !isVirtual);

@@ -451,40 +451,29 @@ describe('applyReadEvent (#124)', () => {
     useAuthStore.setState({ user: null });
   });
 
-  it('чужое прочтение: readBy/readAt моих сообщений до upToSeq', () => {
+  it('групповой чат: чужое прочтение обновляет readBy на своих и чужих сообщениях, readAt — на своих (#1569)', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     seedConversations(client, [{ id: READER, displayName: 'Читатель', avatarUrl: null }]);
     client.setQueryData(chatKeys.messages(CONV), {
       items: [
-        msg({ id: 'mine', author: { id: ME, displayName: 'Я', avatarUrl: null }, seq: 3 }),
-        msg({ id: 'theirs', author: { id: READER, displayName: 'Ч', avatarUrl: null }, seq: 4 }),
+        msg({ id: 'mine', author: { id: ME, displayName: 'Я', avatarUrl: null }, seq: 2 }),
+        msg({ id: 'colleague', author: { id: 'u3', displayName: 'К', avatarUrl: null }, seq: 3 }),
       ],
       nextCursor: null,
     });
-    const applied = applyReadEvent(client, {
-      conversationId: CONV,
-      userId: READER,
-      upToSeq: 3,
-      readAt: '2026-09-27T10:00:00Z',
-    });
-    expect(applied).toBe(true);
-    const [mine, theirs] = feed(client);
+    expect(
+      applyReadEvent(client, {
+        conversationId: CONV,
+        userId: READER,
+        upToSeq: 3,
+        readAt: '2026-09-27T10:00:00Z',
+      }),
+    ).toBe(true);
+    const [mine, colleague] = feed(client);
     expect(mine?.readBy.map((r) => r.id)).toEqual([READER]);
     expect(mine?.readAt).toBe('2026-09-27T10:00:00Z');
-    expect(theirs?.readBy).toEqual([]);
-  });
-
-  it('своё прочтение — true без патча (readBy себя не включает)', () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    client.setQueryData(chatKeys.messages(CONV), { items: [msg()], nextCursor: null });
-    const applied = applyReadEvent(client, {
-      conversationId: CONV,
-      userId: ME,
-      upToSeq: 9,
-      readAt: '2026-09-27T10:00:00Z',
-    });
-    expect(applied).toBe(true);
-    expect(feed(client)[0]?.readBy).toEqual([]);
+    expect(colleague?.readBy.map((r) => r.id)).toEqual([READER]);
+    expect(colleague?.readAt).toBeNull();
   });
 
   it('читателя нет в membersPreview — false (вызывающий инвалидирует)', () => {

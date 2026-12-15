@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
 import { shellEnvelopeSchema, zodPersistMerge } from '../../shared/lib/persist-zod.js';
+import type { PortalBackdropId } from '../../shared/lib/portal-themes.js';
 import type { SourceRect } from './slider-panel.js';
 
 /** Продуктовые темы «Инструмента»: светлая (ДЕФОЛТ — вердикт владельца
@@ -11,6 +12,8 @@ export type ThemeId = 'dark' | 'light';
 interface ShellState {
   menuCollapsed: boolean;
   theme: ThemeId;
+  /** Персональный фон периметра портала (цветной тон или размытый пейзаж природы, #1566). */
+  backdrop: PortalBackdropId;
   /** Верхняя карточка стека ЗАКРЫВАЕТСЯ (фаза гашения + схлопывание,
    *  requestClose → unmount, issue #63): сигнал для нижних карточек
    *  (проснуться из content-visibility-сна и отрисоваться ДО схлопывания
@@ -23,6 +26,8 @@ interface ShellState {
   toggleTheme: () => void;
   /** Явная установка темы (синхронизация с экраном подключения оболочки, #1505). */
   setTheme: (theme: ThemeId) => void;
+  /** Выбор фона периметра портала (#1566). */
+  setBackdrop: (backdrop: PortalBackdropId) => void;
   setCardClosing: (closing: boolean) => void;
   setLastSource: (source: SourceRect | null) => void;
 }
@@ -36,11 +41,13 @@ export const useShellStore = create<ShellState>()(
     (set) => ({
       menuCollapsed: false,
       theme: 'light',
+      backdrop: 'default',
       cardClosing: false,
       lastSource: null,
       toggleMenu: () => set((s) => ({ menuCollapsed: !s.menuCollapsed })),
       toggleTheme: () => set((s) => ({ theme: s.theme === 'dark' ? 'light' : 'dark' })),
       setTheme: (theme) => set({ theme }),
+      setBackdrop: (backdrop) => set({ backdrop }),
       setCardClosing: (cardClosing) => set({ cardClosing }),
       setLastSource: (lastSource) => set({ lastSource }),
     }),
@@ -49,6 +56,7 @@ export const useShellStore = create<ShellState>()(
       version: 1,
       partialize: (state) => ({
         theme: state.theme,
+        backdrop: state.backdrop,
         menuCollapsed: state.menuCollapsed,
       }),
       merge: zodPersistMerge<ShellState>(shellEnvelopeSchema),

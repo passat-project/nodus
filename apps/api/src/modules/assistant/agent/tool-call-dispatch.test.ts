@@ -213,4 +213,37 @@ describe('dispatchModelToolCall (#1386, tools.call и защита конвей�
       expect(unknownWithArrayArgs.rawInput).toEqual({});
     }
   });
+
+  it('при прямом вызове применяет коэрсию и отдаёт схему при ошибке валидации (#1562)', () => {
+    const coerced = dispatchModelToolCall(
+      {
+        id: 'call_direct_coerce',
+        type: 'function',
+        function: { name: 'tasks.list', arguments: JSON.stringify({ scope: 'mine', limit: '5' }) },
+      },
+      ALL_TOOLS,
+      fixedIds,
+      new Set(),
+    );
+    expect(coerced.kind).toBe('read');
+    if (coerced.kind === 'read') {
+      expect(coerced.input).toMatchObject({ scope: 'mine', limit: 5 });
+    }
+
+    const invalid = dispatchModelToolCall(
+      {
+        id: 'call_direct_invalid',
+        type: 'function',
+        function: { name: 'tasks.get', arguments: JSON.stringify({ id: 'not-a-uuid' }) },
+      },
+      ALL_TOOLS,
+      fixedIds,
+      new Set(),
+    );
+    expect(invalid.kind).toBe('error');
+    if (invalid.kind === 'error') {
+      expect(invalid.errorCode).toBe('VALIDATION_FAILED');
+      expect(invalid.message).toContain('Схема:');
+    }
+  });
 });

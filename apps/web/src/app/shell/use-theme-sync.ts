@@ -1,10 +1,11 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 
 import {
   desktopGetUiTheme,
   desktopSetUiTheme,
   isDesktopShell,
 } from '../../shared/desktop/desktop-bridge.js';
+import { resolvePortalBackdrop } from '../../shared/lib/portal-themes.js';
 import { useShellStore } from './shell-store.js';
 
 /**
@@ -18,6 +19,7 @@ import { useShellStore } from './shell-store.js';
  */
 export function useThemeSync(): void {
   const theme = useShellStore((s) => s.theme);
+  const backdrop = useShellStore((s) => s.backdrop);
   const prevThemeRef = useRef(theme);
   /** Невозвратный latch-флаг ручной смены темы: защищает даже двойной клик
    *  (`light → dark → light`) до резолва `desktopGetUiTheme()` от отката (#1505). */
@@ -62,4 +64,28 @@ export function useThemeSync(): void {
       void desktopSetUiTheme(theme).catch(() => undefined);
     }
   }, [theme]);
+
+  // Синхронизируем персональный фон периметра (`data-backdrop*` и CSS-переменные)
+  // на `<html>` синхронно до отрисовки (useLayoutEffect), чтобы при F5 после снятия
+  // boot-splash не проскакивал кадр со стандартным фоном (#1566).
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    const resolved = resolvePortalBackdrop(backdrop, theme);
+    if (resolved.kind === 'default') {
+      delete root.dataset.backdrop;
+      delete root.dataset.backdropKind;
+      root.style.removeProperty('--portal-backdrop-image');
+      root.style.removeProperty('--portal-backdrop-bg');
+      return;
+    }
+    root.dataset.backdrop = backdrop;
+    root.dataset.backdropKind = resolved.kind;
+    if (resolved.kind === 'photo' && resolved.imageUrl) {
+      root.style.setProperty('--portal-backdrop-image', `url('${resolved.imageUrl}')`);
+      root.style.removeProperty('--portal-backdrop-bg');
+    } else if (resolved.kind === 'color' && resolved.colorBg) {
+      root.style.setProperty('--portal-backdrop-bg', resolved.colorBg);
+      root.style.removeProperty('--portal-backdrop-image');
+    }
+  }, [backdrop, theme]);
 }

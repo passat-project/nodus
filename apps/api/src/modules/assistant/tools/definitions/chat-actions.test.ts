@@ -69,7 +69,7 @@ describe('беседы и участники', () => {
     expect(await chatSetMemberRoleTool.card!.summary(input, ctx)).toContain('модератор');
   });
 
-  it('участники читаются декларативной проекцией', () => {
+  it('участники читаются декларативной проекцией с id, cursor и limit', () => {
     const text = chatMembersTool.project!(
       {
         items: [
@@ -79,13 +79,19 @@ describe('беседы и участники', () => {
             joinedAt: '2026-11-01T00:00:00.000Z',
           },
         ],
-        nextCursor: null,
+        nextCursor: 'c2',
       },
       { id: C, limit: 50 },
     ).text;
     expect(text).toContain('Сотрудник: Петров Пётр');
+    expect(text).toContain(`id: ${U}`);
     expect(text).toContain('Роль: admin');
     expect(text).toContain('В беседе с: 1 ноя 2026');
+    expect(text).toContain('… есть следующая страница; cursor: c2');
+    expect(chatMembersTool.build!({ id: C, cursor: 'c2', limit: 25 })).toEqual({
+      path: `/chat/conversations/${C}/members`,
+      query: { limit: '25', cursor: 'c2' },
+    });
   });
 });
 

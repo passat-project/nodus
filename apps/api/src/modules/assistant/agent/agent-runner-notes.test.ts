@@ -108,20 +108,26 @@ describe('AgentRunnerService: реплики хода работы (#1422)', () 
     expect(fake.messages[0]).toMatchObject({ text: answer, notes: [first] });
   });
 
-  it('прогон упал после реплики: ход работы уже сохранён в сообщении', async () => {
+  it('при мягкой посадке после цикла реплики хода работы сохраняются и не теряются (#1422, #1562)', async () => {
     const loop: LlmStreamEvent[] = [
       { type: 'text.delta', text: 'Смотрю ещё раз.' },
       toolCall('call_loop'),
       callsDone,
     ];
-    const { runner, bus, fake } = build(Array.from({ length: 20 }, () => loop));
+    const { runner, bus, fake } = build([
+      loop,
+      loop,
+      loop,
+      [{ type: 'text.delta', text: 'Итоговый ответ по найденным задачам.' }, stop],
+    ]);
     const streamDone = drain(bus);
     runner.start(params);
     const events = await streamDone;
 
-    expect(events.at(-1)).toMatchObject({ type: 'run.error', data: { code: 'max_steps' } });
+    expect(events.at(-1)?.type).toBe('run.completed');
     const message = fake.messages[0]!;
-    expect(message.errorCode).toBe('max_steps');
+    expect(message.errorCode).toBeNull();
+    expect(message.text).toBe('Итоговый ответ по найденным задачам.');
     expect(message.notes.length).toBeGreaterThan(0);
     expect(message.notes[0]).toEqual({ step: 1, text: 'Смотрю ещё раз.' });
   });

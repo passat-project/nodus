@@ -58,9 +58,11 @@ export interface FileStorage {
   ): Promise<{ affectedCount: number; freedBytes: number; affectedIds: string[] }>;
 
   /** Восстанавливает файлы (и их дочерние дериваты `derivedFrom`) из 30-дневной
-   *  корзины (#1238), публикует `file.restored`. */
+   *  корзины (#1238), публикует `file.restored`. `actorId` обязателен: payload
+   *  события требует не-nullable актора (#1515). */
   restore?(
     fileIds: string[],
+    actorId: string,
   ): Promise<{ affectedCount: number; restoredBytes: number; affectedIds: string[] }>;
 
   /** Физически удаляет файлы (объекты в SILO + строки в БД) из корзины или при

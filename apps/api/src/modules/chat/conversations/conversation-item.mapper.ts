@@ -84,9 +84,16 @@ export class ConversationItemMapper {
         ctx.members.filter((m) => m.conversationId === row.id),
       );
     }
+    // В списке бесед UI использует только `lastMessage.readAt` (галки); полный
+    // `readBy` на ~170 участниках раздувал бы каждый ответ `GET /conversations` (#1569).
     const lastDtos = await this.messageMapper.toDtos(
       rows.filter((row) => row.lm_id !== null).map(rowToMessageRow),
-      { viewerId: ctx.viewerId, members: ctx.members, membersByConversation },
+      {
+        viewerId: ctx.viewerId,
+        members: ctx.members,
+        membersByConversation,
+        skipReadBy: true,
+      },
     );
     const dtoById = new Map(lastDtos.map((dto) => [dto.id, dto]));
     // Ссылка на задачу беседы задачи (#252): номер и название — read-порт задач.

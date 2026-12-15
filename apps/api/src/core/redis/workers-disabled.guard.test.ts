@@ -9,10 +9,13 @@ import { RedisStreamPublisher } from '../events/redis-stream-publisher.js';
 
 const SRC_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
-/** Рекурсивно собирает все production TS-файлы (без тестов). */
+/** Рекурсивно собирает все production TS-файлы (без тестов и generated). */
 function walkTsFiles(dir: string): string[] {
   const out: string[] = [];
   for (const entry of readdirSync(dir)) {
+    // Сгенерированное (prisma) и стороннее — не стражаем; иначе скан дерева
+    // разрастается и вылезает за таймауты под нагрузкой (#1512).
+    if (entry === 'generated' || entry === 'node_modules') continue;
     const full = join(dir, entry);
     const stat = statSync(full);
     if (stat.isDirectory()) {
@@ -59,16 +62,20 @@ describe('Защита CLI от запуска фоновых воркеров �
     dispatcher.onModuleDestroy();
   });
 
-  it('каждый BullMQ Worker в apps/api/src обязан проверять isWorkersDisabled()', () => {
-    const offenders: string[] = [];
-    for (const file of walkTsFiles(SRC_ROOT)) {
-      const content = readFileSync(file, 'utf8');
-      if (!content.includes("from 'bullmq'")) continue;
-      if (!/\bnew Worker\b/.test(content)) continue;
-      if (!content.includes('isWorkersDisabled')) {
-        offenders.push(relative(SRC_ROOT, file));
+  it(
+    'каждый BullMQ Worker в apps/api/src обязан проверять isWorkersDisabled()',
+    { timeout: 30_000 },
+    () => {
+      const offenders: string[] = [];
+      for (const file of walkTsFiles(SRC_ROOT)) {
+        const content = readFileSync(file, 'utf8');
+        if (!content.includes("from 'bullmq'")) continue;
+        if (!/\bnew Worker\b/.test(content)) continue;
+        if (!content.includes('isWorkersDisabled')) {
+          offenders.push(relative(SRC_ROOT, file));
+        }
       }
-    }
-    expect(offenders).toEqual([]);
-  });
+      expect(offenders).toEqual([]);
+    },
+  );
 });

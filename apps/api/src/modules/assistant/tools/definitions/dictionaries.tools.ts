@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Dictionary, DictionaryItem, Paginated } from '@nodus/contracts';
 
 import { defineTool } from '../tool-definition.js';
-import { asTyped, pageItems, finalize, hasMore, listBlock, num, str } from '../projections.js';
+import { asTyped, pageItems, finalize, listBlock, nextCursor, num, str } from '../projections.js';
 import { dictionariesMeta } from './meta/dictionaries.meta.js';
 
 /**
@@ -12,7 +12,11 @@ import { dictionariesMeta } from './meta/dictionaries.meta.js';
  * причины, категории) — модель обязана брать варианты отсюда, а не выдумывать.
  */
 
-const listInput = z.object({ limit: z.number().int().min(1).max(50).default(30) });
+const listInput = z.object({
+  /** Токен следующей страницы из предыдущего ответа («… есть следующая страница; cursor: …»). */
+  cursor: z.string().trim().min(1).max(512).optional(),
+  limit: z.number().int().min(1).max(50).default(30),
+});
 
 export const dictionariesListTool = defineTool({
   ...dictionariesMeta['dictionaries.list'],
@@ -34,13 +38,17 @@ export const dictionariesListTool = defineTool({
   hot: false,
   input: listInput,
   api: { method: 'GET', path: '/dictionaries' },
-  build: (input) => ({ path: '/dictionaries', query: { limit: String(input.limit) } }),
+  build: (input) => ({
+    path: '/dictionaries',
+    query: { limit: String(input.limit), ...(input.cursor ? { cursor: input.cursor } : {}) },
+  }),
   project: (data: Paginated<Dictionary>) => {
     const rows = pageItems<Dictionary>(data).map((raw) => {
       const dictionary = asTyped<Dictionary>(raw);
       if (!dictionary) return null;
       return `«${str(dictionary.name) ?? '—'}» — код ${str(dictionary.code) ?? '—'}${dictionary.hierarchical ? ', иерархический' : ''}`;
     });
+    const cursor = nextCursor(data);
     return {
       text: finalize(
         listBlock(
@@ -48,7 +56,8 @@ export const dictionariesListTool = defineTool({
           rows.filter((row): row is string => row !== null),
           {
             maxRows: 40,
-            more: hasMore(data),
+            more: Boolean(cursor),
+            cursor,
           },
         ),
       ),
@@ -64,6 +73,8 @@ const itemsInput = z.object({
     .max(64)
     .regex(/^[a-z0-9][a-z0-9-]*$/, 'Код справочника — латиница в нижнем регистре через дефис'),
   includeArchived: z.boolean().default(false),
+  /** Токен следующей страницы из предыдущего ответа («… есть следующая страница; cursor: …»). */
+  cursor: z.string().trim().min(1).max(512).optional(),
   limit: z.number().int().min(1).max(50).default(40),
 });
 
@@ -81,7 +92,11 @@ export const dictionariesItemsTool = defineTool({
   api: { method: 'GET', path: '/dictionaries/:code/items' },
   build: (input) => ({
     path: `/dictionaries/${input.code}/items`,
-    query: { limit: String(input.limit), includeArchived: String(input.includeArchived) },
+    query: {
+      limit: String(input.limit),
+      includeArchived: String(input.includeArchived),
+      ...(input.cursor ? { cursor: input.cursor } : {}),
+    },
   }),
   project: (data: Paginated<DictionaryItem>) => {
     const rows = pageItems<DictionaryItem>(data).map((raw) => {
@@ -90,6 +105,7 @@ export const dictionariesItemsTool = defineTool({
       const archived = item.isActive === false;
       return `${str(item.name) ?? '—'}${str(item.code) ? ` (${str(item.code)})` : ''}${archived ? ' — архивный' : ''}${num(item.sortOrder) !== null ? `, порядок ${num(item.sortOrder)}` : ''}`;
     });
+    const cursor = nextCursor(data);
     return {
       text: finalize(
         listBlock(
@@ -97,7 +113,8 @@ export const dictionariesItemsTool = defineTool({
           rows.filter((row): row is string => row !== null),
           {
             maxRows: 40,
-            more: hasMore(data),
+            more: Boolean(cursor),
+            cursor,
           },
         ),
       ),

@@ -18,9 +18,9 @@ import {
   date,
   entityLink,
   finalize,
-  hasMore,
   listBlock,
   nameOf,
+  nextCursor,
   num,
   str,
 } from '../projections.js';
@@ -41,6 +41,8 @@ const listInput = z.object({
   box: z.enum(['new', 'incoming', 'outgoing']).default('incoming'),
   search: z.string().trim().min(1).max(128).optional(),
   counterpartyId: z.uuid().optional(),
+  /** Токен следующей страницы из предыдущего ответа («… есть следующая страница; cursor: …»). */
+  cursor: z.string().trim().min(1).max(512).optional(),
   limit: z.number().int().min(1).max(20).default(20),
 });
 
@@ -93,14 +95,16 @@ export const lettersListTool = defineTool({
       limit: String(input.limit),
       ...(input.search ? { search: input.search } : {}),
       ...(input.counterpartyId ? { counterpartyId: input.counterpartyId } : {}),
+      ...(input.cursor ? { cursor: input.cursor } : {}),
     },
   }),
   project: (data: Paginated<LetterListItem>) => {
     const rows = pageItems<LetterListItem>(data)
       .map((raw) => letterRow(asTyped<LetterListItem>(raw)))
       .filter((row): row is string => row !== null);
+    const cursor = nextCursor(data);
     // Ссылка «Открыть» — у карточки письма (letters.get), не у списка.
-    return { text: finalize(listBlock('Письма', rows, { more: hasMore(data) })) };
+    return { text: finalize(listBlock('Письма', rows, { more: Boolean(cursor), cursor })) };
   },
 });
 

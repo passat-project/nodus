@@ -143,8 +143,14 @@ export function listBlock(
   if (shown.length === 0) return `${head}\n(пусто)`;
   const rest = total - shown.length;
   const lines = shown.map((row, index) => `${index + 1}. ${row}`);
-  if (rest > 0) lines.push(`… ещё ${rest}`);
-  else if (options.more) {
+  if (rest > 0) {
+    lines.push(
+      options.more
+        ? `… ещё ${rest}`
+        : `… ещё ${rest} (уточните фильтры или сузьте запрос, повтор без изменений вернёт те же строки)`,
+    );
+  }
+  if (options.more) {
     lines.push(
       options.cursor
         ? `… есть следующая страница; cursor: ${options.cursor}`

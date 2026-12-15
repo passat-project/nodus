@@ -64,6 +64,7 @@ class OcrServiceConfig:
     max_upload_bytes: int
     max_pages_per_request: int
     omp_threads: int
+    workers: int
     device: str
     tile_enabled: bool
     tile_threshold: int
@@ -111,6 +112,9 @@ def load_config() -> OcrServiceConfig:
         max_upload_bytes=_int_env("OCR_MAX_UPLOAD_BYTES", 150 * 1024 * 1024, 1_048_576, 300 * 1024 * 1024),
         max_pages_per_request=_int_env("OCR_MAX_PAGES_PER_REQUEST", 20, 1, 50),
         omp_threads=_int_env("OCR_OMP_THREADS", 4, 1, 32),
+        # Число независимых Uvicorn-воркеров (#1499): дефолт 1 (безопасный бюджет под 32 ГБ),
+        # диапазон 1..4 (временный разгон при массовых бэкфиллах / миграциях).
+        workers=_int_env("OCR_WORKERS", 1, 1, 4),
         device=device,
         # Тайлинг по умолчанию выключен: `det_server` с `limit_side_len=2048` читает
         # A4/A3/A2/A1 за 1 проход без разрезания слов на стыках; включается флагом при желании.

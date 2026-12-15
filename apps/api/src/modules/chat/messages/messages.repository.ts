@@ -206,4 +206,20 @@ export class MessagesRepository {
     `);
     return rows[0]?.max_seq ?? 0n;
   }
+
+  /** Типы бесед по списку id (батч для расчёта группового `readBy` в маппере, #1569). */
+  async findConversationTypesByIds(
+    conversationIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Map<string, string>> {
+    const unique = [...new Set(conversationIds)];
+    if (unique.length === 0) return new Map();
+    const client = tx ?? this.prisma;
+    const rows = await client.$queryRaw<{ id: string; type: string }[]>(Prisma.sql`
+      SELECT id, type
+      FROM conversations
+      WHERE id = ANY(${unique}::uuid[])
+    `);
+    return new Map(rows.map((r) => [r.id, r.type]));
+  }
 }
