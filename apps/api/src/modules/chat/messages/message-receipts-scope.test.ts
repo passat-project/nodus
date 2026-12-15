@@ -137,4 +137,32 @@ describe('квитанции по областям чтения (#971)', () => {
     const dtos = await mapper(threadCursors).toDtos([threadRow], { viewerId: 'me-1', members });
     expect(dtos[0]?.readBy.map((r) => r.id)).toEqual(['reader']);
   });
+
+  it('групповой чат (#1569): чужое сообщение даёт единый readBy всем участникам (readAt=null), а в direct readBy=[]', async () => {
+    const T1 = new Date('2026-11-19T10:00:00Z');
+    const members = [
+      member({ userId: 'author-1', lastReadSeq: 5n, lastReadAt: T0 }),
+      member({ userId: 'b', lastReadSeq: 5n, lastReadAt: T2 }),
+      member({ userId: 'a', lastReadSeq: 5n, lastReadAt: T1 }),
+      member({ userId: 'me-1', lastReadSeq: 5n, lastReadAt: T2 }),
+      member({ userId: 'unread-1', lastReadSeq: 2n, lastReadAt: T2 }),
+    ];
+    const foreign = row({ id: 'm-foreign', authorId: 'author-1', seq: 5n });
+    for (const viewerId of ['author-1', 'me-1', 'unread-1']) {
+      const [dto] = await mapper().toDtos([foreign], {
+        viewerId,
+        members,
+        conversationType: 'group',
+      });
+      expect(dto?.readBy.map((r) => r.id)).toEqual(['a', 'b', 'me-1']);
+      expect(dto?.readAt).toBe(viewerId === 'author-1' ? T1.toISOString() : null);
+    }
+    const [directDto] = await mapper().toDtos([foreign], {
+      viewerId: 'me-1',
+      members,
+      conversationType: 'direct',
+    });
+    expect(directDto?.readAt).toBeNull();
+    expect(directDto?.readBy).toEqual([]);
+  });
 });

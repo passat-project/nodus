@@ -181,21 +181,68 @@ describe('useIncomingFollow', () => {
     unsub();
   });
 
-  it('в фоне (трей/свёрнуто/не в фокусе) — догона нет (#770)', async () => {
+  it('в фоне (свёрнуто/второй монитор): scroll-end-store не дёргается, лента подкручивается к новым в пределах экрана от плашки (#1569)', async () => {
     resetAttentionForTests({ focused: false });
-    const viewport = makeViewport(1000, 500);
-    viewport.scrollTop = 480; // у низа
+    const viewport = document.createElement('div');
+    let scrollHeight = 1000;
+    let scrollTop = 500; // у низа: 1000 - 500 - 500 = 0
+    Object.defineProperty(viewport, 'scrollHeight', {
+      get: () => scrollHeight,
+      configurable: true,
+    });
+    Object.defineProperty(viewport, 'clientHeight', { value: 500, configurable: true });
+    Object.defineProperty(viewport, 'scrollTop', {
+      get: () => scrollTop,
+      set: (v: number) => {
+        scrollTop = v;
+      },
+      configurable: true,
+    });
+    viewport.getBoundingClientRect = () =>
+      ({ top: 0, bottom: 500, height: 500, left: 0, right: 400, width: 400 }) as DOMRect;
+
+    const divider = document.createElement('div');
+    divider.setAttribute('data-divider-for', 'm2');
+    // Плашка стоит в контенте на y=1000 (rect.top = 1000 - scrollTop).
+    divider.getBoundingClientRect = () =>
+      ({
+        top: 1000 - scrollTop,
+        bottom: 1024 - scrollTop,
+        height: 24,
+        left: 0,
+        right: 400,
+        width: 400,
+      }) as DOMRect;
+    viewport.appendChild(divider);
+
     const spy = vi.fn();
     const unsub = useScrollEndStore.subscribe((s) => {
       if (s.requests['conversation:c1']) spy();
     });
     const { rerender } = render(<Probe items={[msg('m1', 'them')]} enabled viewport={viewport} />);
+
+    // Пришло 2 коротких сообщения (+120 px) — всё помещается на экран, лента в самом низу.
+    scrollHeight = 1120;
     act(() => {
       rerender(
         <Probe items={[msg('m1', 'them'), msg('m2', 'them')]} enabled viewport={viewport} />,
       );
     });
     expect(spy).not.toHaveBeenCalled();
+    expect(scrollTop).toBe(620); // 1120 - 500
+
+    // Пришло ещё 100 сообщений (+5000 px) — лента останавливается на плашке с контекстом сверху (96 px).
+    scrollHeight = 6120;
+    act(() => {
+      rerender(
+        <Probe
+          items={[msg('m1', 'them'), msg('m2', 'them'), msg('m3', 'them')]}
+          enabled
+          viewport={viewport}
+        />,
+      );
+    });
+    expect(scrollTop).toBe(1000 - 96); // 904: плашка на 96 px ниже верхнего края
     unsub();
   });
 

@@ -10,10 +10,11 @@ import {
 import { setupChatFixture, type ChatTestFixture, type ChatUser } from './chat-fixtures.js';
 
 /**
- * Прочитанность по первому прочитавшему (#102, критерий приёмки «1 из 6»):
- * readAt — момент ПЕРВОГО прочитавшего (не «все прочли»), readBy — список
- * прочитавших своих сообщений (растёт по мере открытия беседы), правка
- * исключает прочитавшего до перечитывания. У чужих сообщений readBy пуст.
+ * Прочитанность по первому прочитавшему (#102, #1569):
+ * readAt — момент ПЕРВОГО прочитавшего своих сообщений (не «все прочли»);
+ * readBy — единый список прочитавших для всех участников группового чата
+ * (включая самого зрителя и неписавших участников, исключая автора сообщения),
+ * в личном чате (`direct`) readBy чужих сообщений остаётся пустым.
  */
 describe.skipIf(!process.env.DATABASE_URL)(
   'chat: readBy/readAt первый прочитавший (integration)',
@@ -91,9 +92,43 @@ describe.skipIf(!process.env.DATABASE_URL)(
       own = (await list(alice)).find((m) => m.id === sent.id)!;
       expect(own.readBy.map((r) => r.id)).toEqual([bob.id, carol.id]); // по времени прочтения
 
-      // Читатель видит ЧУЖОЕ сообщение: readBy пуст (приватность автора).
+      // В групповом чате ВСЕ участники (и прочитавшая carol, и неписавший/нечитавший dave)
+      // видят один и тот же список readBy для чужого сообщения alice (но readAt остаётся null, #1569).
       const asCarol = (await list(carol)).find((m) => m.id === sent.id)!;
-      expect(asCarol.readBy).toEqual([]);
+      expect(asCarol.readAt).toBeNull();
+      expect(asCarol.readBy.map((r) => r.id)).toEqual([bob.id, carol.id]);
+
+      const asDave = (await list(fx.users.dave)).find((m) => m.id === sent.id)!;
+      expect(asDave.readAt).toBeNull();
+      expect(asDave.readBy.map((r) => r.id)).toEqual([bob.id, carol.id]);
+    });
+
+    it('в личном чате (direct) readBy чужого сообщения остаётся пустым (#1569)', async () => {
+      const dmRes = await fx.api(alice, 'POST', `/chat/conversations/direct/${bob.id}`);
+      expect([200, 201]).toContain(dmRes.status);
+      const dmId = ((await dmRes.json()) as { id: string }).id;
+
+      const sentRes = await fx.api(alice, 'POST', `/chat/conversations/${dmId}/messages`, {
+        body: { text: 'личное сообщение' },
+        key: `readby-dm-${fx.runId}-1`,
+      });
+      expect(sentRes.status).toBe(201);
+      const dmMsg = messageSchema.parse(await sentRes.json());
+
+      const readRes = await fx.api(bob, 'POST', `/chat/conversations/${dmId}/read`, {
+        body: { upToSeq: dmMsg.seq },
+        key: `readby-dm-${fx.runId}-r1`,
+      });
+      expect(readRes.status).toBe(200);
+
+      const aliceList = paginatedSchema(messageSchema).parse(
+        await (await fx.api(alice, 'GET', `/chat/conversations/${dmId}/messages`)).json(),
+      ).items;
+      const bobList = paginatedSchema(messageSchema).parse(
+        await (await fx.api(bob, 'GET', `/chat/conversations/${dmId}/messages`)).json(),
+      ).items;
+      expect(aliceList.find((m) => m.id === dmMsg.id)?.readBy.map((r) => r.id)).toEqual([bob.id]);
+      expect(bobList.find((m) => m.id === dmMsg.id)?.readBy).toEqual([]);
     });
 
     it('правка исключает прочитавших до перечитывания', async () => {

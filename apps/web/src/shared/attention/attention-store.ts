@@ -66,6 +66,8 @@ export interface AttentionFlags {
 type Listener = () => void;
 
 const listeners = new Set<Listener>();
+/** Подписчики на уход главного окна десктоп-оболочки в трей (крестик [×], #1569). */
+const shellHideListeners = new Set<Listener>();
 let started = false;
 let expiryTimer: ReturnType<typeof setTimeout> | null = null;
 let lastNotified: AttentionFlags;
@@ -160,6 +162,17 @@ export function subscribeAttention(fn: Listener): () => void {
 }
 
 /**
+ * Подписка на скрытие главного окна оболочки в трей (нажатие крестика `[×]`,
+ * переход `shellVisible: true → false`, #1569). Не срабатывает на сворачивание
+ * `[—]` или переключение фокуса (`Alt+Tab`). Используется для сброса открытого
+ * чата и тредов по модели Telegram Desktop (`MainWindow::hideNoQuit`).
+ */
+export function subscribeShellHide(fn: Listener): () => void {
+  shellHideListeners.add(fn);
+  return () => shellHideListeners.delete(fn);
+}
+
+/**
  * Планирует ближайшую будущую границу истечения активности без новых событий:
  * 30 с (`userActive`) — при `windowAttentive`; 5 мин (`presenceActive`, #772) —
  * при видимом приложении (`visible && shellVisible`, фокус не требуется).
@@ -217,10 +230,15 @@ function commit(patch: Partial<AttentionSnapshot>, activity = false): void {
   refresh();
 }
 
-/** Видимость оболочки (скрытие/возврат из трея): сама по себе вводом не считается (#1516). */
+/** Видимость оболочки (скрытие/возврат из трея): сама по себе вводом не считается (#1516).
+ *  Переход `true → false` (крестик `[×]`) уведомляет `subscribeShellHide` (#1569). */
 export function setShellVisible(visible: boolean): void {
   if (state.shellVisible === visible) return;
+  const hiding = state.shellVisible && !visible;
   commit({ shellVisible: visible }, false);
+  if (hiding) {
+    for (const fn of [...shellHideListeners]) fn();
+  }
 }
 
 /** Фокус/свёрнутость главного окна оболочки (событие shell-focus): пассивная смена фокуса вводом не считается (#1516). */
@@ -368,6 +386,7 @@ export function resetAttentionForTests(overrides: Partial<AttentionSnapshot> = {
     expiryTimer = null;
   }
   listeners.clear();
+  shellHideListeners.clear();
   testResetActive = true;
   state = {
     visible: true,

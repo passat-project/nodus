@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ui, type ConversationListItem, type UserListItem } from '@nodus/contracts';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
@@ -29,6 +29,7 @@ import { MessengerSidebar } from './messenger-sidebar.js';
 import { useMessengerProjectSelection } from './messenger-project-selection.js';
 import { ProjectSpace } from './project-space/project-space.js';
 import { useExternalMessengerTab } from './use-external-messenger-tab.js';
+import { useMessengerDismiss } from './use-messenger-dismiss.js';
 
 export type ChatTab = MessengerTabId;
 
@@ -59,6 +60,14 @@ export function MessengerBody({
   onTabChange?: (tab: ChatTab) => void;
 }) {
   const isMobile = useIsMobile();
+  const rootRef = useRef<HTMLDivElement>(null);
+  useMessengerDismiss({
+    containerRef: rootRef,
+    tab,
+    conversationId,
+    threadRootId,
+    onBackToList,
+  });
   const { data: unread } = useChatUnreadSummary();
   const [query, setQuery] = useState('');
   const [unreadOnly, setUnreadOnly] = useState(false);
@@ -203,7 +212,7 @@ export function MessengerBody({
     <ChatHostNavigationContext.Provider value={hostNavigation}>
       <ConversationOpenResponder />
       <VoiceMessengerExitGuard />
-      <div className="relative flex h-full">
+      <div ref={rootRef} className="relative flex h-full">
         {showList ? (
           <MessengerSidebar
             tab={tab}

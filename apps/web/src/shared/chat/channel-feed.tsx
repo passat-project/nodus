@@ -143,16 +143,6 @@ export function ChannelFeed({
     const t = window.setTimeout(() => setAnchoring(false), ANCHOR_TIMEOUT_MS);
     return () => window.clearTimeout(t);
   }, [anchoring]);
-  // Догон чужих постов (#175): общий механизм с лентой беседы; включён после
-  // якоря. Удержание низа при росте постов ведёт окно ленты (`pinBottom`).
-  useIncomingFollow({
-    scope,
-    items: roots,
-    meId: me?.id,
-    viewportRef,
-    enabled: !anchoring,
-    compensateGrowth: false,
-  });
   const repliesByRoot = useMemo(() => {
     const map = new Map<string, typeof items>();
     for (const message of items) {
@@ -234,13 +224,31 @@ export function ChannelFeed({
     items: roots,
     enabled: !anchoring,
   });
-  // Первый непрочитанный пост — цель стрелки «вниз» (как в чатах, #175):
-  // по живому watermark из списка бесед.
+  // Первый непрочитанный пост — цель стрелки «вниз» и верхний зажим фоновой
+  // подкрутки (#175, #1569): по живому watermark из списка бесед.
   const myLastReadSeq = conversation?.myLastReadSeq ?? null;
   const firstUnreadId = useMemo(() => {
     if (myLastReadSeq === null || (conversation?.unreadCount ?? 0) === 0) return null;
-    return roots.find((m) => m.seq > myLastReadSeq && !m.deletedAt)?.id ?? null;
-  }, [roots, myLastReadSeq, conversation?.unreadCount]);
+    return (
+      roots.find((m) => m.seq > myLastReadSeq && !m.deletedAt && m.author.id !== me?.id)?.id ?? null
+    );
+  }, [roots, myLastReadSeq, conversation?.unreadCount, me?.id]);
+  // Догон чужих постов (#175, #1569): ПОСЛЕ `useFeedWindow` и `firstUnreadId`,
+  // чтобы фоновая подкрутка останавливалась на первом непрочитанном посте с
+  // контекстом сверху и синхронизировала якорь окна.
+  const handleAfterBgScroll = useCallback(() => {
+    windowApiRef.current?.afterScroll();
+  }, []);
+  useIncomingFollow({
+    scope,
+    items: roots,
+    meId: me?.id,
+    viewportRef,
+    enabled: !anchoring,
+    compensateGrowth: false,
+    unreadAnchorId: firstUnreadId,
+    onAfterBackgroundScroll: handleAfterBgScroll,
+  });
   // Навигация к непрочитанным обсуждениям канала (#1297): когда корневые посты
   // прочитаны, кнопка снизу показывает стрелку в сторону ближайшего треда со счётчиком.
   const unreadThreadNav = useChannelUnreadThreadNav({

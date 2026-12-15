@@ -8,6 +8,8 @@ import type {
   UnreadBuckets,
 } from '@nodus/contracts';
 
+import { useAuthStore } from '../auth-store.js';
+import { cachedConversation } from './chat-queries.js';
 import { chatKeys } from './chat-keys.js';
 import { invalidateConversationLists } from './conversation-list-invalidation.js';
 import {
@@ -17,6 +19,7 @@ import {
   invalidateProjectSpaceReadFallback,
   isProjectConversationsKey,
 } from './conversation-rows.js';
+import { patchMessagesReadBy } from './ws-apply-read-by.js';
 
 /** Окно подавления повторного фолбэк-рефетча от собственного WS-эха `chat.message_read` (изолировано на `QueryClient`). */
 const RECENT_RECEIPT_MS = 3_000;
@@ -200,8 +203,28 @@ export async function applyReadReceipt(
   queryClient: QueryClient,
   conversationId: string,
   receipt: ReadConversationResult,
+  options?: { threadRootId?: string | null },
 ): Promise<void> {
   recordRecentReceipt(queryClient, conversationId, receipt.upToSeq);
+  const me = useAuthStore.getState().user;
+  const conversation = cachedConversation(queryClient, conversationId);
+  // В групповых беседах сразу добавляем текущего пользователя в `readBy`
+  // прочитанных чужих сообщений, не дожидаясь WS-эха `chat.message_read` (#1569).
+  if (me && conversation && conversation.type !== 'direct' && receipt.upToSeq > 0) {
+    patchMessagesReadBy(
+      queryClient,
+      conversationId,
+      {
+        userId: me.id,
+        upToSeq: receipt.upToSeq,
+        readAt: new Date().toISOString(),
+        threadRootId: options?.threadRootId ?? null,
+      },
+      me.id,
+      { id: me.id, displayName: me.displayName, avatarUrl: me.avatarUrl ?? null },
+      false,
+    );
+  }
   const filter = {
     predicate: (q: { queryKey: readonly unknown[] }) => isConversationRowCache(q.queryKey),
   };

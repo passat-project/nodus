@@ -84,9 +84,15 @@ export class ConversationItemMapper {
         ctx.members.filter((m) => m.conversationId === row.id),
       );
     }
+    const conversationTypesById = new Map(rows.map((row) => [row.id, row.type]));
     const lastDtos = await this.messageMapper.toDtos(
       rows.filter((row) => row.lm_id !== null).map(rowToMessageRow),
-      { viewerId: ctx.viewerId, members: ctx.members, membersByConversation },
+      {
+        viewerId: ctx.viewerId,
+        members: ctx.members,
+        membersByConversation,
+        conversationTypesById,
+      },
     );
     const dtoById = new Map(lastDtos.map((dto) => [dto.id, dto]));
     // Ссылка на задачу беседы задачи (#252): номер и название — read-порт задач.

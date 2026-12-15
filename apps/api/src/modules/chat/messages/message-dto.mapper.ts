@@ -31,9 +31,9 @@ import { toAttachmentDto, type AttachmentDtoRow } from './message-attachment.dto
 import {
   computeFreshReadAt,
   computeReadAt,
-  computeReadBy,
   feedReadCursors,
   isSoloFeedMessage,
+  resolveReadByBatch,
   type ReadCursor,
 } from './message-read-receipts.js';
 import { ThreadReadsRepository } from './thread-reads.repository.js';
@@ -61,6 +61,11 @@ export interface MessageDtoContext {
    *  toDtos, #124): курсоры прочтения берутся ПО СВОЕЙ беседе; нет записи —
    *  fallback на members. */
   membersByConversation?: ReadonlyMap<string, MemberRow[]>;
+  /** Тип беседы для расчёта `readBy`: в не-`direct` беседах список прочитавших
+   *  виден всем участникам на любом живом несистемном сообщении (#1569). */
+  conversationType?: string;
+  /** Карта типов бесед для смешанной страницы (`ConversationItemMapper`, #1569). */
+  conversationTypesById?: ReadonlyMap<string, string>;
 }
 
 /** Курсоры чтения строки: ответ треда — watermark треда (#971), сообщение
@@ -120,11 +125,12 @@ export class MessageDtoMapper {
     const feedByConversation = new Map<string, ReadCursor[]>();
     const cursorsFor = (row: MessageRow): readonly ReadCursor[] =>
       readCursorsFor(row, ctx, threadReaders, feedByConversation);
-    // Прочитавшие своих сообщений (#102): батч в общий loadRefs.
-    const readByRows = rows.map((row) => ({
-      row,
-      readers: computeReadBy(row, cursorsFor(row), ctx.viewerId),
-    }));
+    // Прочитавшие сообщений (#102, #1569): в не-direct беседах видны всем участникам.
+    const loadTypes =
+      typeof this.messages.findConversationTypesByIds === 'function'
+        ? (missingIds: readonly string[]) => this.messages.findConversationTypesByIds(missingIds)
+        : undefined;
+    const readByRows = await resolveReadByBatch(rows, ctx, cursorsFor, loadTypes);
     const readerIds = new Set(readByRows.flatMap(({ readers }) => readers.map((r) => r.userId)));
     // Реакции и снимки опросов читаются ДО refs: их userId попадают в общий батч (#100, #1359).
     const pollMessageIds = rows.filter((r) => r.kind === 'poll').map((r) => r.id);

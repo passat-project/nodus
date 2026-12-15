@@ -387,6 +387,14 @@ export function MessageMenu({
             </ContextMenuItem>
           </span>
         ))}
+        {/* На чужом сообщении без прав модерации пункта «Удалить» нет —
+            показываем «Кто просмотрел» отдельным пунктом внизу меню (#1569). */}
+        {selection.showViewers && !selection.items.some((item) => item.id === 'delete') ? (
+          <>
+            {selection.items.length > 0 ? <ContextMenuSeparator /> : null}
+            <ViewersSubmenu viewers={message.readBy} />
+          </>
+        ) : null}
       </ContextMenuContent>
       <MobileMessageMenuPortal
         menu={mobileMenu}

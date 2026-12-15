@@ -101,7 +101,7 @@ function useReadReceiptScheduler(
           // висящие попапы/тосты до прочитанного seq (#1460).
           .then((receipt) => {
             syncOwnRead(conversationId, receipt.upToSeq);
-            return applyReadReceipt(queryClient, conversationId, receipt);
+            return applyReadReceipt(queryClient, conversationId, receipt, { threadRootId });
           })
           .then(() => {
             if (threadRootId) {

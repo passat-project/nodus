@@ -166,19 +166,46 @@ describe('applyReadEvent: область квитанции (#1026)', () => {
     expect(list.find((m) => m.id === 'normal')?.readBy.map((r) => r.id)).toEqual([READER]);
   });
 
-  it('чужое прочтение чужих сообщений при найденном читателе возвращает true без лишнего рефетча (#1516)', () => {
+  it('чужое прочтение чужих сообщений в группе патчит readBy и возвращает true без лишнего рефетча (#1516, #1569)', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     seed(client, [
       msg({ id: 'theirs', author: { id: 'u3', displayName: 'Другой', avatarUrl: null }, seq: 2 }),
+      msg({ id: 'reader-own', author: { id: READER, displayName: 'Ч', avatarUrl: null }, seq: 3 }),
     ]);
 
     const applied = applyReadEvent(client, {
       conversationId: CONV,
       userId: READER,
-      upToSeq: 2,
+      upToSeq: 3,
       readAt: '2026-09-27T10:00:00Z',
     });
     expect(applied).toBe(true);
+    expect(items(client)[0]?.readBy.map((r) => r.id)).toEqual([READER]);
+    expect(items(client)[0]?.readAt).toBeNull();
+    expect(items(client)[1]?.readBy).toEqual([]);
+  });
+
+  it('своё прочтение в группе добавляет меня в readBy чужих сообщений, но не своих (#1569)', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    seed(client, [
+      msg({ id: 'mine', seq: 1 }),
+      msg({
+        id: 'theirs',
+        author: { id: READER, displayName: 'Читатель', avatarUrl: null },
+        seq: 2,
+      }),
+    ]);
+
+    const applied = applyReadEvent(client, {
+      conversationId: CONV,
+      userId: ME,
+      upToSeq: 5,
+      readAt: '2026-09-27T10:00:00Z',
+    });
+    expect(applied).toBe(true);
+    expect(items(client)[0]?.readBy).toEqual([]);
+    expect(items(client)[1]?.readBy.map((r) => r.id)).toEqual([ME]);
+    expect(items(client)[1]?.readAt).toBeNull();
   });
 
   it('patchConversationReadAt и mergeStaleConversationPage уважают editedAt и удаление участника (#1516)', () => {

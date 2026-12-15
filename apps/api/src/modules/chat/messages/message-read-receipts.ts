@@ -30,12 +30,15 @@ function isReceiptIneligible(
 }
 
 /**
- * Прочитанность СВОИХ сообщений (модель Битрикс24/Telegram, #102, #1516):
+ * Прочитанность сообщений (модель Битрикс24/Telegram, #102, #1516, #1569):
  * прочитавшим считается участник с lastReadSeq >= seq, прочитавший ПОСЛЕ правки
  * (editedAt; «повторный пуш прочитавшим», решение #41). readAt — момент
- * ПЕРВОГО прочитавшего (min; в direct он единственный); readBy — все
- * прочитавшие на момент выдачи, по времени прочтения. Для чужих, удалённых и
- * системных сообщений readAt=null, readBy=[].
+ * ПЕРВОГО прочитавшего своих сообщений (min; в direct он единственный; для
+ * чужих всегда null — галочки только у автора); readBy — все прочитавшие на
+ * момент выдачи по возрастанию времени (в direct — только для своих сообщений;
+ * в групповых беседах/каналах/тредах — для любого живого несистемного
+ * сообщения, исключая автора сообщения, включая самого зрителя). Для удалённых
+ * и системных сообщений readAt=null, readBy=[].
  *
  * `options.soloConversation` задаётся маппером явно (true только для корневых
  * сообщений одиночной беседы «Избранное»): для ответов треда с пустым
@@ -99,7 +102,13 @@ export function computeFreshReadAt(
   });
 }
 
-/** Прочитавшие своё сообщение (userId по возрастанию времени прочтения). */
+/**
+ * Прочитавшие сообщение (userId по возрастанию времени прочтения, #102, #1569).
+ * - В личном чате (`includeNonAuthor` не задан / `false`) список видит только автор.
+ * - В групповых беседах/каналах/тредах (`includeNonAuthor: true`) список видят все
+ *   участники беседы для любого живого несистемного сообщения (все прочитавшие,
+ *   кроме автора сообщения, включая самого зрителя — единые данные для всех).
+ */
 export function computeReadBy(
   row: Pick<MessageRow, 'authorId' | 'seq' | 'editedAt'> & {
     deletedAt?: Date | null;
@@ -107,9 +116,54 @@ export function computeReadBy(
   },
   cursors: readonly ReadCursor[],
   viewerId: string,
+  options?: { includeNonAuthor?: boolean },
 ): { userId: string; lastReadAt: Date }[] {
-  if (row.authorId !== viewerId || isReceiptIneligible(row)) return [];
-  return readCursors(row, cursors).sort((a, b) => a.lastReadAt.getTime() - b.lastReadAt.getTime());
+  if (isReceiptIneligible(row)) return [];
+  if (!options?.includeNonAuthor && row.authorId !== viewerId) return [];
+  return readCursors(row, cursors).sort(
+    (a, b) => a.lastReadAt.getTime() - b.lastReadAt.getTime() || a.userId.localeCompare(b.userId),
+  );
+}
+
+/**
+ * Разрешает типы бесед и вычисляет `readBy` для батча строк (#1569):
+ * использует уже переданные в контексте типы (0 лишних SQL), а отсутствующие
+ * добирает одним батч-запросом. В не-`direct` беседах список виден всем участникам.
+ */
+export async function resolveReadByBatch<
+  T extends Pick<MessageRow, 'conversationId' | 'authorId' | 'seq' | 'editedAt'> & {
+    deletedAt?: Date | null;
+    kind?: string;
+  },
+>(
+  rows: readonly T[],
+  ctx: {
+    viewerId: string;
+    conversationType?: string;
+    conversationTypesById?: ReadonlyMap<string, string>;
+  },
+  cursorsFor: (row: T) => readonly ReadCursor[],
+  loadTypes?: (ids: readonly string[]) => Promise<Map<string, string>>,
+): Promise<{ row: T; readers: { userId: string; lastReadAt: Date }[] }[]> {
+  const types = new Map<string, string>(ctx.conversationTypesById ?? []);
+  if (ctx.conversationType !== undefined) {
+    for (const row of rows) {
+      if (!types.has(row.conversationId)) types.set(row.conversationId, ctx.conversationType);
+    }
+  }
+  const missing = [...new Set(rows.map((r) => r.conversationId).filter((id) => !types.has(id)))];
+  if (missing.length > 0 && loadTypes) {
+    for (const [id, type] of await loadTypes(missing)) types.set(id, type);
+  }
+  return rows.map((row) => {
+    const type = types.get(row.conversationId);
+    return {
+      row,
+      readers: computeReadBy(row, cursorsFor(row), ctx.viewerId, {
+        includeNonAuthor: type !== undefined && type !== 'direct',
+      }),
+    };
+  });
 }
 
 function readCursors(

@@ -6,6 +6,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { usePaneWidth } from '../ui/use-pane-width.js';
 import { DRAWER_WIDTH_TRANSITION, usePresenceValue } from '../ui/panel/drawer-motion.js';
 import { hasOpenPopperLayer } from '../lib/overlay-layers.js';
+import { subscribeShellHide } from '../attention/attention-store.js';
 import { SurfaceVisibilityProvider } from '../lib/surface-visibility.js';
 import {
   isSideBySide,
@@ -134,6 +135,14 @@ export function ChannelView({
   // Удерживаем окно треда ровно на время плавного закрытия, затем чисто
   // размонтируем (чтобы не держать сокет-подписку и читаемость треда, #1266).
   const shownThreadRootId = usePresenceValue(side ? threadRootId : null);
+
+  // Закрытие окна Nodus крестиком `[×]` (уход в трей) сбрасывает открытый тред
+  // по модели Telegram Desktop — при повторном открытии нет фантомных прочтений
+  // и тред открывается заново на актуальном месте (#1569).
+  useEffect(() => {
+    if (!threadRootId) return;
+    return subscribeShellHide(() => onCloseThread());
+  }, [threadRootId, onCloseThread]);
 
   // Esc закрывает тред (критерий приёмки #42). Radix-меню/поповеры съедают
   // Esc сами (defaultPrevented + popper-обёртка в DOM) — приём SliderPanel.

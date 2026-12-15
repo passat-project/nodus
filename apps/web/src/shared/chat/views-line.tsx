@@ -14,14 +14,18 @@ import { ReadTicks } from './read-ticks.js';
 import { isSystemLogKind } from './system-log-collapse.js';
 
 /**
- * Pill просмотров СВОЕГО последнего обычного сообщения (#102, #132, #1516):
- * рендерится последним элементом ленты; автор нижнего несистемного сообщения
- * ленты в метке не показывается (чтобы квитанция не читалась как «автор
- * просмотрел своё же сообщение»). Системные логи и «Заметки» исключены.
+ * Pill просмотров внизу ленты (#102, #132, #1516, #1569):
+ * - в личных чатах (`direct`) — время просмотра СВОЕГО последнего обычного
+ *   сообщения (пока собеседник не ответил; «Заметки» с собой исключены);
+ * - в групповых беседах, каналах, тредах, задачах и письмах — единый список
+ *   просмотревших ПОСЛЕДНЕГО обычного (несистемного) сообщения ленты независимо
+ *   от автора (если последнее сообщение удалено — плашки нет). Если текущий
+ *   пользователь есть среди просмотревших, в тексте плашки он выводится первым
+ *   как «Вы» («Просмотрено: Вы» / «Просмотрено: Вы и ещё N»).
  * Один компонент для трёх лент: беседа, тред (только `replies`), лента канала.
  */
 
-/** Своё последнее живое несистемное сообщение в окне ленты (#1516). */
+/** Своё последнее живое несистемное сообщение в окне ленты (для личных чатов, #1516). */
 export function lastOwnMessage(
   messages: readonly ChatMessage[],
   meId: string | undefined,
@@ -34,7 +38,7 @@ export function lastOwnMessage(
 }
 
 /** Последнее несистемное сообщение в окне ленты (системный лог не перекрывает
- *  обычного автора нижнего пузыря, #1516). */
+ *  обычный нижний пузырь, #1516). */
 function lastRegularMessage(messages: readonly ChatMessage[]): ChatMessage | undefined {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const item = messages[i]!;
@@ -43,17 +47,21 @@ function lastRegularMessage(messages: readonly ChatMessage[]): ChatMessage | und
   return undefined;
 }
 
-/** Зрители для метки, висящей ПОД последним сообщением ленты (модель
- *  Битрикс24, вердикт раунда 4): автор сообщения, под которым висит метка,
- *  никогда не показывается в её тексте — иначе квитанция своих просмотров
- *  читается как «автор прочитал своё же сообщение». Если после фильтра
- *  зрителей не осталось — метку не показываем вовсе. */
-export function viewersForFeedTail(
-  lastOwn: ChatMessage,
-  lastInFeed: ChatMessage | undefined,
+/**
+ * Упорядочивает зрителей группового сообщения для плашки «Просмотрено» (#1569):
+ * если текущий пользователь (`meId`) есть среди прочитавших, ставит его на
+ * первую позицию, чтобы плашка показывала «Просмотрено: Вы» / «Вы и ещё N»,
+ * а остальные участники шли в серверном порядке без дублирования.
+ */
+export function orderViewersForPill(
+  readBy: readonly UserRef[],
+  meId: string | undefined,
 ): UserRef[] {
-  if (!lastInFeed || lastInFeed.id === lastOwn.id) return lastOwn.readBy;
-  return lastOwn.readBy.filter((v) => v.id !== lastInFeed.author.id);
+  if (!meId || readBy.length === 0) return [...readBy];
+  const myIndex = readBy.findIndex((v) => v.id === meId);
+  if (myIndex <= 0) return [...readBy];
+  const mine = readBy[myIndex]!;
+  return [mine, ...readBy.slice(0, myIndex), ...readBy.slice(myIndex + 1)];
 }
 
 /** Попап посмотревших (вверх от якоря): аватарки + Имя Фамилия, скролл для
@@ -134,7 +142,9 @@ function ViewsPopupBody({ viewers }: { viewers: UserRef[] }) {
 }
 
 /**
- * Метка просмотров своего последнего сообщения внизу ленты (беседа, канал, тред).
+ * Метка просмотров внизу ленты (беседа, канал, тред): в личных чатах — время
+ * просмотра своего последнего сообщения; в групповых — единый список
+ * просмотревших последнего обычного сообщения независимо от автора (#1569).
  * Принимает `conversation` от хоста и падает на кэши списка (`cachedConversation`),
  * чтобы работать и вне первой страницы списка (чаты задач, писем, проектов, папок, #1516).
  */
@@ -170,8 +180,8 @@ export function ConversationViewsLine({
   const lastOwn = lastOwnMessage(messages, me?.id);
   const lastRegular = lastRegularMessage(messages);
   const viewers =
-    conversation && conversation.type !== 'direct' && lastOwn
-      ? viewersForFeedTail(lastOwn, lastRegular)
+    conversation && conversation.type !== 'direct' && lastRegular && lastRegular.deletedAt === null
+      ? orderViewersForPill(lastRegular.readBy, me?.id)
       : [];
 
   // Сбрасываем открытый попап при смене беседы, исчезновении зрителей или когда
@@ -194,21 +204,21 @@ export function ConversationViewsLine({
   if (messages.length === 0) {
     return null;
   }
-  if (!conversation || !lastOwn) {
+  if (!conversation) {
     return <ReservedViewsSlot className={className} />;
   }
   // #132 р.2: якорь попапа — «ещё N» (левый край попапа = левый край слова);
-  // одного зрителя — его имя.
+  // одного зрителя — его имя / «Вы».
   const openPopup = (mode: 'all' | 'rest') => {
     setPopupMode(mode);
     setPopupAnchor(mode === 'rest' ? (moreRef.current ?? nameRef.current) : nameRef.current);
   };
 
-  // Личный чат: показываем время первого просмотра, попапа нет (модель Telegram).
-  // «Заметки» с собой не имеют квитанций, а после чужого ответа собеседника
-  // метка под его пузырём не показывается (#1516).
+  // Личный чат: показываем время первого просмотра своего последнего сообщения,
+  // попапа нет (модель Telegram). «Заметки» с собой не имеют квитанций, а после
+  // чужого ответа собеседника метка под его пузырём не показывается (#1516).
   if (conversation.type === 'direct') {
-    if (isNotesConversation(conversation, me?.id)) {
+    if (!lastOwn || isNotesConversation(conversation, me?.id)) {
       return <ReservedViewsSlot className={className} />;
     }
     if (lastRegular && lastRegular.id !== lastOwn.id) {
@@ -236,6 +246,7 @@ export function ConversationViewsLine({
 
   if (viewers.length === 0) return <ReservedViewsSlot className={className} />;
   const first = viewers[0]!;
+  const firstLabel = first.id === me?.id ? ui.chat.readByYou : shortPersonName(first.displayName);
   const more = viewers.length - 1;
 
   return (
@@ -254,7 +265,7 @@ export function ConversationViewsLine({
           className="min-w-0 shrink overflow-hidden rounded-full text-ellipsis hover:text-foreground"
           onClick={() => openPopup('all')}
         >
-          {shortPersonName(first.displayName)}
+          {firstLabel}
         </button>
         {/* #132 р.2: союз «и» — обычный текст (I15: ключ andConjunction —
             замечание валидатора, не хардкод); подчёркнута и кликабельна
