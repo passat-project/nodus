@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { StrictMode, createElement, type ReactNode } from 'react';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import {
   defaultHomeDashboardDocument,
@@ -32,6 +32,10 @@ const ALL_KINDS: readonly DashboardWidgetKind[] = [
 
 /** Юнит-тесты редактора полотна v2 (#1201, #1466): виджеты, widthMode, Undo/Redo, WCAG. */
 describe('useDashboardEditor & helpers (#1201, #1466)', () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+  });
+
   it('createWidgetTemplate строит валидный шаблон для всех типов виджетов в свободной строке', () => {
     const base = getDashboardWidgets(defaultHomeDashboardDocument());
     for (const kind of ALL_KINDS) {
@@ -51,9 +55,12 @@ describe('useDashboardEditor & helpers (#1201, #1466)', () => {
 
   it('поддерживает полный цикл редактирования v2: добавление, widthMode, дублирование, Undo/Redo', () => {
     const serverDoc = defaultHomeDashboardDocument();
-    const { result, rerender } = renderHook(({ rev }) => useDashboardEditor(serverDoc, rev), {
-      initialProps: { rev: 2 },
-    });
+    const { result, rerender } = renderHook(
+      ({ rev }) => useDashboardEditor('dash-1', serverDoc, rev),
+      {
+        initialProps: { rev: 2 },
+      },
+    );
 
     expect(result.current.isEditing).toBe(false);
     act(() => result.current.enterEdit());
@@ -91,7 +98,7 @@ describe('useDashboardEditor & helpers (#1201, #1466)', () => {
     const serverDoc = defaultHomeDashboardDocument();
     const wrapper = ({ children }: { children: ReactNode }) =>
       createElement(StrictMode, null, children);
-    const { result } = renderHook(() => useDashboardEditor(serverDoc, 1), { wrapper });
+    const { result } = renderHook(() => useDashboardEditor('dash-1', serverDoc, 1), { wrapper });
 
     act(() => result.current.enterEdit());
     const initialCount = getDashboardWidgets(result.current.draft!).length;
@@ -110,7 +117,7 @@ describe('useDashboardEditor & helpers (#1201, #1466)', () => {
 
   it('resizePreset и moveStep не создают наложений в сетке', () => {
     const serverDoc = defaultHomeDashboardDocument();
-    const { result } = renderHook(() => useDashboardEditor(serverDoc, 1));
+    const { result } = renderHook(() => useDashboardEditor('dash-1', serverDoc, 1));
     act(() => result.current.enterEdit());
 
     const assertNoOverlaps = () => {
@@ -130,5 +137,44 @@ describe('useDashboardEditor & helpers (#1201, #1466)', () => {
     assertNoOverlaps();
     act(() => result.current.moveStep(first.id, 'down'));
     assertNoOverlaps();
+  });
+
+  it('черновик переживает размонтирование вкладки: restore из sessionStorage, очистка при отмене (#1538)', () => {
+    const serverDoc = defaultHomeDashboardDocument();
+    const first = renderHook(() => useDashboardEditor('report-1538', serverDoc, 2));
+    act(() => first.result.current.enterEdit());
+    act(() => first.result.current.addWidget('kpi'));
+    expect(first.result.current.dirty).toBe(true);
+    // Черновик записан в sessionStorage при каждом изменении.
+    expect(sessionStorage.getItem('nodus-dashboard-draft-v1:report-1538')).not.toBeNull();
+    first.unmount();
+
+    // Новая гора той же страницы: черновик восстановлен сразу в режим
+    // редактирования, dirty=true — «Сохранить» доступна, undo жив.
+    const second = renderHook(() => useDashboardEditor('report-1538', serverDoc, 2));
+    expect(second.result.current.isEditing).toBe(true);
+    expect(second.result.current.dirty).toBe(true);
+    expect(getDashboardWidgets(second.result.current.draft!).length).toBe(
+      getDashboardWidgets(serverDoc).length + 1,
+    );
+    act(() => second.result.current.undo());
+    expect(getDashboardWidgets(second.result.current.draft!).length).toBe(
+      getDashboardWidgets(serverDoc).length,
+    );
+
+    // Отмена — черновик очищается из хранилища.
+    act(() => second.result.current.cancelEdit());
+    expect(second.result.current.isEditing).toBe(false);
+    expect(sessionStorage.getItem('nodus-dashboard-draft-v1:report-1538')).toBeNull();
+  });
+
+  it('сохранение документа снимает черновик из sessionStorage (#1538)', () => {
+    const serverDoc = defaultHomeDashboardDocument();
+    const hook = renderHook(() => useDashboardEditor('report-1538-save', serverDoc, 2));
+    act(() => hook.result.current.enterEdit());
+    act(() => hook.result.current.addWidget('kpi'));
+    expect(sessionStorage.getItem('nodus-dashboard-draft-v1:report-1538-save')).not.toBeNull();
+    act(() => hook.result.current.finishEdit(3));
+    expect(sessionStorage.getItem('nodus-dashboard-draft-v1:report-1538-save')).toBeNull();
   });
 });
