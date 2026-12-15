@@ -212,3 +212,26 @@ export async function seedExpiredAndFreshTrash(
   });
   return { oldId, freshId };
 }
+
+/** Очищает тестовые письма, вложения и файлы интеграционного теста хранилища. */
+export async function cleanupStorageAdminTestData(
+  fx: ChatTestFixture<'alice' | 'bob'>,
+  storage: { remove(ids: string[]): Promise<unknown> },
+  ownerIds: string[],
+  createdLetterIds: string[],
+  createdFileIds: string[],
+): Promise<void> {
+  if (createdLetterIds.length > 0) {
+    await fx.prisma.letterAttachment.deleteMany({ where: { letterId: { in: createdLetterIds } } });
+    await fx.prisma.letter.deleteMany({ where: { id: { in: createdLetterIds } } });
+  }
+  const ownerFiles = await fx.prisma.fileObject.findMany({
+    where: { ownerId: { in: ownerIds } },
+    select: { id: true },
+  });
+  const allIds = [...new Set([...createdFileIds, ...ownerFiles.map((f) => f.id)])];
+  await fx.prisma.messageAttachment.deleteMany({ where: { ownerId: { in: ownerIds } } });
+  if (allIds.length > 0) {
+    await storage.remove(allIds).catch(() => undefined);
+  }
+}

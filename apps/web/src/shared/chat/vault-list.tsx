@@ -10,106 +10,19 @@ import type {
 import { ui } from '@nodus/contracts';
 
 import { FileTypeIcon } from '../files/file-type-icon.js';
-import { formatBytes, formatDateTimeShort, formatVideoDuration } from '../lib/format.js';
+import { formatBytes, formatDateTimeShort } from '../lib/format.js';
 import { useVaultJump, withThreadMark } from './use-vault-jump.js';
-import { VideoPlayGlyph } from './video-play-glyph.js';
+import { MediaTile, type VaultDisplayItem } from './vault-media-tile.js';
+
+export { MediaTile, type VaultDisplayItem };
 
 /**
- * Рендереры элементов витрины (#211, ревизия 05.10): плитка медиа-сетки
- * (реф Битрикс24), строка вложения, карточка ссылки (домен + адрес + автор;
- * #212 — заголовок/миниатюра готового превью). Общий контекст каждой
- * строки: автор · дата и hover-действия «скачать» / «показать в чате»
- * (jump-store #171). Хозяин — vault-window (окно категории).
- * >300 строк (I5): пять однотипных рендереров одной витрины + карта
- * избранного — общая типизация контекста; дробление на файлы по рендереру
- * разнесло бы единую модель строки.
+ * Рендереры элементов витрины (#211, ревизия 05.10): строка вложения,
+ * карточка ссылки и карта избранного (`MediaTile` вынесена в `vault-media-tile.tsx`).
  */
 
-/** Плитка медиа-сетки: квадратное превью (aspect-square, object-cover; фон
- *  bg-muted — скелетон до загрузки), имя и КОНТЕКСТ ИСТОЧНИКА (автор · дата)
- *  под плиткой; hover-кнопка «показать в чате» поверх превью. */
-export function MediaTile({
-  name,
-  meta,
-  src,
-  isVideo = false,
-  durationMs = null,
-  onOpen,
-  onJump,
-}: {
-  name: string;
-  meta: string;
-  src: string | undefined;
-  /** Видео-плитка (#250): play-значок и бейдж длительности на постере. */
-  isVideo?: boolean;
-  durationMs?: number | null;
-  onOpen: () => void;
-  onJump: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      aria-label={name}
-      title={name}
-      className="group relative flex flex-col gap-1 text-left"
-    >
-      <span className="relative block aspect-square w-full overflow-hidden rounded-lg bg-muted/60">
-        {src ? (
-          <img
-            src={src}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            className="absolute inset-0 size-full object-cover transition-opacity duration-200 group-hover:opacity-90"
-          />
-        ) : isVideo ? (
-          <span className="absolute inset-0 bg-black/60" />
-        ) : null}
-        {isVideo ? (
-          <>
-            {/* Play — по ЦЕНТРУ плитки (уточнение владельца 25.11.2026),
-                глиф с точным центрированием; hairline-обводка держит чашку
-                на тёмных постерах. */}
-            <span className="pointer-events-none absolute inset-0 m-auto grid size-8 place-items-center rounded-full border border-white/20 bg-black/50 text-white">
-              <VideoPlayGlyph className="size-4" />
-            </span>
-            {durationMs !== null ? (
-              <span className="pointer-events-none absolute right-1 bottom-1 rounded border border-white/10 bg-black/60 px-1 py-px font-mono text-label-xs text-white tabular-nums">
-                {formatVideoDuration(durationMs)}
-              </span>
-            ) : null}
-          </>
-        ) : null}
-        <span
-          role="button"
-          tabIndex={0}
-          aria-label={ui.chat.showInChat}
-          title={ui.chat.showInChat}
-          onClick={(event) => {
-            event.stopPropagation();
-            onJump();
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.stopPropagation();
-              event.preventDefault();
-              onJump();
-            }
-          }}
-          className="absolute right-1 top-1 rounded-md bg-background/85 p-1 text-muted-foreground opacity-0 backdrop-blur-sm transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
-        >
-          <MessagesSquare className="size-3.5" strokeWidth={1.75} />
-        </span>
-      </span>
-      <span className="truncate text-xs text-foreground/90">{name}</span>
-      <span className="truncate text-label-xs text-muted-foreground tabular-nums">{meta}</span>
-    </button>
-  );
-}
-
 /** Строка вложения (файл/видео/аудио): основное действие строкой
- *  (просмотрщик), справа при ховере — «скачать» и «показать в чате». */
+ *  (просмотрщик), справа при ховере — «скачать» и «показать в чате» (если есть сообщение). */
 export function VaultRow({
   icon,
   title,
@@ -124,8 +37,8 @@ export function VaultRow({
   icon: ReactNode;
   title: string;
   meta: string;
-  conversationId: string;
-  messageId: string;
+  conversationId: string | null;
+  messageId: string | null;
   threadRootId: string | null;
   onOpen?: () => void;
   /** Переопределение перехода к сообщению (например, для агрегированной витрины проекта #1510). */
@@ -133,7 +46,11 @@ export function VaultRow({
   downloadUrl?: string;
 }) {
   const vaultJump = useVaultJump();
-  const jump = () => (onJump ? onJump() : vaultJump(conversationId, messageId, threadRootId));
+  const canJump = Boolean(onJump || (conversationId && messageId));
+  const jump = () => {
+    if (onJump) onJump();
+    else if (conversationId && messageId) vaultJump(conversationId, messageId, threadRootId);
+  };
   return (
     <button
       type="button"
@@ -160,26 +77,28 @@ export function VaultRow({
             <Download className="size-3.5" strokeWidth={1.75} />
           </a>
         ) : null}
-        <span
-          role="button"
-          tabIndex={0}
-          aria-label={ui.chat.showInChat}
-          title={ui.chat.showInChat}
-          onClick={(event) => {
-            event.stopPropagation();
-            jump();
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
+        {canJump ? (
+          <span
+            role="button"
+            tabIndex={0}
+            aria-label={ui.chat.showInChat}
+            title={ui.chat.showInChat}
+            onClick={(event) => {
               event.stopPropagation();
-              event.preventDefault();
               jump();
-            }
-          }}
-          className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        >
-          <MessagesSquare className="size-3.5" strokeWidth={1.75} />
-        </span>
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.stopPropagation();
+                event.preventDefault();
+                jump();
+              }
+            }}
+            className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <MessagesSquare className="size-3.5" strokeWidth={1.75} />
+          </span>
+        ) : null}
       </span>
     </button>
   );
@@ -276,13 +195,13 @@ export function VaultLinkCard({
 }
 
 /** Иконка строки по категории: FileTypeIcon знает video/audio mime. */
-export function vaultRowIcon(item: VaultItem): ReactNode {
+export function vaultRowIcon(item: VaultDisplayItem): ReactNode {
   return item.type === 'document' || item.type === 'video' || item.type === 'audio' ? (
     <FileTypeIcon mime={item.attachment.mime} className="size-4" />
   ) : null;
 }
 
-export function vaultRowMeta(item: VaultItem): string {
+export function vaultRowMeta(item: VaultDisplayItem): string {
   // Дата в строке не нужна: окно категории уже группирует чипами дней.
   return item.type === 'document' || item.type === 'video' || item.type === 'audio'
     ? `${formatBytes(item.attachment.size)} · ${item.author.displayName}`

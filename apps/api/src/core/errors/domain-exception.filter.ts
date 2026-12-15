@@ -72,6 +72,10 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.TASK_PARENT_CYCLE]: HttpStatus.CONFLICT,
   [ErrorCode.TASK_TIMER_NOT_RUNNING]: HttpStatus.CONFLICT,
   [ErrorCode.TASK_TIME_DATE_IN_FUTURE]: HttpStatus.UNPROCESSABLE_ENTITY,
+  // Вложения задачи (#495): файл >200 МБ — 413; лимит 20 файлов и закрытая задача — 409.
+  [ErrorCode.TASK_ATTACHMENT_TOO_LARGE]: HttpStatus.PAYLOAD_TOO_LARGE,
+  [ErrorCode.TASK_ATTACHMENT_LIMIT]: HttpStatus.CONFLICT,
+  [ErrorCode.TASK_CLOSED_ATTACHMENTS]: HttpStatus.CONFLICT,
   // Вложения (#57, ADR-0013): лимит файла чата — 413; переполнение трея и
   // несовпадение размера — 400; карантин — 410 (файл был, больше не отдаётся).
   [ErrorCode.CHAT_ATTACHMENT_TOO_LARGE]: HttpStatus.PAYLOAD_TOO_LARGE,

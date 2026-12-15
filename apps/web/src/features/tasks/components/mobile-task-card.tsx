@@ -8,7 +8,6 @@ import type {
 import { CardRelatedRecordsTab } from '../../../shared/card-tabs/card-related-records-tab.js';
 import { CardSourceTabBody } from '../../../shared/card-tabs/card-source-tab-body.js';
 import type { CardSourceTabsBundle } from '../../../shared/card-tabs/use-card-source-tabs.js';
-import { FileViewerBody } from '../../../shared/files/file-viewer-body.js';
 import { ViewerHostProvider } from '../../../shared/files/viewer-host.js';
 import { useViewerStore } from '../../../shared/files/viewer-store.js';
 import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
@@ -24,6 +23,7 @@ import { TaskAboutDrawer } from './task-about-drawer.js';
 import { TaskBranchDrawer } from './task-branch-drawer.js';
 import { TaskCardDataPanel } from './task-card-data-panel.js';
 import type { TaskCardSideTabs } from './task-card-side-tabs.js';
+import { TaskFileTabView } from './task-file-tab-view.js';
 import { TaskDiscussion } from './task-discussion.js';
 
 export interface MobileTaskCardProps {
@@ -173,6 +173,7 @@ export function MobileTaskCard({
           showBranch={false}
           branchOpen={false}
           onToggleBranch={() => setMobileTab(firstSubtasksTabId)}
+          onFileRemoved={onCloseFile}
           onOpenChat={showChat ? () => setMobileTab('chat') : undefined}
         />
       );
@@ -225,7 +226,9 @@ export function MobileTaskCard({
     const fileId = fileIdOf(tabId as TaskTabId);
     const file = fileId ? tabs.files.find((entry) => entry.fileId === fileId) : undefined;
     if (file) {
-      return <FileViewerBody target={file} fit="width" onFullscreen={() => openFullscreen(file)} />;
+      return (
+        <TaskFileTabView task={task} target={file} onFullscreen={() => openFullscreen(file)} />
+      );
     }
     return null;
   };

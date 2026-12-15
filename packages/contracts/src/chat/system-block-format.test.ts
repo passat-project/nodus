@@ -178,5 +178,32 @@ describe('formatSystemBlockText (#733)', () => {
     expect(fmt({ event: 'project_archived', archived: false })).toBe(
       'Проект восстановлен из архива',
     );
+    expect(
+      fmt({
+        event: 'task_files_changed',
+        entity: 'task',
+        action: 'added',
+        files: [{ fileId: '11111111-1111-4111-8111-111111111111', name: 'Смета.xlsx' }],
+      }),
+    ).toBe('Прикрепил файл к задаче: Смета.xlsx');
+    expect(
+      fmt({
+        event: 'task_files_changed',
+        entity: 'task',
+        action: 'added',
+        files: [
+          { fileId: '11111111-1111-4111-8111-111111111111', name: 'Смета.xlsx' },
+          { fileId: '22222222-2222-4222-8222-222222222222', name: 'План.pdf' },
+        ],
+      }),
+    ).toBe('Прикрепил файлы к задаче: Смета.xlsx, План.pdf');
+    expect(
+      fmt({
+        event: 'task_files_changed',
+        entity: 'task',
+        action: 'removed',
+        files: [{ fileId: '11111111-1111-4111-8111-111111111111', name: 'Смета.xlsx' }],
+      }),
+    ).toBe('Удалил файл задачи: Смета.xlsx');
   });
 });

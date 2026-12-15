@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { CreationFieldSlot, CustomFieldDefinition } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import {
@@ -38,6 +39,7 @@ export function SlotControl({
   label,
   minDate,
   excludedProjectTypeIds,
+  descriptionFooter,
   onChange,
 }: {
   slot: CreationFieldSlot;
@@ -49,6 +51,8 @@ export function SlotControl({
   minDate?: string;
   /** Типы проектов, исключённые в «Где создаётся» типа задачи (#1390). */
   excludedProjectTypeIds?: readonly string[];
+  /** Дополнительная нижняя полоса внутри поля «Описание» (миниатюры файлов при создании, #495). */
+  descriptionFooter?: ReactNode;
   onChange: (value: unknown) => void;
 }) {
   if (definition) {
@@ -78,6 +82,7 @@ export function SlotControl({
           ariaLabel={label}
           maxLength={5000}
           minHeightClass="min-h-24"
+          footer={descriptionFooter}
           className={cn(invalid && 'border-danger')}
         />
       );

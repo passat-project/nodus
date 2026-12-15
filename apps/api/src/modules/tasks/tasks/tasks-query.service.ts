@@ -12,8 +12,13 @@ import type {
   ProjectRef,
 } from '@nodus/contracts';
 
+import { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
+import {
+  FILE_OBJECT_READER,
+  type FileObjectReader,
+} from '../../../core/ports/file-object-reader.port.js';
 import {
   FILTER_ACTOR_RESOLVER,
   type FilterActorResolver,
@@ -52,6 +57,7 @@ import {
 } from '../../views/ports/saved-view-reader.port.js';
 import { RelationsRepository } from '../activity/relations.repository.js';
 import { ResultsRepository } from '../activity/results.repository.js';
+import { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { TaskPrimaryActionService } from '../holders/task-primary-action.service.js';
 
@@ -88,6 +94,9 @@ export class TasksQueryService {
     @Optional() private readonly projectRights?: TaskProjectRights,
     @Optional() private readonly extRepo?: TasksExtRepository,
     @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
+    @Optional() private readonly attachments?: TaskAttachmentsRepository,
+    @Optional() @Inject(FILE_OBJECT_READER) private readonly fileReader?: FileObjectReader,
+    @Optional() private readonly signedUrls?: SignedUrlService,
   ) {}
 
   viewer(user: Pick<AuthUser, 'id' | 'permissions'>): Promise<Viewer> {
@@ -199,6 +208,9 @@ export class TasksQueryService {
       savedViews: this.savedViews,
       nodeRefs: this.nodeRefs,
       projectRights: this.projectRights,
+      attachments: this.attachments,
+      fileReader: this.fileReader,
+      signedUrls: this.signedUrls,
       projectsRefsFor: (u, rows) => this.projectsRefsFor(u, rows),
     });
   }

@@ -25,6 +25,8 @@ interface MessageEditedPayload {
   previousMentionedUserIds?: string[];
   previousMentionedAll?: boolean;
   directMentionedUserIds?: string[];
+  /** Тихое системное обновление (дописывание пачки файлов задачи, #495): уведомления не шлём. */
+  silent?: boolean;
 }
 
 /**
@@ -54,6 +56,7 @@ export class MessageEditedHandler implements DomainEventHandler<MessageEditedPay
   async handle(event: DomainEvent<MessageEditedPayload>): Promise<void> {
     if (!(await this.featureFlags.isEnabled('notifications'))) return;
     const payload = event.payload;
+    if (payload?.silent) return;
     if (!payload?.conversationId || !payload.messageId) return;
     if (!payload.authorId || payload.seq === undefined) {
       this.logger.debug({ eventId: event.id }, 'message_edited: legacy payload skipped');

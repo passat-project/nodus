@@ -9,6 +9,7 @@ import {
   GATE_STAMP_VERSION,
   buildGatePlan,
   formatStampMarkdown,
+  isOnlyLegacyMaxLinesWarnings,
   parseLiveStackRunning,
   validateGateStamp,
 } from './lib/gate-verify.mjs';
@@ -99,27 +100,86 @@ function runCommand(cmd, args) {
   return res.status ?? 1;
 }
 
-/** Выполняет шаг плана; для точечного ESLint при предупреждении в легаси-файле допроверяет общий храповик `pnpm lint`. */
-function runStep(step) {
+/**
+ * Проверяет через настоящий ESLint (`--stdin --stdin-filename`), срабатывал ли
+ * `nodus-internal/max-lines-warn` в версии файла из базовой ветки `base` (AST-точный чек,
+ * 0% расхождения с `skipComments: true` и JSX-комментариями, #495).
+ */
+function isLegacyLongFileInBase(absFilePath, base) {
+  const rel = path.relative(process.cwd(), absFilePath).replaceAll('\\', '/');
+  try {
+    const content = execFileSync('git', ['show', `${base}:${rel}`], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      maxBuffer: 5 * 1024 * 1024,
+    });
+    const eslintBin = path.resolve(DIRECT_NODE_BINS.eslint);
+    const heapLimitMb = resolveLintHeapLimitMb();
+    const heapArgs = heapLimitMb === null ? [] : [`--max-old-space-size=${heapLimitMb}`];
+    const res = spawnSync(
+      process.execPath,
+      [...heapArgs, eslintBin, '--stdin', '--stdin-filename', absFilePath, '--format', 'json'],
+      { input: content, encoding: 'utf8', maxBuffer: 5 * 1024 * 1024, shell: false },
+    );
+    const results = JSON.parse(res.stdout || '[]');
+    return (
+      Array.isArray(results) &&
+      results.some((entry) =>
+        (entry.messages ?? []).some((m) => m.ruleId === 'nodus-internal/max-lines-warn'),
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Запускает ESLint в JSON-формате для анализа warning-ов без эскалации при чистом легаси I5. */
+function runEslintJson(stepArgs) {
+  const noCapArgs = stepArgs.filter(
+    (a, idx, arr) => a !== '--max-warnings' && arr[idx - 1] !== '--max-warnings',
+  );
+  const eslintBin = path.resolve(DIRECT_NODE_BINS.eslint);
+  const heapLimitMb = resolveLintHeapLimitMb();
+  const heapArgs = heapLimitMb === null ? [] : [`--max-old-space-size=${heapLimitMb}`];
+  const res = spawnSync(
+    process.execPath,
+    [...heapArgs, eslintBin, '--format', 'json', ...noCapArgs.slice(2)],
+    { encoding: 'utf8', maxBuffer: 20 * 1024 * 1024, shell: false },
+  );
+  try {
+    return { status: res.status ?? 1, results: JSON.parse(res.stdout || '[]') };
+  } catch {
+    return { status: res.status ?? 1, results: null };
+  }
+}
+
+/** Выполняет шаг плана; для точечного ESLint при предупреждении в легаси-файле проверяет `base`, прежде чем гонять полный `pnpm lint`. */
+function runStep(step, base) {
   const startedAt = Date.now();
   let exitCode = runCommand(step.cmd, step.args);
   let note = exitCode === 0 ? 'OK' : `exit ${exitCode}`;
 
   if (exitCode !== 0 && step.escalateWarningsToFullLint) {
-    // Проверяем: это реальная error или только warning в легаси-файле >300 строк?
-    const noCapArgs = step.args.filter(
-      (a, idx, arr) => a !== '--max-warnings' && arr[idx - 1] !== '--max-warnings',
-    );
-    const errorOnlyExit = runCommand(step.cmd, noCapArgs);
-    if (errorOnlyExit === 0) {
-      console.log(
-        '⚠️  Точечный eslint нашёл warning — проверяем общий храповик I5 через `pnpm lint`...',
-      );
-      exitCode = runCommand('pnpm', ['lint']);
-      note =
-        exitCode === 0
-          ? 'OK (храповик I5 подтверждён pnpm lint)'
-          : `exit ${exitCode} (нарушен храповик I5)`;
+    // Разбираем JSON-вывод точечного ESLint: если ошибок 0 и все warning-и — это
+    // `max-lines-warn` в файлах, которые уже были >300 строк в `base`, не тратим 2.5 мин на полный `pnpm lint`.
+    const jsonRun = runEslintJson(step.args);
+    if (jsonRun.status === 0 && jsonRun.results) {
+      if (isOnlyLegacyMaxLinesWarnings(jsonRun.results, (fp) => isLegacyLongFileInBase(fp, base))) {
+        exitCode = 0;
+        note = 'OK (только легаси max-lines-warn из base — полный pnpm lint не нужен)';
+        console.log(
+          '✓ Все warning-и — легаси max-lines-warn из базовой ветки, храповик I5 не нарушен.',
+        );
+      } else {
+        console.log(
+          '⚠️  Точечный eslint нашёл новый warning — проверяем общий храповик I5 через `pnpm lint`...',
+        );
+        exitCode = runCommand('pnpm', ['lint']);
+        note =
+          exitCode === 0
+            ? 'OK (храповик I5 подтверждён pnpm lint)'
+            : `exit ${exitCode} (нарушен храповик I5)`;
+      }
     }
   }
 
@@ -134,14 +194,15 @@ function runStep(step) {
   };
 }
 
-/** Разбирает аргументы CLI (`--check`, `--plan`, `--full`, `--base <ref>`). */
+/** Разбирает аргументы CLI (`--check`, `--plan`, `--full`, `--fast`, `--base <ref>`). */
 function parseArgs(argv) {
-  const opts = { base: 'main', check: false, plan: false, full: false };
+  const opts = { base: 'main', check: false, plan: false, full: false, fast: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--check') opts.check = true;
     else if (arg === '--plan') opts.plan = true;
     else if (arg === '--full') opts.full = true;
+    else if (arg === '--fast') opts.fast = true;
     else if (arg === '--base' && argv[i + 1]) opts.base = argv[++i];
   }
   return opts;
@@ -155,7 +216,12 @@ function main() {
   const isClean = git(['status', '--porcelain']) === '';
   const changedFiles = collectChangedFiles(opts.base, !opts.check && !isClean);
   const existingFiles = new Set(changedFiles.filter((f) => fs.existsSync(f)));
-  const plan = buildGatePlan(changedFiles, { base: opts.base, full: opts.full, existingFiles });
+  const plan = buildGatePlan(changedFiles, {
+    base: opts.base,
+    full: opts.full,
+    fast: opts.fast,
+    existingFiles,
+  });
   const stampPath = getStampPath();
 
   if (opts.plan) {
@@ -211,7 +277,7 @@ function main() {
       continue;
     }
     console.log(`\n▶ [${step.id}] ${step.label}`);
-    const result = runStep(step);
+    const result = runStep(step, opts.base);
     checks.push(result);
     if (result.status !== 'pass') {
       allPassed = false;
@@ -223,6 +289,13 @@ function main() {
     const failedIds = checks.filter((c) => c.status === 'fail').map((c) => c.id);
     console.error(`\n❌ pnpm gate:verify провален (${failedIds.join(', ')}) — штамп не записан.`);
     process.exit(1);
+  }
+
+  if (opts.fast) {
+    console.log(
+      '\n✅ Быстрый префлайт `--fast` зелёный (штамп не записан). Запусти `pnpm gate:verify` для полного прогона со штампом.',
+    );
+    return;
   }
 
   if (!isClean) {

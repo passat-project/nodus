@@ -6,6 +6,8 @@ import { lettersKeys } from '../api/letters-keys.js';
 import { tasksKeys } from '../api/tasks-keys.js';
 import { isMyOverdueKanbanKey } from '../api/task-invalidate.js';
 import { userRelationsKeys } from '../api/user-relations.js';
+import { chatKeys } from '../chat/chat-keys.js';
+import { isProjectConversationsKey } from '../chat/conversation-rows.js';
 import { stageIdOfColumnKey } from '../lib/board/kanban-column-key.js';
 import type { KeyBatcher } from './invalidation-batcher.js';
 import type { EchoAwareBatcher } from './echo-batcher.js';
@@ -157,6 +159,58 @@ function pushKanbanKeys(
   }
 }
 
+/** Находит `conversationId` чата задачи в кэше TanStack Query без сетевых запросов (#495). */
+function findTaskConversationId(queryClient: QueryClient, taskId: string): string | null {
+  const direct = queryClient.getQueryData<{ id?: string }>(chatKeys.byTask(taskId));
+  if (typeof direct?.id === 'string' && direct.id.length > 0) return direct.id;
+  const queries = [
+    ...queryClient.getQueriesData<unknown>({ queryKey: chatKeys.conversations() }),
+    ...queryClient.getQueriesData<unknown>({
+      predicate: (query) => isProjectConversationsKey(query.queryKey),
+    }),
+  ];
+  for (const [, data] of queries) {
+    if (!data || typeof data !== 'object') continue;
+    const obj = data as {
+      id?: unknown;
+      type?: unknown;
+      taskId?: unknown;
+      task?: { id?: unknown };
+      items?: unknown[];
+      pages?: { items?: unknown[] }[];
+    };
+    if (
+      obj.type === 'task' &&
+      (obj.taskId === taskId || obj.task?.id === taskId) &&
+      typeof obj.id === 'string'
+    ) {
+      return obj.id;
+    }
+    const lists = Array.isArray(obj.pages)
+      ? obj.pages.flatMap((p) => (Array.isArray(p?.items) ? p.items : []))
+      : Array.isArray(obj.items)
+        ? obj.items
+        : [];
+    for (const raw of lists) {
+      if (!raw || typeof raw !== 'object') continue;
+      const row = raw as {
+        id?: unknown;
+        type?: unknown;
+        taskId?: unknown;
+        task?: { id?: unknown };
+      };
+      if (
+        row.type === 'task' &&
+        (row.taskId === taskId || row.task?.id === taskId) &&
+        typeof row.id === 'string'
+      ) {
+        return row.id;
+      }
+    }
+  }
+  return null;
+}
+
 /** Ключи кэша задач по событию `task.*` (#311). Сервер шлёт событие
  *  аудитории задачи (user-комнаты, gateway fanout #37) — включая актёра:
  *  эхо собственной мутации батчер гасит по автору события и метке недавней
@@ -169,6 +223,38 @@ export function pushTaskKeys(
   payload: Record<string, unknown>,
 ): void {
   const taskId = typeof payload.taskId === 'string' ? payload.taskId : null;
+  // Вложения карточки задачи (#495): обновляем только карточку и историю (не дёргаем доску/список).
+  // При удалении/корзине также перегидрируем ленту чата задачи, чтобы системная строка
+  // «Прикрепил файл» без F5 перешла в зачёркнутую заглушку.
+  if (type === TASK_EVENTS.ATTACHMENT_ADDED || type === TASK_EVENTS.ATTACHMENT_REMOVED) {
+    if (taskId) {
+      batcher.push(tasksKeys.detail(taskId), 'feed');
+      batcher.push(tasksKeys.history(taskId), 'feed');
+      if (type === TASK_EVENTS.ATTACHMENT_REMOVED) {
+        const conversationId = findTaskConversationId(queryClient, taskId);
+        if (conversationId) {
+          batcher.push(chatKeys.messages(conversationId), 'feed', { force: true });
+        }
+      }
+    }
+    return;
+  }
+  // Новая версия ONLYOFFICE или восстановление файла из корзины (#495):
+  // обновляем деталь задачи, кэш файла (через батчер с джиттером, без WS-шторма)
+  // и ленту чата задачи для перегидрации системной строки без F5.
+  if (type === TASK_EVENTS.ATTACHMENT_UPDATED) {
+    if (taskId) {
+      batcher.push(tasksKeys.detail(taskId), 'feed');
+      const conversationId = findTaskConversationId(queryClient, taskId);
+      if (conversationId) {
+        batcher.push(chatKeys.messages(conversationId), 'feed', { force: true });
+      }
+    }
+    if (typeof payload.fileId === 'string') {
+      batcher.push(['files', payload.fileId], 'feed', { force: true });
+    }
+    return;
+  }
   // Изменение набора держателей «Моих действий» (#438): обновляем бейдж рейки,
   // счётчики колонок, доску и список — без лишнего перечитывания деталей.
   if (type === TASK_EVENTS.HOLDERS_CHANGED) {

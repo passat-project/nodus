@@ -24,6 +24,11 @@ vi.mock('../../../shared/files/file-viewer-body.js', () => ({
       фулскрин
     </button>
   ),
+  useViewerRoute: () => null,
+}));
+vi.mock('../../../shared/files/api.js', () => ({
+  useOfficeSession: () => ({ data: null }),
+  useOfficeVersions: () => ({ data: null }),
 }));
 
 const task = { id: 'task-1' } as unknown as TaskDetail;

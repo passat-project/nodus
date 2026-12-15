@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import type {
   CreationFieldKey,
   CreationFieldSlot,
@@ -46,6 +46,7 @@ export function TaskCreateFormBody({
   definitions,
   invalidKeys,
   companyToday,
+  descriptionFooter,
 }: {
   type: ProcessType | null;
   form: CreationForm;
@@ -55,6 +56,8 @@ export function TaskCreateFormBody({
   invalidKeys?: ReadonlySet<string>;
   /** «Сегодня» в часовом поясе компании (`YYYY-MM-DD`) для слотов с `minDate: 'today'` (#437). */
   companyToday?: string;
+  /** Полоса прикреплённых файлов, встраиваемая в нижнюю часть поля «Описание» (#495). */
+  descriptionFooter?: ReactNode;
 }) {
   const roleLabels: RoleLabels = type ? typeConfigOf(type).card.roleLabels : {};
   const excludedProjectTypeIds = type
@@ -101,6 +104,7 @@ export function TaskCreateFormBody({
               label={label}
               minDate={element.minDate === 'today' ? companyToday : undefined}
               excludedProjectTypeIds={excludedProjectTypeIds}
+              descriptionFooter={element.key === 'description' ? descriptionFooter : undefined}
               onChange={(value) => onChange(element.key, value)}
             />
           </FormFieldShell>

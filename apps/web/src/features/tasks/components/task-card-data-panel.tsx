@@ -4,6 +4,7 @@ import type { TaskDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { FileDropOverlay, useFileDrop } from '../../../shared/chat/feed-dropzone.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { CardDataColumn } from '../../../shared/ui/entity-card/card-data-column.js';
 import { TaskActionBar } from './task-stage-controls.js';
@@ -11,6 +12,7 @@ import { TaskChecklist } from './task-checklist.js';
 import { TaskCustomFields } from './task-custom-fields.js';
 import { TaskDescription } from './task-description.js';
 import { TaskFields } from './task-fields.js';
+import { TaskFilesBlock, useTaskFileUploader } from './task-files-block.js';
 import { TaskResultSection } from './task-result.js';
 import { TaskSubtasks } from './task-subtasks.js';
 import { TaskTimeFloatingCard } from './time-panel/task-time-floating-card.js';
@@ -33,6 +35,7 @@ export function TaskCardDataPanel({
   showBranch,
   branchOpen,
   onToggleBranch,
+  onFileRemoved,
   actionBarRef,
 }: {
   task: TaskDetail;
@@ -42,17 +45,23 @@ export function TaskCardDataPanel({
   showBranch: boolean;
   branchOpen: boolean;
   onToggleBranch: () => void;
+  /** Колбэк удаления вложения — закрывает открытую вкладку этого файла (#495). */
+  onFileRemoved?: (fileId: string) => void;
   /** Необязательный ref на контейнер нижнего бара действий для измерения требуемой ширины. */
   actionBarRef?: Ref<HTMLDivElement>;
   /** Необязательный обработчик перехода в чат задачи (зарезервировано для совместимости). */
   onOpenChat?: () => void;
 }) {
   const isMobile = useIsMobile();
+  const filesVisible = layout.blockVisible('files');
+  const { uploads, uploadFiles } = useTaskFileUploader(task);
+  const fileDrop = useFileDrop(uploadFiles, !filesVisible || !task.access?.canUploadAttachments);
   return (
     // key={task.id}: сбрасывает состояние парящей карточки и черновика при переходе на другую задачу ветки.
     <TaskTimePanelProvider key={task.id}>
-      {/* Область тела между шапкой названия и нижним баром: здесь парит карточка «Учёт времени» с равными отступами (#1374). */}
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      {/* Область тела между шапкой названия и нижним баром: здесь парит карточка «Учёт времени» с равными отступами (#1374),
+          и вся левая половина карточки выступает drop-зоной для прикрепления файлов к задаче (#495). */}
+      <div className="relative flex min-h-0 flex-1 flex-col" {...fileDrop.handlers}>
         <CardDataColumn
           gutter={
             !isMobile && showBranch ? (
@@ -72,6 +81,14 @@ export function TaskCardDataPanel({
           }
         >
           {layout.blockVisible('description') ? <TaskDescription task={task} /> : null}
+          {filesVisible ? (
+            <TaskFilesBlock
+              task={task}
+              uploads={uploads}
+              onPickFiles={uploadFiles}
+              onFileRemoved={onFileRemoved}
+            />
+          ) : null}
           <TaskFields task={task} layout={layout} onOpenSubtask={onOpenSubtask} />
           {/* Поля процесса (#431) — сразу после системных полей: тот же
               реестр-грамматика, своя секция с настройкой. */}
@@ -84,6 +101,7 @@ export function TaskCardDataPanel({
           ) : null}
           {layout.blockVisible('result') ? <TaskResultSection task={task} /> : null}
         </CardDataColumn>
+        <FileDropOverlay active={fileDrop.active} label={ui.tasks.files.dropTitle} />
         {!isMobile ? <TaskTimeFloatingCard task={task} /> : null}
       </div>
 

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { DEFAULT_COMPANY_TIMEZONE, companyDate, isTitleHidden, ui } from '@nodus/contracts';
+import { DEFAULT_COMPANY_TIMEZONE, companyDate, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
 
@@ -9,13 +9,14 @@ import { useCreatableProcessTypes } from '../api/process-types-api.js';
 import { useCreateTask } from '../api/task-create.js';
 import { useCanManageWorkflows } from '../api/use-can-manage-workflows.js';
 import { useCustomFieldDefinitions } from '../custom-fields/queries.js';
+import { FileDropOverlay, useFileDrop } from '../chat/feed-dropzone.js';
 import { FormStepperHeader, FormUnsavedCloseDialog } from '../forms/form-stepper.js';
 import { TaskChecklistSheet } from './task-checklist-sheet.js';
+import { useTaskCreateFiles } from './use-task-create-files.js';
 import { TaskCreateActions } from './task-create-actions.js';
 import { resolveTaskCreatePagination, TaskCreateDialogBody } from './task-create-dialog-body.js';
 import {
   emptyDraft,
-  missingFor,
   withChecklist,
   type TaskCreateDraft,
   type TaskCreatePrefill,
@@ -26,17 +27,16 @@ import { useTaskCreateSecretFix } from './task-create-secret-fix.js';
 import { useTaskCreateStructure } from './task-create-structure.js';
 import { useProjectPlaces } from './use-project-places.js';
 import { taskCreateSubmit } from './task-create-submit.js';
-import { useCreationFormulaPrefill } from './use-creation-formula-prefill.js';
 import {
-  applyAuthorDepartmentDefaults,
-  authorDepartmentPrefill,
+  makeTaskCreateFileActions,
+  useTaskCreateAutoPrefill,
+} from './use-task-create-auto-prefill.js';
+import {
   computeTaskCreateState,
   createTrackingRefs,
   handleCreateDialogEscape,
-  mergeFormulaPrefillIntoDraft,
   resolveEffectiveProjectContext,
   resolveWindowTypeAndForm,
-  withTitleSlot,
   type TaskCreatePreview,
 } from './task-create-window-model.js';
 
@@ -87,6 +87,7 @@ export function TaskCreateWindow({
   const [expanded, setExpanded] = useState(false);
   const [pageIndex, setPageIndex] = useState(0);
   const [closeConfirm, setCloseConfirm] = useState(false);
+  const createFiles = useTaskCreateFiles();
   const projectId = (draft.values.project as string | undefined) ?? prefill?.projectId;
   const structure = useTaskCreateStructure(projectId, prefill?.parentId);
   // «Где создаётся» (#665): место решает, какие типы предлагать, и
@@ -137,57 +138,46 @@ export function TaskCreateWindow({
   const typesLoading = !preview && isLoading;
   const { formulaProjectId, structureMatchesProject, shownStructure } =
     resolveEffectiveProjectContext(form, projectId, structure);
-  // Префилл формульных слотов (#632, Р12): считается при открытии и смене
-  // места (проект/папка/родитель); значение остаётся редактируемым.
-  const formulaPrefill = useCreationFormulaPrefill({
-    slots: withTitleSlot(form),
+  const fieldDefs = useMemo(() => definitions ?? [], [definitions]);
+  useTaskCreateAutoPrefill({
+    open,
+    preview: Boolean(preview),
+    seq: shownFor.seq,
+    form,
     hostKind: shownType?.category === 'letter' ? 'letter' : 'task',
-    projectId: formulaProjectId,
+    formulaProjectId,
     nodeId: structureMatchesProject ? draft.nodeId : null,
     parentId: prefill?.parentId ?? null,
-    enabled: open && !preview,
+    fieldDefs,
+    authorDepartmentId: authUser?.departmentId,
+    trackingRef,
+    setDraft,
+    resetCreateFiles: createFiles.reset,
   });
-  // Что из черновика подставлено формулой и ещё не тронуто человеком:
-  // ре-эвал при смене места обновляет только такие слоты, ручной ввод и
-  // осознанная очистка не затираются, а исчезнувший из формулы слот
-  // очищается (Р12, A8-3). Название (#496, Р7) — та же логика: формула
-  // подставляет, пока человек не тронул поле.
-  useEffect(() => {
-    if (formulaPrefill.version === 0) return;
-    setDraft((prev) =>
-      mergeFormulaPrefillIntoDraft(prev, formulaPrefill.values, trackingRef.current),
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- версия и seq — сигналы применения
-  }, [formulaPrefill.version, shownFor.seq]);
 
-  const fieldDefs = useMemo(() => definitions ?? [], [definitions]);
-  // Автоподстановка «подразделение автора» для атрибутов с этим умолчанием (#437):
-  // поле заполнено сразу в окне, человек видит значение и может его сменить.
-  const authorDeptDefaults = useMemo(
-    () => authorDepartmentPrefill(form, fieldDefs, authUser?.departmentId),
-    [form, fieldDefs, authUser?.departmentId],
-  );
-  useEffect(() => {
-    if (!open || Object.keys(authorDeptDefaults).length === 0) return;
-    setDraft((prev) =>
-      applyAuthorDepartmentDefaults(prev, authorDeptDefaults, trackingRef.current.touched),
-    );
-  }, [open, shownFor.seq, authorDeptDefaults]);
-
-  const { pastDateKeys, shownInvalidKeys, canSubmit, missingText, missingCount, dirty } =
-    computeTaskCreateState({
-      shownType,
-      form,
-      draft,
-      initial,
-      autoTypeId: trackingRef.current.autoType,
-      fieldDefs,
-      invalidKeys,
-      structureRequired: shownStructure.required,
-      structureLoading: shownStructure.loading,
-      preview: Boolean(preview),
-      companyTimezone,
-    });
+  const {
+    pastDateKeys,
+    shownInvalidKeys,
+    canSubmit,
+    missingText,
+    missingCount,
+    dirty: draftDirty,
+  } = computeTaskCreateState({
+    shownType,
+    form,
+    draft,
+    initial,
+    autoTypeId: trackingRef.current.autoType,
+    fieldDefs,
+    invalidKeys,
+    structureRequired: shownStructure.required,
+    structureLoading: shownStructure.loading,
+    preview: Boolean(preview),
+    companyTimezone,
+  });
+  const dirty = draftDirty || createFiles.files.length > 0;
+  const filesEnabled = !preview && form.chips.includes('files');
+  const fileDrop = useFileDrop(createFiles.addFiles, !filesEnabled || createFiles.uploading);
 
   const { submit, retryCreate, editDraft } = taskCreateSubmit({
     create,
@@ -200,6 +190,8 @@ export function TaskCreateWindow({
     setInvalidKeys,
     queryClient,
     onClose,
+    uploadFiles:
+      filesEnabled && createFiles.files.length > 0 ? createFiles.uploadToTask : undefined,
   });
 
   const { fixable, notice, fixing, fixAndCreate } = useTaskCreateSecretFix({
@@ -215,28 +207,23 @@ export function TaskCreateWindow({
     [form, compact, pageIndex],
   );
 
-  /** Закрытие окна создания: с несохранённым вводом просим подтверждение (#468). */
-  function requestClose() {
-    if (!preview && dirty && !create.isPending) {
-      setCloseConfirm(true);
-      return;
-    }
-    onClose();
-  }
-
-  /** Шаг «Далее» в многостраничной форме создания с проверкой обязательных полей шага. */
-  function goNextPage() {
-    if (!preview && shownType) {
-      const titleBad = safePageIndex === 0 && !isTitleHidden(form) && !draft.title.trim();
-      const pageMissing = missingFor(pageForm, draft);
-      if (titleBad || pageMissing.length > 0) {
-        setInvalidKeys(new Set(pageMissing));
-        return;
-      }
-    }
-    setInvalidKeys(new Set());
-    setPageIndex(Math.min(pages.length - 1, safePageIndex + 1));
-  }
+  const { requestClose, goNextPage, fileBodyProps, resolveSubmit } = makeTaskCreateFileActions({
+    createFiles,
+    onCreated: prefill?.onCreated,
+    onClose,
+    preview: Boolean(preview),
+    dirty,
+    createPending: create.isPending,
+    setCloseConfirm,
+    shownType,
+    safePageIndex,
+    pagesCount: pages.length,
+    form,
+    pageForm,
+    draft,
+    setInvalidKeys,
+    setPageIndex,
+  });
 
   return (
     <>
@@ -261,21 +248,14 @@ export function TaskCreateWindow({
         >
           <DialogTitle className="sr-only">{ui.taskCreate.title}</DialogTitle>
           <form
-            onSubmit={
-              isLastPage
-                ? fixable
-                  ? fixAndCreate
-                  : submit
-                : (event) => {
-                    event.preventDefault();
-                    goNextPage();
-                  }
-            }
+            {...fileDrop.handlers}
+            onSubmit={resolveSubmit(isLastPage, fixable, fixAndCreate, submit)}
             className={cn(
               'relative flex min-w-0 flex-col',
               isMobile ? 'min-h-0 flex-1' : 'max-h-[80vh]',
             )}
           >
+            <FileDropOverlay active={fileDrop.active} label={ui.tasks.files.dropTitle} />
             <FormStepperHeader
               pages={pages}
               currentIndex={safePageIndex}
@@ -318,11 +298,18 @@ export function TaskCreateWindow({
               setExpanded={setExpanded}
               requestClose={requestClose}
               onLeave={onClose}
+              {...fileBodyProps}
             />
 
             <TaskCreateActions
               onClose={requestClose}
-              disabled={!canSubmit || create.isPending || fixing}
+              disabled={
+                !canSubmit ||
+                create.isPending ||
+                createFiles.uploading ||
+                Boolean(createFiles.createdTask) ||
+                fixing
+              }
               fixing={fixing}
               fixable={fixable}
               missingCount={missingCount}

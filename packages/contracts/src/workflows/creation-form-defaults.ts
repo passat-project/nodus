@@ -20,7 +20,7 @@ export function defaultCreationForm(category: ProcessCategory): CreationForm {
         required: false,
         preset: null,
       })),
-      chips: ['checklist', 'planned'],
+      chips: ['checklist', 'planned', 'files'],
     };
   }
   return {

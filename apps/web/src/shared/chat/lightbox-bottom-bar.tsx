@@ -190,18 +190,20 @@ export function LightboxBottomBar({
             aria-label={ui.chat.mediaActions}
             className="absolute right-0 bottom-0 z-30 flex w-56 flex-col gap-0.5 rounded-xl border border-white/10 bg-neutral-950/95 p-1.5 text-neutral-100 shadow-xl backdrop-blur-md"
           >
-            <button
-              type="button"
-              role="menuitem"
-              className={MENU_ITEM_CLASS}
-              onClick={() => {
-                setOpenState(false);
-                onGoToMessage(item);
-              }}
-            >
-              <CornerUpRight />
-              <span>{ui.chat.mediaGoToMessage}</span>
-            </button>
+            {item.conversationId && item.messageId ? (
+              <button
+                type="button"
+                role="menuitem"
+                className={MENU_ITEM_CLASS}
+                onClick={() => {
+                  setOpenState(false);
+                  onGoToMessage(item);
+                }}
+              >
+                <CornerUpRight />
+                <span>{ui.chat.mediaGoToMessage}</span>
+              </button>
+            ) : null}
             {canForward ? (
               <button
                 type="button"

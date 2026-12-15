@@ -29,9 +29,19 @@ describe('инфраструктура корпоративного хоста (
       conf.includes('map $http_x_real_ip $nodus_proxy_ip'),
       'нет чтения X-Real-IP от Caddy',
     );
+    const uploadBlock = conf.match(/location ~ \^\/api\/v1\/\([\s\S]*?\n {2}\}/)?.[0] ?? '';
     assert.ok(
-      conf.includes('client_max_body_size 200m;'),
-      'потолок загрузок 200m должен сохраняться',
+      uploadBlock.includes('tasks/[^/]+/attachments'),
+      'стриминговый блок загрузок должен включать tasks/[^/]+/attachments (#495)',
+    );
+    assert.ok(
+      uploadBlock.includes('client_max_body_size 205m;'),
+      'стриминговый блок загрузок должен держать запас 205m под multipart-заголовки 200 МиБ файла (#495)',
+    );
+    const apiBlockLimit = conf.match(/location \/api\/\s*\{[\s\S]*?\n {2}\}/)?.[0] ?? '';
+    assert.ok(
+      apiBlockLimit.includes('client_max_body_size 200m;'),
+      'общий блок /api/ должен сохранять потолок 200m',
     );
   });
 

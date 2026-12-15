@@ -23,7 +23,7 @@ import { ProjectCard } from '../../features/projects/components/project-card.js'
 import '../../features/projects/components/project-link-preview.js';
 import '../../features/projects/components/project-node-link-preview.js';
 import { ProjectTitle } from '../../features/projects/components/project-title.js';
-import { TaskCard } from '../../features/tasks/components/task-card.js';
+import '../../features/tasks/components/task-link-preview.js';
 import { TaskTitle } from '../../features/tasks/components/task-title.js';
 import type { CardRef } from './card-stack.js';
 import { TypeCardEntry } from './card-type-entry.js';
@@ -35,6 +35,12 @@ import { useCardStack, useCloseCard } from './use-card-stack.js';
 const LazyKbProjectTab = lazy(() =>
   import('../../features/kb/components/kb-project-tab.js').then((m) => ({
     default: m.KbProjectTab,
+  })),
+);
+
+const LazyTaskCard = lazy(() =>
+  import('../../features/tasks/components/task-card.js').then((m) => ({
+    default: m.TaskCard,
   })),
 );
 
@@ -87,7 +93,9 @@ function TaskEntry({ id, source, onClose, dormant }: EntryProps) {
       fadeContent={false}
       dormant={dormant}
     >
-      <TaskCard taskId={id} />
+      <Suspense fallback={null}>
+        <LazyTaskCard taskId={id} />
+      </Suspense>
     </SliderPanel>
   );
 }

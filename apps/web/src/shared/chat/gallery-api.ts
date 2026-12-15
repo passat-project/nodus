@@ -6,10 +6,10 @@ import type {
   GalleryMediaItem,
   GalleryScope,
   MessageAttachment,
-  VaultItem,
 } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
+import type { VaultDisplayItem } from './vault-list.js';
 import type { NotesEntry } from './notes-flow.js';
 
 /**
@@ -99,14 +99,17 @@ export function galleryItemsFromMessage(message: ChatMessage): GalleryMediaItem[
   return items;
 }
 
-/** Собирает кадр галереи из строки витрины (панель «О чате» → «Фото» / «Видео»). */
-export function galleryItemFromVault(item: VaultItem, fallbackOrder = 0): GalleryMediaItem | null {
+/** Собирает кадр галереи из строки витрины (панель «О чате» / «О задаче» → «Фото» / «Видео»). */
+export function galleryItemFromVault(
+  item: VaultDisplayItem,
+  fallbackOrder = 0,
+): GalleryMediaItem | null {
   if (item.type !== 'image' && item.type !== 'video') return null;
   return {
     id: item.attachment.id,
     mediaKind: item.type,
-    messageId: item.messageId,
-    conversationId: item.conversationId,
+    messageId: item.messageId ?? '',
+    conversationId: item.conversationId ?? '',
     threadRootId: item.threadRootId,
     seq: 0,
     sortOrder: fallbackOrder,

@@ -264,8 +264,9 @@ skippedFresh/skippedUnknownAge/failed` (`storage/stale-multipart.sweeper.ts`).
 PDF-копии офисных документов (fallback-просмотр при лежащем движке) в фоне:
 `file_derivatives` (уникальность fileObject+version+kind — ключ генерации =
 версия; правки ONLYOFFICE перегенерируют). Триггеры — подтверждение вложения
-(подписка `events/attachment-sent.handler.ts` на `chat.message_sent`, I3) и
-новая версия (office-callback). BullMQ-воркёр `derivatives/` (concurrency 1)
+(подписка `events/attachment-sent.handler.ts` на `chat.message_sent`, I3), письма
+(`events/letter-received.handler.ts`), файлы задач (`events/task-attachment-derivatives.handler.ts`
+на `task.attachment_added`, #495) и новая версия (office-callback). BullMQ-воркёр `derivatives/` (concurrency 1)
 конвертит через Gotenberg word/presentation-семейство; таблицы (xlsx/ods/
 csv/tsv) намеренно НЕ конвертятся (спека: PDF-простыня — антипаттерн),
 единый список — `contracts/files/attachment-preview` (`isPdfDerivativeCandidate`,

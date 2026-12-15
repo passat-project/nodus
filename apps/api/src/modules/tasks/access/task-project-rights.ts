@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { WorkflowActorRole } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 
 /**
@@ -15,14 +16,15 @@ import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project
 export class TaskProjectRights {
   constructor(@Inject(PROJECT_READER) private readonly projects: ProjectReader) {}
 
-  /** Добавляет роль постановщика, если актёр руководит проектом задачи. */
+  /** Добавляет роль постановщика, если актёр руководит проектом задачи (поддерживает `tx`). */
   async supplement(
     roles: Set<WorkflowActorRole>,
     actorId: string,
     projectId: string | null,
+    tx?: TransactionClient,
   ): Promise<Set<WorkflowActorRole>> {
     if (!projectId) return roles;
-    const { supervisor } = await this.projects.projectTaskRights(actorId, projectId);
+    const { supervisor } = await this.projects.projectTaskRights(actorId, projectId, tx);
     if (supervisor) roles.add('creator');
     return roles;
   }

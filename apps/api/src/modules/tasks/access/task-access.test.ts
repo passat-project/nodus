@@ -20,18 +20,26 @@ describe('task-access', () => {
     expect(actorRoles(task, 'stranger').size).toBe(0);
   });
 
-  it('наблюдатель только читает; соисполнитель — время и чек-лист', () => {
+  it('наблюдатель только читает; соисполнитель — время, чек-лист и загрузка файлов', () => {
     expect(taskAccess(actorRoles(task, 'ob'), [])).toEqual({
       canEdit: false,
       canManageParticipants: false,
       canLogTime: false,
       canCheck: false,
       canDelete: false,
+      canUploadAttachments: false,
+      canDeleteAnyAttachment: false,
     });
     expect(taskAccess(actorRoles(task, 'co'), [])).toMatchObject({
       canEdit: false,
       canLogTime: true,
       canCheck: true,
+      canUploadAttachments: true,
+      canDeleteAnyAttachment: false,
+    });
+    expect(taskAccess(actorRoles(task, 'c'), [], { systemState: 'closed' })).toMatchObject({
+      canUploadAttachments: false,
+      canDeleteAnyAttachment: false,
     });
   });
 

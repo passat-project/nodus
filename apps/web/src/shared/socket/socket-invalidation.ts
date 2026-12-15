@@ -262,7 +262,13 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           return;
         }
         case 'chat.message_edited':
-        case 'chat.message_deleted':
+        case 'chat.message_deleted': {
+          // Тихое дописывание файла в системную строку пачки (#495):
+          // обновляем только ленту этой беседы без рефетча списка бесед, витрины и избранного.
+          if (envelope.type === 'chat.message_edited' && payload.silent === true) {
+            push(batcher, conversationId, 'messages');
+            return;
+          }
           pushMessageBodyInvalidation(
             batcher,
             queryClient,
@@ -271,6 +277,7 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
             envelope.type === 'chat.message_deleted',
           );
           return;
+        }
         case 'task.comments_counted': {
           // Точное значение после серверного пересчёта (#252) — без рефеча досок.
           if (typeof payload.taskId === 'string' && typeof payload.commentsCount === 'number') {

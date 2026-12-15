@@ -10,7 +10,15 @@ import { RegistriesPortsModule } from '../registries/registries-ports.module.js'
 import { ViewsPortsModule } from '../views/views-ports.module.js';
 import { WorkflowsPortsModule } from '../workflows/workflows-ports.module.js';
 import { TaskProjectRights } from './access/task-project-rights.js';
+import { TaskFileAccess } from './access/task-file-access.provider.js';
 import { ViewerResolver } from './access/task-visibility.js';
+import { TaskAttachmentsController } from './attachments/task-attachments.controller.js';
+import { TaskAttachmentsRepository } from './attachments/task-attachments.repository.js';
+import { TaskAttachmentsService } from './attachments/task-attachments.service.js';
+import { FileVersionTaskHandler } from './events/file-version-task.handler.js';
+import { StorageFileTrashedTaskHandler } from './events/storage-file-trashed-task.handler.js';
+import { TaskConfidentialFilesHandler } from './events/task-confidential-files.handler.js';
+import { TasksStorageUsageContributor } from './storage-usage.provider.js';
 import { TaskDeciders } from './access/task-deciders.service.js';
 import { TaskDeciderRecipients } from './access/task-decider-recipients.service.js';
 import { TaskDecidersRepository } from './access/task-deciders.repository.js';
@@ -133,6 +141,7 @@ import { TasksDashboardProvider } from './dashboard/tasks-dashboard.provider.js'
   ],
   controllers: [
     TasksController,
+    TaskAttachmentsController,
     TaskWorkflowController,
     TaskPressController,
     TaskPartsController,
@@ -165,6 +174,14 @@ import { TasksDashboardProvider } from './dashboard/tasks-dashboard.provider.js'
     ResultsRepository,
     RelationsRepository,
     HistoryRepository,
+    // Вложения карточки задачи (#495): репозиторий, сервис, права файлов, учёт хранилища и события.
+    TaskAttachmentsRepository,
+    TaskAttachmentsService,
+    TaskFileAccess,
+    TasksStorageUsageContributor,
+    TaskConfidentialFilesHandler,
+    StorageFileTrashedTaskHandler,
+    FileVersionTaskHandler,
     ViewerResolver,
     TaskProjectRights,
     // Сбор отметок (#434, #463): цикл раунда — движок «Процессы» (порт

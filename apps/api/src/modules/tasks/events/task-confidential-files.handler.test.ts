@@ -1,0 +1,129 @@
+import { describe, expect, it, vi } from 'vitest';
+import { FILE_EVENTS, PROJECT_EVENTS, TASK_EVENTS, type DomainEvent } from '@nodus/contracts';
+
+import { TaskConfidentialFilesHandler } from './task-confidential-files.handler.js';
+
+const TASK_ID = '11111111-1111-4111-8111-111111111111';
+const FILE_ID = '22222222-2222-4222-8222-222222222222';
+const PROJ_ID = '33333333-3333-4333-8333-333333333333';
+
+const event = (
+  type: string,
+  payload: Record<string, unknown>,
+): DomainEvent<Record<string, unknown>> => ({
+  id: '99999999-9999-4999-8999-999999999999',
+  type,
+  actorId: '44444444-4444-4444-8444-444444444444',
+  createdAt: new Date().toISOString(),
+  payload,
+});
+
+describe('TaskConfidentialFilesHandler (#495)', () => {
+  it('task.deleted отправляет файлы задачи в 30-дневную корзину', async () => {
+    const fileStorage = {
+      trash: vi.fn(async () => ({ affectedCount: 1, freedBytes: 10, affectedIds: [FILE_ID] })),
+    };
+    const handler = new TaskConfidentialFilesHandler(
+      { findFileIdsByTask: vi.fn(async () => [FILE_ID]) } as never,
+      { findPressRecord: vi.fn() } as never,
+      { run: vi.fn(async (fn: (tx: unknown) => unknown) => fn({})) } as never,
+      { emit: vi.fn() } as never,
+      fileStorage as never,
+      { refs: vi.fn(async () => []) } as never,
+      { purgeByFileIds: vi.fn(async () => 0) } as never,
+    );
+
+    await handler.handle(event(TASK_EVENTS.DELETED, { taskId: TASK_ID }));
+    expect(fileStorage.trash).toHaveBeenCalledWith([FILE_ID], {
+      deletedBy: '44444444-4444-4444-8444-444444444444',
+      reason: 'attachment_detached',
+    });
+  });
+
+  it('перенос задачи в секретный проект зачищает file_text_* через FILE_TEXT_PURGER', async () => {
+    const textPurger = { purgeByFileIds: vi.fn(async () => 1) };
+    const eventBus = { emit: vi.fn() };
+    const handler = new TaskConfidentialFilesHandler(
+      { findFileIdsByTask: vi.fn(async () => [FILE_ID]) } as never,
+      {
+        findPressRecord: vi.fn(async () => ({
+          id: TASK_ID,
+          deletedAt: null,
+          confidential: false,
+          projectId: PROJ_ID,
+        })),
+      } as never,
+      { run: vi.fn(async (fn: (tx: unknown) => unknown) => fn({})) } as never,
+      eventBus as never,
+      { trash: vi.fn() } as never,
+      {
+        refs: vi.fn(async () => [{ id: FILE_ID, name: 'a.pdf', mime: 'application/pdf', size: 1 }]),
+      } as never,
+      textPurger as never,
+      {
+        knowledgeStates: vi.fn(
+          async () => new Map([[PROJ_ID, { status: 'active', visibility: 'secret', name: 'S' }]]),
+        ),
+      } as never,
+    );
+
+    await handler.handle(event(TASK_EVENTS.UPDATED, { taskId: TASK_ID, fields: ['projectId'] }));
+    expect(textPurger.purgeByFileIds).toHaveBeenCalledWith([FILE_ID]);
+    expect(eventBus.emit).not.toHaveBeenCalled();
+  });
+
+  it('выход из секретности ставит живые файлы на OCR событием file.ocr_requested', async () => {
+    const textPurger = { purgeByFileIds: vi.fn(async () => 0) };
+    const eventBus = { emit: vi.fn(async () => undefined) };
+    const handler = new TaskConfidentialFilesHandler(
+      { findFileIdsByTask: vi.fn(async () => [FILE_ID]) } as never,
+      {
+        findPressRecord: vi.fn(async () => ({
+          id: TASK_ID,
+          deletedAt: null,
+          confidential: false,
+          projectId: null,
+        })),
+      } as never,
+      { run: vi.fn(async (fn: (tx: unknown) => unknown) => fn({})) } as never,
+      eventBus as never,
+      { trash: vi.fn() } as never,
+      {
+        refs: vi.fn(async () => [{ id: FILE_ID, name: 'a.pdf', mime: 'application/pdf', size: 1 }]),
+      } as never,
+      textPurger as never,
+    );
+
+    await handler.handle(event(TASK_EVENTS.UPDATED, { taskId: TASK_ID, fields: ['confidential'] }));
+    expect(textPurger.purgeByFileIds).not.toHaveBeenCalled();
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      {},
+      FILE_EVENTS.OCR_REQUESTED,
+      { fileId: FILE_ID, sourceKind: 'document' },
+      expect.any(Object),
+    );
+  });
+
+  it('перевод проекта в секретный (project.updated visibility) очищает OCR всех вложений его задач', async () => {
+    const textPurger = { purgeByFileIds: vi.fn(async () => 1) };
+    const handler = new TaskConfidentialFilesHandler(
+      { findFileIdsByProject: vi.fn(async () => [FILE_ID]) } as never,
+      { findPressRecord: vi.fn() } as never,
+      { run: vi.fn(async (fn: (tx: unknown) => unknown) => fn({})) } as never,
+      { emit: vi.fn() } as never,
+      { trash: vi.fn() } as never,
+      { refs: vi.fn(async () => []) } as never,
+      textPurger as never,
+      {
+        knowledgeStates: vi.fn(
+          async () => new Map([[PROJ_ID, { status: 'active', visibility: 'secret', name: 'S' }]]),
+        ),
+      } as never,
+    );
+
+    await handler.handle(
+      event(PROJECT_EVENTS.UPDATED, { projectId: PROJ_ID, fields: ['visibility'] }),
+    );
+    expect(textPurger.purgeByFileIds).toHaveBeenCalledWith([FILE_ID]);
+  });
+});

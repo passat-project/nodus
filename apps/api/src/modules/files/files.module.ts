@@ -53,6 +53,7 @@ import { StorageS3OrphansService } from './admin/storage-s3-orphans.service.js';
 import { StorageSystemMetricsService } from './admin/storage-system-metrics.service.js';
 import { AttachmentSentHandler } from './events/attachment-sent.handler.js';
 import { LetterReceivedHandler } from './events/letter-received.handler.js';
+import { TaskAttachmentDerivativesHandler } from './events/task-attachment-derivatives.handler.js';
 import {
   LetterConfidentialTextHandler,
   LetterDeletedTextHandler,
@@ -160,6 +161,7 @@ import { FileTextService } from './text/file-text.service.js';
     // chat.message_sent — связь модулей событием (I3).
     AttachmentSentHandler,
     LetterReceivedHandler,
+    TaskAttachmentDerivativesHandler,
     // Приватность кэша текста (#922): конфиденциальность/удаление письма
     // сносит извлечённый текст (ADR-0050), иначе он остаётся at rest.
     LetterConfidentialTextHandler,

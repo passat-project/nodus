@@ -33,6 +33,7 @@ import { tasksParticipantsHandlers } from './tasks-participants-handlers.js';
 import { tasksPressHandlers } from './tasks-press-handlers.js';
 import { tasksTransitionsHandlers } from './tasks-transitions-handlers.js';
 import { tasksActionsHandlers } from './tasks-actions-handlers.js';
+import { tasksAttachmentsHandlers } from './tasks-attachments-handlers.js';
 import { tasksWorkHandlers } from './tasks-work-handlers.js';
 import { counterWriteResponse } from '../../../../shared/custom-fields/mocks/numbering-responses.js';
 
@@ -77,8 +78,9 @@ export const tasksHandlers = [
   ...tasksChecklistHandlers,
   // Кнопки маршрута карточки (ADR-0020).
   ...tasksTransitionsHandlers,
-  ...tasksTransitionsHandlers,
   ...tasksActionsHandlers,
+  // Вложения карточки задачи (#495).
+  ...tasksAttachmentsHandlers,
   // Сбор отметок (#434) — ДО '/api/v1/tasks/:id'.
   ...tasksPressHandlers,
   // Типы, время/таймер, результат, bulk (#311) — ДО '/api/v1/tasks/:id'.

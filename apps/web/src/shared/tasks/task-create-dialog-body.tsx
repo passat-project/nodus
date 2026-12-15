@@ -18,6 +18,7 @@ import {
 } from './task-create-draft.js';
 import type { CreateFailure } from './task-create-errors.js';
 import { TaskCreateChips } from './task-create-chips.js';
+import { TaskCreateFilesStrip, type PendingCreateFile } from './task-create-files.js';
 import { TaskCreateFormBody } from './task-create-form-body.js';
 import { TaskCreateHead } from './task-create-head.js';
 import { TaskCreateFailure } from './task-create-secret-members.js';
@@ -111,6 +112,14 @@ export function TaskCreateDialogBody({
   setExpanded,
   requestClose,
   onLeave,
+  pendingFiles = [],
+  filesInlineError = null,
+  partialTaskCreated = false,
+  filesUploading = false,
+  onAddFiles,
+  onRemoveFile,
+  onRetryFailedFiles,
+  onOpenCreatedTask,
 }: {
   safePageIndex: number;
   isLastPage: boolean;
@@ -145,7 +154,43 @@ export function TaskCreateDialogBody({
   setExpanded: (expanded: boolean) => void;
   requestClose: () => void;
   onLeave: () => void;
+  pendingFiles?: readonly PendingCreateFile[];
+  filesInlineError?: string | null;
+  partialTaskCreated?: boolean;
+  filesUploading?: boolean;
+  onAddFiles?: (files: File[]) => void;
+  onRemoveFile?: (localId: string) => void;
+  onRetryFailedFiles?: () => void;
+  onOpenCreatedTask?: () => void;
 }) {
+  const filesEnabled =
+    !compact &&
+    form.chips.includes('files') &&
+    Boolean(onRemoveFile && onRetryFailedFiles && onOpenCreatedTask);
+  // Встраиваем миниатюры файлов прямо внутрь поля «Описание» снизу (если оно есть на странице),
+  // чтобы окно создания не раздувалось колбасой по высоте; иначе fallback под чипами (#495).
+  const hasVisibleDescription = pageForm.fields.some(
+    (el) => !isFormDecor(el) && el.key === 'description' && el.preset === null,
+  );
+  const embeddedFilesNode =
+    filesEnabled &&
+    hasVisibleDescription &&
+    onRemoveFile &&
+    onRetryFailedFiles &&
+    onOpenCreatedTask ? (
+      <TaskCreateFilesStrip
+        embedded
+        files={pendingFiles}
+        inlineError={filesInlineError}
+        partialTaskCreated={partialTaskCreated}
+        uploading={filesUploading}
+        onAddFiles={preview ? undefined : onAddFiles}
+        onRemove={onRemoveFile}
+        onRetryFailed={onRetryFailedFiles}
+        onOpenCreatedTask={onOpenCreatedTask}
+      />
+    ) : undefined;
+
   return (
     <div
       data-mobile-form-body=""
@@ -191,6 +236,7 @@ export function TaskCreateDialogBody({
           definitions={fieldDefs}
           invalidKeys={shownInvalidKeys}
           companyToday={companyToday}
+          descriptionFooter={embeddedFilesNode}
           onChange={(key, value) =>
             editDraft(applyManualFieldChange(draft, key, value, trackingRef.current))
           }
@@ -211,7 +257,25 @@ export function TaskCreateDialogBody({
             draft={draft}
             onChange={editDraft}
             onOpenChecklist={() => setChecklistOpen(true)}
+            filesCount={pendingFiles.length}
+            onPickFiles={preview ? undefined : onAddFiles}
           />
+          {filesEnabled &&
+          !hasVisibleDescription &&
+          onRemoveFile &&
+          onRetryFailedFiles &&
+          onOpenCreatedTask ? (
+            <TaskCreateFilesStrip
+              files={pendingFiles}
+              inlineError={filesInlineError}
+              partialTaskCreated={partialTaskCreated}
+              uploading={filesUploading}
+              onAddFiles={preview ? undefined : onAddFiles}
+              onRemove={onRemoveFile}
+              onRetryFailed={onRetryFailedFiles}
+              onOpenCreatedTask={onOpenCreatedTask}
+            />
+          ) : null}
         </>
       ) : null}
       {compact ? (

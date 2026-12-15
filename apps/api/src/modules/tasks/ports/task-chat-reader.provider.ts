@@ -18,6 +18,7 @@ import { actorRoles, taskAccess } from '../access/task-access.js';
 import { TaskDecidersRepository } from '../access/task-deciders.repository.js';
 import { TaskDeciders } from '../access/task-deciders.service.js';
 import { ViewerResolver, visibleTasksWhere } from '../access/task-visibility.js';
+import { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
 import { TasksQueryRepository } from '../tasks/tasks-query.repository.js';
 import type { TaskChatReader, TaskChatRoster, TaskFeedMeta } from './task-chat-reader.port.js';
 
@@ -35,6 +36,7 @@ export class TaskChatReaderProvider implements TaskChatReader {
     @Optional() private readonly flags?: FeatureFlagService,
     @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
     @Optional() @Inject(USER_PROFILE_READER) private readonly userProfiles?: UserProfileReader,
+    @Optional() private readonly attachments?: TaskAttachmentsRepository,
   ) {}
 
   async roster(taskId: string): Promise<TaskChatRoster | null> {
@@ -273,5 +275,11 @@ export class TaskChatReaderProvider implements TaskChatReader {
       }
       return 'joined';
     });
+  }
+
+  /** Идентификаторы файлов с активной привязкой к живым задачам (`detached_at IS NULL`, #495). */
+  liveAttachmentFileIds(fileIds: readonly string[], tx?: TransactionClient): Promise<Set<string>> {
+    if (!this.attachments || fileIds.length === 0) return Promise.resolve(new Set());
+    return this.attachments.findLiveFileIds(fileIds, tx);
   }
 }

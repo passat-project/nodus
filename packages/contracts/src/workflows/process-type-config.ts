@@ -38,6 +38,7 @@ export const DEFAULT_TASK_TYPE_CODE = 'task';
  *  представление, а не права: состав карточки не ограничивает доступ. */
 export const taskCardBlockSchema = z.enum([
   'description',
+  'files',
   'checklist',
   'subtasks',
   'time',

@@ -58,7 +58,7 @@ function resolveTurboFilters(flags, changedFiles) {
  */
 export function buildGatePlan(
   changedFiles,
-  { base = 'main', full = false, existingFiles = null } = {},
+  { base = 'main', full = false, fast = false, existingFiles = null } = {},
 ) {
   const files = [...new Set(changedFiles.filter(Boolean))].sort();
   const exists = (f) => (existingFiles ? existingFiles.has(f) : true);
@@ -152,43 +152,8 @@ export function buildGatePlan(
     });
   }
 
-  // 5. Тесты с покрытием: `--concurrency=1` исключает CPU-драку между Vitest-пулами `api` и `web`
-  // на локальном Windows-хосте (убирает ложные таймауты тайминговых тестов).
-  const coverageFilters = turboFilters.filter((f) => f !== '--filter=@nodus/desktop');
-  const hasTsSourceDiff = files.some((f) => /^(?:apps|packages)\/.*\.tsx?$/.test(f));
-  if (full) {
-    steps.push({
-      id: 'test:coverage',
-      label: 'pnpm test:coverage (full)',
-      cmd: 'pnpm',
-      args: ['exec', 'turbo', 'test:coverage', '--concurrency=1'],
-    });
-    if (hasTsSourceDiff) {
-      steps.push({
-        id: 'diff-coverage',
-        label: `diff-coverage (--base ${base})`,
-        cmd: 'node',
-        args: ['scripts/diff-coverage.mjs', '--base', base, '--threshold', '80'],
-      });
-    }
-  } else if (flags.has_coverage && coverageFilters.length > 0) {
-    steps.push({
-      id: 'test:coverage',
-      label: `turbo test:coverage (${coverageFilters.map((f) => f.replace('--filter=', '')).join(', ')})`,
-      cmd: 'pnpm',
-      args: ['exec', 'turbo', 'test:coverage', '--concurrency=1', ...coverageFilters],
-    });
-    if (hasTsSourceDiff) {
-      steps.push({
-        id: 'diff-coverage',
-        label: `diff-coverage (--base ${base})`,
-        cmd: 'node',
-        args: ['scripts/diff-coverage.mjs', '--base', base, '--threshold', '80'],
-      });
-    }
-  }
-
-  // 6. Сборка только затронутых пакетов (учитывает живую песочницу в раннере).
+  // 5. Сборка и быстрый контроль бюджета бандла — ДО тяжёлого test:coverage (#495):
+  // поломка сборки или перебор бандла ловится за ~5–20 с, а не через 6 минут тестов.
   if (full) {
     steps.push({
       id: 'build',
@@ -207,7 +172,7 @@ export function buildGatePlan(
     });
   }
 
-  // 6.1. Контроль бюджета стартового JS-чанка web (только после build и не при активном live-stack).
+  // 5.1. Контроль бюджета стартового JS-чанка web (только после build и не при активном live-stack).
   if (flags.web || full) {
     steps.push({
       id: 'bundle:check',
@@ -218,7 +183,7 @@ export function buildGatePlan(
     });
   }
 
-  // 7. Профильные быстрые стражи репозитория.
+  // 6. Профильные быстрые стражи репозитория.
   if (flags.compose) {
     steps.push({
       id: 'compose:check',
@@ -250,6 +215,44 @@ export function buildGatePlan(
       cmd: 'pnpm',
       args: ['assistant:catalog'],
     });
+  }
+
+  // 7. Тяжёлые тесты с покрытием и diff-coverage (в --fast пропускаются для 30-секундного префлайта).
+  // `--concurrency=1` исключает CPU-драку между Vitest-пулами `api` и `web` на локальном Windows-хосте.
+  if (!fast) {
+    const coverageFilters = turboFilters.filter((f) => f !== '--filter=@nodus/desktop');
+    const hasTsSourceDiff = files.some((f) => /^(?:apps|packages)\/.*\.tsx?$/.test(f));
+    if (full) {
+      steps.push({
+        id: 'test:coverage',
+        label: 'pnpm test:coverage (full)',
+        cmd: 'pnpm',
+        args: ['exec', 'turbo', 'test:coverage', '--concurrency=1'],
+      });
+      if (hasTsSourceDiff) {
+        steps.push({
+          id: 'diff-coverage',
+          label: `diff-coverage (--base ${base})`,
+          cmd: 'node',
+          args: ['scripts/diff-coverage.mjs', '--base', base, '--threshold', '80'],
+        });
+      }
+    } else if (flags.has_coverage && coverageFilters.length > 0) {
+      steps.push({
+        id: 'test:coverage',
+        label: `turbo test:coverage (${coverageFilters.map((f) => f.replace('--filter=', '')).join(', ')})`,
+        cmd: 'pnpm',
+        args: ['exec', 'turbo', 'test:coverage', '--concurrency=1', ...coverageFilters],
+      });
+      if (hasTsSourceDiff) {
+        steps.push({
+          id: 'diff-coverage',
+          label: `diff-coverage (--base ${base})`,
+          cmd: 'node',
+          args: ['scripts/diff-coverage.mjs', '--base', base, '--threshold', '80'],
+        });
+      }
+    }
   }
 
   return {
@@ -331,4 +334,27 @@ export function formatStampMarkdown(stamp) {
     skipped.length > 0 ? `Не прогнано: ${skipped.join('; ')}.` : 'Не прогнано: ничего.',
   );
   return lines.join('\n');
+}
+
+/**
+ * Проверяет, что JSON-отчёт ESLint по изменённым файлам содержит 0 ошибок,
+ * а все warning-и — это исключительно `nodus-internal/max-lines-warn` в файлах,
+ * которые УЖЕ превышали порог в базовой ветке `base` (легаси I5).
+ * Если это так, храповик I5 гарантированно не нарушен и 2.5-минутный полный
+ * `pnpm lint` по всему монорепозиторию не требуется (#495).
+ */
+export function isOnlyLegacyMaxLinesWarnings(eslintResults, isLegacyInBase) {
+  if (!Array.isArray(eslintResults) || eslintResults.length === 0) return false;
+  let totalWarnings = 0;
+  for (const fileResult of eslintResults) {
+    if ((fileResult.errorCount ?? 0) > 0 || (fileResult.fatalErrorCount ?? 0) > 0) return false;
+    const messages = fileResult.messages ?? [];
+    for (const msg of messages) {
+      if (msg.severity === 2) return false;
+      if (msg.ruleId !== 'nodus-internal/max-lines-warn') return false;
+      totalWarnings += 1;
+    }
+    if (messages.length > 0 && !isLegacyInBase(fileResult.filePath)) return false;
+  }
+  return totalWarnings > 0;
 }

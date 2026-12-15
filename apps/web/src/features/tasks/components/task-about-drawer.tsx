@@ -1,5 +1,5 @@
 import { ArrowLeft, History, Star, X } from 'lucide-react';
-import { memo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import type { TaskDetail, VaultItemType } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -14,6 +14,7 @@ import { VaultWindow } from '../../../shared/chat/vault-window.js';
 import { formatDateTime } from '../../../shared/lib/format.js';
 import { useTaskHistory } from '../api/task-history-query.js';
 import { actionHistoryRows } from '../lib/task-history-rows.js';
+import { taskAttachmentsToVault } from '../lib/task-vault-items.js';
 
 function Section({
   icon: Icon,
@@ -58,6 +59,10 @@ export const TaskAboutDrawer = memo(function TaskAboutDrawer({
   // строка беседы — тот же кэш by-task, что у обсуждения.
   const conversation = useTaskConversation(task.id).data;
   const conversationId = conversation?.id;
+  const { extraCounts, extraItems } = useMemo(
+    () => taskAttachmentsToVault(task.attachments),
+    [task.attachments],
+  );
   const [vaultType, setVaultType] = useState<VaultItemType | null>(null);
   const [backlinksOpen, setBacklinksOpen] = useState(false);
   const [membersOpen, setMembersOpen] = useState(false);
@@ -141,6 +146,7 @@ export const TaskAboutDrawer = memo(function TaskAboutDrawer({
                 conversationId={conversationId}
                 conversation={conversation}
                 backlinkTarget={{ kind: 'task', id: task.id }}
+                extraVaultCounts={extraCounts}
                 onOpenVaultType={setVaultType}
                 onOpenBacklinks={() => setBacklinksOpen(true)}
                 onOpenMembers={() => setMembersOpen(true)}
@@ -150,6 +156,8 @@ export const TaskAboutDrawer = memo(function TaskAboutDrawer({
             <div className="shrink-0">
               <ChatProfilePane
                 backlinkTarget={{ kind: 'task', id: task.id }}
+                extraVaultCounts={extraCounts}
+                onOpenVaultType={setVaultType}
                 onOpenBacklinks={() => setBacklinksOpen(true)}
               />
             </div>
@@ -197,10 +205,11 @@ export const TaskAboutDrawer = memo(function TaskAboutDrawer({
           </Section>
         </div>
       )}
-      {/* Окно категории витрины — поверх всей панели (канон панели беседы). */}
-      {conversationId ? (
+      {/* Окно категории витрины — поверх всей панели (работает и без беседы, если есть файлы задачи #495). */}
+      {conversationId || extraItems.length > 0 ? (
         <VaultWindow
           conversationId={conversationId}
+          extraItems={extraItems}
           type={vaultType}
           onClose={() => setVaultType(null)}
         />

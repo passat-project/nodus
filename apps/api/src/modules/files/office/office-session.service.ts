@@ -86,7 +86,12 @@ export class OfficeSessionService {
     };
   }
 
-  async createSession(fileId: string, user: AuthUser, mode: OfficeMode): Promise<OfficeSession> {
+  async createSession(
+    fileId: string,
+    user: AuthUser,
+    mode: OfficeMode,
+    requestedVersion?: number,
+  ): Promise<OfficeSession> {
     if (!this.config.enabled) {
       throw new DomainException(
         ErrorCode.FILE_OFFICE_DISABLED,
@@ -107,25 +112,45 @@ export class OfficeSessionService {
         { extension: fileExtension(file.name) },
       );
     }
-    if (file.size > this.config.maxViewBytes) {
+
+    // Просмотр архивной версии прямо в ONLYOFFICE (#495): строго только чтение
+    // (canEdit=false), чтобы прошлую версию нельзя было случайно перезаписать.
+    let targetVersion = file.version;
+    let targetSize = file.size;
+    let targetMime = file.mime;
+    let isHistorical = false;
+    if (requestedVersion !== undefined && requestedVersion !== file.version) {
+      const versionRow = await this.repository.findVersion(file.id, requestedVersion);
+      if (!versionRow) {
+        throw DomainException.notFound('File version not found');
+      }
+      targetVersion = versionRow.version;
+      targetSize = versionRow.size;
+      targetMime = versionRow.mime;
+      isHistorical = true;
+    }
+
+    if (targetSize > this.config.maxViewBytes) {
       throw new DomainException(
         ErrorCode.FILE_OFFICE_TOO_LARGE,
         'File exceeds office viewer size limit',
-        { maxBytes: this.config.maxViewBytes, size: file.size },
+        { maxBytes: this.config.maxViewBytes, size: targetSize },
         413,
       );
     }
 
-    const canEditFinal = this.config.editEnabled && format.editable && canEdit;
+    const canEditFinal = !isHistorical && this.config.editEnabled && format.editable && canEdit;
     const effectiveMode: OfficeMode = mode === 'edit' && canEditFinal ? 'edit' : 'view';
 
     const document = {
       fileType: fileExtension(file.name),
-      // Ключ ко-эдитинга: одна версия файла = одна сессия DS для всех
-      // зрителей; с сохранением новой версии ключ меняется (кэш DS не
-      // смешивает версии). Алфавит ключа DS — 0-9-.a-zA-Z_= (двоеточие
-      // запрещено: io.on connection unexpected key — репро #138).
-      key: `${file.id}.v${file.version}`,
+      // Ключ ко-эдитинга: одна актуальная версия файла = одна сессия DS для всех
+      // зрителей; с сохранением новой версии ключ меняется (кэш DS не смешивает
+      // версии). Для просмотра архивной версии (`isHistorical`) добавляем суффикс
+      // `.ro`, чтобы кэш недавней edit-сессии той же версии в DS не подмешивал
+      // несохранённый/свежий буфер поверх неизменяемого снимка (#495).
+      // Алфавит ключа DS — 0-9-.a-zA-Z_= (двоеточие запрещено — репро #138).
+      key: isHistorical ? `${file.id}.v${targetVersion}.ro` : `${file.id}.v${targetVersion}`,
       title: file.name,
       // Абсолютный внутренний URL: документ скачивает КОНТЕЙНЕР DS, не браузер.
       // Текстовые форматы — c office=1: контент-эндпоинт отдаст UTF-8+BOM,
@@ -135,7 +160,7 @@ export class OfficeSessionService {
       // чтобы конфиг сессии не открывал будущие версии и не жил сутки после отзыва.
       url: `${this.config.apiInternalUrl}${this.signedUrls.fileContentUrl(file.id, {
         office: isOfficeTextFormat(file.name),
-        version: file.version,
+        version: targetVersion,
         ttlSeconds: DOCUMENT_URL_TTL_SECONDS,
       })}`,
       permissions: { edit: effectiveMode === 'edit', download: true, print: true },
@@ -165,9 +190,9 @@ export class OfficeSessionService {
     return {
       fileId: file.id,
       name: file.name,
-      mime: file.mime,
-      size: file.size,
-      version: file.version,
+      mime: targetMime,
+      size: targetSize,
+      version: targetVersion,
       mode: effectiveMode,
       canEdit: canEditFinal,
       documentType: format.documentType,

@@ -36,7 +36,7 @@ export { defaultCreationForm, isCreationValueFilled } from './creation-form-defa
  */
 
 /** Чипы-блоки под полями окна (реестр закрыт: расширение — новый вид блока). */
-export const creationChipSchema = z.enum(['checklist', 'planned']);
+export const creationChipSchema = z.enum(['checklist', 'planned', 'files']);
 export type CreationChip = z.infer<typeof creationChipSchema>;
 
 /** Системные поля задачи, которые можно вынести в окно создания. */

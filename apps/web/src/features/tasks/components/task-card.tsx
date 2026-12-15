@@ -32,7 +32,7 @@ import { useBranchWidth } from '../lib/use-branch-width.js';
 import { useTaskBranchNav } from '../lib/use-task-branch-nav.js';
 import { useTaskCardLayout } from '../lib/task-card-type-layout.js';
 import { fileTabId, type TaskTabId } from '../lib/task-tabs.js';
-import { useTaskTabs } from '../lib/use-task-tabs.js';
+import { useCloseRemovedTaskAttachmentTabs, useTaskTabs } from '../lib/use-task-tabs.js';
 import { TaskAboutDrawer } from './task-about-drawer.js';
 import { TaskBranchDrawer } from './task-branch-drawer.js';
 import { TaskCardDataPanel } from './task-card-data-panel.js';
@@ -63,6 +63,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
   useMarkTaskViewed(taskId);
   const { data: conversation } = useTaskConversation(taskId);
   const { tabs, openFile, closeFile, activateTab } = useTaskTabs(taskId);
+  useCloseRemovedTaskAttachmentTabs(task, closeFile);
   const {
     rootId,
     history,
@@ -261,6 +262,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
               showBranch={showBranch}
               branchOpen={branchOpen}
               onToggleBranch={toggleBranch}
+              onFileRemoved={closeFile}
               actionBarRef={actionBarRef}
             />
             <CardDataSplitter
@@ -282,7 +284,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
               tabs={tabs}
               conversation={conversation}
               aboutOpen={aboutOpen}
-              showAbout={showChat}
+              showAbout
               state={state}
               groupW={solved.groupW}
               collapsedGroupId={solved.collapsedGroupId}

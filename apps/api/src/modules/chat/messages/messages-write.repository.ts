@@ -270,4 +270,51 @@ export class MessagesWriteRepository {
       SELECT pg_advisory_xact_lock(177, hashtext(${authorId}::text))
     `);
   }
+
+  /** Сериализация пачки файлов задачи по `batchId` ДО `SELECT FOR UPDATE` и `allocateSeqs` (#495, Р4):
+   *  исключает дыры в `seq` и гонку при параллельной загрузке нескольких файлов одной пачки. */
+  async lockTaskFilesBatch(
+    conversationId: string,
+    batchId: string,
+    tx: TransactionClient,
+  ): Promise<void> {
+    const key = `sys:task-files:${conversationId}:${batchId}`;
+    await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${key}::text))`);
+  }
+
+  /** Блокирует системное сообщение пачки файлов для дописывания (`FOR UPDATE`, #495, Р4). */
+  async findSystemMessageForUpdate(
+    conversationId: string,
+    authorId: string,
+    clientMessageId: string,
+    tx: TransactionClient,
+  ): Promise<MessageRow | null> {
+    const rows = await tx.$queryRaw<MessageRow[]>(Prisma.sql`
+      SELECT ${MESSAGE_COLS}
+      FROM messages
+      WHERE conversation_id = ${conversationId}::uuid
+        AND author_id = ${authorId}::uuid
+        AND client_message_id = ${clientMessageId}
+        AND kind = 'system'
+      FOR UPDATE
+    `);
+    return rows[0] ?? null;
+  }
+
+  /** Тихое обновление текста и payload системного сообщения пачки без смены `edited_at` (#495, Р4). */
+  async updateSystemMessagePayload(
+    messageId: string,
+    text: string,
+    payload: object,
+    tx: TransactionClient,
+  ): Promise<MessageRow | null> {
+    const json = JSON.stringify(payload);
+    const rows = await tx.$queryRaw<MessageRow[]>(Prisma.sql`
+      UPDATE messages
+      SET text = ${text}, payload = ${json}::jsonb, updated_at = now()
+      WHERE id = ${messageId}::uuid
+      RETURNING ${MESSAGE_COLS}
+    `);
+    return rows[0] ?? null;
+  }
 }

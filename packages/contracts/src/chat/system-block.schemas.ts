@@ -28,11 +28,25 @@ export const systemEventTypeSchema = z.enum([
   'participants_changed',
   'task_overdue',
   'task_result_set',
+  'task_files_changed',
   'letter_lifecycle',
   'letter_press',
   'project_archived',
 ]);
 export type SystemEventType = z.infer<typeof systemEventTypeSchema>;
+
+/** Ссылка на файл задачи внутри системной строки `task_files_changed` (#495).
+ *  В БД хранятся только `fileId`, `name`, `mime`, `size`; `url`/`pdfUrl`
+ *  подписываются на чтении в `MessageDtoMapper` (null — файл удалён). */
+export const systemFileRefSchema = z.object({
+  fileId: z.uuid(),
+  name: z.string().min(1).max(200),
+  mime: z.string().max(128).optional(),
+  size: z.number().int().min(0).optional(),
+  url: z.string().nullable().optional(),
+  pdfUrl: z.string().nullable().optional(),
+});
+export type SystemFileRef = z.infer<typeof systemFileRefSchema>;
 
 /** Один изменённый атрибут/поле в событии `fields_changed` (#733). */
 export const systemFieldChangeItemSchema = z.object({
@@ -124,6 +138,8 @@ export const systemBlockSchema = z.object({
   returnCount: z.number().int().min(0).nullable().optional(),
   /** Признак архивации/восстановления проекта (`project_archived`). */
   archived: z.boolean().optional(),
+  /** Затронутые файлы задачи (`task_files_changed`, #495): пачка до 20. */
+  files: z.array(systemFileRefSchema).max(20).optional(),
 });
 export type SystemBlock = z.infer<typeof systemBlockSchema>;
 

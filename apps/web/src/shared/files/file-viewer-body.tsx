@@ -50,12 +50,15 @@ export function useViewerRoute(
 export function FileViewerBody({
   target,
   mode = 'view',
+  version = null,
   fit,
   onEngineError,
   onFullscreen,
 }: {
   target: ViewerTarget;
   mode?: 'view' | 'edit';
+  /** Конкретная архивная версия офисного документа для просмотра в ONLYOFFICE (#495). */
+  version?: number | null;
   /** По ширине панели (вкладки, конвейер); без — нативный масштаб модалки. */
   fit?: 'width';
   /** Движок ONLYOFFICE упал — хост прячет «Редактировать». */
@@ -70,7 +73,7 @@ export function FileViewerBody({
   const [pdfFailed, setPdfFailed] = useState(false);
   const [sessionStale, setSessionStale] = useState(0);
   const route = useViewerRoute(target, engineFailed);
-  const sessionQuery = useOfficeSession(target.fileId, mode, route?.kind === 'office');
+  const sessionQuery = useOfficeSession(target.fileId, mode, route?.kind === 'office', version);
 
   if (!route) return <PreparingIndicator />;
 
@@ -86,11 +89,14 @@ export function FileViewerBody({
   if (route.kind === 'office') {
     if (sessionQuery.isPending) return <PreparingIndicator />;
     if (sessionQuery.isError || !session || engineFailed) return download('office_disabled');
+    // В режиме редактирования не включаем динамический `session.version` в React `key`:
+    // forcesave (Ctrl+S) инкрементирует версию на лету, но не должен перемонтировать редактор (#182, #495).
+    const versionKey = session.mode === 'edit' ? (version ?? 'latest') : session.version;
     return (
       <OfficeViewer
         // Стабильный монтаж (#182): рефечи сессии не перемонтируют редактор —
-        // только смена режима или явное onOutdated (новая версия документа).
-        key={`${target.fileId}:${session.mode}:${sessionStale}`}
+        // только смена архивной версии/режима, версии в view или явное onOutdated.
+        key={`${target.fileId}:${versionKey}:${session.mode}:${sessionStale}`}
         session={session}
         onOutdated={() => {
           setSessionStale((n) => n + 1);
@@ -102,11 +108,15 @@ export function FileViewerBody({
         }}
         onRequestRefresh={async () => {
           // DS 9.4 просит свежий конфиг — отдаём актуальную сессию сервера.
+          const versionParam =
+            version !== undefined && version !== null ? `&version=${version}` : '';
           try {
             return await queryClient.fetchQuery({
-              queryKey: officeKeys.session(target.fileId, mode),
+              queryKey: officeKeys.session(target.fileId, mode, version),
               queryFn: () =>
-                apiFetch<OfficeSession>(`/files/${target.fileId}/office-session?mode=${mode}`),
+                apiFetch<OfficeSession>(
+                  `/files/${target.fileId}/office-session?mode=${mode}${versionParam}`,
+                ),
               staleTime: 0,
             });
           } catch {

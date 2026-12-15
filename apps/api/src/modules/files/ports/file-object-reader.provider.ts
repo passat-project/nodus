@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type {
   FileObjectReader,
   FileObjectRef,
@@ -25,9 +26,9 @@ export class FileObjectReaderProvider implements FileObjectReader {
     @Inject(DERIVATIVES_CONFIG) private readonly derivativesConfig: DerivativesConfig,
   ) {}
 
-  async refs(ids: readonly string[]): Promise<FileObjectRef[]> {
+  async refs(ids: readonly string[], tx?: TransactionClient): Promise<FileObjectRef[]> {
     if (ids.length === 0) return [];
-    const rows = await this.files.findByIds(ids);
+    const rows = await this.files.findByIds(ids, tx);
     return rows.map((row) => ({
       id: row.id,
       name: row.name,

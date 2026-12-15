@@ -83,7 +83,7 @@ export class OfficeController {
     })
     query: OfficeSessionQuery,
   ): Promise<OfficeSession> {
-    return this.sessions.createSession(fileId, user, query.mode);
+    return this.sessions.createSession(fileId, user, query.mode, query.version);
   }
 
   @Get(':id/versions')

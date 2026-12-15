@@ -134,6 +134,15 @@ export function formatSystemBlockText(
       return block.excerpt
         ? `${s.entity.taskResultSet}: «${block.excerpt}»`
         : s.entity.taskResultSet;
+    case 'task_files_changed': {
+      const files = block.files ?? [];
+      const names = files.map((file) => file.name).join(', ');
+      if (block.action === 'removed') {
+        return names ? `${s.entity.taskFileRemoved}: ${names}` : s.entity.taskFileRemoved;
+      }
+      const prefix = files.length === 1 ? s.entity.taskFileAdded : s.entity.taskFilesAdded;
+      return names ? `${prefix}: ${names}` : prefix;
+    }
     case 'letter_lifecycle': {
       if (block.action === 'registered') {
         return block.regNumber
