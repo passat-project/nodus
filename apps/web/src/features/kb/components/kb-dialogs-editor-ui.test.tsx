@@ -311,5 +311,13 @@ describe('Диалог БЗ, вкладка проекта, тулбар/слэ�
       id: '00000000-0000-4000-8000-00000000a001',
     });
     fireEvent.click(screen.getByLabelText(ui.assistant.markdownCopy));
+
+    // Без прокинутого onNavigatePage клик по статье идёт через мост openKbPageViaBridge (#1543).
+    cleanup();
+    render(
+      <KbMarkdownView markdown="[Статья без колбэка](/kb/pages/00000000-0000-4000-8000-00000000b109)" />,
+    );
+    fireEvent.click(screen.getByText('Статья без колбэка'));
+    expect(mocks.openKbPageViaBridge).toHaveBeenCalledWith('00000000-0000-4000-8000-00000000b109');
   });
 });

@@ -2,7 +2,12 @@
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { registerCardBridge, registerKbPageBridge } from '../../lib/card-bridge.js';
+import {
+  registerCardBridge,
+  registerKbPageBridge,
+  registerKbSpaceBridge,
+  openKbSpaceViaBridge,
+} from '../../lib/card-bridge.js';
 import { openDashboardEntityCard, useSignedMediaUrls } from './use-signed-media-urls.js';
 
 describe('openDashboardEntityCard и useSignedMediaUrls (#1466)', () => {
@@ -31,6 +36,19 @@ describe('openDashboardEntityCard и useSignedMediaUrls (#1466)', () => {
       unsubCard();
       unsubKb();
     }
+  });
+
+  it('registerKbSpaceBridge и openKbSpaceViaBridge маршрутизируют переход к пространству БЗ (#1543)', () => {
+    const onSpace = vi.fn();
+    const unsubSpace = registerKbSpaceBridge(onSpace);
+    try {
+      openKbSpaceViaBridge('space-1');
+      expect(onSpace).toHaveBeenCalledWith('space-1');
+    } finally {
+      unsubSpace();
+    }
+    openKbSpaceViaBridge('space-2');
+    expect(onSpace).toHaveBeenCalledTimes(1);
   });
 
   it('useSignedMediaUrls отдаёт серверные подписанные URL и кэширует URL свежезагруженных файлов', async () => {
