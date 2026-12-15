@@ -4,8 +4,25 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { KbTreeResponse } from '@nodus/contracts';
+
+// jsdom 30 на Windows зависает на XHR multipart с File; проверяем хук и
+// жизненный цикл через тот же MSW-маршрут без сериализации File в теле.
+vi.mock('./kb-api.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./kb-api.js')>();
+  return {
+    ...actual,
+    uploadKbPageFile: async (pageId: string) => {
+      const response = await fetch(`/api/v1/kb/pages/${pageId}/files`, {
+        method: 'POST',
+        headers: { 'Idempotency-Key': crypto.randomUUID() },
+      });
+      if (!response.ok) throw new Error(`upload ${response.status}`);
+      return response.json();
+    },
+  };
+});
 
 import '../../../shared/custom-fields/mocks/custom-fields-handlers.js';
 import { MOCK_KB_GUIDE_SPACE_ID, resetMockKbStore } from '../../../shared/mocks/data/kb.js';
