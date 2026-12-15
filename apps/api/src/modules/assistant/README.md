@@ -43,6 +43,7 @@
 | POST   | `/api/v1/assistant/messages/:id/continue`            | «Продолжить сейчас» → `202 { runId }`                    |
 | GET    | `/api/v1/assistant/memory`                           | блокнот сотрудника (до 50 записей)                       |
 | DELETE | `/api/v1/assistant/memory/:id`                       | удалить запись блокнота (архив)                          |
+| POST   | `/api/v1/assistant/transcribe`                       | голосовой запрос: multipart audio → `{ text }`           |
 | GET    | `/api/v1/assistant/runs/:runId/stream`               | SSE прогона (`Last-Event-ID` для восстановления)         |
 | GET    | `/api/v1/assistant/runs/:runId`                      | статус прогона (fallback)                                |
 | POST   | `/api/v1/assistant/runs/:runId/cancel`               | остановить прогон                                        |
@@ -53,6 +54,8 @@
 | GET    | `/api/v1/settings/ai/mcp`                            | MCP-серверы без ключей (равнозначные, админ)             |
 | PUT    | `/api/v1/settings/ai/mcp`                            | полная замена реестра MCP-серверов (админ)               |
 | POST   | `/api/v1/settings/ai/mcp/:id/test`                   | handshake MCP и список инструментов сервера              |
+
+Голосовой ввод (#1300): `POST /assistant/transcribe` принимает multipart `durationMs` + файл (белый список аудио-MIME, 12 МБ / 5 мин), распознаёт через глобальный `STT_PROVIDER` (#1241) и возвращает `{ text }`; аудио не сохраняется в хранилище/БД — для проверки длительности через ffprobe временный файл удаляется сразу. При выключенном профиле `ai-stt` — 503 `ASSISTANT_STT_UNAVAILABLE`, при сбое провайдера — 502 `ASSISTANT_STT_FAILED`, нечитаемый контейнер — 422 `ASSISTANT_VOICE_UNREADABLE`, занятость приёма/GPU — 429 `RATE_LIMITED`.
 
 ## Продолжение после решения (#916)
 

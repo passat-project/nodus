@@ -222,6 +222,7 @@ export const chatStrings = {
   voiceMicError: 'Не удалось начать запись с микрофона',
   voiceTooShort: 'Запись слишком короткая — удерживайте речь дольше секунды',
   voiceMaxDuration: 'Достигнут лимит 10 минут — запись поставлена на паузу',
+  voiceMaxDurationAssistant: 'Достигнут лимит 5 минут — запись поставлена на паузу',
   voiceUploading: 'Отправляем голосовое…',
   voiceMiniPlayerLabel: 'Активное голосовое сообщение',
   voiceMiniPlayerPrev: 'Предыдущее голосовое',
@@ -233,6 +234,10 @@ export const chatStrings = {
   voiceHoldLock: 'Замок',
   voiceHoldReleaseCancel: 'Отпустите — отменить',
   voiceHoldHint: 'Удерживайте кнопку микрофона для записи',
+  // Голосовой ввод с распознаванием (#1300): действие в строке записи и ошибка.
+  voiceTranscribe: 'Распознать',
+  voiceRecognizing: 'Распознаём запись…',
+  voiceTranscribeError: 'Не удалось распознать речь — попробуйте ещё раз',
   quoteBubble: 'Цитировать выделенное',
   // Автопрогрузка истории (#307, модель Telegram).
   historyLoading: 'Загружаем историю',

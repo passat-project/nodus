@@ -232,4 +232,121 @@ describe('useComposerVoice', () => {
     expect(mockToast.error).toHaveBeenCalledWith(ui.chat.uploadFailed);
     expect(mockSetUploading).toHaveBeenLastCalledWith(false);
   });
+
+  it('в режиме распознавания отдаёт аудио в STT и вставляет текст без отправки', async () => {
+    const voiceTranscribe = vi.fn(async () => '  Поставь задачу на завтра  ');
+    const onTranscribed = vi.fn();
+    const onSubmit = vi.fn();
+
+    const { result } = renderHook(() =>
+      useComposerVoice({
+        focusId: 'assistant',
+        draft: EMPTY_DRAFT,
+        draftMentions: [],
+        onSubmit,
+        requestScrollEnd: vi.fn(),
+        voiceTranscribe,
+        onTranscribed,
+      }),
+    );
+
+    expect(result.current.voiceAction).toBe('transcribe');
+    await act(async () => {
+      await result.current.sendVoice();
+    });
+
+    expect(voiceTranscribe).toHaveBeenCalledWith(expect.any(File), 4_000);
+    expect(onTranscribed).toHaveBeenCalledWith('Поставь задачу на завтра');
+    expect(mockDiscard).toHaveBeenCalledTimes(1);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('пустое распознавание оставляет черновик для повтора и не вставляет текст', async () => {
+    const onTranscribed = vi.fn();
+    const { result } = renderHook(() =>
+      useComposerVoice({
+        focusId: 'assistant',
+        draft: EMPTY_DRAFT,
+        draftMentions: [],
+        onSubmit: vi.fn(),
+        requestScrollEnd: vi.fn(),
+        voiceTranscribe: vi.fn(async () => '   '),
+        onTranscribed,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.sendVoice();
+    });
+
+    expect(onTranscribed).not.toHaveBeenCalled();
+    expect(mockDiscard).not.toHaveBeenCalled();
+    expect(mockSetUploading).toHaveBeenLastCalledWith(false);
+  });
+
+  it('сбой распознавания показывает тост и сохраняет аудио-черновик', async () => {
+    const { result } = renderHook(() =>
+      useComposerVoice({
+        focusId: 'assistant',
+        draft: EMPTY_DRAFT,
+        draftMentions: [],
+        onSubmit: vi.fn(),
+        requestScrollEnd: vi.fn(),
+        voiceTranscribe: vi.fn(async () => {
+          throw new Error('stt failed');
+        }),
+        onTranscribed: vi.fn(),
+      }),
+    );
+
+    await act(async () => {
+      await result.current.sendVoice();
+    });
+
+    expect(mockToast.error).toHaveBeenCalledWith(ui.chat.voiceTranscribeError);
+    expect(mockDiscard).not.toHaveBeenCalled();
+    expect(mockSetUploading).toHaveBeenLastCalledWith(false);
+  });
+
+  it('двойной вызов распознавания не дублирует текст и не запускает второй POST', async () => {
+    const finished = {
+      file: new File([new Uint8Array([1])], 'voice.webm', { type: 'audio/webm' }),
+      durationMs: 4_000,
+      waveform: [10, 50],
+    };
+    let resolvePrepare!: (value: typeof finished) => void;
+    mockPrepareFinish.mockReturnValueOnce(
+      new Promise<typeof finished>((resolve) => {
+        resolvePrepare = resolve;
+      }),
+    );
+    const voiceTranscribe = vi.fn(async () => 'Текст');
+    const onTranscribed = vi.fn();
+    const { result } = renderHook(() =>
+      useComposerVoice({
+        focusId: 'assistant',
+        draft: EMPTY_DRAFT,
+        draftMentions: [],
+        onSubmit: vi.fn(),
+        requestScrollEnd: vi.fn(),
+        voiceTranscribe,
+        onTranscribed,
+      }),
+    );
+
+    let first!: Promise<void>;
+    let second!: Promise<void>;
+    act(() => {
+      first = result.current.sendVoice();
+      second = result.current.sendVoice();
+    });
+    await act(async () => {
+      resolvePrepare(finished);
+      await Promise.all([first, second]);
+    });
+
+    expect(voiceTranscribe).toHaveBeenCalledTimes(1);
+    expect(onTranscribed).toHaveBeenCalledTimes(1);
+    expect(mockSetUploading).toHaveBeenCalledTimes(1);
+  });
 });

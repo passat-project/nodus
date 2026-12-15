@@ -12,7 +12,19 @@ export class NoopSttProvider implements SttProvider {
     return false;
   }
 
+  tryAcquire(): boolean {
+    return false;
+  }
+
+  release(): void {
+    // Слота нет: провайдер выключен.
+  }
+
   transcribe(): Promise<SttTranscribeResult> {
     return Promise.reject(new Error('STT provider is disabled'));
+  }
+
+  transcribeHeld(): Promise<SttTranscribeResult> {
+    return this.transcribe();
   }
 }

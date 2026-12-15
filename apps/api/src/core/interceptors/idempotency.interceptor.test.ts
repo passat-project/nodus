@@ -276,4 +276,9 @@ describe('IdempotencyInterceptor', () => {
     }
     expect(isIdempotencyExcluded('/api/v1/tasks')).toBe(false);
   });
+
+  it('голосовая расшифровка ассистента не кэшируется в Redis (#1300)', () => {
+    expect(isIdempotencyExcluded('/api/v1/assistant/transcribe')).toBe(true);
+    expect(isIdempotencyExcluded('/api/v1/assistant/sessions')).toBe(false);
+  });
 });

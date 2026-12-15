@@ -372,6 +372,18 @@ export const ErrorCode = {
   ASSISTANT_PROVIDER_UNAVAILABLE: 'ASSISTANT_PROVIDER_UNAVAILABLE',
   /** MCP-сервер из настроек не найден (удалён параллельно) — 404. */
   ASSISTANT_MCP_NOT_FOUND: 'ASSISTANT_MCP_NOT_FOUND',
+  /** Голосовой ввод ассистента (#1300): запись больше лимита (413). */
+  ASSISTANT_VOICE_TOO_LARGE: 'ASSISTANT_VOICE_TOO_LARGE',
+  /** Голосовой ввод ассистента (#1300): MIME вне белого списка (415). */
+  ASSISTANT_VOICE_UNSUPPORTED: 'ASSISTANT_VOICE_UNSUPPORTED',
+  /** Голосовой ввод ассистента (#1300): фактическая длительность > 5 минут (422). */
+  ASSISTANT_VOICE_TOO_LONG: 'ASSISTANT_VOICE_TOO_LONG',
+  /** Голосовой ввод ассистента (#1300): контейнер не читается ffprobe (422). */
+  ASSISTANT_VOICE_UNREADABLE: 'ASSISTANT_VOICE_UNREADABLE',
+  /** Голосовой ввод ассистента (#1300): self-hosted STT выключен (503). */
+  ASSISTANT_STT_UNAVAILABLE: 'ASSISTANT_STT_UNAVAILABLE',
+  /** Голосовой ввод ассистента (#1300): STT не смог распознать запись (502). */
+  ASSISTANT_STT_FAILED: 'ASSISTANT_STT_FAILED',
   /** Поиск по порталу (#952): запрос превысил `statement_timeout` (504;
    *  Postgres 57014 / Prisma P2028) — интерфейс предлагает уточнить запрос. */
   SEARCH_TIMEOUT: 'SEARCH_TIMEOUT',

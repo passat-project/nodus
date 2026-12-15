@@ -7,16 +7,26 @@ import { MAX_VOICE_BYTES } from '../messages/attachments.constants.js';
 import { SttVoiceTranscriber } from './stt-voice-transcriber.js';
 
 /** Модульные тесты адаптера `SttVoiceTranscriber` (#1241). */
+
+function makeStt(transcribe = vi.fn()): SttProvider {
+  return {
+    isAvailable: () => true,
+    tryAcquire: () => true,
+    release: vi.fn(),
+    transcribe,
+    transcribeHeld: transcribe,
+  };
+}
+
 describe('SttVoiceTranscriber (#1241)', () => {
   it('потоково читает файл из хранилища в Buffer и передаёт в SttProvider с расширением из MIME', async () => {
-    const stt: SttProvider = {
-      isAvailable: () => true,
-      transcribe: vi.fn().mockResolvedValue({
+    const stt = makeStt(
+      vi.fn().mockResolvedValue({
         text: 'Проверка связи',
         detectedLanguage: 'ru',
         durationMs: 245,
       }),
-    };
+    );
     const storage: FileStorage = {
       save: vi.fn(),
       remove: vi.fn(),
@@ -50,7 +60,7 @@ describe('SttVoiceTranscriber (#1241)', () => {
   });
 
   it('бросает ошибку, если файл отсутствует в хранилище', async () => {
-    const stt: SttProvider = { isAvailable: () => true, transcribe: vi.fn() };
+    const stt = makeStt();
     const storage: FileStorage = {
       save: vi.fn(),
       remove: vi.fn(),
@@ -66,7 +76,7 @@ describe('SttVoiceTranscriber (#1241)', () => {
   it('отклоняет объект больше MAX_VOICE_BYTES до буферизации (защита от OOM)', async () => {
     const stream = Readable.from([Buffer.alloc(16)]);
     const destroySpy = vi.spyOn(stream, 'destroy');
-    const stt: SttProvider = { isAvailable: () => true, transcribe: vi.fn() };
+    const stt = makeStt();
     const storage: FileStorage = {
       save: vi.fn(),
       remove: vi.fn(),

@@ -128,7 +128,38 @@ describe('Голосовая строка композера (#1172/#1301)', () 
     ).toBe('true');
   });
 
-  it('VoiceDraftBar показывает волну, время, центральный Play/Pause, удаление и отправку', () => {
+  it('режим распознавания (#1300): правая кнопка — «Распознать», в отправке — «Распознаём запись…»', () => {
+    const onSend = vi.fn();
+    const { rerender } = render(
+      <VoiceLiveBar
+        durationMs={1_200}
+        liveLevels={[]}
+        voiceAction="transcribe"
+        onPause={vi.fn()}
+        onDiscard={vi.fn()}
+        onSend={onSend}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: 'Отправить голосовое' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Распознать' }));
+    expect(onSend).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <VoiceDraftBar
+        draft={DRAFT}
+        voiceAction="transcribe"
+        uploading
+        onDiscard={vi.fn()}
+        onSend={vi.fn()}
+      />,
+    );
+    const busy = screen.getByRole('button', { name: 'Распознаём запись…' });
+    expect((busy as HTMLButtonElement).disabled).toBe(true);
+    expect(busy.getAttribute('aria-busy')).toBe('true');
+  });
+
+  it('VoiceDraftBar показывает волну, время, Play/Pause слева от волны, удаление и отправку', () => {
     const onDiscard = vi.fn();
     const onSend = vi.fn();
 

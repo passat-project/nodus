@@ -171,6 +171,7 @@ describe('AssistantBody: шапка окна', () => {
     expect(screen.getByRole('button', { name: 'выбрать диалог' })).toBeTruthy();
     expect(screen.getByRole('button', { name: ui.assistant.newChat })).toBeTruthy();
     expect(screen.getByTestId('assistant-glyph')).toBeTruthy();
+    expect(typeof h.composerProps.current?.voiceTranscribe).toBe('function');
   });
 
   it('закрытие кнопкой гасит окно в сторе', () => {

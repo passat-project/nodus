@@ -49,7 +49,7 @@ import type { ComposerSubmit } from './composer-submit.js';
 import type { ComposerSelection } from './selection-island.js';
 import { useComposerFocus } from './use-composer-focus.js';
 import { useComposerSubmit, useRequestScrollEnd } from './use-composer-submit.js';
-import { useComposerVoice } from './use-composer-voice.js';
+import { useComposerVoiceUi, type ComposerVoiceTranscribe } from './use-composer-voice-ui.js';
 import { ComposerVoiceBar, resolveComposerVoiceBarMode } from './voice/composer-voice-bar.js';
 
 /**
@@ -103,6 +103,7 @@ export function ChatComposer({
   emojiPicker = true,
   formattingEnabled = true,
   alwaysShowSend = false,
+  voiceTranscribe,
   running = false,
   onStop,
   stopLabel,
@@ -144,6 +145,9 @@ export function ChatComposer({
   formattingEnabled?: boolean;
   /** Отправка видна всегда, даже на пустом поле. */
   alwaysShowSend?: boolean;
+  /** Голосовой ввод с распознаванием (#1300): аудио → текст в поле вместо
+   *  голосового вложения. Пока не задан — работает прежняя запись-вложение. */
+  voiceTranscribe?: ComposerVoiceTranscribe;
   /** Активный прогон хоста: слот отправки — «Остановить». */
   running?: boolean;
   onStop?: () => void;
@@ -303,14 +307,16 @@ export function ChatComposer({
     requestScrollEnd,
     richText: formattingEnabled,
   });
-  const voice = useComposerVoice({
+  const { voice, voiceAllowed } = useComposerVoiceUi({
     focusId,
-    draft,
-    draftMentions,
     onSubmit,
     requestScrollEnd,
+    attachmentsEnabled,
+    voiceTranscribe,
+    formattingEnabled,
+    inputRef,
+    richHandleRef,
   });
-  const voiceAllowed = attachmentsEnabled && draft.edit === null && pending === null;
 
   function triggerSubmit() {
     if (voice.hasDraft) {
