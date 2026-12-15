@@ -167,7 +167,13 @@ export function EnhancedDateControl<T>({
           <div className="min-w-0 flex-1" />
           {hideBtn}
         </div>
-        <div className="flex items-center gap-1.5 pl-[7.125rem]">
+        <div
+          className={
+            hideBtn
+              ? 'flex items-center gap-1.5 pr-[1.625rem] pl-[7.125rem]'
+              : 'flex items-center gap-1.5 pl-[7.125rem]'
+          }
+        >
           <div className="min-w-0 flex-1">
             <DateTimePicker
               withTime={false}

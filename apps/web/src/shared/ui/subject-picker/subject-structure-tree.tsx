@@ -71,7 +71,6 @@ export function SubjectStructureTree({
           <button
             type="button"
             onClick={() => hasChildren && toggleExpand(node.id)}
-            aria-label={node.name}
             aria-expanded={hasChildren ? isOpen : undefined}
             onKeyDown={(e) => {
               if (e.key === 'ArrowRight' && hasChildren && !isOpen) {
@@ -84,18 +83,27 @@ export function SubjectStructureTree({
               }
             }}
             className={cn(
-              'flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground',
-              hasChildren ? 'hover:bg-accent hover:text-foreground' : 'opacity-0',
+              'flex min-w-0 flex-1 items-center gap-1.5 text-left',
+              hasChildren ? 'cursor-pointer' : 'cursor-default',
             )}
           >
-            {isOpen ? (
-              <ChevronDown className="size-3" strokeWidth={1.75} />
-            ) : (
-              <ChevronRight className="size-3" strokeWidth={1.75} />
-            )}
+            <span
+              className={cn(
+                'flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground',
+                !hasChildren && 'opacity-0',
+              )}
+            >
+              {isOpen ? (
+                <ChevronDown className="size-3" strokeWidth={1.75} />
+              ) : (
+                <ChevronRight className="size-3" strokeWidth={1.75} />
+              )}
+            </span>
+            <Building2 className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+            <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+              {node.name}
+            </span>
           </button>
-          <Building2 className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-          <span className="min-w-0 flex-1 text-xs font-medium text-foreground">{node.name}</span>
           <div className="flex shrink-0 items-center gap-0.5">
             {node.headId ? (
               <button

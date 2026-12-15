@@ -106,7 +106,7 @@ export function EntityRefFilterPicker({
         <button
           type="button"
           aria-label={ariaLabel}
-          className="flex h-8 w-full items-center gap-1 overflow-hidden rounded-lg border border-input bg-transparent px-2 text-left text-xs transition-colors hover:border-border dark:bg-input/30"
+          className="flex h-8 w-full items-center gap-1 overflow-hidden rounded-lg border border-input bg-transparent px-2 text-left text-xs transition-colors hover:border-border"
         >
           {selectedIds.length === 0 ? (
             <span className="text-muted-foreground">{filtersStrings.advanced.enterValue}</span>

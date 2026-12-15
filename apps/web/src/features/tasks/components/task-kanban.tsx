@@ -230,11 +230,11 @@ export function TaskKanban({
   }
 
   const dndDisabled = display.isAllTypes || filtering || transitioning;
-  const empty =
-    !transitioning &&
-    !filtering &&
-    (display.columns.length === 0 ||
-      display.columns.every((s) => s.count + (countDelta[s.id] ?? 0) === 0));
+  const hasAnyCard =
+    display.columns.length > 0 &&
+    display.columns.some((s) => s.count + (countDelta[s.id] ?? 0) > 0);
+  // Не скрываем пустой стейт во время `transitioning`, чтобы плашка не мерцала при каждом клике в фильтре (#1319).
+  const empty = !filtering && !hasAnyCard;
 
   return (
     <DndContext
@@ -258,7 +258,7 @@ export function TaskKanban({
       <BoardScroller
         className={cn(
           'pt-0 transition-opacity duration-150',
-          transitioning && 'pointer-events-none opacity-60',
+          transitioning && hasAnyCard && 'pointer-events-none opacity-60',
         )}
       >
         {display.columns.map((stage) => {
