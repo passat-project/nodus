@@ -1,11 +1,11 @@
 import { Injectable } from '@nestjs/common';
-import { PROJECT_EVENTS, type DomainEvent } from '@nodus/contracts';
+import { PROJECT_EVENTS, SYSTEM_FIELD_IDS, type DomainEvent } from '@nodus/contracts';
 
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import { ProjectChatService } from './project-chat.service.js';
 
 /** Поля проекта, обновление которых меняет его карточку/вид в мессенджере без смены имени (#1585). */
-const PROJECT_VISUAL_FIELDS = new Set(['code', 'color', 'icon', 'typeId']);
+const PROJECT_VISUAL_FIELDS = new Set(['color', `cf.${SYSTEM_FIELD_IDS.projectCode}`]);
 
 /** События project.* → sync/переименование/статус/структура папок (гейт флагом chat). */
 @Injectable()

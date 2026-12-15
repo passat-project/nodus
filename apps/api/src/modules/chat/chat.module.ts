@@ -85,6 +85,7 @@ import {
   TaskParticipantsChatHandler,
   TaskStageChangedChatHandler,
   TaskStatusChangedChatHandler,
+  TaskTypeChangedChatHandler,
   TaskUpdatedChatHandler,
 } from './task-chat/task-chat.handlers.js';
 import { TaskChatRepository } from './task-chat/task-chat.repository.js';
@@ -300,6 +301,7 @@ import { ChatStorageUsageContributor } from './storage-usage.provider.js';
     TaskStageChangedChatHandler,
     TaskStatusChangedChatHandler,
     TaskCompletedChatHandler,
+    TaskTypeChangedChatHandler,
     TaskUpdatedChatHandler,
     // Канал проекта (#52, Р8): беседа type=project_channel, состав =
     // участники проекта, пост — руководство + project.channel.post.

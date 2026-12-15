@@ -85,8 +85,7 @@ const LETTER_REF_TOUCH_FIELDS = new Set([
   'subject',
   'regNumber',
   'responseDeadline',
-  'counterpartyName',
-  'typeId',
+  'counterpartyId',
 ]);
 
 /** Правка темы, реквизитов, проекта и ролей письма (#55, SEC-05, #456, #1585).

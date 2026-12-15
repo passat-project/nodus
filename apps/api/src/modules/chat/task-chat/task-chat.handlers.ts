@@ -33,6 +33,14 @@ class TaskChatSyncRunner {
       await this.chat.syncEntityState(taskId, event.actorId, touchOnNoop);
     }
   }
+
+  async runTouch(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    if (!(await this.featureFlags.isEnabled('chat'))) return;
+    const taskId = event.payload.taskId;
+    if (typeof taskId === 'string') {
+      await this.chat.touch(taskId, event.actorId);
+    }
+  }
 }
 
 export { TaskChatSyncRunner };
@@ -82,8 +90,18 @@ export class TaskStatusChangedChatHandler extends stateHandlerFor(
 @Injectable()
 export class TaskCompletedChatHandler extends stateHandlerFor(TASK_EVENTS.COMPLETED) {}
 
-/** Поля задачи, отображаемые в `TaskRef` / карточке чата (#252, #1585). */
-const TASK_REF_TOUCH_FIELDS = new Set(['title', 'assigneeId', 'deadline', 'typeId', 'stageId']);
+/** Смена типа задачи (#1585): уведомляет чат об обновлении `TaskRef.type`. */
+@Injectable()
+export class TaskTypeChangedChatHandler {
+  static readonly eventType = TASK_EVENTS.TYPE_CHANGED;
+  constructor(readonly runner: TaskChatSyncRunner) {}
+  handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    return this.runner.runTouch(event);
+  }
+}
+
+/** Поля задачи из `TASK_EVENTS.UPDATED`, отображаемые в `TaskRef` / карточке чата (#252, #1585). */
+const TASK_REF_TOUCH_FIELDS = new Set(['title', 'assigneeId', 'deadline', 'stageId']);
 
 /** Переименование, правка реквизитов или перенос задачи между проектами (#252, #456, #1585). */
 @Injectable()

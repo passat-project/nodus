@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { CHAT_EVENTS, TASK_EVENTS } from '@nodus/contracts';
 
 import type { TaskChatReader, TaskChatRoster } from '../../tasks/ports/task-chat-reader.port.js';
-import { TaskStageChangedChatHandler, TaskUpdatedChatHandler } from './task-chat.handlers.js';
+import {
+  TaskStageChangedChatHandler,
+  TaskTypeChangedChatHandler,
+  TaskUpdatedChatHandler,
+} from './task-chat.handlers.js';
 import type { TaskChatRepository } from './task-chat.repository.js';
 import { TaskChatService } from './task-chat.service.js';
 
@@ -203,7 +207,7 @@ describe('TaskChatService и TaskUpdatedChatHandler реактивность (#1
     );
   });
 
-  it('TaskUpdatedChatHandler реагирует на deadline/assigneeId/typeId/stageId и TaskStageChangedChatHandler передаёт touchOnNoop=true', async () => {
+  it('TaskUpdatedChatHandler реагирует на deadline/assigneeId/stageId, а TaskStageChangedChatHandler и TaskTypeChangedChatHandler передают touchOnNoop=true и touch (#1585)', async () => {
     const chat = { syncEntityState: vi.fn(), touch: vi.fn(), sync: vi.fn() };
     const flags = { isEnabled: vi.fn(async () => true) };
     const updatedHandler = new TaskUpdatedChatHandler(chat as never, flags as never);
@@ -215,6 +219,10 @@ describe('TaskChatService и TaskUpdatedChatHandler реактивность (#1
           touchOnNoop,
         ),
     } as never);
+    const typeHandler = new TaskTypeChangedChatHandler({
+      runTouch: (event: never) =>
+        chat.touch((event as { payload: { taskId: string } }).payload.taskId, 'u1'),
+    } as never);
 
     await updatedHandler.handle({
       id: 'e1',
@@ -224,6 +232,15 @@ describe('TaskChatService и TaskUpdatedChatHandler реактивность (#1
       payload: { taskId: TASK, fields: ['deadline', 'assigneeId'] },
     } as never);
     expect(chat.touch).toHaveBeenCalledWith(TASK, 'u1');
+
+    await typeHandler.handle({
+      id: 'e2t',
+      type: TASK_EVENTS.TYPE_CHANGED,
+      actorId: 'u1',
+      createdAt: new Date().toISOString(),
+      payload: { taskId: TASK },
+    } as never);
+    expect(chat.touch).toHaveBeenCalledTimes(2);
 
     await stageHandler.handle({
       id: 'e2',

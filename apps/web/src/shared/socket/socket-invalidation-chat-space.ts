@@ -3,21 +3,31 @@ import { NO_PROJECT_SPACE_ID } from '@nodus/contracts';
 
 import { chatKeys } from '../chat/chat-keys.js';
 import { cachedConversation } from '../chat/chat-queries.js';
-import { handleWsMessageDeleted } from '../chat/deleted-messages-state.js';
 import {
   conversationRowKeys,
   emptyProjectNodeKeys,
   targetProjectSpaces,
 } from '../chat/conversation-rows.js';
+import { handleWsMessageDeleted } from '../chat/deleted-messages-state.js';
 import { favoriteKeys } from '../chat/favorites-api.js';
 import { bumpCommentsOnce } from '../tasks/comments-live.js';
 import type { EchoAwareBatcher } from './echo-batcher.js';
 import { pushVaultInvalidation } from './socket-invalidation-chat-meta.js';
 
+/** Типы бесед, относящиеся к пространствам проектов / «Без проекта» (исключает `direct` и `group`, #1585). */
+const PROJECT_SPACE_CONVERSATION_TYPES = new Set([
+  'task',
+  'letter',
+  'project_channel',
+  'project_chat',
+  'project_node',
+]);
+
 /**
  * Точечная WS-синхронизация открытых пространств проектов, «Без проекта» и
  * связанных вкладок при событиях жизненного цикла беседы (#1585).
- * Вынесено из `socket-invalidation.ts` для соблюдения лимита строк I5 (≤ 300).
+ * Коллективные витрины проектов пушатся на ярус `'list'` (800 мс джиттер
+ * защищает от синхронного залпа 170 клиентов). Вынесено из `socket-invalidation.ts` (I5).
  */
 export function pushProjectSpaceTargets(
   batcher: EchoAwareBatcher,
@@ -31,7 +41,7 @@ export function pushProjectSpaceTargets(
     includeProjectsList?: boolean;
   },
 ): void {
-  const tier = opts.tier ?? 'feed';
+  const tier = opts.tier ?? 'list';
   const spaceIds = targetProjectSpaces(queryClient, opts);
   if (opts.includeProjectsList) {
     batcher.push(chatKeys.projectsLists(), tier);
@@ -53,25 +63,29 @@ export function pushConversationCreated(
   payload: Record<string, unknown>,
 ): void {
   batcher.push(chatKeys.conversations(), 'list');
+  const convType = typeof payload.type === 'string' ? payload.type : null;
+  if (!convType || !PROJECT_SPACE_CONVERSATION_TYPES.has(convType)) {
+    return;
+  }
   pushProjectSpaceTargets(batcher, queryClient, {
-    tier: 'feed',
+    tier: 'list',
     includeCachedSpaces: true,
     includeNodesSummary: true,
   });
-  if (payload.type === 'project_node') {
+  if (convType === 'project_node') {
     for (const key of emptyProjectNodeKeys(queryClient)) {
       batcher.push(key, 'feed');
     }
   }
 }
 
-/** Обновляет витрины беседы и пространств проектов при изменении/членстве беседы (#186, #1585). */
+/** Обновляет витрины беседы и затронутых пространств проектов при изменении/членстве беседы (#186, #1585). */
 export function pushConversationLifecycle(
   batcher: EchoAwareBatcher,
   queryClient: QueryClient,
   conversationId: string | null,
   includeMembersKey: boolean,
-  includeProjectsList: boolean,
+  payload?: Record<string, unknown>,
 ): void {
   batcher.push(chatKeys.conversations(), 'list');
   if (conversationId) {
@@ -81,12 +95,17 @@ export function pushConversationLifecycle(
       batcher.push(key, 'feed');
     }
   }
+  // Незнакомые кэшу `direct`/`group`-чаты не должны вызывать рефетч активного `ProjectSpace`:
+  // фолбэк на активное пространство включаем только для проектных/сущностных обновлений.
+  const isEntityOrProjectEvent =
+    payload?.taskChanged === true ||
+    payload?.letterChanged === true ||
+    typeof payload?.projectId === 'string';
   pushProjectSpaceTargets(batcher, queryClient, {
     conversationId,
-    tier: 'feed',
+    tier: 'list',
     includeNodesSummary: true,
-    fallbackActive: true,
-    includeProjectsList,
+    fallbackActive: isEntityOrProjectEvent,
   });
 }
 
@@ -119,7 +138,7 @@ export function pushMessageBodyInvalidation(
   }
   pushProjectSpaceTargets(batcher, queryClient, {
     conversationId,
-    tier: 'feed',
+    tier: 'list',
     includeNodesSummary: true,
   });
 }
@@ -138,13 +157,13 @@ export function pushPollOrThreadInvalidation(
     for (const key of conversationRowKeys(queryClient, conversationId)) {
       batcher.push(key, 'list');
     }
-    pushProjectSpaceTargets(batcher, queryClient, { conversationId, tier: 'feed' });
+    pushProjectSpaceTargets(batcher, queryClient, { conversationId, tier: 'list' });
     return;
   }
   batcher.push([...chatKeys.all, 'poll-voters', conversationId], 'feed');
   if (eventType === 'chat.poll_edited' || eventType === 'chat.poll_closed') {
     batcher.push(chatKeys.pins(conversationId), 'feed');
     batcher.push(chatKeys.conversations(), 'list');
-    pushProjectSpaceTargets(batcher, queryClient, { conversationId, tier: 'feed' });
+    pushProjectSpaceTargets(batcher, queryClient, { conversationId, tier: 'list' });
   }
 }

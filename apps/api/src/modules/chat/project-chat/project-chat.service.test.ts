@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CHAT_EVENTS, PROJECT_EVENTS } from '@nodus/contracts';
+import { CHAT_EVENTS, PROJECT_EVENTS, SYSTEM_FIELD_IDS } from '@nodus/contracts';
 
 import { ProjectChatHandlers } from './project-chat.handlers.js';
 import { ProjectChatService } from './project-chat.service.js';
@@ -210,7 +210,7 @@ describe('ProjectChatService.sync (#52 Р8, AUD-022)', () => {
       type: PROJECT_EVENTS.UPDATED,
       actorId: 'actor-1',
       createdAt: new Date().toISOString(),
-      payload: { projectId: PROJECT, fields: ['color', 'code'] },
+      payload: { projectId: PROJECT, fields: ['color', `cf.${SYSTEM_FIELD_IDS.projectCode}`] },
     } as never);
     expect(chatMock.emitProjectActivity).toHaveBeenCalledTimes(2);
   });

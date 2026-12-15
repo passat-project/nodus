@@ -315,11 +315,11 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           pushConversationCreated(batcher, queryClient, payload);
           return;
         case 'chat.conversation_updated':
-          // #186, #1585: название/аватар/статус/перенос — у всех участников и в открытых пространствах проектов.
-          pushConversationLifecycle(batcher, queryClient, conversationId, false, true);
+          // #186, #1585: название/аватар/статус/перенос — у всех участников и в затронутых пространствах проектов.
+          pushConversationLifecycle(batcher, queryClient, conversationId, false, payload);
           return;
         case 'chat.member_added':
-          pushConversationLifecycle(batcher, queryClient, conversationId, true, false);
+          pushConversationLifecycle(batcher, queryClient, conversationId, true, payload);
           return;
         case 'chat.member_removed':
         case 'chat.member_role_changed': {
@@ -331,7 +331,7 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
             readCoalescer.pruneUser(conversationId, payload.userId);
             pruneRemovedReader(queryClient, conversationId, payload.userId);
           }
-          pushConversationLifecycle(batcher, queryClient, conversationId, true, false);
+          pushConversationLifecycle(batcher, queryClient, conversationId, true, payload);
           return;
         }
         case 'chat.attachment_updated': {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationListItem, RealtimeEnvelope } from '@nodus/contracts';
 
@@ -11,7 +11,8 @@ import { createRealtimeInvalidator } from './socket-invalidation.js';
 /**
  * Покрытие реактивности пространств проектов, «Без проекта» и папок (#1585):
  * создание/обновление бесед, правка/удаление сообщений, опросы, ветки,
- * избранное и первое сообщение в пустой папке не требуют перезагрузки страницы.
+ * избранное и первое сообщение в пустой папке не требуют перезагрузки страницы,
+ * а `direct`/`group`-чаты не вызывают лишних рефетчей `ProjectSpace`.
  */
 
 const ME = '00000000-0000-4000-8000-0000000000a1';
@@ -65,7 +66,7 @@ describe('WS-реактивность пространств проекта (#15
     vi.useRealTimers();
   });
 
-  it('conversation_created/updated и message_deleted обновляют пространства и карточку беседы на ярусе feed', () => {
+  it('conversation_created/updated и message_deleted обновляют пространства (list-джиттер) и карточку беседы (feed)', () => {
     vi.useFakeTimers();
     useAuthStore.setState({
       status: 'authenticated',
@@ -80,25 +81,71 @@ describe('WS-реактивность пространств проекта (#15
     invalidator.handle(
       event('chat.conversation_created', { conversationId: 'conv-new', type: 'task' }, ME),
     );
+    // До закрытия list-окна (с джиттером 800 мс) коллективные витрины ещё не дёргаются.
     vi.advanceTimersByTime(320);
+    expect(invalidated(invalidateQueries)).not.toContain(
+      key(chatKeys.projectConversationsPrefix(P1)),
+    );
+
+    vi.advanceTimersByTime(1_200);
     const createdKeys = invalidated(invalidateQueries);
     expect(createdKeys).toContain(key(chatKeys.projectSpaceSummary(P1)));
     expect(createdKeys).toContain(key(chatKeys.projectConversationsPrefix(P1)));
     expect(createdKeys).toContain(key(chatKeys.projectFeed(P1)));
-    vi.advanceTimersByTime(1_200);
-    expect(invalidated(invalidateQueries)).toContain(key(chatKeys.projectsLists()));
+    expect(createdKeys).toContain(key(chatKeys.projectsLists()));
 
     invalidateQueries.mockClear();
     invalidator.handle(event('chat.conversation_updated', { conversationId: CONV }, COLLEAGUE));
     invalidator.handle(
       event('chat.message_deleted', { conversationId: CONV, messageId: 'm-1' }, COLLEAGUE),
     );
+    // Точечная карточка беседы обновляется быстро на `feed`, а списки пространства — по `list`-окну.
     vi.advanceTimersByTime(320);
+    expect(invalidated(invalidateQueries)).toContain(key(chatKeys.conversation(CONV)));
+    vi.advanceTimersByTime(1_200);
     const updatedKeys = invalidated(invalidateQueries);
     expect(updatedKeys).toContain(key(chatKeys.projectConversationsPrefix(P1)));
     expect(updatedKeys).toContain(key(chatKeys.projectFeed(P1)));
-    expect(updatedKeys).toContain(key(chatKeys.conversation(CONV)));
 
+    invalidator.dispose();
+  });
+
+  it('direct/group-чаты не вызывают лишних рефетчей открытого ProjectSpace', () => {
+    vi.useFakeTimers();
+    useAuthStore.setState({
+      status: 'authenticated',
+      accessToken: 't',
+      user: { id: ME, email: 'me@nodus.by', displayName: 'Я', permissions: [] },
+    });
+    const P1 = '00000000-0000-4000-8000-000000000p1';
+    const NODE = '00000000-0000-4000-8000-000000000n1';
+    const { client, invalidateQueries } = setup(P1, NODE);
+    // Активный наблюдатель на пространстве проекта P1.
+    const observer = new QueryObserver(client, {
+      queryKey: chatKeys.projectSpaceSummary(P1),
+      queryFn: () => Promise.resolve({}),
+    });
+    const unsub = observer.subscribe(() => undefined);
+    const invalidator = createRealtimeInvalidator(client);
+
+    invalidator.handle(
+      event('chat.conversation_created', { conversationId: 'conv-dm', type: 'direct' }, COLLEAGUE),
+    );
+    invalidator.handle(
+      event(
+        'chat.conversation_updated',
+        { conversationId: 'conv-group-unknown', title: 'Переименовали' },
+        COLLEAGUE,
+      ),
+    );
+    vi.advanceTimersByTime(1_500);
+    const keys = invalidated(invalidateQueries);
+    expect(keys).toContain(LIST);
+    expect(keys).not.toContain(key(chatKeys.projectSpaceSummary(P1)));
+    expect(keys).not.toContain(key(chatKeys.projectConversationsPrefix(P1)));
+    expect(keys).not.toContain(key(chatKeys.projectFeed(P1)));
+
+    unsub();
     invalidator.dispose();
   });
 
