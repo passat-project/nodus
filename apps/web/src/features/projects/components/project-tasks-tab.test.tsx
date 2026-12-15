@@ -9,13 +9,26 @@ import { ProjectTasksTab } from './project-tasks-tab.js';
 const { openTaskCreate } = vi.hoisted(() => ({ openTaskCreate: vi.fn() }));
 
 vi.mock('../../../shared/tasks/task-create-store.js', () => ({ openTaskCreate }));
-vi.mock('../../../shared/views/use-list-toolbar.js', () => ({
-  useListToolbar: () => ({
+vi.mock('../../../shared/views/use-filter-workspace.js', () => ({
+  useFilterWorkspace: () => ({
     filters: {},
     query: '',
     presets: [],
+    views: [],
     setQuery: vi.fn(),
     setFilter: vi.fn(),
+    setFilters: vi.fn(),
+    resetAll: vi.fn(),
+    visibleFieldIds: [],
+    hasComplexTree: false,
+    advancedEnabled: true,
+    canManageCompanyDefaults: false,
+    serverFilter: {
+      filterTree: null,
+      fullTree: null,
+      closedSliceDays: null,
+      exceedsUrlLimit: false,
+    },
   }),
 }));
 vi.mock('../../../shared/views/list-filters.js', () => ({
@@ -23,6 +36,8 @@ vi.mock('../../../shared/views/list-filters.js', () => ({
   filterValueLabel: () => '',
 }));
 vi.mock('../../../shared/views/task-filter-fields.js', () => ({
+  TASK_DEFAULT_VISIBLE_FIELDS: [],
+  TASK_EXCLUDE_FROM_SERVER_TREE: new Set(),
   taskBuiltinPresets: [],
   taskSearchText: () => '',
   useTaskFilterDefs: () => [],

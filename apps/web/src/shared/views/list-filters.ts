@@ -1,67 +1,126 @@
+import {
+  filtersStrings,
+  isActorToken,
+  type ActorToken,
+  type FilterOp,
+  type RelativeDateValue,
+} from '@nodus/contracts';
+
 /**
- * Локальные поиск и фильтры списков (строка инструментов журнала/вкладки) —
- * типы и чистая фильтрация. Модель Битрикс24: поиск по списку + фильтр по
- * атрибутам + сохранённые фильтры. Реестр фильтруемых полей на сущность —
- * рядом с реестром колонок (единый стандарт списков, «модули не отличаются»).
- *
- * На моках фильтрация клиентская; формат задела под сервер — query-параметры
- * (`?q=`, `?filter[<поле>]=`) фиксируются в api-conventions (I2, API-first).
+ * Типы, предикаты и подписи полей фильтров списков (#435, #1319).
+ * Поддерживает как классические плоские значения (`string`, `DateRangeValue`, `NumberRangeValue`),
+ * так и расширенные условия с оператором (`FilterConditionValue`: `op`, `ActorToken[]`,
+ * `RelativeDateValue`, мультивыбор `string[]`, поля-ссылки `entityRef`).
  */
 
-/** Значение фильтра: строка (select/person/text) или диапазон дат ISO /
- *  чисел (`{ from?, to? }`). */
+/** Диапазон дат ISO (`YYYY-MM-DD`). */
 export type DateRangeValue = { from?: string; to?: string };
+/** Диапазон чисел/минут. */
 export type NumberRangeValue = { from?: number; to?: number };
-export type FilterValue = string | DateRangeValue | NumberRangeValue | undefined;
+
+/** Условие с явным оператором для компактного поповера (#1319). */
+export interface FilterConditionValue {
+  __cond: true;
+  op: FilterOp;
+  value?:
+    | string
+    | number
+    | boolean
+    | DateRangeValue
+    | NumberRangeValue
+    | RelativeDateValue
+    | readonly string[]
+    | readonly ActorToken[];
+  /** Кэшированные подписи выбранных сущностей/субъектов для чипов. */
+  labels?: Readonly<Record<string, string>>;
+}
+
+/** Значение одного поля фильтра в `FilterState`. */
+export type FilterValue =
+  string | DateRangeValue | NumberRangeValue | FilterConditionValue | undefined;
+
 export type FilterState = Record<string, FilterValue>;
+
+/** Проверяет, является ли значение расширенным условием `FilterConditionValue`. */
+export function isFilterConditionValue(value: FilterValue): value is FilterConditionValue {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    '__cond' in value &&
+    (value as FilterConditionValue).__cond === true
+  );
+}
+
+/** Тип ссылочной сущности для `type: 'entityRef'` (кастомные поля-ссылки, #1319 Р7). */
+export type EntityRefFilterKind = 'counterparty' | 'task' | 'letter' | 'node' | 'registry_row';
 
 export interface FilterOption {
   value: string;
   label: string;
-  /** Аватар для person-опций (комбобокс показывает с фото, как в Битриксе). */
+  /** Аватар для person-опций. */
   avatarUrl?: string | null;
 }
 
-export type FilterFieldType = 'select' | 'person' | 'dateRange' | 'text' | 'numberRange' | 'toggle';
+export type FilterFieldType =
+  'select' | 'person' | 'dateRange' | 'text' | 'numberRange' | 'toggle' | 'entityRef';
 
-/** Поле фильтра сущности: контрол + чистый предикат совпадения. */
+/** Поле фильтра сущности: контрол, тип, опции и клиентский fallback-матчер. */
 export interface FilterFieldDef<T> {
   id: string;
   label: string;
   type: FilterFieldType;
-  /** Варианты для select/person/toggle (справочники подставляет потребитель). */
+  /** Ссылочная сущность для `type: 'entityRef'`. */
+  refKind?: EntityRefFilterKind;
+  /** Id связанного реестра (для `refKind === 'registry_row'`). */
+  refRegistryId?: string;
+  /** Варианты для select/person/toggle. */
   options?: FilterOption[];
-  /** Плейсхолдер для text. */
+  /** Плейсхолдер для text/select. */
   placeholder?: string;
-  /** Значение галочки по умолчанию для `type: 'toggle'` (когда в `FilterState` пусто). */
+  /** Значение галочки по умолчанию для `type: 'toggle'`. */
   defaultChecked?: boolean;
-  /** Строковое значение в `FilterState`, когда галочка включена (по умолчанию `'show'`). */
   checkedValue?: string;
-  /** Строковое значение в `FilterState`, когда галочка выключена (по умолчанию `'hide'`). */
   uncheckedValue?: string;
-  /** Цветная точка-индикатор слоя рядом с подписью `type: 'toggle'` (CSS-класс токена). */
+  /** Цветная точка-индикатор слоя рядом с подписью `type: 'toggle'`. */
   dotClassName?: string;
-  /** Заголовок группы в панели фильтра (атрибуты — «Атрибуты», #431). */
+  /** Заголовок группы в панели фильтра / «+ Добавить поле». */
   group?: string;
   /** Диапазон чисел в «ч:мм» (продолжительность кастомного поля). */
   numberFormat?: 'duration';
-  /** Скрытое поле: в панель не выводится (служебные — пресеты/счётчики),
-   *  но участвует в фильтрации и чипах (напр. «Просроченные»). */
+  /** Входит ли поле в стартовые 4–5 полей панели по умолчанию (#1319). */
+  defaultVisible?: boolean;
+  /** Скрытое служебное поле (участвует в чипах/пресетах, не выводится в панель). */
   hidden?: boolean;
-  /** Совпадение элемента со значением фильтра (unit-тестируется). */
+  /** Клиентский fallback-предикат совпадения. */
   match: (item: T, value: FilterValue) => boolean;
 }
 
 /** Фильтр «активен» (влияет на список и считается в бейдже/чипах). */
 export function isActiveFilter(value: FilterValue): boolean {
   if (value === undefined || value === '') return false;
+  if (isFilterConditionValue(value)) {
+    if (value.op === 'empty' || value.op === 'not_empty') return true;
+    const v = value.value;
+    if (v === undefined || v === '') return false;
+    if (Array.isArray(v)) return v.length > 0;
+    if (typeof v === 'object' && v !== null) {
+      if ('preset' in v) return true;
+      if ('kind' in v) return true;
+      const range = v as { from?: unknown; to?: unknown };
+      return range.from !== undefined || range.to !== undefined;
+    }
+    return true;
+  }
   if (typeof value === 'object') return value.from !== undefined || value.to !== undefined;
   return true;
 }
 
-/** Человекочитаемое значение активного фильтра — для чипа в строке. */
+/** Человекочитаемое значение активного фильтра — для чипа в строке поиска. */
 export function filterValueLabel<T>(def: FilterFieldDef<T>, value: FilterValue): string {
   if (value === undefined) return '';
+  if (isFilterConditionValue(value)) {
+    return conditionValueLabel(def, value);
+  }
   if (typeof value === 'object') {
     if ('from' in value || 'to' in value) {
       const format = (n: number | undefined) =>
@@ -75,15 +134,80 @@ export function filterValueLabel<T>(def: FilterFieldDef<T>, value: FilterValue):
   return def.options?.find((o) => o.value === value)?.label ?? String(value);
 }
 
-/** «ч:мм» для чипов диапазона продолжительности (без зависимости от
- *  custom-fields: фильтры живут в shared/views). */
+/** Подпись расширенного условия с оператором для чипа. */
+function conditionValueLabel<T>(def: FilterFieldDef<T>, cond: FilterConditionValue): string {
+  const shortOp = filtersStrings.shortOperators[cond.op];
+  if (cond.op === 'empty' || cond.op === 'not_empty') {
+    return filtersStrings.operators[cond.op];
+  }
+  const v = cond.value;
+  if (cond.op === 'date_relative' && typeof v === 'object' && v !== null && 'preset' in v) {
+    const rel = v as RelativeDateValue;
+    if (rel.preset === 'last_n_days')
+      return `за ${rel.days ?? 1} ${filtersStrings.panel.daysLabel}`;
+    if (rel.preset === 'next_n_days')
+      return `след. ${rel.days ?? 1} ${filtersStrings.panel.daysLabel}`;
+    return filtersStrings.relativeDates[rel.preset];
+  }
+  if (Array.isArray(v)) {
+    const names = v.map((el) => {
+      if (isActorToken(el)) return actorTokenChipText(el, cond.labels);
+      const str = String(el);
+      return cond.labels?.[str] ?? def.options?.find((o) => o.value === str)?.label ?? str;
+    });
+    const joined = names.length <= 2 ? names.join(', ') : `${names[0]}, +${names.length - 1}`;
+    return cond.op === 'not_in' ? `${shortOp}: ${joined}` : joined;
+  }
+  if (typeof v === 'object' && v !== null && ('from' in v || 'to' in v)) {
+    const r = v as { from?: string | number; to?: string | number };
+    return `${r.from ?? '…'} — ${r.to ?? '…'}`;
+  }
+  if (isActorToken(v)) {
+    const label = actorTokenChipText(v, cond.labels);
+    return cond.op === 'ne' ? `${shortOp} ${label}` : label;
+  }
+  const rawStr =
+    cond.labels?.[String(v)] ??
+    def.options?.find((o) => o.value === String(v))?.label ??
+    String(v ?? '');
+  if (cond.op === 'eq' || cond.op === 'contains') return rawStr;
+  return `${shortOp} ${rawStr}`;
+}
+
+/** Короткая человекочитаемая подпись `ActorToken` для чипов. */
+export function actorTokenChipText(
+  token: ActorToken,
+  labels?: Readonly<Record<string, string>>,
+): string {
+  const s = filtersStrings.subjectPicker;
+  switch (token.kind) {
+    case 'me':
+      return s.currentUserMe;
+    case 'user':
+      return labels?.[`user:${token.id}`] ?? labels?.[token.id] ?? token.id.slice(0, 8);
+    case 'department': {
+      const name = labels?.[`dept:${token.id}`] ?? labels?.[token.id] ?? token.id.slice(0, 8);
+      return token.includeSubdepartments
+        ? `${s.departmentPrefix} ${name} ${s.departmentWithSubsSuffix}`
+        : `${s.departmentPrefix} ${name}`;
+    }
+    case 'department_head': {
+      const name = labels?.[`head:${token.id}`] ?? labels?.[token.id] ?? token.id.slice(0, 8);
+      return `${s.headPrefix} ${name}`;
+    }
+    case 'role': {
+      const name = labels?.[`role:${token.id}`] ?? labels?.[token.id] ?? token.id.slice(0, 8);
+      return `${s.rolePrefix} ${name}`;
+    }
+  }
+}
+
 function formatMinutes(minutes: number): string {
   const hours = Math.floor(minutes / 60);
   return `${hours}:${String(minutes % 60).padStart(2, '0')}`;
 }
 
-/** Универсальная фильтрация: подстрока запроса (без регистра) по searchText +
- *  все активные поля по их match. Пустой запрос/нет полей — исходный список. */
+/** Универсальная клиентская фильтрация (используется в моках и в непереведённых таблицах). */
 export function applyListFilters<T>(
   items: readonly T[],
   defs: readonly FilterFieldDef<T>[],
@@ -100,7 +224,7 @@ export function applyListFilters<T>(
   });
 }
 
-/** Число активных фильтров (бейдж на кнопке «Фильтр»). */
+/** Число активных фильтров. */
 export function activeFiltersCount<T>(
   defs: readonly FilterFieldDef<T>[],
   state: FilterState,
@@ -116,26 +240,16 @@ export interface ActiveListFilter<T> {
   searchText?: (item: T) => string;
 }
 
-/** Фильтрация реально влияет (запрос непуст или есть активные поля) —
- *  для режимов «n из m» и отключения DnD в канбане. */
 export function isFilteringActive<T>(filter: ActiveListFilter<T> | undefined): boolean {
   if (!filter) return false;
   return filter.query.trim() !== '' || activeFiltersCount(filter.defs, filter.state) > 0;
 }
 
-/** Одинаковые состояния фильтров (для подсветки активного пресета):
- *  сравнение по активным значениям, порядок ключей не важен. */
+/** Сравнение двух `FilterState` по активным значениям (для подсветки активного пресета). */
 export function sameFilterState(a: FilterState, b: FilterState): boolean {
   const keysOf = (s: FilterState) => Object.keys(s).filter((k) => isActiveFilter(s[k]));
   const aKeys = keysOf(a);
   const bKeys = keysOf(b);
   if (aKeys.length !== bKeys.length) return false;
-  return aKeys.every((k) => {
-    const av = a[k];
-    const bv = b[k];
-    if (typeof av === 'object' && typeof bv === 'object' && av && bv) {
-      return (av.from ?? '') === (bv.from ?? '') && (av.to ?? '') === (bv.to ?? '');
-    }
-    return av === bv;
-  });
+  return aKeys.every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]));
 }

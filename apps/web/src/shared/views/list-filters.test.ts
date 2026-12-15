@@ -6,6 +6,7 @@ import {
   applyListFilters,
   filterValueLabel,
   isActiveFilter,
+  isFilterConditionValue,
   sameFilterState,
   type FilterFieldDef,
 } from './list-filters.js';
@@ -58,7 +59,7 @@ const deadlineDef: FilterFieldDef<TaskListItem> = {
   label: 'Крайний срок',
   type: 'dateRange',
   match: (t, v) => {
-    if (typeof v !== 'object' || v === undefined) return true;
+    if (typeof v !== 'object' || v === undefined || isFilterConditionValue(v)) return true;
     if (!t.deadline) return false;
     const day = t.deadline.slice(0, 10);
     if (v.from && day < v.from) return false;

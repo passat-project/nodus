@@ -20,10 +20,14 @@ import { api } from '../../../shared/api-client.js';
 import { calendarKeys } from '../../../shared/calendar/calendar-keys.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 
-function queryString(params: Record<string, string | number | boolean | undefined>) {
+function queryString(params: Record<string, unknown>) {
   const result = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined) result.set(key, String(value));
+    if (value === undefined) continue;
+    result.set(
+      key,
+      typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value),
+    );
   }
   return result.toString();
 }

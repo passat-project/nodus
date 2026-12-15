@@ -12,8 +12,12 @@ import { CardTabToolbar } from '../../../shared/ui/entity-card/card-tab-toolbar.
 import { MobileFab } from '../../../shared/ui/mobile-fab.js';
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
 import type { ActiveListFilter } from '../../../shared/views/list-filters.js';
-import { useListToolbar } from '../../../shared/views/use-list-toolbar.js';
+import type { ListExtParams } from '../../../shared/views/list-ext/list-ext-query.js';
+import { useFilterWorkspace } from '../../../shared/views/use-filter-workspace.js';
+import { createViewStoreColumnsBridge } from '../../../shared/views/view-store-columns-bridge.js';
 import {
+  TASK_DEFAULT_VISIBLE_FIELDS,
+  TASK_EXCLUDE_FROM_SERVER_TREE,
   taskBuiltinPresets,
   taskSearchText,
   useTaskFilterDefs,
@@ -42,24 +46,54 @@ const tasksViews: { id: TasksView; label: string; icon: typeof List }[] = [
 export function ProjectTasksTab({ projectId }: { projectId: string }) {
   const isMobile = useIsMobile();
   const [view, setView] = useState<TasksView>('list');
-  const toolbar = useListToolbar('projects.tasks', taskBuiltinPresets);
+  const viewKey = view === 'kanban' ? 'projects.kanban' : 'projects.tasks';
+  const defs = useTaskFilterDefs({ projectVisible: false });
+  const listFields = useTaskTableFields({ projectVisible: false });
+  const columnsBridge = useMemo(
+    () =>
+      view === 'list'
+        ? createViewStoreColumnsBridge('projects.tasks', 'task', listFields)
+        : undefined,
+    [listFields, view],
+  );
+  const toolbar = useFilterWorkspace({
+    viewKey,
+    entity: 'task',
+    projectId,
+    defs,
+    builtinPresets: taskBuiltinPresets,
+    defaultVisibleFields: TASK_DEFAULT_VISIBLE_FIELDS,
+    excludeFromServerTree: TASK_EXCLUDE_FROM_SERVER_TREE,
+    columnsBridge,
+  });
   // Серверный поиск (#956): задачи проекта пагинированы — клиентский фильтр
   // видел только загруженную страницу.
   const search = useDebouncedValue(toolbar.query.trim(), 250);
-  const defs = useTaskFilterDefs({ projectVisible: false });
   /** Выбранный в фильтре тип задач для контекстных атрибутов канбана (#1426). */
   const filterTypeId =
     typeof toolbar.filters.type === 'string' && toolbar.filters.type.length > 0
       ? toolbar.filters.type
       : undefined;
-  // Реестры видов: в списке — все атрибуты задач, в канбане — только атрибуты
-  // выбранного типа (#1426); «Проект» скрыт — контекст карточки очевиден.
-  const listFields = useTaskTableFields({ projectVisible: false });
   const cardFields = useTaskCardFields({ projectVisible: false, typeId: filterTypeId });
+  const clientDefs = useMemo(
+    () => defs.filter((d) => TASK_EXCLUDE_FROM_SERVER_TREE.has(d.id)),
+    [defs],
+  );
   const filter = useMemo<ActiveListFilter<TaskListItem>>(
-    // Запрос уже применил сервер: на клиенте — только атрибуты фильтра.
-    () => ({ defs, state: toolbar.filters, query: '', searchText: taskSearchText }),
-    [defs, toolbar.filters],
+    // Основные и кастомные условия применяет сервер через `filterTree`/`viewId` (#1319).
+    () => ({ defs: clientDefs, state: toolbar.filters, query: '', searchText: taskSearchText }),
+    [clientDefs, toolbar.filters],
+  );
+  const extParams = useMemo<ListExtParams>(
+    () => ({
+      filter: [],
+      sort: [],
+      totals: [],
+      filterTree: toolbar.serverFilter.filterTree,
+      viewId: toolbar.serverFilter.viewId,
+      recentClosedDays: toolbar.serverFilter.closedSliceDays ?? undefined,
+    }),
+    [toolbar.serverFilter],
   );
 
   return (
@@ -71,6 +105,7 @@ export function ProjectTasksTab({ projectId }: { projectId: string }) {
         <ListToolbar
           className={isMobile ? 'min-w-0 flex-1' : 'min-w-0 flex-1 px-0'}
           toolbar={toolbar}
+          workspace={toolbar}
           defs={defs}
           builtinPresets={taskBuiltinPresets}
           mobileSecondary={null}
@@ -118,9 +153,19 @@ export function ProjectTasksTab({ projectId }: { projectId: string }) {
       </CardTabToolbar>
       <div className="min-h-0 flex-1">
         {isMobile || view === 'list' ? (
-          <ProjectTaskList projectId={projectId} filter={filter} search={search} />
+          <ProjectTaskList
+            projectId={projectId}
+            filter={filter}
+            search={search}
+            extParams={extParams}
+          />
         ) : (
-          <ProjectKanban projectId={projectId} filter={filter} search={search} />
+          <ProjectKanban
+            projectId={projectId}
+            filter={filter}
+            serverFilter={toolbar.serverFilter}
+            search={search}
+          />
         )}
       </div>
       {isMobile ? (

@@ -162,6 +162,7 @@ describe('FilterPanel ext: сохранение вида, CSV, удалённы�
       scope: { kind: 'journal' as const },
       level: 'personal' as const,
       filter: [],
+      includeColumns: false,
       sort: [],
       totals: [],
       columns: [],

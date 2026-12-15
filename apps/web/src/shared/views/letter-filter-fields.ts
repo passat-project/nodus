@@ -6,7 +6,12 @@ import { projectsAvailable } from '../api/projects-available.js';
 import { useActiveUsersList } from '../api/users-list.js';
 import { useAuthStore } from '../auth-store.js';
 import { isResponseOverdue } from './letter-table-fields.js';
-import type { FilterFieldDef, FilterOption, FilterValue } from './list-filters.js';
+import {
+  isFilterConditionValue,
+  type FilterFieldDef,
+  type FilterOption,
+  type FilterValue,
+} from './list-filters.js';
 import { usePortfolioFilterDef } from './portfolio-filter-fields.js';
 import type { FilterPreset } from './use-list-toolbar.js';
 
@@ -31,7 +36,8 @@ const yesOption: FilterOption[] = [{ value: 'yes', label: ui.filters.yes }];
 
 /** Календарный день (ISO-дата) в диапазоне фильтра. */
 function dayInRange(day: string | null, value: FilterValue): boolean {
-  if (typeof value !== 'object' || value === undefined) return true;
+  if (typeof value !== 'object' || value === undefined || isFilterConditionValue(value))
+    return true;
   if (!day) return false;
   if (value.from && day < value.from) return false;
   if (value.to && day > value.to) return false;

@@ -4,6 +4,7 @@ import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { MobileTaskListView } from '../../../shared/tasks/mobile-task-list-view.js';
 import { DataTable } from '../../../shared/views/data-table.js';
 import type { ActiveListFilter } from '../../../shared/views/list-filters.js';
+import type { ListExtParams } from '../../../shared/views/list-ext/list-ext-query.js';
 import { useInfiniteSentinel } from '../../../shared/views/use-infinite-sentinel.js';
 import { useFilteredList } from '../../../shared/views/use-list-toolbar.js';
 import { useTaskTableFields } from '../../../shared/views/task-table-fields.js';
@@ -21,11 +22,14 @@ export function ProjectTaskList({
   projectId,
   filter,
   search,
+  extParams,
 }: {
   projectId: string;
   filter?: ActiveListFilter<TaskListItem>;
   /** Серверный поиск (#956): уже debounced строкой инструментов. */
   search?: string;
+  /** Серверное дерево условий `filterTree`/`viewId` (#1319). */
+  extParams?: ListExtParams;
 }) {
   const isMobile = useIsMobile();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -33,6 +37,7 @@ export function ProjectTaskList({
   const { data, isLoading, hasNextPage, isFetchingNextPage, fetchNextPage } = useProjectTaskPages(
     projectId,
     search,
+    extParams,
   );
   const openCard = useOpenCard();
   const fields = useTaskTableFields({ projectVisible: false });

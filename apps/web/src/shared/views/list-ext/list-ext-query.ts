@@ -1,6 +1,7 @@
 import type {
   ConditionPredicate,
   CustomFieldDefinition,
+  FilterGroup,
   ListEntity,
   ListGroup,
   ListSort,
@@ -23,11 +24,23 @@ export interface ListExtParams {
   sort: ListSort[];
   group?: ListGroup;
   totals: ListTotal[];
+  /** Универсальное серверное дерево условий (#1319). */
+  filterTree?: FilterGroup | null;
+  /** Идентификатор сохранённого серверного фильтра (`viewId`, #1319). */
+  viewId?: string;
+  /** Срез завершённых задач за последние N дней (#1319). */
+  recentClosedDays?: number;
 }
 
 export function hasListExtParams(ext: ListExtParams): boolean {
   return (
-    ext.filter.length > 0 || ext.sort.length > 0 || ext.group !== undefined || ext.totals.length > 0
+    ext.filter.length > 0 ||
+    ext.sort.length > 0 ||
+    ext.group !== undefined ||
+    ext.totals.length > 0 ||
+    Boolean(ext.filterTree) ||
+    Boolean(ext.viewId) ||
+    Boolean(ext.recentClosedDays)
   );
 }
 
@@ -38,6 +51,9 @@ export function applyExtParams(params: URLSearchParams, ext: ListExtParams): URL
   if (ext.sort.length > 0) params.set('sort', JSON.stringify(ext.sort));
   if (ext.group) params.set('group', JSON.stringify(ext.group));
   if (ext.totals.length > 0) params.set('totals', JSON.stringify(ext.totals));
+  if (ext.filterTree) params.set('filterTree', JSON.stringify(ext.filterTree));
+  if (ext.viewId) params.set('viewId', ext.viewId);
+  if (ext.recentClosedDays) params.set('recentClosedDays', String(ext.recentClosedDays));
   return params;
 }
 

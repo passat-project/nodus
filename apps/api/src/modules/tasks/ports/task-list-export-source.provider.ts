@@ -7,6 +7,7 @@ import {
   type ListSort,
 } from '@nodus/contracts';
 
+import { filterTreeSql } from '../../../core/lists/filter-tree-sql.js';
 import { formatCfValue } from '../../../core/lists/list-cf-format.js';
 import {
   buildStageFlagIndex,
@@ -26,6 +27,7 @@ import {
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { ViewerResolver, visibleTasksSql } from '../access/task-visibility.js';
 import { TaskDtoMapper } from '../tasks/task-dto.mapper.js';
+import { taskFilterSqlSpec } from '../tasks/task-filter-sql.js';
 import { TasksExtRepository, taskListSqlContext } from '../tasks/tasks-ext.repository.js';
 import type {
   ListExportQuery,
@@ -103,8 +105,20 @@ export class TaskListExportSource implements ListExportSource {
     if (query.scope.kind === 'type_default') {
       parts.push(Prisma.sql`t.type_id = ${query.scope.typeId}::uuid`);
     }
+    const stageIdx = buildStageFlagIndex(stageFlags);
     if (query.filter.length > 0) {
-      parts.push(filterSql(query.filter, ctx, buildStageFlagIndex(stageFlags)));
+      parts.push(filterSql(query.filter, ctx, stageIdx));
+    }
+    if (query.filterTrees && query.filterTrees.length > 0) {
+      parts.push(
+        filterTreeSql(
+          query.filterTrees,
+          taskFilterSqlSpec(defOf, stageIdx),
+          query.resolvedActors,
+          new Date(),
+          { tolerateUnknownCustomFields: true },
+        ),
+      );
     }
     return { where: Prisma.join(parts, ' AND '), ctx, defOf };
   }

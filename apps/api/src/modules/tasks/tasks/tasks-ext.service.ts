@@ -1,6 +1,8 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
+  extractActorTokens,
   type AuthUser,
+  type FilterGroup,
   type ListFilter,
   type ListGroupBucket,
   type ListResult,
@@ -11,6 +13,12 @@ import {
   toListQueryExt,
 } from '@nodus/contracts';
 
+import { filterTreeSql } from '../../../core/lists/filter-tree-sql.js';
+import {
+  EMPTY_RESOLVED_ACTORS,
+  FILTER_ACTOR_RESOLVER,
+  type FilterActorResolver,
+} from '../../../core/ports/filter-actor-resolver.port.js';
 import { encodeCursor, decodeCursor } from '../../../core/pagination/cursor.util.js';
 import { extCursorSchema, validateExtCursor } from '../../../core/lists/list-ext-cursor.js';
 import {
@@ -32,7 +40,12 @@ import {
 import { type Viewer, ViewerResolver } from '../access/task-visibility.js';
 import { visibleTasksSql } from '../access/task-visibility.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
+import {
+  SAVED_VIEW_READER,
+  type SavedViewReader,
+} from '../../views/ports/saved-view-reader.port.js';
 import { TaskDtoMapper } from './task-dto.mapper.js';
+import { taskFilterSqlSpec } from './task-filter-sql.js';
 import { withFormulaState } from './task-formula-state.js';
 import type { TaskListRow } from './task-row.js';
 import { TasksExtRepository, taskListSqlContext } from './tasks-ext.repository.js';
@@ -54,6 +67,8 @@ export class TasksExtService {
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
     @Inject(FORMULA_CELLS) private readonly formulas: FormulaCells,
     @Optional() private readonly primaryActions?: TaskPrimaryActionService,
+    @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
+    @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
   ) {}
 
   async list(user: AuthUser, q: ListTasksQuery): Promise<ListResult<TaskListItem>> {
@@ -132,22 +147,64 @@ export class TasksExtService {
     }
     whereParts.push(...this.repo.feedFiltersSql(q, user.id, new Date()));
     if (ext.filter.length > 0) whereParts.push(filterSql(ext.filter, ctx, stages));
+    if (q.viewId || q.filterTree) {
+      const now = new Date();
+      const viewTree: FilterGroup | null =
+        q.viewId && this.savedViews
+          ? await this.savedViews.resolveFilterTree(q.viewId, 'task', user, {
+              ...(q.projectId ? { projectId: q.projectId } : {}),
+            })
+          : null;
+      const tokens = extractActorTokens([viewTree, q.filterTree]);
+      const resolvedActors =
+        tokens.length > 0 && this.actorResolver
+          ? await this.actorResolver.resolveTokens(user, tokens)
+          : EMPTY_RESOLVED_ACTORS;
+      const filterSpec = taskFilterSqlSpec(ctx.defs, stages);
+      if (viewTree) {
+        whereParts.push(
+          filterTreeSql(viewTree, filterSpec, resolvedActors, now, {
+            tolerateUnknownCustomFields: true,
+          }),
+        );
+      }
+      if (q.filterTree) {
+        whereParts.push(
+          filterTreeSql(q.filterTree, filterSpec, resolvedActors, now, {
+            tolerateUnknownCustomFields: false,
+          }),
+        );
+      }
+    }
     const where = Prisma.join(whereParts, ' AND ');
 
-    // Группировка задаёт неявную первую сортировку — догрузка страниц не
-    // рушит состав групп (контракт listGroupSchema).
+    // Группировка задаёт неявную первую сортировку; при пустом `ext.sort` сохраняем
+    // дефолтный порядок канбана/списка (C5 #1319: activity / stage / number DESC).
+    const isKanbanFeed = Boolean(q.stageId || (q.stageIds && q.stageIds.length > 0));
+    const defaultOrder: 'activity' | 'stage' | undefined =
+      ext.sort.length === 0 && !ext.group && isKanbanFeed
+        ? q.mode !== undefined
+          ? 'activity'
+          : 'stage'
+        : undefined;
+    const baseSorts: ListSort[] =
+      ext.sort.length > 0
+        ? ext.sort
+        : !ext.group && !isKanbanFeed
+          ? [{ field: 'number', dir: 'desc' }]
+          : [];
     const sorts: ListSort[] = ext.group
-      ? [{ field: ext.group.field, dir: 'asc' }, ...ext.sort]
-      : ext.sort;
+      ? [{ field: ext.group.field, dir: 'asc' }, ...baseSorts]
+      : baseSorts;
     const cursor = q.cursor
       ? (decodeCursor(q.cursor, extCursorSchema) as ListExtCursor)
       : undefined;
-    if (cursor) validateExtCursor(cursor, sorts, ctx, []);
+    if (cursor && !defaultOrder) validateExtCursor(cursor, sorts, ctx, []);
 
     // Группы и итоги считаем только на первой странице (без курсора): клиент
     // читает pages[0], повторные GROUP BY на догрузке — лишний full scan.
     const [page, groupsRow, totalsRow] = await Promise.all([
-      this.repo.page(where, sorts, cursor, q.limit, ctx),
+      this.repo.page(where, sorts, cursor, q.limit, ctx, defaultOrder),
       !cursor && ext.group
         ? this.repo.groups(where, ext.group.field, ext.totals, ctx)
         : Promise.resolve(null),

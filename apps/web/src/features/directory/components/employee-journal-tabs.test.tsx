@@ -38,9 +38,24 @@ vi.mock('../../../shared/views/project-table-fields.js', () => ({
   useProjectTableFields: () => [],
 }));
 vi.mock('../../../shared/views/task-filter-fields.js', () => ({
+  TASK_DEFAULT_VISIBLE_FIELDS: [],
+  TASK_EXCLUDE_FROM_SERVER_TREE: new Set(),
   taskBuiltinPresets: [],
   taskSearchText: () => '',
   useTaskFilterDefs: () => [],
+}));
+vi.mock('../../../shared/views/use-filter-workspace.js', () => ({
+  useFilterWorkspace: () => ({
+    query: 'Смета',
+    filters: {},
+    setFilter: vi.fn(),
+    serverFilter: {
+      filterTree: null,
+      fullTree: null,
+      closedSliceDays: null,
+      exceedsUrlLimit: false,
+    },
+  }),
 }));
 vi.mock('../../../shared/views/project-filter-fields.js', () => ({
   projectBuiltinPresets: [],
@@ -62,7 +77,11 @@ describe('EmployeeTasksTab — серверный поиск (#956)', () => {
     render(<EmployeeTasksTab userId="user-1" onCreateTask={vi.fn()} />);
 
     expect(debounced).toHaveBeenCalledWith('Смета');
-    expect(assigneeTasks).toHaveBeenCalledWith('user-1', 'Смета');
+    expect(assigneeTasks).toHaveBeenCalledWith(
+      'user-1',
+      'Смета',
+      expect.objectContaining({ filter: [] }),
+    );
   });
 });
 

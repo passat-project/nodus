@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
-import { ui, type TaskListItem, type TaskListMode } from '@nodus/contracts';
+import { ui, type FilterGroup, type TaskListItem, type TaskListMode } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { projectsAvailable } from '../../../shared/api/projects-available.js';
@@ -59,6 +59,7 @@ export function TaskKanban({
   role,
   typeId,
   filter,
+  serverFilter,
   onCreate,
   onShowAllMine,
   search,
@@ -68,6 +69,12 @@ export function TaskKanban({
   /** Выбранный тип задачи (undefined = «Все типы»). */
   typeId?: string;
   filter?: ActiveListFilter<TaskListItem>;
+  /** Серверное дерево условий и срез завершённых из `useFilterWorkspace` (#1319). */
+  serverFilter?: {
+    filterTree: FilterGroup | null;
+    viewId?: string;
+    closedSliceDays: number | null;
+  };
   onCreate?: () => void;
   onShowAllMine?: () => void;
   /** Серверный поиск (#956): уже debounced; сужает фиды колонок на сервере. */
@@ -86,6 +93,9 @@ export function TaskKanban({
     mode,
     role: effectiveRole,
     typeId: filterTypeId,
+    filterTree: serverFilter?.filterTree,
+    viewId: serverFilter?.viewId,
+    recentClosedDays: serverFilter?.closedSliceDays ?? undefined,
   });
   const stagesReady = Boolean(rawStages && !stagesPlaceholder);
 
@@ -116,6 +126,15 @@ export function TaskKanban({
   const actions = useKanbanActions(columns);
   const allowedDropRef = useRef<ReadonlySet<string> | null>(null);
 
+  const serverFilterKey = useMemo(() => {
+    if (!serverFilter) return '';
+    return JSON.stringify([
+      serverFilter.filterTree,
+      serverFilter.viewId ?? '',
+      serverFilter.closedSliceDays ?? '',
+    ]);
+  }, [serverFilter]);
+
   const board = useKanbanBoard({
     axis,
     // Не стартуем фиды под новым queryKey, пока едут стадии нового режима/типа.
@@ -125,6 +144,7 @@ export function TaskKanban({
       role: effectiveRole,
       typeId: filterTypeId,
       search: query,
+      filterKey: serverFilterKey || undefined,
     }),
     feedUrl: (columnId, cursor, limit) => {
       const col = columnById.get(columnId);
@@ -138,6 +158,9 @@ export function TaskKanban({
         cursor,
         limit,
         search: query,
+        filterTree: serverFilter?.filterTree,
+        viewId: serverFilter?.viewId,
+        recentClosedDays: serverFilter?.closedSliceDays ?? undefined,
         includePrimaryAction: true,
       });
     },

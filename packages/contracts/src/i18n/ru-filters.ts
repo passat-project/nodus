@@ -69,7 +69,7 @@ export const filtersStrings = {
     columnsBadgeTooltip: 'За этим фильтром закреплён свой набор колонок',
     companyBadgeTooltip: 'Общий фильтр компании',
     addField: 'Добавить поле',
-    addFieldSearch: 'Найти поле…',
+    addFieldSearch: 'Найти поле',
     systemFieldsGroup: 'Основные поля',
     customFieldsGroup: 'Атрибуты',
     hideField: 'Скрыть поле из панели',
@@ -141,7 +141,7 @@ export const filtersStrings = {
   /** Универсальный выборщик субъектов `SubjectPicker` (#1319 / #1444). */
   subjectPicker: {
     placeholder: 'Выберите сотрудника, отдел или роль',
-    searchPlaceholder: 'Поиск по ФИО, отделу или роли…',
+    searchPlaceholder: 'Поиск по ФИО, отделу или роли',
     tabs: {
       recent: 'Поиск и недавние',
       people: 'Сотрудники',

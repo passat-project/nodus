@@ -139,7 +139,9 @@ export function ProjectViewTab({
   ]);
   const ancestorKey = ancestorKindIds ? [...ancestorKindIds].join(',') : '';
   const applyKey = `${view.id}|${savedSettingsKey}|${definitionList.map((d) => d.id).join(',')}|${(folderIndicators ?? []).map((i) => i.id).join(',')}|${ancestorKey}`;
-  const fields = useFieldsOf(view.entity === 'registry_row' ? 'task' : view.entity);
+  const fields = useFieldsOf(
+    view.entity === 'letter' || view.entity === 'folder' ? view.entity : 'task',
+  );
   const fieldsRef = useRef(fields);
   fieldsRef.current = fields;
   useEffect(() => {

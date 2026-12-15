@@ -8,7 +8,7 @@ import type {
 import { ui } from '@nodus/contracts';
 
 import type { LettersListFilters } from '../../../shared/api/letters-keys.js';
-import type { FilterState } from '../../../shared/views/list-filters.js';
+import { isFilterConditionValue, type FilterState } from '../../../shared/views/list-filters.js';
 import { listFieldOfColumn } from '../../../shared/views/list-ext/list-ext-query.js';
 import type { FilterPreset } from '../../../shared/views/use-list-toolbar.js';
 
@@ -158,13 +158,13 @@ export function extractServerLetterFilters(state: FilterState): {
   }
 
   const regDate = state.regDate;
-  if (regDate && typeof regDate === 'object') {
+  if (regDate && typeof regDate === 'object' && !isFilterConditionValue(regDate)) {
     if (typeof regDate.from === 'string' && regDate.from) server.regDateFrom = regDate.from;
     if (typeof regDate.to === 'string' && regDate.to) server.regDateTo = regDate.to;
     if (server.regDateFrom || server.regDateTo) serverFieldIds.add('regDate');
   }
   const deadline = state.responseDeadline;
-  if (deadline && typeof deadline === 'object') {
+  if (deadline && typeof deadline === 'object' && !isFilterConditionValue(deadline)) {
     if (typeof deadline.from === 'string' && deadline.from) server.deadlineFrom = deadline.from;
     if (typeof deadline.to === 'string' && deadline.to) server.deadlineTo = deadline.to;
     if (server.deadlineFrom || server.deadlineTo) serverFieldIds.add('responseDeadline');

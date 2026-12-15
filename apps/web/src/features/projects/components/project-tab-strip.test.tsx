@@ -19,6 +19,7 @@ const view = (id: string, name: string, entity: SavedView['entity']): SavedView 
   scope: { kind: 'project', projectId: 'p1' },
   level: 'personal',
   filter: [],
+  includeColumns: false,
   sort: [],
   totals: [],
   columns: [],

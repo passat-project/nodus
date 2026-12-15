@@ -14,6 +14,7 @@ import { pushCalendarKeys } from './calendar-invalidation.js';
 import { pushCustomFieldKeys } from './custom-fields-invalidation.js';
 import type { EchoAwareBatcher } from './echo-batcher.js';
 import { pushHomeKeys } from './home-invalidation.js';
+import { pushViewsKeys } from './views-invalidation.js';
 import { pushLetterKeys } from './letter-invalidation.js';
 import { pushNodeKindKeys } from './node-kinds-invalidation.js';
 import { pushProjectKeys } from './project-invalidation.js';
@@ -92,6 +93,8 @@ export function dispatchDomainInvalidation(
   } else if (pushAbsenceKeys(batcher, envelope.type)) {
     return;
   } else if (pushHomeKeys(batcher, envelope.type)) {
+    return;
+  } else if (pushViewsKeys(batcher, envelope.type)) {
     return;
   } else if (pushReportKeys(batcher, envelope.type, payload)) {
     return;

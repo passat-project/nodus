@@ -1,16 +1,9 @@
 /* eslint-disable nodus-internal/max-lines-warn -- журнал задач: шапка + ext-панель #435 (виды, CSV, атрибуты сервером) одной страницей, как прежде */
 import { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { toast } from 'sonner';
 import { useSearch } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
-import type {
-  ListViewColumn,
-  SavedView,
-  TaskListItem,
-  TaskListMode,
-  ViewSort,
-} from '@nodus/contracts';
+import type { ListViewColumn, TaskListItem, TaskListMode, ViewSort } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
@@ -18,7 +11,8 @@ import { cn } from '@nodus/ui/lib/utils';
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
 import { JournalCounterToggles } from '../../../shared/views/journal-counter-toggles.js';
 import type { ActiveListFilter, FilterState } from '../../../shared/views/list-filters.js';
-import { useListToolbar } from '../../../shared/views/use-list-toolbar.js';
+import { useFilterWorkspace } from '../../../shared/views/use-filter-workspace.js';
+import { createViewStoreColumnsBridge } from '../../../shared/views/view-store-columns-bridge.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { ViewSettings } from '../../../shared/views/view-settings.js';
 import { KanbanViewSettings } from '../../../shared/views/kanban-view-settings.js';
@@ -27,17 +21,14 @@ import { useTaskStages } from '../../../shared/api/task-stages.js';
 import { projectsAvailable } from '../../../shared/api/projects-available.js';
 import { useTaskCardFields } from '../../../shared/views/task-card-fields.js';
 import {
+  TASK_DEFAULT_VISIBLE_FIELDS,
+  TASK_EXCLUDE_FROM_SERVER_TREE,
   taskBuiltinPresets,
   taskListPresets,
   taskSearchText,
   useTaskFilterDefs,
 } from '../../../shared/views/task-filter-fields.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
-import {
-  sanitizeSavedViewExt,
-  splitAttributeFilter,
-} from '../../../shared/views/list-ext/list-ext-predicates.js';
-import { predicatesToFilterState } from '../../../shared/views/list-ext/predicates-to-filter-state.js';
 import {
   listFieldOfColumn,
   type ListExtParams,
@@ -49,13 +40,7 @@ import {
 import { FilterPanelExtSections } from '../../../shared/views/filter-panel-ext.js';
 import { useListExt } from '../../../shared/views/list-ext/use-list-ext.js';
 import { useListExportAction } from '../../../shared/views/list-ext/use-list-export-action.js';
-import {
-  useCreateSavedView,
-  useDeleteSavedView,
-  useJournalSavedViews,
-} from '../../../shared/views/list-ext/saved-views-api.js';
 import { useTaskTableFields } from '../../../shared/views/task-table-fields.js';
-import { useViewStore } from '../../../shared/views/view-store.js';
 import { useTaskListFields as useTreeFields } from '../lib/task-fields.js';
 import { TaskKanban } from '../components/task-kanban.js';
 import { TaskList } from '../components/task-list.js';
@@ -123,12 +108,51 @@ function TasksSection({
 }) {
   const viewKey = view === 'list' ? 'tasks.list' : 'tasks.kanban';
   const taskListFields = useTreeFields();
+  const flatFields = useTaskTableFields({ projectVisible: projectsAvailable() });
   const ext = useListExt();
-  const [activeViewId, setActiveViewId] = useState<string | undefined>(undefined);
+  const defs = useTaskFilterDefs({
+    projectVisible: projectsAvailable(),
+    deciderVisible: true,
+  });
+  const columnsBridge = useMemo(() => {
+    if (view !== 'list') return undefined;
+    const seen = new Set<string>();
+    const all = [...flatFields, ...taskListFields].filter((f) => {
+      if (seen.has(f.id)) return false;
+      seen.add(f.id);
+      return true;
+    });
+    return createViewStoreColumnsBridge(viewKey, 'task', all);
+  }, [flatFields, taskListFields, view, viewKey]);
+  const extBridge = useMemo(
+    () =>
+      view === 'list'
+        ? {
+            applyViewExt: ext.applyViewExt,
+            resetExt: ext.reset,
+            getExtSnapshot: () => ({
+              sort: ext.sort,
+              group: ext.group,
+              totals: ext.totals,
+              columns: visibleColumnsOf(flatFields),
+            }),
+          }
+        : undefined,
+    [ext.applyViewExt, ext.group, ext.reset, ext.sort, ext.totals, flatFields, view],
+  );
   // «Ждут моего решения» и «Все доступные» доступны в обоих видах раздела «Задачи»
   // (#433, #438); у журналов проектов/сотрудника свои фиды без этого пресета.
   const presets = view === 'list' ? taskListPresets : taskBuiltinPresets;
-  const toolbar = useListToolbar(viewKey, presets);
+  const toolbar = useFilterWorkspace({
+    viewKey,
+    entity: 'task',
+    defs,
+    builtinPresets: presets,
+    defaultVisibleFields: TASK_DEFAULT_VISIBLE_FIELDS,
+    excludeFromServerTree: TASK_EXCLUDE_FROM_SERVER_TREE,
+    columnsBridge,
+    extBridge,
+  });
   const isMobile = useIsMobile();
   const filterRole = toolbar.filters.role;
   const role = !isMobile
@@ -167,6 +191,9 @@ function TasksSection({
   const { data: allTypeStages } = useTaskStages({
     mode: effectiveMode,
     role: deciderActive ? 'decider' : effectiveMode === 'all_mine' ? role : undefined,
+    filterTree: toolbar.serverFilter.filterTree,
+    viewId: toolbar.serverFilter.viewId,
+    recentClosedDays: toolbar.serverFilter.closedSliceDays ?? undefined,
   });
   const { countsByType, totalTypesCount } = useMemo(() => {
     const byType: Record<string, number> = {};
@@ -191,96 +218,35 @@ function TasksSection({
   // Серверный поиск (#956): журнал и колонки пагинированы — клиентский
   // фильтр видел только загруженные строки. Debounce — 250 мс, как у писем.
   const search = useDebouncedValue(toolbar.query.trim(), 250);
-  const defs = useTaskFilterDefs({
-    projectVisible: projectsAvailable(),
-    deciderVisible: true,
-  });
   const { data: definitions } = useCustomFieldDefinitions('task');
   const definitionList = useMemo(() => definitions ?? [], [definitions]);
-  // Атрибутные фильтры уходят на сервер (#435): панель пишет их в ту же
-  // FilterState (чипы/пресеты прежние), запрос несёт предикаты.
-  const split = useMemo(
-    () => splitAttributeFilter(toolbar.filters, definitionList),
-    [toolbar.filters, definitionList],
-  );
+  // Системные и кастомные поля уходят на сервер через `filterTree`/`viewId` (#1319);
+  // на клиенте остаются только локальные служебные ключи (портфель, просрочено).
   const clientDefs = useMemo(
-    () => defs.filter((def) => !split.serverFieldIds.has(def.id)),
-    [defs, split.serverFieldIds],
+    () => defs.filter((def) => TASK_EXCLUDE_FROM_SERVER_TREE.has(def.id)),
+    [defs],
   );
   const filter = useMemo<ActiveListFilter<TaskListItem>>(
-    // Запрос уже применил сервер: на клиенте — только не переведённые поля.
     () => ({
-      defs: view === 'list' ? clientDefs : defs,
+      defs: clientDefs,
       state: toolbar.filters,
       query: '',
       searchText: taskSearchText,
     }),
-    [view, clientDefs, defs, toolbar.filters],
+    [clientDefs, toolbar.filters],
   );
   const extParams = useMemo<ListExtParams>(
-    () => ({ ...ext.params, filter: split.predicates }),
-    [ext.params, split.predicates],
+    () => ({
+      ...ext.params,
+      filter: [],
+      filterTree: toolbar.serverFilter.filterTree,
+      viewId: toolbar.serverFilter.viewId,
+      recentClosedDays: toolbar.serverFilter.closedSliceDays ?? undefined,
+    }),
+    [ext.params, toolbar.serverFilter],
   );
 
-  // Сохранённые виды журнала (#435): личные, применение — как пресет (фильтры
-  // в панель, сортировка/группировка/итоги/колонки — в свои механики).
-  const savedViewsQuery = useJournalSavedViews(view === 'list' ? 'task' : undefined);
-  const createView = useCreateSavedView();
-  const deleteView = useDeleteSavedView();
   const exportCsv = useListExportAction();
-  const flatFields = useTaskTableFields({ projectVisible: projectsAvailable() });
-
-  const savedViews = useMemo(
-    () =>
-      (savedViewsQuery.data ?? []).map((viewEntry) =>
-        sanitizeSavedViewExt(viewEntry, definitionList),
-      ),
-    [savedViewsQuery.data, definitionList],
-  );
-
-  const applySavedView = (saved: SavedView) => {
-    toolbar.setFilters(predicatesToFilterState(saved.filter));
-    ext.applyViewExt(saved);
-    applyViewColumns(saved);
-    setActiveViewId(saved.id);
-  };
-
-  /** Колонки вида → порядок/видимость view-store (id реестров совпадают). */
-  const applyViewColumns = (saved: SavedView) => {
-    const visible = new Set<string>(saved.columns.map((column: ListViewColumn) => column.field));
-    const byId = new Map([...flatFields, ...taskListFields].map((f) => [f.id, f]));
-    const ordered = [
-      ...saved.columns.flatMap((column: ListViewColumn) => byId.get(column.field) ?? []),
-      ...[...byId.values()].filter((f) => !visible.has(f.id)),
-    ];
-    useViewStore.getState().applyOrder(
-      viewKey,
-      ordered.map((f) => ({ id: f.id, visible: visible.has(f.id) })),
-    );
-  };
-
-  const saveView = (name: string) => {
-    createView.mutate(
-      {
-        name,
-        entity: 'task',
-        scope: { kind: 'journal' },
-        level: 'personal',
-        filter: split.predicates,
-        sort: ext.sort,
-        group: ext.group,
-        totals: ext.totals,
-        columns: visibleColumnsOf(flatFields),
-      },
-      {
-        onSuccess: (saved) => {
-          setActiveViewId(saved.id);
-          toast.success(ui.lists.panel.viewSaved);
-        },
-        onError: () => toast.error(ui.lists.panel.saveViewError),
-      },
-    );
-  };
 
   const groupFields = useMemo(() => groupFieldOptions('task', definitionList), [definitionList]);
   const numericFields = useMemo(
@@ -360,45 +326,39 @@ function TasksSection({
           <ListToolbar
             className={cn('min-w-0 flex-1', !isMobile && 'px-0')}
             toolbar={toolbar}
+            workspace={toolbar}
             defs={defs}
             builtinPresets={presets}
             // Выбранный тип показывает кнопка «Все типы ▾» — чип в строке поиска не дублируем.
             hiddenChips={['type']}
-            ext={
+            hasActiveExt={
+              !isMobile && effectiveView === 'list' && (Boolean(ext.group) || ext.totals.length > 0)
+            }
+            advancedExtSections={
+              !isMobile && effectiveView === 'list' ? (
+                <FilterPanelExtSections
+                  state={ext}
+                  groupFields={groupFields}
+                  numericFields={numericFields}
+                />
+              ) : undefined
+            }
+            onExportCsv={
               !isMobile && effectiveView === 'list'
-                ? {
-                    sections: (
-                      <FilterPanelExtSections
-                        state={ext}
-                        groupFields={groupFields}
-                        numericFields={numericFields}
-                      />
-                    ),
-                    savedViews: {
-                      views: savedViews,
-                      activeViewId,
-                      onApply: applySavedView,
-                      onDelete: (saved) => {
-                        deleteView.mutate(saved.id, {
-                          onSuccess: () => toast.success(ui.lists.panel.viewDeleted),
-                        });
-                      },
-                    },
-                    onSaveView: saveView,
-                    onExportCsv: () =>
-                      void exportCsv({
-                        entity: 'task',
-                        scope: { kind: 'journal' },
-                        filter: split.predicates,
-                        sort: ext.sort,
-                        columns: visibleColumnsOf(grouped ? flatFields : taskListFields),
-                      }),
-                    removedFieldIds: [...split.removedFieldIds],
-                    onReset: () => {
-                      ext.reset();
-                      setActiveViewId(undefined);
-                    },
-                  }
+                ? () =>
+                    void exportCsv({
+                      entity: 'task',
+                      scope: { kind: 'journal', viewKey },
+                      filter: [],
+                      ...(toolbar.serverFilter.filterTree
+                        ? { filterTree: toolbar.serverFilter.filterTree }
+                        : {}),
+                      ...(toolbar.serverFilter.viewId
+                        ? { viewId: toolbar.serverFilter.viewId }
+                        : {}),
+                      sort: ext.sort,
+                      columns: visibleColumnsOf(grouped ? flatFields : taskListFields),
+                    })
                 : undefined
             }
             left={
@@ -481,6 +441,7 @@ function TasksSection({
             role={role}
             typeId={filterTypeId}
             filter={filter}
+            serverFilter={toolbar.serverFilter}
             search={search}
             onCreate={() => openTaskCreate(filterTypeId ? { typeId: filterTypeId } : {})}
             onShowAllMine={() => handleChangeMode('all_mine')}

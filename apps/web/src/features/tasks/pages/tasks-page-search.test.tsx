@@ -14,7 +14,17 @@ const { listProps, kanbanProps, viewState, toolbar } = vi.hoisted(() => ({
   listProps: { current: null as Record<string, unknown> | null },
   kanbanProps: { current: null as Record<string, unknown> | null },
   viewState: { view: 'list' },
-  toolbar: { query: 'Смета', filters: {}, setFilter: vi.fn() },
+  toolbar: {
+    query: 'Смета',
+    filters: {},
+    setFilter: vi.fn(),
+    serverFilter: {
+      filterTree: null,
+      fullTree: null,
+      closedSliceDays: null,
+      exceedsUrlLimit: false,
+    },
+  },
 }));
 
 vi.mock('@tanstack/react-router', () => ({
@@ -34,8 +44,8 @@ vi.mock('../components/task-kanban.js', () => ({
 }));
 vi.mock('../../../shared/views/list-toolbar.js', () => ({ ListToolbar: () => null }));
 vi.mock('../../../shared/views/view-settings.js', () => ({ ViewSettings: () => null }));
-vi.mock('../../../shared/views/use-list-toolbar.js', () => ({
-  useListToolbar: () => toolbar,
+vi.mock('../../../shared/views/use-filter-workspace.js', () => ({
+  useFilterWorkspace: () => toolbar,
 }));
 vi.mock('../../../shared/lib/use-debounced-value.js', () => ({
   useDebouncedValue: (value: string) => value,
@@ -47,6 +57,8 @@ vi.mock('../../../shared/api/tasks-counters.js', () => ({
 vi.mock('../../../shared/api/projects-available.js', () => ({ projectsAvailable: () => true }));
 vi.mock('../../../shared/views/task-card-fields.js', () => ({ useTaskCardFields: () => [] }));
 vi.mock('../../../shared/views/task-filter-fields.js', () => ({
+  TASK_DEFAULT_VISIBLE_FIELDS: [],
+  TASK_EXCLUDE_FROM_SERVER_TREE: new Set(),
   taskBuiltinPresets: [],
   taskListPresets: [],
   taskSearchText: () => '',

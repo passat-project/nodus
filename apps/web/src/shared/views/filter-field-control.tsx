@@ -1,23 +1,46 @@
-import { ui } from '@nodus/contracts';
+import { X } from 'lucide-react';
+import { filtersStrings, ui, type ActorToken } from '@nodus/contracts';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import { Input } from '@nodus/ui/components/input';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { DateTimePicker } from '../ui/date-time-picker.js';
+import { SubjectPicker } from '../ui/subject-picker/subject-picker-popover.js';
+import { EntityRefFilterPicker } from './entity-ref-filter-picker.js';
 import { FilterCombobox } from './filter-combobox.js';
+import {
+  CompactOpSelect,
+  dateToDay,
+  dayToDate,
+  EnhancedDateControl,
+} from './filter-field-operators.js';
 import { NumberRangeControl } from './filter-number-range.js';
-import type { DateRangeValue, FilterFieldDef, FilterValue } from './list-filters.js';
+import {
+  isFilterConditionValue,
+  type DateRangeValue,
+  type FilterConditionValue,
+  type FilterFieldDef,
+  type FilterValue,
+  type NumberRangeValue,
+} from './list-filters.js';
 
-/** Контрол одного поля фильтра по его типу: справочники — комбобокс с
- *  подсказками (модель Битрикс24), даты — диапазон, строка — инпут. */
+/**
+ * Контрол одного поля быстрого поповера (#435, #1319):
+ * сохраняет `toggle` (слои календаря #1495) 1:1; при `enhanced=true` включает
+ * простые операторы на строках, `SubjectPicker`, `EntityRefFilterPicker` и скрытие поля.
+ */
 export function FilterFieldControl<T>({
   def,
   value,
   onChange,
+  enhanced = false,
+  onHide,
 }: {
   def: FilterFieldDef<T>;
   value: FilterValue;
   onChange: (v: FilterValue) => void;
+  enhanced?: boolean;
+  onHide?: () => void;
 }) {
   if (def.type === 'toggle') {
     const defaultChecked = def.defaultChecked ?? false;
@@ -41,28 +64,172 @@ export function FilterFieldControl<T>({
       </label>
     );
   }
-  if (def.type === 'select' || def.type === 'person') {
+
+  const hideBtn = onHide ? (
+    <button
+      type="button"
+      onClick={onHide}
+      aria-label={`${filtersStrings.panel.hideField}: ${def.label}`}
+      title={filtersStrings.panel.hideField}
+      className="shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 hover:text-foreground"
+    >
+      <X className="size-3" strokeWidth={1.75} />
+    </button>
+  ) : null;
+
+  if (def.type === 'person' && enhanced) {
+    const cond = toActorCondition(value);
+    const op =
+      cond.op === 'not_in' || cond.op === 'empty' || cond.op === 'not_empty' ? cond.op : 'in';
+    const tokens = Array.isArray(cond.value) ? (cond.value as readonly ActorToken[]) : [];
     return (
-      <label className="flex items-center gap-2">
+      <div className="group/row flex items-center gap-1.5">
         <span className="w-28 shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
-        <FilterCombobox
-          options={def.options ?? []}
-          value={typeof value === 'string' ? value : undefined}
-          onChange={(v) => onChange(v)}
-          ariaLabel={def.label}
-          placeholder={def.placeholder}
+        <CompactOpSelect
+          value={op}
+          options={['in', 'not_in', 'empty', 'not_empty']}
+          onChange={(nextOp) => {
+            if (nextOp === 'empty' || nextOp === 'not_empty')
+              onChange({ __cond: true, op: nextOp });
+            else
+              onChange(
+                tokens.length > 0
+                  ? { __cond: true, op: nextOp, value: tokens, labels: cond.labels }
+                  : undefined,
+              );
+          }}
         />
-      </label>
+        {op === 'empty' || op === 'not_empty' ? (
+          <span className="min-w-0 flex-1 text-xs text-muted-foreground">
+            {filtersStrings.operators[op]}
+          </span>
+        ) : (
+          <div className="min-w-0 flex-1">
+            <SubjectPicker
+              tokens={tokens}
+              labels={cond.labels}
+              ariaLabel={def.label}
+              onChange={(nextTokens, nextLabels) => {
+                if (nextTokens.length === 0) onChange(undefined);
+                else onChange({ __cond: true, op, value: nextTokens, labels: nextLabels });
+              }}
+            />
+          </div>
+        )}
+        {hideBtn}
+      </div>
     );
   }
-  if (def.type === 'dateRange') {
-    const range: DateRangeValue =
-      typeof value === 'object' && value !== undefined ? (value as DateRangeValue) : {};
+
+  if (def.type === 'entityRef' && def.refKind) {
+    const cond = isFilterConditionValue(value) ? value : null;
+    const op =
+      cond?.op === 'not_in' || cond?.op === 'empty' || cond?.op === 'not_empty' ? cond.op : 'in';
+    const ids = Array.isArray(cond?.value)
+      ? (cond.value as readonly string[])
+      : typeof value === 'string'
+        ? [value]
+        : [];
     return (
-      <div className="flex items-center gap-2">
+      <div className="group/row flex items-center gap-1.5">
         <span className="w-28 shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
-        {/* Свой выбор даты (канон форм: нативный type=date запрещён), «только
-            дата» — значение фильтра остаётся строкой дня YYYY-MM-DD. */}
+        <CompactOpSelect
+          value={op}
+          options={['in', 'not_in', 'empty', 'not_empty']}
+          onChange={(nextOp) => {
+            if (nextOp === 'empty' || nextOp === 'not_empty')
+              onChange({ __cond: true, op: nextOp });
+            else
+              onChange(
+                ids.length > 0
+                  ? { __cond: true, op: nextOp, value: ids, labels: cond?.labels }
+                  : undefined,
+              );
+          }}
+        />
+        {op === 'empty' || op === 'not_empty' ? (
+          <span className="min-w-0 flex-1 text-xs text-muted-foreground">
+            {filtersStrings.operators[op]}
+          </span>
+        ) : (
+          <div className="min-w-0 flex-1">
+            <EntityRefFilterPicker
+              refKind={def.refKind}
+              registryId={def.refRegistryId}
+              selectedIds={ids}
+              labels={cond?.labels}
+              ariaLabel={def.label}
+              onChange={(nextIds, nextLabels) => {
+                if (nextIds.length === 0) onChange(undefined);
+                else onChange({ __cond: true, op, value: nextIds, labels: nextLabels });
+              }}
+            />
+          </div>
+        )}
+        {hideBtn}
+      </div>
+    );
+  }
+
+  if (def.type === 'select' || def.type === 'person') {
+    const cond = isFilterConditionValue(value) ? value : null;
+    const op =
+      cond?.op === 'ne' || cond?.op === 'empty' || cond?.op === 'not_empty' ? cond.op : 'eq';
+    const strVal =
+      cond && typeof cond.value === 'string'
+        ? cond.value
+        : typeof value === 'string'
+          ? value
+          : undefined;
+    return (
+      <div className="group/row flex items-center gap-1.5">
+        <span className="w-28 shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
+        {enhanced ? (
+          <CompactOpSelect
+            value={op}
+            options={['eq', 'ne', 'empty', 'not_empty']}
+            onChange={(nextOp) => {
+              if (nextOp === 'empty' || nextOp === 'not_empty')
+                onChange({ __cond: true, op: nextOp });
+              else if (strVal)
+                onChange(nextOp === 'eq' ? strVal : { __cond: true, op: 'ne', value: strVal });
+              else onChange(undefined);
+            }}
+          />
+        ) : null}
+        {op === 'empty' || op === 'not_empty' ? (
+          <span className="min-w-0 flex-1 text-xs text-muted-foreground">
+            {filtersStrings.operators[op]}
+          </span>
+        ) : (
+          <div className="min-w-0 flex-1">
+            <FilterCombobox
+              options={def.options ?? []}
+              value={strVal}
+              onChange={(v) => {
+                if (!v) onChange(undefined);
+                else onChange(op === 'ne' ? { __cond: true, op: 'ne', value: v } : v);
+              }}
+              ariaLabel={def.label}
+              placeholder={def.placeholder}
+            />
+          </div>
+        )}
+        {hideBtn}
+      </div>
+    );
+  }
+
+  if (def.type === 'dateRange') {
+    if (enhanced)
+      return <EnhancedDateControl def={def} value={value} onChange={onChange} hideBtn={hideBtn} />;
+    const range: DateRangeValue =
+      typeof value === 'object' && value !== undefined && !isFilterConditionValue(value)
+        ? (value as DateRangeValue)
+        : {};
+    return (
+      <div className="group/row flex items-center gap-2">
+        <span className="w-28 shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
         <div className="min-w-0 flex-1">
           <DateTimePicker
             withTime={false}
@@ -83,34 +250,142 @@ export function FilterFieldControl<T>({
             onChange={(date) => onChange({ ...range, to: dateToDay(date) })}
           />
         </div>
+        {hideBtn}
       </div>
     );
   }
+
   if (def.type === 'numberRange') {
-    return <NumberRangeControl def={def} value={value} onChange={onChange} />;
+    if (!enhanced) return <NumberRangeControl def={def} value={value} onChange={onChange} />;
+    const cond = isFilterConditionValue(value) ? value : null;
+    const op =
+      cond && ['eq', 'gt', 'lt', 'empty', 'not_empty', 'between'].includes(cond.op)
+        ? cond.op
+        : 'between';
+    const rangeVal: NumberRangeValue =
+      cond && cond.op === 'between' && typeof cond.value === 'object' && cond.value !== null
+        ? (cond.value as NumberRangeValue)
+        : !cond && typeof value === 'object' && value !== null
+          ? (value as NumberRangeValue)
+          : {};
+    const numVal = cond && typeof cond.value === 'number' ? String(cond.value) : '';
+    return (
+      <div className="group/row flex items-center gap-1.5">
+        <span className="w-28 shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
+        <CompactOpSelect
+          value={op}
+          options={['between', 'eq', 'gt', 'lt', 'empty', 'not_empty']}
+          onChange={(nextOp) => {
+            if (nextOp === 'empty' || nextOp === 'not_empty')
+              onChange({ __cond: true, op: nextOp });
+            else if (nextOp === 'between') onChange(undefined);
+            else onChange({ __cond: true, op: nextOp, value: numVal ? Number(numVal) : undefined });
+          }}
+        />
+        {op === 'empty' || op === 'not_empty' ? (
+          <span className="min-w-0 flex-1 text-xs text-muted-foreground">
+            {filtersStrings.operators[op]}
+          </span>
+        ) : op === 'between' ? (
+          <div className="flex min-w-0 flex-1 items-center gap-1">
+            <Input
+              type="number"
+              value={rangeVal.from ?? ''}
+              onChange={(e) => {
+                const n = e.target.value === '' ? undefined : Number(e.target.value);
+                onChange(
+                  n === undefined && rangeVal.to === undefined
+                    ? undefined
+                    : { __cond: true, op: 'between', value: { ...rangeVal, from: n } },
+                );
+              }}
+              placeholder={filtersStrings.panel.fromPlaceholder}
+              className="h-8 flex-1 text-xs"
+            />
+            <Input
+              type="number"
+              value={rangeVal.to ?? ''}
+              onChange={(e) => {
+                const n = e.target.value === '' ? undefined : Number(e.target.value);
+                onChange(
+                  rangeVal.from === undefined && n === undefined
+                    ? undefined
+                    : { __cond: true, op: 'between', value: { ...rangeVal, to: n } },
+                );
+              }}
+              placeholder={filtersStrings.panel.toPlaceholder}
+              className="h-8 flex-1 text-xs"
+            />
+          </div>
+        ) : (
+          <Input
+            type="number"
+            value={numVal}
+            onChange={(e) => {
+              const n = e.target.value === '' ? undefined : Number(e.target.value);
+              onChange(n === undefined ? undefined : { __cond: true, op, value: n });
+            }}
+            placeholder={filtersStrings.advanced.enterValue}
+            className="h-8 flex-1 text-xs"
+          />
+        )}
+        {hideBtn}
+      </div>
+    );
   }
+
+  const textCond = isFilterConditionValue(value) ? value : null;
+  const textOp =
+    textCond && ['contains', 'eq', 'empty', 'not_empty'].includes(textCond.op)
+      ? textCond.op
+      : 'contains';
+  const textStr = textCond
+    ? typeof textCond.value === 'string'
+      ? textCond.value
+      : ''
+    : typeof value === 'string'
+      ? value
+      : '';
   return (
-    <label className="flex items-center gap-2">
+    <div className="group/row flex items-center gap-1.5">
       <span className="w-28 shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
-      <Input
-        value={typeof value === 'string' ? value : ''}
-        onChange={(e) => onChange(e.target.value || undefined)}
-        placeholder={def.placeholder}
-        className="h-8 flex-1 text-sm"
-      />
-    </label>
+      {enhanced ? (
+        <CompactOpSelect
+          value={textOp}
+          options={['contains', 'eq', 'empty', 'not_empty']}
+          onChange={(nextOp) => {
+            if (nextOp === 'empty' || nextOp === 'not_empty')
+              onChange({ __cond: true, op: nextOp });
+            else onChange(textStr ? { __cond: true, op: nextOp, value: textStr } : undefined);
+          }}
+        />
+      ) : null}
+      {textOp === 'empty' || textOp === 'not_empty' ? (
+        <span className="min-w-0 flex-1 text-xs text-muted-foreground">
+          {filtersStrings.operators[textOp]}
+        </span>
+      ) : (
+        <Input
+          value={textStr}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (!v) onChange(undefined);
+            else onChange(enhanced ? { __cond: true, op: textOp, value: v } : v);
+          }}
+          placeholder={def.placeholder}
+          className="h-8 flex-1 text-sm"
+        />
+      )}
+      {hideBtn}
+    </div>
   );
 }
 
-/** День фильтра (YYYY-MM-DD) ⇄ локальная полночь пикера «только дата». */
-function dayToDate(day: string | undefined): Date | null {
-  if (!day) return null;
-  const [y, m, d] = day.split('-').map(Number);
-  return y && m && d ? new Date(y, m - 1, d) : null;
-}
-
-function dateToDay(date: Date | null): string | undefined {
-  if (!date) return undefined;
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+function toActorCondition(value: FilterValue): FilterConditionValue {
+  if (isFilterConditionValue(value)) return value;
+  if (typeof value === 'string' && value.length > 0) {
+    const token: ActorToken = value === 'me' ? { kind: 'me' } : { kind: 'user', id: value };
+    return { __cond: true, op: 'in', value: [token] };
+  }
+  return { __cond: true, op: 'in', value: [] };
 }

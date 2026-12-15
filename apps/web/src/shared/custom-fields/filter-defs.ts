@@ -14,7 +14,11 @@ import { useProjectsList } from '../api/projects-list.js';
 import { useActiveUsersList } from '../api/users-list.js';
 import { dictionariesKeys, fetchDictionaryItems } from '../dictionaries/queries.js';
 import { localIsoDay } from '../lib/local-day.js';
-import type { FilterFieldDef, FilterOption } from '../views/list-filters.js';
+import {
+  isFilterConditionValue,
+  type FilterFieldDef,
+  type FilterOption,
+} from '../views/list-filters.js';
 import { useCustomFieldDefinitions } from './queries.js';
 
 /**
@@ -182,7 +186,8 @@ export function customFieldFilterDef<T>(
           ...base,
           type: 'dateRange',
           match: (item, value) => {
-            if (typeof value !== 'object' || value === undefined) return true;
+            if (typeof value !== 'object' || value === undefined || isFilterConditionValue(value))
+              return true;
             const raw = read(item);
             if (typeof raw !== 'string') return false;
             // «Дата и время» — момент: день берём локальный, как в карточке;
@@ -268,14 +273,29 @@ export function customFieldFilterDef<T>(
           match: (item, value) => (typeof value === 'string' ? read(item) === value : true),
         },
       ];
-    // Ссылки на записи (задача/письмо/папка) и «Контрагент» — фильтра нет
-    // до #435; «Проект» без модуля — пустой список вариантов, поле не
-    // появляется.
+    // Ссылки на записи (контрагент, задача, письмо, папка, строка реестра, #1319 Р7).
     case 'counterparty':
     case 'task':
     case 'letter':
     case 'node':
-    case 'registry_row':
-      return [];
+    case 'registry_row': {
+      const refRegistryId =
+        definition.type === 'registry_row' && typeof definition.settings?.registryId === 'string'
+          ? definition.settings.registryId
+          : undefined;
+      return [
+        {
+          ...base,
+          type: 'entityRef',
+          refKind: definition.type,
+          ...(refRegistryId ? { refRegistryId } : {}),
+          match: (item, value) => {
+            const raw = read(item);
+            if (typeof value === 'string') return raw === value;
+            return true;
+          },
+        },
+      ];
+    }
   }
 }

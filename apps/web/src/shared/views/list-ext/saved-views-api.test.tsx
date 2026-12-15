@@ -30,6 +30,7 @@ function makeView(partial: Partial<SavedView> = {}): SavedView {
     scope: { kind: 'journal' },
     level: 'personal',
     filter: [],
+    includeColumns: false,
     sort: [],
     totals: [],
     columns: [{ field: 'number' }],

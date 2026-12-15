@@ -150,19 +150,34 @@ export class TasksExtRepository {
     cursor: ListExtCursor | undefined,
     limit: number,
     ctx: ListSqlContext,
+    defaultOrder?: 'activity' | 'stage',
   ): Promise<TaskExtPage> {
-    const order = orderSql(sorts, ctx);
-    const keyset = cursor ? keysetAfterSql(cursor, sorts, ctx) : null;
+    const useActivity = sorts.length === 0 && defaultOrder === 'activity';
+    const useStage = sorts.length === 0 && defaultOrder === 'stage';
+    const order = useActivity
+      ? Prisma.sql`t.updated_at DESC, t.id DESC`
+      : useStage
+        ? Prisma.sql`t.stage_order ASC, t.id ASC`
+        : orderSql(sorts, ctx);
+    let keyset: Prisma.Sql | null = null;
+    if (cursor) {
+      if (useActivity && typeof cursor.o[0] === 'string') {
+        const dt = new Date(cursor.o[0]);
+        keyset = Prisma.sql`((t.updated_at < ${dt}::timestamptz) OR (t.updated_at = ${dt}::timestamptz AND t.id < ${cursor.id}::uuid))`;
+      } else if (useStage && typeof cursor.o[0] === 'string') {
+        keyset = Prisma.sql`((t.stage_order > ${cursor.o[0]}::text) OR (t.stage_order = ${cursor.o[0]}::text AND t.id > ${cursor.id}::uuid))`;
+      } else {
+        keyset = keysetAfterSql(cursor, sorts, ctx);
+      }
+    }
     const needsDecidedInQuery =
       sorts.some((s) => s.field === 'decidedBy' || s.field === 'decidedAt') ||
       where.strings.some((part) => part.includes('d.decided_'));
-    const rows = await this.prisma.$queryRaw<Record<string, unknown>[]>`
-      SELECT t.id AS id${
-        needsDecidedInQuery
-          ? Prisma.sql`, d.decided_by AS decided_by, d.decided_at AS decided_at`
-          : Prisma.empty
-      }${
-        sorts.length > 0
+    const extraSortSelect = useActivity
+      ? Prisma.sql`, t.updated_at AS s0`
+      : useStage
+        ? Prisma.sql`, t.stage_order AS s0`
+        : sorts.length > 0
           ? Prisma.sql`, ${Prisma.join(
               sorts.map(
                 (sort, i) =>
@@ -170,8 +185,13 @@ export class TasksExtRepository {
               ),
               ', ',
             )}`
+          : Prisma.empty;
+    const rows = await this.prisma.$queryRaw<Record<string, unknown>[]>`
+      SELECT t.id AS id${
+        needsDecidedInQuery
+          ? Prisma.sql`, d.decided_by AS decided_by, d.decided_at AS decided_at`
           : Prisma.empty
-      }
+      }${extraSortSelect}
       FROM tasks t
       ${needsDecidedInQuery ? DECIDED_JOIN : Prisma.empty}
       WHERE ${where}${keyset ? Prisma.sql` AND ${keyset}` : Prisma.empty}
@@ -190,7 +210,11 @@ export class TasksExtRepository {
           at: row.decided_at instanceof Date ? row.decided_at : null,
         });
       }
-      sortValues.push(sorts.map((_, i) => normalizeSortValue(row[`s${i}`])));
+      if (useActivity || useStage) {
+        sortValues.push([normalizeSortValue(row.s0)]);
+      } else {
+        sortValues.push(sorts.map((_, i) => normalizeSortValue(row[`s${i}`])));
+      }
     }
     if (!needsDecidedInQuery && ids.length > 0) {
       const decidedRows = await this.prisma.$queryRaw<
@@ -214,6 +238,38 @@ export class TasksExtRepository {
       }
     }
     return { ids, sortValues, decided };
+  }
+
+  /** Счётчики задач по стадиям (всего и просрочено) по SQL-условию `where` (паритет канбана, #1319). */
+  async stageCountsSql(
+    where: Prisma.Sql,
+    now: Date,
+  ): Promise<{
+    all: { stageId: string; _count: { _all: number } }[];
+    overdue: { stageId: string; _count: { _all: number } }[];
+  }> {
+    const needsDecided = where.strings.some((part) => part.includes('d.decided_'));
+    const open = Prisma.join(
+      statesOfPhase('open').map((s) => Prisma.sql`${s}::text`),
+      ', ',
+    );
+    const rows = await this.prisma.$queryRaw<
+      { stage_id: string; total: number; overdue_cnt: number }[]
+    >`
+      SELECT
+        t.stage_id::text AS stage_id,
+        count(*)::int AS total,
+        count(*) FILTER (WHERE t.deadline < ${now}::timestamptz AND t.system_state IN (${open}))::int AS overdue_cnt
+      FROM tasks t
+      ${needsDecided ? DECIDED_JOIN : Prisma.empty}
+      WHERE ${where}
+      GROUP BY t.stage_id`;
+    return {
+      all: rows.map((r) => ({ stageId: r.stage_id, _count: { _all: r.total } })),
+      overdue: rows
+        .filter((r) => r.overdue_cnt > 0)
+        .map((r) => ({ stageId: r.stage_id, _count: { _all: r.overdue_cnt } })),
+    };
   }
 
   /** Итоги по всей выборке: count + агрегаты (одной строкой, алиасы t0..tN). */

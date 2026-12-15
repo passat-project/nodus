@@ -14,13 +14,23 @@ import type {
 } from '@nodus/contracts';
 import {
   customFieldIdOfKey,
+  extractActorTokens,
   isLockableKey,
   normalizeTypeConfig,
   requiredCreateKeys,
+  type FilterGroup,
 } from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
+import { filterTreeSql } from '../../../core/lists/filter-tree-sql.js';
+import { buildStageFlagIndex } from '../../../core/lists/list-ext-sql.js';
+import {
+  EMPTY_RESOLVED_ACTORS,
+  FILTER_ACTOR_RESOLVER,
+  type FilterActorResolver,
+} from '../../../core/ports/filter-actor-resolver.port.js';
+import { Prisma } from '../../../generated/prisma/client.js';
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
 import { actorRoles, taskAccess } from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
@@ -42,6 +52,8 @@ import { withFormulaState } from './task-formula-state.js';
 import { stagesCatalog } from './task-stages-catalog.js';
 import { taskModeWhere, taskStagesWhere } from './task-mode-where.js';
 import { TasksQueryRepository, type TaskOrder } from './tasks-query.repository.js';
+import { TasksExtRepository } from './tasks-ext.repository.js';
+import { taskFilterSqlSpec, taskStagesBaseWhereSql } from './task-filter-sql.js';
 import { TasksRepository } from './tasks.repository.js';
 import { detailFieldLocks, detailLockKeys, detailLockUserIds } from './task-field-locks.dto.js';
 import { resolveTaskDefaultTabs } from './task-default-tabs.helper.js';
@@ -90,6 +102,8 @@ export class TasksQueryService {
     @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
     @Optional() @Inject(NODE_REF_READER) private readonly nodeRefs?: NodeRefReader,
     @Optional() private readonly projectRights?: TaskProjectRights,
+    @Optional() private readonly extRepo?: TasksExtRepository,
+    @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
   ) {}
 
   viewer(user: Pick<AuthUser, 'id' | 'permissions'>): Promise<Viewer> {
@@ -332,12 +346,65 @@ export class TasksQueryService {
     return buildTaskBranch(id, viewer, this.reads, this.catalog);
   }
 
-  /** Каталог стадий со счётчиками (#378, #438, #1511): поддерживает режим экрана
-   *  (`my_actions`/`all_mine`/`all`/`my_overdue`), уточнение роли, проект, тип и срез «Итог». */
+  /** Каталог стадий со счётчиками (#378, #438, #1511, #1319): поддерживает режим экрана,
+   *  роль, проект, тип, срез «Итог» и универсальный `filterTree` / `viewId` (паритет канбана I-F6). */
   async stages(user: AuthUser, q: TaskStagesQuery): Promise<TaskStageWithCount[]> {
     const viewer = await this.viewer(user);
     const now = new Date();
+    if ((q.filterTree || q.viewId) && this.extRepo) {
+      const sqlWhere = await this.stagesSqlWhere(user, viewer, q, now);
+      return stagesCatalog(
+        this.catalog,
+        () => this.extRepo!.stageCountsSql(sqlWhere, now),
+        q.typeId,
+        user.id,
+      );
+    }
     const where = taskStagesWhere(viewer, user.id, q, now);
     return stagesCatalog(this.catalog, () => this.reads.stageCounts(where, now), q.typeId, user.id);
+  }
+
+  /** SQL `WHERE` для счётчиков стадий с `filterTree`/`viewId` (идентичен `TasksExtService.list`). */
+  private async stagesSqlWhere(
+    user: AuthUser,
+    viewer: Viewer,
+    q: TaskStagesQuery,
+    now: Date,
+  ): Promise<Prisma.Sql> {
+    const [defs, stageFlags] = await Promise.all([
+      this.customFields.definitions(),
+      this.catalog.liveStageFlags('task'),
+    ]);
+    const parts = taskStagesBaseWhereSql(user, viewer, q, now);
+    const viewTree: FilterGroup | null =
+      q.viewId && this.savedViews
+        ? await this.savedViews.resolveFilterTree(q.viewId, 'task', user, {
+            ...(q.projectId ? { projectId: q.projectId } : {}),
+          })
+        : null;
+    const tokens = extractActorTokens([viewTree, q.filterTree]);
+    const resolvedActors =
+      tokens.length > 0 && this.actorResolver
+        ? await this.actorResolver.resolveTokens(user, tokens)
+        : EMPTY_RESOLVED_ACTORS;
+    const filterSpec = taskFilterSqlSpec(
+      new Map(defs.map((d) => [d.id, d])),
+      buildStageFlagIndex(stageFlags),
+    );
+    if (viewTree) {
+      parts.push(
+        filterTreeSql(viewTree, filterSpec, resolvedActors, now, {
+          tolerateUnknownCustomFields: true,
+        }),
+      );
+    }
+    if (q.filterTree) {
+      parts.push(
+        filterTreeSql(q.filterTree, filterSpec, resolvedActors, now, {
+          tolerateUnknownCustomFields: false,
+        }),
+      );
+    }
+    return Prisma.join(parts, ' AND ');
   }
 }
