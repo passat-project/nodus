@@ -13,6 +13,7 @@ import {
   VOICE_HOLD_CANCEL_PX,
   VOICE_HOLD_IDLE_STATE,
   VOICE_HOLD_LOCK_PX,
+  VOICE_HOLD_MIN_RECORD_MS,
   VOICE_HOLD_TAP_MS,
   vibrateHold,
   type VoiceHoldBinding,
@@ -30,6 +31,7 @@ export type {
 export {
   VOICE_HOLD_CANCEL_PX,
   VOICE_HOLD_LOCK_PX,
+  VOICE_HOLD_MIN_RECORD_MS,
   VOICE_HOLD_TAP_MS,
 } from './voice-hold-gesture.js';
 
@@ -75,6 +77,15 @@ export function useVoiceHold({
   const stateRef = useRef(state);
 
   const applyState = useCallback((next: VoiceHoldState) => {
+    if (
+      stateRef.current.phase === next.phase &&
+      stateRef.current.cancelArmed === next.cancelArmed &&
+      stateRef.current.lockArmed === next.lockArmed &&
+      stateRef.current.leftPx === next.leftPx &&
+      stateRef.current.upPx === next.upPx
+    ) {
+      return;
+    }
     stateRef.current = next;
     setState(next);
   }, []);
@@ -82,22 +93,18 @@ export function useVoiceHold({
   const syncUi = useCallback(() => {
     const gesture = gestureRef.current;
     if (!gesture) {
-      if (stateRef.current.phase !== 'idle') applyState(VOICE_HOLD_IDLE_STATE);
+      applyState(VOICE_HOLD_IDLE_STATE);
       return;
     }
-    const next: VoiceHoldState = {
+    applyState({
       phase: gesture.locked ? 'locked' : 'holding',
       cancelArmed: !gesture.locked && gesture.leftPx >= VOICE_HOLD_CANCEL_PX,
       lockArmed: gesture.locked,
-    };
-    const prev = stateRef.current;
-    if (
-      prev.phase !== next.phase ||
-      prev.cancelArmed !== next.cancelArmed ||
-      prev.lockArmed !== next.lockArmed
-    ) {
-      applyState(next);
-    }
+      // В закреплённом режиме смещения уже не нужны — не перерисовываем строку
+      // на каждый pointermove под пальцем до отпускания (#1301).
+      leftPx: gesture.locked ? 0 : gesture.leftPx,
+      upPx: gesture.locked ? 0 : gesture.upPx,
+    });
   }, [applyState]);
 
   const detach = useCallback(() => {
@@ -110,6 +117,19 @@ export function useVoiceHold({
     clearTimeout(pendingTimerRef.current);
     pendingTimerRef.current = null;
   }, []);
+
+  /** Сбой старта записи (отказ/ошибка getUserMedia): жест сразу сбрасывается в idle. */
+  const failGesture = useCallback(
+    (gesture: VoiceHoldGesture) => {
+      if (gestureRef.current !== gesture) return;
+      gesture.status = 'failed';
+      gestureRef.current = null;
+      detach();
+      clearPendingTimer();
+      applyState(VOICE_HOLD_IDLE_STATE);
+    },
+    [applyState, clearPendingTimer, detach],
+  );
 
   const finalize = useCallback(
     (systemCancel: boolean) => {
@@ -137,7 +157,11 @@ export function useVoiceHold({
         return;
       }
       if (gesture.status !== 'ready') return;
-      if (elapsed < VOICE_HOLD_TAP_MS) {
+      // Порог тот же, что у движка (MIN_VOICE_DURATION_MS), но от фактического
+      // старта MediaRecorder: короткое удержание — подсказка, а не тост «слишком
+      // короткая» после getUserMedia (#1301).
+      const recordedMs = gesture.readyAt === null ? elapsed : Date.now() - gesture.readyAt;
+      if (recordedMs < VOICE_HOLD_MIN_RECORD_MS) {
         callbacks.onDiscard();
         callbacks.onHint();
         return;
@@ -215,6 +239,7 @@ export function useVoiceHold({
         upPx: 0,
         locked: false,
         status: 'pending',
+        readyAt: null,
       };
       gestureRef.current = gesture;
       syncUi();
@@ -233,23 +258,27 @@ export function useVoiceHold({
       const callbacks = callbacksRef.current;
       let started: Promise<boolean>;
       try {
-        started = callbacks.onStart();
+        started = Promise.resolve(callbacks.onStart());
       } catch {
-        gesture.status = 'failed';
-        clearPendingTimer();
+        failGesture(gesture);
         return;
       }
       void started
         .then((ok) => {
-          gesture.status = ok ? 'ready' : 'failed';
-          if (gestureRef.current === gesture) clearPendingTimer();
+          if (gestureRef.current !== gesture) return;
+          if (!ok) {
+            failGesture(gesture);
+            return;
+          }
+          gesture.status = 'ready';
+          gesture.readyAt = Date.now();
+          clearPendingTimer();
         })
         .catch(() => {
-          gesture.status = 'failed';
-          if (gestureRef.current === gesture) clearPendingTimer();
+          failGesture(gesture);
         });
     },
-    [attach, clearPendingTimer, finalize, syncUi],
+    [attach, clearPendingTimer, failGesture, finalize, syncUi],
   );
 
   const onClick = useCallback((event: ReactMouseEvent<HTMLElement>) => {

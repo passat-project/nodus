@@ -50,7 +50,7 @@ import type { ComposerSelection } from './selection-island.js';
 import { useComposerFocus } from './use-composer-focus.js';
 import { useComposerSubmit, useRequestScrollEnd } from './use-composer-submit.js';
 import { useComposerVoice } from './use-composer-voice.js';
-import { VoiceDraftBanner, VoiceRecordingRow } from './voice/voice-composer-bar.js';
+import { ComposerVoiceBar, resolveComposerVoiceBarMode } from './voice/composer-voice-bar.js';
 
 /**
  * Композер сообщений (единый для чатов, каналов, тредов и обсуждений; файл
@@ -362,6 +362,8 @@ export function ChatComposer({
 
   const isMobile = useIsMobile();
   const align = grown ? 'self-end' : 'self-center';
+  // Все голосовые состояния (#1301) — ОДНА строка высотой с поле ввода.
+  const voiceBarMode = resolveComposerVoiceBarMode(voice);
   // На телефоне стандартный плейсхолдер сокращается до «Сообщение» (без троеточия), чтобы
   // на 360px/390px всегда помещаться в 1 строку по вертикальному центру кнопок (#1283).
   const effectivePlaceholder =
@@ -464,35 +466,17 @@ export function ChatComposer({
                 onCancel={() => useForwardPending.getState().clear(focusId)}
               />
             ) : null}
-            {/* Черновик голосового на паузе (#1172): живёт отдельной плашкой ПОД
-                цитатой ответа и НАД полем ввода, не смешиваясь с чужим сообщением. */}
-            {voice.hasDraft && voice.draft ? (
-              <VoiceDraftBanner
-                draft={voice.draft}
-                uploading={voice.isUploading}
-                onResume={() => void voice.resume()}
-                onDiscard={voice.discard}
-              />
-            ) : null}
             {/* Превалидация лимита текста (раунд 3): счётчик у черты 4000,
                 при превышении — понятное сообщение; отправка заблокирована,
                 текст остаётся в поле/черновике (серверный 422 не наступает).
                 Рядом — инлайн-ошибка 409 политики важных (#177). */}
             <ComposerStatusLine limit={limit} sendError={sendError} />
             <MentionInviteBanner scope={focusId} conversationId={conversationId} />
-            {!isMobile && formattingEnabled && toolbarOpen && !voice.isRecording ? (
+            {!isMobile && formattingEnabled && toolbarOpen && voiceBarMode === 'input' ? (
               <RichTextToolbar editor={richEditor} profile="chat" />
             ) : null}
-            {voice.isRecording ? (
-              <VoiceRecordingRow
-                durationMs={voice.durationMs}
-                liveLevels={voice.liveLevels}
-                uploading={voice.isUploading}
-                hold={voice.hold.state.phase !== 'idle' ? voice.hold.state : null}
-                onPause={() => void voice.pause()}
-                onDiscard={voice.discard}
-                onSend={() => void voice.sendVoice()}
-              />
+            {voiceBarMode !== 'input' ? (
+              <ComposerVoiceBar voice={voice} />
             ) : (
               <span data-composer-row="" className="flex items-end gap-0.5">
                 {leadingControl ? (

@@ -13,7 +13,7 @@ import {
 
 export type VoiceRecorderErrorCode = 'denied' | 'not-found' | 'unsupported' | 'too-short' | 'error';
 
-/** Готовый черновик голосового на паузе (для надстройки над композером). */
+/** Готовый черновик голосового на паузе (для голосовой строки композера). */
 export interface VoiceRecordingDraft {
   blob: Blob;
   objectUrl: string;

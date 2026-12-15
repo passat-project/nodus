@@ -159,9 +159,11 @@ export function useVoiceRecorder(resetKey: string): UseVoiceRecorderResult {
     try {
       const { recording, draft: readyDraft } = await engine.prepareFinished();
       // Сохраняем черновик в состоянии на время загрузки: при сбое сети запись не теряется.
+      // Режим «отправляем» не сбрасываем в паузу: иначе UI мигает черновиком
+      // на время декодирования/загрузки (#1301).
       setDraft(readyDraft);
       setDurationMs(readyDraft.durationMs);
-      setMode('paused');
+      setMode((prev) => (prev === 'uploading' ? prev : 'paused'));
       return recording;
     } catch (error) {
       const code = (error instanceof Error ? error.message : 'error') as VoiceRecorderErrorCode;

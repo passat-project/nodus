@@ -11,7 +11,7 @@ import { VoiceMicButton } from './voice-mic-button.js';
 function makeHold(): VoiceHoldBinding {
   return {
     enabled: true,
-    state: { phase: 'idle', cancelArmed: false, lockArmed: false },
+    state: { phase: 'idle', cancelArmed: false, lockArmed: false, leftPx: 0, upPx: 0 },
     handlers: {
       onPointerDown: vi.fn(),
       onClick: vi.fn(),
