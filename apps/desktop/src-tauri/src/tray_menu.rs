@@ -58,7 +58,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
                     // Скачанное обновление (#263) — пункт становится
                     // «Перезапустить (версия)»: клик = passive-установка.
                     if updates::has_prepared() {
-                        if let Err(e) = updates::apply_prepared() {
+                        if let Err(e) = updates::apply_prepared(&app) {
                             log::warn!("установка обновления не удалась: {e}");
                         }
                     } else if let Err(e) = updates::check_and_prepare(&app).await {
@@ -83,7 +83,10 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
                 }
             }
             "change_server" => crate::portal::change_server_from_tray(app.clone()),
-            "quit" => app.exit(0),
+            "quit" => {
+                crate::diagnostics::mark_clean_exit(app, "tray_quit");
+                app.exit(0);
+            }
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {

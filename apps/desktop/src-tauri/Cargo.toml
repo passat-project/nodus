@@ -4,7 +4,7 @@ version = "1.0.0"
 description = "Nodus — десктоп-оболочка портала (тонкий клиент, ADR-0019)"
 authors = ["Nodus"]
 edition = "2021"
-rust-version = "1.82"
+rust-version = "1.92"
 
 [lib]
 name = "nodus_desktop_lib"
@@ -14,7 +14,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon", "image-png", "dynamic-acl"] }
+# Минимум 2.13 (#1576): в tauri-runtime-wry < 2.13.0 кросс-поточный Rc event loop
+# на Windows вызывает use-after-free / 0xc0000005 (tauri#15408, PR #15411).
+tauri = { version = "2.13", features = ["tray-icon", "image-png", "dynamic-acl"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-deep-link = "2"
 tauri-plugin-updater = "2"

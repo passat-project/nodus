@@ -384,6 +384,7 @@ pub fn change_server(app: AppHandle) -> ConnectionState {
     match plan {
         ChangeServerPlan::Restart(current) => {
             write_saved_config(&app, &config_for_restart_change(current));
+            crate::diagnostics::mark_clean_exit(&app, "change_server");
             app.restart();
         }
         ChangeServerPlan::ManualIdle(last) => finish_manual_idle(&app, last),
@@ -402,6 +403,7 @@ pub fn change_server_from_tray(app: AppHandle) {
     match plan {
         ChangeServerPlan::Restart(current) => {
             write_saved_config(&app, &config_for_restart_change(current));
+            crate::diagnostics::mark_clean_exit(&app, "change_server");
             app.restart();
         }
         ChangeServerPlan::ManualIdle(last) => {

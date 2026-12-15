@@ -321,14 +321,30 @@ pub fn tray_icon_with_badge(state: BadgeState) -> Image<'static> {
                 // Одна цифра (6×10 px) в компактном квадратике 12×14 px (отступ 2–3 px).
                 let x0 = 19.0;
                 let x1 = 32.0;
-                fill_rounded_rect(&mut buf, x0 - 1.0, y0 - 1.0, x1, y1, radius + 1.0, TRAY_CUTOUT);
+                fill_rounded_rect(
+                    &mut buf,
+                    x0 - 1.0,
+                    y0 - 1.0,
+                    x1,
+                    y1,
+                    radius + 1.0,
+                    TRAY_CUTOUT,
+                );
                 fill_rounded_rect(&mut buf, x0, y0, x1, y1, radius, BADGE_RED);
                 draw_glyphs(&mut buf, (x0 + x1) * 0.5, cy, &glyphs, 2, 1);
             } else {
                 // Две цифры (`10..99`) или `9+` (13×10 px) в компактной плашке 18×14 px.
                 let x0 = 13.5;
                 let x1 = 32.0;
-                fill_rounded_rect(&mut buf, x0 - 1.0, y0 - 1.0, x1, y1, radius + 1.0, TRAY_CUTOUT);
+                fill_rounded_rect(
+                    &mut buf,
+                    x0 - 1.0,
+                    y0 - 1.0,
+                    x1,
+                    y1,
+                    radius + 1.0,
+                    TRAY_CUTOUT,
+                );
                 fill_rounded_rect(&mut buf, x0, y0, x1, y1, radius, BADGE_RED);
                 draw_glyphs(&mut buf, (x0 + x1) * 0.5, cy, &glyphs, 2, 1);
             }
@@ -465,7 +481,10 @@ mod tests {
                 priority: BadgePriority::Important,
             }))
         );
-        assert_eq!(parse_badge(Some(5), Some("normal")), Err("invalid_priority"));
+        assert_eq!(
+            parse_badge(Some(5), Some("normal")),
+            Err("invalid_priority")
+        );
     }
 
     #[test]
@@ -641,12 +660,9 @@ mod tests {
                     blit_scaled(&mut sheet, &base, ox, oy, scale);
                     if let Some(s) = st {
                         let ov = overlay_icon(s);
-                        let ov_img = image::RgbaImage::from_raw(
-                            ov.width(),
-                            ov.height(),
-                            ov.rgba().to_vec(),
-                        )
-                        .unwrap();
+                        let ov_img =
+                            image::RgbaImage::from_raw(ov.width(), ov.height(), ov.rgba().to_vec())
+                                .unwrap();
                         let resized = image::imageops::resize(
                             &ov_img,
                             16,
@@ -655,13 +671,7 @@ mod tests {
                         );
                         let ov16 = Image::new_owned(resized.into_raw(), 16, 16);
                         // Windows 11 рисует оверлей в правом-верхнем углу кнопки панели задач.
-                        blit_scaled(
-                            &mut sheet,
-                            &ov16,
-                            ox + (16 * scale) as i32,
-                            oy,
-                            scale,
-                        );
+                        blit_scaled(&mut sheet, &ov16, ox + (16 * scale) as i32, oy, scale);
                     }
                 }
             }
