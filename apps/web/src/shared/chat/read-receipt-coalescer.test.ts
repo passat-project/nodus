@@ -77,7 +77,10 @@ describe('createReadReceiptCoalescer (#1569)', () => {
     expect(setSpy).not.toHaveBeenCalled();
 
     vi.advanceTimersByTime(180);
-    expect(setSpy).toHaveBeenCalledTimes(1);
+    const messagesWrites = setSpy.mock.calls.filter(
+      ([filter]) => JSON.stringify(filter.queryKey) === JSON.stringify(chatKeys.messages(CONV)),
+    );
+    expect(messagesWrites).toHaveLength(1);
     const updated = client.getQueryData<Paginated<ChatMessage>>(chatKeys.messages(CONV));
     expect(updated?.items[1]?.readBy.map((r) => r.id)).toEqual(['u-1', 'u-2', 'u-3', 'u-4', 'u-5']);
     coalescer.dispose();
@@ -124,9 +127,129 @@ describe('createReadReceiptCoalescer (#1569)', () => {
     await applyReadReceipt(client, CONV, {
       unreadCount: 0,
       upToSeq: 1,
-      unread: { total: 0, mentions: 0, replies: 0, urgent: 0 },
+      unread: { urgent: 0, important: 0, normal: 0, quiet: 0 },
     });
 
     expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.messages(CONV) });
+  });
+
+  it('сохраняет двойную галку в списке бесед, когда за upToSeq=10 в том же окне приходит upToSeq=5 (#1569)', () => {
+    vi.useFakeTimers();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const lastOwn = msg('m10', 10, ME);
+    client.setQueryData<Paginated<ChatMessage>>(chatKeys.messages(CONV), {
+      items: [msg('m5', 5, 'other'), lastOwn],
+      nextCursor: null,
+    });
+    client.setQueryData<Paginated<ConversationListItem>>(chatKeys.conversations(), {
+      items: [
+        {
+          id: CONV,
+          type: 'group',
+          title: 'Общий',
+          avatarUrl: null,
+          lastMessage: lastOwn,
+          lastSeq: 10,
+          myLastReadSeq: 10,
+          unreadCount: 0,
+          unread: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+          membersCount: 3,
+          membersPreview: [ref('u-a'), ref('u-b')],
+          muted: false,
+          pinned: false,
+          archived: false,
+          snoozed: false,
+          following: true,
+          myRole: 'member',
+          readOnly: false,
+          permissions: {
+            canWrite: true,
+            canPin: false,
+            canManageMembers: false,
+            canEditSettings: false,
+            canDeleteOthers: false,
+          },
+          createdAt: '2026-12-15T08:00:00Z',
+          updatedAt: '2026-12-15T09:00:00Z',
+        } as ConversationListItem,
+      ],
+      nextCursor: null,
+    });
+    const coalescer = createReadReceiptCoalescer(client, 180);
+
+    // Коллега A прочитал до 10-го (наше последнее сообщение), следом коллега B — только до 5-го.
+    coalescer.enqueue({
+      conversationId: CONV,
+      payload: {
+        conversationId: CONV,
+        userId: 'u-a',
+        upToSeq: 10,
+        readAt: '2026-12-15T09:01:00Z',
+        threadRootId: null,
+      },
+      reader: ref('u-a'),
+      isDirect: false,
+      meId: ME,
+    });
+    coalescer.enqueue({
+      conversationId: CONV,
+      payload: {
+        conversationId: CONV,
+        userId: 'u-b',
+        upToSeq: 5,
+        readAt: '2026-12-15T09:02:00Z',
+        threadRootId: null,
+      },
+      reader: ref('u-b'),
+      isDirect: false,
+      meId: ME,
+    });
+
+    vi.advanceTimersByTime(180);
+    const list = client.getQueryData<Paginated<ConversationListItem>>(chatKeys.conversations());
+    expect(list?.items[0]?.lastMessage?.readAt).toBe('2026-12-15T09:01:00Z');
+    coalescer.dispose();
+  });
+
+  it('pruneUser убирает буферизованные квитанции исключённого участника до flush (#1569)', () => {
+    vi.useFakeTimers();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData<Paginated<ChatMessage>>(chatKeys.messages(CONV), {
+      items: [msg('m1', 1, 'author-1')],
+      nextCursor: null,
+    });
+    const coalescer = createReadReceiptCoalescer(client, 180);
+    coalescer.enqueue({
+      conversationId: CONV,
+      payload: {
+        conversationId: CONV,
+        userId: 'kicked-1',
+        upToSeq: 1,
+        readAt: '2026-12-15T09:01:00Z',
+        threadRootId: null,
+      },
+      reader: ref('kicked-1'),
+      isDirect: false,
+      meId: ME,
+    });
+    coalescer.enqueue({
+      conversationId: CONV,
+      payload: {
+        conversationId: CONV,
+        userId: 'stay-1',
+        upToSeq: 1,
+        readAt: '2026-12-15T09:02:00Z',
+        threadRootId: null,
+      },
+      reader: ref('stay-1'),
+      isDirect: false,
+      meId: ME,
+    });
+
+    coalescer.pruneUser(CONV, 'kicked-1');
+    vi.advanceTimersByTime(180);
+    const updated = client.getQueryData<Paginated<ChatMessage>>(chatKeys.messages(CONV));
+    expect(updated?.items[0]?.readBy.map((r) => r.id)).toEqual(['stay-1']);
+    coalescer.dispose();
   });
 });

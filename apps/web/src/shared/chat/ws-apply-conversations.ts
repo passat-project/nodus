@@ -97,10 +97,24 @@ export function updateConversationCaches(
  *  ПЕРВОГО прочитавшего (канон #102): уже заполненную метку не трогаем. */
 export function patchConversationReadAt(
   queryClient: QueryClient,
-  payload: Pick<ChatMessageReadPayload, 'conversationId' | 'upToSeq' | 'readAt'>,
+  payload: Pick<ChatMessageReadPayload, 'conversationId' | 'upToSeq' | 'readAt' | 'threadRootId'>,
   meId: string | null,
 ): void {
-  const { conversationId, upToSeq, readAt } = payload;
+  patchConversationReadAtBatch(queryClient, payload.conversationId, [payload], meId);
+}
+
+/**
+ * Батч-обновление `lastMessage.readAt` в кэшах списка бесед (#799, #1569):
+ * из всей коалесированной пачки корневых квитанций выбирает самый ранний
+ * валидный `readAt` среди тех, кто покрыл `lastMessage.seq` после `editedAt`.
+ */
+export function patchConversationReadAtBatch(
+  queryClient: QueryClient,
+  conversationId: string,
+  payloads: readonly Pick<ChatMessageReadPayload, 'upToSeq' | 'readAt' | 'threadRootId'>[],
+  meId: string | null,
+): void {
+  if (payloads.length === 0) return;
   updateConversationCaches(queryClient, conversationId, (conversation) => {
     const last = conversation.lastMessage;
     if (
@@ -109,13 +123,20 @@ export function patchConversationReadAt(
       isSystemLogKind(last) ||
       last.author.id !== meId ||
       last.deletedAt !== null ||
-      last.seq > upToSeq ||
-      last.readAt !== null ||
-      (last.editedAt !== null && readAt < last.editedAt)
+      last.readAt !== null
     ) {
       return conversation;
     }
-    return { ...conversation, lastMessage: { ...last, readAt } };
+    let earliest: string | null = null;
+    for (const p of payloads) {
+      if ((p.threadRootId ?? null) !== null) continue;
+      if (last.seq > p.upToSeq) continue;
+      if (last.editedAt !== null && p.readAt < last.editedAt) continue;
+      if (earliest === null || p.readAt < earliest) earliest = p.readAt;
+    }
+    return earliest === null
+      ? conversation
+      : { ...conversation, lastMessage: { ...last, readAt: earliest } };
   });
 }
 

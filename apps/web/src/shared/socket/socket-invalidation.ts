@@ -345,8 +345,10 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           if (aboutMe(batcher, payload, conversationId, removed)) return;
           batcher.push(chatKeys.conversations(), 'list');
           if (conversationId) batcher.push(chatKeys.members(conversationId), 'feed');
-          // При исключении другого участника локально убираем его из `readBy` (#1051, #1516).
+          // При исключении другого участника чистим отложенный буфер квитанций
+          // и локально убираем его из `readBy` (#1051, #1516, #1569).
           if (removed && conversationId && typeof payload.userId === 'string') {
+            readCoalescer.pruneUser(conversationId, payload.userId);
             pruneRemovedReader(queryClient, conversationId, payload.userId);
           }
           pushRows(batcher, conversationId, 'feed');

@@ -3,6 +3,7 @@ import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { resetAttentionForTests } from '../attention/attention-store.js';
+import { useScrollEndStore } from './scroll-end-store.js';
 import { useIncomingFollow, type FollowItem } from './use-incoming-follow.js';
 
 function item(id: string, authorId = 'them'): FollowItem {
@@ -14,12 +15,14 @@ function Probe({
   viewport,
   backgroundFollow,
   unreadAnchorId,
+  onAfterBackgroundScroll,
   onRevealUnreadAnchor,
 }: {
   items: FollowItem[];
   viewport: HTMLElement;
   backgroundFollow?: boolean;
   unreadAnchorId?: string | null;
+  onAfterBackgroundScroll?: () => void;
   onRevealUnreadAnchor?: (messageId: string, onReady: (row: HTMLElement | null) => void) => void;
 }) {
   useIncomingFollow({
@@ -30,6 +33,7 @@ function Probe({
     enabled: true,
     backgroundFollow,
     unreadAnchorId,
+    onAfterBackgroundScroll,
     onRevealUnreadAnchor,
   });
   return null;
@@ -131,5 +135,83 @@ describe('useIncomingFollow — защита фонового автоскрол
     await Promise.resolve();
     expect(reveal).toHaveBeenCalledWith('m2', expect.any(Function));
     expect(scrollTop).toBe(1200 - 96);
+  });
+
+  it('в фоне с backgroundFollow=true: короткая пачка до низа, длинная — до плашки с контекстом сверху (microtask afterScroll)', async () => {
+    const viewport = document.createElement('div');
+    let scrollHeight = 1000;
+    let scrollTop = 500;
+    Object.defineProperty(viewport, 'scrollHeight', {
+      get: () => scrollHeight,
+      configurable: true,
+    });
+    Object.defineProperty(viewport, 'clientHeight', { value: 500, configurable: true });
+    Object.defineProperty(viewport, 'scrollTop', {
+      get: () => scrollTop,
+      set: (v: number) => {
+        scrollTop = v;
+      },
+      configurable: true,
+    });
+    viewport.getBoundingClientRect = () =>
+      ({ top: 0, bottom: 500, height: 500, left: 0, right: 400, width: 400 }) as DOMRect;
+
+    const divider = document.createElement('div');
+    divider.setAttribute('data-divider-for', 'm2');
+    divider.getBoundingClientRect = () =>
+      ({
+        top: 1000 - scrollTop,
+        bottom: 1024 - scrollTop,
+        height: 24,
+        left: 0,
+        right: 400,
+        width: 400,
+      }) as DOMRect;
+    viewport.appendChild(divider);
+
+    const spy = vi.fn();
+    const unsub = useScrollEndStore.subscribe((s) => {
+      if (s.requests['conversation:c1']) spy();
+    });
+    const afterScroll = vi.fn();
+    const { rerender } = render(
+      <Probe
+        items={[item('m1')]}
+        viewport={viewport}
+        backgroundFollow
+        onAfterBackgroundScroll={afterScroll}
+      />,
+    );
+
+    scrollHeight = 1120;
+    act(() => {
+      rerender(
+        <Probe
+          items={[item('m1'), item('m2')]}
+          viewport={viewport}
+          backgroundFollow
+          onAfterBackgroundScroll={afterScroll}
+        />,
+      );
+    });
+    expect(spy).not.toHaveBeenCalled();
+    expect(scrollTop).toBe(620);
+    expect(afterScroll).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(afterScroll).toHaveBeenCalledTimes(1);
+
+    scrollHeight = 6120;
+    act(() => {
+      rerender(
+        <Probe
+          items={[item('m1'), item('m2'), item('m3')]}
+          viewport={viewport}
+          backgroundFollow
+          onAfterBackgroundScroll={afterScroll}
+        />,
+      );
+    });
+    expect(scrollTop).toBe(1000 - 96);
+    unsub();
   });
 });
