@@ -176,9 +176,13 @@ export function AbsenceSettingsDialog({ open, onClose }: { open: boolean; onClos
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-border/70 bg-muted/40 text-muted-foreground">
-                      <th className="px-3 py-2 font-medium">{t.colType}</th>
-                      <th className="w-44 px-3 py-2 font-medium">{t.colReminder}</th>
-                      <th className="w-36 px-3 py-2 font-medium">{t.colUrgent}</th>
+                      <th className="px-3 py-2 font-medium whitespace-nowrap">{t.colType}</th>
+                      <th className="w-44 px-3 py-2 font-medium whitespace-nowrap">
+                        {t.colReminder}
+                      </th>
+                      <th className="w-44 px-3 py-2 font-medium whitespace-nowrap">
+                        {t.colUrgent}
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/50">

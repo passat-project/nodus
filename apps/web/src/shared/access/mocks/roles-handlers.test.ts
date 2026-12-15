@@ -57,10 +57,11 @@ describe('roles-handlers (#379)', () => {
     const roles = await listRoles();
     expect(roles).toHaveLength(demoRoles.length);
     expect(roles[0]?.code).toBe('admin');
-    // Админ — весь каталог минус надзор и объявления канала проекта (#52).
-    expect(roles[0]?.permissions).toHaveLength(Object.values(Permission).length - 2);
+    // Админ — весь каталог минус надзор, объявления канала проекта (#52) и согласование отсутствий (#1485).
+    expect(roles[0]?.permissions).toHaveLength(Object.values(Permission).length - 3);
     expect(roles[0]?.permissions).not.toContain(Permission.PROJECT_VIEW_SECRET);
     expect(roles[0]?.permissions).not.toContain(Permission.PROJECT_CHANNEL_POST);
+    expect(roles[0]?.permissions).not.toContain(Permission.ABSENCE_APPROVE);
   });
 
   it('PUT в столбец администратора → 409 ROLE_LOCKED', async () => {

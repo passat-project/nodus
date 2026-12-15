@@ -36,24 +36,28 @@ export function AbsencesLegend({
           </li>
         );
       })}
-      {hint ? <li className="ml-auto text-muted-foreground">{hint}</li> : null}
-      <li className={cn('flex items-center gap-1.5', !hint && 'ml-auto')}>
-        <span
-          aria-hidden
-          className={cn('h-3 w-5 rounded-sm border', absenceTone('vacation').chip)}
-        />
-        {ui.absences.confirmed}
-      </li>
-      <li className="flex items-center gap-1.5">
-        <span
-          aria-hidden
-          className={cn(
-            'h-3 w-5 rounded-sm border border-dashed bg-transparent',
-            absenceTone('vacation').chip,
-            'bg-transparent',
-          )}
-        />
-        {ui.absences.planned}
+      {hint ? (
+        <li className="ml-auto hidden truncate text-muted-foreground xl:block">{hint}</li>
+      ) : null}
+      <li className={cn('flex shrink-0 items-center gap-3', hint ? 'ml-auto xl:ml-0' : 'ml-auto')}>
+        <span className="flex items-center gap-1.5">
+          <span
+            aria-hidden
+            className={cn('h-3 w-5 rounded-sm border', absenceTone('vacation').chip)}
+          />
+          {ui.absences.confirmed}
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span
+            aria-hidden
+            className={cn(
+              'h-3 w-5 rounded-sm border border-dashed bg-transparent',
+              absenceTone('vacation').chip,
+              'bg-transparent',
+            )}
+          />
+          {ui.absences.planned}
+        </span>
       </li>
     </ul>
   );

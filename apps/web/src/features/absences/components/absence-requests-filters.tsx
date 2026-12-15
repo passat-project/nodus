@@ -142,7 +142,7 @@ export function AbsenceRequestsFilters({
           value={range}
           options={RANGE_OPTIONS}
           onChange={onRangeChange}
-          size="sm"
+          size="md"
           activeClassName={SEGMENTED_ACTIVE_TONAL}
           ariaLabel={t.rangeAll}
         />
@@ -151,7 +151,7 @@ export function AbsenceRequestsFilters({
           value={status}
           onValueChange={(next) => onStatusChange(next as AbsenceRequestsStatusFilter)}
         >
-          <SelectTrigger className="h-7 w-36 text-xs" aria-label={ui.absences.fieldStatus}>
+          <SelectTrigger className="h-8 w-36 text-xs" aria-label={ui.absences.fieldStatus}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent position="popper">
