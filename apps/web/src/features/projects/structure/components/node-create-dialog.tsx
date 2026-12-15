@@ -105,27 +105,16 @@ export function NodeCreateDialog({
     [kind, definitions.data],
   );
   const codeRequired = kindRequiresCode(kind, definitions.data);
-  // Гарантируем отключение пакетного режима при обязательном «Коде» даже во время догрузки definitions (#1530).
+  // Гарантируем отключение пачки при обязательном «Коде» даже при догрузке definitions (#1530).
   const effectiveBatchOpen = batchOpen && !codeRequired;
   useEffect(() => {
     if (codeRequired && batchOpen) setBatchOpen(false);
   }, [codeRequired, batchOpen]);
-  const closeBatchOnRestrictedKind = (nextKindId: string | undefined): void => {
-    if (
-      nextKindId &&
-      kindRequiresCode(
-        active.find((k) => k.id === nextKindId),
-        definitions.data,
-      )
-    )
-      setBatchOpen(false);
-  };
   function handleKindChange(id: string): void {
     const next = active.find((entry) => entry.id === id);
     setValues((prev) => filterValuesForNodeKind(prev, next, definitions.data));
     setKindId(id);
     setErrors(new Set());
-    closeBatchOnRestrictedKind(next?.id);
   }
   const missing = form ? missingNodeFields(form, { customFields: values }) : [];
   const names = useMemo(
@@ -233,7 +222,6 @@ export function NodeCreateDialog({
                     setValues({ ...(nextNode.presetFields ?? {}) });
                   }
                   setErrors(new Set());
-                  closeBatchOnRestrictedKind(nextNode?.kindId);
                 }}
               />
             ) : (
