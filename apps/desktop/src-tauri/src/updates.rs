@@ -192,7 +192,7 @@ pub async fn check_and_prepare(app: &AppHandle) -> Result<bool, String> {
 /// Установить скачанное обновление: passive-установщик завершает процесс и
 /// возвращает приложение (NSIS `/R`, restart_after_install плагина). Ошибка
 /// установки теряет скачанные байты — следующая проверка скачает заново.
-pub fn apply_prepared() -> Result<(), String> {
+pub fn apply_prepared(app: &AppHandle) -> Result<(), String> {
     let taken = std::mem::replace(&mut *PREPARED.lock().unwrap(), Prepared::None);
     let Prepared::Ready { update, bytes } = taken else {
         *PREPARED.lock().unwrap() = taken;
@@ -202,7 +202,12 @@ pub fn apply_prepared() -> Result<(), String> {
         "установка обновления {} (passive, перезапуск)",
         update.version
     );
-    update.install(bytes).map_err(|e| e.to_string())
+    crate::diagnostics::mark_clean_exit(app, "update_install");
+    let result = update.install(bytes).map_err(|e| e.to_string());
+    if result.is_err() {
+        crate::diagnostics::restore_active_session(app);
+    }
+    result
 }
 
 #[tauri::command]
@@ -211,8 +216,8 @@ pub fn get_update_state() -> UpdateStatePayload {
 }
 
 #[tauri::command]
-pub fn apply_update() -> Result<(), String> {
-    apply_prepared()
+pub fn apply_update(app: AppHandle) -> Result<(), String> {
+    apply_prepared(&app)
 }
 
 /// Проверить и СРАЗУ поставить обновление (безусловный путь): экран
@@ -232,10 +237,20 @@ pub async fn check_and_install(app: &AppHandle) -> Result<UpdateOutcome, String>
         update.current_version,
         update.version
     );
-    update
-        .download_and_install(|_, _| {}, || {})
+    let clean_app = app.clone();
+    let install_result = update
+        .download_and_install(
+            |_, _| {},
+            move || {
+                crate::diagnostics::mark_clean_exit(&clean_app, "update_install");
+            },
+        )
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string());
+    if let Err(err) = install_result {
+        crate::diagnostics::restore_active_session(app);
+        return Err(err);
+    }
     Ok(UpdateOutcome::Installing)
 }
 

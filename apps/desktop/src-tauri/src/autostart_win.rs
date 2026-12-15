@@ -110,8 +110,10 @@ mod platform {
             return None;
         }
         let mut units: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&chunk| u16::from_le_bytes(chunk))
             .collect();
         while units.last() == Some(&0) {
             units.pop();

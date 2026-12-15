@@ -6,6 +6,8 @@ mod badge;
 mod bridge;
 mod context_menu;
 mod deep_link;
+mod diagnostics;
+mod diagnostics_win;
 mod download_progress;
 mod download_registry;
 mod downloads;
@@ -24,14 +26,15 @@ mod system_presence;
 mod taskbar_watch;
 mod timer_widget;
 mod tray_menu;
+mod ui_watchdog;
 mod unc_paths;
 mod updates;
 
 use std::sync::Mutex;
 
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Manager, Url, WindowEvent};
-use tauri_plugin_log::{Target, TargetKind};
+use tauri::{AppHandle, Manager, RunEvent, Url, WindowEvent};
+use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
 use tauri_plugin_opener::OpenerExt;
 
 use state::ShellState;
@@ -62,8 +65,10 @@ const WINDOW_STATE_FLAGS: tauri_plugin_window_state::StateFlags =
         .union(tauri_plugin_window_state::StateFlags::FULLSCREEN);
 
 /// Точка сборки оболочки (ADR-0019): тонкий клиент портала. Порядок плагинов:
-/// single-instance первым (канон плагина); лог перехватывает паники в файл.
+/// single-instance первым (канон плагина); до старта ставим Rust panic hook
+/// (#1577), чтобы любая паника гарантированно сбрасывалась в `nodus-desktop.log`.
 pub fn run() {
+    diagnostics::install_panic_hook();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             // Второй инстанс: пробрасываем deep link в живую оболочку;
@@ -95,7 +100,10 @@ pub fn run() {
                         file_name: Some("nodus-desktop.log".into()),
                     }),
                 ])
-                .max_file_size(8_000_000)
+                // Активный файл ≤ 4 МБ + до 2 архивных (итого ≤ 12 МБ): при
+                // ротации хвост перед сбоем сохраняется (#1577).
+                .max_file_size(4_000_000)
+                .rotation_strategy(RotationStrategy::KeepSome(2))
                 .build(),
         )
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -146,11 +154,17 @@ pub fn run() {
             // Реестр загрузок (#1038, раздел 5): помнит последние 100 между
             // запусками; битый файл = пустой реестр (лог, не паника).
             download_registry::load_registry(&handle);
+            let launch_mode = autostart::detect_launch_mode();
             log::info!(
                 "старт оболочки v{} (режим: {})",
                 handle.package_info().version,
-                autostart::detect_launch_mode()
+                launch_mode
             );
+            // Диагностика крашей и зависаний (#1577): маркер сессии, сводка
+            // окружения, подписка WebView2 ProcessFailed и сторож UI-потока.
+            diagnostics::record_session_start(&handle, launch_mode);
+            diagnostics_win::install_main(&handle);
+            ui_watchdog::start(handle.clone());
             autostart::reconcile_on_startup(&handle);
             tray_menu::setup(&handle)?;
             deep_link::setup(&handle)?;
@@ -279,8 +293,14 @@ pub fn run() {
             timer_widget::timer_widget_drag_end,
             timer_widget::timer_widget_action,
         ])
-        .run(tauri::generate_context!())
-        .expect("оболочка Nodus упала");
+        .build(tauri::generate_context!())
+        .expect("оболочка Nodus упала")
+        .run(|app, event| {
+            if matches!(event, RunEvent::Exit) {
+                ui_watchdog::stop();
+                diagnostics::mark_clean_exit(app, "exit");
+            }
+        });
 }
 
 /// Главное окно: локальный мини-UI (экран подключения) с мостом и гвардом
