@@ -33,7 +33,7 @@ export abstract class AssistantActionsRepository {
   /**
    * Создание карточки с АТОМАРНЫМ лимитом прогона (#916, security-ревью
    * 18.11.2026): count и insert идут под advisory-локом прогона. Параллельные
-   * write-вызовы шага (maxParallelToolCalls: 3) больше не проскакивают лимит
+   * write-вызовы шага (`maxParallelToolCalls`) больше не проскакивают лимит
    * «карточек на прогон» гонкой; `null` — лимит исчерпан.
    */
   async createActionWithinLimit(

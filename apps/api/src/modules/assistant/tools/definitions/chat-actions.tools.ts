@@ -31,14 +31,27 @@ export const chatMembersTool = defineTool({
   kind: 'read',
   featureFlag: 'chat',
   hot: false,
-  input: z.object({ id: z.uuid(), limit: z.number().int().min(1).max(100).default(50) }),
+  input: z.object({
+    id: z.uuid(),
+    /** Токен следующей страницы из предыдущего ответа («… есть следующая страница; cursor: …»). */
+    cursor: z.string().trim().min(1).max(512).optional(),
+    limit: z.number().int().min(1).max(100).default(50),
+  }),
   api: { method: 'GET', path: '/chat/conversations/:id/members' },
-  build: (input) => ({ path: `/chat/conversations/${input.id}/members` }),
+  build: (input) => ({
+    path: `/chat/conversations/${input.id}/members`,
+    query: {
+      limit: String(input.limit),
+      ...(input.cursor ? { cursor: input.cursor } : {}),
+    },
+  }),
   projection: {
     kind: 'list',
     heading: 'Участники беседы',
+    more: true,
     fields: [
       { path: 'user.displayName', label: 'Сотрудник' },
+      { path: 'user.id', label: 'id' },
       { path: 'role', label: 'Роль' },
       { path: 'joinedAt', label: 'В беседе с', format: 'date' },
     ],

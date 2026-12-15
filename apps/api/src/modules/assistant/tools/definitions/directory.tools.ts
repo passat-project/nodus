@@ -15,8 +15,8 @@ import {
   pageItems,
   entityLink,
   finalize,
-  hasMore,
   listBlock,
+  nextCursor,
   num,
   str,
 } from '../projections.js';
@@ -31,6 +31,8 @@ import { directoryMeta } from './meta/directory.meta.js';
 const findInput = z.object({
   query: z.string().trim().min(1).max(128),
   departmentId: z.uuid().optional(),
+  /** Токен следующей страницы из предыдущего ответа («… есть следующая страница; cursor: …»). */
+  cursor: z.string().trim().min(1).max(512).optional(),
   limit: z.number().int().min(1).max(20).default(10),
 });
 
@@ -65,6 +67,7 @@ export const directoryFindUsersTool = defineTool({
       search: input.query,
       limit: String(input.limit),
       ...(input.departmentId ? { departmentId: input.departmentId } : {}),
+      ...(input.cursor ? { cursor: input.cursor } : {}),
     },
   }),
   project: (data: Paginated<UserListItem>) => {
@@ -85,13 +88,14 @@ export const directoryFindUsersTool = defineTool({
         .filter(Boolean)
         .join(', ');
     });
+    const cursor = nextCursor(data);
     // Ссылка «Открыть» — у карточки сотрудника (directory.get_user).
     return {
       text: finalize(
         listBlock(
           'Сотрудники',
           rows.filter((row): row is string => row !== null),
-          { maxRows: 20, more: hasMore(data) },
+          { maxRows: 20, more: Boolean(cursor), cursor },
         ),
       ),
     };

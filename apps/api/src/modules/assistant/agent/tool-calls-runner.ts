@@ -9,6 +9,7 @@ import { asToolData } from '../tools/tool-data.js';
 import type { AssistantToolDefinition, ToolContext } from '../tools/tool-definition.js';
 import type { ToolExecutorService } from '../tools/tool-executor.service.js';
 import { clipPreview, clipSafePreview } from './agent-runner.utils.js';
+import { canonicalJson, type RunLoopGuard } from './loop-guard.js';
 import { dispatchModelToolCall } from './tool-call-dispatch.js';
 
 /** Результаты этих инструментов содержат персональные данные документа:
@@ -41,6 +42,13 @@ export interface ExecuteToolCallsBatchParams {
   bus: RunBusService;
   actions: AssistantActionsService;
   executor: ToolExecutorService;
+  /** Защита от зацикливания и повторных идентичных чтений (#1562). */
+  loopGuard?: RunLoopGuard;
+}
+
+/** Итог исполнения пачки вызовов: флаг принудительного перехода к финальному ответу. */
+export interface ExecuteToolCallsBatchResult {
+  shouldStopForLoop: boolean;
 }
 
 /** Подготовленный к исполнению элемент пачки вызовов (чтение, ошибка диспетчеризации или запись). */
@@ -60,6 +68,7 @@ type PreparedToolCall =
       targetToolId: string;
       toolCallId: string;
       humanTitle: string;
+      rawInput: unknown;
       errorCode: string;
       message: string;
     }
@@ -80,7 +89,9 @@ type PreparedToolCall =
  *   в контур карточек подтверждения (`actions.propose`, ADR-0048);
  * - дописывает `tool_result` append-only в хвост `messages` без мутации KV-cache префикса.
  */
-export async function executeToolCallsBatch(params: ExecuteToolCallsBatchParams): Promise<void> {
+export async function executeToolCallsBatch(
+  params: ExecuteToolCallsBatchParams,
+): Promise<ExecuteToolCallsBatchResult> {
   const {
     runId,
     sessionId,
@@ -99,6 +110,7 @@ export async function executeToolCallsBatch(params: ExecuteToolCallsBatchParams)
     bus,
     actions,
     executor,
+    loopGuard,
   } = params;
 
   const prepared: PreparedToolCall[] = [];
@@ -143,6 +155,7 @@ export async function executeToolCallsBatch(params: ExecuteToolCallsBatchParams)
         targetToolId: dispatched.targetToolId,
         toolCallId,
         humanTitle,
+        rawInput: dispatched.rawInput,
         errorCode: dispatched.errorCode,
         message: dispatched.message,
       });
@@ -182,6 +195,10 @@ export async function executeToolCallsBatch(params: ExecuteToolCallsBatchParams)
   }
 
   const results = new Map<string, string>();
+  const batchReadKeys = new Set<string>();
+  let progressedCalls = 0;
+  let maxDuplicateRepeat = 0;
+
   for (let offset = 0; offset < prepared.length; offset += ASSISTANT_LIMITS.maxParallelToolCalls) {
     const batch = prepared.slice(offset, offset + ASSISTANT_LIMITS.maxParallelToolCalls);
     await Promise.all(
@@ -198,8 +215,44 @@ export async function executeToolCallsBatch(params: ExecuteToolCallsBatchParams)
             authorization,
             ctx: context,
           });
+          progressedCalls += 1;
           results.set(item.call.id, proposal.text);
           return;
+        }
+        if (item.kind === 'read' && loopGuard) {
+          const dup = loopGuard.checkDuplicateRead(item.targetToolId, item.input, messages);
+          const batchKey = `${item.targetToolId}:${canonicalJson(item.input)}`;
+          const duplicateHint = dup.duplicate
+            ? dup.hint
+            : batchReadKeys.has(batchKey)
+              ? `Повторный вызов ${item.targetToolId} с теми же параметрами в том же шаге пропущен: данные уже запрошены параллельно.`
+              : null;
+          if (duplicateHint) {
+            if (dup.duplicate) maxDuplicateRepeat = Math.max(maxDuplicateRepeat, dup.repeatCount);
+            const resultPreview = 'Повторный запрос пропущен: данные уже получены ранее';
+            await repo.finishToolCall(item.toolCallId, {
+              status: 'done',
+              resultPreview,
+              durationMs: 0,
+              errorCode: null,
+              href: null,
+              hrefLabel: null,
+            });
+            await bus.publish(runId, 'tool.finished', {
+              toolCallId: item.toolCallId,
+              toolId: item.targetToolId,
+              title: item.humanTitle,
+              status: 'done',
+              resultPreview,
+              durationMs: 0,
+              errorCode: null,
+              href: null,
+              hrefLabel: null,
+            });
+            results.set(item.call.id, duplicateHint);
+            return;
+          }
+          batchReadKeys.add(batchKey);
         }
         const startedAt = Date.now();
         const execution =
@@ -210,6 +263,22 @@ export async function executeToolCallsBatch(params: ExecuteToolCallsBatchParams)
         const resultText = execution.ok
           ? execution.text
           : `Ошибка (${execution.errorCode}): ${execution.message}`;
+        if (loopGuard) {
+          const outcome = loopGuard.recordOutcome(
+            item.targetToolId,
+            item.kind === 'error' ? item.rawInput : item.input,
+            item.call.id,
+            step,
+            {
+              ok: execution.ok,
+              text: resultText,
+              errorCode: execution.ok ? undefined : execution.errorCode,
+            },
+          );
+          if (outcome.progressed) progressedCalls += 1;
+        } else {
+          progressedCalls += 1;
+        }
         // Текст вложения/поиска/статьи не пишется в журнал/аудит (в т.ч. через tools.call).
         const resultPreview = PRIVATE_PREVIEW_TOOLS.has(item.targetToolId)
           ? clipSafePreview(resultText)
@@ -240,7 +309,7 @@ export async function executeToolCallsBatch(params: ExecuteToolCallsBatchParams)
 
   // «Стоп» во время вызовов: инструменты уже оборваны сигналом — дальше
   // шагов не делаем (иначе прогон доработал бы до следующего ответа).
-  if (context.signal.aborted) return;
+  if (context.signal.aborted) return { shouldStopForLoop: false };
 
   // Результаты дописываются append-only в хвост истории (KV-cache префикс не трогается).
   for (const item of prepared) {
@@ -252,4 +321,13 @@ export async function executeToolCallsBatch(params: ExecuteToolCallsBatchParams)
       content: asToolData(item.targetToolId, results.get(item.call.id) ?? 'Нет результата'),
     });
   }
+
+  const shouldStopForLoop =
+    loopGuard?.recordStep({
+      totalCalls: prepared.length,
+      progressedCalls,
+      maxDuplicateRepeat,
+    }) ?? false;
+
+  return { shouldStopForLoop };
 }

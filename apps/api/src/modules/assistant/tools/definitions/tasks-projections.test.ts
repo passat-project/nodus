@@ -287,10 +287,10 @@ describe('tasks.stages / tasks.history (#892)', () => {
     expect(text).toContain('— система: assign');
     expect(text).toContain('— система: deadline');
     expect(text).toContain('— система: изменение');
-    expect(text).toContain('есть следующая страница (cursor)');
-    expect(tasksHistoryTool.build!({ id: TASK_ID, limit: 5 })).toEqual({
+    expect(text).toContain('… есть следующая страница; cursor: c2');
+    expect(tasksHistoryTool.build!({ id: TASK_ID, cursor: 'c2', limit: 5 })).toEqual({
       path: `/tasks/${TASK_ID}/history`,
-      query: { limit: '5' },
+      query: { limit: '5', cursor: 'c2' },
     });
   });
 });

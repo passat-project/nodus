@@ -63,10 +63,10 @@ describe('projects.list: журнал проектов (#892)', () => {
         { items: [{ id: PROJECT_ID, name: 'Проект' }], nextCursor: 'c' },
         {},
       ).text,
-    ).toContain('есть следующая страница (cursor)');
+    ).toContain('… есть следующая страница; cursor: c');
   });
 
-  it('запрос передаёт только заданные фильтры', () => {
+  it('запрос передаёт только заданные фильтры и cursor', () => {
     expect(
       projectsListTool.build!({
         scope: 'all',
@@ -74,6 +74,7 @@ describe('projects.list: журнал проектов (#892)', () => {
         status: 'active',
         search: 'Север',
         memberId: PROJECT_ID,
+        cursor: 'c2',
         limit: 10,
       }),
     ).toEqual({
@@ -85,6 +86,7 @@ describe('projects.list: журнал проектов (#892)', () => {
         status: 'active',
         search: 'Север',
         memberId: PROJECT_ID,
+        cursor: 'c2',
       },
     });
     expect(projectsListTool.build!({ scope: 'mine', limit: 20 })).toEqual({
@@ -229,9 +231,10 @@ describe('projects.members: роли из источника участия (#89
     expect(text).toContain('Участник — участник');
     expect(text).toContain('Без источника — участник');
     expect(text).toContain('Плоский пользователь — руководитель');
-    expect(projectsMembersTool.build!({ id: PROJECT_ID, limit: 50 })).toEqual({
+    expect(text).toContain('… есть следующая страница; cursor: c2');
+    expect(projectsMembersTool.build!({ id: PROJECT_ID, cursor: 'c2', limit: 50 })).toEqual({
       path: `/projects/${PROJECT_ID}/members`,
-      query: { limit: '50' },
+      query: { limit: '50', cursor: 'c2' },
     });
   });
 

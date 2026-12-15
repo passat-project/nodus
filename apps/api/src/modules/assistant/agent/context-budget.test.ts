@@ -63,9 +63,11 @@ describe('порог сжатия', () => {
 describe('очистка старых результатов инструментов', () => {
   it('чистит всё сверх бюджета, сохраняя последние и пары tool_call_id', () => {
     const messages: LlmMessage[] = [];
-    for (let index = 0; index < 10; index += 1) {
+    const totalTools = ASSISTANT_LIMITS.toolResultKeep + 4;
+    const perToolChars = Math.ceil(ASSISTANT_LIMITS.toolResultBudgetChars / totalTools) + 1_000;
+    for (let index = 0; index < totalTools; index += 1) {
       messages.push(assistantCall(`call-${index}`));
-      messages.push(toolResult(`call-${index}`, 10_000));
+      messages.push(toolResult(`call-${index}`, perToolChars));
     }
     const cleared = clearOldToolResults(messages);
     const tools = messages.filter((message) => message.role === 'tool');
@@ -73,7 +75,7 @@ describe('очистка старых результатов инструмен�
     expect(tools[0]?.content).toContain('Результат очищен');
     expect(tools[0]?.content).toContain('<data tool="tasks.list">');
     expect(tools[0]?.tool_call_id).toBe('call-0');
-    expect(tools.at(-1)?.content.length).toBe(10_000);
+    expect(tools.at(-1)?.content.length).toBe(perToolChars);
     // Повторная очистка ничего не добавляет.
     expect(clearOldToolResults(messages)).toBe(0);
   });

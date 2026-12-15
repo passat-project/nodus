@@ -138,7 +138,11 @@ describe('чтение связей и действий', () => {
       nextCursor: null,
     };
     expect(tasksRelationsTool.project!(data, { id: T, limit: 20 })).toEqual({
-      text: 'Связи задачи: 1\nсвязана: №1043 «Согласовать» (id 22222222-2222-4222-8222-222222222222)',
+      text: 'Связи задачи: 1\n1. связана: №1043 «Согласовать» (id 22222222-2222-4222-8222-222222222222)',
+    });
+    expect(tasksRelationsTool.build!({ id: T, cursor: 'c2', limit: 15 })).toEqual({
+      path: `/tasks/${T}/relations`,
+      query: { limit: '15', cursor: 'c2' },
     });
   });
 

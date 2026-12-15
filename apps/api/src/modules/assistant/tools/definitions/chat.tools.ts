@@ -16,9 +16,9 @@ import {
   dateTime,
   entityLink,
   finalize,
-  hasMore,
   listBlock,
   nameOf,
+  nextCursor,
   num,
   str,
 } from '../projections.js';
@@ -93,13 +93,14 @@ export const chatConversationsTool = defineTool({
       parts.push(`id ${id}`);
       return parts.join(', ');
     });
+    const cursor = nextCursor(data);
     // Ссылка «Открыть» — у переписки (chat.messages), не у списка бесед.
     return {
       text: finalize(
         listBlock(
           'Беседы',
           rows.filter((row): row is string => row !== null),
-          { more: hasMore(data) },
+          { more: Boolean(cursor), cursor },
         ),
       ),
     };
@@ -108,6 +109,8 @@ export const chatConversationsTool = defineTool({
 
 const messagesInput = z.object({
   conversationId: z.uuid(),
+  /** Токен следующей страницы из предыдущего ответа («… есть следующая страница; cursor: …»). */
+  cursor: z.string().trim().min(1).max(512).optional(),
   limit: z.number().int().min(1).max(30).default(20),
 });
 
@@ -126,7 +129,10 @@ export const chatMessagesTool = defineTool({
   api: { method: 'GET', path: '/chat/conversations/:id/messages' },
   build: (input) => ({
     path: `/chat/conversations/${input.conversationId}/messages`,
-    query: { limit: String(input.limit) },
+    query: {
+      limit: String(input.limit),
+      ...(input.cursor ? { cursor: input.cursor } : {}),
+    },
   }),
   project: (data: Paginated<ChatMessage>, input) => {
     const rows = pageItems<ChatMessage>(data).map((raw) => {
@@ -148,12 +154,13 @@ export const chatMessagesTool = defineTool({
       const files = attachments.length > 0 ? ` [вложения: ${attachments.join(', ')}]` : '';
       return `${when} ${author}: ${text}${files}`;
     });
+    const cursor = nextCursor(data);
     return {
       text: finalize(
         listBlock(
           'Сообщения беседы',
           rows.filter((row): row is string => row !== null),
-          { maxRows: 30, more: hasMore(data) },
+          { maxRows: 30, more: Boolean(cursor), cursor },
         ),
       ),
       entity: entityLink('messenger', input.conversationId, 'Беседа'),

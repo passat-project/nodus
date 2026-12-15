@@ -8,6 +8,7 @@ import {
   hasMore,
   listBlock,
   nameOf,
+  nextCursor,
   str,
 } from './projections.js';
 import type { ToolResult } from './tool-definition.js';
@@ -131,9 +132,13 @@ export function compileProjection(spec: ProjectionSpec): (data: unknown) => Tool
     const rows = entries
       .map((entry) => rowOf(entry, spec.fields))
       .filter((row): row is string => row !== null);
+    const cursor = spec.more ? nextCursor(record) : null;
     return {
       text: finalize(
-        listBlock(spec.heading, rows, { more: Boolean(spec.more) && hasMore(record) }),
+        listBlock(spec.heading, rows, {
+          more: Boolean(spec.more) && (hasMore(record) || Boolean(cursor)),
+          cursor,
+        }),
       ),
     };
   };
