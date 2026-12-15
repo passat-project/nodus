@@ -16,6 +16,8 @@ import { InvitationThrottleService } from './invitation-throttle.service.js';
 import { InvitationsController } from './invitations.controller.js';
 import { InvitationsRepository } from './invitations.repository.js';
 import { InvitationsService } from './invitations.service.js';
+import { PasswordResetRequestService } from './password-reset-request.service.js';
+import { PasswordResetThrottleService } from './password-reset-throttle.service.js';
 import { ManagerDerivationRepository } from './manager-derivation.repository.js';
 import { ManagerDerivationService } from './manager-derivation.service.js';
 import { PositionsController } from './positions.controller.js';
@@ -58,6 +60,8 @@ import { UsersService } from './users.service.js';
     InvitationsRepository,
     InvitationAcceptService,
     InvitationThrottleService,
+    PasswordResetRequestService,
+    PasswordResetThrottleService,
     InvitationExpiryJob,
     // Источник поисковой проекции «сотрудник» (#952): маркер
     // searchSourceType, сбор — DiscoveryService ядра search.

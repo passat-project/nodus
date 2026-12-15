@@ -1,4 +1,16 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Post, Req, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Inject,
+  Optional,
+  Param,
+  Post,
+  Req,
+  Res,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiNoContentResponse,
@@ -10,11 +22,13 @@ import {
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
+  authCapabilitiesSchema,
   authTokensSchema,
   authUserSchema,
   changePasswordSchema,
   loginSchema,
   sessionInfoSchema,
+  type AuthCapabilities,
   type AuthTokens,
   type AuthUser,
   type ChangePasswordDto,
@@ -28,6 +42,7 @@ import { Public } from '../../core/decorators/public.decorator.js';
 import { ApiErrors } from '../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe.js';
+import { SYSTEM_MAILER, type SystemMailer } from '../../core/ports/system-mailer.port.js';
 import { AuthService, type IssuedSession } from './auth.service.js';
 import { TokenService } from './token.service.js';
 
@@ -50,7 +65,18 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly tokenService: TokenService,
+    @Optional() @Inject(SYSTEM_MAILER) private readonly systemMailer?: SystemMailer,
   ) {}
+
+  @Public()
+  @Get('capabilities')
+  @ApiOperation({ summary: 'Публичные возможности экрана входа (сброс пароля по почте)' })
+  @ApiOkResponse({ standardSchema: authCapabilitiesSchema })
+  capabilities(): AuthCapabilities {
+    return {
+      passwordResetByEmail: this.systemMailer?.isAvailable() ?? false,
+    };
+  }
 
   @Public()
   @Post('login')

@@ -7,14 +7,18 @@
 ## Состав
 
 - `pages/login-page.tsx` — форма входа (простая форма по канону: useState +
-  нативная валидация email; ошибки — из `errorMessages` по коду ApiError).
-- `api/mocks/auth-handlers.ts` — MSW: login (zod `loginSchema`), refresh,
-  me, logout; демо-сессия любыми валидными по форме данными, logout ставит
-  cookie-метку `dead` (экран входа в демо работает честно).
+  нативная валидация email; ошибки — из `errorMessages` по коду ApiError; ссылка
+  «Забыли пароль?» справа от «Пароль» с проверкой `GET /auth/capabilities`, #1486).
+- `pages/forgot-password-page.tsx` — самостоятельный сброс пароля по почте
+  (`/forgot-password`, #1486): общий `PublicAuthShell`, нейтральный экран
+  подтверждения и таймер повтора 120 с.
+- `api/mocks/auth-handlers.ts` — MSW: capabilities, login (zod `loginSchema`),
+  refresh, me, logout; демо-сессия любыми валидными по форме данными, logout
+  ставит cookie-метку `dead` (экран входа в демо работает честно).
 
 ## Контракты (packages/contracts/auth)
 
-`loginSchema`, `authTokensSchema`, `changePasswordSchema`, `sessionInfoSchema`.
+`authCapabilitiesSchema`, `loginSchema`, `authTokensSchema`, `changePasswordSchema`, `sessionInfoSchema`.
 Политика паролей — `passwordSchema` (12–128, регистры, цифра, спецсимвол —
 любой не-буквенно-цифровой; хэширование на бэке — навык auth-password-hashing,
 Argon2id).

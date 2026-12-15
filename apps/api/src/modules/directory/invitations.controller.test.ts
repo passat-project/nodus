@@ -44,8 +44,9 @@ describe('контроллеры приглашений (#101)', () => {
     expect(invitations.issuePasswordReset).toHaveBeenCalledWith('user-1', actor);
   });
 
-  it('публичные маршруты вызывают сервис принятия', async () => {
-    const controller = new PublicInvitationsController(accept as never);
+  it('публичные маршруты вызывают сервисы принятия и запроса сброса пароля', async () => {
+    const resetRequests = { request: vi.fn(async () => ({ accepted: true as const })) };
+    const controller = new PublicInvitationsController(accept as never, resetRequests as never);
     await controller.invitationInfo('token-1');
     await controller.acceptInvitation('token-1', {
       email: 'new@nodus.by',
@@ -56,6 +57,10 @@ describe('контроллеры приглашений (#101)', () => {
       email: 'new@nodus.by',
       password: 'Strong!Pass123',
     });
+    await controller.requestPasswordReset({ email: 'user@nodus.by' }, {
+      ip: '10.0.0.5',
+      headers: { 'user-agent': 'TestBrowser/1.0' },
+    } as never);
     expect(accept.invitationInfo).toHaveBeenCalledWith('token-1');
     expect(accept.acceptInvitation).toHaveBeenCalledWith('token-1', {
       email: 'new@nodus.by',
@@ -63,6 +68,10 @@ describe('контроллеры приглашений (#101)', () => {
     });
     expect(accept.passwordResetInfo).toHaveBeenCalledWith('token-2');
     expect(accept.acceptPasswordReset).toHaveBeenCalledWith('token-2', expect.any(Object));
+    expect(resetRequests.request).toHaveBeenCalledWith(
+      { email: 'user@nodus.by' },
+      { ip: '10.0.0.5', userAgent: 'TestBrowser/1.0' },
+    );
   });
 
   it('сброс пароля требует directory.manage И user.manage (каталог прав)', () => {
