@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CustomFieldDefinition, NodeKind } from '@nodus/contracts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CustomFieldDefinition, NodeKind, ProjectFolderTree } from '@nodus/contracts';
 import { SYSTEM_FIELD_IDS, ui } from '@nodus/contracts';
 
 const { createMutate, batchMutate, KIND_ID, MARKA_ID, LONG_MARK } = vi.hoisted(() => ({
@@ -96,6 +96,102 @@ const KOMPLEKT: NodeKind = {
     ],
   },
 };
+
+/** Простая папка без «Кода»: пакетный режим для неё разрешён (В1). */
+const PROSTOY: NodeKind = {
+  id: MARKA_ID,
+  name: 'Папка',
+  icon: 'folder',
+  color: 'blue',
+  archivedAt: null,
+  form: { fields: [] },
+};
+
+describe('NodeCreateDialog: смена вида сбрасывает застрявший пакетный режим (#1530)', () => {
+  beforeEach(() => {
+    if (!HTMLElement.prototype.scrollIntoView) {
+      HTMLElement.prototype.scrollIntoView = vi.fn();
+    }
+  });
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it('комплект → простой → пакет → комплект: пакетные поля скрыты, «Создать» выключена', async () => {
+    render(
+      <NodeCreateDialog
+        projectId="project"
+        parent={null}
+        kinds={[PROSTOY, KOMPLEKT]}
+        canSetup={false}
+        onClose={() => undefined}
+      />,
+    );
+
+    // 1) Простой вид: пакетный тумблер активен — раскрываем.
+    fireEvent.click(screen.getByRole('button', { name: ui.structure.createNodesBatch }));
+    expect(screen.getByLabelText(ui.structure.batchPrefix)).toBeTruthy();
+
+    // 2) Переключаем вид на «Комплект» (обязательный «Код»).
+    fireEvent.click(screen.getByRole('combobox', { name: ui.structure.nodeKind }));
+    fireEvent.click(await screen.findByRole('option', { name: /Комплект/ }));
+
+    // 3) Застрявший batchOpen сброшен: пакетные поля скрыты, тумблер
+    //    заблокирован с подсказкой, «Создать» выключена.
+    expect(screen.queryByLabelText(ui.structure.batchPrefix)).toBeNull();
+    const toggle = screen.getByRole('button', { name: ui.structure.createNodesBatch });
+    expect(toggle).toHaveProperty('disabled', true);
+    expect(toggle.getAttribute('title')).toBe(ui.structure.batchBlocked);
+    expect(screen.getByRole('button', { name: ui.common.create })).toHaveProperty('disabled', true);
+    expect(batchMutate).not.toHaveBeenCalled();
+  });
+
+  it('дерево: узел «Комплект» после пачки на простом узле — пачка закрыта (#1530)', async () => {
+    const folderTree: ProjectFolderTree = [
+      {
+        id: 'node-plain',
+        parentId: null,
+        kindId: PROSTOY.id,
+        name: 'Раздел',
+        mode: 'always',
+        presetFields: {},
+        sortOrder: 0,
+      },
+      {
+        id: 'node-kompl',
+        parentId: null,
+        kindId: KOMPLEKT.id,
+        name: 'Комплект',
+        mode: 'always',
+        presetFields: {},
+        sortOrder: 1,
+      },
+    ];
+    render(
+      <NodeCreateDialog
+        projectId="project"
+        parent={null}
+        kinds={[PROSTOY, KOMPLEKT]}
+        folderTree={folderTree}
+        canSetup={false}
+        onClose={() => undefined}
+      />,
+    );
+
+    // Узел по умолчанию — первый из дерева (Раздел, простой): раскрыть пачку.
+    fireEvent.click(screen.getByRole('button', { name: ui.structure.createNodesBatch }));
+    expect(screen.getByLabelText(ui.structure.batchPrefix)).toBeTruthy();
+
+    // Переключиться на узел «Комплект» — застрявшая пачка закрывается.
+    fireEvent.click(screen.getByRole('combobox', { name: ui.projectScheme.tree.treeNodeLabel }));
+    fireEvent.click(await screen.findByRole('option', { name: /Комплект/ }));
+    expect(screen.queryByLabelText(ui.structure.batchPrefix)).toBeNull();
+    const toggle = screen.getByRole('button', { name: ui.structure.createNodesBatch });
+    expect(toggle).toHaveProperty('disabled', true);
+    expect(batchMutate).not.toHaveBeenCalled();
+  });
+});
 
 describe('NodeCreateDialog: длинная марка не ломает форму (#615)', () => {
   afterEach(() => {
