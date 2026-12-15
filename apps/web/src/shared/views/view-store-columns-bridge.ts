@@ -41,10 +41,16 @@ export function createViewStoreColumnsBridge(
         ...fieldIds.flatMap((id) => byId.get(id) ?? []),
         ...allFields.filter((f) => !visible.has(f.id)),
       ];
-      useViewStore.getState().applyOrder(
+      const store = useViewStore.getState();
+      store.applyOrder(
         viewKey,
         ordered.map((f) => ({ id: f.id, visible: visible.has(f.id) })),
       );
+      // `applyOrder` сохраняет прежнюю видимость при drag-n-drop, поэтому при переключении
+      // колонок фильтра (и откате к базовому набору) явно фиксируем `visible` для каждого поля.
+      for (const f of ordered) {
+        store.setFieldVisible(viewKey, f.id, visible.has(f.id));
+      }
     },
   };
 }

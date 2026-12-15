@@ -4,7 +4,11 @@ import type { Absence, UserListItem } from '@nodus/contracts';
 import type { DepartmentOption } from '../../../shared/api/departments-list.js';
 import { applyListFilters, type FilterState } from '../../../shared/views/list-filters.js';
 import {
+  ABSENCE_DEFAULT_VISIBLE_FIELDS,
+  ABSENCE_EXCLUDE_FROM_SERVER_TREE,
+  ABSENCE_FIELD_KEY_MAP,
   ABSENCE_FILTER_PRESETS,
+  ABSENCE_REVERSE_KEY_MAP,
   absenceFilterDefs,
   absenceSubjectSearchText,
   narrowAbsences,
@@ -97,5 +101,90 @@ describe('narrowAbsences: какие записи рисовать', () => {
 
   it('«График отпусков» оставляет трудовые отпуска, даже если выбрана другая причина', () => {
     expect(ids({ absenceType: 'sick' }, true)).toEqual(['a1', 'a3']);
+  });
+});
+
+describe('absence-filter-fields: расширенные условия и все поля', () => {
+  const defs = absenceFilterDefs(users, departments);
+  const subjects = buildSubjects(users, absences);
+  const subNoDept = {
+    user: { ...users[2], departmentId: null, positionName: null, departmentName: 'Отдел' },
+    absences: [],
+  };
+  const defOf = (id: string) => defs.find((d) => d.id === id)!;
+
+  it('экспортирует маппинги ключей, видимые поля и формирует строку поиска', () => {
+    expect(ABSENCE_DEFAULT_VISIBLE_FIELDS).toEqual([
+      'user',
+      'department',
+      'absenceType',
+      'absenceStatus',
+    ]);
+    expect(ABSENCE_EXCLUDE_FROM_SERVER_TREE.has('presence')).toBe(true);
+    expect(ABSENCE_FIELD_KEY_MAP.absenceType).toBe('type');
+    expect(ABSENCE_REVERSE_KEY_MAP.status).toBe('absenceStatus');
+    expect(absenceSubjectSearchText(subNoDept)).toContain('Отдел');
+  });
+
+  it('поле user: плоский id, empty/not_empty, токены user и не-user', () => {
+    const def = defOf('user');
+    const u1Uuid = '00000000-0000-4000-8000-000000000001';
+    const subUuid = { ...subjects[0]!, user: { ...subjects[0]!.user, id: u1Uuid } };
+    expect(def.match(subjects[0]!, 'u1')).toBe(true);
+    expect(def.match(subjects[1]!, 'u1')).toBe(false);
+    expect(def.match(subjects[0]!, { __cond: true, op: 'empty' })).toBe(true);
+    expect(
+      def.match(subUuid, { __cond: true, op: 'in', value: [{ kind: 'user', id: u1Uuid }] }),
+    ).toBe(true);
+    expect(
+      def.match(subUuid, { __cond: true, op: 'not_in', value: [{ kind: 'user', id: u1Uuid }] }),
+    ).toBe(false);
+    expect(def.match(subjects[2]!, { __cond: true, op: 'in', value: [{ kind: 'me' }] })).toBe(
+      false,
+    );
+    expect(def.match(subjects[0]!, { __cond: true, op: 'in', value: [{ kind: 'me' }] })).toBe(true);
+  });
+
+  it('поле department: empty/not_empty, eq/ne, удалённый отдел в справочнике', () => {
+    const def = defOf('department');
+    expect(def.match(subNoDept, { __cond: true, op: 'empty' })).toBe(true);
+    expect(def.match(subjects[0]!, { __cond: true, op: 'not_empty' })).toBe(true);
+    expect(def.match(subjects[1]!, { __cond: true, op: 'eq', value: 'bim' })).toBe(true);
+    expect(def.match(subjects[2]!, { __cond: true, op: 'ne', value: 'bim' })).toBe(true);
+    expect(def.match(subjects[0]!, { __cond: true, op: 'eq', value: 123 })).toBe(true);
+    expect(def.match(subjects[0]!, 'deleted-dept-id')).toBe(true);
+    expect(def.match(subjects[0]!, { from: '2026-01-01' })).toBe(true);
+  });
+
+  it('поля position и manager: операторы empty/not_empty, eq/ne и in/not_in', () => {
+    const pos = defOf('position');
+    expect(pos.match(subNoDept, { __cond: true, op: 'empty' })).toBe(true);
+    expect(pos.match(subjects[0]!, { __cond: true, op: 'not_empty' })).toBe(true);
+    expect(pos.match(subjects[0]!, { __cond: true, op: 'eq', value: 'Руководитель' })).toBe(true);
+    expect(pos.match(subjects[1]!, { __cond: true, op: 'ne', value: 'Руководитель' })).toBe(true);
+    expect(pos.match(subjects[0]!, { __cond: true, op: 'eq', value: 42 })).toBe(true);
+
+    const mgr = defOf('manager');
+    expect(mgr.match(subjects[0]!, { __cond: true, op: 'empty' })).toBe(true);
+    expect(mgr.match(subjects[1]!, { __cond: true, op: 'not_empty' })).toBe(true);
+    expect(
+      mgr.match(subjects[0]!, { __cond: true, op: 'not_in', value: [{ kind: 'user', id: 'u1' }] }),
+    ).toBe(true);
+    expect(
+      mgr.match(subjects[1]!, { __cond: true, op: 'in', value: [{ kind: 'user', id: 'u1' }] }),
+    ).toBe(true);
+    expect(mgr.match(subjects[0]!, { from: 'a' })).toBe(true);
+  });
+
+  it('поля absenceType, absenceStatus, dateFrom, dateTo и presence с условиями', () => {
+    expect(
+      defOf('absenceType').match(subjects[0]!, { __cond: true, op: 'in', value: ['sick'] }),
+    ).toBe(true);
+    expect(
+      defOf('absenceStatus').match(subNoDept, { __cond: true, op: 'eq', value: 'planned' }),
+    ).toBe(false);
+    expect(defOf('dateFrom').match(subjects[0]!, { from: '2026-01-01' })).toBe(true);
+    expect(defOf('dateTo').match(subNoDept, { to: '2026-12-31' })).toBe(false);
+    expect(defOf('presence').match(subNoDept, 'unknown')).toBe(true);
   });
 });

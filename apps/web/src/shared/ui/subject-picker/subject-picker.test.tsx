@@ -32,7 +32,7 @@ vi.mock('../../api/departments-list.js', () => ({
         id: '00000000-0000-4000-8000-0000000000d1',
         name: 'Отдел АР',
         isActive: true,
-        headUserId: '00000000-0000-4000-8000-000000000001',
+        headId: '00000000-0000-4000-8000-000000000001',
         children: [],
       },
     ],
@@ -132,5 +132,91 @@ describe('SubjectPicker (#1319 / #1444)', () => {
     const search = screen.getByRole('combobox');
     fireEvent.keyDown(search, { key: 'Backspace' });
     expect(onChange).toHaveBeenCalledWith([]);
+  });
+
+  it('переключает 4 вкладки (недавние + Я, сотрудники, структура, роли) и сохраняет недавних', () => {
+    useAuthStore.setState({
+      user: {
+        id: 'u-1',
+        email: 'a@b.by',
+        displayName: 'Иванов Иван',
+        permissions: [Permission.DIRECTORY_READ],
+      } as never,
+    });
+    const onChange = vi.fn();
+    renderPicker([], onChange);
+    fireEvent.click(screen.getByRole('button', { name: 'Ответственный' }));
+
+    const tabs = filtersStrings.subjectPicker.tabs;
+    // Вкладка «Сотрудники»: выбираем пользователя (это также добавит его в недавние).
+    fireEvent.click(screen.getByRole('tab', { name: tabs.people }));
+    fireEvent.click(screen.getByRole('button', { name: /Иванов Иван/ }));
+    expect(onChange).toHaveBeenLastCalledWith([
+      { kind: 'user', id: '00000000-0000-4000-8000-000000000001' },
+    ]);
+
+    // Вкладка «Недавние»: после выбора появляется заголовок «Недавние» и пункт «Я».
+    fireEvent.click(screen.getByRole('tab', { name: tabs.recent }));
+    expect(screen.getByText(filtersStrings.subjectPicker.recentHeading)).toBeDefined();
+    expect(screen.getByText(filtersStrings.subjectPicker.currentUserMe)).toBeDefined();
+
+    // Вкладка «Структура»: отображается дерево отделов и можно выбрать отдел.
+    fireEvent.click(screen.getByRole('tab', { name: tabs.structure }));
+    fireEvent.click(screen.getByTitle(filtersStrings.subjectPicker.departmentOnly));
+    expect(onChange).toHaveBeenLastCalledWith([
+      {
+        kind: 'department',
+        id: '00000000-0000-4000-8000-0000000000d1',
+        includeSubdepartments: false,
+      },
+    ]);
+
+    // Вкладка «Роли»: выбираем роль.
+    fireEvent.click(screen.getByRole('tab', { name: tabs.roles }));
+    fireEvent.click(screen.getByRole('button', { name: 'ГИПы' }));
+    expect(onChange).toHaveBeenLastCalledWith([
+      { kind: 'role', id: '00000000-0000-4000-8000-0000000000r1' },
+    ]);
+  });
+
+  it('ищет по людям, отделам и ролям, а при отсутствии совпадений показывает пустое состояние', () => {
+    useAuthStore.setState({
+      user: {
+        id: 'u-1',
+        email: 'a@b.by',
+        displayName: 'Иванов Иван',
+        permissions: [Permission.DIRECTORY_READ],
+      } as never,
+    });
+    const onChange = vi.fn();
+    renderPicker([], onChange);
+    fireEvent.click(screen.getByRole('button', { name: 'Ответственный' }));
+
+    const search = screen.getByRole('combobox');
+    // Поиск по имени сотрудника.
+    fireEvent.change(search, { target: { value: 'Иванов' } });
+    expect(screen.getByRole('button', { name: /Иванов Иван/ })).toBeDefined();
+
+    // Поиск по названию отдела.
+    fireEvent.change(search, { target: { value: 'Отдел АР' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Отдел АР' }));
+    expect(onChange).toHaveBeenLastCalledWith([
+      {
+        kind: 'department',
+        id: '00000000-0000-4000-8000-0000000000d1',
+        includeSubdepartments: true,
+      },
+    ]);
+
+    // Поиск по роли.
+    fireEvent.change(search, { target: { value: 'ГИПы' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ГИПы' }));
+    expect(onChange).toHaveBeenLastCalledWith([
+      { kind: 'role', id: '00000000-0000-4000-8000-0000000000r1' },
+    ]);
+
+    // Несуществующий запрос показывает emptySearch.
+    fireEvent.change(search, { target: { value: 'несуществующий_запрос_xyz' } });
+    expect(screen.getByText(filtersStrings.subjectPicker.emptySearch)).toBeDefined();
   });
 });
