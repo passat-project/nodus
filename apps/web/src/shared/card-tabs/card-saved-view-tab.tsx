@@ -1,21 +1,20 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { BookMarked } from 'lucide-react';
-import {
-  ui,
-  type LetterListItem,
-  type ListViewColumn,
-  type SavedView,
-  type ViewSort,
-} from '@nodus/contracts';
+import { ui, type ListViewColumn, type SavedView, type ViewSort } from '@nodus/contracts';
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@nodus/ui/components/empty';
 import { Spinner } from '@nodus/ui/components/spinner';
 
 import { useCustomFieldDefinitions } from '../custom-fields/queries.js';
 import { useDebouncedValue } from '../lib/use-debounced-value.js';
 import { CardTabToolbar } from '../ui/entity-card/card-tab-toolbar.js';
+import {
+  filterStateToFilterTree,
+  filterTreeToFilterState,
+  isComplexFilterTree,
+} from '../views/filter-tree-codec.js';
 import { FilterPanelExtSections } from '../views/filter-panel-ext.js';
 import { useFolderTableFields } from '../views/folder-table-fields.js';
-import { useLetterFilterDefs } from '../views/letter-filter-fields.js';
+import { useLetterFilterDefs } from '../views/use-letter-filter-defs.js';
 import { useLetterTableFields } from '../views/letter-table-fields.js';
 import {
   persistablePredicates,
@@ -56,6 +55,8 @@ export interface CardSavedViewTabProps {
   nodeId?: string | null;
 }
 
+const ALLOWED_SAVED_VIEW_ENTITIES = new Set(['task', 'letter', 'folder']);
+
 /**
  * Вкладка «Сохранённый список» (#637): загружает `SavedView` по `viewId` и
  * рендерит каноническую таблицу внутри неснимаемой рамки проекта/папки.
@@ -70,7 +71,7 @@ export function CardSavedViewTab({ viewId, scope, projectId, nodeId }: CardSaved
       </div>
     );
   }
-  if (isError || !view || view.entity === 'registry_row') {
+  if (isError || !view || !ALLOWED_SAVED_VIEW_ENTITIES.has(view.entity)) {
     return (
       <div className="flex h-full items-center justify-center bg-card p-6">
         <Empty>
@@ -133,7 +134,7 @@ function CardSavedViewContent({
   const fields = entity === 'task' ? taskFields : entity === 'letter' ? letterFields : folderFields;
 
   const taskFilterDefs = useTaskFilterDefs({ projectVisible: false });
-  const letterFilterDefs = useLetterFilterDefs([] as LetterListItem[], {});
+  const letterFilterDefs = useLetterFilterDefs({ projectVisible: !projectId });
   const filterDefs =
     entity === 'task' ? taskFilterDefs : entity === 'letter' ? letterFilterDefs : folderFilterDefs;
 
@@ -155,12 +156,19 @@ function CardSavedViewContent({
   const fieldsRef = useRef(fields);
   fieldsRef.current = fields;
 
+  const hasTree = Boolean(view.filterTree && view.filter.length === 0);
+  const complexTree = hasTree && isComplexFilterTree(view.filterTree);
+
   const ancestorKey = ancestorKindIds ? [...ancestorKindIds].join(',') : '';
   const applyKey = `${view.id}|${definitionList.map((d) => d.id).join(',')}|${(folderIndicators ?? []).map((i) => i.id).join(',')}|${ancestorKey}`;
   useEffect(() => {
-    toolbar.setFilters(
-      predicatesToFilterState(viewFilterRef.current.panel, { includeKind: entity === 'folder' }),
-    );
+    if (hasTree) {
+      toolbar.setFilters(complexTree ? {} : filterTreeToFilterState(view.filterTree));
+    } else {
+      toolbar.setFilters(
+        predicatesToFilterState(viewFilterRef.current.panel, { includeKind: entity === 'folder' }),
+      );
+    }
     ext.applyViewExt(savedRef.current);
     const known = new Set(fieldsRef.current.map((f) => f.id));
     if (savedRef.current.columns.some((c) => known.has(c.field))) {
@@ -208,13 +216,28 @@ function CardSavedViewContent({
       ancestorKindIds,
     ],
   );
+  const panelTree = useMemo(
+    () =>
+      hasTree
+        ? filterStateToFilterTree(toolbar.filters, filterDefs as readonly FilterFieldDef<never>[])
+        : null,
+    [hasTree, toolbar.filters, filterDefs],
+  );
   const extParams = useMemo<ListExtParams>(
-    () => ({ ...ext.params, filter: filterPredicates }),
-    [ext.params, filterPredicates],
+    () =>
+      hasTree
+        ? {
+            ...ext.params,
+            filter: [],
+            ...(complexTree ? { viewId: view.id } : {}),
+            ...(panelTree ? { filterTree: panelTree } : {}),
+          }
+        : { ...ext.params, filter: filterPredicates },
+    [complexTree, ext.params, filterPredicates, hasTree, panelTree, view.id],
   );
   const clientDefs = useMemo(
-    () => filterDefs.filter((def) => !split.serverFieldIds.has(def.id)),
-    [filterDefs, split.serverFieldIds],
+    () => (hasTree ? [] : filterDefs.filter((def) => !split.serverFieldIds.has(def.id))),
+    [filterDefs, hasTree, split.serverFieldIds],
   );
   const groupFields = useMemo(
     () => groupFieldOptions(entity, definitionList, folderIndicators, nodeKinds),
@@ -264,7 +287,9 @@ function CardSavedViewContent({
                     void exportCsv({
                       entity,
                       scope: { kind: 'project', projectId },
-                      filter: filterPredicates,
+                      filter: hasTree ? [] : filterPredicates,
+                      ...(hasTree && complexTree ? { viewId: view.id } : {}),
+                      ...(hasTree && panelTree ? { filterTree: panelTree } : {}),
                       sort: ext.sort,
                       columns: visibleColumns,
                     }),

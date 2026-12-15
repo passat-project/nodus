@@ -251,11 +251,22 @@ function RuleValueEditor<T>({
   }
 
   if (def?.type === 'select') {
+    const strVal =
+      typeof rule.value === 'boolean'
+        ? String(rule.value)
+        : typeof rule.value === 'string'
+          ? rule.value
+          : undefined;
     return (
       <FilterCombobox
         options={def.options ?? []}
-        value={typeof rule.value === 'string' ? rule.value : undefined}
-        onChange={(v) => onChange({ ...rule, value: v })}
+        value={strVal}
+        onChange={(v) =>
+          onChange({
+            ...rule,
+            value: def.booleanValue ? (v === 'true' ? true : v === 'false' ? false : undefined) : v,
+          })
+        }
         ariaLabel={def.label}
       />
     );

@@ -31,7 +31,10 @@ import { useCustomFieldDefinitions } from './queries.js';
  * сервером по привязкам.
  */
 export function useCustomFieldFilterDefs<T>(
-  module: Extract<CustomFieldModule, 'task' | 'letter' | 'project' | 'node' | 'registry'>,
+  module: Extract<
+    CustomFieldModule,
+    'task' | 'letter' | 'project' | 'node' | 'registry' | 'employee' | 'resource'
+  >,
   valuesOf: (item: T) => CustomFieldValues,
   opts?: { registryId?: string },
 ): FilterFieldDef<T>[] {
@@ -207,6 +210,7 @@ export function customFieldFilterDef<T>(
         {
           ...base,
           type: 'select',
+          booleanValue: true,
           options: [
             { value: 'true', label: ui.customFields.value.yes },
             { value: 'false', label: ui.customFields.value.no },

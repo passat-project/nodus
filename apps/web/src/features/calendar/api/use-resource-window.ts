@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import type { FilterGroup } from '@nodus/contracts';
 
 import {
   useResourceBookings,
@@ -10,10 +11,14 @@ import type { ResourcesViewState } from '../lib/calendar-view-state.js';
 import { resourceWindow, warmBookingNeighbors } from './calendar-prefetch.js';
 import { useCalendarWindow, useWarmCalendarWindows } from './use-calendar-window.js';
 
-export function useResourceWindow(target: ResourcesViewState, userId?: string) {
+export function useResourceWindow(
+  target: ResourcesViewState,
+  userId?: string,
+  serverFilter?: { filterTree?: FilterGroup | null; viewId?: string },
+) {
   const typesQuery = useResourceTypes();
   const resourcesQuery = useResources();
-  const bookingsQuery = useResourceBookings(resourceWindow(target, userId));
+  const bookingsQuery = useResourceBookings(resourceWindow(target, userId, serverFilter));
   const waiting = !!(
     typesQuery.isPending ||
     resourcesQuery.isPending ||
@@ -37,7 +42,9 @@ export function useResourceWindow(target: ResourcesViewState, userId?: string) {
     [scale, frame.view.anchor],
   );
   useWarmCalendarWindows(
-    waiting || failed || !userId ? null : JSON.stringify([target, userId]),
+    waiting || failed || !userId || serverFilter?.filterTree || serverFilter?.viewId
+      ? null
+      : JSON.stringify([target, userId]),
     (client) => warmBookingNeighbors(client, target, userId!),
   );
   return {

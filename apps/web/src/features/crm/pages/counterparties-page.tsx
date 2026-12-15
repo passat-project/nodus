@@ -22,9 +22,13 @@ import {
   useCanCreateCounterparties,
   useCanManageCounterparties,
 } from '../../../shared/counterparties/use-crm-permissions.js';
+import {
+  coerceBooleanFilterTree,
+  hasBooleanTrueRule,
+} from '../../../shared/views/coerce-boolean-filter-tree.js';
 import { DataTable } from '../../../shared/views/data-table.js';
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
-import { useListToolbar } from '../../../shared/views/use-list-toolbar.js';
+import { useFilterWorkspace } from '../../../shared/views/use-filter-workspace.js';
 import { useRowSelection } from '../../../shared/views/use-row-selection.js';
 import { ViewSettings } from '../../../shared/views/view-settings.js';
 import { useDeleteCounterparty, useSetCounterpartyArchived } from '../api/counterparty-edit.js';
@@ -35,6 +39,11 @@ import {
   type CounterpartyEditTarget,
 } from '../components/counterparty-form-dialog.js';
 import { counterpartyFields } from '../lib/counterparty-fields.js';
+import {
+  COUNTERPARTY_BOOLEAN_FIELDS,
+  COUNTERPARTY_DEFAULT_VISIBLE_FIELDS,
+  counterpartyFilterDefs,
+} from '../lib/counterparty-filter-fields.js';
 import { counterpartyRowMenu } from '../lib/counterparty-row-menu.js';
 
 /**
@@ -50,13 +59,28 @@ import { counterpartyRowMenu } from '../lib/counterparty-row-menu.js';
  */
 export function CounterpartiesPage() {
   const isMobile = useIsMobile();
-  const toolbar = useListToolbar('counterparties.list');
+  const filterDefs = useMemo(() => counterpartyFilterDefs(), []);
+  const toolbar = useFilterWorkspace({
+    viewKey: 'crm.counterparties',
+    entity: 'counterparty',
+    defs: filterDefs,
+    defaultVisibleFields: COUNTERPARTY_DEFAULT_VISIBLE_FIELDS,
+  });
   const search = useDebouncedValue(toolbar.query.trim(), 250);
   const [includeArchived, setIncludeArchived] = useState(false);
+  const serverFilterTree = useMemo(
+    () => coerceBooleanFilterTree(toolbar.serverFilter.filterTree, COUNTERPARTY_BOOLEAN_FIELDS),
+    [toolbar.serverFilter.filterTree],
+  );
+  const effectiveIncludeArchived = isMobile
+    ? toolbar.filters.archived === 'true' || hasBooleanTrueRule(serverFilterTree, 'archived')
+    : includeArchived || hasBooleanTrueRule(serverFilterTree, 'archived');
   const { data, isLoading, hasNextPage, isFetchingNextPage, fetchNextPage } =
     useCounterpartiesPages({
       search: search || undefined,
-      includeArchived: isMobile ? toolbar.filters.archived === 'yes' : includeArchived,
+      includeArchived: effectiveIncludeArchived,
+      filterTree: serverFilterTree,
+      viewId: toolbar.serverFilter.viewId,
     });
   const openCard = useOpenCard();
   const canCreate = useCanCreateCounterparties();
@@ -96,19 +120,8 @@ export function CounterpartiesPage() {
         <ListToolbar
           className={isMobile ? 'min-w-0 flex-1' : 'min-w-0 flex-1 px-0'}
           toolbar={toolbar}
-          defs={
-            isMobile
-              ? [
-                  {
-                    id: 'archived',
-                    label: ui.counterparties.showArchived,
-                    type: 'select',
-                    options: [{ value: 'yes', label: ui.filters.yes }],
-                    match: () => true,
-                  },
-                ]
-              : []
-          }
+          workspace={toolbar}
+          defs={filterDefs}
           searchPlaceholder={ui.counterparties.searchPlaceholder}
           mobileJournal
           left={

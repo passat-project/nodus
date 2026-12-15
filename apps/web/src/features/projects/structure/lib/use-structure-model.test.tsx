@@ -55,6 +55,19 @@ vi.mock('../../../../shared/custom-fields/queries.js', () => ({
   useCustomFieldDefinitions: () => ({ data: [] }),
 }));
 
+vi.mock('../../../../shared/custom-fields/filter-defs.js', () => ({
+  useCustomFieldFilterDefs: () => [],
+}));
+
+vi.mock('../../../../shared/views/list-ext/saved-views-api.js', () => ({
+  useFilterWorkspaceQuery: () => ({ data: undefined, isPending: false }),
+  useCreateSavedView: () => ({ mutate: vi.fn(), mutateAsync: vi.fn() }),
+  useUpdateSavedView: () => ({ mutate: vi.fn(), mutateAsync: vi.fn() }),
+  useDeleteSavedView: () => ({ mutate: vi.fn(), mutateAsync: vi.fn() }),
+  useUpsertFilterPrefs: () => ({ mutate: vi.fn(), mutateAsync: vi.fn() }),
+  useApplyCompanyFilterDefaults: () => ({ mutate: vi.fn(), mutateAsync: vi.fn() }),
+}));
+
 function renderModel() {
   return renderHook(() => useStructureModel(PROJECT_ID));
 }

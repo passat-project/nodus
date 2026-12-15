@@ -11,6 +11,7 @@ import {
 } from '@nodus/contracts';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { viewsHandlers } from '../../../shared/views/list-ext/mocks/views-handlers.js';
 import { resetStorageMockState, storageHandlers } from '../api/mocks/storage-handlers.js';
 import { buildMockOverview, storageMockWorld } from '../api/mocks/storage-mock-state.js';
 import { StorageSection } from './storage-section.js';
@@ -31,7 +32,7 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigate,
 }));
 
-const server = setupServer(...storageHandlers);
+const server = setupServer(...storageHandlers, ...viewsHandlers);
 
 beforeAll(() => {
   // jsdom не реализует ResizeObserver/IntersectionObserver, нужные DataTable и EChartsCanvas.

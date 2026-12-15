@@ -14,7 +14,8 @@ import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/quer
 import { DataTable } from '../../../../shared/views/data-table.js';
 import type { FilterFieldDef } from '../../../../shared/views/list-filters.js';
 import { ListToolbar } from '../../../../shared/views/list-toolbar.js';
-import { useListToolbar, type FilterPreset } from '../../../../shared/views/use-list-toolbar.js';
+import { useFilterWorkspace } from '../../../../shared/views/use-filter-workspace.js';
+import type { FilterPreset } from '../../../../shared/views/use-list-toolbar.js';
 import { ViewSettings } from '../../../../shared/views/view-settings.js';
 import { buildResourceTypeColumns, buildResourceTypeRowMenu } from './resource-type-columns.js';
 import { ResourceTypeCreateDialog } from './resource-type-create-dialog.js';
@@ -39,22 +40,13 @@ export function ResourceTypesTab() {
     ],
     [t.showArchived, t.statusActive, t.statusArchived],
   );
-  const toolbar = useListToolbar(VIEW_KEY, builtinPresets);
-  const [createOpen, setCreateOpen] = useState(false);
-  const [editingTypeId, setEditingTypeId] = useState<string | null>(null);
-
-  const typesQuery = useResourceTypes({ includeArchived: true });
-  const allTypes = useMemo(() => typesQuery.data ?? [], [typesQuery.data]);
-  const { data: allDefinitions = [] } = useCustomFieldDefinitions();
-  const archiveType = useArchiveResourceType();
-  const restoreType = useRestoreResourceType();
-
   const filterDefs = useMemo<FilterFieldDef<ResourceType>[]>(
     () => [
       {
         id: 'status',
         label: t.columns.status,
         type: 'select',
+        defaultVisible: true,
         options: [
           { value: 'all', label: t.showArchived },
           { value: 'archived', label: t.statusArchived },
@@ -64,6 +56,22 @@ export function ResourceTypesTab() {
     ],
     [t.columns.status, t.showArchived, t.statusArchived],
   );
+  const toolbar = useFilterWorkspace({
+    viewKey: 'calendar.resource-types',
+    entity: 'resource_type',
+    defs: filterDefs,
+    builtinPresets,
+    defaultVisibleFields: ['status'],
+    advancedEnabled: false,
+  });
+  const [createOpen, setCreateOpen] = useState(false);
+  const [editingTypeId, setEditingTypeId] = useState<string | null>(null);
+
+  const typesQuery = useResourceTypes({ includeArchived: true });
+  const allTypes = useMemo(() => typesQuery.data ?? [], [typesQuery.data]);
+  const { data: allDefinitions = [] } = useCustomFieldDefinitions();
+  const archiveType = useArchiveResourceType();
+  const restoreType = useRestoreResourceType();
 
   const statusFilter =
     typeof toolbar.filters.status === 'string' ? toolbar.filters.status : 'active';
@@ -136,6 +144,7 @@ export function ResourceTypesTab() {
         <ListToolbar
           className="min-w-0 flex-1 px-0"
           toolbar={toolbar}
+          workspace={toolbar}
           defs={filterDefs}
           builtinPresets={builtinPresets}
           searchPlaceholder={t.searchPlaceholder}

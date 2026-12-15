@@ -48,6 +48,7 @@ vi.mock('../../../shared/views/use-filter-workspace.js', () => ({
   useFilterWorkspace: () => ({
     query: 'Смета',
     filters: {},
+    views: [],
     setFilter: vi.fn(),
     serverFilter: {
       filterTree: null,
@@ -58,12 +59,13 @@ vi.mock('../../../shared/views/use-filter-workspace.js', () => ({
   }),
 }));
 vi.mock('../../../shared/views/project-filter-fields.js', () => ({
+  PROJECT_DEFAULT_VISIBLE_FIELDS: [],
+  PROJECT_EXCLUDE_FROM_SERVER_TREE: new Set(),
   projectBuiltinPresets: [],
   projectSearchText: () => '',
   useProjectFilterDefs: () => [],
 }));
 vi.mock('../../../shared/views/use-list-toolbar.js', () => ({
-  useListToolbar: () => ({ query: 'Смета', filters: {}, setFilter: vi.fn() }),
   useFilteredList: (rows: unknown[]) => rows,
 }));
 
@@ -86,12 +88,13 @@ describe('EmployeeTasksTab — серверный поиск (#956)', () => {
 });
 
 describe('EmployeeProjectsTab — серверный поиск (#956)', () => {
-  it('debounced строка уходит в useMemberProjects вместе с доступностью домена', () => {
+  it('debounced строка уходит в useMemberProjects вместе с доступностью домена и extParams', () => {
     render(<EmployeeProjectsTab userId="user-1" />);
 
     expect(memberProjects).toHaveBeenCalledWith('user-1', {
       enabled: true,
       search: 'Смета',
+      ext: expect.objectContaining({ filter: [] }),
     });
   });
 });

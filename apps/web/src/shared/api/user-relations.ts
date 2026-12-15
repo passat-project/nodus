@@ -1,5 +1,10 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import type { Paginated, ProjectListItem, TaskListItem } from '@nodus/contracts';
+import type {
+  Paginated,
+  ProjectArchivedFilter,
+  ProjectListItem,
+  TaskListItem,
+} from '@nodus/contracts';
 
 import { api } from '../api-client.js';
 import {
@@ -88,21 +93,43 @@ export function useAssigneeTasks(userId: string, search?: string, ext?: ListExtP
 
 /** Проекты сотрудника — руководит или участник (GET /projects?memberId=).
  *  `scope=all` — тот же срез смотрящего, что у вкладки «Задачи» (#866, AUD-028). */
-export function memberProjectsUrl(userId: string, search = ''): string {
+export function memberProjectsUrl(
+  userId: string,
+  search = '',
+  ext?: ListExtParams,
+  archived?: ProjectArchivedFilter,
+): string {
+  const params = new URLSearchParams();
+  params.set('memberId', userId);
+  params.set('scope', 'all');
+  params.set('limit', '100');
   const query = search.trim();
-  return `/projects?memberId=${userId}&scope=all&limit=100${
-    query ? `&search=${encodeURIComponent(query)}` : ''
-  }`;
+  if (query) params.set('search', query);
+  if (archived) params.set('archived', archived);
+  if (ext && hasListExtParams(ext)) applyExtParams(params, ext);
+  return `/projects?${params.toString()}`;
 }
 
 export function useMemberProjects(
   userId: string,
-  options: { enabled?: boolean; search?: string } = {},
+  options: {
+    enabled?: boolean;
+    search?: string;
+    ext?: ListExtParams;
+    archived?: ProjectArchivedFilter;
+  } = {},
 ) {
   const query = options.search?.trim() || undefined;
+  const ext = options.ext;
+  const archived = options.archived;
+  const extKey = ext && hasListExtParams(ext) ? JSON.stringify(ext) : undefined;
   return useQuery({
-    queryKey: userRelationsKeys.projects(userId, query),
-    queryFn: () => fetchAllPages<ProjectListItem>(memberProjectsUrl(userId, query)),
+    queryKey: [
+      ...userRelationsKeys.projects(userId, query),
+      ...(archived ? [{ archived }] : []),
+      ...(extKey ? [{ ext: extKey }] : []),
+    ],
+    queryFn: () => fetchAllPages<ProjectListItem>(memberProjectsUrl(userId, query, ext, archived)),
     enabled: options.enabled ?? true,
     placeholderData: keepPreviousData,
   });

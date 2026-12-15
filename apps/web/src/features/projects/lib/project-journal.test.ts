@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { ProjectListItem } from '@nodus/contracts';
 
 import {
+  buildProjectJournalFilters,
+  hasFilterTreeField,
   matchesProjectFilters,
   primaryProjectRole,
   projectJournalParams,
@@ -112,6 +114,37 @@ describe('projectJournalParams / projectJournalUrl', () => {
     expect(projectJournalUrl({ scope: 'mine' }, 'abc', 100)).toBe(
       '/projects?scope=mine&limit=100&cursor=abc',
     );
+  });
+
+  it('filterTree и viewId пробрасываются в параметры запроса и проверяются hasFilterTreeField (#1319)', () => {
+    const tree = {
+      kind: 'group' as const,
+      logic: 'and' as const,
+      items: [
+        { kind: 'rule' as const, field: 'name', op: 'contains' as const, value: 'Корпус' },
+        {
+          kind: 'group' as const,
+          logic: 'or' as const,
+          items: [{ kind: 'rule' as const, field: 'archived', op: 'eq' as const, value: true }],
+        },
+      ],
+    };
+    const built = buildProjectJournalFilters({
+      scope: 'all',
+      search: '',
+      state: {},
+      archived: 'all',
+      serverSort: null,
+      actionRequiredActive: false,
+      filterTree: tree,
+      viewId: '00000000-0000-4000-8000-000000000099',
+    });
+    const params = projectJournalParams(built);
+    expect(params.filterTree).toBe(JSON.stringify(tree));
+    expect(params.viewId).toBe('00000000-0000-4000-8000-000000000099');
+    expect(params.archived).toBe('all');
+    expect(hasFilterTreeField(tree, 'archived')).toBe(true);
+    expect(hasFilterTreeField(tree, 'manager')).toBe(false);
   });
 });
 

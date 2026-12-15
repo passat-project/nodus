@@ -51,12 +51,12 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
   const {
     today,
     toolbar,
+    filterDefs,
     visiblePresets,
     schedule,
     setView,
     canManageAny,
     canBookAny,
-    showDriverPreset,
     canReviewRequests,
     requestsUnread,
     filtered,
@@ -146,13 +146,11 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
     <div className="relative flex h-full min-h-0 flex-col" data-calendar-resources-page>
       <ResourcesToolbar
         toolbar={toolbar}
+        defs={filterDefs}
         builtinPresets={visiblePresets}
-        types={types}
-        resources={resources}
         scale={view.scale}
         canManageAny={canManageAny}
         canBookAny={canBookAny}
-        showDriverPreset={showDriverPreset}
         canReviewRequests={canReviewRequests}
         requestsUnread={requestsUnread}
         onOpenRequests={() => setRequestsOpen(true)}

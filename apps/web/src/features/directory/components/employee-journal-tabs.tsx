@@ -1,7 +1,12 @@
 import { useMemo, useRef } from 'react';
 import { Plus } from 'lucide-react';
-import type { ProjectListItem, TaskListItem } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import type {
+  FilterGroup,
+  ProjectArchivedFilter,
+  ProjectListItem,
+  TaskListItem,
+} from '@nodus/contracts';
+import { effectiveFilterTree, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
@@ -18,8 +23,10 @@ import type { ActiveListFilter } from '../../../shared/views/list-filters.js';
 import type { ListExtParams } from '../../../shared/views/list-ext/list-ext-query.js';
 import { CLOSED_SLICE_FIELD_ID } from '../../../shared/views/filter-tree-codec.js';
 import { useFilterWorkspace } from '../../../shared/views/use-filter-workspace.js';
-import { useFilteredList, useListToolbar } from '../../../shared/views/use-list-toolbar.js';
+import { useFilteredList } from '../../../shared/views/use-list-toolbar.js';
 import {
+  PROJECT_DEFAULT_VISIBLE_FIELDS,
+  PROJECT_EXCLUDE_FROM_SERVER_TREE,
   projectBuiltinPresets,
   projectSearchText,
   useProjectFilterDefs,
@@ -157,23 +164,68 @@ export function EmployeeTasksTab({
   );
 }
 
+/** Проверяет, содержит ли дерево фильтрации правило по полю `archived` (#1319). */
+function hasArchivedRule(tree: FilterGroup | null | undefined): boolean {
+  if (!tree) return false;
+  return tree.items.some((item) =>
+    item.kind === 'rule' ? item.field === 'archived' : hasArchivedRule(item),
+  );
+}
+
 export function EmployeeProjectsTab({ userId }: { userId: string }) {
   const isMobile = useIsMobile();
   const openCard = useOpenCard();
-  const toolbar = useListToolbar('directory.projects', projectBuiltinPresets);
+  const defs = useProjectFilterDefs();
+  const toolbar = useFilterWorkspace({
+    viewKey: 'directory.projects',
+    entity: 'project',
+    defs,
+    builtinPresets: projectBuiltinPresets,
+    defaultVisibleFields: PROJECT_DEFAULT_VISIBLE_FIELDS,
+    excludeFromServerTree: PROJECT_EXCLUDE_FROM_SERVER_TREE,
+  });
   const search = useDebouncedValue(toolbar.query.trim(), 250);
+  const extParams = useMemo<ListExtParams>(
+    () => ({
+      filter: [],
+      sort: [],
+      totals: [],
+      filterTree: toolbar.serverFilter.filterTree,
+      viewId: toolbar.serverFilter.viewId,
+    }),
+    [toolbar.serverFilter],
+  );
+  const rawArchived = toolbar.filters.archived;
+  const explicitArchived: ProjectArchivedFilter | undefined =
+    rawArchived === 'exclude' || rawArchived === 'only' || rawArchived === 'all'
+      ? rawArchived
+      : undefined;
+  const activeSavedView = toolbar.serverFilter.viewId
+    ? toolbar.views.find((v) => v.id === toolbar.serverFilter.viewId)
+    : undefined;
+  const archived: ProjectArchivedFilter | undefined =
+    explicitArchived ??
+    (hasArchivedRule(toolbar.serverFilter.fullTree) ||
+    (activeSavedView && hasArchivedRule(effectiveFilterTree(activeSavedView)))
+      ? 'all'
+      : undefined);
   const { data, isLoading, isError } = useMemberProjects(userId, {
     enabled: projectsAvailable(),
     search,
+    ext: extParams,
+    ...(archived ? { archived } : {}),
   });
   const projects = data?.items ?? [];
   // Реестр колонок — хук: атрибуты портала (#632) приходят с сервера.
   const fields = useProjectTableFields();
-  const defs = useProjectFilterDefs();
+  const clientDefs = useMemo(
+    () => defs.filter((d) => PROJECT_EXCLUDE_FROM_SERVER_TREE.has(d.id)),
+    [defs],
+  );
   const filter = useMemo<ActiveListFilter<ProjectListItem>>(
-    // Запрос уже применил сервер: на клиенте — только атрибуты фильтра.
-    () => ({ defs, state: toolbar.filters, query: '', searchText: projectSearchText }),
-    [defs, toolbar.filters],
+    // Основные и кастомные условия применяет сервер через `filterTree`/`viewId` (#1319).
+    () => ({ defs: clientDefs, state: toolbar.filters, query: '', searchText: projectSearchText }),
+    [clientDefs, toolbar.filters],
   );
   const rows = useFilteredList(projects, filter);
 
@@ -185,6 +237,7 @@ export function EmployeeProjectsTab({ userId }: { userId: string }) {
         <ListToolbar
           className="min-w-0 flex-1 px-0"
           toolbar={toolbar}
+          workspace={toolbar}
           defs={defs}
           builtinPresets={projectBuiltinPresets}
           right={

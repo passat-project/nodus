@@ -50,6 +50,34 @@ vi.mock('../../../shared/calendar/calendar-api.js', () => ({
   useDecideResourceBooking: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
+vi.mock('../../../shared/calendar/calendar-queries.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../../shared/calendar/calendar-queries.js')>();
+  return {
+    ...actual,
+    useResourceTypes: (...args: unknown[]) => mockUseTypes(...args),
+    useResources: (...args: unknown[]) => mockUseResources(...args),
+    useResourceBookings: (...args: unknown[]) => mockUseBookings(...args),
+  };
+});
+
+vi.mock('../../../shared/api/users-list.js', () => ({
+  useActiveUsersList: () => ({ data: { items: [] } }),
+}));
+
+vi.mock('../../../shared/custom-fields/filter-defs.js', () => ({
+  useCustomFieldFilterDefs: () => [],
+}));
+
+vi.mock('../../../shared/views/list-ext/saved-views-api.js', () => ({
+  useFilterWorkspaceQuery: () => ({ data: undefined, isPending: false }),
+  useCreateSavedView: () => ({ mutateAsync: vi.fn() }),
+  useUpdateSavedView: () => ({ mutateAsync: vi.fn() }),
+  useDeleteSavedView: () => ({ mutateAsync: vi.fn() }),
+  useUpsertFilterPrefs: () => ({ mutate: vi.fn() }),
+  useApplyCompanyFilterDefaults: () => ({ mutateAsync: vi.fn() }),
+}));
+
 vi.mock('../../../shared/access/module-access-matrix.js', () => ({
   ModuleAccessMatrix: ({ module }: { module: string }) => (
     <div data-testid="access-matrix">{module}</div>
@@ -222,7 +250,7 @@ describe('CalendarPage (Календарь → Ресурсы)', () => {
     fireEvent.click(screen.getByRole('button', { name: t.today }));
 
     // Переключение масштаба через Select.
-    fireEvent.click(screen.getByRole('combobox'));
+    fireEvent.click(screen.getByRole('combobox', { name: t.scaleLabel }));
     fireEvent.click(await screen.findByText(t.scales.list));
     expect(mockNavigate).toHaveBeenCalled();
 

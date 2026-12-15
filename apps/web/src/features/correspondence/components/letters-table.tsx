@@ -1,46 +1,25 @@
 import { FilePlus2 } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { LetterBox, LetterListItem, ViewSort } from '@nodus/contracts';
+import type { LetterBox, LetterListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
-import { letterRows, useLettersInfinite } from '../../../shared/api/letters-list.js';
-import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { MobileFab } from '../../../shared/ui/mobile-fab.js';
-import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
 import { makeCardRowMenuItems } from '../../../shared/views/card-row-menu.js';
 import { DataTable } from '../../../shared/views/data-table.js';
-import { useLetterTableFields } from '../../../shared/views/letter-table-fields.js';
-import type { ActiveListFilter } from '../../../shared/views/list-filters.js';
-import { ListToolbar } from '../../../shared/views/list-toolbar.js';
-import { useFilteredList, useListToolbar } from '../../../shared/views/use-list-toolbar.js';
-import { ViewSettings } from '../../../shared/views/view-settings.js';
-import { letterRowValue } from '../../../shared/views/list-ext/list-field-values.js';
-import type { ListExtParams } from '../../../shared/views/list-ext/list-ext-query.js';
-import { splitAttributeFilter } from '../../../shared/views/list-ext/list-ext-predicates.js';
-import {
-  groupFieldOptions,
-  numericFieldOptions,
-} from '../../../shared/views/list-ext/list-field-options.js';
 import { FilterPanelExtSections } from '../../../shared/views/filter-panel-ext.js';
-import { useListExt } from '../../../shared/views/list-ext/use-list-ext.js';
+import { letterRowValue } from '../../../shared/views/list-ext/list-field-values.js';
 import { useListExportAction } from '../../../shared/views/list-ext/use-list-export-action.js';
-import { useGroupKeyLabeler } from '../../../shared/views/list-ext/use-list-lookups.js';
-import { useLetterTypes, usePrefetchLetter } from '../api/letters-queries.js';
-import { useLetterJournalFilterDefs } from '../lib/letter-journal-filters.js';
-import {
-  buildLetterGroupNames,
-  columnIdOfServerField,
-  extractServerLetterFilters,
-  letterJournalPresets,
-  letterListFieldOfColumn,
-  visibleLetterColumnsOf,
-} from '../lib/letter-journal-query.js';
-import { LettersEmpty, LettersLoadError } from './letters-empty.js';
+import { ListToolbar } from '../../../shared/views/list-toolbar.js';
+import { ViewSettings } from '../../../shared/views/view-settings.js';
+import { usePrefetchLetter } from '../api/letters-queries.js';
+import { letterListFieldOfColumn, visibleLetterColumnsOf } from '../lib/letter-journal-query.js';
+import { useLettersJournalState } from '../lib/use-letters-journal-state.js';
 import { LettersCounterToggles } from './letters-counter-toggles.js';
+import { LettersEmpty, LettersLoadError } from './letters-empty.js';
 import { LETTER_JOURNAL_COPY, LettersHeader } from './letters-header.js';
 import { ManualLetterDialog } from './manual-letter-dialog.js';
 import { MobileLetterCardList } from './mobile-letter-card-list.js';
@@ -49,11 +28,9 @@ import { OutgoingLetterDialog } from './outgoing/outgoing-letter-dialog.js';
 const letterKey = (letter: LetterListItem) => letter.id;
 
 /**
- * Журнал писем вкладки (#55, #435, #464, #465): «Новые», «Входящие» и
- * «Исходящие». Все пресеты (включая «Закрытые без регистрации» в панели
- * фильтров вкладки «Новые»), фильтры, сортировка («мои сверху», № по моменту
- * регистрации), группировка, итоги и CSV работают на сервере; выпадающего
- * списка видов над журналом нет (13.11).
+ * Журнал писем вкладки (#55, #435, #464, #465, #1319): «Новые», «Входящие» и
+ * «Исходящие». Единое рабочее пространство фильтров (`useFilterWorkspace`),
+ * серверные сортировка, группировка, итоги и выгрузка CSV.
  */
 export function LettersTable({
   box,
@@ -68,87 +45,32 @@ export function LettersTable({
 }) {
   const isMobile = useIsMobile();
   const copy = LETTER_JOURNAL_COPY[box];
-  const viewKey = `letters.${box}`;
-  const builtinPresets = useMemo(() => letterJournalPresets(box), [box]);
-  const toolbar = useListToolbar(viewKey, builtinPresets);
-  const ext = useListExt();
-  const search = useDebouncedValue(toolbar.query.trim(), 250);
-  const { data: definitions } = useCustomFieldDefinitions('letter');
-  const definitionList = useMemo(() => definitions ?? [], [definitions]);
-  const { data: letterTypes } = useLetterTypes();
-  const typeGlyphs = useMemo(
-    () => new Map((letterTypes ?? []).map((t) => [t.id, { icon: t.icon, name: t.name }] as const)),
-    [letterTypes],
-  );
-  const showClosedReason = box === 'new' && toolbar.filters.preset === 'closed_unregistered';
-  const fields = useLetterTableFields({
-    box,
-    typeGlyphs,
-    showClosedReason,
-  });
+  const {
+    viewKey,
+    builtinPresets,
+    ext,
+    definitions,
+    defs,
+    toolbar,
+    fields,
+    serverFilters,
+    activeQuery,
+    rows,
+    labeler,
+    groupFields,
+    numericFields,
+    serverSort,
+    failed,
+    pristine,
+    canCreateOutgoing,
+    countLabel,
+  } = useLettersJournalState(box, isMobile);
 
-  const split = useMemo(
-    () => splitAttributeFilter(toolbar.filters, definitionList),
-    [toolbar.filters, definitionList],
-  );
-  const { server: journalFilters, serverFieldIds } = useMemo(
-    () => extractServerLetterFilters(toolbar.filters),
-    [toolbar.filters],
-  );
-  const serverFilters = useMemo(
-    () => ({ ...journalFilters, ...(search ? { search } : {}) }),
-    [journalFilters, search],
-  );
-  const extParams = useMemo<ListExtParams>(
-    () => ({ ...ext.params, filter: split.predicates }),
-    [ext.params, split.predicates],
-  );
-
-  const activeQuery = useLettersInfinite(box, serverFilters, { ext: extParams });
-  const serverRows = useMemo(() => letterRows(activeQuery.data), [activeQuery.data]);
-  const defs = useLetterJournalFilterDefs(box, serverRows);
-  const clientDefs = useMemo(
-    () => defs.filter((def) => !split.serverFieldIds.has(def.id) && !serverFieldIds.has(def.id)),
-    [defs, split.serverFieldIds, serverFieldIds],
-  );
-  const filter = useMemo<ActiveListFilter<LetterListItem>>(
-    () => ({ defs: clientDefs, state: toolbar.filters, query: '' }),
-    [clientDefs, toolbar.filters],
-  );
-  const rows = useFilteredList(serverRows, filter);
-
-  const groupRowNames = useMemo(
-    () => buildLetterGroupNames(serverRows, letterTypes),
-    [serverRows, letterTypes],
-  );
-  const labeler = useGroupKeyLabeler('letter', definitions, { rowNames: groupRowNames });
   const openCard = useOpenCard();
   const prefetch = usePrefetchLetter();
   const [manualOpen, setManualOpen] = useState(false);
   const [outgoingOpen, setOutgoingOpen] = useState(false);
   const exportCsv = useListExportAction();
-  const groupFields = useMemo(() => groupFieldOptions('letter', definitionList), [definitionList]);
-  const numericFields = useMemo(
-    () => numericFieldOptions('letter', definitionList),
-    [definitionList],
-  );
-
-  const serverSort: ViewSort | null = ext.sort[0]
-    ? { field: columnIdOfServerField(ext.sort[0].field), dir: ext.sort[0].dir }
-    : null;
-  const hasActiveServerFilter =
-    Boolean(search) || Object.keys(journalFilters).length > 0 || split.predicates.length > 0;
-  const failed = activeQuery.isError && !activeQuery.data;
-  const pristine = activeQuery.isSuccess && rows.length === 0 && !hasActiveServerFilter;
-
-  const canCreateOutgoing = useMemo(
-    () =>
-      (letterTypes ?? []).some((item) => item.direction === 'outgoing' && item.viewer.canCreate),
-    [letterTypes],
-  );
-  const countLabel = activeQuery.isSuccess
-    ? `${rows.length}${activeQuery.hasNextPage ? '+' : ''}`
-    : undefined;
 
   const handleHoverLetter = useCallback(
     (letter: LetterListItem) => prefetch(letter.id),
@@ -170,6 +92,7 @@ export function LettersTable({
         <ListToolbar
           className={isMobile ? 'min-w-0 flex-1' : 'min-w-0 flex-1 px-0'}
           toolbar={toolbar}
+          workspace={toolbar}
           defs={defs}
           builtinPresets={builtinPresets}
           searchPlaceholder={ui.letters.list.searchPlaceholder}
@@ -177,30 +100,31 @@ export function LettersTable({
           mobileCount={countLabel}
           mobileControlsTarget={mobileOverlayHost}
           mobileShowControls={isActiveTab}
-          ext={
+          hasActiveExt={!isMobile && (Boolean(ext.group) || ext.totals.length > 0)}
+          advancedExtSections={
+            !isMobile ? (
+              <FilterPanelExtSections
+                state={ext}
+                groupFields={groupFields}
+                numericFields={numericFields}
+              />
+            ) : undefined
+          }
+          onExportCsv={
             !isMobile
-              ? {
-                  sections: (
-                    <FilterPanelExtSections
-                      state={ext}
-                      groupFields={groupFields}
-                      numericFields={numericFields}
-                    />
-                  ),
-                  onExportCsv: () =>
-                    void exportCsv({
-                      entity: 'letter',
-                      scope: { kind: 'journal' },
-                      filter: split.predicates,
-                      sort: ext.sort,
-                      columns: visibleLetterColumnsOf(fields),
-                      letterJournal: { box, ...serverFilters },
-                    }),
-                  removedFieldIds: [...split.removedFieldIds],
-                  onReset: () => {
-                    ext.reset();
-                  },
-                }
+              ? () =>
+                  void exportCsv({
+                    entity: 'letter',
+                    scope: { kind: 'journal', viewKey },
+                    filter: [],
+                    ...(toolbar.serverFilter.filterTree
+                      ? { filterTree: toolbar.serverFilter.filterTree }
+                      : {}),
+                    ...(toolbar.serverFilter.viewId ? { viewId: toolbar.serverFilter.viewId } : {}),
+                    sort: ext.sort,
+                    columns: visibleLetterColumnsOf(fields),
+                    letterJournal: { box, ...serverFilters },
+                  })
               : undefined
           }
           left={

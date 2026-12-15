@@ -11,10 +11,14 @@ import { useDepartmentsList } from '../../../shared/api/departments-list.js';
 import { useUsersList } from '../../../shared/api/users-list.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { applyListFilters, type FilterState } from '../../../shared/views/list-filters.js';
-import { useListToolbar } from '../../../shared/views/use-list-toolbar.js';
+import { useFilterWorkspace } from '../../../shared/views/use-filter-workspace.js';
 import { useAbsenceScope, useAbsencesWindow } from '../api/absences-api.js';
 import {
+  ABSENCE_DEFAULT_VISIBLE_FIELDS,
+  ABSENCE_EXCLUDE_FROM_SERVER_TREE,
+  ABSENCE_FIELD_KEY_MAP,
   ABSENCE_FILTER_PRESETS,
+  ABSENCE_REVERSE_KEY_MAP,
   absenceFilterDefs,
   absenceSubjectSearchText,
   narrowAbsences,
@@ -40,7 +44,24 @@ export function useAbsenceBoard(view: AbsenceViewState, timeline: Timeline, toda
   const usersQuery = useUsersList();
   const allUsers = usersQuery.data?.items ?? NO_USERS;
   const departments = useDepartmentsList();
-  const windowQuery = useAbsencesWindow(timeline.from, timeline.to);
+  const filterDefs = useMemo(
+    () => absenceFilterDefs(allUsers, departments),
+    [allUsers, departments],
+  );
+  const toolbar = useFilterWorkspace({
+    viewKey: 'absences.timeline',
+    entity: 'absence',
+    defs: filterDefs,
+    builtinPresets: ABSENCE_FILTER_PRESETS,
+    defaultVisibleFields: ABSENCE_DEFAULT_VISIBLE_FIELDS,
+    excludeFromServerTree: ABSENCE_EXCLUDE_FROM_SERVER_TREE,
+    fieldKeyMap: ABSENCE_FIELD_KEY_MAP,
+    reverseKeyMap: ABSENCE_REVERSE_KEY_MAP,
+  });
+  const windowQuery = useAbsencesWindow(timeline.from, timeline.to, {
+    filterTree: toolbar.serverFilter.filterTree,
+    viewId: toolbar.serverFilter.viewId,
+  });
   const absences = windowQuery.data?.items ?? NO_ABSENCES;
   // Счётчик дней отпуска считается за год, даже когда открыт месяц;
   // в масштабе «Год» это тот же запрос, что у графика (общий кэш).
@@ -48,7 +69,6 @@ export function useAbsenceBoard(view: AbsenceViewState, timeline: Timeline, toda
   const yearQuery = useAbsencesWindow(year.from, year.to, { enabled: view.plan });
   const yearAbsences = yearQuery.data?.items;
   const scopeQuery = useAbsenceScope();
-  const toolbar = useListToolbar('directory.absences', ABSENCE_FILTER_PRESETS);
 
   const visibleUsers = useMemo(() => {
     const withAbsences = new Set(absences.map((item) => item.userId));
@@ -67,7 +87,7 @@ export function useAbsenceBoard(view: AbsenceViewState, timeline: Timeline, toda
     [me?.id, scopeQuery.data],
   );
 
-  const filterDefs = useMemo(
+  const effectiveFilterDefs = useMemo(
     () => absenceFilterDefs(visibleUsers, departments),
     [visibleUsers, departments],
   );
@@ -82,9 +102,16 @@ export function useAbsenceBoard(view: AbsenceViewState, timeline: Timeline, toda
     // Сужаем записи до фильтрации строк, чтобы «Есть отсутствия» и связка причина+статус
     // никогда не показывали сотрудников с пустыми строками.
     const drawn = narrowAbsences(absences, effectiveFilters, view.plan);
+    const baseSubjects = buildSubjects(visibleUsers, drawn);
+    const serverOnlyActive =
+      (toolbar.hasComplexTree || Boolean(toolbar.activeViewId)) &&
+      Object.keys(effectiveFilters).length === 0;
+    const subjects = serverOnlyActive
+      ? baseSubjects.filter((s) => s.absences.length > 0)
+      : baseSubjects;
     const matched = applyListFilters(
-      buildSubjects(visibleUsers, drawn),
-      filterDefs,
+      subjects,
+      effectiveFilterDefs,
       effectiveFilters,
       toolbar.query,
       absenceSubjectSearchText,
@@ -99,9 +126,11 @@ export function useAbsenceBoard(view: AbsenceViewState, timeline: Timeline, toda
   }, [
     visibleUsers,
     absences,
-    filterDefs,
+    effectiveFilterDefs,
     effectiveFilters,
     toolbar.query,
+    toolbar.hasComplexTree,
+    toolbar.activeViewId,
     view.plan,
     departments,
     timeline,
@@ -136,7 +165,7 @@ export function useAbsenceBoard(view: AbsenceViewState, timeline: Timeline, toda
     departments,
     scope,
     toolbar,
-    filterDefs,
+    filterDefs: effectiveFilterDefs,
     groups,
     shownTypes,
     vacationByUser,

@@ -73,6 +73,7 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 vi.mock('../api/directory-api.js', () => ({
   useUsersList: () => ({ data: { items: state.users }, isLoading: false }),
+  useFilteredUsersList: () => ({ data: { items: state.users }, isLoading: false }),
   useDepartmentTree: () => state.tree,
 }));
 vi.mock('../api/department-actions-api.js', () => ({
@@ -91,7 +92,20 @@ vi.mock('../../../shared/views/use-list-toolbar.js', () => ({
   useListToolbar: () => ({ filters: [], query: '' }),
   useFilteredList: (items: unknown[]) => items,
 }));
+vi.mock('../../../shared/views/use-filter-workspace.js', () => ({
+  useFilterWorkspace: () => ({
+    filters: {},
+    query: '',
+    serverFilter: {
+      filterTree: null,
+      fullTree: null,
+      closedSliceDays: null,
+      exceedsUrlLimit: false,
+    },
+  }),
+}));
 vi.mock('../../../shared/views/employee-filter-fields.js', () => ({
+  EMPLOYEE_DEFAULT_VISIBLE_FIELDS: [],
   useEmployeeFilterDefs: () => [],
   employeeSearchText: () => '',
 }));

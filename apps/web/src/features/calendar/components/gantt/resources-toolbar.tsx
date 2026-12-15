@@ -1,6 +1,5 @@
 import { CalendarDays, ClipboardCheck, Plus } from 'lucide-react';
-import { useMemo } from 'react';
-import { ui, type Resource, type ResourceType, type UnreadBuckets } from '@nodus/contracts';
+import { ui, type UnreadBuckets } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
   Select,
@@ -11,10 +10,11 @@ import {
 } from '@nodus/ui/components/select';
 
 import { PriorityCountBadge, hasAnyUnread } from '../../../../shared/chat/priority-count-badge.js';
+import type { FilterFieldDef } from '../../../../shared/views/list-filters.js';
 import { ListToolbar } from '../../../../shared/views/list-toolbar.js';
-import type { FilterPreset, ListToolbarState } from '../../../../shared/views/use-list-toolbar.js';
+import type { FilterWorkspaceState } from '../../../../shared/views/use-filter-workspace.js';
+import type { FilterPreset } from '../../../../shared/views/use-list-toolbar.js';
 import type { ResourceViewScale } from '../../lib/calendar-view-state.js';
-import { resourceFilters } from '../../lib/resource-filters.js';
 
 const SCALES: readonly ResourceViewScale[] = ['day', 'week', 'month', 'year', 'list'];
 
@@ -26,13 +26,11 @@ const SCALES: readonly ResourceViewScale[] = ['day', 'week', 'month', 'year', 'l
  */
 export function ResourcesToolbar({
   toolbar,
+  defs,
   builtinPresets,
-  types,
-  resources,
   scale,
   canManageAny,
   canBookAny,
-  showDriverPreset,
   canReviewRequests = false,
   requestsUnread,
   onToday,
@@ -41,14 +39,12 @@ export function ResourcesToolbar({
   onCreateBooking,
   onOpenRequests,
 }: {
-  toolbar: ListToolbarState;
+  toolbar: FilterWorkspaceState;
+  defs: FilterFieldDef<unknown>[];
   builtinPresets: FilterPreset[];
-  types: readonly ResourceType[];
-  resources: readonly Resource[];
   scale: ResourceViewScale;
   canManageAny: boolean;
   canBookAny: boolean;
-  showDriverPreset: boolean;
   canReviewRequests?: boolean;
   requestsUnread?: UnreadBuckets;
   onToday: () => void;
@@ -58,10 +54,6 @@ export function ResourcesToolbar({
   onOpenRequests?: () => void;
 }) {
   const t = ui.calendar.resources;
-  const defs = useMemo(
-    () => resourceFilters({ types, resources, showDriverPreset }),
-    [types, resources, showDriverPreset],
-  );
 
   const bookBtn = canBookAny ? (
     <Button
@@ -144,6 +136,7 @@ export function ResourcesToolbar({
         <ListToolbar
           className="min-w-0 flex-1 px-0"
           toolbar={toolbar}
+          workspace={toolbar}
           defs={defs}
           builtinPresets={builtinPresets}
           searchPlaceholder={t.searchPlaceholder}

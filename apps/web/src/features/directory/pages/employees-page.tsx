@@ -13,12 +13,14 @@ import { MobileFab } from '../../../shared/ui/mobile-fab.js';
 import { DataTable } from '../../../shared/views/data-table.js';
 import { makeCardRowMenuItems } from '../../../shared/views/card-row-menu.js';
 import {
+  EMPLOYEE_DEFAULT_VISIBLE_FIELDS,
   employeeSearchText,
   useEmployeeFilterDefs,
 } from '../../../shared/views/employee-filter-fields.js';
 import type { ActiveListFilter } from '../../../shared/views/list-filters.js';
-import { useFilteredList, useListToolbar } from '../../../shared/views/use-list-toolbar.js';
-import { useDepartmentTree, useUsersList } from '../api/directory-api.js';
+import { useFilterWorkspace } from '../../../shared/views/use-filter-workspace.js';
+import { useFilteredList } from '../../../shared/views/use-list-toolbar.js';
+import { useDepartmentTree, useFilteredUsersList, useUsersList } from '../api/directory-api.js';
 import { useReorderDepartments } from '../api/department-actions-api.js';
 import { flattenDepartments } from '../../../shared/api/departments-list.js';
 import { DepartmentActionDialogs } from '../components/department-action-dialogs.js';
@@ -88,23 +90,40 @@ export function EmployeesPage() {
   // Старые адреса нормализуются заменой URL (хук `useCanonicalEmployeesView`).
   useCanonicalEmployeesView(rawView);
 
-  const toolbar = useListToolbar('directory.employees');
   const filterDefs = useEmployeeFilterDefs();
+  const toolbar = useFilterWorkspace({
+    viewKey: 'directory.employees',
+    entity: 'employee',
+    defs: filterDefs,
+    defaultVisibleFields: EMPLOYEE_DEFAULT_VISIBLE_FIELDS,
+  });
+  const serverFilterActive = Boolean(
+    toolbar.serverFilter.filterTree || toolbar.serverFilter.viewId,
+  );
+  const filteredUsersQuery = useFilteredUsersList(
+    { filterTree: toolbar.serverFilter.filterTree, viewId: toolbar.serverFilter.viewId },
+    { enabled: tab === 'list' && serverFilterActive },
+  );
   const items = useMemo(() => data?.items ?? [], [data]);
+  const listItems = useMemo(
+    () => (serverFilterActive ? (filteredUsersQuery.data?.items ?? []) : items),
+    [filteredUsersQuery.data, items, serverFilterActive],
+  );
   // Счётчик шапки — штат, а не длина выдачи (#723): уволенные остаются в
   // журнале (их карточки открываются из упоминаний и истории), но не в числе.
   const staffCount = useMemo(() => activeStaffCount(items), [items]);
   const meItem = useMemo(() => items.find((user) => user.id === me?.id), [items, me]);
   const filter = useMemo<ActiveListFilter<UserListItem>>(
+    // Основные и кастомные условия применяет сервер через `filterTree`/`viewId` (#1319).
     () => ({
-      defs: filterDefs,
+      defs: [],
       state: toolbar.filters,
       query: toolbar.query,
       searchText: employeeSearchText,
     }),
-    [filterDefs, toolbar.filters, toolbar.query],
+    [toolbar.filters, toolbar.query],
   );
-  const rows = useFilteredList(items, filter);
+  const rows = useFilteredList(listItems, filter);
   const byId = useMemo(() => new Map(items.map((user) => [user.id, user] as const)), [items]);
   const defs = useMemo(() => employeeListFields(byId), [byId]);
 
@@ -225,7 +244,7 @@ export function EmployeesPage() {
           isMobile ? (
             <MobileEmployeeCardList
               users={rows}
-              isLoading={isLoading}
+              isLoading={isLoading || (serverFilterActive && filteredUsersQuery.isLoading)}
               onOpenEmployee={(user) => openCard({ kind: 'employee', id: user.id })}
             />
           ) : (
@@ -236,7 +255,7 @@ export function EmployeesPage() {
               defs={defs}
               rows={rows}
               rowKey={(user) => user.id}
-              isLoading={isLoading}
+              isLoading={isLoading || (serverFilterActive && filteredUsersQuery.isLoading)}
               onOpenRow={openEmployee}
               rowMenu={(user) =>
                 makeCardRowMenuItems({ kind: 'employee', id: user.id }, openCard, {

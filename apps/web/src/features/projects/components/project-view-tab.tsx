@@ -9,6 +9,11 @@ import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { useNodeKinds } from '../../../shared/api/node-kinds.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
 import { CardTabToolbar } from '../../../shared/ui/entity-card/card-tab-toolbar.js';
+import {
+  filterStateToFilterTree,
+  filterTreeToFilterState,
+  isComplexFilterTree,
+} from '../../../shared/views/filter-tree-codec.js';
 import { FilterPanelExtSections } from '../../../shared/views/filter-panel-ext.js';
 import { useFolderTableFields } from '../../../shared/views/folder-table-fields.js';
 import type { FilterFieldDef } from '../../../shared/views/list-filters.js';
@@ -132,11 +137,14 @@ export function ProjectViewTab({
   );
   const savedSettingsKey = JSON.stringify([
     saved.filter,
+    saved.filterTree ?? null,
     saved.sort,
     saved.group,
     saved.totals,
     saved.columns.map((column) => column.field),
   ]);
+  const hasTree = Boolean(view.filterTree && view.filter.length === 0);
+  const complexTree = hasTree && isComplexFilterTree(view.filterTree);
   const ancestorKey = ancestorKindIds ? [...ancestorKindIds].join(',') : '';
   const applyKey = `${view.id}|${savedSettingsKey}|${definitionList.map((d) => d.id).join(',')}|${(folderIndicators ?? []).map((i) => i.id).join(',')}|${ancestorKey}`;
   const fields = useFieldsOf(
@@ -145,11 +153,15 @@ export function ProjectViewTab({
   const fieldsRef = useRef(fields);
   fieldsRef.current = fields;
   useEffect(() => {
-    toolbar.setFilters(
-      predicatesToFilterState(viewFilterRef.current.panel, {
-        includeKind: view.entity === 'folder',
-      }),
-    );
+    if (hasTree) {
+      toolbar.setFilters(complexTree ? {} : filterTreeToFilterState(view.filterTree));
+    } else {
+      toolbar.setFilters(
+        predicatesToFilterState(viewFilterRef.current.panel, {
+          includeKind: view.entity === 'folder',
+        }),
+      );
+    }
     ext.applyViewExt(savedRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- применение вида
   }, [applyKey]);
@@ -210,24 +222,48 @@ export function ProjectViewTab({
       ancestorKindIds,
     ],
   );
+  const panelTree = useMemo(
+    () =>
+      hasTree ? filterStateToFilterTree(toolbar.filters, defs as FilterFieldDef<never>[]) : null,
+    [hasTree, toolbar.filters, defs],
+  );
   const filterPredicates = persistedFilter;
-  const dirty =
-    settingsKeyOf(persistedFilter, ext.sort, ext.group, ext.totals) !==
-    settingsKeyOf(saved.filter, saved.sort, saved.group, saved.totals);
+  const dirty = hasTree
+    ? JSON.stringify([
+        complexTree ? (view.filterTree ?? null) : (panelTree ?? null),
+        ext.sort,
+        ext.group ?? null,
+        ext.totals,
+      ]) !==
+      JSON.stringify([saved.filterTree ?? null, saved.sort, saved.group ?? null, saved.totals])
+    : settingsKeyOf(persistedFilter, ext.sort, ext.group, ext.totals) !==
+      settingsKeyOf(saved.filter, saved.sort, saved.group, saved.totals);
   const resetChanges = () => {
-    toolbar.setFilters(
-      predicatesToFilterState(viewFilter.panel, { includeKind: view.entity === 'folder' }),
-    );
+    if (hasTree) {
+      toolbar.setFilters(complexTree ? {} : filterTreeToFilterState(view.filterTree));
+    } else {
+      toolbar.setFilters(
+        predicatesToFilterState(viewFilter.panel, { includeKind: view.entity === 'folder' }),
+      );
+    }
     ext.applyViewExt(saved);
   };
   const clientDefs = useMemo(
-    () => defs.filter((def) => !split.serverFieldIds.has(def.id)),
-    [defs, split.serverFieldIds],
+    () => (hasTree ? [] : defs.filter((def) => !split.serverFieldIds.has(def.id))),
+    [defs, hasTree, split.serverFieldIds],
   );
 
   const extParams = useMemo<ListExtParams>(
-    () => ({ ...ext.params, filter: filterPredicates }),
-    [ext.params, filterPredicates],
+    () =>
+      hasTree
+        ? {
+            ...ext.params,
+            filter: [],
+            ...(complexTree ? { viewId: view.id } : {}),
+            ...(panelTree ? { filterTree: panelTree } : {}),
+          }
+        : { ...ext.params, filter: filterPredicates },
+    [complexTree, ext.params, filterPredicates, hasTree, panelTree, view.id],
   );
 
   const groupFields = useMemo(
@@ -263,6 +299,7 @@ export function ProjectViewTab({
                   entity: view.entity,
                   scope: { kind: 'project', projectId },
                   level: view.level === 'project' ? 'project' : 'personal',
+                  ...(view.filterTree ? { filterTree: view.filterTree } : {}),
                   filter: view.filter,
                   sort: view.sort,
                   ...(view.group ? { group: view.group } : {}),
@@ -286,7 +323,9 @@ export function ProjectViewTab({
       {
         id: view.id,
         body: {
-          filter: persistedFilter,
+          ...(hasTree && !complexTree
+            ? { filter: [], filterTree: panelTree }
+            : { filter: persistedFilter }),
           sort: ext.sort,
           // null — снять группировку: пропуск ключа означал бы «не трогать»,
           // и снятая группировка молча возвращалась при повторном открытии.
@@ -334,7 +373,9 @@ export function ProjectViewTab({
               void exportCsv({
                 entity: view.entity,
                 scope: { kind: 'project', projectId },
-                filter: filterPredicates,
+                filter: hasTree ? [] : filterPredicates,
+                ...(hasTree && complexTree ? { viewId: view.id } : {}),
+                ...(hasTree && panelTree ? { filterTree: panelTree } : {}),
                 sort: ext.sort,
                 columns: visibleColumns,
               }),

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DEFAULT_RESOURCE_TYPE_ACCESS, ui, type ResourceType } from '@nodus/contracts';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -59,7 +60,25 @@ vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }));
 
+vi.mock('../../../../shared/views/list-ext/saved-views-api.js', () => ({
+  useFilterWorkspaceQuery: () => ({ data: undefined, isPending: false }),
+  useCreateSavedView: () => ({ mutateAsync: vi.fn() }),
+  useUpdateSavedView: () => ({ mutateAsync: vi.fn() }),
+  useDeleteSavedView: () => ({ mutateAsync: vi.fn() }),
+  useUpsertFilterPrefs: () => ({ mutate: vi.fn() }),
+  useApplyCompanyFilterDefaults: () => ({ mutateAsync: vi.fn() }),
+}));
+
 import { ResourceTypesTab } from './resource-types-tab.js';
+
+function renderTab() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <ResourceTypesTab />
+    </QueryClientProvider>,
+  );
+}
 
 /** Создаёт набор типов (живые + один архивный) на основе ResourcesMockStore. */
 function makeTypesFixture(): ResourceType[] {
@@ -100,7 +119,7 @@ describe('ResourceTypesTab (Автоматизация → Ресурсы)', () 
 
   it('показывает пустое состояние, когда типов ресурсов нет', () => {
     mockUseTypes.mockReturnValue({ data: [], isLoading: false, isError: false, refetch: vi.fn() });
-    render(<ResourceTypesTab />);
+    renderTab();
     expect(screen.getByText(t.emptyTypes)).toBeTruthy();
     expect(screen.getByText(t.emptyTypesHint)).toBeTruthy();
   });
@@ -115,7 +134,7 @@ describe('ResourceTypesTab (Автоматизация → Ресурсы)', () 
     });
     mockUpdate.mockResolvedValue(types[0]);
 
-    render(<ResourceTypesTab />);
+    renderTab();
     expect(screen.getByText('Переговорные')).toBeTruthy();
     expect(screen.getByText('Автомобили')).toBeTruthy();
 
@@ -151,7 +170,7 @@ describe('ResourceTypesTab (Автоматизация → Ресурсы)', () 
       refetch: vi.fn(),
     });
 
-    render(<ResourceTypesTab />);
+    renderTab();
     fireEvent.click(screen.getByText('Переговорные'));
 
     fireEvent.click(screen.getByRole('button', { name: t.tabs.form }));
@@ -182,7 +201,7 @@ describe('ResourceTypesTab (Автоматизация → Ресурсы)', () 
     mockArchive.mockResolvedValue(types[1]);
     mockRestore.mockResolvedValue(types.at(-1));
 
-    render(<ResourceTypesTab />);
+    renderTab();
 
     // У системного типа «Переговорные» в окне настроек нет кнопки «В архив».
     fireEvent.click(screen.getByText('Переговорные'));
@@ -214,7 +233,7 @@ describe('ResourceTypesTab (Автоматизация → Ресурсы)', () 
     });
     mockCreate.mockResolvedValue({ ...types[0]!, id: 'new-type-1', name: 'Склад' });
 
-    render(<ResourceTypesTab />);
+    renderTab();
     fireEvent.click(screen.getByRole('button', { name: ui.common.create }));
 
     const dialogInput = screen.getByPlaceholderText(t.fields.namePlaceholder);

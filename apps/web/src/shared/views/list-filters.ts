@@ -77,6 +77,8 @@ export interface FilterFieldDef<T> {
   refKind?: EntityRefFilterKind;
   /** Id связанного реестра (для `refKind === 'registry_row'`). */
   refRegistryId?: string;
+  /** Значение хранится в серверном `FilterGroup` как `boolean` (`true`/`false`), а в UI-селекте — `'true'`/`'false'`. */
+  booleanValue?: boolean;
   /** Варианты для select/person/toggle. */
   options?: FilterOption[];
   /** Плейсхолдер для text/select. */

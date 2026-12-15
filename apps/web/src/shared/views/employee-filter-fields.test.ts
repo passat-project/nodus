@@ -34,14 +34,18 @@ const person = (
 const items: UserListItem[] = [
   person('u-1', 'Иванов Иван', 'active', {
     managerId: 'u-3',
+    departmentId: 'dep-proj',
     departmentName: 'Проектный отдел',
+    positionId: 'pos-gip',
     positionName: 'ГИП',
   }),
   person('u-2', 'Петров Пётр', 'deactivated', {
     managerId: 'u-3',
+    departmentId: 'dep-proj',
     departmentName: 'Проектный отдел',
   }),
   person('u-3', 'Сидоров Сидор', 'active', {
+    departmentId: 'dep-bim',
     departmentName: 'BIM-отдел',
     avatarUrl: '/a/u-3.webp',
   }),
@@ -51,14 +55,41 @@ vi.mock('../api/users-list.js', () => ({
   useUsersList: () => ({ data: { items, nextCursor: null } }),
   useActiveUsersList: () => ({ data: { items, nextCursor: null } }),
 }));
+vi.mock('../api/departments-list.js', () => ({
+  useDepartmentsList: () => [
+    {
+      id: 'dep-proj',
+      name: 'Проектный отдел',
+      depth: 0,
+      isActive: true,
+      headId: null,
+      deputyIds: [],
+    },
+    { id: 'dep-bim', name: 'BIM-отдел', depth: 0, isActive: true, headId: null, deputyIds: [] },
+  ],
+}));
+vi.mock('../api/positions.js', () => ({
+  usePositions: () => ({ data: [{ id: 'pos-gip', name: 'ГИП' }] }),
+}));
+vi.mock('../custom-fields/filter-defs.js', () => ({
+  useCustomFieldFilterDefs: () => [],
+}));
 
 function defs() {
   return renderHook(() => useEmployeeFilterDefs()).result.current;
 }
 
 describe('useEmployeeFilterDefs (#768)', () => {
-  it('поля: подразделение, должность, руководитель, статус', () => {
-    expect(defs().map((def) => def.id)).toEqual(['department', 'position', 'manager', 'status']);
+  it('поля: подразделение, должность, руководитель, статус и системные поля #1319', () => {
+    expect(defs().map((def) => def.id)).toEqual([
+      'department',
+      'position',
+      'manager',
+      'status',
+      'fullName',
+      'email',
+      'createdAt',
+    ]);
     expect(defs().find((def) => def.id === 'department')?.label).toBe(ui.employees.department);
     expect(defs().find((def) => def.id === 'department')?.label).toBe('Подразделение');
   });
@@ -87,14 +118,11 @@ describe('useEmployeeFilterDefs (#768)', () => {
     expect(status.match(items[1]!, 'deactivated')).toBe(true);
   });
 
-  it('отдел фильтрует по имени отдела', () => {
+  it('отдел фильтрует по ID и имени отдела', () => {
     const department = defs().find((def) => def.id === 'department')!;
 
-    expect(department.options?.map((option) => option.label)).toEqual([
-      // localeCompare('ru'): кириллица раньше латиницы — «BIM-отдел» ниже.
-      'Проектный отдел',
-      'BIM-отдел',
-    ]);
+    expect(department.options?.map((option) => option.value)).toEqual(['dep-proj', 'dep-bim']);
+    expect(department.match(items[0]!, 'dep-proj')).toBe(true);
     expect(department.match(items[0]!, 'Проектный отдел')).toBe(true);
   });
 });

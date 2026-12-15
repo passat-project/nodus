@@ -101,6 +101,29 @@ describe('filter-tree-codec (#1319)', () => {
     expect(extractClosedSliceDays(buildClosedSliceTree(30))).toBe(30);
   });
 
+  it('приводит поля с booleanValue к boolean в FilterGroup и обратно к строке для UI', () => {
+    const boolDefs: FilterFieldDef<unknown>[] = [
+      { id: 'archived', label: 'Архив', type: 'select', booleanValue: true, match: () => true },
+      { id: 'repeating', label: 'Повтор', type: 'select', booleanValue: true, match: () => true },
+    ];
+    const tree = filterStateToFilterTree(
+      { archived: 'true', repeating: { __cond: true, op: 'ne', value: 'false' } },
+      boolDefs,
+    );
+    expect(tree).toEqual({
+      kind: 'group',
+      logic: 'and',
+      items: [
+        { kind: 'rule', field: 'archived', op: 'eq', value: true },
+        { kind: 'rule', field: 'repeating', op: 'ne', value: false },
+      ],
+    });
+    expect(filterTreeToFilterState(tree)).toEqual({
+      archived: 'true',
+      repeating: { __cond: true, op: 'ne', value: 'false' },
+    });
+  });
+
   it('контролирует лимит GET URL 4096 UTF-8 байт', () => {
     expect(isFilterTreeWithinUrlLimit(BUILTIN_TASK_RECENT_14D_TREE)).toBe(true);
     const huge: FilterGroup = {

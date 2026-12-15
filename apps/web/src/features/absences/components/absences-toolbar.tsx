@@ -12,10 +12,14 @@ import {
 
 import type { FilterFieldDef } from '../../../shared/views/list-filters.js';
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
-import type { ListToolbarState } from '../../../shared/views/use-list-toolbar.js';
+import type { FilterWorkspaceState } from '../../../shared/views/use-filter-workspace.js';
 import type { DepartmentOption } from '../../../shared/api/departments-list.js';
 import { AbsencesDepartmentMenu } from './absences-department-menu.js';
-import { ABSENCE_FILTER_PRESETS } from '../lib/absence-filter-fields.js';
+import {
+  ABSENCE_FIELD_KEY_MAP,
+  ABSENCE_FILTER_PRESETS,
+  ABSENCE_REVERSE_KEY_MAP,
+} from '../lib/absence-filter-fields.js';
 import type { AbsenceSubject } from '../lib/timeline-rows.js';
 import type { TimelineScale } from '../../../shared/ui/timeline/timeline-scale.js';
 
@@ -48,7 +52,7 @@ export function AbsencesToolbar({
   onScale,
   onVacationPlan,
 }: {
-  toolbar: ListToolbarState;
+  toolbar: FilterWorkspaceState;
   filterDefs: FilterFieldDef<AbsenceSubject>[];
   departments: readonly DepartmentOption[];
   /** Выбранный отдел (фильтр `department`); `null` — вся компания. */
@@ -71,8 +75,11 @@ export function AbsencesToolbar({
       <ListToolbar
         className="min-w-0 flex-1 px-0"
         toolbar={toolbar}
+        workspace={toolbar}
         defs={filterDefs}
         builtinPresets={ABSENCE_FILTER_PRESETS}
+        fieldKeyMap={ABSENCE_FIELD_KEY_MAP}
+        reverseKeyMap={ABSENCE_REVERSE_KEY_MAP}
         hiddenChips={['department']}
         left={
           // Закон кнопки создания: первой в строке, подпись всегда «Создать».

@@ -322,11 +322,37 @@ describe('StructureTab: дерево папок с задачами и филь�
   it('фильтр по атрибуту: совпадение с путём до корня, задачи и «Без папки» скрыты', () => {
     world.loading = false;
     world.structure = treeStructure();
-    // Фильтры тулбара живут под ключом списка «projects.structure» (ширины
-    // колонок — отдельный ключ v2): сеем активный текстовый фильтр по атрибуту.
+    // Фильтры тулбара живут в кэше workspace v2 под ключом «projects.structure» (#1319).
+    const viewId = '91000000-0000-4000-8000-000000000001';
     localStorage.setItem(
-      `nodus-list-filters-v1:${ME_ID}:projects.structure`,
-      JSON.stringify({ filters: { [`cf.${NOTE_ID}`]: 'фасад' }, presets: [] }),
+      `nodus-filter-workspace-v2:${ME_ID}:projects.structure`,
+      JSON.stringify({
+        views: [
+          {
+            id: viewId,
+            name: 'Фасад',
+            entity: 'folder',
+            scope: { kind: 'project', projectId: PROJECT_ID },
+            level: 'personal',
+            filter: [],
+            filterTree: {
+              kind: 'group',
+              logic: 'and',
+              items: [{ kind: 'rule', field: `cf.${NOTE_ID}`, op: 'contains', value: 'фасад' }],
+            },
+            includeColumns: false,
+            sort: [],
+            totals: [],
+            columns: [],
+            createdAt: '2026-12-01T00:00:00.000Z',
+            createdBy: ME_ID,
+          },
+        ],
+        effectivePin: { kind: 'view', viewId },
+        effectiveVisibleFields: null,
+        companyDefaultsMeta: { defaultsEpoch: 1, fieldsEpoch: 1 },
+        canManageCompanyDefaults: false,
+      }),
     );
     renderTab();
 

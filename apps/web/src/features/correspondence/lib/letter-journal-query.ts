@@ -10,7 +10,13 @@ import { ui } from '@nodus/contracts';
 import type { LettersListFilters } from '../../../shared/api/letters-keys.js';
 import { isFilterConditionValue, type FilterState } from '../../../shared/views/list-filters.js';
 import { listFieldOfColumn } from '../../../shared/views/list-ext/list-ext-query.js';
+import type { FilterColumnsBridge } from '../../../shared/views/use-filter-workspace.js';
 import type { FilterPreset } from '../../../shared/views/use-list-toolbar.js';
+import {
+  createViewStoreColumnsBridge,
+  type ColumnDefLike,
+} from '../../../shared/views/view-store-columns-bridge.js';
+import { useViewStore } from '../../../shared/views/view-store.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID_RE.test(v);
@@ -65,6 +71,29 @@ export function visibleLetterColumnsOf(fields: readonly { id: string }[]): ListV
     const listField = letterListFieldOfColumn(field.id);
     return listField === null ? [] : [{ field: listField as ListViewColumn['field'] }];
   });
+}
+
+/** Мост колонок журнала писем для `useFilterWorkspace` (учитывает алиасы `counterparty`→`correspondent` и т.д.). */
+export function createLetterColumnsBridge(
+  viewKey: string,
+  fields: readonly ColumnDefLike[],
+): FilterColumnsBridge {
+  const base = createViewStoreColumnsBridge(viewKey, 'letter', fields);
+  return {
+    snapshotColumns: () => {
+      const prefs = useViewStore.getState().views[viewKey] ?? {};
+      const withOrder = fields.map((f, idx) => ({
+        id: f.id,
+        visible: prefs[f.id]?.visible ?? f.defaultVisible ?? true,
+        order: prefs[f.id]?.order ?? idx,
+      }));
+      withOrder.sort((a, b) => a.order - b.order);
+      return visibleLetterColumnsOf(withOrder.filter((item) => item.visible)).map(
+        (col) => col.field,
+      );
+    },
+    applyColumns: (fieldIds) => base.applyColumns(fieldIds.map((id) => columnIdOfServerField(id))),
+  };
 }
 
 /** Встроенные серверные пресеты журнала по вкладке (#465). */
@@ -168,6 +197,34 @@ export function extractServerLetterFilters(state: FilterState): {
     if (typeof deadline.from === 'string' && deadline.from) server.deadlineFrom = deadline.from;
     if (typeof deadline.to === 'string' && deadline.to) server.deadlineTo = deadline.to;
     if (server.deadlineFrom || server.deadlineTo) serverFieldIds.add('responseDeadline');
+  }
+  if (state.confidential === 'yes') {
+    server.confidential = true;
+    serverFieldIds.add('confidential');
+  }
+  return { server, serverFieldIds };
+}
+
+/** Извлекает только вне-`filterTree` параметры журнала (`preset`, `mine`, `overdue`, `portfolio`, `confidential`, #1319). */
+export function extractLetterJournalExtras(state: FilterState): {
+  server: LettersListFilters;
+  serverFieldIds: ReadonlySet<string>;
+} {
+  const server: LettersListFilters = {};
+  const serverFieldIds = new Set<string>();
+  if (typeof state.preset === 'string' && state.preset in LETTER_PRESET_LABELS) {
+    server.preset = state.preset as LetterListPreset;
+    serverFieldIds.add('preset');
+  } else if (state.mine === 'yes') {
+    server.preset = 'mine';
+    serverFieldIds.add('mine');
+  } else if (state.overdue === 'yes') {
+    server.preset = 'overdue';
+    serverFieldIds.add('overdue');
+  }
+  if (isUuid(state.portfolio)) {
+    server.portfolioId = state.portfolio;
+    serverFieldIds.add('portfolio');
   }
   if (state.confidential === 'yes') {
     server.confidential = true;

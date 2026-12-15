@@ -65,8 +65,21 @@ vi.mock('../../../shared/views/project-table-fields.js', () => {
 });
 vi.mock('../../../shared/views/project-filter-fields.js', () => {
   const presets: unknown[] = [];
-  return { projectBuiltinPresets: presets, useProjectFilterDefs: () => [] };
+  return {
+    PROJECT_DEFAULT_VISIBLE_FIELDS: [],
+    PROJECT_EXCLUDE_FROM_SERVER_TREE: new Set(),
+    projectBuiltinPresets: presets,
+    useProjectFilterDefs: () => [],
+  };
 });
+vi.mock('../../../shared/views/list-ext/saved-views-api.js', () => ({
+  useFilterWorkspaceQuery: () => ({ data: undefined, isPending: false }),
+  useCreateSavedView: () => ({ mutate: vi.fn(), mutateAsync: vi.fn() }),
+  useUpdateSavedView: () => ({ mutate: vi.fn(), mutateAsync: vi.fn() }),
+  useDeleteSavedView: () => ({ mutate: vi.fn(), mutateAsync: vi.fn() }),
+  useUpsertFilterPrefs: () => ({ mutate: vi.fn(), mutateAsync: vi.fn() }),
+  useApplyCompanyFilterDefaults: () => ({ mutate: vi.fn(), mutateAsync: vi.fn() }),
+}));
 vi.mock('../../../shared/views/view-settings.js', () => ({ ViewSettings: () => null }));
 vi.mock('../../../app/shell/use-card-stack.js', () => ({ useOpenCard: () => mocks.openCard }));
 vi.mock('../../../shared/projects/project-create-store.js', () => ({

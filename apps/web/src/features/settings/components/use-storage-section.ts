@@ -1,7 +1,9 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import {
+  effectiveFilterTree,
   ui,
+  type SavedView,
   type StorageDeleteReason,
   type StorageFileCategory,
   type StorageFilesSort,
@@ -11,8 +13,12 @@ import {
 import { toast } from 'sonner';
 
 import { safeLocalGet, safeLocalSet } from '../../../shared/lib/safe-storage.js';
+import { filterTreeToFilterState } from '../../../shared/views/filter-tree-codec.js';
 import type { FilterState } from '../../../shared/views/list-filters.js';
-import { useListToolbar, type ListToolbarState } from '../../../shared/views/use-list-toolbar.js';
+import {
+  useFilterWorkspace,
+  type FilterWorkspaceState,
+} from '../../../shared/views/use-filter-workspace.js';
 import {
   useNotifyStorageUser,
   useReindexStorage,
@@ -200,21 +206,27 @@ export function useStorageSectionState() {
     return f;
   }, [section, search]);
 
-  const baseToolbar = useListToolbar(`${STORAGE_FILES_VIEW_KEY}.${section}`, builtinPresets);
+  const baseWorkspace = useFilterWorkspace({
+    viewKey: `${STORAGE_FILES_VIEW_KEY}.${section}`,
+    entity: 'storage',
+    defs: filterDefs,
+    builtinPresets,
+    advancedEnabled: false,
+  });
   const currentQuery = search.q ?? '';
 
   const applyFilterState = useCallback(
     (next: FilterState) => {
       if (!next.ownerId) setOwnerLabel(undefined);
-      baseToolbar.setFilters(next);
+      baseWorkspace.setFilters(next);
       patchSearch(filterStateToSearchPatch(section, next));
     },
-    [baseToolbar, patchSearch, section],
+    [baseWorkspace, patchSearch, section],
   );
 
-  const toolbarState = useMemo<ListToolbarState>(
+  const toolbarState = useMemo<FilterWorkspaceState>(
     () => ({
-      ...baseToolbar,
+      ...baseWorkspace,
       query: currentQuery,
       filters: urlFilters,
       setQuery: (next) => {
@@ -228,9 +240,34 @@ export function useStorageSectionState() {
         applyFilterState(next);
       },
       setFilters: applyFilterState,
-      resetAll: () => applyFilterState({}),
+      resetAll: () => {
+        baseWorkspace.resetAll();
+        if (urlFilters.ownerId) setOwnerLabel(undefined);
+        patchSearch(filterStateToSearchPatch(section, {}));
+      },
+      applySavedView: (view: SavedView) => {
+        baseWorkspace.applySavedView(view);
+        const next = filterTreeToFilterState(effectiveFilterTree(view));
+        if (!next.ownerId) setOwnerLabel(undefined);
+        patchSearch(filterStateToSearchPatch(section, next));
+      },
+      applyBuiltin: (builtinId: string) => {
+        baseWorkspace.applyBuiltin(builtinId);
+        const preset = builtinPresets.find((p) => p.id === builtinId);
+        const next = preset ? { ...preset.state } : {};
+        if (!next.ownerId) setOwnerLabel(undefined);
+        patchSearch(filterStateToSearchPatch(section, next));
+      },
     }),
-    [baseToolbar, currentQuery, urlFilters, patchSearch, applyFilterState],
+    [
+      baseWorkspace,
+      builtinPresets,
+      currentQuery,
+      urlFilters,
+      patchSearch,
+      applyFilterState,
+      section,
+    ],
   );
 
   const handleToggleCharts = () => {

@@ -9,7 +9,8 @@ import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { useUiPrefsStore } from '../../../shared/preferences/ui-prefs-store.js';
 import { useElementWidth } from '../../../shared/ui/use-element-width.js';
-import { useListToolbar } from '../../../shared/views/use-list-toolbar.js';
+import { coerceBooleanFilterTree } from '../../../shared/views/coerce-boolean-filter-tree.js';
+import { useFilterWorkspace } from '../../../shared/views/use-filter-workspace.js';
 import { warmMeetingNeighbors } from '../api/calendar-prefetch.js';
 import { useMeetingLayers, useMeetings } from '../api/meeting-queries.js';
 import { useCalendarWindow, useWarmCalendarWindows } from '../api/use-calendar-window.js';
@@ -32,7 +33,14 @@ import {
   type Layer,
   type MeetingView,
 } from '../lib/meeting-calendar.js';
-import { MEETING_LIST, calendarLayers, meetingPresets } from '../lib/meeting-filters.js';
+import {
+  MEETING_BOOLEAN_FIELDS,
+  MEETING_DEFAULT_VISIBLE_FIELDS,
+  MEETING_LIST,
+  calendarLayers,
+  meetingPresets,
+  useMeetingFilterDefs,
+} from '../lib/meeting-filters.js';
 
 const todayDate = () => isoToMinskParts(new Date().toISOString()).date;
 
@@ -65,7 +73,24 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
   const [draft, setDraft] = useState<MeetingInterval | null>(null);
   const [invitationsOpen, setInvitationsOpen] = useState(false);
   const { data: counters } = useCalendarCounters();
-  const toolbar = useListToolbar(MEETING_LIST, meetingPresets);
+  const visibleLayers = useMemo<Layer[]>(() => {
+    const list: Layer[] = ['mine', 'company'];
+    if (tasks) list.push('deadlines');
+    if (canRead) list.push('birthdays');
+    return list;
+  }, [canRead, tasks]);
+  const filterDefs = useMeetingFilterDefs(visibleLayers);
+  const toolbar = useFilterWorkspace({
+    viewKey: MEETING_LIST,
+    entity: 'meeting',
+    defs: filterDefs,
+    builtinPresets: meetingPresets,
+    defaultVisibleFields: MEETING_DEFAULT_VISIBLE_FIELDS,
+  });
+  const serverFilterTree = useMemo(
+    () => coerceBooleanFilterTree(toolbar.serverFilter.filterTree, MEETING_BOOLEAN_FIELDS),
+    [toolbar.serverFilter.filterTree],
+  );
   const layers = calendarLayers(toolbar.filters);
   const query = useDebouncedValue(toolbar.query.trim(), 230, { immediateWhenEmpty: true });
   const navigate = useNavigate();
@@ -81,6 +106,8 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
     includeCompany: layers.company,
     colleagueId: colleague?.id,
     search: query || undefined,
+    filterTree: serverFilterTree ?? undefined,
+    viewId: toolbar.serverFilter.viewId,
   });
   const deadlines = tasks && layers.deadlines;
   const birthdays = canRead && layers.birthdays;
@@ -159,9 +186,6 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
     shift: (dir) => go(shiftMeetingPeriod(targetView, target, dir)),
     create: (date, interval) => setDraft(interval ?? initialInterval(date)),
   };
-  const visibleLayers: Layer[] = ['mine', 'company'];
-  if (tasks) visibleLayers.push('deadlines');
-  if (canRead) visibleLayers.push('birthdays');
   const t = ui.calendar.meetings;
 
   return (
@@ -170,11 +194,11 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
         <CalendarToolbar
           calendar={controls}
           toolbar={toolbar}
+          filterDefs={filterDefs}
           compact={compact}
           narrow={narrow}
           canRead={canRead}
           userId={me?.id ?? ''}
-          layers={visibleLayers}
           items={items}
           ready={toolbar.query.trim() === query && !waiting && !failed}
           invitationsUnread={counters?.invitations}

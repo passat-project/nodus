@@ -34,9 +34,12 @@ vi.mock('../../lib/card-bridge.js', () => ({
 }));
 
 vi.mock('../../views/list-ext/saved-views-api.js', () => ({
-  useRegistrySavedViews: () => ({ data: [] }),
-  useCreateSavedView: () => ({ mutate: vi.fn() }),
-  useDeleteSavedView: () => ({ mutate: vi.fn() }),
+  useFilterWorkspaceQuery: () => ({ data: undefined, isPending: false }),
+  useCreateSavedView: () => ({ mutate: vi.fn(), mutateAsync: vi.fn() }),
+  useUpdateSavedView: () => ({ mutate: vi.fn(), mutateAsync: vi.fn() }),
+  useDeleteSavedView: () => ({ mutate: vi.fn(), mutateAsync: vi.fn() }),
+  useUpsertFilterPrefs: () => ({ mutate: vi.fn(), mutateAsync: vi.fn() }),
+  useApplyCompanyFilterDefaults: () => ({ mutate: vi.fn(), mutateAsync: vi.fn() }),
 }));
 
 vi.mock('../../views/list-ext/use-list-export-action.js', () => ({

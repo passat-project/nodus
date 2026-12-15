@@ -3,6 +3,7 @@ import {
   Permission,
   shiftCalendarDate,
   type AuthUser,
+  type FilterGroup,
   type ListResourceBookingsQuery,
 } from '@nodus/contracts';
 
@@ -37,6 +38,7 @@ const directions = [-1, 1] as const;
 export function resourceWindow(
   view: ResourcesViewState,
   userId?: string,
+  serverFilter?: { filterTree?: FilterGroup | null; viewId?: string },
 ): ListResourceBookingsQuery {
   const scale = view.scale === 'list' ? 'week' : view.scale;
   const period = periodOf(scale, view.anchor);
@@ -46,6 +48,8 @@ export function resourceWindow(
     ...(view.typeId ? { typeId: view.typeId } : {}),
     ...(view.preset === 'my_bookings' && userId ? { holderUserId: userId } : {}),
     ...(view.preset === 'my_trips' && userId ? { ownerUserId: userId } : {}),
+    ...(serverFilter?.filterTree ? { filterTree: serverFilter.filterTree } : {}),
+    ...(serverFilter?.viewId ? { viewId: serverFilter.viewId } : {}),
   };
 }
 

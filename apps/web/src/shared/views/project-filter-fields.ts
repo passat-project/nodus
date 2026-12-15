@@ -1,10 +1,31 @@
 import { useMemo } from 'react';
 import type { ProjectListItem, ProjectStage } from '@nodus/contracts';
-import { NO_PORTFOLIO_FILTER, ui } from '@nodus/contracts';
+import { listSystemFieldLabel, NO_PORTFOLIO_FILTER, ui } from '@nodus/contracts';
 
 import { useProjectGroups, useProjectStages, useProjectTypes } from '../api/projects-list.js';
+import { useActiveUsersList } from '../api/users-list.js';
+import { useCustomFieldFilterDefs } from '../custom-fields/filter-defs.js';
+import { customFieldValuesOf } from '../custom-fields/queries.js';
 import type { FilterFieldDef, FilterValue } from './list-filters.js';
 import type { FilterPreset } from './use-list-toolbar.js';
+
+/** Базовые видимые поля быстрого поповера Проектов по умолчанию (#1319). */
+export const PROJECT_DEFAULT_VISIBLE_FIELDS: readonly string[] = [
+  'type',
+  'stage',
+  'manager',
+  'portfolio',
+];
+
+/** Служебные/отдельные query-параметры Проектов, не уходящие в `filterTree` (передаются своими параметрами URL). */
+export const PROJECT_EXCLUDE_FROM_SERVER_TREE: ReadonlySet<string> = new Set([
+  'scope',
+  'role',
+  'visibility',
+  'actionRequired',
+  'portfolio',
+  'archived',
+]);
 
 /** Поисковая строка проекта: шифр (может отсутствовать) + название. */
 export const projectSearchText = (p: ProjectListItem) => `${p.code ?? ''} ${p.name}`;
@@ -20,7 +41,7 @@ export const projectBuiltinPresets: FilterPreset[] = [
 ];
 
 /** Подписи опций стадий: если одинаковое имя встречается в разных типах,
- *  дописываем название типа проекта в скобках для однозначного выбора (#856). */
+ *  дописываем название типа проекта в скобках и задаём каскадную группу Тип → Статус (#856, #1319). */
 function stageOptionsOf(stages: readonly ProjectStage[]) {
   const counts = new Map<string, number>();
   for (const stage of stages) {
@@ -32,46 +53,49 @@ function stageOptionsOf(stages: readonly ProjectStage[]) {
       (counts.get(stage.name) ?? 0) > 1 && stage.typeName
         ? `${stage.name} (${stage.typeName})`
         : stage.name,
+    ...(stage.typeName && stage.typeId ? { group: stage.typeName, shortLabel: stage.name } : {}),
   }));
 }
 
-/** Реестр фильтруемых полей журнала проектов (стандарт списков, #52, #856):
- *  портфель, тип, статус маршрута, архив, моя роль, видимость — серверные
- *  фильтры с курсорной пагинацией.
- *
- *  Портфель остаётся полем фильтра (панель, пресеты — сохранённый фильтр несёт
- *  папку), но ЧИПОМ в строке поиска не показывается: имя выбранной папки носит
- *  кнопка «Портфели» (вердикт владельца 13.11.2026) — журнал передаёт
- *  `hiddenChips={['portfolio']}`. */
+/** Реестр фильтруемых полей журнала проектов (стандарт списков, #52, #856, #1319):
+ *  портфель, тип, статус маршрута, архив, руководитель, участник, шифр, название, дата создания,
+ *  моя роль, видимость и кастомные атрибуты проектов (`cf.*`). */
 export function useProjectFilterDefs(): FilterFieldDef<ProjectListItem>[] {
   const { data: groups } = useProjectGroups();
   const { data: types } = useProjectTypes();
   const { data: stages } = useProjectStages();
+  const { data: users } = useActiveUsersList();
+  // Кастомные поля области «Проекты» — группой «Атрибуты» в конце панели (#1319).
+  const customDefs = useCustomFieldFilterDefs('project', customFieldValuesOf);
 
-  return useMemo(
-    () => [
+  return useMemo(() => {
+    const people = (users?.items ?? []).map((u) => ({
+      value: u.id,
+      label: u.displayName,
+      avatarUrl: u.avatarUrl ?? null,
+    }));
+    return [
       {
         id: 'portfolio',
         label: ui.projects.filterPortfolio,
         type: 'select' as const,
         options: [
           ...(groups ?? []).map((group) => ({ value: group.id, label: group.name })),
-          // Папка журнала «Без портфеля» (#559): тот же сентинел, что у кнопки —
-          // фильтр и папка показывают один срез.
+          // Папка журнала «Без портфеля» (#559): тот же сентинел, что у кнопки.
           { value: NO_PORTFOLIO_FILTER, label: ui.projects.portfolioNone },
         ],
         match: (p: ProjectListItem, v: FilterValue) =>
           v === NO_PORTFOLIO_FILTER ? p.portfolio === null : p.portfolio?.id === v,
       },
       {
-        id: 'typeId',
+        id: 'type',
         label: ui.projects.fieldType,
         type: 'select' as const,
         options: (types ?? []).map((type) => ({ value: type.id, label: type.name })),
         match: (p: ProjectListItem, v: FilterValue) => p.type?.id === v,
       },
       {
-        id: 'stageId',
+        id: 'stage',
         label: ui.projects.filterStatus,
         type: 'select' as const,
         options: stageOptionsOf(stages ?? []),
@@ -91,6 +115,44 @@ export function useProjectFilterDefs(): FilterFieldDef<ProjectListItem>[] {
           if (v === 'exclude') return p.archivedAt === null;
           return true;
         },
+      },
+      {
+        id: 'manager',
+        label: ui.projects.manager,
+        type: 'person' as const,
+        options: people,
+        match: (p: ProjectListItem, v: FilterValue) =>
+          typeof v === 'string' ? p.manager?.id === v : true,
+      },
+      {
+        id: 'participant',
+        label: listSystemFieldLabel('project', 'participant'),
+        type: 'person' as const,
+        options: people,
+        // Серверное условие по участникам проекта (поддерживает отдел/роль).
+        match: () => true,
+      },
+      {
+        id: 'code',
+        label: ui.projects.fieldCode,
+        type: 'text' as const,
+        match: (p: ProjectListItem, v: FilterValue) =>
+          typeof v === 'string'
+            ? (p.code ?? '').toLowerCase().includes(v.trim().toLowerCase())
+            : true,
+      },
+      {
+        id: 'name',
+        label: ui.projects.fieldName,
+        type: 'text' as const,
+        match: (p: ProjectListItem, v: FilterValue) =>
+          typeof v === 'string' ? p.name.toLowerCase().includes(v.trim().toLowerCase()) : true,
+      },
+      {
+        id: 'createdAt',
+        label: listSystemFieldLabel('project', 'createdAt'),
+        type: 'dateRange' as const,
+        match: () => true,
       },
       {
         id: 'role',
@@ -131,7 +193,7 @@ export function useProjectFilterDefs(): FilterFieldDef<ProjectListItem>[] {
         options: [{ value: 'yes', label: ui.filters.yes }],
         match: (p: ProjectListItem, v: FilterValue) => v !== 'yes' || Boolean(p.requiresMyAction),
       },
-    ],
-    [groups, stages, types],
-  );
+      ...customDefs,
+    ];
+  }, [groups, types, stages, users, customDefs]);
 }

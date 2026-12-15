@@ -29,7 +29,7 @@ import {
 import { useListExt } from '../../../shared/views/list-ext/use-list-ext.js';
 import { useGroupKeyLabeler } from '../../../shared/views/list-ext/use-list-lookups.js';
 import { useLetterTableFields } from '../../../shared/views/letter-table-fields.js';
-import { useLetterFilterDefs } from '../../../shared/views/letter-filter-fields.js';
+import { useLetterFilterDefs } from '../../../shared/views/use-letter-filter-defs.js';
 import { useTaskFilterDefs } from '../../../shared/views/task-filter-fields.js';
 import { useTaskTableFields } from '../../../shared/views/task-table-fields.js';
 import { useFilteredList } from '../../../shared/views/use-list-toolbar.js';
@@ -138,7 +138,7 @@ export function ProjectViewLettersTable({
     { ext: extParams },
   );
   const serverRows = useMemo(() => letterRows(query.data), [query.data]);
-  const defs = useLetterFilterDefs(serverRows, {});
+  const defs = useLetterFilterDefs({ projectVisible: false });
   const filter = useMemo<ActiveListFilter<LetterListItem>>(
     () => ({
       defs: defs.filter((d) => clientDefs.some((c) => c.id === d.id)),

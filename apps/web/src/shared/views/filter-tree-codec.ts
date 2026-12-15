@@ -128,7 +128,7 @@ export function filterStateToFilterTree<T>(
     if (def?.type === 'toggle') continue; // Слои календаря передаются своими query-параметрами.
     const field = options.fieldKeyMap?.[rawId] ?? rawId;
 
-    const rule = fieldValueToRule(field, val, def?.type);
+    const rule = fieldValueToRule(field, val, def?.type, def?.booleanValue);
     if (rule) items.push(rule);
   }
 
@@ -158,11 +158,21 @@ export function splitClosedSliceAndMainTree<T>(
   return { closedSliceDays, mainTree };
 }
 
+/** Приводит строковое `'true'`/`'false'` к `boolean` для булевых полей сервера. */
+function coerceBool(value: unknown): unknown {
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  if (Array.isArray(value))
+    return value.map((v) => (v === 'true' ? true : v === 'false' ? false : v));
+  return value;
+}
+
 /** Преобразует одно значение поля в `FilterRule`. */
 function fieldValueToRule(
   field: string,
   val: FilterState[string],
   fieldType?: FilterFieldDef<unknown>['type'],
+  booleanValue?: boolean,
 ): FilterRule | null {
   if (val === undefined) return null;
   if (isFilterConditionValue(val)) {
@@ -183,9 +193,13 @@ function fieldValueToRule(
         },
       };
     }
-    return { kind: 'rule', field, op: val.op, value: val.value as FilterRule['value'] };
+    const rawVal = booleanValue ? coerceBool(val.value) : val.value;
+    return { kind: 'rule', field, op: val.op, value: rawVal as FilterRule['value'] };
   }
   if (typeof val === 'string') {
+    if (booleanValue && (val === 'true' || val === 'false')) {
+      return { kind: 'rule', field, op: 'eq', value: val === 'true' };
+    }
     if (fieldType === 'text') return { kind: 'rule', field, op: 'contains', value: val };
     if (fieldType === 'person') {
       const token: ActorToken = val === 'me' ? { kind: 'me' } : { kind: 'user', id: val };
@@ -226,14 +240,18 @@ export function filterTreeToFilterState(
   for (const item of norm.items) {
     if (item.kind !== 'rule') continue;
     const uiKey = reverseKeyMap?.[item.field] ?? item.field;
+    const uiValue =
+      typeof item.value === 'boolean'
+        ? String(item.value)
+        : (item.value as FilterConditionValue['value']);
     const cond: FilterConditionValue = {
       __cond: true,
       op: item.op,
-      ...(item.value !== undefined ? { value: item.value as FilterConditionValue['value'] } : {}),
+      ...(item.value !== undefined ? { value: uiValue } : {}),
     };
-    // Если простое eq на строку или user-токен — оставляем ConditionValue (поповер его понимает нативно).
-    if (item.op === 'eq' && typeof item.value === 'string') {
-      out[uiKey] = item.value;
+    // Если простое eq на строку/булево или user-токен — оставляем каноничное значение для поповера.
+    if (item.op === 'eq' && (typeof item.value === 'string' || typeof item.value === 'boolean')) {
+      out[uiKey] = String(item.value);
     } else if (item.op === 'eq' && isActorToken(item.value)) {
       out[uiKey] = { __cond: true, op: 'in', value: [item.value] };
     } else {

@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Archive, Plus, RotateCcw } from 'lucide-react';
 import {
+  effectiveFilterTree,
   isFinalState,
   Permission,
   ui,
@@ -22,9 +23,12 @@ import { JournalCounterToggles } from '../../../shared/views/journal-counter-tog
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
 import { activeFiltersCount } from '../../../shared/views/list-filters.js';
 import { makeCardRowMenuItems } from '../../../shared/views/card-row-menu.js';
-import { useListToolbar } from '../../../shared/views/use-list-toolbar.js';
+import { useFilterWorkspace } from '../../../shared/views/use-filter-workspace.js';
+import { createViewStoreColumnsBridge } from '../../../shared/views/view-store-columns-bridge.js';
 import type { RowMenuItem } from '../../../shared/views/row-menu.js';
 import {
+  PROJECT_DEFAULT_VISIBLE_FIELDS,
+  PROJECT_EXCLUDE_FROM_SERVER_TREE,
   projectBuiltinPresets,
   useProjectFilterDefs,
 } from '../../../shared/views/project-filter-fields.js';
@@ -46,6 +50,7 @@ import {
   archivedOfFilter,
   buildProjectJournalFilters,
   folderOfFilter,
+  hasFilterTreeField,
   PROJECT_SERVER_SORT_FIELD,
   type ProjectJournalFilters,
 } from '../lib/project-journal.js';
@@ -77,18 +82,40 @@ export function ProjectsPage({
 } = {}) {
   const isMobile = useIsMobile();
   const [serverSort, setServerSort] = useState<ViewSort | null>(null);
-  const toolbar = useListToolbar('projects.journal', projectBuiltinPresets);
+  // Реестр колонок — хук: атрибуты портала (#632) приходят с сервера.
+  const fields = useProjectTableFields();
+  const filterDefs = useProjectFilterDefs();
+  const columnsBridge = useMemo(
+    () => createViewStoreColumnsBridge('projects.list', 'project', fields),
+    [fields],
+  );
+  const toolbar = useFilterWorkspace({
+    viewKey: 'projects.list',
+    entity: 'project',
+    defs: filterDefs,
+    builtinPresets: projectBuiltinPresets,
+    defaultVisibleFields: PROJECT_DEFAULT_VISIBLE_FIELDS,
+    excludeFromServerTree: PROJECT_EXCLUDE_FROM_SERVER_TREE,
+    columnsBridge,
+  });
   // Переключатель «Все / Мои» убран в фильтры (#1416): по умолчанию виден весь доступный срез,
   // а пресет «Мои проекты» (`scope: 'mine'`) сужает до личного участия.
   const scope: 'all' | 'mine' = toolbar.filters.scope === 'mine' ? 'mine' : 'all';
   const actionRequiredActive = toolbar.filters.actionRequired === 'yes';
   const { data: projectCounters } = useProjectCounters();
-  // Реестр колонок — хук: атрибуты портала (#632) приходят с сервера.
-  const fields = useProjectTableFields();
-  const filterDefs = useProjectFilterDefs();
   const search = useDebouncedValue(toolbar.query, 250);
   const selection = folderOfFilter(toolbar.filters.portfolio);
-  const archived = archivedOfFilter(toolbar.filters.archived);
+  const explicitArchived = archivedOfFilter(toolbar.filters.archived);
+  const activeSavedView = toolbar.serverFilter.viewId
+    ? toolbar.views.find((v) => v.id === toolbar.serverFilter.viewId)
+    : undefined;
+  const treeFiltersArchived =
+    hasFilterTreeField(toolbar.serverFilter.fullTree, 'archived') ||
+    (activeSavedView
+      ? hasFilterTreeField(effectiveFilterTree(activeSavedView), 'archived')
+      : false);
+  // Находка 2A: если filterTree/viewId фильтруют по archived, передаём archived=all.
+  const archived = explicitArchived ?? (treeFiltersArchived ? 'all' : undefined);
   const filters = useMemo<ProjectJournalFilters>(
     () =>
       buildProjectJournalFilters({
@@ -98,8 +125,19 @@ export function ProjectsPage({
         archived,
         serverSort,
         actionRequiredActive,
+        filterTree: toolbar.serverFilter.filterTree,
+        viewId: toolbar.serverFilter.viewId,
       }),
-    [scope, search, toolbar.filters, archived, serverSort, actionRequiredActive],
+    [
+      scope,
+      search,
+      toolbar.filters,
+      archived,
+      serverSort,
+      actionRequiredActive,
+      toolbar.serverFilter.filterTree,
+      toolbar.serverFilter.viewId,
+    ],
   );
   const { data, isLoading, hasNextPage, isFetchingNextPage, fetchNextPage } =
     useProjectsJournal(filters);
@@ -130,6 +168,9 @@ export function ProjectsPage({
   const filtering =
     toolbar.query.trim() !== '' ||
     selection !== 'all' ||
+    toolbar.hasComplexTree ||
+    Boolean(toolbar.serverFilter.filterTree) ||
+    Boolean(toolbar.serverFilter.viewId) ||
     activeFiltersCount(filterDefs, toolbar.filters) > 0;
 
   /** Клик по папке: серверный фильтр журнала. */
@@ -226,6 +267,7 @@ export function ProjectsPage({
         <ListToolbar
           className={isMobile ? 'min-w-0 flex-1' : 'min-w-0 flex-1 px-0'}
           toolbar={toolbar}
+          workspace={toolbar}
           defs={filterDefs}
           builtinPresets={projectBuiltinPresets}
           // Десктоп: имя выбранной папки носит кнопка «Портфели» — чип в строке
