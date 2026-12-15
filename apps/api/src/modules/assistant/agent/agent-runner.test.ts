@@ -141,6 +141,7 @@ describe('AgentRunnerService: цикл (#893)', () => {
     // Реальный API-запрос выполнен только ОДИН раз, повторные — отсечены LoopGuard.
     expect(executor.execute).toHaveBeenCalledTimes(1);
     expect(requests).toHaveLength(4);
+    expect(requests.at(-1)?.tools).toEqual([]);
     expect(events.at(-1)?.type).toBe('run.completed');
     expect(fake.runs.get('run-1')?.status).toBe('completed');
     expect(fake.messages[0]?.text).toBe('Проверил ваши задачи: в работе №5 «Тест».');
@@ -173,6 +174,7 @@ describe('AgentRunnerService: цикл (#893)', () => {
 
     expect(executor.execute).toHaveBeenCalledTimes(30);
     expect(requests).toHaveLength(31);
+    expect(requests.at(-1)?.tools).toEqual([]);
     expect(events.at(-1)?.type).toBe('run.completed');
     expect(fake.runs.get('run-1')?.status).toBe('completed');
     expect(fake.messages[0]?.text).toBe('Успел проверить 30 выборок задач.');
@@ -237,14 +239,17 @@ describe('AgentRunnerService: цикл (#893)', () => {
     void bus;
   });
 
-  it('сбой на следующем шаге сохраняет bestText раннего шага вместо пустоты (#1562)', async () => {
+  it('сбой после короткого обрывка на следующем шаге сохраняет более содержательный bestText (#1562)', async () => {
     const { fake } = build([]);
     let step = 0;
     const provider = {
       async *streamChat(): AsyncIterable<LlmStreamEvent> {
         step += 1;
         if (step === 1) {
-          yield { type: 'text.delta', text: 'Найдена задача №5 «Смета».' };
+          yield {
+            type: 'text.delta',
+            text: 'Найдена задача №5 «Смета», исполнитель Петров, срок 20 ноя.',
+          };
           yield {
             type: 'tool_call',
             call: {
@@ -256,6 +261,7 @@ describe('AgentRunnerService: цикл (#893)', () => {
           yield { type: 'done', finishReason: 'tool_calls' };
           return;
         }
+        yield { type: 'text.delta', text: 'Сейчас…' };
         throw Object.assign(new Error('rate limited'), {
           name: 'LlmProviderError',
           code: 'provider_rate_limited',
@@ -298,7 +304,58 @@ describe('AgentRunnerService: цикл (#893)', () => {
     runner2.start(params);
     const events = await streamDone;
     expect(events.at(-1)?.type).toBe('run.error');
-    expect(fake.messages[0]?.text).toBe('Найдена задача №5 «Смета».');
+    expect(fake.messages[0]?.text).toBe(
+      'Найдена задача №5 «Смета», исполнитель Петров, срок 20 ноя.',
+    );
+  });
+
+  it('дубль во второй пачке (>8 вызовов) не затирает кэш RunLoopGuard на следующем шаге (#1562)', async () => {
+    const nineCallsStep: LlmStreamEvent[] = [
+      ...Array.from({ length: 8 }, (_, index) => ({
+        type: 'tool_call' as const,
+        call: {
+          id: `call_u_${index}`,
+          type: 'function' as const,
+          function: { name: 'tasks.list', arguments: JSON.stringify({ search: `q-${index}` }) },
+        },
+      })),
+      // 9-й вызов (уже вторая пачка) дублирует q-0 из первой пачки.
+      {
+        type: 'tool_call' as const,
+        call: {
+          id: 'call_dup_in_batch2',
+          type: 'function' as const,
+          function: { name: 'tasks.list', arguments: JSON.stringify({ search: 'q-0' }) },
+        },
+      },
+      { type: 'done' as const, finishReason: 'tool_calls' },
+    ];
+    // На следующем шаге модель снова вызывает q-0: он должен отсечься кэшем RunLoopGuard.
+    const repeatQ0Step: LlmStreamEvent[] = [
+      {
+        type: 'tool_call',
+        call: {
+          id: 'call_repeat_q0',
+          type: 'function',
+          function: { name: 'tasks.list', arguments: JSON.stringify({ search: 'q-0' }) },
+        },
+      },
+      { type: 'done', finishReason: 'tool_calls' },
+    ];
+    const { runner, bus, executor } = build([
+      nineCallsStep,
+      repeatQ0Step,
+      [
+        { type: 'text.delta', text: 'Проверил 8 выборок без повторов.' },
+        { type: 'done', finishReason: 'stop' },
+      ],
+    ]);
+    const streamDone = drain(bus);
+    runner.start(params);
+    const events = await streamDone;
+
+    expect(events.at(-1)?.type).toBe('run.completed');
+    expect(executor.execute).toHaveBeenCalledTimes(8);
   });
 });
 

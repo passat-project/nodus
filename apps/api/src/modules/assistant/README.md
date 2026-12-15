@@ -249,8 +249,8 @@ PDF/DOCX читается инструментом `files.extract_text` чере
 сущности по id. Пагинация с токеном `cursor` подключена во всех пагинируемых
 списках (`tasks.list`, `tasks.search`, `tasks.history`, `tasks.relations`,
 `chat.conversations`, `chat.messages`, `chat.members`, `letters.list`,
-`projects.list`, `projects.members`, `directory.find_users`, `counterparties.list`,
-`dictionaries.list`, `dictionaries.items`). При неполной выдаче без курсора блок
+`letters.history`, `projects.list`, `projects.members`, `directory.find_users`,
+`counterparties.list`, `dictionaries.list`, `dictionaries.items`). При неполной выдаче без курсора блок
 честно подсказывает сузить фильтры.
 
 ## Сессии, прогоны и стриминг

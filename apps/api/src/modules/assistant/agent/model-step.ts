@@ -142,8 +142,23 @@ async function* streamWithRetry(
         { err: error, cause: describeCause(error), attempt },
         'Provider step failed before first event, retrying',
       );
-      await new Promise((resolve) => setTimeout(resolve, delay));
-      if (active.controller.signal.aborted) throw abortReason(active);
+      await waitRetryDelay(delay, active);
     }
   }
+}
+
+/** Пауза перед повтором, немедленно прерываемая отменой или таймаутом прогона. */
+function waitRetryDelay(delayMs: number, active: ActiveRun): Promise<void> {
+  if (active.controller.signal.aborted) return Promise.reject(abortReason(active));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(abortReason(active));
+    };
+    const timer = setTimeout(() => {
+      active.controller.signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, delayMs);
+    active.controller.signal.addEventListener('abort', onAbort, { once: true });
+  });
 }

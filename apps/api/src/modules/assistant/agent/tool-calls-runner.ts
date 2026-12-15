@@ -220,15 +220,20 @@ export async function executeToolCallsBatch(
           return;
         }
         if (item.kind === 'read' && loopGuard) {
-          const dup = loopGuard.checkDuplicateRead(item.targetToolId, item.input, messages);
           const batchKey = `${item.targetToolId}:${canonicalJson(item.input)}`;
-          const duplicateHint = dup.duplicate
-            ? dup.hint
-            : batchReadKeys.has(batchKey)
-              ? `Повторный вызов ${item.targetToolId} с теми же параметрами в том же шаге пропущен: данные уже запрошены параллельно.`
-              : null;
+          // Проверяем внутришаговый дубль ДО `checkDuplicateRead`: вторая пачка (при >8 вызовах)
+          // запускается до дозаписи первой в `messages`, иначе кэш счёл бы её очищенной.
+          let duplicateHint: string | null = null;
+          if (batchReadKeys.has(batchKey)) {
+            duplicateHint = `Повторный вызов ${item.targetToolId} с теми же параметрами в том же шаге пропущен: данные уже запрошены параллельно.`;
+          } else {
+            const dup = loopGuard.checkDuplicateRead(item.targetToolId, item.input, messages);
+            if (dup.duplicate) {
+              maxDuplicateRepeat = Math.max(maxDuplicateRepeat, dup.repeatCount);
+              duplicateHint = dup.hint;
+            }
+          }
           if (duplicateHint) {
-            if (dup.duplicate) maxDuplicateRepeat = Math.max(maxDuplicateRepeat, dup.repeatCount);
             const resultPreview = 'Повторный запрос пропущен: данные уже получены ранее';
             await repo.finishToolCall(item.toolCallId, {
               status: 'done',

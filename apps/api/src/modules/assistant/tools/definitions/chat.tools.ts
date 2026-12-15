@@ -34,7 +34,7 @@ import { chatMeta } from './meta/chat.meta.js';
 const conversationsInput = z.object({
   search: z.string().trim().min(1).max(128).optional(),
   scope: z.enum(['all', 'chats', 'tasks', 'letters', 'direct']).default('all'),
-  /** Следующая страница из ответа («… есть следующая страница (cursor)»). */
+  /** Токен следующей страницы из предыдущего ответа («… есть следующая страница; cursor: …»). */
   cursor: z.string().trim().min(1).max(512).optional(),
   limit: z.number().int().min(1).max(20).default(20),
 });
@@ -46,7 +46,7 @@ export const chatConversationsTool = defineTool({
   description:
     'Беседы сотрудника: личные, группы, чаты задач и писем. Отдаёт название/участников, тип, последнюю активность, непрочитанные и id для chat.messages. ' +
     'Для личной переписки с конкретным человеком передай scope=direct и search по имени: без этого фильтра личный чат стоит в общем списке по активности и легко уходит за первую страницу. ' +
-    'Если в ответе «… есть следующая страница (cursor)» — продолжай с параметром cursor.',
+    'Если в ответе «… есть следующая страница; cursor: …» — продолжай с этим cursor.',
   keywords: [
     'беседы',
     'чаты',

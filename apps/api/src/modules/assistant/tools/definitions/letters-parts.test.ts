@@ -118,7 +118,7 @@ describe('чтение действий и истории', () => {
     expect(text).toContain('Петров Пётр');
     expect(text).toContain('«Новое» → «В работе»');
     expect(text).toContain('система');
-    expect(text).toContain('есть следующая страница');
+    expect(text).toContain('… есть следующая страница; cursor: c2');
   });
 });
 
