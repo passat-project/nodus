@@ -50,7 +50,6 @@ const REQUESTS_LIST_SLICE = 500;
 const mineCursorSchema = z.object({ offset: z.number().int().min(0) });
 const inboxCursorSchema = z.object({
   startDate: z.iso.date(),
-  createdAt: z.iso.datetime(),
   id: z.uuid(),
 });
 
@@ -140,20 +139,14 @@ export class AbsencesRequestsService {
         type: query.type,
         search: query.search,
         rangeFilter: buildInboxRangeFilter(query.range, settings, today),
-        after: afterRaw ? { ...afterRaw, createdAt: new Date(afterRaw.createdAt) } : undefined,
+        after: afterRaw,
         take: limit + 1,
       });
       const hasMore = rows.length > limit;
       const slice = hasMore ? rows.slice(0, limit) : rows;
       const last = slice.at(-1);
       const nextCursor =
-        hasMore && last
-          ? encodeCursor({
-              startDate: last.startDate,
-              createdAt: last.createdAt.toISOString(),
-              id: last.id,
-            })
-          : null;
+        hasMore && last ? encodeCursor({ startDate: last.startDate, id: last.id }) : null;
       if (slice.length === 0) return { items: [], nextCursor };
       const page: PreparedRequestRow[] = slice.map((row) => ({
         row,

@@ -53,18 +53,21 @@ function Harness({
   ids,
   unreadIds,
   onMarkSeen,
+  onExposeUnmark,
 }: {
   enabled: boolean;
   ids: string[];
   unreadIds: ReadonlySet<string>;
   onMarkSeen: (seen: string[]) => void;
+  onExposeUnmark?: (fn: (failed: readonly string[]) => void) => void;
 }) {
-  const { registerRow } = useAbsenceRequestsSeen({
+  const { registerRow, unmarkFailed } = useAbsenceRequestsSeen({
     enabled,
     scrollRoot: null,
     unreadIds,
     onMarkSeen,
   });
+  onExposeUnmark?.(unmarkFailed);
   return (
     <ul>
       {ids.map((id) => (
@@ -162,5 +165,59 @@ describe('useAbsenceRequestsSeen (#1485, В3)', () => {
     unmount();
     expect(onMarkSeen).toHaveBeenCalledTimes(1);
     expect(onMarkSeen).toHaveBeenCalledWith(['r1']);
+  });
+
+  it('ограничивает повторы unmarkFailed лимитом ABSENCE_SEEN_MAX_RETRIES без бесконечного цикла (#1485)', () => {
+    let unmark: (failed: readonly string[]) => void = () => {};
+    const onMarkSeen = vi.fn((seen: string[]) => {
+      unmark(seen);
+    });
+    const { getByTestId, rerender } = render(
+      <Harness
+        enabled
+        ids={['r1']}
+        unreadIds={new Set(['r1'])}
+        onMarkSeen={onMarkSeen}
+        onExposeUnmark={(fn) => {
+          unmark = fn;
+        }}
+      />,
+    );
+    const observer = FakeIntersectionObserver.instances[0]!;
+    observer.trigger(getByTestId('row-r1'), true, 1);
+
+    // Попытка 1: падает, unmarkFailed разрешает ещё одну попытку при обновлении unreadIds.
+    vi.advanceTimersByTime(ABSENCE_SEEN_DWELL_MS + ABSENCE_SEEN_BATCH_MS);
+    expect(onMarkSeen).toHaveBeenCalledTimes(1);
+
+    // Эмулируем откат кэша (новый объект Set с тем же r1) → запускается попытка 2.
+    rerender(
+      <Harness
+        enabled
+        ids={['r1']}
+        unreadIds={new Set(['r1'])}
+        onMarkSeen={onMarkSeen}
+        onExposeUnmark={(fn) => {
+          unmark = fn;
+        }}
+      />,
+    );
+    vi.advanceTimersByTime(ABSENCE_SEEN_DWELL_MS + ABSENCE_SEEN_BATCH_MS);
+    expect(onMarkSeen).toHaveBeenCalledTimes(2);
+
+    // Повторный откат кэша после исчерпания лимита больше НЕ запускает запрос.
+    rerender(
+      <Harness
+        enabled
+        ids={['r1']}
+        unreadIds={new Set(['r1'])}
+        onMarkSeen={onMarkSeen}
+        onExposeUnmark={(fn) => {
+          unmark = fn;
+        }}
+      />,
+    );
+    vi.advanceTimersByTime((ABSENCE_SEEN_DWELL_MS + ABSENCE_SEEN_BATCH_MS) * 5);
+    expect(onMarkSeen).toHaveBeenCalledTimes(2);
   });
 });

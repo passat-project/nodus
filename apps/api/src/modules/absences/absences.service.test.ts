@@ -314,6 +314,22 @@ describe('AbsencesService (#1097)', () => {
         details: { absenceId: VAC },
       });
     });
+
+    it('перевод planned -> confirmed для уволенного сотрудника отклонён 422 ABSENCE_EMPLOYEE_INVALID (#1485)', async () => {
+      access.scopeOf.mockResolvedValue({
+        actorId: ME,
+        all: true,
+        subordinateIds: new Set(),
+        canApprove: true,
+      });
+      repo.findById.mockResolvedValue(record({ userId: ANNA, status: 'planned' }));
+      profiles.filterActiveUserIds.mockResolvedValue([]);
+      await expect(service.update(ID, { status: 'confirmed' }, ACTOR)).rejects.toMatchObject({
+        code: ErrorCode.ABSENCE_EMPLOYEE_INVALID,
+        details: { field: 'userId', reason: 'inactive' },
+      });
+      expect(repo.update).not.toHaveBeenCalled();
+    });
   });
 
   describe('remove', () => {

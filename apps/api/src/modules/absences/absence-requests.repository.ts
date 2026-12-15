@@ -140,7 +140,7 @@ export class AbsenceRequestsRepository {
     if (!where) return [];
     const rows = await (tx ?? this.prisma).absence.findMany({
       where,
-      orderBy: [{ startDate: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+      orderBy: [{ startDate: 'asc' }, { id: 'asc' }],
       take: params.take,
       select: absenceWithEmployeeSelect,
     });

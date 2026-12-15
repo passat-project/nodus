@@ -10,6 +10,8 @@ export const ABSENCE_SEEN_FLUSH_MIN_MS = 250;
 export const ABSENCE_SEEN_BATCH_MS = 250;
 /** Максимум ID в одном запросе `POST /absences/requests/seen` (контракт `.max(100)`). */
 export const ABSENCE_SEEN_MAX_BATCH = 100;
+/** Максимум повторных попыток авто-прочтения одного ID за открытие окна (защита от цикла при 500/429). */
+export const ABSENCE_SEEN_MAX_RETRIES = 2;
 
 export interface UseAbsenceRequestsSeenOptions {
   /** Включено только на вкладке «Мои», пока диалог открыт. */
@@ -53,6 +55,8 @@ export function useAbsenceRequestsSeen({
   );
   /** Уже отправленные (или стоящие в очереди) ID, чтобы не дублировать запросы. */
   const sentIdsRef = useRef(new Set<string>());
+  /** Число неудачных попыток отправки по ID за открытие окна (стоп-кран бесконечных ретраев). */
+  const failedAttemptsRef = useRef(new Map<string, number>());
   /** Буфер созревших ID до батч-отправки. */
   const batchRef = useRef(new Set<string>());
   /** Стабильные ref-колбэки по `absence.id`, чтобы React не переподписывал строки на каждом рендере. */
@@ -113,14 +117,19 @@ export function useAbsenceRequestsSeen({
     }
   }, [clearDwell, enqueueSeen]);
 
-  /** Сбросить ID из списка отправленных при ошибке сети, чтобы повторный просмотр повторил запрос. */
-  const unmarkFailed = useCallback(
-    (ids: readonly string[]) => {
-      for (const id of ids) sentIdsRef.current.delete(id);
-      scheduleVisible();
-    },
-    [scheduleVisible],
-  );
+  /**
+   * Сбросить ID из списка отправленных при ошибке сети с жёстким лимитом повторов
+   * (не чаще `ABSENCE_SEEN_MAX_RETRIES` за сессию окна, без мгновенного цикла запросов).
+   */
+  const unmarkFailed = useCallback((ids: readonly string[]) => {
+    for (const id of ids) {
+      const attempts = (failedAttemptsRef.current.get(id) ?? 0) + 1;
+      failedAttemptsRef.current.set(id, attempts);
+      if (attempts < ABSENCE_SEEN_MAX_RETRIES) {
+        sentIdsRef.current.delete(id);
+      }
+    }
+  }, []);
 
   /** Регистрация стабильного ref-колбэка строки списка (кэшируется по `id`). */
   const registerRow = useCallback(
@@ -164,6 +173,7 @@ export function useAbsenceRequestsSeen({
   useEffect(() => {
     if (!enabled) {
       sentIdsRef.current.clear();
+      failedAttemptsRef.current.clear();
       refCallbacksRef.current.clear();
       return;
     }
@@ -199,7 +209,6 @@ export function useAbsenceRequestsSeen({
     const visibleIds = visibleIdsRef.current;
     const sentIds = sentIdsRef.current;
     const batch = batchRef.current;
-    const refCallbacks = refCallbacksRef.current;
 
     return () => {
       unsubscribe();
@@ -219,7 +228,6 @@ export function useAbsenceRequestsSeen({
       }
       timers.clear();
       visibleIds.clear();
-      refCallbacks.clear();
       flushBatch();
     };
   }, [enabled, scrollRoot, clearDwell, flushBatch, scheduleVisible]);

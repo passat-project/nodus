@@ -88,7 +88,7 @@ export function useAbsenceRequestsState({
     setType(null);
   }, [open, initialTab, initialRequestId, resolveDefaultTab]);
 
-  const debouncedSearch = useDebouncedValue(search, 250);
+  const debouncedSearch = useDebouncedValue(search, 250, { immediateWhenEmpty: true });
   const queryParams = useMemo(
     () => ({
       tab,

@@ -210,12 +210,17 @@ export class AbsencesService {
           return this.dtoOf(fresh, scope, tx);
         }
         const next = validateAbsencePatch(scope, fresh, patch);
-        if (patch.substituteId && patch.substituteId !== prePatch.substituteId) {
+        const checkUserActive = fresh.status !== 'confirmed' && next.status === 'confirmed';
+        const subToCheck =
+          patch.substituteId && patch.substituteId !== prePatch.substituteId
+            ? patch.substituteId
+            : null;
+        if (checkUserActive || subToCheck) {
           await assertActiveAbsenceEmployees(
             this.profiles,
             fresh.userId,
-            patch.substituteId,
-            false,
+            subToCheck,
+            checkUserActive,
             tx,
           );
         }

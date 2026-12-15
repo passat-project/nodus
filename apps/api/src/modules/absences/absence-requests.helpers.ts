@@ -98,10 +98,9 @@ export type InboxRangeFilter =
     }
   | { kind: 'window'; today: string; horizon: string };
 
-/** Keyset-курсор для пагинации вкладки «Входящие» по `(startDate ASC, createdAt ASC, id ASC)`. */
+/** Keyset-курсор для пагинации вкладки «Входящие» по lossless-ключу `(startDate ASC, id ASC)`. */
 export interface InboxKeysetCursor {
   startDate: string;
-  createdAt: Date;
   id: string;
 }
 
@@ -203,8 +202,7 @@ export function buildInboxWhere(params: {
     andConditions.push({
       OR: [
         { startDate: { gt: afterStart } },
-        { startDate: afterStart, createdAt: { gt: params.after.createdAt } },
-        { startDate: afterStart, createdAt: params.after.createdAt, id: { gt: params.after.id } },
+        { startDate: afterStart, id: { gt: params.after.id } },
       ],
     });
   }

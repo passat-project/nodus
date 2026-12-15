@@ -9,7 +9,7 @@
 ## Контракты (`@nodus/contracts`)
 
 - `absences/absence-types.ts` — закрытый каталог причин `ABSENCE_TYPES`
-  (тон, табельный код, приоритет, открытый период, «по графику», кто ставит,
+  (тон, табельный код, приоритет, открытый период, кто ставит,
   приватность) и общая грамматика дней: `absenceDayCount`, `absenceCovers`,
   `absenceOverlapDays`, `shiftAbsenceDate`, `pickPrimaryAbsence`,
   `publicAbsenceType` — одна на веб, моки и сервер.

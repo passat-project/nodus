@@ -263,12 +263,18 @@ describe('AbsenceNotificationsHandler (#1485)', () => {
     expect(invalid.logger.warn).toHaveBeenCalled();
   });
 
-  it('DELETED: чистит все уведомления по удалённому отсутствию через purgeBySource (#1485)', async () => {
+  it('DELETED: чистит все уведомления по удалённому отсутствию через purgeBySource (#1485) и молчит при выключенном флаге', async () => {
     const ctx = setup();
     await ctx.handler.handle(
       makeEvent(ABSENCE_EVENTS.DELETED, { absenceId: ABSENCE_ID, userId: EMPLOYEE }, HR_1),
     );
     expect(ctx.notifications.purgeBySource).toHaveBeenCalledWith('absence', ABSENCE_ID);
     expect(ctx.createFromEvent).not.toHaveBeenCalled();
+
+    const disabled = setup({ enabled: false });
+    await disabled.handler.handle(
+      makeEvent(ABSENCE_EVENTS.DELETED, { absenceId: ABSENCE_ID, userId: EMPLOYEE }, HR_1),
+    );
+    expect(disabled.notifications.purgeBySource).not.toHaveBeenCalled();
   });
 });
