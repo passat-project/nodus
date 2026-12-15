@@ -1,18 +1,19 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ABSENCE_EVENTS,
+  DEFAULT_ABSENCE_SETTINGS,
   ErrorCode,
   canAddAbsence,
+  canCreateConfirmedAbsence,
   canEditAbsence,
   canManageAbsencesOf,
-  planVacationAdjust,
   type Absence,
   type AbsenceEventType,
+  type AbsenceSettings,
   type AuthUser,
   type CreateAbsenceBody,
   type CreateAbsenceResult,
   type UpdateAbsenceBody,
-  type VacationAdjust,
 } from '@nodus/contracts';
 
 import {
@@ -27,18 +28,27 @@ import { AbsenceHistoryRepository } from './absence-history.repository.js';
 import {
   assertPeriodAndTime,
   diffAbsencePatch,
-  employeeInvalid,
   isUniqueViolation,
   normalizeComment,
   typeNotAllowed,
 } from './absence-mutations.helper.js';
+import {
+  applyAbsenceStatusAndUrgencyPatch,
+  assertActiveAbsenceEmployees,
+  buildCreateAbsenceState,
+  emitAbsenceRequestedIfRecipients,
+  emitAbsenceUpdateEffects,
+  validateAbsencePatch,
+} from './absence-state-transition.helper.js';
+import { adjustConfirmedVacations } from './absence-vacation-adjust.helper.js';
 import { AbsencesQueryService } from './absences-query.service.js';
+import { AbsencesSettingsService } from './absences-settings.service.js';
 import { AbsencesRepository, type AbsenceRecord } from './absences.repository.js';
 
 /**
- * Мутации графика отсутствий (#1097). Каждая — транзакция + событие outbox
- * (I9); аудит пишет контроллер (`@Audit`). Права: кадры — всех, руководитель
- * — подчинённых, сотрудник — своё, внесённое им самим (I8, сервер — истина).
+ * Мутации графика отсутствий (#1097, #1485). Каждая — транзакция + событие outbox
+ * (I9); аудит пишет контроллер (`@Audit`). Права и стартовый статус (`confirmed` vs
+ * `planned`) определяет сервер (I8).
  */
 @Injectable()
 export class AbsencesService {
@@ -50,8 +60,10 @@ export class AbsencesService {
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
+    @Optional() private readonly settingsService?: AbsencesSettingsService,
   ) {}
 
+  /** Создать отсутствие (себе или подчинённому/сотруднику) со сдвигом отпусков или кадровым событием. */
   async create(dto: CreateAbsenceBody, actor: AuthUser): Promise<CreateAbsenceResult> {
     const scope = await this.access.scopeOf(actor);
     if (!canAddAbsence(scope, dto.userId, dto.type)) {
@@ -60,7 +72,14 @@ export class AbsencesService {
       }
       throw typeNotAllowed(dto.type);
     }
-    const status = dto.status ?? 'confirmed';
+    const canConfirm = canCreateConfirmedAbsence(scope, dto.userId);
+    if (dto.status === 'confirmed' && !canConfirm) {
+      throw new DomainException(
+        ErrorCode.ABSENCE_APPROVAL_REQUIRED,
+        'Approval permission required to create confirmed absence',
+      );
+    }
+    const status = dto.status ?? (canConfirm ? 'confirmed' : 'planned');
     const startTime = dto.startTime ?? null;
     const endTime = dto.endTime ?? null;
     assertPeriodAndTime({
@@ -72,11 +91,24 @@ export class AbsencesService {
       endTime,
     });
     const substituteId = dto.substituteId ?? null;
-    await this.assertEmployees(dto.userId, substituteId, true);
+    await assertActiveAbsenceEmployees(this.profiles, dto.userId, substituteId, true);
+    // Получателей кадровых уведомлений вычисляем ДО открытия интерактивной транзакции,
+    // чтобы `org.subordinateIds` не выполнял чтение мимо `tx` (защита от pool-starvation).
+    const approverRecipients =
+      status === 'planned' ? await this.access.resolveApproverRecipients(dto.userId, actor.id) : [];
     try {
       return await this.txRunner.run(async (tx) => {
         await this.absences.lockUser(tx, dto.userId);
         if (dto.endDate === null) await this.assertNoOpenEnded(dto.userId, null, tx);
+        const now = new Date();
+        const settings = await this.readSettings(tx);
+        const { writeExtra, urgency } = buildCreateAbsenceState(
+          dto,
+          status,
+          actor.id,
+          now,
+          settings,
+        );
         const created = await this.absences.create(
           {
             userId: dto.userId,
@@ -89,6 +121,7 @@ export class AbsencesService {
             comment: normalizeComment(dto.comment),
             substituteId,
             createdById: actor.id,
+            ...writeExtra,
           },
           tx,
         );
@@ -102,9 +135,28 @@ export class AbsencesService {
           },
           tx,
         );
-        // Сначала событие создания больничного, затем — события сдвинутых отпусков.
+        // Сначала событие создания отсутствия, затем — следствия (сдвиг отпусков или кадровое уведомление).
         await this.emit(tx, ABSENCE_EVENTS.CREATED, created, actor.id);
-        const shifted = await this.adjustVacations(dto.vacationAdjust, created, scope, tx);
+        const shifted =
+          status === 'confirmed'
+            ? await adjustConfirmedVacations(
+                { absences: this.absences, history: this.history, eventBus: this.eventBus },
+                dto.vacationAdjust,
+                created,
+                scope,
+                tx,
+              )
+            : [];
+        if (status === 'planned' && urgency && (urgency.isUrgent || urgency.inReminderWindow)) {
+          await emitAbsenceRequestedIfRecipients(
+            this.eventBus,
+            tx,
+            created,
+            actor.id,
+            urgency.isUrgent,
+            approverRecipients,
+          );
+        }
         const [absence, ...adjusted] = await this.queries.toDtos([created, ...shifted], scope, tx);
         return { ...absence!, adjusted };
       });
@@ -114,6 +166,7 @@ export class AbsencesService {
     }
   }
 
+  /** Обновить существующую запись (кроме `rejected`) под блокировкой сотрудника. */
   async update(
     id: string,
     dto: UpdateAbsenceBody,
@@ -125,45 +178,63 @@ export class AbsencesService {
     const scope = await this.access.scopeOf(actor);
     if (!canEditAbsence(scope, before)) throw DomainException.forbidden('Cannot edit this absence');
 
-    // Быстрый выход для явного no-op до взятия транзакционной блокировки.
     const prePatch = diffAbsencePatch(before, dto);
     if (Object.keys(prePatch).length === 0) {
       options?.onNoop?.();
       return this.dtoOf(before, scope);
     }
-
-    const preNext = { ...before, ...prePatch };
-    if (prePatch.type && !canAddAbsence(scope, before.userId, preNext.type)) {
-      throw typeNotAllowed(preNext.type);
-    }
-    assertPeriodAndTime(preNext);
+    validateAbsencePatch(scope, before, prePatch);
     if (prePatch.substituteId) {
-      await this.assertEmployees(before.userId, prePatch.substituteId, false);
+      await assertActiveAbsenceEmployees(
+        this.profiles,
+        before.userId,
+        prePatch.substituteId,
+        false,
+      );
     }
+    const approverRecipients =
+      before.status === 'planned' || prePatch.status === 'planned'
+        ? await this.access.resolveApproverRecipients(before.userId, actor.id)
+        : [];
     try {
       return await this.txRunner.run(async (tx) => {
         await this.absences.lockUser(tx, before.userId);
-        // Повторная сверка на свежей записи под локом: исключает TOCTOU-гонки
-        // с параллельным редактированием, удалением и сдвигом отпусков.
+        // Повторная сверка на свежей записи под локом: исключает TOCTOU-гонки.
         const fresh = await this.absences.findById(id, tx);
         if (!fresh) throw DomainException.notFound('Absence not found');
-        if (!canEditAbsence(scope, fresh)) {
+        if (!canEditAbsence(scope, fresh))
           throw DomainException.forbidden('Cannot edit this absence');
-        }
         const patch = diffAbsencePatch(fresh, dto);
         if (Object.keys(patch).length === 0) {
           options?.onNoop?.();
           return this.dtoOf(fresh, scope, tx);
         }
-        const next = { ...fresh, ...patch };
-        if (patch.type && !canAddAbsence(scope, fresh.userId, next.type)) {
-          throw typeNotAllowed(next.type);
-        }
-        assertPeriodAndTime(next);
-        if (patch.substituteId && patch.substituteId !== prePatch.substituteId) {
-          await this.assertEmployees(fresh.userId, patch.substituteId, false);
+        const next = validateAbsencePatch(scope, fresh, patch);
+        const checkUserActive = fresh.status !== 'confirmed' && next.status === 'confirmed';
+        const subToCheck =
+          patch.substituteId && patch.substituteId !== prePatch.substituteId
+            ? patch.substituteId
+            : null;
+        if (checkUserActive || subToCheck) {
+          await assertActiveAbsenceEmployees(
+            this.profiles,
+            fresh.userId,
+            subToCheck,
+            checkUserActive,
+            tx,
+          );
         }
         if (next.endDate === null) await this.assertNoOpenEnded(fresh.userId, id, tx);
+
+        const settings = await this.readSettings(tx);
+        const effects = applyAbsenceStatusAndUrgencyPatch(
+          fresh,
+          next,
+          patch,
+          actor.id,
+          new Date(),
+          settings,
+        );
         const updated = await this.absences.update(id, patch, tx);
         await this.history.append(
           {
@@ -177,6 +248,14 @@ export class AbsencesService {
           tx,
         );
         await this.emit(tx, ABSENCE_EVENTS.UPDATED, updated, actor.id);
+        await emitAbsenceUpdateEffects(
+          { eventBus: this.eventBus },
+          tx,
+          updated,
+          actor.id,
+          effects,
+          approverRecipients,
+        );
         return this.dtoOf(updated, scope, tx);
       });
     } catch (error) {
@@ -185,50 +264,26 @@ export class AbsencesService {
     }
   }
 
+  /** Удалить отсутствие под блокировкой сотрудника. */
   async remove(id: string, actor: AuthUser): Promise<void> {
     const before = await this.absences.findById(id);
     if (!before) throw DomainException.notFound('Absence not found');
     const scope = await this.access.scopeOf(actor);
-    if (!canEditAbsence(scope, before)) {
+    if (!canEditAbsence(scope, before))
       throw DomainException.forbidden('Cannot delete this absence');
-    }
     await this.txRunner.run(async (tx) => {
       await this.absences.lockUser(tx, before.userId);
-      // Повторная проверка под блокировкой: кадры могли сменить тип на закрытый
-      // или удалить запись параллельно.
       const fresh = await this.absences.findById(id, tx);
       if (!fresh) throw DomainException.notFound('Absence not found');
-      if (!canEditAbsence(scope, fresh)) {
+      if (!canEditAbsence(scope, fresh))
         throw DomainException.forbidden('Cannot delete this absence');
-      }
       await this.absences.delete(id, tx);
       await this.history.append(
-        {
-          absenceId: id,
-          userId: fresh.userId,
-          actorId: actor.id,
-          action: 'delete',
-          before: fresh,
-        },
+        { absenceId: id, userId: fresh.userId, actorId: actor.id, action: 'delete', before: fresh },
         tx,
       );
       await this.emit(tx, ABSENCE_EVENTS.DELETED, fresh, actor.id);
     });
-  }
-
-  /** Сотрудник (при создании) и заместитель — действующие и разные люди. */
-  private async assertEmployees(
-    userId: string,
-    substituteId: string | null,
-    checkUser: boolean,
-  ): Promise<void> {
-    if (substituteId === userId) throw employeeInvalid('substituteId', 'same_as_user');
-    const ids = [...(checkUser ? [userId] : []), ...(substituteId ? [substituteId] : [])];
-    if (ids.length === 0) return;
-    const active = new Set(await this.profiles.filterActiveUserIds(ids));
-    if (checkUser && !active.has(userId)) throw employeeInvalid('userId', 'inactive');
-    if (substituteId && !active.has(substituteId))
-      throw employeeInvalid('substituteId', 'inactive');
   }
 
   /** Открытый период у сотрудника один: второй — отказ со ссылкой на первый. */
@@ -247,83 +302,22 @@ export class AbsencesService {
     }
   }
 
-  /** Больничный поверх отпуска (ст. 171 ТК РБ): продлить или обрезать отпуска
-   *  сотрудника в той же транзакции; на каждый изменённый — своё событие. */
-  private async adjustVacations(
-    mode: VacationAdjust | undefined,
-    sick: AbsenceRecord,
-    scope: AbsenceScope,
-    tx: TransactionClient,
-  ): Promise<AbsenceRecord[]> {
-    if (!mode || mode === 'none' || sick.type !== 'sick') return [];
-    const vacations = await this.absences.findWindow(
-      sick.startDate,
-      sick.endDate ?? sick.startDate,
-      { userId: sick.userId, type: 'vacation' },
-      tx,
-    );
-    const shifted: AbsenceRecord[] = [];
-    // Сдвигаем только отпуска, которые актор вправе менять: иначе сотрудник
-    // своим больничным продлевал бы отпуск, оформленный кадрами.
-    const editable = vacations.filter((vacation) => canEditAbsence(scope, vacation));
-    for (const shift of planVacationAdjust(mode, sick, editable)) {
-      const was = editable.find((vacation) => vacation.id === shift.id);
-      const clearTime =
-        was !== undefined &&
-        shift.endDate !== was.startDate &&
-        (was.startTime !== null || was.endTime !== null);
-      if (was) {
-        assertPeriodAndTime({
-          ...was,
-          endDate: shift.endDate,
-          startTime: clearTime ? null : was.startTime,
-          endTime: clearTime ? null : was.endTime,
-        });
-      }
-      const updated = await this.absences.update(
-        shift.id,
-        clearTime
-          ? { endDate: shift.endDate, startTime: null, endTime: null }
-          : { endDate: shift.endDate },
-        tx,
-      );
-      await this.history.append(
-        {
-          absenceId: shift.id,
-          userId: updated.userId,
-          actorId: scope.actorId,
-          action: 'update',
-          before: was,
-          after: updated,
-        },
-        tx,
-      );
-      await this.emit(tx, ABSENCE_EVENTS.UPDATED, updated, scope.actorId);
-      shifted.push(updated);
-    }
-    return shifted;
+  private readSettings(tx?: TransactionClient): Promise<Pick<AbsenceSettings, 'rules'>> {
+    return this.settingsService
+      ? this.settingsService.get(tx)
+      : Promise.resolve(DEFAULT_ABSENCE_SETTINGS);
   }
 
-  private emit(
-    tx: TransactionClient,
-    type: AbsenceEventType,
-    record: AbsenceRecord,
-    actorId: string,
-  ): Promise<unknown> {
+  private emit(tx: TransactionClient, type: AbsenceEventType, rec: AbsenceRecord, actorId: string) {
     return this.eventBus.emit(
       tx,
       type,
-      { absenceId: record.id, userId: record.userId },
-      { actorId, aggregateType: 'absence', aggregateId: record.id },
+      { absenceId: rec.id, userId: rec.userId },
+      { actorId, aggregateType: 'absence', aggregateId: rec.id },
     );
   }
 
-  private async dtoOf(
-    record: AbsenceRecord,
-    scope: AbsenceScope,
-    tx?: TransactionClient,
-  ): Promise<Absence> {
-    const [dto] = await this.queries.toDtos([record], scope, tx);
-    return dto!;
+  private async dtoOf(record: AbsenceRecord, scope: AbsenceScope, tx?: TransactionClient) {
+    return (await this.queries.toDtos([record], scope, tx))[0]!;
   }
 }

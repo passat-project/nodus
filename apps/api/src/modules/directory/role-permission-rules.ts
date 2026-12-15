@@ -12,12 +12,25 @@ export function isLockedRole(role: Pick<Role, 'code'>): boolean {
   return role.code === SystemRole.ADMIN;
 }
 
+/**
+ * Операционные права, исключённые из дефолта «Администратора» не из соображений
+ * секретности (как `project.view_secret` / `correspondence.view_confidential`),
+ * а чтобы не шуметь чужой очередью и счётчиками (#1485). Владелец `core.admin`
+ * вправе делегировать их (выдавать в матрице и назначать системную роль `hr`).
+ */
+const ADMIN_DELEGABLE_PERMISSIONS: ReadonlySet<Permission> = new Set([Permission.ABSENCE_APPROVE]);
+
 /** Права из набора, которых у актора нет (порядок — входной). */
 export function notHeld(
   actorPermissions: readonly string[],
   permissions: readonly Permission[],
 ): Permission[] {
-  return permissions.filter((permission) => !actorPermissions.includes(permission));
+  const isCoreAdmin = actorPermissions.includes(Permission.CORE_ADMIN);
+  return permissions.filter(
+    (permission) =>
+      !actorPermissions.includes(permission) &&
+      !(isCoreAdmin && ADMIN_DELEGABLE_PERMISSIONS.has(permission)),
+  );
 }
 
 /** Разница наборов прав: что добавляется и что снимается. */

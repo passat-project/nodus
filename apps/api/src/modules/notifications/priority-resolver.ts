@@ -104,6 +104,15 @@ export const KIND_PRIORITY: Record<NotificationKind, NotificationPriority> = {
   'calendar.rsvp_changed': 'low',
   'calendar.reminder': 'high',
   'calendar.resource_detached': 'high',
+  // Согласование отсутствий (#1485): срочные заявки, отказы и красные напоминания — high;
+  // плановые заявки, одобрения и мягкие напоминания — medium.
+  'absence.requested': 'medium',
+  'absence.requested_urgent': 'high',
+  'absence.approved': 'medium',
+  'absence.rejected': 'high',
+  'absence.reminder_hr': 'medium',
+  'absence.reminder_urgent': 'high',
+  'absence.reminder_employee': 'medium',
 };
 
 /** Приоритет kind при пересечении правил (urgent > mention > thread > direct > channel/group). */

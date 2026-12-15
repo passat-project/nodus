@@ -101,6 +101,25 @@ describe('access-model (#379)', () => {
         actorPermissions: [],
       });
       expect(revoke).toEqual({ granted: true, disabled: false });
+
+      // core.admin может выдавать операционное absence.approve (роль «Кадровик», #1485),
+      // но не секретный project.view_secret.
+      expect(
+        roleCell({
+          ...base,
+          permission: Permission.ABSENCE_APPROVE,
+          role: role(),
+          actorPermissions: [Permission.CORE_ADMIN, Permission.ROLE_MANAGE],
+        }),
+      ).toEqual({ granted: false, disabled: false });
+      expect(
+        roleCell({
+          ...base,
+          permission: Permission.PROJECT_VIEW_SECRET,
+          role: role(),
+          actorPermissions: [Permission.CORE_ADMIN, Permission.ROLE_MANAGE],
+        }),
+      ).toEqual({ granted: false, disabled: true, hint: ui.access.notHeldHint });
     });
 
     it('запрос в полёте: недоступно и aria-busy, без подсказки', () => {

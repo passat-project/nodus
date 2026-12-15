@@ -1,26 +1,25 @@
 import { useMemo, useState } from 'react';
-import { CalendarOff, ChevronLeft, ChevronRight, SlidersHorizontal, X } from 'lucide-react';
-import { ABSENCE_TYPES, ui, type Absence, type UserListItem } from '@nodus/contracts';
+import {
+  CalendarOff,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardCheck,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
+import { ui, type UnreadBuckets } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { parseIsoDate } from '../../../shared/ui/date-time-grid.js';
 import { DateTimePicker } from '../../../shared/ui/date-time-picker.js';
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@nodus/ui/components/empty';
-import { NodeChip } from '@nodus/ui/components/node-chip';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Skeleton } from '@nodus/ui/components/skeleton';
-import { cn } from '@nodus/ui/lib/utils';
 
-import { ABSENCE_ICONS, absenceTone } from '../../../shared/absences/absence-visual.js';
-import { formatDate } from '../../../shared/lib/format.js';
+import { PriorityCountBadge } from '../../../shared/chat/priority-count-badge.js';
 import { MobileFab } from '../../../shared/ui/mobile-fab.js';
 import { AdaptiveSheet } from '../../../shared/ui/adaptive-sheet.js';
-import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import type { TimelineGroup } from '../lib/timeline-rows.js';
-
-interface MobileAbsenceEntry {
-  user: UserListItem;
-  absence: Absence;
-}
+import { MobileAbsenceCard, type MobileAbsenceEntry } from './mobile-absence-card.js';
 
 export interface MobileAbsencesViewProps {
   /** Группы графика, уже отфильтрованные поиском/фильтрами. */
@@ -47,6 +46,10 @@ export interface MobileAbsencesViewProps {
   onOpenAbsence: (absenceId: string) => void;
   /** Открыть карточку сотрудника. */
   onOpenEmployee: (userId: string) => void;
+  /** Открыть окно «Заявки» (#1485). */
+  onOpenRequests?: () => void;
+  /** Счётчик заявок для кнопки в мобильной шапке (#1485). */
+  requestsUnread?: UnreadBuckets;
   /** Загрузка. */
   isLoading: boolean;
 }
@@ -70,6 +73,8 @@ export function MobileAbsencesView({
   onCreate,
   onOpenAbsence,
   onOpenEmployee,
+  onOpenRequests,
+  requestsUnread,
   isLoading,
 }: MobileAbsencesViewProps) {
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -105,76 +110,14 @@ export function MobileAbsencesView({
   }, [groups, today]);
 
   const totalCount = awayNow.length + upcoming.length + past.length;
-
-  function renderEntry({ user, absence }: MobileAbsenceEntry) {
-    const Icon = ABSENCE_ICONS[absence.type];
-    const tone = absenceTone(absence.type);
-    const typeLabel = ui.absences.types[absence.type] ?? ABSENCE_TYPES[absence.type].tone;
-    const sameDay = !absence.endDate || absence.startDate === absence.endDate;
-    const rangeText = sameDay
-      ? formatDate(absence.startDate)
-      : `${formatDate(absence.startDate)} — ${formatDate(absence.endDate ?? absence.startDate)}`;
-    const timeRange =
-      absence.startTime && absence.endTime ? `, ${absence.startTime}–${absence.endTime}` : '';
-
-    return (
-      <div
-        key={absence.id}
-        role="button"
-        tabIndex={0}
-        onClick={() => onOpenAbsence(absence.id)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            onOpenAbsence(absence.id);
-          }
-        }}
-        className="flex w-full cursor-pointer flex-col gap-2 rounded-xl border border-border bg-card p-3 text-left transition-colors active:bg-accent/50"
-      >
-        <div className="flex min-w-0 items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={(event) => {
-              event.stopPropagation();
-              onOpenEmployee(user.id);
-            }}
-            className="flex min-w-0 items-center gap-2 text-left"
-          >
-            <PersonAvatar
-              name={user.displayName}
-              avatarUrl={user.avatarUrl}
-              className="size-8 shrink-0"
-            />
-            <span className="flex min-w-0 flex-col">
-              <span className="truncate text-sm font-medium text-foreground">
-                {user.displayName}
-              </span>
-              {user.positionName ? (
-                <span className="truncate text-xs text-muted-foreground">{user.positionName}</span>
-              ) : null}
-            </span>
-          </button>
-
-          <NodeChip className={cn('shrink-0 border', tone.chip)}>
-            <Icon className="size-3" strokeWidth={1.75} />
-            <span>{typeLabel}</span>
-          </NodeChip>
-        </div>
-
-        <div className="flex min-w-0 items-center justify-between gap-2 text-xs text-muted-foreground">
-          <span className="font-mono tabular-nums">
-            {rangeText}
-            {timeRange}
-          </span>
-          {absence.substitute ? (
-            <span className="min-w-0 truncate">
-              {ui.absences.substitute(absence.substitute.displayName)}
-            </span>
-          ) : null}
-        </div>
-      </div>
-    );
-  }
+  const renderEntry = (entry: MobileAbsenceEntry) => (
+    <MobileAbsenceCard
+      key={entry.absence.id}
+      entry={entry}
+      onOpenAbsence={onOpenAbsence}
+      onOpenEmployee={onOpenEmployee}
+    />
+  );
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
@@ -228,6 +171,21 @@ export function MobileAbsencesView({
             <X className="size-3 shrink-0" />
           </button>
         )}
+
+        {onOpenRequests ? (
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={onOpenRequests}
+            aria-label={ui.absences.requests.button}
+            data-mobile-absence-requests-trigger
+            className="ml-auto min-h-11 shrink-0 gap-1.5 px-2.5"
+          >
+            <ClipboardCheck className="size-4" />
+            <span className="text-xs font-medium">{ui.absences.requests.button}</span>
+            <PriorityCountBadge unread={requestsUnread} size="xs" />
+          </Button>
+        ) : null}
       </div>
       <button
         type="button"

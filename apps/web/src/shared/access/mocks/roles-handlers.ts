@@ -83,9 +83,13 @@ function withPermission(role: Role, permission: Permission, granted: boolean): R
 
 const can = (permission: Permission) => getMockActor().permissions.includes(permission);
 
-/** Права, которых нет у актора (защита от эскалации, Р5). */
+/** Права, которых нет у актора (защита от эскалации, Р5; core.admin делегирует absence.approve #1485). */
 const notHeld = (permissions: readonly Permission[]) =>
-  permissions.filter((permission) => !can(permission));
+  permissions.filter(
+    (permission) =>
+      !can(permission) &&
+      !(permission === PermissionCatalog.ABSENCE_APPROVE && can(PermissionCatalog.CORE_ADMIN)),
+  );
 
 /** Типовой путь: id роли → роль (404 для «Временной роли» после её удаления). */
 async function loadRole(id: unknown): Promise<Role | Response> {

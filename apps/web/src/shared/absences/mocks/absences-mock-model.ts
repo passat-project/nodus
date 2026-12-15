@@ -1,13 +1,17 @@
 import {
   ABSENCE_UPCOMING_DAYS,
+  DEFAULT_ABSENCE_SETTINGS,
   Permission,
   absenceCovers,
+  canApproveAbsence,
   canEditAbsence,
   canSeeAbsenceDetails,
   pickPrimaryAbsence,
+  planVacationAdjust,
   publicAbsenceType,
   shiftAbsenceDate,
   type Absence,
+  type AbsenceSettings,
   type AbsenceViewerScope,
   type CurrentAbsences,
   type UserRef,
@@ -40,15 +44,38 @@ export function mockSubordinateIds(userId: string): string[] {
   return [...result];
 }
 
+/** Текущие настройки напоминаний в памяти мок-сервера (#1485). */
+export let mockAbsenceSettings: AbsenceSettings = {
+  rules: structuredClone(DEFAULT_ABSENCE_SETTINGS.rules),
+  notifyEmployee: DEFAULT_ABSENCE_SETTINGS.notifyEmployee,
+  updatedAt: null,
+};
+
+/** Обновляет настройки напоминаний в памяти мок-сервера. */
+export function setMockAbsenceSettings(next: AbsenceSettings): void {
+  mockAbsenceSettings = next;
+}
+
+/** Сбрасывает настройки напоминаний мока к умолчаниям ТК РБ (для тестов). */
+export function resetMockAbsenceSettings(): void {
+  mockAbsenceSettings = {
+    rules: structuredClone(DEFAULT_ABSENCE_SETTINGS.rules),
+    notifyEmployee: DEFAULT_ABSENCE_SETTINGS.notifyEmployee,
+    updatedAt: null,
+  };
+}
+
 /** Область ведения актёра моков — по его правам, как `AbsenceAccessService`. */
 export function mockAbsenceScope(): AbsenceViewerScope {
   const actor = getMockActor();
   const all = actor.permissions.includes(Permission.ABSENCE_MANAGE);
   const leads = !all && actor.permissions.includes(Permission.ABSENCE_MANAGE_SUBORDINATES);
+  const canApprove = actor.permissions.includes(Permission.ABSENCE_APPROVE);
   return {
     actorId: actor.id,
     all,
     subordinateIds: new Set(leads ? mockSubordinateIds(actor.id) : []),
+    canApprove,
   };
 }
 
@@ -74,9 +101,13 @@ export function toMockAbsenceDto(record: MockAbsence, scope: AbsenceViewerScope)
     endTime: record.endTime,
     endDate: record.endDate,
     comment: details ? record.comment : null,
+    decisionComment: details ? record.decisionComment : null,
+    decidedBy: details ? refOf(record.decidedById) : null,
+    decidedAt: details ? record.decidedAt : null,
     substitute: refOf(record.substituteId),
     createdBy: details ? refOf(record.createdById) : null,
     canEdit: canEditAbsence(scope, record),
+    canApprove: record.status === 'planned' && canApproveAbsence(scope, record.userId),
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
   };
@@ -85,10 +116,15 @@ export function toMockAbsenceDto(record: MockAbsence, scope: AbsenceViewerScope)
 const overlaps = (record: MockAbsence, from: string, to: string): boolean =>
   record.startDate <= to && (record.endDate === null || record.endDate >= from);
 
-/** Записи, задевающие окно, в порядке сервера (начало, затем id). */
+/** Записи, задевающие окно, в порядке сервера (начало, затем id); `rejected` скрыт. */
 export function mockAbsencesInWindow(from: string, to: string, userId?: string): MockAbsence[] {
   return demoAbsences
-    .filter((record) => overlaps(record, from, to) && (!userId || record.userId === userId))
+    .filter(
+      (record) =>
+        record.status !== 'rejected' &&
+        overlaps(record, from, to) &&
+        (!userId || record.userId === userId),
+    )
     .sort((a, b) => a.startDate.localeCompare(b.startDate) || a.id.localeCompare(b.id));
 }
 
@@ -130,9 +166,36 @@ export function mockCurrentAbsences(scope: AbsenceViewerScope): CurrentAbsences 
   return { today, items };
 }
 
-/** Открытый период сотрудника (не больше одного), кроме записи `exceptId`. */
+/** Открытый период сотрудника (не больше одного), кроме `exceptId` и отклонённых. */
 export function mockOpenEnded(userId: string, exceptId: string | null): MockAbsence | undefined {
   return demoAbsences.find(
-    (record) => record.userId === userId && record.endDate === null && record.id !== exceptId,
+    (record) =>
+      record.userId === userId &&
+      record.endDate === null &&
+      record.status !== 'rejected' &&
+      record.id !== exceptId,
   );
+}
+
+/** Применяет сдвиг оформленных трудовых отпусков при больничном (ст. 171 ТК РБ). */
+export function applyMockVacationAdjust(
+  record: MockAbsence,
+  adjust: 'extend' | 'cut' | 'none' | undefined,
+  now: string,
+): MockAbsence[] {
+  if (record.type !== 'sick' || !adjust || adjust === 'none') return [];
+  const vacations = mockAbsencesInWindow(
+    record.startDate,
+    record.endDate ?? record.startDate,
+    record.userId,
+  ).filter((item) => item.type === 'vacation' && item.status === 'confirmed');
+  const adjusted: MockAbsence[] = [];
+  for (const shift of planVacationAdjust(adjust, record, vacations)) {
+    const vacation = demoAbsences.find((item) => item.id === shift.id);
+    if (!vacation) continue;
+    vacation.endDate = shift.endDate;
+    vacation.updatedAt = now;
+    adjusted.push(vacation);
+  }
+  return adjusted;
 }

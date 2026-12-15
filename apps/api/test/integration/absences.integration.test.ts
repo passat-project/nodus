@@ -50,7 +50,7 @@ describe.skipIf(!process.env.DATABASE_URL)('absences: график и права
     });
     expect(absence).toMatchObject({
       userId: employee.id,
-      status: 'confirmed',
+      status: 'planned',
       comment: 'Семейные обстоятельства',
       canEdit: true,
       adjusted: [],
@@ -160,12 +160,16 @@ describe.skipIf(!process.env.DATABASE_URL)('absences: график и права
     expect(foreign.status).toBe(403);
     expect((await errorOf(foreign)).code).toBe(ErrorCode.FORBIDDEN);
 
-    // Область ведения для интерфейса: у руководителя — подчинённые, у кадров — все.
+    // Область ведения для интерфейса: у руководителя — подчинённые, у кадров — все + canApprove.
     const scopeOf = async (actor: typeof head) =>
       absenceManageScopeSchema.parse(await (await fx.api(actor, 'GET', '/absences/scope')).json());
-    expect(await scopeOf(head)).toEqual({ all: false, subordinateIds: [employee.id] });
-    expect(await scopeOf(hr)).toEqual({ all: true, subordinateIds: [] });
-    expect(await scopeOf(employee)).toEqual({ all: false, subordinateIds: [] });
+    expect(await scopeOf(head)).toEqual({
+      all: false,
+      subordinateIds: [employee.id],
+      canApprove: false,
+    });
+    expect(await scopeOf(hr)).toEqual({ all: true, subordinateIds: [], canApprove: true });
+    expect(await scopeOf(employee)).toEqual({ all: false, subordinateIds: [], canApprove: false });
 
     // Запись, внесённую самой сотрудницей, руководитель тоже может поправить.
     const own = await add(employee, {

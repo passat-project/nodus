@@ -32,9 +32,40 @@ export const absenceTypeSchema = z.enum([
 ]);
 export type AbsenceType = z.infer<typeof absenceTypeSchema>;
 
-/** `planned` — стоит в графике отпусков, приказ не оформлен; `confirmed` — оформлено. */
-export const absenceStatusSchema = z.enum(['planned', 'confirmed']);
+/**
+ * Статус записи отсутствия (#1097, #1485):
+ * - `planned` — заявка запланирована / ожидает подтверждения кадровиком (штриховка, не включает значки портала);
+ * - `confirmed` — оформлено (сплошная полоса, включает значки, BI и `ABSENCES_READER`);
+ * - `rejected` — отклонено кадровиком с обязательной причиной (скрыто с таймлайна, видно в «Заявках» и «Истории»).
+ */
+export const absenceStatusSchema = z.enum(['planned', 'confirmed', 'rejected']);
 export type AbsenceStatus = z.infer<typeof absenceStatusSchema>;
+
+/** Статусы, допустимые во входящих телах `POST /absences` и `PATCH /absences/:id` (#1485):
+ *  перевод в `rejected` выполняется строго через `POST /absences/:id/reject` с причиной. */
+export const absenceWritableStatusSchema = z.enum(['planned', 'confirmed']);
+export type AbsenceWritableStatus = z.infer<typeof absenceWritableStatusSchema>;
+
+/** Причины отсутствий, доступные для планирования/согласования (все, кроме «Прогула», #1485). */
+export const plannableAbsenceTypeSchema = z.enum([
+  'vacation',
+  'sick',
+  'business_trip',
+  'unpaid',
+  'parental',
+  'study',
+  'social',
+  'day_off',
+  'parental_day',
+  'duty',
+  'medical_checkup',
+  'other',
+]);
+export type PlannableAbsenceType = z.infer<typeof plannableAbsenceTypeSchema>;
+
+/** Упорядоченный список причин, участвующих в согласовании и настройках напоминаний (#1485). */
+export const PLANNABLE_ABSENCE_TYPES: readonly PlannableAbsenceType[] =
+  plannableAbsenceTypeSchema.options;
 
 export interface AbsenceTypeMeta {
   /** Тон полосы и значка (палитра стадий темы «Инструмент»). */
@@ -45,8 +76,6 @@ export interface AbsenceTypeMeta {
   readonly priority: number;
   /** Можно внести без даты окончания (болезнь). */
   readonly openEnded: boolean;
-  /** Бывает «по графику» (план): только трудовой отпуск (ст. 168 ТК РБ). */
-  readonly plannable: boolean;
   /** Сотрудник может поставить себе сам. */
   readonly selfService: boolean;
   /** Причину видят только сам сотрудник и ведущие его отсутствия; остальным — «Другое». */
@@ -57,21 +86,18 @@ const meta = (
   tone: StageColor,
   code: string | null,
   priority: number,
-  flags: Partial<
-    Pick<AbsenceTypeMeta, 'openEnded' | 'plannable' | 'selfService' | 'restricted'>
-  > = {},
+  flags: Partial<Pick<AbsenceTypeMeta, 'openEnded' | 'selfService' | 'restricted'>> = {},
 ): AbsenceTypeMeta => ({
   tone,
   code,
   priority,
   openEnded: flags.openEnded ?? false,
-  plannable: flags.plannable ?? false,
   selfService: flags.selfService ?? true,
   restricted: flags.restricted ?? false,
 });
 
 export const ABSENCE_TYPES: Readonly<Record<AbsenceType, AbsenceTypeMeta>> = {
-  vacation: meta('success', 'О', 70, { plannable: true }),
+  vacation: meta('success', 'О', 70),
   sick: meta('danger', 'Б', 100, { openEnded: true }),
   business_trip: meta('info', 'К', 90),
   unpaid: meta('orange', 'А', 55),

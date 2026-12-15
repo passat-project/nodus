@@ -28,8 +28,10 @@ export interface AbsencesTestFixture {
   employee: ChatUser;
   /** Её руководитель: ведёт отсутствия подчинённых. */
   head: ChatUser;
-  /** Отдел кадров: ведёт отсутствия всех. */
+  /** Отдел кадров с правом согласования (`absence.manage` + `absence.approve`). */
   hr: ChatUser;
+  /** Администратор без `absence.approve` (`absence.manage` без чужой очереди, В2). */
+  admin: ChatUser;
   /** Посторонний сотрудник — не подчинённый руководителя. */
   stranger: ChatUser;
   /** Добавить отсутствие (ожидает 201) и запомнить его для уборки. */
@@ -69,7 +71,12 @@ export async function setupAbsencesFixture(): Promise<AbsencesTestFixture> {
     fx,
     employee: await withPermissions(fx.users.alice, [read]),
     head: await withPermissions(fx.users.bob, [read, Permission.ABSENCE_MANAGE_SUBORDINATES]),
-    hr: await withPermissions(fx.users.carol, [read, Permission.ABSENCE_MANAGE]),
+    hr: await withPermissions(fx.users.carol, [
+      read,
+      Permission.ABSENCE_MANAGE,
+      Permission.ABSENCE_APPROVE,
+    ]),
+    admin: await withPermissions(fx.users.carol, [read, Permission.ABSENCE_MANAGE]),
     stranger: await withPermissions(fx.users.dave, [read]),
     async add(actor, body, key) {
       const res = await fx.api(actor, 'POST', '/absences', { body, key });

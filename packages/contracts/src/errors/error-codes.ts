@@ -388,6 +388,11 @@ export const ErrorCode = {
   /** У сотрудника уже есть отсутствие без даты окончания (409;
    *  `details.absenceId`): сначала закройте его. */
   ABSENCE_OPEN_ENDED_CONFLICT: 'ABSENCE_OPEN_ENDED_CONFLICT',
+  /** Заявка на отсутствие уже рассмотрена или находится в другом статусе (409;
+   *  `details.currentStatus`, #1485). */
+  ABSENCE_STATUS_CONFLICT: 'ABSENCE_STATUS_CONFLICT',
+  /** Нет права на оформление отсутствия в статусе «Оформлено» без согласования (403, #1485). */
+  ABSENCE_APPROVAL_REQUIRED: 'ABSENCE_APPROVAL_REQUIRED',
   /** PDF-копия документа исходящего ещё не готова или конвертер отказал (422, #464). */
   LETTER_PDF_NOT_READY: 'LETTER_PDF_NOT_READY',
   /** Бумажная подпись: для отправки по почте нужен скан подписанного письма (422, #464). */

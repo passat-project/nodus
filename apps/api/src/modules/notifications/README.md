@@ -168,6 +168,18 @@ NotificationPriority>` не даст собрать код без строки.
   `ResourceBookingNotificationsHandler`. Приватные встречи (`visibility: 'private'`)
   и связанные с ними групповые чаты маскируются на экране блокировки Web Push через
   порт `CALENDAR_PRIVACY_READER` в `WebPushPrivacyService` (fail-closed, ADR-0064).
+- **Отсутствия и согласование (#1485)**: `events/absence-notifications.handler.ts`
+  (`AbsenceNotificationsHandler`) подписан на внутренние события `absence.requested`,
+  `absence.requested_urgent`, `absence.approved`, `absence.rejected`, `absence.reminder`
+  и `absence.deleted` (при удалении отсутствия очищает все связанные уведомления через
+  `purgeBySource('absence', absenceId)`, чтобы не оставались висячие ссылки; источник
+  `sourceType: 'absence'`, `sourceId: absenceId`). Выпускает 7 видов уведомлений:
+  `absence.requested` (`medium`), `absence.requested_urgent` (`high`), `absence.approved` (`medium`),
+  `absence.rejected` (`high`, с причиной отказа в превью), `absence.reminder_hr` (`medium`),
+  `absence.reminder_urgent` (`high`) и `absence.reminder_employee` (`medium`). Клик по уведомлению
+  и Web Push ведёт напрямую в `/company?view=absences&requests=inbox|mine&requestId=<id>`.
+  Для приватности на экране блокировки Web Push (`web-push-payload.ts`) уведомление
+  `absence.rejected` заменяет текст на нейтральный без раскрытия `decisionComment`.
 - **Чистка удалённого сообщения (#267)**: `chat.message_deleted` → строки
   журнала об этом сообщении удаляются у всех получателей (любое удаление —
   надгробие/бесследно, read/unread; удалённое до прочтения физически не

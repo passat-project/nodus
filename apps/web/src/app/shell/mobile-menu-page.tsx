@@ -19,6 +19,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { LATEST_RELEASE } from '../../features/whats-new/model/releases.js';
 import { isUnseen, useWhatsNewStore } from '../../features/whats-new/model/whats-new-store.js';
+import { useAbsenceCounters } from '../../shared/api/absence-counters.js';
 import { absencesAvailable } from '../../shared/api/absences-available.js';
 import { calendarAvailable } from '../../shared/api/calendar-available.js';
 import { useCalendarCounters } from '../../shared/api/calendar-counters.js';
@@ -54,6 +55,7 @@ export function MobileMenuPage() {
   const absencesEnabled = absencesAvailable();
   const calendarEnabled = calendarAvailable();
   const { data: calendarCounters } = useCalendarCounters();
+  const { data: absenceCounters } = useAbsenceCounters();
 
   const latestWhatsNew = LATEST_RELEASE;
   const unseenWhatsNew = useWhatsNewStore((s) =>
@@ -178,6 +180,9 @@ export function MobileMenuPage() {
                   <span className="min-w-0 flex-1">{item.label}</span>
                   {item.id === 'calendar' && hasAnyUnread(calendarCounters?.buckets) ? (
                     <PriorityCountBadge unread={calendarCounters?.buckets} size="sm" />
+                  ) : null}
+                  {item.id === 'absences' && hasAnyUnread(absenceCounters?.buckets) ? (
+                    <PriorityCountBadge unread={absenceCounters?.buckets} size="sm" />
                   ) : null}
                   <ChevronRight className="size-4 shrink-0 text-muted-foreground/70" />
                 </button>

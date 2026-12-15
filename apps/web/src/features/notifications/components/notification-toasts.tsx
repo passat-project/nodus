@@ -15,7 +15,9 @@ import { PERSONAL_TOAST_TTL_MS } from '../model/toast-store.js';
 import {
   openNotificationReader,
   openSourceCard,
+  openSourceSection,
   sourceCardOf,
+  sourceSectionOf,
 } from '../model/open-notification.js';
 import { useNotificationSummary } from '../api/notifications-api.js';
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
@@ -121,6 +123,13 @@ function PersonalToastCard({
     const card = snapshot.priority === 'urgent' ? null : sourceCardOf(snapshot);
     if (card) {
       openSourceCard(openCard, card, snapshot.threadRootId, undefined, snapshot.messageId);
+    } else if (snapshot.priority !== 'urgent' && snapshot.sourceType === 'absence') {
+      const target = { ...snapshot, sourceType: 'absence' as const };
+      if (sourceSectionOf(target)) {
+        openSourceSection(target);
+      } else {
+        openNotificationReader(snapshot.notificationId);
+      }
     } else {
       openNotificationReader(snapshot.notificationId);
     }

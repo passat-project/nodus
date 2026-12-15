@@ -158,7 +158,7 @@ describe('окно отсутствия (#1097)', () => {
     );
   });
 
-  it('запись в режиме просмотра показывает время, статус «По графику» и комментарий', () => {
+  it('запись в режиме просмотра показывает время, статус «Запланировано» и комментарий', () => {
     render(
       wrap(
         <AbsenceDialog
@@ -181,7 +181,7 @@ describe('окно отсутствия (#1097)', () => {
       ),
     );
     expect(screen.getByText(/15:00–17:00/)).toBeTruthy();
-    expect(screen.getByText('По графику')).toBeTruthy();
+    expect(screen.getByText('Запланировано')).toBeTruthy();
     expect(screen.getByText('Поликлиника')).toBeTruthy();
   });
 

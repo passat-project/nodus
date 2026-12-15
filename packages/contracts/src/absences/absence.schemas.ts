@@ -11,6 +11,7 @@ import {
   absenceDayCount,
   absenceStatusSchema,
   absenceTypeSchema,
+  absenceWritableStatusSchema,
   type AbsenceStatus,
   type AbsenceType,
 } from './absence-types.js';
@@ -43,7 +44,15 @@ export const absenceSchema = z.object({
   /** Кто замещает на время отсутствия (подсказка коллегам; переадресация — #442). */
   substitute: userRefSchema.nullable(),
   createdBy: userRefSchema.nullable(),
+  /** Причина отказа кадровика (#1485): отдаётся только при `canSeeAbsenceDetails`. */
+  decisionComment: z.string().nullable().default(null),
+  /** Кто одобрил или отклонил запись (#1485): отдаётся только при `canSeeAbsenceDetails`. */
+  decidedBy: userRefSchema.nullable().default(null),
+  /** Когда принято решение (#1485): отдаётся только при `canSeeAbsenceDetails`. */
+  decidedAt: z.iso.datetime().nullable().default(null),
   canEdit: z.boolean(),
+  /** Может ли текущий зритель одобрить или отклонить эту `planned`-заявку (#1485). */
+  canApprove: z.boolean().default(false),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
@@ -66,11 +75,11 @@ export const absencePeriodIssueSchema = z.enum([
 export type AbsencePeriodIssue = z.infer<typeof absencePeriodIssueSchema>;
 
 /**
- * Правила формы периода — одна функция для веба, моков и сервера (правка
- * сверяет итоговое состояние записи, а не присланный кусок): конец не раньше
- * начала; без даты окончания — только причины с открытым периодом; не длиннее
- * `ABSENCE_MAX_DAYS`; «по графику» — только причины, которые планируются, и
- * только с датой окончания.
+ * Правила формы периода — одна функция для веба, моков и сервера (#1097, #1485):
+ * конец не раньше начала; без даты окончания — только причины с открытым периодом
+ * (больничный, включая `planned`-заявку); не длиннее `ABSENCE_MAX_DAYS`; статус
+ * `planned` разрешён для всех причин кроме закрытых («Прогул» всегда `confirmed`),
+ * а `rejected` через формы создания/правки не задаётся.
  */
 export function checkAbsencePeriod(period: {
   type: AbsenceType;
@@ -79,14 +88,14 @@ export function checkAbsencePeriod(period: {
   endDate: string | null;
 }): AbsencePeriodIssue | null {
   const meta = ABSENCE_TYPES[period.type];
+  if (period.status === 'rejected') return 'status_not_allowed';
+  if (period.status === 'planned' && meta.restricted) return 'status_not_allowed';
   if (period.endDate === null) {
     if (!meta.openEnded) return 'open_end_not_allowed';
-    if (period.status === 'planned') return 'status_not_allowed';
     return null;
   }
   if (period.endDate < period.startDate) return 'end_before_start';
   if (absenceDayCount(period.startDate, period.endDate) > ABSENCE_MAX_DAYS) return 'too_long';
-  if (period.status === 'planned' && !meta.plannable) return 'status_not_allowed';
   return null;
 }
 
@@ -136,12 +145,13 @@ const commentInputSchema = z.string().trim().max(ABSENCE_COMMENT_MAX);
 export const vacationAdjustSchema = z.enum(['none', 'extend', 'cut']);
 export type VacationAdjust = z.infer<typeof vacationAdjustSchema>;
 
-/** Создание отсутствия. `status` без значения — «оформлено». */
+/** Создание отсутствия (#1097, #1485). Без `status` сервер выберет `confirmed`
+ *  (для кадровика/админа) или `planned` (для сотрудника/руководителя). */
 export const createAbsenceBodySchema = z
   .object({
     userId: z.uuid(),
     type: absenceTypeSchema,
-    status: absenceStatusSchema.optional(),
+    status: absenceWritableStatusSchema.optional(),
     startDate: z.iso.date(),
     endDate: z.iso.date().nullable(),
     startTime: timeSchema.nullable().optional(),
@@ -152,7 +162,8 @@ export const createAbsenceBodySchema = z
   })
   .strict()
   .superRefine((body, ctx) => {
-    const issue = checkAbsencePeriod({ ...body, status: body.status ?? 'confirmed' });
+    const defaultStatus = ABSENCE_TYPES[body.type].restricted ? 'confirmed' : 'planned';
+    const issue = checkAbsencePeriod({ ...body, status: body.status ?? defaultStatus });
     if (issue) ctx.addIssue({ code: 'custom', path: ['endDate'], message: issue });
     const timeIssue = checkAbsenceTime({
       startDate: body.startDate,
@@ -174,12 +185,13 @@ export type CreateAbsenceBody = z.infer<typeof createAbsenceBodySchema>;
 /**
  * Правка отсутствия: только присланные поля (значений по умолчанию нет —
  * страж `update-schemas.guard.test.ts`). Сотрудник записи не меняется.
- * Форму итогового периода сверяет сервер (`checkAbsencePeriod`).
+ * Перевод в `rejected` запрещён (`absenceWritableStatusSchema`); форму
+ * итогового периода сверяет сервер (`checkAbsencePeriod`).
  */
 export const updateAbsenceBodySchema = z
   .object({
     type: absenceTypeSchema.optional(),
-    status: absenceStatusSchema.optional(),
+    status: absenceWritableStatusSchema.optional(),
     startDate: z.iso.date().optional(),
     endDate: z.iso.date().nullable().optional(),
     startTime: timeSchema.nullable().optional(),
@@ -206,10 +218,12 @@ export type CreateAbsenceResult = z.infer<typeof createAbsenceResultSchema>;
  * остаётся на сервере: мутация проверяет право заново (I8).
  */
 export const absenceManageScopeSchema = z.object({
-  /** Ведёт отсутствия всех сотрудников (отдел кадров). */
+  /** Ведёт отсутствия всех сотрудников (отдел кадров / администратор). */
   all: z.boolean(),
   /** Подчинённые по оргструктуре, чьи отсутствия он ведёт как руководитель. */
   subordinateIds: z.array(z.uuid()),
+  /** Имеет право согласовывать и подтверждать заявки в своей области (`absence.approve`, #1485). */
+  canApprove: z.boolean().default(false),
 });
 export type AbsenceManageScope = z.infer<typeof absenceManageScopeSchema>;
 
@@ -253,10 +267,17 @@ export const absenceHistorySnapshotSchema = z.object({
   endDate: z.iso.date().nullable(),
   startTime: timeSchema.nullable().default(null),
   endTime: timeSchema.nullable().default(null),
+  decisionComment: z.string().nullable().default(null),
 });
 export type AbsenceHistorySnapshot = z.infer<typeof absenceHistorySnapshotSchema>;
 
-export const absenceHistoryActionSchema = z.enum(['create', 'update', 'delete']);
+export const absenceHistoryActionSchema = z.enum([
+  'create',
+  'update',
+  'delete',
+  'approve',
+  'reject',
+]);
 export type AbsenceHistoryAction = z.infer<typeof absenceHistoryActionSchema>;
 
 /** Запись истории отсутствий (#1097): кто, когда, с кем и что сделал. */

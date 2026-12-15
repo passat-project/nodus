@@ -45,7 +45,8 @@ export function vacationDays(absences: readonly VacationLike[], year: number): V
   const allIntervals: [number, number][] = [];
   const usedIntervals: [number, number][] = [];
   for (const absence of absences) {
-    if (absence.type !== 'vacation') continue;
+    // Отклонённые заявки не учитываются в плане и факте отпускных дней (#1485).
+    if (absence.type !== 'vacation' || absence.status === 'rejected') continue;
     const start = Math.max(absenceDayNumber(absence.startDate), yearStart);
     const end = Math.min(
       absence.endDate !== null ? absenceDayNumber(absence.endDate) : yearEnd,

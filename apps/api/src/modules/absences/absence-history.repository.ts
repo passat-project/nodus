@@ -17,7 +17,7 @@ export interface AbsenceHistoryRow {
   createdAt: Date;
 }
 
-/** Снимок записи для журнала: всё, что может измениться (комментарий и заместитель — тоже). */
+/** Снимок записи для журнала: всё, что может измениться (комментарий, заместитель и причина отказа). */
 export function historySnapshot(record: AbsenceRecord): Prisma.InputJsonObject {
   return {
     type: record.type,
@@ -28,6 +28,7 @@ export function historySnapshot(record: AbsenceRecord): Prisma.InputJsonObject {
     endTime: record.endTime,
     comment: record.comment,
     substituteId: record.substituteId,
+    decisionComment: record.decisionComment,
   };
 }
 

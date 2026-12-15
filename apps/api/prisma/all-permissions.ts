@@ -53,8 +53,11 @@ export const ALL_PERMISSIONS = [
   'assistant.use',
   // #1097: отсутствия; админу — миграцией 20261203100000_absences (она же даёт
   // «Руководителю» ведение отсутствий подчинённых).
+  // #1485: согласование отсутствий (`absence.approve`) выдаётся системной роли «Кадровик» (`hr`)
+  // и исключено из дефолта «Администратора» (чтобы админ не тонул в кадровых счётчиках).
   'absence.manage',
   'absence.manage_subordinates',
+  'absence.approve',
   // #1201: настройка корпоративного дашборда Главной; админу — миграцией
   // 20261204100000_home_dashboards.
   'home.manage',
@@ -78,9 +81,33 @@ export const ADMIN_EXCLUDED_PERMISSIONS = [
   'project.view_secret',
   'project.channel.post',
   'correspondence.view_confidential',
+  // #1485: очередь согласования и кадровые счётчики — роль «Кадровик» (`hr`), не админ.
+  'absence.approve',
 ] as const;
 
 /** Что сид выдаёт роли admin: каталог минус исключения надзора. */
 export const GRANTED_ADMIN_PERMISSIONS: readonly string[] = ALL_PERMISSIONS.filter(
   (permission) => !(ADMIN_EXCLUDED_PERMISSIONS as readonly string[]).includes(permission),
 );
+
+/** Дополнительные системные роли портала для сида (`moderator`, `office`, `hr`). */
+export const EXTRA_SYSTEM_ROLES = [
+  {
+    code: 'moderator',
+    name: 'Модератор портала',
+    description: 'Модерация мессенджера: удаление любых сообщений в группах и каналах',
+    permissions: ['directory.read', 'chat.moderate'],
+  },
+  {
+    code: 'office',
+    name: 'Канцелярия',
+    description: 'Регистрация входящих писем, ведение контрагентов',
+    permissions: ['correspondence.register', 'crm.create', 'crm.manage'],
+  },
+  {
+    code: 'hr',
+    name: 'Кадровик',
+    description: 'Согласование и оформление отсутствий, настройка сроков напоминаний по ТК РБ',
+    permissions: ['directory.read', 'absence.manage', 'absence.approve'],
+  },
+] as const;

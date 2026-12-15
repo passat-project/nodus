@@ -176,6 +176,8 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'POST /absences': ABSENCE_OWNER,
   'PATCH /absences/:id': ABSENCE_OWNER,
   'DELETE /absences/:id': ABSENCE_OWNER,
+  'PATCH /absences/settings':
+    'настройки согласования и напоминаний меняют absence.manage или absence.approve (проверка в сервисе, #1485)',
   'GET /counterparties': COUNTERPARTIES,
   'GET /counterparties/similar': COUNTERPARTIES,
   'GET /counterparties/:id': COUNTERPARTIES,

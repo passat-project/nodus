@@ -17,6 +17,7 @@ import {
 } from '@nodus/ui/components/dropdown-menu';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useAbsenceCounters } from '../../shared/api/absence-counters.js';
 import { useCalendarCounters } from '../../shared/api/calendar-counters.js';
 import { useLetterCounters } from '../../shared/api/letters-counters.js';
 import { useProjectCounters } from '../../shared/api/projects-counters.js';
@@ -72,6 +73,7 @@ export function NodeRail() {
   const { data: taskCounters } = useTaskCounters();
   const { data: projectCounters } = useProjectCounters();
   const { data: calendarCounters } = useCalendarCounters();
+  const { data: absenceCounters } = useAbsenceCounters();
 
   const personal = useUiPrefsStore((s) => s.personal);
   const applyNav = useUiPrefsStore((s) => s.applyNav);
@@ -133,15 +135,20 @@ export function NodeRail() {
       const n = totalUnreadBuckets(calendarCounters?.buckets);
       return n || undefined;
     }
+    if (m.badge === 'company') {
+      const n = totalUnreadBuckets(absenceCounters?.buckets);
+      return n || undefined;
+    }
     return undefined;
   };
-  /** Единый 4-уровневый счётчик `UnreadBuckets` на левой рейке для всех рабочих модулей (#1416). */
+  /** Единый 4-уровневый счётчик `UnreadBuckets` на левой рейке для всех рабочих модулей (#1416, #1485). */
   const unreadOf = (m: NavModuleDef): UnreadBuckets | undefined => {
     if (m.badge === 'chat') return unreadSummary?.total;
     if (m.badge === 'tasks') return taskCounters?.buckets;
     if (m.badge === 'letters') return letterCounters?.buckets;
     if (m.badge === 'projects') return projectCounters?.buckets;
     if (m.badge === 'calendar') return calendarCounters?.buckets;
+    if (m.badge === 'company') return absenceCounters?.buckets;
     return undefined;
   };
   // Монтируем SVG-градиент с бесконечной SMIL-анимацией только пока есть хотя бы один

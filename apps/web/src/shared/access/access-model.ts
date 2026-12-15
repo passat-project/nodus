@@ -1,5 +1,5 @@
-import type { AccessModule, Permission, Role } from '@nodus/contracts';
-import { SystemRole, ui, permissionsOfModule } from '@nodus/contracts';
+import type { AccessModule, Role } from '@nodus/contracts';
+import { Permission, SystemRole, ui, permissionsOfModule } from '@nodus/contracts';
 
 import type { AccessMatrixCell, AccessMatrixRow } from './access-matrix.js';
 
@@ -55,7 +55,10 @@ export function roleCell(input: {
   if (!input.canManage) {
     return { granted, disabled: true, hint: ui.access.readOnlyHint };
   }
-  if (!granted && !input.actorPermissions.includes(input.permission)) {
+  const canDelegate =
+    input.permission === Permission.ABSENCE_APPROVE &&
+    input.actorPermissions.includes(Permission.CORE_ADMIN);
+  if (!granted && !input.actorPermissions.includes(input.permission) && !canDelegate) {
     return { granted, disabled: true, hint: ui.access.notHeldHint };
   }
   if (input.pending) {

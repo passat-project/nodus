@@ -26,15 +26,15 @@ describe('checkAbsencePeriod (#1097)', () => {
     expect(checkAbsencePeriod({ ...base, endDate: '2026-12-09' })).toBe('end_before_start');
   });
 
-  it('без даты окончания — только больничный и только оформленный', () => {
+  it('без даты окончания — больничный допускается и оформленным, и запланированным (#1485)', () => {
     expect(checkAbsencePeriod({ ...base, endDate: null })).toBe('open_end_not_allowed');
     expect(checkAbsencePeriod({ ...base, type: 'sick', endDate: null })).toBeNull();
-    expect(checkAbsencePeriod({ ...base, type: 'sick', status: 'planned', endDate: null })).toBe(
-      'status_not_allowed',
-    );
+    expect(
+      checkAbsencePeriod({ ...base, type: 'sick', status: 'planned', endDate: null }),
+    ).toBeNull();
   });
 
-  it('по графику — только трудовой отпуск', () => {
+  it('planned разрешён для всех причин кроме Прогула; rejected запрещён (#1485)', () => {
     expect(checkAbsencePeriod({ ...base, status: 'planned', endDate: '2026-12-24' })).toBeNull();
     expect(
       checkAbsencePeriod({
@@ -43,7 +43,18 @@ describe('checkAbsencePeriod (#1097)', () => {
         status: 'planned',
         endDate: '2026-12-24',
       }),
+    ).toBeNull();
+    expect(
+      checkAbsencePeriod({
+        ...base,
+        type: 'absenteeism',
+        status: 'planned',
+        endDate: '2026-12-24',
+      }),
     ).toBe('status_not_allowed');
+    expect(checkAbsencePeriod({ ...base, status: 'rejected', endDate: '2026-12-24' })).toBe(
+      'status_not_allowed',
+    );
   });
 
   it('длиннее трёх лет — отказ', () => {
@@ -123,9 +134,10 @@ describe('createAbsenceBodySchema', () => {
 });
 
 describe('updateAbsenceBodySchema', () => {
-  it('пустая правка и чужие поля отклоняются; сотрудник не меняется', () => {
+  it('пустая правка, rejected и чужие поля отклоняются; сотрудник не меняется', () => {
     expect(updateAbsenceBodySchema.safeParse({}).success).toBe(false);
     expect(updateAbsenceBodySchema.safeParse({ userId: USER }).success).toBe(false);
+    expect(updateAbsenceBodySchema.safeParse({ status: 'rejected' }).success).toBe(false);
     expect(updateAbsenceBodySchema.safeParse({ endDate: null }).success).toBe(true);
     expect(updateAbsenceBodySchema.safeParse({ substituteId: null }).success).toBe(true);
   });

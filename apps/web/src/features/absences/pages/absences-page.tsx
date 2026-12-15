@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import { canManageAbsencesOf, ui, type Absence, type UpdateAbsenceBody } from '@nodus/contracts';
+import { canCreateConfirmedAbsence, canManageAbsencesOf, ui } from '@nodus/contracts';
 
+import { useAbsenceCounters } from '../../../shared/api/absence-counters.js';
 import { localIsoDay } from '../../../shared/lib/local-day.js';
 import { useAbsenceToday } from '../../../shared/absences/absence-status-store.js';
 import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
-import { isOptimisticAbsenceId, useUpdateAbsence } from '../api/absences-api.js';
+import { isOptimisticAbsenceId } from '../api/absences-api.js';
 import { AbsenceChangeDialog } from '../components/absence-change-dialog.js';
 import { AbsenceDialog, type AbsenceDialogMode } from '../components/absence-dialog.js';
+import { AbsenceRequestsDialog } from '../components/absence-requests-dialog.js';
+import { AbsenceSettingsDialog } from '../components/absence-settings-dialog.js';
 import { AbsencesHistoryDialog } from '../components/absences-history-dialog.js';
 import { AbsencesLegend } from '../components/absences-legend.js';
 import { AbsencesTimeline } from '../components/absences-timeline.js';
@@ -20,18 +23,14 @@ import {
   parseAbsenceView,
   type AbsenceViewState,
 } from '../lib/absence-view-state.js';
-import type { DragEdge } from '../../../shared/ui/timeline/drag-math.js';
-import { buildDragCommit } from '../lib/absence-drag-commit.js';
 import {
   buildTimeline,
   periodLabel,
   shiftPeriod,
 } from '../../../shared/ui/timeline/timeline-scale.js';
 import { useAbsenceBoard } from '../lib/use-absence-board.js';
-import {
-  useTimelineGestures,
-  type GesturePeriod,
-} from '../../../shared/ui/timeline/use-timeline-gestures.js';
+import { useAbsenceDragConfirm } from '../lib/use-absence-drag-confirm.js';
+import { useAbsenceRequestsRoute } from '../lib/use-absence-requests-route.js';
 
 /**
  * Вкладка «Отсутствия» раздела «Компания» (#1097, #1239): график — сотрудники
@@ -51,12 +50,19 @@ export function AbsencesPage() {
     [search.scale, search.date, search.plan, today],
   );
   const setView = useCallback(
-    (patch: Partial<AbsenceViewState>) => {
+    (patch: Partial<AbsenceViewState>, opts?: { clearRequests?: boolean }) => {
       const next = { ...view, ...patch };
       void navigate({
         to: '/company',
         replace: true,
-        search: (prev) => absenceViewSearch(prev, next, today),
+        search: (prev) => {
+          const updated = absenceViewSearch(prev, next, today);
+          if (opts?.clearRequests) {
+            delete updated.requests;
+            delete updated.requestId;
+          }
+          return updated;
+        },
       });
     },
     [navigate, today, view],
@@ -65,38 +71,25 @@ export function AbsencesPage() {
   const timeline = useMemo(() => buildTimeline(view.scale, view.anchor), [view.scale, view.anchor]);
   const board = useAbsenceBoard(view, timeline, today);
   const { scope, absenceById } = board;
-  const updateAbsence = useUpdateAbsence();
+  const { data: counters } = useAbsenceCounters();
   const [dialog, setDialog] = useState<AbsenceDialogMode | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
-  /** Правка периода/времени ждёт подтверждения: полосу легко задеть, а запись чужая. */
-  const [pending, setPending] = useState<{
-    absence: Absence;
-    next: GesturePeriod;
-    patch: UpdateAbsenceBody;
-  } | null>(null);
-  /** Подтверждённая правка в полёте до применения оптимистичного кэша (убирает скачок назад). */
-  const [committing, setCommitting] = useState<
-    | (GesturePeriod & {
-        userId: string;
-        absenceId: string;
-      })
-    | null
-  >(null);
-
-  const commitDrag = useCallback(
-    (absenceId: string, edge: DragEdge, delta: number, unit: 'day' | 'slot' = 'day') => {
-      const absence = absenceById.get(absenceId);
-      if (!absence || !absence.canEdit || isOptimisticAbsenceId(absenceId)) return null;
-      const committed = buildDragCommit(absence, edge, delta, unit);
-      if (!committed) return null;
-      // Молча не пишем: сначала «было → станет» и подтверждение. Полоса при
-      // этом остаётся на новом месте (предпросмотр), чтобы видно было, что
-      // именно подтверждается.
-      setPending({ absence, ...committed });
-      return committed.next;
-    },
-    [absenceById],
-  );
+  const {
+    requestsDialog,
+    openRequestsDialog,
+    closeRequestsDialog,
+    settingsOpen,
+    setSettingsOpen,
+    handleGoToTimeline,
+    handleResubmit,
+  } = useAbsenceRequestsRoute({
+    search,
+    toolbar: board.toolbar,
+    groups: board.groups,
+    setView,
+    setDialog,
+    isMobile,
+  });
 
   const openCreate = useCallback(
     (
@@ -104,7 +97,8 @@ export function AbsencesPage() {
       startDate?: string,
       endDate?: string,
       time?: { startTime: string; endTime: string },
-    ) =>
+    ) => {
+      const canConfirm = userId ? canCreateConfirmedAbsence(scope, userId) : scope.all;
       setDialog({
         kind: 'create',
         prefill: {
@@ -113,34 +107,21 @@ export function AbsencesPage() {
           endDate,
           startTime: time?.startTime,
           endTime: time?.endTime,
-          status: view.plan ? 'planned' : 'confirmed',
+          status: view.plan || !canConfirm ? 'planned' : 'confirmed',
         },
-      }),
-    [view.plan],
+      });
+    },
+    [scope, view.plan],
   );
 
-  // Пока висит подтверждение правки, предпросмотр полосы не сбрасывается.
-  const pendingRef = useRef(false);
-  useEffect(() => {
-    pendingRef.current = pending !== null;
-  }, [pending]);
-  const gestures = useTimelineGestures({
-    timeline,
-    trackAttr: 'data-absence-track',
-    onBarCommit: commitDrag,
-    onCreate: openCreate,
-    holdPreview: () => pendingRef.current,
-  });
-  const { settle, consumeClick, startBarDrag, startCreate } = gestures;
-  // Записи окна обновились (оптимистичный кэш или ответ сервера) — снимаем
-  // предпросмотр, только если окно подтверждения не открыто. Не включаем `pending`
-  // в зависимости, чтобы закрытие диалога не снимало `committing` раньше `onMutate`.
-  useEffect(() => {
-    if (!pendingRef.current) {
-      settle();
-      setCommitting(null);
-    }
-  }, [board.absences, settle]);
+  const { gestures, pending, preview, commitDrag, cancelPending, confirmPending } =
+    useAbsenceDragConfirm({
+      timeline,
+      absences: board.absences,
+      absenceById,
+      onCreate: openCreate,
+    });
+  const { consumeClick, startBarDrag, startCreate } = gestures;
 
   const handlers = useMemo<TimelineRowHandlers>(
     () => ({
@@ -165,18 +146,6 @@ export function AbsencesPage() {
     (userId: string) =>
       !inactiveIds.has(userId) && (userId === scope.actorId || canManageAbsencesOf(scope, userId)),
     [inactiveIds, scope],
-  );
-
-  const preview = useMemo(
-    () =>
-      pending
-        ? {
-            userId: pending.absence.userId,
-            absenceId: pending.absence.id,
-            ...pending.next,
-          }
-        : committing,
-    [pending, committing],
   );
 
   const hasAddableRow = useMemo(
@@ -210,6 +179,8 @@ export function AbsencesPage() {
             if (absence) setDialog({ kind: 'edit', absence });
           }}
           onOpenEmployee={(userId) => openCardViaBridge({ kind: 'employee', id: userId })}
+          onOpenRequests={openRequestsDialog}
+          requestsUnread={counters?.buckets}
           isLoading={board.isLoading}
         />
       ) : (
@@ -232,8 +203,12 @@ export function AbsencesPage() {
             onCreate={() => openCreate(scope.all ? null : scope.actorId)}
             onToday={() => setView({ anchor: today })}
             onScale={(scale) => setView({ scale })}
+            requestsOpen={requestsDialog.open}
+            onOpenRequests={openRequestsDialog}
             historyOpen={historyOpen}
             onToggleHistory={() => setHistoryOpen((open) => !open)}
+            canManageSettings={Boolean(scope.all || scope.canApprove)}
+            onOpenSettings={() => setSettingsOpen(true)}
             onVacationPlan={(plan) => {
               // План отпусков — отдельный взгляд: оставленный фильтр причины
               // («Больничные») показал бы пустой график без объяснения.
@@ -272,6 +247,18 @@ export function AbsencesPage() {
           />
         </>
       )}
+      <AbsenceRequestsDialog
+        open={requestsDialog.open}
+        initialTab={requestsDialog.tab}
+        initialRequestId={requestsDialog.requestId}
+        today={today}
+        departments={board.departments}
+        onClose={closeRequestsDialog}
+        onOpenAbsence={(absence) => setDialog({ kind: 'edit', absence })}
+        onGoToTimeline={handleGoToTimeline}
+        onResubmit={handleResubmit}
+      />
+      <AbsenceSettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       <AbsencesHistoryDialog
         open={historyOpen}
         users={board.users}
@@ -287,25 +274,8 @@ export function AbsencesPage() {
           }
           next={pending.next}
           today={today}
-          onCancel={() => {
-            pendingRef.current = false;
-            setPending(null);
-            settle();
-          }}
-          onConfirm={() => {
-            const current = pending;
-            pendingRef.current = false;
-            setCommitting({
-              userId: current.absence.userId,
-              absenceId: current.absence.id,
-              ...current.next,
-            });
-            updateAbsence.mutate(
-              { id: current.absence.id, patch: current.patch },
-              { onSettled: () => setCommitting(null) },
-            );
-            setPending(null);
-          }}
+          onCancel={cancelPending}
+          onConfirm={confirmPending}
         />
       ) : null}
       {dialog ? (
@@ -315,6 +285,7 @@ export function AbsencesPage() {
           scope={scope}
           today={today}
           onClose={() => setDialog(null)}
+          onResubmit={handleResubmit}
         />
       ) : null}
     </div>

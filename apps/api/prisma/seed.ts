@@ -20,7 +20,7 @@ import { randomBytes } from 'node:crypto';
 import { PrismaPg } from '@prisma/adapter-pg';
 
 import { PrismaClient } from '../src/generated/prisma/client.js';
-import { GRANTED_ADMIN_PERMISSIONS } from './all-permissions.js';
+import { EXTRA_SYSTEM_ROLES, GRANTED_ADMIN_PERMISSIONS } from './all-permissions.js';
 import { seedCalendarResources } from './seed-calendar.js';
 import { seedNewsChannelAndDemoProject } from './seed-demo-project.js';
 import { seedFormulaWorld } from './seed-formulas.js';
@@ -106,20 +106,9 @@ async function main(): Promise<void> {
     description: 'Базовая роль: чтение справочника, работа с задачами',
     permissions: ['directory.read', 'task.create'],
   });
-  await ensureRole({
-    code: 'moderator',
-    name: 'Модератор портала',
-    description: 'Модерация мессенджера: удаление любых сообщений в группах и каналах',
-    permissions: ['directory.read', 'chat.moderate'],
-    syncPermissions: true,
-  });
-  await ensureRole({
-    code: 'office',
-    name: 'Канцелярия',
-    description: 'Регистрация входящих писем, ведение контрагентов',
-    permissions: ['correspondence.register', 'crm.create', 'crm.manage'],
-    syncPermissions: true,
-  });
+  for (const spec of EXTRA_SYSTEM_ROLES) {
+    await ensureRole({ ...spec, permissions: [...spec.permissions], syncPermissions: true });
+  }
 
   // --- Должности (management; юр-структуры на пилоте нет) ---
   async function position(name: string, sortOrder = 0) {

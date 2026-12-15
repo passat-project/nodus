@@ -62,7 +62,9 @@ describe('форма отсутствия: начальное состояние
 
   it('смена причины приводит форму к допустимому виду', () => {
     const planned = form({ status: 'planned' });
-    expect(withType(planned, 'business_trip').status).toBe('confirmed');
+    // Все согласуемые причины поддерживают `planned` (#1485); сбрасывается только `absenteeism`.
+    expect(withType(planned, 'business_trip').status).toBe('planned');
+    expect(withType(planned, 'absenteeism').status).toBe('confirmed');
     const open = withType(form(), 'sick');
     expect(withType({ ...open, openEnd: true }, 'vacation').openEnd).toBe(false);
   });

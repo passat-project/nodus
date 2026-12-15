@@ -38,6 +38,8 @@ const ACTIONS: readonly { value: 'all' | AbsenceHistoryAction; label: string }[]
   { value: 'all', label: ui.absences.historyActionAll },
   { value: 'create', label: ui.absences.historyActionCreate },
   { value: 'update', label: ui.absences.historyActionUpdate },
+  { value: 'approve', label: ui.absences.historyActionApprove },
+  { value: 'reject', label: ui.absences.historyActionReject },
   { value: 'delete', label: ui.absences.historyActionDelete },
 ];
 

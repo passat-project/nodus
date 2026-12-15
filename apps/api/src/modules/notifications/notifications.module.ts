@@ -53,6 +53,7 @@ import {
   TaskUpdatedNotifyHandler,
 } from './events/task-events.handler.js';
 import { CalendarNotificationsHandler } from './events/calendar-notifications.handler.js';
+import { AbsenceNotificationsHandler } from './events/absence-notifications.handler.js';
 import { FileStorageNoticeHandler } from './events/file-storage-notice.handler.js';
 import { ResourceBookingNotificationsHandler } from './events/resource-booking-notifications.handler.js';
 import { WorkflowStepNoticeHandler } from './events/workflow-step-notice.handler.js';
@@ -162,6 +163,8 @@ import { WebPushWorker } from './web-push.worker.js';
     ResourceBookingNotificationsHandler,
     // Уведомления о встречах календаря (#471): calendar.*.
     CalendarNotificationsHandler,
+    // Уведомления о заявках и напоминаниях об отсутствиях (#1485): absence.*.
+    AbsenceNotificationsHandler,
     // Снят с задачи — её уведомления уходят (#311; состав — read-порт задач).
     TaskAccessLostWriter,
     TaskParticipantsAccessLostHandler,

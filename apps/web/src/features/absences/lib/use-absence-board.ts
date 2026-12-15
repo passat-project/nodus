@@ -83,6 +83,7 @@ export function useAbsenceBoard(view: AbsenceViewState, timeline: Timeline, toda
       actorId: me?.id ?? '',
       all: scopeQuery.data?.all ?? false,
       subordinateIds: new Set(scopeQuery.data?.subordinateIds ?? []),
+      canApprove: scopeQuery.data?.canApprove ?? false,
     }),
     [me?.id, scopeQuery.data],
   );

@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { RotateCcw } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { ui, type Absence, type AbsenceViewerScope, type UserListItem } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -9,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@nodus/ui/components/dialog';
+import { NodeChip } from '@nodus/ui/components/node-chip';
 
 import { formatAbsencePeriod } from '../../../shared/absences/absence-text.js';
 import { withoutPatronymic } from '../../../shared/lib/format.js';
@@ -39,14 +41,18 @@ export function AbsenceDialog({
   scope,
   today,
   onClose,
+  onResubmit,
 }: {
   mode: AbsenceDialogMode;
   users: readonly UserListItem[];
   scope: AbsenceViewerScope;
   today: string;
   onClose: () => void;
+  /** Переоткрыть создание новой заявки на базе отклонённой (#1485). */
+  onResubmit?: (absence: Absence) => void;
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const cancelInlineApprovalRef = useRef<(() => boolean) | null>(null);
   const deleteAbsence = useDeleteAbsence();
   const absence = mode.kind === 'edit' ? mode.absence : null;
   const readOnly = absence !== null && !absence.canEdit;
@@ -66,6 +72,11 @@ export function AbsenceDialog({
         showCloseButton={false}
         {...(guarded ? { 'aria-describedby': undefined } : {})}
         onInteractOutside={guarded ? (event) => event.preventDefault() : undefined}
+        onEscapeKeyDown={(event) => {
+          if (cancelInlineApprovalRef.current?.()) {
+            event.preventDefault();
+          }
+        }}
       >
         {absence && confirmDelete ? (
           <>
@@ -79,11 +90,10 @@ export function AbsenceDialog({
               {ui.absences.deleteText(name, ui.absences.types[absence.type], period)}
             </DialogDescription>
             <DialogFooter className={FOOTER}>
-              <Button size="sm" variant="ghost" onClick={() => setConfirmDelete(false)}>
+              <Button variant="ghost" onClick={() => setConfirmDelete(false)}>
                 {ui.common.cancel}
               </Button>
               <Button
-                size="sm"
                 variant="destructive"
                 onClick={() => {
                   deleteAbsence.mutate(absence.id);
@@ -116,10 +126,12 @@ export function AbsenceDialog({
                   {period}
                 </span>
                 {absence.status === 'planned' ? (
-                  <span className="rounded-md bg-muted px-1.5 py-0.5 text-label-sm text-muted-foreground">
-                    {ui.absences.planned}
-                  </span>
-                ) : null}
+                  <NodeChip tone="muted">{ui.absences.planned}</NodeChip>
+                ) : absence.status === 'rejected' ? (
+                  <NodeChip tone="danger">{ui.absences.rejected}</NodeChip>
+                ) : (
+                  <NodeChip tone="success">{ui.absences.confirmed}</NodeChip>
+                )}
               </div>
               {absence.substitute ? (
                 <p className="text-secondary-foreground">
@@ -129,6 +141,24 @@ export function AbsenceDialog({
               {absence.comment ? (
                 <p className="rounded-lg bg-muted px-3 py-2 text-xs whitespace-pre-wrap text-secondary-foreground">
                   {absence.comment}
+                </p>
+              ) : null}
+              {absence.status === 'rejected' && absence.decisionComment ? (
+                <div className="flex flex-col gap-1 rounded-lg bg-danger/10 px-3 py-2 text-xs">
+                  <span className="font-medium text-danger">
+                    {ui.absences.rejectionReasonLabel}
+                  </span>
+                  <p className="whitespace-pre-wrap text-foreground">{absence.decisionComment}</p>
+                  {absence.decidedBy ? (
+                    <span className="text-muted-foreground">
+                      {ui.absences.rejectedBy(withoutPatronymic(absence.decidedBy.displayName))}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+              {absence.status === 'confirmed' && absence.decidedBy ? (
+                <p className="text-xs text-muted-foreground">
+                  {ui.absences.approvedBy(withoutPatronymic(absence.decidedBy.displayName))}
                 </p>
               ) : null}
               {absence.createdBy ? (
@@ -141,7 +171,13 @@ export function AbsenceDialog({
               </DialogDescription>
             </div>
             <DialogFooter className={FOOTER}>
-              <Button size="sm" variant="ghost" onClick={onClose}>
+              {absence.status === 'rejected' && absence.userId === scope.actorId && onResubmit ? (
+                <Button type="button" variant="secondary" onClick={() => onResubmit(absence)}>
+                  <RotateCcw data-icon="inline-start" />
+                  {ui.absences.resubmit}
+                </Button>
+              ) : null}
+              <Button variant="ghost" onClick={onClose}>
                 {ui.common.close}
               </Button>
             </DialogFooter>
@@ -154,6 +190,7 @@ export function AbsenceDialog({
               </DialogTitle>
             </DialogHeader>
             <AbsenceFormBody
+              key={absence?.id ?? 'create'}
               editing={absence}
               prefill={mode.kind === 'create' ? mode.prefill : {}}
               users={users}
@@ -161,6 +198,7 @@ export function AbsenceDialog({
               today={today}
               onClose={onClose}
               onAskDelete={() => setConfirmDelete(true)}
+              cancelInlineApprovalRef={cancelInlineApprovalRef}
             />
           </>
         )}

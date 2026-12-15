@@ -31,7 +31,8 @@ const baseRoles: RoleBase[] = [
       ...Object.values(Permission).filter(
         (permission) =>
           permission !== Permission.PROJECT_VIEW_SECRET &&
-          permission !== Permission.PROJECT_CHANNEL_POST,
+          permission !== Permission.PROJECT_CHANNEL_POST &&
+          permission !== Permission.ABSENCE_APPROVE,
       ),
     ),
   },
@@ -88,6 +89,19 @@ const baseRoles: RoleBase[] = [
       Permission.CRM_MANAGE,
       Permission.DIRECTORY_READ,
       Permission.PROJECT_CREATE,
+    ),
+  },
+  // «Кадровик» — системная (#1485): ведение и согласование отсутствий сотрудников.
+  {
+    id: rid(10),
+    code: 'hr',
+    name: 'Кадровик',
+    description: 'Ведение и согласование отсутствий сотрудников',
+    isSystem: true,
+    permissions: sorted(
+      Permission.ABSENCE_APPROVE,
+      Permission.ABSENCE_MANAGE,
+      Permission.DIRECTORY_READ,
     ),
   },
   {
@@ -166,6 +180,7 @@ export const demoRoleMembers: Record<string, { userIds: string[]; departmentIds:
   [rid(7)]: { userIds: [userIds.klimovich, userIds.matorin], departmentIds: [departmentIds.bim] },
   [rid(8)]: { userIds: [], departmentIds: [] },
   [rid(9)]: { userIds: [userIds.shaiderova, userIds.vinnichek], departmentIds: [] },
+  [rid(10)]: { userIds: [userIds.karpovich], departmentIds: [] },
 };
 
 /** id «Временной роли»: мок удаляет её на первой мутации (гонка с удалением). */
@@ -181,6 +196,7 @@ export const demoRoleIds = {
   office: rid(6),
   bimCoordinator: rid(7),
   management: rid(9),
+  hr: rid(10),
 } as const;
 
 /** Подразделение и его предки (управленческая структура) — мок серверного

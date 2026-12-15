@@ -36,10 +36,10 @@ const STATUS_OPTIONS = [
 ] as const;
 
 /**
- * Поля окна отсутствия на общей сетке окон (#1097): сотрудник → причина (от
- * неё зависит набор полей — стоит сразу после сотрудника) → период → статус
- * (только трудовой отпуск: «по графику» или «оформлен») → заместитель →
- * комментарий. Подсказок под полями нет (канон форм).
+ * Поля окна отсутствия на общей сетке окон (#1097, #1485): сотрудник → причина
+ * (от неё зависит набор полей — стоит сразу после сотрудника) → период → статус
+ * (для согласуемых типов при наличии права оформлять сразу: «Запланировано» или
+ * «Оформлено») → заместитель → комментарий. Подсказок под полями нет (канон форм).
  */
 export function absenceFormItems({
   form,
@@ -49,6 +49,8 @@ export function absenceFormItems({
   choices,
   types,
   dayCount,
+  canCreateConfirmed,
+  isEditing,
   onPickEmployee,
 }: {
   form: AbsenceFormState;
@@ -59,9 +61,15 @@ export function absenceFormItems({
   types: readonly AbsenceType[];
   /** Календарных дней в периоде; `null` — период открыт или задан неверно. */
   dayCount: number | null;
+  /** Может ли зритель выбрать статус «Оформлено» для этого сотрудника (В2, #1485). */
+  canCreateConfirmed: boolean;
+  /** Режим редактирования существующей записи. */
+  isEditing: boolean;
   onPickEmployee: (userId: string) => void;
 }): FormGridItem[] {
   const meta = ABSENCE_TYPES[form.type];
+  /** Показывать ли переключатель статуса «Запланировано / Оформлено». */
+  const showStatusPicker = canCreateConfirmed && !meta.restricted;
   /** Один день — можно задать время внутри пикера даты. */
   const singleDay = form.startDate === form.endDate && !form.openEnd;
   const patch = (next: Partial<AbsenceFormState>) => setForm((prev) => ({ ...prev, ...next }));
@@ -88,7 +96,7 @@ export function absenceFormItems({
           <TypeField
             value={form.type}
             types={types}
-            onChange={(type) => setForm((prev) => withType(prev, type))}
+            onChange={(type) => setForm((prev) => withType(prev, type, canCreateConfirmed))}
           />
         </FormFieldShell>
       ),
@@ -158,14 +166,14 @@ export function absenceFormItems({
       ),
     });
   }
-  if (meta.plannable) {
+  if (showStatusPicker) {
     items.push({
       id: 'status',
       width: 'half',
       node: (
         <FormFieldShell label={ui.absences.fieldStatus}>
           <SegmentedControl
-            value={form.status}
+            value={form.status === 'rejected' ? 'planned' : form.status}
             options={STATUS_OPTIONS}
             onChange={(status) => patch({ status })}
             ariaLabel={ui.absences.fieldStatus}
@@ -174,11 +182,21 @@ export function absenceFormItems({
         </FormFieldShell>
       ),
     });
+  } else if (!canCreateConfirmed && !meta.restricted && !isEditing) {
+    items.push({
+      id: 'planned-hint',
+      width: 'full',
+      node: (
+        <p className="rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+          {ui.absences.plannedSubmitHint}
+        </p>
+      ),
+    });
   }
   items.push(
     {
       id: 'substitute',
-      width: meta.plannable ? 'half' : 'full',
+      width: showStatusPicker ? 'half' : 'full',
       node: (
         <FormFieldShell label={ui.absences.fieldSubstitute}>
           <SubstituteField

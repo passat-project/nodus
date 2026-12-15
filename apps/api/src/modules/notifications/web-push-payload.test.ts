@@ -253,4 +253,62 @@ describe('buildNotificationPath и buildDeclarativePushPayload', () => {
     expect(JSON.stringify(urgentSecretPush)).not.toContain('Секретный проект');
     expect(JSON.stringify(urgentSecretPush)).not.toContain('Закрытая смета');
   });
+
+  it('отсутствия (#1485): строит маршрут inbox/mine по kind и скрывает причину отказа на экране блокировки', () => {
+    for (const kind of [
+      'absence.requested',
+      'absence.requested_urgent',
+      'absence.reminder_hr',
+      'absence.reminder_urgent',
+    ]) {
+      expect(
+        buildNotificationPath({
+          source_type: 'absence',
+          source_id: 'abs-1',
+          conversation_id: null,
+          thread_root_id: null,
+          kind,
+        }),
+      ).toBe('/company?view=absences&requests=inbox&requestId=abs-1');
+    }
+
+    for (const kind of ['absence.approved', 'absence.rejected', 'absence.reminder_employee']) {
+      expect(
+        buildNotificationPath({
+          source_type: 'absence',
+          source_id: 'abs-2',
+          conversation_id: null,
+          thread_root_id: null,
+          kind,
+        }),
+      ).toBe('/company?view=absences&requests=mine&requestId=abs-2');
+    }
+
+    const rejectedPush = buildDeclarativePushPayload({
+      row: {
+        id: 'n-abs-rej',
+        priority: 'high',
+        kind: 'absence.rejected',
+        source_type: 'absence',
+        source_id: 'abs-2',
+        conversation_id: null,
+        conversation_title: null,
+        thread_root_id: null,
+        preview: 'Трудовой отпуск, 10.01.2027 – 20.01.2027 · Отклонено: Некому замещать в отделе',
+        urgent_text: null,
+      },
+      actorName: 'Кадровик',
+      badgeCount: 1,
+      publicOrigin: 'https://nodus.by',
+      masked: false,
+    });
+
+    expect(rejectedPush.notification.body).toBe(
+      'Заявка на отсутствие отклонена — откройте Nodus для просмотра причины',
+    );
+    expect(rejectedPush.notification.body).not.toContain('Некому замещать');
+    expect(rejectedPush.notification.navigate).toBe(
+      'https://nodus.by/company?view=absences&requests=mine&requestId=abs-2',
+    );
+  });
 });

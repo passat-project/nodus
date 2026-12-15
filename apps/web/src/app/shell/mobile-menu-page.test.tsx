@@ -83,6 +83,10 @@ vi.mock('../../shared/api/calendar-counters.js', () => ({
   useCalendarCounters: () => ({ data: undefined }),
 }));
 
+vi.mock('../../shared/api/absence-counters.js', () => ({
+  useAbsenceCounters: () => ({ data: undefined }),
+}));
+
 vi.mock('../../shared/api/absences-available.js', () => ({
   absencesAvailable: () => true,
 }));

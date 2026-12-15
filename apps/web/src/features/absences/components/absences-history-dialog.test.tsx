@@ -80,6 +80,7 @@ describe('история изменений отсутствий (#1097)', () =>
           endDate: '2026-12-11',
           startTime: '10:00',
           endTime: '13:00',
+          decisionComment: null,
         },
         after: {
           type: 'sick',
@@ -88,6 +89,7 @@ describe('история изменений отсутствий (#1097)', () =>
           endDate: '2026-12-14',
           startTime: '11:00',
           endTime: '14:00',
+          decisionComment: null,
         },
         otherChanges: ['comment', 'substitute'],
       }),
@@ -98,7 +100,7 @@ describe('история изменений отсутствий (#1097)', () =>
     expect(screen.getAllByText('Больничный').length).toBeGreaterThan(0);
     expect(screen.getByText('7–11 декабря')).toBeTruthy();
     expect(screen.getByText('7–14 декабря')).toBeTruthy();
-    expect(screen.getByText('По графику')).toBeTruthy();
+    expect(screen.getByText('Запланировано')).toBeTruthy();
     expect(screen.getByText('10:00–13:00')).toBeTruthy();
     expect(screen.getByText('Изменён комментарий')).toBeTruthy();
     expect(screen.getByText('Изменён заместитель')).toBeTruthy();

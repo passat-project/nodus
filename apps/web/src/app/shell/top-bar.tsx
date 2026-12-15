@@ -14,6 +14,7 @@ import { HomeGreeting } from '../../features/home/components/home-greeting.js';
 import { useAuthStore } from '../../shared/auth-store.js';
 import { isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
 import { openInNewTab } from '../../shared/lib/tab-bridge.js';
+import { useAbsenceCounters } from '../../shared/api/absence-counters.js';
 import { useCalendarCounters } from '../../shared/api/calendar-counters.js';
 import { useLetterCounters } from '../../shared/api/letters-counters.js';
 import { registriesAvailable } from '../../shared/api/registries-available.js';
@@ -58,6 +59,7 @@ export function TopBar() {
   const { data: unread } = useChatUnreadSummary();
   const { data: letterCounters } = useLetterCounters();
   const { data: calendarCounters } = useCalendarCounters();
+  const { data: absenceCounters } = useAbsenceCounters();
   const permissions = useAuthStore((s) => s.user?.permissions ?? NO_PERMISSIONS);
   // Подписка на список активных модулей: включение/выключение флагов (I10)
   // обновляет состав вкладок топбара (`absences`, `kb`, `registries`, `ai`).
@@ -79,6 +81,9 @@ export function TopBar() {
       if (tabId === 'calendar') return calendarCounters.invitations;
       if (tabId === 'resources') return calendarCounters.requests;
       return undefined;
+    }
+    if (moduleId === 'company' && tabId === 'absences' && absenceCounters) {
+      return absenceCounters.buckets;
     }
     return undefined;
   };
@@ -110,9 +115,19 @@ export function TopBar() {
   const calendarBucketsKey = calendarCounters
     ? `${calendarCounters.invitations.important}:${calendarCounters.invitations.normal}|${calendarCounters.requests.important}:${calendarCounters.requests.normal}`
     : '';
+  const absencesBucketsKey = absenceCounters
+    ? `${absenceCounters.buckets.urgent}:${absenceCounters.buckets.important}:${absenceCounters.buckets.normal}:${absenceCounters.buckets.quiet}`
+    : '';
   useLayoutEffect(() => {
     window.dispatchEvent(new Event(CIRCUIT_REMEASURE));
-  }, [activeTabId, module?.id, unreadKey, lettersBucketsKey, calendarBucketsKey]);
+  }, [
+    activeTabId,
+    module?.id,
+    unreadKey,
+    lettersBucketsKey,
+    calendarBucketsKey,
+    absencesBucketsKey,
+  ]);
 
   // Фон НЕ красим: топбар живёт ВНУТРИ мягкой рамы и наследует её «лист» —
   // собственная заливка bg-background прятала верхнюю ступень рамы
