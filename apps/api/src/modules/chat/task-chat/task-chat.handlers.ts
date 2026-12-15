@@ -18,28 +18,32 @@ class TaskChatSyncRunner {
     private readonly featureFlags: FeatureFlagService,
   ) {}
 
-  async run(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+  async run(event: DomainEvent<Record<string, unknown>>, touchIfUnchanged = false): Promise<void> {
     if (!(await this.featureFlags.isEnabled('chat'))) return;
     const taskId = event.payload.taskId;
-    if (typeof taskId === 'string') await this.chat.sync(taskId, event.actorId);
+    if (typeof taskId === 'string') {
+      await this.chat.sync(taskId, event.actorId, { touchIfUnchanged });
+    }
   }
 
-  async runState(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+  async runState(event: DomainEvent<Record<string, unknown>>, touchOnNoop = false): Promise<void> {
     if (!(await this.featureFlags.isEnabled('chat'))) return;
     const taskId = event.payload.taskId;
-    if (typeof taskId === 'string') await this.chat.syncEntityState(taskId, event.actorId);
+    if (typeof taskId === 'string') {
+      await this.chat.syncEntityState(taskId, event.actorId, touchOnNoop);
+    }
   }
 }
 
 export { TaskChatSyncRunner };
 
-const handlerFor = (eventType: string) => {
+const handlerFor = (eventType: string, touchIfUnchanged = false) => {
   @Injectable()
   class Handler {
     static readonly eventType = eventType;
     constructor(readonly runner: TaskChatSyncRunner) {}
     handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
-      return this.runner.run(event);
+      return this.runner.run(event, touchIfUnchanged);
     }
   }
   return Handler;
@@ -48,7 +52,7 @@ const handlerFor = (eventType: string) => {
 @Injectable()
 export class TaskCreatedChatHandler extends handlerFor(TASK_EVENTS.CREATED) {}
 @Injectable()
-export class TaskAssignedChatHandler extends handlerFor(TASK_EVENTS.ASSIGNED) {}
+export class TaskAssignedChatHandler extends handlerFor(TASK_EVENTS.ASSIGNED, true) {}
 @Injectable()
 export class TaskParticipantsChatHandler extends handlerFor(TASK_EVENTS.PARTICIPANTS_CHANGED) {}
 /** Удаление задачи — состав беседы распускается (очистка OCR вложений — в `ChatConfidentialFilesHandler`). */
@@ -56,26 +60,32 @@ export class TaskParticipantsChatHandler extends handlerFor(TASK_EVENTS.PARTICIP
 export class TaskDeletedChatHandler extends handlerFor(TASK_EVENTS.DELETED) {}
 
 /** Смена стадии/статуса/завершение задачи (#456): перечитывает `project_id` и `entity_closed`. */
-const stateHandlerFor = (eventType: string) => {
+const stateHandlerFor = (eventType: string, touchOnNoop = false) => {
   @Injectable()
   class StateHandler {
     static readonly eventType = eventType;
     constructor(readonly runner: TaskChatSyncRunner) {}
     handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
-      return this.runner.runState(event);
+      return this.runner.runState(event, touchOnNoop);
     }
   }
   return StateHandler;
 };
 
 @Injectable()
-export class TaskStageChangedChatHandler extends stateHandlerFor(TASK_EVENTS.STAGE_CHANGED) {}
+export class TaskStageChangedChatHandler extends stateHandlerFor(TASK_EVENTS.STAGE_CHANGED, true) {}
 @Injectable()
-export class TaskStatusChangedChatHandler extends stateHandlerFor(TASK_EVENTS.STATUS_CHANGED) {}
+export class TaskStatusChangedChatHandler extends stateHandlerFor(
+  TASK_EVENTS.STATUS_CHANGED,
+  true,
+) {}
 @Injectable()
 export class TaskCompletedChatHandler extends stateHandlerFor(TASK_EVENTS.COMPLETED) {}
 
-/** Переименование или перенос задачи между проектами (#252, #456). */
+/** Поля задачи, отображаемые в `TaskRef` / карточке чата (#252, #1585). */
+const TASK_REF_TOUCH_FIELDS = new Set(['title', 'assigneeId', 'deadline', 'typeId', 'stageId']);
+
+/** Переименование, правка реквизитов или перенос задачи между проектами (#252, #456, #1585). */
 @Injectable()
 export class TaskUpdatedChatHandler {
   static readonly eventType = TASK_EVENTS.UPDATED;
@@ -91,7 +101,7 @@ export class TaskUpdatedChatHandler {
     if (fields?.includes('projectId')) {
       await this.chat.syncEntityState(taskId, event.actorId);
     }
-    if (fields?.includes('title')) {
+    if (fields?.some((field) => TASK_REF_TOUCH_FIELDS.has(field))) {
       await this.chat.touch(taskId, event.actorId);
     }
   }

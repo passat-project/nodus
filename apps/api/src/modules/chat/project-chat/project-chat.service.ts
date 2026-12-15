@@ -1,12 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { CHAT_EVENTS, type DomainEvent } from '@nodus/contracts';
+import { CHAT_EVENTS } from '@nodus/contracts';
 
 import {
   TransactionRunner,
   type TransactionClient,
 } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
-import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import {
   PROJECT_CHAT_READER,
@@ -174,6 +173,22 @@ export class ProjectChatService {
     });
   }
 
+  /** Уведомляет участников проекта об изменениях структуры/метаданных (папки, шифр, цвет, #1585). */
+  async emitProjectActivity(projectId: string, actorId: string | null): Promise<void> {
+    const roster = await this.projects.roster(projectId);
+    if (!roster) return;
+    const audience = [...new Set([roster.managerId, ...roster.memberIds])];
+    if (audience.length === 0) return;
+    await this.txRunner.run(async (tx) => {
+      await this.eventBus.emit(
+        tx,
+        CHAT_EVENTS.PROJECT_ACTIVITY,
+        { projectId, audience },
+        { actorId, aggregateType: 'project', aggregateId: projectId },
+      );
+    });
+  }
+
   /** Канал для карточки проекта и вкладки «Проекты»: только видимый проект + участие (404). */
   async openForUser(
     projectId: string,
@@ -294,47 +309,5 @@ export class ProjectChatService {
   private async projectNameOf(projectId: string): Promise<string> {
     const [ref] = await this.projects.refs([projectId]);
     return ref?.name ?? projectId;
-  }
-}
-
-/** События project.* → sync/переименование/статус/удаление папки (гейт флагом chat). */
-@Injectable()
-export class ProjectChatHandlers {
-  constructor(
-    private readonly chat: ProjectChatService,
-    private readonly flags: FeatureFlagService,
-  ) {}
-
-  async created(event: DomainEvent<Record<string, unknown>>): Promise<void> {
-    if (!(await this.flags.isEnabled('chat'))) return;
-    const { projectId } = event.payload as { projectId?: string };
-    if (typeof projectId === 'string') await this.chat.sync(projectId, event.actorId);
-  }
-
-  async participantsChanged(event: DomainEvent<Record<string, unknown>>): Promise<void> {
-    if (!(await this.flags.isEnabled('chat'))) return;
-    const { projectId } = event.payload as { projectId?: string };
-    if (typeof projectId === 'string') await this.chat.sync(projectId, event.actorId);
-  }
-
-  async updated(event: DomainEvent<Record<string, unknown>>): Promise<void> {
-    if (!(await this.flags.isEnabled('chat'))) return;
-    const { projectId, name } = event.payload as { projectId?: string; name?: string };
-    if (typeof projectId !== 'string') return;
-    if (typeof name === 'string') await this.chat.renamed(projectId, name, event.actorId);
-    await this.chat.sync(projectId, event.actorId);
-    await this.chat.syncStatus(projectId, event.actorId);
-  }
-
-  async stageChanged(event: DomainEvent<Record<string, unknown>>): Promise<void> {
-    if (!(await this.flags.isEnabled('chat'))) return;
-    const { projectId } = event.payload as { projectId?: string };
-    if (typeof projectId === 'string') await this.chat.syncStatus(projectId, event.actorId);
-  }
-
-  async nodeDeleted(event: DomainEvent<Record<string, unknown>>): Promise<void> {
-    if (!(await this.flags.isEnabled('chat'))) return;
-    const { nodeId } = event.payload as { nodeId?: string };
-    if (typeof nodeId === 'string') await this.chat.nodeDeleted(nodeId, event.actorId);
   }
 }

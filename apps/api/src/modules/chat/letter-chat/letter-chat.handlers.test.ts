@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CORRESPONDENCE_EVENTS, DIRECTORY_EVENTS } from '@nodus/contracts';
 
-import { LetterRoleAccessChatHandler, LetterUpdatedChatHandler } from './letter-chat.handlers.js';
+import {
+  LetterRoleAccessChatHandler,
+  LetterStageChangedChatHandler,
+  LetterUpdatedChatHandler,
+} from './letter-chat.handlers.js';
 
 /** Unit-тесты синхронизации состава чата письма при смене ролей и прав (SEC-05, SEC-18). */
 describe('Letter chat security handlers (SEC-05, SEC-18)', () => {
@@ -39,5 +43,33 @@ describe('Letter chat security handlers (SEC-05, SEC-18)', () => {
     } as never);
 
     expect(chat.syncForUsers).toHaveBeenCalledWith(['u-clerk'], 'u-admin');
+  });
+
+  it('LetterUpdatedChatHandler реагирует на regNumber/responseDeadline/counterpartyName, а stageChanged прокидывает touchOnNoop=true (#1585)', async () => {
+    const chat = { sync: vi.fn(), syncEntityState: vi.fn(), touch: vi.fn() };
+    const flags = { isEnabled: vi.fn(async () => true) };
+    const updatedHandler = new LetterUpdatedChatHandler(chat as never, flags as never);
+    const stageHandler = new LetterStageChangedChatHandler(chat as never, flags as never);
+
+    await updatedHandler.handle({
+      id: 'e3',
+      type: CORRESPONDENCE_EVENTS.LETTER_UPDATED,
+      actorId: 'u-admin',
+      createdAt: new Date().toISOString(),
+      payload: {
+        letterId: 'l1',
+        changes: [{ field: 'regNumber', from: null, to: '01-12/45' }],
+      },
+    } as never);
+    expect(chat.touch).toHaveBeenCalledWith('l1', 'u-admin');
+
+    await stageHandler.handle({
+      id: 'e4',
+      type: CORRESPONDENCE_EVENTS.LETTER_STAGE_CHANGED,
+      actorId: 'u-admin',
+      createdAt: new Date().toISOString(),
+      payload: { letterId: 'l1' },
+    } as never);
+    expect(chat.syncEntityState).toHaveBeenCalledWith('l1', 'u-admin', true);
   });
 });

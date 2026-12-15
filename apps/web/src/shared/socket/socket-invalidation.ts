@@ -7,7 +7,6 @@ import {
 
 import { lettersKeys } from '../api/letters-keys.js';
 import { wasInvalidatedRecently } from '../api/task-invalidate.js';
-import { handleWsMessageDeleted } from '../chat/deleted-messages-state.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { conversationRowKeys } from '../chat/conversation-rows.js';
 import { cachedConversation } from '../chat/chat-queries.js';
@@ -16,7 +15,6 @@ import {
   invalidateConversationLists,
   isConversationListsKey,
 } from '../chat/conversation-list-invalidation.js';
-import { favoriteKeys } from '../chat/favorites-api.js';
 import {
   applyAttachmentPreviewEvent,
   applyLinkPreviewEvent,
@@ -40,6 +38,12 @@ import {
   pushProjectMessageSent,
   pushVaultInvalidation,
 } from './socket-invalidation-chat-meta.js';
+import {
+  pushConversationCreated,
+  pushConversationLifecycle,
+  pushMessageBodyInvalidation,
+  pushPollOrThreadInvalidation,
+} from './socket-invalidation-chat-space.js';
 
 /**
  * Роутер WS-событий → инвалидации (#104: сервер — единственная истина).
@@ -80,8 +84,10 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
       // Куст бесед — списками; целиком — когда меняется сам куст (из меня
       // исключили, у меня сменилась роль): устареть обязаны и одиночные строки.
       if (isConversationListsKey(key)) {
-        if (mark?.wide) void queryClient.invalidateQueries({ queryKey: key });
-        else invalidateConversationLists(queryClient);
+        if (mark?.wide) {
+          void queryClient.invalidateQueries({ queryKey: key });
+          void queryClient.invalidateQueries({ queryKey: [...chatKeys.all, 'projects'] });
+        } else invalidateConversationLists(queryClient);
         return;
       }
       void queryClient.invalidateQueries({ queryKey: key });
@@ -256,19 +262,15 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           return;
         }
         case 'chat.message_edited':
-        case 'chat.message_deleted': {
-          let skipFeed = false;
-          if (envelope.type === 'chat.message_deleted') {
-            bumpTaskComments(payload, 'deleted', -1);
-            skipFeed = handleWsMessageDeleted(payload.messageId);
-          }
-          if (!skipFeed) push(batcher, conversationId, 'messages');
-          if (!skipFeed && conversationId) batcher.push(chatKeys.conversations(), 'list');
-          pushVault(batcher, conversationId, true, true);
-          batcher.push(favoriteKeys.all, 'feed');
-          pushRows(batcher, conversationId);
+        case 'chat.message_deleted':
+          pushMessageBodyInvalidation(
+            batcher,
+            queryClient,
+            conversationId,
+            payload,
+            envelope.type === 'chat.message_deleted',
+          );
           return;
-        }
         case 'task.comments_counted': {
           // Точное значение после серверного пересчёта (#252) — без рефеча досок.
           if (typeof payload.taskId === 'string' && typeof payload.commentsCount === 'number') {
@@ -301,24 +303,8 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
         case 'chat.poll_vote':
         case 'chat.poll_closed':
         case 'chat.poll_edited':
-          // Опрос (#1121): счётчики/статус меняются без нового сообщения —
-          // коалесцированный рефеч ленты (анонимность не утекает в событие).
-          push(batcher, conversationId, 'messages');
-          // Аватары и открытое окно «Кто голосовал» — из отдельного кэша.
-          if (conversationId) {
-            batcher.push([...chatKeys.all, 'poll-voters', conversationId], 'feed');
-          }
-          if (envelope.type === 'chat.poll_edited' && conversationId) {
-            // Вопрос в пин-баре и превью списка бесед — за текстом сообщения.
-            push(batcher, conversationId, 'pins');
-            batcher.push(chatKeys.conversations(), 'list');
-          }
-          return;
         case 'chat.thread_created':
-          push(batcher, conversationId, 'messages');
-          push(batcher, conversationId, 'states');
-          // Ответ в треде канала — непрочитанное для участника треда.
-          pushRows(batcher, conversationId);
+          pushPollOrThreadInvalidation(batcher, queryClient, envelope.type, conversationId);
           return;
         case 'chat.message_pinned':
         case 'chat.message_unpinned':
@@ -326,32 +312,26 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           push(batcher, conversationId, 'pins');
           return;
         case 'chat.conversation_created':
-          batcher.push(chatKeys.conversations(), 'list');
+          pushConversationCreated(batcher, queryClient, payload);
           return;
         case 'chat.conversation_updated':
-          // #186: название/аватар — у всех участников (список + топбар);
-          // подписанный URL аватара нестабилен — только рефеч.
-          batcher.push(chatKeys.conversations(), 'list');
-          pushRows(batcher, conversationId);
+          // #186, #1585: название/аватар/статус/перенос — у всех участников и в открытых пространствах проектов.
+          pushConversationLifecycle(batcher, queryClient, conversationId, false, true);
           return;
         case 'chat.member_added':
-          batcher.push(chatKeys.conversations(), 'list');
-          if (conversationId) batcher.push(chatKeys.members(conversationId), 'feed');
-          pushRows(batcher, conversationId, 'feed');
+          pushConversationLifecycle(batcher, queryClient, conversationId, true, false);
           return;
         case 'chat.member_removed':
         case 'chat.member_role_changed': {
           const removed = envelope.type === 'chat.member_removed';
           if (aboutMe(batcher, payload, conversationId, removed)) return;
-          batcher.push(chatKeys.conversations(), 'list');
-          if (conversationId) batcher.push(chatKeys.members(conversationId), 'feed');
           // При исключении другого участника чистим отложенный буфер квитанций
           // и локально убираем его из `readBy` (#1051, #1516, #1569).
           if (removed && conversationId && typeof payload.userId === 'string') {
             readCoalescer.pruneUser(conversationId, payload.userId);
             pruneRemovedReader(queryClient, conversationId, payload.userId);
           }
-          pushRows(batcher, conversationId, 'feed');
+          pushConversationLifecycle(batcher, queryClient, conversationId, true, false);
           return;
         }
         case 'chat.attachment_updated': {

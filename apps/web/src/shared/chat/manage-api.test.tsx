@@ -83,6 +83,7 @@ describe('useRenameConversation — оптимистичность', () => {
   it('название применяется к кэшу ДО ответа сервера; reject → откат', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(chatKeys.conversations(), { items: [item('Старое')], nextCursor: null });
+    client.setQueryData(chatKeys.conversation(CONV), item('Старое'));
     const gate = deferred<Response>();
     vi.stubGlobal(
       'fetch',
@@ -97,11 +98,17 @@ describe('useRenameConversation — оптимистичность', () => {
       result.current.mutate({ id: CONV, title: 'Новое' });
     });
 
-    // До resolve: сервер молчит, кэш уже показывает новое название.
+    // До resolve: сервер молчит, кэш уже показывает новое название и в списке, и в одиночной карточке.
     await waitFor(() => expect(seededTitle(client)).toBe('Новое'));
+    expect(client.getQueryData<ConversationListItem>(chatKeys.conversation(CONV))?.title).toBe(
+      'Новое',
+    );
 
     // Сервер отказал — откат к исходному названию (снапшот onMutate).
     gate.reject(new Error('network'));
     await waitFor(() => expect(seededTitle(client)).toBe('Старое'));
+    expect(client.getQueryData<ConversationListItem>(chatKeys.conversation(CONV))?.title).toBe(
+      'Старое',
+    );
   });
 });

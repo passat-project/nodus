@@ -2,15 +2,77 @@ import { Injectable } from '@nestjs/common';
 import { PROJECT_EVENTS, type DomainEvent } from '@nodus/contracts';
 
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
-import { ProjectChatHandlers } from './project-chat.service.js';
+import { ProjectChatService } from './project-chat.service.js';
+
+/** Поля проекта, обновление которых меняет его карточку/вид в мессенджере без смены имени (#1585). */
+const PROJECT_VISUAL_FIELDS = new Set(['code', 'color', 'icon', 'typeId']);
+
+/** События project.* → sync/переименование/статус/структура папок (гейт флагом chat). */
+@Injectable()
+export class ProjectChatHandlers {
+  constructor(
+    private readonly chat: ProjectChatService,
+    private readonly flags: FeatureFlagService,
+  ) {}
+
+  async created(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    if (!(await this.flags.isEnabled('chat'))) return;
+    const { projectId } = event.payload as { projectId?: string };
+    if (typeof projectId === 'string') await this.chat.sync(projectId, event.actorId);
+  }
+
+  async participantsChanged(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    if (!(await this.flags.isEnabled('chat'))) return;
+    const { projectId } = event.payload as { projectId?: string };
+    if (typeof projectId === 'string') await this.chat.sync(projectId, event.actorId);
+  }
+
+  async updated(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    if (!(await this.flags.isEnabled('chat'))) return;
+    const { projectId, name, fields } = event.payload as {
+      projectId?: string;
+      name?: string;
+      fields?: string[];
+    };
+    if (typeof projectId !== 'string') return;
+    if (typeof name === 'string') await this.chat.renamed(projectId, name, event.actorId);
+    await this.chat.sync(projectId, event.actorId);
+    await this.chat.syncStatus(projectId, event.actorId);
+    if (fields?.some((field) => PROJECT_VISUAL_FIELDS.has(field))) {
+      await this.chat.emitProjectActivity(projectId, event.actorId);
+    }
+  }
+
+  async stageChanged(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    if (!(await this.flags.isEnabled('chat'))) return;
+    const { projectId } = event.payload as { projectId?: string };
+    if (typeof projectId === 'string') await this.chat.syncStatus(projectId, event.actorId);
+  }
+
+  async nodeActivity(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    if (!(await this.flags.isEnabled('chat'))) return;
+    const { projectId } = event.payload as { projectId?: string };
+    if (typeof projectId === 'string')
+      await this.chat.emitProjectActivity(projectId, event.actorId);
+  }
+
+  async nodeDeleted(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    if (!(await this.flags.isEnabled('chat'))) return;
+    const { nodeId, projectId } = event.payload as { nodeId?: string; projectId?: string };
+    if (typeof nodeId === 'string') await this.chat.nodeDeleted(nodeId, event.actorId);
+    if (typeof projectId === 'string')
+      await this.chat.emitProjectActivity(projectId, event.actorId);
+  }
+}
 
 type ProjectChatHandlerMethod =
-  'created' | 'participantsChanged' | 'updated' | 'stageChanged' | 'nodeDeleted';
+  'created' | 'participantsChanged' | 'updated' | 'stageChanged' | 'nodeActivity' | 'nodeDeleted';
 
 /**
  * Подписчики project.* (I3: chat узнаёт о проектах только событиями):
  * создание/изменение состава — синк канала, общего чата и папок,
- * переименование — заголовки, смена стадии — `entity_closed`, удаление папки — закрытие пустого чата.
+ * переименование — заголовки, смена стадии — `entity_closed`,
+ * создание/перенос/правка папки — обновление дерева «Папки», удаление папки — закрытие пустого чата.
  */
 @Injectable()
 class ProjectChatHandlerRunner {
@@ -63,9 +125,40 @@ export class ProjectStageChangedChatHandler extends handlerFor(
   PROJECT_EVENTS.STAGE_CHANGED,
   'stageChanged',
 ) {}
+/** Создание, правка и перенос папки структуры (#456, #1585): обновляет дерево вкладки «Папки». */
+@Injectable()
+export class ProjectNodeCreatedChatHandler extends handlerFor(
+  PROJECT_EVENTS.NODE_CREATED,
+  'nodeActivity',
+) {}
+@Injectable()
+export class ProjectNodeUpdatedChatHandler extends handlerFor(
+  PROJECT_EVENTS.NODE_UPDATED,
+  'nodeActivity',
+) {}
+@Injectable()
+export class ProjectNodeMovedChatHandler extends handlerFor(
+  PROJECT_EVENTS.NODE_MOVED,
+  'nodeActivity',
+) {}
 /** Удаление пустой папки (#456, Р3): помечает её `project_node` закрытой и отвязывает `node_id`. */
 @Injectable()
 export class ProjectNodeDeletedChatHandler extends handlerFor(
   PROJECT_EVENTS.NODE_DELETED,
   'nodeDeleted',
 ) {}
+
+/** Все обработчики синхронизации `project.*` в модуле `chat`. */
+export const PROJECT_CHAT_HANDLERS = [
+  ProjectChatHandlers,
+  ProjectChatHandlerRunner,
+  ProjectCreatedChatHandler,
+  ProjectParticipantsChatHandler,
+  ProjectRosterSyncedChatHandler,
+  ProjectUpdatedChatHandler,
+  ProjectStageChangedChatHandler,
+  ProjectNodeCreatedChatHandler,
+  ProjectNodeUpdatedChatHandler,
+  ProjectNodeMovedChatHandler,
+  ProjectNodeDeletedChatHandler,
+] as const;

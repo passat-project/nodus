@@ -8,6 +8,7 @@ import {
   affectedProjectSpaceIds,
   cachedConversation,
   conversationRowKeys,
+  emptyProjectNodeKeys,
 } from '../chat/conversation-rows.js';
 import { favoriteKeys } from '../chat/favorites-api.js';
 import { stickerKeys } from '../chat/sticker-api.js';
@@ -34,7 +35,9 @@ export function dispatchChatMetaInvalidation(
       return true;
     case 'chat.favorite_removed':
     case 'chat.favorite_updated':
+      // Снятие/изменение закладки меняет активность «Избранного» в списке бесед (#215, #1585).
       batcher.push(favoriteKeys.all, 'feed');
+      batcher.push(chatKeys.conversations(), 'list');
       return true;
     case 'chat.sticker_pack_created':
     case 'chat.sticker_pack_updated':
@@ -99,6 +102,9 @@ export function dispatchChatMetaInvalidation(
         batcher.push(chatKeys.projectNodesSummary(projectId), 'list');
         batcher.push(chatKeys.projectSpaceSummary(projectId), 'list');
         batcher.push(chatKeys.projectConversationsPrefix(projectId), 'list');
+        for (const key of emptyProjectNodeKeys(queryClient, projectId)) {
+          batcher.push(key, 'feed');
+        }
       }
       return true;
     }
@@ -184,6 +190,9 @@ export function pushProjectMessageSent(
       batcher.push(chatKeys.projectSpaceSummary(spaceId), 'list');
       batcher.push(chatKeys.projectConversationsPrefix(spaceId), 'list');
       batcher.push(chatKeys.projectFeed(spaceId), 'list');
+      if (spaceId !== NO_PROJECT_SPACE_ID) {
+        batcher.push(chatKeys.projectNodesSummary(spaceId), 'list');
+      }
     }
   }
 }

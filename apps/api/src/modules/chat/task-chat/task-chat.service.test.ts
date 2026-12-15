@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CHAT_EVENTS } from '@nodus/contracts';
+import { CHAT_EVENTS, TASK_EVENTS } from '@nodus/contracts';
 
 import type { TaskChatReader, TaskChatRoster } from '../../tasks/ports/task-chat-reader.port.js';
+import { TaskStageChangedChatHandler, TaskUpdatedChatHandler } from './task-chat.handlers.js';
 import type { TaskChatRepository } from './task-chat.repository.js';
 import { TaskChatService } from './task-chat.service.js';
 
@@ -177,5 +178,60 @@ describe('TaskChatService.openForUser (#252)', () => {
   it('участник — беседа задачи', async () => {
     const { service } = setup({ roster, current: ['alice', 'bob', 'carol'] });
     await expect(service.openForUser(TASK, { id: 'carol', permissions: [] })).resolves.toBe(CONV);
+  });
+});
+
+describe('TaskChatService и TaskUpdatedChatHandler реактивность (#1585)', () => {
+  it('touchIfUnchanged и touchOnNoop эмитят chat.conversation_updated при unchanged составе/entity_closed', async () => {
+    const { service, eventBus } = setup({ roster, current: ['alice', 'bob', 'carol'] });
+    await service.sync(TASK, 'alice', { touchIfUnchanged: true });
+    await service.syncEntityState(TASK, 'alice', true);
+    expect(eventBus.emit).toHaveBeenCalledTimes(2);
+    expect(eventBus.emit).toHaveBeenNthCalledWith(
+      1,
+      TX,
+      CHAT_EVENTS.CONVERSATION_UPDATED,
+      { conversationId: CONV, taskChanged: true },
+      expect.anything(),
+    );
+    expect(eventBus.emit).toHaveBeenNthCalledWith(
+      2,
+      TX,
+      CHAT_EVENTS.CONVERSATION_UPDATED,
+      { conversationId: CONV, taskChanged: true },
+      expect.anything(),
+    );
+  });
+
+  it('TaskUpdatedChatHandler реагирует на deadline/assigneeId/typeId/stageId и TaskStageChangedChatHandler передаёт touchOnNoop=true', async () => {
+    const chat = { syncEntityState: vi.fn(), touch: vi.fn(), sync: vi.fn() };
+    const flags = { isEnabled: vi.fn(async () => true) };
+    const updatedHandler = new TaskUpdatedChatHandler(chat as never, flags as never);
+    const stageHandler = new TaskStageChangedChatHandler({
+      runState: (event: never, touchOnNoop?: boolean) =>
+        chat.syncEntityState(
+          (event as { payload: { taskId: string } }).payload.taskId,
+          'u1',
+          touchOnNoop,
+        ),
+    } as never);
+
+    await updatedHandler.handle({
+      id: 'e1',
+      type: TASK_EVENTS.UPDATED,
+      actorId: 'u1',
+      createdAt: new Date().toISOString(),
+      payload: { taskId: TASK, fields: ['deadline', 'assigneeId'] },
+    } as never);
+    expect(chat.touch).toHaveBeenCalledWith(TASK, 'u1');
+
+    await stageHandler.handle({
+      id: 'e2',
+      type: TASK_EVENTS.STAGE_CHANGED,
+      actorId: 'u1',
+      createdAt: new Date().toISOString(),
+      payload: { taskId: TASK },
+    } as never);
+    expect(chat.syncEntityState).toHaveBeenCalledWith(TASK, 'u1', true);
   });
 });

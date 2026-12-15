@@ -1,7 +1,13 @@
 import type { QueryClient } from '@tanstack/react-query';
+import { NO_PROJECT_SPACE_ID } from '@nodus/contracts';
 
 import { invalidateNow } from '../api/task-invalidate.js';
 import { chatKeys } from './chat-keys.js';
+import {
+  affectedProjectSpaceIds,
+  cachedConversation,
+  conversationRowKeys,
+} from './conversation-rows.js';
 
 /**
  * Списки бесед — точечно (#1051). Префикс `chatKeys.conversations()` накрывает
@@ -24,6 +30,32 @@ export function invalidateConversationLists(queryClient: QueryClient): void {
   void invalidateNow(queryClient, [...base, 'search']);
   void invalidateNow(queryClient, chatKeys.unreadSummary());
   void invalidateNow(queryClient, chatKeys.projectsLists());
+}
+
+/** Инвалидирует вкладки и сводки одного пространства проекта или «Без проекта» (#1585). */
+export function invalidateProjectSpaceAll(queryClient: QueryClient, spaceId: string): void {
+  void invalidateNow(queryClient, chatKeys.projectSpaceSummary(spaceId));
+  void invalidateNow(queryClient, chatKeys.projectConversationsPrefix(spaceId));
+  void invalidateNow(queryClient, chatKeys.projectFeed(spaceId));
+  if (spaceId !== NO_PROJECT_SPACE_ID) {
+    void invalidateNow(queryClient, chatKeys.projectNodesSummary(spaceId));
+  }
+}
+
+/** Единая инвалидация после локальной мутации беседы (сообщения, опросы, управление, #1585). */
+export function invalidateChatConversationMutation(
+  queryClient: QueryClient,
+  conversationId: string,
+): void {
+  invalidateConversationLists(queryClient);
+  void invalidateNow(queryClient, chatKeys.conversation(conversationId));
+  for (const key of conversationRowKeys(queryClient, conversationId)) {
+    void invalidateNow(queryClient, key);
+  }
+  const cached = cachedConversation(queryClient, conversationId);
+  for (const spaceId of affectedProjectSpaceIds(queryClient, conversationId, cached)) {
+    invalidateProjectSpaceAll(queryClient, spaceId);
+  }
 }
 
 /** Ключ куста бесед (им инвалидируют батчеры и мутации) — провести точечно. */
