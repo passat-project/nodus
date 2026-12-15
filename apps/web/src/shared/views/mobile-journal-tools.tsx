@@ -1,11 +1,19 @@
-import { useState, type ReactNode } from 'react';
+import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { SlidersHorizontal, X } from 'lucide-react';
 import { filtersStrings, ui } from '@nodus/contracts';
 
 import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
 import { filterValueLabel, isActiveFilter } from './list-filters.js';
-import { MobileFilterSheet, type MobileFilterSheetProps } from './mobile-filter-panel.js';
+import type {
+  MobileFilterSheet as MobileFilterSheetType,
+  MobileFilterSheetProps,
+} from './mobile-filter-panel.js';
+
+/** Ленивая загрузка мобильной шторки фильтров: не раздувает десктопный стартовый чанк (#1319). */
+const LazyMobileFilterSheet = lazy(() =>
+  import('./mobile-filter-panel.js').then((m) => ({ default: m.MobileFilterSheet })),
+) as unknown as typeof MobileFilterSheetType;
 
 type Props<T> = Omit<MobileFilterSheetProps<T>, 'open' | 'onOpenChange'> & {
   children?: ReactNode;
@@ -105,7 +113,11 @@ export function MobileJournalTools<T>({
           ? createPortal(filterButton, controlsTarget)
           : filterButton
         : null}
-      {hasPanel ? <MobileFilterSheet open={open} onOpenChange={setOpen} {...props} /> : null}
+      {hasPanel && open ? (
+        <Suspense fallback={null}>
+          <LazyMobileFilterSheet open={open} onOpenChange={setOpen} {...props} />
+        </Suspense>
+      ) : null}
     </>
   );
 }

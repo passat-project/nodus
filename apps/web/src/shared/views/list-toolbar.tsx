@@ -11,7 +11,7 @@ import { isActiveFilter, type FilterFieldDef } from './list-filters.js';
 import { ListToolbarMobileBranch, ListToolbarSearchField } from './list-toolbar-parts.js';
 import type { FilterWorkspaceState } from './use-filter-workspace.js';
 import type { FilterPreset, ListToolbarState } from './use-list-toolbar.js';
-import type { WorkspaceFilterPanel as WorkspaceFilterPanelType } from './workspace-filter-panel.js';
+import { WorkspaceFilterPanel } from './workspace-filter-panel.js';
 
 const AdvancedFilterDialog = lazy(() =>
   import('./advanced-filter-dialog.js').then((m) => ({ default: m.AdvancedFilterDialog })),
@@ -19,10 +19,6 @@ const AdvancedFilterDialog = lazy(() =>
 const ApplyDefaultsForAllDialog = lazy(() =>
   import('./apply-defaults-dialog.js').then((m) => ({ default: m.ApplyDefaultsForAllDialog })),
 );
-/** Ленивая загрузка панели фильтров: отцепляет пикеры субъектов/ссылок от стартового чанка (#1319). */
-const WorkspaceFilterPanel = lazy(() =>
-  import('./workspace-filter-panel.js').then((m) => ({ default: m.WorkspaceFilterPanel })),
-) as unknown as typeof WorkspaceFilterPanelType;
 
 /** При вводе подсказки сменяют панель фильтров, сохраняя фокус в том же поле. */
 export interface ListSearchAssist {
@@ -291,19 +287,17 @@ export function ListToolbar<T>({
           {searchAssist?.open ? (
             searchAssist.panel
           ) : workspace ? (
-            <Suspense fallback={null}>
-              <WorkspaceFilterPanel
-                workspace={workspace}
-                defs={defs}
-                builtinPresets={builtinPresets}
-                hasActiveExt={hasActiveExt}
-                onOpenAdvanced={openAdvanced}
-                onOpenApplyForAll={() => {
-                  setPanelOpen(false);
-                  setApplyForAllOpen(true);
-                }}
-              />
-            </Suspense>
+            <WorkspaceFilterPanel
+              workspace={workspace}
+              defs={defs}
+              builtinPresets={builtinPresets}
+              hasActiveExt={hasActiveExt}
+              onOpenAdvanced={openAdvanced}
+              onOpenApplyForAll={() => {
+                setPanelOpen(false);
+                setApplyForAllOpen(true);
+              }}
+            />
           ) : (
             <FilterPanel toolbar={toolbar} defs={defs} builtinPresets={builtinPresets} ext={ext} />
           )}

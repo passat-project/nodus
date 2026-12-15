@@ -119,7 +119,7 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
     localStorage.clear();
   });
 
-  it('в корневом журнале отмена не применяет черновик, применённое условие можно снять', () => {
+  it('в корневом журнале отмена не применяет черновик, применённое условие можно снять', async () => {
     function Journal() {
       const toolbar = useListToolbar('draft-journal', PRESETS);
       return <MobileJournalTools toolbar={toolbar} defs={DEFS} builtinPresets={PRESETS} />;
@@ -128,20 +128,19 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
     const open = () =>
       fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersTitle }));
-    const work = () => fireEvent.click(screen.getByRole('button', { name: 'В работе' }));
     open();
-    work();
+    fireEvent.click(await screen.findByRole('button', { name: 'В работе' }));
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(screen.queryByText('Стадия: В работе')).toBeNull();
     open();
-    work();
+    fireEvent.click(await screen.findByRole('button', { name: 'В работе' }));
     fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersDone }));
     expect(screen.getByText('Стадия: В работе')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: `${ui.filters.reset}: Стадия` }));
     expect(screen.queryByText('Стадия: В работе')).toBeNull();
   });
 
-  it('рендерит строку поиска с очисткой, кнопкой фильтра и шторкой drill-down', () => {
+  it('рендерит строку поиска с очисткой, кнопкой фильтра и шторкой drill-down', async () => {
     render(<MobileHarness withSecondary />);
     expect(screen.getByRole('button', { name: 'Все типы' })).toBeTruthy();
 
@@ -152,7 +151,7 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
     expect((input as HTMLInputElement).value).toBe('');
 
     fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersTitle }));
-    expect(screen.getByText(ui.mobile.sheet.filtersPresetsTitle)).toBeTruthy();
+    expect(await screen.findByText(ui.mobile.sheet.filtersPresetsTitle)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'В работе' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Ответственный' }));
@@ -212,6 +211,7 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersTitle }));
 
     // Подшторки не смонтированы до открытия.
+    expect(await screen.findByRole('button', { name: `${ui.filters.pin}: В работе` })).toBeTruthy();
     expect(screen.queryByPlaceholderText(filtersStrings.panel.addFieldSearch)).toBeNull();
     expect(screen.queryByRole('heading', { name: filtersStrings.advanced.title })).toBeNull();
 

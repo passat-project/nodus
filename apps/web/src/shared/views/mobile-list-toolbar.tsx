@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useRef, useState, type ReactNode } from 'react';
 import { Search, SlidersHorizontal, X } from 'lucide-react';
 import { filtersStrings, ui } from '@nodus/contracts';
 import { CountBadge } from '@nodus/ui/components/count-badge';
@@ -8,10 +8,15 @@ import { cn } from '@nodus/ui/lib/utils';
 import type { FilterPanelExt } from './filter-panel.js';
 import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
 import { filterValueLabel, type FilterFieldDef } from './list-filters.js';
-import { MobileFilterSheet } from './mobile-filter-panel.js';
+import type { MobileFilterSheet as MobileFilterSheetType } from './mobile-filter-panel.js';
 import type { FilterWorkspaceState } from './use-filter-workspace.js';
 import type { FilterPreset, ListToolbarState } from './use-list-toolbar.js';
 import type { ListSearchAssist } from './list-toolbar.js';
+
+/** Ленивая загрузка мобильной шторки фильтров: не раздувает стартовый чанк (#1319). */
+const LazyMobileFilterSheet = lazy(() =>
+  import('./mobile-filter-panel.js').then((m) => ({ default: m.MobileFilterSheet })),
+) as unknown as typeof MobileFilterSheetType;
 
 export interface MobileListToolbarProps<T> {
   searchAssist?: ListSearchAssist;
@@ -240,23 +245,25 @@ export function MobileListToolbar<T>({
         </div>
       ) : null}
 
-      {hasPanel ? (
-        <MobileFilterSheet
-          open={panelOpen}
-          onOpenChange={setPanelOpen}
-          toolbar={toolbar}
-          defs={defs}
-          builtinPresets={builtinPresets}
-          ext={ext}
-          workspace={workspace}
-          excludeFieldIds={excludeFieldIds}
-          fieldKeyMap={fieldKeyMap}
-          reverseKeyMap={reverseKeyMap}
-          advancedExtSections={advancedExtSections}
-          onExportCsv={onExportCsv}
-          hasActiveExt={hasActiveExt}
-          onOpenApplyForAll={onOpenApplyForAll}
-        />
+      {hasPanel && panelOpen ? (
+        <Suspense fallback={null}>
+          <LazyMobileFilterSheet
+            open={panelOpen}
+            onOpenChange={setPanelOpen}
+            toolbar={toolbar}
+            defs={defs}
+            builtinPresets={builtinPresets}
+            ext={ext}
+            workspace={workspace}
+            excludeFieldIds={excludeFieldIds}
+            fieldKeyMap={fieldKeyMap}
+            reverseKeyMap={reverseKeyMap}
+            advancedExtSections={advancedExtSections}
+            onExportCsv={onExportCsv}
+            hasActiveExt={hasActiveExt}
+            onOpenApplyForAll={onOpenApplyForAll}
+          />
+        </Suspense>
       ) : null}
     </div>
   );
