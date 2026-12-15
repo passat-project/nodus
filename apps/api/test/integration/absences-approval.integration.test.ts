@@ -197,12 +197,31 @@ describe.skipIf(!process.env.DATABASE_URL)(
       });
       expect(clearRes.status).toBe(204);
 
-      // Создаём отпуск в окне напоминания (через 12 дней → planned_normal, серый счётчик).
-      const soonVac = await add(employee, {
+      // 1. Самосозданная заявка в окне напоминания (через 12 дней) сразу считается
+      // просмотренной самим автором — ложный счётчик не загорается (#1485 приёмка).
+      const selfVac = await add(employee, {
         userId: employee.id,
         type: 'vacation',
         startDate: shiftAbsenceDate(today, 12),
         endDate: shiftAbsenceDate(today, 16),
+      });
+      const afterSelfCreate = absenceCountersSchema.parse(
+        await (await fx.api(employee, 'GET', '/absences/counters')).json(),
+      );
+      expect(afterSelfCreate.mine.normal).toBe(0);
+      expect(afterSelfCreate.mine.important).toBe(0);
+
+      // 2. Дальний отпуск (через 30 дней → вне окна) после приближения к окну напоминания
+      // (через 12 дней → planned_normal) зажигает серый счётчик, а `POST /requests/seen` гасит его.
+      const soonVac = await add(employee, {
+        userId: employee.id,
+        type: 'vacation',
+        startDate: shiftAbsenceDate(today, 30),
+        endDate: shiftAbsenceDate(today, 34),
+      });
+      await fx.prisma.absence.update({
+        where: { id: soonVac.id },
+        data: { startDate: new Date(`${shiftAbsenceDate(today, 12)}T00:00:00.000Z`) },
       });
 
       const beforeSeen = absenceCountersSchema.parse(
@@ -221,7 +240,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
       expect(afterSeen.mine.normal).toBe(0);
       expect(afterSeen.mine.important).toBe(0);
 
-      // Сдвигаем дату в БД в красный порог (завтра) — tier меняется на `planned_urgent` без крона.
+      // 3. Сдвигаем дату в БД в красный порог (завтра) — tier меняется на `planned_urgent` без крона.
       await fx.prisma.absence.update({
         where: { id: soonVac.id },
         data: { startDate: new Date(`${shiftAbsenceDate(today, 1)}T00:00:00.000Z`) },
@@ -230,6 +249,9 @@ describe.skipIf(!process.env.DATABASE_URL)(
         await (await fx.api(employee, 'GET', '/absences/counters')).json(),
       );
       expect(urgentAfter.mine.important).toBe(1);
+
+      // Убираем вспомогательную самосозданную заявку, чтобы не мешала последующим тестам.
+      await fx.api(employee, 'DELETE', `/absences/${selfVac.id}`);
     });
 
     it('GET/PATCH /settings и идемпотентный sweepOnce() BullMQ-напоминаний', async () => {
