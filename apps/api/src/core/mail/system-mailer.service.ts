@@ -112,6 +112,7 @@ export class SystemMailerService implements SystemMailer, OnModuleDestroy {
 
     const deadline = Date.now() + this.sendTimeoutMs;
     let slotAcquired = false;
+    let slotDelegated = false;
     try {
       await this.acquireSlot(deadline);
       slotAcquired = true;
@@ -134,6 +135,17 @@ export class SystemMailerService implements SystemMailer, OnModuleDestroy {
         text: message.text,
         html: message.html,
       }) as Promise<SentMessageInfo>;
+      // Слот освобождается строго при фактическом завершении сокета sendMail, а не по
+      // withTimeout: иначе зависшие сокеты вызвали бы каскад новых TCP/TLS-соединений к SMTP.
+      slotDelegated = true;
+      void sendPromise
+        .then(
+          () => undefined,
+          () => undefined,
+        )
+        .finally(() => {
+          this.releaseSlot();
+        });
 
       const info = await this.withTimeout(sendPromise, remainingMs);
       const accepted = normalizeAddressList(info?.accepted);
@@ -167,7 +179,7 @@ export class SystemMailerService implements SystemMailer, OnModuleDestroy {
       );
       return { status: 'failed', reasonCode };
     } finally {
-      if (slotAcquired) this.releaseSlot();
+      if (slotAcquired && !slotDelegated) this.releaseSlot();
     }
   }
 

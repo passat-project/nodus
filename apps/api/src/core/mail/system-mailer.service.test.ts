@@ -162,4 +162,42 @@ describe('SystemMailerService (#991)', () => {
     expect(results.every((r) => r.status === 'sent')).toBe(true);
     expect(peak).toBe(5);
   });
+
+  it('не освобождает слот семафора по withTimeout до фактического завершения сокета sendMail', async () => {
+    const resolvers: (() => void)[] = [];
+    const sendMail = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolvers.push(() =>
+            resolve({ messageId: '<m>', accepted: [sampleMessage.to], rejected: [] }),
+          );
+        }),
+    );
+    const factory = { createTransport: vi.fn(() => ({ sendMail, close: vi.fn() })) };
+    const config = new CoreMailConfig({
+      NODE_ENV: 'production',
+      APP_PUBLIC_URL: 'https://nodus.passatproekt.by',
+      SYSTEM_MAIL_SMTP_HOST: 'smtp.passatproekt.by',
+      SYSTEM_MAIL_SMTP_USER: 'robot@passatproekt.by',
+      SYSTEM_MAIL_SMTP_PASSWORD: 'secret',
+      SYSTEM_MAIL_FROM_ADDRESS: 'robot@passatproekt.by',
+    });
+    const mailer = new SystemMailerService(config, factory as never, makeLogger() as never, 40);
+
+    // Занимаем все 5 слотов зависшими сокетами и дожидаемся их таймаута.
+    const timedOut = await Promise.all(Array.from({ length: 6 }, () => mailer.send(sampleMessage)));
+    expect(timedOut.every((r) => r.status === 'failed' && r.reasonCode === 'timeout')).toBe(true);
+    // 6-е соединение НЕ открыто, пока первые 5 сокетов ещё висят.
+    expect(sendMail).toHaveBeenCalledTimes(5);
+
+    // После фактического завершения зависших сокетов слоты освобождаются и новая отправка проходит.
+    for (const finish of resolvers) finish();
+    await Promise.resolve();
+    sendMail.mockResolvedValueOnce({
+      messageId: '<ok>',
+      accepted: [sampleMessage.to],
+      rejected: [],
+    });
+    expect(await mailer.send(sampleMessage)).toEqual({ status: 'sent' });
+  });
 });
