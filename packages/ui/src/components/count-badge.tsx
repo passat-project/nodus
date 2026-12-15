@@ -13,9 +13,9 @@ const tones = {
   /** Контурный акцентный счётчик (вкладки топбара, список бесед). */
   dangerOutline: 'border border-danger/45 bg-transparent text-danger',
   primary: 'bg-primary text-primary-foreground',
-  // Непрозрачная подложка `--badge-muted` в обеих темах (#edebe8 светлая / #323236 тёмная, #1511):
-  // в тёмной теме не просвечивает цветные аватарки в RightRail и чётко отделяется от `--card`.
-  muted: 'bg-badge-muted text-secondary-foreground dark:text-foreground',
+  // Графитовая непрозрачная подложка `--badge-muted` в обеих темах (#1511, #1566):
+  // белая цифра читается поверх любых светлых обоев, топбара и цветных аватарок.
+  muted: 'bg-badge-muted text-badge-muted-foreground shadow-[var(--badge-muted-shadow)]',
   secondary: 'bg-secondary text-secondary-foreground',
   bubble: 'bg-bubble-out text-bubble-out-foreground',
 } as const;

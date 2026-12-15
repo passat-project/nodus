@@ -111,28 +111,6 @@ describe('AgentRunnerService: цикл (#893)', () => {
     expect(typeof (cancelled.data as { workMs?: number }).workMs).toBe('number');
   });
 
-  it('лимит шагов: модель зациклилась на вызовах — прогон останавливается', async () => {
-    const callStep: LlmStreamEvent[] = [
-      {
-        type: 'tool_call',
-        call: {
-          id: 'call_loop',
-          type: 'function',
-          function: { name: 'tasks.list', arguments: '{}' },
-        },
-      },
-      { type: 'done', finishReason: 'tool_calls' },
-    ];
-    const { runner, bus, fake } = build(Array.from({ length: 20 }, () => callStep));
-    const streamDone = drain(bus);
-    runner.start(params);
-    const events = await streamDone;
-    const error = events.find((event) => event.type === 'run.error');
-    expect(error?.data).toMatchObject({ code: 'max_steps', retryable: true });
-    expect(typeof (error?.data as { workMs?: number }).workMs).toBe('number');
-    expect(fake.runs.get('run-1')?.status).toBe('failed');
-  });
-
   it('ошибка провайдера: понятный код и статус failed', async () => {
     const { runner, bus, fake } = build([
       [

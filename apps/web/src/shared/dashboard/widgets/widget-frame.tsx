@@ -212,7 +212,7 @@ export const WidgetFrame = memo(function WidgetFrame({
         if (isEditing) onSelect(widget.id);
       }}
       className={cn(
-        '@container group node-panel relative flex h-full flex-col overflow-hidden transition-colors',
+        '@container group node-card relative flex h-full flex-col overflow-hidden transition-colors',
         isCompactKpi
           ? 'px-3 py-2'
           : widget.kind === 'kpi'

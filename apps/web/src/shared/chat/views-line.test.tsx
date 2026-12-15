@@ -8,11 +8,14 @@ import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from './chat-keys.js';
 import { ConversationViewsLine } from './views-line.js';
 
-/** Строка просмотров над композером (#102 раунд 2): одна строка на беседу для
- *  СВОЕГО последнего сообщения; группы — «Имя и ещё N» с попапом, direct —
- *  «дата, время»; при непустой ленте без квитанции (не просмотрено / только
- *  чужие / удалённое / беседа вне списка) держится невидимый резерв высоты. */
+/** Строка просмотров над композером (#102 раунд 2, #1569): в direct — время
+ *  просмотра СВОЕГО последнего сообщения; в групповых — единый список
+ *  просмотревших ПОСЛЕДНЕГО обычного сообщения независимо от автора (с «Вы»
+ *  первым, если текущий пользователь среди прочитавших); при непустой ленте
+ *  без квитанции держится невидимый резерв высоты. */
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+const u = (id: string, displayName: string) => ({ id, displayName, avatarUrl: null });
 
 const conv = (type: 'group' | 'direct'): ConversationListItem =>
   ({
@@ -34,11 +37,7 @@ const conv = (type: 'group' | 'direct'): ConversationListItem =>
     project: null,
     task: null,
     letter: null,
-    membersPreview: [
-      { id: 'me', displayName: 'Я', avatarUrl: null },
-      { id: 'u1', displayName: 'Анна Первая', avatarUrl: null },
-      { id: 'u2', displayName: 'Борис Второй', avatarUrl: null },
-    ],
+    membersPreview: [u('me', 'Я'), u('u1', 'Анна Первая'), u('u2', 'Борис Второй')],
     lastMessage: null,
     unreadCount: 0,
     myLastReadSeq: 0,
@@ -199,26 +198,56 @@ describe('ConversationViewsLine (#102 раунд 2)', () => {
     expect(container.querySelector('[data-slot="views-reserved"]')).toBeNull();
   });
 
-  it('автор нижнего сообщения ленты НЕ показывается в метке (вердикт р.4)', () => {
-    // Своё последнее прочитал u1; ниже висит чужое сообщение от u1 — метка
-    // под ним не должна показывать u1 («автор прочитал своё»); зрителей нет —
-    // метки нет вовсе.
+  it('группа: чужое последнее сообщение показывает свой реальный readBy (не старого своего) и выводит «Вы и ещё N» (#1569)', () => {
     renderLine('group', [
       msg({
         id: 'm0',
         seq: 1,
-        readBy: [{ id: 'u1', displayName: 'Анна Первая', avatarUrl: null }],
+        author: u('me', 'Я'),
+        readBy: [u('u1', 'Анна Первая'), u('u2', 'Борис Второй'), u('u3', 'Вера Третья')],
       }),
       msg({
         id: 'm1',
         seq: 2,
-        author: { id: 'u1', displayName: 'Анна Первая', avatarUrl: null },
+        author: u('u1', 'Анна Первая'),
+        readBy: [u('u2', 'Борис Второй'), u('me', 'Я')],
       }),
     ]);
+    expect(screen.getByText('Просмотрено:')).toBeTruthy();
+    expect(screen.getByText('Вы')).toBeTruthy();
+    expect(screen.getByText('ещё 1')).toBeTruthy();
+    fireEvent.click(screen.getByText('ещё 1'));
+    const popup = document.querySelector('[data-slot="views-popup"]');
+    expect(popup?.textContent).toContain('Борис Второй');
+    expect(popup?.textContent).not.toContain('Я');
+  });
+
+  it('группа: неписавший сотрудник видит «Просмотрено» последнего чужого сообщения, а при удалённом последнем плашка скрыта (#1569)', () => {
+    const { rerender } = renderLine('group', [
+      msg({ id: 'm1', seq: 1, author: u('u1', 'Анна Первая'), readBy: [u('u2', 'Борис Второй')] }),
+    ]);
+    expect(screen.getByText('Просмотрено:')).toBeTruthy();
+    expect(screen.getByText('Борис Второй')).toBeTruthy();
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <ConversationViewsLine
+          conversationId="conv-1"
+          messages={[
+            msg({ id: 'm0', seq: 1, readBy: [u('u1', 'Анна Первая')] }),
+            msg({
+              id: 'm1',
+              seq: 2,
+              author: u('u1', 'Анна Первая'),
+              deletedAt: '2026-09-25T10:10:00Z',
+            }),
+          ]}
+        />
+      </QueryClientProvider>,
+    );
     expect(screen.queryByText('Просмотрено:')).toBeNull();
   });
 
-  it('системные логи не перехватывают lastOwn и не вырезают читателя (#1516)', () => {
+  it('системные логи не перехватывают последнее обычное сообщение (#1516, #1569)', () => {
     renderLine('group', [
       msg({
         id: 'm0',

@@ -114,10 +114,13 @@ describe('computeReadAt (первый прочитавший, #102)', () => {
   });
 });
 
-describe('computeReadBy (#102)', () => {
-  it('чужое сообщение → пустой список (прочитавших видит только автор)', () => {
-    const members = [member({ userId: 'me-1' }), member({ lastReadSeq: 9n, lastReadAt: T1 })];
-    expect(computeReadBy(row({ authorId: 'peer-1' }), members, 'peer-1')).toEqual([]);
+describe('computeReadBy (#102, #1569)', () => {
+  it('direct / по умолчанию: чужое сообщение → пустой список (прочитавших видит только автор)', () => {
+    const members = [
+      member({ userId: 'me-1', lastReadSeq: 9n, lastReadAt: T1 }),
+      member({ userId: 'peer-1', lastReadSeq: 9n, lastReadAt: T1 }),
+    ];
+    expect(computeReadBy(row({ authorId: 'peer-1' }), members, 'me-1')).toEqual([]);
   });
 
   it('своё: прочитавшие по возрастанию времени, исключая автора', () => {

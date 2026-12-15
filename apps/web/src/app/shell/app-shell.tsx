@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect } from 'react';
+import { Suspense, useCallback, useEffect, useLayoutEffect } from 'react';
 import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import { ui } from '@nodus/contracts';
 import { Skeleton } from '@nodus/ui/components/skeleton';
@@ -236,6 +236,15 @@ export function AppShell() {
   // Глобальный хоткей Ctrl+K / Cmd+K (включая русскую раскладку, #952, #1264).
   useSearchShortcut();
 
+  // Флаг смонтированной оболочки на `<html>` (канон #948/#1017, без `:has()` на корне):
+  // разрешает прозрачный `body` под фото-фоном периметра, не затрагивая LoginPage (#1566).
+  useLayoutEffect(() => {
+    document.documentElement.dataset.appShell = '1';
+    return () => {
+      delete document.documentElement.dataset.appShell;
+    };
+  }, []);
+
   return (
     <MobileChatLayout value={isMobile}>
       <TooltipProvider>
@@ -248,6 +257,7 @@ export function AppShell() {
           {ui.common.skipToContent}
         </a>
         <div
+          data-app-shell-root=""
           className={cn(
             'flex flex-col overflow-hidden bg-background',
             // Отступ под клавиатуру — только когда поле в самой оболочке (композер чата, карточка):

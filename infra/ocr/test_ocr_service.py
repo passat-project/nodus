@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import errno
 import io
+import json
 import os
 import struct
 import tempfile
@@ -26,6 +27,7 @@ import app as ocr_app
 from app import verify_auth_header
 from config import load_config
 from engine import OcrCancelledError, OcrEngine
+import run as ocr_run
 from tiling import (
     PreparedPage,
     clamp_image_size,
@@ -85,7 +87,7 @@ class TilingAndSecurityTests(unittest.TestCase):
         self.assertEqual(pages, [1])
 
     def test_health_returns_503_before_ready_and_200_after(self) -> None:
-        """Эндпоинт /health обязан возвращать 503 до загрузки ONNX-моделей и 200 после (#1264)."""
+        """Эндпоинт /health обязан возвращать 503 до загрузки ONNX-моделей и 200 после (#1264, #1499)."""
         prev_ready = ocr_app.engine._ready
         try:
             ocr_app.engine._ready = False
@@ -95,8 +97,51 @@ class TilingAndSecurityTests(unittest.TestCase):
             ocr_app.engine._ready = True
             resp_ok = asyncio.run(ocr_app.health())
             self.assertEqual(resp_ok.status_code, 200)
+            body = json.loads(resp_ok.body.decode("utf-8"))
+            self.assertEqual(body["workers"], ocr_app.config.workers)
         finally:
             ocr_app.engine._ready = prev_ready
+
+    def test_load_config_workers_default_clamping_and_validation(self) -> None:
+        """OCR_WORKERS по умолчанию 1, ограничивается диапазоном 1..4 и отклоняет нечисловые строки (#1499)."""
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(load_config().workers, 1)
+        with patch.dict(os.environ, {"OCR_WORKERS": "3"}, clear=True):
+            self.assertEqual(load_config().workers, 3)
+        with patch.dict(os.environ, {"OCR_WORKERS": "0"}, clear=True):
+            self.assertEqual(load_config().workers, 1)
+        with patch.dict(os.environ, {"OCR_WORKERS": "16"}, clear=True):
+            self.assertEqual(load_config().workers, 4)
+        with patch.dict(os.environ, {"OCR_WORKERS": "two"}, clear=True):
+            with self.assertRaises(ValueError):
+                load_config()
+
+    def test_run_entrypoint_builds_uvicorn_kwargs_and_validates_before_spawn(self) -> None:
+        """Entrypoint run.py передаёт строковый app:app, workers и валидирует env до старта Uvicorn (#1499)."""
+        calls: list[dict[str, object]] = []
+        fake_uvicorn = SimpleNamespace(run=lambda **kwargs: calls.append(kwargs))
+
+        with patch.dict(os.environ, {"HOST": "127.0.0.1", "PORT": "9010", "OCR_WORKERS": "3"}, clear=True):
+            cfg = load_config()
+            kwargs = ocr_run.build_uvicorn_kwargs(cfg)
+            self.assertEqual(kwargs["app"], "app:app")
+            self.assertEqual(kwargs["host"], "127.0.0.1")
+            self.assertEqual(kwargs["port"], 9010)
+            self.assertEqual(kwargs["workers"], 3)
+            self.assertEqual(kwargs["timeout_graceful_shutdown"], ocr_run.DEFAULT_GRACEFUL_SHUTDOWN_SEC)
+
+            with patch.object(ocr_run, "uvicorn", fake_uvicorn):
+                ocr_run.main()
+
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["workers"], 3)
+
+        # Невалидное значение OCR_WORKERS должно падать до вызова uvicorn.run.
+        with patch.dict(os.environ, {"OCR_WORKERS": "bad"}, clear=True):
+            with patch.object(ocr_run, "uvicorn", fake_uvicorn):
+                with self.assertRaises(ValueError):
+                    ocr_run.main()
+        self.assertEqual(len(calls), 1)
 
     def test_iter_image_pages_rejects_decompression_bomb_before_decode(self) -> None:
         buf = io.BytesIO()

@@ -180,7 +180,7 @@ describe('UnreadAnchor: цель вне окна ленты (#1134)', () => {
     expect(typeof target).toBe('function');
     expect((target as () => HTMLElement | null)()).toBe(row);
     expect(container).toBe(viewportRef.current);
-    expect(options).toEqual({ align: 'start', margin: 48 });
+    expect(options).toEqual({ align: 'start', margin: 112 });
     expect(onAnchored).toHaveBeenCalledTimes(1);
   });
 

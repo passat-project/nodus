@@ -1,4 +1,4 @@
-import { Moon, Search, Sun } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
@@ -13,7 +13,7 @@ import { BotIcon } from '../../shared/ui/bot-icon.js';
 import { DownloadAppButton } from './download-app-button.js';
 import { PortalUpdatePlate } from './portal-update-plate.js';
 import { ProfileMenu } from './profile-menu.js';
-import { useShellStore } from './shell-store.js';
+import { ThemeSwitcher } from './theme-switcher.js';
 
 /**
  * Единая правая группа глобальных утилит портала (#1199): рендерится
@@ -28,8 +28,6 @@ import { useShellStore } from './shell-store.js';
  */
 export function GlobalUtilities({ surface }: { surface: 'topbar' | 'card' }) {
   const inShell = isDesktopShell();
-  const theme = useShellStore((s) => s.theme);
-  const toggleTheme = useShellStore((s) => s.toggleTheme);
   const openSearch = useSearchStore((s) => s.openSearch);
   const assistantOpen = useAssistantStore((s) => s.open);
   const setAssistantOpen = useAssistantStore((s) => s.setOpen);
@@ -76,20 +74,8 @@ export function GlobalUtilities({ surface }: { surface: 'topbar' | 'card' }) {
         </Button>
       ) : null}
 
-      {/* Переключатель светлой и тёмной темы */}
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        onClick={toggleTheme}
-        aria-label={theme === 'dark' ? ui.topbar.themeToLight : ui.topbar.themeToDark}
-        title={theme === 'dark' ? ui.topbar.themeToLight : ui.topbar.themeToDark}
-        className="text-muted-foreground hover:bg-accent hover:text-foreground"
-      >
-        <span key={theme} className="flex animate-in duration-300 fade-in zoom-in-95">
-          {theme === 'dark' ? <Moon /> : <Sun />}
-        </span>
-      </Button>
+      {/* Переключатель темы и оформления (поповер + окно галереи) */}
+      <ThemeSwitcher />
 
       {/* Колокольчик Центра уведомлений (#1199) — скрыт при выключенном модуле (BIZ-15) */}
       {notificationsEnabled ? <NotificationsBellButton /> : null}

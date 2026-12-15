@@ -2,7 +2,16 @@ import { z } from 'zod';
 import type { Paginated, TaskRelation, WorkflowAction } from '@nodus/contracts';
 
 import { defineTool } from '../tool-definition.js';
-import { asArray, asRecord, asTyped, pageItems, str } from '../projections.js';
+import {
+  asArray,
+  asRecord,
+  asTyped,
+  finalize,
+  listBlock,
+  nextCursor,
+  pageItems,
+  str,
+} from '../projections.js';
 import { tasksPartsMeta } from './meta/tasks-parts.meta.js';
 
 /**
@@ -29,16 +38,33 @@ export const tasksRelationsTool = defineTool({
   kind: 'read',
   featureFlag: 'tasks',
   hot: false,
-  input: z.object({ id: z.uuid(), limit: z.number().int().min(1).max(50).default(20) }),
+  input: z.object({
+    id: z.uuid(),
+    /** Токен следующей страницы из предыдущего ответа («… есть следующая страница; cursor: …»). */
+    cursor: z.string().trim().min(1).max(512).optional(),
+    limit: z.number().int().min(1).max(50).default(20),
+  }),
   api: { method: 'GET', path: '/tasks/:id/relations' },
-  build: (input) => ({ path: `/tasks/${input.id}/relations` }),
+  build: (input) => ({
+    path: `/tasks/${input.id}/relations`,
+    query: {
+      limit: String(input.limit),
+      ...(input.cursor ? { cursor: input.cursor } : {}),
+    },
+  }),
   project: (data: Paginated<TaskRelation>) => {
     const rows = pageItems<TaskRelation>(data).map((relation) => {
       const task = relation.task;
       return `${RELATION_LABEL[relation.kind] ?? relation.kind}: №${task.number} «${task.title}» (id ${task.id})`;
     });
+    const cursor = nextCursor(data);
     return {
-      text: rows.length > 0 ? `Связи задачи: ${rows.length}\n${rows.join('\n')}` : 'Связей нет.',
+      text:
+        rows.length > 0
+          ? finalize(
+              listBlock('Связи задачи', rows, { maxRows: 50, more: Boolean(cursor), cursor }),
+            )
+          : 'Связей нет.',
     };
   },
 });

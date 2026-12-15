@@ -10,6 +10,7 @@ ARG OCR_REC_LANG=cyrillic
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
+    OMP_WAIT_POLICY=PASSIVE \
     OCR_DET_MODEL=${OCR_DET_MODEL} \
     OCR_REC_LANG=${OCR_REC_LANG} \
     HOST=0.0.0.0 \
@@ -33,7 +34,7 @@ RUN pip install --upgrade pip \
        fi \
     && pip install -r /app/requirements.txt
 
-COPY config.py tiling.py engine.py http_helpers.py app.py /app/
+COPY config.py tiling.py engine.py http_helpers.py app.py run.py /app/
 
 # Предзагружаем все ONNX-веса (det server + mobile, rec cyrillic + eslav, doc_ori),
 # чтобы переключение OCR_DET_MODEL / OCR_REC_LANG через env работало 100% офлайн.
@@ -48,4 +49,5 @@ USER nodus
 
 EXPOSE 9008
 
-CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "9008", "--workers", "1"]
+# Запуск через Python-entrypoint (#1499): валидирует OCR_WORKERS (1..4) и держит PID 1 без shell.
+CMD ["python", "run.py"]

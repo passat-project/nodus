@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import threading
 import time
 from contextlib import asynccontextmanager, closing
@@ -116,7 +117,9 @@ def _to_payload(item: OcrPageResult) -> PageOcrPayload:
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Инициализирует ONNX-модели при старте контейнера до приёма трафика."""
     logger.info(
-        "Запуск nodus_ocr: det=%s rec=%s device=%s dpi=%d limit_side=%d threads=%d auth=%s",
+        "Запуск nodus_ocr: pid=%d workers=%d det=%s rec=%s device=%s dpi=%d limit_side=%d threads=%d auth=%s",
+        os.getpid(),
+        config.workers,
         config.det_model,
         config.rec_lang,
         config.device,
@@ -146,6 +149,7 @@ async def health() -> JSONResponse:
         "device": config.device,
         "detModel": config.det_model,
         "recLang": config.rec_lang,
+        "workers": config.workers,
     }
     return JSONResponse(status_code=200 if engine.ready else 503, content=payload)
 

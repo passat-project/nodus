@@ -34,6 +34,9 @@ const SRC = import.meta.dirname;
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    // Сгенерированное (prisma) и стороннее — не инвентаризация (#1512):
+    // скан дерева под нагрузкой выходит за дефолтные таймауты.
+    if (entry.name === 'generated' || entry.name === 'node_modules') return [];
     const path = join(dir, entry.name);
     if (entry.isDirectory()) return sourceFiles(path);
     return entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts') ? [path] : [];
@@ -96,13 +99,17 @@ describe('RBAC-инвентаризация маршрутов (I8, #320, #334)'
 
   // Поиск по тексту `@Controller(`: алиас импорта или обёртка applyDecorators
   // его обойдут — контроллеры объявляются только напрямую (канон patterns.md).
-  it('контроллер живёт только в *.controller.ts (иначе ускользнёт от инвентаризации)', () => {
-    const misplaced = sourceFiles(SRC).filter(
-      (f) => !f.endsWith('.controller.ts') && readFileSync(f, 'utf8').includes('@Controller('),
-    );
-    expect(misplaced).toEqual([]);
-    expect(routes.filter((r) => r.mutating).length).toBeGreaterThan(50);
-  });
+  it(
+    'контроллер живёт только в *.controller.ts (иначе ускользнёт от инвентаризации)',
+    { timeout: 30_000 },
+    () => {
+      const misplaced = sourceFiles(SRC).filter(
+        (f) => !f.endsWith('.controller.ts') && readFileSync(f, 'utf8').includes('@Controller('),
+      );
+      expect(misplaced).toEqual([]);
+      expect(routes.filter((r) => r.mutating).length).toBeGreaterThan(50);
+    },
+  );
 
   it('каждый маршрут — право, @Public или осознанное исключение с причиной', () => {
     const undecided = routes

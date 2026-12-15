@@ -187,8 +187,17 @@ export class MessagesService {
       beforeSeq,
       threadRootId: query.threadRootId ?? null,
     });
-    const members = await this.conversations.listMembers([conversationId]);
-    const items = await this.mapper.toDtos(rows, { viewerId: userId, members });
+    const [members, convMeta] = await Promise.all([
+      this.conversations.listMembers([conversationId]),
+      typeof this.conversations.findTypeAndPermissions === 'function'
+        ? this.conversations.findTypeAndPermissions(conversationId)
+        : Promise.resolve(null),
+    ]);
+    const items = await this.mapper.toDtos(rows, {
+      viewerId: userId,
+      members,
+      ...(convMeta?.type ? { conversationType: convMeta.type } : {}),
+    });
     warmMissingPreviews(items, this.thumbnailQueue);
     // Курсор — по самому старому ОТВЕТУ страницы: на первой странице треда
     // корень вставлен первым, а его seq меньше всех ответов — курсор по нему

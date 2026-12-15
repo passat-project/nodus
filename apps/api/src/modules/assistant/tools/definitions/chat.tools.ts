@@ -16,9 +16,9 @@ import {
   dateTime,
   entityLink,
   finalize,
-  hasMore,
   listBlock,
   nameOf,
+  nextCursor,
   num,
   str,
 } from '../projections.js';
@@ -34,7 +34,7 @@ import { chatMeta } from './meta/chat.meta.js';
 const conversationsInput = z.object({
   search: z.string().trim().min(1).max(128).optional(),
   scope: z.enum(['all', 'chats', 'tasks', 'letters', 'direct']).default('all'),
-  /** Следующая страница из ответа («… есть следующая страница (cursor)»). */
+  /** Токен следующей страницы из предыдущего ответа («… есть следующая страница; cursor: …»). */
   cursor: z.string().trim().min(1).max(512).optional(),
   limit: z.number().int().min(1).max(20).default(20),
 });
@@ -46,7 +46,7 @@ export const chatConversationsTool = defineTool({
   description:
     'Беседы сотрудника: личные, группы, чаты задач и писем. Отдаёт название/участников, тип, последнюю активность, непрочитанные и id для chat.messages. ' +
     'Для личной переписки с конкретным человеком передай scope=direct и search по имени: без этого фильтра личный чат стоит в общем списке по активности и легко уходит за первую страницу. ' +
-    'Если в ответе «… есть следующая страница (cursor)» — продолжай с параметром cursor.',
+    'Если в ответе «… есть следующая страница; cursor: …» — продолжай с этим cursor.',
   keywords: [
     'беседы',
     'чаты',
@@ -93,13 +93,14 @@ export const chatConversationsTool = defineTool({
       parts.push(`id ${id}`);
       return parts.join(', ');
     });
+    const cursor = nextCursor(data);
     // Ссылка «Открыть» — у переписки (chat.messages), не у списка бесед.
     return {
       text: finalize(
         listBlock(
           'Беседы',
           rows.filter((row): row is string => row !== null),
-          { more: hasMore(data) },
+          { more: Boolean(cursor), cursor },
         ),
       ),
     };
@@ -108,6 +109,8 @@ export const chatConversationsTool = defineTool({
 
 const messagesInput = z.object({
   conversationId: z.uuid(),
+  /** Токен следующей страницы из предыдущего ответа («… есть следующая страница; cursor: …»). */
+  cursor: z.string().trim().min(1).max(512).optional(),
   limit: z.number().int().min(1).max(30).default(20),
 });
 
@@ -126,7 +129,10 @@ export const chatMessagesTool = defineTool({
   api: { method: 'GET', path: '/chat/conversations/:id/messages' },
   build: (input) => ({
     path: `/chat/conversations/${input.conversationId}/messages`,
-    query: { limit: String(input.limit) },
+    query: {
+      limit: String(input.limit),
+      ...(input.cursor ? { cursor: input.cursor } : {}),
+    },
   }),
   project: (data: Paginated<ChatMessage>, input) => {
     const rows = pageItems<ChatMessage>(data).map((raw) => {
@@ -148,12 +154,13 @@ export const chatMessagesTool = defineTool({
       const files = attachments.length > 0 ? ` [вложения: ${attachments.join(', ')}]` : '';
       return `${when} ${author}: ${text}${files}`;
     });
+    const cursor = nextCursor(data);
     return {
       text: finalize(
         listBlock(
           'Сообщения беседы',
           rows.filter((row): row is string => row !== null),
-          { maxRows: 30, more: hasMore(data) },
+          { maxRows: 30, more: Boolean(cursor), cursor },
         ),
       ),
       entity: entityLink('messenger', input.conversationId, 'Беседа'),

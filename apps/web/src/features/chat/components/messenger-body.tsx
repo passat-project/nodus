@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ui, type ConversationListItem, type UserListItem } from '@nodus/contracts';
-import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 
 import { api } from '../../../shared/api-client.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
@@ -29,6 +28,7 @@ import { MessengerSidebar } from './messenger-sidebar.js';
 import { useMessengerProjectSelection } from './messenger-project-selection.js';
 import { ProjectSpace } from './project-space/project-space.js';
 import { useExternalMessengerTab } from './use-external-messenger-tab.js';
+import { useMessengerDismiss } from './use-messenger-dismiss.js';
 
 export type ChatTab = MessengerTabId;
 
@@ -47,6 +47,7 @@ export function MessengerBody({
   onOpenThread,
   onCloseThread,
   onTabChange,
+  dormant = false,
 }: {
   tab: ChatTab;
   conversationId?: string;
@@ -57,8 +58,20 @@ export function MessengerBody({
   onOpenThread: (rootId: string) => void;
   onCloseThread: () => void;
   onTabChange?: (tab: ChatTab) => void;
+  /** Истина, когда карточка мессенджера в стеке `?cards=` перекрыта другой карточкой. */
+  dormant?: boolean;
 }) {
   const isMobile = useIsMobile();
+  const rootRef = useRef<HTMLDivElement>(null);
+  useMessengerDismiss({
+    containerRef: rootRef,
+    tab,
+    conversationId,
+    threadRootId,
+    onBackToList,
+    onCloseThread,
+    dormant,
+  });
   const { data: unread } = useChatUnreadSummary();
   const [query, setQuery] = useState('');
   const [unreadOnly, setUnreadOnly] = useState(false);
@@ -203,7 +216,7 @@ export function MessengerBody({
     <ChatHostNavigationContext.Provider value={hostNavigation}>
       <ConversationOpenResponder />
       <VoiceMessengerExitGuard />
-      <div className="relative flex h-full">
+      <div ref={rootRef} className="relative flex h-full">
         {showList ? (
           <MessengerSidebar
             tab={tab}
@@ -260,10 +273,10 @@ export function MessengerBody({
                 }
               />
             ) : (
-              <div className="flex flex-1 items-center justify-center">
-                <Empty>
-                  <EmptyTitle>{ui.chat.projectSpace.selectProject}</EmptyTitle>
-                </Empty>
+              <div className="flex flex-1 items-center justify-center chat-wallpaper bg-chat-zone p-6">
+                <span className="inline-flex h-[1.4rem] items-center rounded-full border border-border/50 bg-card/90 px-[0.7rem] text-sm font-medium text-foreground/85 backdrop-blur-sm select-none dark:bg-secondary/75">
+                  <span className="optical-center">{ui.chat.projectSpace.selectProject}</span>
+                </span>
               </div>
             )
           ) : active ? (
@@ -275,10 +288,10 @@ export function MessengerBody({
               onBackToList={onBackToList}
             />
           ) : (
-            <div className="flex flex-1 items-center justify-center">
-              <Empty>
-                <EmptyTitle>{ui.chat.selectConversation}</EmptyTitle>
-              </Empty>
+            <div className="flex flex-1 items-center justify-center chat-wallpaper bg-chat-zone p-6">
+              <span className="inline-flex h-[1.4rem] items-center rounded-full border border-border/50 bg-card/90 px-[0.7rem] text-sm font-medium text-foreground/85 backdrop-blur-sm select-none dark:bg-secondary/75">
+                <span className="optical-center">{ui.chat.selectConversation}</span>
+              </span>
             </div>
           )
         ) : null}

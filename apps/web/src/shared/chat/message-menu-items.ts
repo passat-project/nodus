@@ -315,10 +315,9 @@ export function buildMessageItems(input: MessageMenuInput): {
       if (variant === 'source-window') return SOURCE_WINDOW_ITEMS.has(item.id);
       return true;
     }),
-    // «Кто просмотрел» — подменю (раунд 4): только свои живые сообщения с
-    // непустым readBy (просмотры видит автор; пустой список показывать
-    // нечего). Вставляется над «Удалить» (недеструктивная группа).
-    showViewers:
-      mine && variant !== 'source-window' && !message.deletedAt && message.readBy.length > 0,
+    // «Кто просмотрел» — подменю (раунд 4, #1569): для любого живого сообщения с
+    // непустым readBy (в direct сервер отдаёт readBy только автору; в групповых
+    // чатах, каналах и тредах список виден всем участникам и на чужих сообщениях).
+    showViewers: variant !== 'source-window' && !message.deletedAt && message.readBy.length > 0,
   };
 }

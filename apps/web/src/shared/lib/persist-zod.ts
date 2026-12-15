@@ -7,6 +7,8 @@ import {
   viewSortSchema,
 } from '@nodus/contracts';
 
+import { PORTAL_BACKDROP_IDS } from './portal-themes.js';
+
 /**
  * Zod-валидация persist-сторов при rehydrate (I7 «zod на границах», аудит
  * #45 — КРИТИЧНО: navOrder:"строка" ронял весь портал в белый экран через
@@ -34,12 +36,12 @@ export const viewsEnvelopeSchema = z.object({
   sorts: z.record(z.string(), viewSortSchema).catch({}),
 });
 
-/** Каркас (тема + свёрнутость меню): сломанное поле → дефолт поля. Старый
- *  envelope без `menuCollapsed` валиден и даёт развёрнутое меню — продуктовый
- *  дефолт первого запуска (#722); легаси-поле `edgeOpen` (раскрытие полосы
- *  имён, заменено панелью ассистента) молча отбрасывается. */
+/** Каркас (тема + фон периметра + свёрнутость меню): сломанное поле → дефолт поля.
+ *  Старый envelope без `menuCollapsed` или `backdrop` валиден и даёт дефолты
+ *  (#722, #1566); легаси-поле `edgeOpen` молча отбрасывается. */
 export const shellEnvelopeSchema = z.object({
   theme: z.enum(['dark', 'light']).catch('light'),
+  backdrop: z.enum(PORTAL_BACKDROP_IDS).catch('default'),
   menuCollapsed: z.boolean().catch(false),
 });
 

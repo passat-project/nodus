@@ -29,7 +29,9 @@ function walk(dir: string, predicate: (path: string) => boolean): string[] {
 }
 
 describe('UI-стандарт #1195 — автостражи', () => {
-  it('токены цвета: semantic-классы объявлены в @theme globals.css', () => {
+  // Сканы деревьев apps/web/src и packages/ui/src — законно долгие тесты:
+  // под нагрузкой полного прогона выходят за дефолтные 5 с (#1512).
+  it('токены цвета: semantic-классы объявлены в @theme globals.css', { timeout: 30_000 }, () => {
     const css = readFileSync(join(ROOT, 'packages/ui/src/styles/globals.css'), 'utf8');
     const declared = themeColorTokens(css);
     const files = [
@@ -110,25 +112,29 @@ describe('UI-стандарт #1195 — автостражи', () => {
     expect(bad).toEqual([]);
   });
 
-  it('ширины пикеров: нет ручных w-72/w-80/w-[26rem] у оболочки и комбобоксов', () => {
-    const files = walk(
-      join(ROOT, 'apps/web/src'),
-      (path) => /\.tsx$/.test(path) && !/\.test\.tsx$/.test(path),
-    ).filter((file) => {
-      const source = readFileSync(file, 'utf8');
-      const name = file.replace(/\\/g, '/').split('/').pop() ?? '';
-      return (
-        source.includes('EntityPickerPopover') || /-(?:picker|combobox|editor)\.tsx$/.test(name)
-      );
-    });
-    const bad: string[] = [];
-    for (const file of files) {
-      for (const flagged of manualPickerWidths(readFileSync(file, 'utf8'))) {
-        bad.push(`${relative(ROOT, file)}: ${flagged}`);
+  it(
+    'ширины пикеров: нет ручных w-72/w-80/w-[26rem] у оболочки и комбобоксов',
+    { timeout: 30_000 },
+    () => {
+      const files = walk(
+        join(ROOT, 'apps/web/src'),
+        (path) => /\.tsx$/.test(path) && !/\.test\.tsx$/.test(path),
+      ).filter((file) => {
+        const source = readFileSync(file, 'utf8');
+        const name = file.replace(/\\/g, '/').split('/').pop() ?? '';
+        return (
+          source.includes('EntityPickerPopover') || /-(?:picker|combobox|editor)\.tsx$/.test(name)
+        );
+      });
+      const bad: string[] = [];
+      for (const file of files) {
+        for (const flagged of manualPickerWidths(readFileSync(file, 'utf8'))) {
+          bad.push(`${relative(ROOT, file)}: ${flagged}`);
+        }
       }
-    }
-    expect(bad).toEqual([]);
-  });
+      expect(bad).toEqual([]);
+    },
+  );
 
   it('страж ширин пикеров ловит ручную ширину в многострочном открывающем теге', () => {
     // Красная фикстура: без неё страж мог бы снова проверять одну строку.

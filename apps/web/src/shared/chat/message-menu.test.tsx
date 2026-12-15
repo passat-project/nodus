@@ -107,8 +107,17 @@ describe('MessageMenu: подменю «Кто просмотрел» (раун�
     );
   });
 
-  it('чужое сообщение: подменю нет (просмотры видит автор)', async () => {
+  it('чужое сообщение с непустым readBy (групповой чат): подменю «Кто просмотрел» доступно даже без пункта «Удалить» (#1569)', async () => {
     renderMenu(msg(), false);
+    await openMenu();
+    expect(screen.queryByRole('menuitem', { name: ui.chat.menu.delete })).toBeNull();
+    const submenuTrigger = screen.getByRole('menuitem', { name: ui.chat.whoViewed });
+    expect(submenuTrigger).toBeTruthy();
+    expect(submenuTrigger.getAttribute('data-slot')).toBe('context-menu-sub-trigger');
+  });
+
+  it('чужое сообщение без просмотров (direct или никто не просмотрел): подменю нет', async () => {
+    renderMenu(msg({ readBy: [], readAt: null }), false);
     await openMenu();
     expect(screen.queryByRole('menuitem', { name: ui.chat.whoViewed })).toBeNull();
   });

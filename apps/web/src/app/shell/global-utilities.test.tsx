@@ -53,10 +53,11 @@ describe('GlobalUtilities (#1199): единая правая группа для
     expect(screen.getByTestId('timer-chip')).toBeTruthy();
   });
 
-  it('кнопки поиска, ассистента и темы работают прямо из шапки карточки', () => {
+  it('кнопки поиска, ассистента и оформления работают прямо из шапки карточки', () => {
     render(<GlobalUtilities surface="card" />);
 
-    fireEvent.click(screen.getByRole('button', { name: ui.topbar.themeToDark }));
+    fireEvent.click(screen.getByRole('button', { name: ui.topbar.appearance }));
+    fireEvent.click(screen.getByRole('radio', { name: ui.appearance.dark }));
     expect(useShellStore.getState().theme).toBe('dark');
 
     fireEvent.click(screen.getByRole('button', { name: ui.assistant.openHint }));
