@@ -6,7 +6,6 @@ import {
   CUSTOM_FIELD_CATALOG_EVENTS,
   CUSTOM_FIELD_EVENTS,
   DICTIONARY_CATALOG_EVENTS,
-  DIRECTORY_BROADCAST_EVENTS,
   DIRECTORY_EVENTS,
   HOME_BROADCAST_EVENTS,
   NOTIFICATION_EVENTS,
@@ -18,6 +17,11 @@ import {
   type RealtimeEnvelope,
 } from '@nodus/contracts';
 
+import {
+  DIRECTORY_BROADCAST,
+  routeStickerEvent,
+  toAnonymizedDirectoryBroadcast,
+} from './route-directory-events.ts';
 import type { MembershipStore } from './membership.ts';
 import { routeNotificationDispatchBatch } from './route-notification-batch.ts';
 import { routeCalendarEvent, routeResourceEvent } from './route-resource-event.ts';
@@ -45,12 +49,6 @@ export const USER_SESSIONS_REVOKED_EVENT = DIRECTORY_EVENTS.USER_SESSIONS_REVOKE
 /** Смена прав или состава роли (SEC-18): клиенты обязаны перепройти хендшейк со свежим JWT. */
 export const ROLE_ACCESS_CHANGED_EVENT = DIRECTORY_EVENTS.ROLE_ACCESS_CHANGED;
 
-/** Установка/снятие пака «себе» (#318): меняется только набор владельца. */
-const STICKER_INSTALL_EVENTS = new Set<string>([
-  CHAT_EVENTS.STICKER_PACK_INSTALLED,
-  CHAT_EVENTS.STICKER_PACK_UNINSTALLED,
-]);
-
 /** Каталожные события без персональных данных — широковещательно в presence (#428, #431, #556, #1319). */
 const CATALOG_BROADCAST = new Set<string>([
   ...WORKFLOW_CATALOG_EVENTS,
@@ -62,16 +60,6 @@ const CATALOG_BROADCAST = new Set<string>([
 
 /** Отсутствия (#1097/#1485): broadcast-инвалидация уходит в presence без `actorId`. */
 const ABSENCE_BROADCAST = new Set<string>(ABSENCE_BROADCAST_EVENTS);
-
-/** Каталог сотрудников/отделов/должностей (#1589): broadcast-инвалидация списка сотрудников в presence. */
-const DIRECTORY_BROADCAST = new Set<string>(DIRECTORY_BROADCAST_EVENTS);
-
-/** Обезличенный сигнал инвалидации для PRESENCE_ROOM: убирает `actorId` и личные поля payload. */
-function toAnonymizedDirectoryBroadcast(envelope: RealtimeEnvelope): RealtimeEnvelope {
-  const anon: RealtimeEnvelope = { ...envelope, payload: {} };
-  delete (anon as Partial<RealtimeEnvelope>).actorId;
-  return anon;
-}
 
 /** Адресные события счётчиков отсутствий (#1485): строго в user-комнаты `audience`. */
 const ABSENCE_AUDIENCE = new Set<string>(ABSENCE_AUDIENCE_EVENTS);
@@ -321,7 +309,7 @@ export async function routeEnvelope(
   }
 
   if (envelope.type.startsWith('chat.sticker_')) {
-    routeStickerEvent(io, envelope, payload);
+    routeStickerEvent(io, envelope, payload, PRESENCE_ROOM, userRoom, emitToUsers);
     return;
   }
 
@@ -416,25 +404,6 @@ export async function routeEnvelope(
       emitter.emit(envelope.type, envelope);
     }
   }
-}
-
-function routeStickerEvent(
-  io: Server,
-  envelope: RealtimeEnvelope,
-  payload: Record<string, unknown>,
-): void {
-  if (STICKER_INSTALL_EVENTS.has(envelope.type)) {
-    if (typeof payload.userId === 'string') {
-      io.to(userRoom(payload.userId)).emit(envelope.type, envelope);
-    }
-    return;
-  }
-  if (payload.scope === 'corporate') {
-    io.to(PRESENCE_ROOM).emit(envelope.type, envelope);
-    return;
-  }
-  // Личный пак: только видящие его; без scope/audience (старый формат) — никому.
-  emitToUsers(io, envelope, memberIdsOf(payload.audience));
 }
 
 function memberIdsOf(value: unknown): string[] {

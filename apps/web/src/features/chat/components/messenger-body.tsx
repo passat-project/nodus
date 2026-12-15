@@ -1,17 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ui, type ConversationListItem } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
 
 import { directPeer } from '../../../shared/chat/conversations.js';
 import { filterPeopleForChat } from '../lib/people-search.js';
 
-import { api } from '../../../shared/api-client.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { useActiveUsersList } from '../../../shared/api/users-list.js';
-import {
-  invalidateConversationLists,
-  warmDirectConversationCache,
-} from '../../../shared/chat/conversation-list-invalidation.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { DesktopOnlyPlaceholder } from '../../../shared/ui/desktop-only-placeholder.js';
@@ -35,6 +30,7 @@ import { useMessengerProjectSelection } from './messenger-project-selection.js';
 import { ProjectSpace } from './project-space/project-space.js';
 import { useExternalMessengerTab } from './use-external-messenger-tab.js';
 import { useMessengerDismiss } from './use-messenger-dismiss.js';
+import { useOpenDirectChat } from './use-open-direct-chat.js';
 
 export type ChatTab = MessengerTabId;
 
@@ -144,47 +140,11 @@ export function MessengerBody({
     });
   }, [isMobile, tab, unreadOnly, search, peopleMatches, tabItems, meId]);
 
-  const openingDirectRef = useRef(false);
-
-  async function openDirectChat(userId: string): Promise<void> {
-    if (openingDirectRef.current) return;
-    openingDirectRef.current = true;
-    try {
-      const created = await api<ConversationListItem>(`/chat/conversations/direct/${userId}`, {
-        method: 'POST',
-      });
-      if (created.hidden) {
-        await api(`/chat/conversations/${created.id}`, {
-          method: 'PATCH',
-          body: { hidden: false },
-        });
-      }
-      const ready = created.hidden ? { ...created, hidden: false } : created;
-      warmDirectConversationCache(queryClient, ready);
-      setQuery('');
-      setSearchFocused(false);
-      onSelectConversation(ready.id, ready.type);
-      invalidateConversationLists(queryClient);
-    } catch {
-      setQuery('');
-      setSearchFocused(false);
-    } finally {
-      openingDirectRef.current = false;
-    }
-  }
-
-  async function revealAndOpen(conversation: ConversationListItem): Promise<void> {
-    try {
-      await api(`/chat/conversations/${conversation.id}`, {
-        method: 'PATCH',
-        body: { hidden: false },
-      });
-      await invalidateConversationLists(queryClient);
-    } finally {
-      setQuery('');
-      onSelectConversation(conversation.id, conversation.type);
-    }
-  }
+  const { openDirectChat, revealAndOpen } = useOpenDirectChat({
+    setQuery,
+    setSearchFocused,
+    onSelectConversation,
+  });
 
   const active = useActiveConversation(
     conversationId,
