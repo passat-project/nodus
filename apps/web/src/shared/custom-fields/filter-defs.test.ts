@@ -235,17 +235,21 @@ describe('фильтры кастомных полей (#431, Р8)', () => {
     ]);
   });
 
-  it('контрагент — фильтра нет до #435', () => {
-    expect(
-      customFieldFilterDef<Row>(
-        definition('counterparty'),
-        (row) => row.customFields ?? {},
-        [],
-        [],
-        [],
-        [],
-      ),
-    ).toEqual([]);
+  it('контрагент — ссылочный фильтр entityRef (#1319)', () => {
+    const [ref] = customFieldFilterDef<Row>(
+      definition('counterparty'),
+      (row) => row.customFields ?? {},
+      [],
+      [],
+      [],
+      [],
+    );
+    expect(ref).toMatchObject({
+      id: `cf.${FIELD}`,
+      type: 'entityRef',
+      refKind: 'counterparty',
+      group: 'Атрибуты',
+    });
   });
 
   it('группа «Атрибуты» у всех фильтров', () => {
