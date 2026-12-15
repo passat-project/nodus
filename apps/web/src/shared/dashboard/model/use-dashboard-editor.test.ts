@@ -177,4 +177,25 @@ describe('useDashboardEditor & helpers (#1201, #1466)', () => {
     act(() => hook.result.current.finishEdit(3));
     expect(sessionStorage.getItem('nodus-dashboard-draft-v1:report-1538-save')).toBeNull();
   });
+
+  it('переключение dashboardId без перемонтажа изолирует и восстанавливает черновики (#1538)', () => {
+    const serverDoc = defaultHomeDashboardDocument();
+    const { result, rerender } = renderHook(({ id }) => useDashboardEditor(id, serverDoc, 2), {
+      initialProps: { id: 'rep-a' },
+    });
+
+    act(() => result.current.enterEdit());
+    act(() => result.current.addWidget('kpi'));
+    const countA = getDashboardWidgets(result.current.draft!).length;
+
+    // Переключаемся на пустой rep-b — режим правки сбрасывается, но черновик rep-a сохраняется.
+    rerender({ id: 'rep-b' });
+    expect(result.current.isEditing).toBe(false);
+    expect(sessionStorage.getItem('nodus-dashboard-draft-v1:rep-a')).not.toBeNull();
+
+    // Возвращаемся на rep-a — его черновик восстанавливается.
+    rerender({ id: 'rep-a' });
+    expect(result.current.isEditing).toBe(true);
+    expect(getDashboardWidgets(result.current.draft!).length).toBe(countA);
+  });
 });

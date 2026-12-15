@@ -51,6 +51,9 @@ export function loadDashboardDraft(dashboardId: string): StoredDashboardDraft | 
       !parsed ||
       typeof parsed !== 'object' ||
       !parsed.history?.draft ||
+      parsed.history.draft.schemaVersion !== 2 ||
+      !Array.isArray(parsed.history.past) ||
+      !Array.isArray(parsed.history.future) ||
       typeof parsed.baseRevision !== 'number'
     ) {
       return null;
@@ -82,23 +85,33 @@ export function useDashboardDraftPersistence(
   baseRevision: number,
   history: StoredDashboardDraft['history'] | null,
   applyRestored: (saved: StoredDashboardDraft) => void,
+  onSwitchEmpty?: () => void,
 ): void {
   // Для какого ключа черновик уже восстановлен (загрузка один раз на ключ).
   const restoredForRef = useRef<string | undefined>(undefined);
+  // Храним колбэки в ref, чтобы их пересоздание на рендерах не перезаписывало sessionStorage вхолостую (#1538).
+  const callbacksRef = useRef({ applyRestored, onSwitchEmpty });
+  callbacksRef.current = { applyRestored, onSwitchEmpty };
+
   useEffect(() => {
     if (!dashboardId) return;
     if (restoredForRef.current !== dashboardId) {
+      const hadPrevious = restoredForRef.current !== undefined;
       restoredForRef.current = dashboardId;
       const saved = loadDashboardDraft(dashboardId);
       // Черновик нового полотна подменяет состояние ре-рендером — запись
       // старого под новый ключ в этом проходе не выполняется.
       if (saved) {
-        applyRestored(saved);
+        callbacksRef.current.applyRestored(saved);
+        return;
+      }
+      if (hadPrevious) {
+        callbacksRef.current.onSwitchEmpty?.();
         return;
       }
     }
     if (isEditing && history?.draft) {
       saveDashboardDraft(dashboardId, history, baseRevision);
     }
-  }, [dashboardId, isEditing, baseRevision, history, applyRestored]);
+  }, [dashboardId, isEditing, baseRevision, history]);
 }

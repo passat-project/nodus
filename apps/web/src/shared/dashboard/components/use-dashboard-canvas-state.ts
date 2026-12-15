@@ -83,18 +83,18 @@ export function useDashboardCanvasState({
   const { containerWidth, widthOverride, setWidthOverride } = useWidthPreference(viewportRef);
 
   // Сбрасываем локальные фильтры и drill-down при переключении отчёта в дереве.
+  // Состояние редактора и черновики переключает сам persistence-хук (#1538) без удаления чужого черновика.
   const prevResetKeyRef = useRef(resetKey);
   useEffect(() => {
     if (prevResetKeyRef.current !== resetKey) {
       prevResetKeyRef.current = resetKey;
-      editor.cancelEdit();
       setPeriodOverride(null);
       setCustomRange(normalizedDoc.defaults.customRange);
       setGlobalFilterValues({});
       setCrossFilters([]);
       setDrilldown(null);
     }
-  }, [editor, normalizedDoc.defaults.customRange, resetKey]);
+  }, [normalizedDoc.defaults.customRange, resetKey]);
 
   // Автоматический вход в Edit для только что созданного пустого отчёта.
   const autoEnteredRef = useRef<string | null>(null);

@@ -66,7 +66,13 @@ export function useDashboardEditor(
     (saved) => {
       setHistory(saved.history);
       setBaseRevision(saved.baseRevision);
+      setSelectedId(null);
       setIsEditing(true);
+    },
+    () => {
+      setIsEditing(false);
+      setHistory(EMPTY_HISTORY);
+      setSelectedId(null);
     },
   );
 
