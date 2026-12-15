@@ -10,6 +10,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { PAGINATION_MAX_LIMIT, type ChatMessage } from '@nodus/contracts';
 
+import { isUserActive } from '../attention/attention-store.js';
 import { useConversationMessages } from './chat-queries.js';
 
 import type { FeedPosition } from './feed-position-store.js';
@@ -99,6 +100,17 @@ export function useFeedPositionMemory({
   );
   const latest = useRef({ enabled, userId, scope, seqById });
   latest.current = { enabled, userId, scope, seqById };
+  // Пользователь сам ушёл вверх читать историю (или лента открылась не у низа).
+  // Пришедшие в фоне/трее сообщения отталкивают от низа, но не считаются
+  // «читал историю» — не перебиваем якорь непрочитанных при следующем входе (#1569).
+  const userScrolledAwayRef = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    userScrolledAwayRef.current = !isAtBottom(viewport);
+  }, [enabled, viewportRef]);
 
   const save = useCallback((): void => {
     const { enabled: on, userId: user, scope: key, seqById: seqs } = latest.current;
@@ -106,8 +118,8 @@ export function useFeedPositionMemory({
     const viewport = viewportRef.current;
     if (!viewport) return;
     const store = useFeedPositionStore.getState();
-    // У самого низа места чтения нет — беседа открывается как раньше.
-    if (isAtBottom(viewport)) {
+    // У самого низа или если от низа оттолкнула лишь фоновая пачка — места нет.
+    if (isAtBottom(viewport) || !userScrolledAwayRef.current) {
       store.clear(user, key);
       return;
     }
@@ -128,6 +140,14 @@ export function useFeedPositionMemory({
     const schedule = (): void => {
       // Во время программного перелёта не перезаписываем место промежуточным кадром.
       if (isScrollAnimating(viewport)) return;
+      if (isAtBottom(viewport)) {
+        userScrolledAwayRef.current = false;
+      } else if (isUserActive()) {
+        userScrolledAwayRef.current = true;
+      } else {
+        // Фоновая прокрутка/рост ленты в неактивном окне не пишет место в истории (#1569).
+        return;
+      }
       window.clearTimeout(timer);
       timer = window.setTimeout(save, 200);
     };

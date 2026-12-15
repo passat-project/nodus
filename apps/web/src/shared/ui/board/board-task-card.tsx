@@ -98,6 +98,7 @@ function BoardTaskCardInner({
 
   return (
     <div
+      data-board-card=""
       role="button"
       tabIndex={0}
       onPointerEnter={() => onHover?.(task)}
@@ -110,7 +111,7 @@ function BoardTaskCardInner({
         }
       }}
       className={cn(
-        'node-panel relative flex w-full cursor-pointer flex-col gap-1.5 overflow-hidden p-2 text-left transition-colors hover:border-input focus-visible:outline-2 focus-visible:outline-ring',
+        'node-card relative flex w-full cursor-pointer flex-col gap-1.5 overflow-hidden p-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring',
         overlay && 'cursor-grabbing border-input shadow-[0_0_12px_var(--glow)] hover:border-input',
         placeholder && 'border-dashed opacity-60 hover:border-input',
       )}

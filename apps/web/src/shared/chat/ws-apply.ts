@@ -12,17 +12,18 @@ import type {
 } from '@nodus/contracts';
 
 import { useAuthStore } from '../auth-store.js';
+import { cachedConversation } from './chat-queries.js';
 import { chatKeys } from './chat-keys.js';
 import { markIncomingMessage } from './feed-enter-motion.js';
 import { stableMessageKey } from './message-key.js';
 import { normalizeSentVoiceListened } from './voice/ws-apply-voice.js';
+import { applyOwnReadEvent } from './read-receipt-cache.js';
 import {
-  applyOwnReadEvent,
-  applyReadToMessage,
   patchConversationLastMessage,
   patchConversationReadAt,
   readerRefFromCache,
 } from './ws-apply-conversations.js';
+import { patchMessagesReadBy } from './ws-apply-read-by.js';
 
 /**
  * Локальное применение chat.message_sent в кэш (раунд 3 «буря рефечей» +
@@ -251,11 +252,13 @@ function nextReactions(
     .filter((reaction) => reaction.count > 0);
 }
 
-/** Локальное применение chat.message_read (#124, «шторм квитанций» аудита
- *  #123): чужое прочтение патчит readBy/readAt МОИХ сообщений ленты и
- *  открытого треда (префикс ключа) БЕЗ рефеча. Своё прочтение (в т.ч. с
- *  другого устройства) — `applyOwnReadEvent`: курсор/бейдж/сводка; попапы и
- *  тосты гасит вызывающий (socket-invalidation).
+/** Локальное применение chat.message_read (#124, #1569, «шторм квитанций» аудита
+ *  #123): чужое прочтение патчит `readBy` (в direct — только своих, в групповых —
+ *  любых живых несистемных сообщений) и `readAt` своих сообщений ленты и
+ *  открытого треда БЕЗ рефеча. Своё прочтение (в т.ч. с другого устройства) —
+ *  `applyOwnReadEvent` (курсор/бейдж/сводка) + в групповых беседах добавляет
+ *  текущего пользователя в `readBy` чужих сообщений; попапы и тосты гасит
+ *  вызывающий (socket-invalidation).
  *  Ref читателя — из membersPreview беседы в кэше списка; нет кэша/ref —
  *  false: вызывающий инвалидирует по-старому. */
 export function applyReadEvent(
@@ -265,8 +268,22 @@ export function applyReadEvent(
     'conversationId' | 'userId' | 'upToSeq' | 'readAt' | 'threadRootId' | 'unreadCount' | 'lastSeq'
   >,
 ): boolean {
-  const meId = useAuthStore.getState().user?.id ?? null;
-  if (payload.userId === meId) return applyOwnReadEvent(queryClient, payload);
+  const me = useAuthStore.getState().user;
+  const meId = me?.id ?? null;
+  const conversation = cachedConversation(queryClient, payload.conversationId);
+  const isDirect = conversation?.type === 'direct';
+  if (payload.userId === meId) {
+    const appliedOwn = applyOwnReadEvent(queryClient, payload);
+    if (me && conversation && !isDirect) {
+      const myRef: UserRef = {
+        id: me.id,
+        displayName: me.displayName,
+        avatarUrl: me.avatarUrl ?? null,
+      };
+      patchMessagesReadBy(queryClient, payload.conversationId, payload, meId, myRef, false);
+    }
+    return appliedOwn;
+  }
   // Список бесед (#799): галка «прочитано» у СВОЕГО последнего сообщения
   // обновляется локально, без рефетча (полная инвалидация списка на каждую
   // квитанцию — «шторм квитанций» #123). Патч живёт в обоих формах кэша
@@ -275,22 +292,7 @@ export function applyReadEvent(
   if (payload.threadRootId == null) patchConversationReadAt(queryClient, payload, meId);
   const reader = readerRefFromCache(queryClient, payload.conversationId, payload.userId);
   if (!reader) return false;
-  let hasCache = false;
-  queryClient.setQueriesData<Paginated<ChatMessage>>(
-    { queryKey: chatKeys.messages(payload.conversationId) },
-    (old) => {
-      if (!old) return old;
-      hasCache = true;
-      let hit = false;
-      const items = old.items.map((m) => {
-        const next = applyReadToMessage(m, payload, meId, reader);
-        if (next !== m) hit = true;
-        return next;
-      });
-      return hit ? { ...old, items } : old;
-    },
-  );
-  return hasCache;
+  return patchMessagesReadBy(queryClient, payload.conversationId, payload, meId, reader, isDirect);
 }
 
 /** Счётчик ответов корня в ленте: +1 (карточка поста обновляется до рефеча). */

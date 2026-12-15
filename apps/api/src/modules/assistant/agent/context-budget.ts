@@ -47,7 +47,8 @@ export function estimateMessagesTokens(messages: readonly LlmMessage[]): number 
   }, 0);
 }
 
-const CLEARED_MARKER = 'Результат очищен для экономии контекста';
+/** Маркер зачищенного старого результата инструмента в контексте прогона. */
+export const CLEARED_MARKER = 'Результат очищен для экономии контекста';
 
 /**
  * Чистит старые результаты инструментов в прогоне (#943). Anthropic называет

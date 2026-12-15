@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { FILE_EVENTS, filePurgedPayloadSchema } from '@nodus/contracts';
 
 import { FilesTrashPurgeSweeper } from './files-trash-purge.sweeper.js';
 import { STAGING_KEY_PREFIX } from './blob-key.util.js';
@@ -95,6 +96,28 @@ describe('FilesTrashPurgeSweeper (#1238, #1504)', () => {
     );
     expect(driver.listObjects).toHaveBeenCalledWith(STAGING_KEY_PREFIX);
     expect(driver.remove).toHaveBeenCalledWith([`${STAGING_KEY_PREFIX}old-1`]);
+  });
+
+  it('PURGED payload ночного свипера строго по схеме контракта: actorId null + freedBytes (#1515)', async () => {
+    // UUID-фикстура: filePurgedPayloadSchema валидирует z.uuid().
+    const FILE_ID = '65000000-0000-4000-8000-000000000301';
+    trashRepo.lockExpiredTrashBatch.mockResolvedValueOnce([FILE_ID]);
+    trashRepo.collectAndDeleteInTx.mockResolvedValueOnce({
+      deletingBlobs: [],
+      legacyKeys: [],
+      deletedIds: [FILE_ID],
+      allDeletedIds: [FILE_ID],
+      freedBytes: 2548,
+    });
+
+    await sweeper.sweepOnce(30);
+
+    // eventBus.emit(tx, type, payload, meta): тип — второй аргумент, payload — третий.
+    const purgedCall = (eventBus.emit.mock.calls as unknown[][]).find(
+      (call) => call[1] === FILE_EVENTS.PURGED,
+    );
+    expect(purgedCall?.[2]).toEqual({ fileIds: [FILE_ID], actorId: null, freedBytes: 2548 });
+    expect(filePurgedPayloadSchema.safeParse(purgedCall?.[2]).success).toBe(true);
   });
 
   it('sweepStuckDeletingBlobs пропускает неудавшиеся id через skipIds (без head-of-line блокировки)', async () => {

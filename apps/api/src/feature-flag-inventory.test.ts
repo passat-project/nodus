@@ -28,6 +28,9 @@ const DYNAMIC_CALL_FILES = new Set([
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    // Сгенерированное (prisma) и стороннее — не инвентаризация (#1512):
+    // скан дерева ×3 за файл иначе под нагрузкой выходит за таймауты.
+    if (entry.name === 'generated' || entry.name === 'node_modules') return [];
     const path = join(dir, entry.name);
     if (entry.isDirectory()) return sourceFiles(path);
     return entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts') ? [path] : [];
@@ -134,36 +137,50 @@ function migrationFlagKeys(): string[] {
 }
 
 describe('Фичефлаги в миграциях (I10, #866/AUD-017, #878)', () => {
-  it('находит декораторы, вызовы isEnabled и вставки (страж не проходит вхолостую)', () => {
-    const { keys } = flagInventory();
-    expect(keys.length).toBeGreaterThan(0);
-    // Ключ, который читается только через isEnabled (без @RequireFeature).
-    expect(keys).toContain('mail-reception');
-    expect(migrationFlagKeys().length).toBeGreaterThan(0);
-  });
+  // Скан дерева apps/api/src ×3 за файл со stripComments — законно долгий
+  // тест: под нагрузкой полного прогона выходит за дефолтные 5 с (#1512).
+  it(
+    'находит декораторы, вызовы isEnabled и вставки (страж не проходит вхолостую)',
+    { timeout: 30_000 },
+    () => {
+      const { keys } = flagInventory();
+      expect(keys.length).toBeGreaterThan(0);
+      // Ключ, который читается только через isEnabled (без @RequireFeature).
+      expect(keys).toContain('mail-reception');
+      expect(migrationFlagKeys().length).toBeGreaterThan(0);
+    },
+  );
 
-  it('ключ флага — строковый литерал (иначе инвентаризация слепа)', () => {
+  it('ключ флага — строковый литерал (иначе инвентаризация слепа)', { timeout: 30_000 }, () => {
     expect(flagInventory().invalid).toEqual([]);
   });
 
-  it('динамический isEnabled вне инфраструктуры — находка, литерал — ключ', () => {
-    const found = keysFromSource(
-      [
-        "await this.flags.isEnabled('mail-reception');",
-        'await this.flags.isEnabled(dynamicKey);',
-      ].join('\n'),
-      join(SRC, 'modules', 'example', 'example.service.ts'),
-    );
-    expect(found.keys).toEqual(['mail-reception']);
-    expect(found.invalid).toEqual(['modules/example/example.service.ts: isEnabled(dynamicKey)']);
-  });
+  it(
+    'динамический isEnabled вне инфраструктуры — находка, литерал — ключ',
+    { timeout: 30_000 },
+    () => {
+      const found = keysFromSource(
+        [
+          "await this.flags.isEnabled('mail-reception');",
+          'await this.flags.isEnabled(dynamicKey);',
+        ].join('\n'),
+        join(SRC, 'modules', 'example', 'example.service.ts'),
+      );
+      expect(found.keys).toEqual(['mail-reception']);
+      expect(found.invalid).toEqual(['modules/example/example.service.ts: isEnabled(dynamicKey)']);
+    },
+  );
 
-  it('каждый ключ флага создаётся миграцией (прод = migrate deploy без seed)', () => {
-    const created = new Set(migrationFlagKeys());
-    const missing = flagInventory().keys.filter((key) => !created.has(key));
-    expect(
-      missing,
-      'добавь INSERT INTO "feature_flags" … ON CONFLICT ("key") DO NOTHING в новую миграцию',
-    ).toEqual([]);
-  });
+  it(
+    'каждый ключ флага создаётся миграцией (прод = migrate deploy без seed)',
+    { timeout: 30_000 },
+    () => {
+      const created = new Set(migrationFlagKeys());
+      const missing = flagInventory().keys.filter((key) => !created.has(key));
+      expect(
+        missing,
+        'добавь INSERT INTO "feature_flags" … ON CONFLICT ("key") DO NOTHING в новую миграцию',
+      ).toEqual([]);
+    },
+  );
 });

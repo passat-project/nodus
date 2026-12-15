@@ -8,12 +8,7 @@ import { AssistantMemoryService } from '../assistant-memory.service.js';
 import { AssistantRepository } from '../assistant.repository.js';
 import { McpSettingsService } from '../mcp/mcp-settings.service.js';
 import { AiSettingsService } from '../providers/ai-settings.service.js';
-import {
-  LlmProviderError,
-  type LlmMessage,
-  type LlmStreamEvent,
-  type LlmToolCall,
-} from '../providers/llm-provider.port.js';
+import { type LlmMessage, type LlmToolCall } from '../providers/llm-provider.port.js';
 import { RunBusService } from '../run-bus.service.js';
 import { buildCatalog } from '../tools/catalog.js';
 import { externalMcpTools } from '../tools/definitions/mcp.tools.js';
@@ -29,20 +24,21 @@ import { ToolSemanticSearchService } from '../tools/tool-semantic-search.service
 import { toLlmHistory } from './history.js';
 import { AssistantCompactionService } from './compaction.service.js';
 import { clearOldToolResults, estimateMessagesTokens } from './context-budget.js';
-import { PROVIDER_RETRY_DELAYS_MS, addTokens, describeCause } from './agent-runner.utils.js';
+import { addTokens } from './agent-runner.utils.js';
 import { RunCompletionNotifier } from './run-completion.js';
 import { finalNotes, isNavigationOnlyStep } from './run-notes.js';
-import { continuationPrompt, fixedCoreTools } from './run-routing.js';
+import { continuationPrompt, fixedCoreTools, landingPrompt } from './run-routing.js';
+import { RunLoopGuard, type LandingReason } from './loop-guard.js';
+import { streamModelStep } from './model-step.js';
 import {
   abortReason,
-  AssistantRunError,
   createActiveRun,
   failOverloadedRun,
   failRun,
   type ActiveRun,
 } from './run-failure.js';
 import { buildSystemPrompt, companyToday } from './system-prompt.js';
-import { executeToolCallsBatch } from './tool-calls-runner.js';
+import { executeToolCallsBatch, type ExecuteToolCallsBatchResult } from './tool-calls-runner.js';
 
 export {
   CALL_TOOL_ID,
@@ -56,6 +52,11 @@ export {
 const MAX_SEMANTIC_SEARCH_PER_RUN = 2;
 /** Потолок одновременных прогонов ассистента на процесс API (#1431, защита памяти). */
 const MAX_ACTIVE_RUNS = 50;
+/** Запас времени до жёсткого таймаута прогона для «мягкой посадки» итогового ответа (#1562). */
+const SOFT_LANDING_RESERVE_MS = 25_000;
+/** Запасной текст, если модель не сформировала ни ответа, ни содержательных шагов при посадке. */
+const LANDING_FALLBACK_TEXT =
+  'Исследование остановлено по ограничению шагов или времени, но итоговый ответ не сформирован. Попробуйте уточнить или сузить вопрос.';
 
 /** Параметры прогона: всё, что нужно циклу, передаётся явно. */
 export interface RunParams {
@@ -323,84 +324,46 @@ export class AgentRunnerService {
       };
 
       let executedSteps = 0;
-      for (let step = 1; ; step += 1) {
-        if (step > ASSISTANT_LIMITS.maxSteps) {
-          throw new AssistantRunError('max_steps', 'Превышен максимум шагов прогона', true);
-        }
+      const loopGuard = new RunLoopGuard();
+      const softDeadlineMs =
+        startedAt.getTime() +
+        Math.max(10_000, ASSISTANT_LIMITS.maxRunSeconds * 1_000 - SOFT_LANDING_RESERVE_MS);
+      let landingReason: LandingReason | null = null;
+
+      for (let step = 1; step <= ASSISTANT_LIMITS.maxSteps; step += 1) {
         if (active.controller.signal.aborted) throw abortReason(active);
         executedSteps = step;
-
-        const calls: LlmToolCall[] = [];
-        let stepText = '';
-        let stepInputTokens: number | null = null;
-        let stepCachedTokens: number | null = null;
         // Дельты шага: промежуточный текст (перед вызовом инструментов) идёт в
         // поток, но финальным ответом считается текст ПОСЛЕДНЕГО шага — иначе
         // в сообщении склеивались бы ответы всех шагов (дубль, находка живой
         // проверки 17.11.2026).
         text = '';
 
-        // Транзиентный сбой сети/провайдера до первого события — один
-        // повтор: соединение с внешним API рвётся (keep-alive закрыт,
-        // 502 на входе), а ответ ещё не начат, дублей не будет.
-        let received = false;
-        const stream = this.streamWithRetry(
+        const stepOutcome = await streamModelStep({
+          runId: params.runId,
+          sessionId: params.sessionId,
           resolved,
-          {
-            model: resolved.modelId,
-            messages,
-            tools: fixedTools,
-            sessionId: params.sessionId,
-            extra: resolved.model.extra,
-          },
+          messages,
+          tools: fixedTools,
+          step,
           active,
-          () => received,
-          () => {
-            received = true;
+          logger: this.logger,
+          onTextDelta: (delta) => {
+            text += delta;
+            this.bus.publishDelta(params.runId, 'message.delta', delta);
           },
-        );
-        for await (const event of stream) {
-          // Отмена проверяется на каждом событии, а не только силами
-          // провайдера: «Стоп» обязан остановить и медленный поток.
-          if (active.controller.signal.aborted) throw abortReason(active);
-          received = true;
-          if (event.type === 'text.delta') {
-            text += event.text;
-            stepText += event.text;
-            this.bus.publishDelta(params.runId, 'message.delta', event.text);
-          } else if (event.type === 'reasoning.delta') {
-            reasoning += event.text;
-            this.bus.publishDelta(params.runId, 'reasoning.delta', event.text);
-          } else if (event.type === 'tool_call') {
-            calls.push(event.call);
-          } else if (event.type === 'usage') {
-            inputTokens = addTokens(inputTokens, event.inputTokens);
-            outputTokens = addTokens(outputTokens, event.outputTokens);
-            cachedInputTokens = addTokens(cachedInputTokens, event.cachedInputTokens ?? null);
-            stepInputTokens = addTokens(stepInputTokens, event.inputTokens);
-            stepCachedTokens = addTokens(stepCachedTokens, event.cachedInputTokens ?? null);
-            if (event.inputTokens !== null) lastInputTokens = event.inputTokens;
-          }
-        }
-        if (stepInputTokens !== null) {
-          const stepCacheHitPct =
-            stepInputTokens > 0 && stepCachedTokens !== null
-              ? Math.round((stepCachedTokens / stepInputTokens) * 1000) / 10
-              : null;
-          this.logger.info(
-            {
-              runId: params.runId,
-              sessionId: params.sessionId,
-              step,
-              model: resolved.modelId,
-              inputTokens: stepInputTokens,
-              cachedInputTokens: stepCachedTokens,
-              cacheHitPct: stepCacheHitPct,
-              toolCalls: calls.length,
-            },
-            'Assistant LLM step completed',
-          );
-        }
+          onReasoningDelta: (delta) => {
+            reasoning += delta;
+            this.bus.publishDelta(params.runId, 'reasoning.delta', delta);
+          },
+          onUsage: (usage) => {
+            inputTokens = addTokens(inputTokens, usage.inputTokens);
+            outputTokens = addTokens(outputTokens, usage.outputTokens);
+            cachedInputTokens = addTokens(cachedInputTokens, usage.cachedInputTokens ?? null);
+            if (usage.inputTokens !== null) lastInputTokens = usage.inputTokens;
+          },
+        });
+        const { stepText, calls } = stepOutcome;
 
         if (stepText.trim().length > bestText.trim().length) {
           bestText = stepText;
@@ -425,7 +388,7 @@ export class AgentRunnerService {
           content: stepText.trim() ? stepText : null,
           tool_calls: calls,
         });
-        await this.runToolCalls(
+        const batchResult = await this.runToolCalls(
           params,
           message.id,
           step,
@@ -435,6 +398,7 @@ export class AgentRunnerService {
           discoveredToolIds,
           toolContext,
           messages,
+          loopGuard,
         );
         // Старые результаты инструментов — главный источник шума в прогоне:
         // чистим, сохраняя последние и валидность пар tool_calls/tool (#943).
@@ -442,9 +406,70 @@ export class AgentRunnerService {
         if (cleared > 0) {
           this.logger.info({ runId: params.runId, cleared }, 'Old tool results cleared');
         }
+
+        if (batchResult.shouldStopForLoop) {
+          landingReason = 'loop';
+          break;
+        }
+        if (step >= ASSISTANT_LIMITS.maxSteps) {
+          landingReason = 'max_steps';
+          break;
+        }
+        if (Date.now() >= softDeadlineMs) {
+          landingReason = 'time_budget';
+          break;
+        }
       }
 
-      const lastStepWins = text.trim().length >= bestText.trim().length;
+      let landedWithSummary = false;
+      if (landingReason !== null) {
+        if (active.controller.signal.aborted) throw abortReason(active);
+        this.logger.info(
+          {
+            runId: params.runId,
+            sessionId: params.sessionId,
+            reason: landingReason,
+            executedSteps,
+          },
+          'Assistant run entering graceful landing',
+        );
+        messages.push({ role: 'user', content: landingPrompt(landingReason) });
+        executedSteps += 1;
+        text = '';
+        const landingOutcome = await streamModelStep({
+          runId: params.runId,
+          sessionId: params.sessionId,
+          resolved,
+          messages,
+          tools: [],
+          step: executedSteps,
+          active,
+          logger: this.logger,
+          onTextDelta: (delta) => {
+            text += delta;
+            this.bus.publishDelta(params.runId, 'message.delta', delta);
+          },
+          onReasoningDelta: (delta) => {
+            reasoning += delta;
+            this.bus.publishDelta(params.runId, 'reasoning.delta', delta);
+          },
+          onUsage: (usage) => {
+            inputTokens = addTokens(inputTokens, usage.inputTokens);
+            outputTokens = addTokens(outputTokens, usage.outputTokens);
+            cachedInputTokens = addTokens(cachedInputTokens, usage.cachedInputTokens ?? null);
+            if (usage.inputTokens !== null) lastInputTokens = usage.inputTokens;
+          },
+        });
+        if (landingOutcome.stepText.trim().length > 0) {
+          landedWithSummary = true;
+        } else if (!bestText.trim()) {
+          text = LANDING_FALLBACK_TEXT;
+          this.bus.publishDelta(params.runId, 'message.delta', text);
+          landedWithSummary = true;
+        }
+      }
+
+      const lastStepWins = landedWithSummary || text.trim().length >= bestText.trim().length;
       const finalText = lastStepWins ? text : bestText;
       const answerNotes = finalNotes(notes, lastStepWins ? executedSteps : bestStep);
       const finishedAt = new Date();
@@ -505,7 +530,7 @@ export class AgentRunnerService {
         active,
         error,
         messageId,
-        text,
+        text: text.trim().length >= bestText.trim().length ? text : bestText,
         reasoning,
         inputTokens,
         outputTokens,
@@ -520,52 +545,6 @@ export class AgentRunnerService {
     }
   }
 
-  /**
-   * Поток провайдера с повторами, пока шаг не начал печатать (текст не
-   * начат — повтор безопасен): сетевой сбой OpenRouter/Cloudflare на живых
-   * прогонах встречался в ~30% попыток, и мгновенный повтор попадал в то же
-   * окно. Пауза между попытками — экспоненциальная, отмена и таймаут прогона
-   * прерывают ожидание.
-   */
-  private async *streamWithRetry(
-    resolved: {
-      provider: { streamChat: (request: never) => AsyncIterable<LlmStreamEvent> };
-      modelId: string;
-    },
-    request: Record<string, unknown>,
-    active: ActiveRun,
-    hasReceived: () => boolean,
-    markReceived: () => void,
-  ): AsyncIterable<LlmStreamEvent> {
-    let attempt = 0;
-    for (;;) {
-      attempt += 1;
-      try {
-        for await (const event of resolved.provider.streamChat({
-          ...request,
-          signal: active.controller.signal,
-        } as never)) {
-          markReceived();
-          yield event;
-        }
-        return;
-      } catch (error) {
-        const transient =
-          error instanceof LlmProviderError &&
-          (error.code === 'provider_unavailable' || error.code === 'provider_error');
-        const delay = PROVIDER_RETRY_DELAYS_MS[attempt - 1];
-        if (delay === undefined || hasReceived() || !transient) throw error;
-        if (active.controller.signal.aborted) throw abortReason(active);
-        this.logger.warn(
-          { err: error, cause: describeCause(error), attempt },
-          'Provider step failed before first event, retrying',
-        );
-        await new Promise((resolve) => setTimeout(resolve, delay));
-        if (active.controller.signal.aborted) throw abortReason(active);
-      }
-    }
-  }
-
   /** Делегирует исполнение пачки вызовов инструментов модуля `executeToolCallsBatch`. */
   private async runToolCalls(
     params: RunParams,
@@ -577,8 +556,9 @@ export class AgentRunnerService {
     discoveredToolIds: ReadonlySet<string>,
     context: ToolContext,
     messages: LlmMessage[],
-  ): Promise<void> {
-    await executeToolCallsBatch({
+    loopGuard: RunLoopGuard,
+  ): Promise<ExecuteToolCallsBatchResult> {
+    return executeToolCallsBatch({
       runId: params.runId,
       sessionId: params.sessionId,
       userId: params.userId,
@@ -596,6 +576,7 @@ export class AgentRunnerService {
       bus: this.bus,
       actions: this.actions,
       executor: this.executor,
+      loopGuard,
     });
   }
 }

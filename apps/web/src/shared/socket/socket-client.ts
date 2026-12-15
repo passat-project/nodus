@@ -60,6 +60,8 @@ const RECONNECT_JITTER_MAX_MS = 6_000;
 /** Таймер случайного джиттера при auth:reauth (смена прав роли у отдела, #1431). */
 let reauthTimer: ReturnType<typeof setTimeout> | null = null;
 const REAUTH_JITTER_MAX_MS = 3_000;
+/** Снятие слушателя `window` `'online'` (догон при выходе из кратковременного офлайна). */
+let onlineCleanup: (() => void) | null = null;
 
 function clearReconnectSync(): void {
   if (reconnectSyncTimer !== null) clearTimeout(reconnectSyncTimer);
@@ -110,6 +112,23 @@ export function connectChatSocket(queryClient: QueryClient): void {
   const status = useSocketStatusStore.getState();
   const typing = useTypingStore.getState();
   const presence = usePresenceStore.getState();
+
+  // Выход из кратковременного офлайна (`window` `'online'`): не ждём конца
+  // экспоненциального backoff или pingTimeout half-open WS — сразу пробуем
+  // подключиться и перечитываем открытые беседы (при падении сервера у 170
+  // клиентов локальное событие `'online'` не срабатывает, шторма нет).
+  if (typeof window !== 'undefined') {
+    const onOnline = (): void => {
+      if (socket !== client) return;
+      if (!client.connected) client.connect();
+      for (const conversationId of joinedConversations) {
+        void queryClient.invalidateQueries({ queryKey: chatKeys.messages(conversationId) });
+        void queryClient.invalidateQueries({ queryKey: chatKeys.threadStates(conversationId) });
+      }
+    };
+    window.addEventListener('online', onOnline);
+    onlineCleanup = () => window.removeEventListener('online', onOnline);
+  }
 
   client.on('connect', () => {
     status.setConnected(true);
@@ -294,6 +313,8 @@ export function disconnectChatSocket(): void {
   }
   socket.disconnect();
   socket = null;
+  onlineCleanup?.();
+  onlineCleanup = null;
   clearAuthRetry();
   clearReconnectSync();
   clearReauthTimer();

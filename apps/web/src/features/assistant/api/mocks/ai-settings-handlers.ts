@@ -22,7 +22,7 @@ let settings: AiSettingsResponse = {
   defaultProviderId: null,
   defaultModelId: null,
   instructions: '',
-  limits: { maxSteps: 12, maxRunSeconds: 120, maxToolResultChars: 16_000 },
+  limits: { maxSteps: 30, maxRunSeconds: 240, maxToolResultChars: 16_000 },
 };
 
 /** Реестр MCP-серверов (#902): в памяти воркера, ключ — только хвостом. */

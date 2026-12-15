@@ -16,8 +16,12 @@ describe('useThemeSync (#1505)', () => {
 
   beforeEach(() => {
     delete document.documentElement.dataset.theme;
+    delete document.documentElement.dataset.backdrop;
+    delete document.documentElement.dataset.backdropKind;
+    document.documentElement.style.removeProperty('--portal-backdrop-image');
+    document.documentElement.style.removeProperty('--portal-backdrop-bg');
     delete window.nodusDesktop;
-    useShellStore.setState({ theme: 'light' });
+    useShellStore.setState({ theme: 'light', backdrop: 'default' });
     meta = document.createElement('meta');
     meta.name = 'theme-color';
     meta.content = '#f4f2f0';
@@ -27,8 +31,12 @@ describe('useThemeSync (#1505)', () => {
   afterEach(() => {
     meta.remove();
     delete document.documentElement.dataset.theme;
+    delete document.documentElement.dataset.backdrop;
+    delete document.documentElement.dataset.backdropKind;
+    document.documentElement.style.removeProperty('--portal-backdrop-image');
+    document.documentElement.style.removeProperty('--portal-backdrop-bg');
     delete window.nodusDesktop;
-    useShellStore.setState({ theme: 'light' });
+    useShellStore.setState({ theme: 'light', backdrop: 'default' });
   });
 
   it('синхронизирует data-theme и meta theme-color в браузере', () => {
@@ -104,5 +112,43 @@ describe('useThemeSync (#1505)', () => {
 
     expect(useShellStore.getState().theme).toBe('light');
     expect(setUiTheme).toHaveBeenLastCalledWith('light');
+  });
+
+  it('синхронизирует персональный фон периметра (photo / color / default) и пересчитывает градиент при смене темы (#1566)', () => {
+    renderHook(() => useThemeSync());
+    const root = document.documentElement;
+    expect(root.dataset.backdrop).toBeUndefined();
+
+    act(() => {
+      useShellStore.getState().setBackdrop('white-dunes');
+    });
+    expect(root.dataset.backdrop).toBe('white-dunes');
+    expect(root.dataset.backdropKind).toBe('photo');
+    expect(root.style.getPropertyValue('--portal-backdrop-image')).toBe(
+      "url('/themes/white-dunes.webp')",
+    );
+    expect(root.style.getPropertyValue('--portal-backdrop-bg')).toBe('');
+
+    act(() => {
+      useShellStore.getState().setBackdrop('soft-indigo');
+    });
+    expect(root.dataset.backdropKind).toBe('color');
+    const lightBg = root.style.getPropertyValue('--portal-backdrop-bg');
+    expect(lightBg).toContain('#e7eaf6');
+    expect(root.style.getPropertyValue('--portal-backdrop-image')).toBe('');
+
+    act(() => {
+      useShellStore.getState().setTheme('dark');
+    });
+    const darkBg = root.style.getPropertyValue('--portal-backdrop-bg');
+    expect(darkBg).not.toBe(lightBg);
+    expect(darkBg).toContain('#0c1020');
+
+    act(() => {
+      useShellStore.getState().setBackdrop('default');
+    });
+    expect(root.dataset.backdrop).toBeUndefined();
+    expect(root.dataset.backdropKind).toBeUndefined();
+    expect(root.style.getPropertyValue('--portal-backdrop-bg')).toBe('');
   });
 });

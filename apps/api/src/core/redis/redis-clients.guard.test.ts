@@ -25,19 +25,26 @@ function collectSourceFiles(dir: string): string[] {
 }
 
 describe('страж Redis-клиентов в apps/api', () => {
-  it('ни один сервис вне redis-connection.ts не создаёт голый new Redis() или .duplicate() без обработчика error', () => {
-    const violations: string[] = [];
-    for (const file of collectSourceFiles(API_SRC_ROOT)) {
-      const rel = relative(API_SRC_ROOT, file).replace(/\\/g, '/');
-      if (rel === 'core/redis/redis-connection.ts') continue;
-      const content = readFileSync(file, 'utf8');
-      if (/\bnew\s+Redis\s*\(/.test(content)) {
-        violations.push(`${rel}: прямое new Redis() — используйте createRedisClient()`);
+  // Скан читает и regex-ит всё дерево apps/api/src: в полном прогоне под
+  // параллельными воркерами он выходит за дефолтные 5 с Vitest и падает без
+  // всякого нарушения стража (#1512) — законно долгий тест.
+  it(
+    'ни один сервис вне redis-connection.ts не создаёт голый new Redis() или .duplicate() без обработчика error',
+    { timeout: 30_000 },
+    () => {
+      const violations: string[] = [];
+      for (const file of collectSourceFiles(API_SRC_ROOT)) {
+        const rel = relative(API_SRC_ROOT, file).replace(/\\/g, '/');
+        if (rel === 'core/redis/redis-connection.ts') continue;
+        const content = readFileSync(file, 'utf8');
+        if (/\bnew\s+Redis\s*\(/.test(content)) {
+          violations.push(`${rel}: прямое new Redis() — используйте createRedisClient()`);
+        }
+        if (/\.connection\.duplicate\s*\(/.test(content)) {
+          violations.push(`${rel}: прямое .duplicate() — используйте duplicateRedisClient()`);
+        }
       }
-      if (/\.connection\.duplicate\s*\(/.test(content)) {
-        violations.push(`${rel}: прямое .duplicate() — используйте duplicateRedisClient()`);
-      }
-    }
-    expect(violations).toEqual([]);
-  });
+      expect(violations).toEqual([]);
+    },
+  );
 });

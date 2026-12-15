@@ -4,6 +4,8 @@ import type { ChatMessage } from '@nodus/contracts';
 
 import { useFlashStore, useJumpStore } from './jump-store.js';
 import { scrollMessageIntoView } from './scroll-jump.js';
+import { findFirstUnreadId } from './unread-divider.js';
+import { unreadDividerContextMargin } from './unread-scroll-margin.js';
 import type { FeedWindowApi } from './use-feed-window.js';
 
 /**
@@ -30,15 +32,12 @@ import type { FeedWindowApi } from './use-feed-window.js';
  * загруженной истории — остаёмся на дне (дозагрузка назад — задел #117).
  */
 
-/** Полоса над якорем: разделитель непрочитанных (и дата-чип при смене дня)
- *  остаются ВИДНЫ над первым непрочитанным, а не срезаются сгибом. */
-const UNREAD_SCROLL_MARGIN = 48;
-
 export function UnreadAnchor({
   items,
   isLoading,
   isFetching = false,
   anchorSeq,
+  meId,
   jump,
   viewportRef,
   feedWindow,
@@ -52,6 +51,8 @@ export function UnreadAnchor({
   isFetching?: boolean;
   /** Порог непрочитанности (myLastReadSeq); null — непрочитанных нет. */
   anchorSeq: number | null;
+  /** id текущего пользователя: свои сообщения границей непрочитанных не бывают (#1569). */
+  meId?: string;
   /** Jump-цель открытия (победа над якорем непрочитанных, open-anchor.ts). */
   jump: { messageId: string; nonce: number } | null;
   /** Viewport ленты-хозяина (кламп-скролл идёт по нему). */
@@ -73,13 +74,25 @@ export function UnreadAnchor({
     if (settled.current || isLoading || isFetching) return;
     settled.current = true;
     const viewport = viewportRef.current;
-    const scrollTo = (messageId: string, align: 'start' | 'center', margin?: number): boolean => {
+    const scrollTo = (
+      messageId: string,
+      align: 'start' | 'center',
+      margin?: number,
+      preferDivider = false,
+    ): boolean => {
       // Резолвер, не узел: за время доводки (~0.5 с) окно ленты может
       // пересоздать строку — захваченный узел «отсыхает» (scroll-jump.ts).
-      const rowOf = (): HTMLElement | null =>
-        viewportRef.current?.querySelector<HTMLElement>(
-          `[data-message-id="${CSS.escape(messageId)}"]`,
-        ) ?? null;
+      const rowOf = (): HTMLElement | null => {
+        const vp = viewportRef.current;
+        if (!vp) return null;
+        if (preferDivider) {
+          const divider = vp.querySelector<HTMLElement>(
+            `[data-divider-for="${CSS.escape(messageId)}"]`,
+          );
+          if (divider) return divider;
+        }
+        return vp.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
+      };
       if (viewport && rowOf()) {
         scrollMessageIntoView(rowOf, viewport, { align, margin });
         return true;
@@ -112,13 +125,14 @@ export function UnreadAnchor({
       onAnchored();
       return;
     }
-    const firstUnread = items.find((m) => m.seq > anchorSeq && !m.deletedAt);
-    if (firstUnread) {
-      scrollTo(firstUnread.id, 'start', UNREAD_SCROLL_MARGIN);
+    const firstUnreadId = findFirstUnreadId(items, anchorSeq, meId);
+    if (firstUnreadId) {
+      const margin = unreadDividerContextMargin(viewport?.clientHeight ?? 0);
+      scrollTo(firstUnreadId, 'start', margin, true);
     }
     // Нет цели в окне — дефолт (низ) уже применён примитивом; якорь завершён.
     onAnchored();
-  }, [items, isLoading, isFetching, anchorSeq, jump, viewportRef, feedWindow, onAnchored]);
+  }, [items, isLoading, isFetching, anchorSeq, meId, jump, viewportRef, feedWindow, onAnchored]);
 
   return null;
 }

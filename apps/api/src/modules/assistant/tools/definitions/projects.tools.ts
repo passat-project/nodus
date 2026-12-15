@@ -20,9 +20,9 @@ import {
   dateTime,
   entityLink,
   finalize,
-  hasMore,
   listBlock,
   nameOf,
+  nextCursor,
   num,
   str,
 } from '../projections.js';
@@ -40,6 +40,8 @@ const listInput = z.object({
   status: z.enum(['active', 'completed', 'archived']).optional(),
   search: z.string().trim().min(1).max(128).optional(),
   memberId: z.uuid().optional(),
+  /** Токен следующей страницы из предыдущего ответа («… есть следующая страница; cursor: …»). */
+  cursor: z.string().trim().min(1).max(512).optional(),
   limit: z.number().int().min(1).max(20).default(20),
 });
 
@@ -85,14 +87,16 @@ export const projectsListTool = defineTool({
       ...(input.status ? { status: input.status } : {}),
       ...(input.search ? { search: input.search } : {}),
       ...(input.memberId ? { memberId: input.memberId } : {}),
+      ...(input.cursor ? { cursor: input.cursor } : {}),
     },
   }),
   project: (data: Paginated<ProjectListItem>) => {
     const rows = pageItems<ProjectListItem>(data)
       .map((raw) => projectRow(asTyped<ProjectListItem>(raw)))
       .filter((row): row is string => row !== null);
+    const cursor = nextCursor(data);
     // Ссылка «Открыть» — у карточки проекта (projects.get), не у списка.
-    return { text: finalize(listBlock('Проекты', rows, { more: hasMore(data) })) };
+    return { text: finalize(listBlock('Проекты', rows, { more: Boolean(cursor), cursor })) };
   },
 });
 
@@ -229,6 +233,8 @@ export const projectsStructureTool = defineTool({
 
 const membersInput = z.object({
   id: z.uuid(),
+  /** Токен следующей страницы из предыдущего ответа («… есть следующая страница; cursor: …»). */
+  cursor: z.string().trim().min(1).max(512).optional(),
   limit: z.number().int().min(1).max(50).default(30),
 });
 
@@ -237,7 +243,7 @@ export const projectsMembersTool = defineTool({
   id: 'projects.members',
   title: 'Проекты: участники',
   description:
-    'Состав проекта с ролями: руководитель, помощники, участники, наблюдатели. Отвечает на «кто в проекте», «кто отвечает за раздел».',
+    'Состав проекта с ролями: руководитель, помощники, участники, наблюдатели. Отдаёт имя, роль и id сотрудника. Отвечает на «кто в проекте», «кто отвечает за раздел».',
   keywords: ['участники', 'состав', 'команда', 'роли', 'кто в проекте', 'members'],
   module: 'projects',
   kind: 'read',
@@ -247,7 +253,10 @@ export const projectsMembersTool = defineTool({
   api: { method: 'GET', path: '/projects/:id/members' },
   build: (input) => ({
     path: `/projects/${input.id}/members`,
-    query: { limit: String(input.limit) },
+    query: {
+      limit: String(input.limit),
+      ...(input.cursor ? { cursor: input.cursor } : {}),
+    },
   }),
   project: (data: Paginated<ProjectMember>) => {
     // Форма `GET /projects/:id/members` — `{ user, source, observerKind }`
@@ -256,7 +265,8 @@ export const projectsMembersTool = defineTool({
     const rows = pageItems<ProjectMember>(data).map((raw) => {
       const member = asTyped<ProjectMember>(raw);
       if (!member) return null;
-      const user = asRecord(member.user) ?? member;
+      const user = asRecord(member.user) ?? asRecord(member);
+      const userId = str(user?.id);
       const source = str(member.source);
       const observerKind = str(member.observerKind);
       const role =
@@ -269,14 +279,15 @@ export const projectsMembersTool = defineTool({
               : source === 'task'
                 ? 'участник из задач'
                 : 'участник';
-      return `${nameOf(user) ?? '—'} — ${role}`;
+      return `${nameOf(user) ?? '—'} — ${role}${userId ? ` (id ${userId})` : ''}`;
     });
+    const cursor = nextCursor(data);
     return {
       text: finalize(
         listBlock(
           'Участники проекта',
           rows.filter((row): row is string => row !== null),
-          { maxRows: 50 },
+          { maxRows: 50, more: Boolean(cursor), cursor },
         ),
       ),
     };

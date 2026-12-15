@@ -1,7 +1,12 @@
 import { Readable } from 'node:stream';
 
 import { describe, expect, it, vi } from 'vitest';
-import { FILE_EVENTS } from '@nodus/contracts';
+import {
+  FILE_EVENTS,
+  filePurgedPayloadSchema,
+  fileRestoredPayloadSchema,
+  fileTrashedPayloadSchema,
+} from '@nodus/contracts';
 
 import { FileStorageProvider } from './file-storage.provider.js';
 import { FilesRepository } from './files.repository.js';
@@ -104,6 +109,75 @@ describe('FileStorageProvider.getDerivative (#464)', () => {
 
     ctx.driver.get.mockRejectedValueOnce(new Error('NoSuchKey'));
     expect(await ctx.provider.getDerivative('f-1', 'pdf')).toBeNull();
+  });
+
+  it('payloadы TRASHED/RESTORED/PURGED строго соответствуют Zod-схемам контрактов (#1515)', async () => {
+    const ctx = makeProvider();
+    // UUID-фикстуры: схемы контрактов валидируют z.uuid() — короткие id из
+    // общих фикстур ('f-1') не пройдут Zod и не доказывают соответствие.
+    const FILE_A = '10000000-0000-4000-8000-000000000001';
+    const ACTOR = '20000000-0000-4000-8000-000000000002';
+    ctx.trashRepo.collectAndDeleteInTx.mockImplementation(async () => ({
+      deletingBlobs: [],
+      legacyKeys: [],
+      deletedIds: [FILE_A],
+      allDeletedIds: [FILE_A],
+      freedBytes: 100,
+    }));
+    ctx.trashRepo.trashFiles.mockImplementation(async () => ({
+      affectedIds: [FILE_A],
+      allIds: [FILE_A],
+      freedBytes: 100,
+    }));
+    ctx.trashRepo.restoreFiles.mockImplementation(async () => ({
+      affectedIds: [FILE_A],
+      allIds: [FILE_A],
+      restoredBytes: 100,
+    }));
+
+    await ctx.provider.trash([FILE_A], { deletedBy: ACTOR, reason: 'admin_cleanup' });
+    await ctx.provider.restore([FILE_A], ACTOR);
+    await ctx.provider.purgePermanently([FILE_A], ACTOR, { onlyTrashed: true });
+
+    // eventBus.emit(tx, type, payload, meta): тип — второй аргумент, payload — третий.
+    const payloads = (ctx.eventBus.emit.mock.calls as unknown[][])
+      .map((call) => ({ type: call[1] as string, payload: call[2] }))
+      .filter(({ type }) =>
+        [FILE_EVENTS.TRASHED, FILE_EVENTS.RESTORED, FILE_EVENTS.PURGED].includes(type as never),
+      );
+
+    expect(payloads).toEqual([
+      {
+        type: FILE_EVENTS.TRASHED,
+        payload: { fileIds: [FILE_A], reason: 'admin_cleanup', actorId: ACTOR },
+      },
+      {
+        type: FILE_EVENTS.RESTORED,
+        payload: { fileIds: [FILE_A], actorId: ACTOR },
+      },
+      {
+        type: FILE_EVENTS.PURGED,
+        payload: { fileIds: [FILE_A], actorId: ACTOR, freedBytes: 100 },
+      },
+    ]);
+
+    // Zod-валидация против контрактов: рассинхрон (deletedBy/purgedBy/restoredBy
+    // вместо actorId, отсутствие freedBytes) роняет этот тест.
+    const schemas = {
+      [FILE_EVENTS.TRASHED]: fileTrashedPayloadSchema,
+      [FILE_EVENTS.RESTORED]: fileRestoredPayloadSchema,
+      [FILE_EVENTS.PURGED]: filePurgedPayloadSchema,
+    } as const;
+    for (const { type, payload } of payloads) {
+      expect(
+        (
+          schemas[type as keyof typeof schemas] as {
+            safeParse: (p: unknown) => { success: boolean };
+          }
+        ).safeParse(payload).success,
+        `схема ${String(type)}`,
+      ).toBe(true);
+    }
   });
 
   it('блокирует отдачу get() и getDerivative() для заражённого файла (scanStatus = infected, фикс F3)', async () => {

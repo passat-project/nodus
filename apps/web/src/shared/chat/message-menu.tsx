@@ -1,13 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ChatMessage } from '@nodus/contracts';
 import { stripMentionTokens, ui } from '@nodus/contracts';
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from '@nodus/ui/components/context-menu';
+import { ContextMenu, ContextMenuTrigger } from '@nodus/ui/components/context-menu';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
@@ -35,7 +29,7 @@ import { isSystemLogKind } from './system-log-collapse.js';
 import { useSelectionStore } from './selection-store.js';
 import { useCanModerateMessages } from './use-can-moderate.js';
 import { copyMessagesAsText } from './use-selection-keys.js';
-import { ViewersSubmenu } from './viewers-submenu.js';
+import { MessageMenuContextContent } from './viewers-submenu.js';
 
 /**
  * Реестр действий над сообщением (вердикт владельца 2026-09-11, раунд 3 —
@@ -368,26 +362,12 @@ export function MessageMenu({
           <MessageReplyProvider action={replyAction}>{children}</MessageReplyProvider>
         </span>
       </ContextMenuTrigger>
-      <ContextMenuContent className="w-56">
-        {selection.items.map((item) => (
-          <span key={item.id}>
-            {/* Подменю «Кто просмотрел» — над «Удалить», до сепаратора
-                деструктивной группы (раунд 4, спека владельца). */}
-            {item.id === 'delete' && selection.showViewers ? (
-              <ViewersSubmenu viewers={message.readBy} />
-            ) : null}
-            {item.separatorBefore ? <ContextMenuSeparator /> : null}
-            <ContextMenuItem
-              variant={item.danger ? 'destructive' : 'default'}
-              disabled={item.disabled}
-              onClick={() => runMenuItem(item, closeMenu)}
-            >
-              <item.icon className="size-4" strokeWidth={1.75} />
-              {item.label}
-            </ContextMenuItem>
-          </span>
-        ))}
-      </ContextMenuContent>
+      <MessageMenuContextContent
+        items={selection.items}
+        showViewers={selection.showViewers}
+        viewers={message.readBy}
+        onSelect={(item) => runMenuItem(item, closeMenu)}
+      />
       <MobileMessageMenuPortal
         menu={mobileMenu}
         message={message}
@@ -400,13 +380,7 @@ export function MessageMenu({
 
 const EMPTY_IDS: string[] = [];
 
-/**
- * #132 р.2 / #273: единый исполнитель пункта реестра — для клика в меню и для
- * плашки «Ответить» (#729). disabled гасится молча; closeFirst-пункты
- * (смена режима селекта) ЗАКРЫВАЮТ меню явно и ждут анимацию закрытия, чтобы
- * контент не морфился в противоположный набор (закрытие не зависит от
- * неявного handleSelect Radix — гонка могла оставить меню открытым).
- */
+/** Единый исполнитель пункта меню: `closeFirst` закрывает меню до действия (#273). */
 function runMenuItem(item: MenuItem, closeMenu: () => void) {
   if (item.disabled) return;
   if (!item.closeFirst) return item.run();
