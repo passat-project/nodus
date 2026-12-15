@@ -10,6 +10,7 @@ const SIZE_PRESETS: readonly { preset: WidgetSizePreset; short: string; title: s
   { preset: 'sm', short: 'S (3)', title: ui.home.dashboard.widgetSizeSmall },
   { preset: 'md', short: 'M (4)', title: ui.home.dashboard.widgetSizeMedium },
   { preset: 'lg', short: 'L (6)', title: ui.home.dashboard.widgetSizeLarge },
+  { preset: 'xl', short: 'XL (8)', title: ui.home.dashboard.widgetSizeXL },
   { preset: 'full', short: '12', title: ui.home.dashboard.widgetSizeFull },
 ];
 
@@ -41,7 +42,7 @@ export function WidgetInspectorSize({
         {ui.home.dashboard.inspector.sizeSection}
       </div>
       {onResizePreset ? (
-        <div className="grid grid-cols-4 gap-1.5">
+        <div className="grid grid-cols-5 gap-1.5">
           {SIZE_PRESETS.map((item) => (
             <Button
               key={item.preset}
