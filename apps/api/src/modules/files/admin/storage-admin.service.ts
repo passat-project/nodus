@@ -245,7 +245,7 @@ export class StorageAdminService {
           await this.eventBus.emit(
             tx,
             FILE_EVENTS.PURGED,
-            { fileIds: collected.deletedIds, purgedBy: actor.id },
+            { fileIds: collected.deletedIds, actorId: actor.id, freedBytes: collected.freedBytes },
             { actorId: actor.id, aggregateType: 'file', aggregateId: collected.deletedIds[0] },
           );
           await this.eventBus.emit(

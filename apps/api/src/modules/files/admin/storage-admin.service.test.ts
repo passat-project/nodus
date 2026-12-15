@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ErrorCode, FILE_EVENTS, Permission, type AuthUser } from '@nodus/contracts';
+import {
+  ErrorCode,
+  FILE_EVENTS,
+  filePurgedPayloadSchema,
+  Permission,
+  type AuthUser,
+} from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { StorageAdminService } from './storage-admin.service.js';
@@ -239,6 +245,17 @@ describe('StorageAdminService (#1238, #1504)', () => {
       { fileIds: [FILE_ID_2] },
       expect.anything(),
     );
+    // PURGED payload строго по схеме контракта (#1515): actorId + freedBytes.
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      FILE_EVENTS.PURGED,
+      { fileIds: [FILE_ID_2], actorId: ADMIN_NO_CONF.id, freedBytes: 512 },
+      expect.anything(),
+    );
+    const purgedCall = (eventBus.emit.mock.calls as unknown[][]).find(
+      (call) => call[1] === FILE_EVENTS.PURGED,
+    );
+    expect(filePurgedPayloadSchema.safeParse(purgedCall?.[2]).success).toBe(true);
     expect(trashRepo.invalidateMetaCache).toHaveBeenCalledWith([FILE_ID_2]);
     expect(storage.finalizeDeletingBlobs).toHaveBeenCalledWith([], [`files/${FILE_ID_2}`]);
   });
