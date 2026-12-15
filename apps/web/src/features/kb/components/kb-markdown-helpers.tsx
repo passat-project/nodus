@@ -12,6 +12,41 @@ import { cn } from '@nodus/ui/lib/utils';
 
 const t = ui.kb;
 
+/** Результат разбора ссылки в статье БЗ: нормализованный href и тип внутреннего перехода (#1543). */
+export interface KbMarkdownLinkInfo {
+  normalizedHref: string;
+  kbPage: { pageId: string; headingSlug?: string } | null;
+  kbSpaceId: string | null;
+  cardRef: { kind: string; id: string } | null;
+  isInternal: boolean;
+}
+
+/**
+ * Нормализует легаси-ссылки `/kb/pages|spaces/<uuid>` к `/company/kb/...` (#1543)
+ * и определяет, должна ли ссылка открываться внутри портала или в новой вкладке.
+ */
+export function resolveKbMarkdownLink(href: string): KbMarkdownLinkInfo {
+  const normalizedHref =
+    /^\/kb\/(?:pages|spaces)\/[0-9a-f-]{36}(?:#[a-z0-9]+(?:-[a-z0-9]+)*)?$/i.test(href)
+      ? `/company${href.toLowerCase()}`
+      : href;
+  const pageMatch = /^\/company\/kb\/pages\/([0-9a-f-]{36})(?:#([a-z0-9]+(?:-[a-z0-9]+)*))?$/i.exec(
+    normalizedHref,
+  );
+  const spaceMatch = /^\/company\/kb\/spaces\/([0-9a-f-]{36})$/i.exec(normalizedHref);
+  const cardMatch = /^\?cards=(task|letter|project|employee|messenger):([0-9a-f-]{36})$/i.exec(
+    href,
+  );
+  const isAnchor = href.startsWith('#');
+  return {
+    normalizedHref,
+    kbPage: pageMatch ? { pageId: pageMatch[1]!, headingSlug: pageMatch[2]?.toLowerCase() } : null,
+    kbSpaceId: spaceMatch ? spaceMatch[1]! : null,
+    cardRef: cardMatch ? { kind: cardMatch[1]!, id: cardMatch[2]! } : null,
+    isInternal: Boolean(pageMatch) || Boolean(spaceMatch) || Boolean(cardMatch) || isAnchor,
+  };
+}
+
 /**
  * Хелперы рендерера `KbMarkdownView`: разбор текста заголовков, выноски GitHub Alerts
  * и блок кода с кнопкой копирования (#1208). Вынесены по правилу I5 (≤ 300 строк).

@@ -54,6 +54,22 @@ export function openKbPageViaBridge(pageId: string, headingSlug?: string): void 
   kbPageOpener?.(pageId, headingSlug);
 }
 
+/** Мост shared→SPA-навигация на пространство БЗ без перезагрузки страницы (#1543). */
+let kbSpaceOpener: ((spaceId: string) => void) | null = null;
+
+/** Регистрирует обработчик перехода в пространство БЗ из корневого каркаса. */
+export function registerKbSpaceBridge(fn: (spaceId: string) => void): () => void {
+  kbSpaceOpener = fn;
+  return () => {
+    if (kbSpaceOpener === fn) kbSpaceOpener = null;
+  };
+}
+
+/** Открывает пространство БЗ через зарегистрированный роутер-мост. */
+export function openKbSpaceViaBridge(spaceId: string): void {
+  kbSpaceOpener?.(spaceId);
+}
+
 /** Цель подмены верхней мессенджер-карточки (вердикт 25.09, п.4): беседа
  *  приёмник пересылки/перехода + его тред. */
 export interface MessengerCardTarget {

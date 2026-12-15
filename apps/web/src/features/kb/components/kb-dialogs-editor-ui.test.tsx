@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   openCardViaBridge: vi.fn(),
   openKbPageViaBridge: vi.fn(),
+  openKbSpaceViaBridge: vi.fn(),
 }));
 
 vi.mock('@tanstack/react-router', () => ({
@@ -31,6 +32,7 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('../../../shared/lib/card-bridge.js', () => ({
   openCardViaBridge: mocks.openCardViaBridge,
   openKbPageViaBridge: mocks.openKbPageViaBridge,
+  openKbSpaceViaBridge: mocks.openKbSpaceViaBridge,
 }));
 vi.mock('../../../shared/api/roles.js', () => ({
   useRoles: () => ({ data: [{ id: '00000000-0000-4000-8000-00000000d001', name: 'Инженер' }] }),
@@ -70,6 +72,7 @@ describe('Диалог БЗ, вкладка проекта, тулбар/слэ�
     mocks.navigate.mockReset();
     mocks.openCardViaBridge.mockReset();
     mocks.openKbPageViaBridge.mockReset();
+    mocks.openKbSpaceViaBridge.mockReset();
   });
   afterAll(() => server.close());
 
@@ -294,12 +297,14 @@ describe('Диалог БЗ, вкладка проекта, тулбар/слэ�
       '00000000-0000-4000-8000-00000000b105',
       'podrazdel',
     );
-    // Легаси-ссылка на пространство — внутренняя, нормализована (не _blank).
+    // Легаси-ссылка на пространство — внутренняя, нормализована (не _blank) и открывается через SPA-мост.
     const legacySpace = screen.getByText('Легаси-пространство').closest('a');
     expect(legacySpace?.getAttribute('href')).toBe(
       '/company/kb/spaces/00000000-0000-4000-8000-00000000c001',
     );
     expect(legacySpace?.getAttribute('target')).toBeNull();
+    fireEvent.click(screen.getByText('Легаси-пространство'));
+    expect(mocks.openKbSpaceViaBridge).toHaveBeenCalledWith('00000000-0000-4000-8000-00000000c001');
     fireEvent.click(screen.getByText('Задача'));
     expect(mocks.openCardViaBridge).toHaveBeenCalledWith({
       kind: 'task',
