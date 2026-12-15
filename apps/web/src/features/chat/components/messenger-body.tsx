@@ -48,6 +48,7 @@ export function MessengerBody({
   onOpenThread,
   onCloseThread,
   onTabChange,
+  dormant = false,
 }: {
   tab: ChatTab;
   conversationId?: string;
@@ -58,6 +59,8 @@ export function MessengerBody({
   onOpenThread: (rootId: string) => void;
   onCloseThread: () => void;
   onTabChange?: (tab: ChatTab) => void;
+  /** Истина, когда карточка мессенджера в стеке `?cards=` перекрыта другой карточкой. */
+  dormant?: boolean;
 }) {
   const isMobile = useIsMobile();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -67,6 +70,8 @@ export function MessengerBody({
     conversationId,
     threadRootId,
     onBackToList,
+    onCloseThread,
+    dormant,
   });
   const { data: unread } = useChatUnreadSummary();
   const [query, setQuery] = useState('');

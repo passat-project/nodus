@@ -21,9 +21,9 @@ import { applyOwnReadEvent } from './read-receipt-cache.js';
 import {
   patchConversationLastMessage,
   patchConversationReadAt,
-  patchMessagesReadBy,
   readerRefFromCache,
 } from './ws-apply-conversations.js';
+import { patchMessagesReadBy } from './ws-apply-read-by.js';
 
 /**
  * Локальное применение chat.message_sent в кэш (раунд 3 «буря рефечей» +

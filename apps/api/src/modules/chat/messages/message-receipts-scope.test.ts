@@ -165,4 +165,20 @@ describe('квитанции по областям чтения (#971)', () => {
     expect(directDto?.readAt).toBeNull();
     expect(directDto?.readBy).toEqual([]);
   });
+
+  it('skipReadBy=true (#1569): для списка бесед сохраняет readAt и отдаёт пустой readBy без подгрузки типов', async () => {
+    const T1 = new Date('2026-11-19T10:00:00Z');
+    const members = [
+      member({ userId: 'author-1', lastReadSeq: 5n, lastReadAt: T0 }),
+      member({ userId: 'peer-1', lastReadSeq: 5n, lastReadAt: T1 }),
+    ];
+    const own = row({ id: 'm-own', authorId: 'author-1', seq: 5n });
+    const [dto] = await mapper().toDtos([own], {
+      viewerId: 'author-1',
+      members,
+      skipReadBy: true,
+    });
+    expect(dto?.readAt).toBe(T1.toISOString());
+    expect(dto?.readBy).toEqual([]);
+  });
 });

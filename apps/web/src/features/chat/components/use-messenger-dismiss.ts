@@ -10,11 +10,14 @@ import {
 
 /**
  * Сброс открытого чата/треда в Мессенджере (модель Telegram Desktop, #1569):
- * 1) При закрытии окна десктоп-оболочки крестиком `[×]` (`subscribeShellHide`)
- *    открытая беседа и тред сбрасываются, чтобы повторное открытие окна не
- *    прочитывало чат случайно, а вход в беседу начинался с чистого листа.
- * 2) На вкладке «Чаты» клавиша `Escape` (по канону «один Escape = один слой»,
- *    после закрытия поповеров/модалок/треда/редактора) закрывает активный чат.
+ * 1) При закрытии окна десктоп-оболочки крестиком `[×]` (`subscribeShellHide`):
+ *    - в активном мессенджере (`!dormant`) открытая беседа и тред сбрасываются;
+ *    - в спящем мессенджере под чужой карточкой (`dormant`) закрывается только
+ *      открытый тред — верхнюю карточку задачи/письма/проекта не трогаем.
+ * 2) На маршрутной странице `/chat` (вне `SliderPanel`) на вкладке «Чаты» клавиша
+ *    `Escape` закрывает активный чат, если нет фокуса в текстовом поле поиска,
+ *    поповеров, модалок, диалогов и боковых панелей («один Escape = один слой»).
+ *    Внутри `SliderPanel` (`MessengerEntry`) клавишу `Escape` ведёт сам слайдер.
  */
 export function useMessengerDismiss({
   containerRef,
@@ -22,35 +25,56 @@ export function useMessengerDismiss({
   conversationId,
   threadRootId,
   onBackToList,
+  onCloseThread,
+  dormant = false,
 }: {
   containerRef: RefObject<HTMLElement | null>;
   tab: string;
   conversationId?: string;
   threadRootId: string | null;
   onBackToList?: () => void;
+  onCloseThread?: () => void;
+  /** Истина, если карточка мессенджера в стеке `?cards=` перекрыта другой карточкой. */
+  dormant?: boolean;
 }): void {
   useEffect(() => {
-    if ((!conversationId && !threadRootId) || !onBackToList) return;
+    if (!conversationId && !threadRootId) return;
+    if (dormant) {
+      if (!threadRootId || !onCloseThread) return;
+      return subscribeShellHide(() => onCloseThread());
+    }
+    if (!onBackToList) return;
     return subscribeShellHide(() => onBackToList());
-  }, [conversationId, threadRootId, onBackToList]);
+  }, [conversationId, threadRootId, dormant, onBackToList, onCloseThread]);
 
   useEffect(() => {
-    if (tab !== 'chats' || !conversationId || threadRootId || !onBackToList) return;
+    if (dormant || tab !== 'chats' || !conversationId || threadRootId || !onBackToList) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       if (event.defaultPrevented && !isEscapePassthrough(event)) return;
       if (hasOpenPopperLayer() || isModalLayerOpen()) return;
-      // Если поверх мессенджера открыта карточка слайдера — Escape принадлежит ей.
-      const dialogs = document.querySelectorAll('[role="dialog"]');
-      if (dialogs.length > 0) {
-        const top = dialogs[dialogs.length - 1];
-        const mine = containerRef.current?.closest('[role="dialog"]') ?? null;
-        if (top !== mine) return;
+      // Внутри полноэкранного `SliderPanel` (`MessengerEntry`) клавишу Escape
+      // ведёт сам слайдер — дублирование закрыло бы сразу две карточки стека.
+      if (containerRef.current?.closest('[role="dialog"]') !== null) return;
+      // При вводе текста в поиске чатов/участников Escape не закрывает беседу.
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('input, textarea, select')) return;
+      // Если поверх мессенджера открыта карточка слайдера/модалка — Escape принадлежит ей.
+      if (document.querySelectorAll('[role="dialog"]').length > 0) return;
+      // Открытая боковая панель «О чате»/«Участники»/«Поиск» или окно «Избранного»
+      // снимаются своим первым Escape раньше закрытия самой беседы.
+      if (
+        containerRef.current?.querySelector(
+          '[data-chat-side-panel-open="true"], [data-notes-source-open="true"]',
+        )
+      ) {
+        return;
       }
+      event.preventDefault();
       consumeEscape(event);
       onBackToList();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [containerRef, tab, conversationId, threadRootId, onBackToList]);
+  }, [containerRef, dormant, tab, conversationId, threadRootId, onBackToList]);
 }

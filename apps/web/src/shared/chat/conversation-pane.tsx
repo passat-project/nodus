@@ -367,6 +367,12 @@ function ConversationFeed({
   const handleAfterBgScroll = useCallback(() => {
     windowApiRef.current?.afterScroll();
   }, []);
+  const handleRevealUnreadAnchor = useCallback(
+    (messageId: string, onReady: (row: HTMLElement | null) => void) => {
+      windowApiRef.current?.reveal(messageId, onReady);
+    },
+    [],
+  );
   useIncomingFollow({
     scope,
     items,
@@ -374,8 +380,10 @@ function ConversationFeed({
     viewportRef,
     enabled: !anchoring,
     compensateGrowth: false,
+    backgroundFollow: true,
     unreadAnchorId: firstUnreadId,
     onAfterBackgroundScroll: handleAfterBgScroll,
+    onRevealUnreadAnchor: handleRevealUnreadAnchor,
   });
   // Квитанции просмотров (#102 р.2): seq самой новой видимой строки ленты —
   // IO по строкам, root=скроллер (механика — use-viewport-read.ts); тот же

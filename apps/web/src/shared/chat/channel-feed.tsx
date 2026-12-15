@@ -236,9 +236,12 @@ export function ChannelFeed({
   // Догон чужих постов (#175, #1569): ПОСЛЕ `useFeedWindow` и `firstUnreadId`,
   // чтобы фоновая подкрутка останавливалась на первом непрочитанном посте с
   // контекстом сверху и синхронизировала якорь окна.
-  const handleAfterBgScroll = useCallback(() => {
-    windowApiRef.current?.afterScroll();
-  }, []);
+  const handleAfterBgScroll = useCallback(() => windowApiRef.current?.afterScroll(), []);
+  const handleRevealUnreadAnchor = useCallback(
+    (id: string, onReady: (row: HTMLElement | null) => void) =>
+      windowApiRef.current?.reveal(id, onReady),
+    [],
+  );
   useIncomingFollow({
     scope,
     items: roots,
@@ -246,8 +249,10 @@ export function ChannelFeed({
     viewportRef,
     enabled: !anchoring,
     compensateGrowth: false,
+    backgroundFollow: true,
     unreadAnchorId: firstUnreadId,
     onAfterBackgroundScroll: handleAfterBgScroll,
+    onRevealUnreadAnchor: handleRevealUnreadAnchor,
   });
   // Навигация к непрочитанным обсуждениям канала (#1297): когда корневые посты
   // прочитаны, кнопка снизу показывает стрелку в сторону ближайшего треда со счётчиком.

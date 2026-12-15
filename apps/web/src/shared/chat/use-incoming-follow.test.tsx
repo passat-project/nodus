@@ -48,11 +48,19 @@ function Probe({
   enabled,
   viewport,
   meId,
+  backgroundFollow,
+  unreadAnchorId,
+  onAfterBackgroundScroll,
+  onRevealUnreadAnchor,
 }: {
   items: ChatMessage[];
   enabled: boolean;
   viewport: HTMLElement;
   meId?: string;
+  backgroundFollow?: boolean;
+  unreadAnchorId?: string | null;
+  onAfterBackgroundScroll?: () => void;
+  onRevealUnreadAnchor?: (messageId: string, onReady: (row: HTMLElement | null) => void) => void;
 }) {
   useIncomingFollow({
     scope: 'conversation:c1',
@@ -60,6 +68,10 @@ function Probe({
     meId,
     viewportRef: { current: viewport },
     enabled,
+    backgroundFollow,
+    unreadAnchorId,
+    onAfterBackgroundScroll,
+    onRevealUnreadAnchor,
   });
   return null;
 }
@@ -219,17 +231,36 @@ describe('useIncomingFollow', () => {
     const unsub = useScrollEndStore.subscribe((s) => {
       if (s.requests['conversation:c1']) spy();
     });
-    const { rerender } = render(<Probe items={[msg('m1', 'them')]} enabled viewport={viewport} />);
+    const afterScroll = vi.fn();
+    const { rerender } = render(
+      <Probe
+        items={[msg('m1', 'them')]}
+        enabled
+        viewport={viewport}
+        backgroundFollow
+        onAfterBackgroundScroll={afterScroll}
+      />,
+    );
 
     // Пришло 2 коротких сообщения (+120 px) — всё помещается на экран, лента в самом низу.
     scrollHeight = 1120;
     act(() => {
       rerender(
-        <Probe items={[msg('m1', 'them'), msg('m2', 'them')]} enabled viewport={viewport} />,
+        <Probe
+          items={[msg('m1', 'them'), msg('m2', 'them')]}
+          enabled
+          viewport={viewport}
+          backgroundFollow
+          onAfterBackgroundScroll={afterScroll}
+        />,
       );
     });
     expect(spy).not.toHaveBeenCalled();
     expect(scrollTop).toBe(620); // 1120 - 500
+    // onAfterBackgroundScroll отложен в microtask вне useLayoutEffect (без flushSync-ошибки React 19).
+    expect(afterScroll).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(afterScroll).toHaveBeenCalledTimes(1);
 
     // Пришло ещё 100 сообщений (+5000 px) — лента останавливается на плашке с контекстом сверху (96 px).
     scrollHeight = 6120;
@@ -239,6 +270,8 @@ describe('useIncomingFollow', () => {
           items={[msg('m1', 'them'), msg('m2', 'them'), msg('m3', 'them')]}
           enabled
           viewport={viewport}
+          backgroundFollow
+          onAfterBackgroundScroll={afterScroll}
         />,
       );
     });

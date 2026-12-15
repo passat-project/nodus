@@ -31,9 +31,9 @@ import { toAttachmentDto, type AttachmentDtoRow } from './message-attachment.dto
 import {
   computeFreshReadAt,
   computeReadAt,
-  feedReadCursors,
   isSoloFeedMessage,
   resolveReadByBatch,
+  resolveRowReadCursors,
   type ReadCursor,
 } from './message-read-receipts.js';
 import { ThreadReadsRepository } from './thread-reads.repository.js';
@@ -45,13 +45,9 @@ import {
   fallbackRef,
   type ReplySnapshotValue,
 } from './message-reply-preview.js';
-import { readMentionedUserIds } from './message-mentioned.js';
+import { readEverMentionedUserIds, readMentionedUserIds } from './message-mentioned.js';
 
-/** Накопительное множество упомянутых за историю сообщения (#239). */
-export function readEverMentionedUserIds(row: MessageRow): string[] {
-  const raw = (row.everMentionedUserIds ?? null) as string[] | null;
-  return Array.isArray(raw) ? raw : [];
-}
+export { readEverMentionedUserIds };
 
 export interface MessageDtoContext {
   viewerId: string;
@@ -64,24 +60,11 @@ export interface MessageDtoContext {
   /** Тип беседы для расчёта `readBy`: в не-`direct` беседах список прочитавших
    *  виден всем участникам на любом живом несистемном сообщении (#1569). */
   conversationType?: string;
-  /** Карта типов бесед для смешанной страницы (`ConversationItemMapper`, #1569). */
+  /** Карта типов бесед для смешанной страницы. */
   conversationTypesById?: ReadonlyMap<string, string>;
-}
-
-/** Курсоры чтения строки: ответ треда — watermark треда (#971), сообщение
- *  ленты — курсор ЛЕНТЫ участников беседы (чтение обсуждения его не двигает). */
-function readCursorsFor(
-  row: MessageRow,
-  ctx: MessageDtoContext,
-  threadReaders: ReadonlyMap<string, readonly ReadCursor[]>,
-  feedByConversation: Map<string, ReadCursor[]>,
-): readonly ReadCursor[] {
-  if (row.threadRootId !== null) return threadReaders.get(row.threadRootId) ?? [];
-  const cached = feedByConversation.get(row.conversationId);
-  if (cached) return cached;
-  const cursors = feedReadCursors(membersFor(ctx, row.conversationId));
-  feedByConversation.set(row.conversationId, cursors);
-  return cursors;
+  /** Пропустить расчёт `readBy` (например, `lastMessage` в списке бесед, где
+   *  UI использует только `readAt`, #1569). */
+  skipReadBy?: boolean;
 }
 
 /** Курсоры прочтения строки: своя беседа в смешанной странице, иначе members. */
@@ -124,7 +107,7 @@ export class MessageDtoMapper {
     const threadReaders = await this.threadReads.readCursorsFor(threadRootIds);
     const feedByConversation = new Map<string, ReadCursor[]>();
     const cursorsFor = (row: MessageRow): readonly ReadCursor[] =>
-      readCursorsFor(row, ctx, threadReaders, feedByConversation);
+      resolveRowReadCursors(row, (cid) => membersFor(ctx, cid), threadReaders, feedByConversation);
     // Прочитавшие сообщений (#102, #1569): в не-direct беседах видны всем участникам.
     const loadTypes =
       typeof this.messages.findConversationTypesByIds === 'function'

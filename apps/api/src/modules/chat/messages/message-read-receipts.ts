@@ -102,6 +102,38 @@ export function computeFreshReadAt(
   });
 }
 
+/** Быстрое детерминированное сравнение читателей по времени прочтения и userId (без ICU). */
+function compareReadersAsc(
+  a: { userId: string; lastReadAt: Date },
+  b: { userId: string; lastReadAt: Date },
+): number {
+  const diff = a.lastReadAt.getTime() - b.lastReadAt.getTime();
+  if (diff !== 0) return diff;
+  return a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0;
+}
+
+/** Предсортированный курсор чтения с гарантированным `lastReadAt !== null` (#1569). */
+interface DatedReadCursor {
+  userId: string;
+  lastReadSeq: bigint;
+  lastReadAt: Date;
+}
+
+/** Отфильтровывает непустые `lastReadAt` и один раз сортирует курсоры по возрастанию (#1569). */
+function sortDatedCursors(cursors: readonly ReadCursor[]): DatedReadCursor[] {
+  const dated: DatedReadCursor[] = [];
+  for (const cursor of cursors) {
+    if (cursor.lastReadAt !== null) {
+      dated.push({
+        userId: cursor.userId,
+        lastReadSeq: cursor.lastReadSeq,
+        lastReadAt: cursor.lastReadAt,
+      });
+    }
+  }
+  return dated.sort(compareReadersAsc);
+}
+
 /**
  * Прочитавшие сообщение (userId по возрастанию времени прочтения, #102, #1569).
  * - В личном чате (`includeNonAuthor` не задан / `false`) список видит только автор.
@@ -116,19 +148,21 @@ export function computeReadBy(
   },
   cursors: readonly ReadCursor[],
   viewerId: string,
-  options?: { includeNonAuthor?: boolean },
+  options?: { includeNonAuthor?: boolean; presorted?: boolean },
 ): { userId: string; lastReadAt: Date }[] {
   if (isReceiptIneligible(row)) return [];
   if (!options?.includeNonAuthor && row.authorId !== viewerId) return [];
-  return readCursors(row, cursors).sort(
-    (a, b) => a.lastReadAt.getTime() - b.lastReadAt.getTime() || a.userId.localeCompare(b.userId),
-  );
+  const readers = readCursors(row, cursors);
+  return options?.presorted ? readers : readers.sort(compareReadersAsc);
 }
 
 /**
  * Разрешает типы бесед и вычисляет `readBy` для батча строк (#1569):
- * использует уже переданные в контексте типы (0 лишних SQL), а отсутствующие
- * добирает одним батч-запросом. В не-`direct` беседах список виден всем участникам.
+ * - При `skipReadBy: true` (например, `lastMessage` в списке бесед) отдаёт пустые
+ *   списки без SQL и сортировок, не раздувая JSON ответа.
+ * - Предсортировывает курсоры один раз на уникальный массив беседы/треда
+ *   (`O(U log U + M × U)` вместо `O(M × U log U)` на странице из 100 сообщений).
+ * - В не-`direct` беседах список виден всем участникам, в `direct` — только автору.
  */
 export async function resolveReadByBatch<
   T extends Pick<MessageRow, 'conversationId' | 'authorId' | 'seq' | 'editedAt'> & {
@@ -141,10 +175,14 @@ export async function resolveReadByBatch<
     viewerId: string;
     conversationType?: string;
     conversationTypesById?: ReadonlyMap<string, string>;
+    skipReadBy?: boolean;
   },
   cursorsFor: (row: T) => readonly ReadCursor[],
   loadTypes?: (ids: readonly string[]) => Promise<Map<string, string>>,
 ): Promise<{ row: T; readers: { userId: string; lastReadAt: Date }[] }[]> {
+  if (ctx.skipReadBy) {
+    return rows.map((row) => ({ row, readers: [] }));
+  }
   const types = new Map<string, string>(ctx.conversationTypesById ?? []);
   if (ctx.conversationType !== undefined) {
     for (const row of rows) {
@@ -155,15 +193,40 @@ export async function resolveReadByBatch<
   if (missing.length > 0 && loadTypes) {
     for (const [id, type] of await loadTypes(missing)) types.set(id, type);
   }
+  const sortedCache = new WeakMap<readonly ReadCursor[], DatedReadCursor[]>();
   return rows.map((row) => {
     const type = types.get(row.conversationId);
+    const rawCursors = cursorsFor(row);
+    let sorted = sortedCache.get(rawCursors);
+    if (!sorted) {
+      sorted = sortDatedCursors(rawCursors);
+      sortedCache.set(rawCursors, sorted);
+    }
     return {
       row,
-      readers: computeReadBy(row, cursorsFor(row), ctx.viewerId, {
+      readers: computeReadBy(row, sorted, ctx.viewerId, {
         includeNonAuthor: type !== undefined && type !== 'direct',
+        presorted: true,
       }),
     };
   });
+}
+
+/** Выбирает курсоры чтения для строки: тред — watermark треда (#971), лента — кэш беседы. */
+export function resolveRowReadCursors<
+  M extends { userId: string; lastFeedReadSeq: bigint; lastFeedReadAt: Date | null },
+>(
+  row: Pick<MessageRow, 'conversationId' | 'threadRootId'>,
+  membersOf: (conversationId: string) => readonly M[],
+  threadReaders: ReadonlyMap<string, readonly ReadCursor[]>,
+  feedByConversation: Map<string, ReadCursor[]>,
+): readonly ReadCursor[] {
+  if (row.threadRootId !== null) return threadReaders.get(row.threadRootId) ?? [];
+  const cached = feedByConversation.get(row.conversationId);
+  if (cached) return cached;
+  const cursors = feedReadCursors(membersOf(row.conversationId));
+  feedByConversation.set(row.conversationId, cursors);
+  return cursors;
 }
 
 function readCursors(

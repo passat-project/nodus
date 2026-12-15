@@ -84,14 +84,15 @@ export class ConversationItemMapper {
         ctx.members.filter((m) => m.conversationId === row.id),
       );
     }
-    const conversationTypesById = new Map(rows.map((row) => [row.id, row.type]));
+    // В списке бесед UI использует только `lastMessage.readAt` (галки); полный
+    // `readBy` на ~170 участниках раздувал бы каждый ответ `GET /conversations` (#1569).
     const lastDtos = await this.messageMapper.toDtos(
       rows.filter((row) => row.lm_id !== null).map(rowToMessageRow),
       {
         viewerId: ctx.viewerId,
         members: ctx.members,
         membersByConversation,
-        conversationTypesById,
+        skipReadBy: true,
       },
     );
     const dtoById = new Map(lastDtos.map((dto) => [dto.id, dto]));

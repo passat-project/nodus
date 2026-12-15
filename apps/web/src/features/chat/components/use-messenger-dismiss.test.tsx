@@ -92,4 +92,86 @@ describe('useMessengerDismiss (#1569)', () => {
     });
     expect(onBackToList).not.toHaveBeenCalled();
   });
+
+  it('внутри SliderPanel ([role=dialog]) Escape не дублирует закрытие; в dormant-режиме [×] сбрасывает только тред', () => {
+    const onBackToList = vi.fn();
+    const onCloseThread = vi.fn();
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    const inner = document.createElement('div');
+    dialog.appendChild(inner);
+    document.body.appendChild(dialog);
+    const containerRef = { current: inner };
+
+    const { rerender } = renderHook(
+      ({ dormant, threadRootId }: { dormant: boolean; threadRootId: string | null }) =>
+        useMessengerDismiss({
+          containerRef,
+          tab: 'chats',
+          conversationId: 'conv-1',
+          threadRootId,
+          onBackToList,
+          onCloseThread,
+          dormant,
+        }),
+      { initialProps: { dormant: false, threadRootId: null as string | null } },
+    );
+
+    // Внутри SliderPanel Escape принадлежит слайдеру — onBackToList не дёргается.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    });
+    expect(onBackToList).not.toHaveBeenCalled();
+
+    // В dormant (поверх мессенджера открыта задача) закрытие окна [×] не закрывает чужую карточку.
+    rerender({ dormant: true, threadRootId: 'root-1' });
+    act(() => setShellVisible(false));
+    expect(onBackToList).not.toHaveBeenCalled();
+    expect(onCloseThread).toHaveBeenCalledTimes(1);
+  });
+
+  it('Escape в текстовом input или при открытой боковой панели не закрывает беседу', () => {
+    const onBackToList = vi.fn();
+    const root = document.createElement('div');
+    const input = document.createElement('input');
+    root.appendChild(input);
+    document.body.appendChild(root);
+    const containerRef = { current: root };
+
+    renderHook(() =>
+      useMessengerDismiss({
+        containerRef,
+        tab: 'chats',
+        conversationId: 'conv-1',
+        threadRootId: null,
+        onBackToList,
+      }),
+    );
+
+    // 1. Escape из поля поиска чатов/участников.
+    act(() => {
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(onBackToList).not.toHaveBeenCalled();
+
+    // 2. Escape при открытой боковой панели «О чате».
+    const sidePanel = document.createElement('div');
+    sidePanel.setAttribute('data-chat-side-panel-open', 'true');
+    root.appendChild(sidePanel);
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    });
+    expect(onBackToList).not.toHaveBeenCalled();
+
+    // 3. Панель закрылась — теперь Escape закрывает беседу и ставит preventDefault().
+    sidePanel.remove();
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+    act(() => {
+      window.dispatchEvent(esc);
+    });
+    expect(esc.defaultPrevented).toBe(true);
+    expect(onBackToList).toHaveBeenCalledTimes(1);
+  });
 });
