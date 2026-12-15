@@ -121,4 +121,45 @@ describe('SystemMailerService (#991)', () => {
 
     expect(await mailer.send(sampleMessage)).toEqual({ status: 'failed', reasonCode: 'timeout' });
   });
+
+  it('ограничивает параллельные SMTP-отправки семафором (не более 5 одновременно)', async () => {
+    let active = 0;
+    let peak = 0;
+    const resolvers: (() => void)[] = [];
+    const sendMail = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          active += 1;
+          peak = Math.max(peak, active);
+          resolvers.push(() => {
+            active -= 1;
+            resolve({ messageId: '<m>', accepted: [sampleMessage.to], rejected: [] });
+          });
+        }),
+    );
+    const factory = { createTransport: vi.fn(() => ({ sendMail, close: vi.fn() })) };
+    const config = new CoreMailConfig({
+      NODE_ENV: 'production',
+      APP_PUBLIC_URL: 'https://nodus.passatproekt.by',
+      SYSTEM_MAIL_SMTP_HOST: 'smtp.passatproekt.by',
+      SYSTEM_MAIL_SMTP_USER: 'robot@passatproekt.by',
+      SYSTEM_MAIL_SMTP_PASSWORD: 'secret',
+      SYSTEM_MAIL_FROM_ADDRESS: 'robot@passatproekt.by',
+    });
+    const mailer = new SystemMailerService(config, factory as never, makeLogger() as never, 1_000);
+
+    const calls = Array.from({ length: 7 }, () => mailer.send(sampleMessage));
+    await Promise.resolve();
+    expect(peak).toBe(5);
+    expect(sendMail).toHaveBeenCalledTimes(5);
+
+    for (let i = 0; i < 7; i++) {
+      await vi.waitFor(() => expect(resolvers.length).toBeGreaterThan(0));
+      resolvers.shift()?.();
+    }
+    const results = await Promise.all(calls);
+    expect(results).toHaveLength(7);
+    expect(results.every((r) => r.status === 'sent')).toBe(true);
+    expect(peak).toBe(5);
+  });
 });

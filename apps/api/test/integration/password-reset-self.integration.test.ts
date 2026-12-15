@@ -237,7 +237,9 @@ describe('самостоятельный сброс пароля «Забыли 
     const redisKeys = await redis.keys('*');
     expect(redisKeys.join(' ')).not.toContain(rawToken);
 
-    // 6. Принимаем ссылку сброса пароля — старые сессии гасятся, уходит письмо password_changed (В1).
+    // 6. Принимаем ссылку сброса пароля — старые сессии и access-токен гасятся, уходит письмо password_changed (В1).
+    // Выжидаем границу секунды, чтобы oldToken.iat < floor(event.createdAt / 1000) и стоп-лист отсек старый access-JWT.
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
     sentMessages = [];
     const acceptRes = await postJson(`/password-resets/${rawToken}/accept`, {
       email,
@@ -248,7 +250,11 @@ describe('самостоятельный сброс пароля «Забыли 
     await acceptService.flushPendingDeliveries();
     await dispatcher.dispatchPending();
 
-    // Старый refresh-cookie больше не работает.
+    // Старый access-JWT и старый refresh-cookie больше не работают.
+    const meAfterAccept = await fetch(`${baseUrl}/auth/me`, {
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    expect(meAfterAccept.status).toBe(401);
     const refreshAfter = await fetch(`${baseUrl}/auth/refresh`, {
       method: 'POST',
       headers: { cookie: refreshCookie },
@@ -261,9 +267,14 @@ describe('самостоятельный сброс пароля «Забыли 
     expect(changedMail!.text).not.toContain(NEW_PASSWORD);
     expect(changedMail!.text).not.toContain(rawToken);
 
-    // Вход с новым паролем успешен.
+    // Вход с новым паролем и сразу /auth/me успешны (стоп-лист не мешает авто-входу).
     const newLogin = await postJson('/auth/login', { email, password: NEW_PASSWORD });
     expect(newLogin.status).toBe(200);
+    const { accessToken: freshAccess } = (await newLogin.json()) as { accessToken: string };
+    const meFresh = await fetch(`${baseUrl}/auth/me`, {
+      headers: { authorization: `Bearer ${freshAccess}` },
+    });
+    expect(meFresh.status).toBe(200);
   });
 
   it('анти-enumeration: несуществующий, invited и deactivated получают одинаковый 200 OK без писем и токенов', async () => {

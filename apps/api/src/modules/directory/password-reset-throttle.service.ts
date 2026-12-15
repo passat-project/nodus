@@ -123,6 +123,8 @@ export class PasswordResetThrottleService {
     if (existing !== undefined && existing > now) {
       return false;
     }
+    // Удаляем просроченный ключ до set, чтобы порядок вставки в Map оставался строго монотонным по expiresAt.
+    if (existing !== undefined) this.localCooldown.delete(key);
     this.evictNumberMapIfNeeded(this.localCooldown, now);
     this.localCooldown.set(key, now + ttlSeconds * 1_000);
     return true;
@@ -149,8 +151,10 @@ export class PasswordResetThrottleService {
 
   private evictWindowMapIfNeeded(map: Map<string, LocalWindowState>, now: number): void {
     if (map.size < MAX_LOCAL_ENTRIES) return;
+    // Порядок вставки в каждой карте монотонен по expiresAt (TTL константен) — прерываем на первой живой записи.
     for (const [k, v] of map) {
-      if (v.expiresAt <= now) map.delete(k);
+      if (v.expiresAt > now) break;
+      map.delete(k);
     }
     while (map.size >= MAX_LOCAL_ENTRIES) {
       const oldest = map.keys().next().value;
@@ -162,7 +166,8 @@ export class PasswordResetThrottleService {
   private evictNumberMapIfNeeded(map: Map<string, number>, now: number): void {
     if (map.size < MAX_LOCAL_ENTRIES) return;
     for (const [k, exp] of map) {
-      if (exp <= now) map.delete(k);
+      if (exp > now) break;
+      map.delete(k);
     }
     while (map.size >= MAX_LOCAL_ENTRIES) {
       const oldest = map.keys().next().value;

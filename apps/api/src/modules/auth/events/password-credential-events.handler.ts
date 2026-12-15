@@ -9,18 +9,27 @@ interface PasswordEventPayload {
 }
 
 /**
+ * Сдвиг отсечки для `USER_PASSWORD_CHANGED`: `RevokedUsersStore.revoke` добавляет
+ * 5-секундный запас (`REVOKE_MARGIN_SECONDS = 5`), поэтому `-6_000 мс` выставляет
+ * `revoked-before = floor(eventTime / 1000) - 1`. Старые access-токены мгновенно
+ * гасятся (в т.ч. при самостоятельном сбросе #1486 без `USER_PASSWORD_RESET_ISSUED`),
+ * а свежий авто-вход пользователя в ту же секунду не отклоняется (аналогично SEC-06
+ * в `AuthService.changePassword`).
+ */
+const PASSWORD_CHANGED_REVOKE_OFFSET_MS = 6_000;
+
+/**
  * Подписчик `directory.user.password_reset_issued` и
- * `directory.user.password_changed` (#101).
+ * `directory.user.password_changed` (#101, #1486).
  *
- * Выпуск reset-ссылки: гасим refresh-сессии И ставим стоп-лист access-токенов
- * (момент события + штатный запас, #333) — сотрудник теряет доступ сразу, а
- * не через 15 минут. Авто-вход после принятия ссылки выпускается позже маркера
- * и проходит; если вход случился в первые секунды запаса, SPA чинится
- * штатным прозрачным refresh (новая сессия не отозвана).
+ * Выпуск админской reset-ссылки (`USER_PASSWORD_RESET_ISSUED`): гасим refresh-сессии
+ * И ставим стоп-лист access-токенов (момент события + штатный запас, #333) —
+ * сотрудник теряет доступ сразу, а не через 15 минут.
  *
- * Смена пароля (принятие reset-ссылки): только сессии, созданные ДО события —
- * стоп-лист здесь НЕ ставится, иначе отверг бы токен авто-входа. Остаточный
- * риск ограничен TTL access-токена (15 мин); при появлении MFA пересмотреть.
+ * Смена пароля (`USER_PASSWORD_CHANGED`): гасим все сессии ДО события и ставим
+ * стоп-лист access-токенов с отсечкой `floor(eventTime / 1000) - 1` (чтобы закрыть
+ * старые access-JWT и при самостоятельном сбросе «Забыли пароль?» #1486, не мешая
+ * авто-входу после принятия ссылки).
  * Идемпотентен: повторный updateMany — no-op, маркер пишется только вперёд.
  */
 @Injectable()
@@ -38,12 +47,20 @@ export class PasswordCredentialEventsHandler implements DomainEventHandler<Passw
   async handle(event: DomainEvent<PasswordEventPayload>): Promise<void> {
     const { userId } = event.payload;
     if (!userId) return;
+    const eventAt = new Date(event.createdAt);
     // Гасим только сессии, существовавшие до события: авто-вход после
     // установки пароля (#101) создаёт новую сессию ПОЗЖЕ и не должна быть
     // отозвана повторной доставкой password_changed.
-    await this.authRepository.revokeSessionsBefore(userId, new Date(event.createdAt));
+    await this.authRepository.revokeSessionsBefore(userId, eventAt);
     if (event.type === DIRECTORY_EVENTS.USER_PASSWORD_RESET_ISSUED) {
-      await this.revokedUsers.revoke(userId, new Date(event.createdAt));
+      await this.revokedUsers.revoke(userId, eventAt);
+      return;
+    }
+    if (event.type === DIRECTORY_EVENTS.USER_PASSWORD_CHANGED) {
+      await this.revokedUsers.revoke(
+        userId,
+        new Date(eventAt.getTime() - PASSWORD_CHANGED_REVOKE_OFFSET_MS),
+      );
     }
   }
 }

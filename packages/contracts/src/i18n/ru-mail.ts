@@ -26,6 +26,7 @@ export const mailStrings = {
     brandName: 'Nodus',
     brandSubtitle: 'Корпоративный портал',
     greetingPrefix: 'Здравствуйте,',
+    fallbackName: 'коллега',
     fallbackLinkNote: 'Если кнопка не открывается, скопируйте и вставьте ссылку в браузер:',
     expiresUntilPrefix: 'Ссылка одноразовая и действует до',
     ignoreIfUnexpected: 'Если вы не ожидали это письмо, просто проигнорируйте его.',

@@ -24,6 +24,7 @@ export function useAuthCapabilities() {
     queryKey: authCapabilitiesKeys.capabilities,
     queryFn: () => api<AuthCapabilities>('/auth/capabilities', { auth: false }),
     staleTime: 60_000,
+    refetchOnWindowFocus: false,
     retry: 1,
   });
 }

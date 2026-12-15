@@ -137,7 +137,7 @@ services:
       SYSTEM_MAIL_FROM_NAME: ${SYSTEM_MAIL_FROM_NAME:-Nodus}
       SYSTEM_MAIL_REPLY_TO: ${SYSTEM_MAIL_REPLY_TO:-}
       SYSTEM_MAIL_MODE: ${SYSTEM_MAIL_MODE:-}
-      SYSTEM_MAIL_REQUIRE_TLS: ${SYSTEM_MAIL_REQUIRE_TLS:-false}
+      SYSTEM_MAIL_REQUIRE_TLS: ${SYSTEM_MAIL_REQUIRE_TLS:-true}
       # Контекстное окно модели ИИ-ассистента (#943, #1221): без явной проводки
       # в environment значение из .env не доезжало в контейнер.
       ASSISTANT_CONTEXT_WINDOW_TOKENS: ${ASSISTANT_CONTEXT_WINDOW_TOKENS:-128000}

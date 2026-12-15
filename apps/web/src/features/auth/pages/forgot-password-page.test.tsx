@@ -136,4 +136,17 @@ describe('ForgotPasswordPage (#1486)', () => {
     }) as HTMLButtonElement;
     expect(resend.disabled).toBe(false);
   });
+
+  it('не размонтирует форму при ошибке фонового рефетча capabilities, если кэш уже содержит data', () => {
+    hooks.capabilities = {
+      data: { passwordResetByEmail: true },
+      isPending: false,
+      isError: true,
+      refetch: hooks.refetch,
+    };
+    render(<ForgotPasswordPage />);
+
+    expect(screen.getByRole('heading', { name: ui.auth.forgotPasswordTitle })).toBeTruthy();
+    expect(screen.queryByText(ui.auth.forgotPasswordLoadError)).toBeNull();
+  });
 });

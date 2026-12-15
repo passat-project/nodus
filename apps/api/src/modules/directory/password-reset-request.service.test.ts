@@ -152,4 +152,24 @@ describe('PasswordResetRequestService (#1486)', () => {
     expect(systemMailer.send).not.toHaveBeenCalled();
     expect(audit.append).not.toHaveBeenCalled();
   });
+
+  it('выдерживает минимальное время ответа minDurationMs для защиты от timing-enumeration', async () => {
+    invitations.findUserByEmail.mockResolvedValueOnce(null);
+    const timedService = new PasswordResetRequestService(
+      invitations as never,
+      passwords as never,
+      tx as never,
+      eventBus as never,
+      audit as never,
+      throttle as never,
+      systemMailer as never,
+      logger as never,
+      60,
+    );
+    const startedAt = Date.now();
+    expect(await timedService.request({ email: 'missing@passat.by' }, META)).toEqual({
+      accepted: true,
+    });
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(45);
+  });
 });

@@ -30,17 +30,27 @@ export function ForgotPasswordPage() {
   const [email, setEmail] = useState(() => consumeForgotPasswordPrefill());
   const [submittedEmail, setSubmittedEmail] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [cooldown, setCooldown] = useState(0);
+  const [cooldownEndsAt, setCooldownEndsAt] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const sentHeadingRef = useRef<HTMLHeadingElement | null>(null);
 
-  // Обратный отсчёт кнопки «Отправить повторно» с шагом 1 секунда.
+  const cooldown =
+    cooldownEndsAt === null ? 0 : Math.max(0, Math.ceil((cooldownEndsAt - nowMs) / 1_000));
+
+  // Один интервал на весь период cooldown; счёт идёт от дедлайна, поэтому троттлинг фоновой вкладки не сбивает таймер.
   useEffect(() => {
-    if (cooldown <= 0) return;
-    const timer = window.setInterval(() => {
-      setCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
-    }, 1_000);
+    if (cooldownEndsAt === null) return;
+    const sync = () => {
+      const current = Date.now();
+      if (current >= cooldownEndsAt) {
+        setCooldownEndsAt(null);
+      } else {
+        setNowMs(current);
+      }
+    };
+    const timer = window.setInterval(sync, 1_000);
     return () => window.clearInterval(timer);
-  }, [cooldown]);
+  }, [cooldownEndsAt]);
 
   // Перевод фокуса на заголовок подтверждения (a11y, SaaS UX best practice).
   useEffect(() => {
@@ -71,8 +81,10 @@ export function ForgotPasswordPage() {
     }
     try {
       await requestReset.mutateAsync(parsed.data);
+      const startedAt = Date.now();
       setSubmittedEmail(parsed.data.email);
-      setCooldown(RESEND_COOLDOWN_SECONDS);
+      setNowMs(startedAt);
+      setCooldownEndsAt(startedAt + RESEND_COOLDOWN_SECONDS * 1_000);
     } catch (err) {
       setError(mapRequestError(err));
     }
@@ -91,7 +103,7 @@ export function ForgotPasswordPage() {
     );
   }
 
-  if (capabilities.isError) {
+  if (capabilities.isError && !capabilities.data) {
     return (
       <PublicAuthShell>
         <div className="flex flex-col gap-4 text-center">
@@ -111,7 +123,7 @@ export function ForgotPasswordPage() {
     );
   }
 
-  if (capabilities.data.passwordResetByEmail === false) {
+  if (capabilities.data?.passwordResetByEmail === false) {
     return (
       <PublicAuthShell>
         <div className="flex flex-col gap-4 text-center">

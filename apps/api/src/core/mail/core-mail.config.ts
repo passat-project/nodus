@@ -6,7 +6,7 @@ export interface SmtpProfileCredentials {
   port: number;
   user: string;
   password: string;
-  /** Принудительный STARTTLS на 587 (опционально по профилю). */
+  /** Принудительный STARTTLS на порту 587 (fail-closed по умолчанию; `false` — явный opt-out). */
   requireTls: boolean;
 }
 
@@ -90,7 +90,9 @@ export class CoreMailConfig {
     const user = unquoteEnvValue(source.SYSTEM_MAIL_SMTP_USER);
     const password = unquoteEnvValue(source.SYSTEM_MAIL_SMTP_PASSWORD);
     const port = Number(unquoteEnvValue(source.SYSTEM_MAIL_SMTP_PORT) ?? 587) || 587;
-    const requireTls = unquoteEnvValue(source.SYSTEM_MAIL_REQUIRE_TLS) === 'true';
+    // Fail-closed STARTTLS (AppSec): на порту 587 шифрование требуется по умолчанию;
+    // отключение возможно только явным `SYSTEM_MAIL_REQUIRE_TLS=false` для локального релея.
+    const requireTls = unquoteEnvValue(source.SYSTEM_MAIL_REQUIRE_TLS) !== 'false';
 
     this.systemSmtp = host && user && password ? { host, port, user, password, requireTls } : null;
     this.systemFromAddress = unquoteEnvValue(source.SYSTEM_MAIL_FROM_ADDRESS) || null;

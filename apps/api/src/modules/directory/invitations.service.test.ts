@@ -315,6 +315,13 @@ describe('InvitationsService (админ, #101)', () => {
 
       expect(invitations.revokeActive).toHaveBeenCalledWith('user-1', 'invite', expect.anything());
       expect(result.path).toBe(`/invite/${RAW_TOKEN}`);
+      expect(result.mailDelivery).toEqual({ status: 'sent' });
+      expect(systemMailer.send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: 'invite_reissue',
+          to: 'new.hire@nodus.by',
+        }),
+      );
       expect(eventBus.emit).toHaveBeenCalledWith(
         expect.anything(),
         DIRECTORY_EVENTS.INVITATION_CREATED,

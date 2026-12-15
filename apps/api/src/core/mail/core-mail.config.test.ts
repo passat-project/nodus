@@ -56,6 +56,10 @@ describe('CoreMailConfig (#991)', () => {
     });
     expect(prod.isSystemAvailable).toBe(true);
     expect(prod.useSafeStub).toBe(false);
+    expect(prod.systemSmtp?.requireTls).toBe(true);
+
+    const optOut = new CoreMailConfig({ ...base, SYSTEM_MAIL_REQUIRE_TLS: 'false' });
+    expect(optOut.systemSmtp?.requireTls).toBe(false);
   });
 
   it('разрешает stub-режим в dev/test с локальным fallback URL, но требует https APP_PUBLIC_URL в prod', () => {

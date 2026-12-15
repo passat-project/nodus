@@ -124,7 +124,7 @@ function buildActionLinkTemplate(
   const tz = params.timeZone ?? companyTimeZone();
   const expiresLabel = companyDateTimeWithYearRu(params.expiresAt, tz);
   const t = ui.mail.templates;
-  const greeting = `${t.greetingPrefix} ${params.recipientName.trim() || 'коллега'}!`;
+  const greeting = `${t.greetingPrefix} ${params.recipientName.trim() || t.fallbackName}!`;
 
   const config = {
     invite: {
@@ -217,7 +217,7 @@ export function renderPasswordChangedMail(
   const tz = params.timeZone ?? companyTimeZone();
   const changedLabel = companyDateTimeWithYearRu(params.changedAt, tz);
   const t = ui.mail.templates;
-  const greeting = `${t.greetingPrefix} ${params.recipientName.trim() || 'коллега'}!`;
+  const greeting = `${t.greetingPrefix} ${params.recipientName.trim() || t.fallbackName}!`;
   const mainLine = `${t.passwordChanged.bodyPrefix} ${changedLabel}. ${t.passwordChanged.bodySuffix}`;
 
   const html = wrapHtmlLayout({

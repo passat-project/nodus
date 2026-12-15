@@ -33,8 +33,8 @@
    SYSTEM_MAIL_FROM_NAME=Nodus
    # Опционально: адрес для ответов сотрудников (например, ИТ-поддержка)
    SYSTEM_MAIL_REPLY_TO=it@passatproekt.by
-   # Опционально: true — требовать обязательный STARTTLS на порту 587
-   SYSTEM_MAIL_REQUIRE_TLS=false
+   # По умолчанию true (fail-closed STARTTLS на порту 587); false — только явный opt-out для релея без TLS
+   SYSTEM_MAIL_REQUIRE_TLS=true
    ```
 
 2. Пересоздать контейнер `api` штатной выкаткой текущей версии (`docs/runbooks/prod-update.md`), чтобы новые переменные попали в контейнер (`docker restart` не подхватывает новые ключи `.env`):
