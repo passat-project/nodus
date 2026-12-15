@@ -1,57 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { ui, type CompanySystemChatKey, type ConversationPermissions } from '@nodus/contracts';
+import { ui, type CompanySystemChatKey } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
-
-/** Запись системного корпоративного чата, найденная или созданная в транзакции. */
-export interface CompanySystemConversation {
-  id: string;
-  systemKey: CompanySystemChatKey;
-  type: 'group' | 'project_channel';
-  title: string;
-  createdBy: string;
-  created: boolean;
-}
-
-interface CompanyChatSpec {
-  systemKey: CompanySystemChatKey;
-  type: 'group' | 'project_channel';
-  title: string;
-  description: string;
-  permissions: ConversationPermissions;
-}
-
-/** Описание обоих системных корпоративных чатов (#1590): «Общий чат» и «Новости компании». */
-const COMPANY_CHAT_SPECS: readonly CompanyChatSpec[] = [
-  {
-    systemKey: 'company_news',
-    type: 'project_channel',
-    title: ui.chat.companyNewsTitle,
-    description: 'Официальные новости и объявления; обсуждение — в тредах постов.',
-    permissions: {
-      changeInfo: 'admin',
-      addMembers: 'admin',
-      removeMembers: 'admin',
-      post: 'admin',
-      manageSettings: 'owner',
-    },
-  },
-  {
-    systemKey: 'company_general',
-    type: 'group',
-    title: ui.chat.companyGeneralTitle,
-    description: 'Общий рабочий чат сотрудников компании.',
-    permissions: {
-      changeInfo: 'admin',
-      addMembers: 'admin',
-      removeMembers: 'admin',
-      post: 'member',
-      manageSettings: 'owner',
-    },
-  },
-];
+import {
+  COMPANY_CHAT_SPECS,
+  type CompanyChatSpec,
+  type CompanySystemConversation,
+} from './company-chats.types.js';
+export type { CompanySystemConversation } from './company-chats.types.js';
 
 /**
  * Репозиторий системных корпоративных чатов (#1590):
