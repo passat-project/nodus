@@ -38,8 +38,10 @@ function makeRequestItem(overrides: Partial<AbsenceRequestItem> = {}): AbsenceRe
     departmentId: 'dep-2',
     departmentName: 'Конструкторы',
     urgency: 'soon',
+    daysUntilStart: 20,
     unread: true,
     departmentOverlapCount: 1,
+    overlappingVacations: [],
     ...overrides,
   };
 }
