@@ -164,7 +164,16 @@ describe('AssistantBody: голосовой ввод (#1300)', () => {
     h.transcribeApi.mockRejectedValueOnce(
       Object.assign(new Error('Aborted'), { name: 'AbortError' }),
     );
-    await expect(transcribe(file, 1_000)).resolves.toBeNull();
+    const controller = new AbortController();
+    controller.abort();
+    await expect(transcribe(file, 1_000, controller.signal)).resolves.toBeNull();
     expect(h.toastError).not.toHaveBeenCalled();
+
+    h.toastError.mockClear();
+    h.transcribeApi.mockRejectedValueOnce(
+      Object.assign(new Error('Aborted'), { name: 'AbortError' }),
+    );
+    await expect(transcribe(file, 1_000, new AbortController().signal)).resolves.toBeNull();
+    expect(h.toastError).toHaveBeenCalledWith(ui.chat.voiceTranscribeError);
   });
 });

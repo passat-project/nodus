@@ -219,4 +219,50 @@ describe('useComposerVoice — распознавание', () => {
     expect(onTranscribed).not.toHaveBeenCalled();
     expect(mockDiscard).not.toHaveBeenCalled();
   });
+
+  it('смена focusId отменяет устаревшее распознавание и не пишет в новый черновик', async () => {
+    let resolveTranscribe: ((value: string) => void) | undefined;
+    let receivedSignal: AbortSignal | undefined;
+    const voiceTranscribe = vi.fn(
+      (_file: File, _durationMs: number, signal?: AbortSignal) =>
+        new Promise<string>((resolve) => {
+          receivedSignal = signal;
+          resolveTranscribe = resolve;
+        }),
+    );
+    const onTranscribed = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ focusId }: { focusId: string }) =>
+        useComposerVoice({
+          focusId,
+          draft: EMPTY_DRAFT,
+          draftMentions: [],
+          onSubmit: vi.fn(),
+          requestScrollEnd: vi.fn(),
+          voiceTranscribe,
+          onTranscribed,
+        }),
+      { initialProps: { focusId: 'assistant' } },
+    );
+
+    let pending!: Promise<void>;
+    act(() => {
+      pending = result.current.sendVoice();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(voiceTranscribe).toHaveBeenCalledTimes(1);
+    expect(receivedSignal?.aborted).toBe(false);
+
+    rerender({ focusId: 'another-session' });
+    expect(receivedSignal?.aborted).toBe(true);
+    await act(async () => {
+      resolveTranscribe?.('Устаревший текст');
+      await pending;
+    });
+
+    expect(onTranscribed).not.toHaveBeenCalled();
+    expect(mockDiscard).not.toHaveBeenCalled();
+  });
 });

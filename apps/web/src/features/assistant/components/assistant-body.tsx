@@ -75,9 +75,11 @@ export function AssistantBody() {
         }
         return text;
       } catch (error) {
-        // Отмена при размонтировании/смене беседы — не ошибка для пользователя.
-        if ((error as { name?: string } | null)?.name === 'AbortError') return null;
-        if (error instanceof ApiError && error.code !== ErrorCode.INTERNAL_ERROR) {
+        const isAbortError = (error as { name?: string } | null)?.name === 'AbortError';
+        // Молчим только при отмене внешним сигналом (размонтирование/смена
+        // беседы); таймаут XHR тоже даёт AbortError, но его показываем тостом.
+        if (isAbortError && signal?.aborted) return null;
+        if (!isAbortError && error instanceof ApiError && error.code !== ErrorCode.INTERNAL_ERROR) {
           toastApiError(error);
         } else {
           toast.error(ui.chat.voiceTranscribeError);
