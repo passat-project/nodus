@@ -20,7 +20,7 @@ read-курсору не всплывает и из журнала (`dispatched`
 
 ## Состав
 
-- `model/open-notification.ts`: `calendar_event` ведёт в карточку встречи с ответом на приглашение, `resource_booking` — в карточку брони, `absence` (#1485) — в раздел `/company?view=absences&requests=inbox|mine&requestId=<id>` (напрямую и из ленты Центра, и при клике по тосту в `notification-toasts.tsx`). Текущая вкладка сохраняется. Для источников календаря и ресурсов предусмотрено прочтение по открытию карточки.
+- `model/open-notification.ts`: `calendar_event` ведёт в карточку встречи с ответом на приглашение, `resource_booking` — в карточку брони, `absence` (#1485) — в раздел `/company?view=absences&requests=inbox|mine&requestId=<id>` (напрямую и из ленты Центра, и при клике по тосту в `notification-toasts.tsx`). `task.deleted` — без карточки (источник удалён): уведомление открывается во встроенном ридере (#1545). Текущая вкладка сохраняется. Для источников календаря и ресурсов предусмотрено прочтение по открытию карточки.
 - `api/notifications-api.ts` — query-хуки (`useNotifications`,
   `useInfiniteNotifications` с курсорной пагинацией `nextCursor` и поиском
   `?q=`, сводка, настройки DND), оптимистичная мутация `useReadNotification`

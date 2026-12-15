@@ -252,9 +252,15 @@ export type TaskParticipantsChangedPayload = z.infer<typeof taskParticipantsChan
 /** Удаление задачи: проекции (канал, участники проекта) распускают состав. */
 export const taskDeletedPayloadSchema = taskEventBaseSchema.extend({
   projectId: z.uuid().nullable(),
+  /** Название удалённой задачи — превью уведомления «Задача удалена» (#1545). */
+  title: z.string().optional(),
   /** Место удалённой задачи (#632): формулы папки/подзадач пересчитываются. */
   nodeId: z.uuid().nullable().optional(),
   parentId: z.uuid().nullable().optional(),
+  /** Ответственный удалённой задачи — уведомление об удалении (#1545). */
+  assigneeId: z.uuid().nullable().optional(),
+  /** Соисполнители удалённой задачи (#1545). */
+  coexecutorIds: z.array(z.uuid()).optional(),
 });
 export type TaskDeletedPayload = z.infer<typeof taskDeletedPayloadSchema>;
 

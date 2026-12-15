@@ -21,7 +21,10 @@ const ids = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
 
 export function taskNotices(type: string, p: Payload, actorId: string | null): TaskNotice[] {
-  const label = `ПП-${String(p.number)} · ${str(p.title) ?? str(p.toStageName) ?? ''}`.trim();
+  const title = str(p.title) ?? str(p.toStageName) ?? '';
+  // Без висячего «·»: если названия нет (например, task.deleted без title) —
+  // только номер (ревью #1545).
+  const label = title ? `ПП-${String(p.number)} · ${title}` : `ПП-${String(p.number)}`;
   const out = new Map<string, TaskNotice>();
   const add = (userId: string | null, kind: NotificationKind, preview: string = label) => {
     if (userId && userId !== actorId && !out.has(userId))
@@ -97,6 +100,12 @@ export function taskNotices(type: string, p: Payload, actorId: string | null): T
       for (const id of ids(p.coexecutorIds)) add(id, 'task.deadline_changed', preview);
       break;
     }
+    case 'task.deleted':
+      // Задачу удалили (#1545): ответственному и соисполнителям; актёр
+      // (постановщик) исключается общим правилом add, наблюдатели — нет.
+      add(str(p.assigneeId), 'task.deleted');
+      for (const id of ids(p.coexecutorIds)) add(id, 'task.deleted');
+      break;
     case 'task.overdue':
       add(str(p.assigneeId), 'action.deadline');
       add(str(p.creatorId), 'action.deadline');

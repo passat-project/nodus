@@ -48,6 +48,24 @@ describe('openSourceCard (#719)', () => {
     expect(takeMessengerThread(CONV)).toBeUndefined();
   });
 
+  describe('task.deleted (#1545)', () => {
+    it('удалённая задача без карточки: уведомление открывается в ридере, без 404-слайдера', () => {
+      expect(
+        sourceCardOf({
+          sourceId: TASK,
+          sourceType: 'task',
+          conversationId: null,
+          kind: 'task.deleted',
+        }),
+      ).toBeNull();
+      // Без kind (старые снимки тостов) — прежнее поведение: карточка задачи.
+      expect(sourceCardOf({ sourceId: TASK, sourceType: 'task', conversationId: null })).toEqual({
+        kind: 'task',
+        id: TASK,
+      });
+    });
+  });
+
   it('карточка задачи не трогает пристойки мессенджера', () => {
     const openCard = vi.fn();
     openSourceCard(openCard, { kind: 'task', id: TASK }, null);
