@@ -39,10 +39,13 @@ NODUS_OCR_CPU_LIMIT=12.0
 NODUS_OCR_MEM_LIMIT=8g
 ```
 
-3. Пересоздайте **только** `ocr` и `api` (очередь BullMQ в `nodus_redis` не затрагивается):
+3. Пересоздайте **только** `ocr` и `api` (очередь BullMQ в `nodus_redis` не затрагивается; `-p nodus --project-directory /srv/nodus` и версионированный путь `kit/v${VER}/` обязательны по ADR-0036):
 
 ```bash
-docker compose -f kit/docker-compose.yml -f kit/compose.prod.yaml --env-file .env up -d --no-deps ocr api
+VER=$(grep '^NODUS_VERSION=' /srv/nodus/.env | cut -d= -f2)
+docker compose -p nodus --project-directory /srv/nodus --env-file /srv/nodus/.env \
+  -f "kit/v${VER}/docker-compose.yml" -f "kit/v${VER}/compose.prod.yaml" \
+  up -d --no-deps ocr api
 ```
 
 ## Проверка результата
@@ -57,7 +60,7 @@ docker ps --filter "name=nodus_(ocr|api)" --format "table {{.Names}}\t{{.Status}
 
 ```bash
 docker exec nodus_ocr python3 -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:9008/health').read().decode())"
-docker logs --tail 30 nodus_ocr | grep "Запуск nodus_ocr"
+docker logs --tail 30 nodus_ocr 2>&1 | grep "Запуск nodus_ocr"
 ```
 
 3. Проверьте параллельную загрузку CPU/RAM и отсутствие OOM:
@@ -82,7 +85,10 @@ NODUS_OCR_MEM_LIMIT=4g
 2. Пересоздайте только `ocr` и `api`:
 
 ```bash
-docker compose -f kit/docker-compose.yml -f kit/compose.prod.yaml --env-file .env up -d --no-deps ocr api
+VER=$(grep '^NODUS_VERSION=' /srv/nodus/.env | cut -d= -f2)
+docker compose -p nodus --project-directory /srv/nodus --env-file /srv/nodus/.env \
+  -f "kit/v${VER}/docker-compose.yml" -f "kit/v${VER}/compose.prod.yaml" \
+  up -d --no-deps ocr api
 ```
 
 3. Проверьте, что `/health` вернул `"workers": 1`, а `docker stats --no-stream nodus_ocr` показывает лимит `4GiB`.
