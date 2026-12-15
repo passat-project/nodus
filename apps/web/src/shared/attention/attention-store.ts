@@ -75,6 +75,10 @@ let lastNotified: AttentionFlags;
  *  после `resetAttentionForTests()` автосинхронизация DOM отключена, если не
  *  передано явно `syncFromDom: true`. В продакшене всегда `false`. */
 let testResetActive = false;
+/** Потеря внимания (blur / сворачивание / трей) требует нового осмысленного
+ *  ввода после возврата фокуса, чтобы пассивный `focus` не читал сообщения,
+ *  пришедшие и подкрученные в фоне (#1516, #1569). */
+let needsInputAfterBlur = false;
 
 function initialSnapshot(): AttentionSnapshot {
   if (typeof document === 'undefined') {
@@ -123,6 +127,7 @@ export function attentionFlags(now: number = Date.now()): AttentionFlags {
     userActive:
       windowAttentive &&
       notSystemAway &&
+      !needsInputAfterBlur &&
       state.lastInputAt > 0 &&
       activeFor <= USER_ACTIVE_WINDOW_MS,
     presenceActive:
@@ -188,7 +193,7 @@ function scheduleExpiry(): void {
     state.visible && state.focused && state.shellVisible && state.shellFocused;
   const presenceVisible = state.systemActive === null && state.visible && state.shellVisible;
   let nextDelay: number | null = null;
-  if (windowAttentive && state.systemActive !== false) {
+  if (windowAttentive && !needsInputAfterBlur && state.systemActive !== false) {
     const remainingUser = state.lastInputAt + USER_ACTIVE_WINDOW_MS - now;
     if (remainingUser >= 0) {
       nextDelay = remainingUser + 1;
@@ -222,11 +227,28 @@ function refresh(): void {
 }
 
 function commit(patch: Partial<AttentionSnapshot>, activity = false): void {
+  const wasAttentive =
+    !state.systemLocked &&
+    state.visible &&
+    state.focused &&
+    state.shellVisible &&
+    state.shellFocused;
   state = {
     ...state,
     ...patch,
     ...(activity ? { lastInputAt: Date.now() } : {}),
   };
+  const nowAttentive =
+    !state.systemLocked &&
+    state.visible &&
+    state.focused &&
+    state.shellVisible &&
+    state.shellFocused;
+  if (activity) {
+    needsInputAfterBlur = false;
+  } else if (wasAttentive && !nowAttentive) {
+    needsInputAfterBlur = true;
+  }
   refresh();
 }
 
@@ -388,6 +410,7 @@ export function resetAttentionForTests(overrides: Partial<AttentionSnapshot> = {
   listeners.clear();
   shellHideListeners.clear();
   testResetActive = true;
+  needsInputAfterBlur = false;
   state = {
     visible: true,
     focused: true,
