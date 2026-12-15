@@ -92,6 +92,11 @@ export const viewsHandlers = [
     const parsed = applyCompanyFilterDefaultsBodySchema.safeParse(await request.json());
     if (!parsed.success) return badRequest(ErrorCode.VALIDATION_FAILED, 400);
     const body = parsed.data;
+    if (body.applyDefaultFilter && !body.defaultViewId && body.defaultBuiltinId) {
+      if (!isValidBuiltinFilterId(body.entity, body.defaultBuiltinId)) {
+        return badRequest(ErrorCode.LIST_FIELD_INVALID, 422);
+      }
+    }
     if (body.applyDefaultFilter && body.defaultViewId) {
       const v = viewStore.get(body.defaultViewId);
       if (!v || v.level !== 'company' || v.entity !== body.entity) {

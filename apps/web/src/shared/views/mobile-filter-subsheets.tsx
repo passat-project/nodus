@@ -15,6 +15,7 @@ import { NodeLabel } from '@nodus/ui/components/node-label';
 import { AdaptiveSheet } from '../ui/adaptive-sheet.js';
 import { operatorsForFieldType } from './advanced-filter-rule-row.js';
 import { AdvancedFilterRulesBuilder } from './advanced-filter-rules-builder.js';
+import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
 import type { FilterFieldDef } from './list-filters.js';
 import type { FilterWorkspaceState } from './use-filter-workspace.js';
 
@@ -152,6 +153,8 @@ export function MobileAdvancedFilterSheet<T>({
   onClose,
   workspace,
   defs,
+  initialTree,
+  excludeFieldIds,
   fieldKeyMap,
   reverseKeyMap,
   extSections,
@@ -162,6 +165,8 @@ export function MobileAdvancedFilterSheet<T>({
   onClose: () => void;
   workspace: FilterWorkspaceState;
   defs: readonly FilterFieldDef<T>[];
+  initialTree?: FilterGroup | null;
+  excludeFieldIds?: ReadonlySet<string>;
   fieldKeyMap?: Readonly<Record<string, string>>;
   reverseKeyMap?: Readonly<Record<string, string>>;
   extSections?: ReactNode;
@@ -169,18 +174,27 @@ export function MobileAdvancedFilterSheet<T>({
   onApplied: () => void;
 }) {
   const s = filtersStrings.advanced;
-  const [tree, setTree] = useState<FilterGroup>(
-    () => workspace.serverFilter.fullTree ?? { kind: 'group', logic: 'and', items: [] },
-  );
+  const effectiveExcludeFieldIds =
+    excludeFieldIds ??
+    (workspace as { excludeFromServerTree?: ReadonlySet<string> }).excludeFromServerTree;
+  const startTree = initialTree ??
+    workspace.serverFilter.fullTree ?? { kind: 'group', logic: 'and', items: [] };
+  const [tree, setTree] = useState<FilterGroup>(() => startTree);
   const [prevOpen, setPrevOpen] = useState(open);
   if (prevOpen !== open) {
     setPrevOpen(open);
     if (open) {
-      setTree(workspace.serverFilter.fullTree ?? { kind: 'group', logic: 'and', items: [] });
+      setTree(startTree);
     }
   }
 
-  const firstDef = defs.find((d) => !d.hidden && d.type !== 'toggle');
+  const firstDef = defs.find(
+    (d) =>
+      !d.hidden &&
+      d.type !== 'toggle' &&
+      d.id !== CLOSED_SLICE_FIELD_ID &&
+      !effectiveExcludeFieldIds?.has(d.id),
+  );
   /** Создаёт пустое правило для первого доступного поля сущности. */
   const makeBlankRule = (): FilterRule => {
     const uiId = firstDef?.id ?? 'title';
@@ -224,6 +238,7 @@ export function MobileAdvancedFilterSheet<T>({
         <AdvancedFilterRulesBuilder
           tree={tree}
           defs={defs}
+          excludeFieldIds={effectiveExcludeFieldIds}
           fieldKeyMap={fieldKeyMap}
           reverseKeyMap={reverseKeyMap}
           makeBlankRule={makeBlankRule}

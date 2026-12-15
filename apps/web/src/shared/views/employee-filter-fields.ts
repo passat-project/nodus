@@ -47,6 +47,10 @@ function managerOptions(items: readonly UserListItem[]): FilterOption[] {
     .map((user) => ({ value: user.id, label: user.displayName, avatarUrl: user.avatarUrl }));
 }
 
+/** Стабильный извлекатель кастомных полей сотрудника для мемоизации фильтров. */
+const employeeCustomFieldValuesOf = (u: UserListItem): CustomFieldValues =>
+  customFieldValuesOf(u as { customFields?: CustomFieldValues });
+
 /**
  * Реестр фильтруемых полей Сотрудников (#768, #1319):
  * ключи 1:1 совпадают с `userFilterSqlSpec` (`fullName`, `email`, `department`,
@@ -57,8 +61,9 @@ export function useEmployeeFilterDefs(): FilterFieldDef<UserListItem>[] {
   const departments = useDepartmentsList();
   const { data: positions } = usePositions('management');
   // Кастомные поля области «Сотрудники» (#814, #1319) — фильтрация идёт сервером через `filterTree`.
-  const customDefs = useCustomFieldFilterDefs<UserListItem>('employee', (u) =>
-    customFieldValuesOf(u as { customFields?: CustomFieldValues }),
+  const customDefs = useCustomFieldFilterDefs<UserListItem>(
+    'employee',
+    employeeCustomFieldValuesOf,
   );
 
   return useMemo(() => {

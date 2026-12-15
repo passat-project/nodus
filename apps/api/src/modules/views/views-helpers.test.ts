@@ -238,6 +238,12 @@ describe('saved-views-catalog.helper (#1319)', () => {
       }),
     ).toThrowError(DomainException);
     expect(() =>
+      validateSavedViewScope(makeRow({ scopeKind: 'project', projectId: PROJ_1 }), 'v1', 'task'),
+    ).toThrowError(DomainException);
+    expect(() =>
+      validateSavedViewScope(makeRow({ scopeKind: 'registry', registryId: REG_1 }), 'v1', 'task'),
+    ).toThrowError(DomainException);
+    expect(() =>
       validateSavedViewScope(makeRow({ scopeKind: 'project', projectId: PROJ_1 }), 'v1', 'task', {
         projectId: PROJ_1,
       }),

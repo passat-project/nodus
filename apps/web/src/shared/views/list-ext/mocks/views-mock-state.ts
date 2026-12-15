@@ -143,8 +143,12 @@ export function buildWorkspace(
       ? { kind: 'builtin', builtinId: comp.defaultBuiltinId }
       : null;
   const sysBuiltin = systemBuiltinDefaultForViewKey(viewKey);
+  // Синхронно с FilterDefaultsService: после первого применения админом (defaultsEpoch > 1)
+  // сброшенный дефолт (null) не откатывается к системному пресету.
   const fallbackPin: PinRef | null =
-    companyPin ?? (sysBuiltin ? { kind: 'builtin', builtinId: sysBuiltin } : null);
+    cDefEpoch > 1
+      ? companyPin
+      : (companyPin ?? (sysBuiltin ? { kind: 'builtin', builtinId: sysBuiltin } : null));
 
   let effectivePin: PinRef | null;
   if (!pref || pref.pinnedEpoch < cDefEpoch) {

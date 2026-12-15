@@ -17,6 +17,7 @@ import {
   writeCachedWorkspace,
 } from './filter-workspace-helpers.js';
 import type { FilterFieldDef } from './list-filters.js';
+import { buildWorkspaceScopeKey } from './list-filters-storage.js';
 import { useFilterWorkspaceQuery } from './list-ext/saved-views-api.js';
 import { useFilterWorkspaceMutations } from './use-filter-workspace-mutations.js';
 import { useFilterWorkspaceState } from './use-filter-workspace-state.js';
@@ -26,6 +27,10 @@ import type { FilterPreset } from './use-list-toolbar.js';
 export interface FilterColumnsBridge {
   snapshotColumns: () => string[];
   applyColumns: (fieldIds: readonly string[]) => void;
+  /** Снимок всех видимых локальных колонок (`f.id`, включая клиентские) для безопасного отката. */
+  snapshotLocalColumns?: () => string[];
+  /** Восстанавливает видимые колонки по их локальным идентификаторам `f.id`. */
+  restoreLocalColumns?: (fieldIds: readonly string[]) => void;
 }
 
 /** Колбэки синхронизации Группировки / Итогов / Сортировки при применении фильтра. */
@@ -76,7 +81,11 @@ export function useFilterWorkspace<T>({
   advancedEnabled?: boolean;
 }) {
   const userId = getCurrentUserId();
-  const cachedInitial = useMemo(() => readCachedWorkspace(userId, viewKey), [userId, viewKey]);
+  const scopeKey = useMemo(
+    () => buildWorkspaceScopeKey(viewKey, projectId, registryId),
+    [projectId, registryId, viewKey],
+  );
+  const cachedInitial = useMemo(() => readCachedWorkspace(userId, scopeKey), [scopeKey, userId]);
 
   const workspaceQuery = useFilterWorkspaceQuery({
     viewKey,
@@ -92,12 +101,17 @@ export function useFilterWorkspace<T>({
   const canManageCompanyDefaults = workspace?.canManageCompanyDefaults ?? false;
 
   useEffect(() => {
-    if (workspace) writeCachedWorkspace(userId, viewKey, workspace);
-  }, [userId, viewKey, workspace]);
+    // Не кэшируем placeholder-данные от предыдущего scopeKey, пока грузится новый.
+    if (workspace && !workspaceQuery.isPlaceholderData) {
+      writeCachedWorkspace(userId, scopeKey, workspace);
+    }
+  }, [scopeKey, userId, workspace, workspaceQuery.isPlaceholderData]);
 
   const state = useFilterWorkspaceState({
     viewKey,
+    scopeKey,
     workspace,
+    isPlaceholderData: workspaceQuery.isPlaceholderData,
     cachedInitial,
     builtinPresets,
     reverseKeyMap,
@@ -114,11 +128,13 @@ export function useFilterWorkspace<T>({
         defs,
         excludeFromServerTree,
         fieldKeyMap,
+        includeTogglesInSave: entity === 'meeting',
       }),
     [
       state.activeViewId,
       state.advancedTree,
       defs,
+      entity,
       excludeFromServerTree,
       fieldKeyMap,
       state.filters,
@@ -179,7 +195,11 @@ export function useFilterWorkspace<T>({
       );
     },
     viewKey,
+    scopeKey,
     entity,
+    projectId,
+    registryId,
+    excludeFromServerTree,
     views,
     effectivePin,
     activeViewId: state.activeViewId,
@@ -200,9 +220,26 @@ export function useFilterWorkspace<T>({
     deleteFilter: mutations.deleteFilter,
     applyDefaultsForAll: mutations.applyDefaultsForAll,
     canManageCompanyDefaults,
+    canCreateCompanyFilter: canManageCompanyDefaults && !projectId && !registryId,
+    getExtSnapshot: extBridge?.getExtSnapshot,
+    snapshotColumns: columnsBridge?.snapshotColumns,
     advancedEnabled,
+    isPlaceholderData: workspaceQuery.isPlaceholderData,
     isLoadingWorkspace: workspaceQuery.isPending && !workspace,
   };
 }
 
-export type FilterWorkspaceState = ReturnType<typeof useFilterWorkspace>;
+type FilterWorkspaceResult = ReturnType<typeof useFilterWorkspace>;
+type FilterWorkspaceOptionalKeys =
+  | 'scopeKey'
+  | 'projectId'
+  | 'registryId'
+  | 'excludeFromServerTree'
+  | 'canCreateCompanyFilter'
+  | 'getExtSnapshot'
+  | 'snapshotColumns'
+  | 'isPlaceholderData';
+
+/** Тип рабочего пространства фильтров; новые поля опциональны в интерфейсе для обратной совместимости тестовых моков. */
+export type FilterWorkspaceState = Omit<FilterWorkspaceResult, FilterWorkspaceOptionalKeys> &
+  Partial<Pick<FilterWorkspaceResult, FilterWorkspaceOptionalKeys>>;

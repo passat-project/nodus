@@ -134,6 +134,15 @@ function customFieldRuleSql(
     return rule.op === 'contains' ? hit : Prisma.sql`(NOT ${filled} OR NOT ${hit})`;
   }
 
+  /** Собирает условие совпадения скалярного JSONB-поля со списком `ids` без взрыва числа OR-веток (perf). */
+  const scalarIdsHitSql = (ids: readonly string[]): Prisma.Sql =>
+    ids.length > 16
+      ? Prisma.sql`(${filled} AND (${cfCol} ->> ${def.id}) = ANY(${ids}::text[]))`
+      : Prisma.sql`(${Prisma.join(
+          ids.map((id) => Prisma.sql`${cfCol} @> ${JSON.stringify({ [def.id]: id })}::jsonb`),
+          ' OR ',
+        )})`;
+
   if (rule.op === 'in' || rule.op === 'not_in') {
     const ids =
       isActorField || isDeptField
@@ -144,10 +153,7 @@ function customFieldRuleSql(
     if (ids.length === 0) return rule.op === 'in' ? SQL_FALSE : SQL_TRUE;
     const hit = isMulti
       ? Prisma.sql`(${filled} AND jsonb_typeof(${v}) = 'array' AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(${v}) AS elem WHERE elem = ANY(${ids}::text[])))`
-      : Prisma.sql`(${Prisma.join(
-          ids.map((id) => Prisma.sql`${cfCol} @> ${JSON.stringify({ [def.id]: id })}::jsonb`),
-          ' OR ',
-        )})`;
+      : scalarIdsHitSql(ids);
     return rule.op === 'in' ? hit : Prisma.sql`(NOT (${filled} AND ${hit}))`;
   }
 
@@ -157,10 +163,7 @@ function customFieldRuleSql(
       if (ids.length === 0) return rule.op === 'eq' ? SQL_FALSE : SQL_TRUE;
       const hit = isMulti
         ? Prisma.sql`(${filled} AND jsonb_typeof(${v}) = 'array' AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(${v}) AS elem WHERE elem = ANY(${ids}::text[])))`
-        : Prisma.sql`(${Prisma.join(
-            ids.map((id) => Prisma.sql`${cfCol} @> ${JSON.stringify({ [def.id]: id })}::jsonb`),
-            ' OR ',
-          )})`;
+        : scalarIdsHitSql(ids);
       return rule.op === 'eq' ? hit : Prisma.sql`(NOT (${filled} AND ${hit}))`;
     }
     if (isDatetime && typeof rule.value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rule.value)) {

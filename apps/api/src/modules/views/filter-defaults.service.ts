@@ -63,8 +63,12 @@ export class FilterDefaultsService {
         : null;
 
     const systemBuiltin = systemBuiltinDefaultForViewKey(query.viewKey);
+    // Если админ уже применил корпоративный дефолт (`defaultsEpoch > 1`), включая явный сброс в `null`,
+    // не откатываемся обратно к системному `recent_14d`.
     const fallbackPin: PinRef | null =
-      companyPin ?? (systemBuiltin ? { kind: 'builtin', builtinId: systemBuiltin } : null);
+      companyDefaultsEpoch > 1
+        ? companyPin
+        : (companyPin ?? (systemBuiltin ? { kind: 'builtin', builtinId: systemBuiltin } : null));
 
     let effectivePin: PinRef | null;
     if (!userPref || userPref.pinnedEpoch < companyDefaultsEpoch) {
@@ -135,20 +139,34 @@ export class FilterDefaultsService {
       }
     }
 
-    const company = await this.defaultsRepo.findCompanyDefault(viewKey);
-    const companyDefaultsEpoch = company?.defaultsEpoch ?? 1;
-    const companyFieldsEpoch = company?.fieldsEpoch ?? 1;
+    try {
+      await this.txRunner.run(async (tx) => {
+        if (body.pinned?.kind === 'view' && typeof this.viewsRepo.lockById === 'function') {
+          const locked = await this.viewsRepo.lockById(body.pinned.viewId, tx, 'share');
+          if (!locked) throw DomainException.notFound('Saved view not found');
+        }
+        const company = await this.defaultsRepo.findCompanyDefault(viewKey, tx);
+        const companyDefaultsEpoch = company?.defaultsEpoch ?? 1;
+        const companyFieldsEpoch = company?.fieldsEpoch ?? 1;
 
-    await this.defaultsRepo.upsertUserPref({
-      userId: user.id,
-      viewKey,
-      hasPinned: body.pinned !== undefined,
-      pinned: body.pinned ?? null,
-      pinnedEpoch: companyDefaultsEpoch,
-      hasVisibleFields: body.visibleFields !== undefined,
-      visibleFields: body.visibleFields ?? null,
-      fieldsEpoch: companyFieldsEpoch,
-    });
+        await this.defaultsRepo.upsertUserPref(
+          {
+            userId: user.id,
+            viewKey,
+            hasPinned: body.pinned !== undefined,
+            pinned: body.pinned ?? null,
+            pinnedEpoch: companyDefaultsEpoch,
+            hasVisibleFields: body.visibleFields !== undefined,
+            visibleFields: body.visibleFields ?? null,
+            fieldsEpoch: companyFieldsEpoch,
+          },
+          tx,
+        );
+      });
+    } catch (err) {
+      if (isForeignKeyError(err)) throw DomainException.notFound('Saved view not found');
+      throw err;
+    }
 
     return this.workspace(user, {
       viewKey,
@@ -167,51 +185,65 @@ export class FilterDefaultsService {
       throw DomainException.forbidden('Only system administrator can apply defaults for all');
     }
 
-    if (body.applyDefaultFilter) {
-      if (body.defaultViewId) {
-        const view = await this.viewsRepo.findById(body.defaultViewId);
-        if (!view || view.level !== 'company' || view.entity !== body.entity) {
-          throw new DomainException(
-            ErrorCode.LIST_FIELD_INVALID,
-            'Default view for all must be a company-level filter of the same entity',
-            { viewId: body.defaultViewId, entity: body.entity },
-            422,
-          );
-        }
-      } else if (body.defaultBuiltinId) {
-        if (!isValidBuiltinFilterId(body.entity, body.defaultBuiltinId)) {
-          throw new DomainException(
-            ErrorCode.LIST_FIELD_INVALID,
-            'Unknown builtin filter id',
-            { entity: body.entity, builtinId: body.defaultBuiltinId },
-            422,
-          );
-        }
+    if (body.applyDefaultFilter && !body.defaultViewId && body.defaultBuiltinId) {
+      if (!isValidBuiltinFilterId(body.entity, body.defaultBuiltinId)) {
+        throw new DomainException(
+          ErrorCode.LIST_FIELD_INVALID,
+          'Unknown builtin filter id',
+          { entity: body.entity, builtinId: body.defaultBuiltinId },
+          422,
+        );
       }
     }
 
-    await this.txRunner.run(async (tx) => {
-      await this.defaultsRepo.applyCompanyDefaults(
-        {
-          viewKey: body.viewKey,
-          applyDefaultFilter: body.applyDefaultFilter,
-          defaultViewId: body.defaultViewId ?? null,
-          defaultBuiltinId: body.defaultBuiltinId ?? null,
-          applyVisibleFields: body.applyVisibleFields,
-          visibleFields: body.visibleFields ?? null,
-          updatedBy: user.id,
-        },
-        tx,
-      );
-      if (this.events) {
-        await this.events.emit(
+    try {
+      await this.txRunner.run(async (tx) => {
+        if (body.applyDefaultFilter && body.defaultViewId) {
+          const view =
+            typeof this.viewsRepo.lockById === 'function'
+              ? await this.viewsRepo.lockById(body.defaultViewId, tx, 'share')
+              : await this.viewsRepo.findById(body.defaultViewId, tx);
+          if (!view || view.level !== 'company' || view.entity !== body.entity) {
+            throw new DomainException(
+              ErrorCode.LIST_FIELD_INVALID,
+              'Default view for all must be a company-level filter of the same entity',
+              { viewId: body.defaultViewId, entity: body.entity },
+              422,
+            );
+          }
+        }
+        await this.defaultsRepo.applyCompanyDefaults(
+          {
+            viewKey: body.viewKey,
+            applyDefaultFilter: body.applyDefaultFilter,
+            defaultViewId: body.defaultViewId ?? null,
+            defaultBuiltinId: body.defaultBuiltinId ?? null,
+            applyVisibleFields: body.applyVisibleFields,
+            visibleFields: body.visibleFields ?? null,
+            updatedBy: user.id,
+          },
           tx,
-          VIEWS_EVENTS.COMPANY_FILTERS_CHANGED,
-          { viewKey: body.viewKey, entity: body.entity, kind: 'defaults' },
-          { actorId: user.id },
+        );
+        if (this.events) {
+          await this.events.emit(
+            tx,
+            VIEWS_EVENTS.COMPANY_FILTERS_CHANGED,
+            { viewKey: body.viewKey, entity: body.entity, kind: 'defaults' },
+            { actorId: user.id },
+          );
+        }
+      });
+    } catch (err) {
+      if (isForeignKeyError(err)) {
+        throw new DomainException(
+          ErrorCode.LIST_FIELD_INVALID,
+          'Default view for all must be a company-level filter of the same entity',
+          { viewId: body.defaultViewId, entity: body.entity },
+          422,
         );
       }
-    });
+      throw err;
+    }
 
     return this.workspace(user, {
       viewKey: body.viewKey,
@@ -225,4 +257,14 @@ export class FilterDefaultsService {
     const roleList = await this.roles.effectiveRoles(userId);
     return roleList.some((r) => r.code === SystemRole.ADMIN);
   }
+}
+
+/** Распознаёт ошибку нарушения FK Prisma (`P2003`) при параллельном удалении `saved_views`. */
+function isForeignKeyError(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'code' in err &&
+    (err as { code?: unknown }).code === 'P2003'
+  );
 }

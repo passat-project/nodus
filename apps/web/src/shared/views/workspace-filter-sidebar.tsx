@@ -40,8 +40,12 @@ export function WorkspaceFilterSidebar({
   const [busy, setBusy] = useState(false);
 
   const p = filtersStrings.panel;
+  const canCreateCompany =
+    'canCreateCompanyFilter' in workspace && typeof workspace.canCreateCompanyFilter === 'boolean'
+      ? workspace.canCreateCompanyFilter
+      : workspace.canManageCompanyDefaults;
   const companyViews = useMemo(
-    () => workspace.views.filter((v) => v.level === 'company'),
+    () => workspace.views.filter((v) => v.level === 'company' || v.level === 'project'),
     [workspace.views],
   );
   const personalViews = useMemo(
@@ -67,7 +71,7 @@ export function WorkspaceFilterSidebar({
       await workspace.saveFilter({
         name: trimmed,
         includeColumns,
-        forAll: workspace.canManageCompanyDefaults && forAll,
+        forAll: canCreateCompany && forAll,
       });
       setName('');
       setIncludeColumns(false);
@@ -193,7 +197,7 @@ export function WorkspaceFilterSidebar({
               />
               <span className="leading-4">{p.includeColumnsLabel}</span>
             </label>
-            {workspace.canManageCompanyDefaults ? (
+            {canCreateCompany ? (
               <label className="flex cursor-pointer items-center gap-1.5 text-xs text-foreground">
                 <Checkbox checked={forAll} onCheckedChange={(v) => setForAll(v === true)} />
                 <span>{p.forAllEmployeesLabel}</span>

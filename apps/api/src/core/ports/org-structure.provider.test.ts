@@ -6,7 +6,7 @@ import { OrgStructureProvider } from './org-structure.provider.js';
 /** Фабрика мока PrismaService и инстанса OrgStructureProvider для тестов портов оргструктуры. */
 function make() {
   const prisma = {
-    user: { findUnique: vi.fn() },
+    user: { findUnique: vi.fn(), findMany: vi.fn() },
     department: { findMany: vi.fn() },
     $queryRaw: vi.fn(),
   };
@@ -97,5 +97,30 @@ describe('OrgStructureProvider.departmentAncestorIds', () => {
     expect(ids).toEqual(['00000000-0000-4000-8000-000000000003']);
     expect(prismaQuery).not.toHaveBeenCalled();
     expect(txQuery).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('OrgStructureProvider.departmentsOf (#1319)', () => {
+  it('возвращает активные управленческие подразделения пачки сотрудников одним запросом', async () => {
+    const { provider, prisma } = make();
+    await expect(provider.departmentsOf([])).resolves.toEqual(new Map());
+    expect(prisma.user.findMany).not.toHaveBeenCalled();
+
+    prisma.user.findMany.mockResolvedValue([
+      { id: 'u-1', department: { id: 'd-1', kind: 'management', isActive: true } },
+      { id: 'u-2', department: { id: 'd-2', kind: 'legal', isActive: true } },
+      { id: 'u-3', department: { id: 'd-3', kind: 'management', isActive: false } },
+      { id: 'u-4', department: null },
+    ] as never);
+
+    await expect(provider.departmentsOf(['u-1', 'u-2', 'u-3', 'u-4', 'u-1'])).resolves.toEqual(
+      new Map([
+        ['u-1', 'd-1'],
+        ['u-2', null],
+        ['u-3', null],
+        ['u-4', null],
+      ]),
+    );
+    expect(prisma.user.findMany).toHaveBeenCalledTimes(1);
   });
 });

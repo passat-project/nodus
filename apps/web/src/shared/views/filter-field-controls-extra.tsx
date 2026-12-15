@@ -1,11 +1,12 @@
-import { filtersStrings, type ActorToken } from '@nodus/contracts';
+import { useState, type ReactNode } from 'react';
+import { filtersStrings, type ActorToken, type FilterOp } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
-import type { ReactNode } from 'react';
 
 import { SubjectPicker } from '../ui/subject-picker/subject-picker-popover.js';
 import { EntityRefFilterPicker } from './entity-ref-filter-picker.js';
 import { CompactOpSelect } from './filter-field-operators.js';
 import {
+  isActiveFilter,
   isFilterConditionValue,
   type FilterConditionValue,
   type FilterFieldDef,
@@ -35,26 +36,41 @@ export function FilterPersonControl<T>({
   onChange: (v: FilterValue) => void;
   hideBtn: ReactNode;
 }) {
+  const [draftOp, setDraftOp] = useState<FilterOp | null>(null);
   const cond = toActorCondition(value);
-  const op =
-    cond.op === 'not_in' || cond.op === 'empty' || cond.op === 'not_empty' ? cond.op : 'in';
+  const hasActive = isActiveFilter(value);
+  const op: FilterOp = def.simpleOnly
+    ? 'in'
+    : hasActive
+      ? cond.op === 'not_in' || cond.op === 'empty' || cond.op === 'not_empty'
+        ? cond.op
+        : 'in'
+      : draftOp === 'in' || draftOp === 'not_in'
+        ? draftOp
+        : 'in';
   const tokens = Array.isArray(cond.value) ? (cond.value as readonly ActorToken[]) : [];
   return (
     <div className="group/row flex items-center gap-1.5">
       <span className="w-[6.25rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
-      <CompactOpSelect
-        value={op}
-        options={['in', 'not_in', 'empty', 'not_empty']}
-        onChange={(nextOp) => {
-          if (nextOp === 'empty' || nextOp === 'not_empty') onChange({ __cond: true, op: nextOp });
-          else
-            onChange(
-              tokens.length > 0
-                ? { __cond: true, op: nextOp, value: tokens, labels: cond.labels }
-                : undefined,
-            );
-        }}
-      />
+      {!def.simpleOnly ? (
+        <CompactOpSelect
+          value={op}
+          options={['in', 'not_in', 'empty', 'not_empty']}
+          onChange={(nextOp) => {
+            if (nextOp === 'empty' || nextOp === 'not_empty') {
+              setDraftOp(null);
+              onChange({ __cond: true, op: nextOp });
+            } else {
+              setDraftOp(nextOp);
+              onChange(
+                tokens.length > 0
+                  ? { __cond: true, op: nextOp, value: tokens, labels: cond.labels }
+                  : undefined,
+              );
+            }
+          }}
+        />
+      ) : null}
       {op === 'empty' || op === 'not_empty' ? (
         <span className="min-w-0 flex-1 text-sm text-muted-foreground">
           {filtersStrings.operators[op]}
@@ -89,9 +105,18 @@ export function FilterEntityRefControl<T>({
   onChange: (v: FilterValue) => void;
   hideBtn: ReactNode;
 }) {
+  const [draftOp, setDraftOp] = useState<FilterOp | null>(null);
   const cond = isFilterConditionValue(value) ? value : null;
-  const op =
-    cond?.op === 'not_in' || cond?.op === 'empty' || cond?.op === 'not_empty' ? cond.op : 'in';
+  const hasActive = isActiveFilter(value);
+  const op: FilterOp = def.simpleOnly
+    ? 'in'
+    : hasActive
+      ? cond?.op === 'not_in' || cond?.op === 'empty' || cond?.op === 'not_empty'
+        ? cond.op
+        : 'in'
+      : draftOp === 'in' || draftOp === 'not_in'
+        ? draftOp
+        : 'in';
   const ids = Array.isArray(cond?.value)
     ? (cond.value as readonly string[])
     : typeof value === 'string'
@@ -100,19 +125,25 @@ export function FilterEntityRefControl<T>({
   return (
     <div className="group/row flex items-center gap-1.5">
       <span className="w-[6.25rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
-      <CompactOpSelect
-        value={op}
-        options={['in', 'not_in', 'empty', 'not_empty']}
-        onChange={(nextOp) => {
-          if (nextOp === 'empty' || nextOp === 'not_empty') onChange({ __cond: true, op: nextOp });
-          else
-            onChange(
-              ids.length > 0
-                ? { __cond: true, op: nextOp, value: ids, labels: cond?.labels }
-                : undefined,
-            );
-        }}
-      />
+      {!def.simpleOnly ? (
+        <CompactOpSelect
+          value={op}
+          options={['in', 'not_in', 'empty', 'not_empty']}
+          onChange={(nextOp) => {
+            if (nextOp === 'empty' || nextOp === 'not_empty') {
+              setDraftOp(null);
+              onChange({ __cond: true, op: nextOp });
+            } else {
+              setDraftOp(nextOp);
+              onChange(
+                ids.length > 0
+                  ? { __cond: true, op: nextOp, value: ids, labels: cond?.labels }
+                  : undefined,
+              );
+            }
+          }}
+        />
+      ) : null}
       {op === 'empty' || op === 'not_empty' ? (
         <span className="min-w-0 flex-1 text-sm text-muted-foreground">
           {filtersStrings.operators[op]}
@@ -149,11 +180,18 @@ export function FilterNumberRangeEnhancedControl<T>({
   onChange: (v: FilterValue) => void;
   hideBtn: ReactNode;
 }) {
+  const [draftOp, setDraftOp] = useState<FilterOp | null>(null);
   const cond = isFilterConditionValue(value) ? value : null;
-  const op =
-    cond && ['eq', 'gt', 'lt', 'empty', 'not_empty', 'between'].includes(cond.op)
-      ? cond.op
-      : 'between';
+  const hasActive = isActiveFilter(value);
+  const op: FilterOp = def.simpleOnly
+    ? 'between'
+    : hasActive
+      ? cond && ['eq', 'gt', 'lt', 'empty', 'not_empty', 'between'].includes(cond.op)
+        ? cond.op
+        : 'between'
+      : draftOp && ['between', 'eq', 'gt', 'lt'].includes(draftOp)
+        ? draftOp
+        : 'between';
   const rangeVal: NumberRangeValue =
     cond && cond.op === 'between' && typeof cond.value === 'object' && cond.value !== null
       ? (cond.value as NumberRangeValue)
@@ -164,15 +202,24 @@ export function FilterNumberRangeEnhancedControl<T>({
   return (
     <div className="group/row flex items-center gap-1.5">
       <span className="w-[6.25rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
-      <CompactOpSelect
-        value={op}
-        options={['between', 'eq', 'gt', 'lt', 'empty', 'not_empty']}
-        onChange={(nextOp) => {
-          if (nextOp === 'empty' || nextOp === 'not_empty') onChange({ __cond: true, op: nextOp });
-          else if (nextOp === 'between') onChange(undefined);
-          else onChange({ __cond: true, op: nextOp, value: numVal ? Number(numVal) : undefined });
-        }}
-      />
+      {!def.simpleOnly ? (
+        <CompactOpSelect
+          value={op}
+          options={['between', 'eq', 'gt', 'lt', 'empty', 'not_empty']}
+          onChange={(nextOp) => {
+            if (nextOp === 'empty' || nextOp === 'not_empty') {
+              setDraftOp(null);
+              onChange({ __cond: true, op: nextOp });
+            } else if (nextOp === 'between') {
+              setDraftOp('between');
+              onChange(undefined);
+            } else {
+              setDraftOp(nextOp);
+              onChange({ __cond: true, op: nextOp, value: numVal ? Number(numVal) : undefined });
+            }
+          }}
+        />
+      ) : null}
       {op === 'empty' || op === 'not_empty' ? (
         <span className="min-w-0 flex-1 text-sm text-muted-foreground">
           {filtersStrings.operators[op]}

@@ -106,6 +106,8 @@ export function filterStateToFilterTree<T>(
     excludeFieldIds?: ReadonlySet<string>;
     /** Переименование ключа UI → ключ `FilterSqlSpec` (например, `assigneeId` → `assignee`). */
     fieldKeyMap?: Readonly<Record<string, string>>;
+    /** Включать ли поля `type: 'toggle'` (для сохранения вида `SavedView` в Календаре). */
+    includeToggles?: boolean;
   } = {},
 ): FilterGroup | null {
   const defsById = new Map(defs.map((d) => [d.id, d]));
@@ -125,7 +127,13 @@ export function filterStateToFilterTree<T>(
     }
 
     const def = defsById.get(rawId);
-    if (def?.type === 'toggle') continue; // Слои календаря передаются своими query-параметрами.
+    if (def?.type === 'toggle') {
+      if (options.includeToggles && typeof val === 'string') {
+        const field = options.fieldKeyMap?.[rawId] ?? rawId;
+        items.push({ kind: 'rule', field, op: 'eq', value: val });
+      }
+      continue; // В обычном HTTP-запросе слои календаря передаются своими query-параметрами.
+    }
     const field = options.fieldKeyMap?.[rawId] ?? rawId;
 
     const rule = fieldValueToRule(field, val, def?.type, def?.booleanValue);

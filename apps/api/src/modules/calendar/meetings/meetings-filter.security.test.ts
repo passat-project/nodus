@@ -247,4 +247,34 @@ describe('MeetingsQueryService filterTree/viewId (Контур Б, zero-oracle I
     ]);
     expect(page2.nextCursor).toBeNull();
   });
+
+  it('отклоняет невалидное поле кодом 422 даже при пустом окне и пропускает слои календаря', async () => {
+    const empty = createMeetingTestService([]);
+    const me = makeMeetingTestUser(ME_ID);
+    await expect(
+      empty.svc.list(me, {
+        from: FROM,
+        to: TO,
+        view: 'week',
+        filterTree: treeAnd([rule('unknownField', 'eq', 'x')]),
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.LIST_FIELD_INVALID, httpStatus: 422 });
+
+    const ev = makeEventRow('00000000-0000-4000-8000-000000002099');
+    const viewWithLayers = treeAnd([
+      rule('mine', 'eq', false),
+      rule('company', 'eq', true),
+      rule('deadlines', 'eq', false),
+      rule('birthdays', 'eq', false),
+    ]);
+    const withLayers = createMeetingTestService([ev], viewWithLayers);
+    const res = await withLayers.svc.list(me, {
+      from: FROM,
+      to: TO,
+      view: 'week',
+      viewId: VIEW_ID,
+    });
+    expect(res.items).toHaveLength(1);
+    expect(res.items[0]).toMatchObject({ id: ev.id });
+  });
 });

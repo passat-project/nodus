@@ -11,9 +11,18 @@ export function listFiltersStorageKey(userId: string | null, viewKey: string): s
   return `${LEGACY_V1_PREFIX}:${userId ?? 'anonymous'}:${viewKey}`;
 }
 
+/** Собирает составной ключ области видимости (поверхность, проект, реестр) для localStorage. */
+export function buildWorkspaceScopeKey(
+  viewKey: string,
+  projectId?: string,
+  registryId?: string,
+): string {
+  return [viewKey, projectId, registryId].filter(Boolean).join('|');
+}
+
 /** Ключ read-through кэша `GET /views/workspace` для мгновенного кадра. */
-export function filterWorkspaceStorageKey(userId: string | null, viewKey: string): string {
-  return `${WORKSPACE_V2_PREFIX}:${userId ?? 'anonymous'}:${viewKey}`;
+export function filterWorkspaceStorageKey(userId: string | null, scopeKey: string): string {
+  return `${WORKSPACE_V2_PREFIX}:${userId ?? 'anonymous'}:${scopeKey}`;
 }
 
 /** Ключ LRU-списка недавних субъектов `SubjectPicker` (≤ 8 записей). */

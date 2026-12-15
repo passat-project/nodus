@@ -14,14 +14,15 @@
 
 - `saved-views.repository.ts` / `saved-views.service.ts` — таблица `saved_views`, четыре уровня
   (`personal` / `project` / `type_default` / `company`) и четыре рамки (`journal` / `project` /
-  `type_default` / `registry`). Уровень `company` создаётся/меняется/удаляется только с правом
-  `user.manage` (или ролью администратора) и виден всем сотрудникам портала.
-  Поля `view_key`, `filter_tree` (JSONB), `include_columns` (Boolean) добавлены expand-only миграцией
-  `20261231100000_universal_filters_core`.
-- `filter-defaults.service.ts` — таблицы `user_filter_prefs` (личные видимые поля `visible_fields`
-  и закрепление скрепкой `pinned_view_id`/`pinned_builtin_id` + `defaults_epoch_seen`) и
-  `company_filter_defaults` (дефолты компании по `view_key`, команда «Применить для всех»,
-  инкремент `defaults_epoch`, публикация WS-события `views.company_filters_changed` через outbox).
+  `type_default` / `registry`). Уровень `company` создаётся/меняется/удаляется строго с ролью
+  `SystemRole.ADMIN` (проверка через `ROLE_MEMBERSHIP_READER.effectiveRoles`) и виден всем
+  сотрудникам портала. Колонка `view_key` добавлена миграцией `20261231100000_universal_filters_core`,
+  а `filterTree` и `includeColumns` хранятся внутри JSONB-колонки `config_json`.
+- `filter-defaults.service.ts` — таблицы `user_filter_prefs` (личные видимые поля `visible_fields_json`,
+  закрепление скрепкой `pinned_view_id`/`pinned_builtin_id` и эпохи `pinned_epoch`/`fields_epoch`)
+  и `company_filter_defaults` (дефолты компании по `view_key`, команда «Применить для всех»,
+  инкремент `defaults_epoch`/`fields_epoch`, публикация outbox-события `views.company_filters_changed`).
+  Внутримодульные FK на `saved_views(id)` настроены с `ON DELETE SET NULL`.
 - `views-ports.module.ts` — экспортирует порты `SAVED_VIEW_READER`, `FILTER_ACTOR_RESOLVER`
   (`core/ports/filter-actor-resolver.provider.ts` — батчевый резолв `ActorToken`: `me`, `user`,
   `department` с подотделами, `department_head`, `role`) и `ROLE_MEMBERSHIP_READER` без циклов DI.
@@ -34,22 +35,23 @@
 ## Контракты
 
 - `GET /views/workspace?viewKey=&entity=[&projectId=&registryId=]` — единый снимок рабочего
-  пространства фильтров (`views`, `userPrefs`, `companyDefaultsMeta`, `effectivePin`,
-  `effectiveVisibleFields`, `canManageCompanyDefaults`).
+  пространства фильтров (`viewKey`, `entity`, `views`, `effectivePin`, `effectiveVisibleFields`,
+  `companyDefaultsMeta`, `canManageCompanyDefaults`).
 - `PUT /views/prefs/:viewKey` — обновление личных `visibleFields` и/или `pinned` (скрепка).
-- `PUT /views/company-defaults/:viewKey` — команда администратора «Применить для всех»
-  (`applyDefaultFilter`, `applyVisibleFields`), инкремент `defaultsEpoch` и outbox-событие
-  `views.company_filters_changed`.
+- `POST /views/company-defaults/apply` — команда администратора «Применить для всех»
+  (`viewKey`, `entity`, `applyDefaultFilter`, `defaultViewId`/`defaultBuiltinId`,
+  `applyVisibleFields`, `visibleFields`), инкремент эпох и outbox-событие `views.company_filters_changed`.
 - `GET /views` / `GET /views/:id` / `POST /views` / `PATCH /views/:id` / `DELETE /views/:id` —
   CRUD сохранённых фильтров/видов с fail-closed проверкой видимости (404 без оракула).
 - `POST /views/export` / `GET /views/export/:id` — синхронный и фоновый экспорт CSV.
 
 ## Правила
 
-- Outbox-событие `views.company_filters_changed` (I13) рассылается всем подключённым клиентам
-  через `apps/gateway` (без чувствительных данных — только `viewKey`, `entity`, `defaultsEpoch`),
-  чтобы фронт обновил кэш `GET /views/workspace` без перезагрузки страницы.
-- Мутации пишутся в аудит (`saved_view.create/update/delete/export`, `filter_defaults.apply_for_all`).
+- Outbox-событие `views.company_filters_changed` (I9, payload `{ viewKey, entity, kind: 'filter' | 'defaults' }`)
+  рассылается подключённым клиентам через `apps/gateway` без приватных данных, чтобы фронт
+  таргетированно обновил кэш `GET /views/workspace` без перезагрузки страницы.
+- Мутации пишутся в аудит (`saved_view.create/update/delete/export`, `views.prefs.update`,
+  `views.company_defaults.apply`).
 - Все запросы списков валидируют `filterTree` (глубина ≤ 2, правил ≤ 20, UTF-8 ≤ 4 096 байт)
   и проверяют `FILTER_ACTOR_RESOLVER` с приведением `me` к текущему пользователю.
 - CSV: UTF-8 с BOM, разделитель `;`, CRLF, кавычки RFC 4180 (`core/lists/list-csv.ts`).

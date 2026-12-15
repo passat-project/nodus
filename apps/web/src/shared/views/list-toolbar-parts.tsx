@@ -22,6 +22,7 @@ export function ListToolbarMobileBranch<T>({
   builtinPresets,
   ext,
   workspace,
+  excludeFieldIds,
   fieldKeyMap,
   reverseKeyMap,
   advancedExtSections,
@@ -51,6 +52,7 @@ export function ListToolbarMobileBranch<T>({
   builtinPresets: FilterPreset[];
   ext?: FilterPanelExt;
   workspace?: FilterWorkspaceState;
+  excludeFieldIds?: ReadonlySet<string>;
   fieldKeyMap?: Readonly<Record<string, string>>;
   reverseKeyMap?: Readonly<Record<string, string>>;
   advancedExtSections?: ReactNode;
@@ -76,15 +78,16 @@ export function ListToolbarMobileBranch<T>({
     applyVisibleFields: boolean;
   }) => void;
 }) {
-  const mobileApplyDialog = workspace ? (
-    <ApplyDefaultsForAllDialog
-      open={applyForAllOpen}
-      onOpenChange={setApplyForAllOpen}
-      includeColumnsActive={includeColumnsActive}
-      busy={applyForAllBusy}
-      onConfirm={onConfirmApplyForAll}
-    />
-  ) : null;
+  const mobileApplyDialog =
+    workspace && applyForAllOpen ? (
+      <ApplyDefaultsForAllDialog
+        open={applyForAllOpen}
+        onOpenChange={setApplyForAllOpen}
+        includeColumnsActive={includeColumnsActive}
+        busy={applyForAllBusy}
+        onConfirm={onConfirmApplyForAll}
+      />
+    ) : null;
 
   if (mobileJournal) {
     return (
@@ -95,6 +98,7 @@ export function ListToolbarMobileBranch<T>({
           builtinPresets={builtinPresets}
           ext={ext}
           workspace={workspace}
+          excludeFieldIds={excludeFieldIds}
           fieldKeyMap={fieldKeyMap}
           reverseKeyMap={reverseKeyMap}
           advancedExtSections={advancedExtSections}
@@ -125,6 +129,7 @@ export function ListToolbarMobileBranch<T>({
         hasPanel={hasPanel}
         ext={ext}
         workspace={workspace}
+        excludeFieldIds={excludeFieldIds}
         fieldKeyMap={fieldKeyMap}
         reverseKeyMap={reverseKeyMap}
         advancedExtSections={advancedExtSections}

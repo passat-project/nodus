@@ -63,18 +63,31 @@ export function startOfCompanyDayUtc(
   return new Date(utcGuess - offset2 * 60_000);
 }
 
+/** Кэш форматтеров `Intl.DateTimeFormat` по часовому поясу (избегаем создания на каждой записи Контура Б). */
+const tzFormatterCache = new Map<string, Intl.DateTimeFormat>();
+
+/** Возвращает кэшированный `Intl.DateTimeFormat` для заданного часового пояса. */
+function getTzFormatter(timeZone: string): Intl.DateTimeFormat {
+  let fmt = tzFormatterCache.get(timeZone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    });
+    tzFormatterCache.set(timeZone, fmt);
+  }
+  return fmt;
+}
+
 /** Смещение часового пояса в минутах относительно UTC (`+180` для `Europe/Minsk`). */
 function tzOffsetMinutes(instant: Date, timeZone: string): number {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(instant);
+  const parts = getTzFormatter(timeZone).formatToParts(instant);
   const num = (t: Intl.DateTimeFormatPartTypes): number =>
     Number(parts.find((p) => p.type === t)?.value ?? '0');
   const asUtc = Date.UTC(

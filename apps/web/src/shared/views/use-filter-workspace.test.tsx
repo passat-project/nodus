@@ -224,4 +224,92 @@ describe('useFilterWorkspace и createViewStoreColumnsBridge (#1319)', () => {
     });
     expect(result.current.activeViewId).toBeNull();
   });
+
+  it('изолирует scopeKey по projectId, откатывает локальные колонки, реагирует на рост epoch и правку вида', async () => {
+    const P1 = '00000000-0000-4000-8000-0000000000p1';
+    let currentWs = makeWorkspaceResponse({
+      effectivePin: { kind: 'view', viewId: PERSONAL_VIEW.id },
+    });
+    mocks.api.mockImplementation(async (path: string, init?: { method?: string }) => {
+      if (path.startsWith('/views/workspace')) return currentWs;
+      if (path === '/views' && init?.method === 'POST') return { ...PERSONAL_VIEW, id: 'v-new' };
+      return {};
+    });
+
+    const bridge = createViewStoreColumnsBridge(
+      'projects.list',
+      'project',
+      [
+        { id: 'name', defaultVisible: true },
+        { id: 'myRole', defaultVisible: true },
+        { id: 'status', defaultVisible: true },
+        { id: 'code', defaultVisible: false },
+      ],
+      { status: 'stage' },
+    );
+    expect(bridge.snapshotColumns()).toEqual(['name', 'stage']);
+    expect(bridge.snapshotLocalColumns?.()).toEqual(['name', 'myRole', 'status']);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () =>
+        useFilterWorkspace({
+          viewKey: 'tasks.list',
+          entity: 'task',
+          projectId: P1,
+          defs: DEFS,
+          columnsBridge: bridge,
+        }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.activeViewId).toBe(PERSONAL_VIEW.id));
+    expect(result.current.scopeKey).toBe(`tasks.list|${P1}`);
+    expect(result.current.canCreateCompanyFilter).toBe(false);
+    expect(
+      localStorage.getItem(`nodus-filter-workspace-v2:anonymous:tasks.list|${P1}`),
+    ).toBeTruthy();
+
+    await act(async () => {
+      await result.current.saveFilter({ name: 'Пр', forAll: true });
+    });
+    expect(mocks.api).toHaveBeenCalledWith(
+      '/views',
+      expect.objectContaining({ body: expect.objectContaining({ level: 'project' }) }),
+    );
+
+    act(() =>
+      result.current.applySavedView({ ...VIEW_COLS, id: 'v-code', columns: [{ field: 'code' }] }),
+    );
+    expect(bridge.snapshotLocalColumns?.()).toEqual(['code']);
+    act(() => result.current.resetAll());
+    expect(bridge.snapshotLocalColumns?.()).toEqual(['name', 'myRole', 'status']);
+
+    act(() => result.current.applySavedView(PERSONAL_VIEW));
+    currentWs = makeWorkspaceResponse({
+      views: [
+        VIEW_COLS,
+        {
+          ...PERSONAL_VIEW,
+          filterTree: {
+            kind: 'group',
+            logic: 'and',
+            items: [{ kind: 'rule', field: 'title', op: 'eq', value: 'Обновлённый' }],
+          },
+        },
+      ],
+    });
+    await act(async () => qc.invalidateQueries({ queryKey: ['views'] }));
+    await waitFor(() => expect(result.current.filters.title).toBe('Обновлённый'));
+
+    currentWs = makeWorkspaceResponse({
+      effectivePin: null,
+      companyDefaultsMeta: { ...currentWs.companyDefaultsMeta, defaultsEpoch: 2 },
+    });
+    await act(async () => qc.invalidateQueries({ queryKey: ['views'] }));
+    await waitFor(() => expect(result.current.filters).toEqual({}));
+    expect(result.current.activeViewId).toBeNull();
+  });
 });

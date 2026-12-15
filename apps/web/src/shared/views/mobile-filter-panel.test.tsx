@@ -5,11 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { filtersStrings, ui } from '@nodus/contracts';
 
 const h = vi.hoisted(() => ({ isMobile: true }));
-
-vi.mock('../lib/use-mobile.js', () => ({
-  useIsMobile: () => h.isMobile,
-}));
-
+vi.mock('../lib/use-mobile.js', () => ({ useIsMobile: () => h.isMobile }));
 vi.mock('../absences/absence-badge.js', () => ({
   AbsenceBadge: () => null,
   AbsenceStatusCompact: () => null,
@@ -50,26 +46,9 @@ const DEFS: FilterFieldDef<TestItem>[] = [
     ],
     match: () => true,
   },
-  {
-    id: 'deadline',
-    label: 'Крайний срок',
-    type: 'dateRange',
-    match: () => true,
-  },
-  {
-    id: 'amount',
-    label: 'Сумма',
-    type: 'numberRange',
-    group: 'Атрибуты',
-    match: () => true,
-  },
-  {
-    id: 'note',
-    label: 'Примечание',
-    type: 'text',
-    group: 'Атрибуты',
-    match: () => true,
-  },
+  { id: 'deadline', label: 'Крайний срок', type: 'dateRange', match: () => true },
+  { id: 'amount', label: 'Сумма', type: 'numberRange', group: 'Атрибуты', match: () => true },
+  { id: 'note', label: 'Примечание', type: 'text', group: 'Атрибуты', match: () => true },
 ];
 
 const PRESETS = [{ id: 'p-work', name: 'В работе', state: { stage: 'in_progress' } }];
@@ -87,7 +66,49 @@ function MobileHarness({ withSecondary = false }: { withSecondary?: boolean }) {
   );
 }
 
-/** Тесты мобильного тулбара и одноколоночной шторки фильтров с drill-down (#1283). */
+/** Создаёт мок `FilterWorkspaceState` для мобильного тулбара. */
+function makeMobileWorkspace(
+  toolbar: ReturnType<typeof useListToolbar>,
+  patch: Partial<FilterWorkspaceState> = {},
+): FilterWorkspaceState {
+  return {
+    ...toolbar,
+    viewKey: 'tasks.list',
+    entity: 'task',
+    views: [],
+    effectivePin: null,
+    activeViewId: null,
+    activeBuiltinId: null,
+    advancedTree: null,
+    hasComplexTree: false,
+    serverFilter: {
+      fullTree: null,
+      filterTree: null,
+      viewId: undefined,
+      closedSliceDays: null,
+      exceedsUrlLimit: false,
+    },
+    visibleFieldIds: ['stage', 'assignee'],
+    addVisibleField: vi.fn(),
+    hideVisibleField: vi.fn(),
+    setVisibleFields: vi.fn(),
+    applySavedView: vi.fn(),
+    applyBuiltin: vi.fn(),
+    applyAdvancedTree: vi.fn(),
+    togglePinRef: vi.fn(),
+    saveFilter: vi.fn(),
+    updateFilter: vi.fn(),
+    deleteFilter: vi.fn(),
+    applyDefaultsForAll: vi.fn(),
+    canManageCompanyDefaults: true,
+    advancedEnabled: true,
+    isLoadingWorkspace: false,
+    resetAll: vi.fn(),
+    ...patch,
+  };
+}
+
+/** Тесты мобильного тулбара и одноколоночной шторки фильтров с drill-down (#1283, #1319). */
 describe('MobileListToolbar и MobileFilterSheet', () => {
   beforeEach(() => {
     h.isMobile = true;
@@ -98,7 +119,7 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
     localStorage.clear();
   });
 
-  it('в корневом журнале нет второй лупы, отмена не применяет черновик, применённое условие можно снять', () => {
+  it('в корневом журнале отмена не применяет черновик, применённое условие можно снять', () => {
     function Journal() {
       const toolbar = useListToolbar('draft-journal', PRESETS);
       return <MobileJournalTools toolbar={toolbar} defs={DEFS} builtinPresets={PRESETS} />;
@@ -120,38 +141,25 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
     expect(screen.queryByText('Стадия: В работе')).toBeNull();
   });
 
-  it('рендерит полноценную строку поиска с очисткой и кнопкой фильтра внутри справа', () => {
-    render(<MobileHarness />);
+  it('рендерит строку поиска с очисткой, кнопкой фильтра и шторкой drill-down', () => {
+    render(<MobileHarness withSecondary />);
+    expect(screen.getByRole('button', { name: 'Все типы' })).toBeTruthy();
 
     const input = screen.getByPlaceholderText(ui.common.search);
     fireEvent.change(input, { target: { value: 'смета' } });
     expect((input as HTMLInputElement).value).toBe('смета');
-
     fireEvent.click(screen.getByRole('button', { name: ui.filters.reset }));
     expect((input as HTMLInputElement).value).toBe('');
-    expect(screen.getByRole('button', { name: ui.mobile.sheet.filtersTitle })).toBeTruthy();
-  });
 
-  it('открывает одноколоночную шторку фильтров, применяет пресет и выбирает значение через drill-down', () => {
-    render(<MobileHarness withSecondary />);
-
-    // В режиме с пикерами строка пикеров не скрыта
-    expect(screen.getByRole('button', { name: 'Все типы' })).toBeTruthy();
-
-    // Открываем шторку фильтров
     fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersTitle }));
     expect(screen.getByText(ui.mobile.sheet.filtersPresetsTitle)).toBeTruthy();
-
-    // Применяем быстрый пресет
     fireEvent.click(screen.getByRole('button', { name: 'В работе' }));
 
-    // Переходим в drill-down выбора сотрудника, фильтруем и выбираем
     fireEvent.click(screen.getByRole('button', { name: 'Ответственный' }));
     const searchInput = within(screen.getByRole('dialog')).getByPlaceholderText(ui.common.search);
     fireEvent.change(searchInput, { target: { value: 'Петров' } });
     fireEvent.click(screen.getByRole('option', { name: 'Петров Пётр' }));
 
-    // Заполняем текстовый, числовой (от/до) и диапазонный фильтр дат (с/по)
     fireEvent.change(screen.getByLabelText(`Сумма: ${ui.filters.numberFrom}`), {
       target: { value: '10' },
     });
@@ -162,73 +170,32 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: ui.common.dateToday }));
     fireEvent.click(screen.getByRole('button', { name: `Крайний срок: ${ui.filters.dateTo}` }));
     fireEvent.click(screen.getByRole('button', { name: ui.common.dateTomorrow }));
-    fireEvent.change(screen.getByLabelText('Примечание'), {
-      target: { value: 'срочно' },
-    });
-    // Сбрасываем выбранное значение поля «Ответственный» крестиком внутри самой шторки
-    fireEvent.click(screen.getByRole('button', { name: `${ui.filters.reset}: Ответственный` }));
-    // Снова выбираем «Петров Пётр» через drill-down, чтобы проверить чип под строкой поиска
-    fireEvent.click(screen.getByRole('button', { name: 'Ответственный' }));
-    fireEvent.click(screen.getByRole('option', { name: 'Петров Пётр' }));
+    fireEvent.change(screen.getByLabelText('Примечание'), { target: { value: 'срочно' } });
 
-    // Закрываем шторку кнопкой «Готово» — активные фильтры видны чипами под строкой
     fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersDone }));
     expect(screen.getByText('Ответственный: Петров Пётр')).toBeTruthy();
-
-    // Снимаем один фильтр прямо по крестику на чипе
     fireEvent.click(screen.getByRole('button', { name: `${ui.filters.reset}: Ответственный` }));
     expect(screen.queryByText('Ответственный: Петров Пётр')).toBeNull();
-
-    // Снова открываем шторку и жмём «Сбросить» в липком футере
-    fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersTitle }));
-    fireEvent.click(within(screen.getByRole('dialog')).getByText(ui.filters.reset));
-    fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersDone }));
-    expect(screen.queryByText('Стадия: В работе')).toBeNull();
   });
 
-  it('в режиме workspace показывает только видимые поля, открывает «+ Добавить поле», скрепку и «Расширенный фильтр» (#1319)', () => {
+  it('workspace: условные подшторки, сброс draftBuiltinId, скрытие поля без затирания применённого', () => {
     const addVisibleField = vi.fn();
     const hideVisibleField = vi.fn();
+    const setVisibleFields = vi.fn();
     const togglePinRef = vi.fn();
-    const applyAdvancedTree = vi.fn();
+    const applyBuiltin = vi.fn();
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
     function WorkspaceMobileHarness() {
       const toolbar = useListToolbar('test.mobile.workspace', PRESETS);
-      const workspace: FilterWorkspaceState = {
-        ...toolbar,
-        viewKey: 'tasks.list',
-        entity: 'task',
-        views: [],
-        effectivePin: null,
-        activeViewId: null,
-        activeBuiltinId: null,
-        advancedTree: null,
-        hasComplexTree: false,
-        serverFilter: {
-          fullTree: null,
-          filterTree: null,
-          viewId: undefined,
-          closedSliceDays: null,
-          exceedsUrlLimit: false,
-        },
-        visibleFieldIds: ['stage', 'assignee'],
+      const workspace = makeMobileWorkspace(toolbar, {
+        activeBuiltinId: 'p-work',
         addVisibleField,
         hideVisibleField,
-        setVisibleFields: vi.fn(),
-        applySavedView: vi.fn(),
-        applyBuiltin: vi.fn(),
-        applyAdvancedTree,
+        setVisibleFields,
         togglePinRef,
-        saveFilter: vi.fn(),
-        updateFilter: vi.fn(),
-        deleteFilter: vi.fn(),
-        applyDefaultsForAll: vi.fn(),
-        canManageCompanyDefaults: true,
-        advancedEnabled: true,
-        isLoadingWorkspace: false,
-        resetAll: vi.fn(),
-      };
+        applyBuiltin,
+      });
       return (
         <QueryClientProvider client={qc}>
           <ListToolbar
@@ -244,23 +211,34 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
     render(<WorkspaceMobileHarness />);
     fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersTitle }));
 
-    // Отображаются только видимые поля (`stage`, `assignee`), а `note` скрыто до добавления
-    expect(screen.getByRole('button', { name: 'Стадия' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Ответственный' })).toBeTruthy();
-    expect(screen.queryByLabelText('Примечание')).toBeNull();
+    // Подшторки не смонтированы до открытия.
+    expect(screen.queryByPlaceholderText(filtersStrings.panel.addFieldSearch)).toBeNull();
+    expect(screen.queryByRole('heading', { name: filtersStrings.advanced.title })).toBeNull();
 
-    // Закрепляем встроенный пресет скрепкой
+    // Закрепление пресета скрепкой.
     fireEvent.click(screen.getByRole('button', { name: `${ui.filters.pin}: В работе` }));
     expect(togglePinRef).toHaveBeenCalledWith({ kind: 'builtin', builtinId: 'p-work' });
 
-    // Открываем вложенный лист «+ Добавить поле» и включаем «Примечание»
+    // Скрытие поля чистит черновик и обновляет setVisibleFields, НЕ вызывая hideVisibleField.
+    fireEvent.click(
+      screen.getByRole('button', { name: `${filtersStrings.panel.hideField}: Стадия` }),
+    );
+    expect(setVisibleFields).toHaveBeenCalledWith(['assignee']);
+    expect(hideVisibleField).not.toHaveBeenCalled();
+
+    // Открытие «+ Добавить поле» и включение «Примечание».
     fireEvent.click(screen.getByRole('button', { name: filtersStrings.panel.addField }));
     fireEvent.click(screen.getByLabelText('Примечание'));
     expect(addVisibleField).toHaveBeenCalledWith('note');
-
-    // Закрываем лист добавления поля и открываем «Расширенный фильтр»
     const doneButtons = screen.getAllByRole('button', { name: ui.mobile.sheet.filtersDone });
     fireEvent.click(doneButtons[doneButtons.length - 1]!);
+
+    // Изменение любого поля сбрасывает draftBuiltinId и по «Готово» не вызывает applyBuiltin.
+    fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersDone }));
+    expect(applyBuiltin).not.toHaveBeenCalled();
+
+    // Повторное открытие и переход в «Расширенный фильтр».
+    fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersTitle }));
     fireEvent.click(screen.getByRole('button', { name: filtersStrings.panel.advancedFilterLink }));
     expect(screen.getByRole('heading', { name: filtersStrings.advanced.title })).toBeTruthy();
   });

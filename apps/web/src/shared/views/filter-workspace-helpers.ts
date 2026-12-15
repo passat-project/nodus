@@ -20,10 +20,10 @@ import type { FilterPreset } from './use-list-toolbar.js';
 /** Читает read-through кэш v2 `GET /views/workspace` для мгновенного первичного рендера. */
 export function readCachedWorkspace(
   userId: string | null,
-  viewKey: string,
+  scopeKey: string,
 ): FilterWorkspaceResponse | undefined {
   try {
-    const raw = localStorage.getItem(filterWorkspaceStorageKey(userId, viewKey));
+    const raw = localStorage.getItem(filterWorkspaceStorageKey(userId, scopeKey));
     if (!raw) return undefined;
     return JSON.parse(raw) as FilterWorkspaceResponse;
   } catch {
@@ -34,11 +34,11 @@ export function readCachedWorkspace(
 /** Сохраняет ответ `GET /views/workspace` в read-through кэш v2. */
 export function writeCachedWorkspace(
   userId: string | null,
-  viewKey: string,
+  scopeKey: string,
   data: FilterWorkspaceResponse,
 ): void {
   try {
-    localStorage.setItem(filterWorkspaceStorageKey(userId, viewKey), JSON.stringify(data));
+    localStorage.setItem(filterWorkspaceStorageKey(userId, scopeKey), JSON.stringify(data));
   } catch {
     // Приватный режим или квота — кэш просто пропускается.
   }
@@ -78,8 +78,18 @@ export function computeServerFilterState<T>(params: {
   defs: readonly FilterFieldDef<T>[];
   excludeFromServerTree?: ReadonlySet<string>;
   fieldKeyMap?: Readonly<Record<string, string>>;
+  /** Включать ли поля `type: 'toggle'` в `fullTree` при сохранении вида (слои Календаря). */
+  includeTogglesInSave?: boolean;
 }) {
-  const { advancedTree, activeViewId, filters, defs, excludeFromServerTree, fieldKeyMap } = params;
+  const {
+    advancedTree,
+    activeViewId,
+    filters,
+    defs,
+    excludeFromServerTree,
+    fieldKeyMap,
+    includeTogglesInSave,
+  } = params;
   if (advancedTree) {
     const withinUrl = isFilterTreeWithinUrlLimit(advancedTree);
     return {
@@ -94,17 +104,24 @@ export function computeServerFilterState<T>(params: {
     excludeFieldIds: excludeFromServerTree,
     fieldKeyMap,
   });
-  const fullTree =
+  const baseFullTree =
     filterStateToFilterTree(filters, defs, {
       excludeFieldIds: excludeFromServerTree,
       fieldKeyMap,
     }) ?? mainTree;
   // Срез `recent_14d` без доп. правил шлём деревом; со сложными правилами — через `recentClosedDays`.
-  const wireTree = mainTree ?? (closedSliceDays ? fullTree : null);
+  const wireTree = mainTree ?? (closedSliceDays ? baseFullTree : null);
+  const saveTree = includeTogglesInSave
+    ? (filterStateToFilterTree(filters, defs, {
+        excludeFieldIds: excludeFromServerTree,
+        fieldKeyMap,
+        includeToggles: true,
+      }) ?? wireTree)
+    : wireTree;
   const withinUrl = isFilterTreeWithinUrlLimit(wireTree);
   return {
     filterTree: withinUrl ? wireTree : null,
-    fullTree: wireTree,
+    fullTree: saveTree,
     viewId: activeViewId ?? undefined,
     closedSliceDays: mainTree && closedSliceDays ? closedSliceDays : null,
     exceedsUrlLimit: !withinUrl && !activeViewId,

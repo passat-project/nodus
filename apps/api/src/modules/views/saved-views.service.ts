@@ -193,42 +193,53 @@ export class SavedViewsService {
     const touchesCompany = row.level === 'company' || promotingToCompany || demotingFromCompany;
 
     const runUpdate = async (tx?: Parameters<SavedViewsRepository['update']>[4]) => {
+      // Перечитываем и блокируем строку в транзакции ДО очистки ссылок и мержа configJson (TOCTOU/lost-update).
+      const locked =
+        tx && typeof this.repo.lockById === 'function'
+          ? await this.repo.lockById(row.id, tx, 'update')
+          : row;
+      if (!locked) throw DomainException.notFound('Saved view not found');
       if (demotingFromCompany && this.defaultsRepo && tx) {
-        await this.defaultsRepo.clearViewReferences(tx, row.id, user.id);
+        await this.defaultsRepo.clearViewReferences(tx, locked.id, user.id);
       }
-      const updated = await this.repo.update(row.id, row, patch, nextLevel, tx);
+      const updated = await this.repo.update(locked.id, locked, patch, nextLevel, tx);
       if (touchesCompany) {
         await emitCompanyFiltersChanged(
           this.events,
           tx,
-          row.viewKey ?? row.entity,
-          row.entity as ListEntity,
+          locked.viewKey ?? locked.entity,
+          locked.entity as ListEntity,
           user.id,
         );
       }
       return updated;
     };
 
-    const updated =
-      (touchesCompany || demotingFromCompany) && this.txRunner
-        ? await this.txRunner.run((tx) => runUpdate(tx))
-        : await runUpdate();
+    const updated = this.txRunner
+      ? await this.txRunner.run((tx) => runUpdate(tx))
+      : await runUpdate();
     return savedViewDto(updated);
   }
 
   async remove(user: AuthUser, id: string): Promise<void> {
     const row = await assertSavedViewForWrite(this.accessDeps(), user, id);
     const runRemove = async (tx?: Parameters<SavedViewsRepository['remove']>[1]) => {
+      // Порядок блокировок (§6.5): сначала `saved_views FOR UPDATE`, затем `company_filter_defaults` и `user_filter_prefs`.
+      const locked =
+        tx && typeof this.repo.lockById === 'function'
+          ? await this.repo.lockById(row.id, tx, 'update')
+          : row;
+      if (!locked) throw DomainException.notFound('Saved view not found');
       if (this.defaultsRepo && tx) {
-        await this.defaultsRepo.clearViewReferences(tx, row.id);
+        await this.defaultsRepo.clearViewReferences(tx, locked.id);
       }
-      await this.repo.remove(row.id, tx);
-      if (row.level === 'company') {
+      await this.repo.remove(locked.id, tx);
+      if (locked.level === 'company') {
         await emitCompanyFiltersChanged(
           this.events,
           tx,
-          row.viewKey ?? row.entity,
-          row.entity as ListEntity,
+          locked.viewKey ?? locked.entity,
+          locked.entity as ListEntity,
           user.id,
         );
       }

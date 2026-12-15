@@ -1,4 +1,5 @@
 import {
+  ErrorCode,
   extractActorTokens,
   type AuthUser,
   type FilterGroup,
@@ -8,6 +9,7 @@ import {
   type ResourceBooking,
 } from '@nodus/contracts';
 
+import { DomainException } from '../../core/errors/domain-exception.js';
 import { evalFilterTree, type FilterEvalSpec } from '../../core/lists/filter-tree-eval.js';
 import {
   EMPTY_RESOLVED_ACTORS,
@@ -20,6 +22,64 @@ import type { ResolvedOccurrence } from './meetings/meeting-occurrence.helper.js
 /** Подготовленный контекст пост-масочной фильтрации Контура Б для календаря (#1319). */
 export interface CalendarFilterContext {
   matches: <T>(target: T, spec: FilterEvalSpec<T>) => boolean;
+}
+
+/** Клиентские виртуальные ключи toggle-слоёв календаря встреч в `SavedView.filterTree` (#1319). */
+const MEETING_LAYER_FIELDS = new Set(['mine', 'company', 'deadlines', 'birthdays']);
+
+/** Проверяет применимость всех полей дерева до обхода строк (чтобы пустое окно отдавало 422). */
+function assertCalendarTreeFields<T>(
+  tree: FilterGroup,
+  spec: FilterEvalSpec<T>,
+  opts: {
+    entity: Extract<ListEntity, 'meeting' | 'resource_booking'>;
+    tolerateUnknownCustomFields: boolean;
+  },
+): void {
+  const visit = (items: FilterGroup['items']): void => {
+    for (const item of items) {
+      if (item.kind === 'group') {
+        visit(item.items);
+        continue;
+      }
+      if (opts.entity === 'meeting' && MEETING_LAYER_FIELDS.has(item.field)) {
+        continue;
+      }
+      if (item.field.startsWith('cf.')) {
+        if (spec.getCustomFields) continue;
+        if (opts.tolerateUnknownCustomFields) continue;
+        throw new DomainException(
+          ErrorCode.LIST_FIELD_INVALID,
+          'Filter field is not applicable',
+          { field: item.field, reason: 'custom_fields_not_supported' },
+          422,
+        );
+      }
+      if (!Object.hasOwn(spec.fields, item.field)) {
+        throw new DomainException(
+          ErrorCode.LIST_FIELD_INVALID,
+          'Filter field is not applicable',
+          { field: item.field, reason: 'unknown_field' },
+          422,
+        );
+      }
+    }
+  };
+  visit(tree.items);
+}
+
+/** Удаляет клиентские правила слоёв календаря встреч перед серверной оценкой записей. */
+function stripMeetingLayerRules(tree: FilterGroup): FilterGroup | null {
+  const nextItems: FilterGroup['items'] = [];
+  for (const item of tree.items) {
+    if (item.kind === 'rule') {
+      if (!MEETING_LAYER_FIELDS.has(item.field)) nextItems.push(item);
+      continue;
+    }
+    const subRules = item.items.filter((rule) => !MEETING_LAYER_FIELDS.has(rule.field));
+    if (subRules.length > 0) nextItems.push({ ...item, items: subRules });
+  }
+  return nextItems.length > 0 ? { ...tree, items: nextItems } : null;
 }
 
 /**
@@ -41,7 +101,30 @@ export async function resolveCalendarFilterContext(input: {
       ? await input.savedViews.resolveFilterTree(input.viewId, input.entity, input.user)
       : null;
 
-  const tokens = extractActorTokens([viewTree, input.filterTree]);
+  const spec = (input.entity === 'meeting'
+    ? MEETING_FILTER_EVAL_SPEC
+    : BOOKING_FILTER_EVAL_SPEC) as unknown as FilterEvalSpec<unknown>;
+  if (viewTree) {
+    assertCalendarTreeFields(viewTree, spec, {
+      entity: input.entity,
+      tolerateUnknownCustomFields: true,
+    });
+  }
+  if (input.filterTree) {
+    assertCalendarTreeFields(input.filterTree, spec, {
+      entity: input.entity,
+      tolerateUnknownCustomFields: false,
+    });
+  }
+
+  const effectiveViewTree =
+    input.entity === 'meeting' && viewTree ? stripMeetingLayerRules(viewTree) : viewTree;
+  const effectiveFilterTree =
+    input.entity === 'meeting' && input.filterTree
+      ? stripMeetingLayerRules(input.filterTree)
+      : input.filterTree;
+
+  const tokens = extractActorTokens([effectiveViewTree, effectiveFilterTree]);
   const resolvedActors: ResolvedActorResult =
     tokens.length > 0 && input.actorResolver
       ? await input.actorResolver.resolveTokens(input.user, tokens)
@@ -49,18 +132,18 @@ export async function resolveCalendarFilterContext(input: {
 
   const now = new Date();
   return {
-    matches: <T>(target: T, spec: FilterEvalSpec<T>): boolean => {
+    matches: <T>(target: T, targetSpec: FilterEvalSpec<T>): boolean => {
       if (
-        viewTree &&
-        !evalFilterTree(viewTree, target, spec, resolvedActors, now, {
+        effectiveViewTree &&
+        !evalFilterTree(effectiveViewTree, target, targetSpec, resolvedActors, now, {
           tolerateUnknownCustomFields: true,
         })
       ) {
         return false;
       }
       if (
-        input.filterTree &&
-        !evalFilterTree(input.filterTree, target, spec, resolvedActors, now, {
+        effectiveFilterTree &&
+        !evalFilterTree(effectiveFilterTree, target, targetSpec, resolvedActors, now, {
           tolerateUnknownCustomFields: false,
         })
       ) {

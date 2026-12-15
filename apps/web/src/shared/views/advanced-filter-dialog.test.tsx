@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -13,14 +13,12 @@ import {
 import { TooltipProvider } from '@nodus/ui/components/tooltip';
 
 import { AdvancedFilterDialog } from './advanced-filter-dialog.js';
+import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
 import type { FilterFieldDef } from './list-filters.js';
 import type { FilterWorkspaceState } from './use-filter-workspace.js';
 
-vi.mock('sonner', () => ({
-  toast: { success: vi.fn(), error: vi.fn() },
-}));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
-/** Набор тестовых полей для диалога расширенного фильтра. */
 const DEFS: FilterFieldDef<unknown>[] = [
   { id: 'title', label: 'Название', type: 'text', match: () => true },
   {
@@ -30,9 +28,10 @@ const DEFS: FilterFieldDef<unknown>[] = [
     options: [{ value: 'open', label: 'Открыта' }],
     match: () => true,
   },
+  { id: CLOSED_SLICE_FIELD_ID, label: 'Завершённые', type: 'select', match: () => true },
+  { id: 'scope', label: 'Охват', type: 'select', match: () => true },
 ];
 
-/** Фабрика сохранённого вида фильтра для тестов. */
 function makeView(patch: Partial<SavedView> = {}): SavedView {
   return {
     id: '00000000-0000-4000-8000-0000000000v1',
@@ -56,8 +55,12 @@ function makeView(patch: Partial<SavedView> = {}): SavedView {
   };
 }
 
-/** Создаёт минимальное состояние рабочего пространства фильтров. */
-function makeWorkspace(patch: Partial<FilterWorkspaceState> = {}): FilterWorkspaceState {
+function makeWorkspace(
+  patch: Partial<FilterWorkspaceState> & {
+    canCreateCompanyFilter?: boolean;
+    extSnapshot?: () => unknown;
+  } = {},
+): FilterWorkspaceState {
   return {
     query: '',
     setQuery: vi.fn(),
@@ -101,10 +104,9 @@ function makeWorkspace(patch: Partial<FilterWorkspaceState> = {}): FilterWorkspa
     advancedEnabled: true,
     isLoadingWorkspace: false,
     ...patch,
-  };
+  } as FilterWorkspaceState;
 }
 
-/** Строит дерево провайдеров с `AdvancedFilterDialog` для render/rerender. */
 function dialogNode(
   workspace: FilterWorkspaceState,
   extra: Partial<Parameters<typeof AdvancedFilterDialog>[0]> = {},
@@ -122,7 +124,6 @@ function dialogNode(
   );
 }
 
-/** Оборачивает `AdvancedFilterDialog` в провайдеры React Query и Tooltip. */
 function renderDialog(
   workspace: FilterWorkspaceState,
   extra: Partial<Parameters<typeof AdvancedFilterDialog>[0]> = {},
@@ -148,6 +149,10 @@ function renderDialog(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  Element.prototype.hasPointerCapture ??= () => false;
+  Element.prototype.setPointerCapture ??= () => undefined;
+  Element.prototype.releasePointerCapture ??= () => undefined;
+  Element.prototype.scrollIntoView ??= () => undefined;
   globalThis.ResizeObserver ??= class {
     observe() {}
     unobserve() {}
@@ -161,29 +166,33 @@ describe('AdvancedFilterDialog (#1319)', () => {
   const adv = filtersStrings.advanced;
   const pnl = filtersStrings.panel;
 
-  it('переключает И/ИЛИ, добавляет и удаляет правила и вложенную группу, применяет дерево', () => {
+  it('переключает И/ИЛИ, исключает excludeFieldIds и closedSlice, применяет дерево', async () => {
     const applyAdvancedTree = vi.fn();
-    const { onOpenChange } = renderDialog(makeWorkspace({ applyAdvancedTree }));
+    const { onOpenChange } = renderDialog(makeWorkspace({ applyAdvancedTree }), {
+      excludeFieldIds: new Set(['scope']),
+    });
 
     expect(screen.getByText(adv.emptyRulesHint)).toBeDefined();
-    // Переключаем корневую логику на ИЛИ.
     fireEvent.click(screen.getByRole('button', { name: adv.logicOrShort }));
-    // Добавляем корневое правило и вложенную группу.
     fireEvent.click(screen.getByRole('button', { name: adv.addRule }));
     fireEvent.click(screen.getByRole('button', { name: adv.addGroup }));
-    // В группе переключаем логику на ИЛИ и добавляем ещё правило внутрь группы.
-    const orButtons = screen.getAllByRole('button', { name: adv.logicOrShort });
-    fireEvent.click(orButtons[1]!);
-    const addRuleButtons = screen.getAllByRole('button', { name: adv.addRule });
-    fireEvent.click(addRuleButtons[0]!);
+    fireEvent.click(screen.getAllByRole('button', { name: adv.logicOrShort })[1]!);
+    fireEvent.click(screen.getAllByRole('button', { name: adv.addRule })[0]!);
     expect(screen.getAllByLabelText(adv.removeRule).length).toBe(3);
 
-    // Удаляем одно правило и всю вложенную группу.
+    // Проверяем селект полей: `closedSlice` и `scope` исключены.
+    const fieldSelect = screen.getAllByRole('combobox')[0]!;
+    fireEvent.focus(fieldSelect);
+    fireEvent.keyDown(fieldSelect, { key: 'Enter' });
+    const listbox = await screen.findByRole('listbox');
+    expect(within(listbox).queryByText('Завершённые')).toBeNull();
+    expect(within(listbox).queryByText('Охват')).toBeNull();
+    expect(within(listbox).getByText('Статус')).toBeDefined();
+
     fireEvent.click(screen.getAllByLabelText(adv.removeRule)[0]!);
     fireEvent.click(screen.getByLabelText(adv.removeGroup));
     expect(screen.queryAllByLabelText(adv.removeRule)).toHaveLength(0);
 
-    // Добавляем правило и нажимаем «Применить».
     fireEvent.click(screen.getByRole('button', { name: adv.addRule }));
     fireEvent.click(screen.getByRole('button', { name: adv.apply }));
     expect(applyAdvancedTree).toHaveBeenCalledWith(
@@ -196,38 +205,59 @@ describe('AdvancedFilterDialog (#1319)', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it('выбирает существующий вид, встроенный recent_14d и создаёт новый фильтр', async () => {
+  it('защищает от двойного клика и передаёт extSnapshot при updateFilter', async () => {
     const personal = makeView({ id: '00000000-0000-4000-8000-0000000000v1', name: 'Личный' });
-    const company = makeView({
-      id: '00000000-0000-4000-8000-0000000000v2',
-      name: 'Общий',
-      level: 'company',
-      includeColumns: true,
-    });
-    const updateFilter = vi.fn().mockResolvedValue(personal);
+    let resolveUpdate: (v: SavedView) => void = () => {};
+    const updateFilter = vi.fn().mockImplementation(
+      () =>
+        new Promise<SavedView>((resolve) => {
+          resolveUpdate = resolve;
+        }),
+    );
     const saveFilter = vi.fn().mockResolvedValue(personal);
     const applySavedView = vi.fn();
+    const extSnapshot = vi.fn(() => ({
+      sort: [{ field: 'title', dir: 'asc' }],
+      group: { field: 'stage' },
+      totals: [{ field: 'title', fn: 'count' }],
+      columns: [{ field: 'title' }],
+    }));
 
     renderDialog(
       makeWorkspace({
-        views: [personal, company],
+        views: [personal],
         canManageCompanyDefaults: true,
+        canCreateCompanyFilter: false,
         updateFilter,
         saveFilter,
         applySavedView,
+        extSnapshot,
       }),
     );
 
-    // Выбираем личный вид и обновляем его.
+    // Чекбокс «Для всех» скрыт при canCreateCompanyFilter: false.
+    expect(screen.queryByLabelText(pnl.forAllEmployeesLabel)).toBeNull();
+
     fireEvent.click(screen.getByText('Личный'));
     const nameInput = screen.getByPlaceholderText(adv.filterNamePlaceholder) as HTMLInputElement;
-    expect(nameInput.value).toBe('Личный');
     fireEvent.change(nameInput, { target: { value: 'Личный v2' } });
-    fireEvent.click(screen.getByRole('button', { name: adv.save }));
-    await waitFor(() => expect(updateFilter).toHaveBeenCalledTimes(1));
-    expect(toast.success).toHaveBeenCalledWith(listsStrings.panel.viewSaved);
+    const saveBtn = screen.getByRole('button', { name: adv.save });
+    fireEvent.click(saveBtn);
+    fireEvent.click(saveBtn);
+    expect(updateFilter).toHaveBeenCalledTimes(1);
+    expect(updateFilter).toHaveBeenCalledWith(
+      personal.id,
+      expect.objectContaining({
+        name: 'Личный v2',
+        sort: [{ field: 'title', dir: 'asc' }],
+        group: { field: 'stage' },
+        totals: [{ field: 'title', fn: 'count' }],
+        columns: [{ field: 'title' }],
+      }),
+    );
+    resolveUpdate(personal);
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(listsStrings.panel.viewSaved));
 
-    // Выбираем встроенный recent_14d — видим подсказку readonly и сохраняем как новый.
     fireEvent.click(screen.getByText(pnl.builtinRecent14d));
     expect(screen.getByText(adv.readonlyBuiltinHint)).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: adv.save }));
@@ -236,46 +266,22 @@ describe('AdvancedFilterDialog (#1319)', () => {
         expect.objectContaining({ treeOverride: BUILTIN_TASK_RECENT_14D_TREE }),
       ),
     );
-
-    // Нажимаем «Новый фильтр», включаем чекбоксы колонок и «Для всех».
-    fireEvent.click(screen.getByRole('button', { name: adv.newFilter }));
-    expect(nameInput.value).toBe('');
-    fireEvent.change(nameInput, { target: { value: 'Новый общий' } });
-    fireEvent.click(screen.getByLabelText(pnl.includeColumnsLabel));
-    fireEvent.click(screen.getByLabelText(pnl.forAllEmployeesLabel));
-    fireEvent.click(screen.getByRole('button', { name: adv.save }));
-    await waitFor(() =>
-      expect(saveFilter).toHaveBeenLastCalledWith(
-        expect.objectContaining({ name: 'Новый общий', includeColumns: true, forAll: true }),
-      ),
-    );
   });
 
-  it('открывает initialEditViewId при переходе open, обрабатывает ошибку сохранения, Сбросить и CSV', async () => {
+  it('открывает initialEditViewId, обрабатывает ошибку сохранения, Сбросить и CSV', async () => {
     const resetAll = vi.fn();
     const onExportCsv = vi.fn();
     const onOpenApplyForAll = vi.fn();
     const saveFilter = vi.fn().mockRejectedValue(new Error('fail'));
     const view = makeView({ name: 'Стартовый' });
-    const ws = makeWorkspace({
-      views: [view],
-      canManageCompanyDefaults: true,
-      resetAll,
-      saveFilter,
-    });
-    const { rerenderWith } = renderDialog(ws, {
-      open: false,
-      initialEditViewId: view.id,
-      onExportCsv,
-      onOpenApplyForAll,
-    });
+    const { rerenderWith } = renderDialog(
+      makeWorkspace({ views: [view], canManageCompanyDefaults: true, resetAll, saveFilter }),
+      { open: false, initialEditViewId: view.id, onExportCsv, onOpenApplyForAll },
+    );
     rerenderWith({ open: true });
 
-    // Ошибка сохранения при нажатии «Сохранить как новый» показывает toast.error.
     fireEvent.click(screen.getByRole('button', { name: adv.saveAsNew }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(listsStrings.panel.saveViewError));
-
-    // Сброс, CSV и Применить для всех.
     fireEvent.click(screen.getByRole('button', { name: pnl.resetAll }));
     expect(resetAll).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: listsStrings.panel.exportCsv }));

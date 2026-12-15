@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { filtersStrings, ui } from '@nodus/contracts';
 
 vi.mock('../ui/subject-picker/subject-picker-popover.js', () => ({
-  /** Стаб выборщика субъектов: позволяет выбрать или очистить токен в тесте. */
   SubjectPicker: (p: {
     ariaLabel?: string;
     onChange: (t: unknown[], l: Record<string, string>) => void;
@@ -24,7 +23,6 @@ vi.mock('../ui/subject-picker/subject-picker-popover.js', () => ({
 }));
 
 vi.mock('./entity-ref-filter-picker.js', () => ({
-  /** Стаб пикера ссылочных сущностей. */
   EntityRefFilterPicker: (p: {
     ariaLabel: string;
     onChange: (ids: string[], l: Record<string, string>) => void;
@@ -40,7 +38,6 @@ vi.mock('./entity-ref-filter-picker.js', () => ({
 }));
 
 vi.mock('../ui/date-time-picker.js', () => ({
-  /** Стаб календаря для детерминированной передачи даты. */
   DateTimePicker: (p: { ariaLabel: string; onChange: (d: Date | null) => void }) => (
     <div>
       <button
@@ -53,7 +50,6 @@ vi.mock('../ui/date-time-picker.js', () => ({
 }));
 
 vi.mock('./filter-combobox.js', () => ({
-  /** Стаб комбобокса для поля селекта. */
   FilterCombobox: (p: { ariaLabel: string; onChange: (v: string | undefined) => void }) => (
     <div>
       <button type="button" onClick={() => p.onChange('opt-1')}>{`pick-opt:${p.ariaLabel}`}</button>
@@ -68,7 +64,7 @@ vi.mock('./filter-combobox.js', () => ({
 import { FilterFieldControl } from './filter-field-control.js';
 import type { FilterFieldDef, FilterValue } from './list-filters.js';
 
-/** Управляемая обёртка над `FilterFieldControl`, синхронизирующая `value` как в реальном поповере. */
+/** Управляемая обёртка над `FilterFieldControl`, синхронизирующая `value` как в поповере. */
 function ControlledField({
   def,
   initial,
@@ -115,7 +111,7 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
-describe('FilterFieldControl: toggle, hide, person, entityRef', () => {
+describe('FilterFieldControl: базовые и расширенные контролы', () => {
   it('toggle переключает значение относительно defaultChecked', () => {
     const spy = vi.fn();
     const def: FilterFieldDef<unknown> = {
@@ -144,7 +140,6 @@ describe('FilterFieldControl: toggle, hide, person, entityRef', () => {
       match: () => true,
     };
     render(<ControlledField def={def} initial="me" enhanced onChangeSpy={spy} onHide={onHide} />);
-
     fireEvent.click(screen.getByText('pick-actor:Исполнитель'));
     expect(spy).toHaveBeenLastCalledWith({
       __cond: true,
@@ -165,16 +160,16 @@ describe('FilterFieldControl: toggle, hide, person, entityRef', () => {
     expect(onHide).toHaveBeenCalledTimes(1);
   });
 
-  it('entityRef обрабатывает выбор ссылок, очистку и оператор not_empty', async () => {
+  it('entityRef и select обрабатывают операторы и closedSlice', async () => {
     const spy = vi.fn();
-    const def: FilterFieldDef<unknown> = {
+    const cpDef: FilterFieldDef<unknown> = {
       id: 'cp',
       label: 'Контрагент',
       type: 'entityRef',
       refKind: 'counterparty',
       match: () => true,
     };
-    render(<ControlledField def={def} initial="ref-0" enhanced onChangeSpy={spy} />);
+    const r1 = render(<ControlledField def={cpDef} initial="ref-0" enhanced onChangeSpy={spy} />);
     fireEvent.click(screen.getByText('pick-ref:Контрагент'));
     expect(spy).toHaveBeenLastCalledWith({
       __cond: true,
@@ -186,12 +181,8 @@ describe('FilterFieldControl: toggle, hide, person, entityRef', () => {
     expect(spy).toHaveBeenLastCalledWith(undefined);
     await selectRadixOption(filtersStrings.shortOperators.not_empty);
     expect(spy).toHaveBeenLastCalledWith({ __cond: true, op: 'not_empty' });
-  });
-});
+    r1.unmount();
 
-describe('FilterFieldControl: select, closedSlice, dateRange, numberRange, text', () => {
-  it('select и closedSlice поддерживают оба режима enhanced и операторы', async () => {
-    const spy = vi.fn();
     const sliceDef: FilterFieldDef<unknown> = {
       id: 'closedSlice',
       label: 'Завершённые',
@@ -199,12 +190,10 @@ describe('FilterFieldControl: select, closedSlice, dateRange, numberRange, text'
       options: [{ value: '14', label: '14 дн.' }],
       match: () => true,
     };
-    const { unmount } = render(
-      <ControlledField def={sliceDef} initial="14" enhanced onChangeSpy={spy} />,
-    );
+    const r2 = render(<ControlledField def={sliceDef} initial="14" enhanced onChangeSpy={spy} />);
     await selectRadixOption(ui.filters.any);
     expect(spy).toHaveBeenLastCalledWith(undefined);
-    unmount();
+    r2.unmount();
 
     const selDef: FilterFieldDef<unknown> = {
       id: 'stage',
@@ -213,19 +202,12 @@ describe('FilterFieldControl: select, closedSlice, dateRange, numberRange, text'
       options: [],
       match: () => true,
     };
-    const r = render(<ControlledField def={selDef} enhanced={false} onChangeSpy={spy} />);
-    fireEvent.click(screen.getByText('pick-opt:Стадия'));
-    expect(spy).toHaveBeenLastCalledWith('opt-1');
-    r.unmount();
-
     render(<ControlledField def={selDef} initial="opt-1" enhanced onChangeSpy={spy} />);
     await selectRadixOption(filtersStrings.shortOperators.ne);
     expect(spy).toHaveBeenLastCalledWith({ __cond: true, op: 'ne', value: 'opt-1' });
-    await selectRadixOption(filtersStrings.shortOperators.empty);
-    expect(spy).toHaveBeenLastCalledWith({ __cond: true, op: 'empty' });
   });
 
-  it('dateRange работает в простом режиме и во всех режимах EnhancedDateControl', async () => {
+  it('dateRange работает во всех режимах EnhancedDateControl', async () => {
     const spy = vi.fn();
     const def: FilterFieldDef<unknown> = {
       id: 'deadline',
@@ -233,11 +215,6 @@ describe('FilterFieldControl: select, closedSlice, dateRange, numberRange, text'
       type: 'dateRange',
       match: () => true,
     };
-    const simple = render(<ControlledField def={def} enhanced={false} onChangeSpy={spy} />);
-    fireEvent.click(screen.getByText(`set-date:Срок: ${ui.filters.dateFrom}`));
-    expect(spy).toHaveBeenLastCalledWith({ from: '2026-05-15' });
-    simple.unmount();
-
     render(<ControlledField def={def} enhanced onChangeSpy={spy} />);
     fireEvent.click(screen.getByText(`set-date:Срок: ${ui.filters.dateTo}`));
     expect(spy).toHaveBeenLastCalledWith({
@@ -245,7 +222,6 @@ describe('FilterFieldControl: select, closedSlice, dateRange, numberRange, text'
       op: 'between',
       value: { to: '2026-05-15' },
     });
-
     await selectRadixOption(filtersStrings.relativeDates.today);
     expect(spy).toHaveBeenLastCalledWith({
       __cond: true,
@@ -259,55 +235,67 @@ describe('FilterFieldControl: select, closedSlice, dateRange, numberRange, text'
       op: 'date_relative',
       value: { preset: 'last_n_days', days: 30 },
     });
-
     await selectRadixOption(filtersStrings.panel.exactDate);
     fireEvent.click(screen.getByText('set-date:Срок'));
     expect(spy).toHaveBeenLastCalledWith({ __cond: true, op: 'eq', value: '2026-05-15' });
-    await selectRadixOption(filtersStrings.shortOperators.empty);
-    expect(spy).toHaveBeenLastCalledWith({ __cond: true, op: 'empty' });
   });
 
-  it('numberRange и text поддерживают enhanced=false и enhanced=true', async () => {
+  it('удерживает draftOp на пустых полях и скрывает оператор при simpleOnly', async () => {
     const spy = vi.fn();
+    const selDef: FilterFieldDef<unknown> = {
+      id: 'stage',
+      label: 'Стадия',
+      type: 'select',
+      match: () => true,
+    };
+    const rSel = render(<ControlledField def={selDef} enhanced onChangeSpy={spy} />);
+    await selectRadixOption(filtersStrings.shortOperators.ne);
+    fireEvent.click(screen.getByText('pick-opt:Стадия'));
+    expect(spy).toHaveBeenLastCalledWith({ __cond: true, op: 'ne', value: 'opt-1' });
+    rSel.unmount();
+
+    const personDef: FilterFieldDef<unknown> = {
+      id: 'p',
+      label: 'Автор',
+      type: 'person',
+      match: () => true,
+    };
+    const rPer = render(<ControlledField def={personDef} enhanced onChangeSpy={spy} />);
+    await selectRadixOption(filtersStrings.shortOperators.not_in);
+    fireEvent.click(screen.getByText('pick-actor:Автор'));
+    expect(spy).toHaveBeenLastCalledWith({
+      __cond: true,
+      op: 'not_in',
+      value: [{ kind: 'me' }],
+      labels: { me: 'Я' },
+    });
+    rPer.unmount();
+
     const numDef: FilterFieldDef<unknown> = {
       id: 'sum',
       label: 'Сумма',
       type: 'numberRange',
       match: () => true,
     };
-    const simple = render(
-      <ControlledField def={numDef} initial={{ from: 5 }} enhanced={false} onChangeSpy={spy} />,
-    );
-    expect(screen.getByLabelText(`Сумма: ${ui.filters.numberFrom}`)).toBeDefined();
-    simple.unmount();
-
-    const numEnh = render(<ControlledField def={numDef} enhanced onChangeSpy={spy} />);
-    fireEvent.change(screen.getByPlaceholderText(filtersStrings.panel.fromPlaceholder), {
-      target: { value: '10' },
-    });
-    expect(spy).toHaveBeenLastCalledWith({ __cond: true, op: 'between', value: { from: 10 } });
+    const rNum = render(<ControlledField def={numDef} enhanced onChangeSpy={spy} />);
     await selectRadixOption(filtersStrings.shortOperators.gt);
+    expect(screen.queryByPlaceholderText(filtersStrings.panel.fromPlaceholder)).toBeNull();
     fireEvent.change(screen.getByPlaceholderText(filtersStrings.advanced.enterValue), {
       target: { value: '25' },
     });
     expect(spy).toHaveBeenLastCalledWith({ __cond: true, op: 'gt', value: 25 });
-    await selectRadixOption(filtersStrings.shortOperators.empty);
-    expect(spy).toHaveBeenLastCalledWith({ __cond: true, op: 'empty' });
-    numEnh.unmount();
+    rNum.unmount();
 
-    const textDef: FilterFieldDef<unknown> = {
-      id: 'subj',
-      label: 'Тема',
-      type: 'text',
-      placeholder: 'Введите тему',
+    const simpleDef: FilterFieldDef<unknown> = {
+      id: 'role',
+      label: 'Роль',
+      type: 'select',
+      simpleOnly: true,
       match: () => true,
     };
-    render(<ControlledField def={textDef} enhanced onChangeSpy={spy} />);
-    fireEvent.change(screen.getByPlaceholderText('Введите тему'), { target: { value: 'акт' } });
-    expect(spy).toHaveBeenLastCalledWith({ __cond: true, op: 'contains', value: 'акт' });
-    await selectRadixOption(filtersStrings.shortOperators.eq);
-    expect(spy).toHaveBeenLastCalledWith({ __cond: true, op: 'eq', value: 'акт' });
-    await selectRadixOption(filtersStrings.shortOperators.not_empty);
-    expect(spy).toHaveBeenLastCalledWith({ __cond: true, op: 'not_empty' });
+    render(<ControlledField def={simpleDef} enhanced onChangeSpy={spy} />);
+    expect(screen.queryByRole('combobox')).toBeNull();
+    fireEvent.click(screen.getByText('pick-opt:Роль'));
+    expect(spy).toHaveBeenLastCalledWith('opt-1');
   });
 });

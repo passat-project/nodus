@@ -7,8 +7,13 @@ import { filtersStrings } from '@nodus/contracts';
 import { api } from '../api-client.js';
 import { EntityRefFilterPicker } from './entity-ref-filter-picker.js';
 
+const projectsAvailableState = vi.hoisted(() => ({ current: true }));
+
 vi.mock('../api-client.js', () => ({
   api: vi.fn(),
+}));
+vi.mock('../api/projects-available.js', () => ({
+  projectsAvailable: () => projectsAvailableState.current,
 }));
 
 const mockedApi = vi.mocked(api);
@@ -35,6 +40,7 @@ function renderRefPicker(props: Partial<Parameters<typeof EntityRefFilterPicker>
 
 beforeEach(() => {
   mockedApi.mockReset();
+  projectsAvailableState.current = true;
   globalThis.ResizeObserver ??= class {
     observe() {}
     unobserve() {}
@@ -93,12 +99,14 @@ describe('EntityRefFilterPicker (#1319)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'ООО Альфа' }));
     expect(onChange).toHaveBeenLastCalledWith([], { c1: 'ООО Альфа' });
 
-    // Удаление через крестик токена в триггере и кнопка «Очистить».
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: `${filtersStrings.subjectPicker.removeTokenAria} ООО Альфа`,
-      }),
-    );
+    // Удаление через крестик токена в триггере (клик и клавиша Enter) и кнопка «Очистить».
+    const removeBtn = screen.getByRole('button', {
+      name: `${filtersStrings.subjectPicker.removeTokenAria} ООО Альфа`,
+    });
+    expect(removeBtn.closest('button')).toBeNull();
+    fireEvent.click(removeBtn);
+    expect(onChange).toHaveBeenLastCalledWith([], { c1: 'ООО Альфа' });
+    fireEvent.keyDown(removeBtn, { key: 'Enter' });
     expect(onChange).toHaveBeenLastCalledWith([], { c1: 'ООО Альфа' });
 
     fireEvent.click(screen.getByRole('button', { name: filtersStrings.subjectPicker.clear }));
@@ -149,7 +157,37 @@ describe('EntityRefFilterPicker (#1319)', () => {
     expect(mockedApi).toHaveBeenLastCalledWith('/registries/reg-1/rows?limit=25');
     cleanup();
 
-    // 4. node не дергает API и показывает пустое состояние
+    // 4. node: двухшаговый выбор (проект -> структура папок) и возврат к проектам
+    mockedApi.mockReset();
+    mockedApi
+      .mockResolvedValueOnce({ items: [{ id: 'p-1', code: 'PRJ-1', name: 'Жилой дом' }] })
+      .mockResolvedValueOnce({
+        nodes: [
+          { id: 'n-1', parentId: null, name: 'Здание 1' },
+          { id: 'n-2', parentId: 'n-1', name: 'Раздел АР' },
+        ],
+      })
+      .mockResolvedValueOnce({ items: [{ id: 'p-1', code: 'PRJ-1', name: 'Жилой дом' }] });
+    const onNodeChange = vi.fn();
+    renderRefPicker({ refKind: 'node', ariaLabel: 'Папка', onChange: onNodeChange });
+    fireEvent.click(screen.getByRole('button', { name: 'Папка' }));
+    expect(screen.getByText(filtersStrings.panel.pickProjectForNode)).toBeDefined();
+    expect(await screen.findByText('PRJ-1 Жилой дом')).toBeDefined();
+    expect(mockedApi).toHaveBeenCalledWith('/projects?limit=30');
+
+    fireEvent.click(screen.getByText('PRJ-1 Жилой дом'));
+    expect(await screen.findByText('Здание 1 / Раздел АР')).toBeDefined();
+    expect(mockedApi).toHaveBeenCalledWith('/projects/p-1/structure');
+
+    fireEvent.click(screen.getByText('Здание 1 / Раздел АР'));
+    expect(onNodeChange).toHaveBeenLastCalledWith(['n-2'], { 'n-2': 'Здание 1 / Раздел АР' });
+
+    fireEvent.click(screen.getByRole('button', { name: filtersStrings.panel.backToProjects }));
+    expect(await screen.findByText('PRJ-1 Жилой дом')).toBeDefined();
+    cleanup();
+
+    // 5. node при выключенном модуле проектов не дергает API
+    projectsAvailableState.current = false;
     mockedApi.mockClear();
     renderRefPicker({ refKind: 'node', ariaLabel: 'Узел' });
     fireEvent.click(screen.getByRole('button', { name: 'Узел' }));

@@ -88,6 +88,41 @@ describe('мок /views: настройки и изоляция (#435)', () => {
     const list = await json<ViewDto[]>(`/views?projectId=${PROJECT}`);
     expect(list.body.some((view) => view.id === created.body.id)).toBe(true);
   });
+
+  it('company-defaults/apply проверяет builtinId (422) и при epoch > 1 не откатывает null к recent_14d', async () => {
+    rememberMockLogin('admin@passatproekt.by');
+    const badBuiltin = await json<{ code: string }>('/views/company-defaults/apply', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        viewKey: 'tasks.list',
+        entity: 'task',
+        applyDefaultFilter: true,
+        defaultBuiltinId: 'unknown_builtin',
+        applyVisibleFields: false,
+      }),
+    });
+    expect(badBuiltin.status).toBe(422);
+
+    const cleared = await json<{
+      effectivePin: unknown;
+      companyDefaultsMeta: { defaultsEpoch: number };
+    }>('/views/company-defaults/apply', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        viewKey: 'tasks.list',
+        entity: 'task',
+        applyDefaultFilter: true,
+        defaultViewId: null,
+        defaultBuiltinId: null,
+        applyVisibleFields: false,
+      }),
+    });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.companyDefaultsMeta.defaultsEpoch).toBeGreaterThan(1);
+    expect(cleared.body.effectivePin).toBeNull();
+  });
 });
 
 describe('мок /views/export: CSV синхронно и фоном (#435)', () => {

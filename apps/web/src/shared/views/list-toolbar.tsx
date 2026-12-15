@@ -1,11 +1,10 @@
-import { useRef, useState, type KeyboardEventHandler, type ReactNode } from 'react';
+import { Suspense, lazy, useRef, useState, type KeyboardEventHandler, type ReactNode } from 'react';
 import { filtersStrings, ui } from '@nodus/contracts';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
 
-import { AdvancedFilterDialog } from './advanced-filter-dialog.js';
-import { ApplyDefaultsForAllDialog } from './apply-defaults-dialog.js';
+import type { AdvancedFilterDialog as AdvancedFilterDialogType } from './advanced-filter-dialog.js';
 import { FilterPanel, type FilterPanelExt } from './filter-panel.js';
 import { useIsMobile } from '../lib/use-mobile.js';
 import { isActiveFilter, type FilterFieldDef } from './list-filters.js';
@@ -13,6 +12,13 @@ import { ListToolbarMobileBranch, ListToolbarSearchField } from './list-toolbar-
 import type { FilterWorkspaceState } from './use-filter-workspace.js';
 import type { FilterPreset, ListToolbarState } from './use-list-toolbar.js';
 import { WorkspaceFilterPanel } from './workspace-filter-panel.js';
+
+const AdvancedFilterDialog = lazy(() =>
+  import('./advanced-filter-dialog.js').then((m) => ({ default: m.AdvancedFilterDialog })),
+) as unknown as typeof AdvancedFilterDialogType;
+const ApplyDefaultsForAllDialog = lazy(() =>
+  import('./apply-defaults-dialog.js').then((m) => ({ default: m.ApplyDefaultsForAllDialog })),
+);
 
 /** При вводе подсказки сменяют панель фильтров, сохраняя фокус в том же поле. */
 export interface ListSearchAssist {
@@ -74,6 +80,7 @@ export function ListToolbar<T>({
   searchAssist,
   ext,
   workspace,
+  excludeFieldIds,
   fieldKeyMap,
   reverseKeyMap,
   advancedExtSections,
@@ -103,6 +110,8 @@ export function ListToolbar<T>({
   /** Новое серверное рабочее пространство фильтров (#1319). Когда передано, поповер
    *  переключается на `WorkspaceFilterPanel`, а Группировка/Итоги переезжают в «Расширенный фильтр». */
   workspace?: FilterWorkspaceState;
+  /** Поля query-уровня, исключённые из серверного конструктора `FilterGroup`. */
+  excludeFieldIds?: ReadonlySet<string>;
   /** Маппинг UI-ключей полей в ключи `FilterSqlSpec` для «Расширенного фильтра». */
   fieldKeyMap?: Readonly<Record<string, string>>;
   /** Обратный маппинг ключей `FilterSqlSpec` в UI-ключи. */
@@ -197,6 +206,7 @@ export function ListToolbar<T>({
         builtinPresets={builtinPresets}
         ext={ext}
         workspace={workspace}
+        excludeFieldIds={excludeFieldIds}
         fieldKeyMap={fieldKeyMap}
         reverseKeyMap={reverseKeyMap}
         advancedExtSections={advancedExtSections}
@@ -282,13 +292,14 @@ export function ListToolbar<T>({
         </PopoverContent>
       </Popover>
       {right ? <div className="ml-auto flex shrink-0 items-center gap-1">{right}</div> : null}
-      {workspace ? (
-        <>
+      {workspace && advancedOpen ? (
+        <Suspense fallback={null}>
           <AdvancedFilterDialog
             open={advancedOpen}
             onOpenChange={setAdvancedOpen}
             workspace={workspace}
             defs={defs}
+            excludeFieldIds={excludeFieldIds}
             initialEditViewId={advancedEditViewId}
             extSections={advancedExtSections ?? ext?.sections}
             onExportCsv={onExportCsv ?? ext?.onExportCsv}
@@ -302,6 +313,10 @@ export function ListToolbar<T>({
             fieldKeyMap={fieldKeyMap}
             reverseKeyMap={reverseKeyMap}
           />
+        </Suspense>
+      ) : null}
+      {workspace && applyForAllOpen ? (
+        <Suspense fallback={null}>
           <ApplyDefaultsForAllDialog
             open={applyForAllOpen}
             onOpenChange={setApplyForAllOpen}
@@ -309,7 +324,7 @@ export function ListToolbar<T>({
             busy={applyForAllBusy}
             onConfirm={(opts) => void handleConfirmApplyForAll(opts)}
           />
-        </>
+        </Suspense>
       ) : null}
     </div>
   );

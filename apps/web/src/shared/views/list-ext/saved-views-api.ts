@@ -7,6 +7,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import { listsStrings } from '@nodus/contracts';
 import type {
   ApplyCompanyFilterDefaultsBody,
   CreateSavedViewBody,
@@ -16,6 +17,7 @@ import type {
   UpdateSavedViewBody,
   UpdateUserFilterPrefsBody,
 } from '@nodus/contracts';
+import { toast } from 'sonner';
 
 import { api } from '../../api-client.js';
 
@@ -68,7 +70,7 @@ export function useFilterWorkspaceQuery(params: {
       enabled: Boolean(client) && (params.enabled ?? true) && params.viewKey.length > 0,
       staleTime: 60_000,
       placeholderData: keepPreviousData,
-      ...(params.initialData ? { initialData: params.initialData } : {}),
+      ...(params.initialData ? { initialData: params.initialData, initialDataUpdatedAt: 0 } : {}),
     },
     client ?? FALLBACK_QUERY_CLIENT,
   );
@@ -83,6 +85,32 @@ export function useUpsertFilterPrefs() {
         method: 'PUT',
         body,
       }),
+    onMutate: async ({ viewKey, body }) => {
+      const queryKey = savedViewsKeys.workspace(
+        viewKey,
+        body.entity,
+        body.projectId,
+        body.registryId,
+      );
+      await queryClient.cancelQueries({ queryKey });
+      const previous = queryClient.getQueryData<FilterWorkspaceResponse>(queryKey);
+      if (previous) {
+        queryClient.setQueryData<FilterWorkspaceResponse>(queryKey, {
+          ...previous,
+          ...(body.pinned !== undefined ? { effectivePin: body.pinned } : {}),
+          ...(body.visibleFields !== undefined
+            ? { effectiveVisibleFields: body.visibleFields ? [...body.visibleFields] : null }
+            : {}),
+        });
+      }
+      return { previous, queryKey };
+    },
+    onError: (_error, _vars, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(context.queryKey, context.previous);
+      }
+      toast.error(listsStrings.panel.saveViewError);
+    },
     onSuccess: (workspace, { viewKey, body }) => {
       queryClient.setQueryData(
         savedViewsKeys.workspace(viewKey, body.entity, body.projectId, body.registryId),

@@ -66,7 +66,7 @@ function assertAbsenceTreeFields(tree: FilterGroup, tolerateUnknownCustomFields:
           422,
         );
       }
-      if (!(rule.field in ABSENCE_EVAL_SPEC.fields)) {
+      if (!Object.hasOwn(ABSENCE_EVAL_SPEC.fields, rule.field)) {
         throw new DomainException(
           ErrorCode.LIST_FIELD_INVALID,
           'Filter field is not applicable',
@@ -104,12 +104,16 @@ export async function filterMaskedAbsences(input: {
       : EMPTY_RESOLVED_ACTORS;
 
   let deptByUser = new Map<string, string | null>();
-  if (hasFilterField([viewTree, filterTree], 'department') && org) {
+  if (hasFilterField([viewTree, filterTree], 'department') && org && items.length > 0) {
     const uniqueUserIds = [...new Set(items.map((item) => item.userId))];
-    const pairs = await Promise.all(
-      uniqueUserIds.map(async (id) => [id, await org.departmentOf(id)] as const),
-    );
-    deptByUser = new Map(pairs);
+    if (org.departmentsOf) {
+      deptByUser = await org.departmentsOf(uniqueUserIds);
+    } else {
+      const pairs = await Promise.all(
+        uniqueUserIds.map(async (id) => [id, await org.departmentOf(id)] as const),
+      );
+      deptByUser = new Map(pairs);
+    }
   }
 
   const now = new Date();

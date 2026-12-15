@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import { Trash2 } from 'lucide-react';
-import { filtersStrings, ui } from '@nodus/contracts';
+import { filtersStrings, ui, type FilterOp } from '@nodus/contracts';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import { Input } from '@nodus/ui/components/input';
 import {
@@ -27,6 +28,7 @@ import {
 import { NumberRangeControl } from './filter-number-range.js';
 import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
 import {
+  isActiveFilter,
   isFilterConditionValue,
   type DateRangeValue,
   type FilterFieldDef,
@@ -51,6 +53,9 @@ export function FilterFieldControl<T>({
   enhanced?: boolean;
   onHide?: () => void;
 }) {
+  // Локальный черновик оператора удерживает выбор (`ne`, `eq`, ...) на пустом поле до ввода значения.
+  const [draftOp, setDraftOp] = useState<FilterOp | null>(null);
+
   if (def.type === 'toggle') {
     const defaultChecked = def.defaultChecked ?? false;
     const onVal = def.checkedValue ?? 'show';
@@ -98,16 +103,24 @@ export function FilterFieldControl<T>({
   if (def.type === 'select' || def.type === 'person') {
     const isClosedSlice = def.id === CLOSED_SLICE_FIELD_ID;
     const cond = isFilterConditionValue(value) ? value : null;
-    const op =
-      !isClosedSlice && (cond?.op === 'ne' || cond?.op === 'empty' || cond?.op === 'not_empty')
-        ? cond.op
-        : 'eq';
     const strVal =
       cond && typeof cond.value === 'string'
         ? cond.value
         : typeof value === 'string'
           ? value
           : undefined;
+    const hasActive = isActiveFilter(value);
+    const op: FilterOp = def.simpleOnly
+      ? 'eq'
+      : !isClosedSlice
+        ? hasActive
+          ? cond?.op === 'ne' || cond?.op === 'empty' || cond?.op === 'not_empty'
+            ? cond.op
+            : 'eq'
+          : draftOp === 'eq' || draftOp === 'ne'
+            ? draftOp
+            : 'eq'
+        : 'eq';
     // Компактный селект среза «Завершённые» (14 / 30 / 90 дн. / Все) — шириной в колонку операторов.
     if (isClosedSlice && enhanced) {
       return (
@@ -139,16 +152,20 @@ export function FilterFieldControl<T>({
     return (
       <div className="group/row flex items-center gap-1.5">
         <span className="w-[6.25rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
-        {enhanced && !isClosedSlice ? (
+        {enhanced && !isClosedSlice && !def.simpleOnly ? (
           <CompactOpSelect
             value={op}
             options={['eq', 'ne', 'empty', 'not_empty']}
             onChange={(nextOp) => {
-              if (nextOp === 'empty' || nextOp === 'not_empty')
+              if (nextOp === 'empty' || nextOp === 'not_empty') {
+                setDraftOp(null);
                 onChange({ __cond: true, op: nextOp });
-              else if (strVal)
-                onChange(nextOp === 'eq' ? strVal : { __cond: true, op: 'ne', value: strVal });
-              else onChange(undefined);
+              } else {
+                setDraftOp(nextOp);
+                if (strVal)
+                  onChange(nextOp === 'eq' ? strVal : { __cond: true, op: 'ne', value: strVal });
+                else onChange(undefined);
+              }
             }}
           />
         ) : null}
@@ -223,10 +240,6 @@ export function FilterFieldControl<T>({
   }
 
   const textCond = isFilterConditionValue(value) ? value : null;
-  const textOp =
-    textCond && ['contains', 'eq', 'empty', 'not_empty'].includes(textCond.op)
-      ? textCond.op
-      : 'contains';
   const textStr = textCond
     ? typeof textCond.value === 'string'
       ? textCond.value
@@ -234,17 +247,31 @@ export function FilterFieldControl<T>({
     : typeof value === 'string'
       ? value
       : '';
+  const hasTextActive = isActiveFilter(value);
+  const textOp: FilterOp = def.simpleOnly
+    ? 'contains'
+    : hasTextActive
+      ? textCond && ['contains', 'eq', 'empty', 'not_empty'].includes(textCond.op)
+        ? textCond.op
+        : 'contains'
+      : draftOp === 'contains' || draftOp === 'eq'
+        ? draftOp
+        : 'contains';
   return (
     <div className="group/row flex items-center gap-1.5">
       <span className="w-[6.25rem] shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
-      {enhanced ? (
+      {enhanced && !def.simpleOnly ? (
         <CompactOpSelect
           value={textOp}
           options={['contains', 'eq', 'empty', 'not_empty']}
           onChange={(nextOp) => {
-            if (nextOp === 'empty' || nextOp === 'not_empty')
+            if (nextOp === 'empty' || nextOp === 'not_empty') {
+              setDraftOp(null);
               onChange({ __cond: true, op: nextOp });
-            else onChange(textStr ? { __cond: true, op: nextOp, value: textStr } : undefined);
+            } else {
+              setDraftOp(nextOp);
+              onChange(textStr ? { __cond: true, op: nextOp, value: textStr } : undefined);
+            }
           }}
         />
       ) : null}

@@ -94,7 +94,7 @@ export function dispatchDomainInvalidation(
     return;
   } else if (pushHomeKeys(batcher, envelope.type)) {
     return;
-  } else if (pushViewsKeys(batcher, envelope.type)) {
+  } else if (pushViewsKeys(batcher, envelope.type, envelope.payload)) {
     return;
   } else if (pushReportKeys(batcher, envelope.type, payload)) {
     return;

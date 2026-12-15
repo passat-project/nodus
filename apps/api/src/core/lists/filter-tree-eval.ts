@@ -2,6 +2,7 @@ import {
   companyDayRangeToUtc,
   customFieldIdOfKey,
   ErrorCode,
+  isActorToken,
   normalizeFilterTree,
   resolveRelativeDateRange,
   type BetweenValue,
@@ -108,6 +109,20 @@ function evalGroup<T>(
   return group.logic === 'or' ? group.items.some(evalSub) : group.items.every(evalSub);
 }
 
+/** Проверяет, содержит ли значение правила `ActorToken` (для кастомных полей `user`/`users`/`department`). */
+function hasActorTokenValue(value: unknown): boolean {
+  return Array.isArray(value) ? value.some(isActorToken) : isActorToken(value);
+}
+
+/** Определяет, является ли значение правила ссылкой на подразделение (`ActorToken.kind === 'department'`). */
+function isDeptTokenValue(value: unknown): boolean {
+  const list = Array.isArray(value) ? value : [value];
+  return list.some((el) => isActorToken(el) && el.kind === 'department');
+}
+
+const ISO_DAY_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+
 function evalRule<T>(
   rule: FilterRule,
   item: T,
@@ -124,11 +139,22 @@ function evalRule<T>(
     }
     const map = spec.getCustomFields(item);
     const val = map ? map[cfId] : undefined;
-    return evalValue(val, Array.isArray(val) ? 'array' : 'scalar', rule, resolvedActors, now);
+    // Для кастомных полей `user`/`users`/`department` разворачиваем `ActorToken`,
+    // а для `datetime` с `eq YYYY-MM-DD` включаем семантику календарного дня (`kind = 'date'`).
+    const cfKind: FilterEvalFieldKind = hasActorTokenValue(rule.value)
+      ? isDeptTokenValue(rule.value)
+        ? 'department'
+        : 'actor'
+      : typeof val === 'string' && ISO_DATETIME_RE.test(val)
+        ? 'date'
+        : Array.isArray(val)
+          ? 'array'
+          : 'scalar';
+    return evalValue(val, cfKind, rule, resolvedActors, now);
   }
 
-  const fieldSpec = spec.fields[rule.field];
-  if (!fieldSpec) invalid(rule.field, 'unknown_field');
+  if (!Object.hasOwn(spec.fields, rule.field)) invalid(rule.field, 'unknown_field');
+  const fieldSpec = spec.fields[rule.field]!;
   return evalValue(fieldSpec.get(item), fieldSpec.kind, rule, resolvedActors, now);
 }
 
@@ -145,13 +171,13 @@ function evalValue(
   const tz = companyTimeZone();
 
   if (kind === 'actor' || kind === 'department') {
-    const ids = expandActorIds(rule.value, resolvedActors, kind === 'department');
+    const ids = new Set(expandActorIds(rule.value, resolvedActors, kind === 'department'));
     const arr = Array.isArray(rawVal)
       ? rawVal.filter((x): x is string => typeof x === 'string')
       : typeof rawVal === 'string'
         ? [rawVal]
         : [];
-    const hit = ids.length > 0 && arr.some((id) => ids.includes(id));
+    const hit = ids.size > 0 && arr.some((id) => ids.has(id));
     if (rule.op === 'eq' || rule.op === 'in') return hit;
     if (rule.op === 'ne' || rule.op === 'not_in') return !hit;
     invalid(rule.field, 'op_not_supported');
@@ -251,7 +277,7 @@ function matchEq(rawVal: unknown, target: unknown, kind: FilterEvalFieldKind, tz
   if (isMoney(rawVal) && isMoney(target)) {
     return rawVal.currencyId === target.currencyId && rawVal.amount === target.amount;
   }
-  if (kind === 'date' && typeof target === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(target)) {
+  if (kind === 'date' && typeof target === 'string' && ISO_DAY_ONLY_RE.test(target)) {
     const r = companyDayRangeToUtc(target, target, tz);
     return matchDateInRange(rawVal, r.fromUtc.getTime(), r.toUtc.getTime());
   }

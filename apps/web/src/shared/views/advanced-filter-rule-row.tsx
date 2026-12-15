@@ -1,5 +1,15 @@
 import { Trash2 } from 'lucide-react';
-import { filtersStrings, type FilterOp, type FilterRule } from '@nodus/contracts';
+import {
+  filtersStrings,
+  type FilterOp,
+  type FilterRule,
+  type ListGroup,
+  type ListSort,
+  type ListTotal,
+  type ListViewColumn,
+  type UpdateSavedViewBody,
+  type FilterGroup,
+} from '@nodus/contracts';
 import {
   Select,
   SelectContent,
@@ -9,7 +19,54 @@ import {
 } from '@nodus/ui/components/select';
 
 import { RuleValueEditor } from './advanced-filter-rule-value.js';
+import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
 import type { FilterFieldDef } from './list-filters.js';
+import type { FilterWorkspaceState } from './use-filter-workspace.js';
+
+export interface ExtSnap {
+  sort: ListSort[];
+  group?: ListGroup;
+  totals: ListTotal[];
+  columns: ListViewColumn[];
+}
+
+export type WorkspaceExtras = FilterWorkspaceState & {
+  canCreateCompanyFilter?: boolean;
+  excludeFromServerTree?: ReadonlySet<string>;
+  extSnapshot?: ExtSnap | (() => ExtSnap);
+  getExtSnapshot?: () => ExtSnap;
+  snapshotColumns?: () => string[];
+};
+
+/** Собирает patch для `updateFilter` с учётом колонок/сортировки/группировки/итогов. */
+export function buildUpdateViewPatch(params: {
+  wsExt: WorkspaceExtras;
+  name: string;
+  tree: FilterGroup;
+  includeColumns: boolean;
+  forAll: boolean;
+  canCreateCompany: boolean;
+}): UpdateSavedViewBody {
+  const { wsExt, name, tree, includeColumns, forAll, canCreateCompany } = params;
+  const extSnap =
+    typeof wsExt.extSnapshot === 'function'
+      ? wsExt.extSnapshot()
+      : (wsExt.extSnapshot ?? wsExt.getExtSnapshot?.());
+  const snappedColumns =
+    includeColumns && typeof wsExt.snapshotColumns === 'function'
+      ? wsExt.snapshotColumns().map((field) => ({ field: field as ListViewColumn['field'] }))
+      : extSnap?.columns;
+  return {
+    name,
+    filterTree: tree,
+    includeColumns,
+    ...(canCreateCompany ? { level: forAll ? 'company' : 'personal' } : {}),
+    ...(extSnap
+      ? { sort: extSnap.sort, group: extSnap.group ?? null, totals: extSnap.totals }
+      : {}),
+    ...(snappedColumns ? { columns: snappedColumns } : {}),
+  };
+}
 
 /** Допустимые операторы в расширенном конструкторе по типу поля. */
 export function operatorsForFieldType(type: FilterFieldDef<unknown>['type']): readonly FilterOp[] {
@@ -46,6 +103,7 @@ export function operatorsForFieldType(type: FilterFieldDef<unknown>['type']): re
 export function AdvancedFilterRuleRow<T>({
   rule,
   defs,
+  excludeFieldIds,
   fieldKeyMap,
   reverseKeyMap,
   onChange,
@@ -53,13 +111,20 @@ export function AdvancedFilterRuleRow<T>({
 }: {
   rule: FilterRule;
   defs: readonly FilterFieldDef<T>[];
+  excludeFieldIds?: ReadonlySet<string>;
   fieldKeyMap?: Readonly<Record<string, string>>;
   reverseKeyMap?: Readonly<Record<string, string>>;
   onChange: (next: FilterRule) => void;
   onRemove: () => void;
 }) {
   const s = filtersStrings;
-  const selectableDefs = defs.filter((d) => !d.hidden && d.type !== 'toggle');
+  const selectableDefs = defs.filter(
+    (d) =>
+      !d.hidden &&
+      d.type !== 'toggle' &&
+      d.id !== CLOSED_SLICE_FIELD_ID &&
+      !excludeFieldIds?.has(d.id),
+  );
   const uiFieldId = reverseKeyMap?.[rule.field] ?? rule.field;
   const currentDef = selectableDefs.find((d) => d.id === uiFieldId) ?? selectableDefs[0];
   const ops = currentDef ? operatorsForFieldType(currentDef.type) : (['eq', 'ne'] as const);

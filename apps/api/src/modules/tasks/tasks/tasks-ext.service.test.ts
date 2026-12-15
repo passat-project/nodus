@@ -1,7 +1,9 @@
-import type { AuthUser, ListTasksQuery } from '@nodus/contracts';
+import { ErrorCode, type AuthUser, type ListTasksQuery } from '@nodus/contracts';
 import { describe, expect, it, vi } from 'vitest';
 
-import { TasksExtRepository } from './tasks-ext.repository.js';
+import { Prisma } from '../../../generated/prisma/client.js';
+import { DomainException } from '../../../core/errors/domain-exception.js';
+import { TasksExtRepository, taskListSqlContext } from './tasks-ext.repository.js';
 import { TasksExtService } from './tasks-ext.service.js';
 
 const USER: AuthUser = {
@@ -110,5 +112,52 @@ describe('TasksExtService и TasksExtRepository.feedFiltersSql (#438)', () => {
     expect(fourthWhere).toContain("t.system_state IN ('backlog', 'active', 'paused')");
     expect(fourthWhere).toContain('t.deadline <');
     expect(fourthWhere).toContain('t.creator_id =');
+  });
+});
+
+function rawCallText(call: readonly unknown[]): string {
+  const strings = call[0] as readonly string[];
+  const values = call
+    .slice(1)
+    .map((v) =>
+      v && typeof v === 'object' && 'strings' in v ? (v as Prisma.Sql).strings.join('?') : '?',
+    );
+  return strings.map((s, i) => s + (values[i] ?? '')).join('');
+}
+
+describe('TasksExtRepository — DECIDED_JOIN и валидация курсора activity (#1319)', () => {
+  it('подключает DECIDED_JOIN в page/stageCountsSql/totals/groups/count при фильтре по d.decided_* и отклоняет битый курсор', async () => {
+    const queryRaw = vi.fn().mockResolvedValue([{ count: 1 }]);
+    const repo = new TasksExtRepository({ $queryRaw: queryRaw } as never);
+    const ctx = taskListSqlContext(new Map());
+    const whereWithDecided = Prisma.sql`d.decided_by = ANY(${[USER.id]}::uuid[])`;
+    const plainWhere = Prisma.sql`t.assignee_id = ${USER.id}::uuid`;
+
+    await repo.page(whereWithDecided, [], undefined, 20, ctx);
+    await repo.stageCountsSql(whereWithDecided, new Date('2026-12-15T10:00:00.000Z'));
+    await repo.totals(whereWithDecided, [], ctx);
+    await repo.groups(whereWithDecided, 'stage', [], ctx);
+    await repo.count(whereWithDecided);
+
+    expect(queryRaw).toHaveBeenCalledTimes(5);
+    for (const call of queryRaw.mock.calls) {
+      const sqlText = rawCallText(call);
+      expect(sqlText).toContain('LEFT JOIN LATERAL');
+      expect(sqlText).toContain('transition_records tr');
+    }
+
+    queryRaw.mockClear();
+    await repo.count(plainWhere);
+    const plainSqlText = rawCallText(queryRaw.mock.calls[0]!);
+    expect(plainSqlText).not.toContain('LEFT JOIN LATERAL');
+
+    await expect(
+      repo.page(plainWhere, [], { o: ['not-a-date'], id: TASK_1 }, 20, ctx, 'activity'),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof DomainException &&
+        err.code === ErrorCode.VALIDATION_FAILED &&
+        err.httpStatus === 400,
+    );
   });
 });

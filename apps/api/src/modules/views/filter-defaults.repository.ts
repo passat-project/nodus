@@ -151,7 +151,7 @@ export class FilterDefaultsRepository {
         ? (params.visibleFields as unknown as Prisma.InputJsonValue)
         : Prisma.JsonNull;
 
-    const updateData: Prisma.UserFilterPrefUpdateInput = {};
+    const updateData: Prisma.UserFilterPrefUncheckedUpdateInput = {};
     if (params.hasPinned) {
       updateData.pinnedViewId = pinnedViewId;
       updateData.pinnedBuiltinId = pinnedBuiltinId;

@@ -162,4 +162,86 @@ describe('evalFilterTree (Контур Б — пост-масочная прив
     expect(evalFilterTree(tree, masked, evalSpec, resolved)).toBe(false);
     expect(evalFilterTree(tree, visible, evalSpec, resolved)).toBe(true);
   });
+
+  it('отклоняет Object.prototype имена полей, невалидные UUID и невалидные даты с 422', () => {
+    for (const badField of ['toString', 'constructor', 'valueOf']) {
+      const protoTree: FilterGroup = {
+        kind: 'group',
+        logic: 'and',
+        items: [{ kind: 'rule', field: badField, op: 'empty' }],
+      };
+      expect(() => filterTreeSql(protoTree, spec)).toThrowError(DomainException);
+      expect(() =>
+        evalFilterTree(
+          protoTree,
+          { title: null },
+          { fields: { title: { kind: 'scalar', get: (r) => r.title } } },
+        ),
+      ).toThrowError(DomainException);
+    }
+
+    const badUuidTree: FilterGroup = {
+      kind: 'group',
+      logic: 'and',
+      items: [{ kind: 'rule', field: 'assignee', op: 'eq', value: 'not-a-uuid' }],
+    };
+    expect(() => filterTreeSql(badUuidTree, spec)).toThrowError(DomainException);
+
+    const dateSpec: FilterSqlSpec = {
+      fields: {
+        due: { kind: 'date', expr: Prisma.sql`t.due` },
+        ts: { kind: 'timestamptz', expr: Prisma.sql`t.ts` },
+      },
+    };
+    expect(() =>
+      filterTreeSql(
+        {
+          kind: 'group',
+          logic: 'and',
+          items: [{ kind: 'rule', field: 'due', op: 'eq', value: '2026-99-99' }],
+        },
+        dateSpec,
+      ),
+    ).toThrowError(DomainException);
+    expect(() =>
+      filterTreeSql(
+        {
+          kind: 'group',
+          logic: 'and',
+          items: [{ kind: 'rule', field: 'ts', op: 'gte', value: 'not-a-date' }],
+        },
+        dateSpec,
+      ),
+    ).toThrowError(DomainException);
+  });
+
+  it('evalFilterTree разворачивает ActorToken и календарный день для cf.* (Контур Б)', () => {
+    const cfActorId = '00000000-0000-4000-8000-000000000901';
+    const cfDtId = '00000000-0000-4000-8000-000000000902';
+    const u1 = '00000000-0000-4000-8000-000000000011';
+    const evalSpec: FilterEvalSpec<{ cf: Record<string, unknown> }> = {
+      fields: {},
+      getCustomFields: (r) => r.cf,
+    };
+    const resolved: ResolvedActorResult = {
+      userIdsByToken: new Map([['me', [u1]]]),
+      deptIdsByToken: new Map(),
+    };
+    const row = { cf: { [cfActorId]: u1, [cfDtId]: '2026-12-15T10:30:00.000Z' } };
+    expect(
+      evalFilterTree(
+        {
+          kind: 'group',
+          logic: 'and',
+          items: [
+            { kind: 'rule', field: `cf.${cfActorId}`, op: 'in', value: [{ kind: 'me' }] },
+            { kind: 'rule', field: `cf.${cfDtId}`, op: 'eq', value: '2026-12-15' },
+          ],
+        },
+        row,
+        evalSpec,
+        resolved,
+      ),
+    ).toBe(true);
+  });
 });

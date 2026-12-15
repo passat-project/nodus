@@ -72,9 +72,22 @@ export function CounterpartiesPage() {
     () => coerceBooleanFilterTree(toolbar.serverFilter.filterTree, COUNTERPARTY_BOOLEAN_FIELDS),
     [toolbar.serverFilter.filterTree],
   );
+  /** Активный сохранённый вид нужен для проверки правила `archived`, даже если дерево сложное. */
+  const activeSavedView = useMemo(
+    () =>
+      toolbar.activeViewId ? toolbar.views.find((v) => v.id === toolbar.activeViewId) : undefined,
+    [toolbar.activeViewId, toolbar.views],
+  );
+  const archivedInFilter =
+    hasBooleanTrueRule(serverFilterTree, 'archived') ||
+    hasBooleanTrueRule(activeSavedView?.filterTree, 'archived');
   const effectiveIncludeArchived = isMobile
-    ? toolbar.filters.archived === 'true' || hasBooleanTrueRule(serverFilterTree, 'archived')
-    : includeArchived || hasBooleanTrueRule(serverFilterTree, 'archived');
+    ? toolbar.filters.archived === 'true' || archivedInFilter
+    : includeArchived || archivedInFilter;
+  const emptyTitle =
+    search || Boolean(serverFilterTree || toolbar.serverFilter.viewId)
+      ? ui.counterparties.emptySearch
+      : ui.counterparties.empty;
   const { data, isLoading, hasNextPage, isFetchingNextPage, fetchNextPage } =
     useCounterpartiesPages({
       search: search || undefined,
@@ -158,7 +171,7 @@ export function CounterpartiesPage() {
             isFetchingNextPage={isFetchingNextPage}
             onLoadMore={() => void fetchNextPage()}
             onOpenCounterparty={(id) => openCard({ kind: 'counterparty', id })}
-            emptyTitle={search ? ui.counterparties.emptySearch : ui.counterparties.empty}
+            emptyTitle={emptyTitle}
           />
         ) : (
           <DataTable
@@ -174,7 +187,7 @@ export function CounterpartiesPage() {
             onOpenRow={(c, rowEl) =>
               openCard({ kind: 'counterparty', id: c.id }, rowEl.getBoundingClientRect())
             }
-            emptyTitle={search ? ui.counterparties.emptySearch : ui.counterparties.empty}
+            emptyTitle={emptyTitle}
             rowMenu={(c) =>
               counterpartyRowMenu({
                 row: c,

@@ -22,9 +22,14 @@ import { Input } from '@nodus/ui/components/input';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { toast } from 'sonner';
 
-import { operatorsForFieldType } from './advanced-filter-rule-row.js';
+import {
+  buildUpdateViewPatch,
+  operatorsForFieldType,
+  type WorkspaceExtras,
+} from './advanced-filter-rule-row.js';
 import { AdvancedFilterRulesBuilder } from './advanced-filter-rules-builder.js';
 import { AdvancedFilterSidebar } from './advanced-filter-sidebar.js';
+import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
 import type { FilterFieldDef } from './list-filters.js';
 import type { FilterWorkspaceState } from './use-filter-workspace.js';
 
@@ -39,6 +44,7 @@ export function AdvancedFilterDialog<T>({
   onOpenChange,
   workspace,
   defs,
+  excludeFieldIds,
   initialEditViewId,
   extSections,
   onExportCsv,
@@ -50,6 +56,8 @@ export function AdvancedFilterDialog<T>({
   onOpenChange: (open: boolean) => void;
   workspace: FilterWorkspaceState;
   defs: readonly FilterFieldDef<T>[];
+  /** Поля query-уровня, не участвующие в серверном конструкторе `FilterGroup`. */
+  excludeFieldIds?: ReadonlySet<string>;
   /** Если открыт по карандашу конкретного фильтра из поповера — редактировать именно его. */
   initialEditViewId?: string | null;
   /** Секции «Группировка» и «Итоги» (перенесены целиком из поповера). */
@@ -61,25 +69,39 @@ export function AdvancedFilterDialog<T>({
 }) {
   const s = filtersStrings.advanced;
   const p = filtersStrings.panel;
+  const wsExt = workspace as WorkspaceExtras;
+  const canCreateCompany =
+    typeof wsExt.canCreateCompanyFilter === 'boolean'
+      ? wsExt.canCreateCompanyFilter
+      : workspace.canManageCompanyDefaults;
+  const effectiveExcludeFieldIds = excludeFieldIds ?? wsExt.excludeFromServerTree;
 
+  const [busy, setBusy] = useState(false);
+  const initView = workspace.views.find((x) => x.id === workspace.activeViewId);
   const [editingViewId, setEditingViewId] = useState<string | null>(workspace.activeViewId);
   const [editingBuiltin, setEditingBuiltin] = useState<string | null>(workspace.activeBuiltinId);
-  const [name, setName] = useState(() => {
-    const v = workspace.views.find((x) => x.id === workspace.activeViewId);
-    return v?.name ?? '';
-  });
-  const [includeColumns, setIncludeColumns] = useState(() => {
-    const v = workspace.views.find((x) => x.id === workspace.activeViewId);
-    return v?.includeColumns ?? false;
-  });
-  const [forAll, setForAll] = useState(() => {
-    const v = workspace.views.find((x) => x.id === workspace.activeViewId);
-    return v?.level === 'company';
-  });
-  const [tree, setTree] = useState<FilterGroup>(() => {
-    if (workspace.serverFilter.fullTree) return workspace.serverFilter.fullTree;
-    return { kind: 'group', logic: 'and', items: [] };
-  });
+  const [name, setName] = useState(initView?.name ?? '');
+  const [includeColumns, setIncludeColumns] = useState(initView?.includeColumns ?? false);
+  const [forAll, setForAll] = useState(
+    initView?.level === 'company' || initView?.level === 'project',
+  );
+  const [tree, setTree] = useState<FilterGroup>(
+    workspace.serverFilter.fullTree ?? { kind: 'group', logic: 'and', items: [] },
+  );
+
+  /** Применяет выбранное представление (или сбрасывает черновик) к полям формы. */
+  const applyDraftView = (v: SavedView | undefined, builtin: string | null) => {
+    setEditingViewId(v?.id ?? null);
+    setEditingBuiltin(v ? null : builtin);
+    setName(v?.name ?? '');
+    setIncludeColumns(v?.includeColumns ?? false);
+    setForAll(v?.level === 'company' || v?.level === 'project');
+    setTree(
+      v
+        ? effectiveFilterTree(v)
+        : (workspace.serverFilter.fullTree ?? { kind: 'group', logic: 'and', items: [] }),
+    );
+  };
 
   // Синхронизация черновика при каждом открытии диалога (канон React: во время рендера).
   const [prevOpen, setPrevOpen] = useState(open);
@@ -87,21 +109,20 @@ export function AdvancedFilterDialog<T>({
     setPrevOpen(open);
     if (open) {
       const targetId = initialEditViewId ?? workspace.activeViewId;
-      const v = workspace.views.find((x) => x.id === targetId);
-      setEditingViewId(v?.id ?? null);
-      setEditingBuiltin(v ? null : workspace.activeBuiltinId);
-      setName(v?.name ?? '');
-      setIncludeColumns(v?.includeColumns ?? false);
-      setForAll(v?.level === 'company');
-      setTree(
-        v
-          ? effectiveFilterTree(v)
-          : (workspace.serverFilter.fullTree ?? { kind: 'group', logic: 'and', items: [] }),
+      applyDraftView(
+        workspace.views.find((x) => x.id === targetId),
+        workspace.activeBuiltinId,
       );
     }
   }
 
-  const firstDef = defs.find((d) => !d.hidden && d.type !== 'toggle');
+  const firstDef = defs.find(
+    (d) =>
+      !d.hidden &&
+      d.type !== 'toggle' &&
+      d.id !== CLOSED_SLICE_FIELD_ID &&
+      !effectiveExcludeFieldIds?.has(d.id),
+  );
   const makeBlankRule = (): FilterRule => {
     const uiId = firstDef?.id ?? 'title';
     const field = fieldKeyMap?.[uiId] ?? uiId;
@@ -109,14 +130,7 @@ export function AdvancedFilterDialog<T>({
     return { kind: 'rule', field, op };
   };
 
-  const selectSavedView = (v: SavedView) => {
-    setEditingViewId(v.id);
-    setEditingBuiltin(null);
-    setName(v.name);
-    setIncludeColumns(v.includeColumns);
-    setForAll(v.level === 'company');
-    setTree(effectiveFilterTree(v));
-  };
+  const selectSavedView = (v: SavedView) => applyDraftView(v, null);
 
   const selectBuiltinRecent14d = () => {
     setEditingViewId(null);
@@ -138,21 +152,27 @@ export function AdvancedFilterDialog<T>({
 
   const handleSave = async (asNew: boolean) => {
     const trimmed = name.trim();
-    if (!trimmed) return;
+    if (!trimmed || busy) return;
+    setBusy(true);
     try {
       if (!asNew && editingViewId) {
-        const updated = await workspace.updateFilter(editingViewId, {
-          name: trimmed,
-          filterTree: tree,
-          includeColumns,
-          ...(workspace.canManageCompanyDefaults ? { level: forAll ? 'company' : 'personal' } : {}),
-        });
+        const updated = await workspace.updateFilter(
+          editingViewId,
+          buildUpdateViewPatch({
+            wsExt,
+            name: trimmed,
+            tree,
+            includeColumns,
+            forAll,
+            canCreateCompany,
+          }),
+        );
         workspace.applySavedView(updated);
       } else {
         const created = await workspace.saveFilter({
           name: trimmed,
           includeColumns,
-          forAll: workspace.canManageCompanyDefaults && forAll,
+          forAll: canCreateCompany && forAll,
           treeOverride: tree,
         });
         setEditingViewId(created.id);
@@ -162,6 +182,8 @@ export function AdvancedFilterDialog<T>({
       toast.success(listsStrings.panel.viewSaved);
     } catch {
       toast.error(listsStrings.panel.saveViewError);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -213,6 +235,7 @@ export function AdvancedFilterDialog<T>({
             <AdvancedFilterRulesBuilder
               tree={tree}
               defs={defs}
+              excludeFieldIds={effectiveExcludeFieldIds}
               fieldKeyMap={fieldKeyMap}
               reverseKeyMap={reverseKeyMap}
               makeBlankRule={makeBlankRule}
@@ -229,7 +252,7 @@ export function AdvancedFilterDialog<T>({
                 />
                 <span>{p.includeColumnsLabel}</span>
               </label>
-              {workspace.canManageCompanyDefaults ? (
+              {canCreateCompany ? (
                 <label className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
                   <Checkbox checked={forAll} onCheckedChange={(v) => setForAll(v === true)} />
                   <span>{p.forAllEmployeesLabel}</span>
@@ -272,7 +295,7 @@ export function AdvancedFilterDialog<T>({
               <Button
                 type="button"
                 variant="ghost"
-                disabled={!name.trim()}
+                disabled={!name.trim() || busy}
                 onClick={() => void handleSave(false)}
               >
                 {s.save}
@@ -281,7 +304,7 @@ export function AdvancedFilterDialog<T>({
             <Button
               type="button"
               variant="ghost"
-              disabled={!name.trim()}
+              disabled={!name.trim() || busy}
               onClick={() => void handleSave(true)}
             >
               {canUpdateExisting ? s.saveAsNew : s.save}

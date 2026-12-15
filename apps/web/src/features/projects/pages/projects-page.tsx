@@ -81,7 +81,7 @@ export function ProjectsPage({
   const fields = useProjectTableFields();
   const filterDefs = useProjectFilterDefs();
   const columnsBridge = useMemo(
-    () => createViewStoreColumnsBridge('projects.list', 'project', fields),
+    () => createViewStoreColumnsBridge('projects.list', 'project', fields, { status: 'stage' }),
     [fields],
   );
   const toolbar = useFilterWorkspace({

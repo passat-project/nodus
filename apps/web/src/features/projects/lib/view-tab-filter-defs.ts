@@ -15,7 +15,10 @@ import { useTaskFilterDefs } from '../../../shared/views/task-filter-fields.js';
  *  (`ancestor.<kindId>`), показатели (`ind.*`) и атрибуты вида папки. */
 export function useFilterDefsOfEntity(entity: ListEntity, projectId?: string) {
   const taskDefs = useTaskFilterDefs({ projectVisible: false });
-  const letterDefs = useLetterFilterDefs({ projectVisible: false });
+  const letterDefs = useLetterFilterDefs({
+    projectVisible: false,
+    enabled: entity === 'letter',
+  });
   const folderFieldDefs = useCustomFieldFilterDefs('node', customFieldValuesOf);
   const folderIndicatorDefs = useFolderIndicatorFilterDefs();
   const { data: nodeKinds } = useNodeKinds();

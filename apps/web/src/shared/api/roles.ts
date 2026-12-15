@@ -32,10 +32,12 @@ export interface ToggleRolePermissionVars {
 }
 
 /** Все роли портала в серверном порядке (системные первыми, далее по дате создания). */
-export function useRoles() {
+export function useRoles(options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: rolesKeys.list(),
     queryFn: () => api<Role[]>('/directory/roles'),
+    enabled: options?.enabled ?? true,
+    staleTime: 5 * 60_000,
   });
 }
 

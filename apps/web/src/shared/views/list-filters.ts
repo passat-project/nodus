@@ -97,6 +97,8 @@ export interface FilterFieldDef<T> {
   defaultVisible?: boolean;
   /** Скрытое служебное поле (участвует в чипах/пресетах, не выводится в панель). */
   hidden?: boolean;
+  /** Простой query-фильтр без выбора оператора (`ne`/`empty`/`not_empty`) в поповере. */
+  simpleOnly?: boolean;
   /** Клиентский fallback-предикат совпадения. */
   match: (item: T, value: FilterValue) => boolean;
 }
@@ -156,10 +158,8 @@ function conditionValueLabel<T>(def: FilterFieldDef<T>, cond: FilterConditionVal
   const v = cond.value;
   if (cond.op === 'date_relative' && typeof v === 'object' && v !== null && 'preset' in v) {
     const rel = v as RelativeDateValue;
-    if (rel.preset === 'last_n_days')
-      return `за ${rel.days ?? 1} ${filtersStrings.panel.daysLabel}`;
-    if (rel.preset === 'next_n_days')
-      return `след. ${rel.days ?? 1} ${filtersStrings.panel.daysLabel}`;
+    if (rel.preset === 'last_n_days') return filtersStrings.panel.lastDaysChip(rel.days ?? 1);
+    if (rel.preset === 'next_n_days') return filtersStrings.panel.nextDaysChip(rel.days ?? 1);
     return filtersStrings.relativeDates[rel.preset];
   }
   if (Array.isArray(v)) {

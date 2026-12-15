@@ -195,4 +195,20 @@ describe('ResourceBookingsService filterTree/viewId (Контур Б, zero-oracl
       service.list(holder, { from: FROM, to: TO, viewId: '00000000-0000-4000-8000-000000000999' }),
     ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
   });
+
+  it('отклоняет невалидное поле кодом 422 даже при пустом окне бронирований', async () => {
+    const { service } = createBookingTestService([]);
+    const stranger = makeBookingTestUser(STRANGER_ID);
+    await expect(
+      service.list(stranger, {
+        from: FROM,
+        to: TO,
+        filterTree: {
+          kind: 'group',
+          logic: 'and',
+          items: [{ kind: 'rule', field: 'comment', op: 'contains', value: 'тайна' }],
+        },
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.LIST_FIELD_INVALID, httpStatus: 422 });
+  });
 });

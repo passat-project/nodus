@@ -3,6 +3,7 @@ import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import {
   ui,
   type CustomFieldDefinition,
+  type CustomFieldValues,
   type ListField,
   type Registry,
   type RegistryRow,
@@ -51,6 +52,9 @@ export interface RegistryTableViewProps {
   headerRight?: ReactNode;
 }
 
+/** Стабильный извлекатель значений кастомных полей строки реестра для мемоизации фильтров. */
+const registryRowCustomFieldValuesOf = (row: RegistryRow): CustomFieldValues => row.customFields;
+
 /**
  * Переиспользуемая таблица реестра (#636, #637):
  * - серверная keyset-пагинация (10k+ строк), фильтрация, сортировка, группировка, итоги;
@@ -76,9 +80,11 @@ export function RegistryTableView({
 
   const ext = useListExt();
   const exportCsv = useListExportAction();
-  const filterDefs = useCustomFieldFilterDefs<RegistryRow>('registry', (row) => row.customFields, {
-    registryId: registry.id,
-  });
+  const filterDefs = useCustomFieldFilterDefs<RegistryRow>(
+    'registry',
+    registryRowCustomFieldValuesOf,
+    { registryId: registry.id },
+  );
 
   const fields = useRegistryTableFields({
     definitions,

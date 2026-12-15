@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import {
+  ErrorCode,
   statesOfPhase,
   type ListField,
   type ListSort,
@@ -9,6 +10,7 @@ import {
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
+import { DomainException } from '../../../core/errors/domain-exception.js';
 import {
   fieldSql,
   groupKeySql,
@@ -30,6 +32,7 @@ import {
   buildTaskFeedFiltersSql,
   DECIDED_JOIN,
   taskListSqlContext,
+  whereNeedsDecided,
 } from './tasks-ext-sql.helper.js';
 
 export { taskListSqlContext };
@@ -76,6 +79,9 @@ export class TasksExtRepository {
     if (cursor) {
       if (useActivity && typeof cursor.o[0] === 'string') {
         const dt = new Date(cursor.o[0]);
+        if (Number.isNaN(dt.getTime())) {
+          throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor', undefined, 400);
+        }
         keyset = Prisma.sql`((t.updated_at < ${dt}::timestamptz) OR (t.updated_at = ${dt}::timestamptz AND t.id < ${cursor.id}::uuid))`;
       } else if (useStage && typeof cursor.o[0] === 'string') {
         keyset = Prisma.sql`((t.stage_order > ${cursor.o[0]}::text) OR (t.stage_order = ${cursor.o[0]}::text AND t.id > ${cursor.id}::uuid))`;
@@ -85,7 +91,7 @@ export class TasksExtRepository {
     }
     const needsDecidedInQuery =
       sorts.some((s) => s.field === 'decidedBy' || s.field === 'decidedAt') ||
-      where.strings.some((part) => part.includes('d.decided_'));
+      whereNeedsDecided(where);
     const extraSortSelect = useActivity
       ? Prisma.sql`, t.updated_at AS s0`
       : useStage
@@ -161,7 +167,7 @@ export class TasksExtRepository {
     all: { stageId: string; _count: { _all: number } }[];
     overdue: { stageId: string; _count: { _all: number } }[];
   }> {
-    const needsDecided = where.strings.some((part) => part.includes('d.decided_'));
+    const needsDecided = whereNeedsDecided(where);
     const open = Prisma.join(
       statesOfPhase('open').map((s) => Prisma.sql`${s}::text`),
       ', ',
@@ -191,9 +197,9 @@ export class TasksExtRepository {
     totals: readonly ListTotal[],
     ctx: ListSqlContext,
   ): Promise<Record<string, unknown>> {
-    const needsDecided = totals.some(
-      (t) => 'field' in t && (t.field === 'decidedBy' || t.field === 'decidedAt'),
-    );
+    const needsDecided =
+      whereNeedsDecided(where) ||
+      totals.some((t) => 'field' in t && (t.field === 'decidedBy' || t.field === 'decidedAt'));
     const parts = totals.map((total, i) => aliasAs(totalSelectSql(total, ctx), `t${i}`));
     const rows = await this.prisma.$queryRaw<Record<string, unknown>[]>`
       SELECT count(*)::int AS count${
@@ -213,6 +219,7 @@ export class TasksExtRepository {
     ctx: ListSqlContext,
   ): Promise<{ key: string | number | null; count: number; totals: unknown[] }[]> {
     const needsDecided =
+      whereNeedsDecided(where) ||
       groupField === 'decidedBy' ||
       groupField === 'decidedAt' ||
       totals.some((t) => 'field' in t && (t.field === 'decidedBy' || t.field === 'decidedAt'));
@@ -290,7 +297,7 @@ export class TasksExtRepository {
   /** Счёт строк той же выборкой (выбор синхронной/фоновой выгрузки, #435). */
   async count(where: Prisma.Sql): Promise<number> {
     const rows = await this.prisma.$queryRaw<{ count: number }[]>`
-      SELECT count(*)::int AS count FROM tasks t WHERE ${where}`;
+      SELECT count(*)::int AS count FROM tasks t ${whereNeedsDecided(where) ? DECIDED_JOIN : Prisma.empty} WHERE ${where}`;
     return Number(rows[0]?.count ?? 0);
   }
 }

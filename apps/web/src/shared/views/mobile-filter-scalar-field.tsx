@@ -1,3 +1,4 @@
+import { useState, type ReactNode } from 'react';
 import { filtersStrings, ui, type FilterOp } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import {
@@ -7,9 +8,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@nodus/ui/components/select';
-import type { ReactNode } from 'react';
 
 import {
+  isActiveFilter,
   isFilterConditionValue,
   type FilterFieldDef,
   type FilterValue,
@@ -54,12 +55,21 @@ export function MobileEnhancedScalarField<T>({
   onChange: (v: FilterValue) => void;
   hideBtn: ReactNode;
 }) {
+  // Черновик оператора открывает одиночный ввод (`eq`/`gt`/`lt`) и не даёт ему отскочить.
+  const [draftOp, setDraftOp] = useState<FilterOp | null>(null);
+  const hasActive = isActiveFilter(value);
+
   if (def.type === 'numberRange') {
     const cond = isFilterConditionValue(value) ? value : null;
-    const op =
-      cond && ['between', 'eq', 'gt', 'lt', 'empty', 'not_empty'].includes(cond.op)
-        ? cond.op
-        : 'between';
+    const op: FilterOp = def.simpleOnly
+      ? 'between'
+      : hasActive
+        ? cond && ['between', 'eq', 'gt', 'lt', 'empty', 'not_empty'].includes(cond.op)
+          ? cond.op
+          : 'between'
+        : draftOp && ['between', 'eq', 'gt', 'lt'].includes(draftOp)
+          ? draftOp
+          : 'between';
     const range: NumberRangeValue =
       cond && cond.op === 'between' && typeof cond.value === 'object' && cond.value !== null
         ? (cond.value as NumberRangeValue)
@@ -73,17 +83,28 @@ export function MobileEnhancedScalarField<T>({
           <span className="min-w-0 flex-1 text-xs font-medium text-muted-foreground">
             {def.label}
           </span>
-          <MobileOpSelect
-            value={op}
-            options={['between', 'eq', 'gt', 'lt', 'empty', 'not_empty']}
-            onChange={(nextOp) => {
-              if (nextOp === 'empty' || nextOp === 'not_empty')
-                onChange({ __cond: true, op: nextOp });
-              else if (nextOp === 'between') onChange(undefined);
-              else
-                onChange({ __cond: true, op: nextOp, value: numVal ? Number(numVal) : undefined });
-            }}
-          />
+          {!def.simpleOnly ? (
+            <MobileOpSelect
+              value={op}
+              options={['between', 'eq', 'gt', 'lt', 'empty', 'not_empty']}
+              onChange={(nextOp) => {
+                if (nextOp === 'empty' || nextOp === 'not_empty') {
+                  setDraftOp(null);
+                  onChange({ __cond: true, op: nextOp });
+                } else if (nextOp === 'between') {
+                  setDraftOp('between');
+                  onChange(undefined);
+                } else {
+                  setDraftOp(nextOp);
+                  onChange({
+                    __cond: true,
+                    op: nextOp,
+                    value: numVal ? Number(numVal) : undefined,
+                  });
+                }
+              }}
+            />
+          ) : null}
           {hideBtn}
         </div>
         {op === 'empty' || op === 'not_empty' ? null : op === 'between' ? (
@@ -137,10 +158,15 @@ export function MobileEnhancedScalarField<T>({
   }
 
   const textCond = isFilterConditionValue(value) ? value : null;
-  const textOp =
-    textCond && ['contains', 'eq', 'empty', 'not_empty'].includes(textCond.op)
-      ? textCond.op
-      : 'contains';
+  const textOp: FilterOp = def.simpleOnly
+    ? 'contains'
+    : hasActive
+      ? textCond && ['contains', 'eq', 'empty', 'not_empty'].includes(textCond.op)
+        ? textCond.op
+        : 'contains'
+      : draftOp === 'contains' || draftOp === 'eq'
+        ? draftOp
+        : 'contains';
   const textStr = textCond
     ? typeof textCond.value === 'string'
       ? textCond.value
@@ -155,15 +181,21 @@ export function MobileEnhancedScalarField<T>({
         <span className="min-w-0 flex-1 text-xs font-medium text-muted-foreground">
           {def.label}
         </span>
-        <MobileOpSelect
-          value={textOp}
-          options={['contains', 'eq', 'empty', 'not_empty']}
-          onChange={(nextOp) => {
-            if (nextOp === 'empty' || nextOp === 'not_empty')
-              onChange({ __cond: true, op: nextOp });
-            else onChange(textStr ? { __cond: true, op: nextOp, value: textStr } : undefined);
-          }}
-        />
+        {!def.simpleOnly ? (
+          <MobileOpSelect
+            value={textOp}
+            options={['contains', 'eq', 'empty', 'not_empty']}
+            onChange={(nextOp) => {
+              if (nextOp === 'empty' || nextOp === 'not_empty') {
+                setDraftOp(null);
+                onChange({ __cond: true, op: nextOp });
+              } else {
+                setDraftOp(nextOp);
+                onChange(textStr ? { __cond: true, op: nextOp, value: textStr } : undefined);
+              }
+            }}
+          />
+        ) : null}
         {hideBtn}
       </div>
       {textOp === 'empty' || textOp === 'not_empty' ? null : (

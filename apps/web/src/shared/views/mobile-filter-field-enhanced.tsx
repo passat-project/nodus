@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import { ChevronRight, Trash2, X } from 'lucide-react';
-import { filtersStrings, ui, type ActorToken } from '@nodus/contracts';
+import { filtersStrings, ui, type ActorToken, type FilterOp } from '@nodus/contracts';
 import {
   Select,
   SelectContent,
@@ -13,6 +14,7 @@ import { EntityRefFilterPicker } from './entity-ref-filter-picker.js';
 import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
 import {
   actorTokenChipText,
+  isActiveFilter,
   isFilterConditionValue,
   type FilterConditionValue,
   type FilterFieldDef,
@@ -22,7 +24,7 @@ import { MobileFilterField } from './mobile-filter-field.js';
 import {
   MobileEnhancedDateField,
   MobileEnhancedScalarField,
-  MobileOpSelect,
+  MobileFieldHeader,
 } from './mobile-filter-range-fields.js';
 
 /** Приводит значение поля-сотрудника к `FilterConditionValue` с массивом `ActorToken`. */
@@ -33,6 +35,71 @@ function toActorCondition(value: FilterValue): FilterConditionValue {
     return { __cond: true, op: 'in', value: [token] };
   }
   return { __cond: true, op: 'in', value: [] };
+}
+
+/** Вычисляет эффективный оператор мобильного поля с учётом `simpleOnly` и черновика. */
+function resolveFieldOp(
+  value: FilterValue,
+  simpleOnly: boolean | undefined,
+  draftOp: FilterOp | null,
+  defaultOp: 'in' | 'eq',
+  altOp: 'not_in' | 'ne',
+): FilterOp {
+  if (simpleOnly) return defaultOp;
+  const cond = isFilterConditionValue(value) ? value : null;
+  if (isActiveFilter(value)) {
+    return cond?.op === altOp || cond?.op === 'empty' || cond?.op === 'not_empty'
+      ? cond.op
+      : defaultOp;
+  }
+  return draftOp === defaultOp || draftOp === altOp ? draftOp : defaultOp;
+}
+
+/** Мобильная кнопка-триггер выбора значения с кнопкой сброса. */
+function MobilePickerTriggerRow({
+  label,
+  text,
+  hasValue,
+  onOpen,
+  onClear,
+}: {
+  label: string;
+  text: string;
+  hasValue: boolean;
+  onOpen: () => void;
+  onClear: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-1">
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label={label}
+        className="flex min-h-11 min-w-0 flex-1 items-center justify-between gap-2 rounded-xl border border-input bg-transparent px-3 text-left text-sm active:bg-accent"
+      >
+        <span
+          className={cn(
+            'truncate',
+            hasValue ? 'font-medium text-foreground' : 'text-muted-foreground',
+          )}
+        >
+          {text}
+        </span>
+        <ChevronRight className="size-4 shrink-0 text-muted-foreground/70" />
+      </button>
+      {hasValue ? (
+        <button
+          type="button"
+          data-compact-btn=""
+          onClick={onClear}
+          aria-label={`${ui.filters.reset}: ${label}`}
+          className="flex size-10 shrink-0 items-center justify-center rounded-xl text-muted-foreground active:text-foreground"
+        >
+          <X className="size-4" />
+        </button>
+      ) : null}
+    </div>
+  );
 }
 
 /**
@@ -52,12 +119,20 @@ export function MobileFilterFieldEnhanced<T>({
   value: FilterValue;
   onChange: (v: FilterValue) => void;
   onHide?: () => void;
-  onOpenSelect: () => void;
-  onOpenSubjectPicker: () => void;
+  onOpenSelect: (op?: FilterOp) => void;
+  onOpenSubjectPicker: (op?: FilterOp) => void;
 }) {
+  // Черновик оператора удерживает выбор (`not_in`, `ne`) на пустом поле до выбора значения.
+  const [draftOp, setDraftOp] = useState<FilterOp | null>(null);
+
   if (def.type === 'toggle') {
     return (
-      <MobileFilterField def={def} value={value} onChange={onChange} onOpenSelect={onOpenSelect} />
+      <MobileFilterField
+        def={def}
+        value={value}
+        onChange={onChange}
+        onOpenSelect={() => onOpenSelect()}
+      />
     );
   }
 
@@ -103,8 +178,7 @@ export function MobileFilterFieldEnhanced<T>({
 
   if (def.type === 'person') {
     const cond = toActorCondition(value);
-    const op =
-      cond.op === 'not_in' || cond.op === 'empty' || cond.op === 'not_empty' ? cond.op : 'in';
+    const op = resolveFieldOp(value, def.simpleOnly, draftOp, 'in', 'not_in');
     const tokens = Array.isArray(cond.value) ? (cond.value as readonly ActorToken[]) : [];
     const summary =
       tokens.length === 0
@@ -115,56 +189,34 @@ export function MobileFilterFieldEnhanced<T>({
 
     return (
       <div className="flex flex-col gap-1.5 py-1.5">
-        <div className="flex items-center gap-2">
-          <span className="min-w-0 flex-1 text-xs font-medium text-muted-foreground">
-            {def.label}
-          </span>
-          <MobileOpSelect
-            value={op}
-            options={['in', 'not_in', 'empty', 'not_empty']}
-            onChange={(nextOp) => {
-              if (nextOp === 'empty' || nextOp === 'not_empty')
-                onChange({ __cond: true, op: nextOp });
-              else
-                onChange(
-                  tokens.length > 0
-                    ? { __cond: true, op: nextOp, value: tokens, labels: cond.labels }
-                    : undefined,
-                );
-            }}
-          />
-          {hideBtn}
-        </div>
+        <MobileFieldHeader
+          label={def.label}
+          simpleOnly={def.simpleOnly}
+          op={op}
+          ops={['in', 'not_in', 'empty', 'not_empty']}
+          hideBtn={hideBtn}
+          onOpChange={(nextOp) => {
+            if (nextOp === 'empty' || nextOp === 'not_empty') {
+              setDraftOp(null);
+              onChange({ __cond: true, op: nextOp });
+            } else {
+              setDraftOp(nextOp);
+              onChange(
+                tokens.length > 0
+                  ? { __cond: true, op: nextOp, value: tokens, labels: cond.labels }
+                  : undefined,
+              );
+            }
+          }}
+        />
         {op === 'empty' || op === 'not_empty' ? null : (
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={onOpenSubjectPicker}
-              aria-label={def.label}
-              className="flex min-h-11 min-w-0 flex-1 items-center justify-between gap-2 rounded-xl border border-input bg-transparent px-3 text-left text-sm active:bg-accent"
-            >
-              <span
-                className={cn(
-                  'truncate',
-                  tokens.length > 0 ? 'font-medium text-foreground' : 'text-muted-foreground',
-                )}
-              >
-                {summary}
-              </span>
-              <ChevronRight className="size-4 shrink-0 text-muted-foreground/70" />
-            </button>
-            {tokens.length > 0 ? (
-              <button
-                type="button"
-                data-compact-btn=""
-                onClick={() => onChange(undefined)}
-                aria-label={`${ui.filters.reset}: ${def.label}`}
-                className="flex size-10 shrink-0 items-center justify-center rounded-xl text-muted-foreground active:text-foreground"
-              >
-                <X className="size-4" />
-              </button>
-            ) : null}
-          </div>
+          <MobilePickerTriggerRow
+            label={def.label}
+            text={summary}
+            hasValue={tokens.length > 0}
+            onOpen={() => onOpenSubjectPicker(op)}
+            onClear={() => onChange(undefined)}
+          />
         )}
       </div>
     );
@@ -172,8 +224,7 @@ export function MobileFilterFieldEnhanced<T>({
 
   if (def.type === 'entityRef' && def.refKind) {
     const cond = isFilterConditionValue(value) ? value : null;
-    const op =
-      cond?.op === 'not_in' || cond?.op === 'empty' || cond?.op === 'not_empty' ? cond.op : 'in';
+    const op = resolveFieldOp(value, def.simpleOnly, draftOp, 'in', 'not_in');
     const ids = Array.isArray(cond?.value)
       ? (cond.value as readonly string[])
       : typeof value === 'string'
@@ -181,26 +232,26 @@ export function MobileFilterFieldEnhanced<T>({
         : [];
     return (
       <div className="flex flex-col gap-1.5 py-1.5">
-        <div className="flex items-center gap-2">
-          <span className="min-w-0 flex-1 text-xs font-medium text-muted-foreground">
-            {def.label}
-          </span>
-          <MobileOpSelect
-            value={op}
-            options={['in', 'not_in', 'empty', 'not_empty']}
-            onChange={(nextOp) => {
-              if (nextOp === 'empty' || nextOp === 'not_empty')
-                onChange({ __cond: true, op: nextOp });
-              else
-                onChange(
-                  ids.length > 0
-                    ? { __cond: true, op: nextOp, value: ids, labels: cond?.labels }
-                    : undefined,
-                );
-            }}
-          />
-          {hideBtn}
-        </div>
+        <MobileFieldHeader
+          label={def.label}
+          simpleOnly={def.simpleOnly}
+          op={op}
+          ops={['in', 'not_in', 'empty', 'not_empty']}
+          hideBtn={hideBtn}
+          onOpChange={(nextOp) => {
+            if (nextOp === 'empty' || nextOp === 'not_empty') {
+              setDraftOp(null);
+              onChange({ __cond: true, op: nextOp });
+            } else {
+              setDraftOp(nextOp);
+              onChange(
+                ids.length > 0
+                  ? { __cond: true, op: nextOp, value: ids, labels: cond?.labels }
+                  : undefined,
+              );
+            }
+          }}
+        />
         {op === 'empty' || op === 'not_empty' ? null : (
           <EntityRefFilterPicker
             refKind={def.refKind}
@@ -220,8 +271,7 @@ export function MobileFilterFieldEnhanced<T>({
 
   if (def.type === 'select') {
     const cond = isFilterConditionValue(value) ? value : null;
-    const op =
-      cond?.op === 'ne' || cond?.op === 'empty' || cond?.op === 'not_empty' ? cond.op : 'eq';
+    const op = resolveFieldOp(value, def.simpleOnly, draftOp, 'eq', 'ne');
     const strVal =
       cond && typeof cond.value === 'string'
         ? cond.value
@@ -232,53 +282,32 @@ export function MobileFilterFieldEnhanced<T>({
 
     return (
       <div className="flex flex-col gap-1.5 py-1.5">
-        <div className="flex items-center gap-2">
-          <span className="min-w-0 flex-1 text-xs font-medium text-muted-foreground">
-            {def.label}
-          </span>
-          <MobileOpSelect
-            value={op}
-            options={['eq', 'ne', 'empty', 'not_empty']}
-            onChange={(nextOp) => {
-              if (nextOp === 'empty' || nextOp === 'not_empty')
-                onChange({ __cond: true, op: nextOp });
-              else if (strVal)
+        <MobileFieldHeader
+          label={def.label}
+          simpleOnly={def.simpleOnly}
+          op={op}
+          ops={['eq', 'ne', 'empty', 'not_empty']}
+          hideBtn={hideBtn}
+          onOpChange={(nextOp) => {
+            if (nextOp === 'empty' || nextOp === 'not_empty') {
+              setDraftOp(null);
+              onChange({ __cond: true, op: nextOp });
+            } else {
+              setDraftOp(nextOp);
+              if (strVal)
                 onChange(nextOp === 'eq' ? strVal : { __cond: true, op: 'ne', value: strVal });
               else onChange(undefined);
-            }}
-          />
-          {hideBtn}
-        </div>
+            }
+          }}
+        />
         {op === 'empty' || op === 'not_empty' ? null : (
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={onOpenSelect}
-              aria-label={def.label}
-              className="flex min-h-11 min-w-0 flex-1 items-center justify-between gap-2 rounded-xl border border-input bg-transparent px-3 text-left text-sm active:bg-accent"
-            >
-              <span
-                className={cn(
-                  'truncate',
-                  selected ? 'font-medium text-foreground' : 'text-muted-foreground',
-                )}
-              >
-                {selected ? selected.label : (def.placeholder ?? ui.filters.any)}
-              </span>
-              <ChevronRight className="size-4 shrink-0 text-muted-foreground/70" />
-            </button>
-            {selected ? (
-              <button
-                type="button"
-                data-compact-btn=""
-                onClick={() => onChange(undefined)}
-                aria-label={`${ui.filters.reset}: ${def.label}`}
-                className="flex size-10 shrink-0 items-center justify-center rounded-xl text-muted-foreground active:text-foreground"
-              >
-                <X className="size-4" />
-              </button>
-            ) : null}
-          </div>
+          <MobilePickerTriggerRow
+            label={def.label}
+            text={selected ? selected.label : (def.placeholder ?? ui.filters.any)}
+            hasValue={Boolean(selected)}
+            onOpen={() => onOpenSelect(op)}
+            onClear={() => onChange(undefined)}
+          />
         )}
       </div>
     );

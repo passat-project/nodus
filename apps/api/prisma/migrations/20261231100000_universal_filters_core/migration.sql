@@ -42,9 +42,11 @@ CREATE TABLE "company_filter_defaults" (
     "defaults_epoch"      INTEGER NOT NULL DEFAULT 1,
     "fields_epoch"        INTEGER NOT NULL DEFAULT 1,
     "updated_by"          UUID NOT NULL,
-    "updated_at"          TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updated_at"          TIMESTAMPTZ NOT NULL,
 
     CONSTRAINT "company_filter_defaults_pkey" PRIMARY KEY ("view_key"),
+    CONSTRAINT "company_filter_defaults_default_view_id_fkey"
+        FOREIGN KEY ("default_view_id") REFERENCES "saved_views"("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "company_filter_defaults_pin_mutex_check"
         CHECK (NOT ("default_view_id" IS NOT NULL AND "default_builtin_id" IS NOT NULL))
 );
@@ -60,9 +62,11 @@ CREATE TABLE "user_filter_prefs" (
     "visible_fields_json" JSONB,
     "pinned_epoch"        INTEGER NOT NULL DEFAULT 0,
     "fields_epoch"        INTEGER NOT NULL DEFAULT 0,
-    "updated_at"          TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updated_at"          TIMESTAMPTZ NOT NULL,
 
     CONSTRAINT "user_filter_prefs_pkey" PRIMARY KEY ("user_id", "view_key"),
+    CONSTRAINT "user_filter_prefs_pinned_view_id_fkey"
+        FOREIGN KEY ("pinned_view_id") REFERENCES "saved_views"("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "user_filter_prefs_pin_mutex_check"
         CHECK (NOT ("pinned_view_id" IS NOT NULL AND "pinned_builtin_id" IS NOT NULL))
 );

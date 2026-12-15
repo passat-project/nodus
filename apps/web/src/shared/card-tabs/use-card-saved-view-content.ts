@@ -81,7 +81,10 @@ export function useCardSavedViewContent({
   const fields = entity === 'task' ? taskFields : entity === 'letter' ? letterFields : folderFields;
 
   const taskFilterDefs = useTaskFilterDefs({ projectVisible: false });
-  const letterFilterDefs = useLetterFilterDefs({ projectVisible: !projectId });
+  const letterFilterDefs = useLetterFilterDefs({
+    projectVisible: !projectId,
+    enabled: entity === 'letter',
+  });
   const filterDefs =
     entity === 'task' ? taskFilterDefs : entity === 'letter' ? letterFilterDefs : folderFilterDefs;
 

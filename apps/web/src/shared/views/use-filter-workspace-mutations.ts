@@ -141,15 +141,23 @@ export function useFilterWorkspaceMutations({
     }) => {
       const extSnap = opts.extOverride ?? extBridge?.getExtSnapshot();
       const tree = opts.treeOverride !== undefined ? opts.treeOverride : fullTree;
+      const scope = projectId
+        ? ({ kind: 'project', projectId } as const)
+        : registryId
+          ? ({ kind: 'registry', registryId } as const)
+          : ({ kind: 'journal', viewKey } as const);
+      // В журнале `forAll` создаёт общий фильтр компании, в проекте — проектный, в реестре — личный.
+      const level =
+        opts.forAll && scope.kind === 'journal'
+          ? 'company'
+          : opts.forAll && scope.kind === 'project'
+            ? 'project'
+            : 'personal';
       const body: CreateSavedViewBody = {
         name: opts.name.trim(),
         entity,
-        scope: projectId
-          ? { kind: 'project', projectId }
-          : registryId
-            ? { kind: 'registry', registryId }
-            : { kind: 'journal', viewKey },
-        level: opts.forAll ? 'company' : 'personal',
+        scope,
+        level,
         filter: [],
         ...(tree ? { filterTree: tree } : {}),
         includeColumns: opts.includeColumns ?? false,

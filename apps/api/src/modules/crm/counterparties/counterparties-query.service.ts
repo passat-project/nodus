@@ -48,6 +48,16 @@ import {
 
 const listCursorSchema = z.object({ shortName: z.string().min(1), id: z.uuid() });
 
+/** Проверяет наличие правила по полю `field` на любом уровне деревьев `FilterGroup`. */
+function treeHasField(
+  trees: ReadonlyArray<FilterGroup | null | undefined>,
+  field: string,
+): boolean {
+  const visit = (items: FilterGroup['items']): boolean =>
+    items.some((item) => (item.kind === 'rule' ? item.field === field : visit(item.items)));
+  return trees.some((tree) => (tree ? visit(tree.items) : false));
+}
+
 /**
  * Чтения модуля crm: реестр (keyset + серверный поиск + фильтр архива),
  * карточка (контакты и счётчики) и подсказка похожих. Сборка карточки живёт
@@ -70,11 +80,14 @@ export class CounterpartiesQueryService {
     viewer: AuthUser | LetterVisibilityViewer,
   ): Promise<Paginated<CounterpartyListItem>> {
     const after = query.cursor ? decodeCursor(query.cursor, listCursorSchema) : null;
-    const extraFilter = await this.buildExtraFilterSql(query, viewer as AuthUser);
+    const { extraFilter, hasArchivedRule } = await this.buildExtraFilterSql(
+      query,
+      viewer as AuthUser,
+    );
     const rows = await this.counterparties.findPage(
       {
         search: query.search,
-        includeArchived: query.includeArchived,
+        includeArchived: query.includeArchived || hasArchivedRule,
         ...(extraFilter ? { extraFilter } : {}),
       },
       after,
@@ -102,17 +115,18 @@ export class CounterpartiesQueryService {
     };
   }
 
-  /** Строит SQL-предикат для `viewId` и `filterTree` (Контур А, #1319). */
+  /** Строит SQL-предикат для `viewId` и `filterTree` (Контур А, #1319) и отмечает правило `archived`. */
   private async buildExtraFilterSql(
     query: ListCounterpartiesQuery,
     actor: AuthUser,
-  ): Promise<Prisma.Sql | undefined> {
-    if (!query.viewId && !query.filterTree) return undefined;
+  ): Promise<{ extraFilter?: Prisma.Sql; hasArchivedRule: boolean }> {
+    if (!query.viewId && !query.filterTree) return { hasArchivedRule: false };
     const now = new Date();
     const viewTree: FilterGroup | null =
       query.viewId && this.savedViews
         ? await this.savedViews.resolveFilterTree(query.viewId, 'counterparty', actor)
         : null;
+    const hasArchivedRule = treeHasField([viewTree, query.filterTree], 'archived');
     const tokens = extractActorTokens([viewTree, query.filterTree]);
     const resolvedActors =
       tokens.length > 0 && this.actorResolver
@@ -135,8 +149,10 @@ export class CounterpartiesQueryService {
         }),
       );
     }
-    if (parts.length === 0) return undefined;
-    return parts.length === 1 ? parts[0] : Prisma.sql`(${Prisma.join(parts, ' AND ')})`;
+    if (parts.length === 0) return { hasArchivedRule };
+    const extraFilter =
+      parts.length === 1 ? parts[0] : Prisma.sql`(${Prisma.join(parts, ' AND ')})`;
+    return { extraFilter, hasArchivedRule };
   }
 
   async card(id: string, viewer: LetterVisibilityViewer): Promise<CounterpartyCard> {

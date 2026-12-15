@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Plus, SlidersHorizontal } from 'lucide-react';
-import { filtersStrings, type ActorToken } from '@nodus/contracts';
+import { filtersStrings, type ActorToken, type FilterGroup, type FilterOp } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
@@ -24,6 +24,7 @@ export function MobileFilterSubsheets<T>({
   exitDrill,
   onSelectDrill,
   workspace,
+  onHideField,
   subjectDef,
   subjectTokens,
   subjectLabels,
@@ -36,6 +37,8 @@ export function MobileFilterSubsheets<T>({
   defs,
   advancedOpen,
   onCloseAdvanced,
+  initialTree,
+  excludeFieldIds,
   fieldKeyMap,
   reverseKeyMap,
   advancedExtSections,
@@ -50,6 +53,7 @@ export function MobileFilterSubsheets<T>({
   exitDrill: () => void;
   onSelectDrill: (fieldId: string, nextVal: FilterValue) => void;
   workspace?: FilterWorkspaceState;
+  onHideField: (fieldId: string) => void;
   subjectDef: FilterFieldDef<T> | null;
   subjectTokens: readonly ActorToken[];
   subjectLabels?: Readonly<Record<string, string>>;
@@ -67,6 +71,8 @@ export function MobileFilterSubsheets<T>({
   defs: FilterFieldDef<T>[];
   advancedOpen: boolean;
   onCloseAdvanced: () => void;
+  initialTree?: FilterGroup | null;
+  excludeFieldIds?: ReadonlySet<string>;
   fieldKeyMap?: Readonly<Record<string, string>>;
   reverseKeyMap?: Readonly<Record<string, string>>;
   advancedExtSections?: ReactNode;
@@ -98,33 +104,36 @@ export function MobileFilterSubsheets<T>({
 
       {workspace ? (
         <>
-          <MobileSubjectPickerSheet
-            open={subjectDef !== null}
-            title={subjectDef?.label ?? ''}
-            tokens={subjectTokens}
-            labels={subjectLabels}
-            onChange={(nextTokens, nextLabels) => {
-              if (!subjectDef) return;
-              if (nextTokens.length === 0) onClearSubject(subjectDef.id);
-              else onUpdateSubject(subjectDef.id, subjectOp, nextTokens, nextLabels);
-            }}
-            onClose={onCloseSubject}
-          />
-          <MobileAddFieldSheet
-            open={addFieldOpen}
-            onClose={onCloseAddField}
-            defs={defs}
-            visibleIds={workspace.visibleFieldIds}
-            onToggleField={(id, show) =>
-              show ? workspace.addVisibleField(id) : workspace.hideVisibleField(id)
-            }
-          />
-          {workspace.advancedEnabled ? (
+          {subjectDef ? (
+            <MobileSubjectPickerSheet
+              open
+              title={subjectDef.label}
+              tokens={subjectTokens}
+              labels={subjectLabels}
+              onChange={(nextTokens, nextLabels) => {
+                if (nextTokens.length === 0) onClearSubject(subjectDef.id);
+                else onUpdateSubject(subjectDef.id, subjectOp, nextTokens, nextLabels);
+              }}
+              onClose={onCloseSubject}
+            />
+          ) : null}
+          {addFieldOpen ? (
+            <MobileAddFieldSheet
+              open
+              onClose={onCloseAddField}
+              defs={defs}
+              visibleIds={workspace.visibleFieldIds}
+              onToggleField={(id, show) => (show ? workspace.addVisibleField(id) : onHideField(id))}
+            />
+          ) : null}
+          {workspace.advancedEnabled && advancedOpen ? (
             <MobileAdvancedFilterSheet
-              open={advancedOpen}
+              open
               onClose={onCloseAdvanced}
               workspace={workspace}
               defs={defs}
+              initialTree={initialTree}
+              excludeFieldIds={excludeFieldIds}
               fieldKeyMap={fieldKeyMap}
               reverseKeyMap={reverseKeyMap}
               extSections={advancedExtSections ?? ext?.sections}
@@ -145,6 +154,7 @@ export function MobileFilterFieldsBody<T>({
   visibleDefs,
   filters,
   setFilter,
+  onHideField,
   onOpenSelect,
   onOpenSubjectPicker,
   onOpenAddField,
@@ -158,8 +168,9 @@ export function MobileFilterFieldsBody<T>({
   visibleDefs: FilterFieldDef<T>[];
   filters: FilterState;
   setFilter: (id: string, value: FilterValue) => void;
-  onOpenSelect: (fieldId: string) => void;
-  onOpenSubjectPicker: (fieldId: string) => void;
+  onHideField?: (fieldId: string) => void;
+  onOpenSelect: (fieldId: string, op?: FilterOp) => void;
+  onOpenSubjectPicker: (fieldId: string, op?: FilterOp) => void;
   onOpenAddField: () => void;
   onOpenAdvanced: () => void;
   onOpenApplyForAll?: () => void;
@@ -192,9 +203,13 @@ export function MobileFilterFieldsBody<T>({
               def={def}
               value={filters[def.id]}
               onChange={(v) => setFilter(def.id, v)}
-              onHide={def.type === 'toggle' ? undefined : () => workspace.hideVisibleField(def.id)}
-              onOpenSelect={() => onOpenSelect(def.id)}
-              onOpenSubjectPicker={() => onOpenSubjectPicker(def.id)}
+              onHide={
+                def.type === 'toggle'
+                  ? undefined
+                  : () => (onHideField ? onHideField(def.id) : workspace.hideVisibleField(def.id))
+              }
+              onOpenSelect={(op) => onOpenSelect(def.id, op)}
+              onOpenSubjectPicker={(op) => onOpenSubjectPicker(def.id, op)}
             />
           );
         }

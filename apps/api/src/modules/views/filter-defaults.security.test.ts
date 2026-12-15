@@ -220,4 +220,20 @@ describe('FilterDefaultsService — эпохи, безопасность и IDOR
       }),
     ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
   });
+
+  it('админ может сбросить системный дефолт Задач recent_14d в null (defaultsEpoch >= 2 не откатывается)', async () => {
+    const { svc } = makeHarness();
+    const reset = await svc.applyForAll(admin, {
+      viewKey: 'tasks.list',
+      entity: 'task',
+      applyDefaultFilter: true,
+      defaultViewId: null,
+      defaultBuiltinId: null,
+      applyVisibleFields: false,
+    });
+    expect(reset.companyDefaultsMeta.defaultsEpoch).toBe(2);
+    expect(reset.effectivePin).toBeNull();
+    const empWs = await svc.workspace(emp, { viewKey: 'tasks.list', entity: 'task' });
+    expect(empWs.effectivePin).toBeNull();
+  });
 });

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ErrorCode } from '@nodus/contracts';
+import { ErrorCode, type FilterGroup } from '@nodus/contracts';
 
 import { encodeCursor } from '../../../core/pagination/cursor.util.js';
 import { CounterpartiesQueryService } from './counterparties-query.service.js';
@@ -120,6 +120,49 @@ describe('CounterpartiesQueryService (#460)', () => {
       expect(letters.visibleLetterIds).toHaveBeenCalledWith(
         ['letter-visible', 'letter-secret'],
         viewer,
+      );
+    });
+
+    it('правило по полю archived в filterTree или viewId автоматически включает includeArchived: true (#1319)', async () => {
+      counterparties.findPage.mockResolvedValue([]);
+      const archivedTree: FilterGroup = {
+        kind: 'group',
+        logic: 'and',
+        items: [
+          {
+            kind: 'group',
+            logic: 'or',
+            items: [{ kind: 'rule', field: 'archived', op: 'eq', value: true }],
+          },
+        ],
+      };
+
+      await service.list({ limit: 50, includeArchived: false, filterTree: archivedTree }, viewer);
+      expect(counterparties.findPage).toHaveBeenLastCalledWith(
+        expect.objectContaining({ includeArchived: true, extraFilter: expect.anything() }),
+        null,
+        50,
+      );
+
+      const viewId = '00000000-0000-4000-8000-000000000999';
+      const savedViews = {
+        canView: vi.fn(),
+        resolveFilterTree: vi.fn().mockResolvedValue(archivedTree),
+      };
+      const svcWithView = new CounterpartiesQueryService(
+        counterparties as never,
+        contacts as never,
+        letters as never,
+        undefined,
+        undefined,
+        savedViews as never,
+      );
+      await svcWithView.list({ limit: 50, includeArchived: false, viewId }, viewer);
+      expect(savedViews.resolveFilterTree).toHaveBeenCalledWith(viewId, 'counterparty', viewer);
+      expect(counterparties.findPage).toHaveBeenLastCalledWith(
+        expect.objectContaining({ includeArchived: true, extraFilter: expect.anything() }),
+        null,
+        50,
       );
     });
   });

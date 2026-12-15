@@ -10,6 +10,49 @@ import { Prisma } from '../../generated/prisma/client.js';
 import { escapeLikePattern } from '../database/like-pattern.js';
 import { invalidFilterField, SQL_FALSE, SQL_TRUE } from './filter-tree-cf-ops.js';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ISO_DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** Проверяет корректность UUID для системных полей `kind === 'uuid'` (422 вместо PG 500). */
+function assertUuid(val: string, field: string): string {
+  if (!UUID_RE.test(val)) invalidFilterField(field, 'invalid_uuid');
+  return val;
+}
+
+/** Проверяет, является ли строка реальной календарной датой `YYYY-MM-DD` (отсекает `2026-99-99`). */
+function isValidCalendarDay(raw: string): boolean {
+  const m = ISO_DAY_RE.exec(raw);
+  if (!m) return false;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() + 1 === mo && dt.getUTCDate() === d;
+}
+
+/** Валидирует дату `YYYY-MM-DD` для колонки `date` (422 при невалидной строке). */
+function assertCalendarDay(raw: string, field: string): string {
+  if (!isValidCalendarDay(raw)) invalidFilterField(field, 'invalid_date');
+  return raw;
+}
+
+/** Парсит `YYYY-MM-DD` или ISO-дату в `Date` для колонки `timestamptz` (422 при `Invalid Date`). */
+function parseTimestamptz(
+  raw: string,
+  field: string,
+  tz: string,
+  boundary: 'start' | 'end' = 'start',
+): Date {
+  if (ISO_DAY_RE.test(raw)) {
+    assertCalendarDay(raw, field);
+    const r = companyDayRangeToUtc(raw, raw, tz);
+    return boundary === 'end' ? r.toUtc : r.fromUtc;
+  }
+  const dt = new Date(raw);
+  if (Number.isNaN(dt.getTime())) invalidFilterField(field, 'invalid_date');
+  return dt;
+}
+
 /** SQL-условия для системных полей дат (`date` и `timestamptz`). */
 export function dateFieldSql(
   expr: Prisma.Sql,
@@ -29,37 +72,38 @@ export function dateFieldSql(
     const parts: Prisma.Sql[] = [];
     if (typeof b.from === 'string') {
       if (kind === 'date') {
-        parts.push(Prisma.sql`${expr} >= ${b.from}::date`);
+        parts.push(Prisma.sql`${expr} >= ${assertCalendarDay(b.from, rule.field)}::date`);
       } else {
-        const dt = /^\d{4}-\d{2}-\d{2}$/.test(b.from)
-          ? companyDayRangeToUtc(b.from, b.from, tz).fromUtc
-          : new Date(b.from);
+        const dt = parseTimestamptz(b.from, rule.field, tz, 'start');
         parts.push(Prisma.sql`${expr} >= ${dt}::timestamptz`);
       }
     }
     if (typeof b.to === 'string') {
       if (kind === 'date') {
-        parts.push(Prisma.sql`${expr} <= ${b.to}::date`);
-      } else if (/^\d{4}-\d{2}-\d{2}$/.test(b.to)) {
-        const dt = companyDayRangeToUtc(b.to, b.to, tz).toUtc;
+        parts.push(Prisma.sql`${expr} <= ${assertCalendarDay(b.to, rule.field)}::date`);
+      } else if (ISO_DAY_RE.test(b.to)) {
+        const dt = parseTimestamptz(b.to, rule.field, tz, 'end');
         parts.push(Prisma.sql`${expr} < ${dt}::timestamptz`);
       } else {
-        parts.push(Prisma.sql`${expr} <= ${new Date(b.to)}::timestamptz`);
+        parts.push(
+          Prisma.sql`${expr} <= ${parseTimestamptz(b.to, rule.field, tz, 'start')}::timestamptz`,
+        );
       }
     }
     return parts.length > 0 ? Prisma.sql`(${Prisma.join(parts, ' AND ')})` : SQL_TRUE;
   }
   if (typeof rule.value !== 'string') invalidFilterField(rule.field, 'value_type_mismatch');
   if (rule.op === 'eq' || rule.op === 'ne') {
-    if (kind === 'timestamptz' && /^\d{4}-\d{2}-\d{2}$/.test(rule.value)) {
+    if (kind === 'timestamptz' && ISO_DAY_RE.test(rule.value)) {
+      assertCalendarDay(rule.value, rule.field);
       const r = companyDayRangeToUtc(rule.value, rule.value, tz);
       const hit = Prisma.sql`(${expr} >= ${r.fromUtc}::timestamptz AND ${expr} < ${r.toUtc}::timestamptz)`;
       return rule.op === 'eq' ? hit : Prisma.sql`(${expr} IS NULL OR NOT ${hit})`;
     }
     const cmp =
       kind === 'date'
-        ? Prisma.sql`(${expr} = ${rule.value}::date)`
-        : Prisma.sql`(${expr} = ${new Date(rule.value)}::timestamptz)`;
+        ? Prisma.sql`(${expr} = ${assertCalendarDay(rule.value, rule.field)}::date)`
+        : Prisma.sql`(${expr} = ${parseTimestamptz(rule.value, rule.field, tz, 'start')}::timestamptz)`;
     return rule.op === 'eq' ? cmp : Prisma.sql`(${expr} IS NULL OR NOT ${cmp})`;
   }
   const sqlOp =
@@ -73,18 +117,17 @@ export function dateFieldSql(
             ? '<='
             : null;
   if (!sqlOp) invalidFilterField(rule.field, 'op_not_supported');
-  if (kind === 'date') return Prisma.sql`(${expr} ${Prisma.raw(sqlOp)} ${rule.value}::date)`;
-  const dt = /^\d{4}-\d{2}-\d{2}$/.test(rule.value)
-    ? rule.op === 'gt' || rule.op === 'lte'
-      ? companyDayRangeToUtc(rule.value, rule.value, tz).toUtc
-      : companyDayRangeToUtc(rule.value, rule.value, tz).fromUtc
-    : new Date(rule.value);
-  const adjustedOp =
-    /^\d{4}-\d{2}-\d{2}$/.test(rule.value) && rule.op === 'lte'
-      ? '<'
-      : /^\d{4}-\d{2}-\d{2}$/.test(rule.value) && rule.op === 'gt'
-        ? '>='
-        : sqlOp;
+  if (kind === 'date') {
+    return Prisma.sql`(${expr} ${Prisma.raw(sqlOp)} ${assertCalendarDay(rule.value, rule.field)}::date)`;
+  }
+  const isDay = ISO_DAY_RE.test(rule.value);
+  const dt = parseTimestamptz(
+    rule.value,
+    rule.field,
+    tz,
+    isDay && (rule.op === 'gt' || rule.op === 'lte') ? 'end' : 'start',
+  );
+  const adjustedOp = isDay && rule.op === 'lte' ? '<' : isDay && rule.op === 'gt' ? '>=' : sqlOp;
   return Prisma.sql`(${expr} ${Prisma.raw(adjustedOp)} ${dt}::timestamptz)`;
 }
 
@@ -135,7 +178,7 @@ export function textOrUuidFieldSql(
     if (arr.length === 0) return rule.op === 'in' ? SQL_FALSE : SQL_TRUE;
     const hit =
       kind === 'uuid'
-        ? Prisma.sql`(${expr} = ANY(${arr}::uuid[]))`
+        ? Prisma.sql`(${expr} = ANY(${arr.map((id) => assertUuid(id, rule.field))}::uuid[]))`
         : Prisma.sql`(${expr} = ANY(${arr}::text[]))`;
     return rule.op === 'in' ? hit : Prisma.sql`(${expr} IS NULL OR NOT ${hit})`;
   }
@@ -143,7 +186,7 @@ export function textOrUuidFieldSql(
     if (typeof rule.value !== 'string') invalidFilterField(rule.field, 'value_type_mismatch');
     const eq =
       kind === 'uuid'
-        ? Prisma.sql`(${expr} = ${rule.value}::uuid)`
+        ? Prisma.sql`(${expr} = ${assertUuid(rule.value, rule.field)}::uuid)`
         : Prisma.sql`(${expr} = ${rule.value}::text)`;
     return rule.op === 'eq' ? eq : Prisma.sql`(${expr} IS NULL OR NOT ${eq})`;
   }

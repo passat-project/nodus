@@ -75,6 +75,8 @@ export function useStructureModel(projectId: string) {
     defs: filterDefs,
     projectId,
     columnsBridge,
+    // Дерево папок фильтруется локально по `toolbar.filters`, без сложного серверного дерева.
+    advancedEnabled: false,
   });
 
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());

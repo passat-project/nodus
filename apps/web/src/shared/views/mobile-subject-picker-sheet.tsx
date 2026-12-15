@@ -1,5 +1,5 @@
 import { Clock, Network, Search, Shield, Users, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   actorTokenKey,
   filtersStrings,
@@ -54,7 +54,11 @@ export function MobileSubjectPickerSheet({
 
   const usersQuery = useActiveUsersList({ enabled: open });
   const deptTreeQuery = useDepartmentTreeManagement({ enabled: open && canSeeOrg });
-  const rolesQuery = useRoles();
+  const rolesQuery = useRoles({ enabled: open && canSeeOrg });
+
+  useEffect(() => {
+    if (open) setRecent(loadRecentSubjects());
+  }, [open]);
 
   const users = useMemo(() => usersQuery.data?.items ?? [], [usersQuery.data?.items]);
   const usersById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);

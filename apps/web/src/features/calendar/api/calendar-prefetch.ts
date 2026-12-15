@@ -13,10 +13,14 @@ import {
   resourcesOptions,
   resourceTypesOptions,
 } from '../../../shared/calendar/calendar-queries.js';
+import { getCurrentUserId } from '../../../shared/lib/current-user-id.js';
 import { isMobileViewport } from '../../../shared/lib/use-mobile.js';
 import { useUiPrefsStore } from '../../../shared/preferences/ui-prefs-store.js';
 import { periodOf, shiftPeriod } from '../../../shared/ui/timeline/timeline-scale.js';
-import { initialListView } from '../../../shared/views/use-list-toolbar.js';
+import {
+  computeInitialFilterState,
+  readCachedWorkspace,
+} from '../../../shared/views/filter-workspace-helpers.js';
 import { isoToMinskParts, minskDateTimeToIso } from '../lib/booking-timeline.js';
 import {
   isValidIsoDay,
@@ -130,7 +134,8 @@ export async function prefetchCalendarEntry(
     ]);
     return;
   }
-  const layers = calendarLayers(initialListView(MEETING_LIST, meetingPresets, user.id).filters);
+  const cached = readCachedWorkspace(getCurrentUserId() ?? user.id, MEETING_LIST);
+  const layers = calendarLayers(computeInitialFilterState(cached, MEETING_LIST, meetingPresets));
   layers.deadlines &&= isModuleEnabledFor('tasks', 'tasks', user.modules);
   layers.birthdays &&= user.permissions.includes(Permission.DIRECTORY_READ);
   await Promise.all([

@@ -12,7 +12,11 @@ import { Prisma } from '../../generated/prisma/client.js';
 import { filterTreeSql } from '../../core/lists/filter-tree-sql.js';
 import type { ResolvedActorResult } from '../../core/ports/filter-actor-resolver.port.js';
 import type { ListCfDef } from '../../core/lists/list-ext-sql.js';
-import { collectStageIdsFromTrees, projectFilterSqlSpec } from './project-filter-sql.js';
+import {
+  collectStageIdsFromTrees,
+  projectFilterSqlSpec,
+  buildProjectTreeWhereSql,
+} from './project-filter-sql.js';
 import { ProjectsQueryService } from './projects-query.service.js';
 import { buildProjectVisibleSql } from './projects-where.helper.js';
 import { ProjectsRepository } from './projects.repository.js';
@@ -245,6 +249,40 @@ describe('projectFilterSqlSpec (#1319)', () => {
     expect(textOf(rawSql)).toContain("p.visibility = 'open' OR p.id = ANY(?::uuid[])");
     expect(textOf(rawSql)).toContain('p.portfolio_id = ?::uuid');
     expect(textOf(rawSql)).toContain('p.manager_id = ANY(?::uuid[])');
+    expect(textOf(rawSql)).toContain('ORDER BY p.updated_at DESC, p.id DESC');
+    expect(textOf(rawSql)).toContain('LIMIT ?::int');
     expect(findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('отклоняет невалидный UUID в stage (422) и делает один батч-вызов expandStageIdsBySource на правило in', async () => {
+    const expand = vi.fn().mockResolvedValue([STAGE1, STAGE1_COPY]);
+    await expect(
+      buildProjectTreeWhereSql(
+        USER,
+        {
+          filterTree: {
+            kind: 'group',
+            logic: 'and',
+            items: [{ kind: 'rule', field: 'stage', op: 'eq', value: 'bad-uuid' }],
+          },
+        },
+        { workflowBridge: { expandStageIdsBySource: expand } as never },
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.LIST_FIELD_INVALID, httpStatus: 422 });
+    expect(expand).not.toHaveBeenCalled();
+
+    const sql = await buildProjectTreeWhereSql(
+      USER,
+      {
+        filterTree: {
+          kind: 'group',
+          logic: 'and',
+          items: [{ kind: 'rule', field: 'stage', op: 'in', value: [STAGE1, STAGE1_COPY] }],
+        },
+      },
+      { workflowBridge: { expandStageIdsBySource: expand } as never },
+    );
+    expect(expand).toHaveBeenCalledTimes(1);
+    expect(sql?.values).toContainEqual([STAGE1, STAGE1_COPY]);
   });
 });

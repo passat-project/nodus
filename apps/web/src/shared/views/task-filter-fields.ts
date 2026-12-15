@@ -209,9 +209,9 @@ export function useTaskFilterDefs({
         type: 'select',
         defaultVisible: true,
         options: [
-          { value: '14', label: `За 14 ${filtersStrings.panel.daysLabel}` },
-          { value: '30', label: `За 30 ${filtersStrings.panel.daysLabel}` },
-          { value: '90', label: `За 90 ${filtersStrings.panel.daysLabel}` },
+          { value: '14', label: filtersStrings.panel.closedSliceOption(14) },
+          { value: '30', label: filtersStrings.panel.closedSliceOption(30) },
+          { value: '90', label: filtersStrings.panel.closedSliceOption(90) },
         ],
         // Фильтрация выполняется сервером через `filterTree` / `recentClosedDays`.
         match: () => true,

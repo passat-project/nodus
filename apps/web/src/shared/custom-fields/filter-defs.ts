@@ -28,7 +28,7 @@ import { useCustomFieldDefinitions } from './queries.js';
  * загруженным страницам — как все фильтры списков (О4); серверные
  * `filter[cf.<id>]` — #435. Группа строится из атрибутов, привязанных
  * к модулю (module=task/letter/project/node) — список уже отфильтрован
- * сервером по привязкам.
+ * сервером по привязкам; опция `enabled` отключает запросы определений и справочников.
  */
 export function useCustomFieldFilterDefs<T>(
   module: Extract<
@@ -36,24 +36,34 @@ export function useCustomFieldFilterDefs<T>(
     'task' | 'letter' | 'project' | 'node' | 'registry' | 'employee' | 'resource'
   >,
   valuesOf: (item: T) => CustomFieldValues,
-  opts?: { registryId?: string },
+  opts?: { registryId?: string; enabled?: boolean },
 ): FilterFieldDef<T>[] {
-  const { data } = useCustomFieldDefinitions(module);
+  const enabled = opts?.enabled ?? true;
+  const { data } = useCustomFieldDefinitions(module, enabled);
   const definitions = useMemo(() => {
+    if (!enabled) return [];
     const list = data ?? [];
     if (module === 'registry' && opts?.registryId) {
       return list.filter((d) => d.bindings.registryIds.includes(opts.registryId!));
     }
     return list;
-  }, [data, module, opts?.registryId]);
-  const { data: users } = useActiveUsersList();
-  const departments = useDepartmentsList();
-  const projectsAvailableNow = projectsAvailable();
-  // PERF-15: список проектов грузится только когда у модуля реально есть атрибут типа `project`.
-  const hasProjectField = useMemo(
-    () => definitions.some((definition) => definition.type === 'project'),
-    [definitions],
+  }, [data, enabled, module, opts?.registryId]);
+  // Справочники пользователей, подразделений и проектов грузятся только при наличии таких атрибутов.
+  const hasUserField = useMemo(
+    () => enabled && definitions.some((d) => d.type === 'user' || d.type === 'users'),
+    [definitions, enabled],
   );
+  const hasDeptField = useMemo(
+    () => enabled && definitions.some((d) => d.type === 'department'),
+    [definitions, enabled],
+  );
+  const hasProjectField = useMemo(
+    () => enabled && definitions.some((d) => d.type === 'project'),
+    [definitions, enabled],
+  );
+  const { data: users } = useActiveUsersList({ enabled: hasUserField });
+  const departments = useDepartmentsList({ enabled: hasDeptField });
+  const projectsAvailableNow = projectsAvailable();
   const { data: projects } = useProjectsList({ enabled: projectsAvailableNow && hasProjectField });
   const dictionaryCodes = useMemo(
     () =>

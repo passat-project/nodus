@@ -117,8 +117,8 @@ function ruleSql(
   );
   if (dyn !== null) return dyn;
 
-  const fieldSpec = spec.fields[rule.field];
-  if (!fieldSpec) invalidFilterField(rule.field, 'unknown_field');
+  if (!Object.hasOwn(spec.fields, rule.field)) invalidFilterField(rule.field, 'unknown_field');
+  const fieldSpec = spec.fields[rule.field]!;
 
   if (fieldSpec.kind === 'custom_sql') {
     return fieldSpec.build(rule.op, rule.value, resolvedActors, now);
@@ -127,18 +127,24 @@ function ruleSql(
   return systemFieldRuleSql(fieldSpec, rule, resolvedActors, now);
 }
 
-/** Разворачивает строку или `ActorToken` (или массив) в массив UUID для actor/department полей. */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Разворачивает строку или `ActorToken` (или массив) в массив валидных UUID для actor/department полей. */
 export function expandActorIds(
   value: unknown,
   resolvedActors: ResolvedActorResult,
   useDepartments = false,
+  fieldForError?: string,
 ): string[] {
   const items = Array.isArray(value) ? value : [value];
   const out = new Set<string>();
   const map = useDepartments ? resolvedActors.deptIdsByToken : resolvedActors.userIdsByToken;
   for (const el of items) {
     if (typeof el === 'string') {
-      out.add(el);
+      if (fieldForError && !UUID_RE.test(el)) {
+        invalidFilterField(fieldForError, 'invalid_uuid');
+      }
+      if (UUID_RE.test(el) || !fieldForError) out.add(el);
     } else if (isActorToken(el)) {
       for (const id of map.get(actorTokenKey(el)) ?? []) out.add(id);
     }
@@ -168,7 +174,7 @@ function systemFieldRuleSql(
   }
 
   if (kind === 'actor' || kind === 'department') {
-    const ids = expandActorIds(rule.value, resolvedActors, kind === 'department');
+    const ids = expandActorIds(rule.value, resolvedActors, kind === 'department', rule.field);
     if (rule.op === 'eq' || rule.op === 'in') {
       if (ids.length === 0) return SQL_FALSE;
       return Prisma.sql`(${expr} = ANY(${ids}::uuid[]))`;

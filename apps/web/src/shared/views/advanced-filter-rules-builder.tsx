@@ -22,6 +22,7 @@ import type { FilterFieldDef } from './list-filters.js';
 export function AdvancedFilterRulesBuilder<T>({
   tree,
   defs,
+  excludeFieldIds,
   fieldKeyMap,
   reverseKeyMap,
   makeBlankRule,
@@ -29,6 +30,7 @@ export function AdvancedFilterRulesBuilder<T>({
 }: {
   tree: FilterGroup;
   defs: readonly FilterFieldDef<T>[];
+  excludeFieldIds?: ReadonlySet<string>;
   fieldKeyMap?: Readonly<Record<string, string>>;
   reverseKeyMap?: Readonly<Record<string, string>>;
   makeBlankRule: () => FilterRule;
@@ -75,6 +77,7 @@ export function AdvancedFilterRulesBuilder<T>({
                 key={idx}
                 rule={item}
                 defs={defs}
+                excludeFieldIds={excludeFieldIds}
                 fieldKeyMap={fieldKeyMap}
                 reverseKeyMap={reverseKeyMap}
                 onChange={(next) =>
@@ -147,6 +150,7 @@ export function AdvancedFilterRulesBuilder<T>({
                     key={subIdx}
                     rule={subRule}
                     defs={defs}
+                    excludeFieldIds={excludeFieldIds}
                     fieldKeyMap={fieldKeyMap}
                     reverseKeyMap={reverseKeyMap}
                     onChange={(nextRule) =>

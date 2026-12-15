@@ -103,3 +103,8 @@ export function buildTaskFeedFiltersSql(q: ListTasksQuery, me: string, now: Date
 export function aliasAs(expr: Prisma.Sql, alias: string): Prisma.Sql {
   return Prisma.sql`(${expr}) AS ${Prisma.raw(`"${alias}"`)}`;
 }
+
+/** Проверяет, ссылается ли SQL-условие `where` на колонки решения `d.decided_*` из `DECIDED_JOIN`. */
+export function whereNeedsDecided(where: Prisma.Sql): boolean {
+  return where.strings.some((part) => part.includes('d.decided_'));
+}

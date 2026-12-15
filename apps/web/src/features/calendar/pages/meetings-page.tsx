@@ -143,8 +143,15 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
       })),
     };
   }, [frame, colleague?.id]);
+  // При поиске и активных серверных фильтрах прогрев соседних периодов не нужен.
   useWarmCalendarWindows(
-    waiting || failed || query || toolbar.query || !me
+    waiting ||
+      failed ||
+      query ||
+      toolbar.query ||
+      serverFilterTree ||
+      toolbar.serverFilter.viewId ||
+      !me
       ? null
       : JSON.stringify([me.id, target, targetView, layers, deadlines, birthdays, colleague?.id]),
     (client) =>

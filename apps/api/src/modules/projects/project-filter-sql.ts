@@ -28,6 +28,12 @@ import type { ProjectWorkflowBridge } from '../workflows/ports/project-workflow-
  * для Проектов (`entity = 'project'`) и Папок проекта (`entity = 'folder'`).
  */
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function stageBatchKey(ids: readonly string[]): string {
+  return [...new Set(ids)].sort().join(',');
+}
+
 function invalidField(field: string, reason: string): never {
   throw new DomainException(
     ErrorCode.LIST_FIELD_INVALID,
@@ -45,24 +51,57 @@ export function collectStageIdsFromTrees(
   const collect = (field: string, value: unknown): void => {
     if (field !== 'stage' || value === undefined) return;
     if (typeof value === 'string') {
-      ids.add(value);
+      if (UUID_RE.test(value)) ids.add(value);
     } else if (Array.isArray(value)) {
       for (const el of value) {
-        if (typeof el === 'string') ids.add(el);
+        if (typeof el === 'string' && UUID_RE.test(el)) ids.add(el);
+      }
+    }
+  };
+  const visit = (items: FilterGroup['items']): void => {
+    for (const item of items) {
+      if (item.kind === 'rule') collect(item.field, item.value);
+      else visit(item.items);
+    }
+  };
+  for (const tree of trees) {
+    if (tree) visit(tree.items);
+  }
+  return [...ids];
+}
+
+/** Собирает уникальные батчи валидных UUID стадий по правилам (один вызов `expand` на правило `in` вместо поштучного цикла). */
+function collectStageBatchesFromTrees(
+  trees: ReadonlyArray<FilterGroup | null | undefined>,
+): Map<string, string[]> {
+  const batches = new Map<string, string[]>();
+  const addBatch = (ids: string[]): void => {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return;
+    const key = stageBatchKey(unique);
+    if (!batches.has(key)) batches.set(key, unique);
+  };
+  const visit = (items: FilterGroup['items']): void => {
+    for (const item of items) {
+      if (item.kind === 'group') {
+        visit(item.items);
+        continue;
+      }
+      if (item.field !== 'stage') continue;
+      if (typeof item.value === 'string' && UUID_RE.test(item.value)) {
+        addBatch([item.value]);
+      } else if (Array.isArray(item.value)) {
+        const valid = item.value.filter(
+          (el): el is string => typeof el === 'string' && UUID_RE.test(el),
+        );
+        if (valid.length > 0 && valid.length === item.value.length) addBatch(valid);
       }
     }
   };
   for (const tree of trees) {
-    if (!tree) continue;
-    for (const item of tree.items) {
-      if (item.kind === 'rule') {
-        collect(item.field, item.value);
-      } else {
-        for (const sub of item.items) collect(sub.field, sub.value);
-      }
-    }
+    if (tree) visit(tree.items);
   }
-  return [...ids];
+  return batches;
 }
 
 /** SQL-условие по стадии проекта с учётом копий стадий (`sourceStageId`, #38 п.14). */
@@ -75,14 +114,24 @@ function projectStageSql(
   if (op === 'not_empty') return Prisma.sql`(p.stage_id IS NOT NULL)`;
   if (op === 'eq' || op === 'ne') {
     if (typeof value !== 'string') invalidField('stage', 'value_type_mismatch');
+    if (!UUID_RE.test(value)) invalidField('stage', 'invalid_uuid');
     const ids = [...(expandedStages?.get(value) ?? [value])];
     const hit = Prisma.sql`(p.stage_id = ANY(${ids}::uuid[]))`;
     return op === 'eq' ? hit : Prisma.sql`(p.stage_id IS NULL OR NOT ${hit})`;
   }
   if (op === 'in' || op === 'not_in') {
-    const raw = Array.isArray(value) ? value.filter((x): x is string => typeof x === 'string') : [];
+    if (!Array.isArray(value)) invalidField('stage', 'value_type_mismatch');
+    const raw: string[] = [];
+    for (const el of value) {
+      if (typeof el !== 'string') invalidField('stage', 'value_type_mismatch');
+      if (!UUID_RE.test(el)) invalidField('stage', 'invalid_uuid');
+      raw.push(el);
+    }
     if (raw.length === 0) return op === 'in' ? Prisma.sql`false` : Prisma.sql`true`;
-    const ids = [...new Set(raw.flatMap((id) => expandedStages?.get(id) ?? [id]))];
+    const batch = expandedStages?.get(stageBatchKey(raw));
+    const ids = batch
+      ? [...batch]
+      : [...new Set(raw.flatMap((id) => expandedStages?.get(id) ?? [id]))];
     const hit = Prisma.sql`(p.stage_id = ANY(${ids}::uuid[]))`;
     return op === 'in' ? hit : Prisma.sql`(p.stage_id IS NULL OR NOT ${hit})`;
   }
@@ -207,15 +256,17 @@ export async function buildProjectTreeWhereSql(
       : null;
   const trees = [viewTree, query.filterTree];
   const tokens = extractActorTokens(trees);
-  const stageIds = collectStageIdsFromTrees(trees);
+  const stageBatches = collectStageBatchesFromTrees(trees);
   const expand = deps.workflowBridge?.expandStageIdsBySource;
   const [defsList, resolvedActors, expandedEntries] = await Promise.all([
     deps.customFields ? deps.customFields.definitions() : Promise.resolve([]),
     tokens.length > 0 && deps.actorResolver
       ? deps.actorResolver.resolveTokens(user, tokens)
       : Promise.resolve(EMPTY_RESOLVED_ACTORS),
-    stageIds.length > 0 && expand
-      ? Promise.all(stageIds.map(async (id) => [id, await expand([id])] as const))
+    stageBatches.size > 0 && expand
+      ? Promise.all(
+          [...stageBatches.entries()].map(async ([key, ids]) => [key, await expand(ids)] as const),
+        )
       : Promise.resolve([]),
   ]);
   const spec = projectFilterSqlSpec(

@@ -1,19 +1,19 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { BUILTIN_TASK_RECENT_14D_ID, ui, type ActorToken, type SavedView } from '@nodus/contracts';
+import { BUILTIN_TASK_RECENT_14D_ID, ui, type FilterOp, type SavedView } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
 import { AdaptiveSheet } from '../ui/adaptive-sheet.js';
 import type { FilterPanelExt } from './filter-panel.js';
-import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
+import { CLOSED_SLICE_FIELD_ID, filterStateToFilterTree } from './filter-tree-codec.js';
 import {
   isActiveFilter,
-  isFilterConditionValue,
   type FilterFieldDef,
   type FilterState,
   type FilterValue,
 } from './list-filters.js';
 import { MobileFilterFieldsBody, MobileFilterSubsheets } from './mobile-filter-panel-body.js';
 import { MobileFilterPresetsStrip } from './mobile-filter-parts.js';
+import { computeMobileVisibleDefs, readSubjectDraft } from './mobile-filter-range-fields.js';
 import { MobileFilterWorkspacePresets } from './mobile-filter-workspace-presets.js';
 import type { FilterWorkspaceState } from './use-filter-workspace.js';
 import type { FilterPreset, ListToolbarState } from './use-list-toolbar.js';
@@ -33,6 +33,7 @@ export interface MobileFilterSheetProps<T> {
   ext?: FilterPanelExt;
   /** Новое серверное рабочее пространство фильтров (#1319). */
   workspace?: FilterWorkspaceState;
+  excludeFieldIds?: ReadonlySet<string>;
   fieldKeyMap?: Readonly<Record<string, string>>;
   reverseKeyMap?: Readonly<Record<string, string>>;
   advancedExtSections?: ReactNode;
@@ -56,6 +57,7 @@ export function MobileFilterSheet<T>({
   builtinPresets,
   ext,
   workspace,
+  excludeFieldIds,
   fieldKeyMap,
   reverseKeyMap,
   advancedExtSections,
@@ -64,7 +66,9 @@ export function MobileFilterSheet<T>({
   onOpenApplyForAll,
 }: MobileFilterSheetProps<T>) {
   const [drillDefId, setDrillDefId] = useState<string | null>(null);
+  const [drillOp, setDrillOp] = useState<FilterOp>('eq');
   const [subjectDefId, setSubjectDefId] = useState<string | null>(null);
+  const [subjectDraftOp, setSubjectDraftOp] = useState<'in' | 'not_in'>('in');
   const [addFieldOpen, setAddFieldOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [optionQuery, setOptionQuery] = useState('');
@@ -76,6 +80,14 @@ export function MobileFilterSheet<T>({
   const [resetExt, setResetExt] = useState(false);
   const [wasOpen, setWasOpen] = useState(open);
 
+  const resetSubscreens = () => {
+    setDrillDefId(null);
+    setSubjectDefId(null);
+    setAddFieldOpen(false);
+    setAdvancedOpen(false);
+    setOptionQuery('');
+  };
+
   if (wasOpen !== open) {
     setWasOpen(open);
     if (open) {
@@ -83,11 +95,7 @@ export function MobileFilterSheet<T>({
       setDraftViewId(workspace?.activeViewId ?? null);
       setDraftBuiltinId(workspace?.activeBuiltinId ?? null);
       setResetExt(false);
-      setDrillDefId(null);
-      setSubjectDefId(null);
-      setAddFieldOpen(false);
-      setAdvancedOpen(false);
-      setOptionQuery('');
+      resetSubscreens();
     }
   }
 
@@ -104,7 +112,7 @@ export function MobileFilterSheet<T>({
     setFilter: (id: string, value: FilterValue) => {
       setResetExt(false);
       setDraftViewId(null);
-      if (id === CLOSED_SLICE_FIELD_ID && !isActiveFilter(value)) setDraftBuiltinId(null);
+      setDraftBuiltinId(null);
       setFilters((current) => {
         const next = { ...current };
         if (isActiveFilter(value)) next[id] = value;
@@ -114,28 +122,33 @@ export function MobileFilterSheet<T>({
     },
   };
 
+  const effectiveExcludeFieldIds =
+    excludeFieldIds ??
+    (workspace as { excludeFromServerTree?: ReadonlySet<string> } | undefined)
+      ?.excludeFromServerTree;
+  const draftTree = useMemo(
+    () =>
+      workspace
+        ? filterStateToFilterTree(filters, defs, {
+            excludeFieldIds: effectiveExcludeFieldIds,
+            fieldKeyMap,
+            includeToggles: workspace.entity === 'meeting',
+          })
+        : null,
+    [defs, effectiveExcludeFieldIds, fieldKeyMap, filters, workspace],
+  );
+
+  /** Скрывает поле из шторки без сброса применённого состояния до «Готово». */
+  const handleHideField = (id: string) => {
+    toolbar.setFilter(id, undefined);
+    workspace?.setVisibleFields(workspace.visibleFieldIds.filter((f) => f !== id));
+  };
+
   // В режиме workspace показываем только выбранные видимые поля + активные заполненные поля.
-  const visibleDefs = useMemo(() => {
-    if (!workspace) return defs.filter((d) => !d.hidden);
-    const byId = new Map(defs.map((d) => [d.id, d]));
-    const seen = new Set<string>();
-    const list: FilterFieldDef<T>[] = [];
-    for (const id of workspace.visibleFieldIds) {
-      const def = byId.get(id);
-      if (def && !def.hidden && !seen.has(id)) {
-        seen.add(id);
-        list.push(def);
-      }
-    }
-    for (const def of defs) {
-      if (def.hidden || seen.has(def.id)) continue;
-      if (isActiveFilter(filters[def.id])) {
-        seen.add(def.id);
-        list.push(def);
-      }
-    }
-    return list;
-  }, [defs, filters, workspace]);
+  const visibleDefs = useMemo(
+    () => computeMobileVisibleDefs(defs, workspace?.visibleFieldIds, filters),
+    [defs, filters, workspace?.visibleFieldIds],
+  );
 
   const allPresets = [...builtinPresets, ...toolbar.presets];
   const drillDef = drillDefId ? (defs.find((d) => d.id === drillDefId) ?? null) : null;
@@ -147,13 +160,7 @@ export function MobileFilterSheet<T>({
 
   /** Закрывает основную шторку и сбрасывает вложенные подэкраны. */
   const handleOpenChange = (nextOpen: boolean) => {
-    if (!nextOpen) {
-      setDrillDefId(null);
-      setSubjectDefId(null);
-      setAddFieldOpen(false);
-      setAdvancedOpen(false);
-      setOptionQuery('');
-    }
+    if (!nextOpen) resetSubscreens();
     onOpenChange(nextOpen);
   };
 
@@ -182,14 +189,10 @@ export function MobileFilterSheet<T>({
     handleOpenChange(false);
   };
 
-  const subjectVal = subjectDef ? filters[subjectDef.id] : undefined;
-  const subjectCond = isFilterConditionValue(subjectVal) ? subjectVal : null;
-  const subjectOp = subjectCond?.op === 'not_in' ? 'not_in' : 'in';
-  const subjectTokens: readonly ActorToken[] = Array.isArray(subjectCond?.value)
-    ? (subjectCond.value as readonly ActorToken[])
-    : typeof subjectVal === 'string' && subjectVal.length > 0
-      ? [subjectVal === 'me' ? { kind: 'me' } : { kind: 'user', id: subjectVal }]
-      : [];
+  const subjectDraft = readSubjectDraft(
+    subjectDef ? filters[subjectDef.id] : undefined,
+    subjectDraftOp,
+  );
 
   const footer = (
     <div className="flex items-center gap-2.5">
@@ -241,12 +244,20 @@ export function MobileFilterSheet<T>({
         optionQuery={optionQuery}
         setOptionQuery={setOptionQuery}
         exitDrill={exitDrill}
-        onSelectDrill={(id, nextVal) => toolbar.setFilter(id, nextVal)}
+        onSelectDrill={(id, nextVal) =>
+          toolbar.setFilter(
+            id,
+            typeof nextVal === 'string' && drillOp === 'ne'
+              ? { __cond: true, op: 'ne', value: nextVal }
+              : nextVal,
+          )
+        }
         workspace={workspace}
+        onHideField={handleHideField}
         subjectDef={subjectDef}
-        subjectTokens={subjectTokens}
-        subjectLabels={subjectCond?.labels}
-        subjectOp={subjectOp}
+        subjectTokens={subjectDraft.tokens}
+        subjectLabels={subjectDraft.labels}
+        subjectOp={subjectDraft.op}
         onClearSubject={(id) => toolbar.setFilter(id, undefined)}
         onUpdateSubject={(id, op, nextTokens, nextLabels) =>
           toolbar.setFilter(id, { __cond: true, op, value: nextTokens, labels: nextLabels })
@@ -257,6 +268,8 @@ export function MobileFilterSheet<T>({
         defs={defs}
         advancedOpen={advancedOpen}
         onCloseAdvanced={() => setAdvancedOpen(false)}
+        initialTree={draftTree}
+        excludeFieldIds={effectiveExcludeFieldIds}
         fieldKeyMap={fieldKeyMap}
         reverseKeyMap={reverseKeyMap}
         advancedExtSections={advancedExtSections}
@@ -271,6 +284,7 @@ export function MobileFilterSheet<T>({
             workspace={workspace}
             builtinPresets={builtinPresets}
             draftFilters={filters}
+            draftTree={draftTree}
             draftViewId={draftViewId}
             draftBuiltinId={draftBuiltinId}
             onSelectBuiltin={handleSelectWorkspaceBuiltin}
@@ -290,11 +304,16 @@ export function MobileFilterSheet<T>({
           visibleDefs={visibleDefs}
           filters={toolbar.filters}
           setFilter={toolbar.setFilter}
-          onOpenSelect={(id) => {
+          onHideField={handleHideField}
+          onOpenSelect={(id, op) => {
             setOptionQuery('');
+            setDrillOp(op === 'ne' ? 'ne' : 'eq');
             setDrillDefId(id);
           }}
-          onOpenSubjectPicker={(id) => setSubjectDefId(id)}
+          onOpenSubjectPicker={(id, op) => {
+            setSubjectDraftOp(op === 'not_in' ? 'not_in' : 'in');
+            setSubjectDefId(id);
+          }}
           onOpenAddField={() => setAddFieldOpen(true)}
           onOpenAdvanced={() => setAdvancedOpen(true)}
           onOpenApplyForAll={onOpenApplyForAll}

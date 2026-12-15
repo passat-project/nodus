@@ -48,6 +48,8 @@ export interface UseLetterFilterDefsOptions {
   counterpartyVisible?: boolean;
   projectVisible?: boolean;
   box?: LetterBox;
+  /** Отключает загрузку справочников и построение полей, когда вкладка показывает другую сущность. */
+  enabled?: boolean;
 }
 
 /**
@@ -60,21 +62,25 @@ export function useLetterFilterDefs({
   counterpartyVisible = true,
   projectVisible = projectsAvailable('letters'),
   box,
+  enabled = true,
 }: UseLetterFilterDefsOptions = {}): FilterFieldDef<LetterListItem>[] {
-  const { data: stages } = useLetterStages();
-  const { data: users } = useActiveUsersList();
-  const { data: projects } = useProjectsList({ enabled: projectVisible });
-  const { data: letterTypes } = useLiveProcessTypes('letter');
-  const { data: receiptMethods } = useDictionaryItems(SystemDictionary.RECEIPT_METHOD);
-  const { data: deliveryMethods } = useDictionaryItems(DELIVERY_METHOD_DICTIONARY_CODE);
+  const { data: stages } = useLetterStages({ enabled });
+  const { data: users } = useActiveUsersList({ enabled });
+  const { data: projects } = useProjectsList({ enabled: enabled && projectVisible });
+  const { data: letterTypes } = useLiveProcessTypes('letter', { enabled });
+  const { data: receiptMethods } = useDictionaryItems(SystemDictionary.RECEIPT_METHOD, { enabled });
+  const { data: deliveryMethods } = useDictionaryItems(DELIVERY_METHOD_DICTIONARY_CODE, {
+    enabled,
+  });
   const meId = useAuthStore((s) => s.user?.id);
   const portfolioDef = usePortfolioFilterDef({
     projectIdOf: letterProjectIdOf,
-    visible: projectVisible,
+    visible: enabled && projectVisible,
   });
-  const customDefs = useCustomFieldFilterDefs('letter', customFieldValuesOf);
+  const customDefs = useCustomFieldFilterDefs('letter', customFieldValuesOf, { enabled });
 
   return useMemo(() => {
+    if (!enabled) return [];
     const people: FilterOption[] = (users?.items ?? []).map((u) => ({
       value: u.id,
       label: u.displayName,
@@ -283,6 +289,7 @@ export function useLetterFilterDefs({
     ];
     return [...defs, ...customDefs];
   }, [
+    enabled,
     stages,
     users,
     projects,

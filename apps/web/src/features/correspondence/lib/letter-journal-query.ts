@@ -16,7 +16,6 @@ import {
   createViewStoreColumnsBridge,
   type ColumnDefLike,
 } from '../../../shared/views/view-store-columns-bridge.js';
-import { useViewStore } from '../../../shared/views/view-store.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID_RE.test(v);
@@ -78,22 +77,7 @@ export function createLetterColumnsBridge(
   viewKey: string,
   fields: readonly ColumnDefLike[],
 ): FilterColumnsBridge {
-  const base = createViewStoreColumnsBridge(viewKey, 'letter', fields);
-  return {
-    snapshotColumns: () => {
-      const prefs = useViewStore.getState().views[viewKey] ?? {};
-      const withOrder = fields.map((f, idx) => ({
-        id: f.id,
-        visible: prefs[f.id]?.visible ?? f.defaultVisible ?? true,
-        order: prefs[f.id]?.order ?? idx,
-      }));
-      withOrder.sort((a, b) => a.order - b.order);
-      return visibleLetterColumnsOf(withOrder.filter((item) => item.visible)).map(
-        (col) => col.field,
-      );
-    },
-    applyColumns: (fieldIds) => base.applyColumns(fieldIds.map((id) => columnIdOfServerField(id))),
-  };
+  return createViewStoreColumnsBridge(viewKey, 'letter', fields, LETTER_COLUMN_ALIASES);
 }
 
 /** Встроенные серверные пресеты журнала по вкладке (#465). */

@@ -13,6 +13,10 @@ import { customFieldValuesOf } from '../../../shared/custom-fields/queries.js';
 import type { FilterFieldDef, FilterOption } from '../../../shared/views/list-filters.js';
 import { resourceFilters } from './resource-filters.js';
 
+/** Стабильный извлекатель значений атрибутов ресурса/брони для мемоизации фильтров. */
+const resourceCustomFieldValuesOf = (item: unknown): CustomFieldValues =>
+  customFieldValuesOf((item ?? {}) as { customFields?: CustomFieldValues });
+
 /**
  * Полный реестр фильтров «Календарь → Ресурсы» (#1319):
  * базовые поля каталога + все поля `BOOKING_FILTER_EVAL_SPEC` + атрибуты `resource` (`cf.*`).
@@ -24,12 +28,14 @@ export function useResourceFilterDefs(input: {
 }): FilterFieldDef<unknown>[] {
   const t = ui.calendar.resources;
   const { data: users } = useActiveUsersList();
-  const cfDefs = useCustomFieldFilterDefs<unknown>('resource', (item) =>
-    customFieldValuesOf((item ?? {}) as { customFields?: CustomFieldValues }),
-  );
+  const cfDefs = useCustomFieldFilterDefs<unknown>('resource', resourceCustomFieldValuesOf);
 
   return useMemo(() => {
-    const base = resourceFilters(input);
+    const base = resourceFilters({
+      types: input.types,
+      resources: input.resources,
+      showDriverPreset: input.showDriverPreset,
+    });
     const hasOwner = base.some((d) => d.id === 'ownerUserId');
     const people: FilterOption[] = (users?.items ?? []).map((u) => ({
       value: u.id,
@@ -108,5 +114,13 @@ export function useResourceFilterDefs(input: {
     ];
 
     return [...base, ...extra, ...cfDefs];
-  }, [cfDefs, input, t.statusAvailable, t.statusMaintenance, users]);
+  }, [
+    cfDefs,
+    input.types,
+    input.resources,
+    input.showDriverPreset,
+    t.statusAvailable,
+    t.statusMaintenance,
+    users,
+  ]);
 }

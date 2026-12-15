@@ -50,11 +50,14 @@ export function useDictionaries() {
 
 /** Элементы справочника по коду в порядке (sortOrder, name); архивные — по
  *  флагу (старые значения читаются и с архивными подписями). */
-export function useDictionaryItems(code: string | null, opts: { includeArchived?: boolean } = {}) {
+export function useDictionaryItems(
+  code: string | null,
+  opts: { includeArchived?: boolean; enabled?: boolean } = {},
+) {
   const includeArchived = opts.includeArchived ?? false;
   return useQuery({
     queryKey: dictionariesKeys.items(code ?? '', includeArchived),
-    enabled: code !== null,
+    enabled: code !== null && (opts.enabled ?? true),
     queryFn: () => fetchDictionaryItems(code ?? '', includeArchived),
     staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,

@@ -5,6 +5,7 @@ import {
   filtersStrings,
   listsStrings,
   ui,
+  type FilterGroup,
   type PinRef,
   type SavedView,
 } from '@nodus/contracts';
@@ -28,6 +29,7 @@ export function MobileFilterWorkspacePresets({
   workspace,
   builtinPresets,
   draftFilters,
+  draftTree,
   draftViewId,
   draftBuiltinId,
   onSelectBuiltin,
@@ -36,6 +38,7 @@ export function MobileFilterWorkspacePresets({
   workspace: FilterWorkspaceState;
   builtinPresets: readonly FilterPreset[];
   draftFilters: FilterState;
+  draftTree?: FilterGroup | null;
   draftViewId: string | null;
   draftBuiltinId: string | null;
   onSelectBuiltin: (builtinId: string) => void;
@@ -48,9 +51,13 @@ export function MobileFilterWorkspacePresets({
   const [busy, setBusy] = useState(false);
 
   const p = filtersStrings.panel;
+  const canCreateCompany =
+    'canCreateCompanyFilter' in workspace && typeof workspace.canCreateCompanyFilter === 'boolean'
+      ? workspace.canCreateCompanyFilter
+      : workspace.canManageCompanyDefaults;
   const orderedViews = useMemo(
     () => [
-      ...workspace.views.filter((v) => v.level === 'company'),
+      ...workspace.views.filter((v) => v.level === 'company' || v.level === 'project'),
       ...workspace.views.filter((v) => v.level === 'personal'),
     ],
     [workspace.views],
@@ -74,7 +81,8 @@ export function MobileFilterWorkspacePresets({
       const created = await workspace.saveFilter({
         name: trimmed,
         includeColumns,
-        forAll: workspace.canManageCompanyDefaults && forAll,
+        forAll: canCreateCompany && forAll,
+        ...(draftTree !== undefined ? { treeOverride: draftTree } : {}),
       });
       onSelectView(created);
       setName('');
@@ -145,7 +153,7 @@ export function MobileFilterWorkspacePresets({
             label={view.name}
             active={draftViewId === view.id}
             pinned={isPinned({ kind: 'view', viewId: view.id })}
-            isCompany={view.level === 'company'}
+            isCompany={view.level === 'company' || view.level === 'project'}
             includeColumns={view.includeColumns}
             onSelect={() => onSelectView(view)}
             onTogglePin={() => workspace.togglePinRef({ kind: 'view', viewId: view.id })}
@@ -169,7 +177,7 @@ export function MobileFilterWorkspacePresets({
             />
             <span>{p.includeColumnsLabel}</span>
           </label>
-          {workspace.canManageCompanyDefaults ? (
+          {canCreateCompany ? (
             <label className="flex min-h-9 cursor-pointer items-center gap-2 text-sm text-foreground">
               <Checkbox checked={forAll} onCheckedChange={(v) => setForAll(v === true)} />
               <span>{p.forAllEmployeesLabel}</span>

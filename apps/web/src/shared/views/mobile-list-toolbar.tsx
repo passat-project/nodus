@@ -30,6 +30,7 @@ export interface MobileListToolbarProps<T> {
   ext?: FilterPanelExt;
   /** Серверное рабочее пространство фильтров (#1319). */
   workspace?: FilterWorkspaceState;
+  excludeFieldIds?: ReadonlySet<string>;
   fieldKeyMap?: Readonly<Record<string, string>>;
   reverseKeyMap?: Readonly<Record<string, string>>;
   advancedExtSections?: ReactNode;
@@ -66,6 +67,7 @@ export function MobileListToolbar<T>({
   hasPanel,
   ext,
   workspace,
+  excludeFieldIds,
   fieldKeyMap,
   reverseKeyMap,
   advancedExtSections,
@@ -247,6 +249,7 @@ export function MobileListToolbar<T>({
           builtinPresets={builtinPresets}
           ext={ext}
           workspace={workspace}
+          excludeFieldIds={excludeFieldIds}
           fieldKeyMap={fieldKeyMap}
           reverseKeyMap={reverseKeyMap}
           advancedExtSections={advancedExtSections}

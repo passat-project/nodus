@@ -79,6 +79,7 @@ export function useProjectFilterDefs(): FilterFieldDef<ProjectListItem>[] {
         id: 'portfolio',
         label: ui.projects.filterPortfolio,
         type: 'select' as const,
+        simpleOnly: true,
         options: [
           ...(groups ?? []).map((group) => ({ value: group.id, label: group.name })),
           // Папка журнала «Без портфеля» (#559): тот же сентинел, что у кнопки.
@@ -105,6 +106,7 @@ export function useProjectFilterDefs(): FilterFieldDef<ProjectListItem>[] {
         id: 'archived',
         label: ui.projects.filterArchived,
         type: 'select' as const,
+        simpleOnly: true,
         options: [
           { value: 'exclude', label: ui.projects.archivedOptions.exclude },
           { value: 'only', label: ui.projects.archivedOptions.only },
@@ -158,6 +160,7 @@ export function useProjectFilterDefs(): FilterFieldDef<ProjectListItem>[] {
         id: 'role',
         label: ui.projects.filterRole,
         type: 'select' as const,
+        simpleOnly: true,
         options: Object.entries(ui.projects.role).map(([value, label]) => ({ value, label })),
         match: (p: ProjectListItem, v: FilterValue) =>
           (p.myMembership.manager && v === 'manager') ||
@@ -169,6 +172,7 @@ export function useProjectFilterDefs(): FilterFieldDef<ProjectListItem>[] {
         id: 'visibility',
         label: ui.projects.filterVisibility,
         type: 'select' as const,
+        simpleOnly: true,
         options: Object.entries(ui.projects.visibility).map(([value, label]) => ({
           value,
           label,

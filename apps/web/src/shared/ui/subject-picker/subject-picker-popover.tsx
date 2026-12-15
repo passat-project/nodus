@@ -58,7 +58,7 @@ export function SubjectPicker({
   const hasUserToken = tokens.some((t) => t.kind === 'user');
   const usersQuery = useActiveUsersList({ enabled: open || hasUserToken });
   const deptTreeQuery = useDepartmentTreeManagement({ enabled: open && canSeeOrg });
-  const rolesQuery = useRoles();
+  const rolesQuery = useRoles({ enabled: open && canSeeOrg });
 
   const users = useMemo(() => usersQuery.data?.items ?? [], [usersQuery.data?.items]);
   const usersById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
@@ -145,7 +145,8 @@ export function SubjectPicker({
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (!next) setSearch('');
+        if (next) setRecent(loadRecentSubjects());
+        else setSearch('');
       }}
     >
       <PopoverTrigger asChild>

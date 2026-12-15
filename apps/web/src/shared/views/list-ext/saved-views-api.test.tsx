@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
-import type { SavedView } from '@nodus/contracts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { FilterWorkspaceResponse, SavedView } from '@nodus/contracts';
+import { listsStrings } from '@nodus/contracts';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
+import { toast } from 'sonner';
 
 import {
   savedViewsKeys,
@@ -13,6 +15,7 @@ import {
   useJournalSavedViews,
   useProjectSavedViews,
   useUpdateSavedView,
+  useUpsertFilterPrefs,
 } from './saved-views-api.js';
 
 /** Хуки сохранённых настроек списков (#435): рамки чтения (журнал/проект),
@@ -132,5 +135,42 @@ describe('saved-views-api (#435)', () => {
     });
     await waitFor(() => expect(upd.result.current.isSuccess).toBe(true));
     expect(frame().state.isInvalidated).toBe(true);
+  });
+
+  it('useUpsertFilterPrefs оптимистично обновляет workspace и откатывает с тостом при ошибке', async () => {
+    const errSpy = vi.spyOn(toast, 'error').mockImplementation(() => '');
+    server.use(
+      http.put('/api/v1/views/prefs/:viewKey', () =>
+        HttpResponse.json({ message: 'fail' }, { status: 500 }),
+      ),
+    );
+    server.listen({ onUnhandledRequest: 'error' });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const key = savedViewsKeys.workspace('tasks.list', 'task');
+    const initial: FilterWorkspaceResponse = {
+      viewKey: 'tasks.list',
+      entity: 'task',
+      views: [],
+      effectivePin: null,
+      effectiveVisibleFields: ['title'],
+      companyDefaultsMeta: {
+        defaultsEpoch: 1,
+        fieldsEpoch: 1,
+        defaultPin: null,
+        visibleFields: null,
+        updatedAt: null,
+      },
+      canManageCompanyDefaults: false,
+    };
+    client.setQueryData(key, initial);
+    const { result } = hook(client, () => useUpsertFilterPrefs());
+    result.current.mutate({
+      viewKey: 'tasks.list',
+      body: { entity: 'task', pinned: { kind: 'builtin', builtinId: 'recent_14d' } },
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(client.getQueryData<FilterWorkspaceResponse>(key)).toEqual(initial);
+    expect(errSpy).toHaveBeenCalledWith(listsStrings.panel.saveViewError);
+    errSpy.mockRestore();
   });
 });

@@ -7,6 +7,9 @@ import { TooltipProvider } from '@nodus/ui/components/tooltip';
 
 import { useAuthStore } from '../../auth-store.js';
 import { SubjectPicker } from './subject-picker-popover.js';
+import { pushRecentSubject } from './subject-recent.js';
+
+const rolesSpy = vi.hoisted(() => vi.fn());
 
 vi.mock('../../api/users-list.js', () => ({
   useActiveUsersList: () => ({
@@ -41,9 +44,12 @@ vi.mock('../../api/departments-list.js', () => ({
 }));
 
 vi.mock('../../api/roles.js', () => ({
-  useRoles: () => ({
-    data: [{ id: '00000000-0000-4000-8000-0000000000r1', name: 'ГИПы', code: 'gip' }],
-  }),
+  useRoles: (opts?: { enabled?: boolean }) => {
+    rolesSpy(opts);
+    return {
+      data: [{ id: '00000000-0000-4000-8000-0000000000r1', name: 'ГИПы', code: 'gip' }],
+    };
+  },
 }));
 
 function renderPicker(tokens: ActorToken[], onChange: (next: ActorToken[]) => void) {
@@ -218,5 +224,29 @@ describe('SubjectPicker (#1319 / #1444)', () => {
     // Несуществующий запрос показывает emptySearch.
     fireEvent.change(search, { target: { value: 'несуществующий_запрос_xyz' } });
     expect(screen.getByText(filtersStrings.subjectPicker.emptySearch)).toBeDefined();
+  });
+
+  it('вызывает useRoles с enabled = open && canSeeOrg, перечитывает недавних при открытии и скрывает org-токены без DIRECTORY_READ', () => {
+    rolesSpy.mockClear();
+    useAuthStore.setState({
+      user: { id: 'u-1', email: 'a@b.by', displayName: 'Иван', permissions: [] } as never,
+    });
+    pushRecentSubject({
+      token: { kind: 'role', id: '00000000-0000-4000-8000-0000000000r1' },
+      label: 'ГИПы',
+    });
+
+    renderPicker([], vi.fn());
+    expect(rolesSpy).toHaveBeenLastCalledWith({ enabled: false });
+
+    // Добавляем user в LRU уже после монтирования — при открытии пикера он должен подгрузиться.
+    pushRecentSubject({
+      token: { kind: 'user', id: '00000000-0000-4000-8000-000000000001' },
+      label: 'Иванов Иван',
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Ответственный' }));
+    expect(rolesSpy).toHaveBeenLastCalledWith({ enabled: false });
+    expect(screen.getByText('Иванов Иван')).toBeDefined();
+    expect(screen.queryByText('ГИПы')).toBeNull();
   });
 });

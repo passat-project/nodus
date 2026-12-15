@@ -9,7 +9,7 @@ import type {
   UpdateSavedViewBody,
 } from '@nodus/contracts';
 
-import type { Prisma } from '../../generated/prisma/client.js';
+import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 
@@ -51,6 +51,24 @@ export class SavedViewsRepository {
 
   findById(id: string, tx?: TransactionClient): Promise<SavedViewRow | null> {
     return (tx ?? this.prisma).savedView.findUnique({ where: { id } });
+  }
+
+  /**
+   * Блокирует строку `saved_views` в текущей транзакции (`FOR UPDATE` / `FOR SHARE`)
+   * и перечитывает актуальный снимок (защита от TOCTOU и lost update JSONB, §6.5).
+   */
+  async lockById(
+    id: string,
+    tx: TransactionClient,
+    mode: 'update' | 'share' = 'update',
+  ): Promise<SavedViewRow | null> {
+    if (typeof tx.$executeRaw === 'function') {
+      const clause = mode === 'share' ? Prisma.raw('FOR SHARE') : Prisma.raw('FOR UPDATE');
+      await tx.$executeRaw(
+        Prisma.sql`SELECT "id" FROM "saved_views" WHERE "id" = ${id}::uuid ${clause}`,
+      );
+    }
+    return this.findById(id, tx);
   }
 
   /** Правка фильтра поверх хранящегося конфига (плюс смена `level` в `journal` для Админа). */

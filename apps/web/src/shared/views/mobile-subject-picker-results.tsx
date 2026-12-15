@@ -58,6 +58,15 @@ export function MobileSubjectPickerResults({
   onToggle,
 }: MobileSubjectPickerResultsProps) {
   const s = filtersStrings.subjectPicker;
+  // Без DIRECTORY_READ скрываем сохранённые в LRU org-токены отделов, руководителей и ролей.
+  const visibleRecent = canSeeOrg
+    ? recent
+    : recent.filter(
+        (entry) =>
+          entry.token.kind !== 'department' &&
+          entry.token.kind !== 'department_head' &&
+          entry.token.kind !== 'role',
+      );
 
   if (query) {
     return (
@@ -138,7 +147,7 @@ export function MobileSubjectPickerResults({
           <span className="min-w-0 flex-1 font-medium text-foreground">{s.currentUserMe}</span>
           {selectedKeys.has('me') ? <Check className="size-4 text-primary" /> : null}
         </button>
-        {recent.map((entry) => {
+        {visibleRecent.map((entry) => {
           const k = actorTokenKey(entry.token);
           const active = selectedKeys.has(k);
           return (
@@ -158,7 +167,7 @@ export function MobileSubjectPickerResults({
             </button>
           );
         })}
-        {recent.length === 0
+        {visibleRecent.length === 0
           ? users
               .slice(0, 6)
               .map((u) => (

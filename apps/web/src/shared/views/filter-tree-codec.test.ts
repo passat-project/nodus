@@ -138,4 +138,20 @@ describe('filter-tree-codec (#1319)', () => {
     };
     expect(isFilterTreeWithinUrlLimit(huge)).toBe(false);
   });
+
+  it('сохраняет и восстанавливает toggle-слои только при includeToggles: true', () => {
+    const toggleDefs: FilterFieldDef<unknown>[] = [
+      { id: 'layerVacations', label: 'Отпуска', type: 'toggle', match: () => true },
+    ];
+    expect(filterStateToFilterTree({ layerVacations: 'hide' }, toggleDefs)).toBeNull();
+    const saved = filterStateToFilterTree({ layerVacations: 'hide' }, toggleDefs, {
+      includeToggles: true,
+    });
+    expect(saved).toEqual({
+      kind: 'group',
+      logic: 'and',
+      items: [{ kind: 'rule', field: 'layerVacations', op: 'eq', value: 'hide' }],
+    });
+    expect(filterTreeToFilterState(saved)).toEqual({ layerVacations: 'hide' });
+  });
 });

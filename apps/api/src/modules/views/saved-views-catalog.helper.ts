@@ -147,23 +147,19 @@ export function validateSavedViewScope(
       422,
     );
   }
-  if (row.scopeKind === 'project' && scopeCtx?.projectId && row.projectId !== scopeCtx.projectId) {
+  if (row.scopeKind === 'project' && row.projectId !== scopeCtx?.projectId) {
     throw new DomainException(
       ErrorCode.LIST_FIELD_INVALID,
       'Project view cannot be applied outside its project scope',
-      { viewId, projectId: scopeCtx.projectId },
+      { viewId, projectId: scopeCtx?.projectId ?? null },
       422,
     );
   }
-  if (
-    row.scopeKind === 'registry' &&
-    scopeCtx?.registryId &&
-    row.registryId !== scopeCtx.registryId
-  ) {
+  if (row.scopeKind === 'registry' && row.registryId !== scopeCtx?.registryId) {
     throw new DomainException(
       ErrorCode.LIST_FIELD_INVALID,
       'Registry view cannot be applied outside its registry scope',
-      { viewId, registryId: scopeCtx.registryId },
+      { viewId, registryId: scopeCtx?.registryId ?? null },
       422,
     );
   }

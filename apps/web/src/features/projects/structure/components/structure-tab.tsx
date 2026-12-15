@@ -238,6 +238,12 @@ export function StructureTab({
     void gate.offer(previewTaskMoveBatch(taskIds, nodeId), apply);
   }
 
+  /** Сбрасывает все активные фильтры и строку поиска по структуре. */
+  function resetStructureSearch() {
+    model.toolbar.resetAll();
+    model.toolbar.setQuery('');
+  }
+
   function toggleBranch(id: string) {
     model.setCollapsed((prev) => {
       const next = new Set(prev);
@@ -311,7 +317,7 @@ export function StructureTab({
                 onCreateNode={() => setDialog({ kind: 'create', parent: null })}
               />
             ) : (attributeView ?? model.filtered).length === 0 ? (
-              <StructureSearchEmpty onReset={() => model.toolbar.setQuery('')} />
+              <StructureSearchEmpty onReset={resetStructureSearch} />
             ) : (
               <MobileStructureList
                 projectId={projectId}
@@ -356,7 +362,7 @@ export function StructureTab({
                     onCreateNode={() => setDialog({ kind: 'create', parent: null })}
                   />
                 ) : (attributeView ?? model.filtered).length === 0 ? (
-                  <StructureSearchEmpty onReset={() => model.toolbar.setQuery('')} />
+                  <StructureSearchEmpty onReset={resetStructureSearch} />
                 ) : (
                   <>
                     <DataTableHeader
