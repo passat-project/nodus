@@ -601,6 +601,9 @@ services:
       OCR_PDF_DPI: ${OCR_PDF_DPI:-220}
       OCR_LIMIT_SIDE_LEN: ${OCR_LIMIT_SIDE_LEN:-2048}
       OCR_OMP_THREADS: ${OCR_OMP_THREADS:-4}
+      # Число параллельных процессов Uvicorn внутри nodus_ocr (1..4, #1499).
+      # Дефолт 1; для временного разгона при массовом бэкфилле см. docs/runbooks/ocr-boost.md.
+      OCR_WORKERS: ${OCR_WORKERS:-1}
       OCR_DEVICE: ${OCR_DEVICE:-cpu}
       # Потолок загружаемого PDF/изображения в OCR-сервис (#1264): синхронизирован с OCR_MAX_FILE_BYTES (120 МБ + запас).
       OCR_MAX_UPLOAD_BYTES: ${OCR_MAX_UPLOAD_BYTES:-157286400}

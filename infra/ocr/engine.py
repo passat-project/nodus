@@ -67,6 +67,9 @@ class OcrEngine:
             if RapidOCR is None:
                 raise RuntimeError("Пакет rapidocr не установлен в текущем окружении")
             os.environ.setdefault("OMP_NUM_THREADS", str(self.config.omp_threads))
+            # PASSIVE убирает OpenMP busy-spin под cgroup CPU-лимитом: без него 2+ воркера
+            # сжигают квоту на spin-wait и упираются в CFS throttling (#1499).
+            os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
             det_type = ModelType.SERVER if self.config.det_model == "server" else ModelType.MOBILE
             rec_lang = LangRec.CYRILLIC if self.config.rec_lang == "cyrillic" else LangRec.ESLAV
             use_cuda = self.config.device == "cuda"

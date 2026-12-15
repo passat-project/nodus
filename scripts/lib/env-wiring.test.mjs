@@ -116,3 +116,26 @@ describe('проводка env api (docker-compose.yml)', () => {
     });
   }
 });
+
+describe('проводка env ocr (docker-compose.yml, #1499)', () => {
+  const composeOcr = composeServiceEnvKeys(read('docker-compose.yml'), 'ocr');
+
+  for (const key of [
+    'AUTH_TOKEN',
+    'OCR_DET_MODEL',
+    'OCR_REC_LANG',
+    'OCR_PDF_DPI',
+    'OCR_LIMIT_SIDE_LEN',
+    'OCR_OMP_THREADS',
+    'OCR_WORKERS',
+    'OCR_DEVICE',
+    'OCR_MAX_UPLOAD_BYTES',
+  ]) {
+    it(`${key}: проведена в environment сервиса ocr`, () => {
+      assert.ok(
+        composeOcr.has(key),
+        `${key}: отсутствует в environment сервиса ocr (docker-compose.yml)`,
+      );
+    });
+  }
+});
