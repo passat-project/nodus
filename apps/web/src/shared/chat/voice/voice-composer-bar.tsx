@@ -12,9 +12,10 @@ import { VoiceWaveform } from './voice-waveform.js';
 /**
  * Однострочная панель голосового в композере (#1172/#1301, модель Telegram):
  * 1) `VoiceLiveBar` — живая запись: корзина слева, по центру полоса с пульсом,
- *    таймером, волной и кнопкой паузы, справа — отправка;
- * 2) `VoiceDraftBar` — черновик на паузе/отправке: корзина слева, по центру
- *    волна с временем и кнопкой Play/Pause, справа — отправка. Заменяет строку
+ *    таймером и волной, пауза — круглая кнопка в воздухе над правой кнопкой,
+ *    справа — отправка;
+ * 2) `VoiceDraftBar` — черновик на паузе/отправке: корзина слева, в полосе
+ *    Play/Pause у левого края волны, время и отправка справа. Заменяет строку
  *    ввода той же высоты (`h-11 md:h-8`) без второго этажа над полем.
  */
 
@@ -71,10 +72,7 @@ function VoiceDeleteButton({
   );
 }
 
-const CENTER_BUTTON_CLASS =
-  'absolute top-1/2 left-1/2 z-10 size-8 -translate-x-1/2 -translate-y-1/2 rounded-full bg-info text-info-foreground hover:bg-info/90 hover:text-info-foreground md:size-7';
-
-/** Живая запись: пульс, таймер, живая волна из `AnalyserNode` и пауза по центру. */
+/** Живая запись: пульс, таймер, живая волна из `AnalyserNode`; пауза — в воздухе над правой кнопкой. */
 export function VoiceLiveBar({
   durationMs,
   liveLevels,
@@ -99,7 +97,7 @@ export function VoiceLiveBar({
     <span
       role="group"
       aria-label={ui.chat.voice}
-      className="flex h-11 w-full items-center gap-1.5 px-1 md:h-8"
+      className="relative flex h-11 w-full items-center gap-1.5 px-1 md:h-8"
     >
       <VoiceDeleteButton disabled={uploading} onDiscard={onDiscard} />
       <span className="relative flex h-full min-w-0 flex-1 items-center overflow-hidden rounded-full bg-muted/50 px-3">
@@ -123,25 +121,25 @@ export function VoiceLiveBar({
             />
           ))}
         </span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          onClick={onPause}
-          disabled={uploading || !pauseEnabled}
-          aria-label={ui.chat.voiceRecordPause}
-          title={ui.chat.voiceRecordPause}
-          className={CENTER_BUTTON_CLASS}
-        >
-          <Pause className="size-3.5 fill-current" strokeWidth={1.75} />
-        </Button>
       </span>
       <VoiceSendButton uploading={uploading} disabled={!sendEnabled} onSend={onSend} />
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        onClick={onPause}
+        disabled={uploading || !pauseEnabled}
+        aria-label={ui.chat.voiceRecordPause}
+        title={ui.chat.voiceRecordPause}
+        className="absolute right-1 bottom-[calc(100%+0.6rem)] z-20 size-8 rounded-full bg-foreground text-background hover:bg-foreground/90 hover:text-background md:size-7"
+      >
+        <Pause className="size-4 fill-current" strokeWidth={1.75} />
+      </Button>
     </span>
   );
 }
 
-/** Черновик на паузе: волна с временем и Play/Pause по центру, корзина и отправка. */
+/** Черновик на паузе: корзина, Play/Pause у левого края волны, время и отправка. */
 export function VoiceDraftBar({
   draft,
   uploading = false,
@@ -184,25 +182,7 @@ export function VoiceDraftBar({
           onDiscard();
         }}
       />
-      <span className="relative flex h-full min-w-0 flex-1 items-center overflow-hidden rounded-full bg-muted/50 px-3">
-        <span className="flex min-w-0 flex-1 items-center gap-2">
-          <span className="min-w-0 flex-1">
-            <VoiceWaveform
-              peaks={draft.waveform}
-              progress={progress}
-              durationMs={draft.durationMs}
-              onSeek={preview.seek}
-              onTogglePlay={togglePreview}
-              surface="draft"
-              autoFit
-              heightClass="h-6"
-              disabled={uploading}
-            />
-          </span>
-          <span className="shrink-0 font-mono text-[11px] whitespace-nowrap text-muted-foreground tabular-nums">
-            {timeLabel}
-          </span>
-        </span>
+      <span className="relative flex h-full min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-full bg-muted/50 px-2">
         <Button
           type="button"
           variant="ghost"
@@ -211,7 +191,7 @@ export function VoiceDraftBar({
           disabled={uploading}
           aria-label={preview.playing ? ui.chat.voicePreviewPause : ui.chat.voicePreviewPlay}
           title={preview.playing ? ui.chat.voicePreviewPause : ui.chat.voicePreviewPlay}
-          className={CENTER_BUTTON_CLASS}
+          className="size-8 shrink-0 rounded-full bg-info text-info-foreground hover:bg-info/90 hover:text-info-foreground md:size-7"
         >
           {preview.playing ? (
             <Pause className="size-3.5 fill-current" strokeWidth={1.75} />
@@ -219,6 +199,22 @@ export function VoiceDraftBar({
             <Play className="ml-0.5 size-3.5 fill-current" strokeWidth={1.75} />
           )}
         </Button>
+        <span className="min-w-0 flex-1">
+          <VoiceWaveform
+            peaks={draft.waveform}
+            progress={progress}
+            durationMs={draft.durationMs}
+            onSeek={preview.seek}
+            onTogglePlay={togglePreview}
+            surface="draft"
+            autoFit
+            heightClass="h-6"
+            disabled={uploading}
+          />
+        </span>
+        <span className="shrink-0 font-mono text-[11px] whitespace-nowrap text-muted-foreground tabular-nums">
+          {timeLabel}
+        </span>
       </span>
       <VoiceSendButton
         uploading={uploading}

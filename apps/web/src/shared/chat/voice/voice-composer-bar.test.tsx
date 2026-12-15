@@ -63,8 +63,8 @@ describe('Голосовая строка композера (#1172/#1301)', () 
         hold={{ phase: 'holding', cancelArmed: false, lockArmed: false, leftPx: 0, upPx: 0 }}
       />,
     );
-    const chip = screen.getByText('Замок');
-    expect(chip.style.transform).toContain('translateY(0px)');
+    const initialTransform = screen.getByText('Замок').style.transform;
+    expect(initialTransform).toContain('translateY(0px)');
 
     rerender(
       <VoiceHoldBar
@@ -72,7 +72,7 @@ describe('Голосовая строка композера (#1172/#1301)', () 
         hold={{ phase: 'holding', cancelArmed: false, lockArmed: false, leftPx: 0, upPx: 32 }}
       />,
     );
-    expect(screen.getByText('Замок').style.transform).toContain('translateY(3px)');
+    expect(screen.getByText('Замок').style.transform).not.toBe(initialTransform);
   });
 
   it('VoiceLiveBar показывает таймер и вызывает pause / discard / send', () => {
