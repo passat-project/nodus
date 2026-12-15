@@ -41,7 +41,7 @@ export const projectSpaceChatStrings = {
   /** Пустые состояния списков. */
   projectsEmpty: 'Вы пока не участвуете в проектах',
   projectsSearchEmpty: 'Проекты не найдены',
-  selectProject: 'Выберите проект',
+  selectProject: 'Выберите проект, чтобы открыть обсуждения',
   projectTasksEmpty: 'В проекте пока нет ваших задач',
   projectTasksSearchEmpty: 'Задачи не найдены',
   projectLettersEmpty: 'В проекте пока нет ваших писем',

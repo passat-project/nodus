@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ui, type ConversationListItem, type UserListItem } from '@nodus/contracts';
-import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 
 import { api } from '../../../shared/api-client.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
@@ -274,10 +273,10 @@ export function MessengerBody({
                 }
               />
             ) : (
-              <div className="flex flex-1 items-center justify-center">
-                <Empty>
-                  <EmptyTitle>{ui.chat.projectSpace.selectProject}</EmptyTitle>
-                </Empty>
+              <div className="flex flex-1 items-center justify-center chat-wallpaper bg-chat-zone p-6">
+                <span className="inline-flex h-8 items-center rounded-full border border-border/50 bg-card/90 px-4 text-sm font-medium text-foreground/85 backdrop-blur-sm select-none dark:bg-secondary/75">
+                  <span className="optical-center">{ui.chat.projectSpace.selectProject}</span>
+                </span>
               </div>
             )
           ) : active ? (
@@ -289,10 +288,10 @@ export function MessengerBody({
               onBackToList={onBackToList}
             />
           ) : (
-            <div className="flex flex-1 items-center justify-center">
-              <Empty>
-                <EmptyTitle>{ui.chat.selectConversation}</EmptyTitle>
-              </Empty>
+            <div className="flex flex-1 items-center justify-center chat-wallpaper bg-chat-zone p-6">
+              <span className="inline-flex h-8 items-center rounded-full border border-border/50 bg-card/90 px-4 text-sm font-medium text-foreground/85 backdrop-blur-sm select-none dark:bg-secondary/75">
+                <span className="optical-center">{ui.chat.selectConversation}</span>
+              </span>
             </div>
           )
         ) : null}

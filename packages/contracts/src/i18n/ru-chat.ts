@@ -145,7 +145,7 @@ export const chatStrings = {
   alignOne: 'С одной стороны',
   alignHint:
     'Своё сообщение можно держать напротив собеседника (классика) или вместе с ним с одной стороны — как удобнее читать.',
-  selectConversation: 'Выберите беседу',
+  selectConversation: 'Выберите, кому хотели бы написать',
   membersCountOne: 'участник',
   membersCountFew: 'участника',
   membersCountMany: 'участников',
