@@ -180,12 +180,25 @@ export function mockAbsenceRequests(
       continue;
     }
 
-    if (query.status !== 'all' && record.status !== query.status) continue;
+    if (query.status !== 'all' && query.status !== 'active' && record.status !== query.status) {
+      continue;
+    }
+    if (query.status === 'active' && query.tab === 'inbox' && record.status !== 'planned') {
+      continue;
+    }
 
     const classified = classifyAbsenceUrgency(record, mockAbsenceSettings, today);
     const currentTier = computeEmployeeSeenTier(record, mockAbsenceSettings, today);
     const unread =
       query.tab === 'mine' && currentTier !== null && record.employeeSeenTier !== currentTier;
+
+    if (query.status === 'active' && query.tab === 'mine') {
+      const isActiveMine =
+        record.status === 'planned' ||
+        unread ||
+        (record.status === 'rejected' && record.startDate >= today);
+      if (!isActiveMine) continue;
+    }
 
     if (query.range === 'urgent') {
       if (query.tab === 'inbox' && !classified.isUrgent) continue;

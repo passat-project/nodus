@@ -15,8 +15,9 @@ export type AbsenceRequestsTab = z.infer<typeof absenceRequestsTabSchema>;
 export const absenceRequestsRangeSchema = z.enum(['urgent', 'week', 'month', 'all']);
 export type AbsenceRequestsRange = z.infer<typeof absenceRequestsRangeSchema>;
 
-/** Фильтр статуса в окне «Заявки» (#1485). */
+/** Фильтр статуса в окне «Заявки» (#1485): `active` — активные заявки (для «Моих»: ожидающие, непрочитанные решения и актуальные отказы). */
 export const absenceRequestsStatusFilterSchema = z.enum([
+  'active',
   'planned',
   'confirmed',
   'rejected',

@@ -238,7 +238,18 @@ describe('AbsencesRequestsService (#1485)', () => {
       decidedAt: new Date('2026-11-30T10:00:00.000Z'),
       employeeSeenTier: null,
     });
-    requestsRepo.findMineRequests.mockResolvedValue([readPlannedLater, unreadRejected]);
+    const readConfirmedOld = withEmployee({
+      id: '00000000-0000-4000-8000-0000000000a9',
+      userId: HR,
+      status: 'confirmed',
+      startDate: '2026-10-01',
+      employeeSeenTier: 'confirmed',
+    });
+    requestsRepo.findMineRequests.mockResolvedValue([
+      readPlannedLater,
+      unreadRejected,
+      readConfirmedOld,
+    ]);
 
     const urgentOnly = await service.list(
       { tab: 'mine', range: 'urgent', status: 'all', limit: 50 },
@@ -247,6 +258,14 @@ describe('AbsencesRequestsService (#1485)', () => {
     );
     expect(urgentOnly.items.map((x) => x.absence.id)).toEqual([A2]);
     expect(urgentOnly.items[0]?.unread).toBe(true);
+
+    // Фильтр status=active скрывает прочитанный оформленный отпуск, оставляя planned и отказ.
+    const activeOnly = await service.list(
+      { tab: 'mine', range: 'all', status: 'active', limit: 50 },
+      actor(),
+      NOW,
+    );
+    expect(activeOnly.items.map((x) => x.absence.id)).toEqual([A2, A1]);
   });
 
   it('markSeen: берёт lockUser, батчует по (status, tier) и эмитит COUNTERS_CHANGED с reason=seen', async () => {

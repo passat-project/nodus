@@ -34,6 +34,7 @@ import {
   countDepartmentOverlaps,
   findOverlappingVacations,
   groupSeenBuckets,
+  isActiveMineRequest,
   matchesRequestRange,
   seenTierFromUrgency,
   type PreparedRequestRow,
@@ -124,7 +125,12 @@ export class AbsencesRequestsService {
     const settings = await this.settingsService.get();
     const today = companyDate(now);
     const limit = query.limit ?? PAGINATION_DEFAULT_LIMIT;
-    const status = query.status === 'all' ? undefined : query.status;
+    const status =
+      query.status === 'all' || (query.status === 'active' && query.tab === 'mine')
+        ? undefined
+        : query.status === 'active'
+          ? 'planned'
+          : query.status;
 
     if (query.tab === 'inbox') {
       if (!scope.all && scope.subordinateIds.size === 0) return { items: [], nextCursor: null };
@@ -169,7 +175,11 @@ export class AbsencesRequestsService {
         const tier = seenTierFromUrgency(row, urgency);
         return { row, urgency, unread: tier !== null && row.employeeSeenTier !== tier };
       })
-      .filter((x) => matchesRequestRange(x.row, query.range, x.urgency, x.unread, today, 'mine'))
+      .filter(
+        (x) =>
+          (query.status !== 'active' || isActiveMineRequest(x.row, x.unread, today)) &&
+          matchesRequestRange(x.row, query.range, x.urgency, x.unread, today, 'mine'),
+      )
       .sort(compareMineRequestRows);
 
     const page = prepared.slice(offset, offset + limit);

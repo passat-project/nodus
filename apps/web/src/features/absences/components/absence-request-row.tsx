@@ -9,6 +9,7 @@ import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { AbsenceTypeLabel } from './absence-dialog-fields.js';
 import {
   AbsenceRequestRowActions,
+  AbsenceRequestRowExpandedPanel,
   type AbsenceRequestRowActionsProps,
 } from './absence-request-row-actions.js';
 
@@ -43,8 +44,9 @@ function statusBadge(status: Absence['status']): {
 }
 
 /**
- * Строка-карточка единого окна «Заявки на отсутствия» (#1485) в стиле `ResourceRequestsDialog`:
- * `rounded-lg bg-muted/45 p-3`, кликабельная шапка с метаданными и нижняя панель действий.
+ * Компактная строка-карточка единого окна «Заявки на отсутствия» (#1485):
+ * 2-строчная левая часть с сутью + компактные действия справа в ту же горизонтальную
+ * линию; инлайн-причина отказа и шаг ст. 171 ТК РБ раскрываются снизу по клику.
  */
 export function AbsenceRequestRow({
   showNewBadge,
@@ -64,90 +66,99 @@ export function AbsenceRequestRow({
       ref={rowRef}
       data-absence-request-row={absence.id}
       className={cn(
-        'flex flex-col gap-2.5 rounded-lg bg-muted/45 p-3 transition-shadow',
+        'flex flex-col rounded-lg bg-muted/45 px-3 py-2 transition-shadow',
         highlighted && 'ring-2 ring-primary/60',
       )}
     >
-      <button
-        type="button"
-        onClick={() => onOpenAbsence(absence)}
-        className="flex w-full flex-col gap-1.5 rounded-md text-left transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-      >
-        <div className="flex flex-wrap items-center gap-1.5">
-          {tab === 'inbox' ? (
-            <span className="inline-flex min-w-0 items-center gap-1.5">
-              <PersonAvatar
-                name={employee.displayName}
-                avatarUrl={employee.avatarUrl}
-                decorative
-                title=""
-                className="size-5 shrink-0"
-              />
-              <span className="text-sm font-semibold break-words text-foreground">
-                {withoutPatronymic(employee.displayName)}
+      <div className="flex items-start justify-between gap-2.5">
+        <button
+          type="button"
+          onClick={() => onOpenAbsence(absence)}
+          className="flex min-w-0 flex-1 flex-col gap-0.5 rounded text-left transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        >
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+            {tab === 'inbox' ? (
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <PersonAvatar
+                  name={employee.displayName}
+                  avatarUrl={employee.avatarUrl}
+                  decorative
+                  title=""
+                  className="size-4.5 shrink-0"
+                />
+                <span className="text-sm font-semibold break-words text-foreground">
+                  {withoutPatronymic(employee.displayName)}
+                </span>
               </span>
-              {item.departmentName ? (
-                <span className="text-xs text-muted-foreground">· {item.departmentName}</span>
-              ) : null}
+            ) : null}
+
+            <span className="text-sm font-medium text-foreground">
+              <AbsenceTypeLabel type={absence.type} />
             </span>
-          ) : null}
 
-          <span className="text-sm font-medium text-foreground">
-            <AbsenceTypeLabel type={absence.type} />
-          </span>
+            {tab === 'mine' || absence.status !== 'planned' ? (
+              <NodeChip tone={badge.tone}>{badge.label}</NodeChip>
+            ) : null}
 
-          {tab === 'mine' || absence.status !== 'planned' ? (
-            <NodeChip tone={badge.tone}>{badge.label}</NodeChip>
-          ) : null}
+            {tab === 'mine' && showNewBadge ? (
+              <NodeChip tone="active">{t.badgeNew}</NodeChip>
+            ) : null}
 
-          {tab === 'mine' && showNewBadge ? <NodeChip tone="active">{t.badgeNew}</NodeChip> : null}
+            {urgencyText ? (
+              <NodeChip
+                tone={item.urgency === 'urgent' || item.urgency === 'overdue' ? 'danger' : 'muted'}
+              >
+                {urgencyText}
+              </NodeChip>
+            ) : null}
+          </div>
 
-          {urgencyText ? (
-            <NodeChip
-              tone={item.urgency === 'urgent' || item.urgency === 'overdue' ? 'danger' : 'muted'}
-            >
-              {urgencyText}
-            </NodeChip>
-          ) : null}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-          <span className="font-mono text-foreground/85 tabular-nums">{period}</span>
-          {absence.substitute ? (
-            <span>{ui.absences.substitute(withoutPatronymic(absence.substitute.displayName))}</span>
-          ) : null}
-          {tab === 'inbox' && item.departmentOverlapCount > 0 ? (
-            <NodeChip tone="warning">
-              <Users className="size-3" aria-hidden />
-              <span>{t.departmentOverlap(item.departmentOverlapCount)}</span>
-            </NodeChip>
-          ) : null}
-        </div>
-
-        {absence.comment ? (
-          <p className="line-clamp-2 text-xs text-muted-foreground">{absence.comment}</p>
-        ) : null}
-
-        {absence.status === 'rejected' && absence.decisionComment ? (
-          <div className="rounded-md bg-danger/10 px-2.5 py-1.5 text-xs text-foreground">
-            <span className="font-medium text-danger">{ui.absences.rejectionReasonLabel}: </span>
-            <span>{absence.decisionComment}</span>
-            {absence.decidedBy ? (
-              <span className="ml-1.5 text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+            <span className="font-mono text-foreground/85 tabular-nums">{period}</span>
+            {tab === 'inbox' && item.departmentName ? (
+              <span className="truncate">· {item.departmentName}</span>
+            ) : null}
+            {absence.substitute ? (
+              <span className="truncate">
+                · {ui.absences.substitute(withoutPatronymic(absence.substitute.displayName))}
+              </span>
+            ) : null}
+            {tab === 'inbox' && item.departmentOverlapCount > 0 ? (
+              <span className="inline-flex items-center gap-1 text-warning">
+                <Users className="size-3" strokeWidth={1.75} />
+                {t.departmentOverlap(item.departmentOverlapCount)}
+              </span>
+            ) : null}
+            {absence.status === 'confirmed' && absence.decidedBy ? (
+              <span className="truncate">
+                · {ui.absences.approvedBy(withoutPatronymic(absence.decidedBy.displayName))}
+              </span>
+            ) : null}
+            {absence.status === 'rejected' && absence.decidedBy ? (
+              <span className="truncate">
                 · {ui.absences.rejectedBy(withoutPatronymic(absence.decidedBy.displayName))}
               </span>
             ) : null}
           </div>
-        ) : null}
 
-        {absence.status === 'confirmed' && absence.decidedBy && tab === 'mine' ? (
-          <p className="text-xs text-muted-foreground">
-            {ui.absences.approvedBy(withoutPatronymic(absence.decidedBy.displayName))}
-          </p>
-        ) : null}
-      </button>
+          {absence.comment ? (
+            <p title={absence.comment} className="line-clamp-1 text-xs text-muted-foreground/90">
+              {absence.comment}
+            </p>
+          ) : null}
 
-      <AbsenceRequestRowActions {...actionsProps} />
+          {absence.status === 'rejected' && absence.decisionComment ? (
+            <p className="line-clamp-2 text-xs text-danger">
+              <span className="font-medium">{ui.absences.rejectionReasonLabel}: </span>
+              <span>{absence.decisionComment}</span>
+            </p>
+          ) : null}
+        </button>
+
+        <AbsenceRequestRowActions {...actionsProps} />
+      </div>
+
+      <AbsenceRequestRowExpandedPanel {...actionsProps} />
     </li>
   );
 }

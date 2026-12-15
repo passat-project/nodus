@@ -51,25 +51,17 @@ export interface AbsenceRequestRowActionsProps {
 }
 
 /**
- * Нижняя панель действий карточки заявки (#1485):
- * - в `inbox`: Одобрить / Отклонить (инлайн причина + шаг ст. 171 ТК РБ) / На график;
- * - в `mine`: Подать заново (`rejected`), Изменить / Отозвать (`planned`), На график.
+ * Компактные кнопки действий в правой части строки заявки (#1485):
+ * размещаются в ту же горизонтальную линию, не раздувая высоту карточки.
  */
 export function AbsenceRequestRowActions({
   item,
   tab,
-  today,
   rejectDraft,
   sickApproveDraft,
   isPending,
   onStartReject,
-  onRejectCommentChange,
-  onCancelReject,
-  onSubmitReject,
   onStartApprove,
-  onSickAdjustChange,
-  onCancelSickApprove,
-  onConfirmSickApprove,
   onOpenAbsence,
   onGoToTimeline,
   onResubmit,
@@ -77,103 +69,19 @@ export function AbsenceRequestRowActions({
 }: AbsenceRequestRowActionsProps) {
   const t = ui.absences.requests;
   const { absence } = item;
-  const isRejecting = rejectDraft?.id === absence.id;
-  const isApprovingSick = sickApproveDraft?.id === absence.id;
-  const canSubmitReject = Boolean(rejectDraft && rejectDraft.comment.trim().length > 0);
-  const firstOverlap = item.overlappingVacations[0] ?? null;
-
-  const sickOptions: { value: VacationAdjust; label: string }[] = firstOverlap
-    ? [
-        ...(absence.endDate !== null
-          ? [{ value: 'extend' as const, label: ui.absences.overlapExtend }]
-          : []),
-        ...(firstOverlap.canCut ? [{ value: 'cut' as const, label: ui.absences.overlapCut }] : []),
-        { value: 'none', label: ui.absences.overlapKeep },
-      ]
-    : [];
+  const isExpanded = rejectDraft?.id === absence.id || sickApproveDraft?.id === absence.id;
 
   if (tab === 'inbox' && absence.status === 'planned' && absence.canApprove) {
-    if (isRejecting && rejectDraft) {
-      return (
-        <div className="flex flex-wrap items-center gap-2">
-          <Input
-            autoFocus
-            aria-label={t.rejectReasonPlaceholder}
-            placeholder={t.rejectReasonPlaceholder}
-            value={rejectDraft.comment}
-            maxLength={ABSENCE_COMMENT_MAX}
-            className="h-8 min-w-44 flex-1 bg-card text-xs"
-            onChange={(event) => onRejectCommentChange(absence.id, event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && canSubmitReject && !isPending) {
-                event.preventDefault();
-                onSubmitReject(absence.id, rejectDraft.comment);
-              }
-            }}
-          />
-          <Button type="button" variant="ghost" onClick={onCancelReject}>
-            {ui.common.cancel}
-          </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            disabled={!canSubmitReject || isPending}
-            onClick={() => onSubmitReject(absence.id, rejectDraft.comment)}
-          >
-            {t.rejectSubmit}
-          </Button>
-        </div>
-      );
-    }
-
-    if (isApprovingSick && sickApproveDraft && firstOverlap) {
-      return (
-        <div className="flex flex-col gap-2 rounded-md bg-card p-2.5">
-          <p className="text-xs font-medium text-foreground">{ui.absences.overlapTitle}</p>
-          <p className="text-xs text-muted-foreground">
-            {ui.absences.overlapText(
-              formatAbsencePeriod(firstOverlap.startDate, firstOverlap.endDate, today),
-              firstOverlap.overlapDays,
-            )}
-            {item.overlappingVacations.length > 1
-              ? ` ${ui.absences.overlapOthers(item.overlappingVacations.length - 1)}.`
-              : null}
-          </p>
-          {sickOptions.length > 1 ? (
-            <SegmentedControl
-              value={sickApproveDraft.adjust}
-              options={sickOptions}
-              onChange={(next) => onSickAdjustChange(absence.id, next)}
-              ariaLabel={ui.absences.overlapTitle}
-              activeClassName={SEGMENTED_ACTIVE_TONAL}
-              size="sm"
-            />
-          ) : null}
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <Button type="button" variant="ghost" onClick={onCancelSickApprove}>
-              {ui.common.cancel}
-            </Button>
-            <Button
-              type="button"
-              disabled={isPending}
-              onClick={() => onConfirmSickApprove(absence.id, sickApproveDraft.adjust)}
-            >
-              <Check data-icon="inline-start" />
-              {sickApproveDraft.adjust === 'none' ? t.approve : t.approveConfirm}
-            </Button>
-          </div>
-        </div>
-      );
-    }
-
+    if (isExpanded) return null;
     return (
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Button type="button" disabled={isPending} onClick={() => onStartApprove(item)}>
+      <div className="flex shrink-0 items-center gap-1 pt-0.5">
+        <Button type="button" size="sm" disabled={isPending} onClick={() => onStartApprove(item)}>
           <Check data-icon="inline-start" />
           {t.approve}
         </Button>
         <Button
           type="button"
+          size="sm"
           variant="ghost"
           disabled={isPending}
           onClick={() => onStartReject(absence.id)}
@@ -183,12 +91,14 @@ export function AbsenceRequestRowActions({
         </Button>
         <Button
           type="button"
+          size="icon-sm"
           variant="ghost"
-          className="ml-auto text-muted-foreground hover:text-foreground"
+          aria-label={t.toTimeline}
+          title={t.toTimeline}
+          className="text-muted-foreground hover:text-foreground"
           onClick={() => onGoToTimeline(item)}
         >
-          <ArrowUpRight data-icon="inline-start" />
-          {t.toTimeline}
+          <ArrowUpRight className="size-3.5" strokeWidth={1.75} />
         </Button>
       </div>
     );
@@ -196,57 +106,181 @@ export function AbsenceRequestRowActions({
 
   if (tab === 'inbox') {
     return (
-      <div className="flex items-center justify-end">
+      <div className="flex shrink-0 items-center pt-0.5">
         <Button
           type="button"
+          size="icon-sm"
           variant="ghost"
+          aria-label={t.toTimeline}
+          title={t.toTimeline}
           className="text-muted-foreground hover:text-foreground"
           onClick={() => onGoToTimeline(item)}
         >
-          <ArrowUpRight data-icon="inline-start" />
-          {t.toTimeline}
+          <ArrowUpRight className="size-3.5" strokeWidth={1.75} />
         </Button>
       </div>
     );
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div className="flex shrink-0 items-center gap-1 pt-0.5">
       {absence.status === 'rejected' ? (
-        <Button type="button" variant="secondary" onClick={() => onResubmit(absence)}>
+        <Button type="button" size="sm" variant="secondary" onClick={() => onResubmit(absence)}>
           <RotateCcw data-icon="inline-start" />
           {ui.absences.resubmit}
         </Button>
       ) : null}
       {absence.status === 'planned' && absence.canEdit ? (
         <>
-          <Button type="button" variant="ghost" onClick={() => onOpenAbsence(absence)}>
-            <Pencil data-icon="inline-start" />
-            {t.edit}
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            aria-label={t.edit}
+            title={t.edit}
+            className="text-muted-foreground hover:text-foreground"
+            onClick={() => onOpenAbsence(absence)}
+          >
+            <Pencil className="size-3.5" strokeWidth={1.75} />
           </Button>
           <Button
             type="button"
+            size="icon-sm"
             variant="ghost"
             disabled={isPending}
+            aria-label={ui.absences.withdraw}
+            title={ui.absences.withdraw}
             className="text-danger hover:text-danger"
             onClick={() => onWithdraw(absence)}
           >
-            <Trash2 data-icon="inline-start" />
-            {ui.absences.withdraw}
+            <Trash2 className="size-3.5" strokeWidth={1.75} />
           </Button>
         </>
       ) : null}
       {absence.status !== 'rejected' ? (
         <Button
           type="button"
+          size="icon-sm"
           variant="ghost"
-          className="ml-auto text-muted-foreground hover:text-foreground"
+          aria-label={t.toTimeline}
+          title={t.toTimeline}
+          className="text-muted-foreground hover:text-foreground"
           onClick={() => onGoToTimeline(item)}
         >
-          <ArrowUpRight data-icon="inline-start" />
-          {t.toTimeline}
+          <ArrowUpRight className="size-3.5" strokeWidth={1.75} />
         </Button>
       ) : null}
     </div>
   );
+}
+
+/**
+ * Раскрывающаяся нижняя панель строки заявки (#1485):
+ * рендерится только при открытом инлайн-отказе или шаге ст. 171 ТК РБ.
+ */
+export function AbsenceRequestRowExpandedPanel({
+  item,
+  tab,
+  today,
+  rejectDraft,
+  sickApproveDraft,
+  isPending,
+  onRejectCommentChange,
+  onCancelReject,
+  onSubmitReject,
+  onSickAdjustChange,
+  onCancelSickApprove,
+  onConfirmSickApprove,
+}: AbsenceRequestRowActionsProps) {
+  const t = ui.absences.requests;
+  const { absence } = item;
+  if (tab !== 'inbox' || absence.status !== 'planned' || !absence.canApprove) return null;
+
+  const isRejecting = rejectDraft?.id === absence.id;
+  if (isRejecting && rejectDraft) {
+    const canSubmitReject = rejectDraft.comment.trim().length > 0;
+    return (
+      <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-border/50 pt-2">
+        <Input
+          autoFocus
+          aria-label={t.rejectReasonPlaceholder}
+          placeholder={t.rejectReasonPlaceholder}
+          value={rejectDraft.comment}
+          maxLength={ABSENCE_COMMENT_MAX}
+          className="h-7 min-w-44 flex-1 bg-card text-xs"
+          onChange={(event) => onRejectCommentChange(absence.id, event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && canSubmitReject && !isPending) {
+              event.preventDefault();
+              onSubmitReject(absence.id, rejectDraft.comment);
+            }
+          }}
+        />
+        <Button type="button" size="sm" variant="ghost" onClick={onCancelReject}>
+          {ui.common.cancel}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="destructive"
+          disabled={!canSubmitReject || isPending}
+          onClick={() => onSubmitReject(absence.id, rejectDraft.comment)}
+        >
+          {t.rejectSubmit}
+        </Button>
+      </div>
+    );
+  }
+
+  const firstOverlap = item.overlappingVacations[0] ?? null;
+  const isApprovingSick = sickApproveDraft?.id === absence.id;
+  if (isApprovingSick && sickApproveDraft && firstOverlap) {
+    const sickOptions: { value: VacationAdjust; label: string }[] = [
+      ...(absence.endDate !== null
+        ? [{ value: 'extend' as const, label: ui.absences.overlapExtend }]
+        : []),
+      ...(firstOverlap.canCut ? [{ value: 'cut' as const, label: ui.absences.overlapCut }] : []),
+      { value: 'none', label: ui.absences.overlapKeep },
+    ];
+    return (
+      <div className="mt-2 flex flex-col gap-1.5 rounded-md bg-card p-2">
+        <p className="text-xs font-medium text-foreground">{ui.absences.overlapTitle}</p>
+        <p className="text-xs text-muted-foreground">
+          {ui.absences.overlapText(
+            formatAbsencePeriod(firstOverlap.startDate, firstOverlap.endDate, today),
+            firstOverlap.overlapDays,
+          )}
+          {item.overlappingVacations.length > 1
+            ? ` ${ui.absences.overlapOthers(item.overlappingVacations.length - 1)}.`
+            : null}
+        </p>
+        {sickOptions.length > 1 ? (
+          <SegmentedControl
+            value={sickApproveDraft.adjust}
+            options={sickOptions}
+            onChange={(next) => onSickAdjustChange(absence.id, next)}
+            ariaLabel={ui.absences.overlapTitle}
+            activeClassName={SEGMENTED_ACTIVE_TONAL}
+            size="sm"
+          />
+        ) : null}
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
+          <Button type="button" size="sm" variant="ghost" onClick={onCancelSickApprove}>
+            {ui.common.cancel}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={isPending}
+            onClick={() => onConfirmSickApprove(absence.id, sickApproveDraft.adjust)}
+          >
+            <Check data-icon="inline-start" />
+            {sickApproveDraft.adjust === 'none' ? t.approve : t.approveConfirm}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  return null;
 }

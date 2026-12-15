@@ -38,6 +38,17 @@ export interface PreparedRequestRow {
   unread: boolean;
 }
 
+/** Активная заявка во вкладке «Мои»: ожидает решения, непрочитана или актуальный отказ. */
+export function isActiveMineRequest(
+  row: Pick<AbsenceRecord, 'status' | 'startDate'>,
+  unread: boolean,
+  today: string,
+): boolean {
+  return (
+    row.status === 'planned' || unread || (row.status === 'rejected' && row.startDate >= today)
+  );
+}
+
 /** Проверяет попадание строки заявки в выбранный фильтр диапазона (`urgent | week | month | all`). */
 export function matchesRequestRange(
   row: Pick<AbsenceRecord, 'status' | 'startDate'>,

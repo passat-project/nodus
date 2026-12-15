@@ -54,10 +54,13 @@ export function useAbsenceRequestsState({
     [canApprove],
   );
 
+  const defaultStatusFor = (targetTab: AbsenceRequestsTab): AbsenceRequestsStatusFilter =>
+    targetTab === 'inbox' ? 'planned' : 'active';
+
   const [tab, setTab] = useState<AbsenceRequestsTab>(() => resolveDefaultTab(initialTab));
   const [range, setRange] = useState<AbsenceRequestsRange>('all');
   const [status, setStatus] = useState<AbsenceRequestsStatusFilter>(() =>
-    initialRequestId ? 'all' : resolveDefaultTab(initialTab) === 'inbox' ? 'planned' : 'all',
+    initialRequestId ? 'all' : defaultStatusFor(resolveDefaultTab(initialTab)),
   );
   const [search, setSearch] = useState('');
   const [departmentId, setDepartmentId] = useState<string | null>(null);
@@ -82,7 +85,7 @@ export function useAbsenceRequestsState({
     const nextTab = resolveDefaultTab(initialTab);
     setTab(nextTab);
     setRange('all');
-    setStatus(initialRequestId ? 'all' : nextTab === 'inbox' ? 'planned' : 'all');
+    setStatus(initialRequestId ? 'all' : defaultStatusFor(nextTab));
     setSearch('');
     setDepartmentId(null);
     setType(null);
@@ -179,13 +182,13 @@ export function useAbsenceRequestsState({
 
   const hasFilters =
     range !== 'all' ||
-    (tab === 'inbox' ? status !== 'planned' : status !== 'all') ||
+    (tab === 'inbox' ? status !== 'planned' : status !== 'active') ||
     (tab === 'inbox' && (Boolean(search.trim()) || departmentId !== null || type !== null));
 
   const handleTabChange = (nextTab: AbsenceRequestsTab) => {
     setTab(nextTab);
     setRange('all');
-    setStatus(nextTab === 'inbox' ? 'planned' : 'all');
+    setStatus(defaultStatusFor(nextTab));
     setRejectDraft(null);
     setSickApproveDraft(null);
     capturedInitialRef.current = false;

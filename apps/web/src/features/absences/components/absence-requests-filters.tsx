@@ -39,12 +39,21 @@ const RANGE_OPTIONS: readonly { value: AbsenceRequestsRange; label: string }[] =
   { value: 'all', label: ui.absences.requests.rangeAll },
 ];
 
-/** Опции фильтра статуса в окне «Заявки». */
-const STATUS_OPTIONS: readonly { value: AbsenceRequestsStatusFilter; label: string }[] = [
-  { value: 'all', label: ui.absences.requests.statusAll },
+/** Опции фильтра статуса во вкладке «Входящие». */
+const INBOX_STATUS_OPTIONS: readonly { value: AbsenceRequestsStatusFilter; label: string }[] = [
   { value: 'planned', label: ui.absences.requests.statusPlanned },
   { value: 'confirmed', label: ui.absences.requests.statusConfirmed },
   { value: 'rejected', label: ui.absences.requests.statusRejected },
+  { value: 'all', label: ui.absences.requests.statusAll },
+];
+
+/** Опции фильтра статуса во вкладке «Мои» (по умолчанию «Активные»). */
+const MINE_STATUS_OPTIONS: readonly { value: AbsenceRequestsStatusFilter; label: string }[] = [
+  { value: 'active', label: ui.absences.requests.statusActive },
+  { value: 'planned', label: ui.absences.requests.statusPlanned },
+  { value: 'confirmed', label: ui.absences.requests.statusConfirmed },
+  { value: 'rejected', label: ui.absences.requests.statusRejected },
+  { value: 'all', label: ui.absences.requests.statusAll },
 ];
 
 export interface AbsenceRequestsFiltersProps {
@@ -99,9 +108,10 @@ export function AbsenceRequestsFilters({
   departments,
 }: AbsenceRequestsFiltersProps) {
   const t = ui.absences.requests;
+  const statusOptions = tab === 'mine' ? MINE_STATUS_OPTIONS : INBOX_STATUS_OPTIONS;
 
   return (
-    <div className="flex shrink-0 flex-col gap-2.5 border-b border-border/60 px-5 pb-3">
+    <div className="flex shrink-0 flex-col gap-2 border-b border-border/60 px-5 pb-2.5">
       {canApprove ? (
         <div
           role="radiogroup"
@@ -155,7 +165,7 @@ export function AbsenceRequestsFilters({
             <SelectValue />
           </SelectTrigger>
           <SelectContent position="popper">
-            {STATUS_OPTIONS.map((option) => (
+            {statusOptions.map((option) => (
               <SelectItem key={option.value} value={option.value}>
                 {option.label}
               </SelectItem>

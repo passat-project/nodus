@@ -146,10 +146,21 @@ export function buildCreateAbsenceState(
     settings,
     companyDate(now),
   );
+  // Автор, сам создавший себе срочную/приближающуюся заявку, уже в курсе её подачи —
+  // фиксируем текущий уровень просмотра, чтобы не мигать красным счётчиком самому себе (#1485).
+  const selfSeenTier =
+    dto.userId === actorId
+      ? urgency.isUrgent
+        ? ('planned_urgent' as const)
+        : urgency.inReminderWindow
+          ? ('planned_normal' as const)
+          : null
+      : null;
   return {
     writeExtra: {
       reminderSentAt: urgency.isUrgent || urgency.inReminderWindow ? now : null,
       dueReminderSentAt: urgency.isUrgent ? now : null,
+      ...(selfSeenTier ? { employeeSeenAt: now, employeeSeenTier: selfSeenTier } : {}),
     },
     urgency,
   };

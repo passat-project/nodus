@@ -273,6 +273,7 @@ export const absencesStrings = {
     rangeWeek: 'Неделя',
     rangeMonth: 'Месяц',
     rangeAll: 'Все',
+    statusActive: 'Активные',
     statusAll: 'Все статусы',
     statusPlanned: 'Ожидают',
     statusConfirmed: 'Одобрены',

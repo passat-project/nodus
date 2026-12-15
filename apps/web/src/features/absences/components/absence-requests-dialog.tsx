@@ -82,7 +82,7 @@ export function AbsenceRequestsDialog({
         className="flex max-h-[82vh] max-w-2xl flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
         data-absence-requests-dialog
       >
-        <DialogHeader className="shrink-0 flex-row items-center justify-between gap-2 px-5 pt-4 pb-3">
+        <DialogHeader className="shrink-0 flex-row items-center justify-between gap-2 px-5 pt-3.5 pb-2.5">
           <div className="flex min-w-0 items-center gap-2">
             <DialogTitle className="text-base font-semibold">{t.title}</DialogTitle>
             <PriorityCountBadge unread={state.activeUnread} size="sm" />
@@ -132,7 +132,7 @@ export function AbsenceRequestsDialog({
 
         <div
           ref={setScrollRoot}
-          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-5 pt-3 pb-5"
+          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-5 pt-2.5 pb-4"
         >
           {state.requestsQuery.isLoading && !state.requestsQuery.data ? (
             <div className="flex flex-col gap-2.5">
@@ -169,8 +169,8 @@ export function AbsenceRequestsDialog({
               </p>
             </div>
           ) : (
-            <div className="flex flex-col gap-3">
-              <ul className="flex flex-col gap-2.5" data-absence-requests-list>
+            <div className="flex flex-col gap-2.5">
+              <ul className="flex flex-col gap-1.5" data-absence-requests-list>
                 {state.items.map((item) => (
                   <AbsenceRequestRow
                     key={item.absence.id}
