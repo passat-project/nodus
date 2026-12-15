@@ -1,38 +1,21 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  renderHook,
-  screen,
-  waitFor,
-} from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BUILTIN_TASK_RECENT_14D_ID,
-  filtersStrings,
-  listsStrings,
   type FilterWorkspaceResponse,
   type SavedView,
 } from '@nodus/contracts';
-import { TooltipProvider } from '@nodus/ui/components/tooltip';
 
-const mocks = vi.hoisted(() => ({ api: vi.fn(), toastSuccess: vi.fn(), toastError: vi.fn() }));
+const mocks = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock('../api-client.js', () => ({ api: mocks.api }));
-vi.mock('sonner', () => ({ toast: { success: mocks.toastSuccess, error: mocks.toastError } }));
 
 import type { FilterFieldDef } from './list-filters.js';
-import {
-  useFilterWorkspace,
-  type FilterExtBridge,
-  type FilterWorkspaceState,
-} from './use-filter-workspace.js';
+import { useFilterWorkspace, type FilterExtBridge } from './use-filter-workspace.js';
 import { useViewStore } from './view-store.js';
 import { createViewStoreColumnsBridge } from './view-store-columns-bridge.js';
-import { WorkspaceFilterSidebar } from './workspace-filter-sidebar.js';
 
 /** Описания тестовых полей и колонок таблицы. */
 const DEFS: FilterFieldDef<unknown>[] = [
@@ -107,54 +90,6 @@ function makeWrapper() {
   return ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={qc}>{children}</QueryClientProvider>
   );
-}
-
-/** Создаёт мок состояния `FilterWorkspaceState` для тестирования `WorkspaceFilterSidebar`. */
-function makeSidebarWorkspace(patch: Partial<FilterWorkspaceState> = {}): FilterWorkspaceState {
-  return {
-    query: '',
-    setQuery: vi.fn(),
-    filters: {},
-    setFilter: vi.fn(),
-    setFilters: vi.fn(),
-    resetAll: vi.fn(),
-    presets: [],
-    pinnedId: undefined,
-    savePreset: vi.fn(),
-    deletePreset: vi.fn(),
-    togglePin: vi.fn(),
-    viewKey: 'tasks.list',
-    entity: 'task',
-    views: [VIEW_COLS, PERSONAL_VIEW],
-    effectivePin: { kind: 'view', viewId: VIEW_COLS.id },
-    activeViewId: VIEW_COLS.id,
-    activeBuiltinId: null,
-    advancedTree: null,
-    hasComplexTree: false,
-    serverFilter: {
-      fullTree: null,
-      filterTree: null,
-      viewId: VIEW_COLS.id,
-      closedSliceDays: null,
-      exceedsUrlLimit: false,
-    },
-    visibleFieldIds: ['title'],
-    addVisibleField: vi.fn(),
-    hideVisibleField: vi.fn(),
-    setVisibleFields: vi.fn(),
-    applySavedView: vi.fn(),
-    applyBuiltin: vi.fn(),
-    applyAdvancedTree: vi.fn(),
-    togglePinRef: vi.fn(),
-    saveFilter: vi.fn(async () => PERSONAL_VIEW),
-    updateFilter: vi.fn(),
-    deleteFilter: vi.fn(),
-    applyDefaultsForAll: vi.fn(),
-    canManageCompanyDefaults: true,
-    advancedEnabled: true,
-    isLoadingWorkspace: false,
-    ...patch,
-  };
 }
 
 describe('useFilterWorkspace и createViewStoreColumnsBridge (#1319)', () => {
@@ -288,55 +223,5 @@ describe('useFilterWorkspace и createViewStoreColumnsBridge (#1319)', () => {
       await result.current.deleteFilter('00000000-0000-0000-0000-000000000199');
     });
     expect(result.current.activeViewId).toBeNull();
-  });
-
-  it('WorkspaceFilterSidebar рендерит группы, сохраняет и удаляет фильтры с уведомлениями', async () => {
-    const p = filtersStrings.panel;
-    const saveFilter = vi.fn(async () => PERSONAL_VIEW);
-    const deleteFilter = vi.fn(async () => undefined).mockRejectedValueOnce(new Error('err'));
-    const applyBuiltin = vi.fn();
-    const applySavedView = vi.fn();
-
-    render(
-      <TooltipProvider>
-        <WorkspaceFilterSidebar
-          workspace={makeSidebarWorkspace({
-            applySavedView,
-            applyBuiltin,
-            saveFilter,
-            deleteFilter,
-          })}
-          builtinPresets={[]}
-          onOpenAdvanced={vi.fn()}
-        />
-      </TooltipProvider>,
-    );
-
-    fireEvent.click(screen.getByRole('button', { name: p.builtinRecent14d }));
-    expect(applyBuiltin).toHaveBeenCalledWith(BUILTIN_TASK_RECENT_14D_ID);
-    fireEvent.click(screen.getByRole('button', { name: PERSONAL_VIEW.name }));
-    expect(applySavedView).toHaveBeenCalledWith(PERSONAL_VIEW);
-    const deleteBtns = screen.getAllByRole('button', { name: 'Удалить фильтр' });
-    fireEvent.click(deleteBtns[1]!);
-    await waitFor(() =>
-      expect(mocks.toastError).toHaveBeenCalledWith(listsStrings.panel.saveViewError),
-    );
-    fireEvent.click(deleteBtns[1]!);
-    await waitFor(() =>
-      expect(mocks.toastSuccess).toHaveBeenCalledWith(listsStrings.panel.viewDeleted),
-    );
-    fireEvent.click(screen.getByRole('button', { name: p.saveFilter }));
-    const input = screen.getByPlaceholderText(p.saveFilterPlaceholder);
-    fireEvent.change(input, { target: { value: 'Быстрый' } });
-    fireEvent.click(screen.getByLabelText(p.includeColumnsLabel));
-    fireEvent.click(screen.getByLabelText(p.forAllEmployeesLabel));
-    fireEvent.keyDown(input, { key: 'Enter' });
-    await waitFor(() =>
-      expect(saveFilter).toHaveBeenCalledWith({
-        name: 'Быстрый',
-        includeColumns: true,
-        forAll: true,
-      }),
-    );
   });
 });

@@ -22,8 +22,7 @@ const user: AuthUser = {
   id: U1,
   email: 'u1@test.local',
   displayName: 'Иванов',
-  permissions: [Permission.TASKS_READ],
-  roleIds: [],
+  permissions: [Permission.TASK_VIEW_ALL],
 };
 
 /** Unit-тесты хелперов CSV-выгрузки `list-export.helper.ts` (#1319). */

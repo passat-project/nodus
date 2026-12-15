@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { FilterGroup } from '@nodus/contracts';
+import type { FilterGroup, FilterOp } from '@nodus/contracts';
 
 import type { ResolvedActorResult } from '../ports/filter-actor-resolver.port.js';
 import { evalFilterTree, type FilterEvalSpec } from './filter-tree-eval.js';
@@ -39,11 +39,7 @@ const baseRow: TestRow = {
   cf: { [CF_1]: { amount: 250, currencyId: CUR_BYN } },
 };
 const now = new Date('2026-12-15T09:00:00.000Z');
-const rule = (
-  field: string,
-  op: FilterGroup['items'][number] extends { op: infer O } ? O : never,
-  value?: unknown,
-): FilterGroup => ({
+const rule = (field: string, op: FilterOp, value?: unknown): FilterGroup => ({
   kind: 'group',
   logic: 'and',
   items: [{ kind: 'rule', field, op, ...(value !== undefined ? { value: value as never } : {}) }],
