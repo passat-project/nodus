@@ -101,6 +101,20 @@ describe('InvitationsService (админ, #101)', () => {
     definitions: vi.fn(),
   };
   const tx = { run: vi.fn(async (fn: (client: unknown) => unknown) => fn({})) };
+  const systemMailer = {
+    isAvailable: vi.fn(() => true),
+    publicUrl: vi.fn(() => 'https://nodus.passatproekt.by'),
+    send: vi.fn(
+      async (): Promise<
+        | { status: 'sent' | 'stub' | 'not_configured' }
+        | {
+            status: 'failed';
+            reasonCode:
+              'smtp_unavailable' | 'smtp_auth_failed' | 'smtp_rejected' | 'timeout' | 'unknown';
+          }
+      > => ({ status: 'sent' }),
+    ),
+  };
 
   let service: InvitationsService;
 
@@ -108,6 +122,9 @@ describe('InvitationsService (админ, #101)', () => {
     vi.clearAllMocks();
     tx.run.mockImplementation(async (fn: (client: unknown) => unknown) => fn({}));
     fields.definitions.mockResolvedValue([]);
+    systemMailer.isAvailable.mockReturnValue(true);
+    systemMailer.publicUrl.mockReturnValue('https://nodus.passatproekt.by');
+    systemMailer.send.mockResolvedValue({ status: 'sent' });
     service = new InvitationsService(
       invitations as never,
       users as never,
@@ -118,6 +135,7 @@ describe('InvitationsService (админ, #101)', () => {
       managers as never,
       guard as never,
       fields as never,
+      systemMailer as never,
     );
   });
 
@@ -178,8 +196,44 @@ describe('InvitationsService (админ, #101)', () => {
         expect.anything(),
       );
       expect(result.path).toBe(`/invite/${RAW_TOKEN}`);
+      expect(result.mailDelivery).toEqual({ status: 'sent' });
+      expect(systemMailer.send).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'invite', to: 'new.hire@nodus.by' }),
+      );
       const expires = new Date(result.expiresAt).getTime();
       expect(expires - Date.now()).toBeGreaterThan(INVITE_TTL_MS - 5_000);
+    });
+
+    it('при отказе SMTP приглашение сохраняется и возвращается failed(reasonCode) (#991)', async () => {
+      users.emailExists.mockResolvedValue(false);
+      users.create.mockResolvedValue({ id: 'user-1', email: DTO.email });
+      invitations.createToken.mockResolvedValue({
+        id: 'token-1',
+        userId: 'user-1',
+        expiresAt: new Date(Date.now() + INVITE_TTL_MS),
+      });
+      systemMailer.send.mockResolvedValueOnce({ status: 'failed', reasonCode: 'smtp_unavailable' });
+
+      const result = await service.createInvitation(DTO, ACTOR);
+
+      expect(result.id).toBe('user-1');
+      expect(result.mailDelivery).toEqual({ status: 'failed', reasonCode: 'smtp_unavailable' });
+    });
+
+    it('при выключенной системной почте не вызывает send и возвращает not_configured (#991)', async () => {
+      users.emailExists.mockResolvedValue(false);
+      users.create.mockResolvedValue({ id: 'user-1', email: DTO.email });
+      invitations.createToken.mockResolvedValue({
+        id: 'token-1',
+        userId: 'user-1',
+        expiresAt: new Date(Date.now() + INVITE_TTL_MS),
+      });
+      systemMailer.isAvailable.mockReturnValue(false);
+
+      const result = await service.createInvitation(DTO, ACTOR);
+
+      expect(result.mailDelivery).toEqual({ status: 'not_configured' });
+      expect(systemMailer.send).not.toHaveBeenCalled();
     });
 
     it('обязательный атрибут не заполнен → 422 CUSTOM_FIELD_REQUIRED со списком', async () => {
@@ -356,7 +410,11 @@ describe('InvitationsService (админ, #101)', () => {
 
     it('действующему выпускается reset-ссылка на 24 часа + событие отзыва', async () => {
       invitations.lockUser.mockResolvedValue({ id: 'user-1', status: 'active' });
-      invitations.findUserById.mockResolvedValue({ id: 'user-1' });
+      invitations.findUserById.mockResolvedValue({
+        id: 'user-1',
+        email: 'user1@nodus.by',
+        displayName: 'Иванов Иван',
+      });
       invitations.createToken.mockImplementation(async () => ({
         id: 'token-2',
         userId: 'user-1',
@@ -366,6 +424,10 @@ describe('InvitationsService (админ, #101)', () => {
       const result = await service.issuePasswordReset('user-1', ACTOR);
 
       expect(result.path).toMatch(/^\/reset\//);
+      expect(result.mailDelivery).toEqual({ status: 'sent' });
+      expect(systemMailer.send).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'admin_password_reset', to: 'user1@nodus.by' }),
+      );
       expect(eventBus.emit).toHaveBeenCalledWith(
         expect.anything(),
         DIRECTORY_EVENTS.USER_PASSWORD_RESET_ISSUED,

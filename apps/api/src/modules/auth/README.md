@@ -1,16 +1,17 @@
 # Модуль auth (ядро)
 
 Логин, JWT/refresh, сессии. Аутентификация — глобальный `JwtAuthGuard`
-(default-deny, I8): закрыто всё, кроме `@Public()` (health, `/auth/login`, `/auth/refresh`, `/auth/logout`).
+(default-deny, I8): закрыто всё, кроме `@Public()` (health, `/auth/capabilities`, `/auth/login`, `/auth/refresh`, `/auth/logout`).
 
 ## Контракты (`@nodus/contracts`)
 
-`loginSchema`, `authTokensSchema`, `changePasswordSchema`, `sessionInfoSchema`, `AuthUser`, `Permission`.
+`authCapabilitiesSchema`, `loginSchema`, `authTokensSchema`, `changePasswordSchema`, `sessionInfoSchema`, `AuthUser`, `Permission`.
 
 ## Эндпоинты (`/api/v1/auth`)
 
 | Метод  | Маршрут            | Доступ          | Назначение                                                                               |
 | ------ | ------------------ | --------------- | ---------------------------------------------------------------------------------------- |
+| GET    | `/capabilities`    | public          | готовность системной почты (`{ passwordResetByEmail: boolean }`, #1486)                  |
 | POST   | `/login`           | public          | email (без учёта регистра и крайних пробелов, #321)+пароль → access-JWT + refresh-cookie |
 | POST   | `/refresh`         | public (cookie) | ротация refresh, новый access                                                            |
 | POST   | `/logout`          | public (cookie) | отзыв текущей сессии (идемпотентен)                                                      |
@@ -51,7 +52,7 @@
 ## Приглашённые и сброс пароля (#101, ADR-0054)
 
 - **Вход до активации:** `POST /login` по email приглашённого отвечает `403 AUTH_ACCOUNT_NOT_ACTIVATED` до проверки пароля (анти-enumeration осознанно ослаблен — O1); неудача считается в троттлинге входа, аудит `auth.login_failed` с `reason: 'not_activated'`. `passwordHash = NULL` проверяется dummy-хэшем (тайминг).
-- **Сброс пароля:** модуль directory выпускает одноразовую ссылку и шлёт `directory.user.password_reset_issued`; подписчик `PasswordCredentialEventsHandler` гасит сессии, созданные ДО события, и ставит стоп-лист access-токенов (момент события, #333) — HTTP-доступ пропадает сразу; gateway по тому же событию рвёт открытые сокеты и проверяет стоп-лист на хендшейке. Смена пароля (`password_changed`) гасит только сессии, созданные до события: стоп-лист не ставится, иначе отверг бы access-токен авто-входа после установки нового пароля (новая сессия создаётся позже события).
+- **Сброс пароля:** модуль directory выпускает одноразовую ссылку и при админском сбросе шлёт `directory.user.password_reset_issued`; подписчик `PasswordCredentialEventsHandler` гасит сессии, созданные ДО события, и ставит стоп-лист access-токенов (момент события, #333) — HTTP-доступ пропадает сразу; gateway по тому же событию рвёт открытые сокеты и проверяет стоп-лист на хендшейке. При самостоятельном запросе «Забыли пароль?» (#1486) directory эмитит `directory.user.password_reset_requested`, на который auth **не** подписан (защита от DoS чужих сессий). Смена пароля (`password_changed`) гасит только сессии, созданные до события: стоп-лист не ставится, иначе отверг бы access-токен авто-входа после установки нового пароля (новая сессия создаётся позже события).
 - **Пароль знает только сотрудник:** админ не придумывает и не видит пароль; после установки нового — авто-вход обычным `/auth/login`.
 
 ## Лимиты

@@ -14,6 +14,8 @@ import type { TransactionClient } from '../../core/database/transaction-runner.j
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
+import { SYSTEM_MAILER, type SystemMailer } from '../../core/ports/system-mailer.port.js';
+import { sendAdminLinkMail } from './invitation-mail.helper.js';
 import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
@@ -59,16 +61,23 @@ export class InvitationsService {
     private readonly managers: ManagerDerivationService,
     private readonly guard: RoleAssignmentGuard,
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly fields: CustomFieldRegistry,
+    @Inject(SYSTEM_MAILER) private readonly systemMailer: SystemMailer,
   ) {}
 
-  /** Новый сотрудник сразу строкой «Приглашён» + одноразовая ссылка. */
+  /** Новый сотрудник сразу строкой «Приглашён» + одноразовая ссылка и письмо (#991). */
   async createInvitation(dto: CreateInvitationDto, actor: AuthUser): Promise<InvitationCreated> {
     const email = dto.email.trim().toLowerCase();
     if (await this.users.emailExists(email)) {
       throw new DomainException(ErrorCode.DIRECTORY_EMAIL_TAKEN, 'Email already registered');
     }
+    let committed: {
+      response: Omit<InvitationCreated, 'mailDelivery'>;
+      email: string;
+      displayName: string;
+      expiresAt: Date;
+    };
     try {
-      return await this.tx.run(async (tx) => {
+      committed = await this.tx.run(async (tx) => {
         await this.references.ensureDepartment(dto.departmentId, 'management', 'departmentId', tx);
         await this.references.lockPositions([dto.positionId], tx);
         await this.references.ensurePosition(dto.positionId, 'management', 'positionId', tx);
@@ -80,6 +89,7 @@ export class InvitationsService {
           actor,
           tx,
         );
+        const displayName = buildDisplayName(dto);
         const created = await this.users.create(
           {
             email,
@@ -90,7 +100,7 @@ export class InvitationsService {
             lastName: dto.lastName,
             firstName: dto.firstName,
             middleName: dto.middleName,
-            displayName: buildDisplayName(dto),
+            displayName,
             departmentId: dto.departmentId,
             positionId: dto.positionId,
             // HR-поля задаёт администратор при приглашении (#101): сотрудник их
@@ -114,12 +124,15 @@ export class InvitationsService {
           { actorId: actor.id, aggregateType: 'user', aggregateId: created.id },
         );
         return {
-          id: created.id,
-          token: issued.token,
-          path: `/invite/${issued.token}`,
-          expiresAt: issued.expiresAt.toISOString(),
-          // #991 бэкенд снимает
-          mailDelivery: { status: 'not_configured' as const },
+          response: {
+            id: created.id,
+            token: issued.token,
+            path: `/invite/${issued.token}`,
+            expiresAt: issued.expiresAt.toISOString(),
+          },
+          email,
+          displayName,
+          expiresAt: issued.expiresAt,
         };
       });
     } catch (error) {
@@ -128,15 +141,23 @@ export class InvitationsService {
       }
       throw error;
     }
+    const mailDelivery = await sendAdminLinkMail(this.systemMailer, {
+      kind: 'invite',
+      email: committed.email,
+      displayName: committed.displayName,
+      path: committed.response.path,
+      expiresAt: committed.expiresAt,
+    });
+    return { ...committed.response, mailDelivery };
   }
 
-  /** Новая ссылка: прежняя гаснет, строка остаётся «Приглашён». */
+  /** Новая ссылка: прежняя гаснет, строка остаётся «Приглашён»; отправка письма после коммита. */
   async reissueInvitation(userId: string, actor: AuthUser): Promise<InvitationCreated> {
     // UUID канонически в нижнем регистре (ParseUUIDPipe пропускает верхний):
     // иначе события/ключи стоп-листа получают id в другом регистре и не
     // совпадают с `sub` токена (security-аудит #101).
     const targetId = userId.toLowerCase();
-    return this.tx.run(async (tx) => {
+    const committed = await this.tx.run(async (tx) => {
       const user = await this.lockInvitedUser(targetId, tx);
       // bind (#490, ADR-0034): повторная проверка эффективных ролей — если
       // подразделению/приглашённому выдали роль шире прав актора, перевыпускать
@@ -151,14 +172,25 @@ export class InvitationsService {
         { actorId: actor.id, aggregateType: 'user', aggregateId: targetId },
       );
       return {
-        id: targetId,
-        token: issued.token,
-        path: `/invite/${issued.token}`,
-        expiresAt: issued.expiresAt.toISOString(),
-        // #991 бэкенд снимает
-        mailDelivery: { status: 'not_configured' as const },
+        response: {
+          id: targetId,
+          token: issued.token,
+          path: `/invite/${issued.token}`,
+          expiresAt: issued.expiresAt.toISOString(),
+        },
+        email: user.email,
+        displayName: user.displayName,
+        expiresAt: issued.expiresAt,
       };
     });
+    const mailDelivery = await sendAdminLinkMail(this.systemMailer, {
+      kind: 'invite_reissue',
+      email: committed.email,
+      displayName: committed.displayName,
+      path: committed.response.path,
+      expiresAt: committed.expiresAt,
+    });
+    return { ...committed.response, mailDelivery };
   }
 
   /**
@@ -215,7 +247,7 @@ export class InvitationsService {
     if (targetId === actor.id.toLowerCase()) {
       throw new DomainException(ErrorCode.DIRECTORY_SELF_RESET, 'Cannot reset your own password');
     }
-    return this.tx.run(async (tx) => {
+    const committed = await this.tx.run(async (tx) => {
       // Замок строки: два параллельных выпуска не оставят ДВЕ действующие
       // ссылки (revoke предыдущей и create новой — под одним замком).
       const locked = await this.invitations.lockUser(targetId, tx);
@@ -240,14 +272,25 @@ export class InvitationsService {
         { actorId: actor.id, aggregateType: 'user', aggregateId: targetId },
       );
       return {
-        id: targetId,
-        token: issued.token,
-        path: `/reset/${issued.token}`,
-        expiresAt: issued.expiresAt.toISOString(),
-        // #991 бэкенд снимает
-        mailDelivery: { status: 'not_configured' as const },
+        response: {
+          id: targetId,
+          token: issued.token,
+          path: `/reset/${issued.token}`,
+          expiresAt: issued.expiresAt.toISOString(),
+        },
+        email: user.email,
+        displayName: user.displayName,
+        expiresAt: issued.expiresAt,
       };
     });
+    const mailDelivery = await sendAdminLinkMail(this.systemMailer, {
+      kind: 'admin_password_reset',
+      email: committed.email,
+      displayName: committed.displayName,
+      path: committed.response.path,
+      expiresAt: committed.expiresAt,
+    });
+    return { ...committed.response, mailDelivery };
   }
 
   /**

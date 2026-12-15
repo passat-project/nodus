@@ -123,6 +123,21 @@ services:
       # .env владельца исторически использует короткое MAIL_FROM (контур Kerio).
       MAIL_FROM: ${MAIL_FROM:-}
       MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-}
+      MAIL_SMTP_MODE: ${MAIL_SMTP_MODE:-}
+      MAIL_TEST_REDIRECT: ${MAIL_TEST_REDIRECT:-}
+      MAIL_SMTP_ALLOW_REAL: ${MAIL_SMTP_ALLOW_REAL:-}
+      # Системная почта портала (#991, #1486): отдельный служебный робот-ящик
+      # (не зависит от флага mail-reception и делового ящика корреспонденции).
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-}
+      SYSTEM_MAIL_SMTP_HOST: ${SYSTEM_MAIL_SMTP_HOST:-}
+      SYSTEM_MAIL_SMTP_PORT: ${SYSTEM_MAIL_SMTP_PORT:-587}
+      SYSTEM_MAIL_SMTP_USER: ${SYSTEM_MAIL_SMTP_USER:-}
+      SYSTEM_MAIL_SMTP_PASSWORD: ${SYSTEM_MAIL_SMTP_PASSWORD:-}
+      SYSTEM_MAIL_FROM_ADDRESS: ${SYSTEM_MAIL_FROM_ADDRESS:-}
+      SYSTEM_MAIL_FROM_NAME: ${SYSTEM_MAIL_FROM_NAME:-Nodus}
+      SYSTEM_MAIL_REPLY_TO: ${SYSTEM_MAIL_REPLY_TO:-}
+      SYSTEM_MAIL_MODE: ${SYSTEM_MAIL_MODE:-}
+      SYSTEM_MAIL_REQUIRE_TLS: ${SYSTEM_MAIL_REQUIRE_TLS:-false}
       # Контекстное окно модели ИИ-ассистента (#943, #1221): без явной проводки
       # в environment значение из .env не доезжало в контейнер.
       ASSISTANT_CONTEXT_WINDOW_TOKENS: ${ASSISTANT_CONTEXT_WINDOW_TOKENS:-128000}

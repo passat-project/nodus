@@ -1,5 +1,7 @@
 import { Injectable, type InjectionToken } from '@nestjs/common';
 
+import { unquoteEnvValue as unquote } from '../../../core/mail/core-mail.config.js';
+
 /**
  * Конфиг подсистемы приёма почты (#56, ADR-0035): все переменные optional —
  * секреты живут только в .env владельца/песочницы, в .env.example — имена без
@@ -24,22 +26,6 @@ export interface MailSmtpConfig {
 /** Токен внедрения: у конфига параметр конструктора (env для тестов) —
  *  фабрика в модуле, чтобы Nest не пытался внедрять сам env. */
 export const MAIL_RECEPTION_CONFIG: InjectionToken = 'MAIL_RECEPTION_CONFIG';
-
-/** dotenv-семантика: окружающие кавычки — разделители, а не часть значения.
- *  Живой контур 28.10: пароль в `.env` записан в кавычках, и сырое значение
- *  уходило в AUTHENTICATE PLAIN → «Authentication failed» (песочница
- *  передаёт env строками, без разбора dotenv). */
-function unquote(value: string | undefined): string | undefined {
-  const trimmed = value?.trim();
-  if (!trimmed || trimmed.length < 2) return trimmed;
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
-  ) {
-    return trimmed.slice(1, -1);
-  }
-  return trimmed;
-}
 
 @Injectable()
 export class MailReceptionConfig {

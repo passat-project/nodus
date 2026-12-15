@@ -43,6 +43,11 @@ describe('InvitationAcceptService (#101)', () => {
     reset: vi.fn(),
   };
   const tx = { run: vi.fn(async (fn: (client: unknown) => unknown) => fn({})) };
+  const systemMailer = {
+    isAvailable: vi.fn(() => true),
+    publicUrl: vi.fn(() => 'https://nodus.passatproekt.by'),
+    send: vi.fn(async () => ({ status: 'sent' as const })),
+  };
 
   let service: InvitationAcceptService;
 
@@ -50,6 +55,8 @@ describe('InvitationAcceptService (#101)', () => {
     vi.clearAllMocks();
     throttle.isLocked.mockResolvedValue(false);
     tx.run.mockImplementation(async (fn: (client: unknown) => unknown) => fn({}));
+    systemMailer.isAvailable.mockReturnValue(true);
+    systemMailer.send.mockResolvedValue({ status: 'sent' });
     service = new InvitationAcceptService(
       invitations as never,
       users as never,
@@ -57,6 +64,7 @@ describe('InvitationAcceptService (#101)', () => {
       tx as never,
       eventBus as never,
       throttle as never,
+      systemMailer as never,
     );
   });
 
@@ -197,5 +205,13 @@ describe('InvitationAcceptService (#101)', () => {
     const types = eventBus.emit.mock.calls.map((call) => call[1]);
     expect(types).toContain(DIRECTORY_EVENTS.USER_PASSWORD_CHANGED);
     expect(types).not.toContain(DIRECTORY_EVENTS.USER_ACTIVATED);
+    // По вердикту В1 после смены пароля в фоне уходит письмо-подтверждение.
+    await service.flushPendingDeliveries();
+    expect(systemMailer.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'password_changed',
+        to: 'new.hire@nodus.by',
+      }),
+    );
   });
 });
