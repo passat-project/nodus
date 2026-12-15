@@ -46,10 +46,22 @@ export function RailRowLink({
   /** Приоритетный счётчик мессенджера (`important` красный / `normal` серый / `quiet` точка). */
   unread?: UnreadBuckets;
 }) {
-  const showPriority = unread !== undefined && hasAnyUnread(unread);
+  // На главной левой рейке тихая точка (`quiet`) не показывается — она живёт
+  // только в правой полосе и внутри списков (решение владельца).
+  // Важно: если у модуля передан `unread`, при нулевых срочных/важных/обычных
+  // не проваливаемся в сырой `badge` (иначе `quiet: 1` рисовался голой цифрой).
+  const railUnread =
+    unread !== undefined
+      ? { urgent: unread.urgent, important: unread.important, normal: unread.normal, quiet: 0 }
+      : undefined;
+  const hasUnreadModel = unread !== undefined;
+  const showPriority = railUnread !== undefined && hasAnyUnread(railUnread);
+  const showLegacyBadge = !hasUnreadModel && badge !== undefined && badge > 0;
+  const isUrgent = (railUnread?.urgent ?? 0) > 0;
   const link = (
     <Link
       to={m.to}
+      data-rail-urgent={isUrgent ? 'true' : undefined}
       className={cn(
         'relative flex h-8 items-center overflow-hidden rounded-md text-sm font-normal',
         'transition-[color,gap,padding,background-color] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]',
@@ -60,8 +72,9 @@ export function RailRowLink({
       )}
       style={{ paddingLeft: collapsed ? uiPx(11) : uiPx(8) }}
     >
-      <m.icon className="size-[1.125rem] shrink-0" strokeWidth={1.75} />
+      <m.icon data-rail-icon="" className="size-[1.125rem] shrink-0" strokeWidth={1.75} />
       <span
+        data-rail-label=""
         className={cn(
           'truncate transition-[max-width,opacity] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]',
           collapsed ? 'max-w-0 opacity-0' : 'max-w-44 opacity-100',
@@ -76,22 +89,26 @@ export function RailRowLink({
           collapsed ? 'max-w-0 pr-0 opacity-0' : 'max-w-14 opacity-100',
         )}
       >
-        {showPriority ? <PriorityCountBadge unread={unread} size="xs" /> : (badge ?? '')}
+        {showPriority ? (
+          <PriorityCountBadge unread={railUnread} size="sm" />
+        ) : showLegacyBadge ? (
+          <CountBadge count={badge} size="sm" tone="muted" />
+        ) : null}
       </span>
       {showPriority ? (
         <PriorityCountBadge
-          unread={unread}
+          unread={railUnread}
           size="xs"
           className={cn(
             'absolute top-0.5 right-0.5 transition-opacity duration-300',
             collapsed ? 'opacity-100' : 'opacity-0',
           )}
         />
-      ) : badge ? (
+      ) : showLegacyBadge ? (
         <CountBadge
           count={badge}
           size="xs"
-          tone="secondary"
+          tone="muted"
           className={cn(
             'absolute top-0.5 right-0.5 rounded',
             'transition-opacity duration-300',
