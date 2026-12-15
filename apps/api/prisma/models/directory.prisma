@@ -92,10 +92,11 @@ model User {
   assistantRuns       AssistantRun[]     @relation("AssistantRuns")
   /// Личный блокнот агента (#900): только владелец.
   assistantMemories   AssistantMemory[]
-  /// Отсутствия (#1097): свои, замещаемые и внесённые сотрудником.
+  /// Отсутствия (#1097, #1485): свои, замещаемые, внесённые и рассмотренные сотрудником.
   absences            Absence[]          @relation("AbsenceUser")
   substitutedAbsences Absence[]          @relation("AbsenceSubstitute")
   createdAbsences     Absence[]          @relation("AbsenceCreator")
+  decidedAbsences     Absence[]          @relation("AbsenceDecider")
   /// База знаний (#1208): кураторство, авторство, ревизии и загрузки файлов.
   curatedKbSpaces     KbSpace[]          @relation("KbSpaceCurator")
   createdKbSpaces     KbSpace[]          @relation("KbSpaceCreator")

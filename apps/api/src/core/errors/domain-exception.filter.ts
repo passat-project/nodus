@@ -263,6 +263,8 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.ABSENCE_EMPLOYEE_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
   [ErrorCode.ABSENCE_PERIOD_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
   [ErrorCode.ABSENCE_OPEN_ENDED_CONFLICT]: HttpStatus.CONFLICT,
+  [ErrorCode.ABSENCE_STATUS_CONFLICT]: HttpStatus.CONFLICT,
+  [ErrorCode.ABSENCE_APPROVAL_REQUIRED]: HttpStatus.FORBIDDEN,
   // Главная (#1201): раскладку обновил другой редактор — 409 Conflict.
   [ErrorCode.HOME_DASHBOARD_REVISION_CONFLICT]: HttpStatus.CONFLICT,
   // База знаний (#1208, ADR-0059): конфликты дерева/версий/архива — 409;

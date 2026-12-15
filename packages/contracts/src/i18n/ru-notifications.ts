@@ -82,6 +82,13 @@ export const notificationsStrings = {
     'calendar.rsvp_changed': 'Ответ на приглашение',
     'calendar.reminder': 'Напоминание о встрече',
     'calendar.resource_detached': 'Бронирование для встречи снято',
+    'absence.requested': 'Новая заявка на отсутствие',
+    'absence.requested_urgent': 'Срочная заявка на отсутствие',
+    'absence.approved': 'Заявка на отсутствие одобрена',
+    'absence.rejected': 'Заявка на отсутствие отклонена',
+    'absence.reminder_hr': 'Приближается плановое отсутствие',
+    'absence.reminder_urgent': 'Требуется оформление отсутствия',
+    'absence.reminder_employee': 'Напоминание о плановом отсутствии',
   } satisfies Record<NotificationKind, string>,
   /** Заголовок окна Центра уведомлений (#1199). */
   centerTitle: 'Уведомления',

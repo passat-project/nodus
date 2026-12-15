@@ -120,6 +120,13 @@ async function main(): Promise<void> {
     permissions: ['correspondence.register', 'crm.create', 'crm.manage'],
     syncPermissions: true,
   });
+  await ensureRole({
+    code: 'hr',
+    name: 'Кадровик',
+    description: 'Согласование и оформление отсутствий, настройка сроков напоминаний по ТК РБ',
+    permissions: ['directory.read', 'absence.manage', 'absence.approve'],
+    syncPermissions: true,
+  });
 
   // --- Должности (management; юр-структуры на пилоте нет) ---
   async function position(name: string, sortOrder = 0) {

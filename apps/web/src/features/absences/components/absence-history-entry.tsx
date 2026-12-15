@@ -1,6 +1,5 @@
-import { ArrowRight, Pencil, Plus, Trash2, type LucideIcon } from 'lucide-react';
+import { ArrowRight, Check, Pencil, Plus, Trash2, X, type LucideIcon } from 'lucide-react';
 import {
-  ABSENCE_TYPES,
   ui,
   type AbsenceHistoryAction,
   type AbsenceHistoryEntry,
@@ -21,6 +20,8 @@ const ACTION_VIEW: Record<
   create: { icon: Plus, tone: 'success' },
   update: { icon: Pencil, tone: 'info' },
   delete: { icon: Trash2, tone: 'danger' },
+  approve: { icon: Check, tone: 'success' },
+  reject: { icon: X, tone: 'danger' },
 };
 
 interface DiffRow {
@@ -37,8 +38,11 @@ const timeText = (snapshot: AbsenceHistorySnapshot): string =>
 const periodText = (snapshot: AbsenceHistorySnapshot, today: string): string =>
   formatAbsencePeriod(snapshot.startDate, snapshot.endDate, today);
 
-const statusText = (snapshot: AbsenceHistorySnapshot): string =>
-  snapshot.status === 'planned' ? ui.absences.planned : ui.absences.confirmed;
+const statusText = (snapshot: AbsenceHistorySnapshot): string => {
+  if (snapshot.status === 'planned') return ui.absences.planned;
+  if (snapshot.status === 'rejected') return ui.absences.rejected;
+  return ui.absences.confirmed;
+};
 
 /** Что именно изменилось: пары «было → стало» только по тронутым полям. */
 function diffRows(entry: AbsenceHistoryEntry, today: string): DiffRow[] {
@@ -79,9 +83,17 @@ function diffRows(entry: AbsenceHistoryEntry, today: string): DiffRow[] {
   if (!snapshot) return [];
   const parts = [periodText(snapshot, today)];
   if (snapshot.startTime && snapshot.endTime) parts.push(timeText(snapshot));
-  // Статус «По графику / Оформлен» имеет смысл только для планируемых причин (трудовой отпуск).
-  if (ABSENCE_TYPES[snapshot.type].plannable) parts.push(statusText(snapshot));
-  return [{ label: ui.absences.fieldPeriod, from: null, to: parts.join(' · ') }];
+  parts.push(statusText(snapshot));
+  const rows: DiffRow[] = [{ label: ui.absences.fieldPeriod, from: null, to: parts.join(' · ') }];
+  // При отклонении показываем причину отказа прямо в журнале истории (#1485).
+  if (snapshot.decisionComment) {
+    rows.push({
+      label: ui.absences.rejectionReasonLabel,
+      from: null,
+      to: snapshot.decisionComment,
+    });
+  }
+  return rows;
 }
 
 const time = (iso: string) =>

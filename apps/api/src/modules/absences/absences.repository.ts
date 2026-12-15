@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import {
+  absenceSeenTierSchema,
   absenceStatusSchema,
   absenceTypeSchema,
+  type AbsenceSeenTier,
   type AbsenceStatus,
   type AbsenceType,
 } from '@nodus/contracts';
@@ -10,7 +12,8 @@ import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 
-const absenceSelect = {
+/** Набор колонок `absences`, используемый всеми выборками модуля. */
+export const absenceSelect = {
   id: true,
   userId: true,
   type: true,
@@ -22,11 +25,18 @@ const absenceSelect = {
   comment: true,
   substituteId: true,
   createdById: true,
+  decisionComment: true,
+  decidedById: true,
+  decidedAt: true,
+  employeeSeenAt: true,
+  employeeSeenTier: true,
+  reminderSentAt: true,
+  dueReminderSentAt: true,
   createdAt: true,
   updatedAt: true,
 } as const;
 
-type AbsenceRow = Prisma.AbsenceGetPayload<{ select: typeof absenceSelect }>;
+export type AbsenceRow = Prisma.AbsenceGetPayload<{ select: typeof absenceSelect }>;
 
 /** Отсутствие на языке модуля: даты — календарные дни `YYYY-MM-DD`. */
 export interface AbsenceRecord {
@@ -41,6 +51,13 @@ export interface AbsenceRecord {
   comment: string | null;
   substituteId: string | null;
   createdById: string | null;
+  decisionComment: string | null;
+  decidedById: string | null;
+  decidedAt: Date | null;
+  employeeSeenAt: Date | null;
+  employeeSeenTier: AbsenceSeenTier | null;
+  reminderSentAt: Date | null;
+  dueReminderSentAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -56,27 +73,39 @@ export interface AbsenceWriteData {
   comment: string | null;
   substituteId: string | null;
   createdById: string | null;
+  decisionComment?: string | null;
+  decidedById?: string | null;
+  decidedAt?: Date | null;
+  employeeSeenAt?: Date | null;
+  employeeSeenTier?: AbsenceSeenTier | null;
+  reminderSentAt?: Date | null;
+  dueReminderSentAt?: Date | null;
 }
 
 export type AbsencePatch = Partial<Omit<AbsenceWriteData, 'userId' | 'createdById'>>;
 
 /** Колонка DATE ↔ календарный день: полночь UTC, без сдвига поясом. */
-const toDate = (day: string): Date => new Date(`${day}T00:00:00.000Z`);
-const toDay = (date: Date): string => date.toISOString().slice(0, 10);
+export const toAbsenceDate = (day: string): Date => new Date(`${day}T00:00:00.000Z`);
+/** Дата колонки DATE → ISO-строка дня `YYYY-MM-DD`. */
+export const toAbsenceDay = (date: Date): string => date.toISOString().slice(0, 10);
 
 /** Терпимое чтение: неизвестная причина или статус (ручная правка БД,
  *  откат версии) читаются как «Другое» / «оформлено», а не роняют график. */
-function toRecord(row: AbsenceRow): AbsenceRecord {
+export function toAbsenceRecord(row: AbsenceRow): AbsenceRecord {
   const type = absenceTypeSchema.safeParse(row.type);
   const status = absenceStatusSchema.safeParse(row.status);
+  const seenTier = row.employeeSeenTier
+    ? absenceSeenTierSchema.safeParse(row.employeeSeenTier)
+    : null;
   return {
     ...row,
     type: type.success ? type.data : 'other',
     status: status.success ? status.data : 'confirmed',
-    startDate: toDay(row.startDate),
+    startDate: toAbsenceDay(row.startDate),
     startTime: row.startTime,
     endTime: row.endTime,
-    endDate: row.endDate ? toDay(row.endDate) : null,
+    endDate: row.endDate ? toAbsenceDay(row.endDate) : null,
+    employeeSeenTier: seenTier && seenTier.success ? seenTier.data : null,
   };
 }
 
@@ -84,14 +113,14 @@ function toColumns(patch: AbsencePatch): Prisma.AbsenceUncheckedUpdateInput {
   const { startDate, endDate, startTime, endTime, ...rest } = patch;
   return {
     ...rest,
-    ...(startDate !== undefined ? { startDate: toDate(startDate) } : {}),
-    ...(endDate !== undefined ? { endDate: endDate === null ? null : toDate(endDate) } : {}),
+    ...(startDate !== undefined ? { startDate: toAbsenceDate(startDate) } : {}),
+    ...(endDate !== undefined ? { endDate: endDate === null ? null : toAbsenceDate(endDate) } : {}),
     ...(startTime !== undefined ? { startTime } : {}),
     ...(endTime !== undefined ? { endTime } : {}),
   };
 }
 
-/** Единственная точка доступа к таблице `absences` (patterns.md). */
+/** Базовый репозиторий записей `absences` (CRUD, окна графика, блокировка, patterns.md). */
 @Injectable()
 export class AbsencesRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -105,22 +134,28 @@ export class AbsencesRepository {
       userIds?: readonly string[];
       type?: AbsenceType;
       status?: AbsenceStatus;
+      excludeStatus?: AbsenceStatus;
     } = {},
     tx?: TransactionClient,
   ): Promise<AbsenceRecord[]> {
+    const statusWhere = filter.status
+      ? { status: filter.status }
+      : filter.excludeStatus
+        ? { status: { not: filter.excludeStatus } }
+        : {};
     const rows = await (tx ?? this.prisma).absence.findMany({
       where: {
-        startDate: { lte: toDate(to) },
-        OR: [{ endDate: null }, { endDate: { gte: toDate(from) } }],
+        startDate: { lte: toAbsenceDate(to) },
+        OR: [{ endDate: null }, { endDate: { gte: toAbsenceDate(from) } }],
         ...(filter.userId ? { userId: filter.userId } : {}),
         ...(filter.userIds ? { userId: { in: [...filter.userIds] } } : {}),
-        ...(filter.status ? { status: filter.status } : {}),
+        ...statusWhere,
         ...(filter.type ? { type: filter.type } : {}),
       },
       orderBy: [{ startDate: 'asc' }, { id: 'asc' }],
       select: absenceSelect,
     });
-    return rows.map(toRecord);
+    return rows.map(toAbsenceRecord);
   }
 
   async findById(id: string, tx?: TransactionClient): Promise<AbsenceRecord | null> {
@@ -128,30 +163,30 @@ export class AbsencesRepository {
       where: { id },
       select: absenceSelect,
     });
-    return row ? toRecord(row) : null;
+    return row ? toAbsenceRecord(row) : null;
   }
 
-  /** Отсутствие сотрудника без даты окончания (не больше одного). */
+  /** Активное отсутствие сотрудника без даты окончания (отклонённые не блокируют новый период). */
   async findOpenEnded(userId: string, tx?: TransactionClient): Promise<AbsenceRecord | null> {
     const row = await (tx ?? this.prisma).absence.findFirst({
-      where: { userId, endDate: null },
+      where: { userId, endDate: null, status: { not: 'rejected' } },
       select: absenceSelect,
     });
-    return row ? toRecord(row) : null;
+    return row ? toAbsenceRecord(row) : null;
   }
 
   async create(data: AbsenceWriteData, tx: TransactionClient): Promise<AbsenceRecord> {
     const row = await tx.absence.create({
       data: {
         ...data,
-        startDate: toDate(data.startDate),
+        startDate: toAbsenceDate(data.startDate),
         startTime: data.startTime ?? null,
         endTime: data.endTime ?? null,
-        endDate: data.endDate === null ? null : toDate(data.endDate),
+        endDate: data.endDate === null ? null : toAbsenceDate(data.endDate),
       },
       select: absenceSelect,
     });
-    return toRecord(row);
+    return toAbsenceRecord(row);
   }
 
   async update(id: string, patch: AbsencePatch, tx: TransactionClient): Promise<AbsenceRecord> {
@@ -160,16 +195,14 @@ export class AbsencesRepository {
       data: toColumns(patch),
       select: absenceSelect,
     });
-    return toRecord(row);
+    return toAbsenceRecord(row);
   }
 
   async delete(id: string, tx: TransactionClient): Promise<void> {
     await tx.absence.delete({ where: { id } });
   }
 
-  /** Сериализует правки отсутствий одного сотрудника: больничный, сдвигающий
-   *  отпуск, читает и пишет несколько записей — параллельная правка того же
-   *  отпуска ждёт конца транзакции (advisory-лок, как у дерева подразделений). */
+  /** Сериализует правки отсутствий одного сотрудника (advisory-лок транзакции). */
   async lockUser(tx: TransactionClient, userId: string): Promise<void> {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`nodus:absences:${userId}`}))`;
   }

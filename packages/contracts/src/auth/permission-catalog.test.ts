@@ -84,6 +84,7 @@ describe('каталог прав (#379)', () => {
       Permission.ROLE_MANAGE,
       Permission.ABSENCE_MANAGE,
       Permission.ABSENCE_MANAGE_SUBORDINATES,
+      Permission.ABSENCE_APPROVE,
       Permission.KB_SPACE_CREATE,
       Permission.KB_MANAGE_ALL,
     ]);

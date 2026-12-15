@@ -78,6 +78,7 @@ const PERMISSION_MODULE = {
   'role.manage': 'company',
   'absence.manage': 'company',
   'absence.manage_subordinates': 'company',
+  'absence.approve': 'company',
   'kb.space.create': 'company',
   'kb.manage_all': 'company',
   'calendar.manage_all': 'calendar',

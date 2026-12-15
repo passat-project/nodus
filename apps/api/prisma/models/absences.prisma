@@ -12,16 +12,30 @@ model Absence {
   userId       String    @map("user_id") @db.Uuid
   /// Ключ причины из `absenceTypeSchema` контрактов.
   type         String
-  /// planned — по графику отпусков | confirmed — оформлено.
-  status       String    @default("confirmed")
-  startDate    DateTime  @map("start_date") @db.Date
-  endDate      DateTime? @map("end_date") @db.Date
-  startTime    String?   @map("start_time") @db.VarChar(5)
-  endTime      String?   @map("end_time") @db.VarChar(5)
-  comment      String?
+  /// planned — заявка/ожидает подтверждения | confirmed — оформлено | rejected — отклонено (#1485).
+  status            String    @default("confirmed")
+  startDate         DateTime  @map("start_date") @db.Date
+  endDate           DateTime? @map("end_date") @db.Date
+  startTime         String?   @map("start_time") @db.VarChar(5)
+  endTime           String?   @map("end_time") @db.VarChar(5)
+  comment           String?
   /// Кто замещает на время отсутствия (подсказка; переадресация — #442).
-  substituteId String?   @map("substitute_id") @db.Uuid
-  createdById  String?   @map("created_by_id") @db.Uuid
+  substituteId      String?   @map("substitute_id") @db.Uuid
+  createdById       String?   @map("created_by_id") @db.Uuid
+  /// Причина отказа кадровика (обязательна при status = 'rejected', #1485).
+  decisionComment   String?   @map("decision_comment")
+  /// Кто одобрил или отклонил запись (#1485).
+  decidedById       String?   @map("decided_by_id") @db.Uuid
+  /// Когда принято решение по заявке (#1485).
+  decidedAt         DateTime? @map("decided_at") @db.Timestamptz()
+  /// Когда сотрудник просмотрел текущее состояние заявки (#1485).
+  employeeSeenAt    DateTime? @map("employee_seen_at") @db.Timestamptz()
+  /// Уровень состояния, в котором сотрудник просмотрел заявку (`planned_normal|planned_urgent|confirmed|rejected`).
+  employeeSeenTier  String?   @map("employee_seen_tier")
+  /// Метка отправленного напоминания о входе в окно напоминания (#1485).
+  reminderSentAt    DateTime? @map("reminder_sent_at") @db.Timestamptz()
+  /// Метка отправленного срочного (красного) напоминания (#1485).
+  dueReminderSentAt DateTime? @map("due_reminder_sent_at") @db.Timestamptz()
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
@@ -29,6 +43,7 @@ model Absence {
   user       User  @relation("AbsenceUser", fields: [userId], references: [id], onDelete: Cascade)
   substitute User? @relation("AbsenceSubstitute", fields: [substituteId], references: [id], onDelete: SetNull)
   createdBy  User? @relation("AbsenceCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  decidedBy  User? @relation("AbsenceDecider", fields: [decidedById], references: [id], onDelete: SetNull)
 
   /// Отсутствия сотрудника по времени (карточка, пересечения) + FK.
   @@index([userId, startDate])
@@ -37,6 +52,9 @@ model Absence {
   @@index([endDate])
   @@index([substituteId])
   @@index([createdById])
+  @@index([decidedById])
+  /// Очередь заявок, счётчики и утренний планировщик напоминаний (#1485).
+  @@index([status, startDate], map: "absences_status_start_date_idx")
   @@map("absences")
 }
 
@@ -50,7 +68,7 @@ model AbsenceHistory {
   /// Сотрудник, чьё отсутствие менялось.
   userId    String   @map("user_id") @db.Uuid
   actorId   String?  @map("actor_id") @db.Uuid
-  /// create | update | delete (CHECK в миграции).
+  /// create | update | delete | approve | reject (CHECK в миграции).
   action    String
   before    Json?
   after     Json?

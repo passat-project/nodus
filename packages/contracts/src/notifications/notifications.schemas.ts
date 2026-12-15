@@ -99,6 +99,20 @@ export const notificationKindSchema = z.enum([
   'calendar.rsvp_changed',
   'calendar.reminder',
   'calendar.resource_detached',
+  /** Новая заявка на отсутствие в пределах окна напоминания (#1485). */
+  'absence.requested',
+  /** Срочная заявка на отсутствие в пределах красного порога (#1485). */
+  'absence.requested_urgent',
+  /** Заявка на отсутствие одобрена кадровиком (#1485). */
+  'absence.approved',
+  /** Заявка на отсутствие отклонена кадровиком с причиной (#1485). */
+  'absence.rejected',
+  /** Напоминание кадровику о приближении планового отсутствия (#1485). */
+  'absence.reminder_hr',
+  /** Срочное напоминание кадровику о наступлении красного порога (#1485). */
+  'absence.reminder_urgent',
+  /** Напоминание сотруднику о приближении его планового отсутствия (#1485). */
+  'absence.reminder_employee',
 ]);
 export type NotificationKind = z.infer<typeof notificationKindSchema>;
 
@@ -116,6 +130,8 @@ export const notificationSourceSchema = z.enum([
   /** Бронирование ресурса (#470): клик открывает слайдер `CardKind = 'booking'`. */
   'resource_booking',
   'calendar_event',
+  /** Заявка на отсутствие (#1485): клик открывает `/company?view=absences&requests=...`. */
+  'absence',
 ]);
 export type NotificationSource = z.infer<typeof notificationSourceSchema>;
 

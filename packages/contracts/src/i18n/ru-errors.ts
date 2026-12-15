@@ -192,6 +192,9 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.ABSENCE_PERIOD_INVALID]: 'Проверьте даты и время отсутствия',
   [ErrorCode.ABSENCE_OPEN_ENDED_CONFLICT]:
     'У сотрудника уже есть отсутствие без даты окончания — сначала укажите, когда оно закончилось',
+  [ErrorCode.ABSENCE_STATUS_CONFLICT]: 'По этой заявке уже принято решение — обновите список',
+  [ErrorCode.ABSENCE_APPROVAL_REQUIRED]:
+    'Оформить отсутствие без согласования может только кадровик или администратор',
   [ErrorCode.LETTER_PDF_NOT_READY]:
     'PDF-копия документа ещё не готова — дождитесь конвертации или проверьте документ',
   [ErrorCode.LETTER_SIGNED_SCAN_REQUIRED]:
