@@ -15,11 +15,21 @@ import {
 
 import { decodeCursor, encodeCursor } from '../../core/pagination/cursor.util.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
+import {
+  FILTER_ACTOR_RESOLVER,
+  type FilterActorResolver,
+} from '../../core/ports/filter-actor-resolver.port.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
+import {
+  CUSTOM_FIELD_REGISTRY,
+  type CustomFieldRegistry,
+} from '../custom-fields/ports/custom-field-registry.port.js';
+import { SAVED_VIEW_READER, type SavedViewReader } from '../views/ports/saved-view-reader.port.js';
 import {
   PROJECT_WORKFLOW_BRIDGE,
   type ProjectWorkflowBridge,
 } from '../workflows/ports/project-workflow-bridge.port.js';
+import { buildProjectTreeWhereSql } from './project-filter-sql.js';
 import { ProjectDtoMapper } from './project-dto.mapper.js';
 import {
   changedUsersOf,
@@ -62,6 +72,9 @@ export class ProjectsQueryService {
     @Inject(PROJECT_WORKFLOW_BRIDGE)
     private readonly workflowBridge?: ProjectWorkflowBridge,
     @Optional() private readonly holdersRepo?: ProjectHoldersRepository,
+    @Optional() @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields?: CustomFieldRegistry,
+    @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
+    @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
   ) {}
 
   async list(
@@ -96,16 +109,29 @@ export class ProjectsQueryService {
         ? await this.workflowBridge.expandStageIdsBySource(requestedStages)
         : requestedStages;
 
-    const filter = buildProjectListFilter({
-      userId: user.id,
-      seeAll: user.permissions.includes(Permission.PROJECT_VIEW_SECRET),
-      myProjectIds,
-      query,
-      sortBy,
-      sortDir,
-      orderedStageIds,
-      expandedStageIds,
-    });
+    const treeWhereSql =
+      query.viewId || query.filterTree
+        ? await buildProjectTreeWhereSql(user, query, {
+            savedViews: this.savedViews,
+            customFields: this.customFields,
+            actorResolver: this.actorResolver,
+            workflowBridge: this.workflowBridge,
+          })
+        : undefined;
+
+    const filter = {
+      ...buildProjectListFilter({
+        userId: user.id,
+        seeAll: user.permissions.includes(Permission.PROJECT_VIEW_SECRET),
+        myProjectIds,
+        query,
+        sortBy,
+        sortDir,
+        orderedStageIds,
+        expandedStageIds,
+      }),
+      ...(treeWhereSql ? { treeWhereSql } : {}),
+    };
 
     const cursor: ProjectListCursor | null = query.cursor
       ? useKeyset

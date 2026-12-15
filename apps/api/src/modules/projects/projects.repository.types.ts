@@ -110,6 +110,8 @@ export interface ProjectListFilter {
   memberId?: string;
   /** Только проекты, где указанный сотрудник ждёт ручной кнопки (`project_action_holders`, #1416). */
   actionRequiredForUserId?: string;
+  /** Предсобранное SQL-условие универсального фильтра `FilterGroup` (#1319). */
+  treeWhereSql?: Prisma.Sql;
 }
 
 export interface ProjectWriteData {

@@ -1,7 +1,6 @@
 import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
   ErrorCode,
-  RESOURCE_BOOKING_LIMITS,
   RESOURCE_EVENTS,
   type AuthUser,
   type CreateResourceBookingBody,
@@ -14,15 +13,30 @@ import { TransactionRunner } from '../../../core/database/transaction-runner.js'
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import {
+  FILTER_ACTOR_RESOLVER,
+  type FilterActorResolver,
+} from '../../../core/ports/filter-actor-resolver.port.js';
+import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
+import {
+  SAVED_VIEW_READER,
+  type SavedViewReader,
+} from '../../views/ports/saved-view-reader.port.js';
 import { CalendarAccessService, parseResourceTypeForm } from '../calendar-access.service.js';
+import {
+  BOOKING_FILTER_EVAL_SPEC,
+  bookingFilterTarget,
+  resolveCalendarFilterContext,
+} from '../calendar-filter.helper.js';
 import { syncReturnRemindersFromCreateRowsTx } from '../meetings/meeting-resources-detach.helper.js';
 import { CalendarRemindersService } from '../reminders/calendar-reminders.service.js';
 import { ResourcesRepository } from '../resources/resources.repository.js';
 import { BookingAvailabilityService } from './booking-availability.service.js';
 import {
+  BookingSlotConflictSignal,
+  assertBookingListWindow,
   assertRequiredFormSlots,
   bookingConflictException,
   isExclusionViolation,
@@ -45,18 +59,6 @@ import {
 } from './booking-slot-picker.helper.js';
 import { ResourceBookingsRepository } from './resource-bookings.repository.js';
 
-/** Внутренний сигнал отката транзакции при занятости слота (до сбора `conflicts` вне tx). */
-class BookingSlotConflictSignal extends Error {
-  constructor(
-    public readonly conflictStartsAt: Date,
-    public readonly conflictEndsAt: Date | null,
-    public readonly candidateIds: string[],
-    public readonly linkedIds: string[],
-  ) {
-    super('booking_slot_conflict');
-  }
-}
-
 /**
  * Основной сервис бронирований ресурсов (#470, Р3/Р4/Р7):
  * - `list` / `getById`;
@@ -76,6 +78,8 @@ export class ResourceBookingsService {
     @Inject(forwardRef(() => CUSTOM_FIELD_REGISTRY))
     private readonly cfRegistry: CustomFieldRegistry,
     @Optional() private readonly reminders?: CalendarRemindersService,
+    @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
+    @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
   ) {}
 
   /** Список бронирований в окне `[from, to]` (ограничение ширины окна `maxWindowDays`). */
@@ -83,15 +87,15 @@ export class ResourceBookingsService {
     user: AuthUser,
     query: ListResourceBookingsQuery,
   ): Promise<{ items: ResourceBooking[] }> {
-    const from = new Date(query.from);
-    const to = new Date(query.to);
-    if (to <= from) {
-      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Параметр to должен быть позже from');
-    }
-    const maxMs = RESOURCE_BOOKING_LIMITS.maxWindowDays * 86_400_000;
-    if (to.getTime() - from.getTime() > maxMs) {
-      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Слишком широкий период выборки');
-    }
+    const { from, to } = assertBookingListWindow(query.from, query.to);
+    const filterCtx = await resolveCalendarFilterContext({
+      entity: 'resource_booking',
+      viewId: query.viewId,
+      filterTree: query.filterTree,
+      user,
+      savedViews: this.savedViews,
+      actorResolver: this.actorResolver,
+    });
     const rows = await this.bookingsRepo.findInWindow({
       from,
       to,
@@ -101,7 +105,14 @@ export class ResourceBookingsService {
       ownerUserId: query.ownerUserId,
       includeCancelled: query.includeCancelled ?? false,
     });
-    return { items: await this.presenter.presentMany(rows, user) };
+    const items = await this.presenter.presentMany(rows, user);
+    // Пост-масочная фильтрация (I-F4): строго после маскировки detailsHidden в presenter.presentMany.
+    if (!filterCtx) return { items };
+    return {
+      items: items.filter((dto, index) =>
+        filterCtx.matches(bookingFilterTarget(dto, rows[index]), BOOKING_FILTER_EVAL_SPEC),
+      ),
+    };
   }
 
   /** Карточка одной брони по ID (`GET /resources/bookings/:id`). */

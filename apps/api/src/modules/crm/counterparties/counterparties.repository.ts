@@ -4,6 +4,7 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import { escapeLikePattern } from '../../../core/database/like-pattern.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { buildCounterpartyPageSql } from './counterparty-filter-sql.js';
 
 const counterpartySelect = {
   id: true,
@@ -30,6 +31,8 @@ export interface CounterpartyCursor {
 export interface CounterpartyListFilter {
   search?: string;
   includeArchived: boolean;
+  /** Параметризованное SQL-условие универсального фильтра (`filterTree`/`viewId`, #1319). */
+  extraFilter?: Prisma.Sql;
 }
 
 /** Строка подсказки похожих (сырой SQL: pg_trgm `word_similarity`). */
@@ -82,6 +85,19 @@ export class CounterpartiesRepository {
     after: CounterpartyCursor | null,
     limit: number,
   ): Promise<CounterpartyRow[]> {
+    if (filter.extraFilter) {
+      return this.prisma.$queryRaw<CounterpartyRow[]>(
+        buildCounterpartyPageSql(
+          {
+            search: filter.search,
+            includeArchived: filter.includeArchived,
+            extraFilter: filter.extraFilter,
+          },
+          after,
+          limit,
+        ),
+      );
+    }
     const search = filter.search?.trim();
     const pattern = search ? escapeLike(search) : '';
     // Поиск по УНП включаем только при цифрах в запросе: название цифр не

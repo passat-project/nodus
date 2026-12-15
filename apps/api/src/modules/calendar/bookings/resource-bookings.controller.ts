@@ -89,7 +89,7 @@ export class ResourceBookingsController {
   @Get('bookings')
   @ApiOperation({ summary: 'Список бронирований ресурсов в окне дат [from, to]' })
   @ApiOkResponse({ standardSchema: listResourceBookingsResponseSchema })
-  @ApiErrors(400, 401, 404)
+  @ApiErrors(400, 401, 404, 422)
   list(
     @Query({
       schema: listResourceBookingsQuerySchema,

@@ -7,8 +7,10 @@ import {
   type ListEntity,
 } from '@nodus/contracts';
 
+import { Prisma } from '../../../generated/prisma/client.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
+import { filterTreeSql } from '../../../core/lists/filter-tree-sql.js';
 import { formatCfValue } from '../../../core/lists/list-cf-format.js';
 import {
   assertListField,
@@ -33,6 +35,7 @@ import {
   registryRowListSqlContext,
   RegistryRowsRepository,
 } from '../registry-rows.repository.js';
+import { registryRowFilterSqlSpec } from '../registry-rows.sql.js';
 
 /**
  * Источник строк выгрузки CSV для реестров (#636 + #435):
@@ -134,8 +137,27 @@ export class RegistryListExportSourceProvider implements ListExportSource {
     const defsById = new Map(defs.map((d) => [d.id, d]));
     const ctx = registryRowListSqlContext(defsById);
     for (const s of query.sort) assertListField(s.field, ctx);
+    const filterParts: Prisma.Sql[] = [];
+    if (query.filter.length > 0) {
+      filterParts.push(filterSql(query.filter, ctx, buildStageFlagIndex([])));
+    }
+    if (query.filterTrees && query.filterTrees.length > 0) {
+      filterParts.push(
+        filterTreeSql(
+          query.filterTrees,
+          registryRowFilterSqlSpec(defsById),
+          query.resolvedActors,
+          new Date(),
+          { tolerateUnknownCustomFields: true },
+        ),
+      );
+    }
     const extraFilter =
-      query.filter.length > 0 ? filterSql(query.filter, ctx, buildStageFlagIndex([])) : undefined;
+      filterParts.length === 0
+        ? undefined
+        : filterParts.length === 1
+          ? filterParts[0]
+          : Prisma.join(filterParts, ' AND ');
     const where = buildRegistryRowsWhereSql({
       registryId: registry.id,
       visibility,

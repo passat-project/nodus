@@ -122,6 +122,8 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'GET /letters': LETTER_VISIBILITY,
   'GET /letters/counters': LETTER_VISIBILITY,
   'GET /letters/resolvers': LETTER_RESOLVERS,
+  'GET /letters/stages':
+    'каталог живых стадий писем из PROCESS_CATALOG_READER (фильтрация по видимым типам для viewerId, #1319)',
   'GET /letters/:id': LETTER_VISIBLE_ONE,
   // Формулы ячеек атрибутов письма (#632): чтение — видимость письма,
   // мутации — canEdit письма в сервисе.

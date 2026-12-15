@@ -7,6 +7,10 @@ import type {
   LetterRef,
   ListLettersQuery,
   Paginated,
+  StageColor,
+  StageOutcome,
+  TaskStage,
+  TaskSystemState,
   UserRef,
 } from '@nodus/contracts';
 import { z } from 'zod';
@@ -353,6 +357,25 @@ export class LettersQueryService {
   /** «Принимают решения» (#55): активные держатели `correspondence.resolve`. */
   resolvers(): Promise<UserRef[]> {
     return loadLetterResolvers(this.membership, this.profiles);
+  }
+
+  /** Каталог живых стадий писем из `PROCESS_CATALOG_READER` (#1319). */
+  async stages(user: AuthUser): Promise<TaskStage[]> {
+    if (!this.catalog) return [];
+    const entries = await this.catalog.stagesCatalog({
+      category: 'letter',
+      viewerId: user.id,
+    });
+    return entries.map((stage) => ({
+      id: stage.id,
+      name: stage.name,
+      order: stage.sortOrder,
+      systemState: stage.systemState as TaskSystemState,
+      color: stage.color as StageColor,
+      ...(stage.outcome ? { outcome: stage.outcome as StageOutcome } : {}),
+      typeId: stage.typeId,
+      typeName: stage.typeName,
+    }));
   }
 
   private async searchWhere(search: string | undefined) {

@@ -63,9 +63,9 @@ export class CounterpartiesController {
   ) {}
 
   @Get()
-  @ApiOperation({ summary: 'Реестр контрагентов (поиск по названию и УНП, архив)' })
+  @ApiOperation({ summary: 'Реестр контрагентов (поиск по названию и УНП, архив, фильтр)' })
   @ApiOkResponse({ standardSchema: paginatedSchema(counterpartyListItemSchema) })
-  @ApiErrors(400, 401)
+  @ApiErrors(400, 401, 404, 422)
   list(
     @Query({
       schema: listCounterpartiesQuerySchema,

@@ -77,7 +77,7 @@ export class AbsencesController {
   @RequirePermissions(Permission.DIRECTORY_READ)
   @ApiOperation({ summary: 'График: отсутствия, задевающие окно дат (срез целиком)' })
   @ApiOkResponse({ standardSchema: absenceListSchema })
-  @ApiErrors(400, 401, 403)
+  @ApiErrors(400, 401, 403, 404, 422)
   list(
     @Query({
       schema: listAbsencesQuerySchema,

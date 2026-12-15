@@ -1,5 +1,6 @@
 import {
   ErrorCode,
+  RESOURCE_BOOKING_LIMITS,
   isFieldFormSlot,
   type AttributeForm,
   type CustomFieldValue,
@@ -195,6 +196,32 @@ export function computeSuggestedSlots(input: {
     }
   }
   return results;
+}
+
+/** Внутренний сигнал отката транзакции при занятости слота (до сбора `conflicts` вне tx). */
+export class BookingSlotConflictSignal extends Error {
+  constructor(
+    public readonly conflictStartsAt: Date,
+    public readonly conflictEndsAt: Date | null,
+    public readonly candidateIds: string[],
+    public readonly linkedIds: string[],
+  ) {
+    super('booking_slot_conflict');
+  }
+}
+
+/** Валидирует окно дат `[from, to]` списка бронирований и возвращает границы `Date`. */
+export function assertBookingListWindow(fromIso: string, toIso: string): { from: Date; to: Date } {
+  const from = new Date(fromIso);
+  const to = new Date(toIso);
+  if (to <= from) {
+    throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Параметр to должен быть позже from');
+  }
+  const maxMs = RESOURCE_BOOKING_LIMITS.maxWindowDays * 86_400_000;
+  if (to.getTime() - from.getTime() > maxMs) {
+    throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Слишком широкий период выборки');
+  }
+  return { from, to };
 }
 
 /** Ошибка доменного конфликта с деталями конфликтующих броней и подсказками. */

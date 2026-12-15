@@ -1,24 +1,43 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { z } from 'zod';
-import type {
-  CounterpartyCard,
-  CounterpartyListItem,
-  CounterpartyMatch,
-  ListCounterpartiesQuery,
-  Paginated,
-  SimilarCounterpartiesQuery,
+import {
+  extractActorTokens,
+  type AuthUser,
+  type CounterpartyCard,
+  type CounterpartyListItem,
+  type CounterpartyMatch,
+  type FilterGroup,
+  type ListCounterpartiesQuery,
+  type Paginated,
+  type SimilarCounterpartiesQuery,
 } from '@nodus/contracts';
 
+import { Prisma } from '../../../generated/prisma/client.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { filterTreeSql } from '../../../core/lists/filter-tree-sql.js';
+import {
+  EMPTY_RESOLVED_ACTORS,
+  FILTER_ACTOR_RESOLVER,
+  type FilterActorResolver,
+} from '../../../core/ports/filter-actor-resolver.port.js';
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import {
+  CUSTOM_FIELD_REGISTRY,
+  type CustomFieldRegistry,
+} from '../../custom-fields/ports/custom-field-registry.port.js';
 import {
   LETTER_VISIBILITY_READER,
   type LetterVisibilityReader,
   type LetterVisibilityViewer,
 } from '../../correspondence/ports/letter-visibility.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import {
+  SAVED_VIEW_READER,
+  type SavedViewReader,
+} from '../../views/ports/saved-view-reader.port.js';
 import { ContactsRepository } from '../contacts/contacts.repository.js';
+import { counterpartyFilterSqlSpec } from './counterparty-filter-sql.js';
 import { SIMILAR_LIMIT, SIMILAR_NAME_THRESHOLD, similarNameQuery } from './counterparty-match.js';
 import { toCounterpartyCard, toCounterpartyListItem } from './counterparty-dto.mapper.js';
 import {
@@ -41,15 +60,23 @@ export class CounterpartiesQueryService {
     private readonly contacts: ContactsRepository,
     @Inject(LETTER_VISIBILITY_READER) private readonly letters: LetterVisibilityReader,
     @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+    @Optional() @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields?: CustomFieldRegistry,
+    @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
+    @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
   ) {}
 
   async list(
     query: ListCounterpartiesQuery,
-    viewer: LetterVisibilityViewer,
+    viewer: AuthUser | LetterVisibilityViewer,
   ): Promise<Paginated<CounterpartyListItem>> {
     const after = query.cursor ? decodeCursor(query.cursor, listCursorSchema) : null;
+    const extraFilter = await this.buildExtraFilterSql(query, viewer as AuthUser);
     const rows = await this.counterparties.findPage(
-      { search: query.search, includeArchived: query.includeArchived },
+      {
+        search: query.search,
+        includeArchived: query.includeArchived,
+        ...(extraFilter ? { extraFilter } : {}),
+      },
       after,
       query.limit,
     );
@@ -73,6 +100,43 @@ export class CounterpartiesQueryService {
           ? encodeCursor({ shortName: last.shortName, id: last.id })
           : null,
     };
+  }
+
+  /** Строит SQL-предикат для `viewId` и `filterTree` (Контур А, #1319). */
+  private async buildExtraFilterSql(
+    query: ListCounterpartiesQuery,
+    actor: AuthUser,
+  ): Promise<Prisma.Sql | undefined> {
+    if (!query.viewId && !query.filterTree) return undefined;
+    const now = new Date();
+    const viewTree: FilterGroup | null =
+      query.viewId && this.savedViews
+        ? await this.savedViews.resolveFilterTree(query.viewId, 'counterparty', actor)
+        : null;
+    const tokens = extractActorTokens([viewTree, query.filterTree]);
+    const resolvedActors =
+      tokens.length > 0 && this.actorResolver
+        ? await this.actorResolver.resolveTokens(actor, tokens)
+        : EMPTY_RESOLVED_ACTORS;
+    const defs = this.customFields ? await this.customFields.definitions() : [];
+    const spec = counterpartyFilterSqlSpec(new Map(defs.map((d) => [d.id, d])));
+    const parts: Prisma.Sql[] = [];
+    if (viewTree) {
+      parts.push(
+        filterTreeSql(viewTree, spec, resolvedActors, now, {
+          tolerateUnknownCustomFields: true,
+        }),
+      );
+    }
+    if (query.filterTree) {
+      parts.push(
+        filterTreeSql(query.filterTree, spec, resolvedActors, now, {
+          tolerateUnknownCustomFields: false,
+        }),
+      );
+    }
+    if (parts.length === 0) return undefined;
+    return parts.length === 1 ? parts[0] : Prisma.sql`(${Prisma.join(parts, ' AND ')})`;
   }
 
   async card(id: string, viewer: LetterVisibilityViewer): Promise<CounterpartyCard> {

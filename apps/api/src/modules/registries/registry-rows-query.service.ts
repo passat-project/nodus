@@ -1,9 +1,11 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
+  extractActorTokens,
   toListQueryExt,
   type AuthUser,
   type CustomFieldValue,
+  type FilterGroup,
   type ListGroupBucket,
   type ListRegistryRowsQuery,
   type ListResult,
@@ -15,7 +17,14 @@ import {
   type RegistryRowScopeKind,
 } from '@nodus/contracts';
 
+import { Prisma } from '../../generated/prisma/client.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
+import { filterTreeSql } from '../../core/lists/filter-tree-sql.js';
+import {
+  EMPTY_RESOLVED_ACTORS,
+  FILTER_ACTOR_RESOLVER,
+  type FilterActorResolver,
+} from '../../core/ports/filter-actor-resolver.port.js';
 import { extCursorSchema, validateExtCursor } from '../../core/lists/list-ext-cursor.js';
 import {
   assertListField,
@@ -35,6 +44,7 @@ import {
 import { NODE_REF_READER, type NodeRefReader } from '../projects/ports/node-ref-reader.port.js';
 import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
 import { TASK_REF_READER, type TaskRefReader } from '../tasks/ports/task-ref-reader.port.js';
+import { SAVED_VIEW_READER, type SavedViewReader } from '../views/ports/saved-view-reader.port.js';
 import { RegistriesRepository, type RegistryRecord } from './registries.repository.js';
 import { RegistryAccessService } from './registry-access.service.js';
 import { computeRegistryRowDisplayTitle, RegistryRowsHydrator } from './registry-rows-hydrator.js';
@@ -43,6 +53,7 @@ import {
   registryRowListSqlContext,
   RegistryRowsRepository,
 } from './registry-rows.repository.js';
+import { registryRowFilterSqlSpec } from './registry-rows.sql.js';
 
 function totalValue(raw: unknown): string | number | null {
   if (raw === null || raw === undefined) return null;
@@ -69,6 +80,8 @@ export class RegistryRowsQueryService {
     @Inject(TASK_REF_READER) private readonly tasks: TaskRefReader,
     @Optional() @Inject(NODE_REF_READER) private readonly nodes?: NodeRefReader,
     @Optional() @Inject(LETTER_REF_READER) private readonly letters?: LetterRefReader,
+    @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
+    @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
   ) {}
 
   /** Серверный список строк реестра с фильтрацией, сортировкой, группировкой и итогами. */
@@ -96,8 +109,45 @@ export class RegistryRowsQueryService {
       if (t.fn !== 'count') assertListField(t.field, ctx);
     }
 
+    const filterParts: Prisma.Sql[] = [];
+    if (ext.filter.length > 0) {
+      filterParts.push(filterSql(ext.filter, ctx, buildStageFlagIndex([])));
+    }
+    if (q.viewId || q.filterTree) {
+      const now = new Date();
+      const viewTree: FilterGroup | null =
+        q.viewId && this.savedViews
+          ? await this.savedViews.resolveFilterTree(q.viewId, 'registry_row', user, {
+              registryId: registry.id,
+            })
+          : null;
+      const tokens = extractActorTokens([viewTree, q.filterTree]);
+      const resolvedActors =
+        tokens.length > 0 && this.actorResolver
+          ? await this.actorResolver.resolveTokens(user, tokens)
+          : EMPTY_RESOLVED_ACTORS;
+      const filterSpec = registryRowFilterSqlSpec(defsById);
+      if (viewTree) {
+        filterParts.push(
+          filterTreeSql(viewTree, filterSpec, resolvedActors, now, {
+            tolerateUnknownCustomFields: true,
+          }),
+        );
+      }
+      if (q.filterTree) {
+        filterParts.push(
+          filterTreeSql(q.filterTree, filterSpec, resolvedActors, now, {
+            tolerateUnknownCustomFields: false,
+          }),
+        );
+      }
+    }
     const extraFilter =
-      ext.filter.length > 0 ? filterSql(ext.filter, ctx, buildStageFlagIndex([])) : undefined;
+      filterParts.length === 0
+        ? undefined
+        : filterParts.length === 1
+          ? filterParts[0]
+          : Prisma.join(filterParts, ' AND ');
     const where = buildRegistryRowsWhereSql({
       registryId: registry.id,
       visibility,

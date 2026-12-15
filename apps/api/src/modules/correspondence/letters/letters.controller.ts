@@ -39,6 +39,7 @@ import {
   paginatedSchema,
   Permission,
   setLetterMainDocumentBodySchema,
+  taskStageSchema,
   updateLetterBodySchema,
   workflowActionSchema,
   workflowTransitionSchema,
@@ -49,6 +50,7 @@ import {
   type ExecuteActionBody,
   type ExecuteLetterTransitionResult,
   type ExecuteTransitionBody,
+  type TaskStage,
   type WorkflowAction,
   type SetLetterMainDocumentBody,
   type UpdateLetterBody,
@@ -165,6 +167,14 @@ export class LettersController {
   @ApiErrors(401)
   resolvers(): Promise<LetterResolvers> {
     return this.query.resolvers();
+  }
+
+  @Get('stages')
+  @ApiOperation({ summary: 'Каталог живых стадий процессов писем (для фильтра списка, #1319)' })
+  @ApiOkResponse({ standardSchema: z.array(taskStageSchema) })
+  @ApiErrors(401)
+  stages(@GetUser() user: AuthUser): Promise<TaskStage[]> {
+    return this.query.stages(user);
   }
 
   @Post()

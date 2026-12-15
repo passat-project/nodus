@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import {
   ErrorCode,
@@ -18,6 +18,10 @@ import {
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
 import {
+  FILTER_ACTOR_RESOLVER,
+  type FilterActorResolver,
+} from '../../../core/ports/filter-actor-resolver.port.js';
+import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
@@ -25,7 +29,18 @@ import {
   TASK_DEADLINE_READER,
   type TaskDeadlineReader,
 } from '../../tasks/ports/task-deadline-reader.port.js';
+import {
+  SAVED_VIEW_READER,
+  type SavedViewReader,
+} from '../../views/ports/saved-view-reader.port.js';
 import { hasCalendarManageAll } from '../calendar-access.service.js';
+import {
+  MEETING_FILTER_EVAL_SPEC,
+  maskedMeetingFilterTarget,
+  resolveCalendarFilterContext,
+  visibleMeetingFilterTarget,
+  type MeetingFilterTarget,
+} from '../calendar-filter.helper.js';
 import { ResourcesRepository } from '../resources/resources.repository.js';
 import {
   buildMeetingDetailDto,
@@ -78,10 +93,20 @@ export class MeetingsQueryService {
     private readonly resourcesRepo: ResourcesRepository,
     @Inject(USER_PROFILE_READER) private readonly users: UserProfileReader,
     @Inject(TASK_DEADLINE_READER) private readonly taskDeadlinesReader: TaskDeadlineReader,
+    @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
+    @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
   ) {}
 
   /** Возвращает встречи в окне `[from, to)` с опциональным наложением занятости коллеги. */
   async list(user: AuthUser, query: ListMeetingsQuery): Promise<ListMeetingsResponse> {
+    const filterCtx = await resolveCalendarFilterContext({
+      entity: 'meeting',
+      viewId: query.viewId,
+      filterTree: query.filterTree,
+      user,
+      savedViews: this.savedViews,
+      actorResolver: this.actorResolver,
+    });
     const canManageAll = hasCalendarManageAll(user);
     const includeMine = query.includeMine !== false;
     const includeCompany = query.includeCompany !== false;
@@ -105,6 +130,7 @@ export class MeetingsQueryService {
 
     const matched: Array<{
       item: MeetingItem;
+      filterTarget: MeetingFilterTarget;
       key: { startsAt: string; id: string; occurrenceStart: string };
     }> = [];
     for (const occ of expanded) {
@@ -117,15 +143,17 @@ export class MeetingsQueryService {
       if (!visibleOwn) {
         // Чужие opaqueBusy не включаются в курсорный список (защита от утечки eventId в nextCursor).
         if (query.view === 'list' || !colleague || occ.isCompanyEvent || mine || search) continue;
+        const maskedItem: Extract<MeetingItem, { opaqueBusy: true }> = {
+          opaqueBusy: true,
+          startsAt: occ.startsAt,
+          endsAt: occ.endsAt,
+          ...(canManageAll && occ.visibility === 'private'
+            ? { id: occ.event.id, canAdminCancel: true as const }
+            : {}),
+        };
         matched.push({
-          item: {
-            opaqueBusy: true,
-            startsAt: occ.startsAt,
-            endsAt: occ.endsAt,
-            ...(canManageAll && occ.visibility === 'private'
-              ? { id: occ.event.id, canAdminCancel: true as const }
-              : {}),
-          },
+          item: maskedItem,
+          filterTarget: maskedMeetingFilterTarget(),
           key: { startsAt: occ.startsAt, id: occ.event.id, occurrenceStart: occ.occurrenceStart },
         });
         continue;
@@ -133,26 +161,33 @@ export class MeetingsQueryService {
 
       if (search && !occ.title.toLowerCase().includes(search)) continue;
       const resDto = buildMeetingResourcesDto(occ, bookings, resourceNames);
+      const summary = buildMeetingSummaryDto(occ, user.id, canManageAll, resDto);
       matched.push({
-        item: buildMeetingSummaryDto(occ, user.id, canManageAll, resDto),
+        item: summary,
+        filterTarget: visibleMeetingFilterTarget(summary, occ, resDto),
         key: { startsAt: occ.startsAt, id: occ.event.id, occurrenceStart: occ.occurrenceStart },
       });
     }
 
+    // Пост-масочная оценка (I-F4): строго после маскировки opaqueBusy и строго до курсора/лимита.
+    const filteredByTree = filterCtx
+      ? matched.filter((entry) => filterCtx.matches(entry.filterTarget, MEETING_FILTER_EVAL_SPEC))
+      : matched;
+
     if (query.view !== 'list') {
-      return { items: matched.map((m) => m.item), nextCursor: null };
+      return { items: filteredByTree.map((m) => m.item), nextCursor: null };
     }
 
     const cursor = query.cursor ? decodeCursor(query.cursor, listCursorSchema) : undefined;
     const filtered = cursor
-      ? matched.filter(({ key }) => {
+      ? filteredByTree.filter(({ key }) => {
           const cmp =
             Date.parse(key.startsAt) - Date.parse(cursor.startsAt) ||
             key.id.localeCompare(cursor.id) ||
             Date.parse(key.occurrenceStart) - Date.parse(cursor.occurrenceStart);
           return cmp > 0;
         })
-      : matched;
+      : filteredByTree;
     const limit = query.limit ?? 50;
     const page = filtered.slice(0, limit);
     const hasMore = filtered.length > limit;

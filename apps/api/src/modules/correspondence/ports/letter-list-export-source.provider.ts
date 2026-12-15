@@ -10,6 +10,7 @@ import {
 } from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { filterTreeSql } from '../../../core/lists/filter-tree-sql.js';
 import { formatCfValue } from '../../../core/lists/list-cf-format.js';
 import {
   buildStageFlagIndex,
@@ -46,6 +47,7 @@ import type {
   ListExportSource,
 } from '../../views/list-export-source.port.js';
 import { canRegisterLetters, canViewConfidential } from '../access/letter-access.js';
+import { letterFilterSqlSpec } from '../letters/letter-filter-sql.js';
 import {
   extractJournalStages,
   journalFiltersSql,
@@ -171,6 +173,17 @@ export class LetterListExportSource implements ListExportSource {
     }
     if (query.filter.length > 0) {
       parts.push(filterSql(query.filter, ctx, buildStageFlagIndex(stageFlags)));
+    }
+    if (query.filterTrees && query.filterTrees.length > 0) {
+      parts.push(
+        filterTreeSql(
+          query.filterTrees,
+          letterFilterSqlSpec(defOf, hiddenProjectIds),
+          query.resolvedActors,
+          new Date(),
+          { tolerateUnknownCustomFields: true },
+        ),
+      );
     }
     return { where: Prisma.join(parts, ' AND '), ctx, defOf };
   }

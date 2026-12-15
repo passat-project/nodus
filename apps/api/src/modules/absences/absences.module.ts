@@ -1,9 +1,10 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 
 import { ORG_STRUCTURE_READER } from '../../core/ports/org-structure.port.js';
 import { OrgStructureProvider } from '../../core/ports/org-structure.provider.js';
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
+import { ViewsPortsModule } from '../views/views-ports.module.js';
 import { AbsenceAccessService } from './absence-access.service.js';
 import { AbsencesQueryService } from './absences-query.service.js';
 import { AbsencesController } from './absences.controller.js';
@@ -19,6 +20,7 @@ import { AbsencesDashboardProvider } from './dashboard/absences-dashboard.provid
  * оргструктуру читает через порты core (ADR-0012), чужих таблиц не трогает.
  */
 @Module({
+  imports: [forwardRef(() => ViewsPortsModule)],
   controllers: [AbsencesController],
   providers: [
     AbsencesRepository,

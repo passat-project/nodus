@@ -9,6 +9,7 @@ import {
   type ListSort,
 } from '@nodus/contracts';
 
+import { filterTreeSql } from '../../../core/lists/filter-tree-sql.js';
 import { formatCfValue } from '../../../core/lists/list-cf-format.js';
 import {
   buildStageFlagIndex,
@@ -34,6 +35,7 @@ import { FolderIndicatorHydratorService } from '../indicators/folder-indicator-h
 import { NodeKindsRepository } from '../project-node-kinds.repository.js';
 import { ProjectParticipantsRepository } from '../project-participants.repository.js';
 import { assertProjectVisible } from '../project-members.access.js';
+import { folderFilterSqlSpec } from '../project-filter-sql.js';
 import { ProjectFoldersRepository, folderListSqlContext } from '../project-folders.repository.js';
 import { ProjectsRepository } from '../projects.repository.js';
 
@@ -127,8 +129,23 @@ export class FolderListExportSource implements ListExportSource {
     const ancestorKindIds = new Set(kinds.map((k) => k.id));
     const ctx = folderListSqlContext(defOf, indicatorDefs, ancestorKindIds);
     // У папок `type_is`/`type_in` фильтруют по `n.kind_id`, статусные предикаты ложны.
-    const filter = filterSql(query.filter, ctx, buildStageFlagIndex([]));
-    return { filter, ctx, defOf };
+    const parts: Prisma.Sql[] = [filterSql(query.filter, ctx, buildStageFlagIndex([]))];
+    if (query.filterTrees && query.filterTrees.length > 0) {
+      parts.push(
+        filterTreeSql(
+          query.filterTrees,
+          folderFilterSqlSpec(defOf, indicatorDefs, ancestorKindIds),
+          query.resolvedActors,
+          new Date(),
+          { tolerateUnknownCustomFields: true },
+        ),
+      );
+    }
+    return {
+      filter: parts.length === 1 ? parts[0]! : Prisma.join(parts, ' AND '),
+      ctx,
+      defOf,
+    };
   }
 
   private async *hydrateChunk(

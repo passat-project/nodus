@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Permission, type AuthUser } from '@nodus/contracts';
+import { actorTokenKey, Permission, type AuthUser, type FilterGroup } from '@nodus/contracts';
+
+import { Prisma } from '../../../generated/prisma/client.js';
 
 import { encodeCursor } from '../../../core/pagination/cursor.util.js';
 import { LettersExtRepository } from './letters-ext.repository.js';
@@ -76,5 +78,57 @@ describe('LettersExtService + LettersExtRepository.defaultJournalPage (#465)', (
     expect([...(await holdersRepo.heldLetterIds(U1, []))]).toEqual([]);
     expect([...(await holdersRepo.heldLetterIds(U1, [L1, L2]))]).toEqual([L1]);
     expect(await holdersRepo.letterIdsByUser(U1)).toEqual([L1]);
+  });
+
+  it('list применяет viewId + filterTree с сохранением дефолтной сортировки defaultJournalPage (#1319)', async () => {
+    const extRepo = new LettersExtRepository({} as never);
+    const defaultPageSpy = vi
+      .spyOn(extRepo, 'defaultJournalPage')
+      .mockResolvedValue({ ids: [], sortValues: [] });
+    const savedViews = {
+      resolveFilterTree: vi.fn().mockResolvedValue({
+        kind: 'group',
+        logic: 'and',
+        items: [{ kind: 'rule', field: 'subject', op: 'contains', value: 'Счёт' }],
+      } satisfies FilterGroup),
+    };
+    const actorResolver = {
+      resolveTokens: vi.fn().mockResolvedValue({
+        userIdsByToken: new Map([[actorTokenKey({ kind: 'me' }), [U1]]]),
+        deptIdsByToken: new Map(),
+      }),
+    };
+    const service = new LettersExtService(
+      extRepo,
+      { rowsByIds: vi.fn().mockResolvedValue([]) } as never,
+      { pageItems: vi.fn().mockResolvedValue([]) } as never,
+      { definitions: vi.fn().mockResolvedValue([]) } as never,
+      { liveStageFlags: vi.fn().mockResolvedValue([]) } as never,
+      { searchIds: vi.fn().mockResolvedValue([]) } as never,
+      {
+        viewScopeFor: vi.fn().mockResolvedValue({ visibleProjectIds: [], hiddenProjectIds: [] }),
+      } as never,
+      savedViews as never,
+      actorResolver as never,
+    );
+    const user = { id: U1, permissions: [Permission.CORRESPONDENCE_REGISTER] } as AuthUser;
+    const viewId = '50000000-0000-4000-8000-000000000001';
+    const filterTree: FilterGroup = {
+      kind: 'group',
+      logic: 'and',
+      items: [{ kind: 'rule', field: 'assignee', op: 'eq', value: { kind: 'me' } }],
+    };
+
+    await service.list(user, { box: 'incoming', projectId: PRJ1, viewId, filterTree, limit: 20 });
+
+    expect(savedViews.resolveFilterTree).toHaveBeenCalledWith(viewId, 'letter', user, {
+      projectId: PRJ1,
+    });
+    expect(actorResolver.resolveTokens).toHaveBeenCalledWith(user, [{ kind: 'me' }]);
+    expect(defaultPageSpy).toHaveBeenCalledTimes(1);
+    const whereSql = defaultPageSpy.mock.calls[0]![0] as Prisma.Sql;
+    const sqlText = whereSql.strings.join('?');
+    expect(sqlText).toContain('l.subject ILIKE');
+    expect(sqlText).toContain('l.addressee_id = ANY(?::uuid[])');
   });
 });

@@ -7,7 +7,7 @@ import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import { findProjectsByRawSort } from './projects-sort.repository.js';
-import { buildProjectVisibleWhere } from './projects-where.helper.js';
+import { buildProjectVisibleSql, buildProjectVisibleWhere } from './projects-where.helper.js';
 import {
   projectListSelect,
   projectSelect,
@@ -47,7 +47,19 @@ export class ProjectsRepository {
     cursor: ProjectListCursor | null,
     limit: number,
   ): Promise<ProjectListRow[]> {
-    const base = this.visibleWhere(filter);
+    let base = this.visibleWhere(filter);
+    if (filter.treeWhereSql) {
+      const visibleSql = buildProjectVisibleSql(filter);
+      const matched = await this.prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+        SELECT p.id
+        FROM projects p
+        WHERE ${visibleSql} AND ${filter.treeWhereSql}
+      `);
+      if (matched.length === 0) return [];
+      const matchedIds = matched.map((row) => row.id);
+      const baseAnd = Array.isArray(base.AND) ? base.AND : base.AND ? [base.AND] : [];
+      base = { AND: [...baseAnd, { id: { in: matchedIds } }] };
+    }
     const sortBy = filter.sortBy ?? 'activity';
     const sortDir =
       filter.sortDir ?? (sortBy === 'activity' || sortBy === 'createdAt' ? 'desc' : 'asc');

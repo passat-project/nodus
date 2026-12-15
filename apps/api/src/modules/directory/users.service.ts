@@ -22,6 +22,10 @@ import { EventBus } from '../../core/events/event-bus.js';
 import { AVATAR_PROCESSOR, type AvatarProcessor } from '../../core/ports/avatar-processor.port.js';
 import { FILE_STORAGE, type FileStorage } from '../../core/ports/file-storage.port.js';
 import {
+  FILTER_ACTOR_RESOLVER,
+  type FilterActorResolver,
+} from '../../core/ports/filter-actor-resolver.port.js';
+import {
   ORG_STRUCTURE_READER,
   type OrgStructureReader,
 } from '../../core/ports/org-structure.port.js';
@@ -30,6 +34,7 @@ import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../custom-fields/ports/custom-field-registry.port.js';
+import { SAVED_VIEW_READER, type SavedViewReader } from '../views/ports/saved-view-reader.port.js';
 import { DepartmentsRepository } from './departments.repository.js';
 import { ManagerDerivationService } from './manager-derivation.service.js';
 import { ReferenceGuard } from './reference-guard.service.js';
@@ -74,6 +79,8 @@ export class UsersService {
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly fields: CustomFieldRegistry,
     // #1238 (F2): отправка заменённого аватара в 30-дневную корзину.
     @Optional() @Inject(FILE_STORAGE) private readonly storage?: FileStorage,
+    @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
+    @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
   ) {}
 
   /** Аватар — файл-дериват (#186): подписная ссылка отдачи; null — инициалы.
@@ -93,10 +100,19 @@ export class UsersService {
     };
   }
 
-  async listUsers(query: ListUsersQuery): Promise<Paginated<UserListItem>> {
+  async listUsers(query: ListUsersQuery, actor?: AuthUser): Promise<Paginated<UserListItem>> {
     return listUsersOf(
       query,
-      organizationDepsOf(this.users, this.org, this.departments, this.avatarUrlOf, this.fields),
+      organizationDepsOf(
+        this.users,
+        this.org,
+        this.departments,
+        this.avatarUrlOf,
+        this.fields,
+        this.savedViews,
+        this.actorResolver,
+      ),
+      actor,
     );
   }
 

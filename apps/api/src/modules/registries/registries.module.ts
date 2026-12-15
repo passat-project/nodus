@@ -4,6 +4,7 @@ import { CorrespondencePortsModule } from '../correspondence/correspondence-port
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
+import { ViewsPortsModule } from '../views/views-ports.module.js';
 import { RegistryFieldDeletedHandler } from './events/registry-field-deleted.handler.js';
 import { RegistryFormulaRecalcHandler } from './events/registry-formula-recalc.handler.js';
 import { RegistryFormulaRecalcQueue } from './events/registry-formula-recalc.queue.js';
@@ -29,6 +30,7 @@ import { RegistryRowsService } from './registry-rows.service.js';
     forwardRef(() => CustomFieldsPortsModule),
     forwardRef(() => ProjectsPortsModule),
     forwardRef(() => TasksPortsModule),
+    forwardRef(() => ViewsPortsModule),
   ],
   controllers: [RegistriesController, RegistryRowsController],
   providers: [
