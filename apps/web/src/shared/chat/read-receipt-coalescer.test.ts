@@ -127,6 +127,7 @@ describe('createReadReceiptCoalescer (#1569)', () => {
     await applyReadReceipt(client, CONV, {
       unreadCount: 0,
       upToSeq: 1,
+      lastSeq: 1,
       unread: { urgent: 0, important: 0, normal: 0, quiet: 0 },
     });
 
@@ -171,7 +172,7 @@ describe('createReadReceiptCoalescer (#1569)', () => {
           },
           createdAt: '2026-12-15T08:00:00Z',
           updatedAt: '2026-12-15T09:00:00Z',
-        } as ConversationListItem,
+        } as unknown as ConversationListItem,
       ],
       nextCursor: null,
     });
