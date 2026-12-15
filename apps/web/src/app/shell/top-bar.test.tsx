@@ -38,6 +38,7 @@ vi.mock('./profile-menu.js', () => ({ ProfileMenu: () => null }));
 let mockChatUnread: unknown = undefined;
 let mockLetterCounters: unknown = undefined;
 let mockCalendarCounters: unknown = undefined;
+let mockAbsenceCounters: unknown = undefined;
 vi.mock('../../shared/chat/chat-queries.js', () => ({
   useChatUnreadSummary: () => ({ data: mockChatUnread }),
 }));
@@ -46,6 +47,12 @@ vi.mock('../../shared/api/letters-counters.js', () => ({
 }));
 vi.mock('../../shared/api/calendar-counters.js', () => ({
   useCalendarCounters: () => ({ data: mockCalendarCounters }),
+}));
+vi.mock('../../shared/api/absence-counters.js', () => ({
+  useAbsenceCounters: () => ({ data: mockAbsenceCounters }),
+}));
+vi.mock('../../shared/api/absences-available.js', () => ({
+  absencesAvailable: () => true,
 }));
 vi.mock('./download-app-button.js', () => ({
   DownloadAppButton: () => <div data-testid="download-app-button" />,
@@ -59,6 +66,7 @@ afterEach(() => {
   mockChatUnread = undefined;
   mockLetterCounters = undefined;
   mockCalendarCounters = undefined;
+  mockAbsenceCounters = undefined;
   delete window.nodusDesktop;
   usePortalUpdateStore.setState({ updateAvailable: false, latestVersion: null });
   window.history.replaceState(null, '', '/');
@@ -158,5 +166,26 @@ describe('Счётчики вкладок топбара для Мессендж
     render(<TopBar />);
     expect(screen.getByText('2')).toBeTruthy();
     expect(screen.getByText('5')).toBeTruthy();
+  });
+
+  it('отображает 4-уровневый счётчик вкладки Отсутствия в разделе Компания (#1485)', () => {
+    mockPathname = '/company';
+    mockAbsenceCounters = {
+      buckets: { urgent: 0, important: 3, normal: 1, quiet: 0 },
+      inbox: { urgent: 0, important: 3, normal: 1, quiet: 0 },
+      mine: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+      canApprove: true,
+    };
+    const { rerender } = render(<TopBar />);
+    expect(screen.getByText('3')).toBeTruthy();
+
+    mockAbsenceCounters = {
+      buckets: { urgent: 1, important: 3, normal: 0, quiet: 0 },
+      inbox: { urgent: 1, important: 3, normal: 0, quiet: 0 },
+      mine: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+      canApprove: true,
+    };
+    rerender(<TopBar />);
+    expect(document.querySelector('[data-slot="urgent-unread-badge"]')).not.toBeNull();
   });
 });

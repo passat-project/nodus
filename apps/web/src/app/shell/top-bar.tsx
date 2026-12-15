@@ -116,7 +116,7 @@ export function TopBar() {
     ? `${calendarCounters.invitations.important}:${calendarCounters.invitations.normal}|${calendarCounters.requests.important}:${calendarCounters.requests.normal}`
     : '';
   const absencesBucketsKey = absenceCounters
-    ? `${absenceCounters.buckets.important}:${absenceCounters.buckets.normal}:${absenceCounters.buckets.quiet}`
+    ? `${absenceCounters.buckets.urgent}:${absenceCounters.buckets.important}:${absenceCounters.buckets.normal}:${absenceCounters.buckets.quiet}`
     : '';
   useLayoutEffect(() => {
     window.dispatchEvent(new Event(CIRCUIT_REMEASURE));

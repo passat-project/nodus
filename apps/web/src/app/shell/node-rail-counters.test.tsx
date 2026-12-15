@@ -77,12 +77,24 @@ vi.mock('../../shared/api/calendar-counters.js', () => ({
   }),
 }));
 
+vi.mock('../../shared/api/absence-counters.js', () => ({
+  useAbsenceCounters: () => ({
+    data: {
+      buckets: { urgent: 0, important: 6, normal: 0, quiet: 0 },
+      inbox: { urgent: 0, important: 6, normal: 0, quiet: 0 },
+      mine: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+      canApprove: true,
+    },
+  }),
+}));
+
 vi.mock('../../shared/auth-store.js', () => {
   const state = {
     user: {
       id: 'u1',
       permissions: [] as string[],
-      modules: ['tasks', 'correspondence', 'projects', 'chat', 'calendar'] as string[] | undefined,
+      modules: ['tasks', 'correspondence', 'projects', 'chat', 'calendar', 'absences'] as
+        string[] | undefined,
     },
   };
   const useAuthStore = Object.assign((sel: (s: typeof state) => unknown) => sel(state), {
@@ -100,13 +112,14 @@ afterEach(() => {
 });
 
 describe('NodeRail — единые 4-уровневые счётчики портала (#1416)', () => {
-  it('выводит счётчики Мессенджера, Задач, Корреспонденции, Проектов и Календаря', () => {
+  it('выводит счётчики Мессенджера, Задач, Корреспонденции, Проектов, Календаря и Компании', () => {
     render(<NodeRail />);
     expect(screen.getAllByText('2').length).toBeGreaterThan(0);
     expect(screen.getAllByText('3').length).toBeGreaterThan(0);
     expect(screen.getAllByText('5').length).toBeGreaterThan(0);
     expect(screen.getAllByText('4').length).toBeGreaterThan(0);
     expect(screen.getAllByText('7').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('6').length).toBeGreaterThan(0);
   });
 
   it('монтирует SVG-градиент срочности только при наличии срочных модулей (#1566)', () => {
