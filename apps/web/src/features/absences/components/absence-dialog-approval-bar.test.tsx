@@ -29,7 +29,7 @@ function makeAbsence(overrides: Partial<Absence> = {}): Absence {
     decisionComment: null,
     decidedBy: null,
     decidedAt: null,
-    createdById: 'u-1',
+    createdBy: null,
     createdAt: '2026-06-15T10:00:00Z',
     updatedAt: '2026-06-15T10:00:00Z',
     canEdit: true,
@@ -133,7 +133,7 @@ describe('AbsenceDialogApprovalBar (#1485)', () => {
       <AbsenceDialogApprovalBar
         absence={makeAbsence({ id: 'sick-1', type: 'sick' })}
         isDirty={false}
-        overlap={{ vacation, days: 3, canCut: true, others: 1 }}
+        overlap={{ vacation, days: 3, canCut: true, canAdjust: true, others: 1 }}
         checkingOverlap={false}
         today="2026-06-20"
         onDone={onDone}

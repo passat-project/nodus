@@ -37,7 +37,7 @@ function makeAbsence(overrides: Partial<Absence> = {}): Absence {
     decisionComment: null,
     decidedBy: null,
     decidedAt: null,
-    createdById: 'u-1',
+    createdBy: null,
     createdAt: '2026-06-01T00:00:00Z',
     updatedAt: '2026-06-01T00:00:00Z',
     canEdit: true,

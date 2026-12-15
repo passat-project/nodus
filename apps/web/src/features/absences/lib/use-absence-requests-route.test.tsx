@@ -28,7 +28,7 @@ function makeRequestItem(overrides: Partial<AbsenceRequestItem> = {}): AbsenceRe
       decisionComment: 'Сдвинуть на август',
       decidedBy: { id: 'u-hr', displayName: 'Кадровик', avatarUrl: null },
       decidedAt: '2026-06-20T10:00:00Z',
-      createdById: 'u-emp',
+      createdBy: null,
       createdAt: '2026-06-18T10:00:00Z',
       updatedAt: '2026-06-20T10:00:00Z',
       canEdit: true,

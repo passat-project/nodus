@@ -43,7 +43,10 @@ describe('AbsenceSettingsDialog и absence-settings-api (#1485)', () => {
   });
 
   it('загружает настройки, валидирует поля и сохраняет изменения с закрытием окна', async () => {
-    const initial: AbsenceSettings = structuredClone(DEFAULT_ABSENCE_SETTINGS);
+    const initial: AbsenceSettings = {
+      ...structuredClone(DEFAULT_ABSENCE_SETTINGS),
+      updatedAt: null,
+    };
     const updated: AbsenceSettings = {
       notifyEmployee: false,
       rules: {
@@ -51,6 +54,7 @@ describe('AbsenceSettingsDialog и absence-settings-api (#1485)', () => {
         vacation: { reminderDays: 20, urgentWorkdays: 4 },
         sick: { reminderDays: null, urgentWorkdays: 2 },
       },
+      updatedAt: '2026-06-20T10:00:00Z',
     };
     apiMock.mockResolvedValueOnce(initial).mockResolvedValueOnce(updated);
 
@@ -107,7 +111,7 @@ describe('AbsenceSettingsDialog и absence-settings-api (#1485)', () => {
   it('показывает состояние ошибки загрузки и повторяет запрос по кнопке', async () => {
     apiMock
       .mockRejectedValueOnce(new Error('network'))
-      .mockResolvedValueOnce(structuredClone(DEFAULT_ABSENCE_SETTINGS));
+      .mockResolvedValueOnce({ ...structuredClone(DEFAULT_ABSENCE_SETTINGS), updatedAt: null });
 
     renderWithClient(<AbsenceSettingsDialog open onClose={vi.fn()} />);
 
@@ -118,7 +122,7 @@ describe('AbsenceSettingsDialog и absence-settings-api (#1485)', () => {
 
   it('показывает ошибку сохранения через toastApiError и не закрывает окно', async () => {
     apiMock
-      .mockResolvedValueOnce(structuredClone(DEFAULT_ABSENCE_SETTINGS))
+      .mockResolvedValueOnce({ ...structuredClone(DEFAULT_ABSENCE_SETTINGS), updatedAt: null })
       .mockRejectedValueOnce(new Error('forbidden'));
 
     const onClose = vi.fn();
