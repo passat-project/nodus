@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ConversationListItem, RealtimeEnvelope } from '@nodus/contracts';
+import {
+  NO_PROJECT_SPACE_ID,
+  type ConversationListItem,
+  type RealtimeEnvelope,
+} from '@nodus/contracts';
 
 import { resetRecentInvalidations } from '../api/task-invalidate.js';
 import { useAuthStore } from '../auth-store.js';
@@ -120,7 +124,11 @@ describe('WS-реактивность пространств проекта (#15
     const P1 = '00000000-0000-4000-8000-000000000p1';
     const NODE = '00000000-0000-4000-8000-000000000n1';
     const { client, invalidateQueries } = setup(P1, NODE);
-    // Активный наблюдатель на пространстве проекта P1.
+    // Кэш «Без проекта» и активный наблюдатель на пространстве проекта P1.
+    client.setQueryData(chatKeys.projectSpaceSummary(NO_PROJECT_SPACE_ID), {
+      tasksUnread: 0,
+      lettersUnread: 0,
+    });
     const observer = new QueryObserver(client, {
       queryKey: chatKeys.projectSpaceSummary(P1),
       queryFn: () => Promise.resolve({}),
@@ -138,12 +146,21 @@ describe('WS-реактивность пространств проекта (#15
         COLLEAGUE,
       ),
     );
+    invalidator.handle(
+      event(
+        'chat.message_edited',
+        { conversationId: 'conv-group-unknown', messageId: 'm-dm' },
+        COLLEAGUE,
+      ),
+    );
     vi.advanceTimersByTime(1_500);
     const keys = invalidated(invalidateQueries);
     expect(keys).toContain(LIST);
     expect(keys).not.toContain(key(chatKeys.projectSpaceSummary(P1)));
     expect(keys).not.toContain(key(chatKeys.projectConversationsPrefix(P1)));
     expect(keys).not.toContain(key(chatKeys.projectFeed(P1)));
+    expect(keys).not.toContain(key(chatKeys.projectSpaceSummary(NO_PROJECT_SPACE_ID)));
+    expect(keys).not.toContain(key(chatKeys.projectConversationsPrefix(NO_PROJECT_SPACE_ID)));
 
     unsub();
     invalidator.dispose();

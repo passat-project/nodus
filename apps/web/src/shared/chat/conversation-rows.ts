@@ -153,10 +153,11 @@ export function affectedProjectSpaceIds(
   queryClient: QueryClient,
   conversationId: string,
   row?: ConversationListItem | null,
+  allowUnknownNoProject = true,
 ): string[] {
   const ids = new Set(findProjectSpaceIdsByConversation(queryClient, conversationId));
   if (row?.project?.id) ids.add(row.project.id);
-  const maybeNoProject = !row || row.type === 'task' || row.type === 'letter';
+  const maybeNoProject = row ? row.type === 'task' || row.type === 'letter' : allowUnknownNoProject;
   if (
     maybeNoProject &&
     ((row && !row.project?.id) || hasCachedProjectSpace(queryClient, NO_PROJECT_SPACE_ID))
@@ -254,6 +255,7 @@ export function targetProjectSpaces(
     conversationId?: string | null;
     fallbackActive?: boolean;
     includeCachedSpaces?: boolean;
+    allowUnknownNoProject?: boolean;
   },
 ): string[] {
   if (opts.includeCachedSpaces) {
@@ -262,7 +264,12 @@ export function targetProjectSpaces(
   const ids = new Set<string>();
   if (opts.conversationId) {
     const cached = cachedConversation(queryClient, opts.conversationId);
-    for (const id of affectedProjectSpaceIds(queryClient, opts.conversationId, cached)) {
+    for (const id of affectedProjectSpaceIds(
+      queryClient,
+      opts.conversationId,
+      cached,
+      opts.allowUnknownNoProject ?? true,
+    )) {
       ids.add(id);
     }
     if (!cached && opts.fallbackActive) {

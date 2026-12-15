@@ -39,6 +39,7 @@ export function pushProjectSpaceTargets(
     fallbackActive?: boolean;
     includeCachedSpaces?: boolean;
     includeProjectsList?: boolean;
+    allowUnknownNoProject?: boolean;
   },
 ): void {
   const tier = opts.tier ?? 'list';
@@ -106,6 +107,7 @@ export function pushConversationLifecycle(
     tier: 'list',
     includeNodesSummary: true,
     fallbackActive: isEntityOrProjectEvent,
+    allowUnknownNoProject: isEntityOrProjectEvent,
   });
 }
 
@@ -140,6 +142,7 @@ export function pushMessageBodyInvalidation(
     conversationId,
     tier: 'list',
     includeNodesSummary: true,
+    allowUnknownNoProject: false,
   });
 }
 
