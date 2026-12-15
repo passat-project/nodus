@@ -47,6 +47,7 @@ export function ResourceTypesTab() {
         label: t.columns.status,
         type: 'select',
         defaultVisible: true,
+        simpleOnly: true,
         options: [
           { value: 'all', label: t.showArchived },
           { value: 'archived', label: t.statusArchived },

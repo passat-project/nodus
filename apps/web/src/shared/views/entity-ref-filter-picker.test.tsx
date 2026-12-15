@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -193,5 +194,37 @@ describe('EntityRefFilterPicker (#1319)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Узел' }));
     expect(await screen.findByText(filtersStrings.subjectPicker.emptySearch)).toBeDefined();
     expect(mockedApi).not.toHaveBeenCalled();
+  });
+
+  it('показывает имя выбранного объекта в чипе без переданного labels (сценарий AdvancedFilterDialog)', async () => {
+    mockedApi.mockResolvedValue({
+      items: [{ id: 'c1', shortName: 'ООО Альфа' }],
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    function ControlledWithoutLabels() {
+      const [ids, setIds] = useState<string[]>([]);
+      return (
+        <EntityRefFilterPicker
+          refKind="counterparty"
+          selectedIds={ids}
+          ariaLabel="Контрагент"
+          onChange={(nextIds) => setIds(nextIds)}
+        />
+      );
+    }
+    render(
+      <QueryClientProvider client={client}>
+        <ControlledWithoutLabels />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Контрагент' }));
+    fireEvent.click(await screen.findByText('ООО Альфа'));
+    expect(screen.queryByText(filtersStrings.panel.inaccessibleRef)).toBeNull();
+    expect(
+      screen.getByRole('button', {
+        name: `${filtersStrings.subjectPicker.removeTokenAria} ООО Альфа`,
+      }),
+    ).toBeDefined();
   });
 });

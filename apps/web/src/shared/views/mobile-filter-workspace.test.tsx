@@ -272,4 +272,17 @@ describe('MobileFilterSheet + MobileFilterWorkspacePresets (#1319)', () => {
     fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersDone }));
     expect(resetAll).toHaveBeenCalledTimes(1);
   });
+
+  it('не сбрасывает активный SavedView/hasComplexTree по «Готово» без правок черновика', () => {
+    const toolbar = makeToolbar();
+    const onOpenChange = vi.fn();
+    renderSheet({
+      workspace: makeWorkspace({ activeViewId: COMPANY_VIEW.id, hasComplexTree: true }),
+      toolbar,
+      onOpenChange,
+    });
+    fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersDone }));
+    expect(toolbar.setFilters).not.toHaveBeenCalled();
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
 });

@@ -99,7 +99,7 @@ export class ProjectsQueryService {
         ? await this.workflowBridge.expandStageIdsBySource(requestedStages)
         : requestedStages;
 
-    const treeWhereSql =
+    const treeResult =
       query.viewId || query.filterTree
         ? await buildProjectTreeWhereSql(user, query, {
             savedViews: this.savedViews,
@@ -108,19 +108,24 @@ export class ProjectsQueryService {
             workflowBridge: this.workflowBridge,
           })
         : undefined;
+    // Если в `filterTree`/`viewId` есть явное правило по `archived`, не обрезаем архив базовым `archived=exclude` (I2).
+    const effectiveQuery =
+      treeResult?.hasArchivedRule && query.archived !== 'only'
+        ? { ...query, archived: 'all' as const }
+        : query;
 
     const filter = {
       ...buildProjectListFilter({
         userId: user.id,
         seeAll: user.permissions.includes(Permission.PROJECT_VIEW_SECRET),
         myProjectIds,
-        query,
+        query: effectiveQuery,
         sortBy,
         sortDir,
         orderedStageIds,
         expandedStageIds,
       }),
-      ...(treeWhereSql ? { treeWhereSql } : {}),
+      ...(treeResult?.sql ? { treeWhereSql: treeResult.sql } : {}),
     };
 
     const cursor: ProjectListCursor | null = query.cursor

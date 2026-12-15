@@ -289,4 +289,24 @@ describe('AdvancedFilterDialog (#1319)', () => {
     fireEvent.click(screen.getByRole('button', { name: pnl.applyForAllBtn }));
     expect(onOpenApplyForAll).toHaveBeenCalledTimes(1);
   });
+
+  it('при маунте с open=true и initialEditViewId берёт имя и дерево целевого вида, а не activeViewId', () => {
+    const activeView = makeView({ id: '00000000-0000-4000-8000-0000000000v1', name: 'Активный' });
+    const targetView = makeView({
+      id: '00000000-0000-4000-8000-0000000000v2',
+      name: 'Целевой по карандашу',
+      filterTree: {
+        kind: 'group',
+        logic: 'and',
+        items: [{ kind: 'rule', field: 'title', op: 'contains', value: 'маркер-цели' }],
+      },
+    });
+    renderDialog(makeWorkspace({ views: [activeView, targetView], activeViewId: activeView.id }), {
+      open: true,
+      initialEditViewId: targetView.id,
+    });
+    const nameInput = screen.getByPlaceholderText(adv.filterNamePlaceholder) as HTMLInputElement;
+    expect(nameInput.value).toBe('Целевой по карандашу');
+    expect(screen.getByDisplayValue('маркер-цели')).toBeDefined();
+  });
 });

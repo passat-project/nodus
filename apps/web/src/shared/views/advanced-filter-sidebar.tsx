@@ -57,7 +57,7 @@ export function AdvancedFilterSidebar({
                 onClick={() => onSelectView(v)}
                 className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-sm text-foreground"
               >
-                {v.level === 'company' ? (
+                {v.level === 'company' || v.level === 'project' ? (
                   <Building2 className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
                 ) : null}
                 <span className="min-w-0 flex-1">{v.name}</span>

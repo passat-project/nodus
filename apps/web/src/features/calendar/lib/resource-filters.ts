@@ -137,6 +137,7 @@ export function resourceFilters(input: {
       id: 'scope',
       label: t.filterScope,
       type: 'select',
+      simpleOnly: true,
       options: scopeOptions,
       match: () => true,
     },

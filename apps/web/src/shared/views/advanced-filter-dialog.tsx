@@ -77,16 +77,21 @@ export function AdvancedFilterDialog<T>({
   const effectiveExcludeFieldIds = excludeFieldIds ?? wsExt.excludeFromServerTree;
 
   const [busy, setBusy] = useState(false);
-  const initView = workspace.views.find((x) => x.id === workspace.activeViewId);
-  const [editingViewId, setEditingViewId] = useState<string | null>(workspace.activeViewId);
-  const [editingBuiltin, setEditingBuiltin] = useState<string | null>(workspace.activeBuiltinId);
+  const initialTargetId = initialEditViewId ?? workspace.activeViewId;
+  const initView = workspace.views.find((x) => x.id === initialTargetId);
+  const [editingViewId, setEditingViewId] = useState<string | null>(initView?.id ?? null);
+  const [editingBuiltin, setEditingBuiltin] = useState<string | null>(
+    initView ? null : workspace.activeBuiltinId,
+  );
   const [name, setName] = useState(initView?.name ?? '');
   const [includeColumns, setIncludeColumns] = useState(initView?.includeColumns ?? false);
   const [forAll, setForAll] = useState(
     initView?.level === 'company' || initView?.level === 'project',
   );
   const [tree, setTree] = useState<FilterGroup>(
-    workspace.serverFilter.fullTree ?? { kind: 'group', logic: 'and', items: [] },
+    initView
+      ? effectiveFilterTree(initView)
+      : (workspace.serverFilter.fullTree ?? { kind: 'group', logic: 'and', items: [] }),
   );
 
   /** Применяет выбранное представление (или сбрасывает черновик) к полям формы. */

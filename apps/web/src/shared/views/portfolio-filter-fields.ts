@@ -39,6 +39,7 @@ export function usePortfolioFilterDef<T>({
       id: 'portfolio',
       label: ui.projects.filterPortfolio,
       type: 'select' as const,
+      simpleOnly: true,
       options: [...options, { value: NO_PORTFOLIO_FILTER, label: ui.projects.portfolioNone }],
       match: (row: T, value) => {
         const projectId = projectIdOf(row);

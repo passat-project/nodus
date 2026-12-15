@@ -5,10 +5,14 @@ import type { ResolvedActorResult } from '../ports/filter-actor-resolver.port.js
 import { evalFilterTree, type FilterEvalSpec } from './filter-tree-eval.js';
 
 const U1 = '00000000-0000-4000-8000-000000000101';
+const U2 = '00000000-0000-4000-8000-000000000102';
 const DEPT_1 = '00000000-0000-4000-8000-000000000201';
 const CUR_BYN = '00000000-0000-4000-8000-000000000301';
 const CUR_USD = '00000000-0000-4000-8000-000000000302';
 const CF_1 = '00000000-0000-4000-8000-000000000401';
+const CF_USER = '00000000-0000-4000-8000-000000000402';
+const CF_DEPT = '00000000-0000-4000-8000-000000000403';
+const CF_DT = '00000000-0000-4000-8000-000000000404';
 
 /** Тестовая DTO-модель для числовых, датовых и денежных операторов Контура Б. */
 interface TestRow {
@@ -28,7 +32,11 @@ const spec: FilterEvalSpec<TestRow> = {
 };
 
 const resolved: ResolvedActorResult = {
-  userIdsByToken: new Map([['me', [U1]]]),
+  userIdsByToken: new Map([
+    ['me', [U1]],
+    [`user:${U2}`, [U2]],
+    [`dept:${DEPT_1}:0`, [U1]],
+  ]),
   deptIdsByToken: new Map([[`dept:${DEPT_1}:0`, [DEPT_1]]]),
 };
 
@@ -100,5 +108,33 @@ describe('evalFilterTree: диапазоны, даты и MoneyValue (#1319)', (
     expect(
       evalOne(rule(`cf.${CF_1}`, 'between', { from: { amount: 100, currencyId: CUR_USD } })),
     ).toBe(false);
+  });
+
+  it('сравнивает datetime с календарным днём YYYY-MM-DD по границам суток (gt/lte/lt/gte)', () => {
+    const insideDay: TestRow = {
+      ...baseRow,
+      when: '2026-12-15T10:30:00.000Z',
+      cf: { [CF_DT]: '2026-12-15T10:30:00.000Z' },
+    };
+    const nextDay: TestRow = { ...baseRow, when: '2026-12-15T22:00:00.000Z' }; // 16.12 01:00 Minsk
+    expect(evalOne(rule('when', 'lte', '2026-12-15'), insideDay)).toBe(true);
+    expect(evalOne(rule('when', 'gt', '2026-12-15'), insideDay)).toBe(false);
+    expect(evalOne(rule('when', 'gte', '2026-12-15'), insideDay)).toBe(true);
+    expect(evalOne(rule('when', 'lt', '2026-12-15'), insideDay)).toBe(false);
+    expect(evalOne(rule('when', 'gt', '2026-12-15'), nextDay)).toBe(true);
+    expect(evalOne(rule('when', 'lte', '2026-12-15'), nextDay)).toBe(false);
+    expect(evalOne(rule(`cf.${CF_DT}`, 'lte', '2026-12-15'), insideDay)).toBe(true);
+    expect(evalOne(rule(`cf.${CF_DT}`, 'gt', '2026-12-15'), insideDay)).toBe(false);
+  });
+
+  it('единообразно резолвит ActorToken в cf.* для user/users (отдел + смешанный массив) и department', () => {
+    const row: TestRow = { ...baseRow, cf: { [CF_USER]: U1, [CF_DEPT]: DEPT_1 } };
+    const rowU2: TestRow = { ...baseRow, cf: { [CF_USER]: U2 } };
+    const deptTok = { kind: 'department' as const, id: DEPT_1, includeSubdepartments: false };
+    const mixed = [{ kind: 'user' as const, id: U2 }, deptTok];
+    expect(evalOne(rule(`cf.${CF_USER}`, 'in', [deptTok]), row)).toBe(true);
+    expect(evalOne(rule(`cf.${CF_USER}`, 'in', mixed), row)).toBe(true);
+    expect(evalOne(rule(`cf.${CF_USER}`, 'in', mixed), rowU2)).toBe(true);
+    expect(evalOne(rule(`cf.${CF_DEPT}`, 'in', [deptTok]), row)).toBe(true);
   });
 });

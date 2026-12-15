@@ -99,6 +99,8 @@ export function EntityRefFilterPicker({
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [nodeProject, setNodeProject] = useState<RefOption | null>(null);
+  /** Локальный кэш подписей выбранных записей (для сценариев без внешнего `labels`). */
+  const [pickedLabels, setPickedLabels] = useState<Record<string, string>>({});
   const debounced = useDebouncedValue(text, 250);
   const s = filtersStrings.panel;
   const available = refKind !== 'node' || projectsAvailable();
@@ -122,6 +124,7 @@ export function EntityRefFilterPicker({
   };
 
   const toggle = (opt: RefOption) => {
+    setPickedLabels((prev) => ({ ...prev, [opt.id]: opt.label }));
     const nextLabels = { ...(labels ?? {}), [opt.id]: opt.label };
     if (selectedIds.includes(opt.id)) {
       onChange(
@@ -160,7 +163,11 @@ export function EntityRefFilterPicker({
             <span className="text-muted-foreground">{filtersStrings.advanced.enterValue}</span>
           ) : (
             selectedIds.map((id) => {
-              const label = labels?.[id] ?? s.inaccessibleRef;
+              const label =
+                labels?.[id] ??
+                pickedLabels[id] ??
+                items.find((o) => o.id === id)?.label ??
+                s.inaccessibleRef;
               return (
                 <span
                   key={id}

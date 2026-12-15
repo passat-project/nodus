@@ -112,6 +112,7 @@ export function useFilterWorkspace<T>({
     scopeKey,
     workspace,
     isPlaceholderData: workspaceQuery.isPlaceholderData,
+    dataUpdatedAt: workspaceQuery.dataUpdatedAt,
     cachedInitial,
     builtinPresets,
     reverseKeyMap,

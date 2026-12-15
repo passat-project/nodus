@@ -114,11 +114,7 @@ function hasActorTokenValue(value: unknown): boolean {
   return Array.isArray(value) ? value.some(isActorToken) : isActorToken(value);
 }
 
-/** Определяет, является ли значение правила ссылкой на подразделение (`ActorToken.kind === 'department'`). */
-function isDeptTokenValue(value: unknown): boolean {
-  const list = Array.isArray(value) ? value : [value];
-  return list.some((el) => isActorToken(el) && el.kind === 'department');
-}
+type InternalEvalKind = FilterEvalFieldKind | 'actor_or_dept';
 
 const ISO_DAY_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
@@ -139,12 +135,10 @@ function evalRule<T>(
     }
     const map = spec.getCustomFields(item);
     const val = map ? map[cfId] : undefined;
-    // Для кастомных полей `user`/`users`/`department` разворачиваем `ActorToken`,
-    // а для `datetime` с `eq YYYY-MM-DD` включаем семантику календарного дня (`kind = 'date'`).
-    const cfKind: FilterEvalFieldKind = hasActorTokenValue(rule.value)
-      ? isDeptTokenValue(rule.value)
-        ? 'department'
-        : 'actor'
+    // Для `cf.*` с `ActorToken` объединяем UUID пользователей и отделов (не пересекаются):
+    // так `user`/`users` с токеном отдела (и смешанный массив) и `department` работают единообразно.
+    const cfKind: InternalEvalKind = hasActorTokenValue(rule.value)
+      ? 'actor_or_dept'
       : typeof val === 'string' && ISO_DATETIME_RE.test(val)
         ? 'date'
         : Array.isArray(val)
@@ -160,7 +154,7 @@ function evalRule<T>(
 
 function evalValue(
   rawVal: unknown,
-  kind: FilterEvalFieldKind,
+  kind: InternalEvalKind,
   rule: FilterRule,
   resolvedActors: ResolvedActorResult,
   now: Date,
@@ -170,8 +164,14 @@ function evalValue(
 
   const tz = companyTimeZone();
 
-  if (kind === 'actor' || kind === 'department') {
-    const ids = new Set(expandActorIds(rule.value, resolvedActors, kind === 'department'));
+  if (kind === 'actor' || kind === 'department' || kind === 'actor_or_dept') {
+    const ids =
+      kind === 'actor_or_dept'
+        ? new Set([
+            ...expandActorIds(rule.value, resolvedActors, false),
+            ...expandActorIds(rule.value, resolvedActors, true),
+          ])
+        : new Set(expandActorIds(rule.value, resolvedActors, kind === 'department'));
     const arr = Array.isArray(rawVal)
       ? rawVal.filter((x): x is string => typeof x === 'string')
       : typeof rawVal === 'string'
@@ -272,7 +272,7 @@ function matchDateInRange(rawVal: unknown, fromMs: number, toMs: number): boolea
   return ts !== null && ts >= fromMs && ts < toMs;
 }
 
-function matchEq(rawVal: unknown, target: unknown, kind: FilterEvalFieldKind, tz: string): boolean {
+function matchEq(rawVal: unknown, target: unknown, kind: InternalEvalKind, tz: string): boolean {
   if (isEmpty(rawVal)) return false;
   if (isMoney(rawVal) && isMoney(target)) {
     return rawVal.currencyId === target.currencyId && rawVal.amount === target.amount;
@@ -289,7 +289,7 @@ function matchOrder(
   rawVal: unknown,
   target: unknown,
   op: 'gt' | 'gte' | 'lt' | 'lte',
-  kind: FilterEvalFieldKind,
+  kind: InternalEvalKind,
   tz: string,
 ): boolean {
   let a: number;
@@ -303,8 +303,17 @@ function matchOrder(
     b = target;
   } else if (kind === 'date' || (typeof rawVal === 'string' && typeof target === 'string')) {
     const ta = toTimestamp(rawVal, tz);
+    if (ta === null) return false;
+    // Календарный день `YYYY-MM-DD` сравниваем по границам суток компании (как в Контуре А).
+    if (kind === 'date' && typeof target === 'string' && ISO_DAY_ONLY_RE.test(target)) {
+      const r = companyDayRangeToUtc(target, target, tz);
+      if (op === 'lte') return ta < r.toUtc.getTime();
+      if (op === 'gt') return ta >= r.toUtc.getTime();
+      if (op === 'lt') return ta < r.fromUtc.getTime();
+      return ta >= r.fromUtc.getTime();
+    }
     const tb = toTimestamp(target, tz);
-    if (ta === null || tb === null) return false;
+    if (tb === null) return false;
     a = ta;
     b = tb;
   } else {

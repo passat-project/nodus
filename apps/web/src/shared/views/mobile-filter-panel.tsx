@@ -78,6 +78,8 @@ export function MobileFilterSheet<T>({
     workspace?.activeBuiltinId ?? null,
   );
   const [resetExt, setResetExt] = useState(false);
+  /** Признак изменения черновика пользователем внутри открытой шторки. */
+  const [draftDirty, setDraftDirty] = useState(false);
   const [wasOpen, setWasOpen] = useState(open);
 
   const resetSubscreens = () => {
@@ -95,6 +97,7 @@ export function MobileFilterSheet<T>({
       setDraftViewId(workspace?.activeViewId ?? null);
       setDraftBuiltinId(workspace?.activeBuiltinId ?? null);
       setResetExt(false);
+      setDraftDirty(false);
       resetSubscreens();
     }
   }
@@ -105,12 +108,14 @@ export function MobileFilterSheet<T>({
     presets: applied.presets,
     setFilters: (next: FilterState) => {
       setResetExt(false);
+      setDraftDirty(true);
       setDraftViewId(null);
       setDraftBuiltinId(null);
       setFilters(next);
     },
     setFilter: (id: string, value: FilterValue) => {
       setResetExt(false);
+      setDraftDirty(true);
       setDraftViewId(null);
       setDraftBuiltinId(null);
       setFilters((current) => {
@@ -140,6 +145,7 @@ export function MobileFilterSheet<T>({
 
   /** Скрывает поле из шторки без сброса применённого состояния до «Готово». */
   const handleHideField = (id: string) => {
+    setDraftDirty(true);
     toolbar.setFilter(id, undefined);
     workspace?.setVisibleFields(workspace.visibleFieldIds.filter((f) => f !== id));
   };
@@ -206,6 +212,7 @@ export function MobileFilterSheet<T>({
           setDraftViewId(null);
           setDraftBuiltinId(null);
           setResetExt(true);
+          setDraftDirty(true);
         }}
       >
         {ui.filters.reset}
@@ -220,7 +227,7 @@ export function MobileFilterSheet<T>({
             else applied.setFilters(filters);
           } else if (workspace && draftBuiltinId) {
             workspace.applyBuiltin(draftBuiltinId);
-          } else {
+          } else if (draftDirty || !workspace) {
             applied.setFilters(filters);
           }
           handleOpenChange(false);

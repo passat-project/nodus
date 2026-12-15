@@ -34,6 +34,7 @@ export function useFilterWorkspaceState({
   scopeKey,
   workspace,
   isPlaceholderData,
+  dataUpdatedAt,
   cachedInitial,
   builtinPresets,
   reverseKeyMap,
@@ -44,6 +45,7 @@ export function useFilterWorkspaceState({
   scopeKey?: string;
   workspace: FilterWorkspaceResponse | undefined;
   isPlaceholderData?: boolean;
+  dataUpdatedAt?: number;
   cachedInitial: FilterWorkspaceResponse | undefined;
   builtinPresets: readonly FilterPreset[];
   reverseKeyMap?: Readonly<Record<string, string>>;
@@ -66,7 +68,14 @@ export function useFilterWorkspaceState({
   });
 
   const baseColumnsRef = useRef<string[] | null>(null);
+  /** Эпоха корпоративных дефолтов, применённая для текущего контекста. */
   const lastDefaultsEpochRef = useRef<number | null>(null);
+  /** `scopeKey`, для которого уже прошла первичная синхронизация с живым ответом сервера (`dataUpdatedAt > 0`). */
+  const serverSyncedScopeRef = useRef<string | null>(null);
+  /** Признак того, что пользователь вручную менял фильтры до прихода живого ответа сервера. */
+  const userTouchedRef = useRef(false);
+  /** Предыдущий живой ответ сервера для детекта удаления вида только при обновлении `workspace`. */
+  const lastLiveWorkspaceRef = useRef<FilterWorkspaceResponse | null>(null);
   const prevScopeKeyRef = useRef(effectiveScopeKey);
   const appliedViewSigRef = useRef<{ id: string; sig: string } | null>(null);
 
@@ -79,8 +88,8 @@ export function useFilterWorkspaceState({
     }
   }, [columnsBridge]);
 
-  /** Применяет сохранённое представление: фильтры, дерево условий, ext-настройки и колонки. */
-  const applySavedView = useCallback(
+  /** Внутреннее применение сохранённого вида без пометки `userTouchedRef`. */
+  const applySavedViewInternal = useCallback(
     (view: SavedView) => {
       appliedViewSigRef.current = { id: view.id, sig: savedViewContentSig(view) };
       const tree = effectiveFilterTree(view);
@@ -107,8 +116,8 @@ export function useFilterWorkspaceState({
     [columnsBridge, extBridge, restoreBaseColumnsIfNeeded, reverseKeyMap],
   );
 
-  /** Применяет встроенный пресет (включая срез «Завершённые 14 дн.») и откатывает колонки. */
-  const applyBuiltin = useCallback(
+  /** Внутреннее применение встроенного пресета без пометки `userTouchedRef`. */
+  const applyBuiltinInternal = useCallback(
     (builtinId: string) => {
       restoreBaseColumnsIfNeeded();
       appliedViewSigRef.current = null;
@@ -129,83 +138,135 @@ export function useFilterWorkspaceState({
     [builtinPresets, restoreBaseColumnsIfNeeded, reverseKeyMap],
   );
 
-  /** Сбрасывает все фильтры, активный вид, сложное дерево и ext-настройки. */
+  /** Внутренний сброс фильтров без пометки `userTouchedRef`. */
+  const resetAllInternal = useCallback(
+    (resetExt = true) => {
+      restoreBaseColumnsIfNeeded();
+      appliedViewSigRef.current = null;
+      setActiveViewId(null);
+      setActiveBuiltinId(null);
+      setAdvancedTree(null);
+      setFiltersState({});
+      if (resetExt && extBridge) extBridge.resetExt();
+    },
+    [extBridge, restoreBaseColumnsIfNeeded],
+  );
+
+  /** Применяет сохранённое представление по действию пользователя и фиксирует `userTouchedRef`. */
+  const applySavedView = useCallback(
+    (v: SavedView) => {
+      userTouchedRef.current = true;
+      applySavedViewInternal(v);
+    },
+    [applySavedViewInternal],
+  );
+  /** Применяет встроенный пресет по действию пользователя и фиксирует `userTouchedRef`. */
+  const applyBuiltin = useCallback(
+    (id: string) => {
+      userTouchedRef.current = true;
+      applyBuiltinInternal(id);
+    },
+    [applyBuiltinInternal],
+  );
+  /** Сбрасывает фильтры, активный вид и ext-настройки по действию пользователя. */
   const resetAll = useCallback(() => {
-    restoreBaseColumnsIfNeeded();
-    appliedViewSigRef.current = null;
-    setActiveViewId(null);
-    setActiveBuiltinId(null);
-    setAdvancedTree(null);
-    setFiltersState({});
-    if (extBridge) extBridge.resetExt();
-  }, [extBridge, restoreBaseColumnsIfNeeded]);
+    userTouchedRef.current = true;
+    resetAllInternal();
+  }, [resetAllInternal]);
 
   useEffect(() => {
     const scopeChanged = prevScopeKeyRef.current !== effectiveScopeKey;
     if (scopeChanged) {
       prevScopeKeyRef.current = effectiveScopeKey;
       lastDefaultsEpochRef.current = null;
-      appliedViewSigRef.current = null;
+      serverSyncedScopeRef.current = null;
+      lastLiveWorkspaceRef.current = null;
+      userTouchedRef.current = false;
       setQuery('');
       baseColumnsRef.current = null;
-      setActiveViewId(null);
-      setActiveBuiltinId(null);
-      setAdvancedTree(null);
-      setFiltersState({});
+      resetAllInternal(false);
     }
     if (!workspace || isPlaceholderData) return;
 
     const currentEpoch = workspace.companyDefaultsMeta.defaultsEpoch;
-    const isInitialOrNewEpoch =
-      lastDefaultsEpochRef.current === null || lastDefaultsEpochRef.current !== currentEpoch;
-    if (isInitialOrNewEpoch) {
-      const hadEpochBefore = lastDefaultsEpochRef.current !== null;
-      lastDefaultsEpochRef.current = currentEpoch;
+    const isLiveResponse = dataUpdatedAt === undefined || dataUpdatedAt > 0;
+    const isNewAdminEpoch =
+      isLiveResponse &&
+      lastDefaultsEpochRef.current !== null &&
+      currentEpoch > lastDefaultsEpochRef.current;
+
+    /** Синхронизирует состояние с закреплённым `effectivePin` (с правом сброса для живого ответа). */
+    const syncPin = (allowReset: boolean) => {
       const pin = workspace.effectivePin;
       if (pin?.kind === 'view') {
         const found = workspace.views.find((v) => v.id === pin.viewId);
-        if (found) applySavedView(found);
-        else if (hadEpochBefore || scopeChanged) resetAll();
+        if (found) {
+          if (
+            appliedViewSigRef.current?.id !== found.id ||
+            appliedViewSigRef.current.sig !== savedViewContentSig(found)
+          ) {
+            applySavedViewInternal(found);
+          }
+        } else if (allowReset) {
+          resetAllInternal(true);
+        }
       } else if (pin?.kind === 'builtin') {
-        applyBuiltin(pin.builtinId);
-      } else if (
-        hadEpochBefore ||
-        scopeChanged ||
-        cachedInitial?.effectivePin != null ||
-        (currentEpoch > 1 && (activeBuiltinId !== null || activeViewId !== null))
-      ) {
-        resetAll();
+        applyBuiltinInternal(pin.builtinId);
+      } else if (allowReset) {
+        if (activeViewId !== null || isNewAdminEpoch) resetAllInternal(true);
+        else if (activeBuiltinId !== null) resetAllInternal(false);
       }
+    };
+
+    if (!isLiveResponse) {
+      if (lastDefaultsEpochRef.current === null) {
+        lastDefaultsEpochRef.current = currentEpoch;
+        if (!userTouchedRef.current) syncPin(false);
+      }
+      return;
+    }
+
+    const workspaceChanged = lastLiveWorkspaceRef.current !== workspace;
+    lastLiveWorkspaceRef.current = workspace;
+    if (serverSyncedScopeRef.current !== effectiveScopeKey || isNewAdminEpoch) {
+      serverSyncedScopeRef.current = effectiveScopeKey;
+      lastDefaultsEpochRef.current = currentEpoch;
+      if (!userTouchedRef.current || isNewAdminEpoch) syncPin(true);
       return;
     }
 
     if (!activeViewId) return;
     const activeView = workspace.views.find((v) => v.id === activeViewId);
-    if (!activeView) return;
+    if (!activeView) {
+      if (workspaceChanged && appliedViewSigRef.current?.id === activeViewId)
+        resetAllInternal(true);
+      return;
+    }
     const nextSig = savedViewContentSig(activeView);
     if (
       appliedViewSigRef.current &&
       appliedViewSigRef.current.id === activeView.id &&
       appliedViewSigRef.current.sig !== nextSig
     ) {
-      applySavedView(activeView);
+      applySavedViewInternal(activeView);
     } else if (!appliedViewSigRef.current) {
       appliedViewSigRef.current = { id: activeView.id, sig: nextSig };
     }
   }, [
     activeBuiltinId,
     activeViewId,
-    applyBuiltin,
-    applySavedView,
-    cachedInitial?.effectivePin,
+    applyBuiltinInternal,
+    applySavedViewInternal,
+    dataUpdatedAt,
     effectiveScopeKey,
     isPlaceholderData,
-    resetAll,
+    resetAllInternal,
     workspace,
   ]);
 
   /** Обновляет одно поле быстрого фильтра и сбрасывает привязку к активному виду. */
   const setFilter = useCallback((id: string, value: FilterState[string]) => {
+    userTouchedRef.current = true;
     appliedViewSigRef.current = null;
     setActiveViewId(null);
     if (id === CLOSED_SLICE_FIELD_ID && !isActiveFilter(value)) setActiveBuiltinId(null);
@@ -221,6 +282,7 @@ export function useFilterWorkspaceState({
   /** Полностью заменяет состояние быстрых фильтров (сброс активного вида и сложного дерева). */
   const setFilters = useCallback(
     (state: FilterState) => {
+      userTouchedRef.current = true;
       restoreBaseColumnsIfNeeded();
       appliedViewSigRef.current = null;
       setActiveViewId(null);
@@ -234,6 +296,7 @@ export function useFilterWorkspaceState({
   /** Применяет дерево условий из окна «Расширенный фильтр» (либо упрощает его в панель). */
   const applyAdvancedTree = useCallback(
     (tree: FilterGroup | null) => {
+      userTouchedRef.current = true;
       appliedViewSigRef.current = null;
       setActiveViewId(null);
       setActiveBuiltinId(null);

@@ -70,7 +70,10 @@ function participantRoleSql(
       SELECT 1 FROM task_participants tp WHERE tp.task_id = t.id AND tp.role = ${role}::text
     )`;
   }
-  const ids = expandActorIds(value, resolved);
+  if (op !== 'eq' && op !== 'in' && op !== 'ne' && op !== 'not_in') {
+    return Prisma.sql`false`;
+  }
+  const ids = expandActorIds(value, resolved, false, role);
   if (op === 'eq' || op === 'in') {
     if (ids.length === 0) return Prisma.sql`false`;
     return Prisma.sql`EXISTS (
@@ -78,14 +81,11 @@ function participantRoleSql(
       WHERE tp.task_id = t.id AND tp.role = ${role}::text AND tp.user_id = ANY(${ids}::uuid[])
     )`;
   }
-  if (op === 'ne' || op === 'not_in') {
-    if (ids.length === 0) return Prisma.sql`true`;
-    return Prisma.sql`NOT EXISTS (
-      SELECT 1 FROM task_participants tp
-      WHERE tp.task_id = t.id AND tp.role = ${role}::text AND tp.user_id = ANY(${ids}::uuid[])
-    )`;
-  }
-  return Prisma.sql`false`;
+  if (ids.length === 0) return Prisma.sql`true`;
+  return Prisma.sql`NOT EXISTS (
+    SELECT 1 FROM task_participants tp
+    WHERE tp.task_id = t.id AND tp.role = ${role}::text AND tp.user_id = ANY(${ids}::uuid[])
+  )`;
 }
 
 /** SQL-условие по итогу закрытой задачи (`outcome` из индекса стадий). */

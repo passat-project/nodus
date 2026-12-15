@@ -252,26 +252,43 @@ describe('projectFilterSqlSpec (#1319)', () => {
     expect(textOf(rawSql)).toContain('ORDER BY p.updated_at DESC, p.id DESC');
     expect(textOf(rawSql)).toContain('LIMIT ?::int');
     expect(findMany).toHaveBeenCalledTimes(1);
+    // Правило archived=true в filterTree автоматически снимает базовый archived=exclude (I2).
+    queryRaw.mockClear();
+    await service.list(USER, {
+      scope: 'mine',
+      archived: 'exclude',
+      limit: 20,
+      filterTree: {
+        kind: 'group',
+        logic: 'and',
+        items: [{ kind: 'rule', field: 'archived', op: 'eq', value: true }],
+      },
+    });
+    const archivedSql = textOf(queryRaw.mock.calls[0]![0] as Prisma.Sql);
+    expect(archivedSql).not.toContain('p.archived_at IS NULL');
+    expect(archivedSql).toContain('p.archived_at IS NOT NULL');
   });
 
-  it('отклоняет невалидный UUID в stage (422) и делает один батч-вызов expandStageIdsBySource на правило in', async () => {
+  it('отклоняет невалидный UUID в stage/participant (422) и батчит expandStageIdsBySource', async () => {
     const expand = vi.fn().mockResolvedValue([STAGE1, STAGE1_COPY]);
-    await expect(
-      buildProjectTreeWhereSql(
-        USER,
-        {
-          filterTree: {
-            kind: 'group',
-            logic: 'and',
-            items: [{ kind: 'rule', field: 'stage', op: 'eq', value: 'bad-uuid' }],
+    for (const field of ['stage', 'participant'] as const) {
+      await expect(
+        buildProjectTreeWhereSql(
+          USER,
+          {
+            filterTree: {
+              kind: 'group',
+              logic: 'and',
+              items: [{ kind: 'rule', field, op: 'eq', value: 'bad-uuid' }],
+            },
           },
-        },
-        { workflowBridge: { expandStageIdsBySource: expand } as never },
-      ),
-    ).rejects.toMatchObject({ code: ErrorCode.LIST_FIELD_INVALID, httpStatus: 422 });
+          { workflowBridge: { expandStageIdsBySource: expand } as never },
+        ),
+      ).rejects.toMatchObject({ code: ErrorCode.LIST_FIELD_INVALID, httpStatus: 422 });
+    }
     expect(expand).not.toHaveBeenCalled();
 
-    const sql = await buildProjectTreeWhereSql(
+    const { sql, hasArchivedRule } = await buildProjectTreeWhereSql(
       USER,
       {
         filterTree: {
@@ -283,6 +300,7 @@ describe('projectFilterSqlSpec (#1319)', () => {
       { workflowBridge: { expandStageIdsBySource: expand } as never },
     );
     expect(expand).toHaveBeenCalledTimes(1);
+    expect(hasArchivedRule).toBe(false);
     expect(sql?.values).toContainEqual([STAGE1, STAGE1_COPY]);
   });
 });

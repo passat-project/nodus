@@ -256,6 +256,7 @@ export function useLetterFilterDefs({
               id: 'confidential',
               label: ui.letters.confidential.badge,
               type: 'select',
+              simpleOnly: true,
               options: yesOption,
               match: (letter, v) => v !== 'yes' || letter.confidential,
             } satisfies FilterFieldDef<LetterListItem>,

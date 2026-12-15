@@ -108,6 +108,7 @@ export function useStorageToolbarSync({
 
   // При отсутствии URL-параметров применяем закреплённый фильтр (`effectivePin`) один раз на вкладку.
   useEffect(() => {
+    if (baseWorkspace.isPlaceholderData) return;
     if (handledPinSectionRef.current === section) return;
     if (hasUrlFilters) {
       handledPinSectionRef.current = section;
@@ -135,6 +136,7 @@ export function useStorageToolbarSync({
   }, [
     baseWorkspace.effectivePin,
     baseWorkspace.isLoadingWorkspace,
+    baseWorkspace.isPlaceholderData,
     baseWorkspace.views,
     builtinPresets,
     hasUrlFilters,

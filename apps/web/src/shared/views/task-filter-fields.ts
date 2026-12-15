@@ -148,6 +148,7 @@ export function useTaskFilterDefs({
         id: 'role',
         label: ui.tasks.roleLabel,
         type: 'select',
+        simpleOnly: true,
         options: [
           { value: 'assignee', label: ui.tasks.roles.assignee },
           { value: 'creator', label: ui.tasks.roles.creator },
@@ -256,6 +257,7 @@ export function useTaskFilterDefs({
         id: 'scope',
         label: ui.tasks.scopeField,
         type: 'select',
+        simpleOnly: true,
         options: [
           { value: 'my_actions', label: ui.tasks.presetAttention },
           { value: 'my_overdue', label: ui.tasks.summaryOverdue },

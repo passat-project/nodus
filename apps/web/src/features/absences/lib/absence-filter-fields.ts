@@ -205,6 +205,7 @@ export function absenceFilterDefs(
       id: 'presence',
       label: ui.absences.filterPresence,
       type: 'select',
+      simpleOnly: true,
       options: [
         { value: 'has', label: ui.absences.presenceHas },
         { value: 'none', label: ui.absences.presenceNone },

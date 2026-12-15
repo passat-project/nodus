@@ -165,7 +165,7 @@ function projectParticipantSql(
     return Prisma.sql`EXISTS (SELECT 1 FROM project_participants pp WHERE pp.project_id = p.id)`;
   }
   if (op === 'eq' || op === 'in') {
-    const ids = expandActorIds(value, resolved);
+    const ids = expandActorIds(value, resolved, false, 'participant');
     if (ids.length === 0) return Prisma.sql`false`;
     return Prisma.sql`EXISTS (
       SELECT 1 FROM project_participants pp
@@ -173,7 +173,7 @@ function projectParticipantSql(
     )`;
   }
   if (op === 'ne' || op === 'not_in') {
-    const ids = expandActorIds(value, resolved);
+    const ids = expandActorIds(value, resolved, false, 'participant');
     if (ids.length === 0) return Prisma.sql`true`;
     return Prisma.sql`NOT EXISTS (
       SELECT 1 FROM project_participants pp
@@ -238,6 +238,21 @@ export function folderFilterSqlSpec(
   };
 }
 
+/** Проверяет, содержит ли хотя бы одно дерево правило по указанному полю (`archived`). */
+function treesHaveField(
+  trees: readonly (FilterGroup | null | undefined)[],
+  field: string,
+): boolean {
+  for (const tree of trees) {
+    if (!tree) continue;
+    for (const item of tree.items) {
+      if (item.kind === 'rule' && item.field === field) return true;
+      if (item.kind === 'group' && item.items.some((r) => r.field === field)) return true;
+    }
+  }
+  return false;
+}
+
 /** Резолвит `viewId` + `filterTree` в параметризованное SQL-условие `WHERE` для списка проектов (#1319). */
 export async function buildProjectTreeWhereSql(
   user: AuthUser,
@@ -248,13 +263,14 @@ export async function buildProjectTreeWhereSql(
     actorResolver?: FilterActorResolver;
     workflowBridge?: ProjectWorkflowBridge;
   },
-): Promise<Prisma.Sql | undefined> {
+): Promise<{ sql?: Prisma.Sql; hasArchivedRule: boolean }> {
   const now = new Date();
   const viewTree: FilterGroup | null =
     query.viewId && deps.savedViews
       ? await deps.savedViews.resolveFilterTree(query.viewId, 'project', user)
       : null;
   const trees = [viewTree, query.filterTree];
+  const hasArchivedRule = treesHaveField(trees, 'archived');
   const tokens = extractActorTokens(trees);
   const stageBatches = collectStageBatchesFromTrees(trees);
   const expand = deps.workflowBridge?.expandStageIdsBySource;
@@ -286,5 +302,8 @@ export async function buildProjectTreeWhereSql(
       }),
     );
   }
-  return parts.length > 0 ? Prisma.join(parts, ' AND ') : undefined;
+  return {
+    ...(parts.length > 0 ? { sql: Prisma.join(parts, ' AND ') } : {}),
+    hasArchivedRule,
+  };
 }

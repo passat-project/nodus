@@ -192,6 +192,11 @@ describe('taskFilterSqlSpec (#1319)', () => {
     expect(run(filledSpec, [{ kind: 'rule', field: 'resultIssued', op: 'gt', value: 1 }]).sql).toBe(
       '(false)',
     );
+    for (const field of ['coexecutor', 'observer'] as const) {
+      expect(() =>
+        run(filledSpec, [{ kind: 'rule', field, op: 'eq', value: 'not-a-uuid' }]),
+      ).toThrow();
+    }
   });
 });
 
