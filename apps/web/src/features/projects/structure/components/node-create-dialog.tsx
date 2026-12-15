@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, Folder } from 'lucide-react';
 import type {
   CustomFieldRef,
@@ -105,6 +105,11 @@ export function NodeCreateDialog({
     [kind, definitions.data],
   );
   const codeRequired = kindRequiresCode(kind, definitions.data);
+  // Гарантируем отключение пакетного режима при обязательном «Коде» даже во время догрузки definitions (#1530).
+  const effectiveBatchOpen = batchOpen && !codeRequired;
+  useEffect(() => {
+    if (codeRequired && batchOpen) setBatchOpen(false);
+  }, [codeRequired, batchOpen]);
   const closeBatchOnRestrictedKind = (nextKindId: string | undefined): void => {
     if (
       nextKindId &&
@@ -124,12 +129,12 @@ export function NodeCreateDialog({
   }
   const missing = form ? missingNodeFields(form, { customFields: values }) : [];
   const names = useMemo(
-    () => (batchOpen ? buildNodeBatchNames(prefix, from, to) : []),
-    [batchOpen, prefix, from, to],
+    () => (effectiveBatchOpen ? buildNodeBatchNames(prefix, from, to) : []),
+    [effectiveBatchOpen, prefix, from, to],
   );
 
   const canSubmit = kind
-    ? batchOpen
+    ? effectiveBatchOpen
       ? names.length > 0 && missing.length === 0
       : name.trim().length > 0 && missing.length === 0
     : false;
@@ -168,7 +173,7 @@ export function NodeCreateDialog({
 
   function submit() {
     if (!canSubmit || !kind) return;
-    if (batchOpen) {
+    if (effectiveBatchOpen) {
       batch.mutate(
         {
           parentId: parent?.id ?? null,
@@ -258,7 +263,7 @@ export function NodeCreateDialog({
             )}
           </div>
 
-          {batchOpen ? (
+          {effectiveBatchOpen ? (
             <NodeBatchFields
               prefix={prefix}
               from={from}
@@ -296,13 +301,13 @@ export function NodeCreateDialog({
           <button
             type="button"
             onClick={() => setBatchOpen((prev) => !prev)}
-            aria-expanded={batchOpen}
+            aria-expanded={effectiveBatchOpen}
             disabled={codeRequired}
             title={codeRequired ? ui.structure.batchBlocked : undefined}
             className="-ml-2 flex h-8 items-center gap-1.5 self-start rounded-lg px-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
           >
             <ChevronDown
-              className={cn('size-3.5 transition-transform', batchOpen && 'rotate-180')}
+              className={cn('size-3.5 transition-transform', effectiveBatchOpen && 'rotate-180')}
               strokeWidth={1.75}
             />
             {ui.structure.createNodesBatch}
