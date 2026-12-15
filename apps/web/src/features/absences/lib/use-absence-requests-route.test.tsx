@@ -120,7 +120,10 @@ describe('useAbsenceRequestsRoute (#1485)', () => {
     const item = makeRequestItem();
     act(() => result.current.handleGoToTimeline(item));
     expect(toolbar.setFilter).toHaveBeenCalledWith('department', 'dep-2');
-    expect(setView).toHaveBeenCalledWith({ anchor: '2026-07-10', plan: false, scale: 'month' });
+    expect(setView).toHaveBeenCalledWith(
+      { anchor: '2026-07-10', plan: false, scale: 'month' },
+      { clearRequests: true },
+    );
     expect(rowEl.scrollIntoView).toHaveBeenCalledWith({ block: 'center', behavior: 'smooth' });
 
     act(() => result.current.handleResubmit(item.absence));

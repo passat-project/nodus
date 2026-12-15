@@ -50,33 +50,16 @@ const STICKER_INSTALL_EVENTS = new Set<string>([
   CHAT_EVENTS.STICKER_PACK_UNINSTALLED,
 ]);
 
-/** Каталожные события «Процессов» (#428, ADR-0024): без audience — рассылка
- *  всем аутентифицированным сокетам (паттерн корпоративных стикерпаков);
- *  клиенты инвалидируют типы, статусы и маршруты. Явный список, а не префикс
- *  `workflow.`: у ADR-0025 будут некаталожные workflow.* с адресацией. */
-const WORKFLOW_CATALOG = new Set<string>(WORKFLOW_CATALOG_EVENTS);
-
-/**
- * Каталог атрибутов и справочников (#431): определения и варианты списков
- * видят все — широковещательно в presence-комнату, как `workflow.*`.
- * Клиенты инвалидируют реестр атрибутов, блок «Атрибуты» карточек и
- * подписи вариантов во всех полях с этим списком.
- */
-const CUSTOM_FIELD_CATALOG = new Set<string>([
+/** Каталожные события без персональных данных — широковещательно в presence (#428, #431, #556, #1319). */
+const CATALOG_BROADCAST = new Set<string>([
+  ...WORKFLOW_CATALOG_EVENTS,
   ...CUSTOM_FIELD_CATALOG_EVENTS,
   ...DICTIONARY_CATALOG_EVENTS,
+  ...PROJECT_CATALOG_EVENTS,
+  ...VIEWS_BROADCAST_EVENTS,
 ]);
 
-/** Каталог видов папок (#556, О6): справочные данные без персональных
- *  данных и без привязки к проекту — широковещательно в presence, как
- *  каталог атрибутов. События самих узлов проекта (`NODE_CREATED`/`UPDATED`/
- *  `MOVED`/`DELETED`) маршрутизируются адресно через `PROJECT_AUDIENCE_EVENTS` (#1454). */
-const PROJECT_CATALOG = new Set<string>(PROJECT_CATALOG_EVENTS);
-
-/** Отсутствия (#1097): значки «в отпуске / на больничном» видны по всему
- *  порталу — событие уходит всем. Payload — только `{ absenceId, userId }`
- *  (ни причины, ни комментария): подробности клиент перечитывает через API,
- *  где сервер применяет права зрителя. */
+/** Отсутствия (#1097/#1485): broadcast-инвалидация уходит в presence без `actorId`. */
 const ABSENCE_BROADCAST = new Set<string>(ABSENCE_BROADCAST_EVENTS);
 
 /** Адресные события счётчиков отсутствий (#1485): строго в user-комнаты `audience`. */
@@ -85,9 +68,6 @@ const ABSENCE_AUDIENCE = new Set<string>(ABSENCE_AUDIENCE_EVENTS);
 /** Главная (#1201): обновление корпоративной раскладки уходит всем клиентам
  *  в presence-комнату; payload несёт только `{ scope, scopeId, revision }`. */
 const HOME_BROADCAST = new Set<string>(HOME_BROADCAST_EVENTS);
-
-/** Общие фильтры и корпоративные дефолты (#1319): широковещательно в presence-комнату. */
-const VIEWS_BROADCAST = new Set<string>(VIEWS_BROADCAST_EVENTS);
 
 /** Адресные события проекта (#646): только участникам, не в общий presence —
  *  имя/шифр секретного проекта не должны утекать всем. */
@@ -195,15 +175,14 @@ export async function routeEnvelope(
     return;
   }
 
-  // Каталожные события («Процессы» #428, фильтры #1319, отсутствия #1097/#1485):
-  // широковещательно в комнату presence (все аутентифицированные сокеты).
-  if (
-    WORKFLOW_CATALOG.has(envelope.type) ||
-    CUSTOM_FIELD_CATALOG.has(envelope.type) ||
-    PROJECT_CATALOG.has(envelope.type) ||
-    ABSENCE_BROADCAST.has(envelope.type) ||
-    VIEWS_BROADCAST.has(envelope.type)
-  ) {
+  // Отсутствия (#1097/#1485): broadcast-инвалидация уходит в presence без `actorId`.
+  if (ABSENCE_BROADCAST.has(envelope.type)) {
+    const anon: RealtimeEnvelope = { ...envelope };
+    delete (anon as Partial<RealtimeEnvelope>).actorId;
+    io.to(PRESENCE_ROOM).emit(envelope.type, anon);
+    return;
+  }
+  if (CATALOG_BROADCAST.has(envelope.type)) {
     io.to(PRESENCE_ROOM).emit(envelope.type, envelope);
     return;
   }

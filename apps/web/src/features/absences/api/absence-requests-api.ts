@@ -149,6 +149,7 @@ export function useApproveAbsence() {
       await Promise.all([
         queryClient.cancelQueries({ queryKey: absencesKeys.requestsRoot() }),
         queryClient.cancelQueries({ queryKey: absencesKeys.windows() }),
+        queryClient.cancelQueries({ queryKey: absencesKeys.counters() }),
       ]);
       const requestsSnapshot = patchRequestLists(queryClient, (items, params) => {
         if (params?.status === 'planned') return items.filter((item) => item.absence.id !== id);
@@ -199,6 +200,7 @@ export function useRejectAbsence() {
       await Promise.all([
         queryClient.cancelQueries({ queryKey: absencesKeys.requestsRoot() }),
         queryClient.cancelQueries({ queryKey: absencesKeys.windows() }),
+        queryClient.cancelQueries({ queryKey: absencesKeys.counters() }),
       ]);
       const requestsSnapshot = patchRequestLists(queryClient, (items, params) => {
         if (params?.status === 'planned') return items.filter((item) => item.absence.id !== id);
@@ -251,6 +253,10 @@ export function useMarkAbsenceRequestsSeen() {
     mutationFn: (body: MarkAbsenceRequestsSeenBody) =>
       api<void>('/absences/requests/seen', { method: 'POST', body }),
     onMutate: async (body) => {
+      await Promise.all([
+        queryClient.cancelQueries({ queryKey: absencesKeys.counters() }),
+        queryClient.cancelQueries({ queryKey: absencesKeys.requestsRoot() }),
+      ]);
       const idSet = 'ids' in body ? new Set(body.ids) : null;
       const seenItems: AbsenceRequestItem[] = [];
       const requestsSnapshot = patchRequestLists(queryClient, (items, params) => {

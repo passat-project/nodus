@@ -1,5 +1,5 @@
 import { Check, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState, type MutableRefObject } from 'react';
 import { ABSENCE_COMMENT_MAX, ui, type Absence, type VacationAdjust } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
@@ -22,6 +22,8 @@ export interface AbsenceDialogApprovalBarProps {
   today: string;
   /** Закрыть диалог после одобрения или отклонения. */
   onDone: () => void;
+  /** Регистрация обработчика отмены инлайн-отказа/ст. 171 для Radix `onEscapeKeyDown`. */
+  cancelInlineRef?: MutableRefObject<(() => boolean) | null>;
 }
 
 /**
@@ -39,6 +41,7 @@ export function AbsenceDialogApprovalBar({
   checkingOverlap,
   today,
   onDone,
+  cancelInlineRef,
 }: AbsenceDialogApprovalBarProps) {
   const t = ui.absences.requests;
   const approve = useApproveAbsence();
@@ -49,7 +52,25 @@ export function AbsenceDialogApprovalBar({
 
   const busy = approve.isPending || reject.isPending || checkingOverlap;
   const disabled = isDirty || busy;
-  const canSubmitReject = rejectComment.trim().length > 0 && !busy;
+  const canSubmitReject = rejectComment.trim().length > 0 && !disabled;
+
+  useEffect(() => {
+    if (!cancelInlineRef) return;
+    cancelInlineRef.current = () => {
+      if (rejecting) {
+        setRejecting(false);
+        return true;
+      }
+      if (sickStep !== null) {
+        setSickStep(null);
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      cancelInlineRef.current = null;
+    };
+  }, [cancelInlineRef, rejecting, sickStep]);
 
   const sickOptions: { value: VacationAdjust; label: string }[] = overlap
     ? [
@@ -149,7 +170,7 @@ export function AbsenceDialogApprovalBar({
             <Button type="button" variant="ghost" onClick={() => setSickStep(null)}>
               {ui.common.cancel}
             </Button>
-            <Button type="button" disabled={busy} onClick={handleConfirmSickApprove}>
+            <Button type="button" disabled={disabled} onClick={handleConfirmSickApprove}>
               <Check data-icon="inline-start" />
               {sickStep === 'none' ? t.approve : t.approveConfirm}
             </Button>

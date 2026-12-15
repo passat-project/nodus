@@ -1,5 +1,5 @@
 import { Trash2 } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type MutableRefObject } from 'react';
 import {
   absenceDayCount,
   canCreateConfirmedAbsence,
@@ -48,6 +48,7 @@ export function AbsenceFormBody({
   today,
   onClose,
   onAskDelete,
+  cancelInlineApprovalRef,
 }: {
   editing: Absence | null;
   prefill: AbsenceFormPrefill;
@@ -56,6 +57,7 @@ export function AbsenceFormBody({
   today: string;
   onClose: () => void;
   onAskDelete: () => void;
+  cancelInlineApprovalRef?: MutableRefObject<(() => boolean) | null>;
 }) {
   const [form, setForm] = useState<AbsenceFormState>(() => {
     if (editing) return absenceFormFromRecord(editing);
@@ -156,12 +158,14 @@ export function AbsenceFormBody({
     <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col md:max-h-[80vh]">
       {showApprovalBar && editing ? (
         <AbsenceDialogApprovalBar
+          key={editing.id}
           absence={editing}
           isDirty={isDirty}
           overlap={approvalOverlap}
           checkingOverlap={checkingExisting}
           today={today}
           onDone={onClose}
+          cancelInlineRef={cancelInlineApprovalRef}
         />
       ) : null}
       <div

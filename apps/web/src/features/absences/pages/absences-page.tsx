@@ -50,12 +50,19 @@ export function AbsencesPage() {
     [search.scale, search.date, search.plan, today],
   );
   const setView = useCallback(
-    (patch: Partial<AbsenceViewState>) => {
+    (patch: Partial<AbsenceViewState>, opts?: { clearRequests?: boolean }) => {
       const next = { ...view, ...patch };
       void navigate({
         to: '/company',
         replace: true,
-        search: (prev) => absenceViewSearch(prev, next, today),
+        search: (prev) => {
+          const updated = absenceViewSearch(prev, next, today);
+          if (opts?.clearRequests) {
+            delete updated.requests;
+            delete updated.requestId;
+          }
+          return updated;
+        },
       });
     },
     [navigate, today, view],
@@ -81,6 +88,7 @@ export function AbsencesPage() {
     groups: board.groups,
     setView,
     setDialog,
+    isMobile,
   });
 
   const openCreate = useCallback(

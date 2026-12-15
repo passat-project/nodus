@@ -34,6 +34,7 @@ function setup(options: { enabled?: boolean; employeeName?: string } = {}) {
   const notifications = {
     shouldDeliver: vi.fn(async () => true),
     shouldDeliverBatch: vi.fn(async (items: ReadonlyArray<unknown>) => items.map(() => true)),
+    purgeBySource: vi.fn(async () => 0),
   };
   const userProfiles = {
     findRefs: vi.fn(async (ids: string[]) =>
@@ -55,7 +56,7 @@ function setup(options: { enabled?: boolean; employeeName?: string } = {}) {
     userProfiles as never,
     logger as never,
   );
-  return { handler, createFromEvent, eventBus, userProfiles, logger };
+  return { handler, createFromEvent, eventBus, userProfiles, logger, notifications };
 }
 
 describe('AbsenceNotificationsHandler (#1485)', () => {
@@ -260,5 +261,14 @@ describe('AbsenceNotificationsHandler (#1485)', () => {
     await invalid.handler.handle(makeEvent(ABSENCE_EVENTS.REMINDER, { absenceId: 'bad' }, null));
     expect(invalid.createFromEvent).not.toHaveBeenCalled();
     expect(invalid.logger.warn).toHaveBeenCalled();
+  });
+
+  it('DELETED: чистит все уведомления по удалённому отсутствию через purgeBySource (#1485)', async () => {
+    const ctx = setup();
+    await ctx.handler.handle(
+      makeEvent(ABSENCE_EVENTS.DELETED, { absenceId: ABSENCE_ID, userId: EMPLOYEE }, HR_1),
+    );
+    expect(ctx.notifications.purgeBySource).toHaveBeenCalledWith('absence', ABSENCE_ID);
+    expect(ctx.createFromEvent).not.toHaveBeenCalled();
   });
 });

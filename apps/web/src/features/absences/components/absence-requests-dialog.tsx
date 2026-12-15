@@ -203,7 +203,8 @@ export function AbsenceRequestsDialog({
                       onOpenAbsence(absence);
                     }}
                     onGoToTimeline={(reqItem) => {
-                      handleClose();
+                      state.setRejectDraft(null);
+                      state.setSickApproveDraft(null);
                       onGoToTimeline(reqItem);
                     }}
                     onResubmit={(absence) => {

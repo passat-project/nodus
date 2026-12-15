@@ -76,8 +76,6 @@ export interface AbsenceTypeMeta {
   readonly priority: number;
   /** Можно внести без даты окончания (болезнь). */
   readonly openEnded: boolean;
-  /** Бывает «по графику» (план): только трудовой отпуск (ст. 168 ТК РБ). */
-  readonly plannable: boolean;
   /** Сотрудник может поставить себе сам. */
   readonly selfService: boolean;
   /** Причину видят только сам сотрудник и ведущие его отсутствия; остальным — «Другое». */
@@ -88,21 +86,18 @@ const meta = (
   tone: StageColor,
   code: string | null,
   priority: number,
-  flags: Partial<
-    Pick<AbsenceTypeMeta, 'openEnded' | 'plannable' | 'selfService' | 'restricted'>
-  > = {},
+  flags: Partial<Pick<AbsenceTypeMeta, 'openEnded' | 'selfService' | 'restricted'>> = {},
 ): AbsenceTypeMeta => ({
   tone,
   code,
   priority,
   openEnded: flags.openEnded ?? false,
-  plannable: flags.plannable ?? false,
   selfService: flags.selfService ?? true,
   restricted: flags.restricted ?? false,
 });
 
 export const ABSENCE_TYPES: Readonly<Record<AbsenceType, AbsenceTypeMeta>> = {
-  vacation: meta('success', 'О', 70, { plannable: true }),
+  vacation: meta('success', 'О', 70),
   sick: meta('danger', 'Б', 100, { openEnded: true }),
   business_trip: meta('info', 'К', 90),
   unpaid: meta('orange', 'А', 55),

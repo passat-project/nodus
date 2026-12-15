@@ -8,6 +8,8 @@ export const ABSENCE_SEEN_DWELL_MS = 700;
 export const ABSENCE_SEEN_FLUSH_MIN_MS = 250;
 /** Окно склейки нескольких созревших строк в один POST-батч. */
 export const ABSENCE_SEEN_BATCH_MS = 250;
+/** Максимум ID в одном запросе `POST /absences/requests/seen` (контракт `.max(100)`). */
+export const ABSENCE_SEEN_MAX_BATCH = 100;
 
 export interface UseAbsenceRequestsSeenOptions {
   /** Включено только на вкладке «Мои», пока диалог открыт. */
@@ -53,6 +55,8 @@ export function useAbsenceRequestsSeen({
   const sentIdsRef = useRef(new Set<string>());
   /** Буфер созревших ID до батч-отправки. */
   const batchRef = useRef(new Set<string>());
+  /** Стабильные ref-колбэки по `absence.id`, чтобы React не переподписывал строки на каждом рендере. */
+  const refCallbacksRef = useRef(new Map<string, (node: HTMLElement | null) => void>());
   const batchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const observerRef = useRef<IntersectionObserver | null>(null);
 
@@ -64,7 +68,10 @@ export function useAbsenceRequestsSeen({
     if (batchRef.current.size === 0) return;
     const ids = [...batchRef.current];
     batchRef.current.clear();
-    onMarkSeenRef.current(ids);
+    // Режем на чанки ≤ 100 ID согласно контракту `markAbsenceRequestsSeenBodySchema`.
+    for (let i = 0; i < ids.length; i += ABSENCE_SEEN_MAX_BATCH) {
+      onMarkSeenRef.current(ids.slice(i, i + ABSENCE_SEEN_MAX_BATCH));
+    }
   }, []);
 
   const enqueueSeen = useCallback(
@@ -106,44 +113,58 @@ export function useAbsenceRequestsSeen({
     }
   }, [clearDwell, enqueueSeen]);
 
-  /** Регистрация ref-узла строки списка. */
+  /** Сбросить ID из списка отправленных при ошибке сети, чтобы повторный просмотр повторил запрос. */
+  const unmarkFailed = useCallback(
+    (ids: readonly string[]) => {
+      for (const id of ids) sentIdsRef.current.delete(id);
+      scheduleVisible();
+    },
+    [scheduleVisible],
+  );
+
+  /** Регистрация стабильного ref-колбэка строки списка (кэшируется по `id`). */
   const registerRow = useCallback(
-    (id: string) => (node: HTMLElement | null) => {
-      const prev = elementsRef.current.get(id);
-      if (prev && prev !== node) {
-        observerRef.current?.unobserve(prev);
-        visibleIdsRef.current.delete(id);
-        // При размонтировании строки (например, закрытии диалога — React сбрасывает refs
-        // ДО cleanup эффекта) досылаем ID, если строка пробыла на экране ≥ 250 мс.
-        const entry = timersRef.current.get(id);
-        if (entry) {
-          clearTimeout(entry.timer);
-          timersRef.current.delete(id);
-          if (
-            node === null &&
-            Date.now() - entry.startedAt >= ABSENCE_SEEN_FLUSH_MIN_MS &&
-            unreadRef.current.has(id) &&
-            !sentIdsRef.current.has(id)
-          ) {
-            sentIdsRef.current.add(id);
-            batchRef.current.add(id);
+    (id: string) => {
+      const cached = refCallbacksRef.current.get(id);
+      if (cached) return cached;
+      const callback = (node: HTMLElement | null) => {
+        const prev = elementsRef.current.get(id);
+        if (prev && prev !== node) {
+          observerRef.current?.unobserve(prev);
+          visibleIdsRef.current.delete(id);
+          // При размонтировании строки (например, закрытии диалога — React сбрасывает refs
+          // ДО cleanup эффекта) ставим ID в очередь, если строка пробыла на экране ≥ 250 мс.
+          const entry = timersRef.current.get(id);
+          if (entry) {
+            clearTimeout(entry.timer);
+            timersRef.current.delete(id);
+            if (
+              node === null &&
+              Date.now() - entry.startedAt >= ABSENCE_SEEN_FLUSH_MIN_MS &&
+              unreadRef.current.has(id)
+            ) {
+              enqueueSeen(id);
+            }
           }
         }
-      }
-      if (node) {
-        node.dataset.seenRowId = id;
-        elementsRef.current.set(id, node);
-        observerRef.current?.observe(node);
-      } else {
-        elementsRef.current.delete(id);
-      }
+        if (node) {
+          node.dataset.seenRowId = id;
+          elementsRef.current.set(id, node);
+          observerRef.current?.observe(node);
+        } else {
+          elementsRef.current.delete(id);
+        }
+      };
+      refCallbacksRef.current.set(id, callback);
+      return callback;
     },
-    [],
+    [enqueueSeen],
   );
 
   useEffect(() => {
     if (!enabled) {
       sentIdsRef.current.clear();
+      refCallbacksRef.current.clear();
       return;
     }
     if (typeof IntersectionObserver === 'undefined') return;
@@ -178,6 +199,7 @@ export function useAbsenceRequestsSeen({
     const visibleIds = visibleIdsRef.current;
     const sentIds = sentIdsRef.current;
     const batch = batchRef.current;
+    const refCallbacks = refCallbacksRef.current;
 
     return () => {
       unsubscribe();
@@ -197,6 +219,7 @@ export function useAbsenceRequestsSeen({
       }
       timers.clear();
       visibleIds.clear();
+      refCallbacks.clear();
       flushBatch();
     };
   }, [enabled, scrollRoot, clearDwell, flushBatch, scheduleVisible]);
@@ -207,5 +230,5 @@ export function useAbsenceRequestsSeen({
     scheduleVisible();
   }, [enabled, unreadIds, scheduleVisible]);
 
-  return { registerRow };
+  return { registerRow, unmarkFailed };
 }

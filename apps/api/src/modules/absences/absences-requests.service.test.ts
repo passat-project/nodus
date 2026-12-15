@@ -76,9 +76,9 @@ describe('AbsencesRequestsService (#1485)', () => {
     findMineRequests: vi.fn(),
     findDepartmentPeerAbsences: vi.fn(),
     findOwnedByIds: vi.fn(),
-    markEmployeeSeenIfStatusMatches: vi.fn(),
+    markEmployeeSeenBatch: vi.fn(),
   };
-  const absences = { findWindow: vi.fn() };
+  const absences = { findWindow: vi.fn(), lockUser: vi.fn() };
   const queries = { toDtos: vi.fn() };
   const access = { scopeOf: vi.fn() };
   const settingsService = { get: vi.fn() };
@@ -101,8 +101,9 @@ describe('AbsencesRequestsService (#1485)', () => {
     requestsRepo.findMineRequests.mockResolvedValue([]);
     requestsRepo.findDepartmentPeerAbsences.mockResolvedValue([]);
     requestsRepo.findOwnedByIds.mockResolvedValue([]);
-    requestsRepo.markEmployeeSeenIfStatusMatches.mockResolvedValue(1);
+    requestsRepo.markEmployeeSeenBatch.mockResolvedValue(1);
     absences.findWindow.mockResolvedValue([]);
+    absences.lockUser.mockResolvedValue(undefined);
     profiles.findRefs.mockResolvedValue([]);
     profiles.findIdsByDepartments.mockResolvedValue([ANNA]);
     queries.toDtos.mockImplementation(async (rows: AbsenceRecord[]) =>
@@ -248,7 +249,7 @@ describe('AbsencesRequestsService (#1485)', () => {
     expect(urgentOnly.items[0]?.unread).toBe(true);
   });
 
-  it('markSeen: проверяет ожидаемый статус и эмитит COUNTERS_CHANGED с reason=seen', async () => {
+  it('markSeen: берёт lockUser, батчует по (status, tier) и эмитит COUNTERS_CHANGED с reason=seen', async () => {
     requestsRepo.findOwnedByIds.mockResolvedValue([
       baseRecord({
         id: A1,
@@ -261,8 +262,9 @@ describe('AbsencesRequestsService (#1485)', () => {
 
     await service.markSeen({ ids: [A1] }, actor(), NOW);
 
-    expect(requestsRepo.markEmployeeSeenIfStatusMatches).toHaveBeenCalledWith(
-      A1,
+    expect(absences.lockUser).toHaveBeenCalledWith({}, HR);
+    expect(requestsRepo.markEmployeeSeenBatch).toHaveBeenCalledWith(
+      [A1],
       HR,
       'rejected',
       'rejected',
@@ -284,7 +286,7 @@ describe('AbsencesRequestsService (#1485)', () => {
 
     await service.markSeen({ all: true }, actor(), NOW);
 
-    expect(requestsRepo.markEmployeeSeenIfStatusMatches).not.toHaveBeenCalled();
+    expect(requestsRepo.markEmployeeSeenBatch).not.toHaveBeenCalled();
     expect(eventBus.emit).not.toHaveBeenCalled();
   });
 });

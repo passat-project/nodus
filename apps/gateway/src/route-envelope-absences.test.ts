@@ -65,6 +65,7 @@ describe('routeEnvelope — absence.* (#1485)', () => {
     expect(emitted).toHaveLength(2);
     expect(emitted[0]!.room).toBe(PRESENCE_ROOM);
     expect(emitted[0]!.event).toBe(ABSENCE_EVENTS.SETTINGS_UPDATED);
+    expect((emitted[0]!.data as Partial<RealtimeEnvelope>).actorId).toBeUndefined();
     expect(emitted[1]!.room).toEqual([userRoom(userA), userRoom(userB)]);
     expect(emitted[1]!.event).toBe(ABSENCE_EVENTS.COUNTERS_CHANGED);
     const countersPayload = (emitted[1]!.data as RealtimeEnvelope).payload as Record<

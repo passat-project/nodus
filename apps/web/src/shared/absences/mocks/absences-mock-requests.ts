@@ -67,7 +67,7 @@ export function mockAbsenceCounters(scope: AbsenceViewerScope): AbsenceCounters 
 
   for (const record of demoAbsences) {
     if (record.type === 'absenteeism') continue;
-    const classified = classifyAbsenceUrgency(record, mockAbsenceSettings, today, now);
+    const classified = classifyAbsenceUrgency(record, mockAbsenceSettings, today);
 
     if (
       scope.canApprove &&
@@ -80,7 +80,7 @@ export function mockAbsenceCounters(scope: AbsenceViewerScope): AbsenceCounters 
     }
 
     if (record.userId === scope.actorId) {
-      const currentTier = computeEmployeeSeenTier(record, mockAbsenceSettings, today, now);
+      const currentTier = computeEmployeeSeenTier(record, mockAbsenceSettings, today);
       if (currentTier !== null && record.employeeSeenTier !== currentTier) {
         if (currentTier === 'rejected' || currentTier === 'planned_urgent') mine.important += 1;
         else if (currentTier === 'planned_normal') mine.normal += 1;
@@ -182,7 +182,7 @@ export function mockAbsenceRequests(
 
     if (query.status !== 'all' && record.status !== query.status) continue;
 
-    const classified = classifyAbsenceUrgency(record, mockAbsenceSettings, today, now);
+    const classified = classifyAbsenceUrgency(record, mockAbsenceSettings, today);
     const currentTier = computeEmployeeSeenTier(record, mockAbsenceSettings, today, now);
     const unread =
       query.tab === 'mine' && currentTier !== null && record.employeeSeenTier !== currentTier;
@@ -269,7 +269,7 @@ export function mockMarkAbsenceRequestsSeen(
   for (const record of demoAbsences) {
     if (record.userId !== scope.actorId || record.type === 'absenteeism') continue;
     if (idSet && !idSet.has(record.id)) continue;
-    const tier = computeEmployeeSeenTier(record, mockAbsenceSettings, today, now);
+    const tier = computeEmployeeSeenTier(record, mockAbsenceSettings, today);
     if (tier !== null) {
       record.employeeSeenAt = nowIso;
       record.employeeSeenTier = tier;

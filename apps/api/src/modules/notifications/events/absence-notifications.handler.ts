@@ -77,6 +77,7 @@ export class AbsenceNotificationsHandler {
     ABSENCE_EVENTS.APPROVED,
     ABSENCE_EVENTS.REJECTED,
     ABSENCE_EVENTS.REMINDER,
+    ABSENCE_EVENTS.DELETED,
   ] as const;
 
   constructor(
@@ -93,6 +94,13 @@ export class AbsenceNotificationsHandler {
 
   /** Обрабатывает событие отсутствия и сохраняет уведомления получателям в одной транзакции. */
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    if (event.type === ABSENCE_EVENTS.DELETED) {
+      // Чистим все уведомления по удалённому отсутствию, чтобы не оставлять висячие ссылки (#1485).
+      const absenceId =
+        typeof event.payload.absenceId === 'string' ? event.payload.absenceId : null;
+      if (absenceId) await this.notifications.purgeBySource('absence', absenceId);
+      return;
+    }
     if (!(await this.featureFlags.isEnabled('notifications'))) return;
     const prepared = await this.prepareNotices(event);
     if (!prepared || prepared.notices.length === 0) return;

@@ -211,26 +211,46 @@ describe('AbsenceRequestsRepository (#1485)', () => {
     ]);
   });
 
-  it('markEmployeeSeenIfStatusMatches, findPlannedReminderCandidates и claimReminderMark', async () => {
+  it('markEmployeeSeenBatch, findPlannedReminderCandidates, claimReminderMark и fail-closed по absenteeism', async () => {
     const { prisma, findMany, updateMany } = createPrismaMock();
     const repo = new AbsenceRequestsRepository(prisma as never);
     const now = new Date('2026-07-01T06:00:00Z');
 
-    const count = await repo.markEmployeeSeenIfStatusMatches(
-      'abs-1',
-      'u-1',
-      'confirmed',
-      'confirmed',
-      now,
+    // Fail-closed: type=absenteeism никогда не делает запрос в БД и возвращает [].
+    expect(await repo.findInboxRequests({ type: 'absenteeism', take: 20 })).toEqual([]);
+    expect(await repo.findMineRequests({ userId: 'u-1', type: 'absenteeism', take: 20 })).toEqual(
+      [],
     );
+    expect(findMany).not.toHaveBeenCalled();
+
+    const count = await repo.markEmployeeSeenBatch(['abs-1'], 'u-1', 'confirmed', 'confirmed', now);
     expect(count).toBe(1);
+    expect(await repo.markEmployeeSeenBatch([], 'u-1', 'confirmed', 'confirmed', now)).toBe(0);
 
     findMany.mockResolvedValue([makePrismaAbsenceRow()]);
     const candidates = await repo.findPlannedReminderCandidates('2026-08-01', 100, 'abs-0');
     expect(candidates).toHaveLength(1);
 
     updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
-    expect(await repo.claimReminderMark('abs-1', 'normal', now, prisma as never)).toBe(true);
-    expect(await repo.claimReminderMark('abs-1', 'urgent', now, prisma as never)).toBe(false);
+    expect(
+      await repo.claimReminderMark(
+        'abs-1',
+        'normal',
+        '2026-07-01',
+        'vacation',
+        now,
+        prisma as never,
+      ),
+    ).toBe(true);
+    expect(
+      await repo.claimReminderMark(
+        'abs-1',
+        'urgent',
+        '2026-07-01',
+        'vacation',
+        now,
+        prisma as never,
+      ),
+    ).toBe(false);
   });
 });

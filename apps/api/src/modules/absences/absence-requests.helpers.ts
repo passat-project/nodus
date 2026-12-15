@@ -1,14 +1,24 @@
 import {
+  ABSENCE_TYPES,
+  PLANNABLE_ABSENCE_TYPES,
   absenceOverlapDays,
+  addAbsenceWorkdays,
   planVacationAdjust,
   shiftAbsenceDate,
+  type AbsenceRequestsQuery,
   type AbsenceRequestsRange,
   type AbsenceRequestsTab,
+  type AbsenceSeenTier,
+  type AbsenceSettings,
+  type AbsenceStatus,
+  type AbsenceType,
   type AbsenceUrgencyInfo,
   type OverlappingVacationRef,
+  type PlannableAbsenceType,
 } from '@nodus/contracts';
 
-import type { AbsenceRecord } from './absences.repository.js';
+import type { Prisma } from '../../generated/prisma/client.js';
+import { toAbsenceDate, toAbsenceRecord, type AbsenceRecord } from './absences.repository.js';
 
 /** Расширенная запись для очереди заявок с метаданными сотрудника и его отдела (#1485). */
 export interface AbsenceWithEmployeeRecord extends AbsenceRecord {
@@ -78,6 +88,184 @@ export function countDepartmentOverlaps(
     if (startsBeforeEnd && endsAfterStart) users.add(peer.userId);
   }
   return users.size;
+}
+
+/** SQL-фильтр диапазона дат для вкладки «Входящие» (#1485). */
+export type InboxRangeFilter =
+  | {
+      kind: 'urgent';
+      cutoffsByType: readonly { type: PlannableAbsenceType; maxStartDate: string }[];
+    }
+  | { kind: 'window'; today: string; horizon: string };
+
+/** Keyset-курсор для пагинации вкладки «Входящие» по `(startDate ASC, createdAt ASC, id ASC)`. */
+export interface InboxKeysetCursor {
+  startDate: string;
+  createdAt: Date;
+  id: string;
+}
+
+/** Строит SQL-фильтр диапазона для `findInboxRequests` по срочности и горизонту (#1485). */
+export function buildInboxRangeFilter(
+  range: AbsenceRequestsQuery['range'],
+  settings: Pick<AbsenceSettings, 'rules'>,
+  today: string,
+): InboxRangeFilter | undefined {
+  if (range === 'all') return undefined;
+  if (range === 'urgent') {
+    return {
+      kind: 'urgent',
+      cutoffsByType: PLANNABLE_ABSENCE_TYPES.map((type) => ({
+        type,
+        maxStartDate: addAbsenceWorkdays(today, settings.rules[type].urgentWorkdays),
+      })),
+    };
+  }
+  return {
+    kind: 'window',
+    today,
+    horizon: shiftAbsenceDate(today, range === 'week' ? 7 : 30),
+  };
+}
+
+/** Вычисляет уровень прочтения сотрудника по уже рассчитанной срочности без повторного вызова. */
+export function seenTierFromUrgency(
+  row: Pick<AbsenceRecord, 'type' | 'status'>,
+  urgency: AbsenceUrgencyInfo,
+): AbsenceSeenTier | null {
+  if (ABSENCE_TYPES[row.type].restricted) return null;
+  if (row.status === 'rejected') return 'rejected';
+  if (row.status === 'confirmed') return 'confirmed';
+  if (urgency.isUrgent) return 'planned_urgent';
+  if (urgency.inReminderWindow) return 'planned_normal';
+  return null;
+}
+
+/** Строит Prisma-условие `where` для выборки вкладки «Входящие» с range-фильтром и keyset-курсором. */
+export function buildInboxWhere(params: {
+  userIds?: readonly string[];
+  departmentUserIds?: readonly string[];
+  noDepartmentOnly?: boolean;
+  status?: AbsenceStatus;
+  type?: AbsenceType;
+  search?: string;
+  rangeFilter?: InboxRangeFilter;
+  after?: InboxKeysetCursor;
+}): Prisma.AbsenceWhereInput | null {
+  if (params.type === 'absenteeism') return null;
+  let effectiveUserIds: string[] | undefined;
+  if (params.userIds && params.departmentUserIds) {
+    const deptSet = new Set(params.departmentUserIds);
+    effectiveUserIds = params.userIds.filter((id) => deptSet.has(id));
+  } else if (params.userIds) {
+    effectiveUserIds = [...params.userIds];
+  } else if (params.departmentUserIds) {
+    effectiveUserIds = [...params.departmentUserIds];
+  }
+  if (effectiveUserIds && effectiveUserIds.length === 0) return null;
+
+  const searchTrim = params.search?.trim();
+  const userWhere: Prisma.UserWhereInput = {
+    status: 'active',
+    ...(params.noDepartmentOnly ? { departmentId: null } : {}),
+    ...(searchTrim
+      ? {
+          OR: [
+            { displayName: { contains: searchTrim, mode: 'insensitive' } },
+            { lastName: { contains: searchTrim, mode: 'insensitive' } },
+            { firstName: { contains: searchTrim, mode: 'insensitive' } },
+          ],
+        }
+      : {}),
+  };
+
+  const andConditions: Prisma.AbsenceWhereInput[] = [];
+  if (params.rangeFilter?.kind === 'urgent') {
+    andConditions.push({
+      status: 'planned',
+      OR: params.rangeFilter.cutoffsByType.map((c) => ({
+        type: c.type,
+        startDate: { lte: toAbsenceDate(c.maxStartDate) },
+      })),
+    });
+  } else if (params.rangeFilter?.kind === 'window') {
+    const todayDate = toAbsenceDate(params.rangeFilter.today);
+    const horizonDate = toAbsenceDate(params.rangeFilter.horizon);
+    andConditions.push({
+      OR: [
+        { status: 'planned', startDate: { lte: horizonDate } },
+        { status: { not: 'planned' }, startDate: { gte: todayDate, lte: horizonDate } },
+      ],
+    });
+  }
+  if (params.after) {
+    const afterStart = toAbsenceDate(params.after.startDate);
+    andConditions.push({
+      OR: [
+        { startDate: { gt: afterStart } },
+        { startDate: afterStart, createdAt: { gt: params.after.createdAt } },
+        { startDate: afterStart, createdAt: params.after.createdAt, id: { gt: params.after.id } },
+      ],
+    });
+  }
+
+  return {
+    type: params.type ? params.type : { not: 'absenteeism' },
+    ...(params.status ? { status: params.status } : {}),
+    ...(effectiveUserIds ? { userId: { in: effectiveUserIds } } : {}),
+    user: userWhere,
+    ...(andConditions.length > 0 ? { AND: andConditions } : {}),
+  };
+}
+
+/** Преобразует Prisma-строку отсутствия с пользователем в `AbsenceWithEmployeeRecord`. */
+export function mapAbsenceWithEmployee(
+  row: Parameters<typeof toAbsenceRecord>[0] & {
+    user: {
+      id: string;
+      displayName: string;
+      avatarUrl: string | null;
+      departmentId: string | null;
+      department: { name: string } | null;
+    };
+  },
+): AbsenceWithEmployeeRecord {
+  return {
+    ...toAbsenceRecord(row),
+    employee: {
+      id: row.user.id,
+      displayName: row.user.displayName,
+      avatarUrl: row.user.avatarUrl,
+      departmentId: row.user.departmentId,
+      departmentName: row.user.department?.name ?? null,
+    },
+  };
+}
+
+/** Группирует непрочитанные строки сотрудника по парам `(status, tier)` (≤ 4 батч-групп). */
+export function groupSeenBuckets(
+  rows: readonly Pick<AbsenceRecord, 'id' | 'type' | 'status' | 'startDate' | 'employeeSeenTier'>[],
+  settings: Pick<AbsenceSettings, 'rules'>,
+  today: string,
+  computeTier: (
+    row: Pick<AbsenceRecord, 'type' | 'status' | 'startDate'>,
+    settings: Pick<AbsenceSettings, 'rules'>,
+    today: string,
+  ) => AbsenceSeenTier | null,
+): { status: AbsenceStatus; tier: AbsenceSeenTier; ids: string[] }[] {
+  const buckets = new Map<
+    string,
+    { status: AbsenceStatus; tier: AbsenceSeenTier; ids: string[] }
+  >();
+  for (const row of rows) {
+    const tier = computeTier(row, settings, today);
+    if (tier === null || row.employeeSeenTier === tier) continue;
+    const key = `${row.status}:${tier}`;
+    const group = buckets.get(key);
+    if (group) group.ids.push(row.id);
+    else buckets.set(key, { status: row.status, tier, ids: [row.id] });
+  }
+  return [...buckets.values()];
 }
 
 /** Находит оформленные трудовые отпуска, пересекающиеся с `planned`-больничным (ст. 171 ТК РБ). */

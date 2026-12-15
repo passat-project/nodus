@@ -8,10 +8,15 @@ import {
   type AbsenceType,
 } from '@nodus/contracts';
 
-import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
-import type { AbsenceWithEmployeeRecord } from './absence-requests.helpers.js';
+import {
+  buildInboxWhere,
+  mapAbsenceWithEmployee,
+  type AbsenceWithEmployeeRecord,
+  type InboxKeysetCursor,
+  type InboxRangeFilter,
+} from './absence-requests.helpers.js';
 import {
   absenceSelect,
   toAbsenceDate,
@@ -20,7 +25,24 @@ import {
   type AbsenceRecord,
 } from './absences.repository.js';
 
-export type { AbsenceWithEmployeeRecord };
+export type { AbsenceWithEmployeeRecord, InboxKeysetCursor, InboxRangeFilter };
+
+/** Защитный предел выборки коллег отдела для расчёта пересечений на странице. */
+const DEPARTMENT_PEERS_MAX = 2000;
+
+/** Общий `select` для заявок с метаданными сотрудника и подразделения. */
+const absenceWithEmployeeSelect = {
+  ...absenceSelect,
+  user: {
+    select: {
+      id: true,
+      displayName: true,
+      avatarUrl: true,
+      departmentId: true,
+      department: { select: { name: true } },
+    },
+  },
+} as const;
 
 /**
  * Специализированный репозиторий очередей, счётчиков, прочтения и напоминаний
@@ -99,7 +121,7 @@ export class AbsenceRequestsRepository {
     });
   }
 
-  /** Выборка заявок для вкладки «Входящие» (`startDate ASC, createdAt ASC, id ASC`). */
+  /** Выборка заявок для вкладки «Входящие» с SQL-фильтром `range` и keyset-пагинацией. */
   async findInboxRequests(
     params: {
       userIds?: readonly string[];
@@ -108,67 +130,21 @@ export class AbsenceRequestsRepository {
       status?: AbsenceStatus;
       type?: AbsenceType;
       search?: string;
+      rangeFilter?: InboxRangeFilter;
+      after?: InboxKeysetCursor;
       take: number;
     },
     tx?: TransactionClient,
   ): Promise<AbsenceWithEmployeeRecord[]> {
-    const searchTrim = params.search?.trim();
-    const userWhere: Prisma.UserWhereInput = {
-      status: 'active',
-      ...(params.noDepartmentOnly ? { departmentId: null } : {}),
-      ...(searchTrim
-        ? {
-            OR: [
-              { displayName: { contains: searchTrim, mode: 'insensitive' } },
-              { lastName: { contains: searchTrim, mode: 'insensitive' } },
-              { firstName: { contains: searchTrim, mode: 'insensitive' } },
-            ],
-          }
-        : {}),
-    };
-    let effectiveUserIds: string[] | undefined;
-    if (params.userIds && params.departmentUserIds) {
-      const deptSet = new Set(params.departmentUserIds);
-      effectiveUserIds = params.userIds.filter((id) => deptSet.has(id));
-    } else if (params.userIds) {
-      effectiveUserIds = [...params.userIds];
-    } else if (params.departmentUserIds) {
-      effectiveUserIds = [...params.departmentUserIds];
-    }
-    if (effectiveUserIds && effectiveUserIds.length === 0) return [];
-
+    const where = buildInboxWhere(params);
+    if (!where) return [];
     const rows = await (tx ?? this.prisma).absence.findMany({
-      where: {
-        type: params.type ? params.type : { not: 'absenteeism' },
-        ...(params.status ? { status: params.status } : {}),
-        ...(effectiveUserIds ? { userId: { in: effectiveUserIds } } : {}),
-        user: userWhere,
-      },
+      where,
       orderBy: [{ startDate: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
       take: params.take,
-      select: {
-        ...absenceSelect,
-        user: {
-          select: {
-            id: true,
-            displayName: true,
-            avatarUrl: true,
-            departmentId: true,
-            department: { select: { name: true } },
-          },
-        },
-      },
+      select: absenceWithEmployeeSelect,
     });
-    return rows.map((row) => ({
-      ...toAbsenceRecord(row),
-      employee: {
-        id: row.user.id,
-        displayName: row.user.displayName,
-        avatarUrl: row.user.avatarUrl,
-        departmentId: row.user.departmentId,
-        departmentName: row.user.department?.name ?? null,
-      },
-    }));
+    return rows.map(mapAbsenceWithEmployee);
   }
 
   /** Собственные заявки сотрудника (верхний срез ≤ 500 для стабильной сортировки unread-first). */
@@ -181,6 +157,8 @@ export class AbsenceRequestsRepository {
     },
     tx?: TransactionClient,
   ): Promise<AbsenceWithEmployeeRecord[]> {
+    // «Прогул» исключён из «Моих заявок» даже при прямом передаче фильтра (fail-closed).
+    if (params.type === 'absenteeism') return [];
     const rows = await (tx ?? this.prisma).absence.findMany({
       where: {
         userId: params.userId,
@@ -189,29 +167,9 @@ export class AbsenceRequestsRepository {
       },
       orderBy: [{ updatedAt: 'desc' }, { startDate: 'asc' }, { id: 'asc' }],
       take: params.take,
-      select: {
-        ...absenceSelect,
-        user: {
-          select: {
-            id: true,
-            displayName: true,
-            avatarUrl: true,
-            departmentId: true,
-            department: { select: { name: true } },
-          },
-        },
-      },
+      select: absenceWithEmployeeSelect,
     });
-    return rows.map((row) => ({
-      ...toAbsenceRecord(row),
-      employee: {
-        id: row.user.id,
-        displayName: row.user.displayName,
-        avatarUrl: row.user.avatarUrl,
-        departmentId: row.user.departmentId,
-        departmentName: row.user.department?.name ?? null,
-      },
-    }));
+    return rows.map(mapAbsenceWithEmployee);
   }
 
   /** Батч-выборка активных (не `rejected`) отсутствий коллег по отделам для `departmentOverlapCount`. */
@@ -231,6 +189,8 @@ export class AbsenceRequestsRepository {
         OR: [{ endDate: null }, { endDate: { gte: toAbsenceDate(minFrom) } }],
         user: { status: 'active', departmentId: { in: [...departmentIds] } },
       },
+      orderBy: [{ startDate: 'asc' }, { id: 'asc' }],
+      take: DEPARTMENT_PEERS_MAX,
       select: {
         userId: true,
         startDate: true,
@@ -262,17 +222,23 @@ export class AbsenceRequestsRepository {
     return rows.map(toAbsenceRecord);
   }
 
-  /** Атомарная отметка просмотра с проверкой `status`, чтобы не затереть параллельное решение. */
-  async markEmployeeSeenIfStatusMatches(
-    id: string,
+  /** Батчевая атомарная отметка просмотра с проверкой `status` и отличия `employeeSeenTier`. */
+  async markEmployeeSeenBatch(
+    ids: readonly string[],
     userId: string,
     expectedStatus: AbsenceStatus,
     tier: AbsenceSeenTier,
     seenAt: Date,
     tx?: TransactionClient,
   ): Promise<number> {
+    if (ids.length === 0) return 0;
     const result = await (tx ?? this.prisma).absence.updateMany({
-      where: { id, userId, status: expectedStatus },
+      where: {
+        id: { in: [...ids] },
+        userId,
+        status: expectedStatus,
+        OR: [{ employeeSeenTier: null }, { employeeSeenTier: { not: tier } }],
+      },
       data: { employeeSeenAt: seenAt, employeeSeenTier: tier },
     });
     return result.count;
@@ -301,10 +267,12 @@ export class AbsenceRequestsRepository {
     return rows.map(toAbsenceRecord);
   }
 
-  /** Атомарная фиксация метки напоминания (идемпотентность при гонке воркеров). */
+  /** Атомарная фиксация метки напоминания с проверкой `startDate` и `type` (защита от переноса даты). */
   async claimReminderMark(
     id: string,
     urgency: 'normal' | 'urgent',
+    expectedStartDate: string,
+    expectedType: AbsenceType,
     now: Date,
     tx: TransactionClient,
   ): Promise<boolean> {
@@ -313,6 +281,8 @@ export class AbsenceRequestsRepository {
       where: {
         id,
         status: 'planned',
+        startDate: toAbsenceDate(expectedStartDate),
+        type: expectedType,
         ...(isUrgent ? { dueReminderSentAt: null } : { reminderSentAt: null }),
       },
       data: isUrgent ? { dueReminderSentAt: now, reminderSentAt: now } : { reminderSentAt: now },

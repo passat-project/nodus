@@ -29,10 +29,13 @@ import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/us
 import { companyDate } from '../../core/time/company-time.js';
 import { AbsenceAccessService } from './absence-access.service.js';
 import {
+  buildInboxRangeFilter,
   compareMineRequestRows,
   countDepartmentOverlaps,
   findOverlappingVacations,
+  groupSeenBuckets,
   matchesRequestRange,
+  seenTierFromUrgency,
   type PreparedRequestRow,
 } from './absence-requests.helpers.js';
 import {
@@ -44,7 +47,12 @@ import { AbsencesSettingsService } from './absences-settings.service.js';
 import { AbsencesRepository, type AbsenceRecord } from './absences.repository.js';
 
 const REQUESTS_LIST_SLICE = 500;
-const cursorSchema = z.object({ offset: z.number().int().min(0) });
+const mineCursorSchema = z.object({ offset: z.number().int().min(0) });
+const inboxCursorSchema = z.object({
+  startDate: z.iso.date(),
+  createdAt: z.iso.datetime(),
+  id: z.uuid(),
+});
 
 /**
  * Очередь заявок на отсутствия, 4-уровневые счётчики и отметка прочтения (#1485):
@@ -82,7 +90,7 @@ export class AbsencesRequestsService {
         maxStartDate,
       });
       for (const row of rows) {
-        const urgency = classifyAbsenceUrgency(row, settings, today, now);
+        const urgency = classifyAbsenceUrgency(row, settings, today);
         if (urgency.isUrgent) inbox.important += 1;
         else if (urgency.inReminderWindow) inbox.normal += 1;
       }
@@ -90,7 +98,7 @@ export class AbsencesRequestsService {
 
     const mineRows = await this.requestsRepo.findMineForCounters(actor.id, maxStartDate);
     for (const row of mineRows) {
-      const tier = computeEmployeeSeenTier(row, settings, today, now);
+      const tier = computeEmployeeSeenTier(row, settings, today);
       if (tier === null || row.employeeSeenTier === tier) continue;
       if (tier === 'rejected' || tier === 'planned_urgent') mine.important += 1;
       else if (tier === 'planned_normal') mine.normal += 1;
@@ -117,15 +125,13 @@ export class AbsencesRequestsService {
     const settings = await this.settingsService.get();
     const today = companyDate(now);
     const limit = query.limit ?? PAGINATION_DEFAULT_LIMIT;
-    const offset = query.cursor ? decodeCursor(query.cursor, cursorSchema).offset : 0;
     const status = query.status === 'all' ? undefined : query.status;
-    let prepared: PreparedRequestRow[];
 
     if (query.tab === 'inbox') {
       if (!scope.all && scope.subordinateIds.size === 0) return { items: [], nextCursor: null };
+      const afterRaw = query.cursor ? decodeCursor(query.cursor, inboxCursorSchema) : undefined;
       const departmentUserIds = await this.resolveDepartmentUserIds(query.departmentId);
-      if (departmentUserIds !== undefined && departmentUserIds.length === 0)
-        return { items: [], nextCursor: null };
+      if (departmentUserIds?.length === 0) return { items: [], nextCursor: null };
       const rows = await this.requestsRepo.findInboxRequests({
         userIds: scope.all ? undefined : [...scope.subordinateIds],
         departmentUserIds,
@@ -133,64 +139,77 @@ export class AbsencesRequestsService {
         status,
         type: query.type,
         search: query.search,
-        take: REQUESTS_LIST_SLICE,
+        rangeFilter: buildInboxRangeFilter(query.range, settings, today),
+        after: afterRaw ? { ...afterRaw, createdAt: new Date(afterRaw.createdAt) } : undefined,
+        take: limit + 1,
       });
-      prepared = rows
-        .map((row) => ({
-          row,
-          urgency: classifyAbsenceUrgency(row, settings, today, now),
-          unread: false,
-        }))
-        .filter((x) => matchesRequestRange(x.row, query.range, x.urgency, false, today, 'inbox'));
-    } else {
-      const rows = await this.requestsRepo.findMineRequests({
-        userId: actor.id,
-        status,
-        type: query.type,
-        take: REQUESTS_LIST_SLICE,
-      });
-      prepared = rows
-        .map((row) => {
-          const urgency = classifyAbsenceUrgency(row, settings, today, now);
-          const tier = computeEmployeeSeenTier(row, settings, today, now);
-          return { row, urgency, unread: tier !== null && row.employeeSeenTier !== tier };
-        })
-        .filter((x) => matchesRequestRange(x.row, query.range, x.urgency, x.unread, today, 'mine'))
-        .sort(compareMineRequestRows);
+      const hasMore = rows.length > limit;
+      const slice = hasMore ? rows.slice(0, limit) : rows;
+      const last = slice.at(-1);
+      const nextCursor =
+        hasMore && last
+          ? encodeCursor({
+              startDate: last.startDate,
+              createdAt: last.createdAt.toISOString(),
+              id: last.id,
+            })
+          : null;
+      if (slice.length === 0) return { items: [], nextCursor };
+      const page: PreparedRequestRow[] = slice.map((row) => ({
+        row,
+        urgency: classifyAbsenceUrgency(row, settings, today),
+        unread: false,
+      }));
+      return { items: await this.enrichPage(page, 'inbox', scope, today), nextCursor };
     }
+
+    const offset = query.cursor ? decodeCursor(query.cursor, mineCursorSchema).offset : 0;
+    const rows = await this.requestsRepo.findMineRequests({
+      userId: actor.id,
+      status,
+      type: query.type,
+      take: REQUESTS_LIST_SLICE,
+    });
+    const prepared: PreparedRequestRow[] = rows
+      .map((row) => {
+        const urgency = classifyAbsenceUrgency(row, settings, today);
+        const tier = seenTierFromUrgency(row, urgency);
+        return { row, urgency, unread: tier !== null && row.employeeSeenTier !== tier };
+      })
+      .filter((x) => matchesRequestRange(x.row, query.range, x.urgency, x.unread, today, 'mine'))
+      .sort(compareMineRequestRows);
 
     const page = prepared.slice(offset, offset + limit);
     const nextCursor =
       prepared.length > offset + limit ? encodeCursor({ offset: offset + limit }) : null;
     if (page.length === 0) return { items: [], nextCursor };
-    return { items: await this.enrichPage(page, query.tab, scope, today), nextCursor };
+    return { items: await this.enrichPage(page, 'mine', scope, today), nextCursor };
   }
 
-  /** Атомарная отметка просмотра заявок сотрудником с публикацией `counters_changed`. */
+  /** Атомарная батч-отметка просмотра под блокировкой сотрудника (≤ 4 UPDATE, защита от TOCTOU). */
   async markSeen(
     dto: MarkAbsenceRequestsSeenBody,
     actor: AuthUser,
     now: Date = new Date(),
   ): Promise<void> {
-    const settings = await this.settingsService.get();
     const today = companyDate(now);
-    const maxStartDate = shiftAbsenceDate(today, maxAbsenceReminderHorizonDays(settings));
-    const rows =
-      'all' in dto
-        ? await this.requestsRepo.findMineForCounters(actor.id, maxStartDate)
-        : await this.requestsRepo.findOwnedByIds(actor.id, dto.ids);
-    if (rows.length === 0) return;
-
     await this.txRunner.run(async (tx) => {
+      await this.absences.lockUser(tx, actor.id);
+      const settings = await this.settingsService.get(tx);
+      const maxStartDate = shiftAbsenceDate(today, maxAbsenceReminderHorizonDays(settings));
+      const rows =
+        'all' in dto
+          ? await this.requestsRepo.findMineForCounters(actor.id, maxStartDate, tx)
+          : await this.requestsRepo.findOwnedByIds(actor.id, dto.ids, tx);
+      if (rows.length === 0) return;
+
       let updatedCount = 0;
-      for (const row of rows) {
-        const tier = computeEmployeeSeenTier(row, settings, today, now);
-        if (tier === null || row.employeeSeenTier === tier) continue;
-        updatedCount += await this.requestsRepo.markEmployeeSeenIfStatusMatches(
-          row.id,
+      for (const bucket of groupSeenBuckets(rows, settings, today, computeEmployeeSeenTier)) {
+        updatedCount += await this.requestsRepo.markEmployeeSeenBatch(
+          bucket.ids,
           actor.id,
-          row.status,
-          tier,
+          bucket.status,
+          bucket.tier,
           now,
           tx,
         );
@@ -230,7 +249,7 @@ export class AbsencesRequestsService {
       this.profiles.findRefs(employeeIds),
     ]);
     const refMap = new Map<string, UserRef>(refs.map((r) => [r.id, r]));
-    const peers = tab === 'inbox' ? await this.loadDepartmentPeers(records) : [];
+    const peers = tab === 'inbox' ? await this.loadDepartmentPeers(records, today) : [];
     const vacations = tab === 'inbox' ? await this.loadConfirmedVacations(records, today) : [];
 
     return page.map(({ row, urgency, unread }, idx) => ({
@@ -254,7 +273,7 @@ export class AbsencesRequestsService {
     }));
   }
 
-  private async loadDepartmentPeers(records: readonly AbsenceWithEmployeeRecord[]) {
+  private async loadDepartmentPeers(records: readonly AbsenceWithEmployeeRecord[], today: string) {
     const planned = records.filter(
       (r) => r.status === 'planned' && r.employee.departmentId !== null,
     );
@@ -264,8 +283,12 @@ export class AbsencesRequestsService {
       (min, r) => (r.startDate < min ? r.startDate : min),
       planned[0]!.startDate,
     );
+    const maxStart = planned.reduce(
+      (max, r) => (r.startDate > max ? r.startDate : max),
+      planned[0]!.startDate,
+    );
     const maxTo = planned.some((r) => r.endDate === null)
-      ? null
+      ? shiftAbsenceDate(maxStart > today ? maxStart : today, ABSENCE_MAX_DAYS)
       : planned.reduce((max, r) => (r.endDate! > max ? r.endDate! : max), planned[0]!.endDate!);
     return this.requestsRepo.findDepartmentPeerAbsences(deptIds, minFrom, maxTo);
   }

@@ -51,6 +51,8 @@ export class AbsencesSettingsService {
     }
 
     return this.txRunner.run(async (tx) => {
+      // Сериализуем RMW-обновление JSONB-строки настроек, чтобы параллельные PATCH не теряли правки.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('nodus:absences:settings'))`;
       const current = await this.get(tx);
       const rules = { ...current.rules };
       if (dto.rules) {

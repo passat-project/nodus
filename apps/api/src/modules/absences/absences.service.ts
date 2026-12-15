@@ -92,6 +92,10 @@ export class AbsencesService {
     });
     const substituteId = dto.substituteId ?? null;
     await assertActiveAbsenceEmployees(this.profiles, dto.userId, substituteId, true);
+    // Получателей кадровых уведомлений вычисляем ДО открытия интерактивной транзакции,
+    // чтобы `org.subordinateIds` не выполнял чтение мимо `tx` (защита от pool-starvation).
+    const approverRecipients =
+      status === 'planned' ? await this.access.resolveApproverRecipients(dto.userId, actor.id) : [];
     try {
       return await this.txRunner.run(async (tx) => {
         await this.absences.lockUser(tx, dto.userId);
@@ -145,11 +149,12 @@ export class AbsencesService {
             : [];
         if (status === 'planned' && urgency && (urgency.isUrgent || urgency.inReminderWindow)) {
           await emitAbsenceRequestedIfRecipients(
-            { access: this.access, eventBus: this.eventBus },
+            this.eventBus,
             tx,
             created,
             actor.id,
             urgency.isUrgent,
+            approverRecipients,
           );
         }
         const [absence, ...adjusted] = await this.queries.toDtos([created, ...shifted], scope, tx);
@@ -187,6 +192,10 @@ export class AbsencesService {
         false,
       );
     }
+    const approverRecipients =
+      before.status === 'planned' || prePatch.status === 'planned'
+        ? await this.access.resolveApproverRecipients(before.userId, actor.id)
+        : [];
     try {
       return await this.txRunner.run(async (tx) => {
         await this.absences.lockUser(tx, before.userId);
@@ -207,6 +216,7 @@ export class AbsencesService {
             fresh.userId,
             patch.substituteId,
             false,
+            tx,
           );
         }
         if (next.endDate === null) await this.assertNoOpenEnded(fresh.userId, id, tx);
@@ -234,11 +244,12 @@ export class AbsencesService {
         );
         await this.emit(tx, ABSENCE_EVENTS.UPDATED, updated, actor.id);
         await emitAbsenceUpdateEffects(
-          { access: this.access, eventBus: this.eventBus },
+          { eventBus: this.eventBus },
           tx,
           updated,
           actor.id,
           effects,
+          approverRecipients,
         );
         return this.dtoOf(updated, scope, tx);
       });
@@ -286,30 +297,22 @@ export class AbsencesService {
     }
   }
 
-  private async readSettings(tx?: TransactionClient): Promise<Pick<AbsenceSettings, 'rules'>> {
-    return this.settingsService ? this.settingsService.get(tx) : DEFAULT_ABSENCE_SETTINGS;
+  private readSettings(tx?: TransactionClient): Promise<Pick<AbsenceSettings, 'rules'>> {
+    return this.settingsService
+      ? this.settingsService.get(tx)
+      : Promise.resolve(DEFAULT_ABSENCE_SETTINGS);
   }
 
-  private emit(
-    tx: TransactionClient,
-    type: AbsenceEventType,
-    record: AbsenceRecord,
-    actorId: string,
-  ): Promise<unknown> {
+  private emit(tx: TransactionClient, type: AbsenceEventType, rec: AbsenceRecord, actorId: string) {
     return this.eventBus.emit(
       tx,
       type,
-      { absenceId: record.id, userId: record.userId },
-      { actorId, aggregateType: 'absence', aggregateId: record.id },
+      { absenceId: rec.id, userId: rec.userId },
+      { actorId, aggregateType: 'absence', aggregateId: rec.id },
     );
   }
 
-  private async dtoOf(
-    record: AbsenceRecord,
-    scope: AbsenceScope,
-    tx?: TransactionClient,
-  ): Promise<Absence> {
-    const [dto] = await this.queries.toDtos([record], scope, tx);
-    return dto!;
+  private async dtoOf(record: AbsenceRecord, scope: AbsenceScope, tx?: TransactionClient) {
+    return (await this.queries.toDtos([record], scope, tx))[0]!;
   }
 }

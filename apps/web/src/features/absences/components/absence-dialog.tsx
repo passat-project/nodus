@@ -1,5 +1,5 @@
 import { RotateCcw } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ui, type Absence, type AbsenceViewerScope, type UserListItem } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -52,6 +52,7 @@ export function AbsenceDialog({
   onResubmit?: (absence: Absence) => void;
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const cancelInlineApprovalRef = useRef<(() => boolean) | null>(null);
   const deleteAbsence = useDeleteAbsence();
   const absence = mode.kind === 'edit' ? mode.absence : null;
   const readOnly = absence !== null && !absence.canEdit;
@@ -71,6 +72,11 @@ export function AbsenceDialog({
         showCloseButton={false}
         {...(guarded ? { 'aria-describedby': undefined } : {})}
         onInteractOutside={guarded ? (event) => event.preventDefault() : undefined}
+        onEscapeKeyDown={(event) => {
+          if (cancelInlineApprovalRef.current?.()) {
+            event.preventDefault();
+          }
+        }}
       >
         {absence && confirmDelete ? (
           <>
@@ -184,6 +190,7 @@ export function AbsenceDialog({
               </DialogTitle>
             </DialogHeader>
             <AbsenceFormBody
+              key={absence?.id ?? 'create'}
               editing={absence}
               prefill={mode.kind === 'create' ? mode.prefill : {}}
               users={users}
@@ -191,6 +198,7 @@ export function AbsenceDialog({
               today={today}
               onClose={onClose}
               onAskDelete={() => setConfirmDelete(true)}
+              cancelInlineApprovalRef={cancelInlineApprovalRef}
             />
           </>
         )}

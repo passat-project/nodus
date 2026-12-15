@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ABSENCE_REMINDER_DAYS_MAX,
   ABSENCE_URGENT_WORKDAYS_MAX,
@@ -69,9 +69,16 @@ export function AbsenceSettingsDialog({ open, onClose }: { open: boolean; onClos
   const [draft, setDraft] = useState<DraftRules>(() =>
     rulesToDraft(DEFAULT_ABSENCE_SETTINGS.rules),
   );
+  // Инициализируем черновик один раз за открытие диалога, чтобы фоновый refetch / WS не сбрасывал ввод.
+  const initializedRef = useRef(false);
 
   useEffect(() => {
-    if (!open || !settingsQuery.data) return;
+    if (!open) {
+      initializedRef.current = false;
+      return;
+    }
+    if (!settingsQuery.data || initializedRef.current) return;
+    initializedRef.current = true;
     setNotifyEmployee(settingsQuery.data.notifyEmployee);
     setDraft(rulesToDraft(settingsQuery.data.rules));
   }, [open, settingsQuery.data]);

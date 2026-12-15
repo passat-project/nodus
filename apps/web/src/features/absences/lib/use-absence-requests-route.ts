@@ -26,12 +26,14 @@ export function useAbsenceRequestsRoute({
   groups,
   setView,
   setDialog,
+  isMobile = false,
 }: {
   search: Record<string, unknown>;
   toolbar: FilterWorkspaceState;
   groups: readonly TimelineGroup[];
-  setView: (patch: Partial<AbsenceViewState>) => void;
+  setView: (patch: Partial<AbsenceViewState>, opts?: { clearRequests?: boolean }) => void;
   setDialog: (mode: AbsenceDialogMode | null) => void;
+  isMobile?: boolean;
 }) {
   const navigate = useNavigate();
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -71,25 +73,34 @@ export function useAbsenceRequestsRoute({
   }, [navigate, urlRequests, urlRequestId]);
 
   // Скроллим график к сотруднику после нажатия «На график» в окне «Заявки».
+  // Если строка отсутствует после обновления `groups` (активен фильтр поиска), сбрасываем цель,
+  // чтобы прокрутка не сработала неожиданно позже.
   useEffect(() => {
     if (!scrollToUserId) return;
     const row = document.querySelector<HTMLElement>(`[data-absence-row="${scrollToUserId}"]`);
     if (row) {
       row.scrollIntoView({ block: 'center', behavior: 'smooth' });
       setScrollToUserId(null);
+    } else if (groups.length > 0) {
+      setScrollToUserId(null);
     }
   }, [scrollToUserId, groups]);
 
   const handleGoToTimeline = useCallback(
     (item: AbsenceRequestItem) => {
+      setRequestsDialog({ open: false });
       const currentDept = toolbar.filters.department;
       if (typeof currentDept === 'string' && currentDept !== item.departmentId) {
         toolbar.setFilter('department', item.departmentId ?? undefined);
       }
-      setView({ anchor: item.absence.startDate, plan: false, scale: 'month' });
-      setScrollToUserId(item.absence.userId);
+      // Единый атомарный navigate: одновременно очищает requests/requestId и переводит график на дату.
+      setView(
+        { anchor: item.absence.startDate, plan: false, scale: 'month' },
+        { clearRequests: true },
+      );
+      if (!isMobile) setScrollToUserId(item.absence.userId);
     },
-    [toolbar, setView],
+    [toolbar, setView, isMobile],
   );
 
   const handleResubmit = useCallback(

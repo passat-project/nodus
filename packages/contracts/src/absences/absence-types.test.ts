@@ -32,11 +32,9 @@ describe('каталог причин отсутствия (#1097)', () => {
     expect(new Set(priorities).size).toBe(priorities.length);
   });
 
-  it('без даты окончания — только больничный; по графику — только трудовой отпуск', () => {
+  it('без даты окончания — только больничный', () => {
     const openEnded = absenceTypeSchema.options.filter((type) => ABSENCE_TYPES[type].openEnded);
-    const plannable = absenceTypeSchema.options.filter((type) => ABSENCE_TYPES[type].plannable);
     expect(openEnded).toEqual(['sick']);
-    expect(plannable).toEqual(['vacation']);
   });
 
   it('прогул: себе не ставится и постороннему читается как «Другое»', () => {

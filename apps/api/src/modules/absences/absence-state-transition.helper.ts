@@ -14,7 +14,7 @@ import { DomainException } from '../../core/errors/domain-exception.js';
 import type { EventBus } from '../../core/events/event-bus.js';
 import type { UserProfileReader } from '../../core/ports/user-profile.port.js';
 import { companyDate } from '../../core/time/company-time.js';
-import type { AbsenceAccessService, AbsenceScope } from './absence-access.service.js';
+import type { AbsenceScope } from './absence-access.service.js';
 import {
   assertPeriodAndTime,
   employeeInvalid,
@@ -44,11 +44,12 @@ export function validateAbsencePatch(
 
 /** Эмитит производные кадровые события (`approved` / `requested*`) после `update`. */
 export async function emitAbsenceUpdateEffects(
-  deps: { access: AbsenceAccessService; eventBus: EventBus },
+  deps: { eventBus: EventBus },
   tx: TransactionClient,
   updated: AbsenceRecord,
   actorId: string,
   effects: { emitApproved: boolean; requestedUrgent: boolean | null },
+  approverRecipients: readonly string[],
 ): Promise<void> {
   if (effects.emitApproved) {
     await deps.eventBus.emit(
@@ -65,7 +66,14 @@ export async function emitAbsenceUpdateEffects(
     );
   }
   if (effects.requestedUrgent !== null) {
-    await emitAbsenceRequestedIfRecipients(deps, tx, updated, actorId, effects.requestedUrgent);
+    await emitAbsenceRequestedIfRecipients(
+      deps.eventBus,
+      tx,
+      updated,
+      actorId,
+      effects.requestedUrgent,
+      approverRecipients,
+    );
   }
 }
 
@@ -75,11 +83,12 @@ export async function assertActiveAbsenceEmployees(
   userId: string,
   substituteId: string | null,
   checkUser: boolean,
+  tx?: TransactionClient,
 ): Promise<void> {
   if (substituteId === userId) throw employeeInvalid('substituteId', 'same_as_user');
   const ids = [...(checkUser ? [userId] : []), ...(substituteId ? [substituteId] : [])];
   if (ids.length === 0) return;
-  const active = new Set(await profiles.filterActiveUserIds(ids));
+  const active = new Set(await profiles.filterActiveUserIds(ids, tx));
   if (checkUser && !active.has(userId)) throw employeeInvalid('userId', 'inactive');
   if (substituteId && !active.has(substituteId)) {
     throw employeeInvalid('substituteId', 'inactive');
@@ -88,15 +97,15 @@ export async function assertActiveAbsenceEmployees(
 
 /** Отправляет внутреннее кадровое событие `requested`/`requested_urgent`, если есть получатели. */
 export async function emitAbsenceRequestedIfRecipients(
-  deps: { access: AbsenceAccessService; eventBus: EventBus },
+  eventBus: EventBus,
   tx: TransactionClient,
   record: AbsenceRecord,
   actorId: string,
   isUrgent: boolean,
+  recipientIds: readonly string[],
 ): Promise<void> {
-  const recipientIds = await deps.access.resolveApproverRecipients(record.userId, actorId, tx);
   if (recipientIds.length === 0) return;
-  await deps.eventBus.emit(
+  await eventBus.emit(
     tx,
     isUrgent ? ABSENCE_EVENTS.REQUESTED_URGENT : ABSENCE_EVENTS.REQUESTED,
     {
@@ -105,7 +114,7 @@ export async function emitAbsenceRequestedIfRecipients(
       type: record.type,
       startDate: record.startDate,
       endDate: record.endDate,
-      recipientIds,
+      recipientIds: [...recipientIds],
     },
     { actorId, aggregateType: 'absence', aggregateId: record.id },
   );
@@ -136,7 +145,6 @@ export function buildCreateAbsenceState(
     { type: dto.type, startDate: dto.startDate },
     settings,
     companyDate(now),
-    now,
   );
   return {
     writeExtra: {
@@ -188,7 +196,6 @@ export function applyAbsenceStatusAndUrgencyPatch(
     { type: next.type, startDate: next.startDate },
     settings,
     companyDate(now),
-    now,
   );
   if (urgency.isUrgent) {
     patch.reminderSentAt = now;

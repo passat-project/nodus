@@ -3,6 +3,7 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
+  type InfiniteData,
   type QueryClient,
 } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -14,6 +15,7 @@ import {
   type AbsenceHistoryEntry,
   type AbsenceList,
   type AbsenceManageScope,
+  type AbsenceRequestsResponse,
   type CreateAbsenceBody,
   type CreateAbsenceResult,
   type FilterGroup,
@@ -264,14 +266,33 @@ export function useDeleteAbsence() {
     mutationKey,
     mutationFn: (id: string) => api<void>(`/absences/${id}`, { method: 'DELETE' }),
     onMutate: async (id) => {
-      await begin();
-      return {
-        snapshot: patchAbsenceWindows(queryClient, (items) =>
-          items.filter((item) => item.id !== id),
-        ),
-      };
+      await Promise.all([
+        begin(),
+        queryClient.cancelQueries({ queryKey: absencesKeys.requestsRoot() }),
+        queryClient.cancelQueries({ queryKey: absencesKeys.counters() }),
+      ]);
+      const snapshot = patchAbsenceWindows(queryClient, (items) =>
+        items.filter((item) => item.id !== id),
+      );
+      const requestsSnapshot = queryClient.getQueriesData<InfiniteData<AbsenceRequestsResponse>>({
+        queryKey: absencesKeys.requestsRoot(),
+      });
+      for (const [key, data] of requestsSnapshot) {
+        if (!data) continue;
+        queryClient.setQueryData<InfiniteData<AbsenceRequestsResponse>>(key, {
+          ...data,
+          pages: data.pages.map((p) => ({
+            ...p,
+            items: p.items.filter((i) => i.absence.id !== id),
+          })),
+        });
+      }
+      return { snapshot, requestsSnapshot };
     },
-    onError,
+    onError: (error, _id, ctx) => {
+      for (const [key, data] of ctx?.requestsSnapshot ?? []) queryClient.setQueryData(key, data);
+      onError(error, _id, ctx);
+    },
     onSettled,
   });
 }

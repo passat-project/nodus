@@ -61,6 +61,7 @@ describe('AbsencesApprovalService (#1485)', () => {
   const access = { scopeOf: vi.fn() };
   const txRunner = { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})) };
   const eventBus = { emit: vi.fn() };
+  const profiles = { filterActiveUserIds: vi.fn() };
   let service: AbsencesApprovalService;
 
   beforeEach(() => {
@@ -68,6 +69,7 @@ describe('AbsencesApprovalService (#1485)', () => {
     history.append.mockResolvedValue(undefined);
     access.scopeOf.mockResolvedValue(scope());
     absences.findWindow.mockResolvedValue([]);
+    profiles.filterActiveUserIds.mockImplementation(async (ids: string[]) => ids);
     queries.toDtos.mockImplementation(async (rows: AbsenceRecord[]) =>
       rows.map((r) => ({
         id: r.id,
@@ -83,7 +85,17 @@ describe('AbsencesApprovalService (#1485)', () => {
       access as never,
       txRunner as never,
       eventBus as never,
+      profiles as never,
     );
+  });
+
+  it('approve: заявка уволенного сотрудника отклоняется с 422 ABSENCE_EMPLOYEE_INVALID', async () => {
+    absences.findById.mockResolvedValue(record());
+    profiles.filterActiveUserIds.mockResolvedValue([]);
+    await expect(service.approve(ID, {}, ACTOR)).rejects.toMatchObject({
+      code: ErrorCode.ABSENCE_EMPLOYEE_INVALID,
+    });
+    expect(absences.update).not.toHaveBeenCalled();
   });
 
   it('approve: без записи — 404; без права canApproveAbsence — 403 FORBIDDEN', async () => {

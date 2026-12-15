@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { unreadBucketsSchema } from '../chat/unread-buckets.schemas.js';
 import { userRefSchema } from '../directory/user-ref.schema.js';
 import { cursorQuerySchema, paginatedSchema } from '../pagination/paginated.schema.js';
-import { absenceStatusSchema, absenceTypeSchema } from './absence-types.js';
+import { absenceStatusSchema, plannableAbsenceTypeSchema } from './absence-types.js';
 import { absenceUrgencySchema } from './absence-urgency.js';
 import { ABSENCE_COMMENT_MAX, absenceSchema, vacationAdjustSchema } from './absence.schemas.js';
 
@@ -31,7 +31,7 @@ export const absenceRequestsQuerySchema = cursorQuerySchema.extend({
   status: absenceRequestsStatusFilterSchema.default('all'),
   /** ID подразделения или `'no-department'` для сотрудников без отдела (только `inbox`). */
   departmentId: z.union([z.uuid(), z.literal('no-department')]).optional(),
-  type: absenceTypeSchema.optional(),
+  type: plannableAbsenceTypeSchema.optional(),
   search: z.string().trim().max(120).optional(),
 });
 export type AbsenceRequestsQuery = z.infer<typeof absenceRequestsQuerySchema>;

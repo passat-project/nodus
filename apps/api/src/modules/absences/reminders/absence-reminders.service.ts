@@ -63,6 +63,7 @@ export class AbsenceRemindersService {
     let cursorId: string | undefined;
     let scanned = 0;
     let notified = 0;
+    let failed = 0;
 
     for (;;) {
       const batch = await this.requestsRepo.findPlannedReminderCandidates(
@@ -73,14 +74,13 @@ export class AbsenceRemindersService {
       if (batch.length === 0) break;
 
       scanned += batch.length;
+      const batchAudience = new Set<string>();
 
       for (const row of batch) {
         const info = classifyAbsenceUrgency(
           { type: row.type, startDate: row.startDate },
           settings,
           today,
-          now,
-          timeZone,
         );
         let urgency: 'urgent' | 'normal' | null = null;
         if (info.isUrgent && row.dueReminderSentAt === null) {
@@ -92,41 +92,61 @@ export class AbsenceRemindersService {
 
         // Исключаем самого сотрудника из recipientIds, чтобы не нарушать @@unique([eventId, userId]).
         const recipientIds = this.access.approversForUser(approvers, row.userId, row.userId);
-        const claimed = await this.txRunner.run(async (tx) => {
-          const ok = await this.requestsRepo.claimReminderMark(row.id, urgency, now, tx);
-          if (!ok) return false;
-
-          await this.eventBus.emit(
-            tx,
-            ABSENCE_EVENTS.REMINDER,
-            {
-              absenceId: row.id,
-              userId: row.userId,
-              type: row.type,
-              startDate: row.startDate,
-              endDate: row.endDate,
+        try {
+          const claimed = await this.txRunner.run(async (tx) => {
+            const ok = await this.requestsRepo.claimReminderMark(
+              row.id,
               urgency,
-              recipientIds,
-              notifyEmployee: settings.notifyEmployee,
-            },
-            { actorId: null, aggregateType: 'absence', aggregateId: row.id },
-          );
+              row.startDate,
+              row.type,
+              now,
+              tx,
+            );
+            if (!ok) return false;
 
-          // Счётчики «Мои» обновляются у сотрудника при любом значении notifyEmployee.
-          const audience = [...new Set([row.userId, ...recipientIds])];
-          if (audience.length > 0) {
             await this.eventBus.emit(
               tx,
-              ABSENCE_EVENTS.COUNTERS_CHANGED,
-              { audience, reason: 'reminder' },
+              ABSENCE_EVENTS.REMINDER,
+              {
+                absenceId: row.id,
+                userId: row.userId,
+                type: row.type,
+                startDate: row.startDate,
+                endDate: row.endDate,
+                urgency,
+                recipientIds,
+                notifyEmployee: settings.notifyEmployee,
+              },
               { actorId: null, aggregateType: 'absence', aggregateId: row.id },
             );
+            return true;
+          });
+
+          if (claimed) {
+            notified += 1;
+            // Счётчики «Мои» обновляются у сотрудника при любом значении notifyEmployee.
+            batchAudience.add(row.userId);
+            for (const rid of recipientIds) batchAudience.add(rid);
           }
+        } catch (error) {
+          failed += 1;
+          this.logger.warn(
+            { err: error, absenceId: row.id },
+            'Не удалось обработать утреннее напоминание по отсутствию',
+          );
+        }
+      }
 
-          return true;
+      // Выпускаем одно агрегированное событие обновления счётчиков на пачку, избегая WS-шторма.
+      if (batchAudience.size > 0) {
+        await this.txRunner.run(async (tx) => {
+          await this.eventBus.emit(
+            tx,
+            ABSENCE_EVENTS.COUNTERS_CHANGED,
+            { audience: [...batchAudience], reason: 'reminder' },
+            { actorId: null, aggregateType: 'absence' },
+          );
         });
-
-        if (claimed) notified += 1;
       }
 
       if (batch.length < REMINDER_BATCH_SIZE) break;
@@ -135,6 +155,9 @@ export class AbsenceRemindersService {
 
     if (notified > 0) {
       this.logger.info({ scanned, notified }, 'Отправлены утренние напоминания об отсутствиях');
+    }
+    if (failed > 0) {
+      throw new Error(`Absence reminders sweep finished with ${failed} failed item(s)`);
     }
 
     return { scanned, notified };

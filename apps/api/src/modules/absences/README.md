@@ -98,7 +98,7 @@ status_not_allowed | time_pair | time_range | time_multi_day`),
 - **Broadcast (`PRESENCE_ROOM`):** `absence.created` / `updated` / `deleted` (`{ absenceId, userId }`) и `absence.settings_updated` (`{ updatedAt }`) — без приватных полей.
 - **Адресные (`user:{id}`):** `absence.counters_changed` (`{ audience, reason?: 'seen' | 'reminder' }`, gateway вырезает `audience`).
 - **Внутренние (только outbox → `AbsenceNotificationsHandler`, не WS):** `absence.requested`, `absence.requested_urgent`, `absence.approved`, `absence.rejected`, `absence.reminder`.
-- Аудит: `absence.create | update | delete | approve | reject | settings.update` (`POST /requests/seen` аудит не пишет).
+- Аудит: `absence.create | update | delete | approve | reject | settings_update` (`POST /requests/seen` аудит не пишет).
 
 ## Лимиты и границы
 

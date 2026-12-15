@@ -1,9 +1,8 @@
 import { z } from 'zod';
 
-import { workdayDeadlineCutoff } from '../counters/counter-thresholds.js';
-import { DEFAULT_COMPANY_TIMEZONE } from '../time/company-time.js';
 import {
   ABSENCE_TYPES,
+  absenceDateOf,
   absenceDayNumber,
   shiftAbsenceDate,
   type AbsenceStatus,
@@ -54,6 +53,25 @@ export function absenceRuleForType(
 }
 
 /**
+ * Прибавляет `workdays` рабочих дней (Пн–Пт) к дате `YYYY-MM-DD` целочисленной
+ * UTC-арифметикой без выделения `Intl.DateTimeFormat` на каждую строку (#1485).
+ */
+export function addAbsenceWorkdays(today: string, workdays: number): string {
+  if (workdays <= 0) return today;
+  let dayNum = absenceDayNumber(today);
+  // 1970-01-01 — четверг (4): даёт день недели 0=Вс, 1=Пн .. 6=Сб.
+  let remaining = workdays;
+  while (remaining > 0) {
+    dayNum += 1;
+    const dow = (((dayNum + 4) % 7) + 7) % 7;
+    if (dow !== 0 && dow !== 6) {
+      remaining -= 1;
+    }
+  }
+  return absenceDateOf(dayNum);
+}
+
+/**
  * Классифицирует срочность заявки относительно настроек порогов и даты компании (#1485).
  * Приоритет: `isUrgent > inReminderWindow` (даже если `reminderDays` выключено или
  * настроено меньше красного порога, красный порог срабатывает гарантированно).
@@ -62,8 +80,6 @@ export function classifyAbsenceUrgency(
   absence: { type: AbsenceType; startDate: string },
   settings: Pick<AbsenceSettings, 'rules'> = DEFAULT_ABSENCE_SETTINGS,
   today: string,
-  now: Date = new Date(),
-  timeZone: string = DEFAULT_COMPANY_TIMEZONE,
 ): AbsenceUrgencyInfo {
   const daysUntilStart = absenceDayNumber(absence.startDate) - absenceDayNumber(today);
   const rule = absenceRuleForType(absence.type, settings);
@@ -76,10 +92,7 @@ export function classifyAbsenceUrgency(
       daysUntilStart,
     };
   }
-  const urgentCutoff =
-    rule.urgentWorkdays <= 0
-      ? today
-      : workdayDeadlineCutoff(now, rule.urgentWorkdays * 24, timeZone).dateIso;
+  const urgentCutoff = addAbsenceWorkdays(today, rule.urgentWorkdays);
   const reminderCutoff =
     rule.reminderDays !== null ? shiftAbsenceDate(today, rule.reminderDays) : null;
 
@@ -107,13 +120,11 @@ export function computeEmployeeSeenTier(
   absence: { type: AbsenceType; status: AbsenceStatus; startDate: string },
   settings: Pick<AbsenceSettings, 'rules'> = DEFAULT_ABSENCE_SETTINGS,
   today: string,
-  now: Date = new Date(),
-  timeZone: string = DEFAULT_COMPANY_TIMEZONE,
 ): AbsenceSeenTier | null {
   if (ABSENCE_TYPES[absence.type].restricted) return null;
   if (absence.status === 'rejected') return 'rejected';
   if (absence.status === 'confirmed') return 'confirmed';
-  const info = classifyAbsenceUrgency(absence, settings, today, now, timeZone);
+  const info = classifyAbsenceUrgency(absence, settings, today);
   if (info.isUrgent) return 'planned_urgent';
   if (info.inReminderWindow) return 'planned_normal';
   return null;

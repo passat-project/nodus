@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ABSENCE_EVENTS,
   ErrorCode,
@@ -16,9 +16,10 @@ import {
 } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
+import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import { AbsenceAccessService, type AbsenceScope } from './absence-access.service.js';
 import { AbsenceHistoryRepository } from './absence-history.repository.js';
-import { periodInvalid } from './absence-mutations.helper.js';
+import { employeeInvalid, periodInvalid } from './absence-mutations.helper.js';
 import { adjustConfirmedVacations } from './absence-vacation-adjust.helper.js';
 import { AbsencesQueryService } from './absences-query.service.js';
 import { AbsencesRepository, type AbsenceRecord } from './absences.repository.js';
@@ -38,6 +39,7 @@ export class AbsencesApprovalService {
     private readonly access: AbsenceAccessService,
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
+    @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
   ) {}
 
   /** Одобрить заявку (`planned -> confirmed`) с опциональным сдвигом отпусков по ст. 171 ТК РБ. */
@@ -55,6 +57,13 @@ export class AbsencesApprovalService {
 
     return this.txRunner.run(async (tx) => {
       const fresh = await this.lockAndAssertPending(id, before.userId, scope, tx);
+      // Заявку уволенного сотрудника нельзя оформить (отклонить/удалить зависшую можно, SEC #1485).
+      if (this.profiles) {
+        const active = await this.profiles.filterActiveUserIds([fresh.userId], tx);
+        if (!active.includes(fresh.userId)) {
+          throw employeeInvalid('userId', 'inactive');
+        }
+      }
       if (dto.vacationAdjust === 'extend' && fresh.endDate === null) {
         throw periodInvalid('open_end_not_allowed');
       }

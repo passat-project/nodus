@@ -8,6 +8,7 @@ import {
   updateAbsenceSettingsBodySchema,
 } from './absence-settings.schemas.js';
 import {
+  addAbsenceWorkdays,
   classifyAbsenceUrgency,
   computeEmployeeSeenTier,
   maxAbsenceReminderHorizonDays,
@@ -23,7 +24,6 @@ import {
 
 describe('настройки напоминаний и срочность заявок (#1485)', () => {
   // Пятница 2026-12-18 (Минск): +1 рабочий день = понедельник 2026-12-21; +3 раб. дня = среда 2026-12-23.
-  const fridayNow = new Date('2026-12-18T09:00:00.000Z');
   const friday = '2026-12-18';
 
   it('классифицирует отпуск по дефолтам ТК РБ (21 кал. дн. / 3 раб. дн.)', () => {
@@ -32,7 +32,6 @@ describe('настройки напоминаний и срочность зая
         { type: 'vacation', startDate: '2026-12-17' },
         DEFAULT_ABSENCE_SETTINGS,
         friday,
-        fridayNow,
       ),
     ).toMatchObject({
       urgency: 'overdue',
@@ -47,7 +46,6 @@ describe('настройки напоминаний и срочность зая
         { type: 'vacation', startDate: '2026-12-23' },
         DEFAULT_ABSENCE_SETTINGS,
         friday,
-        fridayNow,
       ),
     ).toMatchObject({ urgency: 'urgent', isUrgent: true, inReminderWindow: true });
 
@@ -57,7 +55,6 @@ describe('настройки напоминаний и срочность зая
         { type: 'vacation', startDate: '2026-12-24' },
         DEFAULT_ABSENCE_SETTINGS,
         friday,
-        fridayNow,
       ),
     ).toMatchObject({ urgency: 'soon', isUrgent: false, inReminderWindow: true });
 
@@ -67,7 +64,6 @@ describe('настройки напоминаний и срочность зая
         { type: 'vacation', startDate: '2027-05-10' },
         DEFAULT_ABSENCE_SETTINGS,
         friday,
-        fridayNow,
       ),
     ).toMatchObject({ urgency: 'later', isUrgent: false, inReminderWindow: false });
   });
@@ -79,7 +75,6 @@ describe('настройки напоминаний и срочность зая
         { type: 'sick', startDate: '2026-12-21' },
         DEFAULT_ABSENCE_SETTINGS,
         friday,
-        fridayNow,
       ),
     ).toMatchObject({ urgency: 'urgent', isUrgent: true });
 
@@ -88,7 +83,6 @@ describe('настройки напоминаний и срочность зая
         { type: 'absenteeism', startDate: friday },
         DEFAULT_ABSENCE_SETTINGS,
         friday,
-        fridayNow,
       ),
     ).toMatchObject({ urgency: 'later', isUrgent: false, inReminderWindow: false });
   });
@@ -98,20 +92,10 @@ describe('настройки напоминаний и срочность зая
       rules: { sick: { reminderDays: null, urgentWorkdays: 1 } },
     });
     expect(
-      classifyAbsenceUrgency(
-        { type: 'sick', startDate: '2026-12-21' },
-        settings,
-        friday,
-        fridayNow,
-      ),
+      classifyAbsenceUrgency({ type: 'sick', startDate: '2026-12-21' }, settings, friday),
     ).toMatchObject({ urgency: 'urgent', isUrgent: true, inReminderWindow: true });
     expect(
-      classifyAbsenceUrgency(
-        { type: 'sick', startDate: '2026-12-22' },
-        settings,
-        friday,
-        fridayNow,
-      ),
+      classifyAbsenceUrgency({ type: 'sick', startDate: '2026-12-22' }, settings, friday),
     ).toMatchObject({ urgency: 'later', isUrgent: false, inReminderWindow: false });
   });
 
@@ -121,7 +105,6 @@ describe('настройки напоминаний и срочность зая
         { type: 'vacation', status: 'rejected', startDate: '2027-05-01' },
         DEFAULT_ABSENCE_SETTINGS,
         friday,
-        fridayNow,
       ),
     ).toBe('rejected');
     expect(
@@ -129,7 +112,6 @@ describe('настройки напоминаний и срочность зая
         { type: 'vacation', status: 'confirmed', startDate: '2027-05-01' },
         DEFAULT_ABSENCE_SETTINGS,
         friday,
-        fridayNow,
       ),
     ).toBe('confirmed');
     expect(
@@ -137,7 +119,6 @@ describe('настройки напоминаний и срочность зая
         { type: 'vacation', status: 'planned', startDate: '2026-12-23' },
         DEFAULT_ABSENCE_SETTINGS,
         friday,
-        fridayNow,
       ),
     ).toBe('planned_urgent');
     expect(
@@ -145,7 +126,6 @@ describe('настройки напоминаний и срочность зая
         { type: 'vacation', status: 'planned', startDate: '2026-12-24' },
         DEFAULT_ABSENCE_SETTINGS,
         friday,
-        fridayNow,
       ),
     ).toBe('planned_normal');
     expect(
@@ -153,7 +133,6 @@ describe('настройки напоминаний и срочность зая
         { type: 'vacation', status: 'planned', startDate: '2027-05-01' },
         DEFAULT_ABSENCE_SETTINGS,
         friday,
-        fridayNow,
       ),
     ).toBeNull();
     expect(
@@ -161,7 +140,6 @@ describe('настройки напоминаний и срочность зая
         { type: 'absenteeism', status: 'confirmed', startDate: friday },
         DEFAULT_ABSENCE_SETTINGS,
         friday,
-        fridayNow,
       ),
     ).toBeNull();
   });
@@ -194,5 +172,14 @@ describe('настройки напоминаний и срочность зая
     );
     expect(markAbsenceRequestsSeenBodySchema.safeParse({ all: true }).success).toBe(true);
     expect(markAbsenceRequestsSeenBodySchema.safeParse({ ids: [] }).success).toBe(false);
+    // «Прогул» не допускается в фильтре списка заявок (#1485, I8).
+    expect(absenceRequestsQuerySchema.safeParse({ type: 'absenteeism' }).success).toBe(false);
+    expect(absenceRequestsQuerySchema.safeParse({ type: 'vacation' }).success).toBe(true);
+    // Проверка addAbsenceWorkdays: 0 дней, пятница/суббота/воскресенье.
+    expect(addAbsenceWorkdays('2026-12-18', 0)).toBe('2026-12-18');
+    expect(addAbsenceWorkdays('2026-12-18', 1)).toBe('2026-12-21');
+    expect(addAbsenceWorkdays('2026-12-19', 1)).toBe('2026-12-21');
+    expect(addAbsenceWorkdays('2026-12-20', 1)).toBe('2026-12-21');
+    expect(addAbsenceWorkdays('2026-12-18', 3)).toBe('2026-12-23');
   });
 });

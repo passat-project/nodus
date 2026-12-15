@@ -16,7 +16,8 @@ const user = (id: string, permissions: string[]) => ({
 
 describe('AbsencesSettingsService (#1485)', () => {
   const store = { get: vi.fn(), put: vi.fn() };
-  const txRunner = { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})) };
+  const fakeTx = { $executeRaw: vi.fn().mockResolvedValue(0) };
+  const txRunner = { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(fakeTx)) };
   const eventBus = { emit: vi.fn() };
   let service: AbsencesSettingsService;
 
@@ -74,10 +75,11 @@ describe('AbsencesSettingsService (#1485)', () => {
         },
         notifyEmployee: false,
       },
-      {},
+      fakeTx,
     );
+    expect(fakeTx.$executeRaw).toHaveBeenCalledTimes(1);
     expect(eventBus.emit).toHaveBeenCalledWith(
-      {},
+      fakeTx,
       ABSENCE_EVENTS.SETTINGS_UPDATED,
       { updatedAt: '2026-12-10T12:00:00.000Z' },
       {

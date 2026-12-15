@@ -38,12 +38,9 @@ export class AbsenceRemindersJob implements OnModuleInit, OnModuleDestroy {
     const url = process.env.REDIS_URL;
     if (!url) return;
 
-    this.connection = createRedisClient(
-      url,
-      'absence-reminders-queue',
-      { maxRetriesPerRequest: null },
-      { heartbeat: false },
-    );
+    this.connection = createRedisClient(url, 'absence-reminders-queue', {
+      maxRetriesPerRequest: null,
+    });
     this.queue = new Queue<Record<string, never>>(ABSENCE_REMINDERS_QUEUE, {
       connection: this.connection,
       prefix: ABSENCE_REMINDERS_PREFIX,
@@ -56,7 +53,12 @@ export class AbsenceRemindersJob implements OnModuleInit, OnModuleDestroy {
         {
           name: 'sweep',
           data: {},
-          opts: { removeOnComplete: 20, removeOnFail: 50 },
+          opts: {
+            attempts: 3,
+            backoff: { type: 'exponential', delay: 5_000 },
+            removeOnComplete: 20,
+            removeOnFail: 50,
+          },
         },
       );
       await this.queue.add(
@@ -65,8 +67,10 @@ export class AbsenceRemindersJob implements OnModuleInit, OnModuleDestroy {
         {
           jobId: `absence-reminders-startup-${companyDate(new Date())}`,
           delay: 30_000,
-          removeOnComplete: 10,
-          removeOnFail: 20,
+          attempts: 3,
+          backoff: { type: 'exponential', delay: 5_000 },
+          removeOnComplete: true,
+          removeOnFail: true,
         },
       );
     } catch (error) {

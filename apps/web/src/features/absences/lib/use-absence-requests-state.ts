@@ -13,6 +13,7 @@ import { toast } from 'sonner';
 
 import { useAbsenceCounters } from '../../../shared/api/absence-counters.js';
 import { hasAnyUnread } from '../../../shared/chat/priority-count-badge.js';
+import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import {
   useAbsenceRequests,
   useApproveAbsence,
@@ -87,6 +88,7 @@ export function useAbsenceRequestsState({
     setType(null);
   }, [open, initialTab, initialRequestId, resolveDefaultTab]);
 
+  const debouncedSearch = useDebouncedValue(search, 250);
   const queryParams = useMemo(
     () => ({
       tab,
@@ -94,9 +96,9 @@ export function useAbsenceRequestsState({
       status,
       ...(tab === 'inbox' && departmentId ? { departmentId } : {}),
       ...(tab === 'inbox' && type ? { type } : {}),
-      ...(tab === 'inbox' && search.trim() ? { search: search.trim() } : {}),
+      ...(tab === 'inbox' && debouncedSearch.trim() ? { search: debouncedSearch.trim() } : {}),
     }),
-    [tab, range, status, departmentId, type, search],
+    [tab, range, status, departmentId, type, debouncedSearch],
   );
 
   const requestsQuery = useAbsenceRequests(queryParams, open);
@@ -121,17 +123,28 @@ export function useAbsenceRequestsState({
   }, [open, tab, items]);
 
   useEffect(() => {
-    if (!open || !initialRequestId || scrolledRequestRef.current === initialRequestId) return;
+    if (
+      !open ||
+      !initialRequestId ||
+      !scrollRoot ||
+      scrolledRequestRef.current === initialRequestId
+    )
+      return;
     if (!items.some((item) => item.absence.id === initialRequestId)) return;
     scrolledRequestRef.current = initialRequestId;
     setHighlightedId(initialRequestId);
-    const node = scrollRoot?.querySelector<HTMLElement>(
+    const node = scrollRoot.querySelector<HTMLElement>(
       `[data-absence-request-row="${initialRequestId}"]`,
     );
     node?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [open, initialRequestId, items, scrollRoot]);
+
+  // Автоснятие подсветки вынесено отдельно, чтобы патч `unread: false` не сбрасывал таймер.
+  useEffect(() => {
+    if (!highlightedId) return;
     const timer = setTimeout(() => setHighlightedId(null), HIGHLIGHT_DURATION_MS);
     return () => clearTimeout(timer);
-  }, [open, initialRequestId, items, scrollRoot]);
+  }, [highlightedId]);
 
   const unreadMineIds = useMemo(() => {
     const ids = new Set<string>();
@@ -142,19 +155,23 @@ export function useAbsenceRequestsState({
     return ids;
   }, [tab, items]);
 
+  const unmarkFailedRef = useRef<(ids: readonly string[]) => void>(() => {});
   const handleMarkSeenBatch = useCallback(
     (ids: string[]) => {
-      if (ids.length > 0) markSeen.mutate({ ids });
+      if (ids.length > 0) {
+        markSeen.mutate({ ids }, { onError: () => unmarkFailedRef.current(ids) });
+      }
     },
     [markSeen],
   );
 
-  const { registerRow } = useAbsenceRequestsSeen({
+  const { registerRow, unmarkFailed } = useAbsenceRequestsSeen({
     enabled: open && tab === 'mine',
     scrollRoot,
     unreadIds: unreadMineIds,
     onMarkSeen: handleMarkSeenBatch,
   });
+  unmarkFailedRef.current = unmarkFailed;
 
   const hasVisibleDraft =
     (rejectDraft !== null && items.some((item) => item.absence.id === rejectDraft.id)) ||
@@ -204,8 +221,14 @@ export function useAbsenceRequestsState({
   };
 
   const handleMarkAllRead = () => {
+    const prevUnread = initialUnreadIds;
     setInitialUnreadIds(new Set());
-    markSeen.mutate({ all: true });
+    markSeen.mutate(
+      { all: true },
+      {
+        onError: () => setInitialUnreadIds(prevUnread),
+      },
+    );
   };
 
   return {

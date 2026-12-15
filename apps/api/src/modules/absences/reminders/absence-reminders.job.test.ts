@@ -173,7 +173,8 @@ describe('AbsenceRemindersService и AbsenceRemindersJob (#1485)', () => {
     expect(res).toEqual({ scanned: 5, notified: 2 });
     expect(access.buildApproverDirectory).toHaveBeenCalledTimes(1);
 
-    expect(emitted).toHaveLength(4);
+    // 2 напоминания + 1 агрегированный COUNTERS_CHANGED на пачку (защита от WS-шторма).
+    expect(emitted).toHaveLength(3);
     expect(emitted[0]).toMatchObject({
       type: ABSENCE_EVENTS.REMINDER,
       payload: {
@@ -186,16 +187,12 @@ describe('AbsenceRemindersService и AbsenceRemindersJob (#1485)', () => {
       meta: { actorId: null, aggregateType: 'absence', aggregateId: 'abs-normal' },
     });
     expect(emitted[1]).toMatchObject({
-      type: ABSENCE_EVENTS.COUNTERS_CHANGED,
-      payload: { audience: [USER_1, HR_1, HR_2], reason: 'reminder' },
-    });
-    expect(emitted[2]).toMatchObject({
       type: ABSENCE_EVENTS.REMINDER,
       payload: { absenceId: 'abs-urgent', userId: USER_2, urgency: 'urgent' },
     });
-    expect(emitted[3]).toMatchObject({
+    expect(emitted[2]).toMatchObject({
       type: ABSENCE_EVENTS.COUNTERS_CHANGED,
-      payload: { audience: [USER_2, HR_1, HR_2, USER_1], reason: 'reminder' },
+      payload: { audience: [USER_1, HR_1, HR_2, USER_2], reason: 'reminder' },
     });
   });
 
@@ -256,18 +253,20 @@ describe('AbsenceRemindersService и AbsenceRemindersJob (#1485)', () => {
       'redis://localhost:6379',
       'absence-reminders-queue',
       { maxRetriesPerRequest: null },
-      { heartbeat: false },
     );
     expect(duplicateRedisClientMock).toHaveBeenCalledTimes(1);
     expect(upsertJobSchedulerMock).toHaveBeenCalledWith(
       'absence-reminders-daily',
       expect.objectContaining({ pattern: '30 8 * * *' }),
-      expect.objectContaining({ name: 'sweep' }),
+      expect.objectContaining({
+        name: 'sweep',
+        opts: expect.objectContaining({ attempts: 3 }),
+      }),
     );
     expect(queueAddMock).toHaveBeenCalledWith(
       'sweep-startup',
       {},
-      expect.objectContaining({ delay: 30_000 }),
+      expect.objectContaining({ delay: 30_000, attempts: 3, removeOnFail: true }),
     );
     expect(workerHandlers).toHaveLength(1);
     await workerHandlers[0]!();
