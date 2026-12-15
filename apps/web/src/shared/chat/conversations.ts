@@ -168,13 +168,30 @@ function isProjectManaged(conversation: ConversationListItem): boolean {
   );
 }
 
+/** Общекорпоративные системные чаты («Общий чат» и «Новости компании», #1590): состав автоматический. */
+function isSystemCompanyChat(conversation: ConversationListItem): boolean {
+  return conversation.systemKey != null;
+}
+
 export function canAddMembers(conversation: ConversationListItem): boolean {
-  if (ENTITY_MANAGED.has(conversation.type) || isProjectManaged(conversation)) return false;
+  if (
+    ENTITY_MANAGED.has(conversation.type) ||
+    isProjectManaged(conversation) ||
+    isSystemCompanyChat(conversation)
+  ) {
+    return false;
+  }
   return ROLE_RANK[conversation.myRole] >= ROLE_RANK[conversation.permissions.addMembers];
 }
 
 export function canRemoveMembers(conversation: ConversationListItem): boolean {
-  if (ENTITY_MANAGED.has(conversation.type) || isProjectManaged(conversation)) return false;
+  if (
+    ENTITY_MANAGED.has(conversation.type) ||
+    isProjectManaged(conversation) ||
+    isSystemCompanyChat(conversation)
+  ) {
+    return false;
+  }
   return ROLE_RANK[conversation.myRole] >= ROLE_RANK[conversation.permissions.removeMembers];
 }
 
@@ -183,8 +200,8 @@ export function canManageSettings(conversation: ConversationListItem): boolean {
 }
 
 /** Название беседы редактируется кликом только у ручных групп и общих каналов
- *  (у проектных бесед и сущностей оно производное). */
+ *  (у проектных, системных корпоративных бесед и сущностей оно фиксировано). */
 export function isRenamableConversation(conversation: ConversationListItem): boolean {
-  if (isProjectManaged(conversation)) return false;
+  if (isProjectManaged(conversation) || isSystemCompanyChat(conversation)) return false;
   return conversation.type === 'group' || conversation.type === 'project_channel';
 }

@@ -135,4 +135,12 @@ describe('ChannelView: перегородка окна треда (#1366)', () =
     expect(handle.className).not.toContain('-left');
     expect(handle.className).not.toContain('translate-x');
   });
+
+  it('при закрытом треде перегородка имеет ширину w-0 (без сдвига правой границы канала на 1px)', () => {
+    stubContainerWidth(MIN_SIDE_BY_SIDE + 560);
+    const { container } = renderView(null);
+    const divider = container.querySelector('.opacity-0');
+    expect(divider?.className).toContain('w-0');
+    expect(divider?.className).not.toContain('w-px');
+  });
 });

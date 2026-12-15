@@ -93,6 +93,7 @@ export function ChannelFeed({
   onCloseThread,
   openThreadId,
   canPost,
+  showWallpaper = true,
 }: {
   conversationId: string;
   /** Запомненное место чтения; null — открыть вниз. */
@@ -101,6 +102,8 @@ export function ChannelFeed({
   onCloseThread: () => void;
   openThreadId: string | null;
   canPost?: boolean;
+  /** Отключается, когда общий фон уже лежит под шапкой в родительском мессенджере. */
+  showWallpaper?: boolean;
 }) {
   const scope = channelFeedScope(conversationId);
 
@@ -281,7 +284,12 @@ export function ChannelFeed({
   );
 
   return (
-    <div className="flex h-full min-w-0 flex-1 flex-col chat-wallpaper bg-chat-zone">
+    <div
+      className={cn(
+        'flex h-full min-w-0 flex-1 flex-col',
+        showWallpaper && 'chat-wallpaper bg-chat-zone',
+      )}
+    >
       {/* Пин-бар НА МЕСТЕ и в селекте: батч-команды — узкий островок
           композера (вердикт 24.09 — верх ленты не двигается). */}
       <PinBar conversationId={conversationId} onOpenThread={onOpenThread} />

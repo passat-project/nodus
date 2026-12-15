@@ -11,7 +11,9 @@ import {
 import { MobileMessengerLists } from './mobile-messenger-lists.js';
 
 const scopedMock = vi.fn(
-  (...[scope]: [scope: string, search?: string, includeClosed?: boolean]) => ({
+  (
+    ...[scope]: [scope: string, search?: string, includeClosed?: boolean, unreadOnly?: boolean]
+  ) => ({
     data: {
       pages: [
         {
@@ -33,8 +35,38 @@ const scopedMock = vi.fn(
 );
 
 vi.mock('../../../shared/chat/chat-queries.js', () => ({
-  useScopedConversations: (scope: string, search?: string, includeClosed?: boolean) =>
-    scopedMock(scope, search, includeClosed),
+  useScopedConversations: (
+    scope: string,
+    search?: string,
+    includeClosed?: boolean,
+    unreadOnly?: boolean,
+  ) => scopedMock(scope, search, includeClosed, unreadOnly),
+}));
+
+vi.mock('../../../shared/api/users-list.js', () => ({
+  useActiveUsersList: () => ({
+    data: {
+      items: [
+        {
+          id: 'u-2',
+          displayName: 'Гринюк (Ермакович) Анна Сергеевна',
+          avatarUrl: null,
+          status: 'active',
+          positionName: 'Инженер',
+          departmentName: 'Отдел ГИП',
+        },
+      ],
+    },
+  }),
+}));
+
+vi.mock('../../../shared/auth-store.js', () => ({
+  useAuthStore: (selector: (s: { user?: { id: string } }) => unknown) =>
+    selector({ user: { id: 'me' } }),
+}));
+
+vi.mock('../../../shared/ui/person-avatar.js', () => ({
+  PersonAvatar: ({ name }: { name: string }) => <span data-avatar={name} />,
 }));
 
 vi.mock('../../../shared/chat/project-space-queries.js', () => ({
@@ -111,7 +143,7 @@ describe('MobileMessengerLists', () => {
       />,
     );
 
-    expect(scopedMock).toHaveBeenCalledWith('chats', '', false);
+    expect(scopedMock).toHaveBeenCalledWith('chats', '', false, false);
 
     const tabs = screen.getAllByRole('tab');
     expect(tabs).toHaveLength(2);
@@ -135,5 +167,30 @@ describe('MobileMessengerLists', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'ЖК Северный' }));
     expect(onSelectProject).toHaveBeenCalledWith(expect.objectContaining({ id: 'proj-1' }));
+  });
+
+  it('на мобильной вкладке «Чаты» фокус в поиске показывает сотрудников, а «• Новые» включает фильтр', () => {
+    const onOpenDirectChat = vi.fn();
+    render(
+      <MobileMessengerLists
+        tab="chats"
+        onTabChange={vi.fn()}
+        onSelect={vi.fn()}
+        onOpenDirectChat={onOpenDirectChat}
+        onSelectProject={vi.fn()}
+      />,
+    );
+
+    const searchInput = screen.getByRole('textbox', { name: ui.common.search });
+    fireEvent.focus(searchInput);
+    expect(screen.getByText('Гринюк (Ермакович) Анна')).not.toBeNull();
+    expect(screen.getByText('Инженер')).not.toBeNull();
+    expect(screen.getByText('Отдел ГИП')).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /Гринюк/ }));
+    expect(onOpenDirectChat).toHaveBeenCalledWith('u-2');
+
+    fireEvent.click(screen.getByRole('button', { name: ui.chat.projectSpace.unreadOnlyToggle }));
+    expect(scopedMock).toHaveBeenLastCalledWith('chats', '', false, true);
   });
 });

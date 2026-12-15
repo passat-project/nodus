@@ -137,6 +137,7 @@ import {
   MessageEditedPreviewHandler,
   MessageLinksPreviewHandler,
 } from './link-previews/message-links.handler.js';
+import { COMPANY_CHAT_PROVIDERS } from './company-chats/company-chats.handlers.js';
 import { SYSTEM_MESSAGE_PROVIDERS } from './system/index.js';
 import { STORAGE_CHAT_PROVIDERS } from './events/storage-vault-sync.handler.js';
 import { ChatStorageUsageContributor } from './storage-usage.provider.js';
@@ -327,6 +328,8 @@ import { ChatStorageUsageContributor } from './storage-usage.provider.js';
     ...LETTER_CHAT_HANDLERS,
     // Единые системные сообщения kind='system' во всех беседах (#733, #313).
     ...SYSTEM_MESSAGE_PROVIDERS,
+    // Общекорпоративные чаты с автосоставом всех активных сотрудников (#1590).
+    ...COMPANY_CHAT_PROVIDERS,
     // «Хранилище» (#1238): классификация вложений/стикеров/превью + синхронизация чатов при удалении/восстановлении.
     ChatStorageUsageContributor,
     ...STORAGE_CHAT_PROVIDERS,

@@ -45,6 +45,7 @@ function systemEventIcon(block: SystemBlock | null): ReactNode {
         <AlertTriangle className={cn(baseClass, 'text-warning')} strokeWidth={1.75} aria-hidden />
       );
     case 'chat_members_added':
+    case 'company_member_joined':
       return <UserPlus className={baseClass} strokeWidth={1.75} aria-hidden />;
     case 'chat_member_removed':
       return <UserMinus className={baseClass} strokeWidth={1.75} aria-hidden />;

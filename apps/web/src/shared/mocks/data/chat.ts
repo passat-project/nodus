@@ -240,6 +240,7 @@ export const demoConversations: ConversationListItem[] = [
   membersCount: c.membersPreview.some((m) => m.id === userIds.klimovich)
     ? c.membersPreview.length
     : c.membersPreview.length + 1,
+  systemKey: c.id === cid(1) ? ('company_news' as const) : (c.systemKey ?? null),
   // Watermark текущего пользователя (раунд 3, якорь «первое непрочитанное»):
   // считается ПОСЛЕ сборки сообщений (цикл под demoMessages).
   myLastReadSeq: 0,

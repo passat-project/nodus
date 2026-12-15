@@ -236,4 +236,39 @@ describe('ConversationAvatar — фото собеседника в личном
     expect(fallbackTile?.className).toContain('text-secondary-foreground');
     expect(fallbackText(fallbackTask.container)).toBeNull();
   });
+
+  it('системные чаты компании (#1590): вместо букв-инициалов показываются фирменные глифы', () => {
+    const generalView = render(
+      <ConversationAvatar
+        conversation={conv({
+          type: 'group',
+          title: 'Общий чат',
+          systemKey: 'company_general',
+        })}
+        meId={ME}
+      />,
+    );
+    const generalGlyph = generalView.container.querySelector(
+      '[data-system-chat="company_general"]',
+    );
+    expect(generalGlyph).not.toBeNull();
+    expect(generalGlyph?.className).toContain('text-info');
+    expect(fallbackText(generalView.container)).toBeNull();
+    cleanup();
+
+    const newsView = render(
+      <ConversationAvatar
+        conversation={conv({
+          type: 'project_channel',
+          title: 'Новости компании',
+          systemKey: 'company_news',
+        })}
+        meId={ME}
+      />,
+    );
+    const newsGlyph = newsView.container.querySelector('[data-system-chat="company_news"]');
+    expect(newsGlyph).not.toBeNull();
+    expect(newsGlyph?.className).toContain('text-success');
+    expect(fallbackText(newsView.container)).toBeNull();
+  });
 });

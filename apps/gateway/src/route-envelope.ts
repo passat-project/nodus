@@ -6,6 +6,7 @@ import {
   CUSTOM_FIELD_CATALOG_EVENTS,
   CUSTOM_FIELD_EVENTS,
   DICTIONARY_CATALOG_EVENTS,
+  DIRECTORY_BROADCAST_EVENTS,
   DIRECTORY_EVENTS,
   HOME_BROADCAST_EVENTS,
   NOTIFICATION_EVENTS,
@@ -61,6 +62,16 @@ const CATALOG_BROADCAST = new Set<string>([
 
 /** Отсутствия (#1097/#1485): broadcast-инвалидация уходит в presence без `actorId`. */
 const ABSENCE_BROADCAST = new Set<string>(ABSENCE_BROADCAST_EVENTS);
+
+/** Каталог сотрудников/отделов/должностей (#1589): broadcast-инвалидация списка сотрудников в presence. */
+const DIRECTORY_BROADCAST = new Set<string>(DIRECTORY_BROADCAST_EVENTS);
+
+/** Обезличенный сигнал инвалидации для PRESENCE_ROOM: убирает `actorId` и личные поля payload. */
+function toAnonymizedDirectoryBroadcast(envelope: RealtimeEnvelope): RealtimeEnvelope {
+  const anon: RealtimeEnvelope = { ...envelope, payload: {} };
+  delete (anon as Partial<RealtimeEnvelope>).actorId;
+  return anon;
+}
 
 /** Адресные события счётчиков отсутствий (#1485): строго в user-комнаты `audience`. */
 const ABSENCE_AUDIENCE = new Set<string>(ABSENCE_AUDIENCE_EVENTS);
@@ -141,6 +152,9 @@ export async function routeEnvelope(
       // дожидается drain), клиент получает `io server disconnect` без автореконнекта.
       io.in(room).disconnectSockets(true);
     }
+    if (DIRECTORY_BROADCAST.has(envelope.type)) {
+      io.to(PRESENCE_ROOM).emit(envelope.type, toAnonymizedDirectoryBroadcast(envelope));
+    }
     return;
   }
 
@@ -180,6 +194,10 @@ export async function routeEnvelope(
     const anon: RealtimeEnvelope = { ...envelope };
     delete (anon as Partial<RealtimeEnvelope>).actorId;
     io.to(PRESENCE_ROOM).emit(envelope.type, anon);
+    return;
+  }
+  if (DIRECTORY_BROADCAST.has(envelope.type)) {
+    io.to(PRESENCE_ROOM).emit(envelope.type, toAnonymizedDirectoryBroadcast(envelope));
     return;
   }
   if (CATALOG_BROADCAST.has(envelope.type)) {

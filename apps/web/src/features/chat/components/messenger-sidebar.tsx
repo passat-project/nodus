@@ -1,4 +1,4 @@
-import { Search, X } from 'lucide-react';
+import { useRef } from 'react';
 import {
   ui,
   type ChatUnreadSummary,
@@ -6,7 +6,6 @@ import {
   type ProjectMessengerItem,
   type UserListItem,
 } from '@nodus/contracts';
-import { Input } from '@nodus/ui/components/input';
 import { cn } from '@nodus/ui/lib/utils';
 
 import type { MessengerTabId, MessengerWorkTabId } from '../../../shared/chat/messenger-nav.js';
@@ -14,9 +13,9 @@ import { ChatCreateDialog, type CreateConversationKind } from './chat-create-dia
 import { ChatCreateTrigger } from './chat-create-trigger.js';
 import { ConversationList } from './conversation-list.js';
 import { MessengerPeopleMatches } from './messenger-people-matches.js';
+import { MessengerSearchInput, useOutsideDismiss } from './messenger-search-input.js';
 import { MobileMessengerLists } from './mobile-messenger-lists.js';
 import { ProjectList } from './project-space/project-list.js';
-import { UnreadFilterToggle } from './unread-filter-toggle.js';
 
 /** Плейсхолдер строки поиска без троеточий для текущей вкладки мессенджера. */
 function searchPlaceholderFor(tab: MessengerTabId): string {
@@ -37,6 +36,7 @@ export function MessengerSidebar({
   unread,
   query,
   search,
+  searchFocused = false,
   unreadOnly,
   includeClosed,
   conversationId,
@@ -50,6 +50,8 @@ export function MessengerSidebar({
   peopleMatches,
   createKind,
   onQueryChange,
+  onSearchFocus,
+  onDismissSearch,
   onToggleUnreadOnly,
   onToggleIncludeClosed,
   onTabChange,
@@ -66,6 +68,7 @@ export function MessengerSidebar({
   unread?: ChatUnreadSummary;
   query: string;
   search: string;
+  searchFocused?: boolean;
   unreadOnly: boolean;
   includeClosed: boolean;
   conversationId?: string;
@@ -79,6 +82,8 @@ export function MessengerSidebar({
   peopleMatches: UserListItem[];
   createKind: CreateConversationKind | null;
   onQueryChange: (value: string) => void;
+  onSearchFocus?: () => void;
+  onDismissSearch?: () => void;
   onToggleUnreadOnly: () => void;
   onToggleIncludeClosed: () => void;
   onTabChange?: (tab: MessengerTabId) => void;
@@ -90,9 +95,19 @@ export function MessengerSidebar({
   onCreateKindChange: (kind: CreateConversationKind | null) => void;
 }) {
   const isProjectsTab = tab === 'projects';
+  const desktopRef = useRef<HTMLElement>(null);
+  const showPeopleDirectory =
+    !isMobile && tab === 'chats' && searchFocused && search === '' && !unreadOnly;
+  useOutsideDismiss(desktopRef, showPeopleDirectory, onDismissSearch);
+
+  const peopleHeader =
+    tab === 'chats' && !unreadOnly && search.length > 0 && peopleMatches.length > 0 ? (
+      <MessengerPeopleMatches people={peopleMatches} onPick={onOpenDirectChat} />
+    ) : undefined;
 
   return (
     <aside
+      ref={desktopRef}
       className={cn(
         'relative flex flex-col bg-card',
         isMobile ? 'min-w-0 flex-1' : 'w-80 shrink-0 border-r border-border',
@@ -110,35 +125,23 @@ export function MessengerSidebar({
               ? onRevealAndOpen(conversation)
               : onSelectConversation(conversation.id, conversation.type)
           }
+          onOpenDirectChat={onOpenDirectChat}
           onSelectProject={onSelectProject}
         />
       ) : null}
 
       {!isMobile ? (
         <div className="flex h-14 shrink-0 items-center border-b border-border px-2">
-          <div className="relative min-w-0 flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={query}
-              onChange={(e) => onQueryChange(e.target.value)}
-              placeholder={searchPlaceholderFor(tab)}
-              aria-label={ui.common.search}
-              className={cn('h-8 pl-8 text-sm', query ? 'pr-24' : 'pr-[4.75rem]')}
-            />
-            <div className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5">
-              {query ? (
-                <button
-                  type="button"
-                  onClick={() => onQueryChange('')}
-                  aria-label={ui.filters.reset}
-                  className="flex size-6 items-center justify-center rounded text-muted-foreground hover:text-foreground"
-                >
-                  <X className="size-3.5" strokeWidth={1.75} />
-                </button>
-              ) : null}
-              <UnreadFilterToggle active={unreadOnly} onToggle={onToggleUnreadOnly} />
-            </div>
-          </div>
+          <MessengerSearchInput
+            value={query}
+            placeholder={searchPlaceholderFor(tab)}
+            unreadOnly={unreadOnly}
+            searchFocused={tab === 'chats' && !unreadOnly && searchFocused}
+            onChange={onQueryChange}
+            onFocus={onSearchFocus}
+            onDismissSearch={onDismissSearch}
+            onToggleUnreadOnly={onToggleUnreadOnly}
+          />
           {tab === 'chats' ? <ChatCreateTrigger onSelectKind={onCreateKindChange} /> : null}
         </div>
       ) : null}
@@ -169,24 +172,38 @@ export function MessengerSidebar({
             onToggleIncludeClosed={onToggleIncludeClosed}
             onSelect={onSelectProject}
           />
-        ) : (
-          <>
-            <MessengerPeopleMatches people={peopleMatches} onPick={onOpenDirectChat} />
-            <ConversationList
-              conversations={tabItems}
-              isLoading={tabLoading}
-              hasNextPage={hasNextPage}
-              isFetchingNextPage={isFetchingNextPage}
-              onLoadMore={onLoadMore}
-              activeId={conversationId}
-              emptyLabel={unreadOnly ? ui.chat.projectSpace.unreadOnlyEmpty : ui.common.empty}
-              onSelect={(conversation) =>
-                conversation.hidden
-                  ? onRevealAndOpen(conversation)
-                  : onSelectConversation(conversation.id, conversation.type)
-              }
+        ) : showPeopleDirectory ? (
+          <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto" data-no-scrollbar>
+            <MessengerPeopleMatches
+              people={peopleMatches}
+              heading={ui.chat.searchPeopleAll}
+              onPick={onOpenDirectChat}
             />
-          </>
+          </div>
+        ) : (
+          <ConversationList
+            conversations={tabItems}
+            isLoading={tabLoading}
+            hasNextPage={hasNextPage}
+            isFetchingNextPage={isFetchingNextPage}
+            onLoadMore={onLoadMore}
+            activeId={conversationId}
+            header={peopleHeader}
+            compact={search.length > 0}
+            directSectionLabel={peopleHeader ? ui.chat.searchGroupsSection : undefined}
+            emptyLabel={
+              unreadOnly
+                ? ui.chat.projectSpace.unreadOnlyEmpty
+                : search.length > 0
+                  ? ui.chat.searchConversationsEmpty
+                  : ui.common.empty
+            }
+            onSelect={(conversation) =>
+              conversation.hidden
+                ? onRevealAndOpen(conversation)
+                : onSelectConversation(conversation.id, conversation.type)
+            }
+          />
         )
       ) : null}
 

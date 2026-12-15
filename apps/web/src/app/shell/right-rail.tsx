@@ -9,6 +9,7 @@ import { useAuthStore } from '../../shared/auth-store.js';
 import { conversationAvatarUrl, directPeer } from '../../shared/chat/conversations.js';
 import { PriorityCountBadge, hasAnyUnread } from '../../shared/chat/priority-count-badge.js';
 import { UserPresenceDot } from '../../shared/socket/presence-dot.js';
+import { CompanyChatGlyph } from '../../shared/ui/company-chat-glyph.js';
 import { NotesGlyph } from '../../shared/ui/notes-glyph.js';
 import { PersonAvatar } from '../../shared/ui/person-avatar.js';
 import { uiPx } from '../../shared/ui/ui-scale.js';
@@ -73,6 +74,8 @@ function ChatRailRow({
   const peer = conversation.type === 'direct' && !notes ? directPeer(conversation, meId) : null;
   const avatar = notes ? (
     <NotesGlyph className="size-7" />
+  ) : conversation.systemKey && !conversation.avatarUrl ? (
+    <CompanyChatGlyph systemKey={conversation.systemKey} className="size-7" />
   ) : (
     <PersonAvatar
       name={conversationTitle(conversation, meId)}

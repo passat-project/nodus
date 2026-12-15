@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ConversationListItem, ConversationMember } from '@nodus/contracts';
 
+import { canAddMembers, canRemoveMembers, isRenamableConversation } from './conversations.js';
 import { memberRowActions } from './conversation-members.js';
 
 /** Матрица по умолчанию (changeInfo=admin, removeMembers=admin, manageSettings=owner). */
@@ -90,5 +91,22 @@ describe('memberRowActions (#186): меню строки участника по
     expect(
       memberRowActions({ conversation: asNews, member: member('u-1', 'member'), meId: 'me' }),
     ).toEqual({ makeAdmin: true, demoteAdmin: false, remove: true });
+  });
+
+  it('системные корпоративные чаты (#1590): состав автоматический, добавление/исключение/переименование скрыты', () => {
+    for (const systemKey of ['company_news', 'company_general'] as const) {
+      const sysConv = {
+        ...conversation,
+        type: systemKey === 'company_news' ? 'project_channel' : 'group',
+        project: null,
+        systemKey,
+      } as ConversationListItem;
+      expect(canAddMembers(sysConv)).toBe(false);
+      expect(canRemoveMembers(sysConv)).toBe(false);
+      expect(isRenamableConversation(sysConv)).toBe(false);
+      expect(
+        memberRowActions({ conversation: sysConv, member: member('u-1', 'member'), meId: 'me' }),
+      ).toEqual({ makeAdmin: true, demoteAdmin: false, remove: false });
+    }
   });
 });

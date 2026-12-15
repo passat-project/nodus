@@ -205,5 +205,16 @@ describe('formatSystemBlockText (#733)', () => {
         files: [{ fileId: '11111111-1111-4111-8111-111111111111', name: 'Смета.xlsx' }],
       }),
     ).toBe('Удалил файл задачи: Смета.xlsx');
+    expect(
+      fmt({
+        event: 'company_member_joined',
+        userName: 'Гринюк (Ермакович) Анна',
+        positionName: 'ГИП',
+        departmentName: 'Отдел АР',
+      }),
+    ).toBe('В команде новый сотрудник: Гринюк (Ермакович) Анна (ГИП, Отдел АР)');
+    expect(fmt({ event: 'company_member_joined', userName: 'Иванов Пётр' })).toBe(
+      'В команде новый сотрудник: Иванов Пётр',
+    );
   });
 });

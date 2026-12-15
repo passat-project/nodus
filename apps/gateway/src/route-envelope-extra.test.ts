@@ -106,7 +106,14 @@ describe('routeEnvelope (дополнительные домены: стикер
 
     expect(inRoom).toHaveBeenCalledWith(`user:${USER_B}`);
     expect(disconnectSockets).toHaveBeenCalledWith(true);
-    expect(calls).toHaveLength(0); // событие клиентам не ретранслируется
+    // Обезличенный сигнал инвалидации уходит в presence (#1589) без утечки userId/actorId.
+    expect(calls).toEqual([
+      {
+        room: 'presence',
+        type: USER_DEACTIVATED_EVENT,
+        envelope: expect.objectContaining({ type: USER_DEACTIVATED_EVENT, payload: {} }),
+      },
+    ]);
   });
 
   it('directory.user.deactivated без userId — ничего не отключаем', async () => {

@@ -1,5 +1,5 @@
 import { BellOff, ChevronDown, Clock, EyeOff, Pin } from 'lucide-react';
-import { Fragment, useMemo, useRef } from 'react';
+import { Fragment, useMemo, useRef, type ReactNode } from 'react';
 import type { ConversationListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -52,6 +52,9 @@ export function ConversationList({
   hasNextPage,
   isFetchingNextPage,
   onLoadMore,
+  header,
+  compact = false,
+  directSectionLabel,
   showClosedToggle,
   includeClosed,
   onToggleIncludeClosed,
@@ -66,6 +69,12 @@ export function ConversationList({
   hasNextPage?: boolean;
   isFetchingNextPage?: boolean;
   onLoadMore?: () => void;
+  /** Секция над списком бесед внутри общего скролла (#1589). */
+  header?: ReactNode;
+  /** Единый компактный ритм для результатов поиска (`size-9`, отступы как у секции сотрудников). */
+  compact?: boolean;
+  /** Заголовок секции найденных бесед по названию (когда сверху показаны сотрудники, #1589). */
+  directSectionLabel?: string;
   /** Показать кнопку «Завершённые» внизу списка (вкладки «Задачи» и «Письма», #456). */
   showClosedToggle?: boolean;
   includeClosed?: boolean;
@@ -90,7 +99,7 @@ export function ConversationList({
     };
   }, [conversations]);
 
-  if (isLoading) {
+  if (isLoading && !header) {
     return (
       <div className="flex flex-col gap-2 p-3">
         {[0, 1, 2, 3].map((i) => (
@@ -116,7 +125,7 @@ export function ConversationList({
       </Button>
     ) : null;
 
-  if (conversations.length === 0) {
+  if (conversations.length === 0 && !header) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-3">
         <Empty>
@@ -189,21 +198,22 @@ export function ConversationList({
             // (mx + border + px = 1rem обычной строки px-4): аватары и время
             // вне рамки и внутри — на одной вертикали на любом шаге --ui-scale.
             // Строки с 2-строчным превью и на мобильном, и на ПК (канон Bitrix24 / Telegram, #456).
-            'flex items-start gap-3 rounded-lg py-3 text-left transition-colors [contain-intrinsic-size:auto_4.25rem] [content-visibility:auto] hover:bg-accent/40 md:py-2.5',
+            'flex items-start rounded-lg text-left transition-colors [contain-intrinsic-size:auto_4.25rem] [content-visibility:auto] hover:bg-accent/40',
+            compact ? 'gap-2.5 py-2' : 'gap-3 py-3 md:py-2.5',
             inPinnedArea
               ? 'w-full rounded-[calc(var(--radius-xl)-1px)] px-[calc(0.75rem-1px)]'
               : // Ширина = 100% минус боковые поля 5px: кнопка — inline-level
                 // элемент (w-auto сжимается по контенту — баг-вердикт владельца
                 // 24.09), а w-full поверх полей давал «100% + поля» и
                 // горизонтальное переполнение списка.
-                'mx-1 w-[calc(100%-0.5rem)] px-3',
+                cn('mx-1 w-[calc(100%-0.5rem)]', compact ? 'px-2.5' : 'px-3'),
             active && 'bg-accent/60 hover:bg-accent/60',
           )}
         >
           <ConversationAvatar
             conversation={conversation}
             meId={meId}
-            className="mt-0.5 size-12 md:size-10"
+            className={compact ? 'mt-0.5 size-9' : 'mt-0.5 size-12 md:size-10'}
             presenceRing={active ? 'accent' : 'card'}
           />
           <span className="min-w-0 flex-1">
@@ -296,6 +306,7 @@ export function ConversationList({
       className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-24 md:pb-0"
       data-no-scrollbar
     >
+      {header}
       {/* overflow-x-hidden: горизонтального скролла в списке быть не должно
           (вертикальный скроллер по CSS Overflow вычисляет вторую ось в auto —
           gotchas); источник переполнения убран (строки без w-full поверх
@@ -311,10 +322,24 @@ export function ConversationList({
           ховером и СЕПАРАТОРАМИ между строками, как в остальном списке. */}
       {searchSplit ? (
         <>
+          {searchSplit.direct.length > 0 && directSectionLabel ? (
+            <div
+              className={cn(
+                'pt-2.5 pb-1 text-label-sm font-medium text-muted-foreground',
+                compact ? 'px-3.5' : 'px-4',
+              )}
+            >
+              {directSectionLabel}
+            </div>
+          ) : null}
           {searchSplit.direct.map((conversation, index) => (
             <Fragment key={conversation.id}>
               {index > 0 ? (
-                <div aria-hidden data-sep className="mx-4 border-t border-border/60" />
+                <div
+                  aria-hidden
+                  data-sep
+                  className={cn('border-t border-border/60', compact ? 'mx-3.5' : 'mx-4')}
+                />
               ) : null}
               {renderRow(conversation)}
             </Fragment>
@@ -323,14 +348,21 @@ export function ConversationList({
               отделяет группы, каналы и проекты, найденные только по участию. */}
           <div
             data-slot="member-chats-section"
-            className="px-4 pt-3 pb-1 text-label-sm font-medium text-muted-foreground"
+            className={cn(
+              'pt-2.5 pb-1 text-label-sm font-medium text-muted-foreground',
+              compact ? 'px-3.5' : 'px-4 pt-3',
+            )}
           >
             {ui.chat.searchMemberChatsSection}
           </div>
           {searchSplit.member.map((conversation, index) => (
             <Fragment key={conversation.id}>
               {index > 0 ? (
-                <div aria-hidden data-sep className="mx-4 border-t border-border/60" />
+                <div
+                  aria-hidden
+                  data-sep
+                  className={cn('border-t border-border/60', compact ? 'mx-3.5' : 'mx-4')}
+                />
               ) : null}
               {renderRow(conversation)}
             </Fragment>
@@ -338,6 +370,16 @@ export function ConversationList({
         </>
       ) : (
         <>
+          {pinnedRows.length === 0 && sorted.length > 0 && directSectionLabel ? (
+            <div
+              className={cn(
+                'pt-2.5 pb-1 text-label-sm font-medium text-muted-foreground',
+                compact ? 'px-3.5' : 'px-4',
+              )}
+            >
+              {directSectionLabel}
+            </div>
+          ) : null}
           {pinnedRows.length > 0 ? (
             <div
               data-slot="pinned-chats"
@@ -366,7 +408,11 @@ export function ConversationList({
           {sorted.slice(pinnedCount).map((conversation, index) => (
             <Fragment key={conversation.id}>
               {index > 0 ? (
-                <div aria-hidden data-sep className="mx-4 border-t border-border/60" />
+                <div
+                  aria-hidden
+                  data-sep
+                  className={cn('border-t border-border/60', compact ? 'mx-3.5' : 'mx-4')}
+                />
               ) : null}
               {renderRow(conversation)}
             </Fragment>

@@ -21,6 +21,7 @@ export const systemEventTypeSchema = z.enum([
   'chat_renamed',
   'chat_avatar_changed',
   'chat_message_pinned',
+  'company_member_joined',
   'stage_changed',
   'action_pressed',
   'fields_changed',
@@ -140,6 +141,10 @@ export const systemBlockSchema = z.object({
   archived: z.boolean().optional(),
   /** Затронутые файлы задачи (`task_files_changed`, #495): пачка до 20. */
   files: z.array(systemFileRefSchema).max(20).optional(),
+  /** Должность нового сотрудника (`company_member_joined`, #1590). */
+  positionName: z.string().max(160).nullable().optional(),
+  /** Подразделение нового сотрудника (`company_member_joined`, #1590). */
+  departmentName: z.string().max(160).nullable().optional(),
 });
 export type SystemBlock = z.infer<typeof systemBlockSchema>;
 
@@ -159,7 +164,13 @@ export function isSystemActorMessage(
   if (kind !== 'system') return false;
   if (!block || block.kind !== 'system') return true;
   if (block.systemActor === true) return true;
-  if (block.event === 'legacy' || block.event === 'task_overdue') return true;
+  if (
+    block.event === 'legacy' ||
+    block.event === 'task_overdue' ||
+    block.event === 'company_member_joined'
+  ) {
+    return true;
+  }
   if (block.event === 'stage_changed' && block.automatic === true) return true;
   return false;
 }

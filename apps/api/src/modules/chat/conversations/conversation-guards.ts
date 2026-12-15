@@ -42,6 +42,14 @@ export async function requireConversationAction(
       'Project conversation is managed by the project',
     );
   }
+  // Системные корпоративные чаты (#1590): состав синхронизируется с активными
+  // сотрудниками автоматически — ручное добавление и исключение отключены.
+  if (conv.systemKey && (action === 'addMembers' || action === 'removeMembers')) {
+    throw new DomainException(
+      ErrorCode.VALIDATION_FAILED,
+      'System company conversation membership is managed automatically',
+    );
+  }
   const allowed = can(
     membership.role as ConversationMemberRole,
     parsePermissions(conv.permissions),

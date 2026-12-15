@@ -500,4 +500,34 @@ describe('routeEnvelope', () => {
     expect(calls[1]!.envelope.payload).toEqual({ taskId: 'parent-1', fields: ['subtasks'] });
     expect(calls[1]!.envelope.actorId).toBeUndefined();
   });
+
+  it('события справочника сотрудников (#1589) обезличенно уходят в presence, а user.deactivated ещё и рвёт сокеты', async () => {
+    const { io, calls } = fakeIo();
+    const disconnectSockets = vi.fn();
+    const inRoom = vi.fn(() => ({ disconnectSockets }));
+    (io as unknown as { in: typeof inRoom }).in = inRoom;
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    await routeEnvelope(
+      io,
+      store,
+      envelope('directory.user.created', { userId: USER_B, email: 'secret@example.com' }),
+    );
+    await routeEnvelope(
+      io,
+      store,
+      envelope('directory.position.updated', { positionId: 'pos-1', name: 'ГИП' }),
+    );
+    await routeEnvelope(io, store, envelope('directory.user.deactivated', { userId: USER_B }));
+
+    expect(calls.map((c) => [c.room, c.type])).toEqual([
+      ['presence', 'directory.user.created'],
+      ['presence', 'directory.position.updated'],
+      ['presence', 'directory.user.deactivated'],
+    ]);
+    for (const call of calls) {
+      expect(call.envelope.payload).toEqual({});
+    }
+    expect(inRoom).toHaveBeenCalledWith(`user:${USER_B}`);
+    expect(disconnectSockets).toHaveBeenCalledWith(true);
+  });
 });

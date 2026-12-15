@@ -210,6 +210,7 @@ export class ConversationsRepository {
   ): Promise<{
     id: string;
     type: string;
+    systemKey: string | null;
     permissions: Prisma.JsonValue;
     projectId: string | null;
     taskId: string | null;
@@ -220,13 +221,14 @@ export class ConversationsRepository {
       {
         id: string;
         type: string;
+        system_key: string | null;
         permissions: Prisma.JsonValue;
         project_id: string | null;
         task_id: string | null;
         letter_id: string | null;
       }[]
     >(Prisma.sql`
-      SELECT id, type, permissions, project_id, task_id, letter_id FROM conversations
+      SELECT id, type, system_key, permissions, project_id, task_id, letter_id FROM conversations
       WHERE id = ${conversationId}::uuid LIMIT 1
     `);
     const row = rows[0];
@@ -234,6 +236,7 @@ export class ConversationsRepository {
       ? {
           id: row.id,
           type: row.type,
+          systemKey: row.system_key,
           permissions: row.permissions,
           projectId: row.project_id,
           taskId: row.task_id,

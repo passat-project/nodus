@@ -289,4 +289,15 @@ describe('ConversationBar: Esc в переименовании (#843)', () => {
     // Редактор погасил Esc сам — карточка под ним НЕ получает событие.
     expect(onKeyDown).not.toHaveBeenCalled();
   });
+
+  it('системный чат компании (#1590): в шапке рендерится CompanyChatGlyph', () => {
+    const { container } = renderBar(
+      conversation({
+        type: 'project_channel',
+        title: 'Новости компании',
+        systemKey: 'company_news',
+      }),
+    );
+    expect(container.querySelector('[data-system-chat="company_news"]')).not.toBeNull();
+  });
 });

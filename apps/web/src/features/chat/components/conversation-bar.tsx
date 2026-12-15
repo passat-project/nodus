@@ -35,6 +35,7 @@ import { PresenceDot } from '../../../shared/socket/presence-dot.js';
 import { ConversationBarActions, conversationLinkedCard } from './conversation-bar-actions.js';
 import { usePresenceStatus } from '../../../shared/socket/presence-store.js';
 import { useTypingStore } from '../../../shared/socket/typing-store.js';
+import { CompanyChatGlyph } from '../../../shared/ui/company-chat-glyph.js';
 import { NotesGlyph } from '../../../shared/ui/notes-glyph.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 
@@ -140,6 +141,8 @@ export function ConversationBar({
 
   const avatarNode = isFavorites ? (
     <NotesGlyph className="size-9 shrink-0" />
+  ) : conversation.systemKey && !conversation.avatarUrl ? (
+    <CompanyChatGlyph systemKey={conversation.systemKey} className="size-9 shrink-0" />
   ) : canEditInfo ? (
     // Аватар беседы при праве changeInfo: клик — выбор файла (загрузка/
     // смена), ПКМ — меню с заменой и удалением (канон контекстных меню).

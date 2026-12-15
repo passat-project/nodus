@@ -1,11 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ui, type ConversationListItem, type UserListItem } from '@nodus/contracts';
+import { ui, type ConversationListItem } from '@nodus/contracts';
+
+import { directPeer } from '../../../shared/chat/conversations.js';
+import { filterPeopleForChat } from '../lib/people-search.js';
 
 import { api } from '../../../shared/api-client.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { useActiveUsersList } from '../../../shared/api/users-list.js';
-import { invalidateConversationLists } from '../../../shared/chat/conversation-list-invalidation.js';
+import {
+  invalidateConversationLists,
+  warmDirectConversationCache,
+} from '../../../shared/chat/conversation-list-invalidation.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { DesktopOnlyPlaceholder } from '../../../shared/ui/desktop-only-placeholder.js';
@@ -74,6 +80,7 @@ export function MessengerBody({
   });
   const { data: unread } = useChatUnreadSummary();
   const [query, setQuery] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [includeClosed, setIncludeClosed] = useState(false);
   const [prevTab, setPrevTab] = useState<ChatTab>(tab);
@@ -82,9 +89,12 @@ export function MessengerBody({
     setIncludeClosed(false);
     setUnreadOnly(false);
     setQuery('');
+    setSearchFocused(false);
   }
 
-  const search = useDebouncedValue(isMobile ? '' : query.trim(), 250);
+  const debouncedSearch = useDebouncedValue(isMobile ? '' : query.trim(), 250);
+  // При очистке поиска возвращаемся мгновенно, при наборе — держим список до истечения 250 мс без мерцания.
+  const search = query.trim() === '' ? '' : debouncedSearch;
   const { data, isError } = useConversations();
   const tabQuery = useScopedConversations('chats', search, false, unreadOnly);
   const tabItems = useMemo(
@@ -104,49 +114,62 @@ export function MessengerBody({
 
   const meId = useAuthStore((s) => s.user?.id);
   const [createKind, setCreateKind] = useState<CreateConversationKind | null>(null);
-  const q = isMobile ? '' : query.trim().toLowerCase();
-  const { data: usersData } = useActiveUsersList({ enabled: tab === 'chats' && q.length >= 2 });
+  const wantPeopleList = tab === 'chats' && !unreadOnly && (searchFocused || search.length > 0);
+  const { data: usersData } = useActiveUsersList({ enabled: !isMobile && wantPeopleList });
   const queryClient = useQueryClient();
 
   useEffect(() => {
     prefetchStickerPacks(queryClient);
   }, [queryClient]);
 
-  const directPeerIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const c of tabItems) {
-      if (c.type === 'direct') {
-        for (const m of c.membersPreview) ids.add(m.id);
-      }
-    }
-    return ids;
-  }, [tabItems]);
-
+  // Единый debounced-сигнал `search` (250 мс) и ранжирование всех подходящих активных сотрудников
+  // наверху без выделения «есть/нет личка»; дубли личных чатов прячем из нижней секции (#1589).
   const peopleMatches = useMemo(() => {
-    if (q.length < 2 || tab !== 'chats') return [];
-    return (usersData?.items ?? []).filter(
-      (u: UserListItem) =>
-        u.status === 'active' &&
-        u.id !== meId &&
-        u.displayName.toLowerCase().includes(q) &&
-        !directPeerIds.has(u.id),
-    );
-  }, [q, tab, usersData, directPeerIds, meId]);
+    if (isMobile || !wantPeopleList) return [];
+    return filterPeopleForChat(usersData?.items ?? [], {
+      query: search,
+      meId,
+    });
+  }, [isMobile, wantPeopleList, search, usersData, meId]);
+
+  const visibleTabItems = useMemo(() => {
+    if (isMobile || tab !== 'chats' || unreadOnly || search === '' || peopleMatches.length === 0) {
+      return tabItems;
+    }
+    const matchedIds = new Set(peopleMatches.map((u) => u.id));
+    return tabItems.filter((c) => {
+      if (c.type !== 'direct') return true;
+      const peer = directPeer(c, meId);
+      return !peer || !matchedIds.has(peer.id);
+    });
+  }, [isMobile, tab, unreadOnly, search, peopleMatches, tabItems, meId]);
+
+  const openingDirectRef = useRef(false);
 
   async function openDirectChat(userId: string): Promise<void> {
+    if (openingDirectRef.current) return;
+    openingDirectRef.current = true;
     try {
-      const conversation = await api<ConversationListItem>(`/chat/conversations/direct/${userId}`, {
+      const created = await api<ConversationListItem>(`/chat/conversations/direct/${userId}`, {
         method: 'POST',
       });
-      await api(`/chat/conversations/${conversation.id}`, {
-        method: 'PATCH',
-        body: { hidden: false },
-      });
-      await invalidateConversationLists(queryClient);
+      if (created.hidden) {
+        await api(`/chat/conversations/${created.id}`, {
+          method: 'PATCH',
+          body: { hidden: false },
+        });
+      }
+      const ready = created.hidden ? { ...created, hidden: false } : created;
+      warmDirectConversationCache(queryClient, ready);
       setQuery('');
-      onSelectConversation(conversation.id, conversation.type);
+      setSearchFocused(false);
+      onSelectConversation(ready.id, ready.type);
+      invalidateConversationLists(queryClient);
     } catch {
       setQuery('');
+      setSearchFocused(false);
+    } finally {
+      openingDirectRef.current = false;
     }
   }
 
@@ -225,13 +248,14 @@ export function MessengerBody({
             unread={unread}
             query={query}
             search={search}
+            searchFocused={searchFocused}
             unreadOnly={unreadOnly}
             includeClosed={includeClosed}
             conversationId={conversationId}
             activeProjectId={activeProject?.id}
             projectItems={projectItems}
             projectsLoading={projectsQuery.isLoading}
-            tabItems={tabItems}
+            tabItems={visibleTabItems}
             tabLoading={tabQuery.isLoading}
             hasNextPage={isProjectsTab ? projectsQuery.hasNextPage : tabQuery.hasNextPage}
             isFetchingNextPage={
@@ -240,7 +264,15 @@ export function MessengerBody({
             peopleMatches={peopleMatches}
             createKind={createKind}
             onQueryChange={setQuery}
-            onToggleUnreadOnly={() => setUnreadOnly((v) => !v)}
+            onSearchFocus={() => setSearchFocused(true)}
+            onDismissSearch={() => setSearchFocused(false)}
+            onToggleUnreadOnly={() =>
+              setUnreadOnly((v) => {
+                const next = !v;
+                if (next) setSearchFocused(false);
+                return next;
+              })
+            }
             onToggleIncludeClosed={() => setIncludeClosed((v) => !v)}
             onTabChange={onTabChange}
             onSelectConversation={onSelectConversation}
@@ -279,19 +311,26 @@ export function MessengerBody({
                 </span>
               </div>
             )
-          ) : active ? (
-            <ChatWorkspace
-              conversation={active}
-              threadRootId={threadRootId}
-              onOpenThread={onOpenThread}
-              onCloseThread={onCloseThread}
-              onBackToList={onBackToList}
-            />
           ) : (
-            <div className="flex flex-1 items-center justify-center chat-wallpaper bg-chat-zone p-6">
-              <span className="inline-flex h-[1.4rem] items-center rounded-full border border-border/50 bg-card/90 px-[0.7rem] text-sm font-medium text-foreground/85 backdrop-blur-sm select-none dark:bg-secondary/75">
-                <span className="optical-center">{ui.chat.selectConversation}</span>
-              </span>
+            // Общий фон лежит на правом контейнере на всю высоту (включая зону под топ-баром),
+            // поэтому при выборе чата или сбросе по Esc фон остаётся статичным и не дёргается.
+            <div className="relative flex min-w-0 flex-1 flex-col chat-wallpaper bg-chat-zone">
+              {active ? (
+                <ChatWorkspace
+                  conversation={active}
+                  threadRootId={threadRootId}
+                  onOpenThread={onOpenThread}
+                  onCloseThread={onCloseThread}
+                  onBackToList={onBackToList}
+                  showWallpaper={false}
+                />
+              ) : (
+                <div className="flex flex-1 items-center justify-center p-6">
+                  <span className="inline-flex h-[1.4rem] items-center rounded-full border border-border/50 bg-card/90 px-[0.7rem] text-sm font-medium text-foreground/85 backdrop-blur-sm select-none dark:bg-secondary/75">
+                    <span className="optical-center">{ui.chat.selectConversation}</span>
+                  </span>
+                </div>
+              )}
             </div>
           )
         ) : null}

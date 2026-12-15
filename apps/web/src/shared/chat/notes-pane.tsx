@@ -61,7 +61,14 @@ import { useConversationHost } from './use-conversation-host.js';
  * пересылка ИЗ витрины работает.
  * Открывается вниз (как каналы, #175), без якоря непрочитанных.
  */
-export function NotesPane({ conversationId }: { conversationId: string }) {
+export function NotesPane({
+  conversationId,
+  showWallpaper = true,
+}: {
+  conversationId: string;
+  /** Отключается, когда фон уже вынесен на внешний контейнер мессенджера. */
+  showWallpaper?: boolean;
+}) {
   const scope = `conversation:${conversationId}`;
   const listQuery = useConversations();
   const conversation = listQuery.data?.items.find((c) => c.id === conversationId) ?? null;
@@ -250,7 +257,12 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
   windowApiRef.current = windowApi;
 
   return (
-    <div className="relative flex h-full min-w-0 flex-1 flex-col chat-wallpaper bg-chat-zone">
+    <div
+      className={cn(
+        'relative flex h-full min-w-0 flex-1 flex-col',
+        showWallpaper && 'chat-wallpaper bg-chat-zone',
+      )}
+    >
       {/* Drop-зона файлов (#797): витрина — такая же лента, как беседы
           (#716), но родилась до общего приёма драга и осталась без него.
           Композер — СНАРУЖИ зоны: оверлей накрывает ленту, а не поле ввода

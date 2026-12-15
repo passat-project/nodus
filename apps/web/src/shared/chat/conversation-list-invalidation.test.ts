@@ -1,0 +1,91 @@
+import { QueryClient } from '@tanstack/react-query';
+import { EMPTY_UNREAD_BUCKETS, type ConversationListItem } from '@nodus/contracts';
+import { describe, expect, it } from 'vitest';
+
+import { chatKeys } from './chat-keys.js';
+import { warmDirectConversationCache } from './conversation-list-invalidation.js';
+
+function makeDirect(
+  id: string,
+  lastMessage: ConversationListItem['lastMessage'] = null,
+): ConversationListItem {
+  return {
+    id,
+    type: 'direct',
+    title: null,
+    avatarUrl: null,
+    myRole: 'member',
+    permissions: {
+      changeInfo: 'admin',
+      addMembers: 'member',
+      removeMembers: 'admin',
+      post: 'member',
+      manageSettings: 'owner',
+    },
+    draft: null,
+    visibility: null,
+    description: null,
+    systemKey: null,
+    project: null,
+    task: null,
+    letter: null,
+    membersPreview: [],
+    membersCount: 2,
+    lastMessage,
+    lastActivityAt: null,
+    unreadCount: 0,
+    unread: EMPTY_UNREAD_BUCKETS,
+    myLastReadSeq: 0,
+    pinned: false,
+    muted: false,
+    snoozed: false,
+    hidden: true,
+  };
+}
+
+describe('warmDirectConversationCache (#1589)', () => {
+  it('прогревает item, lookup, список чатов и пустую ленту сообщений для новой беседы', () => {
+    const qc = new QueryClient();
+    qc.setQueryData(chatKeys.conversations(), { items: [], nextCursor: null });
+    qc.setQueryData(chatKeys.scoped('chats', undefined, false, false), {
+      pages: [{ items: [], nextCursor: null }],
+      pageParams: [null],
+    });
+
+    const conv = makeDirect('conv-new', null);
+    warmDirectConversationCache(qc, conv);
+
+    expect(
+      qc.getQueryData<ConversationListItem>(chatKeys.conversationLookup('conv-new'))?.hidden,
+    ).toBe(false);
+    expect(
+      qc
+        .getQueryData<{ items: ConversationListItem[] }>(chatKeys.conversations())
+        ?.items.map((c) => c.id),
+    ).toEqual(['conv-new']);
+    expect(
+      qc
+        .getQueryData<{ pages: Array<{ items: ConversationListItem[] }> }>(
+          chatKeys.scoped('chats', undefined, false, false),
+        )
+        ?.pages[0]?.items.map((c) => c.id),
+    ).toEqual(['conv-new']);
+    expect(qc.getQueryData(chatKeys.messages('conv-new'))).toEqual({ items: [], nextCursor: null });
+  });
+
+  it('не затирает ленту сообщений, если у беседы уже есть lastMessage', () => {
+    const qc = new QueryClient();
+    const conv = makeDirect('conv-existing', {
+      id: 'm1',
+      seq: 1,
+      text: 'Привет',
+      kind: 'text',
+      authorId: 'u1',
+      authorName: 'Анна',
+      createdAt: '2026-12-16T00:00:00.000Z',
+    } as unknown as ConversationListItem['lastMessage']);
+
+    warmDirectConversationCache(qc, conv);
+    expect(qc.getQueryData(chatKeys.messages('conv-existing'))).toBeUndefined();
+  });
+});

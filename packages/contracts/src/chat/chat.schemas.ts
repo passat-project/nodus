@@ -38,6 +38,10 @@ export const conversationTypeSchema = z.enum([
 ]);
 export type ConversationType = z.infer<typeof conversationTypeSchema>;
 
+/** Системный ключ общекорпоративных бесед компании (#1590): общий чат и канал новостей. */
+export const companySystemChatKeySchema = z.enum(['company_general', 'company_news']);
+export type CompanySystemChatKey = z.infer<typeof companySystemChatKeySchema>;
+
 export const messageReactionSchema = z.object({
   emoji: z.string().min(1),
   count: z.number().int().min(1),
@@ -309,6 +313,8 @@ export const conversationListItemSchema = z.object({
   visibility: z.enum(['closed', 'open']).nullable(),
   /** Описание беседы (карточка «О чате», создание чата #91); null — нет. */
   description: z.string().nullable(),
+  /** Системный ключ корпоративной беседы (#1590: общий чат / новости компании, null у обычных). */
+  systemKey: companySystemChatKeySchema.nullable().optional(),
   project: projectRefSchema.nullable(),
   /** Папка проекта (type=project_node): привязка к узлу структуры (#456). */
   node: projectNodeChatRefSchema.nullable().optional(),
