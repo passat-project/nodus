@@ -5,7 +5,6 @@ import {
   type RealtimeEnvelope,
 } from '@nodus/contracts';
 
-import { useAuthStore } from '../auth-store.js';
 import { lettersKeys } from '../api/letters-keys.js';
 import { wasInvalidatedRecently } from '../api/task-invalidate.js';
 import { handleWsMessageDeleted } from '../chat/deleted-messages-state.js';
@@ -21,17 +20,17 @@ import { favoriteKeys } from '../chat/favorites-api.js';
 import {
   applyAttachmentPreviewEvent,
   applyLinkPreviewEvent,
-  applyReadEvent,
   applyReactionEvent,
   applySentMessage,
 } from '../chat/ws-apply.js';
+import { createReadReceiptCoalescer } from '../chat/read-receipt-coalescer.js';
+import { dispatchMessageReadInvalidation } from './socket-invalidation-read.js';
 import {
   applyVoiceListenedEvent,
   applyVoiceTranscribedEvent,
 } from '../chat/voice/ws-apply-voice.js';
 import { bumpCommentsOnce, useCommentsLive } from '../tasks/comments-live.js';
 import { createEchoBatcher, isOwnEvent, type EchoAwareBatcher } from './echo-batcher.js';
-import { syncOwnRead } from './read-sync.js';
 import {
   dispatchDomainInvalidation,
   handleAboutMeMembership,
@@ -90,6 +89,8 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
     // Джиттер поверх окна (#1431): размазывает синхронный залп 170 клиентов на broadcast/list.
     { jitterMs: { feed: 150, list: 800 } },
   );
+  // Коалесирование входящих чужих `chat.message_read` (~180 мс): один патч на пачку (#1569).
+  const readCoalescer = createReadReceiptCoalescer(queryClient);
 
   function push(
     batcher: EchoAwareBatcher,
@@ -275,28 +276,16 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           }
           return;
         }
-        case 'chat.message_read': {
-          // Чужое прочтение патчит readBy без рефеча (#123); своё — догон бейджа/сводки (#771).
-          const applied = applyReadEvent(queryClient, payload as never);
-          const own = payload.userId === useAuthStore.getState().user?.id;
-          if (own && conversationId && typeof payload.upToSeq === 'number') {
-            syncOwnRead(conversationId, payload.upToSeq);
-            push(batcher, conversationId, 'states');
-          } else if (!applied) {
-            push(batcher, conversationId, 'messages');
-            push(batcher, conversationId, 'states');
-          }
-          // Своё прочтение беседы письма гасит индикатор «Новое в чате» в журнале (#465).
-          if (
-            conversationId &&
-            typeof payload.userId === 'string' &&
-            payload.userId === useAuthStore.getState().user?.id &&
-            cachedConversation(queryClient, conversationId)?.letter?.id
-          ) {
-            batcher.push(lettersKeys.lists(), 'list');
-          }
+        case 'chat.message_read':
+          dispatchMessageReadInvalidation({
+            queryClient,
+            batcher,
+            readCoalescer,
+            conversationId,
+            payload,
+            push,
+          });
           return;
-        }
         case 'chat.reaction_added':
         case 'chat.reaction_removed': {
           // Локальный патч реакций (ws-apply, #124): чипы обновляются без
@@ -356,8 +345,10 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           if (aboutMe(batcher, payload, conversationId, removed)) return;
           batcher.push(chatKeys.conversations(), 'list');
           if (conversationId) batcher.push(chatKeys.members(conversationId), 'feed');
-          // При исключении другого участника локально убираем его из `readBy` (#1051, #1516).
+          // При исключении другого участника чистим отложенный буфер квитанций
+          // и локально убираем его из `readBy` (#1051, #1516, #1569).
           if (removed && conversationId && typeof payload.userId === 'string') {
+            readCoalescer.pruneUser(conversationId, payload.userId);
             pruneRemovedReader(queryClient, conversationId, payload.userId);
           }
           pushRows(batcher, conversationId, 'feed');
@@ -377,7 +368,13 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
       }
     },
 
-    flush: echo.flush,
-    dispose: echo.dispose,
+    flush() {
+      readCoalescer.flush();
+      echo.flush();
+    },
+    dispose() {
+      readCoalescer.dispose();
+      echo.dispose();
+    },
   };
 }

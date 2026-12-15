@@ -255,6 +255,7 @@ function MessengerEntry({ id, source, onClose, dormant }: EntryProps) {
         onOpenThread={setThreadRootId}
         onCloseThread={() => setThreadRootId(null)}
         onTabChange={dormant ? undefined : setTab}
+        dormant={dormant}
       />
     </SliderPanel>
   );

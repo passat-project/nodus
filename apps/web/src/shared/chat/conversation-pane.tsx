@@ -255,23 +255,10 @@ function ConversationFeed({
     viewportRef,
     enabled: !anchoring,
   });
-  // Догон входящих (#132): только после якоря и только «у низа» (Telegram).
-  // Удержание низа при росте пузырей ведёт окно ленты (`pinBottom`), чтобы
-  // не суммировать компенсацию с преппендом истории.
-  useIncomingFollow({
-    scope,
-    items,
-    meId: me?.id,
-    viewportRef,
-    enabled: !anchoring,
-    compensateGrowth: false,
-  });
 
-  // Плашка непрочитанных (#845): в ПОКОЕ статична — прочтение, входящие и
-  // своя отправка её не двигают, поэтому лента не дёргается. На живую
-  // границу она переставляется только по `syncToLive` — в момент анимации
-  // прокрутки кнопкой «вниз» (движение маскируется движением ленты), и к
-  // концу анимации уже стоит на новом месте. Механика — use-unread-divider.ts.
+  // Плашка непрочитанных (#845, #1569): в активном чате статична, а при
+  // сворачивании/неактивности пройденная плашка снимается и переставляется на
+  // первое новое непрочитанное; на клик по стрелке «вниз» — `syncToLive`.
   const {
     dividerId: firstUnreadId,
     openReadSeq,
@@ -374,6 +361,30 @@ function ConversationFeed({
   });
   const windowApi = feedWindow.api;
   windowApiRef.current = windowApi;
+  // Догон входящих (#132, #1569): СТРОГО ПОСЛЕ `useUnreadDivider` и `useFeedWindow`,
+  // чтобы в свёрнутом/неактивном окне фоновая подкрутка видела свежую плашку и
+  // актуальные высоты и синхронизировала якорь окна через `afterScroll`.
+  const handleAfterBgScroll = useCallback(() => {
+    windowApiRef.current?.afterScroll();
+  }, []);
+  const handleRevealUnreadAnchor = useCallback(
+    (messageId: string, onReady: (row: HTMLElement | null) => void) => {
+      windowApiRef.current?.reveal(messageId, onReady);
+    },
+    [],
+  );
+  useIncomingFollow({
+    scope,
+    items,
+    meId: me?.id,
+    viewportRef,
+    enabled: !anchoring,
+    compensateGrowth: false,
+    backgroundFollow: true,
+    unreadAnchorId: firstUnreadId,
+    onAfterBackgroundScroll: handleAfterBgScroll,
+    onRevealUnreadAnchor: handleRevealUnreadAnchor,
+  });
   // Квитанции просмотров (#102 р.2): seq самой новой видимой строки ленты —
   // IO по строкам, root=скроллер (механика — use-viewport-read.ts); тот же
   // «видел до» двигает локальный знак для границы непрочитанных (#845).
@@ -446,6 +457,7 @@ function ConversationFeed({
               isLoading={isLoading}
               isFetching={isFetching}
               anchorSeq={open.anchoring ? openReadSeq : null}
+              meId={me?.id}
               jump={open.anchoring ? open.jump : null}
               viewportRef={viewportRef}
               feedWindow={windowApi}

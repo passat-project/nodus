@@ -17,6 +17,7 @@ import { NotesSourcesPane, type NotesSourceId } from './notes-sources-pane.js';
 import { VaultWindow } from './vault-window.js';
 
 import { registerModalLayer } from '../attention/modal-layers.js';
+import { consumeEscape, hasOpenPopperLayer, isEscapePassthrough } from '../lib/overlay-layers.js';
 import { useAuthStore } from '../auth-store.js';
 import { usePanelExpanded } from '../lib/panel-expanded.js';
 import { useIsMobile } from '../lib/use-mobile.js';
@@ -173,9 +174,38 @@ export function ChatSidePanel({
     return registerModalLayer(panelRef.current);
   }, [isMobile, columnOpen]);
 
+  // Первый `Escape` при открытой боковой панели закрывает её (канон «один
+  // Escape = один слой», #1569), чтобы не закрывать всю беседу под панелью.
+  useEffect(() => {
+    if (!columnOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (event.defaultPrevented && !isEscapePassthrough(event)) return;
+      if (hasOpenPopperLayer()) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('input, textarea, select')) return;
+      const dialogs = document.querySelectorAll('[role="dialog"]');
+      if (dialogs.length > 0) {
+        const top = dialogs[dialogs.length - 1];
+        const mine = panelRef.current?.closest('[role="dialog"]') ?? null;
+        if (top !== mine) return;
+      }
+      event.preventDefault();
+      consumeEscape(event);
+      if (vaultType !== null) setVaultType(null);
+      else if (backlinksOpen) setBacklinksOpen(false);
+      else if (view === 'members') (onMembersClose ?? onClose)();
+      else if (view === 'search') (open && onSearchBack ? onSearchBack : onClose)();
+      else onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [columnOpen, vaultType, backlinksOpen, view, open, onMembersClose, onSearchBack, onClose]);
+
   return (
     <div
       ref={panelRef}
+      data-chat-side-panel-open={columnOpen ? 'true' : undefined}
       aria-hidden={!columnOpen}
       inert={!columnOpen}
       className={cn(

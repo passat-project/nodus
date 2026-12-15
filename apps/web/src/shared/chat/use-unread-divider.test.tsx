@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import type { ChatMessage } from '@nodus/contracts';
 
+import { resetAttentionForTests, setShellFocused } from '../attention/attention-store.js';
 import { useUnreadDivider } from './use-unread-divider.js';
 import type { RefObject } from 'react';
 
@@ -31,6 +32,11 @@ function renderDivider(initial: Props) {
 }
 
 describe('useUnreadDivider', () => {
+  beforeEach(() => {
+    // В jsdom по умолчанию lastInputAt=0; для проверок активного чата выставляем активное внимание.
+    resetAttentionForTests();
+  });
+
   it('открытие с непрочитанными: плашка над первым сообщением после серверного знака', () => {
     const { result } = renderDivider({
       items: [msg(2), msg(3), msg(4)],
@@ -263,5 +269,48 @@ describe('useUnreadDivider', () => {
       localReadSeq: null,
     });
     expect(result.current.dividerId).toBeNull();
+  });
+
+  it('в свёрнутом/неактивном окне пройденная плашка переносится на новые непрочитанные (#1569)', () => {
+    const { result, rerender } = renderDivider({
+      items: [msg(2), msg(3)],
+      unreadCount: 2,
+      serverReadSeq: 1,
+      localReadSeq: null,
+    });
+    expect(result.current.dividerId).toBe('m-2');
+
+    // Пользователь активно прочитал m-2 и m-3 — плашка в покое не прыгает.
+    rerender({
+      items: [msg(2), msg(3)],
+      unreadCount: 0,
+      serverReadSeq: 3,
+      localReadSeq: 3,
+    });
+    expect(result.current.dividerId).toBe('m-2');
+
+    // Свернул окно (или увёл фокус) — старая пройденная плашка снимается.
+    act(() => {
+      setShellFocused(false);
+    });
+    expect(result.current.dividerId).toBeNull();
+
+    // В свёрнутом окне пришли новые сообщения m-4 и m-5 — плашка встаёт над m-4
+    // и удерживается на нём при дальнейшем росте пачки.
+    rerender({
+      items: [msg(2), msg(3), msg(4)],
+      unreadCount: 1,
+      serverReadSeq: 3,
+      localReadSeq: 3,
+    });
+    expect(result.current.dividerId).toBe('m-4');
+
+    rerender({
+      items: [msg(2), msg(3), msg(4), msg(5)],
+      unreadCount: 2,
+      serverReadSeq: 3,
+      localReadSeq: 3,
+    });
+    expect(result.current.dividerId).toBe('m-4');
   });
 });

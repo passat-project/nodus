@@ -29,6 +29,7 @@ import { useSelectionStore } from './selection-store.js';
 import { useFeedSelection } from './use-feed-selection.js';
 import { DRAWER_WIDTH_TRANSITION } from '../ui/panel/drawer-motion.js';
 import { useFrameReady } from '../ui/use-frame-ready.js';
+import { consumeEscape, hasOpenPopperLayer, isEscapePassthrough } from '../lib/overlay-layers.js';
 
 /**
  * Окно-источник «Избранного» (#211 Ф3, вердикт владельца 04.10; ревизия
@@ -152,8 +153,32 @@ export function NotesSourceWindow({
     [shownSource],
   );
 
+  // Первый `Escape` закрывает окно-источник «Избранного», не закрывая саму беседу (#1569).
+  useEffect(() => {
+    if (source === null || selection.selectionActive) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (event.defaultPrevented && !isEscapePassthrough(event)) return;
+      if (hasOpenPopperLayer()) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('input, textarea, select')) return;
+      const dialogs = document.querySelectorAll('[role="dialog"]');
+      if (dialogs.length > 0) {
+        const top = dialogs[dialogs.length - 1];
+        const mine = viewportRef.current?.closest('[role="dialog"]') ?? null;
+        if (top !== mine) return;
+      }
+      event.preventDefault();
+      consumeEscape(event);
+      onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [source, selection.selectionActive, onClose]);
+
   return (
     <div
+      data-notes-source-open={source !== null ? 'true' : undefined}
       aria-hidden={source === null}
       inert={source === null}
       className="pointer-events-none absolute inset-0 z-10 flex justify-end"
