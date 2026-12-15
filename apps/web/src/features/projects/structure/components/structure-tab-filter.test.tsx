@@ -7,6 +7,10 @@ import { ui } from '@nodus/contracts';
 
 import { setCurrentUserId } from '../../../../shared/lib/current-user-id.js';
 import {
+  buildWorkspaceScopeKey,
+  filterWorkspaceStorageKey,
+} from '../../../../shared/views/list-filters-storage.js';
+import {
   makeNodeFieldDefinition,
   makeStructureTask,
   makeTestProjectTypes,
@@ -188,10 +192,10 @@ describe('StructureTab: дерево папок с задачами и филь�
   it('фильтр по атрибуту: совпадение с путём до корня, задачи и «Без папки» скрыты', () => {
     world.loading = false;
     world.structure = treeStructure();
-    // Фильтры тулбара живут в кэше workspace v2 под ключом «projects.structure» (#1319).
+    // Фильтры тулбара живут в кэше workspace v2 под составным ключом «projects.structure» + projectId (#1319).
     const viewId = '91000000-0000-4000-8000-000000000001';
     localStorage.setItem(
-      `nodus-filter-workspace-v2:${ME_ID}:projects.structure`,
+      filterWorkspaceStorageKey(ME_ID, buildWorkspaceScopeKey('projects.structure', PROJECT_ID)),
       JSON.stringify({
         views: [
           {
