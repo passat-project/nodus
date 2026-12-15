@@ -21,7 +21,7 @@ export const filtersStrings = {
     not_contains: 'Не содержит',
     empty: 'Не заполнено',
     not_empty: 'Заполнено',
-    date_relative: 'Относительный период',
+    date_relative: 'За период',
   } as Record<FilterOp, string>,
 
   /** Короткие подписи операторов в компактном поповере. */
@@ -140,7 +140,7 @@ export const filtersStrings = {
 
   /** Универсальный выборщик субъектов `SubjectPicker` (#1319 / #1444). */
   subjectPicker: {
-    placeholder: 'Выберите сотрудника, отдел или роль',
+    placeholder: 'Сотрудник, отдел или роль',
     searchPlaceholder: 'Поиск по ФИО, отделу или роли',
     tabs: {
       recent: 'Поиск и недавние',

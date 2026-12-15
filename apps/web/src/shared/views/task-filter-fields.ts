@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import type { TaskListItem } from '@nodus/contracts';
-import { filtersStrings, isOpenState, ui } from '@nodus/contracts';
+import { filtersStrings, isOpenState, listSystemFieldLabel, ui } from '@nodus/contracts';
 
 import { useProjectsList } from '../api/projects-list.js';
 import { useTaskStages } from '../api/task-stages.js';
@@ -213,6 +213,30 @@ export function useTaskFilterDefs({
           { value: '90', label: `За 90 ${filtersStrings.panel.daysLabel}` },
         ],
         // Фильтрация выполняется сервером через `filterTree` / `recentClosedDays`.
+        match: () => true,
+      },
+      {
+        id: 'completedAt',
+        label: listSystemFieldLabel('task', 'completedAt'),
+        type: 'dateRange',
+        match: () => true,
+      },
+      {
+        id: 'createdAt',
+        label: listSystemFieldLabel('task', 'createdAt'),
+        type: 'dateRange',
+        match: () => true,
+      },
+      {
+        id: 'title',
+        label: listSystemFieldLabel('task', 'title'),
+        type: 'text',
+        match: () => true,
+      },
+      {
+        id: 'number',
+        label: listSystemFieldLabel('task', 'number'),
+        type: 'numberRange',
         match: () => true,
       },
       {

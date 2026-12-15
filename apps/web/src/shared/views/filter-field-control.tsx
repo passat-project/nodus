@@ -6,6 +6,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { DateTimePicker } from '../ui/date-time-picker.js';
 import { SubjectPicker } from '../ui/subject-picker/subject-picker-popover.js';
+import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
 import { EntityRefFilterPicker } from './entity-ref-filter-picker.js';
 import { FilterCombobox } from './filter-combobox.js';
 import {
@@ -172,9 +173,12 @@ export function FilterFieldControl<T>({
   }
 
   if (def.type === 'select' || def.type === 'person') {
+    const isClosedSlice = def.id === CLOSED_SLICE_FIELD_ID;
     const cond = isFilterConditionValue(value) ? value : null;
     const op =
-      cond?.op === 'ne' || cond?.op === 'empty' || cond?.op === 'not_empty' ? cond.op : 'eq';
+      !isClosedSlice && (cond?.op === 'ne' || cond?.op === 'empty' || cond?.op === 'not_empty')
+        ? cond.op
+        : 'eq';
     const strVal =
       cond && typeof cond.value === 'string'
         ? cond.value
@@ -184,7 +188,7 @@ export function FilterFieldControl<T>({
     return (
       <div className="group/row flex items-center gap-1.5">
         <span className="w-28 shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
-        {enhanced ? (
+        {enhanced && !isClosedSlice ? (
           <CompactOpSelect
             value={op}
             options={['eq', 'ne', 'empty', 'not_empty']}

@@ -150,7 +150,7 @@ export function SubjectPicker({
       className="flex min-h-8 w-full flex-wrap items-center gap-1 rounded-md border border-input bg-background px-2 py-1 text-left text-xs transition-colors hover:border-border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
     >
       {tokens.length === 0 ? (
-        <span className="text-muted-foreground">{s.placeholder}</span>
+        <span className="whitespace-nowrap text-muted-foreground">{s.placeholder}</span>
       ) : (
         tokens.map((tok) => {
           const text = actorTokenChipText(tok, resolvedLabels);
@@ -198,6 +198,10 @@ export function SubjectPicker({
       <PopoverContent
         align="start"
         className="w-[26rem] p-0"
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          inputRef.current?.focus();
+        }}
         onEscapeKeyDown={(e) => {
           e.stopPropagation();
           setOpen(false);
@@ -252,6 +256,11 @@ export function SubjectPicker({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.stopPropagation();
+                    setOpen(false);
+                    return;
+                  }
                   if (e.key === 'Backspace' && search === '' && tokens.length > 0) {
                     const last = tokens[tokens.length - 1]!;
                     toggleToken(last, actorTokenChipText(last, resolvedLabels));
@@ -372,6 +381,20 @@ export function SubjectPicker({
                           </button>
                         );
                       })}
+                    </>
+                  ) : users.length > 0 ? (
+                    <>
+                      <div className="px-2 pt-2 pb-1 text-[11px] font-medium text-muted-foreground">
+                        {s.tabs.people}
+                      </div>
+                      {users.slice(0, 6).map((u) => (
+                        <PersonRow
+                          key={u.id}
+                          user={u}
+                          selected={selectedKeys.has(`user:${u.id}`)}
+                          onClick={() => toggleToken({ kind: 'user', id: u.id }, u.displayName)}
+                        />
+                      ))}
                     </>
                   ) : null}
                 </div>

@@ -35,7 +35,7 @@ export function CompactOpSelect({
 }) {
   return (
     <Select value={value} onValueChange={(v) => onChange(v as FilterOp)}>
-      <SelectTrigger className="h-8 w-[5.5rem] shrink-0 px-2 text-xs">
+      <SelectTrigger className="h-8 w-[6.75rem] shrink-0 px-2 text-xs">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
