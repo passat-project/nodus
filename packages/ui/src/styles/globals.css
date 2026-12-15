@@ -1083,6 +1083,144 @@
     opacity: 0;
   }
 }
+/* Плавное появление своего отправленного сообщения в освобождающемся месте внизу
+   ленты (#1525, хореография Telegram Desktop `tdesktop` + `CURVE_Y` из Telegram Web K):
+   - задержка 65ms: сначала лента плавно идёт вверх и открывает пространство, затем
+     туда мягко вплывает пузырь (`backwards` держит его невидимым в фазе старта);
+   - строго без `scale()`: на дробных масштабах Windows/Chromium (`--ui-scale: 1.25`)
+     масштабирование текстового пузыря даёт 1px-скачок текста и метки времени при
+     снятии GPU-слоя;
+   - ход `translateY(10px)` не выходит за нижний отступ ленты и не раздувает `scrollHeight`. */
+@keyframes chat-msg-send-in {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  45% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@utility chat-msg-send-in {
+  animation: chat-msg-send-in 340ms cubic-bezier(0.1992, 0.0106, 0.2792, 0.9103) 65ms backwards;
+}
+/* Ускоренный выезд при быстрой серии отправок (burst): короче, без накопления лага. */
+@keyframes chat-msg-send-in-burst {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  45% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@utility chat-msg-send-in-burst {
+  animation: chat-msg-send-in-burst 220ms cubic-bezier(0.1992, 0.0106, 0.2792, 0.9103) 30ms
+    backwards;
+}
+/* Мягкий выезд входящего сообщения собеседника снизу у дна ленты (#1525). */
+@keyframes chat-msg-recv-in {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  45% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@utility chat-msg-recv-in {
+  animation: chat-msg-recv-in 310ms cubic-bezier(0.1992, 0.0106, 0.2792, 0.9103) 55ms backwards;
+}
+/* Во время плавного подъёма нового сообщения (#1525):
+   - у НОВОЙ серии аватарка привязана к новому пузырю (`position: static`) и
+     всплывает с ним синхронно теми же кривыми, без залипания на `bottom: 8px`;
+   - у ПРОДОЛЖАЮЩЕЙСЯ серии аватарка удерживает точную нижнюю линию последнего
+     пузыря (`--feed-append-avatar-bottom`), не проваливаясь на `8px` и не
+     подпрыгивая обратно вверх. */
+[data-slot='message-scroller-viewport'][data-feed-appending='true']
+  [data-slot='message-run-avatar'][data-avatar-entering='true'] {
+  position: static;
+}
+[data-slot='message-scroller-viewport'][data-feed-appending='true']
+  [data-slot='message-run-avatar']:not([data-avatar-entering='true']) {
+  bottom: var(--feed-append-avatar-bottom, 0.5rem);
+}
+/* При FLIP-подъёме короткой ленты (скролла нет) скрываем ложный вертикальный
+   ползунок скроллбара от временного `translateY` на `MessageGroup` (#1525).
+   `scrollbar-gutter-stable` удерживает ширину контента неизменной (0 px сдвига). */
+[data-slot='message-scroller-viewport'][data-feed-flip='true'] {
+  overflow-y: hidden;
+}
+/* Во время плавного подъёма нового сообщения у дна ленты (#1525) не показываем
+   стрелку «вниз» — лента уже сама едет к дну; при жесте читателя флаг снимается
+   мгновенно, и кнопка сразу возвращается. */
+[data-slot='message-scroller']:has(
+    [data-slot='message-scroller-viewport'][data-feed-appending='true']
+  )
+  [data-slot='message-scroller-button']:not([data-mode='unread-thread']) {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transform: translateY(100%) scale(0.95) !important;
+  transition: none !important;
+}
+/* Мягкое проявление иконки при переключении Микрофон ↔ Отправить в композере (#1525). */
+@keyframes composer-icon-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@utility composer-icon-pop {
+  animation: composer-icon-pop 220ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+/* Тактильный импульс кнопки отправки в момент сабмита (#1525). */
+@keyframes composer-send-launch {
+  0% {
+    transform: translate(0, 0) scale(1);
+  }
+  38% {
+    transform: translate(2.5px, -2.5px) scale(0.86);
+  }
+  100% {
+    transform: translate(0, 0) scale(1);
+  }
+}
+@utility composer-send-launch {
+  animation: composer-send-launch 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+/* Живая прорисовка второй галочки прочтения при переходе «отправлено → просмотрено» (#1525). */
+@keyframes read-tick-draw {
+  0% {
+    opacity: 0;
+    stroke-dashoffset: 1;
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    stroke-dashoffset: 0;
+  }
+}
+@utility read-tick-draw {
+  stroke-dasharray: 1;
+  animation: read-tick-draw 300ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
 /* Мультиселект сообщений/постов (#132 р.3–5, модель Telegram): выбранные —
    СПЛОШНАЯ замена заливки ОДНОЙ формулой color-mix(поверхность, info 22%)
    для пузыря И хвоста сразу — никаких полупрозрачных слоёв поверх (раунд 4

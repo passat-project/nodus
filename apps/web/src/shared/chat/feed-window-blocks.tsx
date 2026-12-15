@@ -8,6 +8,7 @@ import {
 import { cn } from '@nodus/ui/lib/utils';
 
 import type { FeedWindowRange } from './feed-window-core.js';
+import { feedEnterAnimationClass, getMessageEnterKind } from './feed-enter-motion.js';
 import { MobileChatLayout } from './chat-layout.js';
 import type { FeedBlock, FeedSeriesMeta } from './feed-window-types.js';
 
@@ -141,6 +142,13 @@ export function FeedWindowBlocks({
         // чтобы аватар не выезжал выше первого пузыря серии.
         const firstSpacing = parts[0]?.spacingBefore;
         const avatarTopOffset = firstSpacing === 'series' ? 'mt-3' : undefined;
+        // Аватарка анимируется вместе с пузырём ТОЛЬКО при появлении новой одиночной
+        // серии (#1525): при 2-м и далее сообщении серии аватар уже на экране и
+        // держит нижнюю линию последнего пузыря без повторного мигания.
+        const isFreshSingleSeries = parts.length === 1 && (parts[0]?.messageIds?.length ?? 0) === 1;
+        const avatarEnterClass = isFreshSingleSeries
+          ? feedEnterAnimationClass(getMessageEnterKind(series.key))
+          : null;
         return (
           <div
             key={`series:${series.key}`}
@@ -179,7 +187,8 @@ export function FeedWindowBlocks({
             {(!mobile || !series.atEnd) && (
               <div
                 data-slot="message-run-avatar"
-                className={cn('sticky bottom-2 z-[1] self-end', avatarTopOffset)}
+                data-avatar-entering={avatarEnterClass ? 'true' : undefined}
+                className={cn('sticky bottom-2 z-[1] self-end', avatarTopOffset, avatarEnterClass)}
                 style={{
                   gridColumn: series.atEnd ? 2 : 1,
                   gridRow: `1 / ${parts.length + 1}`,

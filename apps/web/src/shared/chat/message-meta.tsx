@@ -118,7 +118,7 @@ export function MessageMeta({
             />
           </svg>
         ) : (
-          <ReadTicks read={message.readBy.length > 0} />
+          <ReadTicks read={message.readBy.length > 0} pending={message.seq === 0} />
         )
       ) : null}
     </span>

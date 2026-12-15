@@ -13,6 +13,8 @@ import type {
 
 import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from './chat-keys.js';
+import { markIncomingMessage } from './feed-enter-motion.js';
+import { stableMessageKey } from './message-key.js';
 import { normalizeSentVoiceListened } from './voice/ws-apply-voice.js';
 import {
   applyOwnReadEvent,
@@ -98,6 +100,8 @@ export function applySentMessage(
     }
     applied = true;
     added = true;
+    // Новое входящее сообщение в открытую беседу: помечаем для мягкого выезда снизу (#1525).
+    markIncomingMessage(stableMessageKey(message));
     const at = old.items.findIndex((m) => m.seq === 0);
     const items = [...old.items];
     items.splice(at === -1 ? items.length : at, 0, message);
@@ -164,6 +168,7 @@ function applyToThreadCache(
   const at = threadData.items.findIndex((m) => m.seq === 0);
   const items = [...threadData.items];
   items.splice(at === -1 ? items.length : at, 0, message);
+  markIncomingMessage(stableMessageKey(message));
   queryClient.setQueryData<Paginated<ChatMessage>>(threadKey, { ...threadData, items });
   return true;
 }

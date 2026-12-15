@@ -213,6 +213,8 @@ export function ChatComposer({
   // Наружное зеркало open пикера (#294): пока поповер смайла открыт, плашка
   // стикеров-подсказок скрыта (его портал z-70 перекрыл бы её).
   const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
+  // Счётчик отправок для тактильного импульса иконки кнопки отправки (#1525).
+  const [sendPulseNonce, setSendPulseNonce] = useState(0);
 
   const requestScrollEnd = useRequestScrollEnd(focusId);
 
@@ -292,7 +294,7 @@ export function ChatComposer({
   // Инлайн-ошибка 409 политики важных (#177): стоит рядом с молнией до
   // следующей попытки отправки (гасится в onMutate мутации).
   const sendError = useComposerSendError(focusId);
-  const { limit, sendVisible, submit } = useComposerSubmit({
+  const { limit, sendVisible, canSubmit, submit } = useComposerSubmit({
     focusId,
     draft,
     draftMentions,
@@ -310,14 +312,20 @@ export function ChatComposer({
   });
   const voiceAllowed = attachmentsEnabled && draft.edit === null && pending === null;
 
-  function onSubmitForm(event: FormEvent) {
-    event.preventDefault();
+  function triggerSubmit() {
     if (voice.hasDraft) {
       if (limit.over) return;
+      setSendPulseNonce((n) => n + 1);
       void voice.sendVoice();
       return;
     }
+    if (canSubmit && !draft.edit) setSendPulseNonce((n) => n + 1);
     submit();
+  }
+
+  function onSubmitForm(event: FormEvent) {
+    event.preventDefault();
+    triggerSubmit();
   }
 
   // Клавиатура поля — composer-keydown.ts (I5-сплит): атомарные клавиши
@@ -344,13 +352,7 @@ export function ChatComposer({
         pick: suggest.pick,
         dismiss: suggest.dismiss,
       },
-      submit: () => {
-        if (voice.hasDraft) {
-          if (!limit.over) void voice.sendVoice();
-        } else {
-          submit();
-        }
-      },
+      submit: triggerSubmit,
       insertNewline,
       pendingForward: pending !== null,
       hasReply: draft.reply !== null,
@@ -547,11 +549,7 @@ export function ChatComposer({
                       setRichText(focusId, md);
                       setRichPlainCaret({ plain, caret });
                     }}
-                    onSubmit={() => {
-                      if (voice.hasDraft) {
-                        if (!limit.over) void voice.sendVoice();
-                      } else submit();
-                    }}
+                    onSubmit={triggerSubmit}
                     onPasteFiles={handleRichPasteFiles}
                     onEditLast={onEditLast}
                     hasReply={draft.reply !== null}
@@ -634,6 +632,7 @@ export function ChatComposer({
                   voiceEnabled={voiceAllowed}
                   voiceUploading={voice.isUploading}
                   onStartVoice={() => void voice.start()}
+                  sendPulseNonce={sendPulseNonce}
                 />
               </span>
             )}

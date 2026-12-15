@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { isUserActive } from '../attention/attention-store.js';
 import { isModalLayerOpen } from '../attention/modal-layers.js';
 import { useSurfaceVisible } from '../lib/surface-visibility.js';
+import { isScrollAnimating } from './scroll-owner.js';
 import { useScrollEndStore } from './scroll-end-store.js';
 
 /** Минимум, который нужен догону: идентификатор строки и её автор. Шире
@@ -133,6 +134,12 @@ export function useIncomingFollow({
         ? null
         : new ResizeObserver(() => {
             const height = viewport.clientHeight;
+            // Пока идёт плавная анимация скролла/подъёма нового сообщения (#1525),
+            // не перезаписываем `scrollTop`, но фиксируем новую высоту вьюпорта.
+            if (isScrollAnimating(viewport)) {
+              prevClientHeight = height;
+              return;
+            }
             const top = pinnedScrollTop({
               prevClientHeight,
               clientHeight: height,
@@ -150,13 +157,18 @@ export function useIncomingFollow({
   }, [viewportRef]);
 
   const prevRef = useRef<{ id: string; authorId: string } | null>(null);
+  // Набор id прошлого коммита: при удалении последних сообщений хвост откатывается
+  // к уже существовавшему чужому сообщению — это не новое входящее (#1525).
+  const prevIdsRef = useRef<Set<string>>(new Set());
   useLayoutEffect(() => {
+    const prevIds = prevIdsRef.current;
+    prevIdsRef.current = new Set(items.map((item) => item.id));
     if (!enabled) return;
     const last = items[items.length - 1];
     if (!last) return;
     const prev = prevRef.current;
     prevRef.current = { id: last.id, authorId: last.author.id };
-    if (!prev || prev.id === last.id) return;
+    if (!prev || prev.id === last.id || prevIds.has(last.id)) return;
     if (last.author.id === meId) return;
     if (!atBottomRef.current) return;
     // Фон/трей/бездействие/модалка/скрытая вкладка (#770, #1516): лента не

@@ -8,6 +8,7 @@ import { DayChip } from './day-chip.js';
 import type { FeedBlock } from './feed-window-types.js';
 import { MessageAuthorAvatar } from './message-avatar.js';
 import { formatDayLabel, startsNewDay, type MessageRun } from './message-groups.js';
+import { stableMessageKey } from './message-key.js';
 import { MessageMenu } from './message-menu.js';
 import { MessageRow } from './message-row.js';
 import { splitRun } from './message-run-parts.js';
@@ -58,9 +59,10 @@ export function buildThreadBlocks({
   const list: FeedBlock[] = [];
   if (root) {
     list.push({
-      key: `root:${root.id}`,
+      key: `root:${stableMessageKey(root)}`,
       day: formatDayLabel(root.createdAt),
       messageIds: [root.id],
+      remapKeys: [stableMessageKey(root)],
       spacingBefore: 'series',
       node: (
         <MessageScrollerItem messageId={root.id}>
@@ -102,17 +104,18 @@ export function buildThreadBlocks({
   runs.forEach((run, runIndex) => {
     const prevLast = runIndex === 0 ? root : runs[runIndex - 1]?.last;
     const { first } = run;
+    const firstKey = stableMessageKey(first);
     const dayLabel = formatDayLabel(first.createdAt);
     const newDay = runIndex === 0 && !root && hasMore ? false : startsNewDay(prevLast, first);
     const atEnd = run.mine && align === 'both';
     const series = {
-      key: first.id,
+      key: firstKey,
       atEnd,
       renderAvatar: () => <MessageAuthorAvatar author={run.last.author} mine={run.mine} />,
     };
     if (newDay) {
       list.push({
-        key: `day:${first.id}`,
+        key: `day:${firstKey}`,
         spacingBefore: 'series',
         node: (
           <MessageScrollerItem>
@@ -123,9 +126,10 @@ export function buildThreadBlocks({
     }
     splitRun(run).forEach((part, partIndex) =>
       list.push({
-        key: part.first.id,
+        key: stableMessageKey(part.first),
         day: dayLabel,
         messageIds: part.items.map((message) => message.id),
+        remapKeys: part.items.map(stableMessageKey),
         spacingBefore: partIndex === 0 ? 'series' : 'chat-run',
         series,
         node: (
@@ -140,6 +144,7 @@ export function buildThreadBlocks({
                 <MessageRow
                   messageId={message.id}
                   selectionKey={message.clientMessageId}
+                  enterKey={stableMessageKey(message)}
                   selectable={selectionActive && !message.deletedAt}
                   selected={selectedSet.has(message.clientMessageId)}
                   onToggle={(shift) => live.current.toggle(message.clientMessageId, shift)}

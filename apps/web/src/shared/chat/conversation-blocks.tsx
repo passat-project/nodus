@@ -9,6 +9,7 @@ import { DayChip } from './day-chip.js';
 import { MessageAuthorAvatar } from './message-avatar.js';
 import { formatDayLabel, startsNewDay } from './message-groups.js';
 import type { MessageRun } from './message-groups.js';
+import { stableMessageKey } from './message-key.js';
 import { MessageMenu } from './message-menu.js';
 import { MessageRow } from './message-row.js';
 import { splitRun } from './message-run-parts.js';
@@ -87,6 +88,7 @@ export function useConversationBlocks({
           : prevSeg.run.last
         : undefined;
       const first = seg.kind === 'system_pack' ? seg.first : seg.run.first;
+      const firstKey = stableMessageKey(first);
       const dayLabel = formatDayLabel(first.createdAt);
       // Пока выше есть недогруженная история (`hasMore`), верхний срез кэша
       // не является началом дня: инлайн DayChip на нём мелькал бы за плавающей
@@ -99,7 +101,7 @@ export function useConversationBlocks({
       // точно на линию `top-2` плавающей даты (как в Telegram, без скачка).
       if (newDay) {
         out.push({
-          key: `day:${first.id}`,
+          key: `day:${firstKey}`,
           spacingBefore: segIndex === 0 ? undefined : 'series',
           node: (
             <MessageScrollerItem>
@@ -115,12 +117,13 @@ export function useConversationBlocks({
         message: MessageRun['items'][number],
         showDate: boolean,
       ) => (
-        <Fragment key={message.id}>
+        <Fragment key={stableMessageKey(message)}>
           {message.id === firstUnreadId ? unreadDivider : null}
           <MessageScrollerItem messageId={message.id}>
             <MessageRow
               messageId={message.id}
               selectionKey={message.clientMessageId}
+              enterKey={stableMessageKey(message)}
               selectable={false}
               selected={false}
               onToggle={(shift) => selectionRef.current.toggle(message.clientMessageId, shift)}
@@ -195,9 +198,10 @@ export function useConversationBlocks({
       // рисуются во всю ширину ленты без колонки аватара, как и раскрытые пачки.
       if (isSystemLogKind(run.first) && !run.first.deletedAt) {
         out.push({
-          key: first.id,
+          key: firstKey,
           day: dayLabel,
           messageIds: run.items.map((message) => message.id),
+          remapKeys: run.items.map(stableMessageKey),
           spacingBefore: newDay ? undefined : 'series',
           node: (
             <div className="flex min-w-0 flex-col gap-0.5">
@@ -210,15 +214,16 @@ export function useConversationBlocks({
 
       const atEnd = run.mine && align === 'both';
       const series = {
-        key: first.id,
+        key: firstKey,
         atEnd,
         renderAvatar: () => <MessageAuthorAvatar author={run.last.author} mine={run.mine} />,
       };
       for (const [partIndex, part] of splitRun(run).entries()) {
         out.push({
-          key: part.first.id,
+          key: stableMessageKey(part.first),
           day: dayLabel,
           messageIds: part.items.map((message) => message.id),
+          remapKeys: part.items.map(stableMessageKey),
           spacingBefore: partIndex === 0 ? 'series' : 'chat-run',
           series,
           node: (
@@ -235,6 +240,7 @@ export function useConversationBlocks({
                   <MessageRow
                     messageId={message.id}
                     selectionKey={message.clientMessageId}
+                    enterKey={stableMessageKey(message)}
                     selectable={selectionActive && !message.deletedAt && !isSystemLogKind(message)}
                     selected={selectedSet.has(message.clientMessageId)}
                     onToggle={(shift) =>

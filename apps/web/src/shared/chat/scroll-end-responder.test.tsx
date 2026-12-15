@@ -9,6 +9,11 @@ import type { FeedWindowApi } from './use-feed-window.js';
 
 const scrollToEndMock = vi.fn();
 const fastJumpToEndMock = vi.fn();
+const isFeedAppendAnimatingMock = vi.fn(() => false);
+
+vi.mock('./feed-enter-motion.js', () => ({
+  isFeedAppendAnimating: () => isFeedAppendAnimatingMock(),
+}));
 
 vi.mock('@nodus/ui/components/message-scroller', () => ({
   useMessageScroller: () => ({ scrollToEnd: scrollToEndMock }),
@@ -42,6 +47,8 @@ describe('ScrollEndResponder', () => {
     vi.useFakeTimers();
     scrollToEndMock.mockReset();
     fastJumpToEndMock.mockReset();
+    isFeedAppendAnimatingMock.mockReset();
+    isFeedAppendAnimatingMock.mockReturnValue(false);
     useScrollEndStore.setState({ requests: {} });
   });
 
@@ -80,5 +87,19 @@ describe('ScrollEndResponder', () => {
     expect(scrollToEndMock).toHaveBeenCalledTimes(1);
     expect(scrollToEndMock).toHaveBeenCalledWith({ behavior: 'smooth' });
     expect(fastJumpToEndMock).not.toHaveBeenCalled();
+  });
+
+  it('не запускает дублирующий fastJumpToEnd, пока на вьюпорте идёт animateFeedAppend (#1525)', () => {
+    isFeedAppendAnimatingMock.mockReturnValue(true);
+    render(<Host scope="conv-3" feedWindow={fakeWindow} />);
+    act(() => {
+      useScrollEndStore.getState().request('conv-3', 'smooth');
+    });
+    act(() => {
+      vi.runAllTimers();
+    });
+
+    expect(fastJumpToEndMock).not.toHaveBeenCalled();
+    expect(scrollToEndMock).not.toHaveBeenCalled();
   });
 });

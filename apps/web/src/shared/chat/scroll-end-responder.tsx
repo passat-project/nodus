@@ -1,6 +1,7 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { useMessageScroller } from '@nodus/ui/components/message-scroller';
 
+import { isFeedAppendAnimating } from './feed-enter-motion.js';
 import { fastJumpToEnd } from './scroll-jump.js';
 import { useScrollEndStore } from './scroll-end-store.js';
 import type { FeedWindowApi } from './use-feed-window.js';
@@ -31,6 +32,9 @@ export function ScrollEndResponder({
     if (!request) return undefined;
     const raf = requestAnimationFrame(() => {
       const viewport = viewportRef?.current;
+      // Если плавный подъём нового сообщения уже ведёт `animateFeedAppend` (#1525),
+      // не перехватываем прокрутку дублирующим `fastJumpToEnd` / `smoothScrollTop`.
+      if (viewport && isFeedAppendAnimating(viewport)) return;
       if (viewport && feedWindow) {
         fastJumpToEnd(viewport, feedWindow, request.behavior);
       } else {

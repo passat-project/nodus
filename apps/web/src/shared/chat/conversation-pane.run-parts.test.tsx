@@ -36,8 +36,8 @@ const ME = 'me-1';
 const SCOPE = `conversation:${CONV}`;
 /** Место у начала серии: строка m1 у верхнего края — смонтированы обе части. */
 const PLACE = { messageId: 'm1', seq: 1, offset: 0 };
-/** 60 строк одного автора: части 32 + 28 (message-run-parts.ts). */
-const PART_HEADS = ['m1', 'm33'];
+/** 60 строк одного автора: части 32 + 28 (message-run-parts.ts), стабильный ключ author:clientMessageId (#1525). */
+const PART_HEADS = ['a-1:client-m1', 'a-1:client-m33'];
 
 const msg = (seq: number): ChatMessage => ({
   id: `m${seq}`,
@@ -164,7 +164,7 @@ describe('ConversationPane — монолог одного автора на ч�
       </QueryClientProvider>,
     );
     await waitFor(() => {
-      expect(blocks().map(keyOf)).toEqual(['day:m1', ...PART_HEADS]);
+      expect(blocks().map(keyOf)).toEqual(['day:a-1:client-m1', ...PART_HEADS]);
     });
 
     const [, head, tail] = blocks();
@@ -180,9 +180,11 @@ describe('ConversationPane — монолог одного автора на ч�
     // Дата-чип — один, отдельным блоком над серией.
     const chips = document.querySelectorAll('[data-feed-block] [data-day-chip]');
     expect(chips).toHaveLength(1);
-    expect(chips[0]!.closest('[data-feed-block]')?.getAttribute('data-feed-block')).toBe('day:m1');
+    expect(chips[0]!.closest('[data-feed-block]')?.getAttribute('data-feed-block')).toBe(
+      'day:a-1:client-m1',
+    );
     // Липкий аватар — ОДИН на всю объединённую группу частей серии.
-    const group = document.querySelector('[data-feed-series="m1"]');
+    const group = document.querySelector('[data-feed-series="a-1:client-m1"]');
     expect(group).not.toBeNull();
     expect(group?.querySelectorAll('[data-slot="message-run-avatar"]')).toHaveLength(1);
   });

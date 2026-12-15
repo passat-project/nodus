@@ -1,4 +1,4 @@
-import type { ComponentProps, RefObject } from 'react';
+import { useEffect, useState, type ComponentProps, type RefObject } from 'react';
 import { Check, Loader2, Mic, Smile, Square, Sticker } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -26,6 +26,7 @@ export function ComposerSendButton({
   voiceEnabled = true,
   voiceUploading = false,
   onStartVoice,
+  sendPulseNonce = 0,
 }: {
   sendVisible: boolean;
   /** Режим правки — галка «Сохранить» вместо гексагона. */
@@ -44,7 +45,31 @@ export function ComposerSendButton({
   voiceUploading?: boolean;
   /** Клик по микрофону — старт записи голосового сообщения (#1172). */
   onStartVoice?: () => void;
+  /** Счётчик отправок: запускает короткий тактильный импульс иконки в момент сабмита (#1525). */
+  sendPulseNonce?: number;
 }) {
+  // Краткое удержание иконки отправки на время импульса запуска (180 мс, #1525):
+  // синхронное обновление состояния в рендере (паттерн React 19, как в ReadTicks)
+  // исключает промежуточный кадр мигания микрофона при синхронной очистке черновика
+  // и ложный `composer-send-launch` при наборе следующего сообщения.
+  const [pulse, setPulse] = useState({ prev: sendPulseNonce, launching: false });
+  if (pulse.prev !== sendPulseNonce) {
+    setPulse({ prev: sendPulseNonce, launching: true });
+  }
+  const launching = pulse.launching;
+  useEffect(() => {
+    if (!launching) return undefined;
+    const timer = window.setTimeout(() => setPulse((s) => ({ ...s, launching: false })), 180);
+    return () => window.clearTimeout(timer);
+  }, [launching, sendPulseNonce]);
+
+  const showSend = sendVisible || alwaysVisible || launching;
+  const [vis, setVis] = useState({ prev: showSend, switched: false });
+  if (vis.prev !== showSend) {
+    setVis({ prev: showSend, switched: true });
+  }
+  const switched = vis.switched;
+
   if (running) {
     return (
       <Button
@@ -65,7 +90,7 @@ export function ComposerSendButton({
       </Button>
     );
   }
-  return sendVisible || alwaysVisible ? (
+  return showSend ? (
     <Button
       type="submit"
       variant="ghost"
@@ -88,9 +113,19 @@ export function ComposerSendButton({
       {voiceUploading ? (
         <Loader2 className="size-4 animate-spin" strokeWidth={2} />
       ) : editing ? (
-        <Check className="size-5" strokeWidth={2} />
+        <span key="edit-check" className="composer-icon-pop inline-flex">
+          <Check className="size-5" strokeWidth={2} />
+        </span>
       ) : (
-        <SendHexIcon className="size-5" />
+        <span
+          key={launching ? `launch-${sendPulseNonce}` : 'send-idle'}
+          className={cn(
+            'inline-flex',
+            launching ? 'composer-send-launch' : switched && 'composer-icon-pop',
+          )}
+        >
+          <SendHexIcon className="size-5" />
+        </span>
       )}
     </Button>
   ) : (
@@ -104,7 +139,9 @@ export function ComposerSendButton({
       title={ui.chat.voiceRecordStart}
       onClick={onStartVoice}
     >
-      <Mic strokeWidth={1.75} />
+      <span key="mic-idle" className={cn('inline-flex', switched && 'composer-icon-pop')}>
+        <Mic strokeWidth={1.75} />
+      </span>
     </Button>
   );
 }

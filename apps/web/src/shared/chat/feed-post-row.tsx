@@ -4,6 +4,7 @@ import type { ChatMessage } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { MessageMenu } from './message-menu.js';
+import { stableMessageKey } from './message-key.js';
 import { MessageRow } from './message-row.js';
 import { PostCard } from './post-card.js';
 import { SystemMessageRow } from './system-message-row.js';
@@ -78,6 +79,7 @@ export const FeedPostRow = memo(function FeedPostRow({
         <MessageRow
           messageId={message.id}
           selectionKey={message.clientMessageId}
+          enterKey={stableMessageKey(message)}
           selectable={selectionActive && !deleted}
           selected={selected}
           onToggle={onToggle}

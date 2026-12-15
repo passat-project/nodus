@@ -9,6 +9,7 @@ import { FeedPostRow } from './feed-post-row.js';
 import { MessageAuthorAvatar } from './message-avatar.js';
 import { formatDayLabel, startsNewDay } from './message-groups.js';
 import type { MessageRun } from './message-groups.js';
+import { stableMessageKey } from './message-key.js';
 import { splitRun } from './message-run-parts.js';
 import { MessageRunView } from './message-run.js';
 import { SystemMessageRow } from './system-message-row.js';
@@ -61,6 +62,7 @@ export function useChannelBlocks({
     () =>
       runs.flatMap((run, runIndex) => {
         const prevRun = runIndex === 0 ? undefined : runs[runIndex - 1];
+        const firstKey = stableMessageKey(run.first);
         const dayLabel = formatDayLabel(run.first.createdAt);
         const newDay = runIndex === 0 ? !hasMore : startsNewDay(prevRun?.last, run.first);
         const out: FeedBlock[] = [];
@@ -68,7 +70,7 @@ export function useChannelBlocks({
         // ленты без `pt-3`, чтобы совпадать по высоте с `top-2` плавающей даты.
         if (newDay) {
           out.push({
-            key: `day:${run.first.id}`,
+            key: `day:${firstKey}`,
             spacingBefore: runIndex === 0 ? undefined : 'series',
             node: (
               <MessageScrollerItem>
@@ -81,14 +83,15 @@ export function useChannelBlocks({
         // рисуются во всю ширину ленты без колонки аватара (#733).
         if (run.first.kind === 'system') {
           out.push({
-            key: run.first.id,
+            key: firstKey,
             day: dayLabel,
             messageIds: run.items.map((message) => message.id),
+            remapKeys: run.items.map(stableMessageKey),
             spacingBefore: newDay ? undefined : 'series',
             node: (
               <div className="flex min-w-0 flex-col gap-0.5">
                 {run.items.map((message) => (
-                  <MessageScrollerItem key={message.id} messageId={message.id}>
+                  <MessageScrollerItem key={stableMessageKey(message)} messageId={message.id}>
                     <SystemMessageRow message={message} />
                   </MessageScrollerItem>
                 ))}
@@ -102,15 +105,16 @@ export function useChannelBlocks({
         // правого края; ширина карточки (max-w-2xl) сохраняется.
         const atEnd = run.mine && align === 'both';
         const series = {
-          key: run.first.id,
+          key: firstKey,
           atEnd,
           renderAvatar: () => <MessageAuthorAvatar author={run.last.author} mine={run.mine} />,
         };
         for (const [partIndex, part] of splitRun(run).entries()) {
           out.push({
-            key: part.first.id,
+            key: stableMessageKey(part.first),
             day: dayLabel,
             messageIds: part.items.map((message) => message.id),
+            remapKeys: part.items.map(stableMessageKey),
             spacingBefore: partIndex === 0 ? 'series' : 'feed-run',
             series,
             node: (

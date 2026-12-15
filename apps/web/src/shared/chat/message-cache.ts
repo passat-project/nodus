@@ -38,6 +38,31 @@ export function mapMessage(
   );
 }
 
+/** Атомарная пакетная трансформация набора сообщений одним проходом `setQueriesData` (#1525):
+ *  исключает десятки последовательных перерисовок ленты при удалении пачки сообщений. */
+export function mapMessagesBatch(
+  qc: QueryClient,
+  conversationId: string,
+  messageIds: ReadonlySet<string>,
+  fn: (message: ChatMessage) => ChatMessage | null,
+): void {
+  if (messageIds.size === 0) return;
+  qc.setQueriesData<Paginated<ChatMessage>>(
+    { queryKey: chatKeys.messages(conversationId) },
+    (old) => {
+      if (!old) return old;
+      let touched = false;
+      const items = old.items.flatMap((m) => {
+        if (!messageIds.has(m.id)) return [m];
+        touched = true;
+        const next = fn(m);
+        return next ? [next] : [];
+      });
+      return touched ? { ...old, items } : old;
+    },
+  );
+}
+
 /** Серверная истина после оптимистичного прогноза: заменить запись, а если
  *  её уже убрали из кэша (прогноз «без следа» разошёлся с сервером) — вернуть
  *  в конец ленты (позиция утрачена; рассинхрон досоздаст invalidate). */
@@ -117,6 +142,22 @@ export function cachedHasLiveReplies(
     }
   }
   return false;
+}
+
+/** Собирает за один проход O(N) id всех сообщений беседы, на которые в кэше есть живые ответы/треды (#1525). */
+export function collectLiveReplyTargetIds(qc: QueryClient, conversationId: string): Set<string> {
+  const targets = new Set<string>();
+  const caches = qc.getQueriesData<Paginated<ChatMessage>>({
+    queryKey: chatKeys.messages(conversationId),
+  });
+  for (const [, data] of caches) {
+    for (const m of data?.items ?? []) {
+      if (m.deletedAt !== null) continue;
+      if (m.reply?.id && m.reply.id !== m.id) targets.add(m.reply.id);
+      if (m.threadRootId && m.threadRootId !== m.id) targets.add(m.threadRootId);
+    }
+  }
+  return targets;
 }
 
 export type CacheSnapshot = [readonly unknown[], unknown][];

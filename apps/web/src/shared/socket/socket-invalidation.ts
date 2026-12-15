@@ -8,6 +8,7 @@ import {
 import { useAuthStore } from '../auth-store.js';
 import { lettersKeys } from '../api/letters-keys.js';
 import { wasInvalidatedRecently } from '../api/task-invalidate.js';
+import { handleWsMessageDeleted } from '../chat/deleted-messages-state.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { conversationRowKeys } from '../chat/conversation-rows.js';
 import { cachedConversation } from '../chat/chat-queries.js';
@@ -17,7 +18,6 @@ import {
   isConversationListsKey,
 } from '../chat/conversation-list-invalidation.js';
 import { favoriteKeys } from '../chat/favorites-api.js';
-import { notifyGalleryMessageDeleted } from '../chat/media-lightbox-store.js';
 import {
   applyAttachmentPreviewEvent,
   applyLinkPreviewEvent,
@@ -29,7 +29,6 @@ import {
   applyVoiceListenedEvent,
   applyVoiceTranscribedEvent,
 } from '../chat/voice/ws-apply-voice.js';
-import { useVoicePlayerStore } from '../chat/voice/voice-player-store.js';
 import { bumpCommentsOnce, useCommentsLive } from '../tasks/comments-live.js';
 import { createEchoBatcher, isOwnEvent, type EchoAwareBatcher } from './echo-batcher.js';
 import { syncOwnRead } from './read-sync.js';
@@ -94,13 +93,17 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
 
   function push(
     batcher: EchoAwareBatcher,
-    conversationId: string | null,
+    cid: string | null,
     key: 'messages' | 'states' | 'pins',
   ): void {
-    if (!conversationId) return;
-    if (key === 'messages') batcher.push(chatKeys.messages(conversationId), 'feed');
-    else if (key === 'states') batcher.push(chatKeys.threadStates(conversationId), 'feed');
-    else batcher.push(chatKeys.pins(conversationId), 'feed');
+    if (!cid) return;
+    const qk =
+      key === 'messages'
+        ? chatKeys.messages(cid)
+        : key === 'states'
+          ? chatKeys.threadStates(cid)
+          : chatKeys.pins(cid);
+    batcher.push(qk, 'feed');
   }
 
   /** Точечная инвалидация витрины беседы и (опционально) агрегированной витрины проекта. */
@@ -252,24 +255,19 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           return;
         }
         case 'chat.message_edited':
-        case 'chat.message_deleted':
+        case 'chat.message_deleted': {
+          let skipFeed = false;
           if (envelope.type === 'chat.message_deleted') {
             bumpTaskComments(payload, 'deleted', -1);
-            if (typeof payload.messageId === 'string') {
-              useVoicePlayerStore.getState().stopIfMessage(payload.messageId);
-              notifyGalleryMessageDeleted(payload.messageId);
-            }
+            skipFeed = handleWsMessageDeleted(payload.messageId);
           }
-          push(batcher, conversationId, 'messages');
-          // Витрина #211 (PERF-14): правка меняет состав/ссылки, удаление гасит (включая проектную витрину).
+          if (!skipFeed) push(batcher, conversationId, 'messages');
+          if (!skipFeed && conversationId) batcher.push(chatKeys.conversations(), 'list');
           pushVault(batcher, conversationId, true, true);
-          // Карточки избранного — живые ссылки на оригинал (#171): правка
-          // отражается в карточке, удаление гасит её в надгробие.
           batcher.push(favoriteKeys.all, 'feed');
-          if (conversationId) batcher.push(chatKeys.conversations(), 'list');
-          // Правка непрочитанного читается как новое, удаление — минус.
           pushRows(batcher, conversationId);
           return;
+        }
         case 'task.comments_counted': {
           // Точное значение после серверного пересчёта (#252) — без рефеча досок.
           if (typeof payload.taskId === 'string' && typeof payload.commentsCount === 'number') {

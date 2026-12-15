@@ -63,10 +63,19 @@ const msg = (seq: number): ChatMessage => ({
   createdAt: '2026-12-01T09:00:00Z',
 });
 
-/** Первые сообщения частей серии из TOTAL=300 постов — литералами, а не той
- *  же формулой, что в проде: иначе тест повторяет реализацию и не ловит её
- *  изменение. Полные части по 32 (m1…m32, m33…m64, …), остаток 12 — m289…m300. */
-const HEADS = ['m1', 'm33', 'm65', 'm97', 'm129', 'm161', 'm193', 'm225', 'm257', 'm289'];
+/** Первые сообщения частей серии из TOTAL=300 постов — литералами (стабильный ключ author:clientMessageId, #1525). */
+const HEADS = [
+  'a-1:client-m1',
+  'a-1:client-m33',
+  'a-1:client-m65',
+  'a-1:client-m97',
+  'a-1:client-m129',
+  'a-1:client-m161',
+  'a-1:client-m193',
+  'a-1:client-m225',
+  'a-1:client-m257',
+  'a-1:client-m289',
+];
 
 const page: Paginated<ChatMessage> = {
   items: Array.from({ length: TOTAL }, (_, i) => msg(i + 1)),
@@ -180,15 +189,16 @@ describe('ThreadFeed — канал-монолог: длинная серия о
     const mounted = blocks();
     const heads = HEADS;
     // Первый блок — дата-чип дня, далее части серии по порядку.
-    expect(keyOf(mounted[0]!)).toBe('day:m1');
+    expect(keyOf(mounted[0]!)).toBe('day:a-1:client-m1');
     const parts = mounted.slice(1);
     expect(parts.map(keyOf)).toEqual(heads.slice(0, parts.length));
     expect(parts.length).toBeGreaterThan(1);
 
     // Каждый блок-часть: сообщения подряд, от своего ключа до следующей части.
+    const seqFromKey = (key: string): number => Number(key.replace(/^a-1:client-m/, ''));
     parts.forEach((block, index) => {
-      const from = Number(keyOf(block).slice(1));
-      const to = index + 1 < heads.length ? Number(heads[index + 1]!.slice(1)) - 1 : TOTAL;
+      const from = seqFromKey(keyOf(block));
+      const to = index + 1 < heads.length ? seqFromKey(heads[index + 1]!) - 1 : TOTAL;
       expect(rowsOf(block)).toEqual(range(from, to));
       // 39 = полная часть 32 + минимальный остаток 8 − 1: блок окна ограничен.
       expect(to - from + 1).toBeLessThanOrEqual(39);
@@ -228,10 +238,10 @@ describe('ThreadFeed — канал-монолог: длинная серия о
         .querySelector('[data-feed-block] [data-day-chip]')
         ?.closest('[data-feed-block]')
         ?.getAttribute('data-feed-block'),
-    ).toBe('day:m1');
+    ).toBe('day:a-1:client-m1');
     // Все видимые части серии объединены в единый subgrid-контейнер с ОДНИМ
     // нативным sticky-аватаром (без швов, дублей и JS-дирижёра).
-    const group = document.querySelector('[data-feed-series="m1"]');
+    const group = document.querySelector('[data-feed-series="a-1:client-m1"]');
     expect(group).not.toBeNull();
     expect(group?.querySelectorAll('[data-slot="message-run-avatar"]')).toHaveLength(1);
   });

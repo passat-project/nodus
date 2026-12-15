@@ -76,6 +76,13 @@ export function fastJumpToEnd(
   const maxDistance = fastJumpDistance(container);
   const startSmooth = (): void => {
     const goal = liveMax();
+    // Уже у самого дна (#1525): не запускаем холостую 240-мс анимацию `smoothScrollTop`
+    // (она отключала бы `pinBottom` на четверть секунды и вызывала повторный рывок).
+    if (Math.abs(goal - container.scrollTop) <= 1) {
+      container.scrollTop = goal;
+      feedWindow?.afterScroll();
+      return;
+    }
     if (goal - container.scrollTop > maxDistance) {
       container.scrollTop = Math.max(0, goal - maxDistance);
     }

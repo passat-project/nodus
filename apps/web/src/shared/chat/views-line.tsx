@@ -90,16 +90,21 @@ export function ViewsPopup({
   );
 }
 
-/** Единая базовая геометрия видимой и резервной пилюли «Просмотрено»:
- *  компактная высота (`py-0.5 leading-4` при кегле `text-label` 13px ≈ 21px)
- *  плюс `mt-1` (~5px) и `pt-1.5` композера (~7.5px) держат аккуратный зазор
- *  ровно под плашку и перекрывают выступ `-bottom-2` пикера реакций без люфта. */
+/** Единая фиксированная целая высота видимой и резервной пилюли «Просмотрено» (#1525):
+ *  строго `h-[1.2rem]` (24 px на `--ui-scale: 1.25`), `whitespace-nowrap` и `overflow-hidden`
+ *  удерживают `Δh = 0 px` при переключении «резерв ↔ видимая плашка», независимо от
+ *  шрифта `font-mono`, кнопок в группах или узкой ширины шторки задачи. */
 const VIEWS_PILL_BASE =
-  'views-pill flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-label leading-4';
+  'views-pill flex h-[1.2rem] max-w-full items-center gap-1.5 overflow-hidden rounded-full px-2.5 text-label leading-none whitespace-nowrap';
 
 function ReservedViewsSlot({ className }: { className?: string }) {
   return (
-    <div data-slot="views-reserved" aria-hidden className={cn('w-fit invisible', className)}>
+    <div
+      key="views-reserved"
+      data-slot="views-reserved"
+      aria-hidden
+      className={cn('w-fit max-w-full invisible', className)}
+    >
       <div className={VIEWS_PILL_BASE}>
         <ReadTicks read />
         <span>{'\u00A0'}</span>
@@ -213,7 +218,7 @@ export function ConversationViewsLine({
     const day = formatDayLabel(lastOwn.readAt);
     const humanDay = day.charAt(0).toLowerCase() + day.slice(1);
     return (
-      <div className={cn('w-fit', className)}>
+      <div key="views-visible-direct" className={cn('w-fit max-w-full', className)}>
         <div
           className={cn(
             VIEWS_PILL_BASE,
@@ -221,7 +226,7 @@ export function ConversationViewsLine({
           )}
         >
           <ReadTicks read />
-          <span>
+          <span className="min-w-0 overflow-hidden text-ellipsis">
             {ui.chat.readByLabel}: {humanDay}, {formatTime(lastOwn.readAt)}
           </span>
         </div>
@@ -234,7 +239,7 @@ export function ConversationViewsLine({
   const more = viewers.length - 1;
 
   return (
-    <div className={cn('w-fit', className)}>
+    <div key="views-visible-group" className={cn('w-fit max-w-full', className)}>
       <div
         className={cn(
           VIEWS_PILL_BASE,
@@ -242,11 +247,11 @@ export function ConversationViewsLine({
         )}
       >
         <ReadTicks read />
-        <span>{ui.chat.readByLabel}:</span>
+        <span className="shrink-0">{ui.chat.readByLabel}:</span>
         <button
           ref={nameRef}
           type="button"
-          className="rounded-full hover:text-foreground"
+          className="min-w-0 shrink overflow-hidden rounded-full text-ellipsis hover:text-foreground"
           onClick={() => openPopup('all')}
         >
           {shortPersonName(first.displayName)}
@@ -258,11 +263,11 @@ export function ConversationViewsLine({
             не дублируется ни счётчиком, ни попапом. */}
         {more > 0 ? (
           <>
-            <span>{ui.chat.andConjunction}</span>
+            <span className="shrink-0">{ui.chat.andConjunction}</span>
             <button
               ref={moreRef}
               type="button"
-              className="rounded-full font-mono underline decoration-dotted underline-offset-2 tabular-nums hover:text-foreground"
+              className="shrink-0 rounded-full font-mono underline decoration-dotted underline-offset-2 tabular-nums hover:text-foreground"
               onClick={() => openPopup('rest')}
             >
               {ui.chat.andMore} {more}

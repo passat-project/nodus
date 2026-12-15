@@ -20,6 +20,7 @@ import { isDomainMocked } from '../api/api-mock-config.js';
 import { useModuleEnabled } from '../api/module-available.js';
 import { useSocketStatusStore } from '../socket/socket-status-store.js';
 import { chatKeys, type ConversationScope } from './chat-keys.js';
+import { filterPendingDeletedPage } from './deleted-messages-state.js';
 import { confirmedIds, mergeHistoryPage, type HistoryPage } from './feed-merge.js';
 import { fetchSafeConversationPage } from './ws-apply-conversations.js';
 
@@ -72,8 +73,8 @@ export function useConversationMessages(id: string) {
       const knownBefore = confirmedIds(
         queryClient.getQueryData<HistoryPage>(chatKeys.messages(id)),
       );
-      const page = await api<Paginated<ChatMessage>>(
-        `/chat/conversations/${id}/messages?limit=100`,
+      const page = filterPendingDeletedPage(
+        await api<Paginated<ChatMessage>>(`/chat/conversations/${id}/messages?limit=100`),
       );
       // Рефеч не съедает летящие отправки (#243) и догруженную историю
       // (#307): свежее окно — истина своего диапазона, старше — живёт в кэше.
@@ -340,8 +341,10 @@ export function useThreadMessages(conversationId: string, threadRootId: string) 
       const knownBefore = confirmedIds(
         queryClient.getQueryData<HistoryPage>(chatKeys.thread(conversationId, threadRootId)),
       );
-      const page = await api<Paginated<ChatMessage>>(
-        `/chat/conversations/${conversationId}/messages?threadRootId=${threadRootId}&limit=100`,
+      const page = filterPendingDeletedPage(
+        await api<Paginated<ChatMessage>>(
+          `/chat/conversations/${conversationId}/messages?threadRootId=${threadRootId}&limit=100`,
+        ),
       );
       // Как и лента: летящие ответы и догруженная история переживают рефеч
       // (#243/#307). Граница истории в треде — самый старый ОТВЕТ снимка,
