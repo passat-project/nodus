@@ -268,34 +268,9 @@ const reportsIndexRoute = createRoute({
     throw redirect({ to: '/reports/shared', replace: true });
   },
 });
-const reportsSharedRoute = createRoute({
-  getParentRoute: () => reportsRoute,
-  path: '/shared',
-});
-const reportsSharedDetailRoute = createRoute({
-  getParentRoute: () => reportsRoute,
-  path: '/shared/$reportId',
-});
-const reportsMyRoute = createRoute({
-  getParentRoute: () => reportsRoute,
-  path: '/my',
-});
-const reportsMyDetailRoute = createRoute({
-  getParentRoute: () => reportsRoute,
-  path: '/my/$reportId',
-});
-const reportsTemplatesRoute = createRoute({
-  getParentRoute: () => reportsRoute,
-  path: '/templates',
-});
-const reportsTemplatesDetailRoute = createRoute({
-  getParentRoute: () => reportsRoute,
-  path: '/templates/$reportId',
-});
-const reportsAccessRoute = createRoute({
-  getParentRoute: () => reportsRoute,
-  path: '/access',
-});
+/** Создаёт вложенный маршрут раздела «Отчёты» с сохранением литерального типа пути (#1466). */
+const reportChild = <const TPath extends string>(path: TPath) =>
+  createRoute({ getParentRoute: () => reportsRoute, path });
 
 const automationRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -380,13 +355,13 @@ const routeTree = rootRoute.addChildren([
     ]),
     reportsRoute.addChildren([
       reportsIndexRoute,
-      reportsSharedRoute,
-      reportsSharedDetailRoute,
-      reportsMyRoute,
-      reportsMyDetailRoute,
-      reportsTemplatesRoute,
-      reportsTemplatesDetailRoute,
-      reportsAccessRoute,
+      reportChild('/shared'),
+      reportChild('/shared/$reportId'),
+      reportChild('/my'),
+      reportChild('/my/$reportId'),
+      reportChild('/templates'),
+      reportChild('/templates/$reportId'),
+      reportChild('/access'),
     ]),
     automationRoute,
     settingsRoute,

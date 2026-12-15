@@ -203,12 +203,7 @@ export function invitationHandlers(state: InvitationMockState) {
       const entry = tokens.tokenOrError(String(params.token), 'invite');
       if (entry instanceof HttpResponse) return entry;
       const card = state.cards.find((user) => user.id === entry.userId);
-      if (!card) {
-        return HttpResponse.json(
-          { code: ErrorCode.INVITATION_INVALID, message: 'Invitation not found' },
-          { status: 400 },
-        );
-      }
+      if (!card) return jsonError(ErrorCode.INVITATION_INVALID, 'Invitation not found');
       const department = state.getDepartments().find((item) => item.id === card.departmentId);
       const position = state.getPositions().find((item) => item.id === card.positionId);
       return HttpResponse.json({
@@ -223,26 +218,13 @@ export function invitationHandlers(state: InvitationMockState) {
 
     http.post('/api/v1/invitations/:token/accept', async ({ request, params }) => {
       const parsed = acceptInvitationSchema.safeParse(await request.json());
-      if (!parsed.success) {
-        return HttpResponse.json(
-          { code: 'VALIDATION_FAILED', message: 'Invalid password payload' },
-          { status: 400 },
-        );
-      }
+      if (!parsed.success) return jsonError('VALIDATION_FAILED', 'Invalid password payload');
       const entry = tokens.tokenOrError(String(params.token), 'invite');
       if (entry instanceof HttpResponse) return entry;
       const card = state.cards.find((user) => user.id === entry.userId);
-      if (!card) {
-        return HttpResponse.json(
-          { code: ErrorCode.INVITATION_INVALID, message: 'Invitation not found' },
-          { status: 400 },
-        );
-      }
+      if (!card) return jsonError(ErrorCode.INVITATION_INVALID, 'Invitation not found');
       if (card.email.toLowerCase() !== parsed.data.email.toLowerCase()) {
-        return HttpResponse.json(
-          { code: ErrorCode.INVITATION_EMAIL_MISMATCH, message: 'Email mismatch' },
-          { status: 400 },
-        );
+        return jsonError(ErrorCode.INVITATION_EMAIL_MISMATCH, 'Email mismatch');
       }
       const now = new Date().toISOString();
       entry.usedAt = now;
@@ -260,12 +242,7 @@ export function invitationHandlers(state: InvitationMockState) {
 
     http.post('/api/v1/password-resets/request', async ({ request }) => {
       const parsed = requestPasswordResetSchema.safeParse(await request.json());
-      if (!parsed.success) {
-        return HttpResponse.json(
-          { code: ErrorCode.VALIDATION_FAILED, message: 'Invalid email' },
-          { status: 400 },
-        );
-      }
+      if (!parsed.success) return jsonError(ErrorCode.VALIDATION_FAILED, 'Invalid email');
       // Анти-enumeration (#1486): одинаковый 200 OK независимо от статуса и наличия email.
       return HttpResponse.json({ accepted: true });
     }),
@@ -275,10 +252,7 @@ export function invitationHandlers(state: InvitationMockState) {
       if (entry instanceof HttpResponse) return entry;
       const card = state.cards.find((user) => user.id === entry.userId);
       if (!card || card.status !== 'active') {
-        return HttpResponse.json(
-          { code: ErrorCode.PASSWORD_RESET_INVALID, message: 'Reset not found' },
-          { status: 400 },
-        );
+        return jsonError(ErrorCode.PASSWORD_RESET_INVALID, 'Reset not found');
       }
       return HttpResponse.json({
         kind: 'reset',
@@ -290,26 +264,15 @@ export function invitationHandlers(state: InvitationMockState) {
 
     http.post('/api/v1/password-resets/:token/accept', async ({ request, params }) => {
       const parsed = acceptPasswordResetSchema.safeParse(await request.json());
-      if (!parsed.success) {
-        return HttpResponse.json(
-          { code: 'VALIDATION_FAILED', message: 'Invalid password payload' },
-          { status: 400 },
-        );
-      }
+      if (!parsed.success) return jsonError('VALIDATION_FAILED', 'Invalid password payload');
       const entry = tokens.tokenOrError(String(params.token), 'reset');
       if (entry instanceof HttpResponse) return entry;
       const card = state.cards.find((user) => user.id === entry.userId);
       if (!card || card.status !== 'active') {
-        return HttpResponse.json(
-          { code: ErrorCode.PASSWORD_RESET_INVALID, message: 'Reset not found' },
-          { status: 400 },
-        );
+        return jsonError(ErrorCode.PASSWORD_RESET_INVALID, 'Reset not found');
       }
       if (card.email.toLowerCase() !== parsed.data.email.toLowerCase()) {
-        return HttpResponse.json(
-          { code: ErrorCode.INVITATION_EMAIL_MISMATCH, message: 'Email mismatch' },
-          { status: 400 },
-        );
+        return jsonError(ErrorCode.INVITATION_EMAIL_MISMATCH, 'Email mismatch');
       }
       const now = new Date().toISOString();
       entry.usedAt = now;
@@ -317,4 +280,9 @@ export function invitationHandlers(state: InvitationMockState) {
       return HttpResponse.json({ id: card.id, email: card.email });
     }),
   ];
+}
+
+/** Собирает JSON-ответ об ошибке валидации/токена в MSW-моках приглашений. */
+function jsonError(code: string, message: string, status = 400) {
+  return HttpResponse.json({ code, message }, { status });
 }

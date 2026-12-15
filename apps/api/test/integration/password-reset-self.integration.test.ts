@@ -53,6 +53,15 @@ describe('самостоятельный сброс пароля «Забыли 
   const prevSystemMailMode = process.env.SYSTEM_MAIL_MODE;
   const prevAppPublicUrl = process.env.APP_PUBLIC_URL;
 
+  /** Выполняет публичный POST-запрос с JSON-телом к тестируемому API. */
+  async function postJson(path: string, body: unknown): Promise<Response> {
+    return fetch(`${baseUrl}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  }
+
   async function adminApi(path: string, init: RequestInit = {}): Promise<Response> {
     return fetch(`${baseUrl}${path}`, {
       ...init,
@@ -85,10 +94,9 @@ describe('самостоятельный сброс пароля «Забыли 
     };
     expect(created.mailDelivery.status).toBe('stub');
 
-    const acc = await fetch(`${baseUrl}/invitations/${created.token}/accept`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email, password: INITIAL_PASSWORD }),
+    const acc = await postJson(`/invitations/${created.token}/accept`, {
+      email,
+      password: INITIAL_PASSWORD,
     });
     expect(acc.status).toBe(200);
     return { id: created.id };
@@ -129,11 +137,7 @@ describe('самостоятельный сброс пароля «Забыли 
 
     await prisma.fieldDefinition.deleteMany({ where: { requiredOnInvite: true } });
 
-    const login = await fetch(`${baseUrl}/auth/login`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(ADMIN),
-    });
+    const login = await postJson('/auth/login', ADMIN);
     expect(login.ok).toBe(true);
     adminToken = ((await login.json()) as { accessToken: string }).accessToken;
 
@@ -173,22 +177,14 @@ describe('самостоятельный сброс пароля «Забыли 
     sentMessages = [];
 
     // 1. Входим сотрудником и убеждаемся, что сессия активна.
-    const loginRes = await fetch(`${baseUrl}/auth/login`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email, password: INITIAL_PASSWORD }),
-    });
+    const loginRes = await postJson('/auth/login', { email, password: INITIAL_PASSWORD });
     expect(loginRes.status).toBe(200);
     const { accessToken } = (await loginRes.json()) as { accessToken: string };
     const setCookie = loginRes.headers.get('set-cookie') ?? '';
     const refreshCookie = setCookie.split(';')[0] ?? '';
 
     // 2. Запрашиваем самостоятельный сброс пароля.
-    const reqRes = await fetch(`${baseUrl}/password-resets/request`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email }),
-    });
+    const reqRes = await postJson('/password-resets/request', { email });
     expect(reqRes.status).toBe(200);
     expect(await reqRes.json()).toEqual({ accepted: true });
 
@@ -243,10 +239,9 @@ describe('самостоятельный сброс пароля «Забыли 
 
     // 6. Принимаем ссылку сброса пароля — старые сессии гасятся, уходит письмо password_changed (В1).
     sentMessages = [];
-    const acceptRes = await fetch(`${baseUrl}/password-resets/${rawToken}/accept`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email, password: NEW_PASSWORD }),
+    const acceptRes = await postJson(`/password-resets/${rawToken}/accept`, {
+      email,
+      password: NEW_PASSWORD,
     });
     expect(acceptRes.status).toBe(200);
 
@@ -267,11 +262,7 @@ describe('самостоятельный сброс пароля «Забыли 
     expect(changedMail!.text).not.toContain(rawToken);
 
     // Вход с новым паролем успешен.
-    const newLogin = await fetch(`${baseUrl}/auth/login`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email, password: NEW_PASSWORD }),
-    });
+    const newLogin = await postJson('/auth/login', { email, password: NEW_PASSWORD });
     expect(newLogin.status).toBe(200);
   });
 
@@ -303,11 +294,7 @@ describe('самостоятельный сброс пароля «Забыли 
       invitedEmail,
       deactivatedEmail,
     ]) {
-      const res = await fetch(`${baseUrl}/password-resets/request`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email }),
-      });
+      const res = await postJson('/password-resets/request', { email });
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ accepted: true });
     }
@@ -325,16 +312,8 @@ describe('самостоятельный сброс пароля «Забыли 
     sentMessages = [];
 
     const [r1, r2] = await Promise.all([
-      fetch(`${baseUrl}/password-resets/request`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email }),
-      }),
-      fetch(`${baseUrl}/password-resets/request`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email }),
-      }),
+      postJson('/password-resets/request', { email }),
+      postJson('/password-resets/request', { email }),
     ]);
     expect(r1.status).toBe(200);
     expect(r2.status).toBe(200);
@@ -349,18 +328,10 @@ describe('самостоятельный сброс пароля «Забыли 
 
     // Ещё 8 запросов (всего 10 с IP 127.0.0.1) → 200; 11-й → 429 RATE_LIMITED.
     for (let i = 0; i < 8; i++) {
-      const r = await fetch(`${baseUrl}/password-resets/request`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email: `flood-${i}@nodus.by` }),
-      });
+      const r = await postJson('/password-resets/request', { email: `flood-${i}@nodus.by` });
       expect(r.status).toBe(200);
     }
-    const blocked = await fetch(`${baseUrl}/password-resets/request`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email: 'flood-over@nodus.by' }),
-    });
+    const blocked = await postJson('/password-resets/request', { email: 'flood-over@nodus.by' });
     expect(blocked.status).toBe(429);
     expect((await blocked.json()) as { code: string }).toMatchObject({
       code: ErrorCode.RATE_LIMITED,
