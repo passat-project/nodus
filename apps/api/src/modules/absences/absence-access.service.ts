@@ -82,7 +82,7 @@ export class AbsenceAccessService {
       const lists = await Promise.all(
         subordinateApproverIds.map(
           async (approverId) =>
-            [approverId, new Set(await this.org.subordinateIds(approverId, tx))] as const,
+            [approverId, new Set(await this.org.subordinateIds(approverId))] as const,
         ),
       );
       for (const [approverId, ids] of lists) {

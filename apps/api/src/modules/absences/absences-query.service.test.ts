@@ -23,6 +23,13 @@ const record = (patch: Partial<AbsenceRecord>): AbsenceRecord => ({
   comment: null,
   substituteId: null,
   createdById: null,
+  decisionComment: null,
+  decidedById: null,
+  decidedAt: null,
+  employeeSeenAt: null,
+  employeeSeenTier: null,
+  reminderSentAt: null,
+  dueReminderSentAt: null,
   createdAt: new Date('2026-11-20T08:00:00.000Z'),
   updatedAt: new Date('2026-11-20T08:00:00.000Z'),
   ...patch,
@@ -63,7 +70,10 @@ describe('AbsencesQueryService (#1097)', () => {
       ACTOR,
     );
 
-    expect(repo.findWindow).toHaveBeenCalledWith('2026-12-01', '2026-12-31', { userId: ANNA });
+    expect(repo.findWindow).toHaveBeenCalledWith('2026-12-01', '2026-12-31', {
+      userId: ANNA,
+      excludeStatus: 'rejected',
+    });
     expect(result.nextCursor).toBeNull();
     expect(result.items).toHaveLength(1);
     expect(result.items[0]?.substitute?.id).toBe(SUB);
@@ -77,11 +87,19 @@ describe('AbsencesQueryService (#1097)', () => {
     expect(profiles.findRefs).not.toHaveBeenCalled();
   });
 
-  it('scope: область ведения отдаётся списком подчинённых', async () => {
+  it('scope: область ведения и флаг согласования отдаются списком подчинённых', async () => {
     access.scopeOf.mockResolvedValue(scope({ subordinateIds: new Set([ANNA, BORIS]) }));
-    expect(await service.scope(ACTOR)).toEqual({ all: false, subordinateIds: [ANNA, BORIS] });
-    access.scopeOf.mockResolvedValue(scope({ all: true }));
-    expect(await service.scope(ACTOR)).toEqual({ all: true, subordinateIds: [] });
+    expect(await service.scope(ACTOR)).toEqual({
+      all: false,
+      subordinateIds: [ANNA, BORIS],
+      canApprove: false,
+    });
+    access.scopeOf.mockResolvedValue(scope({ all: true, canApprove: true }));
+    expect(await service.scope(ACTOR)).toEqual({
+      all: true,
+      subordinateIds: [],
+      canApprove: true,
+    });
   });
 
   it('current: «сегодня» — день компании, окно — на две недели вперёд', async () => {

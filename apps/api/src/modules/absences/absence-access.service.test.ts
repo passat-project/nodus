@@ -35,7 +35,22 @@ describe('AbsenceAccessService.scopeOf (#1097)', () => {
     const org = { subordinateIds: vi.fn() };
     const service = new AbsenceAccessService(org as never);
     const result = await service.scopeOf(actor([Permission.DIRECTORY_READ]));
-    expect(result).toEqual({ actorId: ME, all: false, subordinateIds: new Set() });
+    expect(result).toEqual({
+      actorId: ME,
+      all: false,
+      subordinateIds: new Set(),
+      canApprove: false,
+    });
     expect(org.subordinateIds).not.toHaveBeenCalled();
+  });
+
+  it('право absence.approve выставляет canApprove: true', async () => {
+    const org = { subordinateIds: vi.fn().mockResolvedValue([OTHER]) };
+    const service = new AbsenceAccessService(org as never);
+    const result = await service.scopeOf(
+      actor([Permission.ABSENCE_MANAGE_SUBORDINATES, Permission.ABSENCE_APPROVE]),
+    );
+    expect(result.canApprove).toBe(true);
+    expect([...result.subordinateIds]).toEqual([OTHER]);
   });
 });

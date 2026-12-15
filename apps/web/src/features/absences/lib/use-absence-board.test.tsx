@@ -65,7 +65,7 @@ const absence = (patch: Partial<Absence> = {}): Absence =>
     ...patch,
   }) as Absence;
 
-const scope: AbsenceManageScope = { all: true, subordinateIds: [] };
+const scope: AbsenceManageScope = { all: true, subordinateIds: [], canApprove: false };
 
 vi.mock('../../../shared/views/use-filter-workspace.js', () => ({
   useFilterWorkspace: () => ({

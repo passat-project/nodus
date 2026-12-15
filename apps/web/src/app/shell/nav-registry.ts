@@ -182,6 +182,7 @@ export const NAV_MODULES: NavModuleDef[] = [
     to: '/company',
     label: ui.nav.company,
     icon: Building2,
+    badge: 'company',
     // Единый раздел «Компания» (#1239): сотрудники, оргструктура, график
     // отсутствий (за флагом `absences`), база знаний (за флагом `kb`) и
     // общая вкладка «Права доступа» всего раздела.

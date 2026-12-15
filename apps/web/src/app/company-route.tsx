@@ -44,6 +44,7 @@ export function CompanyRoute() {
     if (!absencesOn) {
       hidden.add(Permission.ABSENCE_MANAGE);
       hidden.add(Permission.ABSENCE_MANAGE_SUBORDINATES);
+      hidden.add(Permission.ABSENCE_APPROVE);
     }
     if (!kbOn) {
       hidden.add(Permission.KB_SPACE_CREATE);

@@ -1,4 +1,4 @@
-import { CalendarDays, History, Plus } from 'lucide-react';
+import { CalendarDays, ClipboardCheck, History, Plus, Settings } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Switch } from '@nodus/ui/components/switch';
@@ -10,6 +10,8 @@ import {
   SelectValue,
 } from '@nodus/ui/components/select';
 
+import { useAbsenceCounters } from '../../../shared/api/absence-counters.js';
+import { PriorityCountBadge } from '../../../shared/chat/priority-count-badge.js';
 import type { FilterFieldDef } from '../../../shared/views/list-filters.js';
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
 import type { FilterWorkspaceState } from '../../../shared/views/use-filter-workspace.js';
@@ -47,8 +49,12 @@ export function AbsencesToolbar({
   vacationPlan,
   onCreate,
   onToday,
+  requestsOpen,
+  onOpenRequests,
   historyOpen,
   onToggleHistory,
+  canManageSettings,
+  onOpenSettings,
   onScale,
   onVacationPlan,
 }: {
@@ -62,11 +68,18 @@ export function AbsencesToolbar({
   vacationPlan: boolean;
   onCreate: () => void;
   onToday: () => void;
+  /** Открыто ли окно «Заявки». */
+  requestsOpen: boolean;
+  onOpenRequests: () => void;
   historyOpen: boolean;
   onToggleHistory: () => void;
+  /** Видимость кнопки настроек `⚙` (`absence.manage` или `absence.approve`). */
+  canManageSettings: boolean;
+  onOpenSettings: () => void;
   onScale: (scale: TimelineScale) => void;
   onVacationPlan: (on: boolean) => void;
 }) {
+  const { data: counters } = useAbsenceCounters();
   return (
     <div className="@container flex h-14 shrink-0 items-center gap-3 pr-4 pl-6">
       <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
@@ -97,6 +110,19 @@ export function AbsencesToolbar({
         }
         right={
           <>
+            {/* Единое окно «Заявки» с 4-уровневым счётчиком — как в Календаре (#1485). */}
+            <Button
+              variant={requestsOpen ? 'secondary' : 'ghost'}
+              onClick={onOpenRequests}
+              aria-label={ui.absences.requests.button}
+              aria-pressed={requestsOpen}
+              title={ui.absences.requests.button}
+              data-absence-requests-trigger
+            >
+              <ClipboardCheck className="size-3.5" />
+              <span className="hidden @min-[54rem]:inline">{ui.absences.requests.button}</span>
+              <PriorityCountBadge unread={counters?.buckets} size="sm" />
+            </Button>
             {/* Узкая шапка: подпись уступает место масштабу и режиму плана. */}
             <Button
               variant={historyOpen ? 'secondary' : 'ghost'}
@@ -140,6 +166,19 @@ export function AbsencesToolbar({
               />
               <span className="hidden @min-[58rem]:inline">{ui.absences.vacationPlan}</span>
             </label>
+            {canManageSettings ? (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={onOpenSettings}
+                aria-label={ui.absences.settings.button}
+                title={ui.absences.settings.button}
+                data-absence-settings-trigger
+                className="size-8 shrink-0 text-muted-foreground hover:text-foreground"
+              >
+                <Settings className="size-3.5" />
+              </Button>
+            ) : null}
           </>
         }
       />

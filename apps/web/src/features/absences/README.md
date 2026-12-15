@@ -24,9 +24,10 @@
   отпуска в периоде».
 - **График отпусков.** Режим года: только трудовые отпуска, у сотрудника —
   счётчик дней `оформлено/запланировано`, запланированный отпуск — пунктиром.
-- **Окно записи.** Сотрудник → причина → период → статус (только трудовой
-  отпуск: «по графику» / «оформлен») → заместитель → комментарий. Отказ виден
-  до отправки теми же правилами, что на сервере (`lib/absence-form.ts`).
+- **Окно «Заявки» и согласование (#1485).** Кнопка «Заявки» с 4-уровневым счётчиком (`PriorityCountBadge`) в шапке графика и мобильной версии (в едином стиле с «Календарём» #1495). Вкладки «Входящие» (для держателей `absence.approve`) и «Мои», фильтры срочности/статуса/поиска/отдела/причины, пересечения в отделе, инлайн-одобрение (вкл. шаг ст. 171 ТК РБ для больничного поверх оформленного отпуска), инлайн-отказ с обязательной причиной, кнопка «На график», «Подать заново» для отклонённых и авто-прочтение «Моих» через `IntersectionObserver` (~700 мс, `useAbsenceRequestsSeen`) + «Прочитать все» без пересортировки открытого списка.
+- **Счётчики в навигации (#1485).** Синхронный приоритетный счётчик на пункте «Компания» левой рейки (`quiet: 0`), вкладке «Отсутствия» топбара, мобильном меню и заголовке вкладки (`useAbsenceCounters` в `shared/api/absence-counters.ts`); WS-антишторм в `shared/socket/absences-invalidation.ts`.
+- **Настройки напоминаний `⚙` (#1485).** Кнопка в правом краю тулбара (только для `absence.manage` / `absence.approve`): тумблер напоминаний сотруднику и таблица порогов (кал. дни напоминания / раб. дни красного порога по ТК РБ) для 12 согласуемых типов (`AbsenceSettingsDialog`).
+- **Окно записи.** Сотрудник → причина → период → статус (переключатель «Запланировано / Оформлено» виден только при `canCreateConfirmedAbsence`; иначе заявка автоматически уходит как «Запланировано») → заместитель → комментарий. На `planned`-заявках для `canApprove` над формой отображается панель согласования (`AbsenceDialogApprovalBar`) с блокировкой при несохранённых правках. Отказ виден до отправки теми же правилами, что на сервере (`lib/absence-form.ts`).
 
 - **История изменений.** Окно из шапки графика: кто, когда и что менял —
   снимки «было → стало», фильтры по сотруднику, периоду и действию.
@@ -54,16 +55,17 @@
 
 ## Слои и файлы
 
-| Что                                                       | Где                                                                                                                                   |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Контракты (каталог причин, схемы, период, права, события) | `packages/contracts/src/absences/`                                                                                                    |
-| API (`/absences`: окно, `current`, `scope`, CRUD)         | `apps/api/src/modules/absences/`                                                                                                      |
-| Общий слой статуса и значков                              | `apps/web/src/shared/absences/`                                                                                                       |
-| Моки домена `absences` (демо-мир)                         | `shared/mocks/absences-mock-model.ts`, `api/mocks/`                                                                                   |
-| Экран                                                     | `pages/absences-page.tsx` → `lib/use-absence-board.ts` (данные) + `components/`                                                       |
-| Геометрия шкалы, полос, строк                             | `shared/ui/timeline/` (`timeline-scale.ts`, `timeline-bars.ts`, `timeline-hours.ts`, `timeline-geometry.ts`) + `lib/timeline-rows.ts` |
-| Жесты (перенос, срок, протяжка)                           | `shared/ui/timeline/` (`use-timeline-gestures.ts`, `drag-math.ts`)                                                                    |
-| Форма окна                                                | `lib/absence-form.ts` + `components/absence-form-*.tsx`                                                                               |
+| Что                                                                                   | Где                                                                                                                                   |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Контракты (каталог причин, схемы, период, права, события)                             | `packages/contracts/src/absences/`                                                                                                    |
+| API (`/absences`: окно, `current`, `scope`, `requests`, `counters`, `settings`, CRUD) | `apps/api/src/modules/absences/`                                                                                                      |
+| Общий слой статуса, значков и счётчиков                                               | `apps/web/src/shared/absences/`, `shared/api/absence-counters.ts`                                                                     |
+| Моки домена `absences` (демо-мир)                                                     | `apps/web/src/shared/absences/mocks/` (`absences-mock-model.ts`, `absences-mock-requests.ts`, `absences-handlers.ts`)                 |
+| Экран и роутинг окон                                                                  | `pages/absences-page.tsx` → `lib/use-absence-board.ts`, `lib/use-absence-requests-route.ts` + `components/`                           |
+| Окно «Заявки» и настройки `⚙`                                                         | `components/absence-requests-*.tsx`, `components/absence-settings-dialog.tsx`, `lib/use-absence-requests-seen.ts`                     |
+| Геометрия шкалы, полос, строк                                                         | `shared/ui/timeline/` (`timeline-scale.ts`, `timeline-bars.ts`, `timeline-hours.ts`, `timeline-geometry.ts`) + `lib/timeline-rows.ts` |
+| Жесты (перенос, срок, протяжка)                                                       | `shared/ui/timeline/` (`use-timeline-gestures.ts`, `drag-math.ts`)                                                                    |
+| Форма окна                                                                            | `lib/absence-form.ts` + `components/absence-form-*.tsx`                                                                               |
 
 Данные экрана собирает `useAbsenceBoard`: сотрудники и подразделения, записи
 окна шкалы, область ведения зрителя (`/absences/scope`), фильтры, готовые

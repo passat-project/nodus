@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { DesktopUnreadBadge, UnreadBuckets } from '@nodus/contracts';
 
+import { useAbsenceCounters } from '../api/absence-counters.js';
 import { useCalendarCounters } from '../api/calendar-counters.js';
 import { useLetterCounters } from '../api/letters-counters.js';
 import { useProjectCounters } from '../api/projects-counters.js';
@@ -58,6 +59,7 @@ export function useUnreadTitle(): void {
   const { data: letterCounters } = useLetterCounters();
   const { data: projectCounters } = useProjectCounters();
   const { data: calendarCounters } = useCalendarCounters();
+  const { data: absenceCounters } = useAbsenceCounters();
 
   const lastSentKeyRef = useRef<string | null>(null);
 
@@ -67,6 +69,7 @@ export function useUnreadTitle(): void {
     letterCounters?.buckets,
     projectCounters?.buckets,
     calendarCounters?.buckets,
+    absenceCounters?.buckets,
   ]);
   const badgePriority = badge?.priority ?? null;
   const badgeCount = badge?.count ?? 0;

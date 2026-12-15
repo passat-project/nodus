@@ -116,6 +116,7 @@ export function isSafePushEndpoint(rawUrl: string): boolean {
 export function buildNotificationPath(
   row: Pick<NotificationRow, 'source_type' | 'source_id' | 'conversation_id' | 'thread_root_id'> & {
     rule_id?: string | null;
+    kind?: string;
   },
 ): string {
   if (row.conversation_id) {
@@ -126,6 +127,17 @@ export function buildNotificationPath(
   if (row.source_type === 'task') return `/tasks?cards=task:${row.source_id}`;
   if (row.source_type === 'letter') return `/letters?cards=letter:${row.source_id}`;
   if (row.source_type === 'project') return `/projects?cards=project:${row.source_id}`;
+  // Согласование отсутствий (#1485): кадровикам — «Входящие», сотруднику — «Мои».
+  if (row.source_type === 'absence') {
+    const tab =
+      row.kind === 'absence.requested' ||
+      row.kind === 'absence.requested_urgent' ||
+      row.kind === 'absence.reminder_hr' ||
+      row.kind === 'absence.reminder_urgent'
+        ? 'inbox'
+        : 'mine';
+    return `/company?view=absences&requests=${tab}&requestId=${encodeURIComponent(row.source_id)}`;
+  }
   // Правило отключилось (#1110): клик по push открывает тип → «Правила».
   if (row.source_type === 'workflow') {
     const workflow = encodeURIComponent(row.source_id);
@@ -277,13 +289,18 @@ export function buildDeclarativePushPayload(params: {
       title = `${ui.notifications.priorityUrgent}: ${kindTitle}`;
     }
 
-    const rawText = row.priority === 'urgent' ? (row.urgent_text ?? row.preview) : row.preview;
-    const text = cleanBodyText(rawText);
-    body = text;
-    if (row.conversation_id && row.conversation_title && actorName && text) {
-      body = `${actorName}: ${text}`;
-    } else if (!body) {
-      body = actorName ? `${actorName} · ${kindTitle}` : kindTitle;
+    if (row.kind === 'absence.rejected') {
+      // Не светим личную причину отказа (decisionComment) на экране блокировки (#1485).
+      body = 'Заявка на отсутствие отклонена — откройте Nodus для просмотра причины';
+    } else {
+      const rawText = row.priority === 'urgent' ? (row.urgent_text ?? row.preview) : row.preview;
+      const text = cleanBodyText(rawText);
+      body = text;
+      if (row.conversation_id && row.conversation_title && actorName && text) {
+        body = `${actorName}: ${text}`;
+      } else if (!body) {
+        body = actorName ? `${actorName} · ${kindTitle}` : kindTitle;
+      }
     }
   }
 

@@ -1,6 +1,19 @@
 import { useMemo, useState } from 'react';
-import { CalendarOff, ChevronLeft, ChevronRight, SlidersHorizontal, X } from 'lucide-react';
-import { ABSENCE_TYPES, ui, type Absence, type UserListItem } from '@nodus/contracts';
+import {
+  CalendarOff,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardCheck,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
+import {
+  ABSENCE_TYPES,
+  ui,
+  type Absence,
+  type UnreadBuckets,
+  type UserListItem,
+} from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { parseIsoDate } from '../../../shared/ui/date-time-grid.js';
 import { DateTimePicker } from '../../../shared/ui/date-time-picker.js';
@@ -11,6 +24,7 @@ import { Skeleton } from '@nodus/ui/components/skeleton';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { ABSENCE_ICONS, absenceTone } from '../../../shared/absences/absence-visual.js';
+import { PriorityCountBadge } from '../../../shared/chat/priority-count-badge.js';
 import { formatDate } from '../../../shared/lib/format.js';
 import { MobileFab } from '../../../shared/ui/mobile-fab.js';
 import { AdaptiveSheet } from '../../../shared/ui/adaptive-sheet.js';
@@ -47,6 +61,10 @@ export interface MobileAbsencesViewProps {
   onOpenAbsence: (absenceId: string) => void;
   /** Открыть карточку сотрудника. */
   onOpenEmployee: (userId: string) => void;
+  /** Открыть окно «Заявки» (#1485). */
+  onOpenRequests?: () => void;
+  /** Счётчик заявок для кнопки в мобильной шапке (#1485). */
+  requestsUnread?: UnreadBuckets;
   /** Загрузка. */
   isLoading: boolean;
 }
@@ -70,6 +88,8 @@ export function MobileAbsencesView({
   onCreate,
   onOpenAbsence,
   onOpenEmployee,
+  onOpenRequests,
+  requestsUnread,
   isLoading,
 }: MobileAbsencesViewProps) {
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -228,6 +248,21 @@ export function MobileAbsencesView({
             <X className="size-3 shrink-0" />
           </button>
         )}
+
+        {onOpenRequests ? (
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={onOpenRequests}
+            aria-label={ui.absences.requests.button}
+            data-mobile-absence-requests-trigger
+            className="ml-auto min-h-11 shrink-0 gap-1.5 px-2.5"
+          >
+            <ClipboardCheck className="size-4" />
+            <span className="text-xs font-medium">{ui.absences.requests.button}</span>
+            <PriorityCountBadge unread={requestsUnread} size="xs" />
+          </Button>
+        ) : null}
       </div>
       <button
         type="button"

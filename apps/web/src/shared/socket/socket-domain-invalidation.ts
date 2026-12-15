@@ -90,7 +90,7 @@ export function dispatchDomainInvalidation(
     return;
   } else if (pushRegistryKeys(batcher, envelope.type, payload)) {
     return;
-  } else if (pushAbsenceKeys(batcher, envelope.type)) {
+  } else if (pushAbsenceKeys(batcher, envelope.type, payload, queryClient)) {
     return;
   } else if (pushHomeKeys(batcher, envelope.type)) {
     return;

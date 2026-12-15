@@ -97,3 +97,21 @@
   когда появятся рабочие графики (#1099), окно станет настраиваемым.
 - Пикер времени — общий примитив (`shared/ui/date-time-picker`): исправление
   часов/минут (#1100) улучшает и крайний срок задачи, и время отсутствия.
+
+## Дополнение (#1485): согласование отсутствий, роль «Кадровик», счётчики и напоминания по ТК РБ
+
+- **Дата:** 2026-12-15
+- **Issue:** #1485
+
+1. **Системная роль «Кадровик» (`hr`) и право `absence.approve`.**
+   Право `absence.approve` вынесено отдельно от `absence.manage` и включено в `ADMIN_EXCLUDED_PERMISSIONS`: у «Администратора» по умолчанию выключены чужая очередь заявок, приоритетные счётчики и кадровые уведомления, но сохраняется `absence.manage` для ручного внесения `confirmed`-записей и «Прогула». Системная роль «Кадровик» (`hr`, `isSystem: true`) получает `directory.read`, `absence.manage`, `absence.approve`.
+2. **Статусы и заявочный цикл для всех 12 согласуемых причин.**
+   Добавлен статус `rejected` (с обязательной причиной `decision_comment` на уровне Zod и PostgreSQL `CHECK`). Статус `planned` («Запланировано») разрешён для всех 12 non-restricted причин, включая открытый больничный (`endDate = null`); «Прогул» (`absenteeism`) остаётся только `confirmed` и исключён из заявок, счётчиков и напоминаний. Сотрудник и руководитель без `absence.approve` создают записи только в статусе `planned`; после одобрения (`confirmed`) запись становится read-only для сотрудника; отклонённая запись (`rejected`) скрывается с таймлайна, не блокирует частичный UNIQUE открытого периода и доступна для повторной подачи («Подать заново»).
+3. **Одобрение со ст. 171 ТК РБ и конкурентность.**
+   `POST /absences/:id/approve` и `POST /absences/:id/reject` работают под `lockUser(tx, userId)` с проверкой `status === 'planned'` (`409 ABSENCE_STATUS_CONFLICT` при гонке двух кадровиков). При одобрении `planned`-больничного сдвигаются только `confirmed`-отпуска; в `absence_history` добавлены действия `approve`/`reject` и поле `decisionComment` в снимок.
+4. **4-уровневые счётчики, `employeeSeenTier` и авто-прочтение.**
+   `GET /absences/counters` отдаёт `UnreadBuckets` (`buckets`, `inbox`, `mine`, `canApprove`) для рейки («Компания», `quiet: 0`), вкладки «Отсутствия», мобильного меню и кнопки «Заявки». Прочтение хранится через `employee_seen_tier` (`planned_normal | planned_urgent | confirmed | rejected`), благодаря чему переход `planned_normal → planned_urgent` переподсвечивает счётчик детерминированно без зависимости от крона. На вкладке «Мои» строки гасятся автоматически по появлению в области видимости (`IntersectionObserver` 700 мс + `isUserActive()`) без пересортировки открытого списка и по кнопке «Прочитать все».
+5. **Настройки по ТК РБ (`absences.settings`) и BullMQ-воркер.**
+   Правила напоминаний (кал. дни) и красного порога (раб. дни Пн–Пт через `workdayDeadlineCutoff`) хранятся в `portal_settings` через порт `PORTAL_SETTINGS_STORE` (дефолт ТК РБ: трудовой отпуск `21 / 3` к ст. 169 и ст. 176, остальные 11 типов `7 / 1`, `notifyEmployee = true`). `AbsenceRemindersJob` (очередь `absence-reminders`, 08:30 `Europe/Minsk` + идемпотентный startup-тик) однократно ставит метки `reminder_sent_at`/`due_reminder_sent_at` через условный `UPDATE ... WHERE *_sent_at IS NULL` и отправляет уведомления через `AbsenceNotificationsHandler`.
+6. **Приватность Web Push и анти-шторм WS.**
+   В Web Push для `absence.rejected` тело на экране блокировки не раскрывает `decisionComment`. Событие `absence.counters_changed` идёт адресно в `user:{id}` (gateway вырезает `audience`); broadcast-события `absence.created/updated/deleted` обновляют счётчики на клиенте только у самого сотрудника или держателя `canApprove`.

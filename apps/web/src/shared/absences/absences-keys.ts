@@ -30,4 +30,12 @@ export const absencesKeys = {
     [...absencesKeys.employees(), userId, from, to] as const,
   /** Журнал истории изменений отсутствий. */
   histories: () => [...absencesKeys.all, 'history'] as const,
+  /** 4-уровневые счётчики «Заявок» (рейка, вкладка, кнопка «Заявки», #1485). */
+  counters: () => [...absencesKeys.all, 'counters'] as const,
+  /** Корень всех кэшей окна «Заявки» (`inbox` и `mine`, #1485). */
+  requestsRoot: () => [...absencesKeys.all, 'requests'] as const,
+  /** Конкретная выборка списка заявок (вкладка + фильтры). */
+  requests: (params: Record<string, unknown>) => [...absencesKeys.requestsRoot(), params] as const,
+  /** Настройки напоминаний и порогов по ТК РБ (`absences.settings`, #1485). */
+  settings: () => [...absencesKeys.all, 'settings'] as const,
 };

@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
+  ABSENCE_TYPES,
   ui,
   type Absence,
   type AbsenceHistoryAction,
@@ -104,19 +105,24 @@ export function isOptimisticAbsenceId(id: string): boolean {
 /** Запись до ответа сервера: полоса появляется сразу, id — временный. */
 export function optimisticAbsence(body: CreateAbsenceBody): Absence {
   const now = new Date().toISOString();
+  const fallbackStatus = ABSENCE_TYPES[body.type].restricted ? 'confirmed' : 'planned';
   return {
     id: `${OPTIMISTIC_PREFIX}${crypto.randomUUID()}`,
     userId: body.userId,
     type: body.type,
-    status: body.status ?? 'confirmed',
+    status: body.status ?? fallbackStatus,
     startDate: body.startDate,
     endDate: body.endDate,
     startTime: body.startTime ?? null,
     endTime: body.endTime ?? null,
     comment: body.comment ? body.comment : null,
+    decisionComment: null,
+    decidedBy: null,
+    decidedAt: null,
     substitute: null,
     createdBy: null,
     canEdit: false,
+    canApprove: false,
     createdAt: now,
     updatedAt: now,
   };
@@ -150,6 +156,8 @@ function useAbsenceMutationTail() {
         invalidateNow(queryClient, absencesKeys.current()),
         invalidateNow(queryClient, absencesKeys.employees()),
         invalidateNow(queryClient, absencesKeys.histories()),
+        invalidateNow(queryClient, absencesKeys.counters()),
+        invalidateNow(queryClient, absencesKeys.requestsRoot()),
       ]);
     },
   };
@@ -184,9 +192,13 @@ export function useCreateAbsence() {
         startTime: result.startTime,
         endTime: result.endTime,
         comment: result.comment,
+        decisionComment: result.decisionComment,
+        decidedBy: result.decidedBy,
+        decidedAt: result.decidedAt,
         substitute: result.substitute,
         createdBy: result.createdBy,
         canEdit: result.canEdit,
+        canApprove: result.canApprove,
         createdAt: result.createdAt,
         updatedAt: result.updatedAt,
       };
@@ -200,13 +212,17 @@ export function useCreateAbsence() {
         const hasCreated = mapped.some((item) => item.id === created.id);
         return !hasCreated && touches(created, from, to) ? [...mapped, created] : mapped;
       });
-      // Запись легла за пределами открытого периода графика — полосы не видно,
-      // без сообщения непонятно, добавилась ли она.
+      // Для заявки на согласование всегда даём явное подтверждение отправки;
+      // для оформленного отсутствия тост нужен, только если полоса за краем окна.
       const visible = queryClient
         .getQueryCache()
         .findAll({ queryKey: absencesKeys.windows(), type: 'active' })
         .some((query) => touches(result, String(query.queryKey[2]), String(query.queryKey[3])));
-      if (!visible) toast.success(ui.absences.toastCreated);
+      if (created.status === 'planned') {
+        toast.success(ui.absences.toastRequestCreated);
+      } else if (!visible) {
+        toast.success(ui.absences.toastCreated);
+      }
       // Отпуск, сдвинутый вместе с больничным, — изменение не на виду: говорим о нём.
       if (result.adjusted.length > 0)
         toast.success(ui.absences.toastAdjusted(result.adjusted.length));

@@ -32,6 +32,12 @@ export function useOpenNotification(options?: {
       openSourceCard(openCard, card, item.threadRootId, sourceRect, item.messageId);
       return;
     }
+    const section = item.priority === 'urgent' ? null : sourceSectionOf(item);
+    if (section && item.sourceType === 'absence') {
+      useNotificationDetailStore.getState().closeCenter();
+      openSourceSection(item);
+      return;
+    }
     openNotificationReader(item.id, fromList, item);
   };
 }
@@ -68,14 +74,25 @@ export function openNotificationReader(
   useNotificationDetailStore.getState().open(id, fromList, snapshot ?? null);
 }
 
-/** Раздел-источник уведомления, у которого нет карточки: маршрут процесса
- *  (#448, правило отключилось после сбоев) — «Автоматизация»: её вкладка
- *  «Процессы» открывает тип по `workflowId`, а `rule` — вкладку «Правила» с
- *  выбранным правилом (#1110). */
-export interface SourceSection {
-  to: '/automation';
-  search: { workflow: string; rule?: string };
-}
+/** Раздел-источник уведомления без слайдера: «Автоматизация» (правило процесса, #1110)
+ *  или «Компания → Отсутствия» с открытием окна «Заявки» (#1485). */
+export type SourceSection =
+  | {
+      to: '/automation';
+      search: { workflow: string; rule?: string };
+    }
+  | {
+      to: '/company';
+      search: { view: 'absences'; requests: 'inbox' | 'mine'; requestId: string };
+    };
+
+/** Виды уведомлений отсутствий, ведущие на вкладку «Входящие» кадровика (#1485). */
+const ABSENCE_INBOX_KINDS = new Set<string>([
+  'absence.requested',
+  'absence.requested_urgent',
+  'absence.reminder_hr',
+  'absence.reminder_urgent',
+]);
 
 export function sourceSectionOf(
   item: Pick<Notification, 'sourceType'> & {
@@ -84,8 +101,15 @@ export function sourceSectionOf(
     ruleId?: string | null;
   },
 ): SourceSection | null {
+  if (item.sourceType === 'absence' && item.sourceId) {
+    const requests = item.kind && ABSENCE_INBOX_KINDS.has(item.kind) ? 'inbox' : 'mine';
+    return {
+      to: '/company',
+      search: { view: 'absences', requests, requestId: item.sourceId },
+    };
+  }
   if (item.sourceType !== 'workflow' || !item.sourceId) return null;
-  const search: SourceSection['search'] = { workflow: item.sourceId };
+  const search: { workflow: string; rule?: string } = { workflow: item.sourceId };
   if (item.kind === 'rule_disabled' && item.ruleId) search.rule = item.ruleId;
   return { to: '/automation', search };
 }

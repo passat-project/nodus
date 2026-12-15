@@ -57,10 +57,13 @@ export class AbsencesQueryService {
     @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
   ) {}
 
-  /** График: все отсутствия, задевающие окно, одним срезом (ADR-0057) + Контур Б (#1319). */
+  /** График: все активные отсутствия (кроме отклонённых), задевающие окно, одним срезом (ADR-0057) + Контур Б (#1319). */
   async list(query: ListAbsencesQuery, actor: AuthUser): Promise<AbsenceList> {
     const [records, scope] = await Promise.all([
-      this.absences.findWindow(query.from, query.to, { userId: query.userId }),
+      this.absences.findWindow(query.from, query.to, {
+        userId: query.userId,
+        excludeStatus: 'rejected',
+      }),
       this.access.scopeOf(actor),
     ]);
     // Маскировка (`publicAbsenceType`, скрытие комментария/автора) строго ДО фильтрации (I-F4).
@@ -130,11 +133,15 @@ export class AbsencesQueryService {
     };
   }
 
-  /** Чьи отсутствия ведёт сотрудник: интерфейс включает добавление там, где
-   *  сервер его примет (все / подчинённые; своё — всегда). */
+  /** Чьи отсутствия ведёт и согласует сотрудник: интерфейс включает добавление
+   *  и кнопки согласования там, где сервер их примет (все / подчинённые; своё — всегда). */
   async scope(actor: AuthUser): Promise<AbsenceManageScope> {
     const scope = await this.access.scopeOf(actor);
-    return { all: scope.all, subordinateIds: [...scope.subordinateIds] };
+    return {
+      all: scope.all,
+      subordinateIds: [...scope.subordinateIds],
+      canApprove: scope.canApprove === true,
+    };
   }
 
   /** DTO записей для зрителя; `tx` — чтение имён по соединению транзакции. */

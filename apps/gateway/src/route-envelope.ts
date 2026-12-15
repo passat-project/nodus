@@ -1,5 +1,6 @@
 import type { Server } from 'socket.io';
 import {
+  ABSENCE_AUDIENCE_EVENTS,
   ABSENCE_BROADCAST_EVENTS,
   CHAT_EVENTS,
   CUSTOM_FIELD_CATALOG_EVENTS,
@@ -77,6 +78,9 @@ const PROJECT_CATALOG = new Set<string>(PROJECT_CATALOG_EVENTS);
  *  (ни причины, ни комментария): подробности клиент перечитывает через API,
  *  где сервер применяет права зрителя. */
 const ABSENCE_BROADCAST = new Set<string>(ABSENCE_BROADCAST_EVENTS);
+
+/** Адресные события счётчиков отсутствий (#1485): строго в user-комнаты `audience`. */
+const ABSENCE_AUDIENCE = new Set<string>(ABSENCE_AUDIENCE_EVENTS);
 
 /** Главная (#1201): обновление корпоративной раскладки уходит всем клиентам
  *  в presence-комнату; payload несёт только `{ scope, scopeId, revision }`. */
@@ -290,6 +294,12 @@ export async function routeEnvelope(
 
   // Проект (#646): адресаты — участники проекта (payload.audience), не все.
   if (PROJECT_AUDIENCE.has(envelope.type)) {
+    emitToUsers(io, envelope, memberIdsOf(payload.audience));
+    return;
+  }
+
+  // Счётчики заявок на отсутствия (#1485): строго по user-комнатам из `audience`.
+  if (ABSENCE_AUDIENCE.has(envelope.type)) {
     emitToUsers(io, envelope, memberIdsOf(payload.audience));
     return;
   }

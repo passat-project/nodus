@@ -62,6 +62,9 @@ notification.dispatch_requested / dispatch_batch / read  # dispatch(_batch) — 
 home.dashboard_updated  # Главная (#1201, ADR-0058): {scope, scopeId, revision}, широковещательно в presence — клиенты обновляют корпоративный дашборд без F5
 kb.space.created / updated / access_changed / archived / restored / linked / unlinked  # База знаний (#1208, ADR-0059): {spaceId, projectId?}; archived/restored переиндексируют статьи базы в `search_documents`
 kb.page.created / updated / published / moved / archived / restored / deleted  # База знаний (#1208, ADR-0059): {pageId, spaceId, affectedPageIds}; `SearchIndexKbHandler` обновляет проекцию поиска по `affectedPageIds` (задел под индексатор RAG #1209)
+absence.created / updated / deleted / settings_updated  # Отсутствия (#1097, #1485, ADR-0057): broadcast в presence без приватных полей; клиенты обновляют график/статусы, а counters/requests только при `userId === me || canApprove`
+absence.counters_changed  # Отсутствия (#1485): адресное `{ audience, reason?: 'seen' | 'reminder' }` в `user:{id}` (gateway вырезает `audience`); `reason: 'seen'` обновляет только счётчики без пересортировки «Моих»
+absence.requested / requested_urgent / approved / rejected / reminder  # Отсутствия (#1485): внутренние события для `AbsenceNotificationsHandler`, в gateway/WS не маршрутизируются (приватность причин)
 notification.acked       # выпилено ревизией 05.10 (ack-механика удалена), не эмитится; имя зарезервировано
 
 # Задел (модуль ещё не реализован; имена зарезервированы — уточняются тем же PR, что вводит модуль)

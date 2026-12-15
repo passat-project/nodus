@@ -1,11 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ABSENCE_EVENTS, ErrorCode, Permission } from '@nodus/contracts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ABSENCE_EVENTS, DEFAULT_ABSENCE_SETTINGS, ErrorCode, Permission } from '@nodus/contracts';
 
 import type { AbsenceScope } from './absence-access.service.js';
 import type { AbsenceRecord } from './absences.repository.js';
 import { AbsencesService } from './absences.service.js';
 
 const ME = '00000000-0000-4000-8000-000000000001';
+const ANNA = '00000000-0000-4000-8000-000000000002';
 const ID = '00000000-0000-4000-8000-0000000000a1';
 const VAC = '00000000-0000-4000-8000-0000000000a2';
 
@@ -28,6 +29,13 @@ const record = (patch: Partial<AbsenceRecord> = {}): AbsenceRecord => ({
   comment: null,
   substituteId: null,
   createdById: ME,
+  decisionComment: null,
+  decidedById: null,
+  decidedAt: null,
+  employeeSeenAt: null,
+  employeeSeenTier: null,
+  reminderSentAt: null,
+  dueReminderSentAt: null,
   createdAt: new Date('2026-11-20T08:00:00.000Z'),
   updatedAt: new Date('2026-11-20T08:00:00.000Z'),
   ...patch,
@@ -52,17 +60,22 @@ describe('AbsencesService: время, TOCTOU и порядок событий (
     lockUser: vi.fn(),
   };
   const queries = { toDtos: vi.fn() };
-  const access = { scopeOf: vi.fn() };
+  const access = { scopeOf: vi.fn(), resolveApproverRecipients: vi.fn() };
   const txRunner = { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})) };
   const eventBus = { emit: vi.fn() };
   const profiles = { filterActiveUserIds: vi.fn() };
   const history = { append: vi.fn() };
+  const settingsService = { get: vi.fn() };
   let service: AbsencesService;
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-01T09:00:00.000Z'));
     history.append.mockResolvedValue(undefined);
     access.scopeOf.mockResolvedValue(scope());
+    access.resolveApproverRecipients.mockResolvedValue([]);
+    settingsService.get.mockResolvedValue({ ...DEFAULT_ABSENCE_SETTINGS, updatedAt: null });
     repo.findOpenEnded.mockResolvedValue(null);
     repo.findWindow.mockResolvedValue([]);
     profiles.filterActiveUserIds.mockImplementation(async (ids: string[]) => ids);
@@ -77,7 +90,12 @@ describe('AbsencesService: время, TOCTOU и порядок событий (
       txRunner as never,
       eventBus as never,
       profiles as never,
+      settingsService as never,
     );
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   const body = {
@@ -88,6 +106,7 @@ describe('AbsencesService: время, TOCTOU и порядок событий (
   } as const;
 
   it('продление однодневного отпуска с временем сбрасывает startTime/endTime и соблюдает порядок событий', async () => {
+    access.scopeOf.mockResolvedValue(scope({ all: true }));
     const sick = record({ type: 'sick', startDate: '2026-12-05', endDate: '2026-12-06' });
     const vacation = record({
       id: VAC,
@@ -138,6 +157,7 @@ describe('AbsencesService: время, TOCTOU и порядок событий (
 
     repo.findById.mockResolvedValue(
       record({
+        status: 'planned',
         startDate: '2026-12-10',
         endDate: '2026-12-10',
         startTime: '15:00',
@@ -151,14 +171,18 @@ describe('AbsencesService: время, TOCTOU и порядок событий (
   });
 
   it('TOCTOU в update: запись удалена до лока — 404; изменилась под локом — перепроверяется по fresh', async () => {
-    repo.findById.mockResolvedValueOnce(record()).mockResolvedValueOnce(null);
+    repo.findById.mockResolvedValueOnce(record({ status: 'planned' })).mockResolvedValueOnce(null);
     await expect(service.update(ID, { endDate: '2026-12-20' }, ACTOR)).rejects.toMatchObject({
       code: ErrorCode.NOT_FOUND,
     });
 
     repo.findById
-      .mockResolvedValueOnce(record({ startDate: '2026-12-01', endDate: '2026-12-14' }))
-      .mockResolvedValueOnce(record({ startDate: '2026-12-25', endDate: '2026-12-30' }));
+      .mockResolvedValueOnce(
+        record({ status: 'planned', startDate: '2026-12-01', endDate: '2026-12-14' }),
+      )
+      .mockResolvedValueOnce(
+        record({ status: 'planned', startDate: '2026-12-25', endDate: '2026-12-30' }),
+      );
     await expect(service.update(ID, { endDate: '2026-12-20' }, ACTOR)).rejects.toMatchObject({
       code: ErrorCode.ABSENCE_PERIOD_INVALID,
       details: { reason: 'end_before_start' },
@@ -168,12 +192,80 @@ describe('AbsencesService: время, TOCTOU и порядок событий (
 
   it('TOCTOU в remove: смена типа на закрытый под локом — FORBIDDEN, параллельное удаление — NOT_FOUND', async () => {
     repo.findById
-      .mockResolvedValueOnce(record())
-      .mockResolvedValueOnce(record({ type: 'absenteeism' }));
+      .mockResolvedValueOnce(record({ status: 'planned' }))
+      .mockResolvedValueOnce(record({ status: 'planned', type: 'absenteeism' }));
     await expect(service.remove(ID, ACTOR)).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
     expect(repo.delete).not.toHaveBeenCalled();
 
-    repo.findById.mockResolvedValueOnce(record()).mockResolvedValueOnce(null);
+    repo.findById.mockResolvedValueOnce(record({ status: 'planned' })).mockResolvedValueOnce(null);
     await expect(service.remove(ID, ACTOR)).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
+  });
+
+  it('срочная planned-заявка выставляет обе метки и эмитит ABSENCE_EVENTS.REQUESTED_URGENT', async () => {
+    const now = new Date('2026-11-01T09:00:00.000Z');
+    access.resolveApproverRecipients.mockResolvedValue([ANNA]);
+    repo.create.mockResolvedValue(
+      record({ status: 'planned', startDate: '2026-11-02', endDate: '2026-11-03' }),
+    );
+
+    await service.create({ ...body, startDate: '2026-11-02', endDate: '2026-11-03' }, ACTOR);
+
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'planned', reminderSentAt: now, dueReminderSentAt: now }),
+      {},
+    );
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      {},
+      ABSENCE_EVENTS.REQUESTED_URGENT,
+      {
+        absenceId: ID,
+        userId: ME,
+        type: 'vacation',
+        startDate: '2026-11-02',
+        endDate: '2026-11-03',
+        recipientIds: [ANNA],
+      },
+      { actorId: ME, aggregateType: 'absence', aggregateId: ID },
+    );
+  });
+
+  it('сдвиг даты planned-заявки в срочный порог сбрасывает просмотр и эмитит REQUESTED_URGENT', async () => {
+    const now = new Date('2026-11-01T09:00:00.000Z');
+    access.resolveApproverRecipients.mockResolvedValue([ANNA]);
+    repo.findById.mockResolvedValue(
+      record({ status: 'planned', employeeSeenTier: 'planned_normal' }),
+    );
+    repo.update.mockResolvedValue(
+      record({ status: 'planned', startDate: '2026-11-02', endDate: '2026-11-05' }),
+    );
+
+    await service.update(ID, { startDate: '2026-11-02', endDate: '2026-11-05' }, ACTOR);
+
+    expect(repo.update).toHaveBeenCalledWith(
+      ID,
+      {
+        startDate: '2026-11-02',
+        endDate: '2026-11-05',
+        reminderSentAt: now,
+        dueReminderSentAt: now,
+        employeeSeenAt: null,
+        employeeSeenTier: null,
+      },
+      {},
+    );
+    expect(eventBus.emit.mock.calls.map((c) => c[1])).toEqual([
+      ABSENCE_EVENTS.UPDATED,
+      ABSENCE_EVENTS.REQUESTED_URGENT,
+    ]);
+  });
+
+  it('явный status=confirmed и перевод planned -> confirmed без права — ABSENCE_APPROVAL_REQUIRED', async () => {
+    await expect(service.create({ ...body, status: 'confirmed' }, ACTOR)).rejects.toMatchObject({
+      code: ErrorCode.ABSENCE_APPROVAL_REQUIRED,
+    });
+    repo.findById.mockResolvedValue(record({ status: 'planned' }));
+    await expect(service.update(ID, { status: 'confirmed' }, ACTOR)).rejects.toMatchObject({
+      code: ErrorCode.ABSENCE_APPROVAL_REQUIRED,
+    });
   });
 });

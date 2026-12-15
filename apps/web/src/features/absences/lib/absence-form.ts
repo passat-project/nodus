@@ -45,21 +45,40 @@ export interface AbsenceFormPrefill {
   /** Часы частичного дня из протяжки в представлении «День». */
   startTime?: string;
   endTime?: string;
+  /** Предзаполнение заместителя и комментария (например, «Подать заново»). */
+  substituteId?: string | null;
+  comment?: string;
 }
 
 /** Рабочий день по умолчанию для однодневного отсутствия (до рабочих графиков #1099). */
 export const DEFAULT_WORK_START = '09:00';
 export const DEFAULT_WORK_END = '18:00';
 
-/** Причина приводит форму к допустимому виду: «по графику» бывает только
- *  планируемая причина, открытый период — только там, где он разрешён. */
-export function withType(form: AbsenceFormState, type: AbsenceType): AbsenceFormState {
+/**
+ * Причина приводит форму к допустимому виду (#1485):
+ * - restricted-причина («Прогул») всегда `confirmed`;
+ * - без права создавать оформленные записи (`canCreateConfirmed = false`) статус
+ *   всегда `planned` (заявка на согласование);
+ * - открытый период разрешён только там, где `meta.openEnded = true`.
+ */
+export function withType(
+  form: AbsenceFormState,
+  type: AbsenceType,
+  canCreateConfirmed = true,
+): AbsenceFormState {
   const meta = ABSENCE_TYPES[type];
   const openEnd = meta.openEnded ? form.openEnd : false;
+  const status: AbsenceStatus = meta.restricted
+    ? 'confirmed'
+    : !canCreateConfirmed
+      ? 'planned'
+      : form.status === 'rejected'
+        ? 'confirmed'
+        : form.status;
   return {
     ...form,
     type,
-    status: meta.plannable ? form.status : 'confirmed',
+    status,
     openEnd,
     ...(openEnd ? { startTime: '', endTime: '' } : {}),
     vacationAdjust: null,
@@ -117,7 +136,11 @@ export function withAbsenceTime(
   return { ...form, startTime, endTime };
 }
 
-export function initialAbsenceForm(prefill: AbsenceFormPrefill, today: string): AbsenceFormState {
+export function initialAbsenceForm(
+  prefill: AbsenceFormPrefill,
+  today: string,
+  canCreateConfirmed = true,
+): AbsenceFormState {
   const startDate = prefill.startDate ?? today;
   const endDate = prefill.endDate ?? startDate;
   const singleDay = startDate === endDate;
@@ -125,17 +148,17 @@ export function initialAbsenceForm(prefill: AbsenceFormPrefill, today: string): 
   const base: AbsenceFormState = {
     userId: prefill.userId ?? null,
     type: 'vacation',
-    status: prefill.status ?? 'confirmed',
+    status: prefill.status ?? (canCreateConfirmed ? 'confirmed' : 'planned'),
     startDate,
     endDate,
     startTime: hasTime ? (prefill.startTime ?? '') : '',
     endTime: hasTime ? (prefill.endTime ?? '') : '',
     openEnd: false,
-    substituteId: null,
-    comment: '',
+    substituteId: prefill.substituteId ?? null,
+    comment: prefill.comment ?? '',
     vacationAdjust: null,
   };
-  return withType(base, prefill.type ?? 'vacation');
+  return withType(base, prefill.type ?? 'vacation', canCreateConfirmed);
 }
 
 export function absenceFormFromRecord(absence: Absence): AbsenceFormState {
@@ -202,7 +225,11 @@ export function absenceFormIssue(
   const openConflict =
     form.openEnd &&
     existing.some(
-      (item) => item.userId === form.userId && item.endDate === null && item.id !== editingId,
+      (item) =>
+        item.userId === form.userId &&
+        item.endDate === null &&
+        item.status !== 'rejected' &&
+        item.id !== editingId,
     );
   return openConflict ? errorMessages[ErrorCode.ABSENCE_OPEN_ENDED_CONFLICT] : null;
 }
@@ -219,30 +246,78 @@ export interface SickVacationOverlap {
   canAdjust: boolean;
 }
 
+/** Внутренний поиск пересечений больничного с оформленными трудовыми отпусками (ст. 171 ТК РБ). */
+function findConfirmedVacationOverlap(
+  userId: string,
+  sick: { startDate: string; endDate: string | null },
+  existing: readonly Absence[],
+  forceCanAdjust: boolean,
+): SickVacationOverlap | null {
+  if (sick.endDate !== null && sick.endDate < sick.startDate) return null;
+  let found: SickVacationOverlap | null = null;
+  for (const vacation of existing) {
+    if (
+      vacation.type !== 'vacation' ||
+      vacation.status !== 'confirmed' ||
+      vacation.userId !== userId ||
+      vacation.endDate === null
+    ) {
+      continue;
+    }
+    const days = absenceOverlapDays(sick, vacation.startDate, vacation.endDate);
+    if (days === 0) continue;
+    const canCut = planVacationAdjust('cut', sick, [vacation]).length > 0;
+    if (!found) {
+      found = {
+        vacation,
+        days,
+        canCut,
+        others: 0,
+        canAdjust: forceCanAdjust || vacation.canEdit,
+      };
+    } else {
+      found.others += 1;
+    }
+  }
+  return found;
+}
+
 /**
- * Больничный, который вносят, ложится на трудовой отпуск сотрудника (ст. 171
- * ТК РБ: отпуск продлевается или переносится). Возвращает первый такой
- * отпуск — окно спрашивает, что с ним сделать. Только при создании.
+ * Больничный, который вносят сразу как оформленный (`confirmed`), ложится на
+ * оформленный трудовой отпуск сотрудника (ст. 171 ТК РБ: продление или перенос).
+ * При создании заявки (`planned`) сдвиг отпуска выполняется позже — при одобрении.
  */
 export function sickVacationOverlap(
   form: AbsenceFormState,
   existing: readonly Absence[],
   editingId: string | null,
 ): SickVacationOverlap | null {
-  if (form.type !== 'sick' || editingId !== null || !form.userId) return null;
-  const sick = { startDate: form.startDate, endDate: endOf(form) };
-  if (sick.endDate !== null && sick.endDate < sick.startDate) return null;
-  let found: SickVacationOverlap | null = null;
-  for (const vacation of existing) {
-    if (vacation.type !== 'vacation' || vacation.userId !== form.userId) continue;
-    if (vacation.endDate === null) continue;
-    const days = absenceOverlapDays(sick, vacation.startDate, vacation.endDate);
-    if (days === 0) continue;
-    const canCut = planVacationAdjust('cut', sick, [vacation]).length > 0;
-    if (!found) found = { vacation, days, canCut, others: 0, canAdjust: vacation.canEdit };
-    else found.others += 1;
+  if (form.type !== 'sick' || form.status !== 'confirmed' || editingId !== null || !form.userId) {
+    return null;
   }
-  return found;
+  return findConfirmedVacationOverlap(
+    form.userId,
+    { startDate: form.startDate, endDate: endOf(form) },
+    existing,
+    false,
+  );
+}
+
+/**
+ * Поиск пересечений с оформленными отпусками при согласовании `planned`-больничного
+ * в панели `AbsenceDialogApprovalBar` (Р6, #1485).
+ */
+export function findSickVacationOverlapForApproval(
+  absence: Absence,
+  existing: readonly Absence[],
+): SickVacationOverlap | null {
+  if (absence.type !== 'sick' || absence.status !== 'planned') return null;
+  return findConfirmedVacationOverlap(
+    absence.userId,
+    { startDate: absence.startDate, endDate: absence.endDate },
+    existing,
+    true,
+  );
 }
 
 /**
@@ -270,10 +345,12 @@ export function toCreateBody(
   const comment = form.comment.trim();
   const adjust = effectiveVacationAdjust(form, overlap);
   const singleDay = !form.openEnd && form.startDate === form.endDate;
+  const writableStatus: 'planned' | 'confirmed' =
+    form.status === 'rejected' ? 'planned' : form.status;
   return {
     userId: form.userId ?? '',
     type: form.type,
-    status: form.status,
+    status: writableStatus,
     startDate: form.startDate,
     endDate: endOf(form),
     startTime: singleDay && form.startTime ? form.startTime : null,
@@ -288,7 +365,9 @@ export function toCreateBody(
 export function toUpdatePatch(form: AbsenceFormState, original: Absence): UpdateAbsenceBody | null {
   const patch: UpdateAbsenceBody = {};
   if (form.type !== original.type) patch.type = form.type;
-  if (form.status !== original.status) patch.status = form.status;
+  if (form.status !== original.status && form.status !== 'rejected') {
+    patch.status = form.status;
+  }
   if (form.startDate !== original.startDate) patch.startDate = form.startDate;
   if (endOf(form) !== original.endDate) patch.endDate = endOf(form);
   const singleDay = !form.openEnd && form.startDate === form.endDate;

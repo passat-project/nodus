@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ABSENCE_EVENTS, ErrorCode, Permission } from '@nodus/contracts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ABSENCE_EVENTS, DEFAULT_ABSENCE_SETTINGS, ErrorCode, Permission } from '@nodus/contracts';
 
 import type { AbsenceScope } from './absence-access.service.js';
 import type { AbsenceRecord } from './absences.repository.js';
@@ -30,6 +30,13 @@ const record = (patch: Partial<AbsenceRecord> = {}): AbsenceRecord => ({
   comment: null,
   substituteId: null,
   createdById: ME,
+  decisionComment: null,
+  decidedById: null,
+  decidedAt: null,
+  employeeSeenAt: null,
+  employeeSeenTier: null,
+  reminderSentAt: null,
+  dueReminderSentAt: null,
   createdAt: new Date('2026-11-20T08:00:00.000Z'),
   updatedAt: new Date('2026-11-20T08:00:00.000Z'),
   ...patch,
@@ -53,17 +60,22 @@ describe('AbsencesService (#1097)', () => {
     lockUser: vi.fn(),
   };
   const queries = { toDtos: vi.fn() };
-  const access = { scopeOf: vi.fn() };
+  const access = { scopeOf: vi.fn(), resolveApproverRecipients: vi.fn() };
   const txRunner = { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})) };
   const eventBus = { emit: vi.fn() };
   const profiles = { filterActiveUserIds: vi.fn() };
   const history = { append: vi.fn() };
+  const settingsService = { get: vi.fn() };
   let service: AbsencesService;
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-01T09:00:00.000Z'));
     history.append.mockResolvedValue(undefined);
     access.scopeOf.mockResolvedValue(scope());
+    access.resolveApproverRecipients.mockResolvedValue([]);
+    settingsService.get.mockResolvedValue({ ...DEFAULT_ABSENCE_SETTINGS, updatedAt: null });
     repo.findOpenEnded.mockResolvedValue(null);
     repo.findWindow.mockResolvedValue([]);
     profiles.filterActiveUserIds.mockImplementation(async (ids: string[]) => ids);
@@ -78,7 +90,12 @@ describe('AbsencesService (#1097)', () => {
       txRunner as never,
       eventBus as never,
       profiles as never,
+      settingsService as never,
     );
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   const body = {
@@ -89,8 +106,8 @@ describe('AbsencesService (#1097)', () => {
   } as const;
 
   describe('create', () => {
-    it('своё отсутствие: запись от имени сотрудника и событие без причины в payload', async () => {
-      repo.create.mockResolvedValue(record());
+    it('своё отсутствие без права согласования: статус по умолчанию planned и событие без причины', async () => {
+      repo.create.mockResolvedValue(record({ status: 'planned' }));
 
       const result = await service.create({ ...body, comment: '' }, ACTOR);
 
@@ -100,18 +117,18 @@ describe('AbsencesService (#1097)', () => {
       );
       expect(repo.lockUser).toHaveBeenCalledWith({}, ME);
       expect(repo.create).toHaveBeenCalledWith(
-        {
+        expect.objectContaining({
           userId: ME,
           type: 'vacation',
-          status: 'confirmed',
+          status: 'planned',
           startDate: '2026-12-01',
           endDate: '2026-12-14',
-          startTime: null,
-          endTime: null,
           comment: null,
           substituteId: null,
           createdById: ME,
-        },
+          reminderSentAt: null,
+          dueReminderSentAt: null,
+        }),
         {},
       );
       expect(eventBus.emit).toHaveBeenCalledWith(
@@ -184,6 +201,7 @@ describe('AbsencesService (#1097)', () => {
     });
 
     it('больничный поверх отпуска с продлением: отпуск сдвинут в той же транзакции', async () => {
+      access.scopeOf.mockResolvedValue(scope({ all: true }));
       const sick = record({ type: 'sick', startDate: '2026-12-05', endDate: '2026-12-07' });
       const vacation = record({ id: VAC });
       repo.create.mockResolvedValue(sick);
@@ -204,7 +222,7 @@ describe('AbsencesService (#1097)', () => {
       expect(repo.findWindow).toHaveBeenCalledWith(
         '2026-12-05',
         '2026-12-07',
-        { userId: ME, type: 'vacation' },
+        { userId: ME, type: 'vacation', status: 'confirmed' },
         {},
       );
       expect(repo.update).toHaveBeenCalledWith(VAC, { endDate: '2026-12-17' }, {});
@@ -233,7 +251,7 @@ describe('AbsencesService (#1097)', () => {
 
     it('правка без изменений не пишет в БД, не шлёт событие и вызывает onNoop', async () => {
       const onNoop = vi.fn();
-      repo.findById.mockResolvedValue(record());
+      repo.findById.mockResolvedValue(record({ status: 'planned' }));
       await service.update(ID, { endDate: '2026-12-14', comment: '' }, ACTOR, { onNoop });
       expect(txRunner.run).not.toHaveBeenCalled();
       expect(repo.update).not.toHaveBeenCalled();
@@ -242,7 +260,7 @@ describe('AbsencesService (#1097)', () => {
     });
 
     it('итоговый период против правил причины — ABSENCE_PERIOD_INVALID', async () => {
-      repo.findById.mockResolvedValue(record());
+      repo.findById.mockResolvedValue(record({ status: 'planned' }));
       await expect(service.update(ID, { endDate: '2026-11-01' }, ACTOR)).rejects.toMatchObject({
         code: ErrorCode.ABSENCE_PERIOD_INVALID,
         details: { reason: 'end_before_start' },
@@ -254,15 +272,15 @@ describe('AbsencesService (#1097)', () => {
     });
 
     it('сменить причину на «Прогул» сотрудник не может', async () => {
-      repo.findById.mockResolvedValue(record());
+      repo.findById.mockResolvedValue(record({ status: 'planned' }));
       await expect(service.update(ID, { type: 'absenteeism' }, ACTOR)).rejects.toMatchObject({
         code: ErrorCode.ABSENCE_TYPE_NOT_ALLOWED,
       });
     });
 
     it('успех: пишутся только изменённые поля, событие absence.updated', async () => {
-      repo.findById.mockResolvedValue(record());
-      repo.update.mockResolvedValue(record({ endDate: '2026-12-20' }));
+      repo.findById.mockResolvedValue(record({ status: 'planned' }));
+      repo.update.mockResolvedValue(record({ status: 'planned', endDate: '2026-12-20' }));
 
       const result = await service.update(
         ID,
@@ -282,14 +300,14 @@ describe('AbsencesService (#1097)', () => {
     });
 
     it('новый заместитель проверяется; больничный без даты при уже открытом — конфликт', async () => {
-      repo.findById.mockResolvedValue(record());
+      repo.findById.mockResolvedValue(record({ status: 'planned' }));
       profiles.filterActiveUserIds.mockResolvedValue([]);
       await expect(service.update(ID, { substituteId: SUB }, ACTOR)).rejects.toMatchObject({
         code: ErrorCode.ABSENCE_EMPLOYEE_INVALID,
         details: { field: 'substituteId', reason: 'inactive' },
       });
 
-      repo.findById.mockResolvedValue(record({ type: 'sick' }));
+      repo.findById.mockResolvedValue(record({ status: 'planned', type: 'sick' }));
       repo.findOpenEnded.mockResolvedValue(record({ id: VAC, type: 'sick', endDate: null }));
       await expect(service.update(ID, { endDate: null }, ACTOR)).rejects.toMatchObject({
         code: ErrorCode.ABSENCE_OPEN_ENDED_CONFLICT,
@@ -309,7 +327,7 @@ describe('AbsencesService (#1097)', () => {
     });
 
     it('успех: запись удалена под локом, событие absence.deleted', async () => {
-      repo.findById.mockResolvedValue(record());
+      repo.findById.mockResolvedValue(record({ status: 'planned' }));
       await service.remove(ID, ACTOR);
       expect(repo.lockUser).toHaveBeenCalledWith({}, ME);
       expect(repo.delete).toHaveBeenCalledWith(ID, {});
