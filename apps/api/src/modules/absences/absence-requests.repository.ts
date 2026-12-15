@@ -11,6 +11,7 @@ import {
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
+import type { AbsenceWithEmployeeRecord } from './absence-requests.helpers.js';
 import {
   absenceSelect,
   toAbsenceDate,
@@ -19,16 +20,7 @@ import {
   type AbsenceRecord,
 } from './absences.repository.js';
 
-/** Расширенная запись для очереди заявок с метаданными сотрудника и его отдела (#1485). */
-export interface AbsenceWithEmployeeRecord extends AbsenceRecord {
-  employee: {
-    id: string;
-    displayName: string;
-    avatarUrl: string | null;
-    departmentId: string | null;
-    departmentName: string | null;
-  };
-}
+export type { AbsenceWithEmployeeRecord };
 
 /**
  * Специализированный репозиторий очередей, счётчиков, прочтения и напоминаний
@@ -316,16 +308,14 @@ export class AbsenceRequestsRepository {
     now: Date,
     tx: TransactionClient,
   ): Promise<boolean> {
-    if (urgency === 'urgent') {
-      const updated = await tx.absence.updateMany({
-        where: { id, status: 'planned', dueReminderSentAt: null },
-        data: { dueReminderSentAt: now, reminderSentAt: now },
-      });
-      return updated.count === 1;
-    }
+    const isUrgent = urgency === 'urgent';
     const updated = await tx.absence.updateMany({
-      where: { id, status: 'planned', reminderSentAt: null },
-      data: { reminderSentAt: now },
+      where: {
+        id,
+        status: 'planned',
+        ...(isUrgent ? { dueReminderSentAt: null } : { reminderSentAt: null }),
+      },
+      data: isUrgent ? { dueReminderSentAt: now, reminderSentAt: now } : { reminderSentAt: now },
     });
     return updated.count === 1;
   }

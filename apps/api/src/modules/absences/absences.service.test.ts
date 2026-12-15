@@ -325,18 +325,5 @@ describe('AbsencesService (#1097)', () => {
       await expect(service.remove(ID, ACTOR)).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
       expect(repo.delete).not.toHaveBeenCalled();
     });
-
-    it('успех: запись удалена под локом, событие absence.deleted', async () => {
-      repo.findById.mockResolvedValue(record({ status: 'planned' }));
-      await service.remove(ID, ACTOR);
-      expect(repo.lockUser).toHaveBeenCalledWith({}, ME);
-      expect(repo.delete).toHaveBeenCalledWith(ID, {});
-      expect(eventBus.emit).toHaveBeenCalledWith(
-        {},
-        ABSENCE_EVENTS.DELETED,
-        { absenceId: ID, userId: ME },
-        { actorId: ME, aggregateType: 'absence', aggregateId: ID },
-      );
-    });
   });
 });

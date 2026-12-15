@@ -89,3 +89,25 @@ export const ADMIN_EXCLUDED_PERMISSIONS = [
 export const GRANTED_ADMIN_PERMISSIONS: readonly string[] = ALL_PERMISSIONS.filter(
   (permission) => !(ADMIN_EXCLUDED_PERMISSIONS as readonly string[]).includes(permission),
 );
+
+/** Дополнительные системные роли портала для сида (`moderator`, `office`, `hr`). */
+export const EXTRA_SYSTEM_ROLES = [
+  {
+    code: 'moderator',
+    name: 'Модератор портала',
+    description: 'Модерация мессенджера: удаление любых сообщений в группах и каналах',
+    permissions: ['directory.read', 'chat.moderate'],
+  },
+  {
+    code: 'office',
+    name: 'Канцелярия',
+    description: 'Регистрация входящих писем, ведение контрагентов',
+    permissions: ['correspondence.register', 'crm.create', 'crm.manage'],
+  },
+  {
+    code: 'hr',
+    name: 'Кадровик',
+    description: 'Согласование и оформление отсутствий, настройка сроков напоминаний по ТК РБ',
+    permissions: ['directory.read', 'absence.manage', 'absence.approve'],
+  },
+] as const;

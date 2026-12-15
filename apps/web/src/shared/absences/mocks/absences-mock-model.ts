@@ -7,6 +7,7 @@ import {
   canEditAbsence,
   canSeeAbsenceDetails,
   pickPrimaryAbsence,
+  planVacationAdjust,
   publicAbsenceType,
   shiftAbsenceDate,
   type Absence,
@@ -174,4 +175,27 @@ export function mockOpenEnded(userId: string, exceptId: string | null): MockAbse
       record.status !== 'rejected' &&
       record.id !== exceptId,
   );
+}
+
+/** Применяет сдвиг оформленных трудовых отпусков при больничном (ст. 171 ТК РБ). */
+export function applyMockVacationAdjust(
+  record: MockAbsence,
+  adjust: 'extend' | 'cut' | 'none' | undefined,
+  now: string,
+): MockAbsence[] {
+  if (record.type !== 'sick' || !adjust || adjust === 'none') return [];
+  const vacations = mockAbsencesInWindow(
+    record.startDate,
+    record.endDate ?? record.startDate,
+    record.userId,
+  ).filter((item) => item.type === 'vacation' && item.status === 'confirmed');
+  const adjusted: MockAbsence[] = [];
+  for (const shift of planVacationAdjust(adjust, record, vacations)) {
+    const vacation = demoAbsences.find((item) => item.id === shift.id);
+    if (!vacation) continue;
+    vacation.endDate = shift.endDate;
+    vacation.updatedAt = now;
+    adjusted.push(vacation);
+  }
+  return adjusted;
 }

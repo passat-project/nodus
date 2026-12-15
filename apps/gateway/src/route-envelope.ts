@@ -195,13 +195,14 @@ export async function routeEnvelope(
     return;
   }
 
-  // Каталожные события «Процессов» (#428): схемы и типы видят все —
+  // Каталожные события («Процессы» #428, фильтры #1319, отсутствия #1097/#1485):
   // широковещательно в комнату presence (все аутентифицированные сокеты).
   if (
     WORKFLOW_CATALOG.has(envelope.type) ||
     CUSTOM_FIELD_CATALOG.has(envelope.type) ||
     PROJECT_CATALOG.has(envelope.type) ||
-    ABSENCE_BROADCAST.has(envelope.type)
+    ABSENCE_BROADCAST.has(envelope.type) ||
+    VIEWS_BROADCAST.has(envelope.type)
   ) {
     io.to(PRESENCE_ROOM).emit(envelope.type, envelope);
     return;
@@ -213,12 +214,6 @@ export async function routeEnvelope(
     if (payload.scope === 'home') {
       io.to(PRESENCE_ROOM).emit(envelope.type, envelope);
     }
-    return;
-  }
-
-  // Общие фильтры и «Применить для всех» (#1319): уведомляем всех онлайн-клиентов.
-  if (VIEWS_BROADCAST.has(envelope.type)) {
-    io.to(PRESENCE_ROOM).emit(envelope.type, envelope);
     return;
   }
 

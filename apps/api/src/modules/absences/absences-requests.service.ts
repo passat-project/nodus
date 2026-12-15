@@ -5,23 +5,18 @@ import {
   ABSENCE_MAX_DAYS,
   EMPTY_UNREAD_BUCKETS,
   PAGINATION_DEFAULT_LIMIT,
-  absenceOverlapDays,
   addUnreadBuckets,
   classifyAbsenceUrgency,
   computeEmployeeSeenTier,
   maxAbsenceReminderHorizonDays,
-  planVacationAdjust,
   shiftAbsenceDate,
   type AbsenceCounters,
   type AbsenceRequestItem,
   type AbsenceRequestsQuery,
-  type AbsenceRequestsRange,
   type AbsenceRequestsResponse,
   type AbsenceRequestsTab,
-  type AbsenceUrgencyInfo,
   type AuthUser,
   type MarkAbsenceRequestsSeenBody,
-  type OverlappingVacationRef,
   type UnreadBuckets,
   type UserRef,
 } from '@nodus/contracts';
@@ -34,6 +29,13 @@ import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/us
 import { companyDate } from '../../core/time/company-time.js';
 import { AbsenceAccessService } from './absence-access.service.js';
 import {
+  compareMineRequestRows,
+  countDepartmentOverlaps,
+  findOverlappingVacations,
+  matchesRequestRange,
+  type PreparedRequestRow,
+} from './absence-requests.helpers.js';
+import {
   AbsenceRequestsRepository,
   type AbsenceWithEmployeeRecord,
 } from './absence-requests.repository.js';
@@ -43,12 +45,6 @@ import { AbsencesRepository, type AbsenceRecord } from './absences.repository.js
 
 const REQUESTS_LIST_SLICE = 500;
 const cursorSchema = z.object({ offset: z.number().int().min(0) });
-
-interface PreparedRow {
-  row: AbsenceWithEmployeeRecord;
-  urgency: AbsenceUrgencyInfo;
-  unread: boolean;
-}
 
 /**
  * Очередь заявок на отсутствия, 4-уровневые счётчики и отметка прочтения (#1485):
@@ -123,7 +119,7 @@ export class AbsencesRequestsService {
     const limit = query.limit ?? PAGINATION_DEFAULT_LIMIT;
     const offset = query.cursor ? decodeCursor(query.cursor, cursorSchema).offset : 0;
     const status = query.status === 'all' ? undefined : query.status;
-    let prepared: PreparedRow[];
+    let prepared: PreparedRequestRow[];
 
     if (query.tab === 'inbox') {
       if (!scope.all && scope.subordinateIds.size === 0) return { items: [], nextCursor: null };
@@ -145,7 +141,7 @@ export class AbsencesRequestsService {
           urgency: classifyAbsenceUrgency(row, settings, today, now),
           unread: false,
         }))
-        .filter((x) => matchesRange(x.row, query.range, x.urgency, false, today, 'inbox'));
+        .filter((x) => matchesRequestRange(x.row, query.range, x.urgency, false, today, 'inbox'));
     } else {
       const rows = await this.requestsRepo.findMineRequests({
         userId: actor.id,
@@ -159,8 +155,8 @@ export class AbsencesRequestsService {
           const tier = computeEmployeeSeenTier(row, settings, today, now);
           return { row, urgency, unread: tier !== null && row.employeeSeenTier !== tier };
         })
-        .filter((x) => matchesRange(x.row, query.range, x.urgency, x.unread, today, 'mine'))
-        .sort(compareMineRows);
+        .filter((x) => matchesRequestRange(x.row, query.range, x.urgency, x.unread, today, 'mine'))
+        .sort(compareMineRequestRows);
     }
 
     const page = prepared.slice(offset, offset + limit);
@@ -222,7 +218,7 @@ export class AbsencesRequestsService {
 
   /** Батч-обогащение текущей страницы: DTO, профили, пересечения по отделу и отпускам (ст. 171). */
   private async enrichPage(
-    page: readonly PreparedRow[],
+    page: readonly PreparedRequestRow[],
     tab: AbsenceRequestsTab,
     scope: Awaited<ReturnType<AbsenceAccessService['scopeOf']>>,
     today: string,
@@ -298,73 +294,4 @@ export class AbsencesRequestsService {
       status: 'confirmed',
     });
   }
-}
-
-function matchesRange(
-  row: Pick<AbsenceRecord, 'status' | 'startDate'>,
-  range: AbsenceRequestsRange,
-  urgency: AbsenceUrgencyInfo,
-  unread: boolean,
-  today: string,
-  tab: AbsenceRequestsTab,
-): boolean {
-  if (range === 'all') return true;
-  if (range === 'urgent') {
-    return tab === 'inbox'
-      ? row.status === 'planned' && urgency.isUrgent
-      : (row.status === 'planned' && urgency.isUrgent) || (row.status === 'rejected' && unread);
-  }
-  const horizon = shiftAbsenceDate(today, range === 'week' ? 7 : 30);
-  return row.status === 'planned'
-    ? row.startDate <= horizon
-    : row.startDate >= today && row.startDate <= horizon;
-}
-
-function compareMineRows(a: PreparedRow, b: PreparedRow): number {
-  if (a.unread !== b.unread) return a.unread ? -1 : 1;
-  const aDec = a.row.decidedAt?.getTime() ?? null;
-  const bDec = b.row.decidedAt?.getTime() ?? null;
-  if (aDec !== bDec) return aDec === null ? 1 : bDec === null ? -1 : bDec - aDec;
-  return a.row.startDate.localeCompare(b.row.startDate) || a.row.id.localeCompare(b.row.id);
-}
-
-function countDepartmentOverlaps(
-  item: AbsenceWithEmployeeRecord,
-  peers: readonly {
-    userId: string;
-    departmentId: string;
-    startDate: string;
-    endDate: string | null;
-  }[],
-): number {
-  const deptId = item.employee.departmentId;
-  if (!deptId) return 0;
-  const users = new Set<string>();
-  for (const peer of peers) {
-    if (peer.departmentId !== deptId || peer.userId === item.userId) continue;
-    const startsBeforeEnd = item.endDate === null || peer.startDate <= item.endDate;
-    const endsAfterStart = peer.endDate === null || peer.endDate >= item.startDate;
-    if (startsBeforeEnd && endsAfterStart) users.add(peer.userId);
-  }
-  return users.size;
-}
-
-function findOverlappingVacations(
-  sick: AbsenceWithEmployeeRecord,
-  vacations: readonly AbsenceRecord[],
-): OverlappingVacationRef[] {
-  const result: OverlappingVacationRef[] = [];
-  for (const vac of vacations) {
-    if (vac.userId !== sick.userId || vac.endDate === null) continue;
-    const overlapDays = absenceOverlapDays(sick, vac.startDate, vac.endDate);
-    if (overlapDays <= 0) continue;
-    result.push({
-      id: vac.id,
-      startDate: vac.startDate,
-      endDate: vac.endDate,
-      overlapDays,
-      canCut: planVacationAdjust('cut', sick, [vac]).length > 0,
-    });
-  }
-  return result;
 }

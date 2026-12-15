@@ -7,11 +7,9 @@ import {
   canCreateConfirmedAbsence,
   canEditAbsence,
   canManageAbsencesOf,
-  classifyAbsenceUrgency,
   type Absence,
   type AbsenceEventType,
   type AbsenceSettings,
-  type AbsenceUrgencyInfo,
   type AuthUser,
   type CreateAbsenceBody,
   type CreateAbsenceResult,
@@ -25,26 +23,27 @@ import {
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
-import { companyDate } from '../../core/time/company-time.js';
 import { AbsenceAccessService, type AbsenceScope } from './absence-access.service.js';
 import { AbsenceHistoryRepository } from './absence-history.repository.js';
 import {
   assertPeriodAndTime,
   diffAbsencePatch,
-  employeeInvalid,
   isUniqueViolation,
   normalizeComment,
   typeNotAllowed,
 } from './absence-mutations.helper.js';
+import {
+  applyAbsenceStatusAndUrgencyPatch,
+  assertActiveAbsenceEmployees,
+  buildCreateAbsenceState,
+  emitAbsenceRequestedIfRecipients,
+  emitAbsenceUpdateEffects,
+  validateAbsencePatch,
+} from './absence-state-transition.helper.js';
 import { adjustConfirmedVacations } from './absence-vacation-adjust.helper.js';
 import { AbsencesQueryService } from './absences-query.service.js';
 import { AbsencesSettingsService } from './absences-settings.service.js';
-import {
-  AbsencesRepository,
-  type AbsencePatch,
-  type AbsenceRecord,
-  type AbsenceWriteData,
-} from './absences.repository.js';
+import { AbsencesRepository, type AbsenceRecord } from './absences.repository.js';
 
 /**
  * Мутации графика отсутствий (#1097, #1485). Каждая — транзакция + событие outbox
@@ -92,13 +91,20 @@ export class AbsencesService {
       endTime,
     });
     const substituteId = dto.substituteId ?? null;
-    await this.assertEmployees(dto.userId, substituteId, true);
+    await assertActiveAbsenceEmployees(this.profiles, dto.userId, substituteId, true);
     try {
       return await this.txRunner.run(async (tx) => {
         await this.absences.lockUser(tx, dto.userId);
         if (dto.endDate === null) await this.assertNoOpenEnded(dto.userId, null, tx);
         const now = new Date();
-        const { writeExtra, urgency } = await this.buildCreateState(dto, status, actor.id, now, tx);
+        const settings = await this.readSettings(tx);
+        const { writeExtra, urgency } = buildCreateAbsenceState(
+          dto,
+          status,
+          actor.id,
+          now,
+          settings,
+        );
         const created = await this.absences.create(
           {
             userId: dto.userId,
@@ -138,7 +144,13 @@ export class AbsencesService {
               )
             : [];
         if (status === 'planned' && urgency && (urgency.isUrgent || urgency.inReminderWindow)) {
-          await this.emitRequestedIfRecipients(tx, created, actor.id, urgency.isUrgent);
+          await emitAbsenceRequestedIfRecipients(
+            { access: this.access, eventBus: this.eventBus },
+            tx,
+            created,
+            actor.id,
+            urgency.isUrgent,
+          );
         }
         const [absence, ...adjusted] = await this.queries.toDtos([created, ...shifted], scope, tx);
         return { ...absence!, adjusted };
@@ -166,9 +178,15 @@ export class AbsencesService {
       options?.onNoop?.();
       return this.dtoOf(before, scope);
     }
-    this.validatePatch(scope, before, prePatch);
-    if (prePatch.substituteId)
-      await this.assertEmployees(before.userId, prePatch.substituteId, false);
+    validateAbsencePatch(scope, before, prePatch);
+    if (prePatch.substituteId) {
+      await assertActiveAbsenceEmployees(
+        this.profiles,
+        before.userId,
+        prePatch.substituteId,
+        false,
+      );
+    }
     try {
       return await this.txRunner.run(async (tx) => {
         await this.absences.lockUser(tx, before.userId);
@@ -182,13 +200,26 @@ export class AbsencesService {
           options?.onNoop?.();
           return this.dtoOf(fresh, scope, tx);
         }
-        const next = this.validatePatch(scope, fresh, patch);
+        const next = validateAbsencePatch(scope, fresh, patch);
         if (patch.substituteId && patch.substituteId !== prePatch.substituteId) {
-          await this.assertEmployees(fresh.userId, patch.substituteId, false);
+          await assertActiveAbsenceEmployees(
+            this.profiles,
+            fresh.userId,
+            patch.substituteId,
+            false,
+          );
         }
         if (next.endDate === null) await this.assertNoOpenEnded(fresh.userId, id, tx);
 
-        const effects = await this.applyStatusAndUrgencyPatch(fresh, next, patch, actor.id, tx);
+        const settings = await this.readSettings(tx);
+        const effects = applyAbsenceStatusAndUrgencyPatch(
+          fresh,
+          next,
+          patch,
+          actor.id,
+          new Date(),
+          settings,
+        );
         const updated = await this.absences.update(id, patch, tx);
         await this.history.append(
           {
@@ -202,23 +233,13 @@ export class AbsencesService {
           tx,
         );
         await this.emit(tx, ABSENCE_EVENTS.UPDATED, updated, actor.id);
-        if (effects.emitApproved) {
-          await this.eventBus.emit(
-            tx,
-            ABSENCE_EVENTS.APPROVED,
-            {
-              absenceId: updated.id,
-              userId: updated.userId,
-              type: updated.type,
-              startDate: updated.startDate,
-              endDate: updated.endDate,
-            },
-            { actorId: actor.id, aggregateType: 'absence', aggregateId: updated.id },
-          );
-        }
-        if (effects.requestedUrgent !== null) {
-          await this.emitRequestedIfRecipients(tx, updated, actor.id, effects.requestedUrgent);
-        }
+        await emitAbsenceUpdateEffects(
+          { access: this.access, eventBus: this.eventBus },
+          tx,
+          updated,
+          actor.id,
+          effects,
+        );
         return this.dtoOf(updated, scope, tx);
       });
     } catch (error) {
@@ -249,125 +270,6 @@ export class AbsencesService {
     });
   }
 
-  /** Проверить права на новый тип/статус и корректность итогового периода при обновлении. */
-  private validatePatch(
-    scope: AbsenceScope,
-    current: AbsenceRecord,
-    patch: AbsencePatch,
-  ): AbsenceRecord {
-    const next = { ...current, ...patch };
-    if (patch.type && !canAddAbsence(scope, current.userId, next.type))
-      throw typeNotAllowed(next.type);
-    if (patch.status === 'confirmed' && !canCreateConfirmedAbsence(scope, current.userId)) {
-      throw new DomainException(
-        ErrorCode.ABSENCE_APPROVAL_REQUIRED,
-        'Approval permission required to confirm absence',
-      );
-    }
-    assertPeriodAndTime(next);
-    return next;
-  }
-
-  /** Сбор полей решения/напоминаний при создании записи. */
-  private async buildCreateState(
-    dto: CreateAbsenceBody,
-    status: 'planned' | 'confirmed',
-    actorId: string,
-    now: Date,
-    tx: TransactionClient,
-  ): Promise<{ writeExtra: Partial<AbsenceWriteData>; urgency: AbsenceUrgencyInfo | null }> {
-    if (status === 'confirmed') {
-      const autoSeen = dto.userId === actorId || dto.type === 'absenteeism';
-      return {
-        writeExtra: {
-          decidedById: actorId,
-          decidedAt: now,
-          ...(autoSeen ? { employeeSeenAt: now, employeeSeenTier: 'confirmed' as const } : {}),
-        },
-        urgency: null,
-      };
-    }
-    const urgency = classifyAbsenceUrgency(
-      { type: dto.type, startDate: dto.startDate },
-      await this.readSettings(tx),
-      companyDate(now),
-      now,
-    );
-    return {
-      writeExtra: {
-        reminderSentAt: urgency.isUrgent || urgency.inReminderWindow ? now : null,
-        dueReminderSentAt: urgency.isUrgent ? now : null,
-      },
-      urgency,
-    };
-  }
-
-  /** Переходы статусов и пересчёт меток срочности/прочтения при редактировании. */
-  private async applyStatusAndUrgencyPatch(
-    fresh: AbsenceRecord,
-    next: AbsenceRecord,
-    patch: AbsencePatch,
-    actorId: string,
-    tx: TransactionClient,
-  ): Promise<{ emitApproved: boolean; requestedUrgent: boolean | null }> {
-    const now = new Date();
-    if (fresh.status === 'planned' && next.status === 'confirmed') {
-      patch.decidedById = actorId;
-      patch.decidedAt = now;
-      patch.employeeSeenAt = fresh.userId === actorId ? now : null;
-      patch.employeeSeenTier = fresh.userId === actorId ? 'confirmed' : null;
-      return { emitApproved: fresh.userId !== actorId, requestedUrgent: null };
-    }
-    const wasConfirmedToPlanned = fresh.status === 'confirmed' && next.status === 'planned';
-    const movedPlanned =
-      fresh.status === 'planned' &&
-      next.status === 'planned' &&
-      (patch.startDate !== undefined || patch.type !== undefined);
-    if (!wasConfirmedToPlanned && !movedPlanned)
-      return { emitApproved: false, requestedUrgent: null };
-
-    if (wasConfirmedToPlanned) {
-      patch.decidedById = null;
-      patch.decidedAt = null;
-      patch.decisionComment = null;
-    }
-    patch.employeeSeenAt = null;
-    patch.employeeSeenTier = null;
-    patch.reminderSentAt = null;
-    patch.dueReminderSentAt = null;
-    const urgency = classifyAbsenceUrgency(
-      { type: next.type, startDate: next.startDate },
-      await this.readSettings(tx),
-      companyDate(now),
-      now,
-    );
-    if (urgency.isUrgent) {
-      patch.reminderSentAt = now;
-      patch.dueReminderSentAt = now;
-      return { emitApproved: false, requestedUrgent: true };
-    }
-    if (wasConfirmedToPlanned && urgency.inReminderWindow) {
-      patch.reminderSentAt = now;
-      return { emitApproved: false, requestedUrgent: false };
-    }
-    return { emitApproved: false, requestedUrgent: null };
-  }
-
-  /** Сотрудник (при создании) и заместитель — действующие и разные люди. */
-  private async assertEmployees(
-    userId: string,
-    substituteId: string | null,
-    checkUser: boolean,
-  ): Promise<void> {
-    if (substituteId === userId) throw employeeInvalid('substituteId', 'same_as_user');
-    const ids = [...(checkUser ? [userId] : []), ...(substituteId ? [substituteId] : [])];
-    if (ids.length === 0) return;
-    const active = new Set(await this.profiles.filterActiveUserIds(ids));
-    if (checkUser && !active.has(userId)) throw employeeInvalid('userId', 'inactive');
-    if (substituteId && !active.has(substituteId))
-      throw employeeInvalid('substituteId', 'inactive');
-  }
-
   /** Открытый период у сотрудника один: второй — отказ со ссылкой на первый. */
   private async assertNoOpenEnded(
     userId: string,
@@ -386,29 +288,6 @@ export class AbsencesService {
 
   private async readSettings(tx?: TransactionClient): Promise<Pick<AbsenceSettings, 'rules'>> {
     return this.settingsService ? this.settingsService.get(tx) : DEFAULT_ABSENCE_SETTINGS;
-  }
-
-  private async emitRequestedIfRecipients(
-    tx: TransactionClient,
-    record: AbsenceRecord,
-    actorId: string,
-    isUrgent: boolean,
-  ): Promise<void> {
-    const recipientIds = await this.access.resolveApproverRecipients(record.userId, actorId, tx);
-    if (recipientIds.length === 0) return;
-    await this.eventBus.emit(
-      tx,
-      isUrgent ? ABSENCE_EVENTS.REQUESTED_URGENT : ABSENCE_EVENTS.REQUESTED,
-      {
-        absenceId: record.id,
-        userId: record.userId,
-        type: record.type,
-        startDate: record.startDate,
-        endDate: record.endDate,
-        recipientIds,
-      },
-      { actorId, aggregateType: 'absence', aggregateId: record.id },
-    );
   }
 
   private emit(

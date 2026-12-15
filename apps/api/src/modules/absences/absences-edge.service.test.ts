@@ -201,6 +201,19 @@ describe('AbsencesService: время, TOCTOU и порядок событий (
     await expect(service.remove(ID, ACTOR)).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
   });
 
+  it('remove: запись удалена под локом и эмитит absence.deleted', async () => {
+    repo.findById.mockResolvedValue(record({ status: 'planned' }));
+    await service.remove(ID, ACTOR);
+    expect(repo.lockUser).toHaveBeenCalledWith({}, ME);
+    expect(repo.delete).toHaveBeenCalledWith(ID, {});
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      {},
+      ABSENCE_EVENTS.DELETED,
+      { absenceId: ID, userId: ME },
+      { actorId: ME, aggregateType: 'absence', aggregateId: ID },
+    );
+  });
+
   it('срочная planned-заявка выставляет обе метки и эмитит ABSENCE_EVENTS.REQUESTED_URGENT', async () => {
     const now = new Date('2026-11-01T09:00:00.000Z');
     access.resolveApproverRecipients.mockResolvedValue([ANNA]);

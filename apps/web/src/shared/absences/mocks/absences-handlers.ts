@@ -15,7 +15,6 @@ import {
   listAbsencesQuerySchema,
   markAbsenceRequestsSeenBodySchema,
   mergeAbsenceSettings,
-  planVacationAdjust,
   rejectAbsenceBodySchema,
   updateAbsenceBodySchema,
   updateAbsenceSettingsBodySchema,
@@ -27,6 +26,7 @@ import {
 
 import { demoAbsences, nextAbsenceId, type MockAbsence } from '../../mocks/data/absences.js';
 import {
+  applyMockVacationAdjust,
   mockAbsenceScope,
   mockAbsenceSettings,
   mockAbsencesInWindow,
@@ -66,29 +66,6 @@ function substituteIssue(userId: string, substituteId: string | null | undefined
 function openEndedConflict(userId: string, exceptId: string | null) {
   const open = mockOpenEnded(userId, exceptId);
   return open ? fail(409, ErrorCode.ABSENCE_OPEN_ENDED_CONFLICT, { absenceId: open.id }) : null;
-}
-
-/** Применяет сдвиг оформленных трудовых отпусков при больничном (ст. 171 ТК РБ). */
-function applyMockVacationAdjust(
-  record: MockAbsence,
-  adjust: 'extend' | 'cut' | 'none' | undefined,
-  now: string,
-): MockAbsence[] {
-  if (record.type !== 'sick' || !adjust || adjust === 'none') return [];
-  const vacations = mockAbsencesInWindow(
-    record.startDate,
-    record.endDate ?? record.startDate,
-    record.userId,
-  ).filter((item) => item.type === 'vacation' && item.status === 'confirmed');
-  const adjusted: MockAbsence[] = [];
-  for (const shift of planVacationAdjust(adjust, record, vacations)) {
-    const vacation = demoAbsences.find((item) => item.id === shift.id);
-    if (!vacation) continue;
-    vacation.endDate = shift.endDate;
-    vacation.updatedAt = now;
-    adjusted.push(vacation);
-  }
-  return adjusted;
 }
 
 export const absencesHandlers = [
