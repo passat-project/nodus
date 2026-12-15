@@ -112,13 +112,20 @@ describe('useFilterWorkspace sync без F5 (#1319)', () => {
     await waitFor(() => expect(result.current.activeViewId).toBeNull());
     expect(result.current.filters).toEqual({});
 
-    // Свежесозданный вид (appliedViewSigRef не выставлен) не сбрасывается до появления в views.
+    // Свежесозданный вид (при ранее активном или пустом appliedViewSigRef) подхватывает подпись
+    // при появлении в views и реагирует на последующее удаление на сервере без F5.
+    act(() => result.current.applySavedView(VIEW_B));
     await act(async () => {
       await result.current.saveFilter({ name: 'Свежий' });
     });
     expect(result.current.activeViewId).toBe('fresh-id');
+    ws = makeWs({ views: [VIEW_B, { ...VIEW_A, id: 'fresh-id' }] });
     await act(async () => qc.invalidateQueries({ queryKey: ['views'] }));
-    await waitFor(() => expect(result.current.activeViewId).toBe('fresh-id'));
+    await waitFor(() => expect(result.current.views).toHaveLength(2));
+    expect(result.current.activeViewId).toBe('fresh-id');
+    ws = makeWs({ views: [VIEW_B] });
+    await act(async () => qc.invalidateQueries({ queryKey: ['views'] }));
+    await waitFor(() => expect(result.current.activeViewId).toBeNull());
   });
 
   it('(б) сбрасывает оптимистичный recent_14d при effectivePin: null и defaultsEpoch: 1 на чистом браузере', async () => {

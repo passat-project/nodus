@@ -90,7 +90,7 @@ export function WorkspaceSavedViewRow({
           active ? 'font-medium text-foreground' : 'text-secondary-foreground',
         )}
       >
-        {view.level === 'company' ? (
+        {view.level === 'company' || view.level === 'project' ? (
           <Tooltip>
             <TooltipTrigger asChild>
               <Building2 className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />

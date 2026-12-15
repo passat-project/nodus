@@ -181,6 +181,7 @@ export function MobileFilterSheet<T>({
     setDraftViewId(null);
     setDraftBuiltinId(builtinId);
     setResetExt(false);
+    setDraftDirty(true);
     if (builtinId === BUILTIN_TASK_RECENT_14D_ID) {
       setFilters({ [CLOSED_SLICE_FIELD_ID]: '14' });
       return;
@@ -225,7 +226,7 @@ export function MobileFilterSheet<T>({
             ext?.onReset?.();
             if (workspace) workspace.resetAll();
             else applied.setFilters(filters);
-          } else if (workspace && draftBuiltinId) {
+          } else if (workspace && draftDirty && draftBuiltinId) {
             workspace.applyBuiltin(draftBuiltinId);
           } else if (draftDirty || !workspace) {
             applied.setFilters(filters);

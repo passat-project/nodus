@@ -249,7 +249,7 @@ export function useFilterWorkspaceState({
       appliedViewSigRef.current.sig !== nextSig
     ) {
       applySavedViewInternal(activeView);
-    } else if (!appliedViewSigRef.current) {
+    } else if (!appliedViewSigRef.current || appliedViewSigRef.current.id !== activeView.id) {
       appliedViewSigRef.current = { id: activeView.id, sig: nextSig };
     }
   }, [

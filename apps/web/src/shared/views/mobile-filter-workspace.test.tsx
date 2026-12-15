@@ -273,16 +273,23 @@ describe('MobileFilterSheet + MobileFilterWorkspacePresets (#1319)', () => {
     expect(resetAll).toHaveBeenCalledTimes(1);
   });
 
-  it('не сбрасывает активный SavedView/hasComplexTree по «Готово» без правок черновика', () => {
+  it('не сбрасывает активный SavedView/hasComplexTree/builtin по «Готово» без правок черновика', () => {
     const toolbar = makeToolbar();
     const onOpenChange = vi.fn();
+    const applyBuiltin = vi.fn();
     renderSheet({
-      workspace: makeWorkspace({ activeViewId: COMPANY_VIEW.id, hasComplexTree: true }),
+      workspace: makeWorkspace({
+        activeViewId: COMPANY_VIEW.id,
+        activeBuiltinId: BUILTIN_TASK_RECENT_14D_ID,
+        hasComplexTree: true,
+        applyBuiltin,
+      }),
       toolbar,
       onOpenChange,
     });
     fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersDone }));
     expect(toolbar.setFilters).not.toHaveBeenCalled();
+    expect(applyBuiltin).not.toHaveBeenCalled();
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });
