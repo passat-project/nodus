@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { filterTreeQueryParam } from '../lists/filter-query.schemas.js';
+
 import {
   stageColorSchema,
   stageOutcomeSchema,
@@ -112,6 +114,9 @@ export const taskStagesQuerySchema = z.object({
   projectId: z.uuid().optional(),
   /** Срез колонки этапа «Итог» (дней с момента завершения, #438). */
   recentClosedDays: z.coerce.number().int().min(1).max(365).optional(),
+  /** Универсальное дерево условий фильтрации и/или сохранённый вид (#1319). */
+  filterTree: filterTreeQueryParam.optional(),
+  viewId: z.uuid().optional(),
 });
 export type TaskStagesQuery = z.infer<typeof taskStagesQuerySchema>;
 

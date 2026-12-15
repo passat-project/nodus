@@ -1,0 +1,151 @@
+import type { ConditionPredicate } from '../workflows/condition-query.js';
+import type { FilterGroup, FilterRule } from './filter-query.schemas.js';
+import type { ListEntity, SavedView } from './list-view.schemas.js';
+
+/**
+ * Совместимость со старыми плоскими фильтрами `ConditionPredicate[]` и реестр
+ * встроенных пресетов портала (#1319).
+ */
+
+/** Встроенный пресет Задач «Открытые + завершённые за последние 14 дней». */
+export const BUILTIN_TASK_RECENT_14D_ID = 'recent_14d';
+
+/** Дерево условий системного дефолта Задач `recent_14d`. */
+export const BUILTIN_TASK_RECENT_14D_TREE: FilterGroup = {
+  kind: 'group',
+  logic: 'or',
+  items: [
+    { kind: 'rule', field: 'systemState', op: 'ne', value: 'closed' },
+    {
+      kind: 'group',
+      logic: 'and',
+      items: [
+        { kind: 'rule', field: 'systemState', op: 'eq', value: 'closed' },
+        {
+          kind: 'rule',
+          field: 'completedAt',
+          op: 'date_relative',
+          value: { preset: 'last_n_days', days: 14 },
+        },
+      ],
+    },
+  ],
+};
+
+/** Реестр допустимых встроенных идентификаторов пресетов по сущностям (для валидации API → 422). */
+export const BUILTIN_FILTER_IDS: Record<ListEntity, readonly string[]> = {
+  task: [BUILTIN_TASK_RECENT_14D_ID],
+  letter: [],
+  folder: [],
+  registry_row: [],
+  project: [],
+  employee: [],
+  absence: [],
+  counterparty: [],
+  meeting: [],
+  resource_booking: [],
+  resource_type: [],
+  storage: [],
+};
+
+/** Проверяет, существует ли встроенный пресет `builtinId` для указанной сущности. */
+export function isValidBuiltinFilterId(entity: ListEntity, builtinId: string): boolean {
+  return BUILTIN_FILTER_IDS[entity].includes(builtinId);
+}
+
+/** Возвращает встроенный системный дефолт по `viewKey` (до переопределения администратором). */
+export function systemBuiltinDefaultForViewKey(viewKey: string): string | null {
+  if (
+    viewKey === 'tasks.list' ||
+    viewKey === 'tasks.kanban' ||
+    viewKey === 'project.tasks.list' ||
+    viewKey === 'project.tasks.kanban'
+  ) {
+    return BUILTIN_TASK_RECENT_14D_ID;
+  }
+  return null;
+}
+
+/** Возвращает дерево условий встроенного пресета по его id, если он известен. */
+export function builtinFilterTreeById(builtinId: string): FilterGroup | null {
+  if (builtinId === BUILTIN_TASK_RECENT_14D_ID) return BUILTIN_TASK_RECENT_14D_TREE;
+  return null;
+}
+
+/** Конвертирует один легаси-предикат `#435/#635` в правило `FilterRule`. */
+function predicateToFilterRule(pred: ConditionPredicate, entity: ListEntity): FilterRule | null {
+  switch (pred.kind) {
+    case 'type_is':
+      return {
+        kind: 'rule',
+        field: entity === 'folder' ? 'kind' : 'type',
+        op: 'eq',
+        value: pred.typeId,
+      };
+    case 'type_in':
+      return {
+        kind: 'rule',
+        field: entity === 'folder' ? 'kind' : 'type',
+        op: 'in',
+        value: [...pred.typeIds],
+      };
+    case 'stage_is':
+      return { kind: 'rule', field: 'stage', op: 'eq', value: pred.stageId };
+    case 'system_state':
+      return { kind: 'rule', field: 'systemState', op: 'eq', value: pred.state };
+    case 'outcome':
+      return { kind: 'rule', field: 'outcome', op: 'eq', value: pred.outcome };
+    case 'result_issued':
+      return { kind: 'rule', field: 'resultIssued', op: 'eq', value: true };
+    case 'field': {
+      if (pred.op === 'filled') {
+        return { kind: 'rule', field: pred.field, op: 'not_empty' };
+      }
+      if (pred.op === 'not_filled') {
+        return { kind: 'rule', field: pred.field, op: 'empty' };
+      }
+      if (pred.value === undefined || pred.value === null) return null;
+      if (pred.op === 'in_any') {
+        const arr = Array.isArray(pred.value) ? pred.value : [String(pred.value)];
+        if (arr.length === 0) return null;
+        return { kind: 'rule', field: pred.field, op: 'in', value: arr };
+      }
+      if (Array.isArray(pred.value)) {
+        if (pred.value.length === 0) return null;
+        return {
+          kind: 'rule',
+          field: pred.field,
+          op: pred.op === 'ne' ? 'not_in' : 'in',
+          value: pred.value,
+        };
+      }
+      return {
+        kind: 'rule',
+        field: pred.field,
+        op: pred.op,
+        value: pred.value,
+      };
+    }
+  }
+}
+
+/** Преобразует плоский легаси-фильтр `ConditionPredicate[]` в дерево `FilterGroup` (AND). */
+export function legacyPredicatesToFilterTree(
+  predicates: readonly ConditionPredicate[],
+  entity: ListEntity = 'task',
+): FilterGroup {
+  const items: FilterRule[] = [];
+  for (const p of predicates) {
+    const rule = predicateToFilterRule(p, entity);
+    if (rule) items.push(rule);
+  }
+  return { kind: 'group', logic: 'and', items };
+}
+
+/** Возвращает актуальное дерево условий сохранённого фильтра (с автоконвертацией легаси `filter`). */
+export function effectiveFilterTree(
+  view: Pick<SavedView, 'entity' | 'filter' | 'filterTree'>,
+): FilterGroup {
+  if (view.filterTree) return view.filterTree;
+  return legacyPredicatesToFilterTree(view.filter, view.entity);
+}

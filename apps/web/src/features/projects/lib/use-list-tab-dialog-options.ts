@@ -5,6 +5,7 @@ import { ui, type ListEntity } from '@nodus/contracts';
 import { useNodeKinds } from '../../../shared/api/node-kinds.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
 import type { FilterState, FilterValue } from '../../../shared/views/list-filters.js';
+import { listEntityToCustomFieldModule } from '../../../shared/views/list-ext/list-ext-query.js';
 import {
   filledFieldOptions,
   groupFieldOptions,
@@ -58,9 +59,7 @@ export function useEphemeralFilters() {
 
 /** Определения атрибутов, показателей, предков и вариантов группировки/итогов для выбранной сущности. */
 export function useListTabDialogOptions(entity: ListEntity) {
-  const { data: definitions } = useCustomFieldDefinitions(
-    entity === 'folder' ? 'node' : entity === 'registry_row' ? 'registry' : entity,
-  );
+  const { data: definitions } = useCustomFieldDefinitions(listEntityToCustomFieldModule(entity));
   const definitionList = useMemo(() => definitions ?? [], [definitions]);
   const { data: nodeKinds } = useNodeKinds();
   const { data: taskDefsForInd } = useCustomFieldDefinitions('task');

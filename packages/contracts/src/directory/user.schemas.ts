@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { filterTreeQueryParam } from '../lists/filter-query.schemas.js';
+
 import { emailInputSchema, passwordSchema } from '../auth/auth.schemas.js';
 import { cursorQuerySchema } from '../pagination/paginated.schema.js';
 import { customFieldRefSchema } from '../custom-fields/custom-field-refs.js';
@@ -144,6 +146,9 @@ export const listUsersQuerySchema = cursorQuerySchema.extend({
   /** Фильтр по управленческому подразделению — семантика панели подразделения (#84). */
   departmentId: z.uuid().optional(),
   status: userStatusSchema.optional(),
+  /** Универсальное дерево условий фильтрации и/или сохранённый фильтр (#1319). */
+  filterTree: filterTreeQueryParam.optional(),
+  viewId: z.uuid().optional(),
 });
 
 export type ListUsersQuery = z.infer<typeof listUsersQuerySchema>;

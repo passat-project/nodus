@@ -1,12 +1,15 @@
 import type { InjectionToken } from '@nestjs/common';
 import type {
   AuthUser,
+  FilterGroup,
   LetterJournalExportParams,
   ListEntity,
   ListFilter,
   ListSort,
   ListViewScope,
 } from '@nodus/contracts';
+
+import type { ResolvedActorResult } from '../../core/ports/filter-actor-resolver.port.js';
 
 /**
  * Порт источника строк выгрузки CSV (#435): модуль-владелец сущности
@@ -30,6 +33,10 @@ export interface ListExportQuery {
   entity: ListEntity;
   scope: ListViewScope;
   filter: ListFilter;
+  /** Снимок деревьев условий `FilterGroup` (из `viewId` и/или `filterTree`, #1319). */
+  filterTrees?: readonly FilterGroup[];
+  /** Развёрнутые токены субъектов для `filterTrees` (#1319). */
+  resolvedActors?: ResolvedActorResult;
   sort: ListSort[];
   /** Параметры выборки журнала писем (#465): вкладка, пресет, поиск и фильтры. */
   letterJournal?: LetterJournalExportParams;

@@ -19,6 +19,11 @@ const BASE: Record<ListSystemField, string> = {
   folder: 'Папка',
   decidedBy: 'Кто решил',
   decidedAt: 'Когда решили',
+  systemState: 'Состояние',
+  completedAt: 'Дата завершения',
+  creator: 'Постановщик',
+  outcome: 'Итог',
+  resultIssued: 'Результат выдан',
   regNumber: 'Регистрационный номер',
   regDate: 'Дата регистрации',
   correspondent: 'Корреспондент',
@@ -35,6 +40,40 @@ const BASE: Record<ListSystemField, string> = {
   name: 'Название',
   kind: 'Вид папки',
   task: 'Задача',
+  code: 'Шифр',
+  portfolio: 'Портфель',
+  archived: 'В архиве',
+  manager: 'Руководитель',
+  participant: 'Участник',
+  fullName: 'ФИО',
+  email: 'Почта',
+  department: 'Подразделение',
+  position: 'Должность',
+  status: 'Статус',
+  user: 'Сотрудник',
+  hasAbsence: 'Есть отсутствия',
+  dateFrom: 'Дата с',
+  dateTo: 'Дата по',
+  shortName: 'Краткое название',
+  unp: 'УНП',
+  address: 'Адрес',
+  rsvpStatus: 'Мой ответ',
+  organizer: 'Организатор',
+  attendee: 'Участник',
+  resource: 'Ресурс',
+  visibility: 'Приватность',
+  repeating: 'Повторение',
+  typeId: 'Тип ресурса',
+  resourceId: 'Ресурс',
+  holderUserId: 'Держатель',
+  ownerUserId: 'Ответственный',
+  resourceStatus: 'Статус ресурса',
+  openEnded: 'До возврата',
+  linkedToMeeting: 'Связана со встречей',
+  module: 'Раздел',
+  owner: 'Владелец',
+  mimeGroup: 'Тип файла',
+  sizeBytes: 'Размер',
 };
 
 /** Переопределения по сущности (одно слово «Ответственный» у письма —
@@ -52,11 +91,12 @@ export function listSystemFieldLabel(entity: ListEntity, field: ListSystemField)
   return PER_ENTITY[entity]?.[field] ?? BASE[field];
 }
 
-/** Название уровня сохранённой настройки (общий словарь UI и CSV-пометок). */
+/** Название уровня сохранённого фильтра (общий словарь UI и CSV-пометок). */
 export const LIST_VIEW_LEVEL_LABELS: Record<ListViewLevel, string> = {
-  personal: 'Личная вкладка',
-  project: 'Общая проектная вкладка',
+  personal: 'Личный фильтр',
+  project: 'Общий фильтр проекта',
   type_default: 'Список типа по умолчанию',
+  company: 'Общий фильтр',
 };
 
 export const listsStrings = {
@@ -71,6 +111,14 @@ export const listsStrings = {
     letter: 'Письма',
     folder: 'Папки',
     registry_row: 'Строки реестра',
+    project: 'Проекты',
+    employee: 'Сотрудники',
+    absence: 'Отсутствия',
+    counterparty: 'Контрагенты',
+    meeting: 'Встречи',
+    resource_booking: 'Бронирования ресурсов',
+    resource_type: 'Типы ресурсов',
+    storage: 'Хранилище',
   } as Record<ListEntity, string>,
   /** Панель фильтра с расширением (#435): группировка, итоги, вид, CSV. */
   panel: {

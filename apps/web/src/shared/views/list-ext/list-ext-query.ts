@@ -102,4 +102,36 @@ export const GROUPABLE_SYSTEM_FIELDS: Record<ListEntity, readonly ListSystemFiel
   ],
   folder: ['name', 'kind', 'createdAt'],
   registry_row: ['createdAt', 'author', 'project', 'folder', 'task'],
+  project: [],
+  employee: [],
+  absence: [],
+  counterparty: [],
+  meeting: [],
+  resource_booking: [],
+  resource_type: [],
+  storage: [],
 };
+
+/** Сопоставление сущности списка модулю кастомных атрибутов (`undefined` — атрибутов нет). */
+export function listEntityToCustomFieldModule(
+  entity: ListEntity,
+): 'task' | 'letter' | 'project' | 'node' | 'registry' | 'resource' | 'employee' | undefined {
+  switch (entity) {
+    case 'task':
+      return 'task';
+    case 'letter':
+      return 'letter';
+    case 'project':
+      return 'project';
+    case 'folder':
+      return 'node';
+    case 'registry_row':
+      return 'registry';
+    case 'employee':
+      return 'employee';
+    case 'resource_booking':
+      return 'resource';
+    default:
+      return undefined;
+  }
+}

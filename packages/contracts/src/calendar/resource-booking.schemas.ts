@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { filterTreeQueryParam } from '../lists/filter-query.schemas.js';
+
 import { customFieldRefSchema } from '../custom-fields/custom-field-refs.js';
 import {
   customFieldValueSchema,
@@ -150,6 +152,9 @@ export const listResourceBookingsQuerySchema = z.object({
     .union([z.boolean(), z.enum(['true', 'false'])])
     .transform((v) => v === true || v === 'true')
     .optional(),
+  /** Универсальное дерево условий фильтрации и/или сохранённый фильтр (#1319). */
+  filterTree: filterTreeQueryParam.optional(),
+  viewId: z.uuid().optional(),
 });
 export type ListResourceBookingsQuery = z.infer<typeof listResourceBookingsQuerySchema>;
 

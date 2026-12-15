@@ -8,12 +8,16 @@ import {
   LIST_VIEW_LIMITS,
   ancestorKindIdOfKey,
   customFieldIdOfKey,
+  extractActorTokens,
   indicatorIdOfKey,
+  isExportableListEntity,
   listSystemFieldLabel,
   listsStrings,
   type AuthUser,
   type CreateListExportBody,
   type CreateListExportResult,
+  type ExportableListEntity,
+  type FilterGroup,
   type ListEntity,
   type ListExportStatus,
   type ListSystemField,
@@ -30,9 +34,14 @@ import {
 import { FeatureFlagService } from '../../core/feature-flags/feature-flag.service.js';
 import { FILE_STORAGE, type FileStorage } from '../../core/ports/file-storage.port.js';
 import {
+  FILTER_ACTOR_RESOLVER,
+  type FilterActorResolver,
+} from '../../core/ports/filter-actor-resolver.port.js';
+import {
   ROLE_MEMBERSHIP_READER,
   type RoleMembershipReader,
 } from '../../core/ports/role-membership.port.js';
+import { SAVED_VIEW_READER, type SavedViewReader } from './ports/saved-view-reader.port.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import {
   CUSTOM_FIELD_REGISTRY,
@@ -72,9 +81,19 @@ export class ListExportService {
     @Optional() private readonly featureFlags?: FeatureFlagService,
     @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
     @Optional() @Inject(ROLE_MEMBERSHIP_READER) private readonly roles?: RoleMembershipReader,
+    @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
+    @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
   ) {}
 
   async create(user: AuthUser, body: CreateListExportBody): Promise<CreateListExportResult> {
+    if (!isExportableListEntity(body.entity)) {
+      throw new DomainException(
+        ErrorCode.LIST_FIELD_INVALID,
+        'Export of this entity is not available',
+        { entity: body.entity },
+        422,
+      );
+    }
     await this.assertEntityEnabled(body.entity);
     const source = this.sourceOf(body.entity);
     // Папки живут только в рамке проекта — журнал/тип для них не существуют.
@@ -97,10 +116,32 @@ export class ListExportService {
     }
     assertExportColumns(body);
 
+    const filterTrees: FilterGroup[] = [];
+    if (body.viewId && this.savedViews) {
+      const scopeCtx =
+        body.scope.kind === 'project'
+          ? { projectId: body.scope.projectId }
+          : body.scope.kind === 'registry'
+            ? { registryId: body.scope.registryId }
+            : undefined;
+      filterTrees.push(
+        await this.savedViews.resolveFilterTree(body.viewId, body.entity, user, scopeCtx),
+      );
+    }
+    if (body.filterTree) filterTrees.push(body.filterTree);
+
+    const tokens = extractActorTokens(filterTrees);
+    const resolvedActors =
+      tokens.length > 0 && this.actorResolver
+        ? await this.actorResolver.resolveTokens(user, tokens)
+        : undefined;
+
     const query: ListExportQuery = {
       entity: body.entity,
       scope: body.scope,
       filter: body.filter,
+      ...(filterTrees.length > 0 ? { filterTrees } : {}),
+      ...(resolvedActors ? { resolvedActors } : {}),
       sort: body.sort,
       ...(body.letterJournal ? { letterJournal: body.letterJournal } : {}),
     };
@@ -133,6 +174,7 @@ export class ListExportService {
               ? { ...body.scope, __letterJournal: body.letterJournal }
               : (body.scope as object),
             filter: body.filter as unknown[],
+            filterTrees: filterTrees.length > 0 ? filterTrees : null,
             sort: body.sort as unknown[],
             columns: body.columns as unknown[],
             actor: [...user.permissions],
@@ -168,6 +210,7 @@ export class ListExportService {
         ? { ...body.scope, __letterJournal: body.letterJournal }
         : (body.scope as object),
       filter: body.filter as unknown[],
+      filterTrees: filterTrees.length > 0 ? filterTrees : null,
       sort: body.sort as unknown[],
       columns: body.columns as unknown[],
       actor: [...user.permissions],
@@ -229,12 +272,22 @@ export class ListExportService {
     const actor: AuthUser = { id: row.requestedBy, permissions } as AuthUser;
     const rawScope = (row.scopeJson ?? {}) as Record<string, unknown>;
     const { __letterJournal, ...cleanScope } = rawScope;
+    const savedTrees = Array.isArray(row.filterTreeJson)
+      ? (row.filterTreeJson as unknown as FilterGroup[])
+      : [];
+    const tokens = extractActorTokens(savedTrees);
+    const resolvedActors =
+      tokens.length > 0 && this.actorResolver
+        ? await this.actorResolver.resolveTokens(actor, tokens)
+        : undefined;
     const { buffer, rowCount } = await this.build(
       actor,
       {
         entity,
         scope: cleanScope as CreateListExportBody['scope'],
         filter: row.filterJson as CreateListExportBody['filter'],
+        ...(savedTrees.length > 0 ? { filterTrees: savedTrees } : {}),
+        ...(resolvedActors ? { resolvedActors } : {}),
         sort: row.sortJson as CreateListExportBody['sort'],
         ...(__letterJournal
           ? { letterJournal: __letterJournal as CreateListExportBody['letterJournal'] }
@@ -270,10 +323,12 @@ export class ListExportService {
   /** Проверка фичефлага модуля-владельца сущности строковым литералом (SEC-14, I10). */
   private isEntityEnabled(entity: ListEntity): Promise<boolean> {
     if (!this.featureFlags) return Promise.resolve(true);
-    if (entity === 'task') return this.featureFlags.isEnabled('tasks');
-    if (entity === 'letter') return this.featureFlags.isEnabled('correspondence');
-    if (entity === 'folder') return this.featureFlags.isEnabled('projects');
-    const _exhaustive: 'registry_row' = entity;
+    if (!isExportableListEntity(entity)) return Promise.resolve(false);
+    const exportable: ExportableListEntity = entity;
+    if (exportable === 'task') return this.featureFlags.isEnabled('tasks');
+    if (exportable === 'letter') return this.featureFlags.isEnabled('correspondence');
+    if (exportable === 'folder') return this.featureFlags.isEnabled('projects');
+    const _exhaustive: 'registry_row' = exportable;
     void _exhaustive;
     return this.featureFlags.isEnabled('registries');
   }

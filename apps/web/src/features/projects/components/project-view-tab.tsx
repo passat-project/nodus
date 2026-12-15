@@ -13,6 +13,7 @@ import { FilterPanelExtSections } from '../../../shared/views/filter-panel-ext.j
 import { useFolderTableFields } from '../../../shared/views/folder-table-fields.js';
 import type { FilterFieldDef } from '../../../shared/views/list-filters.js';
 import {
+  listEntityToCustomFieldModule,
   listFieldOfColumn,
   type ListExtParams,
 } from '../../../shared/views/list-ext/list-ext-query.js';
@@ -79,7 +80,7 @@ export function ProjectViewTab({
   const canEdit = view.level === 'personal' || (view.level === 'project' && canManage);
   const viewKey = `projects.view.${view.id}`;
   const { data: definitions } = useCustomFieldDefinitions(
-    view.entity === 'folder' ? 'node' : view.entity === 'registry_row' ? 'registry' : view.entity,
+    listEntityToCustomFieldModule(view.entity),
   );
   const { data: nodeKinds } = useNodeKinds();
   const { data: taskDefsForInd } = useCustomFieldDefinitions('task');

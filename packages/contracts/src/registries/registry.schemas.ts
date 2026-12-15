@@ -211,6 +211,8 @@ export const listRegistryRowsQuerySchema = z
     scopeKind: registryRowScopeKindSchema.optional(),
     scopeId: z.uuid().optional(),
     filter: listQueryExtParamsSchema.shape.filter.optional(),
+    filterTree: listQueryExtParamsSchema.shape.filterTree.optional(),
+    viewId: listQueryExtParamsSchema.shape.viewId.optional(),
     sort: listQueryExtParamsSchema.shape.sort.optional(),
     group: listQueryExtParamsSchema.shape.group.optional(),
     totals: listQueryExtParamsSchema.shape.totals.optional(),

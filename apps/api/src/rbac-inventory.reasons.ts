@@ -69,8 +69,12 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   // Поиск по порталу (#952, #1395): невидимое отсекается pre-filter в сервисе.
   'GET /search': SEARCH_VISIBILITY,
   'GET /search/mention-suggestions': SEARCH_VISIBILITY,
-  // Списки и виды (#435): права уровней и видимость рамки — в сервисе views.
+  // Списки и фильтры (#435, #1319): права уровней (вкл. SystemRole.ADMIN для company/apply) — в сервисе views.
   'GET /views': SAVED_VIEWS_READ,
+  'GET /views/workspace': SAVED_VIEWS_READ,
+  'PUT /views/prefs/:viewKey': SELF,
+  'POST /views/company-defaults/apply':
+    'команда Администратора «Применить для всех» (#1319): строго SystemRole.ADMIN через ROLE_MEMBERSHIP_READER в FilterDefaultsService (отклонение O1)',
   'GET /views/:id': SAVED_VIEWS_READ,
   'POST /views': SAVED_VIEWS_WRITE,
   'PATCH /views/:id': SAVED_VIEWS_WRITE,

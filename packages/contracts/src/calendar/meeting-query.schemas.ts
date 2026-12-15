@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { filterTreeQueryParam } from '../lists/filter-query.schemas.js';
+
 import { absenceTypeSchema } from '../absences/absence-types.js';
 import { userRefSchema } from '../directory/user-ref.schema.js';
 import {
@@ -32,6 +34,9 @@ export const listMeetingsQuerySchema = z
     search: z.string().trim().max(MEETING_LIMITS.title).optional(),
     cursor: z.string().max(512).optional(),
     limit: z.coerce.number().int().min(1).max(100).optional(),
+    /** Универсальное дерево условий фильтрации и/или сохранённый фильтр (#1319). */
+    filterTree: filterTreeQueryParam.optional(),
+    viewId: z.uuid().optional(),
   })
   .refine((v) => inWindow(v, MEETING_LIMITS.windowDays));
 export type ListMeetingsQuery = z.infer<typeof listMeetingsQuerySchema>;
