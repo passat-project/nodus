@@ -28,13 +28,13 @@ function findMessageGroup(viewport: HTMLElement): HTMLElement | null {
   return viewport.querySelector<HTMLElement>('[data-slot="message-group"]');
 }
 
-/** Снимает живой снимок геометрии вьюпорта; `groupHeight` читается только в короткой ленте (`maxScroll <= 1`). */
-function readSnapshot(viewport: HTMLElement): ViewportSnapshot {
+/** Снимает живой снимок геометрии вьюпорта; `groupHeight` читается при `maxScroll <= 1` либо по `forceGroup` (переполнение короткой ленты). */
+function readSnapshot(viewport: HTMLElement, forceGroup = false): ViewportSnapshot {
   const scrollHeight = viewport.scrollHeight;
   const clientHeight = viewport.clientHeight;
   const scrollTop = viewport.scrollTop;
   const maxScroll = Math.max(0, scrollHeight - clientHeight);
-  const group = maxScroll <= 1 ? findMessageGroup(viewport) : null;
+  const group = maxScroll <= 1 || forceGroup ? findMessageGroup(viewport) : null;
   return {
     scrollHeight,
     clientHeight,
@@ -111,7 +111,9 @@ export function useFeedEnterMotion({
 
     if (!viewport) return;
     const prevSnap = snapshotRef.current;
-    const nextSnap = readSnapshot(viewport);
+    // Если до вставки лента была короткой (`maxScroll <= 1`), меряем `groupHeight`
+    // даже когда новое сообщение переполнило вьюпорт, чтобы FLIP-часть не потерялась (#1525).
+    const nextSnap = readSnapshot(viewport, (prevSnap?.maxScroll ?? 0) <= 1);
     snapshotRef.current = nextSnap;
 
     // Первая загрузка, якорная фаза, хвост не изменился или хвост сдвинулся назад

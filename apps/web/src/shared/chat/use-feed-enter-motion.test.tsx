@@ -195,6 +195,22 @@ describe('useFeedEnterMotion (#1525)', () => {
     const group = container.querySelector<HTMLElement>('[data-slot="message-group"]')!;
     expect(group.style.transform).toBe('translateY(56.00px)');
 
+    // Переполнение короткой ленты (`maxScroll: 0 → 20`, пузырь +50 px): FLIP получает остаток 30 px.
+    releaseScrollOwner(viewport);
+    groupHeight = 470;
+    viewport.dispatchEvent(new Event('scroll'));
+    const overflow = makeMsg({
+      id: 'temp-ov',
+      seq: 0,
+      clientMessageId: 'c-ov',
+      text: 'Переполнение',
+    });
+    markOutgoingMessage('conversation:conv-1', stableMessageKey(overflow));
+    groupHeight = 520;
+    scrollHeight = 520;
+    rerender(<Host items={[first, second, overflow]} />);
+    expect(group.style.transform).toBe('translateY(30.00px)');
+
     // Очистка после теста.
     releaseScrollOwner(viewport);
     scrollHeight = 1200;
