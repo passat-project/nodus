@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import {
   CHAT_EVENTS,
   chatVoiceTranscribedPayloadSchema,
+  isQuietUnreadSystemBlock,
   type RealtimeEnvelope,
 } from '@nodus/contracts';
 
@@ -165,6 +166,7 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           const msgDto = payload.message as
             | {
                 kind?: string;
+                block?: { kind?: string; event?: string } | null;
                 text?: string;
                 attachments?: unknown[];
                 replyToId?: string | null;
@@ -172,12 +174,23 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
               }
             | undefined;
           const isSystemKind = msgDto?.kind === 'system';
+          const isQuietSystemWelcome = isSystemKind && isQuietUnreadSystemBlock(msgDto?.block);
           const isRegularMessage =
             !msgDto?.kind || msgDto.kind === 'text' || msgDto.kind === 'poll';
           if (isRegularMessage) bumpTaskComments(payload, 'sent', 1);
-          // Системные логи (`kind='system'`) не влияют на непрочитанные, витрину и
-          // бейджи списка — ограничиваемся локальной вставкой в открытую ленту (#733).
-          if (isSystemKind) return;
+          // Системные логи (`kind='system'`) не влияют на витрину/бейджи; исключение — тихое
+          // приветствие `company_member_joined` (#1590), обновляющее `unread_quiet` в `unreadSummary`.
+          if (isSystemKind) {
+            if (isQuietSystemWelcome && !isOwnEvent(envelope.actorId ?? null) && conversationId) {
+              const cached = cachedConversation(queryClient, conversationId);
+              if (cached !== undefined && !cached.snoozed) {
+                batcher.push(chatKeys.unreadSummary(), 'list');
+              } else if (cached === undefined) {
+                batcher.push(chatKeys.conversations(), 'list');
+              }
+            }
+            return;
+          }
           // Точка «есть новые»/счётчик трэда и превью списка — по окнам. Строку
           // беседы в карточке перечитывает чужое сообщение (моё непрочитанным
           // не считается).

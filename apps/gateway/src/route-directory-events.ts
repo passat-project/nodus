@@ -10,11 +10,14 @@ const STICKER_INSTALL_EVENTS = new Set<string>([
   CHAT_EVENTS.STICKER_PACK_UNINSTALLED,
 ]);
 
-/** Обезличенный сигнал инвалидации для PRESENCE_ROOM: убирает `actorId` и личные поля payload. */
+/** Обезличенный сигнал инвалидации для PRESENCE_ROOM: убирает `actorId`, `aggregateId` и любые PII-поля. */
 export function toAnonymizedDirectoryBroadcast(envelope: RealtimeEnvelope): RealtimeEnvelope {
-  const anon: RealtimeEnvelope = { ...envelope, payload: {} };
-  delete (anon as Partial<RealtimeEnvelope>).actorId;
-  return anon;
+  return {
+    type: envelope.type,
+    payload: {},
+    seq: envelope.seq,
+    ts: envelope.ts,
+  };
 }
 
 /**

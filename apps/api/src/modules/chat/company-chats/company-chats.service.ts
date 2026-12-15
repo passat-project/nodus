@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { CHAT_EVENTS } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import {
@@ -9,12 +10,6 @@ import {
 } from '../../../core/ports/user-profile.port.js';
 import { SystemMessageService } from '../system/system-message.service.js';
 import { CompanyChatsRepository } from './company-chats.repository.js';
-
-/** Результат синхронизации входа сотрудника в общекорпоративные чаты. */
-interface JoinSyncResult {
-  generalConversationId: string;
-  shouldWelcome: boolean;
-}
 
 /**
  * Сервис синхронизации системных чатов компании (#1590):
@@ -36,10 +31,10 @@ export class CompanyChatsService {
 
   /** Обрабатывает появление или активацию сотрудника (`directory.user.created` / `activated`). */
   async handleUserJoined(userId: string, actorId: string | null, eventId: string): Promise<void> {
-    const sync = await this.txRunner.run<JoinSyncResult | null>(async (tx) => {
+    await this.txRunner.run<void>(async (tx) => {
       // При создании сотрудника по приглашению он сначала в статусе 'invited' — ждём активации.
       const activeTarget = await this.userProfiles.filterActiveUserIds([userId], tx);
-      if (activeTarget.length === 0) return null;
+      if (activeTarget.length === 0) return;
 
       const conversations = await this.repo.findOrCreateAll(tx, userId);
       await this.repo.lockAll(
@@ -48,16 +43,18 @@ export class CompanyChatsService {
       );
 
       const allActiveIds = await this.userProfiles.listActiveIds(tx);
+      const adminOwnerId = (await this.userProfiles.findFirstActiveAdminId?.(tx)) ?? null;
       let generalConversationId = '';
       let joinedGeneral = false;
 
       for (const conv of conversations) {
         const hasOwner = await this.repo.hasOwner(tx, conv.id);
-        const ownerCandidateId = hasOwner ? null : (allActiveIds[0] ?? userId);
+        const ownerCandidateId = hasOwner ? null : adminOwnerId;
         const targetIds = conv.created ? [...new Set([userId, ...allActiveIds])] : [userId];
         const members = targetIds.map((id) => ({
           userId: id,
-          role: (ownerCandidateId === id ? 'owner' : 'member') as 'owner' | 'member',
+          role: (ownerCandidateId !== null && ownerCandidateId === id ? 'owner' : 'member') as
+            'owner' | 'member',
         }));
 
         const added = await this.repo.addMissingMembersAtHead(tx, conv.id, members, true);
@@ -90,12 +87,11 @@ export class CompanyChatsService {
         }
       }
 
-      if (!generalConversationId) return null;
-      return { generalConversationId, shouldWelcome: joinedGeneral };
+      if (!generalConversationId || !joinedGeneral) return;
+      // Атомарная вставка приветствия в той же транзакции под уже взятым lockAll:
+      // при сбое до коммита откатятся оба действия и повторная доставка outbox не потеряет лог.
+      await this.postWelcomeMessage(tx, generalConversationId, userId, eventId);
     });
-
-    if (!sync?.shouldWelcome) return;
-    await this.postWelcomeMessage(sync.generalConversationId, userId, eventId);
   }
 
   /** Молча удаляет выбывшего или отменённого сотрудника из системных корпоративных чатов. */
@@ -122,13 +118,14 @@ export class CompanyChatsService {
   }
 
   private async postWelcomeMessage(
+    tx: TransactionClient,
     conversationId: string,
     userId: string,
     eventId: string,
   ): Promise<void> {
-    const [profile] = await this.userProfiles.findExportProfiles([userId]);
+    const [profile] = await this.userProfiles.findExportProfiles([userId], tx);
     if (!profile) return;
-    await this.systemMessages.post({
+    await this.systemMessages.postInTx(tx, {
       conversationId,
       eventId,
       suffix: 'company_member_joined',

@@ -8,18 +8,14 @@ import {
 } from '@nodus/contracts';
 
 import { api } from '../../../shared/api-client.js';
-import { useActiveUsersList } from '../../../shared/api/users-list.js';
-import { useAuthStore } from '../../../shared/auth-store.js';
-import { directPeer } from '../../../shared/chat/conversations.js';
 import { useScopedConversations } from '../../../shared/chat/chat-queries.js';
 import type { MessengerWorkTabId } from '../../../shared/chat/messenger-nav.js';
 import { useMessengerProjects } from '../../../shared/chat/project-space-queries.js';
-import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import {
   MobileTabPager,
   type MobileTabItem,
 } from '../../../shared/ui/entity-card/mobile-tab-pager.js';
-import { filterPeopleForChat } from '../lib/people-search.js';
+import { useChatPeopleSearch } from '../lib/use-chat-people-search.js';
 import { ConversationList } from './conversation-list.js';
 import { MessengerPeopleMatches } from './messenger-people-matches.js';
 import { MessengerSearchInput, useOutsideDismiss } from './messenger-search-input.js';
@@ -66,38 +62,22 @@ function MobileScopeConversationList({
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [includeClosed, setIncludeClosed] = useState(false);
 
-  const debouncedSearch = useDebouncedValue(queryText.trim(), 250);
-  const search = queryText.trim() === '' ? '' : debouncedSearch;
+  const { search, peopleMatches, filterConversations } = useChatPeopleSearch({
+    query: queryText,
+    searchFocused,
+    unreadOnly,
+    peopleEnabled: true,
+  });
   const scopedQuery = useScopedConversations(scope, search, includeClosed, unreadOnly);
   const items = useMemo(
     () => scopedQuery.data?.pages.flatMap((page) => page.items) ?? [],
     [scopedQuery.data],
   );
 
-  const meId = useAuthStore((s) => s.user?.id);
-  const wantPeopleList = !unreadOnly && (searchFocused || search.length > 0);
-  const { data: usersData } = useActiveUsersList({ enabled: wantPeopleList });
-
   const showPeopleDirectory = searchFocused && search === '' && !unreadOnly;
   useOutsideDismiss(containerRef, showPeopleDirectory, () => setSearchFocused(false));
 
-  const peopleMatches = useMemo(() => {
-    if (!wantPeopleList) return [];
-    return filterPeopleForChat(usersData?.items ?? [], {
-      query: search,
-      meId,
-    });
-  }, [wantPeopleList, search, usersData, meId]);
-
-  const visibleItems = useMemo(() => {
-    if (unreadOnly || search === '' || peopleMatches.length === 0) return items;
-    const matchedIds = new Set(peopleMatches.map((u) => u.id));
-    return items.filter((c) => {
-      if (c.type !== 'direct') return true;
-      const peer = directPeer(c, meId);
-      return !peer || !matchedIds.has(peer.id);
-    });
-  }, [unreadOnly, search, peopleMatches, items, meId]);
+  const visibleItems = useMemo(() => filterConversations(items), [filterConversations, items]);
 
   async function handlePickPerson(userId: string) {
     setQueryText('');

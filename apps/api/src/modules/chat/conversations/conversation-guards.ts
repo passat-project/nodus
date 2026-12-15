@@ -42,12 +42,15 @@ export async function requireConversationAction(
       'Project conversation is managed by the project',
     );
   }
-  // Системные корпоративные чаты (#1590): состав синхронизируется с активными
-  // сотрудниками автоматически — ручное добавление и исключение отключены.
-  if (conv.systemKey && (action === 'addMembers' || action === 'removeMembers')) {
+  // Системные корпоративные чаты (#1590): состав, название и аватар управляются системой
+  // автоматически — ручное добавление/исключение, переименование и смена аватара отключены.
+  if (
+    conv.systemKey &&
+    (action === 'addMembers' || action === 'removeMembers' || action === 'changeInfo')
+  ) {
     throw new DomainException(
       ErrorCode.VALIDATION_FAILED,
-      'System company conversation membership is managed automatically',
+      'System company conversation membership and settings are managed automatically',
     );
   }
   const allowed = can(

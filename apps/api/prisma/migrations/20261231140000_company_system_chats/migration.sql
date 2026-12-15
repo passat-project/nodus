@@ -10,22 +10,29 @@ CREATE UNIQUE INDEX IF NOT EXISTS "conversations_system_key_unique"
 
 DO $$
 DECLARE
-  v_owner_id UUID;
+  v_admin_id UUID;
+  v_creator_id UUID;
   v_news_id UUID;
   v_general_id UUID;
   v_has_news_owner BOOLEAN;
   v_has_general_owner BOOLEAN;
 BEGIN
-  -- Ищем действующего администратора-инициатора (либо любого активного сотрудника).
-  SELECT u."id" INTO v_owner_id
+  -- Роль owner даём ТОЛЬКО действующему администратору портала (рядовой первый по алфавиту
+  -- сотрудник никогда не должен получать права владельца/публикации в «Новостях компании»).
+  SELECT u."id" INTO v_admin_id
   FROM "users" u
-  LEFT JOIN "user_roles" ur ON ur."user_id" = u."id"
-  LEFT JOIN "roles" r ON r."id" = ur."role_id" AND r."code" = 'admin'
+  INNER JOIN "user_roles" ur ON ur."user_id" = u."id"
+  INNER JOIN "roles" r ON r."id" = ur."role_id" AND r."code" = 'admin'
   WHERE u."status" = 'active'
-  ORDER BY (r."id" IS NOT NULL) DESC, u."created_at" ASC, u."id" ASC
+  ORDER BY u."created_at" ASC, u."id" ASC
   LIMIT 1;
 
-  IF v_owner_id IS NULL THEN
+  SELECT COALESCE(
+    v_admin_id,
+    (SELECT "id" FROM "users" WHERE "status" = 'active' ORDER BY "created_at" ASC, "id" ASC LIMIT 1)
+  ) INTO v_creator_id;
+
+  IF v_creator_id IS NULL THEN
     RETURN;
   END IF;
 
@@ -41,6 +48,7 @@ BEGIN
     WHERE "type" = 'project_channel'
       AND "project_id" IS NULL
       AND "system_key" IS NULL
+      AND "visibility" = 'open'
       AND lower(trim(COALESCE("title", ''))) = 'новости компании'
     ORDER BY "created_at" ASC, "id" ASC
     LIMIT 1;
@@ -49,6 +57,7 @@ BEGIN
       UPDATE "conversations"
       SET "system_key" = 'company_news',
           "visibility" = 'open',
+          "permissions" = '{"changeInfo":"admin","addMembers":"admin","removeMembers":"admin","post":"admin","manageSettings":"owner"}'::jsonb,
           "updated_at" = now()
       WHERE "id" = v_news_id;
     ELSE
@@ -64,7 +73,7 @@ BEGIN
         'Официальные новости и объявления; обсуждение — в тредах постов.',
         'open',
         '{"changeInfo":"admin","addMembers":"admin","removeMembers":"admin","post":"admin","manageSettings":"owner"}'::jsonb,
-        v_owner_id,
+        v_creator_id,
         now(),
         now()
       );
@@ -90,7 +99,7 @@ BEGIN
       'Общий рабочий чат сотрудников компании.',
       'open',
       '{"changeInfo":"admin","addMembers":"admin","removeMembers":"admin","post":"member","manageSettings":"owner"}'::jsonb,
-      v_owner_id,
+      v_creator_id,
       now(),
       now()
     );
@@ -103,34 +112,67 @@ BEGIN
     AND cm."user_id" = u."id"
     AND u."status" <> 'active';
 
-  -- 4. Зачисляем всех действующих сотрудников без приветственных системных сообщений.
+  -- 4. Зачисляем всех действующих сотрудников на «голову» истории (без ложных непрочитанных
+  -- и без приветственных системных сообщений); owner — только администратору портала.
   SELECT EXISTS (
     SELECT 1 FROM "conversation_members" WHERE "conversation_id" = v_news_id AND "role" = 'owner'
   ) INTO v_has_news_owner;
 
-  INSERT INTO "conversation_members" ("conversation_id", "user_id", "role", "joined_at", "updated_at")
+  INSERT INTO "conversation_members" (
+    "conversation_id",
+    "user_id",
+    "role",
+    "last_read_seq",
+    "last_feed_read_seq",
+    "last_read_at",
+    "last_feed_read_at",
+    "joined_at",
+    "updated_at"
+  )
   SELECT
-    v_news_id,
+    c."id",
     u."id",
-    CASE WHEN NOT v_has_news_owner AND u."id" = v_owner_id THEN 'owner' ELSE 'member' END,
+    CASE WHEN NOT v_has_news_owner AND v_admin_id IS NOT NULL AND u."id" = v_admin_id THEN 'owner' ELSE 'member' END,
+    c."last_seq",
+    c."last_seq",
+    now(),
+    now(),
     now(),
     now()
-  FROM "users" u
-  WHERE u."status" = 'active'
+  FROM "conversations" c
+  CROSS JOIN "users" u
+  WHERE c."id" = v_news_id
+    AND u."status" = 'active'
   ON CONFLICT ("conversation_id", "user_id") DO NOTHING;
 
   SELECT EXISTS (
     SELECT 1 FROM "conversation_members" WHERE "conversation_id" = v_general_id AND "role" = 'owner'
   ) INTO v_has_general_owner;
 
-  INSERT INTO "conversation_members" ("conversation_id", "user_id", "role", "joined_at", "updated_at")
+  INSERT INTO "conversation_members" (
+    "conversation_id",
+    "user_id",
+    "role",
+    "last_read_seq",
+    "last_feed_read_seq",
+    "last_read_at",
+    "last_feed_read_at",
+    "joined_at",
+    "updated_at"
+  )
   SELECT
-    v_general_id,
+    c."id",
     u."id",
-    CASE WHEN NOT v_has_general_owner AND u."id" = v_owner_id THEN 'owner' ELSE 'member' END,
+    CASE WHEN NOT v_has_general_owner AND v_admin_id IS NOT NULL AND u."id" = v_admin_id THEN 'owner' ELSE 'member' END,
+    c."last_seq",
+    c."last_seq",
+    now(),
+    now(),
     now(),
     now()
-  FROM "users" u
-  WHERE u."status" = 'active'
+  FROM "conversations" c
+  CROSS JOIN "users" u
+  WHERE c."id" = v_general_id
+    AND u."status" = 'active'
   ON CONFLICT ("conversation_id", "user_id") DO NOTHING;
 END $$;

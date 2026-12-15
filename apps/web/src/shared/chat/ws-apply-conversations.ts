@@ -1,9 +1,10 @@
 import type { InfiniteData, QueryClient } from '@tanstack/react-query';
-import type {
-  ChatMessage,
-  ChatMessageReadPayload,
-  ConversationListItem,
-  Paginated,
+import {
+  isQuietUnreadSystemBlock,
+  type ChatMessage,
+  type ChatMessageReadPayload,
+  type ConversationListItem,
+  type Paginated,
 } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
@@ -148,11 +149,17 @@ export function patchConversationReadAtBatch(
  */
 export function classifyUnreadBucket(
   conversation: Pick<ConversationListItem, 'type' | 'muted' | 'following'>,
-  message: Pick<ChatMessage, 'urgent' | 'kind' | 'mentionedUserIds' | 'replyToId' | 'reply'>,
+  message: Pick<
+    ChatMessage,
+    'urgent' | 'kind' | 'block' | 'mentionedUserIds' | 'replyToId' | 'reply'
+  >,
   meId: string,
 ): 'urgent' | 'important' | 'normal' | 'quiet' | 'none' | null {
-  // Системные логи (`kind='system'`) никогда не дают непрочитанных (даже серой точки, #733).
-  if (message.kind === 'system') return 'none';
+  // Приветствие нового сотрудника в «Общем чате» (`company_member_joined`) считается тихой точкой
+  // (`unread_quiet` синхронно с `UNREAD_BUCKETS_LATERAL`); прочие системные логи — `none` (#733, #1590).
+  const isQuietWelcome = message.kind === 'system' && isQuietUnreadSystemBlock(message.block);
+  if (message.kind === 'system' && !isQuietWelcome) return 'none';
+  if (isQuietWelcome) return conversation.following === false ? 'none' : 'quiet';
   if (message.urgent) return 'urgent';
   if (message.replyToId !== null && !message.reply?.author) return null;
   const mentions = message.mentionedUserIds ?? [];

@@ -107,6 +107,19 @@ export class UserProfileProvider implements UserProfileReader {
     return rows.map((row) => row.id);
   }
 
+  /** Первый действующий администратор портала (`roles.code = 'admin'`) для роли owner (#1590). */
+  async findFirstActiveAdminId(tx?: TransactionClient): Promise<string | null> {
+    const admin = await (tx ?? this.prisma).user.findFirst({
+      where: {
+        status: 'active',
+        roles: { some: { role: { code: 'admin' } } },
+      },
+      select: { id: true },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    return admin?.id ?? null;
+  }
+
   async findBirthdaysInRange(fromDate: string, toDate: string) {
     const users = await this.prisma.user.findMany({
       where: { status: 'active', birthDate: { not: null } },

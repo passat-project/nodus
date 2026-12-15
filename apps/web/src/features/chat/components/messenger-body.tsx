@@ -2,12 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ui } from '@nodus/contracts';
 
-import { directPeer } from '../../../shared/chat/conversations.js';
-import { filterPeopleForChat } from '../lib/people-search.js';
-
-import { useAuthStore } from '../../../shared/auth-store.js';
-import { useActiveUsersList } from '../../../shared/api/users-list.js';
-import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
+import { useChatPeopleSearch } from '../lib/use-chat-people-search.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { DesktopOnlyPlaceholder } from '../../../shared/ui/desktop-only-placeholder.js';
 import {
@@ -88,9 +83,14 @@ export function MessengerBody({
     setSearchFocused(false);
   }
 
-  const debouncedSearch = useDebouncedValue(isMobile ? '' : query.trim(), 250);
-  // При очистке поиска возвращаемся мгновенно, при наборе — держим список до истечения 250 мс без мерцания.
-  const search = query.trim() === '' ? '' : debouncedSearch;
+  const [createKind, setCreateKind] = useState<CreateConversationKind | null>(null);
+  const { search, peopleMatches, filterConversations } = useChatPeopleSearch({
+    query,
+    searchFocused,
+    unreadOnly,
+    peopleEnabled: !isMobile && tab === 'chats',
+    debounceDisabled: isMobile,
+  });
   const { data, isError } = useConversations();
   const tabQuery = useScopedConversations('chats', search, false, unreadOnly);
   const tabItems = useMemo(
@@ -108,37 +108,16 @@ export function MessengerBody({
     [projectsQuery.data],
   );
 
-  const meId = useAuthStore((s) => s.user?.id);
-  const [createKind, setCreateKind] = useState<CreateConversationKind | null>(null);
-  const wantPeopleList = tab === 'chats' && !unreadOnly && (searchFocused || search.length > 0);
-  const { data: usersData } = useActiveUsersList({ enabled: !isMobile && wantPeopleList });
   const queryClient = useQueryClient();
 
   useEffect(() => {
     prefetchStickerPacks(queryClient);
   }, [queryClient]);
 
-  // Единый debounced-сигнал `search` (250 мс) и ранжирование всех подходящих активных сотрудников
-  // наверху без выделения «есть/нет личка»; дубли личных чатов прячем из нижней секции (#1589).
-  const peopleMatches = useMemo(() => {
-    if (isMobile || !wantPeopleList) return [];
-    return filterPeopleForChat(usersData?.items ?? [], {
-      query: search,
-      meId,
-    });
-  }, [isMobile, wantPeopleList, search, usersData, meId]);
-
-  const visibleTabItems = useMemo(() => {
-    if (isMobile || tab !== 'chats' || unreadOnly || search === '' || peopleMatches.length === 0) {
-      return tabItems;
-    }
-    const matchedIds = new Set(peopleMatches.map((u) => u.id));
-    return tabItems.filter((c) => {
-      if (c.type !== 'direct') return true;
-      const peer = directPeer(c, meId);
-      return !peer || !matchedIds.has(peer.id);
-    });
-  }, [isMobile, tab, unreadOnly, search, peopleMatches, tabItems, meId]);
+  const visibleTabItems = useMemo(
+    () => filterConversations(tabItems),
+    [filterConversations, tabItems],
+  );
 
   const { openDirectChat, revealAndOpen } = useOpenDirectChat({
     setQuery,

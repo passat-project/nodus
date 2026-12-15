@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import { formatSystemBlockText } from './system-block-format.js';
-import type { SystemBlock } from './system-block.schemas.js';
+import {
+  isQuietUnreadSystemBlock,
+  isSystemActorMessage,
+  type SystemBlock,
+} from './system-block.schemas.js';
 
 /** Сокращённый вызов `formatSystemBlockText` без повторения `kind: 'system'`. */
 const fmt = (block: Omit<SystemBlock, 'kind'>, fallback?: string) =>
@@ -215,6 +219,21 @@ describe('formatSystemBlockText (#733)', () => {
     ).toBe('В команде новый сотрудник: Гринюк (Ермакович) Анна (ГИП, Отдел АР)');
     expect(fmt({ event: 'company_member_joined', userName: 'Иванов Пётр' })).toBe(
       'В команде новый сотрудник: Иванов Пётр',
+    );
+    expect(isQuietUnreadSystemBlock({ kind: 'system', event: 'company_member_joined' })).toBe(true);
+    expect(isQuietUnreadSystemBlock({ kind: 'system', event: 'chat_renamed' })).toBe(false);
+    expect(isQuietUnreadSystemBlock(null)).toBe(false);
+    expect(
+      isSystemActorMessage('system', { kind: 'system', event: 'company_member_joined' }, undefined),
+    ).toBe(true);
+    expect(isSystemActorMessage('system', { kind: 'system', event: 'legacy' }, undefined)).toBe(
+      true,
+    );
+    expect(
+      isSystemActorMessage('system', { kind: 'system', event: 'task_overdue' }, undefined),
+    ).toBe(true);
+    expect(isSystemActorMessage('system', { kind: 'system', event: 'chat_renamed' }, 'u-1')).toBe(
+      false,
     );
   });
 });

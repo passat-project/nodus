@@ -35,10 +35,14 @@ function makeServiceDeps() {
     run: vi.fn(async (fn: (client: never) => Promise<unknown>) => fn(tx)),
   } as unknown as TransactionRunner;
   const eventBus = { emit: vi.fn(async () => undefined) } as unknown as EventBus;
-  const systemMessages = { post: vi.fn(async () => undefined) } as unknown as SystemMessageService;
+  const systemMessages = {
+    post: vi.fn(async () => undefined),
+    postInTx: vi.fn(async () => true),
+  } as unknown as SystemMessageService;
   const userProfiles = {
     filterActiveUserIds: vi.fn(async (ids: string[]) => ids),
     listActiveIds: vi.fn(async () => [ADMIN_ID, USER_ID]),
+    findFirstActiveAdminId: vi.fn(async () => ADMIN_ID),
     findExportProfiles: vi.fn(async () => [
       {
         id: USER_ID,
@@ -60,7 +64,36 @@ describe('CompanyChatsService', () => {
     await service.handleUserJoined(USER_ID, ADMIN_ID, 'ev-1');
 
     expect(repo.findOrCreateAll).not.toHaveBeenCalled();
-    expect(systemMessages.post).not.toHaveBeenCalled();
+    expect(systemMessages.postInTx).not.toHaveBeenCalled();
+  });
+
+  it('не выдаёт роль owner рядовому сотруднику при отсутствии администратора портала', async () => {
+    const { repo, userProfiles, service } = makeServiceDeps();
+    vi.mocked(userProfiles.findFirstActiveAdminId!).mockResolvedValueOnce(null);
+    vi.mocked(repo.findOrCreateAll).mockResolvedValueOnce([
+      {
+        id: GEN_ID,
+        systemKey: 'company_general',
+        type: 'group',
+        title: 'Общий чат',
+        createdBy: USER_ID,
+        created: true,
+      },
+    ]);
+    vi.mocked(repo.hasOwner).mockResolvedValueOnce(false);
+    vi.mocked(repo.addMissingMembersAtHead).mockResolvedValueOnce([USER_ID]);
+
+    await service.handleUserJoined(USER_ID, null, 'ev-no-admin');
+
+    expect(repo.addMissingMembersAtHead).toHaveBeenCalledWith(
+      expect.anything(),
+      GEN_ID,
+      [
+        { userId: USER_ID, role: 'member' },
+        { userId: ADMIN_ID, role: 'member' },
+      ],
+      true,
+    );
   });
 
   it('создаёт отсутствующие чаты, зачисляет активных и шлёт тихое приветствие только в Общий чат', async () => {
@@ -102,8 +135,9 @@ describe('CompanyChatsService', () => {
       expect.objectContaining({ conversationId: NEWS_ID, userIds: [USER_ID] }),
       expect.anything(),
     );
-    expect(systemMessages.post).toHaveBeenCalledTimes(1);
-    expect(systemMessages.post).toHaveBeenCalledWith(
+    expect(systemMessages.postInTx).toHaveBeenCalledTimes(1);
+    expect(systemMessages.postInTx).toHaveBeenCalledWith(
+      expect.anything(),
       expect.objectContaining({
         conversationId: GEN_ID,
         suffix: 'company_member_joined',
@@ -147,7 +181,7 @@ describe('CompanyChatsService', () => {
       { conversationId: GEN_ID, userId: USER_ID, actorId: ADMIN_ID },
       expect.anything(),
     );
-    expect(systemMessages.post).not.toHaveBeenCalled();
+    expect(systemMessages.postInTx).not.toHaveBeenCalled();
   });
 });
 

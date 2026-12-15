@@ -154,6 +154,8 @@ export class CompanyChatsRepository {
         following,
         last_read_seq,
         last_feed_read_seq,
+        last_read_at,
+        last_feed_read_at,
         updated_at
       )
       SELECT
@@ -164,6 +166,8 @@ export class CompanyChatsRepository {
         ${following},
         c.last_seq,
         c.last_seq,
+        now(),
+        now(),
         now()
       FROM conversations c
       JOIN (VALUES ${values}) AS v(user_id, role) ON TRUE
@@ -222,9 +226,9 @@ export class CompanyChatsRepository {
     const existing = await this.findBySystemKey(tx, spec.systemKey);
     if (existing) return { ...existing, created: false };
 
-    // На случай если канал «Новости компании» уже существует без system_key (прод-совместимость).
+    // На случай если открытый канал «Новости компании» уже существует без system_key (прод-совместимость).
     if (spec.systemKey === 'company_news') {
-      const adopted = await this.adoptExistingNewsChannel(tx);
+      const adopted = await this.adoptExistingNewsChannel(tx, spec);
       if (adopted) return { ...adopted, created: false };
     }
 
@@ -306,7 +310,9 @@ export class CompanyChatsRepository {
 
   private async adoptExistingNewsChannel(
     tx: TransactionClient,
+    spec: CompanyChatSpec,
   ): Promise<Omit<CompanySystemConversation, 'created'> | null> {
+    const perms = JSON.stringify(spec.permissions);
     const rows = await tx.$queryRaw<
       {
         id: string;
@@ -319,6 +325,7 @@ export class CompanyChatsRepository {
       UPDATE conversations
       SET system_key = 'company_news',
           visibility = 'open',
+          permissions = ${perms}::jsonb,
           updated_at = now()
       WHERE id = (
         SELECT id
@@ -326,6 +333,7 @@ export class CompanyChatsRepository {
         WHERE type = 'project_channel'
           AND project_id IS NULL
           AND system_key IS NULL
+          AND visibility = 'open'
           AND lower(trim(COALESCE(title, ''))) = lower(${ui.chat.companyNewsTitle})
         ORDER BY created_at ASC, id ASC
         LIMIT 1

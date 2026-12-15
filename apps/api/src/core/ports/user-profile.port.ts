@@ -42,6 +42,9 @@ export interface UserProfileReader {
    *  состава на старте сбора; порядок — по ФИО для стабильных отметок. */
   listActiveIds(tx?: TransactionClient): Promise<string[]>;
 
+  /** Первый действующий администратор портала (`roles.code = 'admin'`) для системного владения (#1590). */
+  findFirstActiveAdminId?(tx?: TransactionClient): Promise<string | null>;
+
   /** Дни рождения действующих сотрудников в окне [fromDate, toDate] без года рождения. */
   findBirthdaysInRange(
     fromDate: string,

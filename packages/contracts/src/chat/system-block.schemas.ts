@@ -174,3 +174,13 @@ export function isSystemActorMessage(
   if (block.event === 'stage_changed' && block.automatic === true) return true;
   return false;
 }
+
+/**
+ * Системные события, которые в отличие от обычных логов учитываются в тихом бакете
+ * `unread_quiet` (серая точка в списке без пушей и колокольчика, #1590).
+ */
+export function isQuietUnreadSystemBlock(
+  block: { kind?: string; event?: string } | null | undefined,
+): boolean {
+  return block?.kind === 'system' && block.event === 'company_member_joined';
+}
