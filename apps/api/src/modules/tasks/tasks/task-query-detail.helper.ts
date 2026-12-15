@@ -1,20 +1,28 @@
 import {
+  attachmentPreviewKind,
   customFieldIdOfKey,
   extractActorTokens,
   isLockableKey,
+  isPdfDerivativeCandidate,
   normalizeTypeConfig,
   requiredCreateKeys,
   type AuthUser,
   type FilterGroup,
   type ProjectRef,
+  type TaskAttachment,
   type TaskChainNode,
   type TaskDetail,
   type TaskStagesQuery,
 } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
+import {
+  DOCUMENT_URL_TTL_SECONDS,
+  type SignedUrlService,
+} from '../../../core/crypto/signed-url.service.js';
 import { filterTreeSql } from '../../../core/lists/filter-tree-sql.js';
 import { buildStageFlagIndex } from '../../../core/lists/list-ext-sql.js';
+import type { FileObjectReader } from '../../../core/ports/file-object-reader.port.js';
 import {
   EMPTY_RESOLVED_ACTORS,
   type FilterActorResolver,
@@ -32,6 +40,7 @@ import type { TaskProjectRights } from '../access/task-project-rights.js';
 import { visibleTasksWhere, type Viewer } from '../access/task-visibility.js';
 import type { RelationsRepository } from '../activity/relations.repository.js';
 import type { ResultsRepository } from '../activity/results.repository.js';
+import type { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
 import { resolveTaskDefaultTabs } from './task-default-tabs.helper.js';
 import { selfChainNode, type TaskDtoMapper } from './task-dto.mapper.js';
 import { detailFieldLocks, detailLockKeys, detailLockUserIds } from './task-field-locks.dto.js';
@@ -56,6 +65,9 @@ export interface TaskDetailAssembleDeps {
   savedViews?: SavedViewReader;
   nodeRefs?: NodeRefReader;
   projectRights?: TaskProjectRights;
+  attachments?: TaskAttachmentsRepository;
+  fileReader?: FileObjectReader;
+  signedUrls?: SignedUrlService;
   projectsRefsFor: (
     user: Pick<AuthUser, 'id' | 'permissions'>,
     rows: readonly { projectId: string | null }[],
@@ -94,10 +106,11 @@ export async function assembleTaskDetail(
   subtasksLimit: number,
   deps: TaskDetailAssembleDeps,
 ): Promise<TaskDetail> {
-  const [full, children, result] = await Promise.all([
+  const [full, children, result, attachmentRows] = await Promise.all([
     deps.reads.findDetail(row.id),
     deps.reads.listSubtasks(row.id, visibleTasksWhere(viewer, 'all'), subtasksLimit, user.id),
     deps.results.findCurrent(row.id),
+    deps.attachments ? deps.attachments.findByTask(row.id) : Promise.resolve([]),
   ]);
   const observerIds = row.participants.filter((p) => p.role === 'observer').map((p) => p.userId);
   const type = await deps.catalog.typeById(row.typeId);
@@ -113,12 +126,13 @@ export async function assembleTaskDetail(
   const roles = deps.projectRights
     ? await deps.projectRights.supplement(baseRoles, user.id, row.projectId)
     : baseRoles;
-  const access = taskAccess(roles, user.permissions);
+  const access = taskAccess(roles, user.permissions, { systemState: row.systemState });
   const lockKeys = detailLockKeys(row.fieldLocks, boundFieldIds);
   const refs = await deps.mapper.refs([
     ...deps.mapper.userIdsOf([row as unknown as TaskListRow, ...children]),
     ...observerIds,
     ...(result ? [result.authorId] : []),
+    ...attachmentRows.map((a) => a.uploadedById),
     ...detailLockUserIds(row.fieldLocks, lockKeys),
   ]);
   const catalog = await deps.mapper.catalogOf([row as unknown as TaskListRow, ...children]);
@@ -158,6 +172,38 @@ export async function assembleTaskDetail(
   const visibleNodeId = visibleProjectId ? row.nodeId : null;
   const nodeRefInfo =
     visibleNodeId && deps.nodeRefs ? (await deps.nodeRefs.refs([visibleNodeId]))[0] : undefined;
+  // Гидратация живых вложений задачи (#495): удалённые в корзину файлы автоматически фильтруются.
+  const attachments: TaskAttachment[] = [];
+  if (attachmentRows.length > 0 && deps.fileReader && deps.signedUrls) {
+    const fileRefsList = await deps.fileReader.refs(attachmentRows.map((a) => a.fileId));
+    const fileRefById = new Map(fileRefsList.map((ref) => [ref.id, ref]));
+    for (const att of attachmentRows) {
+      const fileRef = fileRefById.get(att.fileId);
+      if (!fileRef) continue;
+      const previewKind = attachmentPreviewKind(fileRef.name, fileRef.mime);
+      attachments.push({
+        id: att.id,
+        fileId: att.fileId,
+        name: fileRef.name,
+        mime: fileRef.mime,
+        size: fileRef.size,
+        previewKind,
+        url: deps.signedUrls.fileContentUrl(att.fileId, {
+          ...(fileRef.version !== undefined ? { version: fileRef.version } : {}),
+          ttlSeconds: DOCUMENT_URL_TTL_SECONDS,
+        }),
+        pdfUrl:
+          previewKind === 'office' && isPdfDerivativeCandidate(fileRef.name)
+            ? deps.signedUrls.fileDerivativeUrl(att.fileId, 'pdf')
+            : null,
+        uploadedBy: deps.mapper.ref(refs, att.uploadedById),
+        canDelete:
+          access.canDeleteAnyAttachment ||
+          (access.canUploadAttachments && att.uploadedById === user.id),
+        createdAt: att.createdAt.toISOString(),
+      });
+    }
+  }
   return {
     ...withFormulasParent!,
     workflowId: full.workflowId,
@@ -198,6 +244,7 @@ export async function assembleTaskDetail(
     ...(stageReadOnlyKeys.length > 0 ? { stageReadOnlyKeys } : {}),
     nodeRef: visibleNodeId && nodeRefInfo ? { id: nodeRefInfo.id, name: nodeRefInfo.name } : null,
     access,
+    attachments,
     press: await deps.press.viewForRecord('task', full.id, full.stageId, user.id, access.canEdit),
     createdAt: full.createdAt.toISOString(),
   };

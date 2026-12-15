@@ -23,6 +23,7 @@ export function RichTextEditorImpl({
   minHeightClass = 'min-h-[7rem]',
   testId,
   ariaLabel,
+  footer,
   className,
 }: RichTextEditorProps) {
   const onChangeRef = useRef(onChange);
@@ -102,6 +103,7 @@ export function RichTextEditorImpl({
       <div className="max-h-[40vh] overflow-y-auto">
         <EditorContent editor={editor} />
       </div>
+      {footer}
       {nearLimit && maxLength !== undefined ? (
         <div
           className={cn(

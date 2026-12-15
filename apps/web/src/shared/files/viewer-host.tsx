@@ -6,6 +6,8 @@ import { useViewerStore, type ViewerTarget } from './viewer-store.js';
  *  хост карточки (вкладки правой зоны задачи). Открытие внутри карточки не
  *  должно всплывать модалкой поверх неё — контекст перехватывает клики
  *  вложений (карточки сообщений, витрина «О задаче», файлы результата).
+ *  Исключение — видео (#787, #495): всегда уходит в полноэкранный «кинозал»
+ *  `VideoPlayerView`, а не зажимается в узкой боковой вкладке карточки.
  *  `embedded` — хост показал файл у себя: окно-список витрины закрывается. */
 export interface ViewerHost {
   open: (target: ViewerTarget) => void;
@@ -21,7 +23,20 @@ export function ViewerHostProvider({
   open: (target: ViewerTarget) => void;
   children: ReactNode;
 }) {
-  const value = useMemo(() => ({ open, embedded: true }), [open]);
+  const openGlobal = useViewerStore((s) => s.open);
+  const value = useMemo<ViewerHost>(
+    () => ({
+      open: (target) => {
+        if (target.mime.startsWith('video/') && target.url) {
+          openGlobal(target);
+          return;
+        }
+        open(target);
+      },
+      embedded: true,
+    }),
+    [open, openGlobal],
+  );
   return <ViewerHostContext.Provider value={value}>{children}</ViewerHostContext.Provider>;
 }
 

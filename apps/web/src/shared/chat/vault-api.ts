@@ -64,7 +64,7 @@ export function useConversationVault(
     },
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
-    enabled,
+    enabled: enabled && conversationId.length > 0,
   });
 }
 

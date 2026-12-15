@@ -100,4 +100,8 @@ export interface TaskChatReader {
     taskId: string,
     actor: { id: string; permissions: readonly string[] },
   ): Promise<'joined' | 'already_member' | 'forbidden'>;
+
+  /** Идентификаторы файлов, активно привязанных к живым задачам (`detached_at IS NULL`, #495):
+   *  исключает оживление подписанных URL в чате задачи после восстановления откреплённого файла из корзины. */
+  liveAttachmentFileIds?(fileIds: readonly string[], tx?: TransactionClient): Promise<Set<string>>;
 }

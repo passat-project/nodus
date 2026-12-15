@@ -1,13 +1,15 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
-import type { OfficeConfig, OfficeSession } from '@nodus/contracts';
+import type { OfficeConfig, OfficeSession, OfficeVersionList } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
 
 /** Ключи запросов движка офисного просмотра (#138). */
 export const officeKeys = {
   config: ['files', 'office-config'] as const,
-  session: (fileId: string, mode: 'view' | 'edit') =>
-    ['files', fileId, 'office-session', mode] as const,
+  session: (fileId: string, mode: 'view' | 'edit', version?: number | null) =>
+    ['files', fileId, 'office-session', mode, version ?? 'latest'] as const,
+  /** Список версий офисного документа (GET /files/:id/versions, #495). */
+  versions: (fileId: string) => ['files', fileId, 'versions'] as const,
 };
 
 const OFFICE_CONFIG_FALLBACK: OfficeConfig = {
@@ -44,12 +46,29 @@ export function useOfficeSession(
   fileId: string | null,
   mode: 'view' | 'edit',
   enabled: boolean,
+  version?: number | null,
 ): UseQueryResult<OfficeSession> {
+  const versionParam = version !== undefined && version !== null ? `&version=${version}` : '';
   return useQuery({
-    queryKey: officeKeys.session(fileId ?? '', mode),
-    queryFn: () => api<OfficeSession>(`/files/${fileId}/office-session?mode=${mode}`),
+    queryKey: officeKeys.session(fileId ?? '', mode, version),
+    queryFn: () =>
+      api<OfficeSession>(`/files/${fileId}/office-session?mode=${mode}${versionParam}`),
     enabled: enabled && fileId !== null,
     staleTime: 0,
     retry: false,
+  });
+}
+
+/** Список сохранённых версий офисного документа (`GET /files/:id/versions`, #495):
+ *  staleTime 0 — обновляется по WS `task.attachment_updated` и при открытии вкладки. */
+export function useOfficeVersions(
+  fileId: string | null,
+  enabled: boolean,
+): UseQueryResult<OfficeVersionList> {
+  return useQuery({
+    queryKey: officeKeys.versions(fileId ?? ''),
+    queryFn: () => api<OfficeVersionList>(`/files/${fileId}/versions`),
+    enabled: enabled && fileId !== null,
+    staleTime: 0,
   });
 }

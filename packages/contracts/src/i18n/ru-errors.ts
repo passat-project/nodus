@@ -64,6 +64,9 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.PROCESS_TYPE_FOLDER_KIND_REQUIRED]: 'Этот тип создаётся только в папке своего типа',
   [ErrorCode.CHAT_ATTACHMENT_TOO_LARGE]:
     'Файл больше 100 МБ — вложения такого размера не поддерживаются',
+  [ErrorCode.TASK_ATTACHMENT_TOO_LARGE]: 'Файл больше 200 МБ — выберите файл меньшего размера',
+  [ErrorCode.TASK_ATTACHMENT_LIMIT]: 'В задаче уже 20 файлов — больше прикрепить нельзя',
+  [ErrorCode.TASK_CLOSED_ATTACHMENTS]: 'Задача закрыта — файлы доступны только для просмотра',
   [ErrorCode.CHAT_ATTACHMENT_TOO_MANY]:
     'Слишком много неотправленных вложений — сначала отправьте или уберите лишние',
   [ErrorCode.CHAT_STICKER_INVALID]:

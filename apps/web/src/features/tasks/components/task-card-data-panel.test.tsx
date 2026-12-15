@@ -7,6 +7,10 @@ import type { TaskDetail } from '@nodus/contracts';
 import { TaskCardDataPanel } from './task-card-data-panel.js';
 
 vi.mock('./task-description.js', () => ({ TaskDescription: () => <div>описание</div> }));
+vi.mock('./task-files-block.js', () => ({
+  TaskFilesBlock: () => <div>файлы</div>,
+  useTaskFileUploader: () => ({ uploads: [], uploadFiles: vi.fn() }),
+}));
 vi.mock('./task-fields.js', () => ({ TaskFields: () => <div>поля</div> }));
 vi.mock('./task-custom-fields.js', () => ({ TaskCustomFields: () => <div>атрибуты</div> }));
 vi.mock('./task-checklist.js', () => ({ TaskChecklist: () => <div>чек-лист</div> }));

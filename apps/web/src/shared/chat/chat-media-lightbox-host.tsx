@@ -55,6 +55,7 @@ function ActiveChatMediaLightbox({
   if (!gallery.current) return null;
 
   const handleGoToMessage = (item: GalleryMediaItem) => {
+    if (!item.conversationId || !item.messageId) return;
     onClose();
     useJumpStore.getState().request(item.conversationId, item.messageId, item.threadRootId);
     request.onNavigate?.(item.conversationId, item.threadRootId);

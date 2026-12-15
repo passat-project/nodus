@@ -2,6 +2,8 @@ import type { InjectionToken } from '@nestjs/common';
 import type { Readable } from 'node:stream';
 import type { StorageDeleteReason } from '@nodus/contracts';
 
+import type { TransactionClient } from '../database/transaction-runner.js';
+
 /**
  * Порт файлового хранилища (I3/I13, ADR-0013): модули-потребители (chat —
  * вложения сообщений, дальше correspondence — вложения писем) сохраняют и
@@ -51,10 +53,16 @@ export interface FileStorage {
 
   /** Переводит файлы (и их дочерние дериваты `derivedFrom`) в 30-дневную корзину
    *  (#1238): выставляет `deleted_at`/`deleted_by`/`deleted_reason`, стирает кэш
-   *  текста/OCR и публикует событие `file.trashed` в outbox. */
+   *  текста/OCR и публикует событие `file.trashed` в outbox. Опциональный
+   *  `beforeMutate` выполняется в той же транзакции ПОСЛЕ `FOR UPDATE` строк
+   *  `file_objects` (не вызывается, если `lockedIds` пуст, #495 Р5). */
   trash?(
     fileIds: string[],
-    opts: { deletedBy: string | null; reason: StorageDeleteReason },
+    opts: {
+      deletedBy: string | null;
+      reason: StorageDeleteReason;
+      beforeMutate?: (tx: TransactionClient, lockedIds: string[]) => Promise<void>;
+    },
   ): Promise<{ affectedCount: number; freedBytes: number; affectedIds: string[] }>;
 
   /** Восстанавливает файлы (и их дочерние дериваты `derivedFrom`) из 30-дневной

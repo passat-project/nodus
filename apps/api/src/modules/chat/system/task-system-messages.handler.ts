@@ -6,6 +6,8 @@ import {
   type DomainEvent,
   type SystemFieldChangeItem,
   type TaskAssignedPayload,
+  type TaskAttachmentAddedPayload,
+  type TaskAttachmentRemovedPayload,
   type TaskOverduePayload,
   type TaskParticipantsChangedPayload,
   type TaskStageChangedPayload,
@@ -26,6 +28,10 @@ import {
 } from './system-field-labels.helper.js';
 import { SystemMessageService } from './system-message.service.js';
 import { buildTaskUpdatedFieldItems } from './task-project-fields.helper.js';
+import {
+  handleTaskAttachmentAdded,
+  handleTaskAttachmentRemoved,
+} from './task-system-attachments.helper.js';
 
 /** Поля `task.updated`, которые попадают в системный лог чата задачи. */
 const TASK_RESULT_SET_PAYLOAD = (raw: Record<string, unknown>) => ({
@@ -54,6 +60,8 @@ export class TaskSystemMessagesHandler {
     TASK_EVENTS.OVERDUE,
     TASK_EVENTS.RESULT_SET,
     TASK_EVENTS.TYPE_CHANGED,
+    TASK_EVENTS.ATTACHMENT_ADDED,
+    TASK_EVENTS.ATTACHMENT_REMOVED,
   ] as const;
 
   constructor(
@@ -92,6 +100,19 @@ export class TaskSystemMessagesHandler {
         return;
       case TASK_EVENTS.TYPE_CHANGED:
         await this.onTypeChanged(taskId, event as DomainEvent<TaskTypeChangedPayload>);
+        return;
+      case TASK_EVENTS.ATTACHMENT_ADDED:
+        await handleTaskAttachmentAdded(taskId, event as DomainEvent<TaskAttachmentAddedPayload>, {
+          taskChat: this.taskChat,
+          systemMessages: this.systemMessages,
+        });
+        return;
+      case TASK_EVENTS.ATTACHMENT_REMOVED:
+        await handleTaskAttachmentRemoved(
+          taskId,
+          event as DomainEvent<TaskAttachmentRemovedPayload>,
+          { taskChat: this.taskChat, systemMessages: this.systemMessages },
+        );
         return;
     }
   }

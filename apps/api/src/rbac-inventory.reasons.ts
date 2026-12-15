@@ -276,6 +276,8 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'POST /tasks/bulk': TASK_ACCESS,
   'PATCH /tasks/:id': TASK_ACCESS,
   'DELETE /tasks/:id': TASK_ACCESS,
+  'POST /tasks/:id/attachments': TASK_ACCESS,
+  'DELETE /tasks/:id/attachments/:attachmentId': TASK_ACCESS,
   'POST /tasks/:id/participants': TASK_ACCESS,
   'DELETE /tasks/:id/participants/:userId': TASK_ACCESS,
   'POST /tasks/:id/checklist': TASK_ACCESS,

@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -23,6 +23,8 @@ export interface RichTextEditorProps {
   testId?: string;
   /** Доступная метка области редактирования. */
   ariaLabel?: string;
+  /** Дополнительная нижняя полоса внутри рамки редактора (например, миниатюры прикреплённых файлов, #495). */
+  footer?: ReactNode;
   className?: string;
 }
 

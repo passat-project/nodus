@@ -39,6 +39,11 @@ vi.mock('../../../shared/files/file-viewer-body.js', () => ({
   FileViewerBody: ({ target }: { target: { name: string } }) => (
     <div data-testid="file">{target.name}</div>
   ),
+  useViewerRoute: () => null,
+}));
+vi.mock('../../../shared/files/api.js', () => ({
+  useOfficeSession: () => ({ data: null }),
+  useOfficeVersions: () => ({ data: null }),
 }));
 
 /** Мобильная карточка задачи (#1283): одна полоса вкладок без вложенных областей. */

@@ -1,7 +1,5 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
-  CHAT_SYSTEM_AUTHOR_ID,
-  chatMessageBlockSchema,
   type ChatMessage,
   type ChatMessageBlock,
   type MessageAttachment,
@@ -18,11 +16,18 @@ import {
 } from '../../../core/ports/user-profile.port.js';
 import { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import type { MemberRow } from '../conversations/conversations.repository.js';
 import type { MessageRow } from './message-row.js';
 import { MessagesRepository } from './messages.repository.js';
 import { MessagesReactionsRepository } from './messages-reactions.repository.js';
-import { authorRefOf, groupBy, groupReactions } from './message-dto.helpers.js';
+import {
+  authorRefOf,
+  collectMessageUserIds,
+  groupBy,
+  groupReactions,
+  parseMessageBlock,
+} from './message-dto.helpers.js';
 import { MessagePinsRepository } from './message-pins.repository.js';
 import { extractMessageUrls } from './link-extractor.js';
 import { LinkPreviewService } from '../link-previews/link-preview.service.js';
@@ -36,15 +41,11 @@ import {
   resolveRowReadCursors,
   type ReadCursor,
 } from './message-read-receipts.js';
+import { resolveAndHydrateSystemTaskFiles } from './system-task-files-hydrate.helper.js';
 import { ThreadReadsRepository } from './thread-reads.repository.js';
 import { VoiceListenRepository } from '../voice/voice-listen.repository.js';
 import { PollsRepository, buildPollView, collectPollVoterIds } from '../polls/index.js';
-import {
-  buildForwardedFrom,
-  buildReplyPreview,
-  fallbackRef,
-  type ReplySnapshotValue,
-} from './message-reply-preview.js';
+import { buildForwardedFrom, buildReplyPreview, fallbackRef } from './message-reply-preview.js';
 import { readEverMentionedUserIds, readMentionedUserIds } from './message-mentioned.js';
 
 export { readEverMentionedUserIds };
@@ -94,6 +95,8 @@ export class MessageDtoMapper {
     // #1238: проверка живых файлов вложений, чтобы удалённые администратором
     // рендерились как заглушка `purged: true` без 404.
     @Optional() @Inject(FILE_OBJECT_READER) private readonly fileReader?: FileObjectReader,
+    // #495: сверка активной привязки файла к задаче при гидратации `task_files_changed`.
+    @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
   ) {}
 
   async toDtos(rows: MessageRow[], ctx: MessageDtoContext): Promise<ChatMessage[]> {
@@ -170,6 +173,17 @@ export class MessageDtoMapper {
       firstUrls.filter((url): url is string => url !== null),
     );
 
+    const rawBlocks = rows.map((row) => (row.deletedAt !== null ? null : this.blockOf(row)));
+    const hydratedBlocks = await resolveAndHydrateSystemTaskFiles(rows, rawBlocks, ctx, {
+      findConversationTypesByIds:
+        typeof this.messages.findConversationTypesByIds === 'function'
+          ? (ids) => this.messages.findConversationTypesByIds(ids)
+          : undefined,
+      fileReader: this.fileReader,
+      signedUrls: this.signedUrls,
+      taskChat: this.taskChat,
+    });
+
     return rows.map((row, index) => {
       const tombstone = row.deletedAt !== null;
       const readers = readByRows[index]?.readers ?? [];
@@ -210,7 +224,7 @@ export class MessageDtoMapper {
         urgent: row.urgent,
         mentionedUserIds: tombstone ? [] : readMentionedUserIds(row),
         kind: row.kind as ChatMessage['kind'],
-        block: tombstone ? null : this.blockOf(row),
+        block: tombstone ? null : (hydratedBlocks[index] ?? null),
         poll:
           tombstone || row.kind !== 'poll' || !polls.has(row.id)
             ? null
@@ -252,6 +266,8 @@ export class MessageDtoMapper {
       members: MemberRow[];
       replyOriginal: MessageRow | null;
       attachments: AttachmentDtoRow[];
+      /** Тип беседы для гидратации системных ссылок `task_files_changed` (#495, Р4). */
+      conversationType?: string;
       tx?: TransactionClient;
     },
   ): Promise<ChatMessage> {
@@ -263,6 +279,11 @@ export class MessageDtoMapper {
       row.kind === 'poll' && this.polls
         ? await this.polls.snapshotForMessage(row.id, ctx.tx)
         : null;
+    const [block] = await resolveAndHydrateSystemTaskFiles([row], [this.blockOf(row)], ctx, {
+      fileReader: this.fileReader,
+      signedUrls: this.signedUrls,
+      taskChat: this.taskChat,
+    });
     return {
       id: row.id,
       conversationId: row.conversationId,
@@ -292,7 +313,7 @@ export class MessageDtoMapper {
       urgent: row.urgent,
       mentionedUserIds: readMentionedUserIds(row),
       kind: row.kind as ChatMessage['kind'],
-      block: this.blockOf(row),
+      block: block ?? null,
       poll: pollSnapshot ? buildPollView(pollSnapshot, ctx.viewerId, ctx.members) : null,
       // Свежая отправка: превью ещё нет (конвейер фоновый, #212) — клиент
       // рисует скелетон по наличию URL и патчит по chat.link_preview_ready.
@@ -301,19 +322,9 @@ export class MessageDtoMapper {
     };
   }
 
-  /** Блок сообщения по виду (#380): payload не разобрался — не роняем ленту,
-   *  отдаём обычный пузырь и пишем warn (битый payload виден в логах). */
+  /** Блок сообщения по виду (#380): битый payload логируется и не роняет ленту. */
   private blockOf(row: MessageRow): ChatMessageBlock | null {
-    if (row.kind === 'text' || row.payload === null) return null;
-    const parsed = chatMessageBlockSchema.safeParse(row.payload);
-    if (!parsed.success) {
-      this.logger.warn(
-        { messageId: row.id, kind: row.kind },
-        'chat: payload сообщения не разобрался — блок не отдаём',
-      );
-      return null;
-    }
-    return parsed.data;
+    return parseMessageBlock(row, (meta, msg) => this.logger.warn(meta, msg));
   }
 
   private async loadRefs(
@@ -322,18 +333,8 @@ export class MessageDtoMapper {
     extraIds: Set<string> = new Set(),
     tx?: TransactionClient,
   ): Promise<Map<string, UserRef>> {
-    const ids = new Set<string>([...readerIds, ...extraIds]);
-    for (const row of rows) {
-      if (row.authorId !== CHAT_SYSTEM_AUTHOR_ID) ids.add(row.authorId);
-      const snapshot = (row.replySnapshot ?? null) as ReplySnapshotValue | null;
-      if (snapshot?.authorId && snapshot.authorId !== CHAT_SYSTEM_AUTHOR_ID) {
-        ids.add(snapshot.authorId);
-      }
-      if (row.fwdAuthorId && row.fwdAuthorId !== CHAT_SYSTEM_AUTHOR_ID) {
-        ids.add(row.fwdAuthorId);
-      }
-    }
-    const loaded = await this.userProfiles.findRefs([...ids], tx);
+    const ids = collectMessageUserIds(rows, readerIds, extraIds);
+    const loaded = await this.userProfiles.findRefs(ids, tx);
     return new Map(loaded.map((ref) => [ref.id, ref]));
   }
 }

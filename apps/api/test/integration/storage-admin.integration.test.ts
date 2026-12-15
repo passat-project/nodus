@@ -15,6 +15,7 @@ import type { FileStorageProvider } from '../../src/modules/files/file-storage.p
 import { FilesTrashPurgeSweeper } from '../../src/modules/files/storage/files-trash-purge.sweeper.js';
 import { setupChatFixture, type ChatTestFixture, type ChatUser } from './chat-fixtures.js';
 import {
+  cleanupStorageAdminTestData,
   issueStorageAdmins,
   seedExpiredAndFreshTrash,
   seedTestLettersWithFiles,
@@ -52,36 +53,34 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.STORAGE_ACCESS_KEY)(
       if (!fx) return;
       try {
         await fx.quiesce();
-        if (createdLetterIds.length > 0) {
-          await fx.prisma.letterAttachment.deleteMany({
-            where: { letterId: { in: createdLetterIds } },
-          });
-          await fx.prisma.letter.deleteMany({ where: { id: { in: createdLetterIds } } });
-        }
         const storage = fx.app.get<FileStorageProvider>(FILE_STORAGE);
-        const ownerFiles = await fx.prisma.fileObject.findMany({
-          where: { ownerId: { in: [alice.id, bob.id] } },
-          select: { id: true },
-        });
-        const allIds = [...new Set([...createdFileIds, ...ownerFiles.map((f) => f.id)])];
-        await fx.prisma.messageAttachment.deleteMany({
-          where: { ownerId: { in: [alice.id, bob.id] } },
-        });
-        if (allIds.length > 0) {
-          await storage.remove(allIds).catch(() => undefined);
-        }
+        await cleanupStorageAdminTestData(
+          fx,
+          storage,
+          [alice.id, bob.id],
+          createdLetterIds,
+          createdFileIds,
+        );
       } finally {
         await fx.cleanup();
       }
     });
 
-    it('бут AppModule: StorageUsageRegistry обнаружил все 6 контрибьюторов', () => {
+    it('бут AppModule: StorageUsageRegistry обнаружил все 7 контрибьюторов', () => {
       const registry = fx.app.get(StorageUsageRegistry);
       const sources = registry
         .contributors()
         .map((c) => c.storageUsageSource)
         .sort();
-      expect(sources).toEqual(['chat', 'correspondence', 'directory', 'kb', 'report', 'views']);
+      expect(sources).toEqual([
+        'chat',
+        'correspondence',
+        'directory',
+        'kb',
+        'report',
+        'tasks',
+        'views',
+      ]);
     });
 
     it('RBAC: обычный сотрудник получает 403 на /admin/storage/*', async () => {

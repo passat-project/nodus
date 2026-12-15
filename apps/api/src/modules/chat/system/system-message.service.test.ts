@@ -29,6 +29,9 @@ function setup(overrides?: {
         : overrides.inserted,
     ),
     touchLastMessageAt: vi.fn(),
+    lockTaskFilesBatch: vi.fn().mockResolvedValue(undefined),
+    findSystemMessageForUpdate: vi.fn().mockResolvedValue(null),
+    updateSystemMessagePayload: vi.fn().mockResolvedValue(null),
   };
   const conversations = {
     findTypeAndPermissions: vi
@@ -170,5 +173,92 @@ describe('SystemMessageService (#733)', () => {
     expect(payload.stageName.length).toBeLessThanOrEqual(60);
     expect(payload.comment.length).toBeLessThanOrEqual(500);
     expect(payload.lockReason.length).toBeLessThanOrEqual(500);
+  });
+
+  it('upsertTaskFilesBatch: берёт advisory lock, дописывает пачку с silent: true и игнорирует дубль fileId (#495)', async () => {
+    const file1 = '11111111-1111-4111-8111-111111111111';
+    const file2 = '22222222-2222-4222-8222-222222222222';
+    const batchId = '33333333-3333-4333-8333-333333333333';
+    const now = new Date('2026-12-15T10:05:00Z');
+    const existingRow = {
+      id: 'msg-batch',
+      conversationId: 'conv-1',
+      seq: 15n,
+      authorId: 'user-1',
+      clientMessageId: `sys:task-files:task-1:${batchId}`,
+      text: 'Прикрепил файл к задаче: a.pdf',
+      kind: 'system',
+      payload: {
+        kind: 'system',
+        event: 'task_files_changed',
+        entity: 'task',
+        action: 'added',
+        files: [{ fileId: file1, name: 'a.pdf' }],
+      },
+      createdAt: new Date('2026-12-15T10:00:00Z'),
+    };
+    const { service, writes, eventBus } = setup();
+    writes.findSystemMessageForUpdate.mockResolvedValue(existingRow);
+
+    // Дубль file1 → no-op без UPDATE и без MESSAGE_EDITED.
+    expect(
+      await service.upsertTaskFilesBatch({
+        conversationId: 'conv-1',
+        taskId: 'task-1',
+        eventId: 'evt-dup',
+        actorId: 'user-1',
+        batchId,
+        file: { fileId: file1, name: 'a.pdf' },
+        createdAt: now,
+      }),
+    ).toBe(false);
+    expect(writes.lockTaskFilesBatch).toHaveBeenCalledWith('conv-1', batchId, expect.anything());
+    expect(writes.allocateSeqs).not.toHaveBeenCalled();
+    expect(writes.updateSystemMessagePayload).not.toHaveBeenCalled();
+    expect(eventBus.emit).not.toHaveBeenCalled();
+
+    // Новый file2 в окне 10 мин → UPDATE + MESSAGE_EDITED { silent: true }, 0 дыр seq.
+    expect(
+      await service.upsertTaskFilesBatch({
+        conversationId: 'conv-1',
+        taskId: 'task-1',
+        eventId: 'evt-2',
+        actorId: 'user-1',
+        batchId,
+        file: { fileId: file2, name: 'b.docx' },
+        createdAt: now,
+      }),
+    ).toBe(true);
+    expect(writes.allocateSeqs).not.toHaveBeenCalled();
+    expect(writes.updateSystemMessagePayload).toHaveBeenCalledTimes(1);
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      CHAT_EVENTS.MESSAGE_EDITED,
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        messageId: 'msg-batch',
+        seq: 15,
+        silent: true,
+      }),
+      expect.anything(),
+    );
+
+    // Старше 10 мин → новая строка с clientMessageId = 'sys:evt-late'.
+    writes.insertMessage.mockClear();
+    expect(
+      await service.upsertTaskFilesBatch({
+        conversationId: 'conv-1',
+        taskId: 'task-1',
+        eventId: 'evt-late',
+        actorId: 'user-1',
+        batchId,
+        file: { fileId: file2, name: 'late.pdf' },
+        createdAt: new Date('2026-12-15T10:15:00Z'),
+      }),
+    ).toBe(true);
+    expect(writes.insertMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ clientMessageId: 'sys:evt-late' }),
+      expect.anything(),
+    );
   });
 });

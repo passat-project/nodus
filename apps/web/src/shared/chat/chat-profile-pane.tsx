@@ -10,7 +10,7 @@ import {
   Video,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import type { ConversationListItem, VaultItemType } from '@nodus/contracts';
+import type { ConversationListItem, VaultCounts, VaultItemType } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
@@ -40,11 +40,12 @@ export function ChatProfilePane({
   conversationId,
   conversation,
   backlinkTarget,
+  extraVaultCounts,
   onOpenVaultType,
   onOpenBacklinks,
   onOpenMembers,
 }: {
-  /** Идентификатор беседы; может быть `null`/`undefined` для пустой папки проекта (Р10 #1395). */
+  /** Идентификатор беседы; может быть `null`/`undefined` для пустой папки проекта (Р10 #1395) или задачи без чата (#495). */
   conversationId?: string | null;
   /** Строка «Участники · N» над категориями (хост без шапки беседы —
    *  панель «О задаче», #252): открывает вид участников. */
@@ -53,6 +54,8 @@ export function ChatProfilePane({
   conversation?: ConversationListItem | null;
   /** Явная цель для раздела «Обратные ссылки» (если не передана — определяется по `conversation`). */
   backlinkTarget?: BacklinkTarget | null;
+  /** Дополнительные счётчики категорий из самой сущности (например, файлы карточки задачи #495). */
+  extraVaultCounts?: Partial<VaultCounts>;
   onOpenVaultType?: (type: VaultItemType) => void;
   /** Открыть окно «Обратные ссылки» (#1395). */
   onOpenBacklinks?: () => void;
@@ -67,6 +70,9 @@ export function ChatProfilePane({
   const backlinksCountQuery = useEntityBacklinksCount(
     effectiveBacklinkTarget,
     Boolean(onOpenBacklinks),
+  );
+  const hasExtraCounts = Boolean(
+    extraVaultCounts && Object.values(extraVaultCounts).some((n) => (n ?? 0) > 0),
   );
   const backlinksCount = backlinksCountQuery.data?.count ?? 0;
   const update = useUpdateConversation();
@@ -126,7 +132,7 @@ export function ChatProfilePane({
             </span>
           </button>
         ) : null}
-        {conversationId && onOpenVaultType
+        {(conversationId || hasExtraCounts) && onOpenVaultType
           ? (
               [
                 ['image', ui.chat.vaultImages, ImageIcon],
@@ -136,7 +142,7 @@ export function ChatProfilePane({
                 ['link', ui.chat.vaultLinks, Link2],
               ] as const
             ).map(([type, label, Icon]) => {
-              const count = counts.data?.[type] ?? 0;
+              const count = (counts.data?.[type] ?? 0) + (extraVaultCounts?.[type] ?? 0);
               if (count === 0) return null;
               return (
                 <button

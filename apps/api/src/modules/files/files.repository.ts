@@ -156,10 +156,10 @@ export class FilesRepository {
     for (const id of ids) this.metaCache.delete(id);
   }
 
-  /** Живые файлы по id пачкой (#55): метаданные для вложений писем. */
-  findByIds(ids: readonly string[]): Promise<FileObjectRow[]> {
+  /** Живые файлы по id пачкой (#55, #495): метаданные для вложений писем и задач (поддерживает `tx`). */
+  findByIds(ids: readonly string[], tx?: TransactionClient): Promise<FileObjectRow[]> {
     if (ids.length === 0) return Promise.resolve([]);
-    return this.prisma.fileObject.findMany({
+    return (tx ?? this.prisma).fileObject.findMany({
       where: { id: { in: [...ids] }, deletedAt: null },
     });
   }

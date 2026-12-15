@@ -1,4 +1,6 @@
 import { pressStrings } from './ru-press.js';
+import { taskFilesStrings } from './ru-task-files.js';
+import { taskProcessStrings } from './ru-task-process.js';
 import {
   overrideDialogStrings,
   taskSystemColumnsStrings,
@@ -320,30 +322,12 @@ export const tasksStrings = {
   recentClosedHint: 'За последние 14 дн.',
   dropPickTargetTitle: 'Куда перевести задачу',
   dropNotAllowed: 'Нет перехода в этот статус из текущего',
-  /** Панель процесса — нижняя панель кнопок карточки (#378): порядок и вид
-   *  кнопок задаёт маршрут, главная слева, «Ещё ⋯» — меню. */
-  /** Действие без смены статуса (#633): тост после нажатия. */
-  actionDone: 'Действие выполнено',
-  /** Действия карточки (#633): их 2+ — панель показывает одну кнопку с меню. */
-  actionsMenu: 'Действия',
-  /** Сдвоенная кнопка (модель Битрикс24): левая часть — выполнить, правая — все. */
-  actionRunLabel: 'Выполнить:',
-  allActionsLabel: 'Все действия:',
-  actionOpensWindow: 'Откроется окно',
-  processRouteView: 'Схема маршрута',
-  processBlockedMissing: 'Не хватает:',
-  processOutcomeSuccess: 'Завершена',
-  processOutcomeCancelled: 'Отменена',
-  /** Смена типа задачи (#378) — поле «Тип» карточки. */
-  changeTypeTitle: 'Сменить тип',
-  changeTypeStage: 'Статус в новом маршруте',
-  changeTypeSubmit: 'Сменить',
-  /** Пресет «Ждут моего утверждения» (#378): роль постановщик × этап «Утверждение». */
-  presetAwaiting: 'Ждут моего утверждения',
-  /** Пресет «Ждут моего решения» (#433): задачи, где я держатель шага. */
-  presetDecisions: 'Ждут моего решения',
+  /** Панель процесса, смена типа и пресеты согласования (вынесены по I5). */
+  ...taskProcessStrings,
   /** Окно перехода (#380): диалог по центру с разделами настройки кнопки. */
   window: taskWindowStrings,
+  /** Файлы карточки задачи, загрузка и вкладка ONLYOFFICE (#495). */
+  files: taskFilesStrings,
   /** DnD в стадию с обязательным окном: жест не открывает окно (сервер — 422). */
   transitionNeedsWindow: 'Для перехода нужно заполнить окно — откройте карточку',
 } as const;

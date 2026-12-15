@@ -1,0 +1,131 @@
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import {
+  FILE_EVENTS,
+  PROJECT_EVENTS,
+  TASK_EVENTS,
+  type DomainEvent,
+  type DomainEventHandler,
+  type ProjectUpdatedPayload,
+  type TaskUpdatedPayload,
+} from '@nodus/contracts';
+
+import { TransactionRunner } from '../../../core/database/transaction-runner.js';
+import { EventBus } from '../../../core/events/event-bus.js';
+import {
+  FILE_OBJECT_READER,
+  type FileObjectReader,
+} from '../../../core/ports/file-object-reader.port.js';
+import { FILE_STORAGE, type FileStorage } from '../../../core/ports/file-storage.port.js';
+import {
+  FILE_TEXT_PURGER,
+  type FileTextPurger,
+} from '../../../core/ports/file-text-purger.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
+import { isProjectSecretFailClosed } from '../attachments/task-attachments-privacy.helper.js';
+import { TasksRepository } from '../tasks/tasks.repository.js';
+
+/**
+ * Хендлер жизненного цикла и приватности вложений задачи (#495, Р5, I-TF5):
+ * - на `task.deleted`: переводит файлы задачи в 30-дневную корзину через `FILE_STORAGE.trash`
+ *   (at-least-once outbox; доступ закрывается мгновенно в `TaskFileAccess` по `deletedAt`);
+ * - на `task.updated` при изменении `projectId` или `confidential`: читает актуальное
+ *   состояние задачи и проекта (fail-closed) → в секретном проекте или при `confidential: true`
+ *   очищает OCR/кэш текста через `FILE_TEXT_PURGER`, при выходе из приватности ставит живые
+ *   файлы обратно на OCR событием `file.ocr_requested` (форматы фильтрует `files`, I6);
+ * - на `project.updated` при смене `visibility`: если проект стал секретным (fail-closed),
+ *   очищает OCR/кэш текста вложений всех задач этого проекта (ADR-0050).
+ */
+@Injectable()
+export class TaskConfidentialFilesHandler implements DomainEventHandler<Record<string, unknown>> {
+  static readonly eventTypes = [
+    TASK_EVENTS.DELETED,
+    TASK_EVENTS.UPDATED,
+    PROJECT_EVENTS.UPDATED,
+  ] as const;
+
+  constructor(
+    private readonly attachments: TaskAttachmentsRepository,
+    private readonly tasksRepo: TasksRepository,
+    private readonly txRunner: TransactionRunner,
+    private readonly eventBus: EventBus,
+    @Inject(FILE_STORAGE) private readonly fileStorage: FileStorage,
+    @Inject(FILE_OBJECT_READER) private readonly fileReader: FileObjectReader,
+    @Inject(FILE_TEXT_PURGER) private readonly textPurger: FileTextPurger,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+  ) {}
+
+  async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    if (event.type === PROJECT_EVENTS.UPDATED) {
+      const payload = event.payload as unknown as ProjectUpdatedPayload;
+      const projectId = typeof payload?.projectId === 'string' ? payload.projectId : null;
+      const fields = Array.isArray(payload?.fields) ? payload.fields : [];
+      if (!projectId || !fields.includes('visibility')) return;
+      await this.onProjectVisibilityChanged(projectId);
+      return;
+    }
+
+    const taskId = typeof event.payload?.taskId === 'string' ? event.payload.taskId : null;
+    if (!taskId) return;
+
+    if (event.type === TASK_EVENTS.DELETED) {
+      await this.onDeleted(taskId, event.actorId ?? null);
+      return;
+    }
+
+    if (event.type === TASK_EVENTS.UPDATED) {
+      const payload = event.payload as unknown as TaskUpdatedPayload;
+      const fields = Array.isArray(payload.fields) ? payload.fields : [];
+      if (!fields.includes('projectId') && !fields.includes('confidential')) return;
+      await this.onPrivacyMaybeChanged(taskId, event.actorId ?? null);
+    }
+  }
+
+  private async onProjectVisibilityChanged(projectId: string): Promise<void> {
+    const isSecret = await isProjectSecretFailClosed(this.projects, projectId);
+    if (!isSecret) return;
+    const fileIds = await this.attachments.findFileIdsByProject(projectId);
+    if (fileIds.length === 0) return;
+    await this.textPurger.purgeByFileIds(fileIds);
+  }
+
+  private async onDeleted(taskId: string, actorId: string | null): Promise<void> {
+    const fileIds = await this.attachments.findFileIdsByTask(taskId);
+    if (fileIds.length === 0 || typeof this.fileStorage.trash !== 'function') return;
+    await this.fileStorage.trash(fileIds, {
+      deletedBy: actorId,
+      reason: 'attachment_detached',
+    });
+  }
+
+  private async onPrivacyMaybeChanged(taskId: string, actorId: string | null): Promise<void> {
+    const fileIds = await this.attachments.findFileIdsByTask(taskId);
+    if (fileIds.length === 0) return;
+
+    const task = await this.txRunner.run((tx) => this.tasksRepo.findPressRecord(taskId, tx));
+    if (!task || task.deletedAt !== null) {
+      await this.textPurger.purgeByFileIds(fileIds);
+      return;
+    }
+
+    const isSecretProject = await isProjectSecretFailClosed(this.projects, task.projectId);
+    if (task.confidential || isSecretProject) {
+      await this.textPurger.purgeByFileIds(fileIds);
+      return;
+    }
+
+    // Задача живая, не конфиденциальна и не в секретном проекте — возвращаем живые файлы на OCR.
+    const aliveRefs = await this.fileReader.refs(fileIds);
+    if (aliveRefs.length === 0) return;
+    await this.txRunner.run(async (tx) => {
+      for (const ref of aliveRefs) {
+        await this.eventBus.emit(
+          tx,
+          FILE_EVENTS.OCR_REQUESTED,
+          { fileId: ref.id, sourceKind: 'document' },
+          { actorId, aggregateType: 'file', aggregateId: ref.id },
+        );
+      }
+    });
+  }
+}

@@ -24,6 +24,8 @@ import { QUICK_WORKFLOW_ID, REQUEST_WORKFLOW_ID, STANDARD_WORKFLOW_ID } from './
 import { quickProcessType } from './task-stages.js';
 import { currentAuthUser, userIds, userRef } from './users.js';
 
+import { demoTaskAttachments } from './task-attachments.js';
+export { demoTaskAttachments };
 export * from './task-stages.js';
 export * from './personal-stages.js';
 export * from './task-items.js';
@@ -201,7 +203,13 @@ export function taskDetailOf(task: TaskListItem): TaskDetail {
       canLogTime: true,
       canCheck: true,
       canDelete: true,
+      canUploadAttachments: !closed,
+      canDeleteAnyAttachment: !closed,
     },
+    attachments: (demoTaskAttachments[task.id] ?? []).map((item) => ({
+      ...item,
+      canDelete: !closed && item.canDelete,
+    })),
   };
 }
 

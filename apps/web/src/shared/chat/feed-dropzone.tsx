@@ -75,7 +75,14 @@ export function useFileDrop(
 }
 
 /** Оверлей активного драга: в пределах своего контейнера (relative/fixed). */
-export function FileDropOverlay({ active }: { active: boolean }) {
+export function FileDropOverlay({
+  active,
+  label = ui.chat.dropToAttach,
+}: {
+  active: boolean;
+  /** Переопределение подписи оверлея для контекста (например, «прикрепить к задаче», #495). */
+  label?: string;
+}) {
   if (!active) return null;
   return (
     <div
@@ -83,7 +90,7 @@ export function FileDropOverlay({ active }: { active: boolean }) {
       className="pointer-events-none absolute inset-1.5 z-20 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-info/60 bg-background/85"
     >
       <Paperclip className="size-6 text-info" strokeWidth={1.75} />
-      <span className="text-sm font-medium text-foreground">{ui.chat.dropToAttach}</span>
+      <span className="text-sm font-medium text-foreground">{label}</span>
     </div>
   );
 }

@@ -20,7 +20,6 @@ import {
   useCardSourceTabs,
   type CardSourceTabsBundle,
 } from '../../../shared/card-tabs/use-card-source-tabs.js';
-import { FileViewerBody } from '../../../shared/files/file-viewer-body.js';
 import { FileTypeIcon } from '../../../shared/files/file-type-icon.js';
 import { useViewerStore } from '../../../shared/files/viewer-store.js';
 import { CardTabAreas } from '../../../shared/ui/entity-card/card-tab-areas.js';
@@ -31,6 +30,7 @@ import type {
 } from '../../../shared/ui/entity-card/card-tabs-model.js';
 import { TaskCardMenu } from './task-card-menu.js';
 import { TaskDiscussion } from './task-discussion.js';
+import { TaskFileTabView } from './task-file-tab-view.js';
 import { fileIdOf, fileTabId, type TaskTabId, type TaskTabsState } from '../lib/task-tabs.js';
 
 /**
@@ -126,7 +126,7 @@ export function TaskCardSideTabs({
     const fileId = fileIdOf(tabId as TaskTabId);
     const file = fileId ? tabs.files.find((entry) => entry.fileId === fileId) : undefined;
     return file ? (
-      <FileViewerBody target={file} fit="width" onFullscreen={() => openFullscreen(file)} />
+      <TaskFileTabView task={task} target={file} onFullscreen={() => openFullscreen(file)} />
     ) : null;
   };
 

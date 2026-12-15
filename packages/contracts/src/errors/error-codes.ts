@@ -94,6 +94,12 @@ export const ErrorCode = {
   TASK_TIMER_NOT_RUNNING: 'TASK_TIMER_NOT_RUNNING',
   /** Дата трудозатрат позже сегодняшнего дня компании (422; #1374). */
   TASK_TIME_DATE_IN_FUTURE: 'TASK_TIME_DATE_IN_FUTURE',
+  /** Файл задачи превышает предел 200 МиБ (413; #495). */
+  TASK_ATTACHMENT_TOO_LARGE: 'TASK_ATTACHMENT_TOO_LARGE',
+  /** Превышен предел числа файлов задачи (20 файлов; 409; #495). */
+  TASK_ATTACHMENT_LIMIT: 'TASK_ATTACHMENT_LIMIT',
+  /** Нельзя добавлять или удалять файлы в закрытой задаче (409; #495). */
+  TASK_CLOSED_ATTACHMENTS: 'TASK_CLOSED_ATTACHMENTS',
   /** Публикация маршрута: версия ушла вперёд (409; ADR-0021, #378). */
   WORKFLOW_VERSION_CONFLICT: 'WORKFLOW_VERSION_CONFLICT',
   /** Документ маршрута не проходит проверки; details.problems — WorkflowProblem[] (#378). */

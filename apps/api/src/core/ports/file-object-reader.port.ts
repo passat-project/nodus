@@ -1,5 +1,7 @@
 import type { InjectionToken } from '@nestjs/common';
 
+import type { TransactionClient } from '../database/transaction-runner.js';
+
 /**
  * Read-порт метаданных файлов (ADR-0012, #55): письмо ссылается на файлы
  * plain UUID (I3), а карточке нужны имя, mime и размер для плиток и
@@ -26,8 +28,8 @@ export type FilePdfDerivativeStatus = 'ready' | 'pending' | 'failed' | 'none';
 
 export interface FileObjectReader {
   /** Файлы по id пачкой; отсутствующие и удалённые — пропущены.
-   *  Пустой вход — без запроса к БД. */
-  refs(ids: readonly string[]): Promise<FileObjectRef[]>;
+   *  Пустой вход — без запроса к БД. Опциональный `tx` исключает голодание пула при чтении внутри транзакции. */
+  refs(ids: readonly string[], tx?: TransactionClient): Promise<FileObjectRef[]>;
 
   /** Статус PDF-производной текущей версии файла (#464): 'none' — конвертация
    *  не требуется (не офисный файл или конвертер выключен в окружении без записи). */

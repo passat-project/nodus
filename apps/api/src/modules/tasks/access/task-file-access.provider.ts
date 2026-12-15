@@ -1,0 +1,114 @@
+import { Inject, Injectable, Optional } from '@nestjs/common';
+
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
+import type {
+  FileAccessContributor,
+  FileAccessDecision,
+} from '../../../core/ports/file-access.port.js';
+import {
+  ROLE_MEMBERSHIP_READER,
+  type RoleMembershipReader,
+} from '../../../core/ports/role-membership.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
+import { loadSecretProjectIdsFailClosed } from '../attachments/task-attachments-privacy.helper.js';
+import { actorRoles, taskAccess } from './task-access.js';
+import { TaskProjectRights } from './task-project-rights.js';
+import { ViewerResolver, visibleTasksWhere } from './task-visibility.js';
+
+/**
+ * Контрибьютор прав доступа к файлам задач (`fileAccessContext = 'task'`, #495, Р3):
+ * - просмотр разрешён, если пользователю видна хотя бы одна живая задача с этим файлом;
+ * - редактирование в ONLYOFFICE (`canEdit`) разрешено, если есть видимая открытая
+ *   задача с `canUploadAttachments === true` (постановщик, ответственный, соисполнитель,
+ *   руководство проекта, `task.manage_any`);
+ * - **`immutable: !canEdit`**: блокирует `isFileImmutable` в ONLYOFFICE-колбэке и при
+ *   закрытии задачи, и при снятии соисполнителя с сохранённой видимостью;
+ * - `deny: true` при отсутствии видимой живой задачи перекрывает `FileObject.ownerId`
+ *   (ушедший/чужой автор файла получает 404);
+ * - `textDenied` / `isTextDenied`: fail-closed при удалённой/конфиденциальной задаче
+ *   или задаче секретного проекта.
+ */
+@Injectable()
+export class TaskFileAccess implements FileAccessContributor {
+  /** Маркер контекста для реестра прав файлов (`FileAccessRegistry`). */
+  static readonly fileAccessContext = 'task';
+  readonly fileAccessContext = TaskFileAccess.fileAccessContext;
+
+  constructor(
+    private readonly attachments: TaskAttachmentsRepository,
+    private readonly viewers: ViewerResolver,
+    private readonly projectRights: TaskProjectRights,
+    @Inject(ROLE_MEMBERSHIP_READER) private readonly membership: RoleMembershipReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+    @Optional() private readonly featureFlags?: FeatureFlagService,
+  ) {}
+
+  async check(fileId: string, userId: string): Promise<FileAccessDecision | null> {
+    const links = await this.attachments.findByFile(fileId);
+    if (links.length === 0) return null;
+
+    // Fail-closed при выключенном модуле задач (I10).
+    if (this.featureFlags && !(await this.featureFlags.isEnabled('tasks'))) {
+      return { canView: false, canEdit: false, deny: true, textDenied: true };
+    }
+
+    const alive = links.filter((link) => link.task.deletedAt === null);
+    if (alive.length === 0) {
+      return { canView: false, canEdit: false, deny: true, textDenied: true };
+    }
+
+    const textDenied = await this.computeTextDenied(links);
+    const permissions = await this.membership.effectivePermissions(userId);
+    const viewer = await this.viewers.resolve({ id: userId, permissions });
+    const visibleIds = new Set(
+      await this.attachments.findVisibleTaskIdsForFile(fileId, visibleTasksWhere(viewer, 'all')),
+    );
+
+    const visibleLinks = alive.filter((link) => visibleIds.has(link.task.id));
+    if (visibleLinks.length === 0) {
+      return { canView: false, canEdit: false, deny: true, textDenied };
+    }
+
+    let canEdit = false;
+    for (const link of visibleLinks) {
+      const baseRoles = actorRoles(link.task, userId);
+      const roles = await this.projectRights.supplement(baseRoles, userId, link.task.projectId);
+      const access = taskAccess(roles, permissions, { systemState: link.task.systemState });
+      if (access.canUploadAttachments) {
+        canEdit = true;
+        break;
+      }
+    }
+
+    return {
+      canView: true,
+      canEdit,
+      immutable: !canEdit,
+      textDenied,
+    };
+  }
+
+  /** Фоновая проверка приватности для OCR и кэша текста (ADR-0050, fail-closed, включая откреплённые и удалённые задачи). */
+  async isTextDenied(fileId: string, tx?: TransactionClient): Promise<boolean> {
+    const links = await this.attachments.findAllByFileIdsForStorage([fileId], tx);
+    if (links.length === 0) return false;
+    return this.computeTextDenied(links, tx);
+  }
+
+  private async computeTextDenied(
+    links: Awaited<ReturnType<TaskAttachmentsRepository['findByFile']>>,
+    tx?: TransactionClient,
+  ): Promise<boolean> {
+    if (links.some((link) => link.task.deletedAt !== null || link.task.confidential)) {
+      return true;
+    }
+    const secretProjectIds = await loadSecretProjectIdsFailClosed(
+      this.projects,
+      links.map((link) => link.task.projectId),
+      tx,
+    );
+    return secretProjectIds.size > 0;
+  }
+}

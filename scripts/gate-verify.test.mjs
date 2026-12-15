@@ -4,6 +4,7 @@ import {
   GATE_STAMP_VERSION,
   buildGatePlan,
   formatStampMarkdown,
+  isOnlyLegacyMaxLinesWarnings,
   parseLiveStackRunning,
   validateGateStamp,
 } from './lib/gate-verify.mjs';
@@ -14,17 +15,17 @@ import {
  * и строгую валидацию локального штампа прогона.
  */
 
-test('web-only правка гоняет только @nodus/web (без @nodus/api и @nodus/gateway) и включает diff-coverage', () => {
+test('web-only правка гоняет build/bundle:check ДО тяжёлого test:coverage и включает diff-coverage', () => {
   const plan = buildGatePlan(['apps/web/src/features/tasks/task-card.tsx']);
   const ids = plan.steps.map((s) => s.id);
   assert.deepEqual(ids, [
     'format:check',
     'lint',
     'typecheck',
-    'test:coverage',
-    'diff-coverage',
     'build',
     'bundle:check',
+    'test:coverage',
+    'diff-coverage',
   ]);
   const typecheck = plan.steps.find((s) => s.id === 'typecheck');
   assert.ok(typecheck.args.includes('--continue'));
@@ -32,6 +33,43 @@ test('web-only правка гоняет только @nodus/web (без @nodus/
   assert.equal(typecheck.args.includes('--filter=@nodus/api'), false);
   const coverage = plan.steps.find((s) => s.id === 'test:coverage');
   assert.ok(coverage.args.includes('--concurrency=1'));
+
+  const fastPlan = buildGatePlan(['apps/web/src/features/tasks/task-card.tsx'], { fast: true });
+  assert.deepEqual(
+    fastPlan.steps.map((s) => s.id),
+    ['format:check', 'lint', 'typecheck', 'build', 'bundle:check'],
+  );
+});
+
+test('isOnlyLegacyMaxLinesWarnings пропускает только легаси max-lines-warn из base без полного pnpm lint', () => {
+  const legacyOnly = [
+    {
+      filePath: 'apps/web/src/shared/tasks/task-create-window.tsx',
+      errorCount: 0,
+      messages: [{ severity: 1, ruleId: 'nodus-internal/max-lines-warn' }],
+    },
+  ];
+  assert.equal(
+    isOnlyLegacyMaxLinesWarnings(legacyOnly, () => true),
+    true,
+  );
+  assert.equal(
+    isOnlyLegacyMaxLinesWarnings(legacyOnly, () => false),
+    false,
+  );
+  assert.equal(
+    isOnlyLegacyMaxLinesWarnings(
+      [
+        {
+          filePath: 'a.ts',
+          errorCount: 0,
+          messages: [{ severity: 1, ruleId: 'no-console' }],
+        },
+      ],
+      () => true,
+    ),
+    false,
+  );
 });
 
 test('scripts-only + docs + корневой package.json не гоняют тяжёлые тесты и сборку приложений', () => {

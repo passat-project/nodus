@@ -222,6 +222,9 @@ export const chatMessageEditedPayloadSchema = z.object({
   previousMentionedAll: z.boolean().optional(),
   /** Личные тэги НОВОЙ версии (без «Все», без разворота, #239). */
   directMentionedUserIds: z.array(z.uuid()).optional(),
+  /** Тихое обновление системного сообщения (дописывание пачки файлов задачи, #495):
+   *  notifications не шлёт колокольчик/push, лента обновляется вживую. */
+  silent: z.boolean().optional(),
 });
 export type ChatMessageEditedPayload = z.infer<typeof chatMessageEditedPayloadSchema>;
 

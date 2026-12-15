@@ -7,10 +7,12 @@ import {
   Image,
   Info,
   Mail,
+  Paperclip,
   Pencil,
   Pin,
   Shield,
   SlidersHorizontal,
+  Trash2,
   UserCheck,
   UserMinus,
   UserPlus,
@@ -26,6 +28,7 @@ import {
 } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useViewerHost } from '../files/viewer-host.js';
 import { JournalBlockFrame } from './journal-block-frame.js';
 import { useJumpStore } from './jump-store.js';
 import { LinkifiedText } from './message-text.js';
@@ -65,6 +68,12 @@ function systemEventIcon(block: SystemBlock | null): ReactNode {
       return <Users className={baseClass} strokeWidth={1.75} aria-hidden />;
     case 'task_result_set':
       return <BadgeCheck className={baseClass} strokeWidth={1.75} aria-hidden />;
+    case 'task_files_changed':
+      return block.action === 'removed' ? (
+        <Trash2 className={baseClass} strokeWidth={1.75} aria-hidden />
+      ) : (
+        <Paperclip className={baseClass} strokeWidth={1.75} aria-hidden />
+      );
     case 'letter_lifecycle':
     case 'letter_press':
       return <Mail className={baseClass} strokeWidth={1.75} aria-hidden />;
@@ -110,10 +119,21 @@ export function SystemMessageRow({
   /** Показывать короткую дату рядом со временем (внутри многодневной пачки). */
   showDate?: boolean;
 }) {
+  const viewer = useViewerHost();
   const block = message.block?.kind === 'system' ? message.block : null;
   const systemActor = isSystemActorMessage(message.kind, block, message.author.id);
   const label = formatSystemBlockText(block, message.text);
   const note = systemBlockNote(block);
+
+  // Для события прикрепления файлов задачи — кликабельные имена файлов (#495).
+  const isTaskFilesAdded =
+    block?.event === 'task_files_changed' &&
+    block.action !== 'removed' &&
+    Boolean(block.files && block.files.length > 0);
+  const taskFilesPrefix =
+    block?.files && block.files.length === 1
+      ? ui.chat.systemMessage.entity.taskFileAdded
+      : ui.chat.systemMessage.entity.taskFilesAdded;
 
   // Для события закрепления сообщения — клик по заголовку прыгает к оригиналу.
   const targetPinId = block?.event === 'chat_message_pinned' ? block.targetMessageId : undefined;
@@ -138,6 +158,40 @@ export function SystemMessageRow({
           >
             {label}
           </button>
+        ) : isTaskFilesAdded && block?.files ? (
+          <span>
+            {taskFilesPrefix}:{' '}
+            {block.files.map((file, index) => (
+              <span key={`${file.fileId}:${index}`}>
+                {index > 0 ? ', ' : null}
+                {file.url ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      viewer.open({
+                        fileId: file.fileId,
+                        name: file.name,
+                        mime: file.mime ?? 'application/octet-stream',
+                        size: file.size ?? 0,
+                        url: file.url!,
+                        pdfUrl: file.pdfUrl ?? null,
+                      })
+                    }
+                    className="inline cursor-pointer text-left text-foreground underline-offset-2 hover:underline"
+                  >
+                    {file.name}
+                  </button>
+                ) : (
+                  <span
+                    title={ui.tasks.files.fileRemovedTooltip}
+                    className="text-muted-foreground/70 line-through"
+                  >
+                    {file.name}
+                  </span>
+                )}
+              </span>
+            ))}
+          </span>
         ) : (
           <span className={cn(block?.event === 'task_overdue' && 'font-medium text-warning')}>
             {!block || block.event === 'legacy' ? <LinkifiedText text={label} /> : label}

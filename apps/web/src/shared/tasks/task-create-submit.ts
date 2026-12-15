@@ -30,6 +30,7 @@ export function taskCreateSubmit({
   setInvalidKeys,
   queryClient,
   onClose,
+  uploadFiles,
 }: {
   create: CreateTaskMutation;
   draft: TaskCreateDraft;
@@ -41,12 +42,23 @@ export function taskCreateSubmit({
   setInvalidKeys: (keys: ReadonlySet<string>) => void;
   queryClient: QueryClient;
   onClose: () => void;
+  /** Пакетная загрузка черновых файлов после `POST /tasks` (#495): возвращает true при полном успехе. */
+  uploadFiles?: (task: TaskListItem) => Promise<boolean>;
 }) {
   function runCreate(body: CreateTaskBody) {
     setFailure(null);
     setInvalidKeys(new Set());
     create.mutate(body, {
       onSuccess: (task: TaskListItem) => {
+        if (uploadFiles) {
+          void uploadFiles(task).then((allOk) => {
+            if (!allOk) return;
+            prefill?.onCreated?.(task);
+            toast.success(ui.tasks.created);
+            onClose();
+          });
+          return;
+        }
         prefill?.onCreated?.(task);
         toast.success(ui.tasks.created);
         onClose();

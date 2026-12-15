@@ -59,11 +59,15 @@
   пустым, карточка не падает.
 
 - Контракты: `TaskListItem` (+`parentId`, +`primaryAction`), `TaskDetail`
-  (+`chain`), `TaskStage` (+`color: StageColor`), `TaskCounters` (`{ actionRequired }`), `TaskChainNode`,
+  (+`chain`, +`attachments: TaskAttachment[]`), `TaskAttachment`, `TaskStage` (+`color: StageColor`), `TaskCounters` (`{ actionRequired }`), `TaskChainNode`,
   `TaskBranch` (дерево ветки навигатора),
   `CreateTaskBody` (+поля экспресс-формы: description/assigneeId/deadline/
   checklist), `ChecklistItemCreate/UpdateBody`,
   `ChatMessage` (`@nodus/contracts`).
+- **Файлы карточки задачи (#495):**
+  - В окне создания (`shared/tasks/task-create-files.tsx`, `use-task-create-files.ts`, чип `files` в `CreationForm`): компактный горизонтальный ряд квадратных миниатюр `TaskFileTile` прямо внутри поля «Описание» снизу; после `POST /tasks` файлы загружаются пакетно с `source='create'` (чат молчит 5 мин) и поддержкой повтора при частичном сбое без дубля задачи; при закрытии окна `ObjectURL` освобождаются и незавершённые XHR отменяются (`AbortController`).
+  - В карточке (`components/task-files-block.tsx`, `shared/tasks/task-file-tile.tsx`, `shared/api/task-attachments-api.ts`): единый блок «Файлы» под описанием (квадратные плитки `96×96` с «×» и меню «⋯», оптимистичное удаление по I4), drop-зона на всю левую половину карточки (`task-card-data-panel.tsx`), лимиты 200 МБ / 20 файлов; эндпоинты `POST /tasks/:id/attachments` и `DELETE /tasks/:id/attachments/:attachmentId`.
+  - Вкладки и просмотр: документы/PDF/изображения открываются во вкладке справа (`components/task-file-tab-view.tsx` — полоса `vN` с историей версий ONLYOFFICE и read-only просмотром архивных версий, автозакрытие вкладок удалённых файлов через `useCloseRemovedTaskAttachmentTabs`), видео — в полноэкранном «Кинозале» (`ViewerHostProvider`); в «О задаче» (`task-about-drawer.tsx`, `lib/task-vault-items.ts`) файлы карточки объединены с вложениями чата по категориям и доступны даже при скрытом чате.
 - Эндпоинты (живой API #37; моки демо повторяют контракт): `GET /tasks` (фильтры `mode`/`role`/`stageId`/`stageIds`/`recentClosedDays`/`includePrimaryAction`/
   `search`; #435 — ext-параметры `filter`/`sort`/`group`/`totals` JSON'ом:
   сервер считает по всей выборке, ответ — ListResult с группами и итогами),

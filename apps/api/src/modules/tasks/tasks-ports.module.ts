@@ -15,6 +15,7 @@ import { ViewerResolver } from './access/task-visibility.js';
 import { RelationsRepository } from './activity/relations.repository.js';
 import { ResultsRepository } from './activity/results.repository.js';
 import { ChecklistRepository } from './checklist/checklist.repository.js';
+import { TaskAttachmentsRepository } from './attachments/task-attachments.repository.js';
 import { TaskCreatePolicy } from './tasks/task-create.policy.js';
 import { TaskCreationScope } from './tasks/task-creation-scope.service.js';
 import { TaskStepCreator } from './workflow/task-step-creator.js';
@@ -92,6 +93,7 @@ import { WORKFLOW_TASK_CREATOR } from '../../core/ports/workflow-step-target.por
     { provide: TASK_LIST_EXPORT_SOURCE, useExisting: TaskListExportSource },
     // Носитель номеров «задача» (#630): DiscoveryService.
     TaskNumberHostProvider,
+    TaskAttachmentsRepository,
     TaskChatReaderProvider,
     { provide: TASK_CHAT_READER, useClass: TaskChatReaderProvider },
     TaskCustomFieldValuesProvider,

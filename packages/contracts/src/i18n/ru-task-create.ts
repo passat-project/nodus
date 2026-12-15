@@ -36,6 +36,7 @@ export const taskCreateStrings = {
   chips: {
     checklist: 'Чек-лист',
     planned: 'Планируемое время',
+    files: 'Файлы',
   },
   /** Секретный проект: выбранные люди не могут получать задачи (#674). */
   secretMembersAdd: 'Добавить в участники и создать',

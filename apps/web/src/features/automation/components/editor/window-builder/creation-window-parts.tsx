@@ -10,7 +10,7 @@ import { Button } from '@nodus/ui/components/button';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
-import { ListChecks, Settings2, Timer, type LucideIcon } from 'lucide-react';
+import { ListChecks, Paperclip, Settings2, Timer, type LucideIcon } from 'lucide-react';
 
 import { TypeFormulaControl } from '../../../../../shared/custom-fields/formula/type-formula-control.js';
 import type { PreviewKind } from '../../../../../shared/forms/builder/builder-host.js';
@@ -45,11 +45,13 @@ export const SYSTEM_PREVIEW: Readonly<Record<string, PreviewKind>> = {
 export const CHIP_LABEL: Readonly<Record<CreationChip, string>> = {
   checklist: c.chipChecklist,
   planned: c.chipPlanned,
+  files: c.chipFiles,
 };
 
 export const CHIP_HINT: Readonly<Record<CreationChip, string>> = {
   checklist: c.chipChecklistHint,
   planned: c.chipPlannedHint,
+  files: c.chipFilesHint,
 };
 
 /** Тип стандартного поля окна создания — результат формулы слота (Р12). */
@@ -162,6 +164,7 @@ export function CreationFieldSettings({
 const CHIP_ICON: Readonly<Record<CreationChip, LucideIcon>> = {
   checklist: ListChecks,
   planned: Timer,
+  files: Paperclip,
 };
 
 /** Превью чипа: тот же вид, что у сотрудника внизу окна, — тихая кнопка

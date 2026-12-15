@@ -64,6 +64,17 @@ export function sanitizeSystemBlock(block: SystemBlock): SystemBlock {
           })),
         }
       : {}),
+    ...(block.files !== undefined
+      ? {
+          // В БД храним только метаданные файла (без подписанных URL — они строятся на чтении, #495 Р4).
+          files: block.files.slice(0, 20).map((file) => ({
+            fileId: file.fileId,
+            name: truncateInline(file.name, 200) || 'Файл',
+            ...(file.mime !== undefined ? { mime: capNonEmpty(file.mime, 128) } : {}),
+            ...(file.size !== undefined ? { size: Math.max(0, Math.trunc(file.size)) } : {}),
+          })),
+        }
+      : {}),
   };
   const parsed = systemBlockSchema.safeParse(sanitized);
   return parsed.success ? parsed.data : { kind: 'system', event: 'legacy' };

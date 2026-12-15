@@ -1,5 +1,5 @@
 import { useMemo, type RefObject } from 'react';
-import type { GalleryMediaItem, VaultItem, VaultItemType } from '@nodus/contracts';
+import type { GalleryMediaItem, VaultItemType } from '@nodus/contracts';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 
 import type { ViewerTarget } from '../files/viewer-store.js';
@@ -19,6 +19,7 @@ import {
   vaultCategoryEmpty,
   vaultRowIcon,
   vaultRowMeta,
+  type VaultDisplayItem,
 } from './vault-list.js';
 
 /**
@@ -31,6 +32,7 @@ export function VaultWindowBody({
   conversationId,
   cardMode,
   projectMode,
+  hasExtraItems = false,
   type,
   items,
   isLoading,
@@ -39,11 +41,13 @@ export function VaultWindowBody({
   onOpenFile,
   onJumpConversation,
 }: {
-  conversationId: string;
+  conversationId?: string | null;
   cardMode: boolean;
   projectMode: boolean;
+  /** Присутствуют файлы карточки сущности — галерея открывается в статическом режиме (#495). */
+  hasExtraItems?: boolean;
   type: VaultItemType;
-  items: VaultItem[];
+  items: VaultDisplayItem[];
   isLoading: boolean;
   scrollRef: RefObject<HTMLDivElement | null>;
   sentinelRef: RefObject<HTMLDivElement | null>;
@@ -70,16 +74,21 @@ export function VaultWindowBody({
   }, [items]);
 
   const openVaultMedia = (attachmentId: string, mediaKind: 'image' | 'video') => {
+    const useStatic = cardMode || projectMode || hasExtraItems || !conversationId;
     useMediaLightboxStore.getState().open({
       initialAttachmentId: attachmentId,
       initialItems: mediaGalleryItems,
-      context:
-        cardMode || projectMode
-          ? { mode: 'static', items: mediaGalleryItems, canForward: true }
-          : { mode: 'conversation', conversationId, kind: mediaKind, scope: 'all' },
+      context: useStatic
+        ? {
+            mode: 'static',
+            items: mediaGalleryItems,
+            canForward: !hasExtraItems && Boolean(conversationId),
+          }
+        : { mode: 'conversation', conversationId, kind: mediaKind, scope: 'all' },
       onNavigate:
         onJumpConversation || nav
           ? (cid, tid) => {
+              if (!cid) return;
               if (onJumpConversation) {
                 const pending = useJumpStore.getState().target;
                 onJumpConversation(cid, pending?.messageId ?? '', tid);
@@ -91,8 +100,8 @@ export function VaultWindowBody({
     });
   };
 
-  /** Формирует подпись метаданных элемента витрины с опциональным источником ветки проекта (#1510). */
-  const formatMeta = (base: string, item: VaultItem) =>
+  /** Формирует подпись метаданных элемента витрины с опциональным источником ветки/карточки (#1510, #495). */
+  const formatMeta = (base: string, item: VaultDisplayItem) =>
     withThreadMark(item.sourceLabel ? `${item.sourceLabel} · ${base}` : base, item.threadRootId);
 
   return (
@@ -121,7 +130,11 @@ export function VaultWindowBody({
                         )}
                         src={item.attachment.thumbnailUrl ?? undefined}
                         onOpen={() => openVaultMedia(item.attachment.id, 'image')}
-                        onJump={() => jump(item.conversationId, item.messageId, item.threadRootId)}
+                        onJump={
+                          item.conversationId && item.messageId
+                            ? () => jump(item.conversationId!, item.messageId!, item.threadRootId)
+                            : undefined
+                        }
                       />
                     ) : item.type === 'video' ? (
                       <MediaTile
@@ -135,7 +148,11 @@ export function VaultWindowBody({
                         isVideo
                         durationMs={item.attachment.durationMs ?? null}
                         onOpen={() => openVaultMedia(item.attachment.id, 'video')}
-                        onJump={() => jump(item.conversationId, item.messageId, item.threadRootId)}
+                        onJump={
+                          item.conversationId && item.messageId
+                            ? () => jump(item.conversationId!, item.messageId!, item.threadRootId)
+                            : undefined
+                        }
                       />
                     ) : null,
                   )}
@@ -180,8 +197,8 @@ export function VaultWindowBody({
                           threadRootId={item.threadRootId}
                           onOpen={() => onOpenFile(toViewerTarget(item.attachment))}
                           onJump={
-                            onJumpConversation
-                              ? () => jump(item.conversationId, item.messageId, item.threadRootId)
+                            onJumpConversation && item.conversationId && item.messageId
+                              ? () => jump(item.conversationId!, item.messageId!, item.threadRootId)
                               : undefined
                           }
                         />,
@@ -198,8 +215,10 @@ export function VaultWindowBody({
 }
 
 /** Группировка по локальному дню отправки (#782): ось витрины — новые сверху. */
-export function groupByDay(items: VaultItem[]): { key: string; items: VaultItem[] }[] {
-  const groups: { key: string; items: VaultItem[] }[] = [];
+export function groupByDay<T extends { createdAt: string }>(
+  items: T[],
+): { key: string; items: T[] }[] {
+  const groups: { key: string; items: T[] }[] = [];
   for (const item of items) {
     const key = localIsoDay(item.createdAt) ?? item.createdAt.slice(0, 10);
     const last = groups[groups.length - 1];

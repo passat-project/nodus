@@ -33,6 +33,7 @@ export * from './reports/report.schemas.js';
 export * from './reports/default-report-templates.js';
 export * from './events/report-events.js';
 export * from './tasks/task.schemas.js';
+export * from './tasks/task-attachment.schemas.js';
 export * from './tasks/task-create-form.js';
 export * from './custom-fields/custom-field.schemas.js';
 export * from './custom-fields/number-insertion.js';

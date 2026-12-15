@@ -1,4 +1,5 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { TaskDetail } from '@nodus/contracts';
 
 import type { ViewerTarget } from '../../../shared/files/viewer-store.js';
 import {
@@ -9,6 +10,27 @@ import {
   type TaskTabId,
   type TaskTabsState,
 } from './task-tabs.js';
+
+/** Точечное автозакрытие вкладок удалённых файлов карточки задачи (вкладки чата не трогаем, #495 Р8). */
+export function useCloseRemovedTaskAttachmentTabs(
+  task: Pick<TaskDetail, 'id' | 'attachments'> | undefined,
+  closeFile: (fileId: string) => void,
+): void {
+  const prevRef = useRef<{ taskId: string; ids: Set<string> }>({
+    taskId: '',
+    ids: new Set(),
+  });
+  useEffect(() => {
+    if (!task) return;
+    const nextIds = new Set((task.attachments ?? []).map((item) => item.fileId));
+    if (prevRef.current.taskId === task.id) {
+      for (const prevId of prevRef.current.ids) {
+        if (!nextIds.has(prevId)) closeFile(prevId);
+      }
+    }
+    prevRef.current = { taskId: task.id, ids: nextIds };
+  }, [closeFile, task]);
+}
 
 /** Состояние вкладок правой зоны карточки задачи. При переходе к связанной
  *  задаче (замена верхней карточки без ремаунта) вкладки сбрасываются к

@@ -63,6 +63,9 @@ function makeService(
   const repo = {
     findById: vi.fn(async () => file),
     findVersions: vi.fn(async () => versions),
+    findVersion: vi.fn(
+      async (_id: string, v: number) => versions.find((r) => r.version === v) ?? null,
+    ),
   } as unknown as FilesRepository;
   const config = makeConfig(configOverrides);
   const sessions = { register: vi.fn(async () => undefined) };
@@ -247,6 +250,35 @@ describe('OfficeSessionService (#138)', () => {
     const { service } = makeService(makeFile({ version: 3 }));
     const session = await service.createSession(FILE_ID, makeUser(USER_ID), 'view');
     expect(session.document.key).toBe(`${FILE_ID}.v3`);
+  });
+
+  it('запрос архивной версии всегда открывается в view (canEdit=false, свой ключ, без регистрации edit, #495)', async () => {
+    const v1: FileVersionRow = {
+      id: '00000000-0000-0000-0000-0000000000v1',
+      fileObjectId: FILE_ID,
+      version: 1,
+      key: `files/${FILE_ID}/v1`,
+      blobId: null,
+      size: 512,
+      mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      sourceKey: null,
+      sourceLastsave: null,
+      createdAt: new Date('2026-12-01T10:00:00Z'),
+    };
+    const { service, sessions } = makeService(makeFile({ version: 3, size: 2048 }), {}, [], [v1]);
+
+    const session = await service.createSession(FILE_ID, makeUser(USER_ID), 'edit', 1);
+    expect(session.version).toBe(1);
+    expect(session.size).toBe(512);
+    expect(session.mode).toBe('view');
+    expect(session.canEdit).toBe(false);
+    expect(session.document.key).toBe(`${FILE_ID}.v1.ro`);
+    expect(session.document.url).toContain(`?v=1&`);
+    expect(sessions.register).not.toHaveBeenCalled();
+
+    await expect(
+      service.createSession(FILE_ID, makeUser(USER_ID), 'view', 99),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
   it('listVersions: подписанный URL на каждую версию; чужой — NOT_FOUND', async () => {

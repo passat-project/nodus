@@ -13,7 +13,7 @@ import { useFrameReady } from '../ui/use-frame-ready.js';
 import { useInfiniteSentinel } from '../views/use-infinite-sentinel.js';
 import { useMediaLightboxStore } from './media-lightbox-store.js';
 import { useConversationVault, useProjectVault, vaultItems } from './vault-api.js';
-import { favoriteVaultItems, vaultCategoryLabel } from './vault-list.js';
+import { favoriteVaultItems, vaultCategoryLabel, type VaultDisplayItem } from './vault-list.js';
 import { VaultWindowBody } from './vault-window-body.js';
 
 export { groupByDay } from './vault-window-body.js';
@@ -30,16 +30,20 @@ export function VaultWindow({
   projectId,
   type,
   cards,
+  extraItems,
   onClose,
   onJumpConversation,
 }: {
-  conversationId: string;
+  /** Идентификатор беседы; может отсутствовать при показе только файлов карточки (#495). */
+  conversationId?: string | null;
   /** Агрегированная витрина проекта («О проекте», #1510): читает вложения всех доступных веток. */
   projectId?: string | null;
   /** Открытая категория (null — окно закрыто). */
   type: VaultItemType | null;
   /** Карточный режим («Избранное»): элементы из звёзд, не из API-витрины. */
   cards?: FavoriteCard[] | null;
+  /** Дополнительные элементы самой сущности (например, файлы карточки задачи #495), объединяемые с чатом. */
+  extraItems?: VaultDisplayItem[];
   onClose: () => void;
   /** Переход к сообщению ветки проекта из агрегированной витрины (#1510). */
   onJumpConversation?: (
@@ -75,11 +79,12 @@ export function VaultWindow({
 
   const cardMode = cards !== undefined && cards !== null;
   const projectMode = Boolean(projectId) && !cardMode;
+  const effectiveConversationId = conversationId ?? '';
   const convQuery = useConversationVault(
-    conversationId,
+    effectiveConversationId,
     openedRef.current ?? 'image',
     null,
-    !cardMode && !projectMode && isOpen,
+    !cardMode && !projectMode && isOpen && effectiveConversationId.length > 0,
   );
   const projectQuery = useProjectVault(
     projectId ?? '',
@@ -91,6 +96,21 @@ export function VaultWindow({
     () => (cardMode && opened ? favoriteVaultItems(cards, opened) : null),
     [cardMode, cards, opened],
   );
+  const hasExtraItems = Boolean(extraItems && extraItems.length > 0);
+  const serverItems = useMemo(() => (cardMode ? [] : vaultItems(query)), [cardMode, query]);
+  // Объединяем серверные вложения беседы и файлы самой карточки по убыванию даты (#495).
+  const displayItems = useMemo<VaultDisplayItem[]>(() => {
+    if (cardItems) return cardItems;
+    if (!opened || !extraItems || extraItems.length === 0) return serverItems;
+    const filteredExtra = extraItems.filter((item) => item.type === opened);
+    if (filteredExtra.length === 0) return serverItems;
+    if (serverItems.length === 0) {
+      return [...filteredExtra].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    }
+    return [...filteredExtra, ...serverItems].sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt),
+    );
+  }, [cardItems, extraItems, opened, serverItems]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   useInfiniteSentinel(scrollRef, sentinelRef, {
@@ -133,9 +153,14 @@ export function VaultWindow({
               conversationId={conversationId}
               cardMode={cardMode}
               projectMode={projectMode}
+              hasExtraItems={hasExtraItems}
               type={opened}
-              items={cardItems ?? vaultItems(query)}
-              isLoading={cardMode ? false : query.isLoading}
+              items={displayItems}
+              isLoading={
+                cardMode || (!projectMode && effectiveConversationId.length === 0)
+                  ? false
+                  : query.isLoading
+              }
               scrollRef={scrollRef}
               sentinelRef={sentinelRef}
               onOpenFile={(target) => {

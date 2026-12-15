@@ -1,4 +1,9 @@
-import { Permission, type TaskAccess, type WorkflowActorRole } from '@nodus/contracts';
+import {
+  isFinalState,
+  Permission,
+  type TaskAccess,
+  type WorkflowActorRole,
+} from '@nodus/contracts';
 
 /**
  * Права на задачу (мини-спека #37) — чистые функции над ролями актора.
@@ -27,16 +32,21 @@ export function actorRoles(task: TaskRoleFacts, userId: string): Set<WorkflowAct
 export function taskAccess(
   roles: ReadonlySet<WorkflowActorRole>,
   permissions: readonly string[],
+  opts?: { systemState?: string },
 ): TaskAccess {
   const manageAny = permissions.includes(Permission.TASK_MANAGE_ANY);
   const owner = roles.has('creator') || roles.has('assignee') || manageAny;
   const worker = roles.has('assignee') || roles.has('coexecutor') || manageAny;
+  const isClosed = opts?.systemState ? isFinalState(opts.systemState) : false;
   return {
     canEdit: owner,
     canManageParticipants: owner,
     canLogTime: worker,
     canCheck: owner || roles.has('coexecutor'),
     canDelete: roles.has('creator') || manageAny,
+    // Руководство проекта получает роль `'creator'` через `TaskProjectRights.supplement` → входит в `owner`.
+    canUploadAttachments: !isClosed && (owner || roles.has('coexecutor')),
+    canDeleteAnyAttachment: !isClosed && owner,
   };
 }
 

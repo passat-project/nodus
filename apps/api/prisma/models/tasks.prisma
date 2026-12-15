@@ -85,6 +85,8 @@ model Task {
   actionHolders TaskActionHolder[]
   /// Личные просмотры задачи (#1416): для серой точки наблюдателя.
   views         TaskView[]
+  /// Вложения карточки задачи (#495).
+  attachments   TaskAttachment[]
 
   @@index([source, sourceId])
   @@index([stageId, stageOrder, id])
@@ -293,4 +295,26 @@ model TaskResult {
 
   @@index([taskId, createdAt(sort: Desc)])
   @@map("task_results")
+}
+
+/// Вложение карточки задачи (#495): plain `file_id` без FK на `file_objects` (I3).
+/// При снятии вложения из карточки ставится `detached_at` (привязка сохраняется до
+/// физического `purge` из 30-дн. корзины, чтобы «Хранилище» не теряло `confidential`).
+/// При удалении задачи строки чистятся каскадом, а сами файлы переносит в 30-дн.
+/// корзину outbox-хендлер `TaskConfidentialFilesHandler`.
+model TaskAttachment {
+  id           String    @id @default(uuid()) @db.Uuid
+  taskId       String    @map("task_id") @db.Uuid
+  fileId       String    @map("file_id") @db.Uuid
+  uploadedById String    @map("uploaded_by_id") @db.Uuid
+  sortOrder    Int       @default(0) @map("sort_order")
+  detachedAt   DateTime? @map("detached_at") @db.Timestamptz()
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, fileId])
+  @@index([taskId, sortOrder, createdAt])
+  @@index([fileId])
+  @@map("task_attachments")
 }

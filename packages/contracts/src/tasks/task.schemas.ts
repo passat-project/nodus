@@ -24,6 +24,7 @@ import { pressRoundViewSchema } from '../workflows/press.js';
 import { processTypeRefSchema } from '../workflows/process-type.schemas.js';
 import { taskCardLayoutSchema } from '../workflows/process-type-config.js';
 import { workflowTransitionSchema } from '../workflows/workflow.schemas.js';
+import { taskAttachmentSchema } from './task-attachment.schemas.js';
 import {
   stageColorSchema,
   taskSystemStateSchema,
@@ -179,6 +180,10 @@ export const taskAccessSchema = z.object({
   /** Отметка пунктов чек-листа (соисполнители — тоже). */
   canCheck: z.boolean(),
   canDelete: z.boolean(),
+  /** Загрузка файлов в задачу и правка в ONLYOFFICE (постановщик, ответственный, соисполнители, руководство, админ; в закрытой задаче — false; #495). */
+  canUploadAttachments: z.boolean(),
+  /** Удаление любого файла задачи (постановщик, ответственный, руководство, админ; в закрытой задаче — false; #495). */
+  canDeleteAnyAttachment: z.boolean(),
 });
 export type TaskAccess = z.infer<typeof taskAccessSchema>;
 
@@ -238,6 +243,8 @@ export const taskDetailSchema = taskListItemSchema.extend({
   /** Активный/последний раунд сбора отметок (#434): прогресс, моя отметка,
    *  права и настройка. null/нет — сбора нет. */
   press: pressRoundViewSchema.nullable().optional(),
+  /** Вложения карточки задачи (#495; макс 20; в списках не отдаётся). */
+  attachments: z.array(taskAttachmentSchema).default([]),
   createdAt: z.iso.datetime(),
 });
 

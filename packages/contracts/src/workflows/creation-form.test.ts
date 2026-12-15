@@ -59,7 +59,7 @@ describe('форма создания: умолчание и чтение', () =
       'deadline',
       'project',
     ]);
-    expect(form.chips).toEqual(['checklist', 'planned']);
+    expect(form.chips).toEqual(['checklist', 'planned', 'files']);
   });
 
   it('null и мусор читаются как умолчание, битая форма не роняет экран', () => {
