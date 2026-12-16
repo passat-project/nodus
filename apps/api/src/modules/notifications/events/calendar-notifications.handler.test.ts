@@ -22,6 +22,11 @@ function makeNotificationDeps(enabled = true) {
   const featureFlags = { isEnabled: vi.fn(async () => enabled) };
   const notifications = {
     shouldDeliver: vi.fn(async () => true),
+    actorRef: vi.fn(async (id: string) => ({
+      id,
+      displayName: 'Иван Петров',
+      avatarUrl: 'https://cdn.local/avatar.png',
+    })),
     buildSnapshot: vi.fn((row: Record<string, unknown>) => ({
       id: row.id,
       userId: row.user_id,
@@ -117,6 +122,35 @@ describe('CalendarNotificationsHandler и WebPushPrivacyService (#471)', () => {
       kind: 'calendar.resource_detached',
       preview: expect.stringContaining('Конференц-зал №11'),
     });
+
+    // Обновление, отмена и RSVP с actorRef для проброса subjectTitle и аватара (#1626).
+    for (const [evType, extra] of [
+      [CALENDAR_EVENTS.EVENT_UPDATED, {}],
+      [CALENDAR_EVENTS.EVENT_CANCELLED, { reason: 'перенос' }],
+      [CALENDAR_EVENTS.RSVP_CHANGED, { rsvpStatus: 'tentative', reason: 'уточню' }],
+    ] as const) {
+      await handler.handle({
+        id: randomUUID(),
+        type: evType,
+        aggregateType: 'calendar_event',
+        aggregateId: eventId,
+        actorId: guestId,
+        payload: {
+          eventId,
+          title: 'Планёрка',
+          visibility: 'default',
+          startsAt,
+          recipientIds: [actorId],
+          actorId: guestId,
+          ...extra,
+        },
+        createdAt: startsAt,
+      });
+    }
+    expect(deps.createdRows).toHaveLength(6);
+    expect(deps.createdRows[3]).toMatchObject({ subject_title: 'Планёрка' });
+    expect(deps.createdRows[4]).toMatchObject({ preview: expect.stringContaining('перенос') });
+    expect(deps.createdRows[5]).toMatchObject({ preview: expect.stringContaining('возможно') });
   });
 
   it('ResourceBookingNotificationsHandler обрабатывает resource.booking_return_due', async () => {
