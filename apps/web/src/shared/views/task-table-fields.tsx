@@ -90,6 +90,20 @@ export function makeTaskTableFields({
       sortValue: (task) => task.deadline,
     },
     {
+      id: 'type',
+      label: ui.tasks.fieldType,
+      defaultVisible: false,
+      defaultWidth: 140,
+      minWidth: 100,
+      render: (task) => (
+        <span className="flex min-w-0 items-center gap-1.5 text-sm">
+          <TaskTypeIcon type={task.type} />
+          <span className="truncate">{task.type.name}</span>
+        </span>
+      ),
+      sortValue: (task) => task.type.name,
+    },
+    {
       id: 'assignee',
       label: ui.tasks.assignee,
       defaultVisible: true,

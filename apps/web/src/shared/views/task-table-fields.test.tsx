@@ -89,10 +89,17 @@ function taskOf(extra: Partial<TaskListItem> = {}): TaskListItem {
 
 afterEach(cleanup);
 
-describe('makeTaskTableFields: значок типа в названии (#670)', () => {
-  it('тип виден в ячейке названия, отдельной колонки нет', () => {
+describe('makeTaskTableFields: значок типа в названии (#670) и колонка типа (#1532)', () => {
+  it('тип виден в ячейке названия, а отдельная колонка «Тип» скрыта по умолчанию', () => {
     const fields = makeTaskTableFields();
-    expect(fields.some((f) => f.id === 'type')).toBe(false);
+    const typeColumn = fields.find((f) => f.id === 'type');
+    expect(typeColumn).toBeTruthy();
+    expect(typeColumn?.defaultVisible).toBe(false);
+    expect(typeColumn?.sortValue?.(taskOf())).toBe('Стандартный');
+    render(<span>{typeColumn?.render(taskOf())}</span>);
+    expect(screen.getByText('Стандартный')).toBeTruthy();
+    cleanup();
+
     const title = fields.find((f) => f.id === 'title')!;
 
     render(<span>{title.render(taskOf())}</span>);
