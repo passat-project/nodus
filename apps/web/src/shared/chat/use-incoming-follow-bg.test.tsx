@@ -2,7 +2,11 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { markUserInteraction, resetAttentionForTests } from '../attention/attention-store.js';
+import {
+  markUserInteraction,
+  resetAttentionForTests,
+  setShellFocused,
+} from '../attention/attention-store.js';
 import { useScrollEndStore } from './scroll-end-store.js';
 import { useIncomingFollow, type FollowItem } from './use-incoming-follow.js';
 
@@ -229,6 +233,7 @@ describe('useIncomingFollow — защита фонового автоскрол
     globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
 
     try {
+      resetAttentionForTests({ focused: true, shellFocused: false, lastInputAt: 0 });
       const viewport = document.createElement('div');
       let scrollHeight = 1000;
       let clientHeight = 500;
@@ -275,9 +280,9 @@ describe('useIncomingFollow — защита фонового автоскрол
       });
       expect(scrollTop).toBe(500);
 
-      // Клик по десктоп-попапу вызывает markUserInteraction ещё ДО того, как окно развернулось.
-      resetAttentionForTests({ focused: true });
+      // Клик по попапу будит живой subscribeAttention ещё до разворота окна (clientHeight = 0).
       act(() => {
+        setShellFocused(true);
         markUserInteraction();
       });
       expect(scrollTop).toBe(500);

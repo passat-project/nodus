@@ -313,13 +313,12 @@ export function useIncomingFollow({
         applyBackgroundCatchup();
       }
       if (isUserActive()) {
-        // Если окно ещё не успело развернуться из 0×0 после клика по попапу,
-        // сохраняем флаги отложенной дотяжки для ResizeObserver (#1611);
-        // при видимой геометрии — сразу отдаём управление прокруткой пользователю.
-        if (viewport.clientHeight > 0) {
+        // Если окно ещё не успело развернуться из 0×0 после клика по попапу либо
+        // в полёте асинхронный `reveal` вытесненного якоря, не отменяем отложенную
+        // дотяжку — `bgFollowActiveRef` сбросится по её завершении (#1611).
+        if (viewport.clientHeight > 0 && revealingAnchorRef.current === null) {
           bgFollowActiveRef.current = false;
           pendingBgCatchupRef.current = false;
-          revealingAnchorRef.current = null;
         }
       }
     });

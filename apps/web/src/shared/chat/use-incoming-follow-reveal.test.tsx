@@ -40,8 +40,52 @@ function Probe({
   return null;
 }
 
+function makeFakeRO() {
+  let cb: ResizeObserverCallback | null = null;
+  const orig = globalThis.ResizeObserver;
+  class FakeRO {
+    constructor(callback: ResizeObserverCallback) {
+      cb = callback;
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  globalThis.ResizeObserver = FakeRO as unknown as typeof ResizeObserver;
+  return {
+    fire: () => cb?.([], {} as ResizeObserver),
+    restore: () => {
+      globalThis.ResizeObserver = orig;
+    },
+  };
+}
+
+function makeViewport(initial: { scrollHeight: number; clientHeight: number; scrollTop: number }) {
+  const state = { ...initial };
+  const el = document.createElement('div');
+  Object.defineProperty(el, 'scrollHeight', { get: () => state.scrollHeight, configurable: true });
+  Object.defineProperty(el, 'clientHeight', { get: () => state.clientHeight, configurable: true });
+  Object.defineProperty(el, 'scrollTop', {
+    get: () => state.scrollTop,
+    set: (v: number) => {
+      state.scrollTop = v;
+    },
+    configurable: true,
+  });
+  el.getBoundingClientRect = () =>
+    ({
+      top: 0,
+      bottom: state.clientHeight,
+      height: state.clientHeight,
+      left: 0,
+      right: 400,
+      width: 400,
+    }) as DOMRect;
+  return { el, state };
+}
+
 beforeEach(() => {
-  resetAttentionForTests({ focused: false, lastInputAt: 0 });
+  resetAttentionForTests({ focused: true, shellFocused: false, lastInputAt: 0 });
 });
 
 afterEach(() => {
@@ -49,37 +93,21 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('useIncomingFollow — защита reveal и разворота из 0×0 (#1611)', () => {
-  it('ветка reveal не отбрасывает scrollTop назад к чужой старой плашке и двигает ленту только вперёд', async () => {
-    const viewport = document.createElement('div');
-    let scrollTop = 2500;
-    const scrollHeight = 4000;
-    const clientHeight = 500;
-    Object.defineProperty(viewport, 'scrollHeight', {
-      get: () => scrollHeight,
-      configurable: true,
+describe('useIncomingFollow — защита reveal, matchingLiveDivider и разворота из 0×0 (#1611)', () => {
+  it('ветка reveal игнорирует чужую старую плашку (m5) и двигает ленту к новому якорю m50 строго вперёд', async () => {
+    const { el: viewport, state } = makeViewport({
+      scrollHeight: 4000,
+      clientHeight: 500,
+      scrollTop: 3500,
     });
-    Object.defineProperty(viewport, 'clientHeight', {
-      get: () => clientHeight,
-      configurable: true,
-    });
-    Object.defineProperty(viewport, 'scrollTop', {
-      get: () => scrollTop,
-      set: (v: number) => {
-        scrollTop = v;
-      },
-      configurable: true,
-    });
-    viewport.getBoundingClientRect = () =>
-      ({ top: 0, bottom: 500, height: 500, left: 0, right: 400, width: 400 }) as DOMRect;
 
-    // В DOM осталась старая статичная плашка для давно пройденного m5 (contentTop = 300).
+    // В DOM осталась старая статичная плашка от давно пройденного m5 (contentTop = 300).
     const staleDivider = document.createElement('div');
     staleDivider.setAttribute('data-divider-for', 'm5');
     staleDivider.getBoundingClientRect = () =>
       ({
-        top: 300 - scrollTop,
-        bottom: 331 - scrollTop,
+        top: 300 - state.scrollTop,
+        bottom: 331 - state.scrollTop,
         height: 31,
         left: 0,
         right: 400,
@@ -87,13 +115,14 @@ describe('useIncomingFollow — защита reveal и разворота из 0
       }) as DOMRect;
     viewport.appendChild(staleDivider);
 
-    // Новая строка m50 вытеснена за окно, её contentTop = 2000 (выше текущего scrollTop = 2500).
+    // Новая строка m50 ниже текущего scrollTop = 2500 (contentTop = 3000):
+    // если бы код схватил чужую плашку m5, scrollTop остался бы 2500 (или откатился к 204).
     const row50 = document.createElement('div');
     row50.setAttribute('data-message-id', 'm50');
     row50.getBoundingClientRect = () =>
       ({
-        top: 2000 - scrollTop,
-        bottom: 2040 - scrollTop,
+        top: 3000 - state.scrollTop,
+        bottom: 3040 - state.scrollTop,
         height: 40,
         left: 0,
         right: 400,
@@ -104,8 +133,6 @@ describe('useIncomingFollow — защита reveal и разворота из 0
       onReady(row50);
     });
 
-    // Пользователь был у низа (scrollTop=3500, scrollHeight=4000), затем пришло m50.
-    scrollTop = 3500;
     const { rerender } = render(
       <Probe
         items={[item('m1')]}
@@ -115,7 +142,7 @@ describe('useIncomingFollow — защита reveal и разворота из 0
       />,
     );
 
-    scrollTop = 2500;
+    state.scrollTop = 2500;
     act(() => {
       rerender(
         <Probe
@@ -128,59 +155,24 @@ describe('useIncomingFollow — защита reveal и разворота из 0
     });
     await Promise.resolve();
     expect(reveal).toHaveBeenCalledWith('m50', expect.any(Function));
-    // Ни старая плашка m5 (top=204), ни target < scrollTop не отбросили ленту назад!
-    expect(scrollTop).toBe(2500);
+    // Взяли живую строку m50 (3000 - contextMargin 96 = 2904), а не чужую плашку m5.
+    expect(state.scrollTop).toBe(3000 - 96);
   });
 
-  it('разворот из 0×0 после markUserInteraction: отложенный reveal не отменяется ранним сбросом bgFollowActive', async () => {
-    const origRO = globalThis.ResizeObserver;
-    let roCallback: ResizeObserverCallback | null = null;
-    class FakeResizeObserver {
-      constructor(cb: ResizeObserverCallback) {
-        roCallback = cb;
-      }
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
-
+  it('разворот из 0×0 после markUserInteraction (через живой subscribeAttention): отложенный reveal не отменяется', async () => {
+    const ro = makeFakeRO();
     try {
-      const viewport = document.createElement('div');
-      let scrollHeight = 1000;
-      let clientHeight = 500;
-      let scrollTop = 500;
-      Object.defineProperty(viewport, 'scrollHeight', {
-        get: () => scrollHeight,
-        configurable: true,
+      const { el: viewport, state } = makeViewport({
+        scrollHeight: 1000,
+        clientHeight: 500,
+        scrollTop: 500,
       });
-      Object.defineProperty(viewport, 'clientHeight', {
-        get: () => clientHeight,
-        configurable: true,
-      });
-      Object.defineProperty(viewport, 'scrollTop', {
-        get: () => scrollTop,
-        set: (v: number) => {
-          scrollTop = v;
-        },
-        configurable: true,
-      });
-      viewport.getBoundingClientRect = () =>
-        ({
-          top: 0,
-          bottom: clientHeight,
-          height: clientHeight,
-          left: 0,
-          right: 400,
-          width: 400,
-        }) as DOMRect;
-
       const rowNew = document.createElement('div');
       rowNew.setAttribute('data-message-id', 'm2');
       rowNew.getBoundingClientRect = () =>
         ({
-          top: 1050 - scrollTop,
-          bottom: 1090 - scrollTop,
+          top: 1050 - state.scrollTop,
+          bottom: 1090 - state.scrollTop,
           height: 40,
           left: 0,
           right: 400,
@@ -200,14 +192,10 @@ describe('useIncomingFollow — защита reveal и разворота из 0
         />,
       );
 
-      // Свернули окно в 0×0.
-      clientHeight = 0;
-      act(() => {
-        roCallback?.([], {} as ResizeObserver);
-      });
+      state.clientHeight = 0;
+      act(() => ro.fire());
 
-      // Пришла большая пачка (6000 px), якорь m2 вне DOM.
-      scrollHeight = 6000;
+      state.scrollHeight = 6000;
       act(() => {
         rerender(
           <Probe
@@ -219,25 +207,85 @@ describe('useIncomingFollow — защита reveal и разворота из 0
         );
       });
 
-      // Клик по попапу: isUserActive() стал true ДО того, как окно развернулось (clientHeight всё ещё 0).
-      resetAttentionForTests({ focused: true });
+      // Клик по попапу при clientHeight === 0: subscribeAttention реально срабатывает,
+      // но сохраняет флаги отложенной дотяжки для ResizeObserver.
       act(() => {
         setShellFocused(true);
         markUserInteraction();
       });
 
-      // Окно развернулось → ResizeObserver запускает отложенную дотяжку, и reveal НЕ отменяется!
-      clientHeight = 500;
+      state.clientHeight = 500;
+      act(() => ro.fire());
+      await Promise.resolve();
+
+      expect(reveal).toHaveBeenCalledWith('m2', expect.any(Function));
+      expect(state.scrollTop).toBe(1050 - 96);
+    } finally {
+      ro.restore();
+    }
+  });
+
+  it('клик по попапу при уже восстановленном clientHeight > 0: запланированный в subscribeAttention reveal не отменяется', async () => {
+    const ro = makeFakeRO();
+    try {
+      const { el: viewport, state } = makeViewport({
+        scrollHeight: 1000,
+        clientHeight: 500,
+        scrollTop: 500,
+      });
+      const rowNew = document.createElement('div');
+      rowNew.setAttribute('data-message-id', 'm2');
+      rowNew.getBoundingClientRect = () =>
+        ({
+          top: 1050 - state.scrollTop,
+          bottom: 1090 - state.scrollTop,
+          height: 40,
+          left: 0,
+          right: 400,
+          width: 400,
+        }) as DOMRect;
+
+      const reveal = vi.fn((_id: string, onReady: (row: HTMLElement | null) => void) => {
+        onReady(rowNew);
+      });
+
+      const { rerender } = render(
+        <Probe
+          items={[item('m1')]}
+          viewport={viewport}
+          unreadAnchorId="m2"
+          onRevealUnreadAnchor={reveal}
+        />,
+      );
+
+      // Свернули в 0×0 и накопили пачку → pendingBgCatchupRef = true.
+      state.clientHeight = 0;
+      act(() => ro.fire());
+      state.scrollHeight = 6000;
       act(() => {
-        roCallback?.([], {} as ResizeObserver);
+        rerender(
+          <Probe
+            items={[item('m1'), item('m2')]}
+            viewport={viewport}
+            unreadAnchorId="m2"
+            onRevealUnreadAnchor={reveal}
+          />,
+        );
+      });
+
+      // Геометрия окна уже восстановилась (clientHeight = 500), но ResizeObserver ещё не пришёл;
+      // клик по попапу будит subscribeAttention с isWindowAttentive() && isUserActive().
+      state.clientHeight = 500;
+      act(() => {
+        setShellFocused(true);
+        markUserInteraction();
       });
       await Promise.resolve();
 
       expect(reveal).toHaveBeenCalledWith('m2', expect.any(Function));
-      // contentTop(m2) = 1050, contextMargin(500) = 96 → scrollTop = 954.
-      expect(scrollTop).toBe(1050 - 96);
+      expect(state.scrollTop).toBe(1050 - 96);
     } finally {
-      globalThis.ResizeObserver = origRO;
+      ro.restore();
     }
   });
 });
