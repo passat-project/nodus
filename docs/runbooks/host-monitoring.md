@@ -124,7 +124,7 @@ docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d
 
 ```bash
 sudo mkdir -p /srv/nodus/status
-sudo chown nodusadmin:nodusadmin /srv/nodus/status
+sudo chown root:root /srv/nodus/status
 sudo chmod 755 /srv/nodus/status
 
 sudo tee /etc/systemd/system/nodus-disks-health.service >/dev/null <<'EOF'
@@ -134,6 +134,10 @@ Description=Collect physical disks S.M.A.R.T. health snapshot for Nodus
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/node /opt/nodus-repo/scripts/prod-disks-health.mjs --out /srv/nodus/status/disks-health.json
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/srv/nodus/status
 # Опционально для серверов с аппаратным RAID-контроллером:
 # Environment="SMARTCTL_EXTRA_DEVICES=/dev/bus/0:megaraid,0;/dev/bus/0:megaraid,1"
 EOF

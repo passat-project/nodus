@@ -57,12 +57,14 @@ export function diskHealthBarToneClass(tone: DiskHealthTone): string {
   return 'bg-success';
 }
 
-/** Формирует короткое текстовое значение для одного диска (`88%`, `ОК` или `сбой`). */
+/** Формирует короткое текстовое значение для одного диска (`88%`, `ОК`, `сбой` или `—`). */
 function formatDiskShortValue(disk: StorageDiskHealthItem): string {
   if (disk.smartPassed === false) return strings.kpi.diskHealthFailShort;
   if (disk.lifePercent !== null) return `${disk.lifePercent}%`;
-  if (disk.smartPassed === true) return strings.kpi.diskHealthOkShort;
-  return '—';
+  const tone = resolveDiskTone(disk);
+  if (tone === 'danger') return strings.kpi.diskHealthFailShort;
+  if (tone === 'neutral') return '—';
+  return strings.kpi.diskHealthOkShort;
 }
 
 /** Срок актуальности снимка S.M.A.R.T. (24 ч), после которого статус переходит в предупреждение. */
@@ -136,6 +138,7 @@ export function StorageDiskHealthTrigger({
   const lifeValues = disks.map((d) => d.lifePercent).filter((v): v is number => v !== null);
   const minLife = lifeValues.length > 0 ? Math.min(...lifeValues) : null;
   const hasSmartFail = disks.some((d) => d.smartPassed === false);
+  const hasNonLifeDanger = rawTone === 'danger' && minLife === null;
 
   const shellToneClass =
     overallTone === 'danger'
@@ -144,11 +147,14 @@ export function StorageDiskHealthTrigger({
         ? 'border-warning/40 bg-warning/10 text-warning hover:bg-warning/15'
         : 'border-border/60 bg-muted/45 text-muted-foreground hover:border-border hover:bg-accent hover:text-foreground';
 
-  const compactLabel = hasSmartFail
-    ? strings.kpi.diskHealthFailShort
-    : minLife !== null
-      ? `${minLife}%`
-      : strings.kpi.diskHealthOkShort;
+  const compactLabel =
+    hasSmartFail || hasNonLifeDanger
+      ? strings.kpi.diskHealthFailShort
+      : minLife !== null
+        ? `${minLife}%`
+        : rawTone === 'neutral'
+          ? '—'
+          : strings.kpi.diskHealthOkShort;
 
   return (
     <button
@@ -198,12 +204,14 @@ export function StorageDiskHealthTrigger({
           <span className="text-muted-foreground/60" aria-hidden>
             ·
           </span>
-          {hasSmartFail ? (
+          {hasSmartFail || hasNonLifeDanger ? (
             <strong className="font-semibold text-danger">{strings.kpi.diskHealthFailShort}</strong>
           ) : minLife !== null ? (
             <strong className={cn('font-semibold', diskHealthTextToneClass(overallTone))}>
               {strings.kpi.diskHealthFromPrefix} {minLife}%
             </strong>
+          ) : rawTone === 'neutral' ? (
+            <strong className="font-semibold text-muted-foreground">—</strong>
           ) : (
             <strong className={cn('font-semibold', diskHealthTextToneClass(overallTone))}>
               {strings.kpi.diskHealthOkShort}

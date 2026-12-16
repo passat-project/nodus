@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
 import {
   assignDiskLabels,
+  collectDisksHealth,
   parseExtraDevicesEnv,
   parseSmartctlDevice,
+  writeSnapshotAtomically,
 } from './prod-disks-health.mjs';
 
 describe('prod-disks-health (#1609)', () => {
@@ -82,6 +87,42 @@ describe('prod-disks-health (#1609)', () => {
     assert.equal(hdd?.mediaErrors, 2);
   });
 
+  it('приоритезирует Media_Wearout_Indicator (233) выше Available_Reservd_Space (232) на Intel/Enterprise SSD', () => {
+    const intelSsd = parseSmartctlDevice({
+      device: { name: '/dev/sda', type: 'sat', protocol: 'ATA' },
+      model_name: 'INTEL SSDSC2KB960G8',
+      rotation_rate: 0,
+      smart_status: { passed: true },
+      ata_smart_attributes: {
+        table: [
+          { id: 232, name: 'Available_Reservd_Space', value: 100, raw: { value: 0 } },
+          { id: 233, name: 'Media_Wearout_Indicator', value: 42, raw: { value: 0 } },
+        ],
+      },
+    });
+    assert.equal(intelSsd?.lifePercent, 42);
+  });
+
+  it('отбрасывает небезопасные целые (> MAX_SAFE_INTEGER) и пробельные имена модели', () => {
+    const disk = parseSmartctlDevice({
+      device: { name: '/dev/sda', type: 'sat', protocol: 'ATA' },
+      model_name: '   ',
+      scsi_model_name: '',
+      rotation_rate: 0,
+      smart_status: { passed: true },
+      ata_smart_attributes: {
+        table: [
+          { name: 'SSD_Life_Left', value: 80, raw: { value: 0 } },
+          // 48-битный вендорский упакованный raw, переполняющий MAX_SAFE_INTEGER после * 1024**3.
+          { name: 'Host_Writes_GiB', value: 100, raw: { value: 90_000_000 } },
+        ],
+      },
+    });
+    assert.equal(disk?.model, 'sda');
+    assert.equal(disk?.lifePercent, 80);
+    assert.equal(disk?.dataWrittenBytes, null);
+  });
+
   it('отсеивает устройства без S.M.A.R.T.-метрик (USB-флешки/виртуальные диски)', () => {
     const usb = parseSmartctlDevice({
       device: { name: '/dev/sdc', type: 'sat', protocol: 'ATA' },
@@ -107,6 +148,32 @@ describe('prod-disks-health (#1609)', () => {
     assert.equal(sas?.kind, 'sas');
     assert.equal(sas?.lifePercent, 0);
     assert.equal(sas?.smartPassed, false);
+  });
+
+  it('collectDisksHealth бросает ошибку при полном сбое smartctl (не затирает последний валидный снимок)', () => {
+    assert.throws(
+      () => collectDisksHealth(new Date('2026-12-16T11:00:00.000Z'), '', () => null),
+      /smartctl --scan -j failed/,
+    );
+    assert.throws(
+      () =>
+        collectDisksHealth(new Date('2026-12-16T11:00:00.000Z'), '', (args) =>
+          args[0] === '--scan' ? { devices: [{ name: '/dev/nvme0', type: 'nvme' }] } : null,
+        ),
+      /no readable S\.M\.A\.R\.T\. metrics/,
+    );
+  });
+
+  it('writeSnapshotAtomically безопасно пишет валидный JSON без оставления временных файлов', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nodus-disks-atomic-'));
+    try {
+      const target = join(dir, 'disks-health.json');
+      writeSnapshotAtomically(target, { collectedAt: '2026-12-16T11:00:00.000Z', disks: [] });
+      const parsed = JSON.parse(readFileSync(target, 'utf8'));
+      assert.deepEqual(parsed, { collectedAt: '2026-12-16T11:00:00.000Z', disks: [] });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('parseExtraDevicesEnv валидирует пути и типы RAID-устройств и отбрасывает инъекции', () => {

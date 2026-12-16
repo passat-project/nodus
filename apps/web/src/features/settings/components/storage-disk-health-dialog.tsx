@@ -215,7 +215,14 @@ export function StorageDiskHealthDialog({
                         </div>
 
                         {disk.lifePercent !== null ? (
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                          <div
+                            role="progressbar"
+                            aria-label={strings.dialogs.diskHealthLifeLabel}
+                            aria-valuenow={disk.lifePercent}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+                          >
                             <div
                               className={cn(
                                 'h-full rounded-full transition-all',

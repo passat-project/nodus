@@ -114,6 +114,47 @@ describe('StorageDiskHealthTrigger и StorageDiskHealthDialog (#1609)', () => {
     expect(btn.getAttribute('title')).toContain(strings.dialogs.diskHealthStaleNotice);
   });
 
+  it('для HDD с ошибками носителя выводит «сбой», а при smartPassed: null — «—»', () => {
+    const badHdd: StorageDiskHealth = {
+      collectedAt: '2026-12-16T11:00:00.000Z',
+      disks: [
+        makeDisk({
+          device: 'sdb',
+          kind: 'hdd',
+          label: 'HDD',
+          lifePercent: null,
+          smartPassed: true,
+          mediaErrors: 3,
+        }),
+      ],
+    };
+    const { rerender } = render(
+      <StorageDiskHealthTrigger diskHealth={badHdd} onOpen={vi.fn()} compact />,
+    );
+    const dangerBtn = screen.getByRole('button', { name: strings.kpi.diskHealthOpenAria });
+    expect(dangerBtn.textContent?.trim()).toBe(strings.kpi.diskHealthFailShort);
+    expect(dangerBtn.className).toContain('text-danger');
+
+    const unknownHdd: StorageDiskHealth = {
+      collectedAt: '2026-12-16T11:00:00.000Z',
+      disks: [
+        makeDisk({
+          device: 'sdc',
+          kind: 'hdd',
+          label: 'HDD',
+          lifePercent: null,
+          smartPassed: null,
+          temperatureC: 39,
+          mediaErrors: null,
+        }),
+      ],
+    };
+    rerender(<StorageDiskHealthTrigger diskHealth={unknownHdd} onOpen={vi.fn()} compact />);
+    expect(
+      screen.getByRole('button', { name: strings.kpi.diskHealthOpenAria }).textContent?.trim(),
+    ).toBe('—');
+  });
+
   it('StorageDiskHealthDialog сортирует диски по риску (сначала сбой/меньший ресурс) и предупреждает об устаревании', () => {
     const health: StorageDiskHealth = {
       collectedAt: '2025-01-01T00:00:00.000Z',
