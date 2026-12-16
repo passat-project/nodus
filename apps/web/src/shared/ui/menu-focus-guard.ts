@@ -36,7 +36,22 @@ export function useMenuFocusGuard() {
         leftMenu.current = true;
       },
       onCloseAutoFocus: (event: Event) => {
-        if (leftMenu.current) event.preventDefault();
+        if (leftMenu.current) {
+          event.preventDefault();
+          return;
+        }
+        // После выбора пункта меню (`onSelect`) анимация закрытия длится ~150 мс:
+        // если пользователь уже перевёл фокус на другой интерактивный элемент
+        // (например, инлайн-редактор темы письма), не возвращаем фокус на триггер (#599, #1622).
+        const active = typeof document !== 'undefined' ? document.activeElement : null;
+        if (
+          active instanceof HTMLElement &&
+          active !== document.body &&
+          active !== document.documentElement &&
+          !active.closest('[role="menu"]')
+        ) {
+          event.preventDefault();
+        }
       },
     },
   };

@@ -531,9 +531,10 @@ export class AgentRunnerService {
         notes: answerNotes,
         workMs: finishedAt.getTime() - startedAt.getTime(),
       });
-      // Cache-safe сжатие (#1489) — после видимого ответа, внутри того же
-      // SSE-потока; workMs уже зафиксирован, ошибка/таймаут сжатия не валит прогон.
-      if (contextTokens >= thresholdTokens) {
+      // Cache-safe сжатие (#1489) — после видимого ответа; без сжатия сохраняем ту же
+      // отметку `finishedAt`, что и для `workMs` (#1422, #1622 — без дрейфа в 1 мс).
+      const needCompact = contextTokens >= thresholdTokens;
+      if (needCompact) {
         await compactAfterAnswer({
           runId: params.runId,
           sessionId: params.sessionId,
@@ -552,10 +553,9 @@ export class AgentRunnerService {
           armTimer,
         });
       }
-      const finishedAtRun = new Date();
       await this.repo.updateRun(params.runId, {
         status: 'completed',
-        finishedAt: finishedAtRun,
+        finishedAt: needCompact ? new Date() : finishedAt,
         inputTokens,
         outputTokens,
         cachedInputTokens,

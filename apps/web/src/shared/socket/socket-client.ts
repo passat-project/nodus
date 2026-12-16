@@ -21,7 +21,7 @@ import { notifyDesktopMessage } from '../desktop/desktop-notify.js';
 import { dispatchNotification, isFirstDelivery } from './socket-dispatch-helpers.js';
 import { createRealtimeInvalidator, type RealtimeInvalidator } from './socket-invalidation.js';
 import { DOMAIN_EVENTS } from './socket-domain-events.js';
-import { notifySocketReconnect } from './socket-reconnect.js';
+import { bindWindowOnlineReconnect, notifySocketReconnect } from './socket-reconnect.js';
 import { useSocketStatusStore } from './socket-status-store.js';
 import { useTypingStore } from './typing-store.js';
 import { wsDebugLog } from './ws-debug.js';
@@ -113,22 +113,18 @@ export function connectChatSocket(queryClient: QueryClient): void {
   const typing = useTypingStore.getState();
   const presence = usePresenceStore.getState();
 
-  // Выход из кратковременного офлайна (`window` `'online'`): не ждём конца
-  // экспоненциального backoff или pingTimeout half-open WS — сразу пробуем
-  // подключиться и перечитываем открытые беседы (при падении сервера у 170
-  // клиентов локальное событие `'online'` не срабатывает, шторма нет).
-  if (typeof window !== 'undefined') {
-    const onOnline = (): void => {
-      if (socket !== client) return;
-      if (!client.connected) client.connect();
+  // Выход из кратковременного офлайна (`window` `'offline'` → `'online'`, #1622):
+  // перезапускаем half-open WS и сразу перечитываем открытые беседы без шторма у остальных.
+  onlineCleanup = bindWindowOnlineReconnect(
+    client,
+    () => socket === client,
+    () => {
       for (const conversationId of joinedConversations) {
         void queryClient.invalidateQueries({ queryKey: chatKeys.messages(conversationId) });
         void queryClient.invalidateQueries({ queryKey: chatKeys.threadStates(conversationId) });
       }
-    };
-    window.addEventListener('online', onOnline);
-    onlineCleanup = () => window.removeEventListener('online', onOnline);
-  }
+    },
+  );
 
   client.on('connect', () => {
     status.setConnected(true);

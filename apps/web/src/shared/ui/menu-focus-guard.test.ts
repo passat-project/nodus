@@ -59,4 +59,37 @@ describe('useMenuFocusGuard (#599)', () => {
 
     expect(event.preventDefault).not.toHaveBeenCalled();
   });
+
+  it('если при закрытии после onSelect фокус уже в другом поле (вне меню) — не крадём его обратно (#1622)', () => {
+    const { result } = renderHook(() => useMenuFocusGuard());
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    input.focus();
+    const event = closeEvent();
+
+    try {
+      result.current.contentProps.onCloseAutoFocus(event);
+      expect(event.preventDefault).toHaveBeenCalledTimes(1);
+    } finally {
+      input.remove();
+    }
+  });
+
+  it('если при закрытии фокус внутри [role="menu"] — возврат фокуса на триггер сохраняется (#1622)', () => {
+    const { result } = renderHook(() => useMenuFocusGuard());
+    const menu = document.createElement('div');
+    menu.setAttribute('role', 'menu');
+    const item = document.createElement('button');
+    menu.appendChild(item);
+    document.body.appendChild(menu);
+    item.focus();
+    const event = closeEvent();
+
+    try {
+      result.current.contentProps.onCloseAutoFocus(event);
+      expect(event.preventDefault).not.toHaveBeenCalled();
+    } finally {
+      menu.remove();
+    }
+  });
 });
