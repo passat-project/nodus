@@ -146,19 +146,39 @@ describe('MobileMenuPage', () => {
     expect(mockOpenCard).toHaveBeenCalledWith({ kind: 'employee', id: 'u-1' });
 
     fireEvent.click(screen.getByText(ui.mobile.menu.kb));
-    expect(mockNavigate).toHaveBeenCalledWith({ to: '/company/kb' });
+    expect(mockNavigate).toHaveBeenCalledWith(
+      expect.objectContaining({ to: '/company/kb', state: expect.any(Function) }),
+    );
+    const kbState = (
+      mockNavigate.mock.calls.at(-1)![0] as {
+        state: (prev: Record<string, unknown>) => Record<string, unknown>;
+      }
+    ).state({ nodusExitGuard: true, key: 'k-1' });
+    expect(kbState.nodusExitGuard).toBeUndefined();
 
     fireEvent.click(screen.getByText(ui.mobile.menu.employees));
-    expect(mockNavigate).toHaveBeenCalledWith({ to: '/company', search: {} });
+    expect(mockNavigate).toHaveBeenCalledWith(
+      expect.objectContaining({ to: '/company', search: {}, state: expect.any(Function) }),
+    );
 
     fireEvent.click(screen.getByText(ui.mobile.menu.absences));
-    expect(mockNavigate).toHaveBeenCalledWith({ to: '/company', search: { view: 'absences' } });
+    expect(mockNavigate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: '/company',
+        search: { view: 'absences' },
+        state: expect.any(Function),
+      }),
+    );
 
     fireEvent.click(screen.getByText(ui.mobile.menu.crm));
-    expect(mockNavigate).toHaveBeenCalledWith({ to: '/crm' });
+    expect(mockNavigate).toHaveBeenCalledWith(
+      expect.objectContaining({ to: '/crm', state: expect.any(Function) }),
+    );
 
     fireEvent.click(screen.getByText(ui.mobile.menu.calendar));
-    expect(mockNavigate).toHaveBeenCalledWith({ to: '/calendar', search: {} });
+    expect(mockNavigate).toHaveBeenCalledWith(
+      expect.objectContaining({ to: '/calendar', search: {}, state: expect.any(Function) }),
+    );
 
     fireEvent.click(screen.getByRole('switch'));
     expect(mockToggleTheme).toHaveBeenCalledTimes(1);
