@@ -83,7 +83,7 @@ describe('TaskFormApplier: пересчёт скрытого автоназва�
       taskId,
       actor as never,
       { fields: { customFields: { [fieldId]: '2026-12-20' } } },
-      { transitionId: 'tr-1' },
+      undefined,
     );
 
     expect(titleEvaluator.evaluateTitle).toHaveBeenCalledOnce();

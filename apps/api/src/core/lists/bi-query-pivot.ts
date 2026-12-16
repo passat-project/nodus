@@ -2,14 +2,8 @@ import type { BiBuilderQuery, WidgetQueryResult } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import type { TransactionClient } from '../database/transaction-runner.js';
-import { buildDimSql, buildMeasureSql } from './bi-query-filters.js';
-import {
-  BI_EMPTY_LABEL,
-  buildUnnestSql,
-  resolveBiField,
-  roundBi2,
-  type BiEntitySqlSpec,
-} from './bi-query-sql.js';
+import { BI_EMPTY_LABEL, buildDimSql, buildUnnestSql, roundBi2 } from './bi-query-drilldown.js';
+import { buildMeasureSql, resolveBiField, type BiEntitySqlSpec } from './bi-query-sql.js';
 
 const MAX_BUCKETS = 50;
 const MAX_SERIES = 20;

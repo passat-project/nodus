@@ -19,6 +19,7 @@ import {
 
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
+import { countVisibleProjectsByType } from './project-type-counts.repository.js';
 
 const typeSelect = {
   id: true,
@@ -69,24 +70,11 @@ export class ProjectTypesRepository {
   }
 
   /** Считает живые (неархивные) проекты по типам строго в пределах видимости актёра (I8, #1616). */
-  async countVisibleByType(actor: {
+  countVisibleByType(actor: {
     id: string;
     permissions: readonly string[];
   }): Promise<Map<string, number>> {
-    const canViewSecret = actor.permissions.includes('project.view_secret');
-    const grouped = await this.prisma.project.groupBy({
-      by: ['typeId'],
-      _count: { _all: true },
-      where: {
-        archivedAt: null,
-        ...(canViewSecret
-          ? {}
-          : {
-              OR: [{ visibility: 'open' }, { participants: { some: { userId: actor.id } } }],
-            }),
-      },
-    });
-    return new Map(grouped.map((row) => [row.typeId, row._count._all]));
+    return countVisibleProjectsByType(this.prisma, actor);
   }
 
   /** Живые типы проектов — только id (модель связей #857: старт свежего

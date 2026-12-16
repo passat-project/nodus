@@ -180,7 +180,7 @@ describe('TaskTypeChangeService (#378, #428)', () => {
     await service.change(USER, 't1', { typeId: 'type-new', stageId: S_NEW });
 
     expect(deciders.idsForStage).toHaveBeenCalledOnce();
-    const call = mover.apply.mock.calls[0]!;
+    const call = mover.apply.mock.calls[0] as unknown[];
     expect(call[4]).toMatchObject({ cause: 'type_change', deciderIds: ['u-cfo'] });
     const hooks = call[5] as { resolveRoleActionUserIds?: () => Promise<string[]> };
     expect(await hooks.resolveRoleActionUserIds!()).toEqual(['u-assignee']);
