@@ -353,18 +353,10 @@ export class TasksService {
     return found ? this.listItem(user, found) : null;
   }
 
-  /** Место счётчика новой/меняемой задачи (#630): папки снаружи, проект,
-   *  родитель, значения источников. Реализация — общая с шагом «Создать
-   *  задачи по шаблону» (#436), `task-create.tx.ts`. */
+  /** Место счётчика новой/меняемой задачи (#630, общая реализация в `task-number-target.ts`). */
   numberTargetFor(
     tx: TransactionClient,
-    input: {
-      typeId: string;
-      nodeId: string | null;
-      projectId: string | null;
-      parentId: string | null;
-      customFields: Record<string, unknown>;
-    },
+    input: Parameters<typeof taskNumberTarget>[2],
   ): Promise<NumberTarget> {
     return taskNumberTarget({ projects: this.projects, repo: this.repo }, tx, input);
   }
