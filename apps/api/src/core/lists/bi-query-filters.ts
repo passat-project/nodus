@@ -1,7 +1,5 @@
 import {
   ErrorCode,
-  type BiBuilderEntitySchemaMeta,
-  type BiBuilderFieldMeta,
   type BiDateBucket,
   type BiMeasure,
   type ConditionPredicate,
@@ -14,7 +12,6 @@ import type { TransactionClient } from '../database/transaction-runner.js';
 import { DomainException } from '../errors/domain-exception.js';
 import { companyTimeZone } from '../time/company-time.js';
 import {
-  BI_EXCLUDED_CF_TYPES,
   BI_QUERY_TIMEOUT_MS,
   resolveBiField,
   type BiEntitySqlSpec,
@@ -268,67 +265,4 @@ export function isPgTimeoutError(error: unknown): boolean {
   return msg.includes('57014') || msg.toLowerCase().includes('statement timeout');
 }
 
-const CF_TYPE_VALUE_KIND: Record<string, BiBuilderFieldMeta['valueKind']> = {
-  money: 'money',
-  number: 'number',
-  duration: 'duration',
-  date: 'date',
-  datetime: 'date',
-  bool: 'boolean',
-  enum: 'enum',
-  multienum: 'enum',
-  user: 'user',
-  department: 'department',
-  project: 'project',
-};
-
-/** Строит `BiBuilderEntitySchemaMeta` (метаданные доступных полей) из декларативной спецификации сущности. */
-export function buildBiEntitySchema(spec: BiEntitySqlSpec): BiBuilderEntitySchemaMeta {
-  const fields: BiBuilderFieldMeta[] = Object.values(spec.columns).map((col) => ({
-    key: col.key,
-    label: col.label,
-    valueKind: col.type,
-    groupable: col.groupable,
-    aggregatable: col.aggregatable,
-    filterable: col.filterable ?? true,
-    group: 'system',
-  }));
-
-  for (const def of spec.cfDefs?.values() ?? []) {
-    if (BI_EXCLUDED_CF_TYPES.has(def.type)) continue;
-    const isNum = def.type === 'number' || def.type === 'duration' || def.type === 'money';
-    fields.push({
-      key: `cf.${def.id}`,
-      label: def.name,
-      valueKind: CF_TYPE_VALUE_KIND[def.type] ?? 'text',
-      groupable: !isNum,
-      aggregatable: isNum,
-      filterable: true,
-      group: 'custom_field',
-    });
-  }
-  for (const ind of spec.indicatorDefs?.values() ?? []) {
-    fields.push({
-      key: `ind.${ind.id}`,
-      label: ind.name,
-      valueKind: ind.kind,
-      groupable: ind.kind !== 'number',
-      aggregatable: ind.kind === 'number',
-      filterable: true,
-      group: 'indicator',
-    });
-  }
-  for (const anc of spec.ancestorDefs?.values() ?? []) {
-    fields.push({
-      key: `ancestor.${anc.kindId}`,
-      label: anc.name,
-      valueKind: 'text',
-      groupable: true,
-      aggregatable: false,
-      filterable: true,
-      group: 'ancestor',
-    });
-  }
-
-  return { entity: spec.entity, label: spec.label, available: true, fields };
-}
+export { buildBiEntitySchema } from './bi-query-context-filters.js';

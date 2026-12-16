@@ -35,6 +35,82 @@ export interface ReferenceFacts {
   visibleRegistryRows?: ReadonlySet<string>;
 }
 
+/** Собирает батчи идентификаторов ссылок по типам полей для пакетной проверки портов. */
+export function collectReferenceBatches(
+  checkable: readonly { definition: DefinitionFacts; value: CustomFieldValue }[],
+  isFieldTrusted: (fieldId: string) => boolean,
+) {
+  const sets = {
+    user: new Set<string>(),
+    dept: new Set<string>(),
+    item: new Set<string>(),
+    curr: new Set<string>(),
+    cp: new Set<string>(),
+    proj: new Set<string>(),
+    tProj: new Set<string>(),
+    typedProj: new Set<string>(),
+    task: new Set<string>(),
+    tTask: new Set<string>(),
+    letter: new Set<string>(),
+    tLetter: new Set<string>(),
+    node: new Set<string>(),
+    tNode: new Set<string>(),
+  };
+  const registryChecks: Array<{ fieldId: string; rowId: string; registryId: string }> = [];
+  const scalarIds = (value: CustomFieldValue): string[] =>
+    Array.isArray(value) ? value : [String(value)];
+
+  for (const { definition, value } of checkable) {
+    const fTrusted = isFieldTrusted(definition.id);
+    switch (definition.type) {
+      case 'user':
+      case 'users':
+        for (const id of scalarIds(value)) sets.user.add(id);
+        break;
+      case 'department':
+        sets.dept.add(String(value));
+        break;
+      case 'enum':
+      case 'multienum':
+        for (const id of scalarIds(value)) sets.item.add(id);
+        break;
+      case 'money':
+        sets.curr.add((value as { currencyId: string }).currencyId);
+        break;
+      case 'counterparty':
+        sets.cp.add(String(value));
+        break;
+      case 'project': {
+        const projectId = String(value);
+        (fTrusted ? sets.tProj : sets.proj).add(projectId);
+        if ((definition.settings.projectTypeIds?.length ?? 0) > 0) sets.typedProj.add(projectId);
+        break;
+      }
+      case 'task':
+        (fTrusted ? sets.tTask : sets.task).add(String(value));
+        break;
+      case 'letter':
+        (fTrusted ? sets.tLetter : sets.letter).add(String(value));
+        break;
+      case 'node':
+        (fTrusted ? sets.tNode : sets.node).add(String(value));
+        break;
+      case 'registry_row':
+        if (definition.settings.registryId) {
+          registryChecks.push({
+            fieldId: definition.id,
+            rowId: String(value),
+            registryId: definition.settings.registryId,
+          });
+        }
+        break;
+      default:
+        break;
+    }
+  }
+  return { sets, registryChecks, scalarIds };
+}
+
 /** Сверка одного значения с фактами портов. */
 export function checkOne(
   input: {

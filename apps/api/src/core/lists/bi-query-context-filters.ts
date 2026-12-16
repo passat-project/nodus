@@ -1,12 +1,14 @@
 import {
   customFieldIdOfKey,
+  type BiBuilderEntitySchemaMeta,
+  type BiBuilderFieldMeta,
   type BiBuilderQuery,
   type DashboardCrossFilters,
 } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import { resolveWeekBounds, type PeriodBounds } from '../ports/dashboard-period.js';
-import { resolveBiField, type BiEntitySqlSpec } from './bi-query-sql.js';
+import { BI_EXCLUDED_CF_TYPES, resolveBiField, type BiEntitySqlSpec } from './bi-query-sql.js';
 
 /** Регулярка ISO-даты `YYYY-MM-DD` (включая datetime с префиксом `YYYY-MM-DD...`). */
 const ISO_DATE_PREFIX_RE = '^[0-9]{4}-[0-9]{2}-[0-9]{2}';
@@ -191,4 +193,69 @@ export function buildBiCrossFilterClausesSql(
   }
 
   return parts;
+}
+
+const CF_TYPE_VALUE_KIND: Record<string, BiBuilderFieldMeta['valueKind']> = {
+  money: 'money',
+  number: 'number',
+  duration: 'duration',
+  date: 'date',
+  datetime: 'date',
+  bool: 'boolean',
+  enum: 'enum',
+  multienum: 'enum',
+  user: 'user',
+  department: 'department',
+  project: 'project',
+};
+
+/** Строит `BiBuilderEntitySchemaMeta` (метаданные доступных полей) из декларативной спецификации сущности. */
+export function buildBiEntitySchema(spec: BiEntitySqlSpec): BiBuilderEntitySchemaMeta {
+  const fields: BiBuilderFieldMeta[] = Object.values(spec.columns).map((col) => ({
+    key: col.key,
+    label: col.label,
+    valueKind: col.type,
+    groupable: col.groupable,
+    aggregatable: col.aggregatable,
+    filterable: col.filterable ?? true,
+    group: 'system',
+  }));
+
+  for (const def of spec.cfDefs?.values() ?? []) {
+    if (BI_EXCLUDED_CF_TYPES.has(def.type)) continue;
+    const isNum = def.type === 'number' || def.type === 'duration' || def.type === 'money';
+    fields.push({
+      key: `cf.${def.id}`,
+      label: def.name,
+      valueKind: CF_TYPE_VALUE_KIND[def.type] ?? 'text',
+      groupable: !isNum,
+      aggregatable: isNum,
+      filterable: true,
+      group: 'custom_field',
+    });
+  }
+  for (const ind of spec.indicatorDefs?.values() ?? []) {
+    fields.push({
+      key: `ind.${ind.id}`,
+      label: ind.name,
+      valueKind: ind.kind,
+      groupable: ind.kind !== 'number',
+      aggregatable: ind.kind === 'number',
+      filterable: true,
+      group: 'indicator',
+    });
+  }
+  for (const anc of spec.ancestorDefs?.values() ?? []) {
+    fields.push({
+      key: `ancestor.${anc.kindId}`,
+      label: anc.name,
+      valueKind: 'text',
+      groupable: true,
+      aggregatable: false,
+      filterable: true,
+      group: 'ancestor',
+    });
+  }
+
+  return { entity: spec.entity, label: spec.label, available: true, fields };
 }

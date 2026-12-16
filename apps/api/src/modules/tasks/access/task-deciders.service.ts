@@ -25,29 +25,13 @@ import {
   type DeciderTaskRow,
 } from './task-decider-facts.js';
 import { TaskDeciderRecipients, applicable } from './task-decider-recipients.service.js';
+import {
+  invalidateAllTaskDecidersCaches,
+  TaskDecidersCacheStore,
+} from './task-deciders-cache-registry.js';
 import { TaskDecidersRepository } from './task-deciders.repository.js';
 
-/** TTL кэша видимости решающего: фиды терпят окно, карточка — тоже (5 с). */
-const CACHE_TTL_MS = 5_000;
-/** TTL общего кэша задач-кандидатов между сотрудниками (3 с, PERF-04). */
-const CANDIDATES_TTL_MS = 3_000;
-/** Потолок записей кэша решающих в памяти (защита от утечек при росте штата). */
-const MAX_CACHE_ENTRIES = 500;
-
-/** Реестр живых инстансов TaskDeciders (TasksModule + TasksPortsModule) для единого сброса кэша (#1616). */
-const liveDeciderInstances = new Set<WeakRef<TaskDeciders>>();
-
-/** Сбрасывает кэш решающих и кандидатов во всех инстансах сервиса после мутации задачи. */
-export function invalidateAllTaskDecidersCaches(userIds?: readonly string[]): void {
-  for (const ref of liveDeciderInstances) {
-    const instance = ref.deref();
-    if (!instance) {
-      liveDeciderInstances.delete(ref);
-      continue;
-    }
-    instance.invalidate(userIds);
-  }
-}
+export { invalidateAllTaskDecidersCaches };
 
 /**
  * Решающие вне задачи (#433): единственный сервис, который знает, кто держит
@@ -60,14 +44,7 @@ export function invalidateAllTaskDecidersCaches(userIds?: readonly string[]): vo
  */
 @Injectable()
 export class TaskDeciders {
-  private readonly cache = new Map<string, { expiresAt: number; ids: string[] }>();
-  /** Single-flight карта параллельных вычислений `taskIdsFor` (PERF-04: 5 колонок канбана → 1 расчёт). */
-  private readonly inFlight = new Map<string, Promise<string[]>>();
-  /** Общий кэш задач-кандидатов и его single-flight на 3 с для всех 170 сотрудников (PERF-04). */
-  private candidatesCache: { key: string; expiresAt: number; rows: DeciderTaskRow[] } | null = null;
-  private candidatesInFlight = new Map<string, Promise<DeciderTaskRow[]>>();
-  /** Эпоха инвалидации кэша: не даёт протухшему параллельному расчёту перезаписать свежий кэш (#1616). */
-  private cacheEpoch = 0;
+  private readonly cacheStore = new TaskDecidersCacheStore();
 
   /** Реестр атрибутов — лениво (ModuleRef): разрывает цикл инстанцирования
    *  TasksPortsModule ↔ CustomFieldsPortsModule (реестр читает ссылки задач
@@ -83,24 +60,11 @@ export class TaskDeciders {
     @Inject(ModuleRef) private readonly moduleRef: ModuleRef,
     private readonly recipients: TaskDeciderRecipients,
     private readonly repository: TaskDecidersRepository,
-  ) {
-    liveDeciderInstances.add(new WeakRef(this));
-  }
+  ) {}
 
   /** Сброс кэша решающих и списка кандидатов (точечно по userIds или полностью, #1616). */
   invalidate(userIds?: readonly string[]): void {
-    this.cacheEpoch += 1;
-    this.candidatesCache = null;
-    this.candidatesInFlight.clear();
-    if (userIds && userIds.length > 0) {
-      for (const userId of userIds) {
-        this.cache.delete(userId);
-        this.inFlight.delete(userId);
-      }
-    } else {
-      this.cache.clear();
-      this.inFlight.clear();
-    }
+    this.cacheStore.invalidate(userIds);
   }
 
   /** Факты актора и вакансии переходов текущей стадии. `undefined` — у
@@ -154,25 +118,15 @@ export class TaskDeciders {
 
   /** Id задач, где актор — решающий action-кнопки текущего статуса (single-flight + ленивые источники, PERF-04). */
   async taskIdsFor(actorId: string): Promise<string[]> {
-    const cached = this.cache.get(actorId);
-    if (cached && cached.expiresAt > Date.now()) return cached.ids;
-    const pending = this.inFlight.get(actorId);
-    if (pending) return pending;
-
-    const promise = this.computeTaskIdsFor(actorId).finally(() => {
-      this.inFlight.delete(actorId);
-    });
-    this.inFlight.set(actorId, promise);
-    return promise;
+    return this.cacheStore.getOrComputeTaskIds(actorId, () => this.computeTaskIdsFor(actorId));
   }
 
   /** Основной расчёт задач, где актор — решающий текущего статуса (вызывается через single-flight). */
   private async computeTaskIdsFor(actorId: string): Promise<string[]> {
-    const startEpoch = this.cacheEpoch;
     const transitions = (await this.rules.deciderTransitions('task')).filter(
       (transition) => transition.intent === 'action',
     );
-    if (transitions.length === 0) return this.remember(actorId, [], startEpoch);
+    if (transitions.length === 0) return [];
 
     const byWorkflow = new Map<string, WorkflowDeciderTransition[]>();
     for (const transition of transitions) {
@@ -188,7 +142,7 @@ export class TaskDeciders {
     ];
 
     const tasks = await this.loadCandidates([...byWorkflow.keys()], stageIds, catchAll, needFields);
-    if (tasks.length === 0) return this.remember(actorId, [], startEpoch);
+    if (tasks.length === 0) return [];
 
     const projectIds =
       needProjectRoles || projectTypeRoleFieldIds.length > 0
@@ -248,34 +202,20 @@ export class TaskDeciders {
         result.push(task.id);
       }
     }
-    return this.remember(actorId, result, startEpoch);
+    return result;
   }
 
   /** Общий короткий кэш + single-flight загрузки задач-кандидатов для всех сотрудников (PERF-04). */
-  private async loadCandidates(
+  private loadCandidates(
     workflowIds: readonly string[],
     stageIds: readonly string[],
     catchAll: boolean,
     includeCustomFields: boolean,
   ): Promise<DeciderTaskRow[]> {
     const key = `${[...workflowIds].sort().join(',')}|${[...stageIds].sort().join(',')}|${catchAll ? 1 : 0}|${includeCustomFields ? 1 : 0}`;
-    if (this.candidatesCache?.key === key && this.candidatesCache.expiresAt > Date.now()) {
-      return this.candidatesCache.rows;
-    }
-    const pending = this.candidatesInFlight.get(key);
-    if (pending) return pending;
-    const startEpoch = this.cacheEpoch;
-    const promise = this.repository
-      .findCandidates(workflowIds, stageIds, catchAll, includeCustomFields)
-      .then((rows) => {
-        if (this.cacheEpoch === startEpoch) {
-          this.candidatesCache = { key, expiresAt: Date.now() + CANDIDATES_TTL_MS, rows };
-        }
-        return rows;
-      })
-      .finally(() => this.candidatesInFlight.delete(key));
-    this.candidatesInFlight.set(key, promise);
-    return promise;
+    return this.cacheStore.getOrLoadCandidates(key, () =>
+      this.repository.findCandidates(workflowIds, stageIds, catchAll, includeCustomFields),
+    );
   }
 
   /** Именованные роли типа проекта (`fieldId`), которые сейчас держит актор (#38 п.13). */
@@ -343,19 +283,6 @@ export class TaskDeciders {
     if (await this.repository.findParticipant(tx, task.id, actorId)) return false;
     await this.repository.insertObserver(tx, task.id, actorId);
     return true;
-  }
-
-  private remember(actorId: string, ids: string[], startEpoch: number): string[] {
-    if (this.cacheEpoch !== startEpoch) return ids;
-    if (this.cache.size >= MAX_CACHE_ENTRIES) {
-      const now = Date.now();
-      for (const [k, entry] of this.cache) {
-        if (entry.expiresAt <= now) this.cache.delete(k);
-      }
-      if (this.cache.size >= MAX_CACHE_ENTRIES) this.cache.clear();
-    }
-    this.cache.set(actorId, { expiresAt: Date.now() + CACHE_TTL_MS, ids });
-    return ids;
   }
 
   private async relevantTransitions(task: DeciderTaskRow): Promise<WorkflowDeciderTransition[]> {
