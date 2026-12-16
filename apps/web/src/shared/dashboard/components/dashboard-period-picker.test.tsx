@@ -109,4 +109,35 @@ describe('DashboardPeriodPicker (#1616)', () => {
       to: '2026-11-15',
     });
   });
+
+  it('не склеивает старый customRange после перехода на пресет и синхронизирует вкладку при открытии (#1616)', () => {
+    const onPeriodChange = vi.fn();
+    const onCustomRangeChange = vi.fn();
+
+    const { rerender } = render(
+      <DashboardPeriodPicker
+        globalPeriod="custom"
+        customRange={{ from: '2024-01-01', to: '2024-01-31' }}
+        onPeriodChange={onPeriodChange}
+        onCustomRangeChange={onCustomRangeChange}
+      />,
+    );
+
+    // Переключили на пресет, но в родительском стейте остался старый customRange за 2024 год.
+    rerender(
+      <DashboardPeriodPicker
+        globalPeriod="this_month"
+        customRange={{ from: '2024-01-01', to: '2024-01-31' }}
+        onPeriodChange={onPeriodChange}
+        onCustomRangeChange={onCustomRangeChange}
+      />,
+    );
+
+    // Открываем поповер: вкладка сброшена на «Быстрые», инпут «По» пуст и не берёт 2024-01-01.
+    fireEvent.click(screen.getByLabelText(ui.home.dashboard.inspector.fieldPeriod));
+    const toInput = screen.getByLabelText(ui.reports.filters.to) as HTMLInputElement;
+    expect(toInput.value).toBe('');
+    fireEvent.change(toInput, { target: { value: '2026-12-20' } });
+    expect(onCustomRangeChange).toHaveBeenCalledWith({ from: '2026-12-20', to: '2026-12-20' });
+  });
 });

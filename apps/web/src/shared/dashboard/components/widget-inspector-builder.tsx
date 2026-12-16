@@ -233,6 +233,7 @@ export function WidgetInspectorBuilder({
       ) : null}
 
       <BuilderWhereSection
+        entity={query.entity}
         fields={fields}
         where={query.where}
         onChangeWhere={(where) => onChange({ ...query, where })}

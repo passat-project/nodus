@@ -28,18 +28,22 @@ import {
   SYSTEM_STATES,
 } from './widget-inspector-builder-where-row.js';
 
-const SYSTEM_FILTER_KEYS = new Set(['typeId', 'status', 'stageOutcome']);
+/** Допустимые системные поля `where` по сущности конструктора (#1616). */
+function allowedSystemFilterKeys(entity: BiBuilderQuery['entity']): ReadonlySet<string> {
+  if (entity === 'tasks') return new Set(['typeId', 'status', 'stageOutcome']);
+  if (entity === 'letters') return new Set(['status']);
+  return new Set();
+}
 
 const isDynamicFieldKey = (key: string) =>
   key.startsWith('cf.') || key.startsWith('ind.') || key.startsWith('ancestor.');
 
 /** Возвращает ключ поля конструктора, соответствующий текущему предикату. */
-function fieldKeyOf(pred: ConditionPredicate): string | null {
+function fieldKeyOf(pred: ConditionPredicate, allowedSystem: ReadonlySet<string>): string | null {
   if (pred.kind === 'field') return pred.field;
-  if (pred.kind === 'type_is') return 'typeId';
-  if (pred.kind === 'system_state') return 'status';
-  if (pred.kind === 'outcome') return 'stageOutcome';
-  if (pred.kind === 'stage_is') return 'stageId';
+  if (pred.kind === 'type_is') return allowedSystem.has('typeId') ? 'typeId' : null;
+  if (pred.kind === 'system_state') return allowedSystem.has('status') ? 'status' : null;
+  if (pred.kind === 'outcome') return allowedSystem.has('stageOutcome') ? 'stageOutcome' : null;
   return null;
 }
 
@@ -53,20 +57,24 @@ function defaultPredicateFor(key: string, defaultTypeId: string): ConditionPredi
 
 /** Секция настройки фильтров виджета (`query.where`: системные `type_is`/`system_state`/`outcome` и динамические `cf.*`/`ind.*`/`ancestor.*`). */
 export function BuilderWhereSection(props: {
+  entity?: BiBuilderQuery['entity'];
   fields: readonly BiBuilderFieldMeta[];
   where: BiBuilderQuery['where'];
   onChangeWhere: (next: BiBuilderQuery['where']) => void;
 }) {
+  const entity = props.entity ?? 'tasks';
   const queryClient = useContext(QueryClientContext);
-  const hasTypeField = props.fields.some((f) => f.key === 'typeId' && f.filterable);
+  const hasTypeField =
+    entity === 'tasks' && props.fields.some((f) => f.key === 'typeId' && f.filterable);
   if (queryClient && hasTypeField) {
-    return <BuilderWhereWithTaskTypes {...props} />;
+    return <BuilderWhereWithTaskTypes {...props} entity={entity} />;
   }
-  return <BuilderWhereBody {...props} taskTypes={[]} />;
+  return <BuilderWhereBody {...props} entity={entity} taskTypes={[]} />;
 }
 
 /** Обёртка с загрузкой каталога типов задач при наличии `QueryClientProvider`. */
 function BuilderWhereWithTaskTypes(props: {
+  entity: BiBuilderQuery['entity'];
   fields: readonly BiBuilderFieldMeta[];
   where: BiBuilderQuery['where'];
   onChangeWhere: (next: BiBuilderQuery['where']) => void;
@@ -81,22 +89,25 @@ function BuilderWhereWithTaskTypes(props: {
 
 /** Основная отрисовка списка фильтров конструктора виджета. */
 function BuilderWhereBody({
+  entity,
   fields,
   where,
   taskTypes,
   onChangeWhere,
 }: {
+  entity: BiBuilderQuery['entity'];
   fields: readonly BiBuilderFieldMeta[];
   where: BiBuilderQuery['where'];
   taskTypes: readonly ProcessType[];
   onChangeWhere: (next: BiBuilderQuery['where']) => void;
 }) {
+  const allowedSystem = allowedSystemFilterKeys(entity);
   const firstTypeId = taskTypes[0]?.id ?? '';
   const filterable = fields.filter(
     (f) =>
       f.filterable &&
       (isDynamicFieldKey(f.key) ||
-        (SYSTEM_FILTER_KEYS.has(f.key) && (f.key !== 'typeId' || firstTypeId !== ''))),
+        (allowedSystem.has(f.key) && (f.key !== 'typeId' || firstTypeId !== ''))),
   );
   if (filterable.length === 0 && where.length === 0) return null;
 
@@ -129,7 +140,7 @@ function BuilderWhereBody({
         ) : null}
       </div>
       {where.map((pred, idx) => {
-        const currentKey = fieldKeyOf(pred);
+        const currentKey = fieldKeyOf(pred, allowedSystem);
         if (!currentKey) return null;
         const fieldMeta = fields.find((f) => f.key === currentKey);
         return (

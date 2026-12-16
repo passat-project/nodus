@@ -22,6 +22,11 @@ export function yearRange(year: number): DashboardCustomRange {
   return { from: `${year}-01-01`, to: `${year}-12-31` };
 }
 
+/** Список ближайших календарных лет вокруг опорного года для вкладки «Год». */
+export function yearChoicesAround(year: number): number[] {
+  return [year - 3, year - 2, year - 1, year, year + 1, year + 2];
+}
+
 /** Распознаёт полный календарный месяц или год в произвольном диапазоне `customRange`. */
 export function parseCalendarSelection(
   period: DashboardPeriod,

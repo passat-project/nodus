@@ -226,9 +226,11 @@ function ProjectTypesSelect({
   disabled: boolean;
   onChange: (next: Settings) => void;
 }) {
-  const { data: projectTypes = [] } = useProjectTypes(false);
+  // Загружаем с архивом, чтобы ранее выбранный и затем архивированный тип можно было снять (#1616).
+  const { data: allProjectTypes = [] } = useProjectTypes(true);
   const selected = settings.projectTypeIds ?? [];
   const selectedSet = new Set(selected);
+  const projectTypes = allProjectTypes.filter((t) => !t.archivedAt || selectedSet.has(t.id));
 
   /** Переключает тип проекта в списке разрешённых для выбора. */
   function toggle(typeId: string) {

@@ -168,4 +168,57 @@ describe('bi-query-context-filters (#1616)', () => {
     expect(clauses[1]!.sql).toContain('IS NULL');
     expect(clauses[2]!.sql).toContain('t."created_at"');
   });
+
+  it('не создаёт оракул секретного UUID через filters.projectId для projects/letters и нечувствителен к регистру UUID (#1616)', () => {
+    // 1) Для сущности `projects` (без `columns.projectId`) фильтр бьёт по `idExpr` — и скрытый, и чужой UUID отсекаются одинаково.
+    const projectsSpec: BiEntitySqlSpec = {
+      entity: 'projects',
+      label: 'Проекты',
+      fromSql: Prisma.sql`"projects" p`,
+      idExpr: Prisma.sql`p."id"`,
+      titleExpr: Prisma.sql`p."name"`,
+      dateExpr: Prisma.sql`p."created_at"`,
+      drilldownEntityKind: 'project',
+      columns: {},
+      hiddenProjectIds: [hiddenProjId],
+    };
+    const projOpen = buildBiCrossFilterClausesSql({ projectId: openProjId }, projectsSpec, {
+      ...baseBq,
+      entity: 'projects',
+    });
+    expect(projOpen).toHaveLength(1);
+    expect(projOpen[0]!.sql).toContain('p."id"');
+
+    // Регистронезависимое попадание секретного UUID (в верхнем регистре) при наличии matcher даёт false.
+    const projSecretUpper = buildBiCrossFilterClausesSql(
+      { projectId: hiddenProjId.toUpperCase() },
+      projectsSpec,
+      { ...baseBq, entity: 'projects' },
+    );
+    expect(projSecretUpper).toHaveLength(1);
+    expect(projSecretUpper[0]!.sql).toBe('false');
+
+    // 2) Для сущности `letters` без `columns.projectId` и без `cf.*(project)` фильтр неприменим (no-op) и для секретного, и для неизвестного UUID.
+    const lettersSpec: BiEntitySqlSpec = {
+      entity: 'letters',
+      label: 'Письма',
+      fromSql: Prisma.sql`"letters" l`,
+      idExpr: Prisma.sql`l."id"`,
+      titleExpr: Prisma.sql`l."subject"`,
+      dateExpr: Prisma.sql`l."created_at"`,
+      drilldownEntityKind: 'letter',
+      columns: {},
+      hiddenProjectIds: [hiddenProjId],
+    };
+    const letterSecret = buildBiCrossFilterClausesSql({ projectId: hiddenProjId }, lettersSpec, {
+      ...baseBq,
+      entity: 'letters',
+    });
+    const letterUnknown = buildBiCrossFilterClausesSql({ projectId: openProjId }, lettersSpec, {
+      ...baseBq,
+      entity: 'letters',
+    });
+    expect(letterSecret).toEqual([]);
+    expect(letterUnknown).toEqual([]);
+  });
 });

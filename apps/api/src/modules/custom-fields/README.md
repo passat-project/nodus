@@ -66,7 +66,7 @@ CUSTOM_FIELD_REGISTRY: CustomFieldRegistry {
 
 Списковые операции (#604, I8): создание атрибута `enum`/`multienum` или смена `settings.dictionaryId` требует `dictionary.manage` — сервер не полагается на блокировку UI #491 (403 `FORBIDDEN`, проверка до существования словаря). Правка имени/подсказки/умолчания уже созданного списка доступна с одним `custom_field.manage`.
 
-Атрибут типа `project` (#1616): опциональное `settings.projectTypeIds` ограничивает допустимые типы проектов для выбора (пустой список = все типы). Проверяется на UI (`ProjectEditor`) и на сервере (`reference-check.ts`, `CustomFieldValueValidator` через `PROJECT_READER.numberContext`) после проверки видимости актёру (без оракула секретности).
+Атрибут типа `project` (#1616): опциональное `settings.projectTypeIds` ограничивает допустимые типы проектов для выбора (пустой список = все типы). Проверяется на UI (`ProjectEditor`) и на сервере (`reference-check.ts`, `CustomFieldValueValidator` через узкий батч `PROJECT_READER.projectTypesByIds`) после проверки видимости актёру (без оракула секретности).
 
 ## Счётчики номеров (#630, модель v3)
 

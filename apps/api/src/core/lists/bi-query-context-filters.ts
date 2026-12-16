@@ -161,24 +161,30 @@ export function buildBiCrossFilterClausesSql(
   }
 
   if (filters.projectId) {
-    const hiddenSet = new Set(spec.hiddenProjectIds ?? []);
-    if (hiddenSet.has(filters.projectId)) {
-      parts.push(Prisma.sql`false`);
-    } else {
-      const cfProjectKeys = referencedProjectCfKeys(bq, spec);
-      const matchers: Prisma.Sql[] = [];
-      if (cfProjectKeys.length > 0) {
-        for (const cfKey of cfProjectKeys) {
-          const cfField = resolveBiField(cfKey, spec);
-          matchers.push(Prisma.sql`(${cfField.expr})::text = ${filters.projectId}`);
-        }
+    const pidLower = filters.projectId.toLowerCase();
+    const hiddenSet = new Set((spec.hiddenProjectIds ?? []).map((id) => id.toLowerCase()));
+    const cfProjectKeys = referencedProjectCfKeys(bq, spec);
+    const matchers: Prisma.Sql[] = [];
+    if (cfProjectKeys.length > 0) {
+      for (const cfKey of cfProjectKeys) {
+        const cfField = resolveBiField(cfKey, spec);
+        matchers.push(Prisma.sql`(${cfField.expr})::text = ${filters.projectId}`);
       }
-      if (spec.columns.projectId) {
-        matchers.push(eqUuidColSql(spec.columns.projectId.expr, filters.projectId));
-      }
-      if (matchers.length === 1) {
+    }
+    if (spec.columns.projectId) {
+      matchers.push(eqUuidColSql(spec.columns.projectId.expr, filters.projectId));
+    } else if (spec.entity === 'projects') {
+      // Для сущности `projects` сам `idExpr` — проект; `rbacWhere` уже отсекает скрытые (без оракула, #1616).
+      matchers.push(eqUuidColSql(spec.idExpr, filters.projectId));
+    }
+    // Проверяем `hiddenSet` только если фильтр реально применим к сущности (`matchers.length > 0`),
+    // иначе no-op для `letters` без `cf.*(project)` превращался бы в оракул секретного UUID (#1616).
+    if (matchers.length > 0) {
+      if (hiddenSet.has(pidLower)) {
+        parts.push(Prisma.sql`false`);
+      } else if (matchers.length === 1) {
         parts.push(matchers[0]!);
-      } else if (matchers.length > 1) {
+      } else {
         parts.push(Prisma.sql`(${Prisma.join(matchers, ' OR ')})`);
       }
     }

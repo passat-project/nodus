@@ -63,7 +63,10 @@ export class TaskDecidersCacheStore {
         this.cache.delete(userId);
         this.inFlight.delete(userId);
       }
-      if (this.userEpochs.size > MAX_CACHE_ENTRIES * 2) this.userEpochs.clear();
+      if (this.userEpochs.size > MAX_CACHE_ENTRIES * 2) {
+        this.globalEpoch += 1;
+        this.userEpochs.clear();
+      }
     } else {
       this.globalEpoch += 1;
       this.userEpochs.clear();

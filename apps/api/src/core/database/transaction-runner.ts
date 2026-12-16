@@ -50,7 +50,17 @@ export class TransactionRunner {
     const result = await postCommitHooks.run(hooks, () =>
       this.prisma.$transaction(fn, { timeout: 10_000 }),
     );
-    for (const hook of hooks) hook();
+    for (const hook of hooks) {
+      try {
+        hook();
+      } catch (error) {
+        // Транзакция уже закоммичена — изолируем падение post-commit хука, не ломая ответ и остальные хуки (#1616).
+        this.logger.error(
+          'Post-commit hook failed',
+          error instanceof Error ? error.stack : String(error),
+        );
+      }
+    }
     return result;
   }
 

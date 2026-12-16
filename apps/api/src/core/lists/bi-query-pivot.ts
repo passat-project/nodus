@@ -8,6 +8,84 @@ import { buildMeasureSql, resolveBiField, type BiEntitySqlSpec } from './bi-quer
 const MAX_BUCKETS = 50;
 const MAX_SERIES = 20;
 
+interface CellAccumulator {
+  val: number;
+  weight: number;
+}
+
+/**
+ * Аккумулирует ячейки `(keyA, keyB) -> value` с учётом коллизий одинаковых подписей
+ * (например, два удалённых проекта или тёзки) по функции меры `fn` (#1616).
+ */
+export function accumulateBiCellMap<T>(
+  rows: readonly T[],
+  keyOf: (row: T) => string,
+  valOf: (row: T) => number,
+  cntOf: (row: T) => number,
+  fn: BiBuilderQuery['measures'][number]['fn'],
+): Map<string, number> {
+  const acc = new Map<string, CellAccumulator>();
+  for (const row of rows) {
+    const k = keyOf(row);
+    const v = Number(valOf(row) || 0);
+    const w = Math.max(1, Number(cntOf(row) || 1));
+    const prev = acc.get(k);
+    if (!prev) {
+      acc.set(k, { val: fn === 'avg' ? v * w : v, weight: w });
+      continue;
+    }
+    if (fn === 'min') {
+      prev.val = Math.min(prev.val, v);
+    } else if (fn === 'max') {
+      prev.val = Math.max(prev.val, v);
+    } else if (fn === 'avg') {
+      prev.val += v * w;
+      prev.weight += w;
+    } else {
+      prev.val += v;
+    }
+  }
+  const result = new Map<string, number>();
+  for (const [k, item] of acc) {
+    result.set(k, roundBi2(fn === 'avg' ? item.val / item.weight : item.val));
+  }
+  return result;
+}
+
+/** Выполняет KPI-запрос BI-конструктора (с контролем смешения валют). */
+export async function executeBiKpi(
+  tx: TransactionClient,
+  bq: BiBuilderQuery,
+  spec: BiEntitySqlSpec,
+  whereSql: Prisma.Sql,
+  generatedAt: string,
+): Promise<WidgetQueryResult> {
+  const m0 = bq.measures[0] ?? { fn: 'count' as const };
+  const { sql: mSql, resolvedField } = buildMeasureSql(m0, spec);
+  const currencyCheck = resolvedField?.currencyExpr
+    ? Prisma.sql`COUNT(DISTINCT ${resolvedField.currencyExpr})::int`
+    : Prisma.sql`0::int`;
+  const rows = await tx.$queryRaw<{ val: number | null; currencies: number }[]>`
+    SELECT ${mSql} AS val, ${currencyCheck} AS currencies
+    FROM ${spec.fromSql}
+    WHERE ${whereSql}
+  `;
+  const row = rows[0];
+  const value = roundBi2(Number(row?.val ?? 0));
+  const mixedCurrencies = (row?.currencies ?? 0) > 1;
+  return {
+    status: 'ok',
+    generatedAt,
+    data: {
+      kind: 'kpi',
+      value,
+      previousValue: null,
+      deltaPercent: null,
+      hint: mixedCurrencies ? 'Обнаружены разные валюты' : undefined,
+    },
+  };
+}
+
 /**
  * Выполняет сводную таблицу (Pivot) BI-конструктора (#1466, #1616).
  * Для ссылочных `cf.*` с `labelForKeyExpr` группирует во внутреннем подзапросе строго по ключу,
@@ -46,10 +124,12 @@ export async function executeBiPivot(
     ? Prisma.sql`COALESCE(NULLIF(btrim((${colField!.labelForKeyExpr!(Prisma.sql`agg.c_key`)})::text), ''), ${BI_EMPTY_LABEL})`
     : Prisma.sql`agg.c_key`;
 
-  const rawRows = await tx.$queryRaw<{ r_label: string; c_label: string; val: number }[]>`
-    SELECT ${outerRowExpr} AS r_label, ${outerColExpr} AS c_label, agg.val
+  const rawRows = await tx.$queryRaw<
+    { r_label: string; c_label: string; val: number; cnt?: number }[]
+  >`
+    SELECT ${outerRowExpr} AS r_label, ${outerColExpr} AS c_label, agg.val, agg.cnt
     FROM (
-      SELECT ${innerRowExpr} AS r_key, ${innerColExpr} AS c_key, ${mSql} AS val
+      SELECT ${innerRowExpr} AS r_key, ${innerColExpr} AS c_key, ${mSql} AS val, COUNT(*)::int AS cnt
       FROM ${spec.fromSql} ${lateralSql}
       WHERE ${whereSql}
       GROUP BY 1, 2
@@ -62,7 +142,13 @@ export async function executeBiPivot(
 
   const rowOrder = [...new Set(rawRows.map((r) => r.r_label))].slice(0, MAX_BUCKETS);
   const colOrder = [...new Set(rawRows.map((r) => r.c_label))].slice(0, MAX_SERIES);
-  const lookup = new Map(rawRows.map((r) => [`${r.r_label}\u0000${r.c_label}`, roundBi2(r.val)]));
+  const lookup = accumulateBiCellMap(
+    rawRows,
+    (r) => `${r.r_label}\u0000${r.c_label}`,
+    (r) => r.val,
+    (r) => r.cnt ?? 1,
+    m0.fn,
+  );
 
   const values: (number | null)[][] = rowOrder.map((r) =>
     colOrder.map((c) => lookup.get(`${r}\u0000${c}`) ?? 0),

@@ -131,4 +131,64 @@ describe('BI SQL-движок: drilldown, prototype guard и таймауты (#
     expect(dataSql).toContain('SELECT DISTINCT ON (');
     expect(dataSql).toContain('ORDER BY sub.ord DESC NULLS LAST');
   });
+
+  it('executeBiDrilldown использует InitPlan вместо SubPlan для текстовых подписей и сентинелов cf.*(project|enum) (#1616)', async () => {
+    const cfProj = '66666666-6666-4666-8666-666666666666';
+    const cfEnum = '77777777-7777-4777-8777-777777777777';
+    const spec: BiEntitySqlSpec = {
+      ...makeSpec(),
+      hiddenProjectIds: [],
+      cfDefs: new Map([
+        [cfProj, { id: cfProj, name: 'Проект', type: 'project' }],
+        [cfEnum, { id: cfEnum, name: 'Категория', type: 'enum' }],
+      ]),
+    };
+    const capturedSql: Prisma.Sql[] = [];
+    const tx = {
+      $executeRawUnsafe: vi.fn().mockResolvedValue(0),
+      $queryRaw: vi.fn((first: TemplateStringsArray | Prisma.Sql, ...rest: unknown[]) => {
+        const built = Array.isArray(first)
+          ? Prisma.sql(first as TemplateStringsArray, ...rest)
+          : (first as Prisma.Sql);
+        capturedSql.push(built);
+        return Promise.resolve([{ cnt: 0 }]);
+      }),
+    };
+    const prisma = {
+      $transaction: vi.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
+    } as unknown as PrismaService;
+
+    await executeBiDrilldown(
+      prisma,
+      {
+        query: {
+          kind: 'pivot',
+          source: 'tasks',
+          metric: 'tasks_by_status',
+          period: 'all',
+          builderQuery: {
+            entity: 'tasks',
+            groupBy: { field: `cf.${cfProj}` },
+            seriesBy: { field: `cf.${cfEnum}` },
+            measures: [{ fn: 'count' }],
+            where: [],
+            sortBy: 'value_desc',
+            limit: 20,
+          },
+        },
+        bucketKey: 'Объект А',
+        seriesKey: 'Срочно',
+        limit: 20,
+      },
+      spec,
+      [],
+      null,
+    );
+    const countSql = capturedSql[0]?.sql ?? '';
+    expect(countSql).toContain('IN (SELECT p."id"::text FROM "projects" p WHERE p."name" =');
+    expect(countSql).toContain(
+      'IN (SELECT di."id"::text FROM "dictionary_items" di WHERE di."name" =',
+    );
+    expect(countSql).not.toContain('COALESCE((SELECT p."name"');
+  });
 });

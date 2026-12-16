@@ -11,6 +11,7 @@ import {
   monthRange,
   parseCalendarSelection,
   stepCalendarRange,
+  yearChoicesAround,
   yearRange,
 } from './dashboard-period-calendar.js';
 
@@ -60,6 +61,16 @@ export function DashboardPeriodPicker({
   );
 
   const canSelectCalendar = Boolean(onCustomRangeChange);
+  const activeCustomRange = globalPeriod === 'custom' ? customRange : undefined;
+
+  /** При открытии поповера синхронизирует активную вкладку и год с актуальным периодом отчёта (#1616). */
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (nextOpen) {
+      setTab(parsed?.kind === 'month' ? 'month' : parsed?.kind === 'year' ? 'year' : 'presets');
+      setBrowseYear(parsed && 'year' in parsed ? parsed.year : currentYear);
+    }
+    setOpen(nextOpen);
+  };
 
   const selectRange = (range: DashboardCustomRange, closeAfter = true) => {
     if (!onCustomRangeChange) return;
@@ -95,17 +106,7 @@ export function DashboardPeriodPicker({
     return ui.home.dashboard.periods[globalPeriod];
   }, [globalPeriod, parsed]);
 
-  const yearChoices = useMemo(
-    () => [
-      currentYear - 3,
-      currentYear - 2,
-      currentYear - 1,
-      currentYear,
-      currentYear + 1,
-      currentYear + 2,
-    ],
-    [currentYear],
-  );
+  const yearChoices = useMemo(() => yearChoicesAround(currentYear), [currentYear]);
 
   return (
     <div className="inline-flex items-center gap-1">
@@ -122,7 +123,7 @@ export function DashboardPeriodPicker({
         </Button>
       ) : null}
 
-      <Popover open={open} onOpenChange={setOpen}>
+      <Popover open={open} onOpenChange={handleOpenChange}>
         <PopoverTrigger asChild>
           <button
             type="button"
@@ -195,11 +196,11 @@ export function DashboardPeriodPicker({
                       <Input
                         type="date"
                         aria-label={ui.reports.filters.from}
-                        value={customRange?.from ?? ''}
+                        value={activeCustomRange?.from ?? ''}
                         onChange={(e) => {
                           const val = e.target.value;
                           if (!val) return;
-                          const prevTo = customRange?.to;
+                          const prevTo = activeCustomRange?.to;
                           const nextTo = prevTo && prevTo >= val ? prevTo : val;
                           selectRange({ from: val, to: nextTo }, false);
                         }}
@@ -208,11 +209,11 @@ export function DashboardPeriodPicker({
                       <Input
                         type="date"
                         aria-label={ui.reports.filters.to}
-                        value={customRange?.to ?? ''}
+                        value={activeCustomRange?.to ?? ''}
                         onChange={(e) => {
                           const val = e.target.value;
                           if (!val) return;
-                          const prevFrom = customRange?.from;
+                          const prevFrom = activeCustomRange?.from;
                           const nextFrom = prevFrom && prevFrom <= val ? prevFrom : val;
                           selectRange({ from: nextFrom, to: val }, false);
                         }}

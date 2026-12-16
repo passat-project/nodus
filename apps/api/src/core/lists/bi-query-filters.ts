@@ -183,18 +183,30 @@ export function buildBiFilterClausesSql(
         parts.push(Prisma.sql`(${field.expr} IS NOT NULL AND btrim(${asText}) <> '')`);
         break;
       case 'eq':
-        parts.push(
-          field.numericExpr && typeof clause.value === 'number'
-            ? Prisma.sql`${field.numericExpr} = ${clause.value}`
-            : Prisma.sql`${asText} = ${String(clause.value ?? '')}`,
-        );
+        if (
+          field.numericExpr &&
+          typeof clause.value === 'number' &&
+          Number.isFinite(clause.value)
+        ) {
+          parts.push(Prisma.sql`${field.numericExpr} = ${clause.value}`);
+        } else if (!field.numericExpr || (clause.value !== undefined && clause.value !== '')) {
+          parts.push(Prisma.sql`${asText} = ${String(clause.value ?? '')}`);
+        }
         break;
       case 'ne':
-        parts.push(
-          field.numericExpr && typeof clause.value === 'number'
-            ? Prisma.sql`(${field.numericExpr} IS NULL OR ${field.numericExpr} <> ${clause.value})`
-            : Prisma.sql`(${field.expr} IS NULL OR ${asText} <> ${String(clause.value ?? '')})`,
-        );
+        if (
+          field.numericExpr &&
+          typeof clause.value === 'number' &&
+          Number.isFinite(clause.value)
+        ) {
+          parts.push(
+            Prisma.sql`(${field.numericExpr} IS NULL OR ${field.numericExpr} <> ${clause.value})`,
+          );
+        } else if (!field.numericExpr || (clause.value !== undefined && clause.value !== '')) {
+          parts.push(
+            Prisma.sql`(${field.expr} IS NULL OR ${asText} <> ${String(clause.value ?? '')})`,
+          );
+        }
         break;
       case 'in_any': {
         const values = Array.isArray(clause.value) ? clause.value.map(String) : [];
@@ -226,9 +238,13 @@ export function buildBiFilterClausesSql(
               : clause.op === 'lt'
                 ? Prisma.raw('<')
                 : Prisma.raw('<=');
-        if (field.numericExpr && typeof clause.value === 'number') {
+        if (
+          field.numericExpr &&
+          typeof clause.value === 'number' &&
+          Number.isFinite(clause.value)
+        ) {
           parts.push(Prisma.sql`${field.numericExpr} ${opSql} ${clause.value}`);
-        } else {
+        } else if (!field.numericExpr) {
           parts.push(Prisma.sql`${asText} ${opSql} ${String(clause.value ?? '')}`);
         }
         break;

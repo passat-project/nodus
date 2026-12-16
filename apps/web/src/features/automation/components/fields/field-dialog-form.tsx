@@ -167,9 +167,23 @@ export function FieldDialogForm({
                 {/* Редактор form-варианта — сам контрол с рамкой: обёртка
                     давала двойной бордюр (рамка в рамке). У существующего
                     атрибута берём настоящее определение (справочник и имена
-                    ссылок), у нового — черновик. */}
+                    ссылок), но подмешиваем актуальные настройки из черновика
+                    (например, `projectTypeIds` для типа «Проект», #1616). */}
                 <CustomFieldEditor
-                  definition={definition ?? preview}
+                  definition={
+                    definition
+                      ? {
+                          ...definition,
+                          settings: {
+                            ...definition.settings,
+                            ...preview.settings,
+                            ...(draft.family === 'project'
+                              ? { projectTypeIds: draft.settings.projectTypeIds }
+                              : {}),
+                          },
+                        }
+                      : preview
+                  }
                   value={draft.companyValue ?? undefined}
                   refs={draft.companyRefs}
                   disabled={disabled}

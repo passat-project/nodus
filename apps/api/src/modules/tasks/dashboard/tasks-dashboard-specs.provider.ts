@@ -17,7 +17,7 @@ export async function loadTaskCfDefs(prisma: PrismaService): Promise<Map<string,
 /** SQL-спецификация сущности `tasks` для No-Code BI-конструктора и Drill-down. */
 export function buildTasksSqlSpec(
   cfDefs: ReadonlyMap<string, BiCfDef>,
-  hiddenProjectIds: readonly string[] = [],
+  hiddenProjectIds: readonly string[],
 ): BiEntitySqlSpec {
   return {
     entity: 'tasks',

@@ -226,7 +226,9 @@ export function draftDefinition(
           ? { precision: draft.settings.precision ?? 0 }
           : type === 'registry_row' && draft.settings.registryId
             ? { registryId: draft.settings.registryId }
-            : {},
+            : type === 'project' && draft.settings.projectTypeIds?.length
+              ? { projectTypeIds: draft.settings.projectTypeIds }
+              : {},
     dictionary: null,
     defaultValue: null,
     defaultRefs: [],

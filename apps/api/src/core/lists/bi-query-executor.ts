@@ -8,7 +8,7 @@ import {
   buildBiCrossFilterClausesSql,
   buildBiPeriodClauseSql,
 } from './bi-query-context-filters.js';
-import { executeBiPivot } from './bi-query-pivot.js';
+import { accumulateBiCellMap, executeBiKpi, executeBiPivot } from './bi-query-pivot.js';
 import {
   BI_EMPTY_LABEL,
   buildDimSql,
@@ -68,30 +68,7 @@ export async function executeBiBuilderQuery(
     }
 
     if (query.kind === 'kpi') {
-      const m0 = bq.measures[0] ?? { fn: 'count' as const };
-      const { sql: mSql, resolvedField } = buildMeasureSql(m0, spec);
-      const currencyCheck = resolvedField?.currencyExpr
-        ? Prisma.sql`COUNT(DISTINCT ${resolvedField.currencyExpr})::int`
-        : Prisma.sql`0::int`;
-      const rows = await tx.$queryRaw<{ val: number | null; currencies: number }[]>`
-        SELECT ${mSql} AS val, ${currencyCheck} AS currencies
-        FROM ${spec.fromSql}
-        WHERE ${whereSql}
-      `;
-      const row = rows[0];
-      const value = roundBi2(Number(row?.val ?? 0));
-      const mixedCurrencies = (row?.currencies ?? 0) > 1;
-      return {
-        status: 'ok',
-        generatedAt,
-        data: {
-          kind: 'kpi',
-          value,
-          previousValue: null,
-          deltaPercent: null,
-          hint: mixedCurrencies ? 'Обнаружены разные валюты' : undefined,
-        },
-      };
+      return executeBiKpi(tx, bq, spec, whereSql, generatedAt);
     }
 
     if (query.kind === 'pivot') {
@@ -139,7 +116,9 @@ async function executeBiChartOrLeaderboard(
     const serDeferred = Boolean(serField.labelForKeyExpr && !bq.seriesBy.dateBucket);
     const rows =
       grpDeferred || serDeferred
-        ? await tx.$queryRaw<{ g_key: string; g_label: string; s_label: string; val: number }[]>`
+        ? await tx.$queryRaw<
+            { g_key: string; g_label: string; s_label: string; val: number; cnt?: number }[]
+          >`
             SELECT
               agg.g_key,
               ${
@@ -152,7 +131,8 @@ async function executeBiChartOrLeaderboard(
                   ? Prisma.sql`COALESCE(NULLIF(btrim((${serField.labelForKeyExpr!(Prisma.sql`agg.s_key`)})::text), ''), ${BI_EMPTY_LABEL})`
                   : Prisma.sql`agg.s_key`
               } AS s_label,
-              agg.val
+              agg.val,
+              agg.cnt
             FROM (
               SELECT
                 COALESCE(NULLIF(btrim((${grpDim.keyExpr})::text), ''), '__empty__') AS g_key,
@@ -166,7 +146,8 @@ async function executeBiChartOrLeaderboard(
                     ? Prisma.sql`COALESCE(NULLIF(btrim((${serDim.keyExpr})::text), ''), '__empty__')`
                     : Prisma.sql`COALESCE(NULLIF(btrim((${serDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL})`
                 } AS s_key,
-                ${mSql} AS val
+                ${mSql} AS val,
+                COUNT(*)::int AS cnt
               FROM ${spec.fromSql} ${lateralSql}
               WHERE ${whereSql}
               GROUP BY 1, 2, 3
@@ -174,12 +155,15 @@ async function executeBiChartOrLeaderboard(
               LIMIT 600
             ) agg
           `
-        : await tx.$queryRaw<{ g_key: string; g_label: string; s_label: string; val: number }[]>`
+        : await tx.$queryRaw<
+            { g_key: string; g_label: string; s_label: string; val: number; cnt?: number }[]
+          >`
             SELECT
               COALESCE(NULLIF(btrim((${grpDim.keyExpr})::text), ''), '__empty__') AS g_key,
               COALESCE(NULLIF(btrim((${grpDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) AS g_label,
               COALESCE(NULLIF(btrim((${serDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) AS s_label,
-              ${mSql} AS val
+              ${mSql} AS val,
+              COUNT(*)::int AS cnt
             FROM ${spec.fromSql} ${lateralSql}
             WHERE ${whereSql}
             GROUP BY 1, 2, 3
@@ -187,12 +171,30 @@ async function executeBiChartOrLeaderboard(
             LIMIT 600
           `;
     if (rows.length === 0) return { status: 'empty', generatedAt, data: null };
+    const cellMap = accumulateBiCellMap(
+      rows,
+      (r) => `${r.g_label}\u0000${r.s_label}`,
+      (r) => r.val,
+      (r) => r.cnt ?? 1,
+      m0.fn,
+    );
+    const catTotals = accumulateBiCellMap(
+      rows,
+      (r) => r.g_label,
+      (r) => r.val,
+      (r) => r.cnt ?? 1,
+      m0.fn,
+    );
     // Группируем категории с учётом `bq.sortBy` и хронологии `g_key` для дат.
     const catStats = new Map<string, { key: string; label: string; total: number }>();
     for (const r of rows) {
-      const prev = catStats.get(r.g_label);
-      if (prev) prev.total += Number(r.val || 0);
-      else catStats.set(r.g_label, { key: r.g_key, label: r.g_label, total: Number(r.val || 0) });
+      if (!catStats.has(r.g_label)) {
+        catStats.set(r.g_label, {
+          key: r.g_key,
+          label: r.g_label,
+          total: catTotals.get(r.g_label) ?? 0,
+        });
+      }
     }
     const sortedCats = [...catStats.values()]
       .sort((a, b) => {
@@ -208,11 +210,10 @@ async function executeBiChartOrLeaderboard(
       .slice(0, limit);
     const categories = sortedCats.map((c) => c.label);
     const seriesNames = [...new Set(rows.map((r) => r.s_label))].slice(0, MAX_SERIES);
-    const map = new Map(rows.map((r) => [`${r.g_label}\u0000${r.s_label}`, roundBi2(r.val)]));
     const series = seriesNames.map((label) => ({
       key: label,
       label,
-      values: categories.map((cat) => map.get(`${cat}\u0000${label}`) ?? 0),
+      values: categories.map((cat) => cellMap.get(`${cat}\u0000${label}`) ?? 0),
     }));
     const points = sortedCats.map((cat, idx) => ({
       key: cat.key,

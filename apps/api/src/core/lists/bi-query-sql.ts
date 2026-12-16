@@ -256,7 +256,7 @@ export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBi
 
     if (def.type === 'enum') {
       const labelForKeyExpr = (keySql: Prisma.Sql) =>
-        Prisma.sql`(CASE WHEN ${keySql} ~ ${UUID_PG_RE} THEN COALESCE((SELECT di."name" FROM "dictionary_items" di WHERE di."id" = (${keySql})::uuid), ${keySql}) ELSE ${keySql} END)`;
+        Prisma.sql`(CASE WHEN ${keySql} = '__empty__' THEN NULL WHEN ${keySql} ~ ${UUID_PG_RE} THEN COALESCE((SELECT di."name" FROM "dictionary_items" di WHERE di."id" = (${keySql})::uuid), ${keySql}) ELSE ${keySql} END)`;
       return {
         key: field,
         label: def.name,
