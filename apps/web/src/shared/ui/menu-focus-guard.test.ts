@@ -59,4 +59,58 @@ describe('useMenuFocusGuard (#599)', () => {
 
     expect(event.preventDefault).not.toHaveBeenCalled();
   });
+
+  it('если при закрытии после onSelect фокус уже в другом поле (вне меню) — не крадём его обратно (#1622)', () => {
+    const { result } = renderHook(() => useMenuFocusGuard());
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    input.focus();
+    const event = closeEvent();
+
+    try {
+      result.current.contentProps.onCloseAutoFocus(event);
+      expect(event.preventDefault).toHaveBeenCalledTimes(1);
+    } finally {
+      input.remove();
+    }
+  });
+
+  it('если при закрытии фокус внутри [role="menu"] — возврат фокуса на триггер сохраняется (#1622)', () => {
+    const { result } = renderHook(() => useMenuFocusGuard());
+    const menu = document.createElement('div');
+    menu.setAttribute('role', 'menu');
+    const item = document.createElement('button');
+    menu.appendChild(item);
+    document.body.appendChild(menu);
+    item.focus();
+    const event = closeEvent();
+
+    try {
+      result.current.contentProps.onCloseAutoFocus(event);
+      expect(event.preventDefault).not.toHaveBeenCalled();
+    } finally {
+      menu.remove();
+    }
+  });
+
+  it('если фокус уже в другом открытом [role="menu"] — закрытие старого меню не крадёт фокус (#1622)', () => {
+    const { result } = renderHook(() => useMenuFocusGuard());
+    const closingMenu = document.createElement('div');
+    closingMenu.setAttribute('role', 'menu');
+    const otherMenu = document.createElement('div');
+    otherMenu.setAttribute('role', 'menu');
+    const otherItem = document.createElement('button');
+    otherMenu.appendChild(otherItem);
+    document.body.append(closingMenu, otherMenu);
+    otherItem.focus();
+    const event = { preventDefault: vi.fn(), currentTarget: closingMenu } as unknown as Event;
+
+    try {
+      result.current.contentProps.onCloseAutoFocus(event);
+      expect(event.preventDefault).toHaveBeenCalledTimes(1);
+    } finally {
+      closingMenu.remove();
+      otherMenu.remove();
+    }
+  });
 });

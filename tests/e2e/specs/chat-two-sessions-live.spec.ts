@@ -204,11 +204,20 @@ test.describe('живой чат: две сессии (#104)', () => {
     // событие → галочки у A; низ беседы у B открыт — квитанция уходит сама).
     await expect(pageA.getByLabel('просмотрено').first()).toBeVisible({ timeout: 10_000 });
 
-    // Разрыв сети: B офлайн → A шлёт второе → B возвращается и догоняет.
+    // Разрыв сети: B офлайн → A шлёт второе → ждём реального POST /messages → 201 на сервере
+    // (а не только оптимистичного рендера с pending-галочкой) → B возвращается и догоняет (#1622).
     await contextB.setOffline(true);
     const msg2 = `e2e-ws-${RUN}-msg2`;
+    const sentMsg2 = pageA.waitForResponse(
+      (res) =>
+        res.request().method() === 'POST' &&
+        res.url().includes(`/chat/conversations/${conversationId}/messages`) &&
+        res.status() === 201,
+      { timeout: 10_000 },
+    );
     await composer.fill(msg2);
     await composer.press('Enter');
+    await sentMsg2;
     await expect(pageA.getByText(msg2).first()).toBeVisible({ timeout: 5_000 });
     await expect(pageB.getByText(msg2)).toBeHidden(); // офлайн — не видел
     await contextB.setOffline(false);
@@ -227,6 +236,16 @@ test.describe('живой чат: две сессии (#104)', () => {
     // вьюпорта» не существовало и premise теста ломался). Гарантия — ВЫСОТА
     // сообщений (8 строк × 12), а не их количество: 40 запросов роняли воркер
     // Playwright внутренним assert'ом на финализации (repro 25.09).
+    // Самодостаточный верхний якорь этого теста (не зависим от msg1 из теста 1, #1622).
+    const topMsg = `e2e-ws-${RUN}-scroll-top`;
+    const topRes = await apiPost(
+      admin.token,
+      `/chat/conversations/${conversationId}/messages`,
+      { text: topMsg },
+      `e2e-ws-${RUN}-scroll-top`,
+    );
+    expect(topRes.status).toBe(201);
+    await topRes.json();
     const tall = (i: number) =>
       'e2e-ws-' +
       RUN +
@@ -262,7 +281,7 @@ test.describe('живой чат: две сессии (#104)', () => {
     // ГАРДЫ premise: (1) лента B обязана быть загружена ДО колеса — на
     // медленном CI колесо по пустому/верхнему скроллеру тратилось впустую,
     // авто-догон ставил B вниз и msg3 оставался видимым; (2) после колеса
-    // утверждаем, что верх ДОСТИГНУТ (msg1 из теста 1) — иначе тест падает
+    // утверждаем, что верх ДОСТИГНУТ (якорное `topMsg` этого теста) — иначе тест падает
     // громко в месте причины, а не следствия.
     const viewportB = pageB.locator('[data-slot="message-scroller-viewport"]');
     await expect(viewportB.locator('[data-message-id]').first()).toBeVisible({
@@ -272,7 +291,7 @@ test.describe('живой чат: две сессии (#104)', () => {
     await pageB.mouse.move(boxB!.x + boxB!.width / 2, boxB!.y + boxB!.height / 2);
     await pageB.mouse.wheel(0, -10_000);
     await expect(
-      pageB.getByText(`e2e-ws-${RUN}-msg1`, { exact: true }).first(),
+      pageB.getByText(topMsg, { exact: true }).first(),
       'B доехал колесом до верха истории',
     ).toBeVisible({ timeout: 5_000 });
 
@@ -325,6 +344,16 @@ test.describe('живой чат: две сессии (#104)', () => {
   });
 
   test('неактивное окно не читает; возврат внимания дочитывает (#770)', async ({ browser }) => {
+    // Самодостаточное стартовое сообщение, чтобы лента B никогда не была пустой при ретрае (#1622).
+    const seedRes = await apiPost(
+      admin.token,
+      `/chat/conversations/${conversationId}/messages`,
+      { text: `e2e-ws-${RUN}-focus-seed` },
+      `e2e-ws-${RUN}-focus-seed`,
+    );
+    expect(seedRes.status).toBe(201);
+    await seedRes.json();
+
     const contextA = await browser.newContext();
     const contextB = await browser.newContext();
     const pageA = await contextA.newPage();

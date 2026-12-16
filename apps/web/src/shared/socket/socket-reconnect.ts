@@ -27,3 +27,39 @@ export function notifySocketReconnect(): void {
     }
   }
 }
+
+/**
+ * Подписка на `window` `'offline'`/`'online'` (#1622): при коротком обрыве сети
+ * (< pingTimeout) WebSocket часто остаётся в half-open состоянии (`connected === true`),
+ * но серверные пакеты потеряны на 25–45 с. При выходе из офлайна перезапускаем
+ * half-open сокет (`disconnect` → `connect`) и вызываем `onBackOnline` для догона.
+ */
+export function bindWindowOnlineReconnect(
+  client: { connected: boolean; connect(): unknown; disconnect(): unknown },
+  isCurrent: () => boolean,
+  onBackOnline: () => void,
+): (() => void) | null {
+  if (typeof window === 'undefined') return null;
+  let sawOffline = false;
+  const onOffline = (): void => {
+    if (isCurrent()) sawOffline = true;
+  };
+  const onOnline = (): void => {
+    if (!isCurrent()) return;
+    const wasOffline = sawOffline;
+    sawOffline = false;
+    if (wasOffline && client.connected) {
+      client.disconnect();
+      client.connect();
+    } else if (!client.connected) {
+      client.connect();
+    }
+    onBackOnline();
+  };
+  window.addEventListener('offline', onOffline);
+  window.addEventListener('online', onOnline);
+  return () => {
+    window.removeEventListener('offline', onOffline);
+    window.removeEventListener('online', onOnline);
+  };
+}

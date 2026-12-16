@@ -82,4 +82,18 @@ describe('socket-client: reconnect инвалидирует таймер (#1049)
     window.dispatchEvent(new Event('online'));
     expect(invalidate).not.toHaveBeenCalled();
   });
+
+  it('после offline → online принудительно перезапускает half-open сокет (`connected === true`, #1622)', () => {
+    joinConversation('conv-1');
+    fakeSocket.connected = true;
+    fakeSocket.disconnect.mockClear();
+    fakeSocket.connect.mockClear();
+
+    window.dispatchEvent(new Event('offline'));
+    window.dispatchEvent(new Event('online'));
+
+    expect(fakeSocket.disconnect).toHaveBeenCalledTimes(1);
+    expect(fakeSocket.connect).toHaveBeenCalledTimes(1);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.messages('conv-1') });
+  });
 });

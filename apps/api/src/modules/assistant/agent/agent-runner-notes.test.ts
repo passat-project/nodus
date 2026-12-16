@@ -131,4 +131,23 @@ describe('AgentRunnerService: реплики хода работы (#1422)', () 
     expect(message.notes.length).toBeGreaterThan(0);
     expect(message.notes[0]).toEqual({ step: 1, text: 'Смотрю ещё раз.' });
   });
+
+  it('без сжатия workMs и run.finishedAt используют одну отметку времени даже при задержке записи (#1622)', async () => {
+    const { runner, bus, fake } = build([[{ type: 'text.delta', text: 'Готово.' }, stop]]);
+    const origFinish = fake.repo.finishMessage.getMockImplementation()!;
+    fake.repo.finishMessage.mockImplementation(async (id, patch) => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      return origFinish(id, patch);
+    });
+
+    const streamDone = drain(bus);
+    runner.start(params);
+    const events = await streamDone;
+
+    const completed = events.find((event) => event.type === 'message.completed')?.data as {
+      workMs: number;
+    };
+    const run = fake.runs.get('run-1') as { startedAt: Date; finishedAt: Date };
+    expect(completed.workMs).toBe(run.finishedAt.getTime() - run.startedAt.getTime());
+  });
 });

@@ -131,10 +131,17 @@ test.describe('живая корреспонденция (#56)', () => {
     // Способ поступления (обязательное): «Почта» из системного справочника.
     await page.getByRole('button', { name: 'Изменить: Способ поступления' }).click();
     await page.getByRole('menuitem', { name: 'Почта', exact: true }).click();
+    // Дожидаемся закрытия меню и применения значения перед кликом в соседнее поле (#1622).
+    await expect(page.getByRole('menu')).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Изменить: Способ поступления' })).toContainText(
+      'Почта',
+    );
 
     // Тема — в хроме карточки: кнопка заголовка открывает инпут по месту.
     await page.getByTitle('Изменить: Тема').click();
-    await page.getByRole('textbox', { name: 'Изменить: Тема' }).fill(SUBJECT);
+    const subjectInput = page.getByRole('textbox', { name: 'Изменить: Тема' });
+    await expect(subjectInput).toBeVisible();
+    await subjectInput.fill(SUBJECT);
     await page.keyboard.press('Enter');
 
     // Адресат: селектор регистрации, список открыт кликом.
