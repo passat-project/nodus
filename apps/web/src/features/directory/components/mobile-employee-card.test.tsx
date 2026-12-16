@@ -163,4 +163,50 @@ describe('MobileEmployeeCard', () => {
 
     expect(screen.getAllByRole('tab')).toHaveLength(1);
   });
+
+  it('при переходе из группового/личного чата открывает целевую вкладку (#1618)', () => {
+    const { rerender } = render(
+      <MobileEmployeeCard
+        card={baseCard}
+        listItem={listItem}
+        users={[listItem]}
+        manager={undefined}
+        subordinates={[]}
+        deputyIds={new Set()}
+        presenceStatus="online"
+        isOwnCard={false}
+        canManage={false}
+        tasks={[]}
+        projects={[]}
+        externalNav={{ tab: 'chat', seq: 0 }}
+        chat={<div data-testid="emp-chat" />}
+        onEnsureChatLoaded={vi.fn()}
+        onCreateTask={vi.fn()}
+        onCloseCard={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('emp-chat')).toBeTruthy();
+
+    rerender(
+      <MobileEmployeeCard
+        card={baseCard}
+        listItem={listItem}
+        users={[listItem]}
+        manager={undefined}
+        subordinates={[]}
+        deputyIds={new Set()}
+        presenceStatus="online"
+        isOwnCard={false}
+        canManage={false}
+        tasks={[]}
+        projects={[]}
+        externalNav={{ tab: 'tasks', seq: 1 }}
+        chat={<div data-testid="emp-chat" />}
+        onEnsureChatLoaded={vi.fn()}
+        onCreateTask={vi.fn()}
+        onCloseCard={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('emp-tasks')).toBeTruthy();
+  });
 });

@@ -14,16 +14,17 @@ import { withoutPatronymic } from '../lib/format.js';
 import { UserPresenceDot } from '../socket/presence-dot.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
 import { canManageSettings, canRemoveMembers } from './conversations.js';
-import { openEmployeeCardFromChat } from './employee-card-nav.js';
+import { employeeCardTabForConversation, openEmployeeCardFromChat } from './employee-card-nav.js';
 import { useRemoveMember, useUpdateMemberRole } from './manage-api.js';
 
 /**
  * Строка участника беседы (#186): аватар + имя с ролью и меню «⋯»; вынесена
  * из панели (I5). С #728 строка — переход в карточку сотрудника (стек поверх
- * мессенджера, rect — сама строка): личный диалог живёт в карточке; с #972
- * карточка из мессенджера открывается вкладкой «Задачи». Своя строка —
- * пассивная (свой профиль открывается из топбара), меню действий остаётся
- * сиблингом кнопки — вложенных интерактивов нет.
+ * мессенджера, rect — сама строка): личный диалог живёт в карточке; из
+ * групповых бесед/каналов/задач открывается вкладкой «Чат», чтобы сразу
+ * написать участнику лично (#1618). Своя строка — пассивная (свой профиль
+ * открывается из топбара), меню действий остаётся сиблингом кнопки —
+ * вложенных интерактивов нет.
  */
 
 /** Роль под фамилией (#1084): владелец/модератор; участник — без строки.
@@ -120,7 +121,11 @@ export function MemberRow({
           // Подсказка при наведении — имя участника, не название действия.
           title={member.user.displayName}
           onClick={(event) =>
-            openEmployeeCardFromChat(member.user.id, event.currentTarget.getBoundingClientRect())
+            openEmployeeCardFromChat(
+              member.user.id,
+              event.currentTarget.getBoundingClientRect(),
+              employeeCardTabForConversation(conversation.type),
+            )
           }
           className={cn(
             personClass,

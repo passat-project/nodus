@@ -12,6 +12,7 @@ import { useDirectConversation } from '../../../shared/chat/chat-queries.js';
 import {
   subscribeEmployeeCardTab,
   takeEmployeeCardTab,
+  type EmployeeCardStartTab,
 } from '../../../shared/chat/employee-card-nav.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import {
@@ -50,9 +51,10 @@ import { EmployeeProfileTab } from './employee-profile-tab.js';
  * рабочая зона: полоса вкладок карточек «Чат» (своя карточка — «Избранное»),
  * «Задачи», «Проекты» со счётчиками и контентом, который монтируется при
  * первом показе и живёт скрытым (`EmployeeCardWorkTabs`, канон карточки
- * задачи). Личный диалог (find-or-create) — вкладка «Чат», запрос уходит
- * только при первом её открытии (#972): открытие профиля из мессенджера
- * начинается с «Задач» и не создаёт диалог молча; панель беседы —
+ * Личный диалог (find-or-create) — вкладка «Чат», запрос уходит
+ * только при первом её открытии (#972, #1618): открытие из личного чата
+ * начинается с «Задач» и не создаёт диалог молча, а открытие из группового
+ * чата, канала или раздела «Сотрудники» сразу открывает «Чат»; панель беседы —
  * полновысотный сиблинг, её тоггл — в полосе вкладок и только у чата; ширина
  * правой зоны — перегородка с памятью, профиль забирает остаток (чат —
  * буфер сужений: рельса и панель сужают его до пола, дальше — левую зону).
@@ -67,10 +69,18 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
   const meId = useAuthStore((s) => s.user?.id);
   const closeCard = useCloseCard();
   // Активная вкладка правой зоны (память не вводим — личные настройки/engine,
-  // #744/#746). Дефолт — чат, но внешнее открытие из мессенджера (#972)
-  // пристаивает «Задачи»: профиль должен открываться как профиль, а не
-  // копией текущего диалога. Пристойка одноразовая (employee-card-nav).
-  const [tab, setTab] = useState<EmployeeWorkTab>(() => takeEmployeeCardTab(userId) ?? 'chat');
+  // #744/#746). Дефолт — чат; при открытии из личного чата (#972, #1618)
+  // пристойка задаёт «Задачи», а из групповой беседы/канала — «Чат».
+  // Пристойка одноразовая (employee-card-nav); счётчик seq нужен мобильной
+  // карточке, чтобы повторный внешний переход того же типа тоже переключал вкладку.
+  const [externalNav, setExternalNav] = useState<{
+    tab: EmployeeCardStartTab;
+    seq: number;
+  } | null>(() => {
+    const initial = takeEmployeeCardTab(userId);
+    return initial ? { tab: initial, seq: 0 } : null;
+  });
+  const [tab, setTab] = useState<EmployeeWorkTab>(() => externalNav?.tab ?? 'chat');
   // Окно профиля — одно на карточку (#923); кнопка в нижней полосе левой зоны.
   const [editOpen, setEditOpen] = useState(false);
   // Вкладка после первого показа не размонтируется: скролл/фильтры журналов
@@ -82,21 +92,23 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
   const [prevUserId, setPrevUserId] = useState(userId);
   if (prevUserId !== userId) {
     setPrevUserId(userId);
-    const nextTab = takeEmployeeCardTab(userId) ?? 'chat';
+    const nextStaged = takeEmployeeCardTab(userId);
+    const nextTab = nextStaged ?? 'chat';
+    setExternalNav(nextStaged ? { tab: nextStaged, seq: (externalNav?.seq ?? 0) + 1 } : null);
     setTab(nextTab);
     setVisited([nextTab]);
     setEditOpen(false);
   }
-  // Живая карточка: клик по аватару/шапке ДРУГОГО представления того же
-  // сотрудника при уже верхней карточке (openCard — no-op) тоже переключает
-  // на «Задачи» — иначе пристойка оставалась бы непотреблённой. Спящая
+  // Живая карточка: повторный внешний клик при уже верхней карточке (openCard —
+  // no-op) переключает вкладку на запрошенную («Задачи» или «Чат»). Спящая
   // (нижняя в стеке) карточка НЕ потребляет пристойку: новая карточка того же
-  // сотрудника монтируется сверху и должна получить «Задачи» сама.
+  // сотрудника монтируется сверху и должна получить свою стартовую вкладку сама.
   useEffect(() => {
     if (dormant) return;
     return subscribeEmployeeCardTab(() => {
       const nextTab = takeEmployeeCardTab(userId);
       if (!nextTab) return;
+      setExternalNav((prev) => ({ tab: nextTab, seq: (prev?.seq ?? 0) + 1 }));
       setTab(nextTab);
       setVisited((prev) => (prev.includes(nextTab) ? prev : [...prev, nextTab]));
     });
@@ -199,6 +211,7 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
         {!directQuery.isError && directQuery.data ? (
           <ConversationPane
             conversationId={directQuery.data.id}
+            conversation={directQuery.data}
             showAuthor={false}
             emptyLabel={ui.chat.directEmpty}
           />
@@ -238,6 +251,7 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
         tasks={tasks}
         projects={projects}
         directConversationId={directQuery.data?.id}
+        externalNav={externalNav}
         chat={chat}
         onEnsureChatLoaded={() =>
           setVisited((prev) => (prev.includes('chat') ? prev : [...prev, 'chat']))

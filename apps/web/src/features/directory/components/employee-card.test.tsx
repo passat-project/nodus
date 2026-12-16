@@ -210,6 +210,18 @@ describe('EmployeeCard — анатомия #750', () => {
     // Проснувшаяся верхняя карточка подписана и реагирует на новый клик.
     act(() => stageEmployeeCardTab(OTHER, 'tasks'));
     expect(screen.getByRole('tab', { name: /^Задачи/ }).getAttribute('aria-selected')).toBe('true');
+
+    // Повторный клик из группового чата возвращает на «Чат» (#1618).
+    act(() => stageEmployeeCardTab(OTHER, 'chat'));
+    expect(screen.getByRole('tab', { name: /^Чат/ }).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('открытие из группового чата: сразу открывает «Чат» и запускает диалог (#1618)', () => {
+    stageEmployeeCardTab(OTHER, 'chat');
+    render(<EmployeeCard userId={OTHER} />);
+    expect(screen.getByRole('tab', { name: /^Чат/ }).getAttribute('aria-selected')).toBe('true');
+    expect(state.directEnabled.at(-1)).toBe(true);
+    expect(screen.getByText('лента диалога')).not.toBeNull();
   });
 
   it('смена сотрудника берёт свежую пристойку (иначе — чат)', () => {

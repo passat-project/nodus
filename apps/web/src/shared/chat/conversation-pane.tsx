@@ -20,6 +20,7 @@ import { useConversationById, useJoinConversation } from './project-space-querie
 import { ChatComposer } from './chat-composer.js';
 import { addFiles } from './composer-files.js';
 import { ConversationOpen, FeedSkeleton, feedPositionScope } from './conversation-open.js';
+import { EmployeeCardNavProvider } from './employee-card-nav.js';
 import { useConversationBlocks } from './conversation-blocks.js';
 import { DayBubble } from './day-bubble.js';
 import { FeedDropzone } from './feed-dropzone.js';
@@ -179,21 +180,23 @@ function ConversationBody({
   if (gatePending) return <FeedSkeleton />;
 
   return (
-    <ConversationOpen
-      conversationId={conversationId}
-      conversation={conversation}
-      feed={(open) => (
-        <ConversationFeed
-          open={open}
-          conversationId={conversationId}
-          conversation={conversation}
-          showAuthor={showAuthor}
-          composerPlaceholder={composerPlaceholder}
-          emptyLabel={emptyLabel}
-          composerClassName={composerClassName}
-        />
-      )}
-    />
+    <EmployeeCardNavProvider conversationType={conversation?.type}>
+      <ConversationOpen
+        conversationId={conversationId}
+        conversation={conversation}
+        feed={(open) => (
+          <ConversationFeed
+            open={open}
+            conversationId={conversationId}
+            conversation={conversation}
+            showAuthor={showAuthor}
+            composerPlaceholder={composerPlaceholder}
+            emptyLabel={emptyLabel}
+            composerClassName={composerClassName}
+          />
+        )}
+      />
+    </EmployeeCardNavProvider>
   );
 }
 
