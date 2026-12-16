@@ -11,13 +11,14 @@ import {
 } from '@nodus/contracts';
 
 /** Пресеты ширины виджета на 12-колоночной сетке (быстрый ресайз и WCAG 2.5.7). */
-export type WidgetSizePreset = 'sm' | 'md' | 'lg' | 'full';
+export type WidgetSizePreset = 'sm' | 'md' | 'lg' | 'xl' | 'full';
 
 /** Соответствие пресетов размера ширине в колонках 12-колоночной сетки. */
 export const SIZE_PRESET_WIDTHS: Record<WidgetSizePreset, number> = {
   sm: 3,
   md: 4,
   lg: 6,
+  xl: 8,
   full: 12,
 };
 

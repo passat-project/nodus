@@ -52,6 +52,27 @@ describe('taskNotices', () => {
     ).toEqual([]);
   });
 
+  it('удаление задачи — ответственному и соисполнителям, наблюдателю нет (#1545)', () => {
+    expect(
+      taskNotices(
+        'task.deleted',
+        {
+          number: 9,
+          title: 'Т',
+          assigneeId: 'as',
+          coexecutorIds: ['co'],
+          audience: ['cr', 'as', 'co', 'ob'],
+        },
+        'cr',
+      ),
+    ).toMatchObject([
+      { userId: 'as', kind: 'task.deleted' },
+      { userId: 'co', kind: 'task.deleted' },
+    ]);
+    // Удалил сам ответственный — себе уведомления нет.
+    expect(taskNotices('task.deleted', { number: 10, assigneeId: 'cr' }, 'cr')).toEqual([]);
+  });
+
   it('отмена — исполнителю и соисполнителям, кроме нажавшего; наблюдателю — нет (#378)', () => {
     const base = {
       number: 4,

@@ -60,6 +60,9 @@ export const KIND_PRIORITY: Record<NotificationKind, NotificationPriority> = {
   // мусорная (исполнитель теряет задачу).
   'task.awaiting_approval': 'medium',
   'task.cancelled': 'medium',
+  // #1545: удаление задачи постановщиком — исполнитель теряет работу;
+  // не мусорное, как отмена, но и не требующее мгновенной реакции.
+  'task.deleted': 'medium',
   'task.rejected': 'medium',
   'task.approved': 'medium',
   // #996: перенос срока должен всплывать личным тостом, как личные сообщения

@@ -43,6 +43,7 @@ import {
 import {
   TaskAssignedNotifyHandler,
   TaskCreatedNotifyHandler,
+  TaskDeletedRecordNotifyHandler,
   TaskNotificationWriter,
   TaskOverdueNotifyHandler,
   TaskParticipantsNotifyHandler,
@@ -145,6 +146,9 @@ import { WebPushWorker } from './web-push.worker.js';
     TaskPressRequestedNotifyHandler,
     TaskPressReturnedNotifyHandler,
     TaskPressBlockedNotifyHandler,
+    // Удаление задачи (#1545): после TaskDeletedNotifyHandler (выше) —
+    // purge старых строк источника должен идти ДО записи свежих.
+    TaskDeletedRecordNotifyHandler,
     // Проекты (#1416): ручная кнопка руководства, автосмена стадии и очистка
     // уведомлений секретного проекта при исключении участника (AUD-011).
     ProjectStageNotifyHandler,

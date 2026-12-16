@@ -122,6 +122,56 @@ describe('useVoiceRecorder', () => {
     expect(mockEngine.discard).toHaveBeenCalled();
   });
 
+  it('prepareFinish во время отправки сохраняет режим uploading и не мигает паузой', async () => {
+    let resolveFinished:
+      | ((value: {
+          recording: { file: File; durationMs: number; waveform: number[] };
+          draft: VoiceRecordingDraft;
+        }) => void)
+      | undefined;
+    mockEngine.prepareFinished.mockImplementationOnce(
+      () =>
+        new Promise<{
+          recording: { file: File; durationMs: number; waveform: number[] };
+          draft: VoiceRecordingDraft;
+        }>((resolve) => {
+          resolveFinished = resolve;
+        }),
+    );
+    const { result } = renderHook(() => useVoiceRecorder('conv-upload'));
+
+    await act(async () => {
+      await result.current.start();
+    });
+    act(() => {
+      result.current.setUploading(true);
+    });
+    expect(result.current.mode).toBe('uploading');
+
+    let pending!: Promise<unknown>;
+    act(() => {
+      pending = result.current.prepareFinish();
+    });
+    await act(async () => {
+      resolveFinished?.({
+        recording: {
+          file: new File([new Uint8Array([1, 2])], 'voice.webm', { type: 'audio/webm' }),
+          durationMs: 3_400,
+          waveform: [15, 60, 40],
+        },
+        draft: makeDraft(),
+      });
+      await pending;
+    });
+
+    expect(result.current.mode).toBe('uploading');
+    expect(result.current.draft?.durationMs).toBe(3_400);
+    act(() => {
+      result.current.setUploading(false);
+    });
+    expect(result.current.mode).toBe('paused');
+  });
+
   it('сбрасывает состояние и черновик при смене resetKey без размонтирования', async () => {
     const { result, rerender } = renderHook(({ key }) => useVoiceRecorder(key), {
       initialProps: { key: 'conv-a' },
@@ -137,6 +187,30 @@ describe('useVoiceRecorder', () => {
     expect(result.current.mode).toBe('idle');
     expect(result.current.draft).toBeNull();
     expect(result.current.durationMs).toBe(0);
+  });
+
+  it('отмена во время getUserMedia не включает запись после позднего старта', async () => {
+    let resolveStart: (() => void) | undefined;
+    mockEngine.start.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveStart = resolve;
+        }),
+    );
+    const { result } = renderHook(() => useVoiceRecorder('conv-race'));
+    let pending!: Promise<boolean>;
+    act(() => {
+      pending = result.current.start();
+    });
+    act(() => {
+      result.current.discard();
+    });
+    await act(async () => {
+      resolveStart?.();
+      expect(await pending).toBe(false);
+    });
+    expect(result.current.mode).toBe('idle');
+    expect(result.current.draft).toBeNull();
   });
 
   it('pause с пустым результатом сбрасывает черновик; ошибки микрофона показывают профильные тосты', async () => {

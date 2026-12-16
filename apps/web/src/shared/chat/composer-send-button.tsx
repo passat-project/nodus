@@ -1,5 +1,5 @@
 import { useEffect, useState, type ComponentProps, type RefObject } from 'react';
-import { Check, Loader2, Mic, Smile, Square, Sticker } from 'lucide-react';
+import { Check, Loader2, Smile, Square, Sticker } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
@@ -7,6 +7,8 @@ import { cn } from '@nodus/ui/lib/utils';
 import { isTouchOrMobile, useIsMobile } from '../lib/use-mobile.js';
 import { SendHexIcon } from '../ui/send-hex-icon.js';
 import { MediaPickerButton } from './media-picker.js';
+import type { VoiceHoldBinding } from './voice/use-voice-hold.js';
+import { VoiceMicButton } from './voice/voice-mic-button.js';
 
 /** Отправка/галка и мик — ОДИН габарит ghost-кнопки (size-8):
  *  переключение не двигает строку; заливки НЕТ — гексагон в
@@ -25,6 +27,7 @@ export function ComposerSendButton({
   alwaysVisible = false,
   voiceEnabled = true,
   voiceUploading = false,
+  voiceHold,
   onStartVoice,
   sendPulseNonce = 0,
 }: {
@@ -43,6 +46,8 @@ export function ComposerSendButton({
   voiceEnabled?: boolean;
   /** Идёт загрузка голосового черновика. */
   voiceUploading?: boolean;
+  /** Мобильное удержание микрофона (#1301); без него — клик. */
+  voiceHold?: VoiceHoldBinding;
   /** Клик по микрофону — старт записи голосового сообщения (#1172). */
   onStartVoice?: () => void;
   /** Счётчик отправок: запускает короткий тактильный импульс иконки в момент сабмита (#1525). */
@@ -129,20 +134,13 @@ export function ComposerSendButton({
       )}
     </Button>
   ) : (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
+    <VoiceMicButton
+      align={align}
       disabled={!voiceEnabled || !onStartVoice}
-      className={cn('shrink-0 text-muted-foreground hover:text-info', align)}
-      aria-label={ui.chat.voiceRecordStart}
-      title={ui.chat.voiceRecordStart}
-      onClick={onStartVoice}
-    >
-      <span key="mic-idle" className={cn('inline-flex', switched && 'composer-icon-pop')}>
-        <Mic strokeWidth={1.75} />
-      </span>
-    </Button>
+      hold={voiceHold}
+      onStart={onStartVoice ?? (() => undefined)}
+      iconClassName={switched ? 'composer-icon-pop' : undefined}
+    />
   );
 }
 
@@ -156,6 +154,7 @@ export function ComposerMediaSlot({
   stickersDisabled,
   onOpenChange,
   voiceAllowed,
+  voiceHold,
   onStartVoice,
 }: {
   emojiPicker: boolean;
@@ -166,6 +165,7 @@ export function ComposerMediaSlot({
   stickersDisabled: boolean;
   onOpenChange: (open: boolean) => void;
   voiceAllowed: boolean;
+  voiceHold?: VoiceHoldBinding;
   onStartVoice: () => void;
 }) {
   const mobile = useIsMobile();
@@ -174,18 +174,12 @@ export function ComposerMediaSlot({
     if (mobile && !voiceAllowed) return null;
     /* Голос вместо смайлов (вердикт владельца 17.11.2026, #1172). */
     return (
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
+      <VoiceMicButton
+        align={align}
         disabled={!voiceAllowed}
-        className={cn('shrink-0 text-muted-foreground hover:text-info', align)}
-        aria-label={ui.chat.voiceRecordStart}
-        title={ui.chat.voiceRecordStart}
-        onClick={onStartVoice}
-      >
-        <Mic strokeWidth={1.75} />
-      </Button>
+        hold={voiceHold}
+        onStart={onStartVoice}
+      />
     );
   }
   // На телефоне панель содержит только стикеры (эмодзи — на системной клавиатуре):

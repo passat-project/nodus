@@ -228,6 +228,11 @@ export const chatStrings = {
   voiceMiniPlayerNext: 'Следующее голосовое',
   voiceMiniPlayerJump: 'Перейти к сообщению',
   voiceMiniPlayerClose: 'Закрыть плеер',
+  // Мобильная запись по удержанию (#1301): слайдер «влево — отмена», чип «вверх — замок».
+  voiceHoldCancelSlide: 'Влево для отмены',
+  voiceHoldLock: 'Замок',
+  voiceHoldReleaseCancel: 'Отпустите — отменить',
+  voiceHoldHint: 'Удерживайте кнопку микрофона для записи',
   quoteBubble: 'Цитировать выделенное',
   // Автопрогрузка истории (#307, модель Telegram).
   historyLoading: 'Загружаем историю',

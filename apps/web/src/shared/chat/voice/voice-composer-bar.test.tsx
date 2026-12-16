@@ -2,21 +2,86 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { VoiceDraftBanner, VoiceRecordingRow } from './voice-composer-bar.js';
+import { VoiceHoldBar } from './voice-hold-bar.js';
+import { VoiceDraftBar, VoiceLiveBar } from './voice-composer-bar.js';
 import { VoiceMiniPlayer } from './voice-mini-player.js';
 import { useVoicePlayerStore } from './voice-player-store.js';
 
-describe('VoiceRecordingRow & VoiceDraftBanner (#1172)', () => {
+const DRAFT = {
+  blob: new Blob(['x'], { type: 'audio/webm' }),
+  objectUrl: 'blob:voice-draft',
+  mime: 'audio/webm',
+  ext: 'webm',
+  durationMs: 18_000,
+  waveform: [15, 50, 80, 40],
+};
+
+describe('Голосовая строка композера (#1172/#1301)', () => {
   afterEach(() => {
     cleanup();
   });
-  it('VoiceRecordingRow показывает таймер и вызывает pause / discard / send', () => {
+
+  it('VoiceHoldBar одной строкой показывает таймер, слайдер отмены и чип замка', () => {
+    const { rerender } = render(
+      <VoiceHoldBar
+        durationMs={12_400}
+        hold={{ phase: 'holding', cancelArmed: false, lockArmed: false, leftPx: 0, upPx: 0 }}
+      />,
+    );
+
+    expect(screen.getByText('0:12')).toBeTruthy();
+    expect(screen.getByText('Влево для отмены')).toBeTruthy();
+    expect(screen.getByText('Замок')).toBeTruthy();
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+    const initialTransform = screen.getByText('Влево для отмены').style.transform;
+    expect(initialTransform).toContain('translateX(-0px)');
+
+    // Слайдер визуально следует за сдвигом пальца влево.
+    rerender(
+      <VoiceHoldBar
+        durationMs={12_400}
+        hold={{ phase: 'holding', cancelArmed: false, lockArmed: false, leftPx: 48, upPx: 0 }}
+      />,
+    );
+    expect(screen.getByText('Влево для отмены').style.transform).not.toBe(initialTransform);
+
+    // Порог отмены: подсказка меняется на «Отпустите — отменить».
+    rerender(
+      <VoiceHoldBar
+        durationMs={12_400}
+        hold={{ phase: 'holding', cancelArmed: true, lockArmed: false, leftPx: 100, upPx: 0 }}
+      />,
+    );
+    expect(screen.getByText('Отпустите — отменить')).toBeTruthy();
+    expect(screen.queryByText('Влево для отмены')).toBeNull();
+  });
+
+  it('VoiceHoldBar подтягивает чип замка при свайпе вверх', () => {
+    const { rerender } = render(
+      <VoiceHoldBar
+        durationMs={2_000}
+        hold={{ phase: 'holding', cancelArmed: false, lockArmed: false, leftPx: 0, upPx: 0 }}
+      />,
+    );
+    const initialTransform = screen.getByText('Замок').style.transform;
+    expect(initialTransform).toContain('translateY(0px)');
+
+    rerender(
+      <VoiceHoldBar
+        durationMs={2_000}
+        hold={{ phase: 'holding', cancelArmed: false, lockArmed: false, leftPx: 0, upPx: 32 }}
+      />,
+    );
+    expect(screen.getByText('Замок').style.transform).not.toBe(initialTransform);
+  });
+
+  it('VoiceLiveBar показывает таймер и вызывает pause / discard / send', () => {
     const onPause = vi.fn();
     const onDiscard = vi.fn();
     const onSend = vi.fn();
 
     render(
-      <VoiceRecordingRow
+      <VoiceLiveBar
         durationMs={12_400}
         liveLevels={[20, 60, 85]}
         onPause={onPause}
@@ -34,41 +99,72 @@ describe('VoiceRecordingRow & VoiceDraftBanner (#1172)', () => {
     expect(onSend).toHaveBeenCalledTimes(1);
   });
 
-  it('VoiceDraftBanner показывает волну черновика, дозапись и удаление', () => {
-    const onResume = vi.fn();
-    const onDiscard = vi.fn();
-
+  it('VoiceLiveBar блокирует управление при отправке и ожидании готовности', () => {
     render(
-      <VoiceDraftBanner
-        draft={{
-          blob: new Blob(['x'], { type: 'audio/webm' }),
-          objectUrl: 'blob:voice-draft',
-          mime: 'audio/webm',
-          ext: 'webm',
-          durationMs: 18_000,
-          waveform: [15, 50, 80, 40],
-        }}
-        onResume={onResume}
-        onDiscard={onDiscard}
+      <VoiceLiveBar
+        durationMs={1_000}
+        liveLevels={[]}
+        uploading
+        pauseEnabled={false}
+        sendEnabled={false}
+        onPause={vi.fn()}
+        onDiscard={vi.fn()}
+        onSend={vi.fn()}
       />,
     );
+
+    expect(
+      (screen.getByRole('button', { name: 'Поставить запись на паузу' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: 'Удалить запись' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: 'Отправить голосовое' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      screen.getByRole('button', { name: 'Отправить голосовое' }).getAttribute('aria-busy'),
+    ).toBe('true');
+  });
+
+  it('VoiceDraftBar показывает волну, время, центральный Play/Pause, удаление и отправку', () => {
+    const onDiscard = vi.fn();
+    const onSend = vi.fn();
+
+    render(<VoiceDraftBar draft={DRAFT} onDiscard={onDiscard} onSend={onSend} />);
 
     expect(screen.getByText('0:18')).toBeTruthy();
     const slider = screen.getByRole('slider', { name: 'Позиция воспроизведения' });
     expect(slider).toBeTruthy();
 
-    // Локальное предпрослушивание черновика: play → pause, скруббинг по клавишам.
+    // Локальное предпрослушивание черновика: play → пауза, скруббинг по клавишам.
     const playSpy = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
     const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
     fireEvent.click(screen.getByRole('button', { name: 'Прослушать запись' }));
     expect(playSpy).toHaveBeenCalledTimes(1);
     fireEvent.keyDown(slider, { key: 'ArrowRight' });
-    fireEvent.click(screen.getByRole('button', { name: 'Продолжить запись' }));
-    expect(onResume).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Удалить запись' }));
+    expect(pauseSpy).toHaveBeenCalled();
     expect(onDiscard).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Отправить голосовое' }));
+    expect(onSend).toHaveBeenCalledTimes(1);
     playSpy.mockRestore();
     pauseSpy.mockRestore();
+  });
+
+  it('VoiceDraftBar блокирует кнопки на время отправки', () => {
+    render(<VoiceDraftBar draft={DRAFT} uploading onDiscard={vi.fn()} onSend={vi.fn()} />);
+
+    expect(
+      (screen.getByRole('button', { name: 'Прослушать запись' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: 'Удалить запись' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: 'Отправить голосовое' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 
   it('VoiceMiniPlayer отображает активный трек, переключает скорость и закрывается', () => {

@@ -57,6 +57,7 @@ export const notificationsStrings = {
     'task.returned': 'Возврат в работу',
     'task.awaiting_approval': 'Ждёт утверждения',
     'task.cancelled': 'Задача отменена',
+    'task.deleted': 'Задача удалена',
     'task.rejected': 'Задача отклонена',
     'task.approved': 'Задача принята',
     'task.deadline_changed': 'Срок изменён',

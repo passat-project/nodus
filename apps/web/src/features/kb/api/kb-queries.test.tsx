@@ -7,21 +7,32 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { KbTreeResponse } from '@nodus/contracts';
 
-// jsdom 30 на Windows зависает на XHR multipart с File; проверяем хук и
-// жизненный цикл через тот же MSW-маршрут без сериализации File в теле.
-vi.mock('./kb-api.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./kb-api.js')>();
-  return {
-    ...actual,
-    uploadKbPageFile: async (pageId: string) => {
-      const response = await fetch(`/api/v1/kb/pages/${pageId}/files`, {
-        method: 'POST',
-        headers: { 'Idempotency-Key': crypto.randomUUID() },
-      });
-      if (!response.ok) throw new Error(`upload ${response.status}`);
-      return response.json();
-    },
-  };
+// jsdom 30 на Windows зависает на XHR-загрузке FormData с File. Оставляем
+// реальную сборку multipart в uploadKbPageFile и проверяем её контракт, а
+// транспорт apiUpload (сам покрыт api-client.test.ts) подменяем fetch-ом к тому
+// же MSW-маршруту без сериализации File в теле.
+vi.mock('../../../shared/api-client.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../shared/api-client.js')>();
+  async function fakeUpload<T>(path: string, form: FormData): Promise<T> {
+    const keys = [...form.keys()];
+    if (keys.join(',') !== 'size,file') {
+      throw new Error(`multipart order: ${keys.join(',')}`);
+    }
+    const size = form.get('size');
+    const file = form.get('file');
+    if (size !== '3' || !(file instanceof File) || file.name !== 'note.txt') {
+      throw new Error('multipart fields');
+    }
+    const response = await fetch(`/api/v1${path}`, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
+    });
+    if (!response.ok) {
+      throw new actual.ApiError('INTERNAL_ERROR', `upload ${response.status}`, response.status);
+    }
+    return (await response.json()) as T;
+  }
+  return { ...actual, apiUpload: fakeUpload };
 });
 
 import '../../../shared/custom-fields/mocks/custom-fields-handlers.js';
